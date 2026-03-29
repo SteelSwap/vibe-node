@@ -118163,3 +118163,372 @@ task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at
 task: <Task pending name='shared-block-processor' coro=<PeerManager._connect_peer.<locals>._safe_run() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/peer_manager.py:389> wait_for=<Future cancelled>>
   /usr/local/lib/python3.14/asyncio/base_events.py:1875
 
+2026-03-29 06:35:07,463 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:35:07,659 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='shared-block-processor' coro=<PeerManager._connect_peer.<locals>._safe_run() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/peer_manager.py:389> wait_for=<Future cancelled>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:15,719 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:15,919 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='shared-block-processor' coro=<PeerManager._connect_peer.<locals>._safe_run() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/peer_manager.py:389> wait_for=<Future cancelled>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:27,264 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:38:28,226 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:28,226 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:28,226 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:28,226 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:28,226 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-34' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:32,520 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:38:33,496 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:33,496 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:33,496 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:33,496 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:33,497 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-31' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:33,497 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-40' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:38,376 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:38:39,347 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:39,347 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:39,348 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:39,348 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:39,348 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-31' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:39,348 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-38' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:43,998 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:38:44,944 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:44,944 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:44,944 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:44,945 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-24' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:44,945 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-38' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:44,945 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-40' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:44,945 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-42' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:44,945 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-49' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:49,911 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:38:50,892 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:50,893 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:50,893 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:50,893 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:50,893 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-31' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:50,893 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-38' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:56,695 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:38:57,663 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:57,664 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:57,664 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:57,664 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:57,664 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-31' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:38:57,664 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-42' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:04,866 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:39:05,812 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:05,812 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:05,812 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:05,812 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:05,812 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-35' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:05,812 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-37' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:05,812 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-39' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:05,813 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-48' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:16,141 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:39:17,097 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:17,097 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:17,097 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:17,097 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:17,097 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-35' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:17,098 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-37' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:17,098 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-39' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:17,098 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-46' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:33,758 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:39:34,733 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:34,734 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:34,734 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:34,734 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:34,734 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-31' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:39:34,734 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-38' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:40:04,422 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:40:05,399 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:40:05,399 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:40:05,399 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:40:05,399 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:40:05,399 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-31' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:40:05,399 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-38' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:41:01,143 vibe.cardano.node.forge_loop ERROR KES key expired at period 63
+  /app/packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py:157
+
+2026-03-29 06:41:02,124 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:41:02,124 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-17' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:41:02,124 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-19' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:41:02,124 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-21' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:41:02,124 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-36' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,369 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='snapshot-loop' coro=<_snapshot_loop() done, defined at /app/packages/vibe-cardano/src/vibe/cardano/node/run.py:96> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,370 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-1554' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,370 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-1558' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,371 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-1560' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,371 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-1562' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,371 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-1564' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,371 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-1566' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,371 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-1568' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,371 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-1570' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
+2026-03-29 06:55:44,371 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-1572' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+  /usr/local/lib/python3.14/asyncio/base_events.py:1875
+
