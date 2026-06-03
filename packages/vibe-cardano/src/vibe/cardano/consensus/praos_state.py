@@ -120,11 +120,46 @@ class PraosState:
     active_slot_coeff: float
     """Active slot coefficient f."""
 
+    randomness_stabilisation_window: int | None = None
+    """Optional explicit stability window override (in slots).
+
+    When ``None``, falls back to ``ceil(3k/f)`` (TPraos/Babbage default).
+    For Conway+ blocks, callers MUST set this to ``ceil(4k/f)`` so the
+    candidate-freeze boundary matches Haskell's ``praosRandomnessStabilisationWindow``.
+
+    Haskell ref: ``Ouroboros.Consensus.Protocol.Praos.praosRandomnessStabilisationWindow``
+    """
+
+    # Serialization version for praos_state.cache.json.
+    # Bump this whenever the algorithm changes in a way that invalidates
+    # previously persisted state (e.g. era-aware stability window).
+    #
+    # Version history:
+    #   1 — legacy oracle format (Koios-anchored nonce snapshot)
+    #   2 — pre-B-2 era-aware format (still oracle-derived; saved as praos_state.json)
+    #   3 — B-2 Step 4: deterministic bootstrap-derived format, persisted as
+    #       praos_state.cache.json with ``source: 'computed'`` stamp. The legacy
+    #       praos_state.json oracle is no longer consulted at boot.
+    PERSIST_VERSION = 3
+
+    # B-2 Step 4: persisted cache filename. The old ``praos_state.json``
+    # oracle is intentionally NOT re-used — when the run.py boot path sees
+    # one, it logs a loud warning and ignores it.
+    PERSIST_FILENAME = "praos_state.cache.json"
+    LEGACY_FILENAME = "praos_state.json"
+
     def save(self, path: "Path") -> None:
-        """Persist praos state to a JSON file for restart recovery."""
+        """Persist praos state to a JSON cache file for restart recovery.
+
+        Writes the v3 format with a ``source: 'computed'`` metadata stamp
+        so future migrations can distinguish bootstrap-derived state from
+        any legacy oracle file.
+        """
         import json
         from pathlib import Path as _Path
         data = {
+            "version": PraosState.PERSIST_VERSION,
+            "source": "computed",
             "epoch_nonce": self.epoch_nonce.hex(),
             "evolving_nonce": self.evolving_nonce.hex(),
             "candidate_nonce": self.candidate_nonce.hex(),
@@ -134,15 +169,44 @@ class PraosState:
             "epoch_length": self.epoch_length,
             "security_param": self.security_param,
             "active_slot_coeff": self.active_slot_coeff,
+            "randomness_stabilisation_window": self.randomness_stabilisation_window,
         }
         _Path(path).write_text(json.dumps(data))
 
     @classmethod
-    def load(cls, path: "Path") -> "PraosState":
-        """Restore praos state from a JSON file."""
+    def load(cls, path: "Path") -> "PraosState | None":
+        """Restore praos state from a JSON cache file.
+
+        Returns ``None`` if the persisted version is older than the current
+        ``PERSIST_VERSION`` — callers should fall through to the deterministic
+        bootstrap path. Raises ``ValueError`` only for structural corruption
+        (missing fields, wrong byte lengths) so that obviously-broken state
+        files surface a clear error instead of being silently ignored.
+
+        Blake2b is one-way, so a stale nonce cannot be patched forward; the
+        deterministic ImmutableDB bootstrap is now the single source of truth.
+        """
         import json
         from pathlib import Path as _Path
         data = json.loads(_Path(path).read_text())
+        version = data.get("version")
+        if version != cls.PERSIST_VERSION:
+            # Older version — caller should discard and re-bootstrap.
+            return None
+        # Length invariants — protect against silently corrupt persisted bytes.
+        for field_name in (
+            "epoch_nonce",
+            "evolving_nonce",
+            "candidate_nonce",
+            "lab_nonce",
+            "last_epoch_block_nonce",
+        ):
+            v = bytes.fromhex(data[field_name])
+            if len(v) != 32:
+                raise ValueError(
+                    f"{cls.PERSIST_FILENAME}: {field_name} must be 32 bytes, "
+                    f"got {len(v)}"
+                )
         return cls(
             epoch_nonce=bytes.fromhex(data["epoch_nonce"]),
             evolving_nonce=bytes.fromhex(data["evolving_nonce"]),
@@ -153,6 +217,7 @@ class PraosState:
             epoch_length=data["epoch_length"],
             security_param=data["security_param"],
             active_slot_coeff=data["active_slot_coeff"],
+            randomness_stabilisation_window=data.get("randomness_stabilisation_window"),
         )
 
 
@@ -161,8 +226,12 @@ class PraosState:
 # ---------------------------------------------------------------------------
 
 
-def _stability_window(security_param: int, active_slot_coeff: float) -> int:
-    """Compute the randomness stabilisation window: ceil(3k/f).
+def _stability_window(
+    security_param: int,
+    active_slot_coeff: float,
+    explicit: int | None = None,
+) -> int:
+    """Compute the randomness stabilisation window.
 
     Haskell uses two different window sizes depending on the era:
       - ``computeStabilityWindow``                = ceil(3k/f) — TPraos + Babbage
@@ -171,12 +240,16 @@ def _stability_window(security_param: int, active_slot_coeff: float) -> int:
     Babbage overrides to 3k/f for backward compatibility (erratum 17.3).
     See ``partialConsensusConfigBabbage`` in ``Ouroboros.Consensus.Cardano.Node``.
 
-    We default to ceil(3k/f) since that covers all eras through Babbage.
-    Conway's ceil(4k/f) must be handled by the caller when the era is known.
+    When ``explicit`` is provided, it overrides the formula entirely —
+    callers in the era-aware path (mithril bootstrap, live forge loop after
+    Conway HF) pass the correct era-specific window directly. Otherwise we
+    fall back to ceil(3k/f), which is correct for all eras through Babbage.
 
     Haskell ref: ``computeStabilityWindow`` in
         ``Cardano.Ledger.Shelley.StabilityWindow``
     """
+    if explicit is not None:
+        return explicit
     return math.ceil(3 * security_param / active_slot_coeff)
 
 
@@ -190,6 +263,7 @@ def genesis_praos_state(
     epoch_length: int,
     security_param: int,
     active_slot_coeff: float,
+    randomness_stabilisation_window: int | None = None,
 ) -> PraosState:
     """Create the initial PraosState from genesis parameters.
 
@@ -201,6 +275,10 @@ def genesis_praos_state(
     Haskell ref: translateChainDepStateByronToShelley →
         TranslateProto TPraos Praos → initial PraosState
     """
+    if len(genesis_hash) != 32:
+        raise ValueError(
+            f"genesis_hash must be 32 bytes, got {len(genesis_hash)}"
+        )
     return PraosState(
         epoch_nonce=genesis_hash,
         evolving_nonce=genesis_hash,
@@ -211,6 +289,7 @@ def genesis_praos_state(
         epoch_length=epoch_length,
         security_param=security_param,
         active_slot_coeff=active_slot_coeff,
+        randomness_stabilisation_window=randomness_stabilisation_window,
     )
 
 
@@ -248,6 +327,22 @@ def reupdate_praos_state(
     Returns:
         New PraosState with updated nonces.
     """
+    # Byte-level invariants — protect against silently corrupt persisted state
+    # or wrong-shape decoder output. Haskell types make these impossible;
+    # in Python we must enforce explicitly.
+    if len(state.epoch_nonce) != 32:
+        raise ValueError(f"epoch_nonce must be 32 bytes, got {len(state.epoch_nonce)}")
+    if len(state.evolving_nonce) != 32:
+        raise ValueError(
+            f"evolving_nonce must be 32 bytes, got {len(state.evolving_nonce)}"
+        )
+    if len(state.candidate_nonce) != 32:
+        raise ValueError(
+            f"candidate_nonce must be 32 bytes, got {len(state.candidate_nonce)}"
+        )
+    if len(prev_hash) != 32:
+        raise ValueError(f"prev_hash must be 32 bytes, got {len(prev_hash)}")
+
     nonce_val = vrf_nonce_value(vrf_output)
 
     new_evolving = _combine(state.evolving_nonce, nonce_val)
@@ -256,7 +351,11 @@ def reupdate_praos_state(
     # Haskell: if slot + window < firstSlotNextEpoch then newEvolvingNonce
     #          else candidateNonce (frozen)
     # Note: candidate is SET TO newEvolvingNonce, not accumulated independently.
-    window = _stability_window(state.security_param, state.active_slot_coeff)
+    window = _stability_window(
+        state.security_param,
+        state.active_slot_coeff,
+        explicit=state.randomness_stabilisation_window,
+    )
     first_slot_next_epoch = (state.current_epoch + 1) * state.epoch_length
 
     if slot + window < first_slot_next_epoch:
@@ -277,6 +376,7 @@ def reupdate_praos_state(
         epoch_length=state.epoch_length,
         security_param=state.security_param,
         active_slot_coeff=state.active_slot_coeff,
+        randomness_stabilisation_window=state.randomness_stabilisation_window,
     )
 
 
@@ -319,6 +419,25 @@ def tick_praos_state(
     Returns:
         New PraosState for the new epoch.
     """
+    # Byte-level invariants.
+    if len(state.candidate_nonce) != 32:
+        raise ValueError(
+            f"candidate_nonce must be 32 bytes, got {len(state.candidate_nonce)}"
+        )
+    if len(state.last_epoch_block_nonce) != 32:
+        raise ValueError(
+            f"last_epoch_block_nonce must be 32 bytes, "
+            f"got {len(state.last_epoch_block_nonce)}"
+        )
+    # Babbage+ has NO extra_entropy (PParams.hkdExtraEntropyL =
+    # notSupportedInThisEraL). If a Conway-era caller ever passes a
+    # non-None value here, we'd inject a phantom Blake2b layer Haskell
+    # never applies. Guard explicitly.
+    if extra_entropy is not None and len(extra_entropy) != 32:
+        raise ValueError(
+            f"extra_entropy must be 32 bytes when provided, got {len(extra_entropy)}"
+        )
+
     # Haskell ref: tickChainDepState applies the SAME formula for ALL epochs:
     #   epochNonce = candidateNonce ⭒ lastEpochBlockNonce
     # There is no special case for epoch 0->1. When lastEpochBlockNonce
@@ -338,4 +457,5 @@ def tick_praos_state(
         epoch_length=state.epoch_length,
         security_param=state.security_param,
         active_slot_coeff=state.active_slot_coeff,
+        randomness_stabilisation_window=state.randomness_stabilisation_window,
     )

@@ -31,9 +31,53 @@ from vibe.cardano.consensus.praos_state import (
     tick_praos_state,
 )
 
-__all__ = ["LedgerSeq"]
+__all__ = ["LedgerSeq", "MIN_RETENTION", "compute_retention_window"]
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Retention policy
+# ---------------------------------------------------------------------------
+#
+# B-2 STEP 5: warm-boot fork recovery requires more checkpoints than ``k``.
+#
+# Background: ChainDB's prior behaviour was to anchor LedgerSeq with
+# ``max_rollback = k`` and to clear all checkpoints on warm boot. When a peer
+# advertised a fork whose intersection lay more than zero (and up to ``k``)
+# blocks behind the current tip, ``rollback_to_hash`` returned ``None`` and
+# the node logged ``"no checkpoint at intersection ... nonce CANNOT be
+# recomputed without a Mithril re-sync."``
+#
+# Fix: retain ``2 * k`` checkpoints so the post-boot rollback window can
+# absorb a typical fork (≤ k) plus the volatile fragment we have already
+# extended past it. The hard floor (``MIN_RETENTION``) prevents tiny test
+# values of ``k`` from yielding a degenerate retention window.
+#
+# Where ``k`` lives: ``ChainDB.__init__`` receives ``k`` from
+# ``run.py`` (which reads ``securityParam`` from the Shelley genesis JSON).
+# We deliberately compute the retention window at the ChainDB layer rather
+# than baking ``2 * k`` into ``LedgerSeq``; the sequence does not need to
+# know what ``k`` means, only how many checkpoints to keep.
+MIN_RETENTION: int = 50
+
+
+def compute_retention_window(security_param: int) -> int:
+    """Return the LedgerSeq retention window for a given ``k``.
+
+    Used by ``ChainDB.init_praos_state`` to size the checkpoint buffer
+    so that rollback recompute can cover any fork up to ``k`` blocks
+    even after a warm boot has cleared the volatile fragment.
+
+    Args:
+        security_param: Cardano security parameter ``k`` (typically 432
+            on preview/preprod, 2160 on mainnet).
+
+    Returns:
+        ``max(2 * k, MIN_RETENTION)`` — never below ``MIN_RETENTION``
+        to keep test/devnet topologies (small ``k``) behaved.
+    """
+    return max(2 * security_param, MIN_RETENTION)
 
 
 # ---------------------------------------------------------------------------
@@ -62,7 +106,10 @@ class LedgerSeq:
     Args:
         anchor_state: The PraosState at the anchor point.
         anchor_hash: The block hash at the anchor point.
-        max_rollback: Maximum number of checkpoints to retain (security param k).
+        max_rollback: Maximum number of checkpoints to retain. Callers in
+            production should size this via ``compute_retention_window(k)``
+            so that rollback recompute covers any fork up to ``k`` blocks
+            (B-2 Step 5). Tests may pass small values directly.
         checkpoints: Optional pre-existing list of checkpoints (oldest-first).
     """
 
@@ -97,6 +144,11 @@ class LedgerSeq:
     def length(self) -> int:
         """Number of checkpoints (not counting anchor)."""
         return len(self._checkpoints)
+
+    @property
+    def retention_window(self) -> int:
+        """Retention window (max checkpoints kept before GC trims oldest)."""
+        return self._max_rollback
 
     def find_hash(self, block_hash: bytes) -> int | None:
         """Index of hash in checkpoints, or None if not found.
@@ -156,7 +208,10 @@ class LedgerSeq:
         new_cps = list(self._checkpoints)
         new_cps.append(_Checkpoint(block_hash=block_hash, state=new_state))
 
-        # GC: trim oldest if beyond max_rollback
+        # GC: trim oldest if beyond the retention window.
+        # ``max_rollback`` is the retention window — callers should size it
+        # via ``compute_retention_window(k)`` so the buffer holds ``2 * k``
+        # checkpoints (B-2 Step 5).
         anchor_state = self._anchor_state
         anchor_hash = self._anchor_hash
 

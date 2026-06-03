@@ -15,6 +15,7 @@ Spec references:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -391,6 +392,112 @@ def forge_loop(
                         forged.block.slot,
                     )
                     continue
+
+                # VNODE-416 Phase 2B: marshal post-adoption ledger /
+                # opcert / journal bookkeeping onto the receive-thread
+                # asyncio loop where ``apply_adopted_block`` runs for
+                # peer blocks.  The forge thread blocks on a
+                # threading.Event until the deferred apply finishes so
+                # the next slot's leader check sees the post-apply
+                # snapshot.  Without this, _cred_stakes / _opcert_counters
+                # / _stake_journal would silently miss our own blocks.
+                receive_loop = getattr(node_kernel, "_receive_loop", None)
+                if receive_loop is not None:
+                    apply_done = threading.Event()
+                    apply_error: list[BaseException] = []
+
+                    def _schedule_apply(
+                        loop=receive_loop,
+                        forged_hash=forged.block.block_hash,
+                        forged_slot=forged.block.slot,
+                        forged_cbor=forged.cbor,
+                        epoch_length=config.epoch_length,
+                    ) -> None:
+                        import cbor2pure as _cbor2
+
+                        async def _deferred_apply() -> None:
+                            from .ledger_updater import (
+                                SharedEpochCursor,
+                                apply_adopted_block,
+                            )
+
+                            # Decode our own block body once.  Re-decoding
+                            # here mirrors the peer path and keeps the
+                            # apply helper signature-stable.
+                            try:
+                                decoded_self = _cbor2.loads(forged_cbor)
+                                if (
+                                    isinstance(decoded_self, list)
+                                    and len(decoded_self) >= 2
+                                    and isinstance(decoded_self[0], int)
+                                ):
+                                    body_arr = decoded_self[1]
+                                elif hasattr(decoded_self, "tag"):
+                                    body_arr = decoded_self.value
+                                else:
+                                    body_arr = None
+                            except Exception:
+                                body_arr = None
+
+                            # The forge thread does not maintain a
+                            # SharedEpochCursor of its own; reuse the
+                            # receive thread's cursor so a forged block
+                            # crossing an epoch boundary does not
+                            # double-fire the rotation.  Fall back to a
+                            # fresh cursor if unavailable.
+                            cursor = getattr(
+                                node_kernel,
+                                "_forge_epoch_cursor",
+                                None,
+                            )
+                            if cursor is None:
+                                cursor = SharedEpochCursor()
+                                node_kernel._forge_epoch_cursor = cursor
+
+                            await apply_adopted_block(
+                                node_kernel=node_kernel,
+                                ledger_db=(
+                                    chain_db.ledger_db
+                                    if chain_db is not None
+                                    else None
+                                ),
+                                block_body=body_arr,
+                                slot=forged_slot,
+                                epoch_cursor=cursor,
+                                epoch_length=epoch_length,
+                                body=None,
+                                track_certs=True,
+                                near_tip=True,
+                                rollback_depth=0,
+                                path_label="forge_self",
+                                require_block_on_chain_hash=forged_hash,
+                            )
+
+                        async def _runner() -> None:
+                            try:
+                                await _deferred_apply()
+                            except BaseException as exc:  # noqa: BLE001
+                                apply_error.append(exc)
+                            finally:
+                                apply_done.set()
+
+                        asyncio.ensure_future(_runner(), loop=loop)
+
+                    receive_loop.call_soon_threadsafe(_schedule_apply)
+                    # Block the forge thread until the deferred apply
+                    # finishes.  Bound the wait so a stuck receive loop
+                    # cannot wedge forging entirely.
+                    if not apply_done.wait(timeout=5.0):
+                        logger.warning(
+                            "Self-forged apply at slot %d did not complete "
+                            "within 5s; continuing without barrier",
+                            forged.block.slot,
+                        )
+                    elif apply_error:
+                        logger.error(
+                            "Self-forged apply at slot %d raised: %s",
+                            forged.block.slot, apply_error[0],
+                        )
 
             prev_block_number = forged.block.block_number
             prev_header_hash = forged.block.block_hash

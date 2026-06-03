@@ -30,6 +30,7 @@ Haskell references:
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Any
 
 from pycardano.certificate import (
@@ -44,16 +45,58 @@ from vibe.cardano.ledger.shelley_delegation import (
     DelegationState,
     _credential_hash,
     _pool_key_hash,
+    promote_future_pools,
 )
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "DelegationState",
+    "DelegationStateDelta",
     "apply_block_certs",
+    "apply_certs_from_block_body",
     "compute_pool_stake_distribution",
+    "diff_states",
     "extract_certs_from_tx",
+    "promote_future_pools",
 ]
+
+
+# ---------------------------------------------------------------------------
+# Delegation state delta — captures state changes for rollback
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class DelegationStateDelta:
+    """Before -> after delegation state changes, invertible for rollback.
+
+    All fields default to empty dicts so entries with only UTxO deltas
+    (no delegation certs) can be constructed with just ``cert_delta=None``.
+
+    Rollback unwinds by swapping keys <-> values: ``added`` becomes
+    ``removed``, ``removed`` becomes ``added``. Reward changes are negated.
+
+    Attributes:
+        added_delegations: ``{cred_hash -> pool_id}`` credentials that now
+            delegate.
+        removed_delegations: ``{cred_hash -> pool_id}`` credentials that no
+            longer delegate (stores the OLD pool id for restoration).
+        reward_changes: ``{cred_hash -> signed delta}`` reward balance
+            mutations (can be positive or negative).
+        added_pools: ``{pool_id -> PoolParams}`` pool registrations.
+        removed_pools: ``{pool_id -> PoolParams}`` pool retirements.
+        future_pool_writes: ``{pool_id -> PoolParams}`` re-registrations
+            queued for the next epoch boundary
+            (:func:`promote_future_pools`).
+    """
+
+    added_delegations: dict[bytes, bytes] = field(default_factory=dict)
+    removed_delegations: dict[bytes, bytes] = field(default_factory=dict)
+    reward_changes: dict[bytes, int] = field(default_factory=dict)
+    added_pools: dict[bytes, object] = field(default_factory=dict)
+    removed_pools: dict[bytes, object] = field(default_factory=dict)
+    future_pool_writes: dict[bytes, object] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -203,6 +246,293 @@ def _apply_cert_lenient(
         )
 
     return state
+
+
+# ---------------------------------------------------------------------------
+# CBOR-scanned cert application (Phase 2B lightweight replay path)
+# ---------------------------------------------------------------------------
+
+
+def apply_certs_from_block_body(
+    state: DelegationState,
+    block_body: Any,
+    current_epoch: int,
+) -> DelegationState:
+    """Apply certs from raw CBOR block body without full decode.
+
+    Lightweight, replay-optimised path: scans ``block_body`` for the
+    per-tx certificate field (key ``4``), dispatches per cert tag, and
+    mutates ``state`` in place.
+
+    Expected block-body shape::
+
+        [header_or_None, [{4: [cert, ...]}, ...], ...]
+
+    Each cert is a CBOR array ``[tag, ...tag-specific fields...]`` with
+    the following dispatch table (Shelley + Conway):
+
+    ============ =================================== ====================
+    tag          Cert type                           Dispatcher
+    ============ =================================== ====================
+    0            StakeRegistration                   ``_apply_raw_shelley_cert``
+    1            StakeDeregistration                 ``_apply_raw_shelley_cert``
+    2            StakeDelegation                     ``_apply_raw_shelley_cert``
+    3            PoolRegistration                    ``_apply_raw_shelley_cert``
+    4            PoolRetirement                      ``_apply_raw_shelley_cert``
+    7            Conway RegCert                      ``_apply_raw_conway_cert``
+    8            Conway UnregCert                    ``_apply_raw_conway_cert``
+    11           Conway StakeRegDelegCert            ``_apply_raw_conway_cert``
+    ============ =================================== ====================
+
+    Any cert with an unrecognised tag or malformed structure is silently
+    skipped (lenient — matches ``apply_block_certs`` policy for already-
+    validated upstream blocks).
+
+    Args:
+        state: Current delegation state. Mutated in place.
+        block_body: Raw block body array from ``cbor2.loads``.
+        current_epoch: Current epoch (for pool-retirement validation).
+
+    Returns:
+        The same ``DelegationState`` instance, mutated.
+    """
+    if not isinstance(block_body, (list, tuple)) or len(block_body) < 2:
+        return state
+
+    tx_array = block_body[1]
+    if not isinstance(tx_array, (list, tuple)):
+        return state
+
+    for tx_entry in tx_array:
+        if not isinstance(tx_entry, dict):
+            continue
+        certs_list = tx_entry.get(4)
+        if not certs_list:
+            continue
+
+        for cert in certs_list:
+            if not isinstance(cert, (list, tuple)) or not cert:
+                continue
+            tag = cert[0]
+            try:
+                if tag in (0, 1, 2, 3, 4):
+                    state = _apply_raw_shelley_cert(state, cert, current_epoch)
+                elif tag in (7, 8, 11):
+                    state = _apply_raw_conway_cert(state, cert, current_epoch)
+                else:
+                    # Unknown / unhandled tag (e.g. governance certs 9, 10,
+                    # 12-18). Phase 2B does not track these.
+                    continue
+            except Exception as exc:
+                logger.debug(
+                    "apply_certs_from_block_body: cert tag=%s error: %s",
+                    tag, exc,
+                )
+
+    return state
+
+
+def _apply_raw_shelley_cert(
+    state: DelegationState,
+    raw_cert: list | tuple,
+    current_epoch: int,
+) -> DelegationState:
+    """Apply a raw CBOR Shelley cert (tag 0-4) to delegation state.
+
+    Mirrors ``_apply_cert_lenient`` but works on raw CBOR arrays instead of
+    pycardano structured certs.
+
+    Raw cert structures (CBOR)::
+
+        [0, [_, cred_hash]]                  -- StakeRegistration
+        [1, [_, cred_hash]]                  -- StakeDeregistration
+        [2, [_, cred_hash], pool_id]         -- StakeDelegation
+        [3, pool_params]                     -- PoolRegistration (skipped)
+        [4, pool_id, epoch]                  -- PoolRetirement
+
+    PoolRegistration (tag 3) is skipped because pool_params is a complex
+    nested structure that benefits from pycardano reconstruction.
+    Callers using ``apply_block_certs`` (the typed path) handle pool
+    registrations correctly.
+    """
+    tag = raw_cert[0]
+
+    if tag == 0:  # StakeRegistration
+        if len(raw_cert) >= 2 and isinstance(raw_cert[1], (list, tuple)):
+            cred_bytes = raw_cert[1][1] if len(raw_cert[1]) >= 2 else None
+            if isinstance(cred_bytes, (bytes, bytearray)):
+                cred_hash = bytes(cred_bytes)
+                if cred_hash not in state.rewards:
+                    state.rewards[cred_hash] = 0
+
+    elif tag == 1:  # StakeDeregistration
+        if len(raw_cert) >= 2 and isinstance(raw_cert[1], (list, tuple)):
+            cred_bytes = raw_cert[1][1] if len(raw_cert[1]) >= 2 else None
+            if isinstance(cred_bytes, (bytes, bytearray)):
+                cred_hash = bytes(cred_bytes)
+                state.rewards.pop(cred_hash, None)
+                state.delegations.pop(cred_hash, None)
+
+    elif tag == 2:  # StakeDelegation
+        if len(raw_cert) >= 3 and isinstance(raw_cert[1], (list, tuple)):
+            cred_bytes = raw_cert[1][1] if len(raw_cert[1]) >= 2 else None
+            pool_bytes = raw_cert[2]
+            if isinstance(cred_bytes, (bytes, bytearray)) and isinstance(
+                pool_bytes, (bytes, bytearray)
+            ):
+                cred_hash = bytes(cred_bytes)
+                pool_hash = bytes(pool_bytes)
+                if cred_hash not in state.rewards:
+                    state.rewards[cred_hash] = 0
+                state.delegations[cred_hash] = pool_hash
+
+    elif tag == 3:  # PoolRegistration
+        # Skipped — pool_params reconstruction is non-trivial. Callers
+        # using the typed path (apply_block_certs) handle these.
+        pass
+
+    elif tag == 4:  # PoolRetirement
+        if len(raw_cert) >= 3:
+            pool_bytes = raw_cert[1]
+            epoch = raw_cert[2]
+            if isinstance(pool_bytes, (bytes, bytearray)) and isinstance(epoch, int):
+                state.retiring[bytes(pool_bytes)] = epoch
+
+    return state
+
+
+def _apply_raw_conway_cert(
+    state: DelegationState,
+    raw_cert: list | tuple,
+    current_epoch: int,
+) -> DelegationState:
+    """Apply a raw CBOR Conway cert (tag 7, 8, 11) to delegation state.
+
+    Conway cert structures (CBOR)::
+
+        [7,  [_, cred_hash], deposit]              -- RegCert
+        [8,  [_, cred_hash], deposit]              -- UnregCert (refund)
+        [11, [_, cred_hash], pool_id, deposit]     -- StakeRegDelegCert
+
+    Tag 7 (RegCert) registers a credential. Tag 8 (UnregCert)
+    deregisters and queues the deposit refund in ``pending_rewards``.
+    Tag 11 (StakeRegDelegCert) registers + delegates in one cert.
+
+    Spec ref: Conway CDDL, ``certificate`` group; Conway ledger spec
+    Sections 5-6 (delegation + governance).
+    Haskell ref: ``Cardano.Ledger.Conway.TxCert``,
+        ``Cardano.Ledger.Conway.Rules.ConwayDeleg``.
+    """
+    tag = raw_cert[0]
+
+    if tag == 7:  # RegCert: register with deposit
+        if len(raw_cert) >= 2 and isinstance(raw_cert[1], (list, tuple)):
+            cred_bytes = raw_cert[1][1] if len(raw_cert[1]) >= 2 else None
+            if isinstance(cred_bytes, (bytes, bytearray)):
+                cred_hash = bytes(cred_bytes)
+                if cred_hash not in state.rewards:
+                    state.rewards[cred_hash] = 0
+
+    elif tag == 8:  # UnregCert: deregister + queue refund
+        if len(raw_cert) >= 2 and isinstance(raw_cert[1], (list, tuple)):
+            cred_bytes = raw_cert[1][1] if len(raw_cert[1]) >= 2 else None
+            deposit = raw_cert[2] if len(raw_cert) >= 3 else 0
+            if isinstance(cred_bytes, (bytes, bytearray)):
+                cred_hash = bytes(cred_bytes)
+                state.rewards.pop(cred_hash, None)
+                state.delegations.pop(cred_hash, None)
+                # Queue the deposit refund so the next epoch boundary
+                # credits it to the (possibly re-registered) credential.
+                if isinstance(deposit, int) and deposit > 0:
+                    state.pending_rewards[cred_hash] = (
+                        state.pending_rewards.get(cred_hash, 0) + deposit
+                    )
+
+    elif tag == 11:  # StakeRegDelegCert: register + delegate
+        if len(raw_cert) >= 3 and isinstance(raw_cert[1], (list, tuple)):
+            cred_bytes = raw_cert[1][1] if len(raw_cert[1]) >= 2 else None
+            pool_bytes = raw_cert[2]
+            if isinstance(cred_bytes, (bytes, bytearray)) and isinstance(
+                pool_bytes, (bytes, bytearray)
+            ):
+                cred_hash = bytes(cred_bytes)
+                pool_hash = bytes(pool_bytes)
+                if cred_hash not in state.rewards:
+                    state.rewards[cred_hash] = 0
+                state.delegations[cred_hash] = pool_hash
+
+    return state
+
+
+def diff_states(
+    state_before: DelegationState,
+    state_after: DelegationState,
+) -> DelegationStateDelta:
+    """Compute the delta between two delegation states for journaling.
+
+    Compares ``delegations``, ``rewards``, ``pools``, and ``future_pools``
+    maps to produce a :class:`DelegationStateDelta` that captures what
+    changed. This delta is journaled so ``unwind_journal`` can reverse
+    it on rollback.
+
+    Args:
+        state_before: The state before applying block certs.
+        state_after: The state after applying block certs.
+
+    Returns:
+        ``DelegationStateDelta`` with added/removed entries populated.
+    """
+    added_delegations: dict[bytes, bytes] = {}
+    removed_delegations: dict[bytes, bytes] = {}
+    reward_changes: dict[bytes, int] = {}
+    added_pools: dict[bytes, object] = {}
+    removed_pools: dict[bytes, object] = {}
+    future_pool_writes: dict[bytes, object] = {}
+
+    # Delegations: find added, removed, and re-assigned.
+    for cred, pool in state_after.delegations.items():
+        if cred not in state_before.delegations:
+            added_delegations[cred] = pool
+        elif state_before.delegations[cred] != pool:
+            removed_delegations[cred] = state_before.delegations[cred]
+            added_delegations[cred] = pool
+
+    for cred, pool in state_before.delegations.items():
+        if cred not in state_after.delegations:
+            removed_delegations[cred] = pool
+
+    # Rewards: compute signed deltas.
+    for cred in set(state_before.rewards.keys()) | set(state_after.rewards.keys()):
+        before = state_before.rewards.get(cred, 0)
+        after = state_after.rewards.get(cred, 0)
+        delta = after - before
+        if delta != 0:
+            reward_changes[cred] = delta
+
+    # Pools: find added and removed.
+    for pool_id, params in state_after.pools.items():
+        if pool_id not in state_before.pools:
+            added_pools[pool_id] = params
+
+    for pool_id, params in state_before.pools.items():
+        if pool_id not in state_after.pools:
+            removed_pools[pool_id] = params
+
+    # future_pools: track new entries (re-registrations pending boundary).
+    before_future = getattr(state_before, "future_pools", {}) or {}
+    after_future = getattr(state_after, "future_pools", {}) or {}
+    for pool_id, params in after_future.items():
+        if pool_id not in before_future:
+            future_pool_writes[pool_id] = params
+
+    return DelegationStateDelta(
+        added_delegations=added_delegations,
+        removed_delegations=removed_delegations,
+        reward_changes=reward_changes,
+        added_pools=added_pools,
+        removed_pools=removed_pools,
+        future_pool_writes=future_pool_writes,
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,25 @@
+.git/
+.github/
+.venv/
+.worktrees/
+.claude/
+.hypothesis/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+site/
+data/
+snapshots/
+
+# Runtime artifacts from preview-sync and other infra runs
+infra/preview-sync/results/
+infra/preview-sync/config/preview/*.json
+infra/devnet/data/
+infra/**/db/
+infra/**/logs/
+
+# Stray docs
+*.docx
+*.pdf

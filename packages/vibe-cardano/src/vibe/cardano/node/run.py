@@ -149,6 +149,13 @@ def _run_receive_thread(
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
+    # Phase 2B: expose this loop on node_kernel so the forge thread
+    # can ``loop.call_soon_threadsafe`` post-adoption apply onto the
+    # same asyncio loop where peer-block apply already runs. This
+    # preserves the single-writer invariant and chain-order journal
+    # appends.
+    node_kernel._receive_loop = loop
+
     async def _main() -> None:
         # Asyncio shutdown event for this thread's tasks
         async_shutdown = asyncio.Event()
@@ -392,6 +399,12 @@ async def _async_init(config: NodeConfig) -> dict:
                     snapshot_dir=config.mithril_snapshot_path,
                     immutable_db=immutable_db,
                     ledger_db=ledger_db,
+                    marker_path=(
+                        config.db_path / "mithril_anchor.json"
+                        if config.db_path is not None
+                        else None
+                    ),
+                    epoch_length=config.epoch_length,
                 )
                 chain_db.set_immutable_tip(tip_slot, tip_hash)
                 logger.info(
@@ -403,7 +416,10 @@ async def _async_init(config: NodeConfig) -> dict:
 
         # --- Always bootstrap nonce, params, stake, delegation ---
         try:
-            from vibe.cardano.sync.mithril import bootstrap_praos_nonce
+            from vibe.cardano.sync.mithril import (
+                bootstrap_praos_nonce,
+                bootstrap_praos_nonce_from_immutabledb,
+            )
 
             _nonce_seed = (
                 config.genesis_hash
@@ -411,13 +427,30 @@ async def _async_init(config: NodeConfig) -> dict:
                     config.network_magic.to_bytes(4, "big"), digest_size=32,
                 ).digest()
             )
-            _mithril_praos_state = bootstrap_praos_nonce(
-                immutable_dir=config.mithril_snapshot_path / "immutable",
-                genesis_hash=_nonce_seed,
-                epoch_length=config.epoch_length,
-                security_param=config.security_param,
-                active_slot_coeff=config.active_slot_coeff,
+            # Prefer walking OUR ImmutableDB (chunks/, primary/, secondary/
+            # subdirs with .dat/.idx extensions, written by
+            # import_mithril_snapshot). Fall back to the Haskell archive
+            # format (*.chunk + *.primary + *.secondary co-located) only
+            # when the directory layout matches that older shape.
+            _legacy_chunks = list(
+                (config.mithril_snapshot_path / "immutable").glob("*.chunk")
             )
+            if _legacy_chunks:
+                _mithril_praos_state = bootstrap_praos_nonce(
+                    immutable_dir=config.mithril_snapshot_path / "immutable",
+                    genesis_hash=_nonce_seed,
+                    epoch_length=config.epoch_length,
+                    security_param=config.security_param,
+                    active_slot_coeff=config.active_slot_coeff,
+                )
+            else:
+                _mithril_praos_state = await bootstrap_praos_nonce_from_immutabledb(
+                    immutable_db=immutable_db,
+                    genesis_hash=_nonce_seed,
+                    epoch_length=config.epoch_length,
+                    security_param=config.security_param,
+                    active_slot_coeff=config.active_slot_coeff,
+                )
 
             if config.protocol_params:
                 from vibe.cardano.sync.mithril import bootstrap_protocol_params
@@ -487,24 +520,69 @@ async def _async_init(config: NodeConfig) -> dict:
         config.security_param,
         config.active_slot_coeff,
     )
-    # Try to restore persisted praos state from disk (survives restarts).
-    # This is preferred over Mithril re-derivation because it has the
-    # correct nonce evolved through ALL blocks, including those now in
-    # the immutable DB that we can't easily replay.
-    _saved_praos_path = db_path / "praos_state.json"
-    if _saved_praos_path.exists():
+    # B-2 Step 4: oracle retirement.
+    #
+    # Before B-2 we restored the per-epoch nonce from praos_state.json (a
+    # Koios-anchored oracle snapshot). After Step 3 (cbor2pure race fix) and
+    # Step 5 (2k checkpoint retention) the ImmutableDB bootstrap is
+    # deterministic and self-sufficient, so the oracle branch is removed.
+    #
+    # Migration: if the legacy praos_state.json file is still present from a
+    # previous deployment, log a loud WARNING and IGNORE it. The deterministic
+    # bootstrap below will recompute the nonce. A fresh praos_state.cache.json
+    # (v3 format) is written by ChainDB on the next checkpoint after boot.
+    from vibe.cardano.consensus.praos_state import PraosState
+    _legacy_oracle_path = db_path / PraosState.LEGACY_FILENAME
+    if _legacy_oracle_path.exists():
+        logger.warning(
+            "Pre-Step-4 oracle file detected at %s — safe to delete; "
+            "bootstrap is now self-sufficient. Ignoring.",
+            _legacy_oracle_path,
+        )
+
+    # Try to restore the deterministic cache (praos_state.cache.json). This is
+    # written by ChainDB after every block — a node that was cleanly running
+    # B-2 code before a restart can short-circuit the ImmutableDB replay by
+    # picking up where it left off. If the file is missing or older than the
+    # current PERSIST_VERSION, fall through to the Mithril bootstrap.
+    _cache_path = db_path / PraosState.PERSIST_FILENAME
+    if _cache_path.exists():
         try:
-            from vibe.cardano.consensus.praos_state import PraosState
-            _saved_praos = PraosState.load(_saved_praos_path)
-            chain_db._ledger_seq._anchor_state = _saved_praos
-            chain_db._ledger_seq._checkpoints.clear()
-            chain_db.praos_nonce_tvar._write(_saved_praos.epoch_nonce)
-            logger.info(
-                "Praos state restored from disk: epoch=%d nonce=%s",
-                _saved_praos.current_epoch,
-                _saved_praos.epoch_nonce.hex()[:16],
+            _cached_praos = PraosState.load(_cache_path)
+            if _cached_praos is None:
+                # Older version — discard and re-bootstrap.
+                logger.warning(
+                    "Discarding stale %s (older PERSIST_VERSION); will "
+                    "re-bootstrap from ImmutableDB",
+                    PraosState.PERSIST_FILENAME,
+                )
+                try:
+                    _cache_path.unlink()
+                except OSError:
+                    pass
+            else:
+                chain_db._ledger_seq._anchor_state = _cached_praos
+                chain_db._ledger_seq._checkpoints.clear()
+                chain_db.praos_nonce_tvar._write(_cached_praos.epoch_nonce)
+                logger.info(
+                    "Praos nonce restored: epoch_nonce=%s "
+                    "(loaded from %s, epoch=%d, window=%s)",
+                    _cached_praos.epoch_nonce.hex(),
+                    PraosState.PERSIST_FILENAME,
+                    _cached_praos.current_epoch,
+                    _cached_praos.randomness_stabilisation_window,
+                )
+                _mithril_praos_state = None  # skip Mithril bootstrap
+        except ValueError as exc:
+            # Structural corruption — discard and re-bootstrap.
+            logger.warning(
+                "Discarding corrupt %s (%s); will re-bootstrap from ImmutableDB",
+                PraosState.PERSIST_FILENAME, exc,
             )
-            _mithril_praos_state = None  # skip Mithril bootstrap
+            try:
+                _cache_path.unlink()
+            except OSError:
+                pass
         except Exception as exc:
             logger.warning("Failed to restore praos state: %s", exc)
 
@@ -514,9 +592,11 @@ async def _async_init(config: NodeConfig) -> dict:
         chain_db._ledger_seq._checkpoints.clear()
         chain_db.praos_nonce_tvar._write(_mithril_praos_state.epoch_nonce)
         logger.info(
-            "Nonce bootstrapped from Mithril: epoch=%d nonce=%s",
+            "Praos nonce recomputed: epoch_nonce=%s "
+            "(bootstrapped from Mithril, epoch=%d, window=%s)",
+            _mithril_praos_state.epoch_nonce.hex(),
             _mithril_praos_state.current_epoch,
-            _mithril_praos_state.epoch_nonce.hex()[:16],
+            _mithril_praos_state.randomness_stabilisation_window,
         )
         # Replay volatile chain fragment through ledger_seq to evolve nonce
         # through each block's VRF output. Without this, restarts skip the
@@ -595,35 +675,41 @@ async def _async_init(config: NodeConfig) -> dict:
                 )
     node_kernel.init_nonce(chain_db=chain_db)
     if _mithril_delegations:
-        # Seed the full delegation state so epoch boundary recomputation works.
-        deleg_map, rewards_map, pool_ids, cred_stakes = _mithril_delegations
+        # Seed the full delegation state so SNAP rotation works.
+        deleg_map, rewards_map, pool_ids, cred_stakes, pool_params = _mithril_delegations
         for cred, pool in deleg_map.items():
             node_kernel._delegation_state.delegations[cred] = pool
-        # Note: we don't seed rewards into delegation_state because
-        # cred_stakes already includes rewards + UTxO balances.
-        # compute_pool_stake_distribution adds utxo_stakes + rewards,
-        # so seeding rewards would double-count them.
-        for pid in pool_ids:
+        for pid, params in pool_params.items():
+            # Phase 2B / VNODE-416: seed real PoolParams so build_pool_info_map
+            # can read vrf_keyhash. Empty-dict seeding silently produced
+            # PoolInfo.vrf_vk == b"" and broke inbound header validation for
+            # every Mithril-seeded pool.
             if pid not in node_kernel._delegation_state.pools:
-                node_kernel._delegation_state.pools[pid] = {}
-        # Store per-credential total stakes for recomputation.
-        # These include both rewards and UTxO balances from the snapshot.
+                node_kernel._delegation_state.pools[pid] = params
         node_kernel._cred_stakes = cred_stakes
         logger.info(
-            "Delegation state from Mithril: %d delegations, %d rewards, %d pools, %d cred_stakes",
-            len(deleg_map), len(rewards_map), len(pool_ids), len(cred_stakes),
+            "Delegation state from Mithril: %d delegations, %d rewards, %d pools, %d cred_stakes, %d pool_params",
+            len(deleg_map), len(rewards_map), len(pool_ids), len(cred_stakes), len(pool_params),
         )
+
+    # Phase 2B: seed mark=set=go=<Mithril snapshot> through the
+    # SnapShots ring. Until rotate_snapshots fires on 2 real epoch
+    # boundaries, NodeKernel.is_forge_ready returns False (interlock).
     if _mithril_stake_dist:
-        node_kernel.update_stake_distribution(
-            {}, pool_stakes_direct=_mithril_stake_dist,
+        total_stake = sum(_mithril_stake_dist.values())
+        node_kernel.bootstrap_snapshots_from_mithril(
+            pool_stakes_direct=_mithril_stake_dist,
+            total_stake=total_stake,
         )
         logger.info(
-            "Stake distribution from Mithril: %d pools",
-            len(_mithril_stake_dist),
+            "Phase 2B snapshot ring seeded from Mithril: %d pools, total=%d",
+            len(_mithril_stake_dist), total_stake,
         )
     elif config.initial_pool_stakes:
-        node_kernel.update_stake_distribution(
-            {}, pool_stakes_direct=config.initial_pool_stakes,
+        total_stake = sum(config.initial_pool_stakes.values())
+        node_kernel.bootstrap_snapshots_from_mithril(
+            pool_stakes_direct=dict(config.initial_pool_stakes),
+            total_stake=total_stake,
         )
     _final_params = _mithril_protocol_params if _mithril_protocol_params else config.protocol_params
     if _final_params:
@@ -705,6 +791,76 @@ def run_node(config: NodeConfig) -> None:
     slot_config = components["slot_config"]
     slot_clock = components["slot_clock"]
     ledger_db = components["ledger_db"]
+
+    # Phase 1.5 (VNODE-416 Phase 2B): foreground Tier 1 cred_stakes
+    # replay. MUST complete before chain_db's selection runner or any
+    # peer/forge thread starts -- those become additional writers and
+    # would violate the single-writer invariant on
+    # _cred_stakes / _delegation_state / _snapshots.
+    #
+    # On a fresh data dir with a Mithril snapshot, this replays from
+    # the Mithril anchor slot to the current immutable tip and rebuilds
+    # LedgerDB via bulk_load_from_replay (one pa.table, not per-block
+    # concat).
+    #
+    # On a hot restart (replay_complete=True in the checkpoint file),
+    # this is a near no-op.
+    # Anchor strategy (VNODE-416 Step 0): replay walks from the Mithril
+    # anchor slot (the snapshot's tip at import time) forward to the
+    # current immutable DB tip. Walking 0..tip on top of Mithril-seeded
+    # _cred_stakes would double-count every output landed before the
+    # snapshot, so we MUST start from the recorded anchor. The marker file
+    # is written by import_mithril_snapshot on a fresh boot; on subsequent
+    # boots it persists and tells us where Mithril stopped sealing.
+    #
+    # If the marker is missing (no Mithril import on this data dir), we
+    # fall back to anchor == tip — replay becomes a no-op and we trust
+    # the inline path's per-block UTxO mutation to advance _cred_stakes.
+    # That fallback is the documented genesis/non-Mithril path.
+    replay_succeeded = False
+    try:
+        from vibe.cardano.sync.mithril import read_mithril_anchor
+        from vibe.cardano.sync.replay import replay_cred_stakes
+        immutable_db = chain_db.immutable_db
+        tip_slot = getattr(immutable_db, "_tip_slot", None) or 0
+        anchor_marker = (
+            read_mithril_anchor(config.db_path / "mithril_anchor.json")
+            if config.db_path is not None
+            else None
+        )
+        anchor_slot = anchor_marker["anchor_slot"] if anchor_marker else tip_slot
+        if config.db_path is not None and tip_slot > 0 and anchor_slot < tip_slot:
+            checkpoint_path = config.db_path / "replay.checkpoint.json"
+            asyncio.run(
+                replay_cred_stakes(
+                    immutable_db=immutable_db,
+                    node_kernel=node_kernel,
+                    ledger_db=ledger_db,
+                    anchor_slot=anchor_slot,
+                    tip_slot=tip_slot,
+                    epoch_length=config.epoch_length,
+                    checkpoint_path=checkpoint_path,
+                )
+            )
+        replay_succeeded = True
+    except Exception as exc:
+        logger.warning(
+            "Phase 2B replay failed: %s -- "
+            "forge interlock will remain gated (replay_complete=False).",
+            exc,
+        )
+    if replay_succeeded:
+        node_kernel._replay_complete = True
+        logger.info(
+            "Phase 2B replay_complete=True; forge interlock now depends "
+            "only on 2 epoch boundaries crossing since bootstrap.",
+        )
+    else:
+        logger.error(
+            "Phase 2B replay did NOT complete; forge interlock remains "
+            "engaged. Forge will NOT arm until replay succeeds on a "
+            "subsequent boot.",
+        )
 
     # Phase 2: Threading
     block_received = threading.Event()

@@ -614,6 +614,62 @@ class ImmutableDB:
                     key = struct.pack(">Q", entry.slot) + entry.block_hash
                     yield key, block_data
 
+    def iter_from_blocking(self, start_key: bytes) -> list[tuple[bytes, bytes]]:
+        """Pre-collect all blocks from ``start_key`` forward, returning a list.
+
+        Synchronous, race-free version of :meth:`iter_from`.
+
+        **Why this exists (VNODE-416 Step 3)**: ``iter_from`` is an
+        async generator. Inside a busy event loop, awaiting the next
+        chunk yields control to other tasks. Those tasks call
+        ``cbor2pure.loads()`` on different blocks; cbor2pure carries
+        module-level state during decoding, and interleaved decodes
+        corrupt that state. The corruption manifests as decode errors
+        on blocks that decode fine in isolation. On a full preview
+        Mithril snapshot we observed roughly 4,985 of 4.3M blocks
+        skipped under the async path, with errors that did not
+        reproduce when the same blocks were re-decoded sequentially.
+
+        ``iter_from_blocking`` walks the same secondary-index path as
+        ``iter_from`` but is plain synchronous Python: no ``await``,
+        no task switching. The caller pre-collects every block before
+        decoding anything, eliminating the race entirely. Use this
+        for any phase where decode determinism matters (nonce
+        bootstrap, replay) — the live chain-sync path is unchanged.
+
+        Returns:
+            List of ``(key, cbor_bytes)`` tuples in slot order. The
+            key format is 8-byte big-endian slot + 32-byte hash.
+
+        Haskell reference:
+            Same as ``iter_from``: streamAfterKnownPoint.
+        """
+        if len(start_key) < 8:
+            return []
+
+        start_slot = struct.unpack(">Q", start_key[:8])[0]
+
+        if self._tip_slot is None:
+            return []
+
+        start_chunk = self._slot_to_chunk(start_slot)
+        end_chunk = self._slot_to_chunk(self._tip_slot)
+
+        results: list[tuple[bytes, bytes]] = []
+        for chunk_num in range(start_chunk, end_chunk + 1):
+            entries = self._read_secondary_entries(chunk_num)
+            for entry in entries:
+                if entry.slot < start_slot:
+                    continue
+                block_data = self._read_block(
+                    entry.chunk_number, entry.offset, entry.size,
+                )
+                if block_data is not None:
+                    key = struct.pack(">Q", entry.slot) + entry.block_hash
+                    results.append((key, block_data))
+
+        return results
+
     # -------------------------------------------------------------------
     # Iterator with explicit control
     # -------------------------------------------------------------------

@@ -122,6 +122,8 @@ class PeerManager:
         "_last_inline_epoch",
         "_last_sync_epoch",
         "_peer_registry",
+        "_inline_epoch_cursor",
+        "_shared_epoch_cursor",
     )
 
     def __init__(
@@ -159,6 +161,13 @@ class PeerManager:
         self.peer_tip_block_no_tvar: TVar = TVar(0)
         self._last_inline_epoch: int | None = None
         self._last_sync_epoch: int | None = None
+        # VNODE-416 Phase 2B: per-path epoch cursors for apply_adopted_block.
+        # The two cursors are typed distinctly (InlineEpochCursor /
+        # SharedEpochCursor) so a future refactor cannot accidentally
+        # collapse them into one.
+        from .ledger_updater import InlineEpochCursor, SharedEpochCursor
+        self._inline_epoch_cursor = InlineEpochCursor()
+        self._shared_epoch_cursor = SharedEpochCursor()
 
     @property
     def known_points(self) -> list[Any]:
@@ -914,12 +923,41 @@ class PeerManager:
         try:
             from vibe.cardano.serialization.block import (
                 Era,
-                decode_block_header_fast,
+                decode_block_header_from_array,
             )
 
-            # Fast path: decode only the header, skip body/witnesses/aux
-            era_tag, hdr, raw_block = decode_block_header_fast(block_cbor)
+            # Block-fetch wire format wraps the block in CBOR tag 24
+            # ("encoded CBOR"); inside is [era_int, block_body] HFC format
+            # or a CBORTag(era, block_body) self-tagged variant. Unwrap so
+            # we can pass the inner tagged bytes through to storage.
+            raw_wire = block_cbor
+            decoded = cbor2.loads(block_cbor)
+
+            if hasattr(decoded, "tag") and decoded.tag == 24:
+                inner = decoded.value
+                if isinstance(inner, bytes):
+                    raw_wire = inner
+                    decoded = cbor2.loads(inner)
+                else:
+                    decoded = inner
+
+            if (
+                isinstance(decoded, list)
+                and len(decoded) >= 2
+                and isinstance(decoded[0], int)
+            ):
+                era_tag = decoded[0]
+                block_body = decoded[1]
+            elif hasattr(decoded, "tag"):
+                era_tag = decoded.tag
+                block_body = decoded.value
+            else:
+                raise ValueError(f"Unexpected block format: {type(decoded)}")
+
             era = Era(era_tag)
+            raw_block = raw_wire
+
+            hdr = decode_block_header_from_array(block_body, era)
             slot = hdr.slot
             block_number = hdr.block_number
             prev_hash = hdr.prev_hash or b"\x00" * 32
@@ -947,27 +985,60 @@ class PeerManager:
 
             # Delegation cert tracking — only near tip (within 1000 blocks).
             # During bulk sync, certs are tracked by the shared processor path.
-            # Near tip, do a full decode to extract certs for stake distribution.
+            # VNODE-416 Phase 2B: route through ``apply_adopted_block`` so
+            # opcert_counters, journal append, and the SnapShots rotation
+            # all fire from the same single-writer entry point.
             peer_tip_bn = self.peer_tip_block_no_tvar.value
             near_tip = peer_tip_bn == 0 or block_number >= peer_tip_bn - 1000
-            if near_tip and self._node_kernel is not None:
+            if self._node_kernel is not None:
+                # Decode body once for both cert tracking and opcert
+                # extraction. ``apply_adopted_block`` accepts ``block_body``
+                # as the raw CBOR array (scanned for key-4 certs) and uses
+                # ``hdr`` via ``block_body[0]`` for opcert extraction.
+                inline_body_arr = None
                 try:
-                    decoded = cbor2.loads(raw_block)
-                    if isinstance(decoded, list) and len(decoded) >= 2:
-                        block_body = decoded[1] if isinstance(decoded[0], int) else decoded
-                    elif hasattr(decoded, "tag"):
-                        block_body = decoded.value
-                    else:
-                        block_body = None
+                    decoded2 = cbor2.loads(raw_block)
+                    if isinstance(decoded2, list) and len(decoded2) >= 2:
+                        inline_body_arr = decoded2[1] if isinstance(decoded2[0], int) else decoded2
+                    elif hasattr(decoded2, "tag"):
+                        inline_body_arr = decoded2.value
+                except Exception as exc:
+                    # Loud: a malformed block body should not be silently
+                    # swallowed here.  The shared path also sees this block
+                    # and will surface the error there.
+                    logger.warning(
+                        "Inline block-body decode failed at slot %d: %s",
+                        slot, exc,
+                    )
+                    inline_body_arr = None
 
-                    if block_body is not None:
-                        from vibe.cardano.ledger.delegation import apply_certs_from_block_body
-                        epoch = slot // self._config.epoch_length
-                        self._node_kernel._delegation_state = apply_certs_from_block_body(
-                            self._node_kernel._delegation_state, block_body, epoch,
-                        )
+                from .ledger_updater import apply_adopted_block
+                try:
+                    await apply_adopted_block(
+                        node_kernel=self._node_kernel,
+                        ledger_db=(
+                            self._chain_db.ledger_db if self._chain_db else None
+                        ),
+                        block_body=inline_body_arr,
+                        slot=slot,
+                        epoch_cursor=self._inline_epoch_cursor,
+                        epoch_length=self._config.epoch_length,
+                        body=None,  # producer path does not full-decode txs
+                        track_certs=near_tip,
+                        near_tip=near_tip,
+                        rollback_depth=(
+                            result.rollback_depth if chain_db is not None else 0
+                        ),
+                        path_label="inline",
+                    )
                 except Exception:
-                    pass
+                    # Single-writer assert / unwind errors must surface --
+                    # use exc_info so we don't lose the stack.
+                    logger.error(
+                        "apply_adopted_block (inline) failed at slot %d",
+                        slot, exc_info=True,
+                    )
+                    raise
 
             # Detect epoch boundary. The stake distribution from nesPd
             # is authoritative and doesn't need recomputation — it already
@@ -1111,103 +1182,10 @@ class PeerManager:
                             )
                             continue
 
-                # Apply ledger state (UTxO mutations)
-                if body and chain_db is not None and chain_db.ledger_db is not None:
-                    consumed: list[bytes] = []
-                    created: list[tuple[bytes, dict]] = []
-                    for tx in body.transactions:
-                        if not tx.valid:
-                            continue
-                        tb = tx.body
-                        inputs = getattr(tb, "inputs", None)
-                        if inputs:
-                            for inp in inputs:
-                                tx_id = getattr(inp, "transaction_id", None)
-                                tx_idx = getattr(inp, "index", None)
-                                if tx_id is not None and tx_idx is not None:
-                                    payload = getattr(tx_id, "payload", tx_id)
-                                    if isinstance(payload, bytes) and len(payload) == 32:
-                                        key = payload + tx_idx.to_bytes(2, "big")
-                                        consumed.append(key)
-                        outputs = getattr(tb, "outputs", None)
-                        if outputs:
-                            for idx, out in enumerate(outputs):
-                                key = tx.tx_hash + idx.to_bytes(2, "big")
-                                addr = str(getattr(out, "address", ""))
-                                amount = getattr(out, "amount", 0)
-                                if isinstance(amount, int):
-                                    value = amount
-                                else:
-                                    value = getattr(amount, "coin", 0) or 0
-                                datum_hash = getattr(out, "datum_hash", b"") or b""
-                                if hasattr(datum_hash, "payload"):
-                                    datum_hash = datum_hash.payload
-                                created.append(
-                                    (
-                                        key,
-                                        {
-                                            "tx_hash": tx.tx_hash,
-                                            "tx_index": idx,
-                                            "address": addr,
-                                            "value": int(value),
-                                            "datum_hash": (
-                                                datum_hash
-                                                if isinstance(datum_hash, bytes)
-                                                else b""
-                                            ),
-                                        },
-                                    )
-                                )
-                    if consumed or created:
-                        try:
-                            chain_db.ledger_db.apply_block(
-                                consumed, created, block_slot=slot,
-                            )
-                        except Exception as exc:
-                            logger.warning(
-                                "Ledger apply error at slot %d: %s", slot, exc,
-                            )
-
-                # Apply delegation certificates for stake distribution.
-                # Lightweight scan of raw tx body maps for key 4 (certs),
-                # no full body decode needed.
-                if self._node_kernel is not None:
-                    try:
-                        from vibe.cardano.ledger.delegation import apply_certs_from_block_body
-                        epoch = slot // self._config.epoch_length
-                        self._node_kernel._delegation_state = apply_certs_from_block_body(
-                            self._node_kernel._delegation_state, block_body, epoch,
-                        )
-                    except Exception as exc:
-                        logger.debug(
-                            "Delegation cert error at slot %d: %s", slot, exc,
-                        )
-
-                # Detect epoch boundary and recompute stake distribution.
-                # Haskell uses nesPd = ssStakeMarkPoolDistr from the NEWEPOCH
-                # rule. We approximate by recomputing from delegation state
-                # + UTxO at each epoch transition.
-                epoch = slot // self._config.epoch_length
-                if self._last_sync_epoch is None:
-                    self._last_sync_epoch = epoch
-                if epoch > self._last_sync_epoch:
-                    self._last_sync_epoch = epoch
-                    if self._node_kernel is not None:
-                        utxo_stakes = {}
-                        if chain_db is not None and chain_db.ledger_db is not None:
-                            try:
-                                utxo_stakes = chain_db.ledger_db.get_stake_by_address()
-                            except Exception:
-                                pass
-                        if utxo_stakes:
-                            # Full UTxO data available from LedgerDB — proper recompute
-                            self._node_kernel.update_stake_distribution(utxo_stakes)
-                            logger.info(
-                                "Epoch %d: stake distribution recomputed (%d pools)",
-                                epoch, len(self._node_kernel.stake_distribution),
-                            )
-
-                # Store in ChainDB (chain selection handles out-of-order)
+                # Store in ChainDB FIRST so apply_adopted_block sees
+                # rollback_depth from the chain selection result (VNODE-416
+                # Phase 2A Delta-D ordering).
+                result = None
                 if chain_db is not None:
                     header_cbor_wrapped = [
                         max(0, era_tag - 1) if era_tag >= 2 else 0,
@@ -1226,6 +1204,39 @@ class PeerManager:
 
                     if result.adopted and self._block_received_event is not None:
                         self._block_received_event.set()
+
+                # VNODE-416 Phase 2B: route UTxO / cert / opcert / snapshot
+                # bookkeeping through the unified apply path.  This replaces
+                # the previously-silent manual ``apply_block`` +
+                # ``apply_certs_from_block_body`` + epoch-boundary recompute
+                # block.  Exceptions surface (loud) so any single-writer or
+                # journal error is observable.
+                if self._node_kernel is not None:
+                    from .ledger_updater import apply_adopted_block
+                    try:
+                        await apply_adopted_block(
+                            node_kernel=self._node_kernel,
+                            ledger_db=(
+                                chain_db.ledger_db if chain_db is not None else None
+                            ),
+                            block_body=block_body,
+                            slot=slot,
+                            epoch_cursor=self._shared_epoch_cursor,
+                            epoch_length=self._config.epoch_length,
+                            body=body,
+                            track_certs=True,
+                            near_tip=near_tip,
+                            rollback_depth=(
+                                result.rollback_depth if result is not None else 0
+                            ),
+                            path_label="shared",
+                        )
+                    except Exception:
+                        logger.error(
+                            "apply_adopted_block (shared) failed at slot %d",
+                            slot, exc_info=True,
+                        )
+                        raise
 
                 _blocks_stored += 1
                 tx_count = (

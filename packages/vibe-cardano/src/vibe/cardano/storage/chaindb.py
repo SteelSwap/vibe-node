@@ -39,7 +39,7 @@ from typing import Any
 
 from .immutable import ImmutableDB
 from .ledger import LedgerDB
-from .ledger_seq import LedgerSeq
+from .ledger_seq import LedgerSeq, compute_retention_window
 from .volatile import BlockInfo, VolatileDB
 
 __all__ = [
@@ -238,17 +238,26 @@ class ChainDB:
             security_param=security_param,
             active_slot_coeff=active_slot_coeff,
         )
+        # B-2 Step 5: size the LedgerSeq retention window at ``2 * k`` so a
+        # warm boot followed by a fork-switch rollback can still find an
+        # intersection checkpoint and recompute the nonce, even when the
+        # fork extends back close to ``k`` blocks. Without this, rollback
+        # recompute requires a Mithril re-sync (see chaindb._process_block
+        # error log).
+        retention = compute_retention_window(self._k)
         self._ledger_seq = LedgerSeq(
             anchor_state=initial_state,
             anchor_hash=genesis_hash,
-            max_rollback=self._k,
+            max_rollback=retention,
         )
         self.praos_nonce_tvar._write(initial_state.epoch_nonce)
         logger.info(
-            "ChainDB: praos state initialised (epoch_nonce=%s, epoch_length=%d, k=%d)",
+            "ChainDB: praos state initialised "
+            "(epoch_nonce=%s, epoch_length=%d, k=%d, retention=%d)",
             initial_state.epoch_nonce.hex(),
             epoch_length,
             security_param,
+            retention,
         )
 
     def _walk_chain(
@@ -436,6 +445,13 @@ class ChainDB:
             len(chain),
             len(self.volatile_db._successors.get(anchor_hash, [])),
         )
+        # ImmutableDB doesn't track block_number; derive it from the first
+        # block on the volatile chain — anchor block_number = chain[0] - 1.
+        # Without this fix, _immutable_tip_block_number stays at -1 and
+        # _maybe_advance_immutable looks for block #0 in volatile_db
+        # forever, so promotion is silently stuck since startup.
+        if chain:
+            anchor_block_number = chain[0].block_number - 1
         candidates = [chain] if chain else []
 
         if not candidates:
@@ -778,22 +794,55 @@ class ChainDB:
                 rolled = self._ledger_seq.rollback_to_hash(intersection_hash)
                 if rolled is not None:
                     new_blocks = self._walk_chain(intersection_hash, candidate_hash)
-                    missing_vrf = sum(1 for _, _, _, v in new_blocks if not v)
+                    missing_vrf = [
+                        h for _, h, _, v in new_blocks if not v
+                    ]
                     if missing_vrf:
-                        logger.warning(
-                            "LedgerSeq fork switch: %d/%d blocks missing VRF output",
-                            missing_vrf, len(new_blocks),
+                        # Fork-switch replay needs VRF outputs for every
+                        # traversed block. Substituting zeros silently
+                        # corrupts the candidate_nonce and bakes the
+                        # corruption into praos_state.cache.json — Blake2b is
+                        # one-way, so it cannot be undone. ABORT instead.
+                        logger.error(
+                            "LedgerSeq fork switch ABORTED: %d/%d blocks missing "
+                            "VRF output (first: %s). Refusing to corrupt nonce "
+                            "with zero-VRF substitution.",
+                            len(missing_vrf), len(new_blocks),
+                            missing_vrf[0].hex()[:16],
                         )
-                    for blk_slot, blk_hash, blk_prev, blk_vrf in new_blocks:
-                        rolled = rolled.extend(
-                            slot=blk_slot, block_hash=blk_hash,
-                            prev_hash=blk_prev,
-                            vrf_output=blk_vrf or b"\x00" * 64,
-                        )
-                    self._ledger_seq = rolled
+                        # Leave _ledger_seq unchanged. The tip TVar will
+                        # still advance below, but the nonce will be stale
+                        # rather than poisoned. A re-sync from Mithril is
+                        # required to recover.
+                    else:
+                        for blk_slot, blk_hash, blk_prev, blk_vrf in new_blocks:
+                            rolled = rolled.extend(
+                                slot=blk_slot, block_hash=blk_hash,
+                                prev_hash=blk_prev,
+                                vrf_output=blk_vrf,
+                            )
+                        self._ledger_seq = rolled
                 else:
+                    # B-2 Step 5: rollback intersection lies outside the
+                    # retained checkpoint window. With ``2k`` retention this
+                    # should be exceedingly rare; surface a structured
+                    # WARNING so operators can spot pathological forks
+                    # without code changes.
                     logger.warning(
-                        "LedgerSeq: no checkpoint at intersection %s (seq len=%d)",
+                        "LedgerSeq.RollbackOverflow: intersection=%s "
+                        "rollback_depth=%d seq_len=%d retention=%d k=%d "
+                        "tip=%s — fork exceeds retained checkpoint window.",
+                        intersection_hash.hex()[:16],
+                        rollback_depth,
+                        self._ledger_seq.length(),
+                        self._ledger_seq.retention_window,
+                        self._k,
+                        self._ledger_seq.tip_hash().hex()[:16],
+                    )
+                    logger.error(
+                        "LedgerSeq: no checkpoint at intersection %s (seq len=%d) — "
+                        "rollback exceeds checkpoint window; nonce CANNOT be "
+                        "recomputed without a Mithril re-sync.",
                         intersection_hash.hex()[:16],
                         self._ledger_seq.length(),
                     )
@@ -810,10 +859,14 @@ class ChainDB:
                     )
             # Write nonce BEFORE tip so forge loop never reads new tip + old nonce
             self.praos_nonce_tvar._write(self._ledger_seq.tip_state().epoch_nonce)
-            # Persist praos state so restarts don't need to re-derive the nonce
+            # Persist praos state so restarts don't need to re-derive the nonce.
+            # B-2 Step 4: filename is now praos_state.cache.json (v3 format with
+            # ``source: 'computed'`` metadata). The legacy praos_state.json
+            # oracle is no longer written or read by the boot path.
             try:
+                from vibe.cardano.consensus.praos_state import PraosState
                 self._ledger_seq.tip_state().save(
-                    self.volatile_db._db_dir.parent / "praos_state.json"
+                    self.volatile_db._db_dir.parent / PraosState.PERSIST_FILENAME
                 )
             except Exception:
                 pass  # best-effort persistence
@@ -1428,11 +1481,12 @@ class ChainDB:
         return copied
 
     async def _maybe_advance_immutable(self) -> None:
-        """Advance the immutable tip by one block if chain is deep enough.
+        """Advance the immutable tip toward (tip - k).
 
-        Called after every block addition. Promotes at most ONE block per
-        call to keep latency bounded. Over many blocks, the immutable tip
-        steadily advances without creating batch storms.
+        Called after every block addition. Promotes blocks in a bounded
+        batch so the immutable tip catches up to the chain after large
+        bootstrap gaps (e.g. fresh Mithril snapshot + long sync) without
+        blocking the caller indefinitely.
 
         Haskell reference:
             Ouroboros.Consensus.Storage.ChainDB.Impl.copyToImmutableDB
@@ -1440,47 +1494,69 @@ class ChainDB:
         if self._tip is None:
             return
 
-        imm_bn = self._immutable_tip_block_number or 0
+        imm_bn = self._immutable_tip_block_number
+        if imm_bn is None:
+            imm_bn = 0
         tip_bn = self._tip.block_number
 
         if tip_bn - imm_bn <= self._k:
             return
 
-        # Find the next block to promote (imm_bn + 1) via O(1) index
-        next_imm_bn = imm_bn + 1
-        target_block: BlockInfo | None = None
-        candidates = self.volatile_db._by_block_number.get(next_imm_bn, [])
-        for h in candidates:
-            info = self.volatile_db._block_info.get(h)
-            if info is not None:
+        # Promote at most this many blocks per call. Bounded to keep
+        # add-block latency tolerable while still catching up faster
+        # than new blocks arrive during sync (so the gap closes).
+        max_per_call = 200
+        promoted = 0
+        last_promoted_slot: int | None = None
+        while promoted < max_per_call:
+            if tip_bn - imm_bn <= self._k:
+                break
+
+            next_imm_bn = imm_bn + 1
+            target_block: BlockInfo | None = None
+            # VolatileDB has no by-block-number index; scan _block_info.
+            # This is O(n) per promotion but bounded by k (~432 entries).
+            for info in self.volatile_db._block_info.values():
+                if info.block_number != next_imm_bn:
+                    continue
                 if target_block is None or info.slot > target_block.slot:
                     target_block = info
 
-        if target_block is None:
-            return
+            if target_block is None:
+                break
 
-        # Promote just this one block
-        cbor_bytes = self.volatile_db.get_block(target_block.block_hash)
-        if cbor_bytes is None:
-            return
-        try:
-            await self.immutable_db.append_block(
-                slot=target_block.slot,
-                block_hash=target_block.block_hash,
-                cbor_bytes=cbor_bytes,
-            )
+            cbor_bytes = self.volatile_db.get_block(target_block.block_hash)
+            if cbor_bytes is None:
+                break
+            try:
+                await self.immutable_db.append_block(
+                    slot=target_block.slot,
+                    block_hash=target_block.block_hash,
+                    cbor_bytes=cbor_bytes,
+                )
+            except Exception:
+                logger.debug(
+                    "ChainDB: skipped promoting block %s (slot %d)",
+                    target_block.block_hash.hex()[:16],
+                    target_block.slot,
+                    exc_info=True,
+                )
+                break
+
             self._immutable_tip_block_number = target_block.block_number
-        except Exception:
-            logger.debug(
-                "ChainDB: skipped promoting block %s (slot %d)",
-                target_block.block_hash.hex()[:16],
-                target_block.slot,
-                exc_info=True,
-            )
-            return
+            imm_bn = target_block.block_number
+            last_promoted_slot = target_block.slot
+            promoted += 1
 
-        # GC promoted block from volatile
-        self.volatile_db.gc(target_block.slot)
+        if promoted > 0 and last_promoted_slot is not None:
+            # GC up through the last promoted slot in one sweep.
+            self.volatile_db.gc(last_promoted_slot)
+            if promoted >= max_per_call:
+                logger.info(
+                    "ChainDB: immutable promotion catching up — "
+                    "promoted %d blocks, imm_tip=#%d, tip=#%d (gap=%d)",
+                    promoted, imm_bn, tip_bn, tip_bn - imm_bn,
+                )
 
     # ------------------------------------------------------------------
     # Misc
