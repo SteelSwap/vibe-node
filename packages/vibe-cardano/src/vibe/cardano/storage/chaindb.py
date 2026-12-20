@@ -198,7 +198,16 @@ class ChainDB:
         # LedgerSeq for atomic nonce tracking (None until init_praos_state called).
         # Haskell ref: cdbLedgerDB :: LedgerDB
         self._ledger_seq: LedgerSeq | None = None
+        # ``praos_nonce_tvar`` continues to hold the epoch_nonce bytes for
+        # legacy callers and the forge-loop "fast" read path. ``praos_state_tvar``
+        # publishes the FULL PraosState (epoch_nonce + candidate_nonce +
+        # evolving_nonce + bookkeeping fields) so consumers can observe per-block
+        # candidate motion across the epoch boundary instead of seeing a frozen
+        # per-epoch epoch_nonce. Both are written atomically (state first, then
+        # bytes) so a reader using bytes-shape will never observe a state newer
+        # than the legacy bytes.
         self.praos_nonce_tvar: TVar = TVar(None)  # epoch nonce bytes | None
+        self.praos_state_tvar: TVar = TVar(None)  # PraosState | None
 
         # Lock serializing all _process_block calls. Acquired by both
         # the chain-sel runner (for received blocks) and the forge loop
@@ -250,6 +259,10 @@ class ChainDB:
             anchor_hash=genesis_hash,
             max_rollback=retention,
         )
+        # Publish the FULL state first so any observer reading state via the
+        # new TVar already sees a fully-formed PraosState before the legacy
+        # bytes TVar is updated.
+        self.praos_state_tvar._write(initial_state)
         self.praos_nonce_tvar._write(initial_state.epoch_nonce)
         logger.info(
             "ChainDB: praos state initialised "
@@ -803,17 +816,23 @@ class ChainDB:
                         # corrupts the candidate_nonce and bakes the
                         # corruption into praos_state.cache.json — Blake2b is
                         # one-way, so it cannot be undone. ABORT instead.
-                        logger.error(
-                            "LedgerSeq fork switch ABORTED: %d/%d blocks missing "
-                            "VRF output (first: %s). Refusing to corrupt nonce "
-                            "with zero-VRF substitution.",
-                            len(missing_vrf), len(new_blocks),
-                            missing_vrf[0].hex()[:16],
+                        #
+                        # Previously we logged ERROR and let the tip TVar
+                        # advance with a stale (un-evolved) nonce. That is
+                        # the silent poisoning vector — downstream consumers
+                        # (forge loop / leader-eval) had no way to detect
+                        # that the chain moved forward while the nonce
+                        # stood still. Now we raise so the offending block
+                        # is REFUSED and the tip stays where it was.
+                        msg = (
+                            "LedgerSeq fork switch ABORTED: "
+                            f"{len(missing_vrf)}/{len(new_blocks)} blocks missing "
+                            f"VRF output (first: {missing_vrf[0].hex()[:16]}). "
+                            "Refusing to corrupt nonce with zero-VRF substitution. "
+                            "A Mithril re-sync is required to recover."
                         )
-                        # Leave _ledger_seq unchanged. The tip TVar will
-                        # still advance below, but the nonce will be stale
-                        # rather than poisoned. A re-sync from Mithril is
-                        # required to recover.
+                        logger.error(msg)
+                        raise ValueError(msg)
                     else:
                         for blk_slot, blk_hash, blk_prev, blk_vrf in new_blocks:
                             rolled = rolled.extend(
@@ -847,18 +866,48 @@ class ChainDB:
                         self._ledger_seq.length(),
                     )
             else:
-                if vrf_output:
+                # CRITICAL: source slot/prev_hash/vrf from ``ct_info`` (the
+                # selected candidate tip's BlockInfo), NOT from the incoming
+                # block's parameters. When chain selection walked successors
+                # forward (``_best_candidate_from``), ``candidate_hash`` may
+                # differ from the just-arrived ``block_hash``; in that case
+                # ``predecessor_hash``/``slot``/``vrf_output`` describe the
+                # arriving block, not the chosen tip, and using them would
+                # bake the wrong ``lab_nonce`` into PraosState — the silent
+                # poisoning vector documented in DIAGNOSE B.
+                cand_prev = ct_info.predecessor_hash
+                cand_slot = ct_info.slot
+                cand_vrf_out = candidate_vrf
+                if cand_vrf_out:
                     self._ledger_seq = self._ledger_seq.extend(
-                        slot=slot, block_hash=candidate_hash,
-                        prev_hash=predecessor_hash, vrf_output=vrf_output,
+                        slot=cand_slot, block_hash=candidate_hash,
+                        prev_hash=cand_prev, vrf_output=cand_vrf_out,
                     )
                 else:
-                    logger.warning(
-                        "LedgerSeq: block at slot %d has no VRF output — skipping nonce update",
-                        slot,
+                    # Silently skipping extend() while still advancing the
+                    # tip TVar (below) was the original poisoning vector:
+                    # the nonce froze on what should have been an
+                    # evolving block, but downstream consumers could not
+                    # observe the freeze. Promote to hard failure so the
+                    # block is refused and the tip stays put.
+                    msg = (
+                        f"LedgerSeq: candidate at slot {cand_slot} has no VRF output — "
+                        "refusing to advance tip with un-evolved nonce. "
+                        "Investigate decoder regression (peer_manager VRF "
+                        "extraction) or malformed peer header."
                     )
-            # Write nonce BEFORE tip so forge loop never reads new tip + old nonce
-            self.praos_nonce_tvar._write(self._ledger_seq.tip_state().epoch_nonce)
+                    logger.error(msg)
+                    raise ValueError(msg)
+            # Write FULL PraosState first, then bytes — readers using the
+            # legacy bytes TVar must never observe a state newer than the
+            # bytes. Both writes happen BEFORE tip_tvar._write() so the
+            # forge loop's STM transaction never sees a new tip with a stale
+            # nonce. Haskell does this atomically in a single STM transaction
+            # (switchTo in ChainSel.hs); we approximate by ordering the
+            # writes: state first, bytes second, tip last.
+            _new_praos_state = self._ledger_seq.tip_state()
+            self.praos_state_tvar._write(_new_praos_state)
+            self.praos_nonce_tvar._write(_new_praos_state.epoch_nonce)
             # Persist praos state so restarts don't need to re-derive the nonce.
             # B-2 Step 4: filename is now praos_state.cache.json (v3 format with
             # ``source: 'computed'`` metadata). The legacy praos_state.json

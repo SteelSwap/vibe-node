@@ -194,7 +194,10 @@ class TestReupdatePraosState:
         Haskell: slot + window < firstSlotNextEpoch
         window=8, firstSlot=100: slot 92 + 8 = 100, NOT < 100 → outside.
         """
-        state = genesis_praos_state(GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF)
+        state = genesis_praos_state(
+            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+            randomness_stabilisation_window=8,
+        )
         vrf_out = self._make_vrf_output(b"boundary")
         new_state = reupdate_praos_state(state, slot=92, block_hash=b"\x01" * 32, prev_hash=b"\x02" * 32, vrf_output=vrf_out)
         assert new_state.candidate_nonce == state.candidate_nonce
@@ -204,7 +207,10 @@ class TestReupdatePraosState:
 
         slot 91 + 8 = 99 < 100 → inside.
         """
-        state = genesis_praos_state(GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF)
+        state = genesis_praos_state(
+            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+            randomness_stabilisation_window=8,
+        )
         vrf_out = self._make_vrf_output(b"just_inside")
         new_state = reupdate_praos_state(state, slot=91, block_hash=b"\x01" * 32, prev_hash=b"\x02" * 32, vrf_output=vrf_out)
         assert new_state.candidate_nonce != state.candidate_nonce
@@ -244,13 +250,32 @@ class TestTickPraosState:
         new_state = tick_praos_state(state, new_epoch=1)
         assert new_state.last_epoch_block_nonce == state.lab_nonce
 
-    def test_evolving_and_candidate_reset_to_new_epoch_nonce(self):
-        """At tick: evolving_nonce and candidate_nonce reset to new epoch_nonce."""
+    def test_evolving_and_candidate_carry_over_at_tick(self):
+        """At tick: evolving_nonce and candidate_nonce CARRY OVER unchanged.
+
+        Haskell ref: ``tickChainDepState`` only updates ``praosStateEpochNonce``
+        and ``praosStateLastEpochBlockNonce``. ``evolvingNonce`` and
+        ``candidateNonce`` are NOT reset — they carry their final values
+        from the previous epoch into the new epoch and then continue to
+        evolve as blocks land.
+
+        (Previously this test asserted a reset to epoch_nonce; that was
+        wrong and contradicted the implementation. Fixed per diagnosis.)
+        """
         state = genesis_praos_state(GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF)
+        # Add a block so evolving/candidate diverge from epoch_nonce.
+        vrf_out = hashlib.blake2b(b"blk-tick", digest_size=64).digest()
+        state = reupdate_praos_state(
+            state, slot=5, block_hash=b"\x01" * 32, prev_hash=b"\x02" * 32, vrf_output=vrf_out,
+        )
+        assert state.evolving_nonce != state.epoch_nonce
+        assert state.candidate_nonce != state.epoch_nonce
+
         state1 = tick_praos_state(state, new_epoch=1)
 
-        assert state1.evolving_nonce == state1.epoch_nonce
-        assert state1.candidate_nonce == state1.epoch_nonce
+        # Carry-over: evolving and candidate are unchanged by the tick.
+        assert state1.evolving_nonce == state.evolving_nonce
+        assert state1.candidate_nonce == state.candidate_nonce
 
     def test_lab_nonce_carries_over(self):
         """At tick: lab_nonce carries over (Haskell doesn't reset it)."""
@@ -365,21 +390,22 @@ class TestEdgeCases:
     def test_stability_window_uses_math_ceil(self):
         """Verify ceil is used, not floor or round.
 
-        Haskell: slot + window < firstSlotNextEpoch
-        k=10, f=0.3 -> window = ceil(4*10/0.3) = ceil(133.33) = 134
-        epoch_length=200, firstSlotNextEpoch=200
-        Boundary: slot + 134 < 200 → slot < 66
+        Babbage default: window = ceil(3k/f). Pick k=1, f=0.4 so 3/0.4=7.5,
+        which distinguishes ceil (=8) from floor (=7) and round (=8).
+        epoch_length=20, firstSlotNextEpoch=20.
+        Boundary: slot + 8 < 20 → slot < 12.
         """
-        state = genesis_praos_state(GENESIS_HASH, epoch_length=200, security_param=10, active_slot_coeff=0.3)
-        vrf_out = hashlib.blake2b(b"at_65", digest_size=64).digest()
+        state = genesis_praos_state(GENESIS_HASH, epoch_length=20, security_param=1, active_slot_coeff=0.4)
+        vrf_out = hashlib.blake2b(b"at_11", digest_size=64).digest()
 
-        # slot 65: 65 + 134 = 199 < 200 → inside
-        s65 = reupdate_praos_state(state, slot=65, block_hash=b"\x01" * 32, prev_hash=b"\x02" * 32, vrf_output=vrf_out)
-        assert s65.candidate_nonce != state.candidate_nonce
+        # slot 11: 11 + 8 = 19 < 20 → inside (would also be inside under floor=7)
+        s11 = reupdate_praos_state(state, slot=11, block_hash=b"\x01" * 32, prev_hash=b"\x02" * 32, vrf_output=vrf_out)
+        assert s11.candidate_nonce != state.candidate_nonce
 
-        # slot 66: 66 + 134 = 200, NOT < 200 → outside
-        s66 = reupdate_praos_state(state, slot=66, block_hash=b"\x01" * 32, prev_hash=b"\x02" * 32, vrf_output=vrf_out)
-        assert s66.candidate_nonce == state.candidate_nonce
+        # slot 12: 12 + 8 = 20, NOT < 20 → outside under ceil=8.
+        # If floor=7 were used: 12 + 7 = 19 < 20 → would incorrectly update.
+        s12 = reupdate_praos_state(state, slot=12, block_hash=b"\x01" * 32, prev_hash=b"\x02" * 32, vrf_output=vrf_out)
+        assert s12.candidate_nonce == state.candidate_nonce
 
     def test_32_byte_fields(self):
         """All nonce fields should be 32 bytes."""
@@ -389,3 +415,144 @@ class TestEdgeCases:
         assert len(state.candidate_nonce) == 32
         assert len(state.lab_nonce) == 32
         assert len(state.last_epoch_block_nonce) == 32
+
+
+# ---------------------------------------------------------------------------
+# Regression: wrong-input plumbing bug (epoch 1322 divergence)
+# ---------------------------------------------------------------------------
+
+
+class TestReupdatePraosStateWrongInputGuard:
+    """Regression tests for the epoch-1322 wrong-input plumbing bug.
+
+    Observed symptom: vibe's persisted ``lab_nonce`` at the tip equalled the
+    tip's own ``block_hash`` instead of its ``prev_hash`` (Haskell semantics).
+    Root cause is upstream in the caller chain, but ``reupdate_praos_state``
+    must now refuse to accept ``prev_hash == block_hash`` so the bug surfaces
+    immediately rather than corrupting nonce state silently.
+    """
+
+    def _make_vrf_output(self, seed: bytes) -> bytes:
+        return hashlib.blake2b(seed, digest_size=64).digest()
+
+    def test_lab_nonce_equals_prev_hash(self):
+        """Haskell: labNonce = prevHashToNonce (hvPrevHash b).
+
+        For a non-NEUTRAL prev_hash, ``lab_nonce`` after reupdate must equal
+        prev_hash exactly (NOT block_hash, NOT NEUTRAL).
+        """
+        state = genesis_praos_state(
+            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF
+        )
+        prev = hashlib.blake2b(b"parent", digest_size=32).digest()
+        blk = hashlib.blake2b(b"child", digest_size=32).digest()
+        vrf_out = self._make_vrf_output(b"vrf")
+        new_state = reupdate_praos_state(
+            state, slot=10, block_hash=blk, prev_hash=prev, vrf_output=vrf_out,
+        )
+        assert new_state.lab_nonce == prev
+        assert new_state.lab_nonce != blk
+
+    def test_prev_hash_equal_block_hash_raises(self):
+        """Defensive guard: caller plumbing bug must raise immediately.
+
+        A block's prev_hash can never equal its own hash (would imply a
+        self-referential cycle). The original epoch-1322 bug had the caller
+        feeding the same value into both slots, which silently corrupted
+        ``lab_nonce``. The guard now fails fast.
+        """
+        state = genesis_praos_state(
+            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF
+        )
+        same = hashlib.blake2b(b"oops", digest_size=32).digest()
+        vrf_out = self._make_vrf_output(b"vrf")
+        with pytest.raises(ValueError, match="prev_hash == block_hash"):
+            reupdate_praos_state(
+                state, slot=10, block_hash=same, prev_hash=same,
+                vrf_output=vrf_out,
+            )
+
+    def test_neutral_prev_and_block_hash_allowed(self):
+        """Genesis-style block (both NEUTRAL) is the only legitimate case
+        where prev_hash == block_hash. Must not raise."""
+        state = genesis_praos_state(
+            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF
+        )
+        vrf_out = self._make_vrf_output(b"vrf")
+        # Should not raise.
+        new_state = reupdate_praos_state(
+            state, slot=0, block_hash=NEUTRAL, prev_hash=NEUTRAL,
+            vrf_output=vrf_out,
+        )
+        # NEUTRAL prev_hash maps to NEUTRAL lab_nonce per the existing rule.
+        assert new_state.lab_nonce == NEUTRAL
+
+    def test_block_hash_length_validated(self):
+        """block_hash must be 32 bytes (new invariant)."""
+        state = genesis_praos_state(
+            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF
+        )
+        vrf_out = self._make_vrf_output(b"vrf")
+        with pytest.raises(ValueError, match="block_hash must be 32 bytes"):
+            reupdate_praos_state(
+                state, slot=1, block_hash=b"\x01" * 16,
+                prev_hash=b"\x02" * 32, vrf_output=vrf_out,
+            )
+
+
+# ---------------------------------------------------------------------------
+# Regression: stability window defaults (Conway latent landmine)
+# ---------------------------------------------------------------------------
+
+
+class TestStabilityWindowDefault:
+    """Pin current default behavior of ``_stability_window``.
+
+    Conway requires ``ceil(4k/f)``; Babbage uses ``ceil(3k/f)``. When
+    callers don't pass an explicit window, we fall back to the Babbage
+    formula — a latent landmine if a Conway-era PraosState is constructed
+    without ``randomness_stabilisation_window`` set. The boot path (mithril
+    bootstrap, ledger_updater) currently sets this correctly via
+    ``live_window``, so this test pins that contract.
+    """
+
+    def test_default_is_babbage_3k_over_f(self):
+        """Preview parameters (k=432, f=0.05). Babbage default: 3*432/0.05 = 25920."""
+        from vibe.cardano.consensus.praos_state import _stability_window
+        assert _stability_window(432, 0.05, explicit=None) == 25920
+
+    def test_explicit_conway_window_overrides(self):
+        """When caller passes Conway ``ceil(4k/f)``, that wins. 4*432/0.05 = 34560."""
+        from vibe.cardano.consensus.praos_state import _stability_window
+        assert _stability_window(432, 0.05, explicit=34560) == 34560
+
+    def test_conway_state_with_none_window_uses_babbage_default(self):
+        """Regression guard: if a Conway-era state is built without the
+        explicit window, the formula falls back to Babbage. This test pins
+        the current (intentional) behavior so future changes are caught.
+        Callers in the boot path MUST set ``randomness_stabilisation_window``
+        explicitly to ``ceil(4k/f)`` for Conway+ — see mithril.py ``live_window``.
+        """
+        # Preview-like Conway state with no explicit window.
+        state = PraosState(
+            epoch_nonce=GENESIS_HASH,
+            evolving_nonce=GENESIS_HASH,
+            candidate_nonce=GENESIS_HASH,
+            lab_nonce=NEUTRAL,
+            last_epoch_block_nonce=NEUTRAL,
+            current_epoch=1322,
+            epoch_length=86400,
+            security_param=432,
+            active_slot_coeff=0.05,
+            randomness_stabilisation_window=None,
+        )
+        from vibe.cardano.consensus.praos_state import _stability_window
+        window = _stability_window(
+            state.security_param,
+            state.active_slot_coeff,
+            explicit=state.randomness_stabilisation_window,
+        )
+        # Babbage default (NOT Conway 34560). This test documents the
+        # landmine: if you see this on a Conway boot, ledger_updater /
+        # mithril bootstrap is failing to set ``live_window``.
+        assert window == 25920

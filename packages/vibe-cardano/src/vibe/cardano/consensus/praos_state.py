@@ -29,8 +29,12 @@ import hashlib
 import math
 from dataclasses import dataclass
 from struct import pack
+from typing import TYPE_CHECKING
 
 from vibe.cardano.crypto.vrf import vrf_nonce_value
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 __all__ = [
     "PraosState",
@@ -140,7 +144,16 @@ class PraosState:
     #   3 — B-2 Step 4: deterministic bootstrap-derived format, persisted as
     #       praos_state.cache.json with ``source: 'computed'`` stamp. The legacy
     #       praos_state.json oracle is no longer consulted at boot.
-    PERSIST_VERSION = 3
+    #   4 — Invalidates every v3 cache. v3 caches were produced by the
+    #       2026-06-02 bootstrap, whose nonce history diverged from Haskell
+    #       (VNODE-420: VRFKeyBadProof on 2026-06-03). The bootstrap is now
+    #       ERA-AWARE, see ``sync/mithril.py`` bootstrap_praos_nonce*:
+    #       TPraos eras (era_tag <= 5) feed raw blake2b(vrf_output) into
+    #       ``_combine``; Praos eras (Babbage/Conway) feed
+    #       ``vrf_nonce_value``. (A short-lived uniform-hash variant gave the
+    #       wrong epoch-1254 nonce 2f59829e…; the era-aware path reproduces
+    #       Koios' 25f66abf….) Any v3 cache must be discarded on first boot.
+    PERSIST_VERSION = 4
 
     # B-2 Step 4: persisted cache filename. The old ``praos_state.json``
     # oracle is intentionally NOT re-used — when the run.py boot path sees
@@ -218,6 +231,60 @@ class PraosState:
             security_param=data["security_param"],
             active_slot_coeff=data["active_slot_coeff"],
             randomness_stabilisation_window=data.get("randomness_stabilisation_window"),
+        )
+
+    @classmethod
+    def load_legacy_v2(cls, path: "Path") -> "PraosState":
+        """Restore praos state from a legacy v2 oracle file (LEGACY_FILENAME).
+
+        The v2 format predates the version-stamped v3 cache. It is the
+        Koios-anchored oracle snapshot we used pre-B-2. The file may or may
+        not have a ``version`` key (legacy hand-seeds often omit it). It
+        may also lack ``randomness_stabilisation_window`` — in that case we
+        synthesize one from ``(security_param, active_slot_coeff)`` via the
+        ``_stability_window`` helper (which falls back to ceil(3k/f), the
+        TPraos/Babbage formula). Callers that need the Conway window
+        (ceil(4k/f)) should write ``randomness_stabilisation_window``
+        explicitly into the v2 file.
+
+        This loader is intentionally separate from :meth:`load` so the
+        default bootstrap path cannot accidentally consume a stale
+        oracle. It is invoked only when
+        ``VIBE_USE_LEGACY_PRAOS_ORACLE=true`` is set at boot time.
+        """
+        import json
+        from pathlib import Path as _Path
+        data = json.loads(_Path(path).read_text())
+        # Length invariants — protect against silently corrupt persisted bytes.
+        for field_name in (
+            "epoch_nonce",
+            "evolving_nonce",
+            "candidate_nonce",
+            "lab_nonce",
+            "last_epoch_block_nonce",
+        ):
+            v = bytes.fromhex(data[field_name])
+            if len(v) != 32:
+                raise ValueError(
+                    f"{cls.LEGACY_FILENAME}: {field_name} must be 32 bytes, "
+                    f"got {len(v)}"
+                )
+        security_param = data["security_param"]
+        active_slot_coeff = data["active_slot_coeff"]
+        explicit_window = data.get("randomness_stabilisation_window")
+        return cls(
+            epoch_nonce=bytes.fromhex(data["epoch_nonce"]),
+            evolving_nonce=bytes.fromhex(data["evolving_nonce"]),
+            candidate_nonce=bytes.fromhex(data["candidate_nonce"]),
+            lab_nonce=bytes.fromhex(data["lab_nonce"]),
+            last_epoch_block_nonce=bytes.fromhex(data["last_epoch_block_nonce"]),
+            current_epoch=data["current_epoch"],
+            epoch_length=data["epoch_length"],
+            security_param=security_param,
+            active_slot_coeff=active_slot_coeff,
+            randomness_stabilisation_window=_stability_window(
+                security_param, active_slot_coeff, explicit=explicit_window
+            ),
         )
 
 
@@ -342,6 +409,25 @@ def reupdate_praos_state(
         )
     if len(prev_hash) != 32:
         raise ValueError(f"prev_hash must be 32 bytes, got {len(prev_hash)}")
+    if len(block_hash) != 32:
+        raise ValueError(f"block_hash must be 32 bytes, got {len(block_hash)}")
+
+    # Defensive guard against the wrong-input plumbing bug observed in epoch
+    # 1322: callers that mistakenly pass the same value for both ``block_hash``
+    # and ``prev_hash`` would cause ``lab_nonce`` to silently equal the tip's
+    # own hash instead of its parent hash, diverging from Haskell's
+    # ``labNonce = prevHashToNonce (hvPrevHash b)``. A block's prev_hash can
+    # never equal its own hash (would imply a self-referential cycle), so this
+    # assertion fails fast at the source rather than corrupting nonce state.
+    # The only legitimate case is the genesis block where both are NEUTRAL.
+    # Upstream chaindb.py:866-898 fix lands the actual plumbing repair; this
+    # guard stays as a regression net.
+    if prev_hash == block_hash and prev_hash != NEUTRAL:
+        raise ValueError(
+            f"reupdate_praos_state: prev_hash == block_hash "
+            f"({block_hash.hex()[:16]}...) — caller plumbing bug. A block "
+            "cannot be its own predecessor; this would corrupt lab_nonce."
+        )
 
     nonce_val = vrf_nonce_value(vrf_output)
 

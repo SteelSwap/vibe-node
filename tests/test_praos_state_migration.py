@@ -141,8 +141,9 @@ def test_new_format_round_trips():
 
         # Inspect the raw JSON: version + source must be present.
         on_disk = json.loads(path.read_text())
-        assert on_disk["version"] == 3, (
-            f"expected v3 on disk, got {on_disk['version']!r}"
+        assert on_disk["version"] == PraosState.PERSIST_VERSION, (
+            f"expected v{PraosState.PERSIST_VERSION} on disk, "
+            f"got {on_disk['version']!r}"
         )
         assert on_disk["source"] == "computed", (
             f"expected source='computed' stamp, got {on_disk.get('source')!r}"
@@ -271,7 +272,7 @@ def test_corrupt_v3_field_length_raises():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / PraosState.PERSIST_FILENAME
         corrupt = {
-            "version": 3,
+            "version": PraosState.PERSIST_VERSION,
             "source": "computed",
             "epoch_nonce": "ab" * 16,  # only 16 bytes — should be 32
             "evolving_nonce": "00" * 32,

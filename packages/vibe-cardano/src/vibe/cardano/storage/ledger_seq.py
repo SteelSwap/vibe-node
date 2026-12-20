@@ -179,27 +179,42 @@ class LedgerSeq:
         """
         current = self.tip_state()
 
-        # Epoch boundary tick — must tick through EACH intermediate epoch.
-        # When catching up across multiple epochs (e.g. 1254→1261), each
-        # epoch boundary must be ticked individually because the nonce
-        # evolution depends on the cumulative state at each boundary.
+        # Epoch boundary tick — fires AT MOST ONCE per extend(), matching
+        # Haskell's ``tickChainDepState`` semantics exactly.
+        #
+        # Haskell ref: ``tickChainDepState`` in
+        #   ``Ouroboros.Consensus.Protocol.Praos`` evaluates ``isNewEpoch``
+        #   ONCE against the slot. If True, it performs a SINGLE rotation
+        #   regardless of how many epoch boundaries the slot crosses; if
+        #   False, the state is returned unchanged.
+        #
+        # Earlier versions of this loop iterated ``for intermediate_epoch in
+        # range(old_epoch + 1, new_epoch + 1)`` — but that path collapses to
+        # a fixed point after the first iteration because ``tick_praos_state``
+        # only updates ``epoch_nonce`` and ``last_epoch_block_nonce``, while
+        # ``candidate_nonce`` / ``lab_nonce`` / ``evolving_nonce`` are only
+        # rotated by ``reupdate_praos_state``. With no blocks between epochs,
+        # iterating produces N-1 colliding nonces (see
+        # tests/consensus/test_praos_long_walk.py for the reproduction).
+        #
+        # The correct semantics is a SINGLE tick to ``new_epoch`` — i.e. the
+        # Haskell behavior — which performs exactly one rotation no matter
+        # how many empty epochs are bridged.
         new_epoch = slot // current.epoch_length
         if new_epoch > current.current_epoch:
-            old_epoch = current.current_epoch
-            for intermediate_epoch in range(old_epoch + 1, new_epoch + 1):
-                logger.info(
-                    "Epoch %d->%d cand=%s lab=%s lastEpochBlk=%s ev=%s",
-                    current.current_epoch, intermediate_epoch,
-                    current.candidate_nonce.hex(),
-                    current.lab_nonce.hex(),
-                    current.last_epoch_block_nonce.hex(),
-                    current.evolving_nonce.hex(),
-                )
-                current = tick_praos_state(current, intermediate_epoch)
-                logger.info(
-                    "Epoch %d->%d result nonce=%s",
-                    old_epoch, intermediate_epoch, current.epoch_nonce.hex(),
-                )
+            logger.info(
+                "Epoch %d->%d cand=%s lab=%s lastEpochBlk=%s ev=%s",
+                current.current_epoch, new_epoch,
+                current.candidate_nonce.hex(),
+                current.lab_nonce.hex(),
+                current.last_epoch_block_nonce.hex(),
+                current.evolving_nonce.hex(),
+            )
+            current = tick_praos_state(current, new_epoch)
+            logger.info(
+                "Epoch tick result epoch=%d nonce=%s",
+                current.current_epoch, current.epoch_nonce.hex(),
+            )
 
         # Per-block nonce update
         new_state = reupdate_praos_state(current, slot, block_hash, prev_hash, vrf_output)
