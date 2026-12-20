@@ -40,18 +40,27 @@ services:
       dockerfile: infra/preview-sync/Dockerfile.preview-sync
     environment:
       VIBE_NETWORK_MAGIC: "2"
-      VIBE_PEERS: "preview-node.play.dev.cardano.org:3001,52.215.17.31:3001,18.117.34.199:3001,52.211.202.88:3001,99.80.240.19:3001,3.134.226.73:3001,18.185.163.167:3001,13.58.19.0:3001,3.74.40.92:3001"
+      VIBE_PEERS: "100.82.99.103:3002,preview-node.play.dev.cardano.org:3001,52.215.17.31:3001,18.117.34.199:3001,52.211.202.88:3001,99.80.240.19:3001,3.134.226.73:3001,18.185.163.167:3001,13.58.19.0:3001,3.74.40.92:3001"
       VIBE_DATA_DIR: "/data"
       VIBE_GENESIS_DIR: "/genesis"
-      # VNODE-416 Phase 2B: bootstrap_praos_nonce_from_immutabledb is now
-      # deterministic (Step 3 cbor2pure race fix) and self-sufficient.
+      # VNODE-416 Phase 2B: bootstrap_praos_nonce_from_immutabledb is
+      # deterministic (Step 3 cbor2pure race fix) and era-aware (VNODE-420).
       # bootstrap_stake_distribution + bootstrap_delegation_state still read
-      # /mithril/db/ledger/* for cold-start ledger state. Legacy
+      # /mithril/db/ledger/* for cold-start ledger state. By DEFAULT a legacy
       # praos_state.json in /data/ is detected at boot, logged WARN, and
-      # ignored — Step 4 retires the oracle path.
+      # ignored — but see VIBE_USE_LEGACY_PRAOS_ORACLE below, which is
+      # currently ON and re-enables that oracle (a known workaround).
       VIBE_MITHRIL_SNAPSHOT_PATH: "/mithril/db"
       VIBE_ERROR_LOG: "/results/errors.log"
       VIBE_PERMISSIVE_VALIDATION: "true"
+      # ROLLED BACK 2026-06-05: live flip exposed a chain-sync evolution bug —
+      # candidate_nonce freezes after epoch 1255→1256 transition, never refreshes
+      # across subsequent 63 epoch boundaries. Bootstrap anchor is correct
+      # (epoch 1254 = 25f66abf… matches Koios) but evolution diverges to
+      # 3e286ef3… by epoch 1256 and stays stuck — the same value that caused
+      # the June 3 forge rejection. The oracle was masking this. Re-enabled
+      # until the candidate-not-refreshing bug is rooted out.
+      VIBE_USE_LEGACY_PRAOS_ORACLE: "true"
       VIBE_STRICT_SYNC: "true"
       # Block production keys
       VIBE_VRF_KEY: "/keys/vrf.skey"

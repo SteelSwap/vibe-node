@@ -307,12 +307,44 @@ def forge_loop(
             prev_header_hash = tip_snap.block_hash
             prev_block_number = tip_snap.block_number
 
+        # Prefer the full PraosState TVar so the forge loop can pick the
+        # correct nonce across an epoch boundary: when the forge slot is
+        # in a later epoch than the published state, the next epoch's
+        # leader-election nonce is candidate_nonce (per Haskell
+        # tickChainDepState). Falling back to the bytes TVar preserves
+        # behavior for callers that don't wire praos_state_tvar.
         epoch_nonce = chain_db.praos_nonce_tvar.value if chain_db is not None else epoch_nonce
+        if chain_db is not None:
+            praos_state_snap = getattr(chain_db, "praos_state_tvar", None)
+            if praos_state_snap is not None:
+                ps = praos_state_snap.value
+                if ps is not None:
+                    forge_epoch_for_nonce = slot // ps.epoch_length
+                    if forge_epoch_for_nonce > ps.current_epoch:
+                        # Forge slot is in a later epoch than the
+                        # published state. Use candidate_nonce as the
+                        # next epoch's leader-election nonce. This is the
+                        # exact behavior of tickChainDepState when no
+                        # boundary block has been observed yet.
+                        epoch_nonce = ps.candidate_nonce
+                    else:
+                        epoch_nonce = ps.epoch_nonce
         stake_snap = node_kernel.stake_tvar.value if node_kernel is not None else {}
         if stake_snap:
-            pool_stake = stake_snap.get(pool_id, 0)
-            total_stake = sum(stake_snap.values())
-            relative_stake = pool_stake / total_stake if total_stake > 0 else relative_stake
+            entry = stake_snap.get(pool_id)
+            if entry is None:
+                pass  # Pool not in snapshot; retain prior relative_stake.
+            elif hasattr(entry, "relative_stake"):
+                # Post-B-1 contract: stake_tvar carries dict[bytes, PoolInfo]
+                # (published by NodeKernel.rotate_snapshots via
+                # build_pool_info_map). relative_stake is precomputed.
+                relative_stake = entry.relative_stake
+            else:
+                # Legacy dict[bytes, int] (bootstrap_snapshots_from_mithril
+                # shim publishes raw lovelace before the first rotate_snapshots
+                # fires). Sum int values to compute relative stake.
+                total_stake = sum(v for v in stake_snap.values() if isinstance(v, (int, float)))
+                relative_stake = entry / total_stake if total_stake > 0 else relative_stake
 
         # --- VRF leader check (pure computation, no shared state) ---
         logger.debug(

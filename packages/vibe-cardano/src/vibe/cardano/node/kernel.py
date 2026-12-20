@@ -98,6 +98,12 @@ class NodeKernel:
         from vibe.core.stm import TVar
 
         self.nonce_tvar: TVar = TVar(b"\x00" * 32)
+        # praos_state_tvar publishes the FULL PraosState (epoch_nonce +
+        # candidate_nonce + evolving_nonce + bookkeeping) so consumers can
+        # observe per-block candidate motion across the epoch boundary.
+        # Wired to ChainDB.praos_state_tvar by ``init_nonce`` when chain_db
+        # is provided.
+        self.praos_state_tvar: TVar = TVar(None)
         self.stake_tvar: TVar = TVar({})
 
         # Delegation state tracking
@@ -205,9 +211,19 @@ class NodeKernel:
         """
         if chain_db is not None and hasattr(chain_db, "praos_nonce_tvar"):
             self.nonce_tvar = chain_db.praos_nonce_tvar
-            logger.info(
-                "NodeKernel nonce TVar wired to ChainDB.praos_nonce_tvar",
-            )
+            # Also wire the new full-state TVar so consumers that need the
+            # candidate / evolving nonce (e.g. forge loop across an epoch
+            # boundary) read from the same source of truth as ChainDB.
+            if hasattr(chain_db, "praos_state_tvar"):
+                self.praos_state_tvar = chain_db.praos_state_tvar
+                logger.info(
+                    "NodeKernel nonce TVars wired to "
+                    "ChainDB.praos_nonce_tvar + ChainDB.praos_state_tvar",
+                )
+            else:
+                logger.info(
+                    "NodeKernel nonce TVar wired to ChainDB.praos_nonce_tvar",
+                )
             return
 
         # Legacy fallback: seed TVar directly from genesis_hash
@@ -266,7 +282,7 @@ class NodeKernel:
     def bootstrap_snapshots_from_mithril(
         self,
         pool_stakes_direct: dict[bytes, int],
-        total_stake: int,  # noqa: ARG002 (computed by update_stake_distribution)
+        total_stake: int,
     ) -> None:
         """Compat shim for run.py Phase 2B-era call site.
 
@@ -320,9 +336,17 @@ class NodeKernel:
         # immediately. ``_snapshots_rotated_since_bootstrap`` stays at 0
         # so ``is_forge_ready`` remains False until two real epoch
         # boundaries fire (interlock invariant).
+        # total_stake is the network-wide registered total (Mithril's
+        # compact_total_stake from nesPd[1]). Falling back to the per-pool sum
+        # gives sigmas ~2.4× too high — same bug the stake_oracle workaround
+        # papered over. When caller passes 0 (no Mithril data), fall back to
+        # the pool sum so a devnet/test path still seeds something.
+        effective_total = (
+            total_stake if total_stake > 0 else sum(pool_stakes_direct.values())
+        )
         seed_snapshot = StakeSnapshot(
             pool_stakes=dict(pool_stakes_direct),
-            total_stake=sum(pool_stakes_direct.values()),
+            total_stake=effective_total,
             pool_params=dict(self._delegation_state.pools),
         )
         self._snapshots = SnapShots(
@@ -428,6 +452,21 @@ class NodeKernel:
 
             # 7) Atomically publish to stake_tvar (single write).
             self.stake_tvar._write(pool_info_map)
+
+            # Diagnostic: emit the SET snapshot's totals + this pool's sigma so
+            # boot-time replay can be cross-checked against Haskell's
+            # ``cardano-cli query stake-snapshot`` per epoch. Cheap (one log
+            # line per epoch boundary, ~70 lines for a fresh Mithril replay).
+            set_total = new_ring.set.total_stake
+            n_pools_in_set = len(new_ring.set.pool_stakes)
+            logger.info(
+                "rotate_snapshots epoch=%d: set_total=%d set_pools=%d "
+                "ring(mark_total=%d, set_total=%d, go_total=%d)",
+                epoch, set_total, n_pools_in_set,
+                new_ring.mark.total_stake,
+                new_ring.set.total_stake,
+                new_ring.go.total_stake,
+            )
 
             # 8) Advance rotation counter and append journal entry.
             self._snapshots_rotated_since_bootstrap += 1

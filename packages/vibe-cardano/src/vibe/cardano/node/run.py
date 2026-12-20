@@ -386,6 +386,7 @@ async def _async_init(config: NodeConfig) -> dict:
     _mithril_praos_state = None
     _mithril_protocol_params = None
     _mithril_stake_dist: dict[bytes, int] | None = None
+    _mithril_total_stake: int = 0
     _mithril_delegations = None
     if config.mithril_snapshot_path is not None:
         # --- One-time block import (first boot only) ---
@@ -465,7 +466,7 @@ async def _async_init(config: NodeConfig) -> dict:
                 bootstrap_stake_distribution,
             )
 
-            _mithril_stake_dist = bootstrap_stake_distribution(
+            _mithril_stake_dist, _mithril_total_stake = bootstrap_stake_distribution(
                 snapshot_dir=config.mithril_snapshot_path,
             )
             _mithril_delegations = bootstrap_delegation_state(
@@ -532,21 +533,63 @@ async def _async_init(config: NodeConfig) -> dict:
     # bootstrap below will recompute the nonce. A fresh praos_state.cache.json
     # (v3 format) is written by ChainDB on the next checkpoint after boot.
     from vibe.cardano.consensus.praos_state import PraosState
+    import os
     _legacy_oracle_path = db_path / PraosState.LEGACY_FILENAME
+    _legacy_oracle_loaded = False
     if _legacy_oracle_path.exists():
-        logger.warning(
-            "Pre-Step-4 oracle file detected at %s — safe to delete; "
-            "bootstrap is now self-sufficient. Ignoring.",
-            _legacy_oracle_path,
-        )
+        if os.environ.get("VIBE_USE_LEGACY_PRAOS_ORACLE", "").lower() == "true":
+            # Env-gated escape hatch (Phase 2B-C). A previous deployment's
+            # Koios-anchored v2 oracle snapshot is being re-asserted as the
+            # nonce source. This OVERRIDES both the v3 cache AND the Mithril
+            # bootstrap. Use only when the deterministic bootstrap is known
+            # to be wrong (e.g. cbor2pure regression, ImmutableDB era-7
+            # walk stop) and you have a trusted v2 praos_state.json to
+            # fall back on.
+            try:
+                _legacy_praos = PraosState.load_legacy_v2(_legacy_oracle_path)
+                chain_db._ledger_seq._anchor_state = _legacy_praos
+                chain_db._ledger_seq._checkpoints.clear()
+                # Publish full state alongside bytes so candidate/evolving
+                # nonces are visible to downstream consumers.
+                chain_db.praos_state_tvar._write(_legacy_praos)
+                chain_db.praos_nonce_tvar._write(_legacy_praos.epoch_nonce)
+                logger.warning(
+                    "VIBE_USE_LEGACY_PRAOS_ORACLE=true — using legacy %s "
+                    "as authoritative nonce source (epoch=%d, "
+                    "epoch_nonce=%s, window=%s); overriding both the v3 "
+                    "cache and the Mithril bootstrap",
+                    _legacy_oracle_path,
+                    _legacy_praos.current_epoch,
+                    _legacy_praos.epoch_nonce.hex(),
+                    _legacy_praos.randomness_stabilisation_window,
+                )
+                _mithril_praos_state = None  # skip Mithril bootstrap
+                _legacy_oracle_loaded = True
+            except Exception as exc:
+                logger.error(
+                    "VIBE_USE_LEGACY_PRAOS_ORACLE=true but legacy file at "
+                    "%s failed to load (%s); falling back to deterministic "
+                    "bootstrap",
+                    _legacy_oracle_path, exc,
+                )
+        else:
+            logger.warning(
+                "Pre-Step-4 oracle file detected at %s — safe to delete; "
+                "bootstrap is now self-sufficient. Ignoring. "
+                "(Set VIBE_USE_LEGACY_PRAOS_ORACLE=true to force-load it.)",
+                _legacy_oracle_path,
+            )
 
     # Try to restore the deterministic cache (praos_state.cache.json). This is
     # written by ChainDB after every block — a node that was cleanly running
     # B-2 code before a restart can short-circuit the ImmutableDB replay by
     # picking up where it left off. If the file is missing or older than the
     # current PERSIST_VERSION, fall through to the Mithril bootstrap.
+    #
+    # If the env-gated legacy oracle was just loaded, skip the cache entirely —
+    # the oracle is authoritative for this boot.
     _cache_path = db_path / PraosState.PERSIST_FILENAME
-    if _cache_path.exists():
+    if _cache_path.exists() and not _legacy_oracle_loaded:
         try:
             _cached_praos = PraosState.load(_cache_path)
             if _cached_praos is None:
@@ -561,18 +604,60 @@ async def _async_init(config: NodeConfig) -> dict:
                 except OSError:
                     pass
             else:
-                chain_db._ledger_seq._anchor_state = _cached_praos
-                chain_db._ledger_seq._checkpoints.clear()
-                chain_db.praos_nonce_tvar._write(_cached_praos.epoch_nonce)
-                logger.info(
-                    "Praos nonce restored: epoch_nonce=%s "
-                    "(loaded from %s, epoch=%d, window=%s)",
-                    _cached_praos.epoch_nonce.hex(),
-                    PraosState.PERSIST_FILENAME,
-                    _cached_praos.current_epoch,
-                    _cached_praos.randomness_stabilisation_window,
-                )
-                _mithril_praos_state = None  # skip Mithril bootstrap
+                # Freshness guard: a cache whose ``current_epoch`` is more
+                # than 1 epoch behind the ChainDB / ImmutableDB tip epoch
+                # is treated as stale and discarded. This stops a forgotten
+                # cache from silently re-anchoring across restarts after
+                # the node was offline for multiple epochs.
+                #
+                # We derive the reference tip epoch from the ImmutableDB's
+                # ``_tip_slot`` (a stable, on-disk source) rather than the
+                # wall clock. ``cached_epoch + 1 < tip_epoch`` allows a
+                # 1-epoch lag, which is normal during catch-up — we only
+                # reject caches that are genuinely behind.
+                _tip_epoch_ref: int | None = None
+                try:
+                    _imm_tip_slot = getattr(immutable_db, "_tip_slot", None)
+                    if _imm_tip_slot is not None and config.epoch_length > 0:
+                        _tip_epoch_ref = _imm_tip_slot // config.epoch_length
+                except Exception:
+                    _tip_epoch_ref = None
+
+                if (
+                    _tip_epoch_ref is not None
+                    and _cached_praos.current_epoch + 1 < _tip_epoch_ref
+                ):
+                    logger.warning(
+                        "Discarding stale %s: cache epoch=%d is more than "
+                        "1 epoch behind ImmutableDB tip epoch=%d "
+                        "(immutable_tip_slot=%d, epoch_length=%d); will "
+                        "re-bootstrap from ImmutableDB",
+                        PraosState.PERSIST_FILENAME,
+                        _cached_praos.current_epoch,
+                        _tip_epoch_ref,
+                        _imm_tip_slot,
+                        config.epoch_length,
+                    )
+                    try:
+                        _cache_path.unlink()
+                    except OSError:
+                        pass
+                else:
+                    chain_db._ledger_seq._anchor_state = _cached_praos
+                    chain_db._ledger_seq._checkpoints.clear()
+                    # Publish full state alongside bytes so candidate/evolving
+                    # nonces are visible to downstream consumers.
+                    chain_db.praos_state_tvar._write(_cached_praos)
+                    chain_db.praos_nonce_tvar._write(_cached_praos.epoch_nonce)
+                    logger.info(
+                        "Praos nonce restored: epoch_nonce=%s "
+                        "(loaded from %s, epoch=%d, window=%s)",
+                        _cached_praos.epoch_nonce.hex(),
+                        PraosState.PERSIST_FILENAME,
+                        _cached_praos.current_epoch,
+                        _cached_praos.randomness_stabilisation_window,
+                    )
+                    _mithril_praos_state = None  # skip Mithril bootstrap
         except ValueError as exc:
             # Structural corruption — discard and re-bootstrap.
             logger.warning(
@@ -590,6 +675,9 @@ async def _async_init(config: NodeConfig) -> dict:
     if _mithril_praos_state is not None:
         chain_db._ledger_seq._anchor_state = _mithril_praos_state
         chain_db._ledger_seq._checkpoints.clear()
+        # Publish full state alongside bytes so candidate/evolving
+        # nonces are visible to downstream consumers.
+        chain_db.praos_state_tvar._write(_mithril_praos_state)
         chain_db.praos_nonce_tvar._write(_mithril_praos_state.epoch_nonce)
         logger.info(
             "Praos nonce recomputed: epoch_nonce=%s "
@@ -667,7 +755,11 @@ async def _async_init(config: NodeConfig) -> dict:
                 f" (first error: {first_error})" if first_error else "",
             )
             if replayed:
-                chain_db.praos_nonce_tvar._write(chain_db._ledger_seq.tip_state().epoch_nonce)
+                _replay_tip_state = chain_db._ledger_seq.tip_state()
+                # Publish full state alongside bytes so candidate/evolving
+                # nonces are visible to downstream consumers.
+                chain_db.praos_state_tvar._write(_replay_tip_state)
+                chain_db.praos_nonce_tvar._write(_replay_tip_state.epoch_nonce)
                 logger.info(
                     "Nonce replayed through %d volatile blocks, epoch_nonce=%s",
                     replayed,
@@ -696,14 +788,18 @@ async def _async_init(config: NodeConfig) -> dict:
     # SnapShots ring. Until rotate_snapshots fires on 2 real epoch
     # boundaries, NodeKernel.is_forge_ready returns False (interlock).
     if _mithril_stake_dist:
-        total_stake = sum(_mithril_stake_dist.values())
+        # NOTE: total_stake must be the NETWORK total (compact_total_stake from
+        # nesPd[1]), NOT sum(_mithril_stake_dist.values()). Summing per-pool
+        # absolute stakes excludes undelegated registered credentials and gives
+        # sigmas ~2.4× too high on preview, which manifests as
+        # VRFLeaderValueTooBig at the leader check.
         node_kernel.bootstrap_snapshots_from_mithril(
             pool_stakes_direct=_mithril_stake_dist,
-            total_stake=total_stake,
+            total_stake=_mithril_total_stake,
         )
         logger.info(
             "Phase 2B snapshot ring seeded from Mithril: %d pools, total=%d",
-            len(_mithril_stake_dist), total_stake,
+            len(_mithril_stake_dist), _mithril_total_stake,
         )
     elif config.initial_pool_stakes:
         total_stake = sum(config.initial_pool_stakes.values())
