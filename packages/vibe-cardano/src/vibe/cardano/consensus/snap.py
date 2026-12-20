@@ -129,18 +129,30 @@ def take_mark_snapshot(
     delegations = delegation_state.delegations
 
     for cred, pool in delegations.items():
-        # cred ∈ rewards
+        # cred ∈ rewards  (used as the "registered" membership predicate)
         if cred not in rewards:
             continue
         # pool ∈ stpools  (post-future-promotion)
         if pool not in pools:
             continue
-        stake_amount = cred_stakes.get(cred, 0) + rewards.get(cred, 0)
+        # cred_stakes already holds Haskell's ``ssStake`` value per credential
+        # (UTxO + accumulated rewards, combined). Adding ``rewards[cred]`` on
+        # top double-counts because, on this branch, the Mithril extractor
+        # populates ``rewards`` from the MARK snapshot's ``_stake`` map as a
+        # registration-membership index — not as a separate reward balance.
+        # See mithril.py:bootstrap_delegation_state.
+        stake_amount = cred_stakes.get(cred, 0)
         if stake_amount <= 0:
             continue
         pool_stakes[pool] = pool_stakes.get(pool, 0) + stake_amount
 
-    total = sum(pool_stakes.values())
+    # total_stake denominator must match Haskell's ``_stake`` field semantics:
+    # the sum of stake over ALL registered credentials (delegated to a
+    # registered pool or not). Summing pool_stakes excludes
+    # undelegated-but-registered credentials and inflates sigma ~2.4× on
+    # preview, causing VRFLeaderValueTooBig at the leader check.
+    # Haskell ref: ``SnapShot { ssStake = aggregateUtxoCoinByCredential ... }``
+    total = sum(cred_stakes.get(cred, 0) for cred in rewards)
     return StakeSnapshot(
         pool_stakes=pool_stakes,
         total_stake=total,

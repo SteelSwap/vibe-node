@@ -127,6 +127,23 @@ def _checkpoint_write(
     os.replace(tmp, path)
 
 
+def _unwrap_cbor_set(field: Any) -> list:
+    """Unwrap a CBOR tag-258 (set) field to its inner list, or return as-is.
+
+    Conway introduced CBOR tag 258 for ``set`` semantics on tx-body fields
+    such as inputs, reference_inputs, collateral, required_signers, and
+    cert lists. Pre-Conway blocks encode these as plain arrays. cbor2(pure)
+    surfaces tag-258 wrappers as ``CBORTag(tag=258, value=[...])``; the
+    replay extractor must accept both shapes.
+    """
+    if field is None:
+        return []
+    if hasattr(field, "tag") and getattr(field, "tag", None) == 258:
+        inner = getattr(field, "value", None)
+        return inner if isinstance(inner, (list, tuple)) else []
+    return field if isinstance(field, (list, tuple)) else []
+
+
 def _extract_outputs_inputs_from_block_body(
     block_body_array: list, era: Any, skip_pycardano: bool = True,
 ) -> tuple[list[bytes], list[tuple[bytes, dict[str, Any]]], list[Any]]:
@@ -162,8 +179,8 @@ def _extract_outputs_inputs_from_block_body(
         body = tx.body if isinstance(tx.body, dict) else tx.body_raw
         if not isinstance(body, dict):
             continue
-        # inputs (key 0)
-        raw_inputs = body.get(0) or []
+        # inputs (key 0) — Conway encodes as CBOR tag 258 (set); unwrap.
+        raw_inputs = _unwrap_cbor_set(body.get(0))
         for inp in raw_inputs:
             if isinstance(inp, (list, tuple)) and len(inp) >= 2:
                 tx_id = inp[0]
@@ -215,8 +232,8 @@ def _extract_outputs_inputs_from_block_body(
                     "datum_hash": datum_hash,
                 },
             ))
-        # certs (key 4)
-        raw_certs = body.get(4)
+        # certs (key 4) — Conway can wrap as tag 258 (set) too.
+        raw_certs = _unwrap_cbor_set(body.get(4)) if body.get(4) is not None else None
         if raw_certs:
             certs.append(raw_certs)
 
@@ -274,19 +291,27 @@ async def replay_cred_stakes(
     t_start = time.monotonic()
 
     # Resume from a prior checkpoint if present.
+    # anchor_slot is the LAST block sealed by Mithril (inclusive — its effects
+    # are already reflected in the Mithril ledger snapshot). Replay must start
+    # at anchor_slot + 1 to avoid double-applying that block's UTxO + certs.
     existing = _checkpoint_load(checkpoint_path)
-    resume_slot = anchor_slot
+    resume_slot = anchor_slot + 1
     if existing is not None and not existing.get("replay_complete", False):
         last_slot = int(existing.get("last_slot", anchor_slot))
-        resume_slot = max(anchor_slot, last_slot + 1)
+        resume_slot = max(anchor_slot + 1, last_slot + 1)
         logger.info(
             "Replay: resuming from checkpoint slot=%d (target tip=%d)",
             resume_slot, tip_slot,
         )
 
-    # Working UTxO accumulator. Key is the 34-byte TxIn, value is the
-    # column-values dict expected by bulk_load_from_replay.
+    # Working UTxO accumulator for blocks replayed THIS pass. Key is the
+    # 34-byte TxIn, value is the column-values dict expected by
+    # bulk_load_from_replay.
     final_utxo: dict[bytes, dict[str, Any]] = {}
+    # Track pre-anchor (LedgerDB-resident) TxIns we've already consumed so we
+    # don't double-decrement _cred_stakes if a malformed chain re-references
+    # the same input.
+    consumed_pre_anchor: set[bytes] = set()
     blocks_replayed = 0
     boundaries_crossed = 0
     last_epoch = (resume_slot - 1) // epoch_length if resume_slot > 0 else -1
@@ -370,9 +395,26 @@ async def replay_cred_stakes(
         )
 
         # Apply UTxO deltas to the accumulator and to _cred_stakes.
+        # Consume order of preference:
+        #   1. final_utxo (UTxO created earlier in this replay pass)
+        #   2. ledger_db.get_utxo (pre-anchor UTxO from Mithril ledger import)
+        #   3. silently skip (unknown TxIn — pre-anchor UTxOs we never saw
+        #      created and aren't in LedgerDB)
+        # Without (2), 70 epochs of consumes against pre-anchor UTxOs would
+        # never decrement _cred_stakes, inflating the SET-snapshot total
+        # to ~10× the real value (observed 12.2T vs 1.249T).
         consumed_deltas: list[tuple[bytes | None, int]] = []
         for ck in consumed_keys:
             prev = final_utxo.pop(ck, None)
+            if prev is None:
+                if ck in consumed_pre_anchor:
+                    continue  # already decremented
+                try:
+                    prev = ledger_db.get_utxo(ck)
+                except Exception:
+                    prev = None
+                if prev is not None:
+                    consumed_pre_anchor.add(ck)
             if prev is not None:
                 cred = extract_stake_credential(prev.get("address"))
                 consumed_deltas.append((cred, int(prev.get("value", 0))))

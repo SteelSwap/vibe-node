@@ -33,11 +33,12 @@ def _build_pool_params_primitive(operator: bytes, vrf_keyhash: bytes) -> list:
     ]
 
 
-def _build_nes(snap: list, cred_stakes_map: dict[bytes, int]) -> list:
+def _build_nes(snap: list) -> list:
     """Wrap a mark snapshot in the nested NewEpochState envelope decoded by
     ``bootstrap_delegation_state`` (``decoded[1][0][6][1][1][1]`` → nes;
-    ``nes[3][2][0]`` → snap; ``nes[3][1][1][4]`` → cred_stakes)."""
-    es_1_1 = [None, None, None, None, cred_stakes_map]
+    ``nes[3][2][0]`` → mark snapshot; ``nes[3][2][0][0]`` → ``_stake`` map,
+    which is the source for ``cred_stakes``)."""
+    es_1_1 = [None] * 5  # CertState; unused by the cred_stakes extractor now.
     es_1 = [None, es_1_1]
     ls = [snap, [], []]
     es = [None, es_1, ls]
@@ -71,7 +72,7 @@ def test_returns_five_tuple_with_real_pool_params(synthetic_snapshot_dir):
         {cred_hash: pool_hash},
         {pool_hash: _build_pool_params_primitive(pool_hash, vrf_hash)},
     ]
-    state_file.write_bytes(cbor2.dumps(_build_decoded(_build_nes(snap, {cred_hash: 5_000}))))
+    state_file.write_bytes(cbor2.dumps(_build_decoded(_build_nes(snap))))
 
     result = bootstrap_delegation_state(snapshot_dir)
 
@@ -79,9 +80,16 @@ def test_returns_five_tuple_with_real_pool_params(synthetic_snapshot_dir):
     delegations, rewards, pool_ids, cred_stakes, pool_params = result
 
     assert delegations == {cred_hash: pool_hash}
+    # Both ``rewards`` and ``cred_stakes`` are sourced from the MARK
+    # snapshot's ``_stake`` map (snap[0]); they are identical by design.
+    # ``rewards`` is consumed elsewhere as a registration-membership filter
+    # (``cred ∈ rewards``); ``cred_stakes`` carries the stake amount used
+    # for sigma. Pre-fix ``cred_stakes`` was sourced from a different
+    # ledger field and was both over-counted (21× entries) and led to
+    # double-counting in ``take_mark_snapshot``.
     assert rewards == {cred_hash: 1_000}
     assert pool_ids == {pool_hash}
-    assert cred_stakes == {cred_hash: 5_000}
+    assert cred_stakes == {cred_hash: 1_000}
 
     assert pool_hash in pool_params
     params = pool_params[pool_hash]
@@ -107,7 +115,7 @@ def test_undecodable_pool_is_skipped_not_seeded_empty(synthetic_snapshot_dir):
             bad_hash: [b"only-one-element-instead-of-nine"],
         },
     ]
-    state_file.write_bytes(cbor2.dumps(_build_decoded(_build_nes(snap, {}))))
+    state_file.write_bytes(cbor2.dumps(_build_decoded(_build_nes(snap))))
 
     _, _, pool_ids, _, pool_params = bootstrap_delegation_state(snapshot_dir)
 

@@ -654,6 +654,8 @@ def bootstrap_praos_nonce(
     skipped_decode = 0  # CBOR shape mismatches — must stay 0 in healthy snapshots
     skipped_index = 0   # primary/secondary index issues
     last_era_tag = -1   # final block's era tag, used to set window on tip state
+    last_slot = -1      # final block's slot, surfaced in the completion log
+    last_chunk_name: str | None = None  # final chunk file walked
 
     for chunk_path in chunk_files:
         primary_path = chunk_path.with_suffix(".primary")
@@ -738,42 +740,47 @@ def bootstrap_praos_nonce(
                     )
                     return state
 
-            # Era-dependent nonce computation.
-            #
-            # Two differences across eras:
-            #
-            # 1. VRF nonce hash function:
-            #    TPraos (Shelley–Alonzo, 15-field header):
-            #      mkNonceFromOutputVRF = Blake2b_256(vrf_output)
-            #      Haskell: Cardano.Protocol.TPraos.BHeader.bnonce
-            #    Praos (Babbage+, 10-field header):
-            #      vrfNonceValue = Blake2b_256(Blake2b_256("N" || vrf_output))
-            #      Haskell: Ouroboros.Consensus.Protocol.Praos.VRF.vrfNonceValue
-            #
-            # 2. Stability window (candidate nonce freeze point):
-            #    TPraos (all eras):        ceil(3k/f)
-            #    Praos Babbage:            ceil(3k/f) (backward-compat override)
-            #    Praos Conway+:            ceil(4k/f)
-            #      Haskell: partialConsensusConfigBabbage overrides to 3k/f,
-            #               Conway uses default 4k/f.
-            #      See: Ouroboros.Consensus.Cardano.Node
-            #
             # Era detection: read the era tag from the block start in the
             # chunk. The ImmutableDB block format is [era_tag, block_body].
             # era_tag: 5=Alonzo, 6=Babbage, 7=Conway.
             era_tag = _read_era_tag(chunk_data, block_offset)
             last_era_tag = era_tag
+            last_slot = slot
+            last_chunk_name = chunk_path.name
 
+            # Era-aware seed extraction. This three-way branch is REQUIRED
+            # for byte-equivalence with the Haskell oracle, and it was proven
+            # empirically: a uniform ``vrf_nonce_value(vrf_output)`` produced
+            # epoch 1254 nonce ``2f59829e...``; the era-aware branch below
+            # produces ``25f66abf1c1a8a137d399e0fe3d8a9a15c04aad21b568a8aeb60d9042714bc51``
+            # which matches Koios for preview epoch 1254.
+            #
+            # Source-of-record:
+            #   * TPraos (Shelley/Allegra/Mary/Alonzo, era_tag in 2..5):
+            #     ``Cardano.Protocol.TPraos.*`` in
+            #     vendor/cardano-ledger/libs/cardano-protocol-tpraos/ —
+            #     mkSeed feeds the RAW Blake2b of the VRF output into the
+            #     evolving-nonce combine.
+            #   * Praos (Babbage/Conway, era_tag in 6..7):
+            #     ``Cardano.Ledger.BaseTypes.mkNonceFromOutputVRF``
+            #     (vendor/cardano-ledger/libs/cardano-ledger-core/src/
+            #      Cardano/Ledger/BaseTypes.hs:574-578) which applies the
+            #     double-hash via ``vrf_nonce_value`` before combining.
+            #
+            # The randomness-stabilisation window is independently era-aware:
+            #   ceil(4k/f) for Conway (era_tag >= 7)
+            #   ceil(3k/f) for everything else (TPraos + Babbage)
             if era_tag <= 5:
-                # TPraos (Shelley–Alonzo): single hash, 3k/f
+                # TPraos (Shelley/Allegra/Mary/Alonzo): raw Blake2b of VRF output.
+                # This matches Cardano.Protocol.TPraos.* in vendor/cardano-ledger.
                 nonce_val = hashlib.blake2b(vrf_output, digest_size=32).digest()
                 window = _window_3kf
             elif era_tag == 6:
-                # Babbage: Praos hash, 3k/f (backward-compat override)
+                # Babbage: Praos hash, 3k/f window (backward-compat override).
                 nonce_val = vrf_nonce_value(vrf_output)
                 window = _window_3kf
             else:
-                # Conway+: Praos hash, 4k/f
+                # Conway+: Praos hash, 4k/f window.
                 nonce_val = vrf_nonce_value(vrf_output)
                 window = _window_4kf
 
@@ -830,10 +837,17 @@ def bootstrap_praos_nonce(
             randomness_stabilisation_window=live_window,
         )
 
+    # Surface the snapshot tip (last walked slot + last chunk file) so
+    # DB-short conditions are obvious in the log. The legacy path scans
+    # chunk files directly so the chunk file name doubles as the
+    # immutable_db tip indicator (mirrors the async sibling's
+    # ``immutable_db._tip_slot`` surfacing at mithril.py:1074-1083).
     logger.info(
         "Nonce bootstrap complete: %d blocks, epoch %d, "
+        "(immutable_db tip=slot %s, chunk=%s), "
         "skipped_decode=%d skipped_index=%d last_era=%d window=%s nonce=%s",
         block_count, state.current_epoch,
+        last_slot, last_chunk_name,
         skipped_decode, skipped_index, last_era_tag,
         live_window, state.epoch_nonce.hex(),
     )
@@ -1000,13 +1014,39 @@ async def bootstrap_praos_nonce_from_immutabledb(
                 return state
 
         last_era_tag = era_tag
+        # Era-aware seed extraction. This three-way branch is REQUIRED
+        # for byte-equivalence with the Haskell oracle, and it was proven
+        # empirically: a uniform ``vrf_nonce_value(vrf_output)`` produced
+        # epoch 1254 nonce ``2f59829e...``; the era-aware branch below
+        # produces ``25f66abf1c1a8a137d399e0fe3d8a9a15c04aad21b568a8aeb60d9042714bc51``
+        # which matches Koios for preview epoch 1254.
+        #
+        # Source-of-record:
+        #   * TPraos (Shelley/Allegra/Mary/Alonzo, era_tag in 2..5):
+        #     ``Cardano.Protocol.TPraos.*`` in
+        #     vendor/cardano-ledger/libs/cardano-protocol-tpraos/ — mkSeed
+        #     feeds the RAW Blake2b of the VRF output into the
+        #     evolving-nonce combine.
+        #   * Praos (Babbage/Conway, era_tag in 6..7):
+        #     ``Cardano.Ledger.BaseTypes.mkNonceFromOutputVRF``
+        #     (vendor/cardano-ledger/libs/cardano-ledger-core/src/
+        #      Cardano/Ledger/BaseTypes.hs:574-578) which applies the
+        #     double-hash via ``vrf_nonce_value`` before combining.
+        #
+        # The randomness-stabilisation window is independently era-aware:
+        #   ceil(4k/f) for Conway (era_tag >= 7)
+        #   ceil(3k/f) for everything else (TPraos + Babbage)
         if era_tag <= 5:
+            # TPraos (Shelley/Allegra/Mary/Alonzo): raw Blake2b of VRF output.
+            # This matches Cardano.Protocol.TPraos.* in vendor/cardano-ledger.
             nonce_val = hashlib.blake2b(vrf_output, digest_size=32).digest()
             window = _window_3kf
         elif era_tag == 6:
+            # Babbage: Praos hash, 3k/f window (backward-compat override).
             nonce_val = vrf_nonce_value(vrf_output)
             window = _window_3kf
         else:
+            # Conway+: Praos hash, 4k/f window.
             nonce_val = vrf_nonce_value(vrf_output)
             window = _window_4kf
 
@@ -1059,10 +1099,17 @@ async def bootstrap_praos_nonce_from_immutabledb(
             randomness_stabilisation_window=live_window,
         )
 
+    # Surface the ImmutableDB tip alongside the walked tip so DB-short
+    # conditions are obvious in the log (e.g. snapshot lags live tip by
+    # thousands of slots; the post-snapshot range must be caught up via
+    # the live chain-sync path).
+    _immutable_tip_slot = getattr(immutable_db, "_tip_slot", None)
     logger.info(
-        "Nonce bootstrap (ImmutableDB) complete: %d blocks, epoch %d, "
-        "skipped_decode=%d last_era=%d window=%s nonce=%s",
+        "Nonce bootstrap (ImmutableDB) complete: %d blocks -> epoch %d "
+        "(immutable_db tip=slot %s), skipped_decode=%d last_era=%d "
+        "window=%s nonce=%s",
         block_count, state.current_epoch,
+        _immutable_tip_slot,
         skipped_decode, last_era_tag,
         live_window, state.epoch_nonce.hex(),
     )
@@ -1421,14 +1468,22 @@ def bootstrap_delegation_state(
                 pool_decode_failures,
             )
 
-        # Per-credential total stakes (rewards + UTxO) from the
-        # individual stake map in the EpochState snapshots.
-        # Path: nes[3][1][1][4] = NonMyopic individual stake map
+        # Per-credential total stakes from the MARK snapshot's _stake map.
+        # Path: nes[3][2][0][0] = EpochState.esSnapshots.ssStakeMark._stake
+        # (a Map StakeCredential CompactCoin — keyed by (type_tag, hash_bytes)
+        # tuples). Includes only registered credentials with positive UTxO.
+        # The previous source was ``nes[3][1][1][4]`` (NonMyopic
+        # individual_stake) which mixed pre-aggregated reward-ranking data
+        # across MARK/SET/GO and yielded ~21× too many entries with ~2×
+        # inflated totals — the original ``stake_oracle`` workaround paper.
+        # MARK matches Haskell's ``ssStakeMark.ssStake`` semantics: the
+        # snapshot used as the basis for the next epoch's leader-check
+        # rotation chain.
         cred_stakes: dict[bytes, int] = {}
         try:
-            ind_stake_map = nes[3][1][1][4]
-            if isinstance(ind_stake_map, dict):
-                for cred, amount in ind_stake_map.items():
+            mark_stake_map = nes[3][2][0][0]
+            if isinstance(mark_stake_map, dict):
+                for cred, amount in mark_stake_map.items():
                     if isinstance(amount, int):
                         ch = _extract_cred_hash(cred)
                         if ch is not None:
@@ -1449,38 +1504,44 @@ def bootstrap_delegation_state(
 
 def bootstrap_stake_distribution(
     snapshot_dir: Path,
-) -> dict[bytes, int]:
+) -> tuple[dict[bytes, int], int]:
     """Extract the pool stake distribution from the Mithril ledger state.
 
     Reads ``nesPd`` (pool distribution) from the ``NewEpochState`` in the
     Mithril ledger snapshot. This is the authoritative stake distribution
     used by the Haskell node for VRF leader election.
 
-    The pool distribution is a map:
-        pool_key_hash (28 bytes) → [relative_stake_fraction, absolute_stake_lovelace, vrf_hash]
+    The ``nesPd`` field is ``[pool_dist_map, compact_total_stake]`` where:
 
-    We return a simplified dict of pool_key_hash → absolute_stake_lovelace
-    for use in the VRF leader check.
+    - ``pool_dist_map``: pool_key_hash → ``[relative_stake_fraction,
+      absolute_stake_lovelace, vrf_hash]``
+    - ``compact_total_stake``: total **registered** stake (matches Haskell's
+      ``Stake`` snapshot total — includes credentials whose owners delegated
+      to no pool). This is the correct divisor for sigma; summing the
+      per-pool absolute stakes is wrong because it excludes undelegated
+      registered credentials and gives sigmas ~2.4× too high on preview.
 
     Args:
         snapshot_dir: Root of the Mithril snapshot (contains ledger/).
 
     Returns:
-        Dict mapping pool key hash (28 bytes) → stake in lovelace.
-        Empty dict if the ledger state cannot be decoded.
+        Tuple of (pool_stakes, total_stake) where pool_stakes maps
+        pool_key_hash (28 bytes) → stake in lovelace, and total_stake is
+        the network-wide registered total (``compact_total_stake``).
+        Returns ({}, 0) if the ledger state cannot be decoded.
     """
     ledger_dir = snapshot_dir / "ledger"
     if not ledger_dir.is_dir():
         logger.warning("No ledger directory in snapshot — no stake distribution")
-        return {}
+        return {}, 0
 
     state_dirs = sorted(ledger_dir.iterdir())
     if not state_dirs:
-        return {}
+        return {}, 0
 
     state_file = state_dirs[-1] / "state"
     if not state_file.exists():
-        return {}
+        return {}, 0
 
     try:
         raw = state_file.read_bytes()
@@ -1492,15 +1553,20 @@ def bootstrap_stake_distribution(
         # nesPd (pool distribution) = nes[5]
         # Format: [pool_dist_map, compact_total_stake]
         nespd = nes[5]
-        pool_dist_map = nespd[0] if isinstance(nespd, (list, tuple)) else nespd
+        if isinstance(nespd, (list, tuple)) and len(nespd) >= 2:
+            pool_dist_map = nespd[0]
+            compact_total_stake = nespd[1] if isinstance(nespd[1], int) else 0
+        else:
+            pool_dist_map = nespd
+            compact_total_stake = 0
 
         if not isinstance(pool_dist_map, dict):
             logger.warning("Unexpected nesPd format: %s", type(pool_dist_map).__name__)
-            return {}
+            return {}, 0
 
         # Extract pool_hash → lovelace
         result: dict[bytes, int] = {}
-        total_stake = 0
+        pool_total = 0
         for pool_hash, entry in pool_dist_map.items():
             if not isinstance(pool_hash, bytes) or len(pool_hash) != 28:
                 continue
@@ -1509,17 +1575,21 @@ def bootstrap_stake_distribution(
                 lovelace = entry[1]
                 if isinstance(lovelace, int):
                     result[pool_hash] = lovelace
-                    total_stake += lovelace
+                    pool_total += lovelace
 
         logger.info(
-            "Stake distribution from ledger state: %d pools, total stake %d ADA",
-            len(result), total_stake // 1_000_000,
+            "Stake distribution from ledger state: %d pools, pool-delegated=%d ADA, "
+            "compact_total_stake=%d ADA (ratio=%.3f)",
+            len(result),
+            pool_total // 1_000_000,
+            compact_total_stake // 1_000_000,
+            (pool_total / compact_total_stake) if compact_total_stake > 0 else 0.0,
         )
-        return result
+        return result, compact_total_stake
 
     except Exception as exc:
         logger.warning("Could not decode stake distribution from ledger state: %s", exc)
-        return {}
+        return {}, 0
 
 
 async def _flush_chunk_batch(

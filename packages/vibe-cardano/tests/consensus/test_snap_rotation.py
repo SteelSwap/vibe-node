@@ -63,20 +63,32 @@ def test_take_mark_snapshot_filters_unregistered_pools() -> None:
         rewards={cred: 0},
     )
     snap = take_mark_snapshot({cred: 100}, state)
+    # pool_stakes is empty because cred delegates to an unregistered pool.
     assert snap.pool_stakes == {}
-    assert snap.total_stake == 0
+    # total_stake counts ALL registered credentials regardless of where they
+    # delegate (Haskell ``SnapShot._stake`` = aggregateUtxoCoinByCredential),
+    # so the registered cred's 100 lovelace still contributes.
+    assert snap.total_stake == 100
 
 
-def test_take_mark_snapshot_folds_rewards_into_stake() -> None:
+def test_take_mark_snapshot_uses_cred_stakes_as_authoritative_amount() -> None:
+    """Pool stake comes from cred_stakes only.
+
+    The ``rewards`` dict is used solely as a registration-membership filter
+    (per Haskell's ``cred ∈ rewards``); its values are ignored. Adding the
+    rewards balance on top of ``cred_stakes`` would double-count because the
+    Mithril extractor populates both from the same MARK ``_stake`` map.
+    """
     pid = b"\x01" * 28
     cred = b"\xaa" * 28
     state = _mk_state(
         delegations={cred: pid},
         pools={pid: _FakePoolParams(pid, b"\x99" * 32)},
-        rewards={cred: 50},
+        rewards={cred: 50},  # value ignored; presence registers the cred
     )
     snap = take_mark_snapshot({cred: 100}, state)
-    assert snap.pool_stakes == {pid: 150}
+    assert snap.pool_stakes == {pid: 100}
+    assert snap.total_stake == 100
 
 
 def test_take_mark_snapshot_uses_post_promotion_pools() -> None:
