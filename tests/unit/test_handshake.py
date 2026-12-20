@@ -126,7 +126,8 @@ class TestBuildVersionTable:
         vt = build_version_table(1)
         for vd in vt.values():
             assert vd.initiator_only_diffusion_mode is False
-            assert vd.peer_sharing == PeerSharing.DISABLED
+            # Peer sharing defaults to ENABLED since e3faa5a (VNODE-408).
+            assert vd.peer_sharing == PeerSharing.ENABLED
             assert vd.query is False
 
     def test_custom_parameters(self) -> None:
