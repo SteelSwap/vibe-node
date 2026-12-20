@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
@@ -33,23 +31,32 @@ class TestOutOfOrderArrival:
         try:
             # Block 1 (genesis child)
             r1 = db.add_block(
-                slot=1, block_hash=_make_hash(1), predecessor_hash=_make_hash(0),
-                block_number=1, cbor_bytes=b"block1",
+                slot=1,
+                block_hash=_make_hash(1),
+                predecessor_hash=_make_hash(0),
+                block_number=1,
+                cbor_bytes=b"block1",
             )
             assert r1.adopted
 
             # Block 3 arrives BEFORE block 2 — predecessor not yet stored
             r3 = db.add_block(
-                slot=3, block_hash=_make_hash(3), predecessor_hash=_make_hash(2),
-                block_number=3, cbor_bytes=b"block3",
+                slot=3,
+                block_hash=_make_hash(3),
+                predecessor_hash=_make_hash(2),
+                block_number=3,
+                cbor_bytes=b"block3",
             )
             # Block 3 stored but chain can't extend (predecessor not reachable)
             assert db._tip.block_number == 1
 
             # Block 2 arrives — fills the gap
             r2 = db.add_block(
-                slot=2, block_hash=_make_hash(2), predecessor_hash=_make_hash(1),
-                block_number=2, cbor_bytes=b"block2",
+                slot=2,
+                block_hash=_make_hash(2),
+                predecessor_hash=_make_hash(1),
+                block_number=2,
+                cbor_bytes=b"block2",
             )
             # Now chain should extend through 1 -> 2 -> 3
             assert r2.adopted
@@ -64,22 +71,31 @@ class TestOutOfOrderArrival:
         try:
             # Block 1
             db.add_block(
-                slot=1, block_hash=_make_hash(1), predecessor_hash=_make_hash(0),
-                block_number=1, cbor_bytes=b"block1",
+                slot=1,
+                block_hash=_make_hash(1),
+                predecessor_hash=_make_hash(0),
+                block_number=1,
+                cbor_bytes=b"block1",
             )
 
             # Blocks 3, 4, 5 arrive (chain fragment without block 2)
             for i in [3, 4, 5]:
                 db.add_block(
-                    slot=i, block_hash=_make_hash(i), predecessor_hash=_make_hash(i - 1),
-                    block_number=i, cbor_bytes=b"block",
+                    slot=i,
+                    block_hash=_make_hash(i),
+                    predecessor_hash=_make_hash(i - 1),
+                    block_number=i,
+                    cbor_bytes=b"block",
                 )
             assert db._tip.block_number == 1  # can't extend yet
 
             # Block 2 fills the gap — chain extends to 5
             db.add_block(
-                slot=2, block_hash=_make_hash(2), predecessor_hash=_make_hash(1),
-                block_number=2, cbor_bytes=b"block2",
+                slot=2,
+                block_hash=_make_hash(2),
+                predecessor_hash=_make_hash(1),
+                block_number=2,
+                cbor_bytes=b"block2",
             )
             assert db._tip.block_number == 5
         finally:
@@ -91,14 +107,20 @@ class TestOutOfOrderArrival:
         db.start_chain_sel_runner()
         try:
             db.add_block(
-                slot=1, block_hash=_make_hash(1), predecessor_hash=_make_hash(0),
-                block_number=1, cbor_bytes=b"block1",
+                slot=1,
+                block_hash=_make_hash(1),
+                predecessor_hash=_make_hash(0),
+                block_number=1,
+                cbor_bytes=b"block1",
             )
 
             # Block on a different chain (predecessor 99, not stored)
             db.add_block(
-                slot=10, block_hash=_make_hash(10), predecessor_hash=_make_hash(99),
-                block_number=10, cbor_bytes=b"orphan",
+                slot=10,
+                block_hash=_make_hash(10),
+                predecessor_hash=_make_hash(99),
+                block_number=10,
+                cbor_bytes=b"orphan",
             )
             assert db._tip.block_number == 1
             assert _make_hash(10) in db.volatile_db._blocks
@@ -112,18 +134,27 @@ class TestOutOfOrderArrival:
         try:
             # Main chain: 0 -> 1
             db.add_block(
-                slot=1, block_hash=_make_hash(1), predecessor_hash=_make_hash(0),
-                block_number=1, cbor_bytes=b"block1",
+                slot=1,
+                block_hash=_make_hash(1),
+                predecessor_hash=_make_hash(0),
+                block_number=1,
+                cbor_bytes=b"block1",
             )
 
             # Fork A (stored out of order): 1 -> 2a -> 3a
             db.add_block(
-                slot=3, block_hash=_make_hash(30), predecessor_hash=_make_hash(20),
-                block_number=3, cbor_bytes=b"block3a",
+                slot=3,
+                block_hash=_make_hash(30),
+                predecessor_hash=_make_hash(20),
+                block_number=3,
+                cbor_bytes=b"block3a",
             )
             db.add_block(
-                slot=2, block_hash=_make_hash(20), predecessor_hash=_make_hash(1),
-                block_number=2, cbor_bytes=b"block2a",
+                slot=2,
+                block_hash=_make_hash(20),
+                predecessor_hash=_make_hash(1),
+                block_number=2,
+                cbor_bytes=b"block2a",
             )
             # Should extend to 3a via successor walk
             assert db._tip.block_number == 3

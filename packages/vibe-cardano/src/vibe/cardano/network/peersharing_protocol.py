@@ -150,9 +150,7 @@ class PsMsgDone(Message[PeerSharingState]):
 _IDLE_MESSAGES: frozenset[type[Message[PeerSharingState]]] = frozenset(
     {PsMsgShareRequest, PsMsgDone}
 )
-_BUSY_MESSAGES: frozenset[type[Message[PeerSharingState]]] = frozenset(
-    {PsMsgSharePeers}
-)
+_BUSY_MESSAGES: frozenset[type[Message[PeerSharingState]]] = frozenset({PsMsgSharePeers})
 _DONE_MESSAGES: frozenset[type[Message[PeerSharingState]]] = frozenset()
 
 
@@ -224,9 +222,7 @@ class PeerSharingCodec:
         elif isinstance(message, PsMsgDone):
             return encode_done()
         else:
-            raise CodecError(
-                f"Unknown peer-sharing message type: {type(message).__name__}"
-            )
+            raise CodecError(f"Unknown peer-sharing message type: {type(message).__name__}")
 
     def decode(self, data: bytes) -> Message[PeerSharingState]:
         """Decode CBOR bytes into a typed peer-sharing message."""
@@ -242,9 +238,7 @@ class PeerSharingCodec:
         elif isinstance(msg, MsgDone):
             return PsMsgDone()
         else:
-            raise CodecError(
-                f"Failed to decode peer-sharing message ({len(data)} bytes)"
-            )
+            raise CodecError(f"Failed to decode peer-sharing message ({len(data)} bytes)")
 
 
 # ---------------------------------------------------------------------------
@@ -318,16 +312,12 @@ async def run_peer_sharing_client(
             logger.debug("Peer-sharing stop requested after wait")
             break
 
-        logger.debug(
-            "Requesting %d peers from %s", amount, peer_info or "peer"
-        )
+        logger.debug("Requesting %d peers from %s", amount, peer_info or "peer")
         await runner.send_message(PsMsgShareRequest(amount=amount))
 
         response = await runner.recv_message()
         if not isinstance(response, PsMsgSharePeers):
-            raise ProtocolError(
-                f"Expected PsMsgSharePeers, got: {type(response).__name__}"
-            )
+            raise ProtocolError(f"Expected PsMsgSharePeers, got: {type(response).__name__}")
 
         peers = list(response.peers)
 
@@ -407,9 +397,7 @@ async def run_peer_sharing_server(
             if len(peers) > amount:
                 peers = peers[:amount]
 
-            await runner.send_message(
-                PsMsgSharePeers(peers=tuple(peers))
-            )
+            await runner.send_message(PsMsgSharePeers(peers=tuple(peers)))
             logger.debug(
                 "Peer-sharing server: sent %d peers (requested %d)",
                 len(peers),

@@ -64,9 +64,7 @@ def test_deserialized_root_vk_matches(haskell_kes_key: tuple[bytes, bytes]) -> N
 
 
 @pytest.mark.parametrize("period", [0, 1, 31, 32, 39, 61])
-def test_sign_verify_across_periods(
-    haskell_kes_key: tuple[bytes, bytes], period: int
-) -> None:
+def test_sign_verify_across_periods(haskell_kes_key: tuple[bytes, bytes], period: int) -> None:
     """Sign/verify must succeed at every period for a Haskell-generated key.
 
     Periods >= 32 (right subtree) and any period > 0 (which navigates through a

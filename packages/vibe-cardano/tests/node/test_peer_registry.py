@@ -13,7 +13,6 @@ import pytest
 
 from vibe.cardano.node.peer_registry import PeerAddress, PeerRegistry
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

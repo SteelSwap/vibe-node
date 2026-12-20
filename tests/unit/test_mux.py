@@ -227,7 +227,7 @@ class TestMultiplexerSingleProtocol:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -247,7 +247,7 @@ class TestMultiplexerSingleProtocol:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -274,7 +274,7 @@ class TestMultiplexerSingleProtocol:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -311,7 +311,7 @@ class TestMultiplexerTwoProtocols:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -344,7 +344,7 @@ class TestMultiplexerTwoProtocols:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -396,7 +396,7 @@ class TestFairScheduling:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -435,7 +435,7 @@ class TestUnknownProtocol:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -548,7 +548,7 @@ class TestMultiplexerLifecycle:
         await mux_init.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -567,7 +567,7 @@ class TestMultiplexerLifecycle:
         await mux_resp.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -618,7 +618,7 @@ class TestFullDuplex:
         for task in (run_init, run_resp):
             try:
                 await task
-            except (asyncio.CancelledError, MuxClosedError):
+            except asyncio.CancelledError, MuxClosedError:
                 pass
 
 
@@ -678,7 +678,7 @@ class TestIngressQueueBounds:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -734,7 +734,7 @@ class TestDirectionHandling:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -766,7 +766,7 @@ class TestDirectionHandling:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -809,7 +809,7 @@ class TestNoHeadOfLineBlocking:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -865,7 +865,7 @@ class TestUnknownProtocolDocumented:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -908,7 +908,7 @@ class TestPerProtocolBufferIsolation:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -951,7 +951,7 @@ class TestReassembly:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -1002,6 +1002,7 @@ class TestFairnessBoundedDelay:
 
         # Count: proto 0 gets 5, proto 1 gets 1, proto 2 gets 1
         from collections import Counter
+
         counts = Counter(seg.protocol_id for seg in segments)
         assert counts[0] == 5
         assert counts[1] == 1
@@ -1010,7 +1011,7 @@ class TestFairnessBoundedDelay:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -1054,7 +1055,7 @@ class TestFairnessPropertyNProtocols:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -1153,7 +1154,7 @@ class TestProtocolCompositeKey:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -1205,7 +1206,7 @@ class TestIOExceptionIsolation:
         await mux_b.close()
         try:
             await run_b
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -1278,7 +1279,7 @@ class TestBearerClosePropagatesToChannels:
 
         try:
             await asyncio.wait_for(run_task, timeout=2.0)
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
         # All 5 channels are closed.
@@ -1471,7 +1472,7 @@ class TestInvalidSDU:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -1549,7 +1550,7 @@ class TestInvalidSDU:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -1667,7 +1668,7 @@ class TestMuxLifecycleAdvanced:
         await mux2.close()
         try:
             await run2
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -1694,7 +1695,7 @@ class TestMuxLifecycleAdvanced:
         await mux.close()
         try:
             await asyncio.wait_for(run_task, timeout=2.0)
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
         assert not mux.is_running
@@ -1756,7 +1757,7 @@ class TestMuxLifecycleAdvanced:
         for task in (run_init, run_resp):
             try:
                 await task
-            except (asyncio.CancelledError, MuxClosedError):
+            except asyncio.CancelledError, MuxClosedError:
                 pass
 
 
@@ -1801,7 +1802,7 @@ class TestDemuxInvalidProtocolID:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -1832,7 +1833,7 @@ class TestDemuxInvalidProtocolID:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -1864,7 +1865,7 @@ class TestDemuxInvalidProtocolID:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -2002,7 +2003,7 @@ class TestIngressOverflowQMax:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -2035,7 +2036,7 @@ class TestIngressOverflowQMax:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -2069,7 +2070,7 @@ class TestTrailingBytesAfterClose:
 
         try:
             await asyncio.wait_for(run_task, timeout=2.0)
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
         # Now inject trailing segments — these should be harmless
@@ -2112,7 +2113,7 @@ class TestTrailingBytesAfterClose:
         await mux.close()
         try:
             await asyncio.wait_for(run_task, timeout=2.0)
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
         # Channel is closed — can't send more
@@ -2147,7 +2148,7 @@ class TestTrailingBytesAfterClose:
 
         try:
             await asyncio.wait_for(run_task, timeout=2.0)
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -2198,7 +2199,7 @@ class TestMuxStartStopLifecycle:
         await mux.close()
         try:
             await asyncio.wait_for(run_task, timeout=2.0)
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
         # Stopped state
@@ -2237,7 +2238,7 @@ class TestMuxStartStopLifecycle:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
 
@@ -2265,7 +2266,7 @@ class TestMuxRestartAfterStop:
         await mux.close()
         try:
             await asyncio.wait_for(run_task, timeout=2.0)
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
         # Cannot restart
@@ -2292,7 +2293,7 @@ class TestMuxRestartAfterStop:
         await mux1.close()
         try:
             await run1
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
         assert mux1.is_closed
@@ -2315,7 +2316,7 @@ class TestMuxRestartAfterStop:
         await mux2.close()
         try:
             await run2
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -2399,7 +2400,7 @@ class TestCompatInterface:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -2456,7 +2457,7 @@ class TestCompatInterface:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -2496,7 +2497,7 @@ class TestCompatInterface:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass
 
     @pytest.mark.asyncio
@@ -2519,5 +2520,5 @@ class TestCompatInterface:
         await mux.close()
         try:
             await run_task
-        except (asyncio.CancelledError, MuxClosedError):
+        except asyncio.CancelledError, MuxClosedError:
             pass

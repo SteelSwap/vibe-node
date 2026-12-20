@@ -104,7 +104,9 @@ class TestExtend:
     def test_extend_changes_tip(self):
         seq = _make_seq()
         bh = _block_hash(1)
-        new_seq = seq.extend(slot=1, block_hash=bh, prev_hash=seq.tip_hash(), vrf_output=_vrf_output(1))
+        new_seq = seq.extend(
+            slot=1, block_hash=bh, prev_hash=seq.tip_hash(), vrf_output=_vrf_output(1)
+        )
         assert new_seq.tip_hash() == bh
         assert new_seq.length() == 1
 
@@ -112,7 +114,9 @@ class TestExtend:
         """Original seq is not mutated by extend."""
         seq = _make_seq()
         original_tip = seq.tip_hash()
-        _ = seq.extend(slot=1, block_hash=_block_hash(1), prev_hash=seq.tip_hash(), vrf_output=_vrf_output(1))
+        _ = seq.extend(
+            slot=1, block_hash=_block_hash(1), prev_hash=seq.tip_hash(), vrf_output=_vrf_output(1)
+        )
         assert seq.tip_hash() == original_tip
         assert seq.length() == 0
 
@@ -120,7 +124,9 @@ class TestExtend:
         """After extend, the tip state should differ from anchor."""
         state, _ = _anchor()
         seq = _make_seq()
-        new_seq = seq.extend(slot=1, block_hash=_block_hash(1), prev_hash=seq.tip_hash(), vrf_output=_vrf_output(1))
+        new_seq = seq.extend(
+            slot=1, block_hash=_block_hash(1), prev_hash=seq.tip_hash(), vrf_output=_vrf_output(1)
+        )
         assert new_seq.tip_state() != state
 
 
@@ -176,7 +182,9 @@ class TestRollbackThenExtendFork:
         # Extend on a fork with a different VRF output
         fork_vrf = _vrf_output(999)
         fork_hash = _block_hash(999)
-        forked = rolled.extend(slot=3, block_hash=fork_hash, prev_hash=rolled.tip_hash(), vrf_output=fork_vrf)
+        forked = rolled.extend(
+            slot=3, block_hash=fork_hash, prev_hash=rolled.tip_hash(), vrf_output=fork_vrf
+        )
 
         # The nonce state should differ from the original chain
         assert forked.tip_state().evolving_nonce != seq.tip_state().evolving_nonce
@@ -225,18 +233,38 @@ class TestEpochBoundary:
         """Extending into a new epoch should tick the epoch."""
         seq = _make_seq()
         # Fill epoch 0 with a block near the end
-        seq = seq.extend(slot=99, block_hash=_block_hash(99), prev_hash=seq.tip_hash(), vrf_output=_vrf_output(99))
+        seq = seq.extend(
+            slot=99,
+            block_hash=_block_hash(99),
+            prev_hash=seq.tip_hash(),
+            vrf_output=_vrf_output(99),
+        )
         assert seq.tip_state().current_epoch == 0
 
         # Block in epoch 1
-        seq = seq.extend(slot=100, block_hash=_block_hash(100), prev_hash=seq.tip_hash(), vrf_output=_vrf_output(100))
+        seq = seq.extend(
+            slot=100,
+            block_hash=_block_hash(100),
+            prev_hash=seq.tip_hash(),
+            vrf_output=_vrf_output(100),
+        )
         assert seq.tip_state().current_epoch == 1
 
     def test_rollback_across_epoch_restores_epoch(self):
         """Rolling back across an epoch boundary restores the previous epoch."""
         seq = _make_seq()
-        seq = seq.extend(slot=99, block_hash=_block_hash(99), prev_hash=seq.tip_hash(), vrf_output=_vrf_output(99))
-        seq = seq.extend(slot=100, block_hash=_block_hash(100), prev_hash=seq.tip_hash(), vrf_output=_vrf_output(100))
+        seq = seq.extend(
+            slot=99,
+            block_hash=_block_hash(99),
+            prev_hash=seq.tip_hash(),
+            vrf_output=_vrf_output(99),
+        )
+        seq = seq.extend(
+            slot=100,
+            block_hash=_block_hash(100),
+            prev_hash=seq.tip_hash(),
+            vrf_output=_vrf_output(100),
+        )
         assert seq.tip_state().current_epoch == 1
 
         rolled = seq.rollback(1)
@@ -265,7 +293,9 @@ class TestRollbackToHash:
         for i in range(1, 4):
             bh = _block_hash(i)
             hashes.append(bh)
-            seq = seq.extend(slot=i, block_hash=bh, prev_hash=seq.tip_hash(), vrf_output=_vrf_output(i))
+            seq = seq.extend(
+                slot=i, block_hash=bh, prev_hash=seq.tip_hash(), vrf_output=_vrf_output(i)
+            )
 
         # Rollback to 2nd block
         rolled = seq.rollback_to_hash(hashes[1])
@@ -290,7 +320,9 @@ class TestFindHash:
         for i in range(1, 4):
             bh = _block_hash(i)
             hashes.append(bh)
-            seq = seq.extend(slot=i, block_hash=bh, prev_hash=seq.tip_hash(), vrf_output=_vrf_output(i))
+            seq = seq.extend(
+                slot=i, block_hash=bh, prev_hash=seq.tip_hash(), vrf_output=_vrf_output(i)
+            )
 
         assert seq.find_hash(hashes[0]) == 0
         assert seq.find_hash(hashes[1]) == 1
@@ -379,8 +411,7 @@ class TestWarmBootForkRecompute:
 
         # GC bound: at most `retention` checkpoints retained.
         assert seq.length() == retention, (
-            f"Expected exactly {retention} checkpoints after 900 extends, "
-            f"got {seq.length()}"
+            f"Expected exactly {retention} checkpoints after 900 extends, got {seq.length()}"
         )
 
         # The first 900 - 864 = 36 hashes were absorbed into the anchor.
@@ -400,9 +431,7 @@ class TestWarmBootForkRecompute:
         # and the checkpoint count must equal the number of retained
         # checkpoints up to and including the fork point.
         rolled = seq.rollback_to_hash(fork_hash)
-        assert rolled is not None, (
-            "rollback_to_hash must succeed for a hash inside the 2k window"
-        )
+        assert rolled is not None, "rollback_to_hash must succeed for a hash inside the 2k window"
         assert rolled.tip_hash() == fork_hash
 
         # The number of checkpoints in the rolled seq equals
@@ -558,9 +587,9 @@ class TestRollbackOverflowWarning:
             # The structured WARNING must have fired with the expected
             # metadata fields: rollback_depth, seq_len, retention, k.
             warn_records = [
-                r for r in caplog.records
-                if r.levelno == logging.WARNING
-                and "LedgerSeq.RollbackOverflow" in r.getMessage()
+                r
+                for r in caplog.records
+                if r.levelno == logging.WARNING and "LedgerSeq.RollbackOverflow" in r.getMessage()
             ]
             assert warn_records, (
                 "Expected a `LedgerSeq.RollbackOverflow` WARNING to be "

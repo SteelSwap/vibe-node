@@ -27,7 +27,6 @@ from vibe.cardano.network.txsubmission import TX_SUBMISSION_N2N_ID
 from vibe.cardano.node.miniprotocol_bundle import launch_initiator_bundle, launch_responder_bundle
 from vibe.core.multiplexer import (
     Bearer,
-    BearerClosedError,
     MiniProtocolChannel,
     Multiplexer,
     MuxClosedError,
@@ -156,9 +155,10 @@ async def run_n2n_server(
         )
 
         # Disable Nagle for low-latency segment delivery
-        sock = writer.transport.get_extra_info('socket')
+        sock = writer.transport.get_extra_info("socket")
         if sock is not None:
             import socket
+
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
         bearer = Bearer(reader, writer)
@@ -179,7 +179,13 @@ async def run_n2n_server(
         # All other N2N protocols -- dual channels.
         from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID
 
-        for proto_id in [CHAIN_SYNC_N2N_ID, BLOCK_FETCH_N2N_ID, TX_SUBMISSION_N2N_ID, KEEP_ALIVE_PROTOCOL_ID, PEER_SHARING_PROTOCOL_ID]:
+        for proto_id in [
+            CHAIN_SYNC_N2N_ID,
+            BLOCK_FETCH_N2N_ID,
+            TX_SUBMISSION_N2N_ID,
+            KEEP_ALIVE_PROTOCOL_ID,
+            PEER_SHARING_PROTOCOL_ID,
+        ]:
             init_ch, resp_ch = mux.add_protocol_pair(proto_id)
             init_channels[proto_id] = init_ch
             resp_channels[proto_id] = resp_ch
@@ -213,9 +219,7 @@ async def run_n2n_server(
             # Launch initiator bundle (keep-alive client, tx-submission client).
             # Provides initiator-direction traffic so Haskell's inbound governor
             # keeps the connection warm instead of demoting to Cold after 5s.
-            await launch_initiator_bundle(
-                init_channels, stop, peer_info=str(peer_info)
-            )
+            await launch_initiator_bundle(init_channels, stop, peer_info=str(peer_info))
 
             # Wait for mux to end (peer disconnect) or shutdown.
             done, _ = await asyncio.wait(
@@ -234,7 +238,7 @@ async def run_n2n_server(
                 mux_task.cancel()
                 try:
                     await mux_task
-                except (asyncio.CancelledError, Exception):
+                except asyncio.CancelledError, Exception:
                     pass
 
     try:

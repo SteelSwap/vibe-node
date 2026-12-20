@@ -16,7 +16,6 @@ Antithesis compatibility:
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -41,12 +40,13 @@ def _cbor(n: int) -> bytes:
 
 def _genesis_hash() -> bytes:
     import hashlib
+
     return hashlib.blake2b(b"test-genesis", digest_size=32).digest()
 
 
 def _vrf_output(n: int) -> bytes:
     """Deterministic 64-byte VRF output for test blocks."""
-    return (n.to_bytes(8, "big") * 8)
+    return n.to_bytes(8, "big") * 8
 
 
 def _make_chaindb_with_praos(tmp_path: Path, k: int = 100) -> ChainDB:
@@ -77,7 +77,8 @@ def _make_chaindb_with_praos(tmp_path: Path, k: int = 100) -> ChainDB:
 
 class TestAtomicNonceUpdate:
     """Verify that ChainDB atomically updates the praos nonce TVar
-    when blocks are added and chain selection runs."""
+    when blocks are added and chain selection runs.
+    """
 
     @pytest.mark.asyncio
     async def test_simple_extension_updates_nonce(self, tmp_path: Path) -> None:
@@ -113,7 +114,8 @@ class TestAtomicNonceUpdate:
     @pytest.mark.asyncio
     async def test_fork_switch_rolls_back_nonce(self, tmp_path: Path) -> None:
         """Build chain A (2 blocks), then chain B (3 blocks, longer).
-        Verify nonce reflects chain B, not chain A."""
+        Verify nonce reflects chain B, not chain A.
+        """
         db = _make_chaindb_with_praos(tmp_path)
         db.start_chain_sel_runner()
         try:

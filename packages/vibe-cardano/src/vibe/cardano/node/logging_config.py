@@ -114,8 +114,7 @@ def configure_logging(
         error_handler.setLevel(logging.ERROR)
         error_handler.setFormatter(
             logging.Formatter(
-                "%(asctime)s %(name)s %(levelname)s %(message)s\n"
-                "  %(pathname)s:%(lineno)d\n"
+                "%(asctime)s %(name)s %(levelname)s %(message)s\n  %(pathname)s:%(lineno)d\n"
             )
         )
         root.addHandler(error_handler)

@@ -76,7 +76,9 @@ class TestBuildBlockBody:
 
     def test_empty_mempool(self) -> None:
         """Empty mempool produces an empty block body."""
-        body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body([])
+        body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = (
+            _build_block_body([])
+        )
         assert num_txs == 0
         # body_cbor is 4 concatenated CBOR items (not a CBOR array)
         # Decode the first part (bodies) to check it's empty
@@ -87,7 +89,9 @@ class TestBuildBlockBody:
     def test_single_tx(self) -> None:
         """Single transaction included in body."""
         tx = _make_sample_tx(50)
-        body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body([tx])
+        body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = (
+            _build_block_body([tx])
+        )
         assert num_txs == 1
         decoded_bodies = cbor2.loads(bodies_bytes)
         assert len(decoded_bodies) == 1
@@ -95,7 +99,9 @@ class TestBuildBlockBody:
     def test_multiple_txs(self) -> None:
         """Multiple transactions included in body."""
         txs = [_make_sample_tx(50) for _ in range(5)]
-        body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(txs)
+        body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = (
+            _build_block_body(txs)
+        )
         assert num_txs == 5
         decoded_bodies = cbor2.loads(bodies_bytes)
         assert len(decoded_bodies) == 5
@@ -114,7 +120,9 @@ class TestBuildBlockBody:
     def test_body_is_valid_cbor(self) -> None:
         """Block body is 4 concatenated CBOR items."""
         txs = [_make_sample_tx(50) for _ in range(3)]
-        body_cbor, _, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(txs)
+        body_cbor, _, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(
+            txs
+        )
         # Each part is valid CBOR
         decoded_bodies = cbor2.loads(bodies_bytes)
         assert isinstance(decoded_bodies, list)

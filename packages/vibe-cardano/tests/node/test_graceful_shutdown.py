@@ -224,7 +224,7 @@ async def test_shutdown_cancels_all_tasks() -> None:
             task.cancel()
             try:
                 await task
-            except (asyncio.CancelledError, Exception):
+            except asyncio.CancelledError, Exception:
                 pass
 
     # All tasks should now be done
@@ -267,7 +267,7 @@ async def test_no_task_destroyed_warnings() -> None:
                 task.cancel()
                 try:
                     await task
-                except (asyncio.CancelledError, Exception):
+                except asyncio.CancelledError, Exception:
                     pass
 
         # Check no "destroyed" warnings

@@ -235,13 +235,13 @@ class TestFullPipeline:
             counter[0] += 1
             # Receive block
             db.add_block(
-                    slot=i * 10,
-                    block_hash=_hash(i),
-                    predecessor_hash=_hash(i - 1),
-                    block_number=i,
-                    cbor_bytes=_block_cbor(i),
-                    header_cbor=_hdr(i),
-                    vrf_output=_vrf(i),
+                slot=i * 10,
+                block_hash=_hash(i),
+                predecessor_hash=_hash(i - 1),
+                block_number=i,
+                cbor_bytes=_block_cbor(i),
+                header_cbor=_hdr(i),
+                vrf_output=_vrf(i),
             )
             # Serve to follower
             asyncio.run(follower.instruction())
@@ -261,13 +261,13 @@ class TestFullPipeline:
         for i in range(51, 61):
             start = time.perf_counter_ns()
             db.add_block(
-                    slot=i * 10,
-                    block_hash=_hash(i),
-                    predecessor_hash=_hash(i - 1),
-                    block_number=i,
-                    cbor_bytes=_block_cbor(i),
-                    header_cbor=_hdr(i),
-                    vrf_output=_vrf(i),
+                slot=i * 10,
+                block_hash=_hash(i),
+                predecessor_hash=_hash(i - 1),
+                block_number=i,
+                cbor_bytes=_block_cbor(i),
+                header_cbor=_hdr(i),
+                vrf_output=_vrf(i),
             )
             asyncio.run(follower.instruction())
             elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
@@ -310,8 +310,18 @@ class TestBlockDecodePipeline:
         # Babbage header: 10 fields
         # [block_number, slot, prev_hash, issuer_vkey, vrf_vkey,
         #  vrf_result, body_size, body_hash, opcert, protver]
-        header_body = [n, n * 20, prev, issuer_vk, vrf_vkey,
-                       vrf_result, 850, body_hash, opcert, proto_ver]
+        header_body = [
+            n,
+            n * 20,
+            prev,
+            issuer_vk,
+            vrf_vkey,
+            vrf_result,
+            850,
+            body_hash,
+            opcert,
+            proto_ver,
+        ]
         kes_sig = b"\x04" * 448
         header = [header_body, kes_sig]
 
@@ -334,10 +344,10 @@ class TestBlockDecodePipeline:
 
     def test_decode_empty_block(self, benchmark):
         """Decode path for a 0-tx Babbage block (most common during sync)."""
+        import cbor2pure as cbor2
+
         from vibe.cardano.serialization.block import Era, decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
-
-        import cbor2pure as cbor2
 
         block_cbor = self._make_babbage_block(100, num_txs=0)
 
@@ -354,10 +364,10 @@ class TestBlockDecodePipeline:
 
     def test_decode_block_14_txs(self, benchmark):
         """Decode path for a 14-tx Babbage block (typical Preview block with txs)."""
+        import cbor2pure as cbor2
+
         from vibe.cardano.serialization.block import Era, decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
-
-        import cbor2pure as cbor2
 
         block_cbor = self._make_babbage_block(200, num_txs=14)
 
@@ -376,10 +386,10 @@ class TestBlockDecodePipeline:
         """Simulate bulk sync: decode + store 1000 empty blocks, measure throughput."""
         import time
 
+        import cbor2pure as cbor2
+
         from vibe.cardano.serialization.block import Era, decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
-
-        import cbor2pure as cbor2
 
         vol = VolatileDB(db_dir=None)
         imm = ImmutableDB(base_dir=tmp_path / "imm")
@@ -400,13 +410,13 @@ class TestBlockDecodePipeline:
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             db.add_block(
-                    slot=hdr.slot,
-                    block_hash=hdr.hash,
-                    predecessor_hash=hdr.prev_hash or b"\x00" * 32,
-                    block_number=hdr.block_number,
-                    cbor_bytes=block_cbor,
-                    header_cbor=_hdr(i + 1),
-                    vrf_output=hdr.vrf_output,
+                slot=hdr.slot,
+                block_hash=hdr.hash,
+                predecessor_hash=hdr.prev_hash or b"\x00" * 32,
+                block_number=hdr.block_number,
+                cbor_bytes=block_cbor,
+                header_cbor=_hdr(i + 1),
+                vrf_output=hdr.vrf_output,
             )
 
         elapsed = time.perf_counter() - start
@@ -419,10 +429,10 @@ class TestBlockDecodePipeline:
         """Simulate bulk sync: decode + store 100 blocks with 14 txs each."""
         import time
 
+        import cbor2pure as cbor2
+
         from vibe.cardano.serialization.block import Era, decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
-
-        import cbor2pure as cbor2
 
         vol = VolatileDB(db_dir=None)
         imm = ImmutableDB(base_dir=tmp_path / "imm")
@@ -443,13 +453,13 @@ class TestBlockDecodePipeline:
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             db.add_block(
-                    slot=hdr.slot,
-                    block_hash=hdr.hash,
-                    predecessor_hash=hdr.prev_hash or b"\x00" * 32,
-                    block_number=hdr.block_number,
-                    cbor_bytes=block_cbor,
-                    header_cbor=_hdr(i + 1),
-                    vrf_output=hdr.vrf_output,
+                slot=hdr.slot,
+                block_hash=hdr.hash,
+                predecessor_hash=hdr.prev_hash or b"\x00" * 32,
+                block_number=hdr.block_number,
+                cbor_bytes=block_cbor,
+                header_cbor=_hdr(i + 1),
+                vrf_output=hdr.vrf_output,
             )
 
         elapsed = time.perf_counter() - start

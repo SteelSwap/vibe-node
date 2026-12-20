@@ -18,7 +18,6 @@ import pytest
 
 from vibe.cardano.storage.immutable import ImmutableDB
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -50,7 +49,8 @@ async def _populate(db: ImmutableDB, slots: list[int]) -> list[tuple[int, bytes,
 
 async def test_blocking_matches_iter_from(tmp_path):
     """iter_from_blocking must return exactly the same (key, body) sequence
-    as the async iter_from generator, in slot order, for a populated DB."""
+    as the async iter_from generator, in slot order, for a populated DB.
+    """
     db = ImmutableDB(base_dir=tmp_path / "imm", epoch_size=100)
     slots = [5, 50, 99, 100, 150, 250, 280]
     await _populate(db, slots)
@@ -85,7 +85,8 @@ async def test_blocking_returns_slot_ordered_keys(tmp_path):
 
 async def test_blocking_respects_start_key(tmp_path):
     """A non-zero start key must skip earlier blocks in the same chunk
-    and start from the requested slot inclusive."""
+    and start from the requested slot inclusive.
+    """
     db = ImmutableDB(base_dir=tmp_path / "imm", epoch_size=100)
     await _populate(db, [5, 25, 50, 75, 125, 175])
 
@@ -107,7 +108,8 @@ async def test_blocking_empty_db_returns_empty_list(tmp_path):
 
 async def test_blocking_returns_list_not_generator(tmp_path):
     """iter_from_blocking must be a concrete list — that's the whole
-    point of the API: it pre-collects results so there's no interleaving."""
+    point of the API: it pre-collects results so there's no interleaving.
+    """
     db = ImmutableDB(base_dir=tmp_path / "imm", epoch_size=100)
     await _populate(db, [1, 2, 3])
 
@@ -117,7 +119,8 @@ async def test_blocking_returns_list_not_generator(tmp_path):
 
 async def test_blocking_no_missing_entries_across_chunks(tmp_path):
     """Blocks spanning multiple chunks must all appear — guards against
-    an off-by-one in the start_chunk/end_chunk loop."""
+    an off-by-one in the start_chunk/end_chunk loop.
+    """
     db = ImmutableDB(base_dir=tmp_path / "imm", epoch_size=10)
     # Spread blocks across 4 chunks.
     slots = [1, 9, 11, 19, 21, 25, 38]
@@ -126,8 +129,7 @@ async def test_blocking_no_missing_entries_across_chunks(tmp_path):
     out = db.iter_from_blocking(b"\x00" * 40)
     out_slots = [struct.unpack(">Q", k[:8])[0] for k, _ in out]
     assert out_slots == slots, (
-        f"Missing or reordered blocks across chunks: "
-        f"expected {slots}, got {out_slots}"
+        f"Missing or reordered blocks across chunks: expected {slots}, got {out_slots}"
     )
 
 

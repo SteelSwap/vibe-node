@@ -274,8 +274,7 @@ def vrf_nonce_value(vrf_output: bytes) -> bytes:
     """
     if len(vrf_output) != 64:
         raise ValueError(
-            f"vrf_nonce_value: expected 64-byte raw VRF output, "
-            f"got {len(vrf_output)} bytes"
+            f"vrf_nonce_value: expected 64-byte raw VRF output, got {len(vrf_output)} bytes"
         )
     inner = hashlib.blake2b(b"N" + vrf_output, digest_size=32).digest()
     return hashlib.blake2b(inner, digest_size=32).digest()

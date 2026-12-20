@@ -178,7 +178,7 @@ def encode_block(block_cbor: bytes) -> bytes:
     else:
         bstr_hdr = bytes([0x5A, (n >> 24) & 0xFF, (n >> 16) & 0xFF, (n >> 8) & 0xFF, n & 0xFF])
     # array(2) + uint(4) + Tag(24) + bstr header + block bytes
-    return b'\x82\x04\xd8\x18' + bstr_hdr + block_cbor
+    return b"\x82\x04\xd8\x18" + bstr_hdr + block_cbor
 
 
 def encode_batch_done() -> bytes:
@@ -231,8 +231,12 @@ def decode_server_message(cbor_bytes: bytes) -> ServerMessage:
             raise ValueError(f"MsgBlock: expected 2 elements, got {len(msg)}")
         block_data = msg[1]
         # Unwrap CBOR-in-CBOR Tag 24 — the block bytes are inside the tag
-        if hasattr(block_data, 'tag') and block_data.tag == 24:
-            block_cbor = block_data.value if isinstance(block_data.value, bytes) else bytes(block_data.value)
+        if hasattr(block_data, "tag") and block_data.tag == 24:
+            block_cbor = (
+                block_data.value
+                if isinstance(block_data.value, bytes)
+                else bytes(block_data.value)
+            )
             return MsgBlock(block_cbor=block_cbor)
         if isinstance(block_data, bytes):
             block_cbor = block_data

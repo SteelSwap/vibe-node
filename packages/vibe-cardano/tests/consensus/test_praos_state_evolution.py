@@ -32,7 +32,6 @@ from vibe.cardano.consensus.praos_state import (
     reupdate_praos_state,
     tick_praos_state,
 )
-from vibe.cardano.crypto.vrf import vrf_nonce_value
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -73,7 +72,10 @@ class TestPerBlockEvolution:
         epoch_nonce instead of an evolving candidate.
         """
         state = genesis_praos_state(
-            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+            GENESIS_HASH,
+            EPOCH_LENGTH,
+            SECURITY_PARAM,
+            ACTIVE_SLOT_COEFF,
         )
 
         initial_epoch_nonce = state.epoch_nonce
@@ -117,7 +119,10 @@ class TestPerBlockEvolution:
     def test_lab_nonce_tracks_prev_hash(self):
         """lab_nonce = prev_hash (neutral if all-zeros)."""
         state = genesis_praos_state(
-            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+            GENESIS_HASH,
+            EPOCH_LENGTH,
+            SECURITY_PARAM,
+            ACTIVE_SLOT_COEFF,
         )
         prev = _hash32(b"some-prev")
         new_state = reupdate_praos_state(
@@ -140,7 +145,10 @@ class TestPerBlockEvolution:
         outputs in the epoch).
         """
         state = genesis_praos_state(
-            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+            GENESIS_HASH,
+            EPOCH_LENGTH,
+            SECURITY_PARAM,
+            ACTIVE_SLOT_COEFF,
         )
 
         # Block 1 at slot 10 (inside window — both nonces advance).
@@ -171,7 +179,10 @@ class TestPerBlockEvolution:
     def test_epoch_boundary_uses_candidate_not_evolving(self):
         """At tick: new epoch_nonce derives from candidate (frozen), not evolving."""
         state = genesis_praos_state(
-            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+            GENESIS_HASH,
+            EPOCH_LENGTH,
+            SECURITY_PARAM,
+            ACTIVE_SLOT_COEFF,
         )
         # Block before freeze.
         state = reupdate_praos_state(
@@ -209,7 +220,10 @@ class TestPerBlockEvolution:
         evolving_nonce.
         """
         state = genesis_praos_state(
-            GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+            GENESIS_HASH,
+            EPOCH_LENGTH,
+            SECURITY_PARAM,
+            ACTIVE_SLOT_COEFF,
         )
         a = reupdate_praos_state(
             state,
@@ -381,9 +395,7 @@ class TestChainDBPublishBoundary:
 
 
 # Confirmed by the obelisk Haskell node for preview epoch 1318.
-PREVIEW_EPOCH_1318_NONCE_HEX = (
-    "f9d4b9a9e2088f2b163364b1e219d0bff9e4aeb1ca5610d2464d8b39f9ac8ebe"
-)
+PREVIEW_EPOCH_1318_NONCE_HEX = "f9d4b9a9e2088f2b163364b1e219d0bff9e4aeb1ca5610d2464d8b39f9ac8ebe"
 
 
 @pytest.mark.skipif(
@@ -391,8 +403,7 @@ PREVIEW_EPOCH_1318_NONCE_HEX = (
     reason=(
         "Requires preview-net block fixtures spanning the 1317→1318 "
         "boundary. Add the fixtures and remove the skip to enable. "
-        "Expected epoch-1318 nonce: "
-        + PREVIEW_EPOCH_1318_NONCE_HEX
+        "Expected epoch-1318 nonce: " + PREVIEW_EPOCH_1318_NONCE_HEX
     ),
 )
 def test_preview_epoch_1318_nonce_matches_obelisk():
@@ -404,6 +415,5 @@ def test_preview_epoch_1318_nonce_matches_obelisk():
     check for the nonce evolution path.
     """
     raise NotImplementedError(
-        "Block fixtures not present. Expected nonce: "
-        + PREVIEW_EPOCH_1318_NONCE_HEX
+        "Block fixtures not present. Expected nonce: " + PREVIEW_EPOCH_1318_NONCE_HEX
     )

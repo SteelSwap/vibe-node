@@ -227,7 +227,9 @@ class Multiplexer:
             raise ValueError(f"protocol_id must be 0..32767, got {protocol_id}")
         key = (protocol_id, self._is_initiator)
         if key in self._channels:
-            raise ValueError(f"protocol {protocol_id} direction {'initiator' if self._is_initiator else 'responder'} is already registered")
+            raise ValueError(
+                f"protocol {protocol_id} direction {'initiator' if self._is_initiator else 'responder'} is already registered"
+            )
         channel = MiniProtocolChannel(
             protocol_id=protocol_id,
             is_initiator=self._is_initiator,
@@ -450,8 +452,7 @@ class Multiplexer:
                 # Double-check after clearing _data_available to
                 # avoid race between drain loop and new send().
                 if any(
-                    not ch._closed and not ch._outbound.empty()
-                    for ch in self._channels.values()
+                    not ch._closed and not ch._outbound.empty() for ch in self._channels.values()
                 ):
                     continue
                 data_task = asyncio.create_task(self._data_available.wait())

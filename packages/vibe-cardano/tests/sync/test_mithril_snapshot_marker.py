@@ -25,11 +25,11 @@ from vibe.cardano.sync.mithril import (
 
 def test_write_then_read_round_trip(tmp_path):
     marker = tmp_path / "mithril_anchor.json"
-    anchor_hash = bytes.fromhex(
-        "ca500642af1c3c4d1454905098eeb184b00633e091f6ed7916e81f976c0089a2"
-    )
+    anchor_hash = bytes.fromhex("ca500642af1c3c4d1454905098eeb184b00633e091f6ed7916e81f976c0089a2")
 
-    write_mithril_anchor(marker, anchor_slot=113_745_455, anchor_hash=anchor_hash, mithril_epoch=1314)
+    write_mithril_anchor(
+        marker, anchor_slot=113_745_455, anchor_hash=anchor_hash, mithril_epoch=1314
+    )
 
     result = read_mithril_anchor(marker)
     assert result == {
@@ -41,7 +41,8 @@ def test_write_then_read_round_trip(tmp_path):
 
 def test_read_missing_marker_returns_none(tmp_path):
     """The default-no-marker path (genesis or pre-Step-0 data dirs)
-    must not raise — it must return None so the caller can fall back."""
+    must not raise — it must return None so the caller can fall back.
+    """
     assert read_mithril_anchor(tmp_path / "does-not-exist.json") is None
 
 
@@ -58,7 +59,8 @@ def test_read_missing_marker_returns_none(tmp_path):
 )
 def test_corrupt_marker_returns_none_not_raises(tmp_path, garbage):
     """A corrupt marker must NOT raise — caller falls back to default
-    anchor; a noisy log line is emitted by ``read_mithril_anchor``."""
+    anchor; a noisy log line is emitted by ``read_mithril_anchor``.
+    """
     marker = tmp_path / "mithril_anchor.json"
     marker.write_text(garbage)
     assert read_mithril_anchor(marker) is None
@@ -66,7 +68,8 @@ def test_corrupt_marker_returns_none_not_raises(tmp_path, garbage):
 
 def test_write_is_atomic(tmp_path):
     """``write_mithril_anchor`` uses a temp-rename to avoid leaving a
-    partial JSON file on disk if the process is killed mid-write."""
+    partial JSON file on disk if the process is killed mid-write.
+    """
     marker = tmp_path / "mithril_anchor.json"
     write_mithril_anchor(marker, anchor_slot=10, anchor_hash=b"\x01" * 32, mithril_epoch=0)
     # No stray .tmp file should remain.
@@ -76,7 +79,8 @@ def test_write_is_atomic(tmp_path):
 
 def test_write_creates_parent_dir(tmp_path):
     """The marker path's parent may not exist on first boot (fresh data
-    volume). ``write_mithril_anchor`` must create it."""
+    volume). ``write_mithril_anchor`` must create it.
+    """
     marker = tmp_path / "nested" / "dir" / "mithril_anchor.json"
     write_mithril_anchor(marker, anchor_slot=1, anchor_hash=b"\x02" * 32, mithril_epoch=0)
     assert marker.exists()
@@ -85,7 +89,8 @@ def test_write_creates_parent_dir(tmp_path):
 def test_marker_is_valid_json(tmp_path):
     """Sanity: the on-disk format is plain JSON (operator-readable),
     not a custom binary blob. Schema keys are exactly the three
-    documented fields."""
+    documented fields.
+    """
     marker = tmp_path / "mithril_anchor.json"
     write_mithril_anchor(marker, anchor_slot=42, anchor_hash=b"\xab" * 32, mithril_epoch=7)
     data = json.loads(marker.read_text())

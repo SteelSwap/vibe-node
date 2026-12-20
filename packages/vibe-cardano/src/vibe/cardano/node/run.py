@@ -410,7 +410,8 @@ async def _async_init(config: NodeConfig) -> dict:
                 chain_db.set_immutable_tip(tip_slot, tip_hash)
                 logger.info(
                     "Mithril import set immutable tip: slot=%d hash=%s",
-                    tip_slot, tip_hash.hex()[:16],
+                    tip_slot,
+                    tip_hash.hex()[:16],
                 )
             except Exception as exc:
                 logger.warning("Mithril block import failed: %s", exc)
@@ -425,7 +426,8 @@ async def _async_init(config: NodeConfig) -> dict:
             _nonce_seed = (
                 config.genesis_hash
                 or hashlib.blake2b(
-                    config.network_magic.to_bytes(4, "big"), digest_size=32,
+                    config.network_magic.to_bytes(4, "big"),
+                    digest_size=32,
                 ).digest()
             )
             # Prefer walking OUR ImmutableDB (chunks/, primary/, secondary/
@@ -433,9 +435,7 @@ async def _async_init(config: NodeConfig) -> dict:
             # import_mithril_snapshot). Fall back to the Haskell archive
             # format (*.chunk + *.primary + *.secondary co-located) only
             # when the directory layout matches that older shape.
-            _legacy_chunks = list(
-                (config.mithril_snapshot_path / "immutable").glob("*.chunk")
-            )
+            _legacy_chunks = list((config.mithril_snapshot_path / "immutable").glob("*.chunk"))
             if _legacy_chunks:
                 _mithril_praos_state = bootstrap_praos_nonce(
                     immutable_dir=config.mithril_snapshot_path / "immutable",
@@ -532,8 +532,10 @@ async def _async_init(config: NodeConfig) -> dict:
     # previous deployment, log a loud WARNING and IGNORE it. The deterministic
     # bootstrap below will recompute the nonce. A fresh praos_state.cache.json
     # (v3 format) is written by ChainDB on the next checkpoint after boot.
-    from vibe.cardano.consensus.praos_state import PraosState
     import os
+
+    from vibe.cardano.consensus.praos_state import PraosState
+
     _legacy_oracle_path = db_path / PraosState.LEGACY_FILENAME
     _legacy_oracle_loaded = False
     if _legacy_oracle_path.exists():
@@ -570,7 +572,8 @@ async def _async_init(config: NodeConfig) -> dict:
                     "VIBE_USE_LEGACY_PRAOS_ORACLE=true but legacy file at "
                     "%s failed to load (%s); falling back to deterministic "
                     "bootstrap",
-                    _legacy_oracle_path, exc,
+                    _legacy_oracle_path,
+                    exc,
                 )
         else:
             logger.warning(
@@ -623,10 +626,7 @@ async def _async_init(config: NodeConfig) -> dict:
                 except Exception:
                     _tip_epoch_ref = None
 
-                if (
-                    _tip_epoch_ref is not None
-                    and _cached_praos.current_epoch + 1 < _tip_epoch_ref
-                ):
+                if _tip_epoch_ref is not None and _cached_praos.current_epoch + 1 < _tip_epoch_ref:
                     logger.warning(
                         "Discarding stale %s: cache epoch=%d is more than "
                         "1 epoch behind ImmutableDB tip epoch=%d "
@@ -662,7 +662,8 @@ async def _async_init(config: NodeConfig) -> dict:
             # Structural corruption — discard and re-bootstrap.
             logger.warning(
                 "Discarding corrupt %s (%s); will re-bootstrap from ImmutableDB",
-                PraosState.PERSIST_FILENAME, exc,
+                PraosState.PERSIST_FILENAME,
+                exc,
             )
             try:
                 _cache_path.unlink()
@@ -690,10 +691,11 @@ async def _async_init(config: NodeConfig) -> dict:
         # through each block's VRF output. Without this, restarts skip the
         # per-block nonce updates from epochs between the Mithril snapshot
         # and the current tip, causing the forge loop to use the wrong nonce.
-        fragment = getattr(chain_db, '_chain_fragment', None) or []
+        fragment = getattr(chain_db, "_chain_fragment", None) or []
         logger.info("Nonce replay: fragment has %d entries", len(fragment))
         if fragment:
             from vibe.cardano.serialization.block import Era, decode_block_header_raw
+
             replayed = 0
             skipped_no_cbor = 0
             skipped_no_vrf = 0
@@ -706,30 +708,46 @@ async def _async_init(config: NodeConfig) -> dict:
                     continue
                 try:
                     # Extract VRF output from block using the existing decoder
+                    import cbor2pure as _cbor2
+
                     from vibe.cardano.serialization.block import (
                         Era,
                         decode_block_header_raw,
                     )
-                    import cbor2pure as _cbor2
+
                     outer = _cbor2.loads(block_cbor)
                     era_tag = outer[0]
-                    block_data = outer[1].value if hasattr(outer[1], 'value') else outer[1]
+                    block_data = outer[1].value if hasattr(outer[1], "value") else outer[1]
                     try:
                         era = Era(era_tag)
                         hdr = decode_block_header_raw(block_data, era)
-                        vrf_output = getattr(hdr, 'vrf_output', None) or getattr(hdr, 'vrf_result', None)
+                        vrf_output = getattr(hdr, "vrf_output", None) or getattr(
+                            hdr, "vrf_result", None
+                        )
                         if isinstance(vrf_output, (list, tuple)):
                             vrf_output = vrf_output[1] if len(vrf_output) >= 2 else None
-                    except (NotImplementedError, ValueError, Exception):
+                    except NotImplementedError, ValueError, Exception:
                         # Fallback: manual CBOR extraction
-                        block_inner = _cbor2.loads(block_data) if isinstance(block_data, bytes) else block_data
+                        block_inner = (
+                            _cbor2.loads(block_data)
+                            if isinstance(block_data, bytes)
+                            else block_data
+                        )
                         header_data = block_inner[0]
                         if isinstance(header_data, bytes):
                             header_data = _cbor2.loads(header_data)
-                        header_body = header_data[0] if isinstance(header_data, (list, tuple)) else header_data
+                        header_body = (
+                            header_data[0]
+                            if isinstance(header_data, (list, tuple))
+                            else header_data
+                        )
                         # VRF result is at index 5 in Conway header body:
                         # [block_no, slot, prev_hash, issuer_vkey, vrf_vkey, vrf_result, ...]
-                        vrf_result = header_body[5] if isinstance(header_body, (list, tuple)) and len(header_body) > 5 else None
+                        vrf_result = (
+                            header_body[5]
+                            if isinstance(header_body, (list, tuple)) and len(header_body) > 5
+                            else None
+                        )
                         vrf_output = None
                         if isinstance(vrf_result, (list, tuple)) and len(vrf_result) >= 2:
                             vrf_out = vrf_result[1]
@@ -751,7 +769,10 @@ async def _async_init(config: NodeConfig) -> dict:
                         first_error = f"slot {entry.slot}: {exc}"
             logger.info(
                 "Nonce replay: %d replayed, %d no_cbor, %d no_vrf, %d errors%s",
-                replayed, skipped_no_cbor, skipped_no_vrf, skipped_error,
+                replayed,
+                skipped_no_cbor,
+                skipped_no_vrf,
+                skipped_error,
                 f" (first error: {first_error})" if first_error else "",
             )
             if replayed:
@@ -781,7 +802,11 @@ async def _async_init(config: NodeConfig) -> dict:
         node_kernel._cred_stakes = cred_stakes
         logger.info(
             "Delegation state from Mithril: %d delegations, %d rewards, %d pools, %d cred_stakes, %d pool_params",
-            len(deleg_map), len(rewards_map), len(pool_ids), len(cred_stakes), len(pool_params),
+            len(deleg_map),
+            len(rewards_map),
+            len(pool_ids),
+            len(cred_stakes),
+            len(pool_params),
         )
 
     # Phase 2B: seed mark=set=go=<Mithril snapshot> through the
@@ -799,7 +824,8 @@ async def _async_init(config: NodeConfig) -> dict:
         )
         logger.info(
             "Phase 2B snapshot ring seeded from Mithril: %d pools, total=%d",
-            len(_mithril_stake_dist), _mithril_total_stake,
+            len(_mithril_stake_dist),
+            _mithril_total_stake,
         )
     elif config.initial_pool_stakes:
         total_stake = sum(config.initial_pool_stakes.values())
@@ -807,7 +833,9 @@ async def _async_init(config: NodeConfig) -> dict:
             pool_stakes_direct=dict(config.initial_pool_stakes),
             total_stake=total_stake,
         )
-    _final_params = _mithril_protocol_params if _mithril_protocol_params else config.protocol_params
+    _final_params = (
+        _mithril_protocol_params if _mithril_protocol_params else config.protocol_params
+    )
     if _final_params:
         node_kernel.init_protocol_params(_final_params)
         logger.info(
@@ -917,6 +945,7 @@ def run_node(config: NodeConfig) -> None:
     try:
         from vibe.cardano.sync.mithril import read_mithril_anchor
         from vibe.cardano.sync.replay import replay_cred_stakes
+
         immutable_db = chain_db.immutable_db
         tip_slot = getattr(immutable_db, "_tip_slot", None) or 0
         anchor_marker = (
@@ -965,6 +994,7 @@ def run_node(config: NodeConfig) -> None:
     # Shared TVar: best known peer tip block number.
     # Written by peer_manager (Thread 2), read by forge_loop (Thread 1).
     from vibe.core.stm import TVar
+
     peer_tip_tvar = TVar(0)
 
     # Start chain selection runner (Thread 4) — must be running before
@@ -973,7 +1003,16 @@ def run_node(config: NodeConfig) -> None:
 
     receive_thread = threading.Thread(
         target=_run_receive_thread,
-        args=(config, chain_db, node_kernel, block_received, shutdown, slot_clock, ledger_db, peer_tip_tvar),
+        args=(
+            config,
+            chain_db,
+            node_kernel,
+            block_received,
+            shutdown,
+            slot_clock,
+            ledger_db,
+            peer_tip_tvar,
+        ),
         daemon=True,
         name="vibe-receive",
     )

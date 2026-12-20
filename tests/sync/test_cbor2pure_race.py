@@ -24,11 +24,9 @@ quiet run.
 from __future__ import annotations
 
 import asyncio
-import struct
 
 import cbor2pure as cbor2
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Test fixtures — a small in-memory ImmutableDB with synthetic blocks.
@@ -55,7 +53,8 @@ def _hash(seed: int) -> bytes:
 
 async def _populate_db(db, n_blocks: int) -> None:
     """Append ``n_blocks`` synthetic Byron-shaped blocks at evenly
-    spaced slots."""
+    spaced slots.
+    """
     for i in range(n_blocks):
         slot = (i + 1) * 20  # 20 slots / Byron block
         body = _synthetic_cbor_blob(slot)
@@ -70,7 +69,8 @@ async def _populate_db(db, n_blocks: int) -> None:
 async def _stress_cbor(stop_event: asyncio.Event, n_iters_target: int) -> int:
     """Burn CPU calling cbor2.loads in a tight loop until the stop event
     is set or we've done ``n_iters_target`` decodes. Returns the count
-    of decodes that ran without raising."""
+    of decodes that ran without raising.
+    """
     payloads = [cbor2.dumps([i, b"\xff" * 32, [1, 2, 3]]) for i in range(64)]
     ok = 0
     while not stop_event.is_set() and ok < n_iters_target:
@@ -131,8 +131,7 @@ async def test_bootstrap_under_concurrent_cbor_stress(tmp_path):
     # Now run again with three concurrent cbor2 stress tasks.
     stop = asyncio.Event()
     stress_tasks = [
-        asyncio.create_task(_stress_cbor(stop, n_iters_target=5_000))
-        for _ in range(3)
+        asyncio.create_task(_stress_cbor(stop, n_iters_target=5_000)) for _ in range(3)
     ]
 
     try:
@@ -181,7 +180,8 @@ async def test_bootstrap_does_not_swallow_decode_errors(tmp_path):
     # to force the decode path and a deliberately broken payload.
     await db.append_block(20, _hash(20), _synthetic_cbor_blob(20))
     await db.append_block(
-        40, _hash(40),
+        40,
+        _hash(40),
         b"\x82\x06" + b"\xff" * 8,  # Babbage header marker + garbage
     )
 
@@ -195,8 +195,6 @@ async def test_bootstrap_does_not_swallow_decode_errors(tmp_path):
         )
 
     msg = str(ei.value)
-    assert (
-        "header decode failed" in msg
-        or "VRF output length" in msg
-        or "Skipped" in msg
-    ), f"unexpected RuntimeError text: {msg!r}"
+    assert "header decode failed" in msg or "VRF output length" in msg or "Skipped" in msg, (
+        f"unexpected RuntimeError text: {msg!r}"
+    )

@@ -550,9 +550,7 @@ async def run_block_fetch(
             logger.debug("Block-fetch stop requested, sending ClientDone")
             break
 
-        got_blocks = await client.request_range_streaming(
-            point_from, point_to, on_block_received
-        )
+        got_blocks = await client.request_range_streaming(point_from, point_to, on_block_received)
         if not got_blocks:
             logger.debug(
                 "Block-fetch: no blocks for range %s -> %s",
@@ -611,9 +609,7 @@ async def run_block_fetch_continuous(
                 break
 
             try:
-                point_from, point_to = await asyncio.wait_for(
-                    range_queue.get(), timeout=0.5
-                )
+                point_from, point_to = await asyncio.wait_for(range_queue.get(), timeout=0.5)
             except TimeoutError:
                 continue
 
@@ -626,7 +622,7 @@ async def run_block_fetch_continuous(
     finally:
         try:
             await client.done()
-        except (ProtocolError, Exception):
+        except ProtocolError, Exception:
             pass  # Channel may already be closed on shutdown
 
 
@@ -722,9 +718,7 @@ async def run_block_fetch_pipelined(
                     continue
 
                 try:
-                    point_from, point_to = await asyncio.wait_for(
-                        range_queue.get(), timeout=0.5
-                    )
+                    point_from, point_to = await asyncio.wait_for(range_queue.get(), timeout=0.5)
                 except TimeoutError:
                     continue
 
@@ -812,7 +806,7 @@ async def run_block_fetch_pipelined(
                             _hdr = msg_bytes[0] & 0x1F
                             _s.seek(1 if _hdr < 24 else 2)
                             _cbor2.CBORDecoder(_s).decode()  # skip msg_id
-                            block_cbor = msg_bytes[_s.tell():consumed]
+                            block_cbor = msg_bytes[_s.tell() : consumed]
                         except Exception:
                             block_cbor = _cbor2.dumps(block_data)
                     await block_queue.put(block_cbor)
@@ -853,9 +847,7 @@ async def run_block_fetch_pipelined(
                     return
 
                 try:
-                    block_cbor = await asyncio.wait_for(
-                        block_queue.get(), timeout=0.5
-                    )
+                    block_cbor = await asyncio.wait_for(block_queue.get(), timeout=0.5)
                 except TimeoutError:
                     continue
                 await on_block_received(block_cbor)
@@ -900,7 +892,7 @@ async def run_block_fetch_pipelined(
                 stop_event.set()
             try:
                 await asyncio.wait_for(processor_task, timeout=0.5)
-            except (TimeoutError, asyncio.CancelledError):
+            except TimeoutError, asyncio.CancelledError:
                 processor_task.cancel()
                 try:
                     await processor_task
@@ -992,7 +984,8 @@ async def run_block_fetch_server(
                 await runner.send_message(BfMsgNoBlocks())
                 logger.info(
                     "BlockFetch.Server.NoBlocks: range=%s..%s",
-                    msg.point_from, msg.point_to,
+                    msg.point_from,
+                    msg.point_to,
                 )
             else:
                 # Stream the blocks.
@@ -1010,7 +1003,9 @@ async def run_block_fetch_server(
                 )
                 logger.info(
                     "BlockFetch.Server.SendBlock: range=%s..%s blocks=%d",
-                    msg.point_from, msg.point_to, len(blocks),
+                    msg.point_from,
+                    msg.point_to,
+                    len(blocks),
                 )
                 logger.debug(
                     "Block-fetch server: sent %d blocks for range %s -> %s",

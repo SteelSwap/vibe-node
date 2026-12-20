@@ -164,10 +164,7 @@ class NodeKernel:
             ``True`` iff ``_replay_complete`` and
             ``_snapshots_rotated_since_bootstrap >= 2``.
         """
-        return (
-            self._replay_complete
-            and self._snapshots_rotated_since_bootstrap >= 2
-        )
+        return self._replay_complete and self._snapshots_rotated_since_bootstrap >= 2
 
     @property
     def epoch_nonce(self) -> EpochNonce:
@@ -311,18 +308,17 @@ class NodeKernel:
             try:
                 data = json.loads(oracle_path.read_text())
                 pool_stakes_direct = {
-                    bytes.fromhex(k): int(v)
-                    for k, v in data["pool_stakes"].items()
+                    bytes.fromhex(k): int(v) for k, v in data["pool_stakes"].items()
                 }
                 logger.info(
                     "Stake oracle override active: loaded %d pools from %s "
                     "(spec-non-compliant — see task #23)",
-                    len(pool_stakes_direct), oracle_path,
+                    len(pool_stakes_direct),
+                    oracle_path,
                 )
             except Exception as exc:
                 logger.warning(
-                    "Stake oracle present but parse failed (%s); "
-                    "falling back to Mithril seed",
+                    "Stake oracle present but parse failed (%s); falling back to Mithril seed",
                     exc,
                 )
 
@@ -341,9 +337,7 @@ class NodeKernel:
         # gives sigmas ~2.4× too high — same bug the stake_oracle workaround
         # papered over. When caller passes 0 (no Mithril data), fall back to
         # the pool sum so a devnet/test path still seeds something.
-        effective_total = (
-            total_stake if total_stake > 0 else sum(pool_stakes_direct.values())
-        )
+        effective_total = total_stake if total_stake > 0 else sum(pool_stakes_direct.values())
         seed_snapshot = StakeSnapshot(
             pool_stakes=dict(pool_stakes_direct),
             total_stake=effective_total,
@@ -462,7 +456,9 @@ class NodeKernel:
             logger.info(
                 "rotate_snapshots epoch=%d: set_total=%d set_pools=%d "
                 "ring(mark_total=%d, set_total=%d, go_total=%d)",
-                epoch, set_total, n_pools_in_set,
+                epoch,
+                set_total,
+                n_pools_in_set,
                 new_ring.mark.total_stake,
                 new_ring.set.total_stake,
                 new_ring.go.total_stake,
@@ -524,9 +520,7 @@ class NodeKernel:
                 for cred, value in entry.consumed_deltas:
                     if cred is None:
                         continue
-                    self._cred_stakes[cred] = (
-                        self._cred_stakes.get(cred, 0) + int(value)
-                    )
+                    self._cred_stakes[cred] = self._cred_stakes.get(cred, 0) + int(value)
 
                 # 2) Reverse cert delta (swap added <-> removed,
                 #    negate reward_changes, drop future_pool_writes).
@@ -538,9 +532,7 @@ class NodeKernel:
                         self._delegation_state.delegations[cred] = pool
                     for cred, reward_delta in delta.reward_changes.items():
                         cur = self._delegation_state.rewards.get(cred, 0)
-                        self._delegation_state.rewards[cred] = (
-                            cur - int(reward_delta)
-                        )
+                        self._delegation_state.rewards[cred] = cur - int(reward_delta)
                     for pool_id in delta.added_pools:
                         self._delegation_state.pools.pop(pool_id, None)
                     for pool_id, params in delta.removed_pools.items():
@@ -557,7 +549,8 @@ class NodeKernel:
                 if entry.rotated_snapshot is not None:
                     self._snapshots = entry.rotated_snapshot
                     self._snapshots_rotated_since_bootstrap = max(
-                        0, self._snapshots_rotated_since_bootstrap - 1,
+                        0,
+                        self._snapshots_rotated_since_bootstrap - 1,
                     )
 
                 # 4) Restore stake_tvar (single atomic write).

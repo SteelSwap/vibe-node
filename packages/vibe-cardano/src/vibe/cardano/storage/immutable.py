@@ -662,7 +662,9 @@ class ImmutableDB:
                 if entry.slot < start_slot:
                     continue
                 block_data = self._read_block(
-                    entry.chunk_number, entry.offset, entry.size,
+                    entry.chunk_number,
+                    entry.offset,
+                    entry.size,
                 )
                 if block_data is not None:
                     key = struct.pack(">Q", entry.slot) + entry.block_hash

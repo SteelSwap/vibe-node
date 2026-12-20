@@ -7,7 +7,6 @@ from vibe.cardano.ledger.delegation import (
     apply_certs_from_block_body,
     promote_future_pools,
 )
-from vibe.cardano.ledger.shelley_delegation import _credential_hash
 
 
 class _FakePoolParams:
@@ -66,7 +65,6 @@ def test_pool_reregistration_goes_to_future_pools_until_boundary() -> None:
     live 'pools' map still carries the OLD VRF VK.
     """
     from pycardano.certificate import PoolRegistration
-    from vibe.cardano.ledger.delegation import _apply_cert_lenient
 
     pid = b"\x01" * 28
     old_vrf = b"\x99" * 32

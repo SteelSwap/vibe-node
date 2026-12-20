@@ -22,8 +22,6 @@ runners.
 from __future__ import annotations
 
 import argparse
-import asyncio
-import statistics
 import time
 from pathlib import Path
 
@@ -54,7 +52,8 @@ def _run_benchmark(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--chunk-dir", type=Path,
+        "--chunk-dir",
+        type=Path,
         default=Path("/var/lib/vibe-node/immutable"),
     )
     parser.add_argument("--block-count", type=int, default=10_000)

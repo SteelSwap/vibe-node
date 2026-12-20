@@ -30,7 +30,6 @@ import pytest
 
 from vibe.cardano.consensus.praos_state import PraosState
 
-
 # ---------------------------------------------------------------------------
 # Hand-seed data — pulled from the obelisk preview recon (2026-06-03).
 # Epoch 1317, tip slot 113856635. Used here purely as realistic test bytes.
@@ -39,16 +38,11 @@ from vibe.cardano.consensus.praos_state import PraosState
 LEGACY_V2_PAYLOAD: dict = {
     "version": 2,
     "source": "oracle",
-    "epoch_nonce":
-        "d1e551804ee450389a59d77872cd7a79401c294af2305ebd413a1ff502caca33",
-    "evolving_nonce":
-        "32246fc8d876dbb8cf0f3422278741af0d07b8ee63885b9c4e8e4f199a1d0e35",
-    "candidate_nonce":
-        "eaff457e8f35547a8fd6e738b2237489a3da368e66543b5c13eaf3955c487480",
-    "lab_nonce":
-        "b1942d779868f080b963b0821812bfeddd67f12065c467ed88d22413b14d94e4",
-    "last_epoch_block_nonce":
-        "01686a061470bb1eb408813fa08783365d9caa0c3b4a0eb688f4f4e1f841742b",
+    "epoch_nonce": "d1e551804ee450389a59d77872cd7a79401c294af2305ebd413a1ff502caca33",
+    "evolving_nonce": "32246fc8d876dbb8cf0f3422278741af0d07b8ee63885b9c4e8e4f199a1d0e35",
+    "candidate_nonce": "eaff457e8f35547a8fd6e738b2237489a3da368e66543b5c13eaf3955c487480",
+    "lab_nonce": "b1942d779868f080b963b0821812bfeddd67f12065c467ed88d22413b14d94e4",
+    "last_epoch_block_nonce": "01686a061470bb1eb408813fa08783365d9caa0c3b4a0eb688f4f4e1f841742b",
     "current_epoch": 1317,
     "epoch_length": 86400,
     "security_param": 432,
@@ -105,10 +99,7 @@ class TestLoadLegacyV2:
         assert state.evolving_nonce.hex() == LEGACY_V2_PAYLOAD["evolving_nonce"]
         assert state.candidate_nonce.hex() == LEGACY_V2_PAYLOAD["candidate_nonce"]
         assert state.lab_nonce.hex() == LEGACY_V2_PAYLOAD["lab_nonce"]
-        assert (
-            state.last_epoch_block_nonce.hex()
-            == LEGACY_V2_PAYLOAD["last_epoch_block_nonce"]
-        )
+        assert state.last_epoch_block_nonce.hex() == LEGACY_V2_PAYLOAD["last_epoch_block_nonce"]
 
     def test_round_trips_scalar_fields(self, tmp_path: Path) -> None:
         legacy = _write_legacy(tmp_path)
@@ -121,7 +112,8 @@ class TestLoadLegacyV2:
 
     def test_synthesizes_window_when_omitted(self, tmp_path: Path) -> None:
         """v2 files without ``randomness_stabilisation_window`` fall back to
-        the ceil(3k/f) (TPraos/Babbage) helper formula."""
+        the ceil(3k/f) (TPraos/Babbage) helper formula.
+        """
         payload = dict(LEGACY_V2_PAYLOAD)
         payload.pop("randomness_stabilisation_window")
         legacy = _write_legacy(tmp_path, payload)
@@ -134,7 +126,8 @@ class TestLoadLegacyV2:
     def test_explicit_window_wins_over_formula(self, tmp_path: Path) -> None:
         """When the v2 file ships an explicit window (e.g. the Conway
         ceil(4k/f) value), it MUST be preserved verbatim — the helper
-        must not silently substitute the Babbage formula."""
+        must not silently substitute the Babbage formula.
+        """
         legacy = _write_legacy(tmp_path)  # ships 34560
         state = PraosState.load_legacy_v2(legacy)
         assert state.randomness_stabilisation_window == 34560
@@ -150,9 +143,7 @@ class TestLoadLegacyV2:
 class TestRunPyBranching:
     """Asserts the env-var decision tree mirrored from run.py."""
 
-    def test_env_true_and_file_present_loads_state(
-        self, tmp_path: Path
-    ) -> None:
+    def test_env_true_and_file_present_loads_state(self, tmp_path: Path) -> None:
         _write_legacy(tmp_path)
         state, skip_others = _simulate_run_py_branch(tmp_path, "true")
         assert state is not None
@@ -162,18 +153,18 @@ class TestRunPyBranching:
 
     def test_env_true_uppercase_also_loads(self, tmp_path: Path) -> None:
         """``.lower() == 'true'`` is what run.py uses — so TRUE / True
-        must both activate the path."""
+        must both activate the path.
+        """
         _write_legacy(tmp_path)
         for variant in ("TRUE", "True", "tRuE"):
             state, skip_others = _simulate_run_py_branch(tmp_path, variant)
             assert state is not None, f"variant={variant!r} should load"
             assert skip_others is True
 
-    def test_env_unset_ignores_file_even_when_present(
-        self, tmp_path: Path
-    ) -> None:
+    def test_env_unset_ignores_file_even_when_present(self, tmp_path: Path) -> None:
         """B-2 default behavior: legacy file on disk is logged and
-        ignored. The cache/Mithril path is NOT short-circuited."""
+        ignored. The cache/Mithril path is NOT short-circuited.
+        """
         _write_legacy(tmp_path)
         state, skip_others = _simulate_run_py_branch(tmp_path, None)
         assert state is None
@@ -188,7 +179,8 @@ class TestRunPyBranching:
     def test_env_other_value_does_not_activate(self, tmp_path: Path) -> None:
         """Only the literal string ``true`` (case-insensitive) is the
         opt-in. ``1``, ``yes``, ``on`` MUST be inert — we don't want
-        ambiguity around a foot-gun this loud."""
+        ambiguity around a foot-gun this loud.
+        """
         _write_legacy(tmp_path)
         for variant in ("1", "yes", "on", "enabled"):
             state, skip_others = _simulate_run_py_branch(tmp_path, variant)
@@ -197,7 +189,8 @@ class TestRunPyBranching:
 
     def test_env_true_but_no_file_falls_through(self, tmp_path: Path) -> None:
         """Env var on, no legacy file → nothing happens, no crash. The
-        deterministic bootstrap takes over normally."""
+        deterministic bootstrap takes over normally.
+        """
         # tmp_path is empty — no praos_state.json present
         state, skip_others = _simulate_run_py_branch(tmp_path, "true")
         assert state is None

@@ -25,6 +25,7 @@ def _encode_get_pool_distr2_query() -> bytes:
     minimal payload used by Ogmios / cardano-cli `query stake-distribution`.
     """
     import cbor2pure as cbor2
+
     # Placeholder: era-aware encoding belongs in a follow-up PR.
     return cbor2.dumps([16, 6, [42]])
 
@@ -32,6 +33,7 @@ def _encode_get_pool_distr2_query() -> bytes:
 def _decode_pool_distr_response(payload: bytes) -> dict[bytes, float]:
     """Decode the PoolDistr response into pool_id -> relative_stake."""
     import cbor2pure as cbor2
+
     decoded = cbor2.loads(payload)
     out: dict[bytes, float] = {}
     if isinstance(decoded, dict):
@@ -49,6 +51,7 @@ def test_encoder_emits_cbor_array() -> None:
 
 def test_decoder_handles_empty_response() -> None:
     import cbor2pure as cbor2
+
     assert _decode_pool_distr_response(cbor2.dumps({})) == {}
 
 

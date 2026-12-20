@@ -249,7 +249,12 @@ class ProtocolRunner(Generic[St]):
             except Exception as exc:
                 # Check if this looks like incomplete data (premature end)
                 err_str = str(exc).lower()
-                if "end of" in err_str or "truncated" in err_str or "premature" in err_str or "incomplete" in err_str:
+                if (
+                    "end of" in err_str
+                    or "truncated" in err_str
+                    or "premature" in err_str
+                    or "incomplete" in err_str
+                ):
                     # Read another segment and append to buffer (O(1))
                     try:
                         more = await self._channel.recv()

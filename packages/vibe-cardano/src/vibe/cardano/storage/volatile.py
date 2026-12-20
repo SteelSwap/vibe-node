@@ -78,7 +78,9 @@ class VolatileDB:
     """
 
     def __init__(
-        self, db_dir: Path | None = None, write_batch_size: int = 50,
+        self,
+        db_dir: Path | None = None,
+        write_batch_size: int = 50,
     ) -> None:
         # Core index: block_hash -> CBOR block bytes
         self._blocks: dict[bytes, bytes] = {}
@@ -105,10 +107,12 @@ class VolatileDB:
         # Background disk writer — processes batches without blocking
         # the chain selection runner. Uses a queue + daemon thread.
         import queue as _queue
+
         self._disk_queue: _queue.Queue[list[tuple[bytes, bytes]] | None] = _queue.Queue()
         self._disk_thread: object = None
         if db_dir is not None:
             import threading
+
             def _disk_writer():
                 while True:
                     batch = self._disk_queue.get()
@@ -124,6 +128,7 @@ class VolatileDB:
                                 bh.hex()[:16],
                             )
                     self._disk_queue.task_done()
+
             self._disk_thread = threading.Thread(target=_disk_writer, daemon=True)
             self._disk_thread.start()
 

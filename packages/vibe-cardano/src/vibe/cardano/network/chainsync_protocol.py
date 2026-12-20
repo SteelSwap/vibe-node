@@ -645,7 +645,8 @@ async def run_chain_sync(
     # Haskell-matching intersection event for log correlation
     logger.info(
         "ChainSync.Client.FoundIntersection: point=%s tip_block=%d",
-        intersection, tip.block_number,
+        intersection,
+        tip.block_number,
     )
 
     # Step 2: Pipelined sync loop
@@ -843,8 +844,7 @@ async def run_chain_sync_server(
 
     client_point: PointOrOrigin = ORIGIN
 
-    logger.debug("Chain-sync server started (follower=%s)",
-                  follower.id if follower else "none")
+    logger.debug("Chain-sync server started (follower=%s)", follower.id if follower else "none")
 
     while True:
         if stop_event is not None and stop_event.is_set():
@@ -897,7 +897,7 @@ async def run_chain_sync_server(
                     client_point = point
                 logger.info(
                     "ChainSync.Server.RollBack: to_slot=%s",
-                    getattr(point, 'slot', '?'),
+                    getattr(point, "slot", "?"),
                 )
                 await runner.send_message(CsMsgRollBackward(point=point, tip=tip))
             elif action == "await":

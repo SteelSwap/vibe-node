@@ -365,13 +365,15 @@ class TestDecoding:
         assert msg.peers[0].is_ipv6 is True
 
     def test_decode_share_peers_mixed(self) -> None:
-        cbor_bytes = cbor2.dumps([
-            1,
+        cbor_bytes = cbor2.dumps(
             [
-                [0, 0x0A000001, 3001],
-                [1, 0x20010DB8, 0, 0, 1, 3002],
-            ],
-        ])
+                1,
+                [
+                    [0, 0x0A000001, 3001],
+                    [1, 0x20010DB8, 0, 0, 1, 3002],
+                ],
+            ]
+        )
         msg = decode_message(cbor_bytes)
         assert isinstance(msg, MsgSharePeers)
         assert len(msg.peers) == 2
@@ -498,10 +500,7 @@ class TestRoundTrip:
         for i in range(len(peers)):
             assert decoded.peers[i].port == peers[i].port
             assert decoded.peers[i].is_ipv6 == peers[i].is_ipv6
-            assert (
-                encode_peer_address(decoded.peers[i])
-                == encode_peer_address(peers[i])
-            )
+            assert encode_peer_address(decoded.peers[i]) == encode_peer_address(peers[i])
 
     def test_done_round_trip(self) -> None:
         encoded = encode_done()
@@ -678,8 +677,7 @@ class TestProtocolRoundTrip:
             assert req.amount == amount
 
             peers = tuple(
-                PeerAddress(ip=f"10.0.{cycle}.{i}", port=3000 + i)
-                for i in range(amount)
+                PeerAddress(ip=f"10.0.{cycle}.{i}", port=3000 + i) for i in range(amount)
             )
             await server_runner.send_message(PsMsgSharePeers(peers=peers))
 
@@ -749,10 +747,7 @@ class TestProtocolRoundTrip:
         assert req.amount == 10
 
         # Server responds with only 3 (fewer than requested — valid)
-        peers = tuple(
-            PeerAddress(ip=f"172.16.0.{i}", port=3001)
-            for i in range(3)
-        )
+        peers = tuple(PeerAddress(ip=f"172.16.0.{i}", port=3001) for i in range(3))
         await server_runner.send_message(PsMsgSharePeers(peers=peers))
 
         resp = await client_runner.recv_message()

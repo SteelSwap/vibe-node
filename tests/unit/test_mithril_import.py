@@ -88,11 +88,7 @@ def _secondary_entry(block_offset: int, header_hash: bytes, slot: int) -> bytes:
     headerSize (Word16 BE), checksum (Word32 BE), headerHash (32 bytes),
     blockOrEBB (Word64 BE).
     """
-    return (
-        struct.pack(">QHHI", block_offset, 0, 0, 0)
-        + header_hash
-        + struct.pack(">Q", slot)
-    )
+    return struct.pack(">QHHI", block_offset, 0, 0, 0) + header_hash + struct.pack(">Q", slot)
 
 
 def _build_chunk_and_index(
@@ -185,8 +181,7 @@ class TestReadBlocksFromSecondary:
         """Empty slots (repeated primary offsets) produce no block."""
         sec = tmp_path / "00000.secondary"
         sec.write_bytes(
-            _secondary_entry(0, b"\x01" * 32, 10)
-            + _secondary_entry(100, b"\x02" * 32, 12)
+            _secondary_entry(0, b"\x01" * 32, 10) + _secondary_entry(100, b"\x02" * 32, 12)
         )
         blocks = list(_read_blocks_from_secondary(sec, [0, 56, 56, 112], 200))
         assert blocks == [

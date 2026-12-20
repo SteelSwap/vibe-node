@@ -161,7 +161,8 @@ def take_mark_snapshot(
 
 
 def rotate_snapshots(
-    prev: SnapShots, new_mark: StakeSnapshot,
+    prev: SnapShots,
+    new_mark: StakeSnapshot,
 ) -> SnapShots:
     """Pure two-epoch-lag rotation of the snapshot ring.
 

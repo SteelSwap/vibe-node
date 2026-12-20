@@ -143,7 +143,6 @@ import logging
 import threading
 from typing import Any
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -338,7 +337,10 @@ def _update_opcert_counters(
         counters[pool_id] = seq_num
         logger.debug(
             "opcert_counter pool=%s slot=%d c0=%d (prev=%d)",
-            pool_id.hex()[:16], slot, seq_num, prev,
+            pool_id.hex()[:16],
+            slot,
+            seq_num,
+            prev,
         )
 
 
@@ -350,7 +352,8 @@ def _log_path_startup(path_label: str) -> None:
         _GAPS_STARTUP_LOGGED = True
     if path_label not in _PATH_STARTUP_LOGGED:
         logger.info(
-            "ledger_updater: applying via %s path", path_label,
+            "ledger_updater: applying via %s path",
+            path_label,
         )
         _PATH_STARTUP_LOGGED.add(path_label)
 
@@ -400,9 +403,7 @@ async def apply_adopted_block(
     limitations.
     """
     # --- Pre-conditions / runtime guards ---------------------------------
-    assert epoch_length > 0, (
-        f"epoch_length must be positive, got {epoch_length}"
-    )
+    assert epoch_length > 0, f"epoch_length must be positive, got {epoch_length}"
     _check_single_writer()
     _log_path_startup(path_label)
 
@@ -430,14 +431,14 @@ async def apply_adopted_block(
             if fragment_tvar is not None:
                 fragment, _idx = fragment_tvar.value
                 on_chain = any(
-                    entry.block_hash == require_block_on_chain_hash
-                    for entry in (fragment or [])
+                    entry.block_hash == require_block_on_chain_hash for entry in (fragment or [])
                 )
         if not on_chain:
             logger.warning(
                 "Self-forged block %s at slot %d no longer on chain "
                 "(rolled back before deferred apply) -- skipping.",
-                require_block_on_chain_hash.hex()[:16], slot,
+                require_block_on_chain_hash.hex()[:16],
+                slot,
             )
             return
 
@@ -450,7 +451,9 @@ async def apply_adopted_block(
                 "Rollback detected at slot %d epoch %d (depth=%d). "
                 "Phase 2B: unwinding _cred_stakes / _delegation_state "
                 "/ _snapshots via journal BEFORE forward apply.",
-                slot, epoch, rollback_depth,
+                slot,
+                epoch,
+                rollback_depth,
             )
         if node_kernel is not None and hasattr(node_kernel, "unwind_journal"):
             try:
@@ -458,7 +461,9 @@ async def apply_adopted_block(
             except Exception as exc:
                 logger.error(
                     "unwind_journal(%d) failed at slot %d: %s",
-                    rollback_depth, slot, exc,
+                    rollback_depth,
+                    slot,
+                    exc,
                 )
         # Clamp cursor backward so the recompute re-fires on a
         # subsequent forward re-cross of the boundary.
@@ -481,7 +486,9 @@ async def apply_adopted_block(
             _update_opcert_counters(node_kernel, block_body, slot)
         except Exception as exc:  # pragma: no cover - defensive
             logger.debug(
-                "opcert_counters update failed at slot %d: %s", slot, exc,
+                "opcert_counters update failed at slot %d: %s",
+                slot,
+                exc,
             )
 
     # --- UTxO apply + _cred_stakes mirror --------------------------------
@@ -544,9 +551,7 @@ async def apply_adopted_block(
                     # structured cred extraction; the str() form
                     # is what LedgerDB stores.
                     out_addr_obj = getattr(out, "address", None)
-                    addr = (
-                        str(out_addr_obj) if out_addr_obj is not None else ""
-                    )
+                    addr = str(out_addr_obj) if out_addr_obj is not None else ""
                     amount = getattr(out, "amount", 0)
                     if isinstance(amount, int):
                         value = amount
@@ -564,9 +569,7 @@ async def apply_adopted_block(
                                 "address": addr,
                                 "value": int(value),
                                 "datum_hash": (
-                                    datum_hash
-                                    if isinstance(datum_hash, bytes)
-                                    else b""
+                                    datum_hash if isinstance(datum_hash, bytes) else b""
                                 ),
                             },
                         )
@@ -580,12 +583,16 @@ async def apply_adopted_block(
         if consumed or created:
             try:
                 ledger_db.apply_block(
-                    consumed, created, block_slot=slot,
+                    consumed,
+                    created,
+                    block_slot=slot,
                 )
             except Exception as exc:
                 apply_block_failed = True
                 logger.warning(
-                    "Ledger apply error at slot %d: %s", slot, exc,
+                    "Ledger apply error at slot %d: %s",
+                    slot,
+                    exc,
                 )
             else:
                 # Mirror the UTxO movement into the per-credential
@@ -593,7 +600,9 @@ async def apply_adopted_block(
                 cred_stakes = getattr(node_kernel, "_cred_stakes", None)
                 if cred_stakes is not None:
                     apply_utxo_deltas(
-                        cred_stakes, consumed_deltas, created_deltas,
+                        cred_stakes,
+                        consumed_deltas,
+                        created_deltas,
                     )
 
     # --- Cert tracking (with delta capture for journal) -----------------
@@ -601,11 +610,7 @@ async def apply_adopted_block(
     # the cert delta for rollback. Lightweight scan of raw tx body maps
     # for key 4 (certs); no full body decode needed.
     cert_delta = None
-    if (
-        track_certs
-        and node_kernel is not None
-        and block_body is not None
-    ):
+    if track_certs and node_kernel is not None and block_body is not None:
         try:
             from copy import deepcopy
 
@@ -613,16 +618,22 @@ async def apply_adopted_block(
                 apply_certs_from_block_body,
                 diff_states,
             )
+
             state_before = deepcopy(node_kernel._delegation_state)
             node_kernel._delegation_state = apply_certs_from_block_body(
-                node_kernel._delegation_state, block_body, epoch,
+                node_kernel._delegation_state,
+                block_body,
+                epoch,
             )
             cert_delta = diff_states(
-                state_before, node_kernel._delegation_state,
+                state_before,
+                node_kernel._delegation_state,
             )
         except Exception as exc:
             logger.debug(
-                "Delegation cert error at slot %d: %s", slot, exc,
+                "Delegation cert error at slot %d: %s",
+                slot,
+                exc,
             )
             cert_delta = None
 
@@ -645,9 +656,7 @@ async def apply_adopted_block(
             # in this scope, but slot+epoch uniquely identify the entry
             # in the live near-tip path. Caller may pass it via
             # require_block_on_chain_hash; fall back to b"".
-            block_hash_for_journal = (
-                require_block_on_chain_hash or b""
-            )
+            block_hash_for_journal = require_block_on_chain_hash or b""
             entry = StakeJournalEntry(
                 slot=slot,
                 block_hash=block_hash_for_journal,
@@ -660,7 +669,9 @@ async def apply_adopted_block(
                 node_kernel._stake_journal.append(entry)
         except Exception as exc:
             logger.debug(
-                "Journal append error at slot %d: %s", slot, exc,
+                "Journal append error at slot %d: %s",
+                slot,
+                exc,
             )
 
     # --- Epoch-boundary stake recompute ----------------------------------
@@ -692,7 +703,9 @@ async def apply_adopted_block(
             except Exception as exc:
                 logger.error(
                     "rotate_snapshots(%d) failed at slot %d: %s",
-                    epoch, slot, exc,
+                    epoch,
+                    slot,
+                    exc,
                 )
         else:
             # Legacy path: minimal back-compat for callers without a

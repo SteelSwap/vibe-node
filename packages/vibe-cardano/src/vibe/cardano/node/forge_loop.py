@@ -210,13 +210,15 @@ def forge_loop(
             if peer_bn > 0 and our_bn >= peer_bn:
                 logger.info(
                     "Forge loop: synced with peers (our_bn=%d peer_bn=%d), starting",
-                    our_bn, peer_bn,
+                    our_bn,
+                    peer_bn,
                 )
                 break
             if peer_bn > 0 and our_bn < peer_bn:
                 logger.debug(
                     "Forge loop: syncing (our_bn=%d peer_bn=%d)",
-                    our_bn, peer_bn,
+                    our_bn,
+                    peer_bn,
                 )
             # Check every 200ms — block-fetch brings us up to speed
             block_received_event.wait(timeout=0.2)
@@ -290,7 +292,9 @@ def forge_loop(
                 # More than 1 epoch behind — definitely stale
                 logger.debug(
                     "Forge.Loop.EpochBoundarySkip: slot=%d forge_epoch=%d tip_epoch=%d",
-                    slot, forge_epoch, tip_epoch,
+                    slot,
+                    forge_epoch,
+                    tip_epoch,
                 )
                 continue
             if forge_epoch == tip_epoch + 1:
@@ -300,7 +304,9 @@ def forge_loop(
                 # the old epoch).
                 logger.debug(
                     "Forge.Loop.EpochBoundaryWait: slot=%d forge_epoch=%d tip_epoch=%d",
-                    slot, forge_epoch, tip_epoch,
+                    slot,
+                    forge_epoch,
+                    tip_epoch,
                 )
                 continue
 
@@ -349,7 +355,9 @@ def forge_loop(
         # --- VRF leader check (pure computation, no shared state) ---
         logger.debug(
             "Forge.Loop.VRFCheck: slot=%d nonce=%s nonce_len=%d",
-            slot, epoch_nonce.hex(), len(epoch_nonce),
+            slot,
+            epoch_nonce.hex(),
+            len(epoch_nonce),
         )
         proof = check_leadership(
             slot=slot,
@@ -372,7 +380,9 @@ def forge_loop(
             if peer_bn > prev_block_number + 1:
                 logger.info(
                     "Skipping forge at slot %d — peer tip block_no %d > ours %d",
-                    slot, peer_bn, prev_block_number,
+                    slot,
+                    peer_bn,
+                    prev_block_number,
                 )
                 continue
 
@@ -488,11 +498,7 @@ def forge_loop(
 
                             await apply_adopted_block(
                                 node_kernel=node_kernel,
-                                ledger_db=(
-                                    chain_db.ledger_db
-                                    if chain_db is not None
-                                    else None
-                                ),
+                                ledger_db=(chain_db.ledger_db if chain_db is not None else None),
                                 block_body=body_arr,
                                 slot=forged_slot,
                                 epoch_cursor=cursor,
@@ -528,7 +534,8 @@ def forge_loop(
                     elif apply_error:
                         logger.error(
                             "Self-forged apply at slot %d raised: %s",
-                            forged.block.slot, apply_error[0],
+                            forged.block.slot,
+                            apply_error[0],
                         )
 
             prev_block_number = forged.block.block_number

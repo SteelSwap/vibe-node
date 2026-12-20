@@ -409,7 +409,9 @@ class TestGCScheduleQueueLength:
             # Volatile should hold at most k+1 blocks (the window above immutable tip)
             vol_count = chain_db.volatile_db.block_count
             # Allow some margin: volatile might hold up to k+2 due to GC timing
-            assert vol_count <= k + 2, f"Volatile block count {vol_count} exceeds bound k+2={k + 2}"
+            assert vol_count <= k + 2, (
+                f"Volatile block count {vol_count} exceeds bound k+2={k + 2}"
+            )
         finally:
             chain_db.stop_chain_sel_runner()
 

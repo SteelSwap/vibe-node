@@ -8,14 +8,12 @@ of a 56-epoch-stale snapshot.
 
 from __future__ import annotations
 
-import pytest
 from pycardano import Address
 
 from vibe.cardano.ledger.stake_credential import (
     apply_utxo_deltas,
     extract_stake_credential,
 )
-
 
 # 28-byte test credentials
 _PAY = b"\x11" * 28

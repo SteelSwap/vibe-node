@@ -379,7 +379,9 @@ async def run_keep_alive_client(
         logger.debug("Keep-alive pong received, cookie=%d", echoed)
         # Haskell-matching keep-alive event for log correlation
         logger.info(
-            "KeepAlive.Client.AddSample: peer=%s rtt=%.6fs", peer_info, rtt,
+            "KeepAlive.Client.AddSample: peer=%s rtt=%.6fs",
+            peer_info,
+            rtt,
         )
 
         # Wait for the next interval, but exit early if stop is requested.

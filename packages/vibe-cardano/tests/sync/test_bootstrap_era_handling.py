@@ -34,15 +34,14 @@ These tests are unit tests with a synthetic, in-memory
 The optional final test (``test_koios_epoch_1254_oracle``) is gated on
 the real ImmutableDB existing at ``/data/immutable``.
 """
+
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -55,7 +54,6 @@ from vibe.cardano.consensus.praos_state import (
 from vibe.cardano.crypto.vrf import vrf_nonce_value
 from vibe.cardano.sync import mithril as mithril_mod
 from vibe.cardano.sync.mithril import bootstrap_praos_nonce_from_immutabledb
-
 
 # ---------------------------------------------------------------------------
 # Test fixtures
@@ -147,7 +145,10 @@ def _expected_nonce_after_walk(headers: list[_FakeHdr]) -> bytes:
       * Praos  (era>=6) → vrf_nonce_value(vrf_output)
     """
     state = genesis_praos_state(
-        GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+        GENESIS_HASH,
+        EPOCH_LENGTH,
+        SECURITY_PARAM,
+        ACTIVE_SLOT_COEFF,
     )
     evolving = state.evolving_nonce
     for hdr in headers:
@@ -213,7 +214,10 @@ def test_era_aware_hash_branching(monkeypatch: pytest.MonkeyPatch, era_tag: int)
     # Cross-branch guard: the OTHER seed function must NOT produce the
     # observed nonce. This prevents a silent collapse back to uniform.
     seed_genesis = genesis_praos_state(
-        GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+        GENESIS_HASH,
+        EPOCH_LENGTH,
+        SECURITY_PARAM,
+        ACTIVE_SLOT_COEFF,
     ).evolving_nonce
     if era_tag <= 5:
         # TPraos must NOT match the Praos formula.
@@ -248,6 +252,7 @@ def test_window_is_era_aware(monkeypatch: pytest.MonkeyPatch) -> None:
     ``test_era_aware_hash_branching`` above.
     """
     import math
+
     window_3kf = math.ceil(3 * SECURITY_PARAM / ACTIVE_SLOT_COEFF)
     window_4kf = math.ceil(4 * SECURITY_PARAM / ACTIVE_SLOT_COEFF)
 
@@ -297,7 +302,8 @@ def test_walk_all_eras_byte_for_byte(monkeypatch: pytest.MonkeyPatch) -> None:
     """End-to-end: walk one block per Praos era and assert the final
     ``evolving_nonce`` matches a hand-computed reference using the
     era-aware seed-extraction rule (raw blake2b for era<=5,
-    vrf_nonce_value for era>=6)."""
+    vrf_nonce_value for era>=6).
+    """
     headers = _per_era_headers()
     # The fake immutable_db serves items in order; the decoder returns
     # whichever header corresponds to the current call. We use a closure
@@ -315,10 +321,7 @@ def test_walk_all_eras_byte_for_byte(monkeypatch: pytest.MonkeyPatch) -> None:
         _fake_decode,
     )
 
-    items = [
-        (h.slot.to_bytes(8, "big") + b"\x11" * 32, b"\x82" + bytes([h.era]))
-        for h in headers
-    ]
+    items = [(h.slot.to_bytes(8, "big") + b"\x11" * 32, b"\x82" + bytes([h.era])) for h in headers]
     fake_db = _FakeImmutableDB(items, tip_slot=headers[-1].slot)
 
     state = asyncio.run(
@@ -335,6 +338,7 @@ def test_walk_all_eras_byte_for_byte(monkeypatch: pytest.MonkeyPatch) -> None:
     assert state.evolving_nonce == expected
     # Final era was Conway → 4k/f window.
     import math
+
     assert state.randomness_stabilisation_window == math.ceil(
         4 * SECURITY_PARAM / ACTIVE_SLOT_COEFF
     )
@@ -359,20 +363,24 @@ def test_v3_cache_is_auto_discarded_after_version_bump(tmp_path) -> None:
 
     cache_path = tmp_path / PraosState.PERSIST_FILENAME
     # Hand-craft a v3 cache file in the same on-disk format ``save()`` used.
-    cache_path.write_text(json.dumps({
-        "version": 3,
-        "source": "computed",
-        "epoch_nonce": "11" * 32,
-        "evolving_nonce": "22" * 32,
-        "candidate_nonce": "33" * 32,
-        "lab_nonce": "44" * 32,
-        "last_epoch_block_nonce": "55" * 32,
-        "current_epoch": 100,
-        "epoch_length": EPOCH_LENGTH,
-        "security_param": SECURITY_PARAM,
-        "active_slot_coeff": ACTIVE_SLOT_COEFF,
-        "randomness_stabilisation_window": 129_600,
-    }))
+    cache_path.write_text(
+        json.dumps(
+            {
+                "version": 3,
+                "source": "computed",
+                "epoch_nonce": "11" * 32,
+                "evolving_nonce": "22" * 32,
+                "candidate_nonce": "33" * 32,
+                "lab_nonce": "44" * 32,
+                "last_epoch_block_nonce": "55" * 32,
+                "current_epoch": 100,
+                "epoch_length": EPOCH_LENGTH,
+                "security_param": SECURITY_PARAM,
+                "active_slot_coeff": ACTIVE_SLOT_COEFF,
+                "randomness_stabilisation_window": 129_600,
+            }
+        )
+    )
 
     # The v3 file must be rejected (returns None), forcing re-bootstrap.
     assert PraosState.load(cache_path) is None
@@ -385,15 +393,16 @@ def test_current_version_cache_round_trips(tmp_path) -> None:
     ``load()`` without updating ``save()``.
     """
     state = genesis_praos_state(
-        GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+        GENESIS_HASH,
+        EPOCH_LENGTH,
+        SECURITY_PARAM,
+        ACTIVE_SLOT_COEFF,
     )
     cache_path = tmp_path / PraosState.PERSIST_FILENAME
     state.save(cache_path)
 
     loaded = PraosState.load(cache_path)
-    assert loaded is not None, (
-        "save() must produce a cache file that load() accepts"
-    )
+    assert loaded is not None, "save() must produce a cache file that load() accepts"
     assert loaded.epoch_nonce == state.epoch_nonce
     assert loaded.evolving_nonce == state.evolving_nonce
     assert loaded.candidate_nonce == state.candidate_nonce
@@ -416,6 +425,7 @@ def test_completion_log_includes_immutable_db_tip(
     yet). The log shape is part of the public-ish operations contract.
     """
     import logging
+
     caplog.set_level(logging.INFO, logger="vibe.cardano.sync.mithril")
 
     hdr = _FakeHdr(slot=1, prev_hash=NEUTRAL, vrf_output=b"\x07" * 64, era=7)
@@ -451,9 +461,7 @@ def test_completion_log_includes_immutable_db_tip(
 # ---------------------------------------------------------------------------
 
 
-KOIOS_EPOCH_1254_NONCE = (
-    "25f66abf1c1a8a137d399e0fe3d8a9a15c04aad21b568a8aeb60d9042714bc51"
-)
+KOIOS_EPOCH_1254_NONCE = "25f66abf1c1a8a137d399e0fe3d8a9a15c04aad21b568a8aeb60d9042714bc51"
 
 
 @pytest.mark.requires_immutabledb

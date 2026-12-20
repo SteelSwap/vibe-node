@@ -551,7 +551,9 @@ class TestBlockBodyStructure:
         independently serialized and concatenated.
         """
         txs = [_sample_tx(50)]
-        body_cbor, _, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(txs)
+        body_cbor, _, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(
+            txs
+        )
 
         # body_cbor is the concatenation of the 4 parts
         assert body_cbor == bodies_bytes + wits_bytes + auxdata_bytes + isvalid_bytes

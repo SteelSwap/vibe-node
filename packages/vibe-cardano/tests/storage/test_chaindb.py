@@ -338,6 +338,7 @@ class TestTipUpdatesOnBetterChain:
 def test_block_to_add_dataclass():
     """BlockToAdd holds block params + signaling fields."""
     import threading
+
     from vibe.cardano.storage.chaindb import BlockToAdd
 
     entry = BlockToAdd(
@@ -359,6 +360,7 @@ def test_block_to_add_dataclass():
 def test_add_block_is_sync(tmp_path):
     """add_block() is synchronous and returns ChainSelectionResult."""
     import inspect
+
     db = _make_chaindb(tmp_path)
     db.start_chain_sel_runner()
     try:

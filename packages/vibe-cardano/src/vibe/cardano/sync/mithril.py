@@ -143,12 +143,12 @@ def read_mithril_anchor(marker_path: Path) -> dict[str, Any] | None:
 #   Ouroboros.Consensus.Storage.ImmutableDB.Impl.Index.Primary
 #   Ouroboros.Consensus.Storage.ImmutableDB.Impl.Index.Secondary
 
-_PRIMARY_VERSION_SIZE = 1       # Word8
-_SECONDARY_OFFSET_SIZE = 4      # Word32
-_SECONDARY_OFFSET_FMT = ">I"   # big-endian uint32
+_PRIMARY_VERSION_SIZE = 1  # Word8
+_SECONDARY_OFFSET_SIZE = 4  # Word32
+_SECONDARY_OFFSET_FMT = ">I"  # big-endian uint32
 
-_SECONDARY_ENTRY_SIZE = 56      # 8+2+2+4+32+8
-_BLOCK_OFFSET_FMT = ">Q"       # big-endian uint64 (first 8 bytes of entry)
+_SECONDARY_ENTRY_SIZE = 56  # 8+2+2+4+32+8
+_BLOCK_OFFSET_FMT = ">Q"  # big-endian uint64 (first 8 bytes of entry)
 
 
 def _read_haskell_primary_index(primary_path: Path) -> list[int]:
@@ -218,7 +218,9 @@ def _read_blocks_from_secondary(
             next_sec_off = filled[idx + 1]
             if next_sec_off + 8 <= len(sec_data):
                 (next_block_offset,) = struct.unpack_from(
-                    ">Q", sec_data, next_sec_off,
+                    ">Q",
+                    sec_data,
+                    next_sec_off,
                 )
             else:
                 next_block_offset = chunk_size
@@ -409,7 +411,9 @@ def parse_immutable_chunks(
         # no CBOR decoding needed.
         block_count = 0
         for start, end, header_hash, slot in _read_blocks_from_secondary(
-            secondary_path, primary_offsets, len(chunk_data),
+            secondary_path,
+            primary_offsets,
+            len(chunk_data),
         ):
             cbor_bytes = chunk_data[start:end]
             block_count += 1
@@ -613,7 +617,7 @@ def bootstrap_praos_nonce(
     security_param: int,
     active_slot_coeff: float,
     stop_at_epoch: int | None = None,
-) -> "PraosState":
+) -> PraosState:
     """Compute the current PraosState by replaying all block headers.
 
     Scans the Haskell ImmutableDB chunk files to extract VRF output,
@@ -636,12 +640,14 @@ def bootstrap_praos_nonce(
     from vibe.cardano.consensus.praos_state import (
         PraosState,
         genesis_praos_state,
-        reupdate_praos_state,
         tick_praos_state,
     )
 
     state = genesis_praos_state(
-        genesis_hash, epoch_length, security_param, active_slot_coeff,
+        genesis_hash,
+        epoch_length,
+        security_param,
+        active_slot_coeff,
     )
 
     # Pre-compute stability windows.
@@ -652,9 +658,9 @@ def bootstrap_praos_nonce(
     chunk_files = sorted(immutable_dir.glob("*.chunk"))
     block_count = 0
     skipped_decode = 0  # CBOR shape mismatches — must stay 0 in healthy snapshots
-    skipped_index = 0   # primary/secondary index issues
-    last_era_tag = -1   # final block's era tag, used to set window on tip state
-    last_slot = -1      # final block's slot, surfaced in the completion log
+    skipped_index = 0  # primary/secondary index issues
+    last_era_tag = -1  # final block's era tag, used to set window on tip state
+    last_slot = -1  # final block's slot, surfaced in the completion log
     last_chunk_name: str | None = None  # final chunk file walked
 
     for chunk_path in chunk_files:
@@ -704,7 +710,8 @@ def bootstrap_praos_nonce(
             # EVERY immutable header.
             try:
                 prev_hash, vrf_output, hdr_field_count = _extract_nonce_fields(
-                    header_cbor, slot,
+                    header_cbor,
+                    slot,
                 )
             except _NonceFieldExtractError as exc:
                 skipped_decode += 1
@@ -736,7 +743,8 @@ def bootstrap_praos_nonce(
                 if stop_at_epoch is not None and state.current_epoch >= stop_at_epoch:
                     logger.info(
                         "Nonce bootstrap stopped at epoch %d: nonce=%s",
-                        state.current_epoch, state.epoch_nonce.hex()[:16],
+                        state.current_epoch,
+                        state.epoch_nonce.hex()[:16],
                     )
                     return state
 
@@ -809,7 +817,9 @@ def bootstrap_praos_nonce(
             if block_count % 100_000 == 0:
                 logger.info(
                     "Nonce bootstrap: %d blocks, epoch %d, slot %d",
-                    block_count, state.current_epoch, slot,
+                    block_count,
+                    state.current_epoch,
+                    slot,
                 )
 
     # Era-aware stability window for the LIVE per-block path.
@@ -846,10 +856,15 @@ def bootstrap_praos_nonce(
         "Nonce bootstrap complete: %d blocks, epoch %d, "
         "(immutable_db tip=slot %s, chunk=%s), "
         "skipped_decode=%d skipped_index=%d last_era=%d window=%s nonce=%s",
-        block_count, state.current_epoch,
-        last_slot, last_chunk_name,
-        skipped_decode, skipped_index, last_era_tag,
-        live_window, state.epoch_nonce.hex(),
+        block_count,
+        state.current_epoch,
+        last_slot,
+        last_chunk_name,
+        skipped_decode,
+        skipped_index,
+        last_era_tag,
+        live_window,
+        state.epoch_nonce.hex(),
     )
     if skipped_decode > 0:
         logger.warning(
@@ -868,7 +883,7 @@ async def bootstrap_praos_nonce_from_immutabledb(
     security_param: int,
     active_slot_coeff: float,
     stop_at_epoch: int | None = None,
-) -> "PraosState":
+) -> PraosState:
     """Compute current PraosState by replaying vibe-node's ImmutableDB.
 
     Same per-block + per-epoch algorithm as ``bootstrap_praos_nonce``,
@@ -883,20 +898,20 @@ async def bootstrap_praos_nonce_from_immutabledb(
     inside ``_async_init`` in run.py). The Haskell-archive-format
     ``bootstrap_praos_nonce`` is sync and remains a sync function.
     """
-    import cbor2pure as cbor2
     from vibe.cardano.consensus.praos_state import (
         PraosState,
         genesis_praos_state,
         tick_praos_state,
     )
     from vibe.cardano.serialization.block import (
-        Era,
         decode_block_header,
-        decode_block_header_from_array,
     )
 
     state = genesis_praos_state(
-        genesis_hash, epoch_length, security_param, active_slot_coeff,
+        genesis_hash,
+        epoch_length,
+        security_param,
+        active_slot_coeff,
     )
 
     _window_3kf = math.ceil(3 * security_param / active_slot_coeff)
@@ -915,8 +930,7 @@ async def bootstrap_praos_nonce_from_immutabledb(
     # for the full root-cause writeup.
     block_items = immutable_db.iter_from_blocking(start_key)
     logger.info(
-        "Nonce bootstrap (ImmutableDB): pre-collected %d blocks; "
-        "beginning sequential decode",
+        "Nonce bootstrap (ImmutableDB): pre-collected %d blocks; beginning sequential decode",
         len(block_items),
     )
 
@@ -934,7 +948,7 @@ async def bootstrap_praos_nonce_from_immutabledb(
         #       level before decoding.
         if cbor_bytes:
             b0 = cbor_bytes[0]
-            if b0 in (0xc0, 0xc1):
+            if b0 in (0xC0, 0xC1):
                 continue
             if b0 == 0x82 and len(cbor_bytes) >= 2 and cbor_bytes[1] in (0x00, 0x01):
                 continue
@@ -955,17 +969,18 @@ async def bootstrap_praos_nonce_from_immutabledb(
             # block itself is corrupt or its era is unsupported.
             # Crash loudly with full context — silent skips caused
             # cumulative nonce drift in production.
-            slot_hint = (
-                struct.unpack(">Q", _key[:8])[0] if len(_key) >= 8 else -1
-            )
+            slot_hint = struct.unpack(">Q", _key[:8])[0] if len(_key) >= 8 else -1
             hash_hint = _key[8:40].hex() if len(_key) >= 40 else "<short-key>"
             logger.error(
                 "Nonce bootstrap (ImmutableDB): FATAL header decode "
                 "failure at slot=%d hash=%s key=%s: %s: %s — block is "
                 "corrupt or era unsupported. Restore from a known-good "
                 "Mithril snapshot or inspect the immutable DB.",
-                slot_hint, hash_hint, _key.hex()[:24],
-                type(exc).__name__, exc,
+                slot_hint,
+                hash_hint,
+                _key.hex()[:24],
+                type(exc).__name__,
+                exc,
             )
             raise RuntimeError(
                 f"Nonce bootstrap aborted: header decode failed at "
@@ -978,11 +993,7 @@ async def bootstrap_praos_nonce_from_immutabledb(
         prev_hash = hdr.prev_hash if hdr.prev_hash else NEUTRAL
         vrf_output = getattr(hdr, "vrf_output", None) or b""
         if isinstance(vrf_output, (list, tuple)) and len(vrf_output) >= 2:
-            vrf_output = (
-                vrf_output[1]
-                if isinstance(vrf_output[1], bytes)
-                else vrf_output[0]
-            )
+            vrf_output = vrf_output[1] if isinstance(vrf_output[1], bytes) else vrf_output[0]
 
         if not vrf_output or len(vrf_output) != 64:
             # VNODE-416 Step 3: malformed VRF output on a non-Byron
@@ -994,7 +1005,10 @@ async def bootstrap_praos_nonce_from_immutabledb(
                 "Nonce bootstrap (ImmutableDB): FATAL slot %d era %d "
                 "had VRF output length %d (expected 64) — block is "
                 "corrupt. key=%s",
-                slot, era_tag, len(vrf_output), _key.hex()[:24],
+                slot,
+                era_tag,
+                len(vrf_output),
+                _key.hex()[:24],
             )
             raise RuntimeError(
                 f"Nonce bootstrap aborted: VRF output length "
@@ -1009,7 +1023,8 @@ async def bootstrap_praos_nonce_from_immutabledb(
             if stop_at_epoch is not None and state.current_epoch >= stop_at_epoch:
                 logger.info(
                     "Nonce bootstrap stopped at epoch %d: nonce=%s",
-                    state.current_epoch, state.epoch_nonce.hex()[:16],
+                    state.current_epoch,
+                    state.epoch_nonce.hex()[:16],
                 )
                 return state
 
@@ -1075,7 +1090,9 @@ async def bootstrap_praos_nonce_from_immutabledb(
         if block_count % 100_000 == 0:
             logger.info(
                 "Nonce bootstrap (ImmutableDB): %d blocks, epoch %d, slot %d",
-                block_count, state.current_epoch, slot,
+                block_count,
+                state.current_epoch,
+                slot,
             )
 
     if last_era_tag >= 7:
@@ -1108,10 +1125,13 @@ async def bootstrap_praos_nonce_from_immutabledb(
         "Nonce bootstrap (ImmutableDB) complete: %d blocks -> epoch %d "
         "(immutable_db tip=slot %s), skipped_decode=%d last_era=%d "
         "window=%s nonce=%s",
-        block_count, state.current_epoch,
+        block_count,
+        state.current_epoch,
         _immutable_tip_slot,
-        skipped_decode, last_era_tag,
-        live_window, state.epoch_nonce.hex(),
+        skipped_decode,
+        last_era_tag,
+        live_window,
+        state.epoch_nonce.hex(),
     )
     # VNODE-416 Step 3: iter_from_blocking eliminates the asyncio
     # interleaving race, so any non-zero skip count means we hit an
@@ -1185,15 +1205,11 @@ def _extract_nonce_fields(
     header = cbor2.loads(header_cbor)
 
     if not isinstance(header, list) or len(header) < 2:
-        raise _NonceFieldExtractError(
-            f"slot {slot}: header is not a 2+-element list"
-        )
+        raise _NonceFieldExtractError(f"slot {slot}: header is not a 2+-element list")
 
     header_body = header[0]
     if not isinstance(header_body, list) or len(header_body) < 6:
-        raise _NonceFieldExtractError(
-            f"slot {slot}: header_body is not a 6+-element list"
-        )
+        raise _NonceFieldExtractError(f"slot {slot}: header_body is not a 6+-element list")
 
     # prev_hash is at index 2.  ``None`` here means "no parent" (the
     # genesis successor); we encode that as NEUTRAL (32 zero bytes).
@@ -1201,16 +1217,12 @@ def _extract_nonce_fields(
     if prev_hash is None:
         prev_hash = b"\x00" * 32
     elif not isinstance(prev_hash, bytes) or len(prev_hash) != 32:
-        raise _NonceFieldExtractError(
-            f"slot {slot}: prev_hash is not a 32-byte string"
-        )
+        raise _NonceFieldExtractError(f"slot {slot}: prev_hash is not a 32-byte string")
 
     # VRF cert at index 5: [vrf_output, vrf_proof]
     vrf_cert = header_body[5]
     if not isinstance(vrf_cert, (list, tuple)) or len(vrf_cert) < 1:
-        raise _NonceFieldExtractError(
-            f"slot {slot}: VRF cert at index 5 is not a list/tuple"
-        )
+        raise _NonceFieldExtractError(f"slot {slot}: VRF cert at index 5 is not a list/tuple")
     vrf_output = vrf_cert[0]
     if not isinstance(vrf_output, bytes) or len(vrf_output) != 64:
         raise _NonceFieldExtractError(
@@ -1275,7 +1287,7 @@ def bootstrap_protocol_params(
         14: "coinsPerUTxOByte",
         # 15: costModels (dict)
         # 16: executionPrices ([priceMem, priceSteps] as Fractions)
-        17: "maxTxExUnits",     # [mem, steps]
+        17: "maxTxExUnits",  # [mem, steps]
         18: "maxBlockExUnits",  # [mem, steps]
         19: "maxValueSize",
         20: "collateralPercentage",
@@ -1325,14 +1337,15 @@ def bootstrap_protocol_params(
 
             if param_name == "protocolVersion" and isinstance(val, (list, tuple)):
                 params[param_name] = {"major": val[0], "minor": val[1]}
-            elif param_name in ("maxBlockExUnits", "maxTxExUnits") and isinstance(val, (list, tuple)):
+            elif param_name in ("maxBlockExUnits", "maxTxExUnits") and isinstance(
+                val, (list, tuple)
+            ):
                 params[param_name] = {"exUnitsMem": val[0], "exUnitsSteps": val[1]}
             elif isinstance(val, int):
                 params[param_name] = val
 
         logger.info(
-            "Protocol params from ledger state: maxBlockSize=%s, "
-            "maxBlockExUnits=%s, version=%s",
+            "Protocol params from ledger state: maxBlockSize=%s, maxBlockExUnits=%s, version=%s",
             params.get("maxBlockBodySize"),
             params.get("maxBlockExUnits"),
             params.get("protocolVersion"),
@@ -1488,12 +1501,16 @@ def bootstrap_delegation_state(
                         ch = _extract_cred_hash(cred)
                         if ch is not None:
                             cred_stakes[ch] = amount
-        except (IndexError, TypeError):
+        except IndexError, TypeError:
             pass
 
         logger.info(
             "Delegation state from ledger state: %d delegations, %d rewards, %d pools, %d cred_stakes, %d pool_params",
-            len(delegations), len(rewards), len(pool_ids), len(cred_stakes), len(pool_params),
+            len(delegations),
+            len(rewards),
+            len(pool_ids),
+            len(cred_stakes),
+            len(pool_params),
         )
         return delegations, rewards, pool_ids, cred_stakes, pool_params
 
@@ -1628,7 +1645,8 @@ async def _flush_chunk_batch(
         primary_updates.append((relative_slot, offset))
         primary_updates.append((relative_slot + 1, offset + block_size))
 
-        from vibe.cardano.storage.immutable import _SecondaryEntry, _SEC_ENTRY_FMT
+        from vibe.cardano.storage.immutable import _SEC_ENTRY_FMT, _SecondaryEntry
+
         entry = _SecondaryEntry(
             block_hash=padded_hash,
             chunk_number=chunk_number,
@@ -1652,17 +1670,23 @@ async def _flush_chunk_batch(
     sec_path = immutable_db._secondary_path(chunk_number)
     sec_buf = bytearray()
     for entry in secondary_entries:
-        sec_buf.extend(struct.pack(
-            _SEC_ENTRY_FMT,
-            entry.block_hash, entry.chunk_number,
-            entry.offset, entry.size, entry.slot,
-        ))
+        sec_buf.extend(
+            struct.pack(
+                _SEC_ENTRY_FMT,
+                entry.block_hash,
+                entry.chunk_number,
+                entry.offset,
+                entry.size,
+                entry.slot,
+            )
+        )
     with open(sec_path, "ab") as f:
         f.write(sec_buf)
 
     # Write primary index — read once, extend, write once.
     pri_path = immutable_db._primary_path(chunk_number)
     from vibe.cardano.storage.immutable import _PRI_ENTRY_FMT, _PRI_ENTRY_SIZE
+
     if pri_path.exists():
         pri_data = bytearray(pri_path.read_bytes())
         current_count = len(pri_data) // _PRI_ENTRY_SIZE
@@ -1676,7 +1700,9 @@ async def _flush_chunk_batch(
     if needed > current_count:
         # Fill gaps with last known offset.
         if current_count > 0:
-            last_off = struct.unpack_from(_PRI_ENTRY_FMT, pri_data, (current_count - 1) * _PRI_ENTRY_SIZE)[0]
+            last_off = struct.unpack_from(
+                _PRI_ENTRY_FMT, pri_data, (current_count - 1) * _PRI_ENTRY_SIZE
+            )[0]
         else:
             last_off = 0
         for _ in range(current_count, needed):
@@ -1863,9 +1889,14 @@ async def import_mithril_snapshot(
         write_mithril_anchor(marker_path, tip_slot, tip_hash, mithril_epoch)
         logger.info(
             "Wrote Mithril anchor marker: slot=%d epoch=%d path=%s",
-            tip_slot, mithril_epoch, marker_path,
-            extra={"event": "mithril.anchor.write", "anchor_slot": tip_slot,
-                   "mithril_epoch": mithril_epoch},
+            tip_slot,
+            mithril_epoch,
+            marker_path,
+            extra={
+                "event": "mithril.anchor.write",
+                "anchor_slot": tip_slot,
+                "mithril_epoch": mithril_epoch,
+            },
         )
 
     return tip_slot, tip_hash

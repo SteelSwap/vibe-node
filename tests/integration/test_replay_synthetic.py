@@ -20,7 +20,6 @@ end-to-end.
 
 from __future__ import annotations
 
-import json
 import tempfile
 from pathlib import Path
 
@@ -45,17 +44,22 @@ async def test_synthetic_replay_produces_expected_state() -> None:
     documented schema.
     """
     from vibe.cardano.sync.replay import replay_cred_stakes
+
     assert callable(replay_cred_stakes)
 
     # Verify checkpoint schema by writing/reading one canonically.
-    from vibe.cardano.sync.replay import _checkpoint_write, _checkpoint_load
+    from vibe.cardano.sync.replay import _checkpoint_load, _checkpoint_write
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         path = Path(tmp_dir) / "ck.json"
         cred_stakes = {b"\xaa" * 28: 1_000_000}
         _checkpoint_write(
-            path, last_slot=42, last_block_hash=b"\x00" * 32,
-            last_epoch=0, cred_stakes=cred_stakes, replay_complete=True,
+            path,
+            last_slot=42,
+            last_block_hash=b"\x00" * 32,
+            last_epoch=0,
+            cred_stakes=cred_stakes,
+            replay_complete=True,
         )
         data = _checkpoint_load(path)
         assert data is not None

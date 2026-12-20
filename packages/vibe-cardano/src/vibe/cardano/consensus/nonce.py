@@ -133,6 +133,7 @@ def stability_window(
     """
     if security_param > 0 and active_slot_coeff > 0.0:
         import math
+
         window = math.ceil(4 * security_param / active_slot_coeff)
         return min(window, epoch_length)
     # Fallback: 2/3 of epoch (approximate, correct for mainnet-like params)

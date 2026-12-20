@@ -204,7 +204,8 @@ class LedgerSeq:
         if new_epoch > current.current_epoch:
             logger.info(
                 "Epoch %d->%d cand=%s lab=%s lastEpochBlk=%s ev=%s",
-                current.current_epoch, new_epoch,
+                current.current_epoch,
+                new_epoch,
                 current.candidate_nonce.hex(),
                 current.lab_nonce.hex(),
                 current.last_epoch_block_nonce.hex(),
@@ -213,7 +214,8 @@ class LedgerSeq:
             current = tick_praos_state(current, new_epoch)
             logger.info(
                 "Epoch tick result epoch=%d nonce=%s",
-                current.current_epoch, current.epoch_nonce.hex(),
+                current.current_epoch,
+                current.epoch_nonce.hex(),
             )
 
         # Per-block nonce update
@@ -252,7 +254,9 @@ class LedgerSeq:
         if n > len(self._checkpoints):
             return None
 
-        new_cps = self._checkpoints[: len(self._checkpoints) - n] if n > 0 else list(self._checkpoints)
+        new_cps = (
+            self._checkpoints[: len(self._checkpoints) - n] if n > 0 else list(self._checkpoints)
+        )
 
         return LedgerSeq(
             anchor_state=self._anchor_state,

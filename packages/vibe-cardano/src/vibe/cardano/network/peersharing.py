@@ -25,8 +25,9 @@ from __future__ import annotations
 
 import socket
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Sequence, Union
+from typing import Union
 
 import cbor2pure as cbor2
 
@@ -182,9 +183,7 @@ def decode_peer_address(term: list) -> PeerAddress:
 
     if tag == _PEER_ADDR_IPV4:
         if len(term) != 3:
-            raise ValueError(
-                f"IPv4 peer address: expected 3 elements, got {len(term)}"
-            )
+            raise ValueError(f"IPv4 peer address: expected 3 elements, got {len(term)}")
         w = term[1]
         port = term[2]
         if not isinstance(w, int) or not isinstance(port, int):
@@ -195,9 +194,7 @@ def decode_peer_address(term: list) -> PeerAddress:
 
     elif tag == _PEER_ADDR_IPV6:
         if len(term) != 6:
-            raise ValueError(
-                f"IPv6 peer address: expected 6 elements, got {len(term)}"
-            )
+            raise ValueError(f"IPv6 peer address: expected 6 elements, got {len(term)}")
         w0, w1, w2, w3, port = term[1], term[2], term[3], term[4], term[5]
         if not all(isinstance(v, int) for v in (w0, w1, w2, w3, port)):
             raise ValueError(f"IPv6 peer address: expected integers, got {term!r}")
@@ -287,9 +284,7 @@ def decode_message(cbor_bytes: bytes) -> PeerSharingMessage:
 
     if msg_id == _MSG_SHARE_REQUEST:
         if len(msg) != 2:
-            raise ValueError(
-                f"MsgShareRequest: expected 2 elements, got {len(msg)}"
-            )
+            raise ValueError(f"MsgShareRequest: expected 2 elements, got {len(msg)}")
         amount = msg[1]
         if not isinstance(amount, int) or isinstance(amount, bool):
             raise ValueError(f"Amount must be an integer, got: {amount!r}")
@@ -299,9 +294,7 @@ def decode_message(cbor_bytes: bytes) -> PeerSharingMessage:
 
     elif msg_id == _MSG_SHARE_PEERS:
         if len(msg) != 2:
-            raise ValueError(
-                f"MsgSharePeers: expected 2 elements, got {len(msg)}"
-            )
+            raise ValueError(f"MsgSharePeers: expected 2 elements, got {len(msg)}")
         peer_list = msg[1]
         # Accept both definite (list) and indefinite-length CBOR lists.
         # Haskell encodes peer addresses with indefinite-length encoding
@@ -339,9 +332,7 @@ def decode_server_message(cbor_bytes: bytes) -> ServerMessage:
     """
     msg = decode_message(cbor_bytes)
     if not isinstance(msg, MsgSharePeers):
-        raise ValueError(
-            f"Expected server message (MsgSharePeers), got: {type(msg).__name__}"
-        )
+        raise ValueError(f"Expected server message (MsgSharePeers), got: {type(msg).__name__}")
     return msg
 
 

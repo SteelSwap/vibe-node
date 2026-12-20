@@ -317,8 +317,8 @@ def forge_block(
     slot = leader_proof.slot
 
     # Step 1: Build block body (4 separate CBOR-encoded parts)
-    body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = (
-        _build_block_body(mempool_txs, max_body_size)
+    body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(
+        mempool_txs, max_body_size
     )
 
     # Step 2: Compute body hash (Alonzo segmented witness hash)
@@ -328,8 +328,10 @@ def forge_block(
         return hashlib.blake2b(data, digest_size=32).digest()
 
     body_hash = hashlib.blake2b(
-        _hash_part(bodies_bytes) + _hash_part(wits_bytes)
-        + _hash_part(auxdata_bytes) + _hash_part(isvalid_bytes),
+        _hash_part(bodies_bytes)
+        + _hash_part(wits_bytes)
+        + _hash_part(auxdata_bytes)
+        + _hash_part(isvalid_bytes),
         digest_size=32,
     ).digest()
 
@@ -378,7 +380,9 @@ def forge_block(
     #   07         uint(7)   — Conway era
     #   85         array(5)  — [header, bodies, wits, aux, isvalid]
     #   <header_cbor> <bodies_bytes> <wits_bytes> <auxdata_bytes> <isvalid_bytes>
-    full_block_cbor = b'\x82\x07\x85' + header_cbor + bodies_bytes + wits_bytes + auxdata_bytes + isvalid_bytes
+    full_block_cbor = (
+        b"\x82\x07\x85" + header_cbor + bodies_bytes + wits_bytes + auxdata_bytes + isvalid_bytes
+    )
 
     logger.debug(
         "forge_block: block #%d slot=%d txs=%d header=%d body=%d hash=%s",

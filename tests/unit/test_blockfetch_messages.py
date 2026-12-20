@@ -197,7 +197,7 @@ class TestKnownCBORVectors:
         parsed = cbor2.loads(raw)
         assert parsed[0] == 4
         # encode_block wraps in CBOR-in-CBOR (Tag 24 + byte string)
-        assert hasattr(parsed[1], 'tag') and parsed[1].tag == 24
+        assert hasattr(parsed[1], "tag") and parsed[1].tag == 24
         assert parsed[1].value == block_data
 
 

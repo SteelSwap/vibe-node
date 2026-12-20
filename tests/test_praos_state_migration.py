@@ -26,10 +26,7 @@ from vibe.cardano.consensus.praos_state import (
     genesis_praos_state,
 )
 
-
-GENESIS_HASH = bytes.fromhex(
-    "363498d1024f84bb39d3fa9593ce391483cb40d479b87233f868d6e57c3a400d"
-)
+GENESIS_HASH = bytes.fromhex("363498d1024f84bb39d3fa9593ce391483cb40d479b87233f868d6e57c3a400d")
 EPOCH_LENGTH = 86400
 SECURITY_PARAM = 432
 ACTIVE_SLOT_COEFF = 0.05
@@ -43,15 +40,16 @@ ACTIVE_SLOT_COEFF = 0.05
 def _make_state() -> PraosState:
     """Build a representative PraosState for round-trip tests."""
     base = genesis_praos_state(
-        GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+        GENESIS_HASH,
+        EPOCH_LENGTH,
+        SECURITY_PARAM,
+        ACTIVE_SLOT_COEFF,
         randomness_stabilisation_window=129600,
     )
     # Mutate fields away from genesis so the round-trip catches sloppy
     # serialisation of any individual field.
     return PraosState(
-        epoch_nonce=bytes.fromhex(
-            "11" * 32
-        ),
+        epoch_nonce=bytes.fromhex("11" * 32),
         evolving_nonce=bytes.fromhex("22" * 32),
         candidate_nonce=bytes.fromhex("33" * 32),
         lab_nonce=bytes.fromhex("44" * 32),
@@ -81,9 +79,7 @@ def test_old_format_discarded():
         v1_data = {
             "version": 1,
             "epoch_nonce": "28935f0078dcf3a51a55e9e6b0e93c67ddd3d6edad9d66f4b50bd38b56d08a0b",
-            "evolving_nonce": (
-                "28935f0078dcf3a51a55e9e6b0e93c67ddd3d6edad9d66f4b50bd38b56d08a0b"
-            ),
+            "evolving_nonce": ("28935f0078dcf3a51a55e9e6b0e93c67ddd3d6edad9d66f4b50bd38b56d08a0b"),
             "candidate_nonce": (
                 "28935f0078dcf3a51a55e9e6b0e93c67ddd3d6edad9d66f4b50bd38b56d08a0b"
             ),
@@ -142,8 +138,7 @@ def test_new_format_round_trips():
         # Inspect the raw JSON: version + source must be present.
         on_disk = json.loads(path.read_text())
         assert on_disk["version"] == PraosState.PERSIST_VERSION, (
-            f"expected v{PraosState.PERSIST_VERSION} on disk, "
-            f"got {on_disk['version']!r}"
+            f"expected v{PraosState.PERSIST_VERSION} on disk, got {on_disk['version']!r}"
         )
         assert on_disk["source"] == "computed", (
             f"expected source='computed' stamp, got {on_disk.get('source')!r}"
@@ -166,10 +161,7 @@ def test_new_format_round_trips():
         assert loaded.lab_nonce == state.lab_nonce
         assert loaded.last_epoch_block_nonce == state.last_epoch_block_nonce
         assert loaded.current_epoch == state.current_epoch
-        assert (
-            loaded.randomness_stabilisation_window
-            == state.randomness_stabilisation_window
-        )
+        assert loaded.randomness_stabilisation_window == state.randomness_stabilisation_window
 
 
 # ---------------------------------------------------------------------------
@@ -230,9 +222,9 @@ def test_legacy_filename_logs_warning(caplog: pytest.LogCaptureFixture):
         # Assertions:
         # 1. Loud WARNING fired and mentions the legacy path.
         matching = [
-            r for r in caplog.records
-            if r.levelno == logging.WARNING
-            and "oracle file detected" in r.getMessage()
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING and "oracle file detected" in r.getMessage()
         ]
         assert matching, (
             f"expected migration WARNING for legacy oracle file; got: "
@@ -245,9 +237,7 @@ def test_legacy_filename_logs_warning(caplog: pytest.LogCaptureFixture):
 
         # 2. Oracle was NOT consulted — _legacy_used remained False because
         #    only praos_state.cache.json is read, and we never created one.
-        assert not _legacy_used, (
-            "boot path must not seed praos state from the legacy oracle"
-        )
+        assert not _legacy_used, "boot path must not seed praos state from the legacy oracle"
 
         # 3. The legacy file is still present on disk (we do NOT delete it
         #    on the operator's behalf — only warn).

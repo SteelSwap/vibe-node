@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 import cbor2pure as cbor2
+import pytest
 
 from vibe.cardano.network.blockfetch import (
     MSG_REQUEST_RANGE,
@@ -15,7 +14,6 @@ from vibe.cardano.network.blockfetch import (
     encode_start_batch,
 )
 from vibe.cardano.network.chainsync import Point
-
 
 HASH_A = b"\xaa" * 32
 HASH_B = b"\xbb" * 32
@@ -40,7 +38,7 @@ def _tag24_wrapped(block_cbor: bytes) -> bytes:
         bstr_hdr = bytes([0x59, n >> 8, n & 0xFF])
     else:
         bstr_hdr = bytes([0x5A, (n >> 24) & 0xFF, (n >> 16) & 0xFF, (n >> 8) & 0xFF, n & 0xFF])
-    return b'\xd8\x18' + bstr_hdr + block_cbor
+    return b"\xd8\x18" + bstr_hdr + block_cbor
 
 
 class FakeChannel:

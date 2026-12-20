@@ -11,19 +11,16 @@ Haskell reference:
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
 
 import pytest
 
-from vibe.core.multiplexer.bearer import Bearer, BearerClosedError
+from vibe.core.multiplexer.bearer import BearerClosedError
 from vibe.core.multiplexer.mux import (
     MiniProtocolChannel,
     Multiplexer,
     MuxClosedError,
 )
-from vibe.core.multiplexer.segment import MuxSegment, decode_segment, encode_segment
-
+from vibe.core.multiplexer.segment import MuxSegment
 
 # ---------------------------------------------------------------------------
 # MockBearer — in-memory bearer for unit tests

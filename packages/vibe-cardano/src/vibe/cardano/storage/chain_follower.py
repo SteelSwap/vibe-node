@@ -75,7 +75,8 @@ class ChainFollower:
             self._pending_rollback = intersection_point
             logger.info(
                 "ChainFollower.NotifyForkSwitch: follower=%d intersection_slot=%s",
-                self.id, getattr(intersection_point, 'slot', '?'),
+                self.id,
+                getattr(intersection_point, "slot", "?"),
             )
 
     async def find_intersect(
@@ -148,7 +149,9 @@ class ChainFollower:
                 point = Point(slot=entry.slot, hash=entry.block_hash)
                 logger.debug(
                     "ChainFollower.Serve: f=%d bn=%d slot=%d",
-                    self.id, entry.block_number, entry.slot,
+                    self.id,
+                    entry.block_number,
+                    entry.slot,
                 )
                 self.client_point = point
                 return ("roll_forward", entry.header_cbor, point, tip)
@@ -187,7 +190,9 @@ class ChainFollower:
             self._async_event = asyncio.Event()
             self._event_loop = asyncio.get_event_loop()
             self._chain_db._register_async_follower(
-                self.id, self._async_event, self._event_loop,
+                self.id,
+                self._async_event,
+                self._event_loop,
             )
 
         # Loop until we have data to return
@@ -205,7 +210,8 @@ class ChainFollower:
             t_wait_start = time.monotonic()
             try:
                 await asyncio.wait_for(
-                    self._async_event.wait(), timeout=5.0,
+                    self._async_event.wait(),
+                    timeout=5.0,
                 )
             except TimeoutError:
                 pass
@@ -217,5 +223,6 @@ class ChainFollower:
             if wait_ms > 1000.0:
                 logger.info(
                     "ChainFollower.Timing: follower=%d wait=%.1fms",
-                    self.id, wait_ms,
+                    self.id,
+                    wait_ms,
                 )

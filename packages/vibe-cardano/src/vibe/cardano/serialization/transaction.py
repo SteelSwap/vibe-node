@@ -227,7 +227,10 @@ def _try_decode_auxiliary_data(raw: object) -> AuxiliaryData | object | None:
 
 
 def decode_block_body_from_array(
-    block_array: list | object, era: Era, *, skip_pycardano: bool = False,
+    block_array: list | object,
+    era: Era,
+    *,
+    skip_pycardano: bool = False,
 ) -> DecodedBlockBody:
     """Decode block body from an already-decoded block array.
 
@@ -278,7 +281,9 @@ def decode_block_body_from_array(
             if hasattr(body_raw, "items"):
                 body_raw = dict(body_raw)
             else:
-                raise ValueError(f"Tx body at index {i} is {type(body_raw).__name__}, expected map")
+                raise ValueError(
+                    f"Tx body at index {i} is {type(body_raw).__name__}, expected map"
+                )
 
         # Hash from normalized CBOR (fallback — ideally use original bytes)
         tx_hash = _tx_hash(body_raw)
@@ -290,7 +295,9 @@ def decode_block_body_from_array(
             witness_set = witness_raw if isinstance(witness_raw, dict) else {}
         else:
             body = _try_decode_tx_body(body_raw)
-            witness_set = _try_decode_witness_set(witness_raw if isinstance(witness_raw, dict) else {})
+            witness_set = _try_decode_witness_set(
+                witness_raw if isinstance(witness_raw, dict) else {}
+            )
 
         aux_raw = aux_map.get(i)
         auxiliary_data = aux_raw if skip_pycardano else _try_decode_auxiliary_data(aux_raw)
@@ -367,7 +374,9 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
     # cbor2pure versions use different types for indefinite-length CBOR arrays.
     def _is_sequence(obj: object) -> bool:
         return isinstance(obj, (list, tuple)) or (
-            hasattr(obj, "__len__") and hasattr(obj, "__getitem__") and not isinstance(obj, (str, bytes, dict))
+            hasattr(obj, "__len__")
+            and hasattr(obj, "__getitem__")
+            and not isinstance(obj, (str, bytes, dict))
         )
 
     if not _is_sequence(block_array) or len(block_array) < 4:

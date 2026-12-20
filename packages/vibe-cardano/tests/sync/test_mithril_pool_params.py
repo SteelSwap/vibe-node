@@ -21,15 +21,15 @@ from vibe.cardano.sync.mithril import bootstrap_delegation_state
 def _build_pool_params_primitive(operator: bytes, vrf_keyhash: bytes) -> list:
     """Return the 9-element Shelley PoolParams primitive form."""
     return [
-        operator,                    # 0 — pool_key_hash (28 bytes)
-        vrf_keyhash,                 # 1 — vrf_keyhash (32 bytes)
-        500_000_000_000,             # 2 — pledge (coin)
-        340_000_000,                 # 3 — cost (coin)
+        operator,  # 0 — pool_key_hash (28 bytes)
+        vrf_keyhash,  # 1 — vrf_keyhash (32 bytes)
+        500_000_000_000,  # 2 — pledge (coin)
+        340_000_000,  # 3 — cost (coin)
         cbor2.CBORTag(30, [1, 50]),  # 4 — margin (unit_interval, 2% pool fee)
-        b"\xe1" + b"\x04" * 28,      # 5 — reward_account (1-byte header + 28-byte hash)
-        [],                          # 6 — pool_owners
-        [],                          # 7 — relays
-        None,                        # 8 — pool_metadata
+        b"\xe1" + b"\x04" * 28,  # 5 — reward_account (1-byte header + 28-byte hash)
+        [],  # 6 — pool_owners
+        [],  # 7 — relays
+        None,  # 8 — pool_metadata
     ]
 
 
@@ -37,7 +37,8 @@ def _build_nes(snap: list) -> list:
     """Wrap a mark snapshot in the nested NewEpochState envelope decoded by
     ``bootstrap_delegation_state`` (``decoded[1][0][6][1][1][1]`` → nes;
     ``nes[3][2][0]`` → mark snapshot; ``nes[3][2][0][0]`` → ``_stake`` map,
-    which is the source for ``cred_stakes``)."""
+    which is the source for ``cred_stakes``).
+    """
     es_1_1 = [None] * 5  # CertState; unused by the cred_stakes extractor now.
     es_1 = [None, es_1_1]
     ls = [snap, [], []]
@@ -101,7 +102,8 @@ def test_returns_five_tuple_with_real_pool_params(synthetic_snapshot_dir):
 def test_undecodable_pool_is_skipped_not_seeded_empty(synthetic_snapshot_dir):
     """A pool whose PoolParams CBOR cannot be decoded must be SKIPPED
     (absent from both pool_ids and pool_params), not populated with an
-    empty dict. The latter would produce PoolInfo.vrf_vk == b"" silently."""
+    empty dict. The latter would produce PoolInfo.vrf_vk == b"" silently.
+    """
     snapshot_dir, state_file = synthetic_snapshot_dir
     good_hash = b"\x01" * 28
     bad_hash = b"\x09" * 28

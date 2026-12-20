@@ -417,7 +417,9 @@ def decode_block_header(cbor_bytes: bytes) -> BlockHeader:
 
 
 def decode_block_header_from_array(
-    block_array: list | object, era: Era, header_cbor_override: bytes | None = None,
+    block_array: list | object,
+    era: Era,
+    header_cbor_override: bytes | None = None,
 ) -> BlockHeader:
     """Decode a block header from an already-decoded block array.
 

@@ -35,9 +35,7 @@ KOIOS_REFERENCE_NONCES = {
 }
 
 # Preview genesis parameters
-GENESIS_HASH = bytes.fromhex(
-    "363498d1024f84bb39d3fa9593ce391483cb40d479b87233f868d6e57c3a400d"
-)
+GENESIS_HASH = bytes.fromhex("363498d1024f84bb39d3fa9593ce391483cb40d479b87233f868d6e57c3a400d")
 EPOCH_LENGTH = 86400
 SECURITY_PARAM = 432
 ACTIVE_SLOT_COEFF = 0.05
@@ -107,7 +105,8 @@ def test_bootstrap_no_decode_skips(caplog):
     # If it ever reports a non-zero value the helper would itself
     # have raised, but we double-check here to catch any future drift.
     matching = [
-        rec for rec in caplog.records
+        rec
+        for rec in caplog.records
         if "Nonce bootstrap complete" in rec.getMessage()
         or "Nonce bootstrap (ImmutableDB) complete" in rec.getMessage()
     ]
@@ -162,7 +161,7 @@ def test_bootstrap_uses_iter_from_blocking():
     # bootstrap path. Spot-check both the substring and the literal
     # pre-collect call.
     bootstrap_idx = src.index("def bootstrap_praos_nonce_from_immutabledb")
-    body = src[bootstrap_idx:bootstrap_idx + 6000]
+    body = src[bootstrap_idx : bootstrap_idx + 6000]
     assert "iter_from_blocking" in body, (
         "bootstrap_praos_nonce_from_immutabledb no longer calls "
         "iter_from_blocking — Step 3 race fix may have regressed."

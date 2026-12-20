@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import threading
-
 import pytest
 
 from vibe.cardano.consensus.epoch_boundary import StakeSnapshot
@@ -21,12 +19,16 @@ async def test_rollback_unwinds_cred_stakes() -> None:
     # Manually append a forward-delta journal entry: cred gained 100.
     kernel._cred_stakes[cred] = 100
     with kernel._journal_lock:
-        kernel._stake_journal.append(StakeJournalEntry(
-            slot=10, block_hash=b"\x01" * 32, epoch=0,
-            consumed_deltas=[],
-            created_deltas=[(cred, 100)],
-            cert_delta=None,
-        ))
+        kernel._stake_journal.append(
+            StakeJournalEntry(
+                slot=10,
+                block_hash=b"\x01" * 32,
+                epoch=0,
+                consumed_deltas=[],
+                created_deltas=[(cred, 100)],
+                cert_delta=None,
+            )
+        )
 
     await kernel.unwind_journal(1)
     assert cred not in kernel._cred_stakes
@@ -47,13 +49,18 @@ async def test_rollback_unwinds_snapshot_ring() -> None:
     kernel._snapshots_rotated_since_bootstrap = 5
 
     with kernel._journal_lock:
-        kernel._stake_journal.append(StakeJournalEntry(
-            slot=10, block_hash=b"\x01" * 32, epoch=1,
-            consumed_deltas=[], created_deltas=[],
-            cert_delta=None,
-            rotated_snapshot=pre_ring,
-            prev_pool_info={},
-        ))
+        kernel._stake_journal.append(
+            StakeJournalEntry(
+                slot=10,
+                block_hash=b"\x01" * 32,
+                epoch=1,
+                consumed_deltas=[],
+                created_deltas=[],
+                cert_delta=None,
+                rotated_snapshot=pre_ring,
+                prev_pool_info={},
+            )
+        )
 
     await kernel.unwind_journal(1)
     assert kernel._snapshots is pre_ring
@@ -76,13 +83,18 @@ async def test_rollback_republishes_prev_pool_info_atomically() -> None:
         go=StakeSnapshot(),
     )
     with kernel._journal_lock:
-        kernel._stake_journal.append(StakeJournalEntry(
-            slot=10, block_hash=b"\x01" * 32, epoch=1,
-            consumed_deltas=[], created_deltas=[],
-            cert_delta=None,
-            rotated_snapshot=pre_ring,
-            prev_pool_info=prev_info,
-        ))
+        kernel._stake_journal.append(
+            StakeJournalEntry(
+                slot=10,
+                block_hash=b"\x01" * 32,
+                epoch=1,
+                consumed_deltas=[],
+                created_deltas=[],
+                cert_delta=None,
+                rotated_snapshot=pre_ring,
+                prev_pool_info=prev_info,
+            )
+        )
 
     await kernel.unwind_journal(1)
     assert kernel.stake_tvar.value == prev_info
@@ -108,22 +120,34 @@ def test_journal_lock_serialises_iter_and_append() -> None:
     kernel = NodeKernel(chain_db=None)
     # The lock is RLock so reentrant acquisition is fine.
     with kernel._journal_lock:
-        kernel._stake_journal.append(StakeJournalEntry(
-            slot=1, block_hash=b"", epoch=0,
-            consumed_deltas=[], created_deltas=[], cert_delta=None,
-        ))
+        kernel._stake_journal.append(
+            StakeJournalEntry(
+                slot=1,
+                block_hash=b"",
+                epoch=0,
+                consumed_deltas=[],
+                created_deltas=[],
+                cert_delta=None,
+            )
+        )
         assert len(kernel._stake_journal) == 1
 
 
 def test_journal_maxlen_enforced_at_2160() -> None:
-    """deque maxlen=2160 silently evicts the oldest entry."""
+    """Deque maxlen=2160 silently evicts the oldest entry."""
     kernel = NodeKernel(chain_db=None)
     for i in range(2200):
         with kernel._journal_lock:
-            kernel._stake_journal.append(StakeJournalEntry(
-                slot=i, block_hash=b"", epoch=0,
-                consumed_deltas=[], created_deltas=[], cert_delta=None,
-            ))
+            kernel._stake_journal.append(
+                StakeJournalEntry(
+                    slot=i,
+                    block_hash=b"",
+                    epoch=0,
+                    consumed_deltas=[],
+                    created_deltas=[],
+                    cert_delta=None,
+                )
+            )
     assert len(kernel._stake_journal) == 2160
 
 
@@ -141,11 +165,16 @@ async def test_cert_delta_inverse_restores_delegation_state() -> None:
         added_delegations={cred: pid},
     )
     with kernel._journal_lock:
-        kernel._stake_journal.append(StakeJournalEntry(
-            slot=1, block_hash=b"", epoch=0,
-            consumed_deltas=[], created_deltas=[],
-            cert_delta=delta,
-        ))
+        kernel._stake_journal.append(
+            StakeJournalEntry(
+                slot=1,
+                block_hash=b"",
+                epoch=0,
+                consumed_deltas=[],
+                created_deltas=[],
+                cert_delta=delta,
+            )
+        )
 
     await kernel.unwind_journal(1)
     assert cred not in kernel._delegation_state.delegations

@@ -61,7 +61,7 @@ async def launch_responder_bundle(
         """Run *coro*, silencing expected disconnect errors."""
         try:
             await coro
-        except (MuxClosedError, BearerClosedError):
+        except MuxClosedError, BearerClosedError:
             logger.debug("Responder %s: %s channel closed", peer_info, name)
         except asyncio.CancelledError:
             pass
@@ -128,9 +128,7 @@ async def launch_responder_bundle(
     if mempool is not None:
 
         async def _on_tx_ids(txids: list[tuple[bytes, int]]) -> None:
-            logger.debug(
-                "Responder %s: received %d tx IDs", peer_info, len(txids)
-            )
+            logger.debug("Responder %s: received %d tx IDs", peer_info, len(txids))
 
         async def _on_txs(txs: list[bytes]) -> None:
             for tx_cbor in txs:
@@ -142,9 +140,7 @@ async def launch_responder_bundle(
                         len(tx_cbor),
                     )
                 except Exception as exc:
-                    logger.debug(
-                        "Responder %s: tx rejected: %s", peer_info, exc
-                    )
+                    logger.debug("Responder %s: tx rejected: %s", peer_info, exc)
 
         tasks.append(
             asyncio.create_task(
@@ -217,7 +213,7 @@ async def launch_initiator_bundle(
         """Run *coro*, silencing expected disconnect errors."""
         try:
             await coro
-        except (MuxClosedError, BearerClosedError):
+        except MuxClosedError, BearerClosedError:
             logger.debug("Initiator %s: %s channel closed", peer_info, name)
         except asyncio.CancelledError:
             pass
@@ -280,9 +276,7 @@ async def launch_initiator_bundle(
 
         async def _on_peers(peers: list[PeerAddress]) -> None:
             for peer in peers:
-                logger.info(
-                    "PeerSharing.Client.Discovered: %s:%d", peer.ip, peer.port
-                )
+                logger.info("PeerSharing.Client.Discovered: %s:%d", peer.ip, peer.port)
 
         tasks.append(
             asyncio.create_task(

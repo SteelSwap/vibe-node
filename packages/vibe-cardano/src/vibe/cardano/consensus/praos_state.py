@@ -28,7 +28,6 @@ from __future__ import annotations
 import hashlib
 import math
 from dataclasses import dataclass
-from struct import pack
 from typing import TYPE_CHECKING
 
 from vibe.cardano.crypto.vrf import vrf_nonce_value
@@ -161,7 +160,7 @@ class PraosState:
     PERSIST_FILENAME = "praos_state.cache.json"
     LEGACY_FILENAME = "praos_state.json"
 
-    def save(self, path: "Path") -> None:
+    def save(self, path: Path) -> None:
         """Persist praos state to a JSON cache file for restart recovery.
 
         Writes the v3 format with a ``source: 'computed'`` metadata stamp
@@ -170,6 +169,7 @@ class PraosState:
         """
         import json
         from pathlib import Path as _Path
+
         data = {
             "version": PraosState.PERSIST_VERSION,
             "source": "computed",
@@ -187,7 +187,7 @@ class PraosState:
         _Path(path).write_text(json.dumps(data))
 
     @classmethod
-    def load(cls, path: "Path") -> "PraosState | None":
+    def load(cls, path: Path) -> PraosState | None:
         """Restore praos state from a JSON cache file.
 
         Returns ``None`` if the persisted version is older than the current
@@ -201,6 +201,7 @@ class PraosState:
         """
         import json
         from pathlib import Path as _Path
+
         data = json.loads(_Path(path).read_text())
         version = data.get("version")
         if version != cls.PERSIST_VERSION:
@@ -217,8 +218,7 @@ class PraosState:
             v = bytes.fromhex(data[field_name])
             if len(v) != 32:
                 raise ValueError(
-                    f"{cls.PERSIST_FILENAME}: {field_name} must be 32 bytes, "
-                    f"got {len(v)}"
+                    f"{cls.PERSIST_FILENAME}: {field_name} must be 32 bytes, got {len(v)}"
                 )
         return cls(
             epoch_nonce=bytes.fromhex(data["epoch_nonce"]),
@@ -234,7 +234,7 @@ class PraosState:
         )
 
     @classmethod
-    def load_legacy_v2(cls, path: "Path") -> "PraosState":
+    def load_legacy_v2(cls, path: Path) -> PraosState:
         """Restore praos state from a legacy v2 oracle file (LEGACY_FILENAME).
 
         The v2 format predates the version-stamped v3 cache. It is the
@@ -254,6 +254,7 @@ class PraosState:
         """
         import json
         from pathlib import Path as _Path
+
         data = json.loads(_Path(path).read_text())
         # Length invariants — protect against silently corrupt persisted bytes.
         for field_name in (
@@ -266,8 +267,7 @@ class PraosState:
             v = bytes.fromhex(data[field_name])
             if len(v) != 32:
                 raise ValueError(
-                    f"{cls.LEGACY_FILENAME}: {field_name} must be 32 bytes, "
-                    f"got {len(v)}"
+                    f"{cls.LEGACY_FILENAME}: {field_name} must be 32 bytes, got {len(v)}"
                 )
         security_param = data["security_param"]
         active_slot_coeff = data["active_slot_coeff"]
@@ -343,9 +343,7 @@ def genesis_praos_state(
         TranslateProto TPraos Praos → initial PraosState
     """
     if len(genesis_hash) != 32:
-        raise ValueError(
-            f"genesis_hash must be 32 bytes, got {len(genesis_hash)}"
-        )
+        raise ValueError(f"genesis_hash must be 32 bytes, got {len(genesis_hash)}")
     return PraosState(
         epoch_nonce=genesis_hash,
         evolving_nonce=genesis_hash,
@@ -400,13 +398,9 @@ def reupdate_praos_state(
     if len(state.epoch_nonce) != 32:
         raise ValueError(f"epoch_nonce must be 32 bytes, got {len(state.epoch_nonce)}")
     if len(state.evolving_nonce) != 32:
-        raise ValueError(
-            f"evolving_nonce must be 32 bytes, got {len(state.evolving_nonce)}"
-        )
+        raise ValueError(f"evolving_nonce must be 32 bytes, got {len(state.evolving_nonce)}")
     if len(state.candidate_nonce) != 32:
-        raise ValueError(
-            f"candidate_nonce must be 32 bytes, got {len(state.candidate_nonce)}"
-        )
+        raise ValueError(f"candidate_nonce must be 32 bytes, got {len(state.candidate_nonce)}")
     if len(prev_hash) != 32:
         raise ValueError(f"prev_hash must be 32 bytes, got {len(prev_hash)}")
     if len(block_hash) != 32:
@@ -507,22 +501,17 @@ def tick_praos_state(
     """
     # Byte-level invariants.
     if len(state.candidate_nonce) != 32:
-        raise ValueError(
-            f"candidate_nonce must be 32 bytes, got {len(state.candidate_nonce)}"
-        )
+        raise ValueError(f"candidate_nonce must be 32 bytes, got {len(state.candidate_nonce)}")
     if len(state.last_epoch_block_nonce) != 32:
         raise ValueError(
-            f"last_epoch_block_nonce must be 32 bytes, "
-            f"got {len(state.last_epoch_block_nonce)}"
+            f"last_epoch_block_nonce must be 32 bytes, got {len(state.last_epoch_block_nonce)}"
         )
     # Babbage+ has NO extra_entropy (PParams.hkdExtraEntropyL =
     # notSupportedInThisEraL). If a Conway-era caller ever passes a
     # non-None value here, we'd inject a phantom Blake2b layer Haskell
     # never applies. Guard explicitly.
     if extra_entropy is not None and len(extra_entropy) != 32:
-        raise ValueError(
-            f"extra_entropy must be 32 bytes when provided, got {len(extra_entropy)}"
-        )
+        raise ValueError(f"extra_entropy must be 32 bytes when provided, got {len(extra_entropy)}")
 
     # Haskell ref: tickChainDepState applies the SAME formula for ALL epochs:
     #   epochNonce = candidateNonce ⭒ lastEpochBlockNonce
@@ -535,9 +524,9 @@ def tick_praos_state(
 
     return PraosState(
         epoch_nonce=new_epoch_nonce,
-        evolving_nonce=state.evolving_nonce,      # carries over
-        candidate_nonce=state.candidate_nonce,    # carries over
-        lab_nonce=state.lab_nonce,                # carries over
+        evolving_nonce=state.evolving_nonce,  # carries over
+        candidate_nonce=state.candidate_nonce,  # carries over
+        lab_nonce=state.lab_nonce,  # carries over
         last_epoch_block_nonce=state.lab_nonce,
         current_epoch=new_epoch,
         epoch_length=state.epoch_length,

@@ -19,8 +19,6 @@ import struct
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from vibe.cardano.storage import LedgerDB
 from vibe.cardano.storage.recovery import (
     recover,

@@ -31,14 +31,12 @@ Spec ref: Shelley formal spec, Section 11.1 (Evolving the nonce — UPDN rule).
 Haskell ref: ``tickChainDepState`` in
     ``Ouroboros.Consensus.Protocol.Praos``.
 """
+
 from __future__ import annotations
 
 import hashlib
 
-import pytest
-
 from vibe.cardano.consensus.praos_state import (
-    NEUTRAL,
     PraosState,
     reupdate_praos_state,
     tick_praos_state,
@@ -226,7 +224,11 @@ def test_ledger_seq_extend_across_many_empty_epochs() -> None:
     # per-block reupdate that ``extend()`` runs at the end.
     one_tick_state = tick_praos_state(initial, final_epoch)
     expected_after_reupdate = reupdate_praos_state(
-        one_tick_state, final_slot, block_hash, prev_hash, vrf_output,
+        one_tick_state,
+        final_slot,
+        block_hash,
+        prev_hash,
+        vrf_output,
     )
 
     # Anti-reference: the previous BUGGY path — iterate tick N times. If
@@ -234,7 +236,8 @@ def test_ledger_seq_extend_across_many_empty_epochs() -> None:
     iterated_state = initial
     for boundary_index in range(NUM_EPOCH_BOUNDARIES):
         iterated_state = tick_praos_state(
-            iterated_state, START_EPOCH + boundary_index + 1,
+            iterated_state,
+            START_EPOCH + boundary_index + 1,
         )
 
     print(
@@ -248,8 +251,7 @@ def test_ledger_seq_extend_across_many_empty_epochs() -> None:
     )
 
     assert tip.current_epoch == final_epoch, (
-        f"extend() did not advance current_epoch to {final_epoch}; "
-        f"got {tip.current_epoch}"
+        f"extend() did not advance current_epoch to {final_epoch}; got {tip.current_epoch}"
     )
     assert tip.epoch_nonce == expected_after_reupdate.epoch_nonce, (
         "extend() across many empty epochs produced an epoch_nonce that "

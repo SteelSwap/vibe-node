@@ -80,7 +80,8 @@ def _checkpoint_load(path: Path) -> dict[str, Any] | None:
         if data.get("schema_version") != _REPLAY_SCHEMA_VERSION:
             logger.warning(
                 "Replay checkpoint schema mismatch (got %s, expected %d) -- starting fresh.",
-                data.get("schema_version"), _REPLAY_SCHEMA_VERSION,
+                data.get("schema_version"),
+                _REPLAY_SCHEMA_VERSION,
             )
             return None
         return data
@@ -145,7 +146,9 @@ def _unwrap_cbor_set(field: Any) -> list:
 
 
 def _extract_outputs_inputs_from_block_body(
-    block_body_array: list, era: Any, skip_pycardano: bool = True,
+    block_body_array: list,
+    era: Any,
+    skip_pycardano: bool = True,
 ) -> tuple[list[bytes], list[tuple[bytes, dict[str, Any]]], list[Any]]:
     """Pull (consumed_keys, created_entries, raw_certs_per_tx) from a block.
 
@@ -167,7 +170,9 @@ def _extract_outputs_inputs_from_block_body(
 
     try:
         decoded = decode_block_body_from_array(
-            block_body_array, era, skip_pycardano=skip_pycardano,
+            block_body_array,
+            era,
+            skip_pycardano=skip_pycardano,
         )
     except Exception as exc:
         logger.debug("Replay decode failure: %s", exc)
@@ -185,8 +190,11 @@ def _extract_outputs_inputs_from_block_body(
             if isinstance(inp, (list, tuple)) and len(inp) >= 2:
                 tx_id = inp[0]
                 tx_idx = inp[1]
-                if isinstance(tx_id, (bytes, bytearray)) and len(tx_id) == 32 \
-                        and isinstance(tx_idx, int):
+                if (
+                    isinstance(tx_id, (bytes, bytearray))
+                    and len(tx_id) == 32
+                    and isinstance(tx_idx, int)
+                ):
                     consumed.append(bytes(tx_id) + tx_idx.to_bytes(2, "big"))
         # outputs (key 1)
         raw_outputs = body.get(1) or []
@@ -199,16 +207,20 @@ def _extract_outputs_inputs_from_block_body(
             if isinstance(out, (list, tuple)) and len(out) >= 2:
                 addr_bytes = out[0] if isinstance(out[0], (bytes, bytearray)) else b""
                 amt = out[1]
-                value = amt if isinstance(amt, int) else (
-                    amt[0] if isinstance(amt, (list, tuple)) and amt else 0
+                value = (
+                    amt
+                    if isinstance(amt, int)
+                    else (amt[0] if isinstance(amt, (list, tuple)) and amt else 0)
                 )
                 if len(out) >= 3 and isinstance(out[2], (bytes, bytearray)):
                     datum_hash = bytes(out[2])
             elif isinstance(out, dict):
                 addr_bytes = out.get(0, b"") if isinstance(out.get(0), (bytes, bytearray)) else b""
                 amt = out.get(1, 0)
-                value = amt if isinstance(amt, int) else (
-                    amt[0] if isinstance(amt, (list, tuple)) and amt else 0
+                value = (
+                    amt
+                    if isinstance(amt, int)
+                    else (amt[0] if isinstance(amt, (list, tuple)) and amt else 0)
                 )
                 dh = out.get(2)
                 if isinstance(dh, (bytes, bytearray)):
@@ -219,19 +231,22 @@ def _extract_outputs_inputs_from_block_body(
             if addr_bytes:
                 try:
                     from pycardano import Address
+
                     addr_str = str(Address.from_primitive(bytes(addr_bytes)))
                 except Exception:
                     addr_str = bytes(addr_bytes).hex()
-            created.append((
-                key,
-                {
-                    "tx_hash": tx.tx_hash,
-                    "tx_index": out_idx,
-                    "address": addr_str,
-                    "value": int(value),
-                    "datum_hash": datum_hash,
-                },
-            ))
+            created.append(
+                (
+                    key,
+                    {
+                        "tx_hash": tx.tx_hash,
+                        "tx_index": out_idx,
+                        "address": addr_str,
+                        "value": int(value),
+                        "datum_hash": datum_hash,
+                    },
+                )
+            )
         # certs (key 4) — Conway can wrap as tag 258 (set) too.
         raw_certs = _unwrap_cbor_set(body.get(4)) if body.get(4) is not None else None
         if raw_certs:
@@ -277,6 +292,8 @@ async def replay_cred_stakes(
     Returns:
         ReplayResult with timing and counts.
     """
+    import cbor2pure as cbor2
+
     from vibe.cardano.ledger.delegation import (
         apply_certs_from_block_body,
     )
@@ -285,8 +302,6 @@ async def replay_cred_stakes(
         extract_stake_credential,
     )
     from vibe.cardano.serialization.block import Era
-
-    import cbor2pure as cbor2
 
     t_start = time.monotonic()
 
@@ -301,7 +316,8 @@ async def replay_cred_stakes(
         resume_slot = max(anchor_slot + 1, last_slot + 1)
         logger.info(
             "Replay: resuming from checkpoint slot=%d (target tip=%d)",
-            resume_slot, tip_slot,
+            resume_slot,
+            tip_slot,
         )
 
     # Working UTxO accumulator for blocks replayed THIS pass. Key is the
@@ -331,7 +347,8 @@ async def replay_cred_stakes(
     block_items = immutable_db.iter_from_blocking(start_key)
     logger.info(
         "Replay: pre-collected %d blocks from slot %d; beginning replay",
-        len(block_items), resume_slot,
+        len(block_items),
+        resume_slot,
     )
 
     for _key, raw_block in block_items:
@@ -339,8 +356,13 @@ async def replay_cred_stakes(
             decoded = cbor2.loads(raw_block)
             if isinstance(decoded, list) and decoded and isinstance(decoded[0], int):
                 era_tag = decoded[0]
-                block_array = decoded[1] if hasattr(decoded[1], "value") \
-                    else decoded[1] if isinstance(decoded[1], list) else decoded
+                block_array = (
+                    decoded[1]
+                    if hasattr(decoded[1], "value")
+                    else decoded[1]
+                    if isinstance(decoded[1], list)
+                    else decoded
+                )
                 if hasattr(block_array, "value"):
                     block_array = block_array.value
             elif hasattr(decoded, "tag"):
@@ -351,7 +373,7 @@ async def replay_cred_stakes(
                 block_array = decoded
             try:
                 era = Era(era_tag)
-            except (ValueError, Exception):
+            except ValueError, Exception:
                 era = Era(6)
         except Exception as exc:
             logger.debug("Replay block parse failure: %s", exc)
@@ -377,7 +399,8 @@ async def replay_cred_stakes(
                 try:
                     header_cbor = cbor2.dumps(header_array)
                     block_hash = hashlib.blake2b(
-                        header_cbor, digest_size=32,
+                        header_cbor,
+                        digest_size=32,
                     ).digest()
                 except Exception:
                     block_hash = b""
@@ -388,10 +411,10 @@ async def replay_cred_stakes(
             break
 
         # Extract UTxO deltas + certs from the body.
-        consumed_keys, created_entries, certs_per_tx = (
-            _extract_outputs_inputs_from_block_body(
-                block_array, era, skip_pycardano=True,
-            )
+        consumed_keys, created_entries, certs_per_tx = _extract_outputs_inputs_from_block_body(
+            block_array,
+            era,
+            skip_pycardano=True,
         )
 
         # Apply UTxO deltas to the accumulator and to _cred_stakes.
@@ -426,7 +449,9 @@ async def replay_cred_stakes(
             created_deltas.append((cred, int(cols.get("value", 0))))
 
         apply_utxo_deltas(
-            node_kernel._cred_stakes, consumed_deltas, created_deltas,
+            node_kernel._cred_stakes,
+            consumed_deltas,
+            created_deltas,
         )
 
         # Apply delegation certs leniently. The current epoch is the
@@ -442,7 +467,9 @@ async def replay_cred_stakes(
                 )
             except Exception as exc:
                 logger.debug(
-                    "Replay cert apply failure at slot %d: %s", slot, exc,
+                    "Replay cert apply failure at slot %d: %s",
+                    slot,
+                    exc,
                 )
 
         # Epoch boundary -- rotate the snapshot ring AND checkpoint.
@@ -454,14 +481,19 @@ async def replay_cred_stakes(
                 except Exception as exc:
                     logger.error(
                         "Replay rotate_snapshots(%d) failed: %s",
-                        current_epoch, exc,
+                        current_epoch,
+                        exc,
                     )
             last_epoch = current_epoch
             # Checkpoint at every boundary.
             try:
                 _checkpoint_write(
-                    checkpoint_path, slot, block_hash, last_epoch,
-                    node_kernel._cred_stakes, replay_complete=False,
+                    checkpoint_path,
+                    slot,
+                    block_hash,
+                    last_epoch,
+                    node_kernel._cred_stakes,
+                    replay_complete=False,
                 )
             except Exception as exc:
                 logger.warning("Replay checkpoint write failed: %s", exc)
@@ -473,8 +505,12 @@ async def replay_cred_stakes(
         if blocks_replayed >= next_checkpoint_at:
             try:
                 _checkpoint_write(
-                    checkpoint_path, slot, block_hash, last_epoch,
-                    node_kernel._cred_stakes, replay_complete=False,
+                    checkpoint_path,
+                    slot,
+                    block_hash,
+                    last_epoch,
+                    node_kernel._cred_stakes,
+                    replay_complete=False,
                 )
             except Exception as exc:
                 logger.warning("Replay checkpoint write failed: %s", exc)
@@ -502,18 +538,24 @@ async def replay_cred_stakes(
     # Final checkpoint -- replay_complete=True.
     try:
         _checkpoint_write(
-            checkpoint_path, tip_slot, last_block_hash, last_epoch,
-            node_kernel._cred_stakes, replay_complete=True,
+            checkpoint_path,
+            tip_slot,
+            last_block_hash,
+            last_epoch,
+            node_kernel._cred_stakes,
+            replay_complete=True,
         )
     except Exception as exc:
         logger.warning("Replay final checkpoint write failed: %s", exc)
 
     duration = time.monotonic() - t_start
     logger.info(
-        "Replay complete: blocks=%d boundaries=%d duration=%.1fs final_utxo=%d "
-        "cred_stakes=%d",
-        blocks_replayed, boundaries_crossed, duration,
-        len(final_utxo), len(node_kernel._cred_stakes),
+        "Replay complete: blocks=%d boundaries=%d duration=%.1fs final_utxo=%d cred_stakes=%d",
+        blocks_replayed,
+        boundaries_crossed,
+        duration,
+        len(final_utxo),
+        len(node_kernel._cred_stakes),
     )
 
     return ReplayResult(

@@ -32,6 +32,7 @@ These tests pin the legacy path's era-aware behaviour:
 3. **Completion log surfaces the snapshot tip.**
 4. **The function under test is the legacy sibling.**
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -51,7 +52,6 @@ from vibe.cardano.crypto.vrf import vrf_nonce_value
 from vibe.cardano.sync import mithril as mithril_mod
 from vibe.cardano.sync.mithril import bootstrap_praos_nonce
 
-
 # ---------------------------------------------------------------------------
 # Test fixtures
 # ---------------------------------------------------------------------------
@@ -66,11 +66,11 @@ ACTIVE_SLOT_COEFF = 0.05
 def _expected_seed_for_era(era_tag: int, vrf_output: bytes) -> bytes:
     """Mirror of the era-aware seed-extraction rule used by the bootstrap.
 
-      * TPraos (era<=5) → raw ``blake2b(vrf_output, 32)``
-        (vendor/cardano-ledger/libs/cardano-protocol-tpraos/, mkSeed)
-      * Praos (era>=6) → ``vrf_nonce_value(vrf_output)``
-        (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/
-         BaseTypes.hs:574-578, mkNonceFromOutputVRF)
+    * TPraos (era<=5) → raw ``blake2b(vrf_output, 32)``
+      (vendor/cardano-ledger/libs/cardano-protocol-tpraos/, mkSeed)
+    * Praos (era>=6) → ``vrf_nonce_value(vrf_output)``
+      (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/
+       BaseTypes.hs:574-578, mkNonceFromOutputVRF)
     """
     if era_tag <= 5:
         return hashlib.blake2b(vrf_output, digest_size=32).digest()
@@ -106,8 +106,8 @@ def _build_synthetic_chunk(
     # matter — only that ``hdr_end <= len(chunk_data)`` so the read
     # succeeds.
     chunk_data = bytearray()
-    chunk_data.append(0x82)          # CBOR 2-element array tag
-    chunk_data.append(era_tag)       # era tag (small unsigned)
+    chunk_data.append(0x82)  # CBOR 2-element array tag
+    chunk_data.append(era_tag)  # era tag (small unsigned)
     placeholder_header = b"\xff" * 32
     chunk_data.extend(placeholder_header)
     chunk_data.extend(b"\x00" * 32)  # body placeholder
@@ -187,7 +187,10 @@ def test_legacy_era_aware_hash_branching(
 
     # Expected: _combine(genesis_evolving, era_aware_seed(vrf_output))
     seed = genesis_praos_state(
-        GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF,
+        GENESIS_HASH,
+        EPOCH_LENGTH,
+        SECURITY_PARAM,
+        ACTIVE_SLOT_COEFF,
     )
     expected = _combine(seed.evolving_nonce, _expected_seed_for_era(era_tag, vrf_output))
     assert state.evolving_nonce == expected, (
@@ -265,9 +268,7 @@ def test_legacy_window_is_era_aware(
         active_slot_coeff=ACTIVE_SLOT_COEFF,
     )
 
-    expected_window = math.ceil(
-        expected_multiplier * SECURITY_PARAM / ACTIVE_SLOT_COEFF
-    )
+    expected_window = math.ceil(expected_multiplier * SECURITY_PARAM / ACTIVE_SLOT_COEFF)
     assert state.randomness_stabilisation_window == expected_window, (
         f"era={era_tag}: legacy bootstrap wrote "
         f"window={state.randomness_stabilisation_window}, "
@@ -345,6 +346,7 @@ def test_function_under_test_is_the_legacy_sibling() -> None:
         ``immutable_db: Any`` parameter.
     """
     import inspect
+
     from vibe.cardano.sync.mithril import (
         bootstrap_praos_nonce,
         bootstrap_praos_nonce_from_immutabledb,
@@ -363,6 +365,4 @@ def test_function_under_test_is_the_legacy_sibling() -> None:
     )
 
     async_params = inspect.signature(bootstrap_praos_nonce_from_immutabledb).parameters
-    assert "immutable_db" in async_params, (
-        "async bootstrap must accept immutable_db: Any"
-    )
+    assert "immutable_db" in async_params, "async bootstrap must accept immutable_db: Any"

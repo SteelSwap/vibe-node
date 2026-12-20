@@ -217,6 +217,7 @@ class ChainDB:
         # Chain selection queue — serializes all add_block processing
         # through a single thread. Haskell ref: cdbChainSelQueue (TBQueue)
         import queue
+
         self._chain_sel_queue: queue.Queue[BlockToAdd | None] = queue.Queue()
         self._chain_sel_thread: threading.Thread | None = None
 
@@ -274,7 +275,9 @@ class ChainDB:
         )
 
     def _walk_chain(
-        self, intersection_hash: bytes, tip_hash: bytes,
+        self,
+        intersection_hash: bytes,
+        tip_hash: bytes,
     ) -> list[tuple[int, bytes, bytes, bytes | None]]:
         """Walk backward from tip to intersection, return blocks oldest-first.
 
@@ -450,10 +453,11 @@ class ChainDB:
             return chain
 
         chain = _walk_longest_chain(anchor_hash)
-        anchor_repr = anchor_hash.hex()[:16] if isinstance(anchor_hash, bytes) else repr(anchor_hash)
+        anchor_repr = (
+            anchor_hash.hex()[:16] if isinstance(anchor_hash, bytes) else repr(anchor_hash)
+        )
         logger.info(
-            "ChainDB: chain walk from anchor %s found %d blocks "
-            "(successors at anchor: %d)",
+            "ChainDB: chain walk from anchor %s found %d blocks (successors at anchor: %d)",
             anchor_repr,
             len(chain),
             len(self.volatile_db._successors.get(anchor_hash, [])),
@@ -468,9 +472,7 @@ class ChainDB:
         candidates = [chain] if chain else []
 
         if not candidates:
-            logger.info(
-                "ChainDB: volatile blocks loaded but no chain extends from anchor"
-            )
+            logger.info("ChainDB: volatile blocks loaded but no chain extends from anchor")
             return 0
 
         # Step 4: Select the best candidate
@@ -490,10 +492,7 @@ class ChainDB:
         fragment: list[FragmentEntry] = []
         for info in best:
             block_cbor = self.volatile_db._blocks.get(info.block_hash)
-            header_cbor_data = (
-                self._extract_header_from_block(block_cbor)
-                if block_cbor else None
-            )
+            header_cbor_data = self._extract_header_from_block(block_cbor) if block_cbor else None
             fragment.append(
                 FragmentEntry(
                     slot=info.slot,
@@ -518,9 +517,7 @@ class ChainDB:
 
         # Update STM TVars
         self.tip_tvar._write(self._tip)
-        self.fragment_tvar._write(
-            (list(self._chain_fragment), dict(self._fragment_index))
-        )
+        self.fragment_tvar._write((list(self._chain_fragment), dict(self._fragment_index)))
         self._notify_tip_changed()
 
         logger.info(
@@ -599,7 +596,10 @@ class ChainDB:
             self._async_follower_events.pop(follower_id, None)
 
     def _register_async_follower(
-        self, follower_id: int, async_event: Any, loop: Any,
+        self,
+        follower_id: int,
+        async_event: Any,
+        loop: Any,
     ) -> None:
         """Register an asyncio.Event + event loop for instant cross-thread wake.
 
@@ -727,8 +727,7 @@ class ChainDB:
         if old_tip is not None and not self._is_reachable_from_chain(block_hash):
             await self._maybe_advance_immutable()
             tip_tuple = (
-                (old_tip.slot, old_tip.block_hash, old_tip.block_number)
-                if old_tip else None
+                (old_tip.slot, old_tip.block_hash, old_tip.block_number) if old_tip else None
             )
             return ChainSelectionResult(adopted=False, new_tip=tip_tuple)
 
@@ -753,15 +752,16 @@ class ChainDB:
                     logger.info(
                         "ChainDB: VRF tiebreak — switching to block %s at slot %d "
                         "(cand_vrf=%s < tip_vrf=%s)",
-                        candidate_hash.hex()[:16], slot,
-                        cand_vrf.hex()[:16], old_tip.vrf_output.hex()[:16],
+                        candidate_hash.hex()[:16],
+                        slot,
+                        cand_vrf.hex()[:16],
+                        old_tip.vrf_output.hex()[:16],
                     )
 
         if not should_switch:
             await self._maybe_advance_immutable()
             tip_tuple = (
-                (old_tip.slot, old_tip.block_hash, old_tip.block_number)
-                if old_tip else None
+                (old_tip.slot, old_tip.block_hash, old_tip.block_number) if old_tip else None
             )
             return ChainSelectionResult(adopted=False, new_tip=tip_tuple)
 
@@ -791,6 +791,7 @@ class ChainDB:
         # it was set, preventing the race where it reads a stale fragment.
         if rollback_depth > 0 and intersection_hash is not None:
             from vibe.cardano.network.chainsync import Point as _Point
+
             intersection_info = self.volatile_db._block_info.get(intersection_hash)
             if intersection_info:
                 ipoint = _Point(slot=intersection_info.slot, hash=intersection_hash)
@@ -807,9 +808,7 @@ class ChainDB:
                 rolled = self._ledger_seq.rollback_to_hash(intersection_hash)
                 if rolled is not None:
                     new_blocks = self._walk_chain(intersection_hash, candidate_hash)
-                    missing_vrf = [
-                        h for _, h, _, v in new_blocks if not v
-                    ]
+                    missing_vrf = [h for _, h, _, v in new_blocks if not v]
                     if missing_vrf:
                         # Fork-switch replay needs VRF outputs for every
                         # traversed block. Substituting zeros silently
@@ -836,7 +835,8 @@ class ChainDB:
                     else:
                         for blk_slot, blk_hash, blk_prev, blk_vrf in new_blocks:
                             rolled = rolled.extend(
-                                slot=blk_slot, block_hash=blk_hash,
+                                slot=blk_slot,
+                                block_hash=blk_hash,
                                 prev_hash=blk_prev,
                                 vrf_output=blk_vrf,
                             )
@@ -880,8 +880,10 @@ class ChainDB:
                 cand_vrf_out = candidate_vrf
                 if cand_vrf_out:
                     self._ledger_seq = self._ledger_seq.extend(
-                        slot=cand_slot, block_hash=candidate_hash,
-                        prev_hash=cand_prev, vrf_output=cand_vrf_out,
+                        slot=cand_slot,
+                        block_hash=candidate_hash,
+                        prev_hash=cand_prev,
+                        vrf_output=cand_vrf_out,
                     )
                 else:
                     # Silently skipping extend() while still advancing the
@@ -914,6 +916,7 @@ class ChainDB:
             # oracle is no longer written or read by the boot path.
             try:
                 from vibe.cardano.consensus.praos_state import PraosState
+
                 self._ledger_seq.tip_state().save(
                     self.volatile_db._db_dir.parent / PraosState.PERSIST_FILENAME
                 )
@@ -949,7 +952,9 @@ class ChainDB:
                 if candidate_bn != prev_bn + 1:
                     logger.warning(
                         "ChainDB.FastPathGap: prev_bn=%d candidate_bn=%d slot=%d",
-                        prev_bn, candidate_bn, ct_info.slot,
+                        prev_bn,
+                        candidate_bn,
+                        ct_info.slot,
                     )
             self._chain_fragment.append(entry)
             self._fragment_index[candidate_hash] = len(self._chain_fragment) - 1
@@ -960,13 +965,10 @@ class ChainDB:
                     self._fragment_index.pop(e.block_hash, None)
                 self._chain_fragment = self._chain_fragment[excess:]
                 self._fragment_index = {
-                    e.block_hash: i
-                    for i, e in enumerate(self._chain_fragment)
+                    e.block_hash: i for i, e in enumerate(self._chain_fragment)
                 }
 
-            self.fragment_tvar._write(
-                (list(self._chain_fragment), dict(self._fragment_index))
-            )
+            self.fragment_tvar._write((list(self._chain_fragment), dict(self._fragment_index)))
         else:
             header_map = {e.block_hash: e.header_cbor for e in self._chain_fragment}
             header_map[block_hash] = header_cbor
@@ -975,10 +977,12 @@ class ChainDB:
         t_chainsel = time.monotonic()
 
         logger.debug(
-            "ChainDB: new tip block %s at slot %d, blockNo %d "
-            "(rollback=%d, fragment=%d)",
-            candidate_hash.hex()[:16], ct_info.slot, candidate_bn,
-            rollback_depth, len(self._chain_fragment),
+            "ChainDB: new tip block %s at slot %d, blockNo %d (rollback=%d, fragment=%d)",
+            candidate_hash.hex()[:16],
+            ct_info.slot,
+            candidate_bn,
+            rollback_depth,
+            len(self._chain_fragment),
         )
 
         # Haskell-matching ChainDB events for log correlation.
@@ -988,19 +992,22 @@ class ChainDB:
         if rollback_depth > 0:
             logger.info(
                 "Switched to a fork, new tip: %s at slot %d",
-                full_hash, ct_info.slot,
+                full_hash,
+                ct_info.slot,
             )
         else:
             now = time.monotonic()
-            self._block_count_since_log = getattr(self, '_block_count_since_log', 0) + 1
-            last_log_time = getattr(self, '_last_progress_log', 0.0)
+            self._block_count_since_log = getattr(self, "_block_count_since_log", 0) + 1
+            last_log_time = getattr(self, "_last_progress_log", 0.0)
             elapsed = now - last_log_time if last_log_time > 0 else 0
             if elapsed >= 10.0 and self._block_count_since_log > 10:
                 # Bulk sync — summarize
                 bps = self._block_count_since_log / elapsed
                 logger.info(
                     "Syncing, block_no=%d slot=%d (%.0f blocks/sec)",
-                    candidate_bn, ct_info.slot, bps,
+                    candidate_bn,
+                    ct_info.slot,
+                    bps,
                 )
                 self._block_count_since_log = 0
                 self._last_progress_log = now
@@ -1008,14 +1015,16 @@ class ChainDB:
                 # At tip — match Haskell format
                 logger.info(
                     "Chain extended, new tip: %s at slot %d",
-                    full_hash, ct_info.slot,
+                    full_hash,
+                    ct_info.slot,
                 )
                 self._block_count_since_log = 0
                 self._last_progress_log = now
             else:
                 logger.debug(
                     "Chain extended, new tip: %s at slot %d",
-                    full_hash, ct_info.slot,
+                    full_hash,
+                    ct_info.slot,
                 )
 
         self._tip_generation += 1
@@ -1076,7 +1085,9 @@ class ChainDB:
                 loop.close()
 
         self._chain_sel_thread = threading.Thread(
-            target=_runner, daemon=True, name="vibe-chainsel",
+            target=_runner,
+            daemon=True,
+            name="vibe-chainsel",
         )
         self._chain_sel_thread.start()
         logger.info("Chain selection runner started (thread=%s)", self._chain_sel_thread.name)
@@ -1172,6 +1183,7 @@ class ChainDB:
         Uses asyncio.to_thread to avoid blocking the caller's event loop.
         """
         import asyncio as _asyncio
+
         return await _asyncio.to_thread(self.add_block, **kwargs)
 
     async def get_tip(self) -> tuple[int, bytes, int] | None:
@@ -1416,12 +1428,15 @@ class ChainDB:
                     if hdr is not None:
                         logger.debug(
                             "ChainDB.RebuildExtract: extracted header for bn=%d hash=%s",
-                            info.block_number, h.hex()[:16],
+                            info.block_number,
+                            h.hex()[:16],
                         )
                 if hdr is None:
                     logger.warning(
                         "ChainDB.RebuildMissingHeader: bn=%d hash=%s in_volatile=%s",
-                        info.block_number, h.hex()[:16], block_cbor is not None,
+                        info.block_number,
+                        h.hex()[:16],
+                        block_cbor is not None,
                     )
             fragment.append(
                 FragmentEntry(
@@ -1436,12 +1451,16 @@ class ChainDB:
         fragment.reverse()  # oldest first (predecessor chain order)
         # Diagnostic: check for block_no gaps in rebuilt fragment
         for i in range(1, len(fragment)):
-            if fragment[i].block_number != fragment[i-1].block_number + 1:
+            if fragment[i].block_number != fragment[i - 1].block_number + 1:
                 logger.warning(
                     "ChainDB.FragmentGap: pos=%d prev_blk=%d next_blk=%d prev_slot=%d next_slot=%d prev_hash=%s next_hash=%s",
-                    i, fragment[i-1].block_number, fragment[i].block_number,
-                    fragment[i-1].slot, fragment[i].slot,
-                    fragment[i-1].block_hash.hex()[:16], fragment[i].block_hash.hex()[:16],
+                    i,
+                    fragment[i - 1].block_number,
+                    fragment[i].block_number,
+                    fragment[i - 1].slot,
+                    fragment[i].slot,
+                    fragment[i - 1].block_hash.hex()[:16],
+                    fragment[i].block_hash.hex()[:16],
                 )
         self._chain_fragment = fragment
         self._fragment_index = {e.block_hash: i for i, e in enumerate(fragment)}
@@ -1495,7 +1514,8 @@ class ChainDB:
         """
         # Read internal dict directly — avoid copying the entire dict
         to_promote: list[BlockInfo] = [
-            info for info in self.volatile_db._block_info.values()
+            info
+            for info in self.volatile_db._block_info.values()
             if info.slot <= new_immutable_slot
         ]
         to_promote.sort(key=lambda bi: bi.slot)
@@ -1604,7 +1624,10 @@ class ChainDB:
                 logger.info(
                     "ChainDB: immutable promotion catching up — "
                     "promoted %d blocks, imm_tip=#%d, tip=#%d (gap=%d)",
-                    promoted, imm_bn, tip_bn, tip_bn - imm_bn,
+                    promoted,
+                    imm_bn,
+                    tip_bn,
+                    tip_bn - imm_bn,
                 )
 
     # ------------------------------------------------------------------
@@ -1672,7 +1695,9 @@ class ChainDB:
 
         logger.info(
             "Immutable tip set: slot=%d block_no=%d hash=%s",
-            slot, block_number, padded_hash.hex()[:16],
+            slot,
+            block_number,
+            padded_hash.hex()[:16],
         )
 
     async def wipe_volatile(self) -> None:

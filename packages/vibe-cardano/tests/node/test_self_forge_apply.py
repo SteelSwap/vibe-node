@@ -37,6 +37,7 @@ def test_self_forged_block_marshals_apply_to_main_loop() -> None:
         async def _work():
             result["ran"] = True
             result["thread"] = threading.current_thread().name
+
         asyncio.ensure_future(_work()).add_done_callback(lambda _f: done.set())
 
     loop.call_soon_threadsafe(_on_loop)

@@ -13,7 +13,6 @@ from vibe.cardano.network.blockfetch import (
 )
 from vibe.cardano.network.chainsync import Point
 
-
 SAMPLE_BLOCK = b"\xde\xad" * 50
 
 
@@ -58,14 +57,26 @@ class TestMultiPeerRangeDistribution:
             stop.set()
 
         stopper = asyncio.create_task(stop_after())
-        t1 = asyncio.create_task(run_block_fetch_pipelined(
-            ch1, range_queue=range_queue, on_block_received=None,
-            stop_event=stop, block_queue=block_queue, max_in_flight=2,
-        ))
-        t2 = asyncio.create_task(run_block_fetch_pipelined(
-            ch2, range_queue=range_queue, on_block_received=None,
-            stop_event=stop, block_queue=block_queue, max_in_flight=2,
-        ))
+        t1 = asyncio.create_task(
+            run_block_fetch_pipelined(
+                ch1,
+                range_queue=range_queue,
+                on_block_received=None,
+                stop_event=stop,
+                block_queue=block_queue,
+                max_in_flight=2,
+            )
+        )
+        t2 = asyncio.create_task(
+            run_block_fetch_pipelined(
+                ch2,
+                range_queue=range_queue,
+                on_block_received=None,
+                stop_event=stop,
+                block_queue=block_queue,
+                max_in_flight=2,
+            )
+        )
         await asyncio.gather(t1, t2, stopper, return_exceptions=True)
 
         # Both peers should have sent at least ClientDone
@@ -73,7 +84,7 @@ class TestMultiPeerRangeDistribution:
         assert len(ch2.sent) >= 1
         # Total RequestRange messages (excluding ClientDone) should be 4
         # ClientDone is [1] = b'\x81\x01'
-        range_msgs = [m for m in ch1.sent + ch2.sent if m != b'\x81\x01']
+        range_msgs = [m for m in ch1.sent + ch2.sent if m != b"\x81\x01"]
         assert len(range_msgs) == 4
 
         blocks = []

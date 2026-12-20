@@ -326,7 +326,8 @@ def apply_certs_from_block_body(
             except Exception as exc:
                 logger.debug(
                     "apply_certs_from_block_body: cert tag=%s error: %s",
-                    tag, exc,
+                    tag,
+                    exc,
                 )
 
     return state

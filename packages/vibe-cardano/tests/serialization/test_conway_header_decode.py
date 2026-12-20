@@ -15,6 +15,7 @@ If this test ever fails, the field index in the decoder is wrong — the
 decoder is "swapping" prev_hash with another field, which would corrupt the
 Praos nonce/labNonce update path that consumes ``BlockHeader.prev_hash``.
 """
+
 from __future__ import annotations
 
 import base64
@@ -22,7 +23,6 @@ import base64
 import pytest
 
 from vibe.cardano.serialization.block import Era, decode_block_header
-
 
 # Real adjacent Conway blocks pulled from preview ImmutableDB on 2026-06-07.
 # Captured from container `preview-sync-vibe-node-1` at /data/immutable.
@@ -120,9 +120,7 @@ def block_b_cbor() -> bytes:
     return base64.b64decode(_B_CBOR_B64)
 
 
-def test_conway_header_decode_links_correctly(
-    block_a_cbor: bytes, block_b_cbor: bytes
-) -> None:
+def test_conway_header_decode_links_correctly(block_a_cbor: bytes, block_b_cbor: bytes) -> None:
     """Adjacent Conway blocks: B.prev_hash == A.block_hash; no self-loops."""
     hdr_a = decode_block_header(block_a_cbor)
     hdr_b = decode_block_header(block_b_cbor)
