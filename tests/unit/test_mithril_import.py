@@ -23,8 +23,8 @@ import pytest
 
 from vibe.cardano.storage import ImmutableDB, LedgerDB
 from vibe.cardano.sync.mithril import (
-    _extract_blocks_from_chunk,
     _extract_slot_and_hash,
+    _read_blocks_from_secondary,
     _read_haskell_primary_index,
     import_mithril_snapshot,
     parse_immutable_chunks,
@@ -38,7 +38,7 @@ from vibe.cardano.sync.mithril import (
 def _make_shelley_block(slot: int, block_number: int = 1) -> bytes:
     """Create a minimal tagged Shelley block for testing.
 
-    Structure: Tag(2, [header, tx_bodies, witnesses, auxiliary])
+    Structure: [2, [header, tx_bodies, witnesses, auxiliary]]
     header = [header_body, body_signature]
     header_body = [block_number, slot, prev_hash, issuer_vkey, vrf_vkey,
                    nonce_vrf, leader_vrf, body_size, body_hash,
@@ -65,54 +65,70 @@ def _make_shelley_block(slot: int, block_number: int = 1) -> bytes:
     header = [header_body, b"\xaa" * 448]  # body_signature
     block = [header, [], {}, None]  # [header, txs, witnesses, aux]
 
-    # Wrap in CBOR tag 2 (Shelley era).
-    payload = cbor2.dumps(block)
-    # Tag 2 = 0xC2
-    return b"\xc2" + payload
+    # Haskell ImmutableDB stores blocks as ``[era_tag, block_body]`` where
+    # era_tag is a plain integer (2 = Shelley), not a CBOR semantic tag.
+    return cbor2.dumps([2, block])
 
 
 def _make_haskell_primary_index(offsets: list[int]) -> bytes:
     """Build a Haskell-format primary index file from a list of offsets.
 
-    Format: 2-byte header (secondary entry size) + array of uint32 BE offsets.
+    Format (``Ouroboros.Consensus.Storage.ImmutableDB.Impl.Index.Primary``):
+    a 1-byte version (``currentVersionNumber = 1``) followed by one
+    Word32 BE offset into the *secondary* index per relative slot, plus a
+    final sentinel.
     """
-    header = struct.pack(">H", 56)  # secondary entry size (doesn't matter for our parsing)
-    body = b"".join(struct.pack(">I", o) for o in offsets)
-    return header + body
+    return b"\x01" + b"".join(struct.pack(">I", o) for o in offsets)
+
+
+def _secondary_entry(block_offset: int, header_hash: bytes, slot: int) -> bytes:
+    """Build one 56-byte Haskell ImmutableDB secondary-index entry.
+
+    Layout: blockOffset (Word64 BE), headerOffset (Word16 BE),
+    headerSize (Word16 BE), checksum (Word32 BE), headerHash (32 bytes),
+    blockOrEBB (Word64 BE).
+    """
+    return (
+        struct.pack(">QHHI", block_offset, 0, 0, 0)
+        + header_hash
+        + struct.pack(">Q", slot)
+    )
 
 
 def _build_chunk_and_index(
-    blocks: list[bytes],
-    empty_slots_before: int = 0,
-) -> tuple[bytes, bytes]:
-    """Build a chunk file and its matching primary index.
+    blocks: list[bytes | None],
+) -> tuple[bytes, bytes, bytes]:
+    """Build a chunk file plus its matching primary and secondary indexes.
 
     Args:
-        blocks: List of CBOR block bytes.
-        empty_slots_before: Number of empty slots before the first block.
+        blocks: One entry per relative slot: CBOR block bytes for a filled
+            slot, or ``None`` for an empty slot.
 
     Returns:
-        (chunk_data, primary_index_data)
+        ``(chunk_data, primary_index_data, secondary_index_data)``
     """
-    chunk = b"".join(blocks)
-
-    # Build offsets: one per slot + a final sentinel.
-    offsets = []
-    pos = 0
-
-    # Empty slots before first block
-    for _ in range(empty_slots_before):
-        offsets.append(pos)
-
+    chunk = b""
+    secondary = b""
+    offsets: list[int] = []
     for block in blocks:
-        offsets.append(pos)
-        pos += len(block)
+        # Primary entry = offset of this slot's entry in the secondary index;
+        # an empty slot repeats the previous offset.
+        offsets.append(len(secondary))
+        if block is None:
+            continue
+        slot, header_hash = _extract_slot_and_hash(block)
+        secondary += _secondary_entry(len(chunk), header_hash, slot)
+        chunk += block
+    offsets.append(len(secondary))  # sentinel
+    return chunk, _make_haskell_primary_index(offsets), secondary
 
-    # Sentinel (end-of-last-block offset)
-    offsets.append(pos)
 
-    primary = _make_haskell_primary_index(offsets)
-    return chunk, primary
+def _write_chunk(directory: Path, number: int, blocks: list[bytes | None]) -> None:
+    """Write ``NNNNN.chunk``/``.primary``/``.secondary`` into ``directory``."""
+    chunk, primary, secondary = _build_chunk_and_index(blocks)
+    (directory / f"{number:05d}.chunk").write_bytes(chunk)
+    (directory / f"{number:05d}.primary").write_bytes(primary)
+    (directory / f"{number:05d}.secondary").write_bytes(secondary)
 
 
 # ---------------------------------------------------------------------------
@@ -129,9 +145,9 @@ class TestHaskellPrimaryIndex:
         assert _read_haskell_primary_index(idx_path) == []
 
     def test_header_only(self, tmp_path: Path) -> None:
-        """A file with just the 2-byte header and no offsets."""
+        """A file with just the 1-byte version and no offsets."""
         idx_path = tmp_path / "00000.primary"
-        idx_path.write_bytes(struct.pack(">H", 56))
+        idx_path.write_bytes(b"\x01")
         assert _read_haskell_primary_index(idx_path) == []
 
     def test_single_block(self, tmp_path: Path) -> None:
@@ -155,33 +171,41 @@ class TestHaskellPrimaryIndex:
 # ---------------------------------------------------------------------------
 
 
-class TestExtractBlocks:
-    """Tests for _extract_blocks_from_chunk."""
+class TestReadBlocksFromSecondary:
+    """Tests for _read_blocks_from_secondary (secondary-index block bounds)."""
 
-    def test_single_block(self) -> None:
-        offsets = [0, 100]
-        blocks = list(_extract_blocks_from_chunk(b"\x00" * 100, offsets))
-        assert blocks == [(0, 100)]
+    def test_single_block(self, tmp_path: Path) -> None:
+        sec = tmp_path / "00000.secondary"
+        sec.write_bytes(_secondary_entry(0, b"\x11" * 32, 42))
+        # Primary offsets index into the secondary file: one filled slot.
+        blocks = list(_read_blocks_from_secondary(sec, [0, 56], 100))
+        assert blocks == [(0, 100, b"\x11" * 32, 42)]
 
-    def test_empty_slot_skipped(self) -> None:
-        """Empty slots (repeated offsets) produce no block."""
-        offsets = [0, 100, 100, 200]
-        chunk = b"\x00" * 200
-        blocks = list(_extract_blocks_from_chunk(chunk, offsets))
-        assert len(blocks) == 2
-        assert blocks[0] == (0, 100)
-        assert blocks[1] == (100, 200)
+    def test_empty_slot_skipped(self, tmp_path: Path) -> None:
+        """Empty slots (repeated primary offsets) produce no block."""
+        sec = tmp_path / "00000.secondary"
+        sec.write_bytes(
+            _secondary_entry(0, b"\x01" * 32, 10)
+            + _secondary_entry(100, b"\x02" * 32, 12)
+        )
+        blocks = list(_read_blocks_from_secondary(sec, [0, 56, 56, 112], 200))
+        assert blocks == [
+            (0, 100, b"\x01" * 32, 10),
+            (100, 200, b"\x02" * 32, 12),
+        ]
 
-    def test_offset_beyond_chunk_size_skipped(self) -> None:
-        """An offset beyond the chunk data is silently skipped."""
-        offsets = [0, 50, 200]  # 200 > chunk size
-        chunk = b"\x00" * 100
-        blocks = list(_extract_blocks_from_chunk(chunk, offsets))
-        assert blocks == [(0, 50)]
+    def test_truncated_secondary_entry_skipped(self, tmp_path: Path) -> None:
+        """A primary offset pointing past the secondary data is skipped."""
+        sec = tmp_path / "00000.secondary"
+        sec.write_bytes(_secondary_entry(0, b"\x01" * 32, 10))
+        blocks = list(_read_blocks_from_secondary(sec, [0, 56, 112], 100))
+        assert blocks == [(0, 100, b"\x01" * 32, 10)]
 
-    def test_empty_offsets(self) -> None:
-        blocks = list(_extract_blocks_from_chunk(b"", []))
-        assert blocks == []
+    def test_no_filled_slots(self, tmp_path: Path) -> None:
+        sec = tmp_path / "00000.secondary"
+        sec.write_bytes(b"")
+        assert list(_read_blocks_from_secondary(sec, [], 0)) == []
+        assert list(_read_blocks_from_secondary(sec, [0, 0, 0], 0)) == []
 
 
 # ---------------------------------------------------------------------------
@@ -227,10 +251,7 @@ class TestParseImmutableChunks:
     def test_single_chunk_single_block(self, tmp_path: Path) -> None:
         """One chunk with one Shelley block."""
         block = _make_shelley_block(slot=10)
-        chunk_data, primary_data = _build_chunk_and_index([block])
-
-        (tmp_path / "00000.chunk").write_bytes(chunk_data)
-        (tmp_path / "00000.primary").write_bytes(primary_data)
+        _write_chunk(tmp_path, 0, [block])
 
         results = list(parse_immutable_chunks(tmp_path))
         assert len(results) == 1
@@ -246,10 +267,7 @@ class TestParseImmutableChunks:
             _make_shelley_block(slot=20),
             _make_shelley_block(slot=30),
         ]
-        chunk_data, primary_data = _build_chunk_and_index(blocks)
-
-        (tmp_path / "00000.chunk").write_bytes(chunk_data)
-        (tmp_path / "00000.primary").write_bytes(primary_data)
+        _write_chunk(tmp_path, 0, blocks)
 
         results = list(parse_immutable_chunks(tmp_path))
         assert len(results) == 3
@@ -258,10 +276,7 @@ class TestParseImmutableChunks:
     def test_multiple_chunks(self, tmp_path: Path) -> None:
         """Two chunk files, each with one block."""
         for i, slot in enumerate([100, 200]):
-            block = _make_shelley_block(slot=slot)
-            chunk_data, primary_data = _build_chunk_and_index([block])
-            (tmp_path / f"{i:05d}.chunk").write_bytes(chunk_data)
-            (tmp_path / f"{i:05d}.primary").write_bytes(primary_data)
+            _write_chunk(tmp_path, i, [_make_shelley_block(slot=slot)])
 
         results = list(parse_immutable_chunks(tmp_path))
         assert len(results) == 2
@@ -271,7 +286,7 @@ class TestParseImmutableChunks:
     def test_missing_primary_index_skipped(self, tmp_path: Path) -> None:
         """A chunk without a primary index is skipped."""
         block = _make_shelley_block(slot=10)
-        chunk_data, _ = _build_chunk_and_index([block])
+        chunk_data, _, _ = _build_chunk_and_index([block])
         (tmp_path / "00000.chunk").write_bytes(chunk_data)
         # No primary index written.
 
@@ -293,13 +308,8 @@ class TestParseImmutableChunks:
             _make_shelley_block(slot=10),
             _make_shelley_block(slot=30),
         ]
-        # Create with 1 empty slot between the blocks.
-        chunk_data = b"".join(blocks)
-        offsets = [0, len(blocks[0]), len(blocks[0]), len(chunk_data), len(chunk_data)]
-        primary_data = _make_haskell_primary_index(offsets)
-
-        (tmp_path / "00000.chunk").write_bytes(chunk_data)
-        (tmp_path / "00000.primary").write_bytes(primary_data)
+        # One empty relative slot between the two blocks.
+        _write_chunk(tmp_path, 0, [blocks[0], None, blocks[1]])
 
         results = list(parse_immutable_chunks(tmp_path))
         assert len(results) == 2
@@ -327,9 +337,7 @@ class TestImportMithrilSnapshot:
             _make_shelley_block(slot=20),
             _make_shelley_block(slot=30),
         ]
-        chunk_data, primary_data = _build_chunk_and_index(blocks)
-        (immutable_dir / "00000.chunk").write_bytes(chunk_data)
-        (immutable_dir / "00000.primary").write_bytes(primary_data)
+        _write_chunk(immutable_dir, 0, blocks)
 
         # Create storage instances.
         db_dir = tmp_path / "our_db"
@@ -386,9 +394,7 @@ class TestImportMithrilSnapshot:
         immutable_dir.mkdir(parents=True)
 
         blocks = [_make_shelley_block(slot=10)]
-        chunk_data, primary_data = _build_chunk_and_index(blocks)
-        (immutable_dir / "00000.chunk").write_bytes(chunk_data)
-        (immutable_dir / "00000.primary").write_bytes(primary_data)
+        _write_chunk(immutable_dir, 0, blocks)
 
         db_dir = tmp_path / "our_db"
         immutable_db = ImmutableDB(db_dir / "immutable", epoch_size=100)

@@ -1760,9 +1760,15 @@ async def import_mithril_snapshot(
         extra={"event": "mithril.blocks.start", "path": str(immutable_dir)},
     )
 
+    # Idempotent import: skip blocks already in our DB. Read the DB tip ONCE
+    # up front (a per-block get_tip_slot() call was a hot-path cost); the
+    # loop-local ``tip_slot`` only tracks what THIS call imported, so it must
+    # not be used for the skip check (doing so made re-imports duplicate the
+    # whole snapshot, breaking crash-recovery restarts).
+    db_tip_slot = immutable_db.get_tip_slot()
+
     for slot, block_hash, cbor_bytes in parse_immutable_chunks(immutable_dir):
-        # Skip blocks that are already in our DB (idempotent import).
-        if tip_slot is not None and slot <= tip_slot:
+        if db_tip_slot is not None and slot <= db_tip_slot:
             skipped += 1
             continue
 
