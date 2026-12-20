@@ -6,6 +6,18 @@ Each entry is organized by phase, with specific module and work item details.
 
 ---
 
+## Phase 6: Hardening & Public Testnet
+
+- **[2026-12-20 — State of the node after six months](2026-12-20-state-of-the-node.md)**
+    - June 3–13 recap: VRFKeyBadProof (VNODE-420), era-aware nonce bootstrap, oracle rollback, replay stake over-count
+    - Why the June 10–13 forges were most likely invalid (replay-derived stake 0.1685% vs true 0.0344%)
+    - What changed upstream (PV11 on mainnet, PV12 coming, N2C V23 only) and in the challenge ($20k, one submission)
+    - Cleanup: key hygiene, June work committed, root tests and lint green, Haskell Fidelity Mandate
+- **[2026-06-02 — First accepted forge](2026-06-02-first-accepted-forge.md)**
+    - First vibe-node block accepted into preview's canonical chain (slot 113745455)
+    - KES seed expansion fixed to match Haskell `expandHashWith`
+    - Adversarial audit: 16 gaps beyond the named workarounds, 8-step plan
+
 ## Phase 5: Block Production & Haskell Acceptance
 
 - **[Phase 5 — Block Production & Haskell Acceptance](phase5.md)** (M5.1–M5.33)

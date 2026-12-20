@@ -20,8 +20,8 @@ This is not just a node — it's a public education in vibe coding with extreme 
 
 ## Current Status
 
-> **Phase 5 — Block Production & Haskell Acceptance: COMPLETE.** 4,290+ tests passing.
-> vibe-node forges blocks that are **accepted by Haskell cardano-nodes**. VRF proofs, KES signatures, header format, and block numbering all pass Haskell validation. The 3-node private devnet (2 Haskell + 1 vibe-node) runs with bidirectional chain-sync, block-fetch, and block production.
+> **Phase 6 — Hardening & public testnet: IN PROGRESS** (status as of 2026-12-20).
+> On **2026-06-02** a vibe-node block was **accepted into Cardano preview's canonical chain** by a Haskell cardano-node ([slot 113745455](https://preview.cardanoscan.io/block/ca500642af1c3c4d1454905098eeb184b00633e091f6ed7916e81f976c0089a2)). That forge still relied on hand-seeded Praos-nonce and stake-distribution files; deriving both from our own ledger state is the current work. See the [2026-12-20 devlog](docs/development/devlog/2026-12-20-state-of-the-node.md) for the full picture.
 
 ### What the node can do
 
@@ -35,11 +35,18 @@ This is not just a node — it's a public education in vibe coding with extreme 
 - **Run** in a 3-node private devnet with 2 Haskell nodes — bidirectional chain-sync, block-fetch, and block production
 - **Produce blocks accepted by Haskell nodes** — VRF (Praos mkInputVRF), KES signatures, Babbage/Conway header format, and chain selection all validated
 
+### Known gaps (honest list)
+
+- **Stake and nonce are not yet self-derived.** Preview forging still uses an env-gated legacy Praos-nonce oracle and a stake oracle. Replaying from a Mithril anchor over-counts per-credential stake (~470×).
+- **Behind upstream.** Mainnet is on PV11 and PV12 (Dijkstra) is coming. cardano-node 11.2.4 speaks only N2C V23, and we offer V16–V20.
+- **Structural fidelity.** Several storage and consensus components only approximate their Haskell counterparts (ChainDB/LedgerDB checkpoints, chain selection). A Haskell-fidelity review is next.
+- **Not yet done:** 10-day soak, memory comparison over 10 days, PV12 support.
+
 ### What's next
 
-- Phase 6: Hardening — 48-hour devnet soak test, preprod block production, power-loss recovery validation, memory optimization, 10-day conformance window
-- Fix remaining chain ordering edge case (UnexpectedPrevHash during fork switches)
-- Ledger state ticking for transaction-bearing blocks
+- Redeploy the preview node, with a Haskell relay alongside it, sync-only until stake and nonce match Haskell
+- Haskell-fidelity review of every subsystem against the current cardano-node, then remediation
+- Retire both oracles; N2C V23; PV12 (Dijkstra); 10-day soak and memory comparison
 
 ### Phase Summary
 
@@ -51,6 +58,7 @@ This is not just a node — it's a public education in vibe coding with extreme 
 | **Phase 3** — Chain Sync & Storage | Complete | Block-fetch, Arrow+Dict storage, Byron-Mary ledger, Mithril, crash recovery — 1,264 tests |
 | **Phase 4** — Ledger & Consensus | Complete | VRF/KES, Alonzo-Conway ledger, Plutus, Praos consensus, HFC, devnet — 3,415 tests |
 | **Phase 5** — Block Production & N2C | Complete | Block forging, mempool, N2C miniprotocols, Haskell block acceptance, 3-node devnet — 4,290+ tests |
+| **Phase 6** — Hardening & Public Testnet | In progress | First block accepted on preview (2026-06-02); oracle retirement, Haskell-fidelity review, PV11/PV12, soak tests |
 
 ### Benchmarks (Real Preprod)
 

@@ -126,9 +126,9 @@ class LedgerDB:
 
     Args:
         k: Security parameter — maximum rollback depth. Defaults to 2160
-           (Cardano mainnet value).
+            (Cardano mainnet value).
         snapshot_dir: Directory for Arrow IPC snapshot files. Defaults to
-           a temp directory if not specified.
+            a temp directory if not specified.
     """
 
     def __init__(self, k: int = 2160, snapshot_dir: Path | None = None) -> None:
