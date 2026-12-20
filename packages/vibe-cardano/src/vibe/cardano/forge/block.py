@@ -51,8 +51,10 @@ logger = logging.getLogger(__name__)
 #: Default maximum block body size in bytes (Babbage/Conway mainnet: 90112).
 DEFAULT_MAX_BLOCK_BODY_SIZE: int = 90112
 
-#: Default protocol version for forged blocks (Conway = 10.0).
-DEFAULT_PROTOCOL_VERSION: tuple[int, int] = (10, 0)
+#: Default protocol version for forged blocks (Conway PV11 = van Rossem).
+#: VNODE-419: preview hard-forked to PV11 (van Rossem) on 2026-05-08.
+#: PV10 forges are tolerated by Haskell but spec-non-compliant.
+DEFAULT_PROTOCOL_VERSION: tuple[int, int] = (11, 0)
 
 
 # ---------------------------------------------------------------------------
