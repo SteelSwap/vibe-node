@@ -10,7 +10,7 @@ The last active stretch ended on **2026-06-13**, when the preview container was 
 timeline
     title June 2026 → December 2026
     2026-06-02 : First vibe-node block accepted on preview (slot 113745455)
-               : KES expandHashWith fix (480429b), Phase 2B kernel surface (476bff3)
+               : KES expandHashWith fix (d7a3ff4), Phase 2B kernel surface (1d59b63)
     2026-06-03 : Forge at slot 113854885 rejected - VRFKeyBadProof (VNODE-420)
     2026-06-05 : Era-aware nonce bootstrap reproduces Koios epoch-1254 nonce
                : Candidate nonce freezes after 1255→1256 - legacy oracle switched back on
@@ -26,7 +26,7 @@ timeline
 
 ## What happened after the first accepted forge
 
-**June 3 — a rejection.** The very next forge was rejected with `VRFKeyBadProof`. Root cause (VNODE-420): the "deterministic" nonce bootstrap committed in `476bff3` stopped walking at era 7, and its cache went stale. The June 2 acceptance had been carried by the hand-seeded `praos_state.json` oracle.
+**June 3 — a rejection.** The very next forge was rejected with `VRFKeyBadProof`. Root cause (VNODE-420): the "deterministic" nonce bootstrap committed in `1d59b63` stopped walking at era 7, and its cache went stale. The June 2 acceptance had been carried by the hand-seeded `praos_state.json` oracle.
 
 **June 5 — era-aware bootstrap, then a rollback.** Haskell derives the per-block nonce contribution differently by protocol:
 
@@ -61,7 +61,7 @@ LedgerSeq also stopped ticking once per intermediate epoch; Haskell's `tickChain
 
 All work since March now sits on one branch, `m6.10-stake-recompute`, pushed with a PR:
 
-- **Security:** `infra/preview-sync/keys/.gitignore` now ignores everything. Three old key files that slipped through in `fb5a913` are untracked. The leaked KES key is *not* the current hot key, and its opcert expired long ago.
+- **Security:** `infra/preview-sync/keys/.gitignore` now ignores everything. Three old key files that slipped through in `4bb9d21` are untracked. The leaked KES key is *not* the current hot key, and its opcert expired long ago.
 - **June work committed** as themed commits, each listing its known problems. That includes four places where the review says we **diverge from Haskell**:
     - the sigma denominator;
     - the rewards double-count fix;
@@ -71,6 +71,18 @@ All work since March now sits on one branch, `m6.10-stake-recompute`, pushed wit
 - **Root test suite repaired.** It had been uncollectable since June, which hid fixtures that did not match the Haskell ImmutableDB on-disk format. Root 2,599 passed and packages 2,600 passed, 0 failures in either.
 - **Lint:** `ruff check` and `ruff format` are clean (101 findings and 67 files fixed mechanically).
 - **Docs:** this entry, the verbatim challenge, and a **Haskell Fidelity Mandate** in `CLAUDE.md`.
+- **History rewrite (approved by Elder Millenial).** The three leaked key files were removed from git history with `git filter-repo`. The rewrite was scoped to the 15 commits after `2834512`; `main` and every earlier commit kept their hashes. That changed the hashes of the June and December commits:
+
+    | Before | After | Commit |
+    |---|---|---|
+    | `fb5a913` | `4bb9d21` | track delegation certificates |
+    | `4ce31b8` | `c707803` | forge loop stake default to 0 |
+    | `e3faa5a` | `9ef72fd` | N2N peer sharing |
+    | `480429b` | `d7a3ff4` | KES `expandHashWith` fix |
+    | `476bff3` | `1d59b63` | Phase 2B kernel surface |
+
+    A first, unscoped attempt would also have rewritten `main`, because GitHub's signed merge commits lose their signatures under filter-repo. It was caught before anything was pushed and rolled back from a full backup bundle.
+
 
 ## Lessons
 

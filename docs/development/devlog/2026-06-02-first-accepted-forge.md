@@ -90,7 +90,7 @@ Three fixes converged to produce the green:
 2. **Stake staleness** — papered over by hand-seeding `cardano-cli query stake-snapshot --all-stake-pools` output into `/data/stake_oracle.json`. Phase 2B SNAP-ring rotation was designed but reverted.
 3. **KES seed expansion** — the only durable code-level fix, landed in `kes.py` 2026-06-01T21:38Z.
 
-The branches `m6.10-stake-recompute`, `m6.11-vnode-418-opcert-fix`, and `m6.12-vnode-416-stake-recompute` all currently point at the same tip `e3faa5a` (dated 2026-04-10). Every fix that produced the accept lives in the working tree as uncommitted changes plus untracked files. The KES commit drafted at the end of this entry is the first to land any of them.
+The branches `m6.10-stake-recompute`, `m6.11-vnode-418-opcert-fix`, and `m6.12-vnode-416-stake-recompute` all currently point at the same tip `9ef72fd` (dated 2026-04-10). Every fix that produced the accept lives in the working tree as uncommitted changes plus untracked files. The KES commit drafted at the end of this entry is the first to land any of them.
 
 ---
 
