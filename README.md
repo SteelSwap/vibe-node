@@ -122,7 +122,8 @@ uv run pytest
 uv run vibe-node serve --network-magic 2 --peers relays-new.cardano-testnet.iohkdev.io:3001
 
 # Start the private devnet (2 Haskell 11.2.4 nodes; see infra/devnet/README.md)
-docker build -t vibe-node/haskell-oracle:11.2.4 infra/haskell-oracle
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --output type=image,name=vibe-node/haskell-oracle:11.2.4,rewrite-timestamp=true infra/haskell-oracle
 docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
 ```
 

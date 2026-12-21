@@ -98,18 +98,40 @@ trap 'HUNGUP=1; exit 129' HUP
 
 sweep
 
-# The Haskell toolbox image is (re)built on the host from the shipped tree, so
-# it always matches the commit under test (BuildKit's cache makes a rebuild of
-# an unchanged Dockerfile instant). The Dockerfile pins the release tarballs by
-# sha256; the image travels by image ID, never through a registry.
+# The Haskell toolbox image must be one of the image IDs pinned in
+# vibe.tools.oracle.toolbox.PINNED_IMAGES (infra/haskell-oracle/README.md). The
+# image travels by image ID, never through a registry: load it on the host with
+# `docker save | ssh <host> docker load` from a machine that reproduces the pin.
+# If the tagged image is not pinned, the run tries the README's reproducible
+# build; BuildKit versions differ in their output, so on an older BuildKit that
+# can miss the pin, and then the run stops and says how to load the image.
 HASKELL_IMAGE="vibe-node/haskell-oracle:11.2.4"
-if [ -f "$RUN_DIR/infra/haskell-oracle/Dockerfile" ]; then
-    docker build -q -t "$HASKELL_IMAGE" "$RUN_DIR/infra/haskell-oracle" >/dev/null
-elif ! docker image inspect "$HASKELL_IMAGE" >/dev/null 2>&1; then
-    echo "devnet-run: $HASKELL_IMAGE is missing and infra/haskell-oracle/Dockerfile is not in the shipped tree" >&2
+ORACLE_DIR="$RUN_DIR/infra/haskell-oracle"
+PINS="$RUN_DIR/packages/vibe-tools/src/vibe/tools/oracle/toolbox.py"
+[ -f "$ORACLE_DIR/Dockerfile" ] && [ -f "$PINS" ] || {
+    echo "devnet-run: the shipped tree has no infra/haskell-oracle or toolbox pins (needs m7.0.2)" >&2
+    exit 1
+}
+pinned() {
+    local id
+    id="$(docker image inspect -f '{{.Id}}' "$HASKELL_IMAGE" 2>/dev/null)" || return 1
+    grep -q "${id#sha256:}" "$PINS"
+}
+if ! pinned; then
+    epoch="$(sed -n 's/.*SOURCE_DATE_EPOCH=\([0-9][0-9]*\).*/\1/p' "$ORACLE_DIR/README.md" | head -1)"
+    # The README explains why the exit status is not used: with the containerd
+    # image store the exporter reports an error after the image is complete.
+    docker buildx build -q --provenance=false --build-arg SOURCE_DATE_EPOCH="$epoch" \
+        --output "type=image,name=$HASKELL_IMAGE,rewrite-timestamp=true" "$ORACLE_DIR" \
+        >/dev/null 2>&1 || true
+fi
+if ! pinned; then
+    echo "devnet-run: $HASKELL_IMAGE is not one of the pinned image IDs, and this host's build" \
+         "does not reproduce them. Load the pinned image (infra/haskell-oracle/README.md," \
+         "Distribution): docker save $HASKELL_IMAGE | ssh <devnet host> docker load" >&2
     exit 1
 fi
-echo "devnet-run: $HASKELL_IMAGE = $(docker image inspect -f '{{.Id}}' "$HASKELL_IMAGE")"
+echo "devnet-run: $HASKELL_IMAGE = $(docker image inspect -f '{{.Id}}' "$HASKELL_IMAGE") (pinned)"
 
 export PROJECT PROFILE HASKELL_IMAGE DEVNET_LOG_DIR="$LOG_DIR" COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_PROGRESS=plain
 cd "$RUN_DIR"

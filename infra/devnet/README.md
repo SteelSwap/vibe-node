@@ -28,9 +28,13 @@ You need Docker with Compose v2 and BuildKit, plus network access to GitHub
 git clone --recurse-submodules https://github.com/SteelSwap/vibe-node.git
 cd vibe-node
 
-# 1. The Haskell toolbox image: the official 11.2.4 release binaries,
-#    pinned by sha256 (see infra/haskell-oracle/README.md).
-docker build -t vibe-node/haskell-oracle:11.2.4 infra/haskell-oracle
+# 1. The Haskell toolbox image: the official 11.2.4 release binaries, pinned
+#    by sha256, built reproducibly. Compare its image ID with the pinned IDs
+#    in infra/haskell-oracle/README.md (that README explains why the exit
+#    status of this command is not used).
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+    --output type=image,name=vibe-node/haskell-oracle:11.2.4,rewrite-timestamp=true \
+    infra/haskell-oracle
 
 # 2. Generate the environment and start the two Haskell block producers.
 docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
@@ -97,7 +101,7 @@ sequenceDiagram
     H->>H: flock LOCK (busy: print HOLDER, join QUEUE, wait)
     H->>H: write HOLDER
     H->>D: remove stale vibe-devnet-* containers, volumes, networks
-    H->>D: build vibe-node/haskell-oracle:11.2.4 (cached)
+    H->>D: build vibe-node/haskell-oracle:11.2.4 (reproducible, cached); refuse unless the image ID is pinned
     H->>D: COMMAND (compose project vibe-devnet-<session>-<run-id>)
     H->>D: trap EXIT/INT/TERM/HUP: save logs, compose down -v
     H->>H: clear HOLDER, release LOCK
