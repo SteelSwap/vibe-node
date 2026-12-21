@@ -1,0 +1,98 @@
+"""Vendored Haskell sources match the cardano-node 11.2.4 pin table.
+
+``vendor/pins.toml`` is the machine-readable pin table (rework plan module
+m7.0.1). These tests check that:
+
+* every pinned submodule's gitlink (the commit recorded in the index) equals
+  the pinned commit, and ``.gitmodules`` points at the pinned repository;
+* every submodule in ``.gitmodules`` is either pinned or listed as unpinned
+  with a reason, so nothing is vendored silently;
+* the ``version:`` field of each listed ``.cabal`` file, read at the pinned
+  commit, equals the version in the 11.2.4 release notes' package table.
+
+The ``.cabal`` check needs the submodules' objects. A missing checkout is an
+error, not a skip: run ``git submodule update --init <path>`` (see
+packages/vibe-cardano/CONVENTIONS.md for the shared-object-store setup).
+"""
+
+from __future__ import annotations
+
+import configparser
+import re
+import subprocess
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+PINS = tomllib.loads((ROOT / "vendor" / "pins.toml").read_text())
+
+
+def _git(*args: str, cwd: Path = ROOT) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout
+
+
+def _gitmodules() -> dict[str, str]:
+    cp = configparser.ConfigParser()
+    cp.read_string((ROOT / ".gitmodules").read_text())
+    return {cp[s]["path"]: cp[s]["url"] for s in cp.sections()}
+
+
+def _norm(url: str) -> str:
+    return url.removesuffix(".git").rstrip("/")
+
+
+PIN_IDS = [p["path"] for p in PINS["pin"]]
+
+
+@pytest.mark.parametrize("pin", PINS["pin"], ids=PIN_IDS)
+def test_gitlink_matches_pin(pin: dict):
+    out = _git("ls-files", "-s", "--", pin["path"]).split()
+    assert out, f"{pin['path']} is not a submodule in the index"
+    mode, sha = out[0], out[1]
+    assert mode == "160000", f"{pin['path']} is not a gitlink (mode {mode})"
+    assert sha == pin["commit"], f"{pin['path']} is at {sha}, pinned {pin['commit']}"
+
+
+@pytest.mark.parametrize("pin", PINS["pin"], ids=PIN_IDS)
+def test_gitmodules_url_matches_pin(pin: dict):
+    modules = _gitmodules()
+    assert pin["path"] in modules, f"{pin['path']} missing from .gitmodules"
+    assert _norm(modules[pin["path"]]) == _norm(pin["repo"])
+
+
+def test_every_submodule_is_accounted_for():
+    pinned = {p["path"] for p in PINS["pin"]}
+    unpinned = {u["path"] for u in PINS.get("unpinned", [])}
+    assert not pinned & unpinned
+    modules = set(_gitmodules())
+    assert modules == pinned | unpinned, (
+        f"not in pins.toml: {sorted(modules - pinned - unpinned)}; "
+        f"in pins.toml but not .gitmodules: {sorted((pinned | unpinned) - modules)}"
+    )
+    for u in PINS.get("unpinned", []):
+        assert u.get("reason"), f"{u['path']}: unpinned submodules need a reason"
+
+
+CABAL_CASES = [
+    pytest.param(pin, cabal, version, id=f"{pin['path']}:{cabal}")
+    for pin in PINS["pin"]
+    for cabal, version in pin.get("packages", {}).items()
+]
+
+
+@pytest.mark.parametrize(("pin", "cabal", "version"), CABAL_CASES)
+def test_cabal_version_at_pinned_commit(pin: dict, cabal: str, version: str):
+    sub = ROOT / pin["path"]
+    if not (sub / ".git").exists():
+        pytest.fail(
+            f"{pin['path']} is not checked out; run "
+            f"`git submodule update --init {pin['path']}` (missing oracle data is an error)"
+        )
+    text = _git("show", f"{pin['commit']}:{cabal}", cwd=sub)
+    m = re.search(r"^version:\s*(\S+)", text, re.M)
+    assert m, f"{cabal} has no version field"
+    assert m.group(1) == version, f"{cabal} at {pin['commit'][:12]} is {m.group(1)}"

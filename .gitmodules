@@ -25,6 +25,9 @@
 [submodule "vendor/uplc"]
 	path = vendor/uplc
 	url = https://github.com/theeldermillenial/uplc.git
-[submodule "vendor/cbor2"]
-	path = vendor/cbor2
-	url = https://github.com/theeldermillenial/cbor2.git
+[submodule "vendor/cardano-base"]
+	path = vendor/cardano-base
+	url = https://github.com/IntersectMBO/cardano-base.git
+[submodule "vendor/cardano-ledger-protocol"]
+	path = vendor/cardano-ledger-protocol
+	url = https://github.com/IntersectMBO/cardano-ledger.git
