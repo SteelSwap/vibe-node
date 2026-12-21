@@ -1,0 +1,98 @@
+"""What TxSubmission needs from the mempool: the reader and writer records.
+
+Contract module (M7 rework plan §2.2 and §2.3 row 20, owner m7.7.0). The N2N
+tx-submission outbound side (m7.7.11) reads the mempool through
+:class:`TxSubmissionMempoolReader`; the inbound side (m7.7.6) adds txs through
+:class:`TxSubmissionMempoolWriter`. The mempool session builds both
+(``Ouroboros.Consensus.NodeKernel.getMempoolReader``/``getMempoolWriter``,
+m7.8.7). For Cardano, ``txid`` is ``GenTxId``, ``tx`` is ``GenTx`` and
+``idx`` is the mempool's ``TicketNo``.
+
+Haskell:
+
+* ``Ouroboros.Network.TxSubmission.Mempool.Reader``
+  (vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/TxSubmission/Mempool/Reader.hs)
+* ``TxSubmissionMempoolWriter`` from
+  ``Ouroboros.Network.TxSubmission.Inbound.V2.Types``, re-exported by
+  ``Ouroboros.Network.TxSubmission.Inbound.V1`` (the 11.2.4 default inbound)
+  (vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/TxSubmission/Inbound/V2/Types.hs).
+
+``STM m x`` reads are synchronous methods; ``m x`` actions are coroutines.
+"""
+
+from __future__ import annotations
+
+from typing import Protocol, TypeVar
+
+__haskell_api__ = "Ouroboros.Network.TxSubmission.Mempool.Reader"
+
+__all__ = [
+    "MempoolSnapshot",
+    "TxSubmissionMempoolReader",
+    "TxSubmissionMempoolWriter",
+]
+
+TxId = TypeVar("TxId")
+Tx = TypeVar("Tx")
+Idx = TypeVar("Idx")
+Err = TypeVar("Err")
+
+
+class MempoolSnapshot(Protocol[TxId, Tx, Idx]):
+    """A pure snapshot of the mempool contents.
+
+    ``idx`` is a mempool-local sequence number: ``mempool_tx_ids_after``
+    gives the txs added after a known index, and ``mempool_lookup_tx`` may
+    return ``None`` for an index seen in an earlier snapshot whose tx has
+    since been removed.
+
+    Haskell: ``MempoolSnapshot`` record (Reader.hs:39-58).
+    """
+
+    def mempool_tx_ids_after(self, idx: Idx) -> list[tuple[TxId, Idx, int]]:
+        """``mempoolTxIdsAfter``: ``(txid, idx, SizeInBytes)`` of every later tx."""
+        ...
+
+    def mempool_lookup_tx(self, idx: Idx) -> Tx | None:
+        """``mempoolLookupTx``."""
+        ...
+
+    def mempool_has_tx(self, tx_id: TxId) -> bool:
+        """``mempoolHasTx``."""
+        ...
+
+
+class TxSubmissionMempoolReader(Protocol[TxId, Tx, Idx]):
+    """Read access to the mempool for tx submission.
+
+    Haskell: ``TxSubmissionMempoolReader txid tx idx m`` record (Reader.hs:11-27).
+    """
+
+    def mempool_get_snapshot(self) -> MempoolSnapshot[TxId, Tx, Idx]:
+        """``mempoolGetSnapshot``: an atomic snapshot of the contents."""
+        ...
+
+    @property
+    def mempool_zero_idx(self) -> Idx:
+        """``mempoolZeroIdx``: ``mempool_tx_ids_after`` of it lists every tx."""
+        ...
+
+
+class TxSubmissionMempoolWriter(Protocol[TxId, Tx, Err]):
+    """Write access to the mempool for tx submission inbound.
+
+    Haskell: ``TxSubmissionMempoolWriter txid tx idx m err`` record
+    (Inbound/V2/Types.hs:773-795). The phantom ``idx`` parameter is dropped.
+    """
+
+    def tx_id(self, tx: Tx) -> TxId:
+        """``txId``: used to check a received tx matches the txid announced for it."""
+        ...
+
+    async def mempool_add_txs(self, txs: list[Tx]) -> tuple[list[TxId], list[tuple[TxId, Err]]]:
+        """``mempoolAddTxs``: add in order; each tx is accepted or rejected on its own.
+
+        Returns the ids of the accepted txs, and each rejected tx's id with
+        its error. Waits while the mempool is full, as ``addTx`` does.
+        """
+        ...

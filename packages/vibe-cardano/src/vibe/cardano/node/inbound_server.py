@@ -16,14 +16,14 @@ import asyncio
 import logging
 from typing import Any
 
-from vibe.cardano.network.blockfetch import BLOCK_FETCH_N2N_ID
+from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID, CHAIN_SYNC_N2N_ID
 from vibe.cardano.network.handshake import HANDSHAKE_PROTOCOL_ID
 from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
 from vibe.cardano.network.local_statequery import LOCAL_STATE_QUERY_PROTOCOL_ID
 from vibe.cardano.network.local_txmonitor import LOCAL_TX_MONITOR_ID
 from vibe.cardano.network.local_txsubmission import LOCAL_TX_SUBMISSION_ID
-from vibe.cardano.network.txsubmission import TX_SUBMISSION_N2N_ID
+from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
 from vibe.cardano.node.miniprotocol_bundle import launch_initiator_bundle, launch_responder_bundle
 from vibe.core.multiplexer import (
     Bearer,

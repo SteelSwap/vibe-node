@@ -1,0 +1,4 @@
+module = "m7.7.0"
+vnode = "VNODE-436"
+state = "merged"
+summary = "Network contracts at their final paths: Point, Tip, ChainHash, ChainUpdate, MaxSlotNo (network/block.py), AnchoredFragment and Anchor (network/anchored_fragment.py), MiniProtocolLimits/MiniProtocolInfo/ProtocolRunner and protocol limits (network/mux/api.py), BlockFetchConsensusInterface (network/blockfetch/consensus_interface.py), TxSubmissionMempoolReader/Writer (network/txsubmission/mempool.py); checked field by field against the vendored ouroboros-network 2.1.1.0 sources."
