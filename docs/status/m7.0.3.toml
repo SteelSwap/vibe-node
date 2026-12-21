@@ -1,0 +1,5 @@
+module = "m7.0.3"
+vnode = "VNODE-442"
+state = "merged"
+closes = ["EVID-17"]
+summary = "Test layout policy, strict-xfail divergence registry with --require-oracles, layout guard as an ordinary test, CI-safe scripts/build-vrf.sh."
