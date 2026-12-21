@@ -13,3 +13,341 @@
 # note = "header hash recomputed from re-encoding"
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+# PLU-14: the plutus-conformance 1.71 corpus run through the uplc package
+# (tests/conformance/test_uplc_conformance.py). The Haskell runner expects no
+# failures at all (plutus-conformance/haskell/Spec.hs:19-29); every case below
+# disagrees with it. Budgets are checked against Haskell's default machine
+# parameters: def = maxBound = semantics variant G
+# (PlutusCore/Default/Builtins.hs:2564-2565), costed with model E
+# (PlutusCore/Evaluation/Machine/ExBudgetingDefaults.hs:159), while uplc ships
+# variant C's builtinCostModel.json. m7.5.6-cek replaces the test file and
+# deletes these entries.
+
+# --- Evaluation: shift/rotate amounts outside Int64 must fail (semantics variants D-G).
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcConformance::test_uplc_eval[builtin::semantics::rotateByteString::case-16::case-16]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/rotateByteString/case-16: shift/rotate amount outside Int64; Haskell variants D-G unlift it as Int and fail (PlutusCore/Default/Builtins.hs:2255-2284, ensurableByteString :2813-2819), uplc returns a bytestring"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcConformance::test_uplc_eval[builtin::semantics::rotateByteString::case-18::case-18]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/rotateByteString/case-18: shift/rotate amount outside Int64; Haskell variants D-G unlift it as Int and fail (PlutusCore/Default/Builtins.hs:2255-2284, ensurableByteString :2813-2819), uplc returns a bytestring"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcConformance::test_uplc_eval[builtin::semantics::shiftByteString::case-13::case-13]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/shiftByteString/case-13: shift/rotate amount outside Int64; Haskell variants D-G unlift it as Int and fail (PlutusCore/Default/Builtins.hs:2255-2284, ensurableByteString :2813-2819), uplc returns a bytestring"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcConformance::test_uplc_eval[builtin::semantics::shiftByteString::case-15::case-15]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/shiftByteString/case-15: shift/rotate amount outside Int64; Haskell variants D-G unlift it as Int and fail (PlutusCore/Default/Builtins.hs:2255-2284, ensurableByteString :2813-2819), uplc returns a bytestring"
+
+# --- Evaluation: free variables are a decode error, not an evaluation result.
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcConformance::test_uplc_eval[term::var::var]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "term/var: free variable; Haskell rejects it before evaluation as 'parse/decode error' (PlutusConformance/CekEvaluator.hs:57-58, Common.hs:75), the harness only knows 'parse error' and fails on uplc's evaluation error"
+
+# --- Budget: equalsByteString cost parameters (uplc ships variant C, Haskell's default is variant G = model E).
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::blake2b_224::blake2b_224-empty::blake2b_224-empty]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/blake2b_224/blake2b_224-empty: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::blake2b_224::blake2b_224-length-200::blake2b_224-length-200]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/blake2b_224/blake2b_224-length-200: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::blake2b_256::blake2b_256-empty::blake2b_256-empty]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/blake2b_256/blake2b_256-empty: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::blake2b_256::blake2b_256-length-200::blake2b_256-length-200]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/blake2b_256/blake2b_256-length-200: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::bls12_381-cardano-crypto-tests::G1::arith::add::add]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/bls12_381-cardano-crypto-tests/G1/arith/add: budget cpu +521; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::bls12_381-cardano-crypto-tests::G1::arith::neg::neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/bls12_381-cardano-crypto-tests/G1/arith/neg: budget cpu +521; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::bls12_381-cardano-crypto-tests::G1::arith::scalarMul::scalarMul]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/bls12_381-cardano-crypto-tests/G1/arith/scalarMul: budget cpu +521; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::bls12_381-cardano-crypto-tests::G2::arith::add::add]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/bls12_381-cardano-crypto-tests/G2/arith/add: budget cpu +299; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::bls12_381-cardano-crypto-tests::G2::arith::neg::neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/bls12_381-cardano-crypto-tests/G2/arith/neg: budget cpu +299; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::bls12_381-cardano-crypto-tests::G2::arith::scalarMul::scalarMul]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/bls12_381-cardano-crypto-tests/G2/arith/scalarMul: budget cpu +299; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::bls12_381_G1_scalarMul::mulperiodic-01::mulperiodic-01]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/bls12_381_G1_scalarMul/mulperiodic-01: budget cpu +521; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::bls12_381_G2_scalarMul::mulperiodic-01::mulperiodic-01]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/bls12_381_G2_scalarMul/mulperiodic-01: budget cpu +299; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::complementByteString::case-05::case-05]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/complementByteString/case-05: budget cpu +484; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::equalsByteString::equalsByteString-02::equalsByteString-02]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/equalsByteString/equalsByteString-02: budget cpu +669; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::equalsByteString::equalsByteString::equalsByteString]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/equalsByteString/equalsByteString: budget cpu +706; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::keccak_256::keccak_256-empty::keccak_256-empty]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/keccak_256/keccak_256-empty: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::keccak_256::keccak_256-length-200::keccak_256-length-200]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/keccak_256/keccak_256-length-200: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::lessThanByteString::lessThanByteString-01::lessThanByteString-01]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/lessThanByteString/lessThanByteString-01: budget cpu +669; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::ripemd_160::ripemd_160-empty::ripemd_160-empty]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/ripemd_160/ripemd_160-empty: budget cpu +632; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::ripemd_160::ripemd_160-length-200::ripemd_160-length-200]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/ripemd_160/ripemd_160-length-200: budget cpu +632; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::sha2_256::sha2_256-empty::sha2_256-empty]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/sha2_256/sha2_256-empty: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::sha2_256::sha2_256-length-200::sha2_256-length-200]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/sha2_256/sha2_256-length-200: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::sha3_256::sha3_256-empty::sha3_256-empty]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/sha3_256/sha3_256-empty: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::sha3_256::sha3_256-length-200::sha3_256-length-200]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/sha3_256/sha3_256-length-200: budget cpu +595; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[example::IfIntegers::IfIntegers]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "example/IfIntegers: budget cpu -5369; equalsByteString costed with uplc's variant-C params (24548/29498/38), Haskell's default variant G uses cost model E (30623/28755/75) (ExBudgetingDefaults.hs:159)"
+
+# --- Budget: integer division cost parameter c11 (variant C 549 vs model E 960).
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::divideInteger::divideInteger-01::divideInteger-01]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/divideInteger/divideInteger-01: budget cpu -411; divideInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::divideInteger::divideInteger-neg-neg::divideInteger-neg-neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/divideInteger/divideInteger-neg-neg: budget cpu -411; divideInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::divideInteger::divideInteger-neg-pos::divideInteger-neg-pos]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/divideInteger/divideInteger-neg-pos: budget cpu -411; divideInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::divideInteger::divideInteger-pos-neg::divideInteger-pos-neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/divideInteger/divideInteger-pos-neg: budget cpu -411; divideInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::divideInteger::divideInteger-pos-pos::divideInteger-pos-pos]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/divideInteger/divideInteger-pos-pos: budget cpu -411; divideInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::modInteger::modInteger-01::modInteger-01]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/modInteger/modInteger-01: budget cpu -411; modInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::modInteger::modInteger-neg-neg::modInteger-neg-neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/modInteger/modInteger-neg-neg: budget cpu -411; modInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::modInteger::modInteger-neg-pos::modInteger-neg-pos]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/modInteger/modInteger-neg-pos: budget cpu -411; modInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::modInteger::modInteger-pos-neg::modInteger-pos-neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/modInteger/modInteger-pos-neg: budget cpu -411; modInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::modInteger::modInteger-pos-pos::modInteger-pos-pos]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/modInteger/modInteger-pos-pos: budget cpu -411; modInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::quotientInteger::quotientInteger-01::quotientInteger-01]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/quotientInteger/quotientInteger-01: budget cpu -411; quotientInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::quotientInteger::quotientInteger-neg-neg::quotientInteger-neg-neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/quotientInteger/quotientInteger-neg-neg: budget cpu -822; quotientInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::quotientInteger::quotientInteger-neg-pos::quotientInteger-neg-pos]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/quotientInteger/quotientInteger-neg-pos: budget cpu -822; quotientInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::quotientInteger::quotientInteger-pos-neg::quotientInteger-pos-neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/quotientInteger/quotientInteger-pos-neg: budget cpu -822; quotientInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::quotientInteger::quotientInteger-pos-pos::quotientInteger-pos-pos]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/quotientInteger/quotientInteger-pos-pos: budget cpu -822; quotientInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::remainderInteger::remainderInteger-01::remainderInteger-01]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/remainderInteger/remainderInteger-01: budget cpu -411; remainderInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::remainderInteger::remainderInteger-neg-neg::remainderInteger-neg-neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/remainderInteger/remainderInteger-neg-neg: budget cpu -411; remainderInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::remainderInteger::remainderInteger-neg-pos::remainderInteger-neg-pos]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/remainderInteger/remainderInteger-neg-pos: budget cpu -411; remainderInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::remainderInteger::remainderInteger-pos-neg::remainderInteger-pos-neg]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/remainderInteger/remainderInteger-pos-neg: budget cpu -411; remainderInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::remainderInteger::remainderInteger-pos-pos::remainderInteger-pos-pos]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/remainderInteger/remainderInteger-pos-pos: budget cpu -411; remainderInteger costed with uplc's variant-C c11=549, Haskell's default variant G uses cost model E with c11=960 (ExBudgetingDefaults.hs:159, builtinCostModelE.json)"
+
+# --- Budget: string sizing (character count vs UTF-8 bytes / 4).
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::appendString::appendString]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/appendString: budget cpu +539613 mem +9; uplc sizes strings by character count like variants A-C (ExMemoryUsage.hs:327-331), variants D-G size them by UTF-8 bytes / 4 (TextCostedByByteLength, ExMemoryUsage.hs:337-342; Builtins.hs:1531-1606)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::encodeUtf8::encodeUtf8]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/encodeUtf8: budget cpu +128763 mem +6; uplc sizes strings by character count like variants A-C (ExMemoryUsage.hs:327-331), variants D-G size them by UTF-8 bytes / 4 (TextCostedByByteLength, ExMemoryUsage.hs:337-342; Builtins.hs:1531-1606)"
+
+[[divergence]]
+test_id = "tests/conformance/test_uplc_conformance.py::TestUplcBudgetConformance::test_uplc_budget[builtin::semantics::equalsString::equalsString-02::equalsString-02]"
+finding = "PLU-14"
+owner_branch = "m7.5.6-cek"
+note = "builtin/semantics/equalsString/equalsString-02: budget cpu +181782 mem +0; uplc sizes strings by character count like variants A-C (ExMemoryUsage.hs:327-331), variants D-G size them by UTF-8 bytes / 4 (TextCostedByByteLength, ExMemoryUsage.hs:337-342; Builtins.hs:1531-1606)"
