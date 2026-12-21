@@ -1,29 +1,112 @@
 # Plutus / Script Evaluation
 
 ## Overview
-Plutus Core interpreter implementing the CEK abstract machine, cost models for resource accounting, and the bridge between ledger validation and script execution.
+
+Plutus Core interpreter implementing the CEK abstract machine, cost models for resource accounting, and the bridge between ledger validation and script execution. In the M7 rework it is system **S5** (`m7.5.*`); the target is plutus **1.71.0.0**, the version cardano-node 11.2.4 links.
 
 ## Governing Specs
+
 | Spec Source | Key Sections |
 |-------------|-------------|
 | plutus specs, cost model docs | See [specs index](../../specs/index.md) |
+| Haskell reference | `vendor/plutus` at tag `1.71.0.0`, `vendor/cardano-ledger` (`Cardano.Ledger.Plutus.*`, `Cardano.Ledger.Conway.TxInfo`) |
 
 ## Haskell Package Structure
-plutus-core (1,084 functions), untyped-plutus-core (558), cost-model (302), plutus-ledger-api (179). Key namespace: `PlutusCore.Evaluation.Machine` (144 functions).
+
+plutus-core (1,084 functions), untyped-plutus-core (558), cost-model (302), plutus-ledger-api (179). Key namespace: `PlutusCore.Evaluation.Machine` (144 functions). The ledger side lives in cardano-ledger-core (`Cardano.Ledger.Plutus.{Language,CostModels,Evaluate,ExUnits}`) and in each era's `TxInfo`.
 
 ## Module Decomposition
-- Plutus Core AST and parser
-- CEK abstract machine
-- Builtin functions and types
-- Cost model evaluation
-- Script validation bridge (plutus-ledger-api)
-- FLAT serialization for on-chain scripts
 
-## Library Recommendations
-*To be populated during Phase 1 analysis (M1.8)*
+The contract modules (m7.5.0) fix the public API every other system codes against. Each carries `__haskell_api__` naming its Haskell module, imports only the standard library and other contracts, and is checked by `tests/contracts/test_api_layering.py`. Functions owned by a later module raise `NotImplementedError` naming that module.
+
+```mermaid
+flowchart LR
+    subgraph contracts["S5 contracts (m7.5.0)"]
+        D["plutus/core/data.py<br/>PlutusCore.Data"]
+        L["ledger/core/plutus/language.py<br/>Cardano.Ledger.Plutus.Language"]
+        C["ledger/core/plutus/cost_models.py<br/>Cardano.Ledger.Plutus.CostModels<br/>(+ ExUnits, language views)"]
+        E["ledger/core/plutus/evaluate.py<br/>Cardano.Ledger.Plutus.Evaluate"]
+        T["ledger/eras/conway/tx_info.py<br/>Cardano.Ledger.Conway.TxInfo"]
+    end
+    L --> C --> E
+    D --> L
+    L --> T
+    E -. "PlutusEvaluator protocol" .-> F["testing/fakes/plutus.py<br/>FakePlutusEvaluator"]
+    S1["S1 serialization"] --> L & C
+    S4["S4 ledger rules (UTXOS)"] --> E & T
+```
+
+| Contract | Haskell module | Implemented now | Filled in by |
+|---|---|---|---|
+| `plutus/core/data.py` | `PlutusCore.Data` | the `Data` type (`Constr`/`Map`/`List`/`I`/`B`) with iterative equality and hashing | 5.2 (CBOR codec) |
+| `ledger/core/plutus/language.py` | `Cardano.Ledger.Plutus.Language` | `Language`, text forms, script tags, `guardPlutus`, the `PlutusArgs` shapes | 5.8, 5.10 |
+| `ledger/core/plutus/cost_models.py` | `Cardano.Ledger.Plutus.CostModels` (also `ExUnits` and the Alonzo language view) | value types; `emptyCostModels`, `mkCostModels` | 5.8 |
+| `ledger/core/plutus/evaluate.py` | `Cardano.Ledger.Plutus.Evaluate` | `PlutusWithContext`, `ScriptResult` and its monoid, `CollectError`, the `PlutusEvaluator` protocol | 5.10 |
+| `ledger/eras/conway/tx_info.py` | `Cardano.Ledger.Conway.TxInfo` | `ConwayContextError` constructors and CBOR tags (8-15) | 5.9a, 5.9b |
+
+`ExUnits` and the language-view symbols live in `cost_models.py` because the contract list in the layering test has no `ex_units.py` or `language_view.py`.
+
+The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). The old modules (`plutus/evaluate.py`, `plutus/cost_model.py`, `plutus/context.py`) stay until their replacements land (5.10, 5.3/5.8, 5.9a/b).
+
+## Oracle
+
+Plutus verification uses the Haskell evaluator itself: the **plutus oracle sidecar** (`infra/plutus-oracle/`) runs the `uplc` executable from the plutus `1.71.0.0` release behind a small HTTP API. It follows the Dependency Sidecar pattern: a Dockerfile pinned by digest (base image) and checksum (the release binary), a Flask app, and its own compose file. The image is built locally and never pushed to a registry, and nothing in CI needs it.
+
+```mermaid
+sequenceDiagram
+    participant T as pytest (oracle marker)
+    participant C as vibe.cardano.testing.plutus_oracle
+    participant S as plutus-oracle sidecar
+    participant U as uplc 1.71.0.0
+    T->>C: evaluate(text | flat, variant)
+    C->>S: POST /evaluate
+    S->>U: uplc evaluate --counting -S G
+    U-->>S: result term, CPU/memory budget
+    S->>U: uplc convert --of flat (result)
+    S-->>C: error class, result (flat), cpu, mem
+    C-->>T: OracleResult
+```
+
+| Endpoint | Does |
+|---|---|
+| `GET /health` | status and the `uplc --version` string |
+| `GET /model/<A-G>` | `uplc dump-cost-model -S <variant>`: the variant's default cost-model parameters |
+| `POST /convert` | a program (text or flat) re-encoded as de Bruijn flat; equal flat bytes mean alpha-equivalent programs |
+| `POST /evaluate` | evaluates in counting (or restricting) mode; returns `error_class` (`decode`, `evaluation` or none), the result as text and flat, and the CPU and memory budget |
+
+`uplc evaluate` uses `defaultCekParametersForVariant` and `defaultCaserBuiltinFor newestPV` (`plutus-executables/executables/uplc/Main.hs`), as the plutus-conformance runner does. The corpus records variant **G**, which uses the costs of model E. The ledger picks the variant from the language and major protocol version (`PlutusLedgerApi.MachineParameters`): PlutusV3 runs under E at PV 11 (van Rossem) and under G from PV 12 (Dijkstra), and E and G share one cost model.
+
+**Verification.** `packages/vibe-cardano/tests/plutus/test_oracle_sidecar.py` (marker `oracle`) evaluates 20 corpus cases chosen with a fixed seed, from both their `.uplc` and `.flat` inputs, and requires the result to be alpha-equivalent to `.uplc.expected`/`.flat.expected` and the budget to equal `.budget.expected`, using the conformance runner's comparison rules (`PlutusConformance.Common`). It passes (37 runs: 20 textual and 17 flat inputs). With `VIBE_PLUTUS_CORPUS_SAMPLE=all` it runs the whole `uplc/evaluation` corpus, and that passes too: 1916 runs over 1009 cases.
+
+```bash
+docker compose -f infra/plutus-oracle/compose.yml up -d --build
+export VIBE_PLUTUS_ORACLE_URL=http://127.0.0.1:8090
+uv run pytest packages/vibe-cardano/tests/plutus/test_oracle_sidecar.py -q
+```
+
+**Limits.** `uplc` 1.71 cannot override cost-model parameters, so the sidecar always uses a variant's default model; ledger-level checks against protocol-parameter cost models need the cardano-node oracle (module 0.2). Results containing BLS12-381 points have no flat encoding; for those the test compares printed programs up to layout, as the conformance runner's textual fallback does. The sidecar becomes a plug-in of the oracle toolbox (module 0.2) when that lands.
+
+## Timing feasibility (rework plan, "The timing gate")
+
+Haskell 11.2.4 discards a tx whose validation takes longer than the 1 s mempool soft timeout, so the rework plan (docs/development/rework-plan.md) gates a worst-case Conway tx at **250 ms p99** for full `applyTx`. `benchmarks/plutus_feasibility.py` sizes the Plutus share early: it times today's evaluator (`vibe.cardano.plutus.evaluate.evaluate_script`, the vendored `uplc` Python package) on scripts that spend a whole tx budget (10,000,000,000 CPU, 14,000,000 memory). The Haskell evaluator in the oracle counts each script's budget, and the iteration count is the largest that fits.
+
+Result (5 runs each, development workstation, Python 3.14, arm64):
+
+| Workload | Iterations | CPU (Haskell) | Memory (Haskell) | vibe budget matches | Median | Max | Gate |
+|---|---|---|---|---|---|---|---|
+| `loop`: CEK steps, cheap integer builtins | 4,819 | 3,302,051,972 | 13,997,378 | yes | 658 ms | 840 ms | **fail** |
+| `sha2-10KiB`: `sha2_256` over 10 KiB | 333 | 9,973,396,524 | 1,137,866 | yes | 130 ms | 242 ms | pass |
+| `ed25519`: `verifyEd25519Signature` | 184 | 9,986,362,794 | 704,778 | yes | 48 ms | 108 ms | pass |
+| `bls-miller-loop`: 2 uncompressions and a Miller loop | 26 | 9,945,946,972 | 110,382 | yes | 10 ms | 17 ms | pass |
+
+The machine-bound script, which spends the memory budget on about 140,000 CEK steps, takes 2.6 to 3.4 times the whole-tx gate for Plutus alone, before phase 1 and the script context. The builtin-bound scripts are within the gate. Today's evaluator therefore cannot meet the timing gate. Module 5.6 (the new CEK machine) repeats this measurement on the devnet host. If it still fails there, module 5.12 (a faster implementation of the same machine) starts the same day (decision D4).
 
 ## Test Strategy
-*To be populated during Phase 1 analysis (M1.8)*
+
+- **Contracts:** `packages/vibe-cardano/tests/plutus/test_contracts.py` reads `Language`'s constructors, text forms, script tags and `guardPlutus` thresholds and the Conway context-error CBOR tags from the vendored Haskell sources, so a submodule bump that changes them fails the test.
+- **Oracle:** the sidecar corpus check above. Later modules use the same client (`vibe.cardano.testing.plutus_oracle`) for differentials the corpus cannot cover: builtin semantics variants A-F, mutated flat programs and random terms.
+- **Consumers:** other systems' unit tests use `FakePlutusEvaluator` (`vibe.cardano.testing.fakes.plutus`), which replays recorded per-script verdicts and combines them as `evalPlutusScripts` does. A fake test is never Haskell verification.
 
 ## Phase Assignment
-**Implementation Phase:** 5
+
+**Implementation Phase:** 5. **Rework:** S5 modules 5.0-5.10 (and 5.12 if the timing gate demands it); see the rework plan (docs/development/rework-plan.md).
