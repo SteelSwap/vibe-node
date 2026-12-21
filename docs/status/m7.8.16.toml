@@ -1,5 +1,6 @@
 module = "m7.8.16"
 vnode = "VNODE-582"
+pr = 177
 state = "merged"
 closes = []
 summary = "Thread supervisor library: vibe.core.resource_registry implements Control.ResourceRegistry (allocate/release/close newest first, forkThread/forkLinkedThread, known-thread and closed-registry checks), io-classes link/withAsync and the Util.STM watchers, plus linked asyncio tasks; a crashed linked thread ends the process with status 1 (0 after ExitSuccess) as cardano-node's top-level handler does. Library only: KERN-1 is claimed by the run.py wiring after 2.8."
