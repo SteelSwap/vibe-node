@@ -1,0 +1,5 @@
+module = "m7.0.3"
+vnode = "VNODE-442"
+state = "merged"
+closes = ["EVID-17"]
+summary = "Test layout policy, strict-xfail divergence registry with --require-oracles, layout guard, tests.yml split into unit and conformance-offline lanes."
