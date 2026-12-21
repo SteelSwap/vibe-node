@@ -46,7 +46,36 @@ flowchart LR
 
 `ExUnits` and the language-view symbols live in `cost_models.py` because the contract list in the layering test has no `ex_units.py` or `language_view.py`.
 
-The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). The old modules (`plutus/evaluate.py`, `plutus/cost_model.py`, `plutus/context.py`) stay until their replacements land (5.10, 5.3/5.8, 5.9a/b).
+The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). The old modules (`plutus/evaluate.py`, `plutus/cost_model.py`, `plutus/context.py`) stay until their replacements land (5.10, 5.8, 5.9a/b); 5.3 already removed the version and parameter-name tables from `plutus/cost_model.py`.
+
+### Versions and parameter names (m7.5.3)
+
+`vibe.cardano.plutus.ledger_api` ports plutus-ledger-api 1.71 module for module. Module 5.3 provides the tables that decide what a script may use; module 5.7 applies them when it deserialises a script.
+
+| Module | Haskell | What it decides |
+|---|---|---|
+| `ledger_api/protocol_versions.py` | `PlutusLedgerApi.Common.ProtocolVersions` | names for the major protocol versions (`alonzo_pv` = 5 … `van_rossem_pv` = 11, `dijkstra_pv` = 12, `future_pv` = `maxBound`) |
+| `ledger_api/versions.py` | `PlutusLedgerApi.Common.Versions` | which ledger languages, Plutus Core versions and builtins (batches 1-7) are available at each (ledger language, protocol version); `max_bounds_by_pv` |
+| `ledger_api/param_name.py` | `PlutusLedgerApi.Common.ParamName`, `PlutusLedgerApi.V{1,2,3,4}.ParamName` | each language's cost-model parameter names in on-chain (enum) order; `tag_with_param_names` pairs the ledger's bare integer list with them |
+
+Availability depends on **both** the ledger language and the protocol version, and it is not cumulative across languages:
+
+```mermaid
+flowchart LR
+    subgraph PV10["PV 10 (Plomin)"]
+        A1["PlutusV1: batch 1<br/>Plutus Core 1.0.0"]
+        A2["PlutusV2: batches 1-3, 4b<br/>Plutus Core 1.0.0"]
+        A3["PlutusV3: batches 1-5<br/>Plutus Core 1.0.0, 1.1.0"]
+    end
+    subgraph PV11["PV 11 (van Rossem)"]
+        B["PlutusV1, V2, V3: batches 1-6<br/>Plutus Core 1.0.0, 1.1.0<br/>constant type tags ≤ 32, constr tag ≤ 1024"]
+    end
+    A1 & A2 & A3 --> B
+```
+
+Batch 7 is keyed at `future_pv`, so no chain enables it; PlutusV4 and Plutus Core 1.2.0 start at PV 12 (upgrade track). The written Plutus Core specification still describes the older, cross-language-cumulative tables; that divergence is gap 35 in `docs/specs/gaps/plutus.md`.
+
+The parameter-name order matters because the ledger stores a cost model as a bare list of integers: the *n*-th value belongs to the *n*-th constructor of the language's `ParamName` enum. The pre-rework code sorted the names alphabetically (review finding PLU-9). Plutus 1.71 has 351 names for PlutusV1 and V2 and 369 for V3 and V4 (V4's enum is V3's). A shorter on-chain list (the ledger's initial PlutusV3 model has 251 values) is padded with `maxBound :: Int64`, which prices the newer builtins out of any budget, and a `CMTooFewParamsWarn` is recorded; a longer list is truncated with `CMTooManyParamsWarn`.
 
 ## Oracle
 
@@ -103,6 +132,7 @@ The machine-bound script, which spends the memory budget on about 140,000 CEK st
 
 ## Test Strategy
 
+- **Versions and parameter names (5.3):** `packages/vibe-cardano/tests/plutus/ledger_api/` re-reads the batches, the availability tables, `maxBoundsByPV`, the protocol-version names and the four `ParamName` enums from the vendored plutus 1.71 sources (marker `golden`), checks that plutus's own `costModelParamNames.golden.txt` is a prefix of the PlutusV3 names, and ports the assertions of plutus-ledger-api's `Spec/Versions.hs` and `Spec/CostModelParams.hs`. The halves of those Haskell tests that run `deserialiseScript` or `mkEvaluationContext` are ported by 5.7.
 - **Contracts:** `packages/vibe-cardano/tests/plutus/test_contracts.py` reads `Language`'s constructors, text forms, script tags and `guardPlutus` thresholds and the Conway context-error CBOR tags from the vendored Haskell sources, so a submodule bump that changes them fails the test.
 - **Oracle:** the sidecar corpus check above. Later modules use the same client (`vibe.cardano.testing.plutus_oracle`) for differentials the corpus cannot cover: builtin semantics variants A-F, mutated flat programs and random terms.
 - **Consumers:** other systems' unit tests use `FakePlutusEvaluator` (`vibe.cardano.testing.fakes.plutus`), which replays recorded per-script verdicts and combines them as `evalPlutusScripts` does. A fake test is never Haskell verification.
