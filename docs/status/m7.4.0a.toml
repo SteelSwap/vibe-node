@@ -1,0 +1,6 @@
+module = "m7.4.0a"
+vnode = "VNODE-439"
+pr = 161
+state = "merged"
+closes = []
+summary = "Ledger tx-rule contracts at their final paths: base types and Coin (value types; codecs in 4.1), the STS framework API, ConwayPParams/PParamsUpdate, the Shelley mempool and block-validation APIs."

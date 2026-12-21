@@ -1,0 +1,1 @@
+ImmutableDB tip: Point (At (Block {blockPointSlot = SlotNo 983, blockPointHash = 9b94e7b1078356a540c68e767961c4e6ffb739297f2c8970a2716f5d194d4ccc}))

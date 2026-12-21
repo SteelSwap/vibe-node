@@ -1,21 +1,9 @@
-# Conformance tests — bit-for-bit validation against the Haskell cardano-node
-# via Ogmios JSON-RPC over WebSocket.
+# Conformance tests: vibe-node checked against the Haskell cardano-node 11.2.4.
 #
-# Two-tier test architecture:
+# The oracle is the Haskell oracle toolbox (infra/haskell-oracle): the official
+# 11.2.4 release binaries run with `docker run --rm`. Tests that need it are
+# marked `oracle` and skip when the image is missing (under --require-oracles
+# that skip is a failure). See docs/reference/testing.md.
 #
-# 1. **Fixture-based tests** (no Docker required):
-#    Pre-cached block JSON in tests/conformance/fixtures/ enables structural
-#    validation, metadata extraction, cost model parameter checks, and
-#    Plutus version invariants to run in any CI environment.
-#
-# 2. **Live Ogmios tests** (requires Docker Compose):
-#    Tests marked @pytest.mark.conformance compare our results against a
-#    running Haskell cardano-node + Ogmios. These are the gold standard.
-#
-# Running:
-#   pytest tests/conformance/                     # fixture tests only (no Docker)
-#   docker compose up -d cardano-node ogmios      # start services
-#   pytest tests/conformance/ -m conformance      # live conformance tests
-#   pytest tests/conformance/                     # all tests (with Docker)
-#
-# Tests skip gracefully when Ogmios is not reachable.
+#   docker load -i haskell-oracle-11.2.4-<arch>.tar   # or build infra/haskell-oracle
+#   uv run pytest tests/conformance -m oracle

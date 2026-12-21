@@ -141,7 +141,7 @@ vibe-node monorepo (uv workspace)
 │   ├── devnet/           # 3-node private devnet (Docker Compose)
 │   └── preview-sync/     # Preview testnet sync benchmark (vs Haskell)
 ├── docs/                 # MkDocs Material site
-└── tests/                # Integration, conformance, and property tests
+└── tests/                # Cross-package conformance, devnet, and benchmark tests
 ```
 
 ### Node Components

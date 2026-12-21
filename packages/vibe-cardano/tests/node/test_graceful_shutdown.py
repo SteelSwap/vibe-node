@@ -294,7 +294,10 @@ async def test_chaindb_not_corrupted_after_shutdown(tmp_path: Path) -> None:
     Haskell reference:
         Ouroboros.Consensus.Storage.ChainDB.API.closeDB
     """
-    from vibe.cardano.storage import ChainDB, ImmutableDB, LedgerDB, VolatileDB
+    from vibe.cardano.storage.chaindb import ChainDB
+    from vibe.cardano.storage.immutable import ImmutableDB
+    from vibe.cardano.storage.ledger import LedgerDB
+    from vibe.cardano.storage.volatile import VolatileDB
 
     # Create real storage instances in tmp_path
     immutable_db = ImmutableDB(
