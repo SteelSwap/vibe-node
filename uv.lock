@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 
 [manifest]
@@ -3605,7 +3605,6 @@ dependencies = [
     { name = "rich" },
     { name = "uplc" },
     { name = "vibe-core" },
-    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -3623,7 +3622,6 @@ requires-dist = [
     { name = "rich", specifier = ">=14.3.3" },
     { name = "uplc", editable = "vendor/uplc" },
     { name = "vibe-core", editable = "packages/vibe-core" },
-    { name = "websockets", specifier = ">=16.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -3665,7 +3663,6 @@ dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
     { name = "ty" },
-    { name = "websockets" },
 ]
 
 [package.metadata]
@@ -3696,7 +3693,6 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.5.0" },
     { name = "ruff", specifier = ">=0.15.7" },
     { name = "ty", specifier = ">=0.0.25" },
-    { name = "websockets", specifier = ">=15.0" },
 ]
 
 [[package]]

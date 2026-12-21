@@ -35,6 +35,17 @@ from typing import Union
 
 import cbor2pure as cbor2
 
+# Point, Tip and Origin are defined once in the m7.7.0 contract module
+# vibe.cardano.network.block; re-exported here for existing importers until
+# m7.7.1 moves them to the final path.
+from vibe.cardano.network.block import (
+    ORIGIN,
+    Origin,
+    Point,
+    PointOrOrigin,
+    Tip,
+)
+
 # ---------------------------------------------------------------------------
 # Message ID constants — index 0 of the CBOR array
 # ---------------------------------------------------------------------------
@@ -51,81 +62,6 @@ MSG_DONE: int = 7
 # Miniprotocol numbers
 CHAIN_SYNC_N2N_ID: int = 2
 CHAIN_SYNC_N2C_ID: int = 5
-
-
-# ---------------------------------------------------------------------------
-# Domain types
-# ---------------------------------------------------------------------------
-
-
-class Origin:
-    """Sentinel for the genesis point (origin of the chain).
-
-    On the wire this is encoded as an empty CBOR list ``[]``.
-    In the Haskell implementation this corresponds to ``GenesisPoint``.
-    """
-
-    _instance: Origin | None = None
-
-    def __new__(cls) -> Origin:
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
-
-    def __repr__(self) -> str:
-        return "Origin"
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, Origin)
-
-    def __hash__(self) -> int:
-        return hash("Origin")
-
-
-#: Module-level singleton so callers can use ``ORIGIN`` directly.
-ORIGIN = Origin()
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Point:
-    """A point on the chain identified by slot number and block header hash.
-
-    For the genesis/origin point, use :data:`ORIGIN` instead.
-
-    Attributes:
-    ----------
-    slot : int
-        Absolute slot number.
-    hash : bytes
-        32-byte block header hash.
-    """
-
-    slot: int
-    hash: bytes
-
-    def __repr__(self) -> str:
-        return f"Point(slot={self.slot}, hash={self.hash.hex()[:16]}...)"
-
-
-#: A chain point is either a concrete ``Point`` or ``Origin``.
-PointOrOrigin = Union[Point, Origin]
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Tip:
-    """The tip of the producer's chain.
-
-    Attributes:
-    ----------
-    point : PointOrOrigin
-        The point at the tip (or Origin for genesis tip).
-    block_number : int
-        Block number at the tip.  For genesis tip this is 0, matching
-        the Haskell encoding where ``fromWithOrigin (BlockNo 0)`` is used.
-    """
-
-    point: PointOrOrigin
-    block_number: int
 
 
 # ---------------------------------------------------------------------------

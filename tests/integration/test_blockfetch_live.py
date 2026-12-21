@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     BLOCK_FETCH_N2N_ID,
     MsgBatchDone,
     MsgBlock,
@@ -21,7 +21,7 @@ from vibe.cardano.network.blockfetch import (
     MsgStartBatch,
     encode_request_range,
 )
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     decode_server_message as decode_blockfetch,
 )
 from vibe.cardano.network.chainsync import Point

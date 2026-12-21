@@ -1,6 +1,10 @@
 # vibe-node development infrastructure
 # Usage: docker compose up -d
-# Full stack: ParadeDB, Ollama, Mithril → cardano-node → Ogmios
+# Full stack: ParadeDB, Ollama, PaddleOCR, Mithril → cardano-node 11.2.4
+#
+# The Haskell oracle for conformance tests is not a service here: it is the
+# infra/haskell-oracle image (11.2.4 release binaries), run per command with
+# `docker run --rm` by vibe.tools.oracle.toolbox. See docs/reference/testing.md.
 
 services:
   # ─── Knowledge Base Infrastructure ────────────────────────────────
@@ -104,7 +108,8 @@ services:
     restart: "no"
 
   cardano-node:
-    image: ghcr.io/intersectmbo/cardano-node:latest
+    # cardano-node 11.2.4 (git rev 206291115de9), pinned by manifest-list digest.
+    image: ghcr.io/intersectmbo/cardano-node:11.2.4@sha256:66b992215ca8d7249b6e5ec7e14a6cc038ce609521e80784d3e27eeb8cdae3f1
     depends_on:
       mithril:
         condition: service_completed_successfully
@@ -124,32 +129,6 @@ services:
       timeout: 5s
       retries: 60
       start_period: 120s
-    networks:
-      - vibe-node
-    restart: unless-stopped
-
-  ogmios:
-    image: cardanosolutions/ogmios:latest
-    depends_on:
-      cardano-node:
-        condition: service_healthy
-    command:
-      - --host
-      - "0.0.0.0"
-      - --node-socket
-      - /ipc/node.socket
-      - --node-config
-      - /shared/config.json
-    volumes:
-      - cardano-node-ipc:/ipc:ro
-      - cardano-node-config:/shared:ro
-    ports:
-      - "${OGMIOS_PORT:-1337}:1337"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:1337/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
     networks:
       - vibe-node
     restart: unless-stopped

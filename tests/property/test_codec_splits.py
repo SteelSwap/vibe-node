@@ -36,7 +36,7 @@ import pytest
 from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     MsgBatchDone,
     MsgBlock,
     MsgNoBlocks,
@@ -48,16 +48,16 @@ from vibe.cardano.network.blockfetch import (
     encode_request_range,
     encode_start_batch,
 )
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     MsgClientDone as BFMsgClientDone,
 )
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     decode_client_message as bf_decode_client_message,
 )
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     decode_server_message as bf_decode_server_message,
 )
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     encode_client_done as bf_encode_client_done,
 )
 from vibe.cardano.network.chainsync import (

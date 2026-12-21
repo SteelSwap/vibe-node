@@ -53,7 +53,7 @@
 | Storage atomicity | `LedgerDB.apply_block` is not transactional; a mid-`_bulk_insert` raise leaves Arrow rows orphaned. Journal explicitly does NOT claim to fix this | Pre-existing; affects all block intake paths | gap-analysis.md / LedgerDB |
 | Bulk sync | Bulk-sync (block_number < peer_tip - 1000) does NOT mirror UTxO or run apply_block on the inline path; Tier 1 replay rebuilds at startup | Deliberate perf trade-off | this doc |
 | `_snapshots.go` | Computed but not yet published to readers (reserved for rewards) | none | this doc |
-| n2c GetPoolDistr2 | NOT added to production `local_statequery.py`; diagnostic-only encoder in `tests/diagnostics/test_pool_distr_xref.py` | none | follow-up VNODE issue |
+| n2c GetPoolDistr2 | NOT added to production `local_statequery.py`; no diagnostic encoder exists (the placeholder test was deleted in m7.0.3) | none | N2C system (M7) |
 | TICKF lazy thunk | `ssStakeMarkPoolDistr` lazy thunk + TICKF forecast path not implemented; rotation is eager | one-block latency at the boundary | this doc |
 | Replay foreground | Replay blocks the main loop for ~30-220 minutes on first boot (estimate from `tests/perf/bench_replay.py`). Operators schedule restarts overnight | Operational, not correctness | this doc |
 | Bootstrap interlock | Forge gated for 2 epochs after Mithril bootstrap (~24h preview, ~10 days mainnet) | Explicit cost of correctness over a non-compliant oracle fallback | this doc |
@@ -63,9 +63,11 @@
 
 ## Layer 3 conformance bar
 
-The Phase 2B conformance test
-(`tests/conformance/test_nespd_matches_haskell.py`) checks per-pool
-deltas vs Haskell's `GetPoolDistr2` with the relaxed tolerance::
+No test enforces this bar yet. The Phase 2B placeholder
+(`tests/conformance/test_nespd_matches_haskell.py`) was a skip stub and was
+deleted in m7.0.3; the ledger-state system owns its replacement, an
+oracle-apply test comparing per-pool deltas vs Haskell's `GetPoolDistr2` with
+the relaxed tolerance::
 
     max(1 lovelace, 100 ppm of pool stake)
 
@@ -83,9 +85,10 @@ removed for two independent reasons:
 2. Forging a block whose validity is not derived from our own
    ledger state violates challenge criterion #9.
 
-The oracle module is recast as a **diagnostic-only** cross-check tool
-that lives in `tests/diagnostics/test_pool_distr_xref.py`. It is never
-wired into `stake_tvar` or `forge_loop`.
+A Haskell `GetPoolDistr2` cross-check may only ever be a test-side
+oracle, never wired into `stake_tvar` or `forge_loop`. (The earlier
+placeholder in `tests/diagnostics/` only exercised an encoder stub and was
+deleted in m7.0.3.)
 
 ## Test layout
 
@@ -97,11 +100,8 @@ wired into `stake_tvar` or `forge_loop`.
   `tests/node/test_self_forge_apply.py`.
 * **Layer 2 (CI merge gate, synthetic)** —
   `tests/integration/test_replay_synthetic.py`.
-* **Layer 2-full (container-only)** —
-  `tests/integration/test_replay_full_db.py`.
-* **Layer 3 (container-only conformance)** —
-  `tests/conformance/test_nespd_matches_haskell.py`.
-* **Layer 3.5 (manual diagnostic)** —
-  `tests/diagnostics/test_pool_distr_xref.py`.
+* **Layers 2-full, 3 and 3.5** — the container-only and diagnostic stubs
+  were never wired up and were deleted in m7.0.3; their replacements are
+  oracle-apply tests owned by the ledger-state system.
 * **Layer 5 (perf gate via PR description)** —
   `tests/perf/bench_replay.py`.

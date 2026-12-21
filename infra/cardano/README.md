@@ -27,4 +27,4 @@ Same file set as above, with mainnet-specific values.
 
 - The Mithril client downloads these as part of the snapshot process
 - Configuration files end up in the `cardano-node-data` Docker volume at `/data/`
-- The cardano-node and Ogmios services expect `config.json` at `/data/config.json`
+- The cardano-node service expects `config.json` at `/data/config.json`

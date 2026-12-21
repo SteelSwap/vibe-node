@@ -17,7 +17,7 @@ This is not just a node. It's a public demonstration that AI-assisted developmen
 
 | Component | Status |
 |-----------|--------|
-| Docker Compose Stack (ParadeDB, Ollama, Mithril, cardano-node, Ogmios, PaddleOCR) | :material-check-circle: Complete |
+| Docker Compose Stack (ParadeDB, Ollama, Mithril, cardano-node, PaddleOCR) | :material-check-circle: Complete |
 | Spec Ingestion (LaTeX, Markdown, CDDL, Literate Agda, PDF) | :material-check-circle: Complete |
 | Code Indexing (tree-sitter Haskell + Agda, versioned by release tag) | :material-check-circle: Complete |
 | GitHub Ingestion (Issues, PRs, comments from 7 repos) | :material-check-circle: Complete |

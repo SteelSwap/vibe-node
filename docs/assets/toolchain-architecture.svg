@@ -93,8 +93,9 @@
   <text x="204" y="373" text-anchor="middle" fill="#ffcce0" font-size="8">Haskell ref</text>
 
   <rect x="274" y="315" width="80" height="68" rx="8" fill="url(#tcOrange)"/>
-  <text x="314" y="347" text-anchor="middle" fill="white" font-size="10" font-weight="700">Ogmios</text>
-  <text x="314" y="363" text-anchor="middle" fill="#ffe0c0" font-size="8">JSON/WS</text>
+  <text x="314" y="342" text-anchor="middle" fill="white" font-size="10" font-weight="700">Oracle</text>
+  <text x="314" y="357" text-anchor="middle" fill="white" font-size="10" font-weight="700">toolbox</text>
+  <text x="314" y="373" text-anchor="middle" fill="#ffe0c0" font-size="8">11.2.4 bins</text>
 
   <line x1="138" y1="349" x2="149" y2="349" stroke="#c1c2c5" stroke-width="1.5"/>
   <line x1="260" y1="349" x2="271" y2="349" stroke="#c1c2c5" stroke-width="1.5"/>
@@ -138,7 +139,7 @@
   <rect x="490" y="430" width="160" height="60" rx="8" fill="#25262b" stroke="#373a40" stroke-width="1"/>
   <text x="570" y="451" text-anchor="middle" fill="url(#tcSSGrad)" font-size="10" font-weight="700">Conformance</text>
   <text x="570" y="466" text-anchor="middle" fill="#909296" font-size="9">Our node vs Haskell</text>
-  <text x="570" y="479" text-anchor="middle" fill="#909296" font-size="9">via Ogmios/socket</text>
+  <text x="570" y="479" text-anchor="middle" fill="#909296" font-size="9">via 11.2.4 oracle</text>
 
   <!-- Bottom gradient bar -->
   <rect y="536" width="740" height="4" fill="url(#tcSSGrad)" rx="2"/>

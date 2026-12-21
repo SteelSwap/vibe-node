@@ -1,0 +1,17 @@
+module = "m7.5.0"
+vnode = "VNODE-438"
+pr = 169
+state = "verified"
+summary = "S5 contract modules (PlutusCore.Data, Cardano.Ledger.Plutus.{Language,CostModels,Evaluate}, Cardano.Ledger.Conway.TxInfo), FakePlutusEvaluator, and a uplc 1.71.0.0 oracle sidecar that reproduces the whole plutus-conformance evaluation corpus; timing feasibility: today's evaluator fails the 250 ms gate on a machine-bound max-budget script (840 ms)."
+
+[[evidence]]
+label = "oracle sidecar vs plutus-conformance 1.71 corpus (20 seeded cases; full corpus 1916/1916)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/test_oracle_sidecar.py"
+
+[[evidence]]
+label = "contract constants read from vendored cardano-ledger sources"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/test_contracts.py"
+
+[[evidence]]
+label = "timing feasibility benchmark"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/development/subsystems/plutus.md#timing-feasibility-rework-plan-the-timing-gate"

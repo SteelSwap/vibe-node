@@ -1,0 +1,9 @@
+Command failed: transaction submit
+Error: Error while submitting tx: HandshakeError (Refused NodeToClientV_23 "version data mismatch: NodeToClientVersionData {networkMagic = NetworkMagic 42, query = False} /= NodeToClientVersionData {networkMagic = NetworkMagic 43, query = False}")
+CallStack (from HasCallStack):
+  fromExceptTCli, called at src/Cardano/CLI/EraBased/Transaction/Run.hs:110:36 in cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa:Cardano.CLI.EraBased.Transaction.Run
+  runTransactionCmds, called at src/Cardano/CLI/EraBased/Run.hs:64:5 in cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa:Cardano.CLI.EraBased.Run
+  runCmds, called at src/Cardano/CLI/EraBased/Run.hs:36:35 in cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa:Cardano.CLI.EraBased.Run
+  runAnyEraCommand, called at src/Cardano/CLI/Run.hs:56:5 in cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa:Cardano.CLI.Run
+  runClientCommand, called at app/cardano-cli.hs:58:14 in cardano-cli-11.7.0.0-LMtxa0jWcj0H0fNk88CWCf-cardano-cli:Main
+
