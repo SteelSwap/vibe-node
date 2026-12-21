@@ -116,6 +116,10 @@ oracle case.
   If `uv sync` cannot find a `lancedb` wheel for uv's managed interpreter,
   point it at a system Python 3.14 instead: `uv sync --dev --python python3.14`.
 - Remove a finished worktree with `git worktree remove ../vibe-node-m7.<sys>.<k>`.
+- A module that depends on an unmerged module is **stacked**: rebase it onto the
+  dependency's branch and open its PR against that branch. CI runs on PRs into
+  `main` and into any `m7.**` branch. When the dependency merges and its branch
+  is deleted, GitHub retargets the stacked PR to `main`.
 
 ## 6. Commits and PRs
 

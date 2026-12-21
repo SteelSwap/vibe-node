@@ -6,7 +6,7 @@ name: "CI m7.4 Ledger"
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'm7.**']
     paths:
       - 'packages/vibe-cardano/src/vibe/cardano/ledger/**'
       - 'packages/vibe-cardano/tests/ledger/**'

@@ -6,7 +6,7 @@ name: "CI m7.8 N2C, Mempool, Forge & Kernel"
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'm7.**']
     paths:
       - 'packages/vibe-cardano/src/vibe/cardano/mempool/**'
       - 'packages/vibe-cardano/src/vibe/cardano/forge/**'

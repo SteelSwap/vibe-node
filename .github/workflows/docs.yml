@@ -8,7 +8,7 @@ on:
       - 'mkdocs.yml'
       - '.github/workflows/docs.yml'
   pull_request:
-    branches: [main]
+    branches: [main, 'm7.**']
     paths:
       - 'docs/**'
       - 'mkdocs.yml'

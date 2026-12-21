@@ -6,7 +6,7 @@ name: "CI m7.0 Conformance"
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'm7.**']
     paths:
       - 'tests/conformance/**'
       - 'tests/contracts/**'

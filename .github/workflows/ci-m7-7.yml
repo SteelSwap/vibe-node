@@ -6,7 +6,7 @@ name: "CI m7.7 Network N2N"
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'm7.**']
     paths:
       - 'packages/vibe-cardano/src/vibe/cardano/network/**'
       - 'packages/vibe-core/**'

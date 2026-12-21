@@ -6,7 +6,7 @@ name: "CI m7.3 Consensus & HFC"
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'm7.**']
     paths:
       - 'packages/vibe-cardano/src/vibe/cardano/consensus/**'
       - 'packages/vibe-cardano/tests/consensus/**'

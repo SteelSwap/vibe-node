@@ -6,7 +6,7 @@ name: "CI m7.1 Serialization & Crypto"
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'm7.**']
     paths:
       - 'packages/vibe-cardano/src/vibe/cardano/serialization/**'
       - 'packages/vibe-cardano/src/vibe/cardano/crypto/**'

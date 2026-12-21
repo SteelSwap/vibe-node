@@ -6,7 +6,7 @@ name: "CI m7.2 Storage & Node Runtime"
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'm7.**']
     paths:
       - 'packages/vibe-cardano/src/vibe/cardano/storage/**'
       - 'packages/vibe-cardano/src/vibe/cardano/node/**'
