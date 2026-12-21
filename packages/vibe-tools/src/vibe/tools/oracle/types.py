@@ -40,6 +40,7 @@ __all__ = [
     "ApplyTxResult",
     "CddlValidator",
     "CodecAdapter",
+    "DbAnalyserOutput",
     "DecodeResult",
     "Devnet",
     "Era",
@@ -100,12 +101,23 @@ class PingTip:
     """A tip read by ``cardano-cli ping --mode tip`` over chain-sync.
 
     Haskell: ``Cardano.Network.Ping.PingTip`` and its ``ToJSON`` instance
-    (vendor/ouroboros-network/cardano-diffusion/ping/Cardano/Network/Ping.hs:522-560).
-    ``TipGenesis`` is reported as slot 0, empty hash, block 0 (Ping.hs:812-814).
+    (vendor/ouroboros-network/cardano-diffusion/ping/Cardano/Network/
+    Ping.hs:522-528, :555-561). ``TipGenesis`` is reported as slot 0, empty
+    hash, block 0 (Ping.hs:812-814).
+
+    The JSON ``hash`` is ``hexStr`` (Ping.hs:530-531): ``"0x"`` followed by
+    each byte in hex **without zero padding**, so a byte below ``0x10`` prints
+    as one digit and the string cannot always be decoded back to bytes.
+    ``hash_hex`` keeps the string exactly as Haskell printed it; compare a
+    known hash with ``vibe.tools.oracle.toolbox.ping_hex_str(hash) ==
+    tip.hash_hex``. ``hash`` holds the bytes only when the string is
+    unambiguous (64 hex digits, i.e. no byte below ``0x10``, or the empty
+    genesis hash); otherwise it is ``None``.
     """
 
     slot_no: int
-    hash: bytes
+    hash_hex: str
+    hash: bytes | None
     block_no: int
     rtt_s: float
 
@@ -115,8 +127,10 @@ class QueryTipOutput:
     """The JSON object printed by ``cardano-cli query tip`` (cardano-cli 11.7.0.0).
 
     Keys ``slot``, ``hash``, ``block``, ``epoch``, ``era``, ``syncProgress``,
-    ``slotInEpoch``, ``slotsToEpochEnd``. All but ``era`` and ``sync_progress``
-    are absent while the node is at genesis, hence the ``None`` defaults.
+    ``slotInEpoch``, ``slotsToEpochEnd``. While the node's tip is genesis,
+    ``slot``, ``hash`` and ``block`` are absent (recorded from 11.2.4:
+    ``tests/conformance/toolbox/recorded/query-tip-genesis.json``), hence the
+    ``None`` defaults.
     """
 
     era: str
@@ -127,6 +141,23 @@ class QueryTipOutput:
     epoch: int | None = None
     slot_in_epoch: int | None = None
     slots_to_epoch_end: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DbAnalyserOutput:
+    """What ``db-analyser`` prints.
+
+    ``stdout`` holds the final ``ImmutableDB tip: ...`` line and the output of
+    the analyses that print results (e.g. CSV benchmarks); ``trace`` holds
+    stderr, where the analysis tracer writes one ``[<seconds>s] <event>`` line
+    per event, e.g. the ``--show-slot-block-no`` rows and ``Snapshot stored at
+    SlotNo N`` (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/
+    unstable-cardano-tools/Cardano/Tools/DBAnalyser/Run.hs:166-167, :263-264,
+    :285-291).
+    """
+
+    stdout: str
+    trace: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,16 +350,20 @@ class OracleToolbox(Protocol):
         """``cardano-cli <era> transaction txid`` on a text-envelope-wrapped tx."""
         ...
 
-    def query(self, socket: str, magic: int, what: str, *args: str) -> object:
+    def query(self, socket: str, magic: int, what: str, *args: str, era: Era = "conway") -> object:
         """``cardano-cli <era> query <what> ...`` with JSON output, parsed."""
         ...
 
-    def db_analyser(self, db: str, config: str, *analysis: str) -> str:
-        """``db-analyser --db DB --config CONFIG ANALYSIS...``; returns stdout."""
+    def db_analyser(self, db: str, config: str, *analysis: str) -> DbAnalyserOutput:
+        """``db-analyser --db DB --config CONFIG ANALYSIS...``; stdout and the trace."""
         ...
 
     def store_ledger(self, db: str, config: str, slot: int) -> str:
-        """``db-analyser --store-ledger SLOT``; returns the snapshot directory."""
+        """``db-analyser --store-ledger SLOT``; returns the snapshot directory.
+
+        The snapshot is taken at the first block at or after ``slot``
+        (``storeLedgerStateAt``), so its directory may name a later slot.
+        """
         ...
 
     def synthesize(self, config: str, creds: str, db: str, slots: int) -> str:

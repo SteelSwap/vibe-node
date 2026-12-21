@@ -3,7 +3,11 @@
 Two groups:
 
 * Parser tests on output recorded from the 11.2.4 binaries (``recorded/``),
-  so the toolbox's reading of Haskell output is checked offline in CI.
+  so the toolbox's reading of Haskell output is checked offline in CI. The
+  ``ping``, ``query tip``, ``transaction submit`` and ``db-analyser`` outputs
+  were recorded from 11.2.4 nodes on a ``cardano-testnet create-env`` devnet
+  (one forging pool for the synced tip and the submits; one non-forging node
+  for the genesis tip).
 * ``oracle`` tests that run the pinned image (docker; never in CI). They are
   the module's verification against Haskell: the binaries' identity, the
   ``cardano-cli`` tx id of cardano-ledger's Conway golden tx, and the
@@ -14,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 from pathlib import Path
 
 import cbor2pure
@@ -22,13 +27,17 @@ from helpers import CLI_VERSION, CONWAY_GOLDEN_TX, NODE_GIT_REV, NODE_VERSION, g
 
 from vibe.tools.oracle.toolbox import (
     DockerOracleToolbox,
+    _Mounts,
+    is_ledger_rejection,
     parse_ping_tip,
     parse_query_tip,
+    parse_stored_snapshot_slot,
     parse_txid,
     parse_version,
+    ping_hex_str,
     text_envelope_tx,
 )
-from vibe.tools.oracle.types import DecodeResult, OracleToolbox, PingTip
+from vibe.tools.oracle.types import DecodeResult, OracleToolbox
 
 RECORDED = Path(__file__).parent / "recorded"
 
@@ -91,25 +100,74 @@ def test_txid_only_for_eras_with_cli_commands():
         DockerOracleToolbox(image="unused").txid(b"\x80", "babbage")
 
 
-def test_parse_ping_tip_shapes():
-    # PingTip's ToJSON (Ping.hs:555-561), with and without WithHost's "host" key.
-    line = '{"blockNo":42,"hash":"%s","host":"127.0.0.1:3001","rtt":0.01,"slotNo":4200}' % (
-        "ab" * 32
-    )
-    assert parse_ping_tip("negotiated\n" + line + "\n") == PingTip(4200, b"\xab" * 32, 42, 0.01)
-    genesis = '[{"blockNo":0,"hash":"","rtt":0.0,"slotNo":0}]'
-    assert parse_ping_tip(genesis) == PingTip(0, b"", 0, 0.0)
+@pytest.mark.golden
+def test_parse_ping_tip_recorded():
+    """``ping --mode tip`` prints ``hexStr`` hashes: no zero padding (Ping.hs:530-531).
+
+    ``ping-tip.json`` and ``query-tip.json`` were read from the same node at
+    the same tip. ``query tip`` prints the hash zero-padded; ``ping`` prints
+    byte ``0x01`` as ``1``, so its string has 63 digits and cannot be decoded
+    alone, but :func:`ping_hex_str` of the real hash reproduces it.
+    """
+    ping = parse_ping_tip(_recorded("ping-tip.json"))
+    tip = parse_query_tip(_recorded("query-tip.json"))
+    assert (ping.slot_no, ping.block_no) == (tip.slot, tip.block)
+    assert len(ping.hash_hex) == 2 + 63 and ping.hash is None
+    assert tip.hash is not None and ping_hex_str(tip.hash) == ping.hash_hex
+
+
+@pytest.mark.golden
+def test_parse_ping_tip_recorded_genesis():
+    """``TipGenesis`` is slot 0, block 0 and ``hexStr mempty`` = ``"0x"`` (Ping.hs:812-813)."""
+    ping = parse_ping_tip(_recorded("ping-tip-genesis.json"))
+    assert (ping.slot_no, ping.block_no, ping.hash_hex, ping.hash) == (0, 0, "0x", b"")
+
+
+def test_ping_hash_with_two_digit_bytes_decodes():
+    raw = bytes(range(0x10, 0x30))
+    line = json.dumps({"blockNo": 1, "hash": ping_hex_str(raw), "rtt": 0.0, "slotNo": 2})
+    ping = parse_ping_tip(line)
+    assert ping.hash == raw
     with pytest.raises(ValueError, match="no tip"):
         parse_ping_tip('{"network_rtt": 0.1}')
 
 
-def test_parse_query_tip_at_genesis_and_synced():
-    assert parse_query_tip('{"era": "Conway", "syncProgress": "0.00"}').slot is None
-    tip = parse_query_tip(
-        '{"block": 7, "epoch": 1, "era": "Conway", "hash": "%s", "slot": 99,'
-        ' "slotInEpoch": 9, "slotsToEpochEnd": 1, "syncProgress": "100.00"}' % ("cd" * 32)
+@pytest.mark.golden
+def test_parse_query_tip_recorded():
+    tip = parse_query_tip(_recorded("query-tip.json"))
+    assert (tip.era, tip.epoch, tip.slot_in_epoch, tip.slots_to_epoch_end) == (
+        "Dijkstra",
+        2,
+        96,
+        404,
     )
-    assert (tip.slot, tip.block, tip.hash) == (99, 7, b"\xcd" * 32)
+    assert tip.hash is not None and len(tip.hash) == 32
+    genesis = parse_query_tip(_recorded("query-tip-genesis.json"))
+    assert (genesis.slot, genesis.hash, genesis.block, genesis.epoch) == (None, None, None, 0)
+
+
+@pytest.mark.golden
+@pytest.mark.parametrize(
+    ("recording", "rejected"),
+    [
+        ("submit-ledger-rejection", True),  # ShelleyTxValidationError (MsgRejectTx)
+        ("submit-handshake-refused", False),  # wrong magic: HandshakeError
+        ("submit-no-socket", False),
+        ("submit-era-mismatch-client", False),  # cardano-cli's own era check
+    ],
+)
+def test_submit_rejection_classification_recorded(recording, rejected):
+    """Only the node's ledger verdict is a rejection; everything else must raise."""
+    assert is_ledger_rejection(_recorded(f"{recording}.stderr.txt")) is rejected
+
+
+@pytest.mark.golden
+def test_parse_store_ledger_trace_recorded():
+    """``--store-ledger 502`` on a chain with no block at 502 snapshots at 530."""
+    trace = _recorded("db-analyser-store-ledger-502.stderr.txt")
+    assert parse_stored_snapshot_slot(trace) == 530
+    assert _recorded("db-analyser-store-ledger-502.stdout.txt").startswith("ImmutableDB tip:")
+    assert parse_stored_snapshot_slot("[0.1s] Done") is None
 
 
 # ---------------------------------------------------------------------------
@@ -170,3 +228,12 @@ def test_db_analyser_interface(oracle_toolbox: DockerOracleToolbox):
     assert "--store-ledger SLOT_NUMBER" in text
     assert "--db-validation" in text and "validate-all-blocks" in text
     assert "--only-immutable-db" not in text
+
+
+@pytest.mark.oracle
+def test_cardano_testnet_create_env(oracle_toolbox: DockerOracleToolbox, tmp_path):
+    """``cardano-testnet create-env`` runs from the image (m7.0.6 builds devnets with it)."""
+    m = _Mounts()
+    out = m.directory(tmp_path)
+    oracle_toolbox.run("cardano-testnet", "create-env", "--output", f"{out}/env", mounts=m)
+    assert (tmp_path / "env" / "configuration.yaml").is_file()

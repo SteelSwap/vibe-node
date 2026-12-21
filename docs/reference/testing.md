@@ -199,10 +199,32 @@ the call. `VIBE_ORACLE_IMAGE` overrides the image reference.
 | `version(tool)` | `<tool> --version` | release version and git rev |
 | `txid(tx_cbor, era)` | `cardano-cli <era> transaction txid` | tx id from the body's original bytes, or the decoder error |
 | `submit_tx(socket, magic, tx_cbor)` | `cardano-cli <era> transaction submit` | accept, or the ledger's rejection text |
-| `query_tip(socket, magic)` / `query(...)` | `cardano-cli query tip` / `conway query <what>` | N2C query results (JSON) |
-| `ping_tip(host, port, magic)` | `cardano-cli ping --mode tip` | the N2N chain-sync tip (also reaches vibe) |
-| `db_analyser(db, config, ...)` / `store_ledger(...)` | `db-analyser` | analyses, `--store-ledger` snapshots |
+| `query_tip(socket, magic)` / `query(...)` | `cardano-cli query tip` / `<era> query <what>` | N2C query results (JSON) |
+| `ping_tip(host, port, magic)` | `cardano-cli ping --mode tip` | the N2N chain-sync tip (also reaches vibe); see the hash note below |
+| `db_analyser(db, config, ...)` / `store_ledger(...)` | `db-analyser` | stdout plus the analysis trace (stderr); `--store-ledger` snapshots |
 | `synthesize(config, creds, db, slots)` | `db-synthesizer` | a synthetic chain |
+
+Three behaviours of the 11.2.4 binaries that the client handles, each checked
+on recorded output:
+
+- **`ping` hashes are not zero-padded.** `cardano-cli ping` prints a tip hash
+  with `hexStr` (`Cardano.Network.Ping`, Ping.hs:530-531): `0x` followed by
+  each byte in hex without padding, so byte `0x01` prints as `1`. The string
+  usually cannot be decoded back to bytes. `PingTip.hash_hex` keeps it as
+  printed; compare a known hash with `ping_hex_str(hash) == tip.hash_hex`.
+- **db-analyser reports on stderr.** Its analysis tracer writes one line per
+  event to stderr; stdout holds only `ImmutableDB tip: ...` and a few
+  analyses' tables. `--store-ledger SLOT` snapshots at the first block at or
+  after `SLOT`, in `<db>/ledger/<N>_db-analyser`, and `store_ledger` returns
+  that directory.
+- **Only the node's ledger verdict is a rejection.** `submit_tx` reports
+  `accepted=False` only for `Error while submitting tx:
+  ShelleyTxValidationError ...` (or the Byron and era-mismatch forms). A
+  refused handshake, a missing socket or cardano-cli's own era check raise
+  `ToolboxError`.
+
+Every toolbox container gets `CARDANO_CLI` and `CARDANO_NODE` set, which
+`cardano-testnet create-env` needs to find the binaries.
 
 In pytest, the `oracle_toolbox` fixture (`tests/conformance/conftest.py`)
 gives a toolbox and skips when docker or the image is missing. Tests that use

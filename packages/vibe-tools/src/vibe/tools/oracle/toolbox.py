@@ -28,6 +28,7 @@ from pathlib import Path, PurePosixPath
 
 from vibe.tools.oracle.types import (
     ApplyTxResult,
+    DbAnalyserOutput,
     DecodeResult,
     Era,
     PingTip,
@@ -43,10 +44,13 @@ __all__ = [
     "DockerOracleToolbox",
     "ImagePin",
     "ToolboxError",
+    "is_ledger_rejection",
     "parse_ping_tip",
     "parse_query_tip",
+    "parse_stored_snapshot_slot",
     "parse_txid",
     "parse_version",
+    "ping_hex_str",
     "text_envelope_tx",
 ]
 
@@ -94,10 +98,26 @@ TEXT_ENVELOPE_TX_TYPES: Mapping[str, str] = {
 # Eras cardano-cli 11.7.0.0 has era command groups for (``cardano-cli --help``).
 _CLI_ERAS = frozenset({"conway", "dijkstra"})
 
-# Words that mark a ledger rejection in ``transaction submit`` output; any other
-# failure (socket missing, handshake refused, ...) raises instead of being
-# reported as a rejection.
-_REJECTION = re.compile(r"ValidationError|ApplyTxErr|PredFailure|TxSubmitFail|Mismatch")
+# A ledger rejection in ``transaction submit`` output: the node answered
+# MsgRejectTx, which cardano-api reports as a ``TxValidationErrorInCardanoMode``
+# (``ShelleyTxValidationError``/``ByronTxValidationError`` or
+# ``TxValidationEraMismatch``; cardano-submit-api matches the same constructors,
+# vendor/cardano-node/cardano-submit-api/src/Cardano/TxSubmit/Types.hs:77-93).
+# cardano-cli 11.7.0.0 prints it after "Error while submitting tx: ". Any other
+# failure (socket missing, handshake refused or ``VersionMismatch``, client-side
+# era or decode checks, ...) raises instead of being reported as a rejection.
+_REJECTION = re.compile(
+    r"Error while submitting tx: "
+    r"(?:ShelleyTxValidationError|ByronTxValidationError|TxValidationEraMismatch)\b"
+)
+
+# cardano-testnet locates cardano-cli and cardano-node through these variables
+# (without them it looks for a cabal ``plan.json`` and fails), so every
+# toolbox container gets them.
+_TESTNET_TOOL_ENV: Mapping[str, str] = {
+    "CARDANO_CLI": "/opt/cardano-node/bin/cardano-cli",
+    "CARDANO_NODE": "/opt/cardano-node/bin/cardano-node",
+}
 
 
 class ToolboxError(RuntimeError):
@@ -168,11 +188,38 @@ def _json_values(text: str) -> list[object]:
         return out
 
 
+def ping_hex_str(raw: bytes) -> str:
+    """Render a hash as ``cardano-cli ping`` prints it.
+
+    Port of ``hexStr`` (vendor/ouroboros-network/cardano-diffusion/ping/
+    Cardano/Network/Ping.hs:530-531): ``"0x"`` then each byte with
+    ``Formatting.hex``, which does not zero-pad (``0x0a`` prints as ``a``).
+    """
+    return "0x" + "".join(format(b, "x") for b in raw)
+
+
+def _ping_hash_bytes(hash_hex: str) -> bytes | None:
+    """The bytes of a ``hexStr`` string when unambiguous, else None.
+
+    Only the empty hash (``"0x"``) and 64 digits (every byte printed with two
+    digits) decode to a unique 32-byte hash.
+    """
+    if not hash_hex.startswith("0x"):
+        raise ValueError(f"ping hash {hash_hex!r} lacks hexStr's 0x prefix")
+    digits = hash_hex[2:]
+    if digits == "":
+        return b""
+    if len(digits) == 64:
+        return bytes.fromhex(digits)
+    return None
+
+
 def parse_ping_tip(text: str) -> PingTip:
     """Parse ``cardano-cli ping --mode tip --json --quiet`` output.
 
     The tip object is ``PingTip``'s ``ToJSON`` (Ping.hs:555-561), possibly with
-    a ``host`` key added by ``WithHost`` (Ping.hs:1427-1431).
+    a ``host`` key added by ``WithHost`` (Ping.hs:1426-1431). Its ``hash`` is
+    ``hexStr`` output (see :func:`ping_hex_str`).
     """
     stack: list[object] = _json_values(text)
     while stack:
@@ -181,9 +228,11 @@ def parse_ping_tip(text: str) -> PingTip:
             stack.extend(v)
         elif isinstance(v, dict):
             if "slotNo" in v and "blockNo" in v:
+                hash_hex = str(v["hash"])
                 return PingTip(
                     slot_no=int(v["slotNo"]),
-                    hash=bytes.fromhex(str(v.get("hash", ""))),
+                    hash_hex=hash_hex,
+                    hash=_ping_hash_bytes(hash_hex),
                     block_no=int(v["blockNo"]),
                     rtt_s=float(v.get("rtt", 0.0)),
                 )
@@ -208,6 +257,27 @@ def parse_query_tip(text: str) -> QueryTipOutput:
         slot_in_epoch=opt_int("slotInEpoch"),
         slots_to_epoch_end=opt_int("slotsToEpochEnd"),
     )
+
+
+def is_ledger_rejection(text: str) -> bool:
+    """True if failed ``transaction submit`` output is the node's ledger rejection."""
+    return _REJECTION.search(text) is not None
+
+
+_SNAPSHOT_STORED = re.compile(r"Snapshot stored at SlotNo (?P<slot>\d+)")
+
+
+def parse_stored_snapshot_slot(trace: str) -> int | None:
+    """The slot of the last ``SnapshotStoredEvent`` in a db-analyser trace.
+
+    ``storeLedgerStateAt`` snapshots the ledger at the first block at or after
+    the requested slot (or at the last good block on a ledger error) and
+    traces ``Snapshot stored at SlotNo N`` (vendor/ouroboros-consensus/
+    ouroboros-consensus-cardano/src/unstable-cardano-tools/Cardano/Tools/
+    DBAnalyser/Analysis.hs:285-286, :442-498).
+    """
+    found = _SNAPSHOT_STORED.findall(trace)
+    return int(found[-1]) if found else None
 
 
 def text_envelope_tx(tx_cbor: bytes, era: Era) -> str:
@@ -317,6 +387,8 @@ class DockerOracleToolbox:
     ) -> subprocess.CompletedProcess[str]:
         """Run ``argv`` in a fresh container; raise :class:`ToolboxError` on failure if ``check``."""
         cmd = [self.docker, "run", "--rm", "--entrypoint", argv[0]]
+        for var, path in _TESTNET_TOOL_ENV.items():
+            cmd += ["-e", f"{var}={path}"]
         if hasattr(os, "getuid"):
             cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
         if self.network:
@@ -405,7 +477,7 @@ class DockerOracleToolbox:
         if r.returncode == 0:
             return ApplyTxResult(True, self.txid(tx_cbor, era).hash, None, None)
         text = (r.stderr + r.stdout).strip()
-        if _REJECTION.search(text):
+        if is_ledger_rejection(text):
             return ApplyTxResult(False, None, None, text)
         raise ToolboxError(argv, r.returncode, r.stdout, r.stderr)
 
@@ -433,12 +505,12 @@ class DockerOracleToolbox:
             return DecodeResult(False, None, (r.stderr or r.stdout).strip())
         return DecodeResult(True, parse_txid(r.stdout), None)
 
-    def query(self, socket: str, magic: int, what: str, *args: str) -> object:
-        """``cardano-cli conway query <what> ... ARGS``; JSON output parsed, else the text."""
+    def query(self, socket: str, magic: int, what: str, *args: str, era: Era = "conway") -> object:
+        """``cardano-cli <era> query <what> ... ARGS``; JSON output parsed, else the text."""
         m = _Mounts()
         r = self.run(
             "cardano-cli",
-            "conway",
+            self._cli_era(era),
             "query",
             what,
             "--socket-path",
@@ -453,9 +525,11 @@ class DockerOracleToolbox:
         except json.JSONDecodeError:
             return r.stdout
 
-    def db_analyser(self, db: str, config: str, *analysis: str) -> str:
+    def db_analyser(self, db: str, config: str, *analysis: str) -> DbAnalyserOutput:
         """``db-analyser --db DB --config CONFIG ANALYSIS...``.
 
+        Returns stdout and the stderr trace separately (most analyses report
+        through the trace; see :class:`~vibe.tools.oracle.types.DbAnalyserOutput`).
         The config's directory is mounted read-only, so genesis files must sit
         under it (as cardano-testnet and the release ``share/`` lay them out).
         """
@@ -469,18 +543,28 @@ class DockerOracleToolbox:
             *analysis,
             mounts=m,
         )
-        return r.stdout
+        return DbAnalyserOutput(stdout=r.stdout, trace=r.stderr)
 
     def store_ledger(self, db: str, config: str, slot: int) -> str:
-        """``db-analyser --store-ledger SLOT``; returns ``<db>/ledger/<snapshot>``."""
-        self.db_analyser(db, config, "--store-ledger", str(slot))
-        ledger = Path(db) / "ledger"
-        found = sorted(
-            p for p in ledger.iterdir() if p.name == str(slot) or p.name.startswith(f"{slot}_")
-        )
-        if not found:
-            raise FileNotFoundError(f"no snapshot for slot {slot} under {ledger}")
-        return str(found[0])
+        """``db-analyser --store-ledger SLOT``; returns ``<db>/ledger/<N>_db-analyser``.
+
+        ``N`` is the slot db-analyser reports in ``Snapshot stored at SlotNo N``:
+        the first block at or after ``slot``, not necessarily ``slot`` itself.
+        The directory name is ``snapshotToDirName`` with the ``db-analyser``
+        suffix (Analysis.hs:490-498; vendor/ouroboros-consensus/
+        ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/
+        LedgerDB/Snapshots.hs:438-444).
+        """
+        out = self.db_analyser(db, config, "--store-ledger", str(slot))
+        stored = parse_stored_snapshot_slot(out.trace)
+        if stored is None:
+            raise ToolboxError(
+                ("db-analyser", "--store-ledger", str(slot)), 0, out.stdout, out.trace
+            )
+        path = Path(db) / "ledger" / f"{stored}_db-analyser"
+        if not path.is_dir():
+            raise FileNotFoundError(f"db-analyser reported a snapshot at {stored}, no {path}")
+        return str(path)
 
     def synthesize(
         self, config: str, creds: str, db: str, slots: int, *, force: bool = False

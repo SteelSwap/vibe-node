@@ -1,0 +1,5 @@
+[0.297237s] Started StoreLedgerStateAt (SlotNo 502) LedgerReapply
+[0.298176s] BlockNo 0	SlotNo 7	84d0e01270b674ee6cbf0758a150860efd7ceba132bc7bf02e20c858c3611697
+[0.307799s] Snapshot was created at SlotNo 530 because there was no block forged at requested SlotNo 502
+[0.308458s] Snapshot stored at SlotNo 530
+[0.308530s] Done

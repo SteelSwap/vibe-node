@@ -42,6 +42,14 @@ docker buildx build --platform linux/amd64 --provenance=false \
 With `rewrite-timestamp=true` and no provenance attestation, two clean builds
 (`--no-cache`) gave the same image ID on each architecture.
 
+With the default `docker` builder and the containerd image store (Docker 28.3,
+BuildKit 0.23), the build ends with `ERROR: exporter option
+"rewrite-timestamp" conflicts with "unpack"` and a non-zero exit **after** the
+`naming to ... done` step. The image is complete and runnable at that point.
+Do not rely on the exit status: compare
+`docker image inspect --format '{{.Id}}' vibe-node/haskell-oracle:11.2.4`
+with the pinned image IDs below.
+
 ## Pinned image IDs
 
 | Arch | Image ID (containerd image store: manifest digest) | Image ID (classic store: config digest) |
