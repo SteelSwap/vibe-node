@@ -48,6 +48,43 @@ flowchart LR
 
 The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). The old modules (`plutus/evaluate.py`, `plutus/cost_model.py`, `plutus/context.py`) stay until their replacements land (5.10, 5.3/5.8, 5.9a/b).
 
+## Untyped Plutus Core and the flat decoder (m7.5.1)
+
+A script reaches the ledger as CBOR-wrapped bytes in the `flat` format. `vibe.cardano.plutus.core.flat.decode_program` turns them into a de Bruijn term (`vibe.cardano.plutus.core.term`) and accepts or rejects exactly what plutus-core 1.71's `unflatWith (decodeProgram ...)` accepts or rejects. Module 5.7 wraps it in the CBOR layer and passes the ledger's limits through three hooks, as `deserialiseScript` does.
+
+```mermaid
+flowchart LR
+    B["flat bytes"] --> V["version<br/>3 Naturals"]
+    V --> T["term<br/>4-bit tags, explicit stack"]
+    T -->|"constant"| U["type tags<br/>decodeKindedUni + checkStar"]
+    U --> HC{{"check_constant"}}
+    HC --> VAL["value<br/>integer, bytes, UTF-8, list, array,<br/>pair, Data (CBOR), Value"]
+    T -->|"builtin"| HB{{"check_builtin"}}
+    T -->|"constr"| HK{{"check_constr<br/>(field count)"}}
+    T --> F["closing filler 0*1"]
+    F --> E{"input fully used?"}
+    E -->|no| R["FlatDecodeError"]
+    E -->|yes| P["Program"]
+```
+
+What the decoder copies from Haskell, each pinned by a frozen Haskell answer:
+
+| Behaviour | Haskell |
+|---|---|
+| Nothing may follow the closing filler, not even one bit | `strictDecoder` / `postAlignedDecoder` (flat `Decoder/Run.hs`, `Filler.hs`) |
+| The closing filler may span several zero bytes; integers may be over-long (`0x80 0x00` is 0); byte strings may use short chunks | flat `dFiller`, `dNatural`, `dByteString_` |
+| `constr` tags and variable indices above 2^64-1 are rejected | `dWord64` |
+| `constr` and `case` are rejected before version 1.1.0 | `decodeTerm` |
+| Builtin tags 0-105 decode (101-105 are names only in 1.71); 106-127 fail | `instance Flat DefaultFun` |
+| Constant types must be well kinded, of kind `*`, and use every tag | `decodeKindedUni`, `withApplicable`, `checkStar` |
+| BLS12-381 constants never decode from flat | the `Flat` instances of `G1`, `G2`, `MlResult` |
+| `Value` constants must be canonical (sorted, no zero, keys up to 32 bytes, 128-bit quantities) | `buildValueWith` |
+| Terms and types of any depth decode (a 200,000-deep term included) | the decoder is not depth-limited |
+
+Free variables are not a decode error on chain; the conformance runner and `uplc` reject them when naming variables, so the tests apply `check_closed` where they compare with those tools. `vibe.cardano.plutus.core.text` parses and prints the textual syntax for tests only; the node never parses text.
+
+`Data` constants go through the `decode_data` contract, which module 5.2 implements. Until then the corpus and mutation cases that hold `Data` are expected failures (`xfail`). Haskell's `deserialiseOrFail` accepts trailing bytes after a `Data` constant's CBOR item, and so does the spec (`dData(t) = (t', d)` for some `t'`). The contract's `decode_data` rejects them, so 5.2 must give the flat decoder a decode that tolerates them. The frozen case `data-trailing-cbor` checks this.
+
 ## Oracle
 
 Plutus verification uses the Haskell evaluator itself: the **plutus oracle sidecar** (`infra/plutus-oracle/`) runs the `uplc` executable from the plutus `1.71.0.0` release behind a small HTTP API. It follows the Dependency Sidecar pattern: a Dockerfile pinned by digest (base image) and checksum (the release binary), a Flask app, and its own compose file. The image is built locally and never pushed to a registry, and nothing in CI needs it.
@@ -104,6 +141,7 @@ The machine-bound script, which spends the memory budget on about 140,000 CEK st
 ## Test Strategy
 
 - **Contracts:** `packages/vibe-cardano/tests/plutus/test_contracts.py` reads `Language`'s constructors, text forms, script tags and `guardPlutus` thresholds and the Conway context-error CBOR tags from the vendored Haskell sources, so a submodule bump that changes them fails the test.
+- **Flat codec:** `packages/vibe-cardano/tests/plutus/core/test_flat_corpus.py` decodes every `.flat` file of the plutus-conformance 1.71 corpus. Each must be accepted or rejected as the Haskell `.flat.expected` says, be alpha-equivalent to its `.uplc` text and re-encode to the identical bytes. The same holds for every program in `.flat.expected`. The builtin and type tag tables are read from the vendored Haskell sources. `test_flat_mutations.py` replays 1,087 malformed and edge-case programs against Haskell's answers, which are frozen from the sidecar in `flat_mutations.golden.json`. An `oracle` test regenerates them live.
 - **Oracle:** the sidecar corpus check above. Later modules use the same client (`vibe.cardano.testing.plutus_oracle`) for differentials the corpus cannot cover: builtin semantics variants A-F, mutated flat programs and random terms.
 - **Consumers:** other systems' unit tests use `FakePlutusEvaluator` (`vibe.cardano.testing.fakes.plutus`), which replays recorded per-script verdicts and combines them as `evalPlutusScripts` does. A fake test is never Haskell verification.
 

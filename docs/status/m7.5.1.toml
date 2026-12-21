@@ -1,0 +1,13 @@
+module = "m7.5.1"
+vnode = "VNODE-443"
+state = "verified"
+closes = []
+summary = "Untyped Plutus Core terms, built-in types and functions, and a strict, iterative flat decoder/encoder that accepts and rejects exactly as plutus-core 1.71 does, checked against the plutus-conformance flat corpus and 1,087 frozen Haskell answers on malformed programs. Library only; module 5.7 wires it into deserialiseScript and 5.10 retires vendor/uplc. Data constants wait on module 5.2."
+
+[[evidence]]
+label = "plutus-conformance 1.71 flat corpus: accept/reject, alpha-equivalence to .uplc, byte-identical re-encoding"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/core/test_flat_corpus.py"
+
+[[evidence]]
+label = "1,087 malformed and edge-case flat programs vs frozen uplc 1.71.0.0 answers"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/core/test_flat_mutations.py"

@@ -1,6 +1,6 @@
 # Plutus
 
-Plutus script evaluation: the contract API (data types, languages, cost models, evaluation results and the Conway script context), and the evaluation pipeline.
+Plutus script evaluation: the contract API (data types, languages, cost models, evaluation results and the Conway script context), the Untyped Plutus Core terms and their flat decoder, and the evaluation pipeline.
 
 ## Contracts
 
@@ -41,6 +41,45 @@ The public API other systems code against. Each module mirrors one Haskell modul
       show_source: false
       members_order: source
 
+## Untyped Plutus Core
+
+Terms, built-in types and functions, and the strict flat codec scripts are decoded with (module m7.5.1). Each module names its Haskell counterpart in its docstring.
+
+### UntypedPlutusCore.Core.Type
+
+::: vibe.cardano.plutus.core.term
+    options:
+      show_source: false
+      members_order: source
+
+### PlutusCore.Default.Universe
+
+::: vibe.cardano.plutus.core.universe
+    options:
+      show_source: false
+      members_order: source
+
+### PlutusCore.Default.Builtins (DefaultFun)
+
+::: vibe.cardano.plutus.core.default_fun
+    options:
+      show_source: false
+      members_order: source
+
+### PlutusCore.Value
+
+::: vibe.cardano.plutus.core.value
+    options:
+      show_source: false
+      members_order: source
+
+### UntypedPlutusCore.Core.Instance.Flat
+
+::: vibe.cardano.plutus.core.flat
+    options:
+      show_source: false
+      members_order: source
+
 ## Evaluation
 
 The evaluator in use today: deserialize, evaluate, check budget. It is replaced by module 5.10.
@@ -51,6 +90,13 @@ The evaluator in use today: deserialize, evaluate, check budget. It is replaced 
       members_order: source
 
 ## Test support
+
+### Textual UPLC syntax
+
+::: vibe.cardano.plutus.core.text
+    options:
+      show_source: false
+      members_order: source
 
 ### Plutus oracle client
 
