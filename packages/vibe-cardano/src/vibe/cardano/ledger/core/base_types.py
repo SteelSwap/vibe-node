@@ -26,19 +26,31 @@ Representation choices (Haskell → Python):
 
 CBOR: every type here carries ``to_cbor()`` (``EncCBOR``) and
 ``from_cbor(data, version)`` (``DecCBOR`` run by ``decodeFullDecoder`` at the
-given major protocol version). The codecs are implemented and verified against
-Haskell goldens by m7.4.1-sts-basetypes; in this contract PR they are stubs.
+given major protocol version: the whole input must be consumed). The
+primitives follow ``cborg`` token by token (see
+:mod:`vibe.cardano.ledger.core._cbor`); goldens from vendor/cardano-ledger and
+vendor/ouroboros-consensus pin the bytes (tests/ledger/core).
 """
 
 from __future__ import annotations
 
 import enum
+import hashlib
+import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING, ClassVar, Generic, Protocol, Self, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Protocol, Self, TypeVar
 
 if TYPE_CHECKING:
     from datetime import datetime
+
+T = TypeVar("T")
+
+#: ``vibe.cardano.ledger.core._cbor.Reader`` (interim decoder; contracts may not
+#: import it at import time, even under ``TYPE_CHECKING``).
+_Reader = Any
+U = TypeVar("U", "Url", "DnsName")
 
 __haskell_api__ = "Cardano.Ledger.BaseTypes"
 
@@ -83,8 +95,30 @@ MIN_VERSION = 0
 MAX_VERSION = 13
 
 
-def _codec_stub(name: str) -> NotImplementedError:
-    return NotImplementedError(f"{name}: CBOR codec lands in m7.4.1-sts-basetypes")
+def _reader(data: bytes, version: int) -> _Reader:
+    # Imported lazily: contract modules import only stdlib and contracts at
+    # import time (tests/contracts/test_api_layering.py).
+    from vibe.cardano.ledger.core._cbor import Reader
+
+    return Reader(data, version)
+
+
+def _cbor():  # type: ignore[no-untyped-def]
+    from vibe.cardano.ledger.core import _cbor
+
+    return _cbor
+
+
+def _full(data: bytes, version: int, decode: Callable[[_Reader], T]) -> T:
+    """``decodeFullDecoder``: run ``decode`` and require that all input is consumed."""
+    r = _reader(data, version)
+    out = decode(r)
+    r.finish()
+    return out
+
+
+def _decode_error(msg: str) -> Exception:
+    return _cbor().CborDecodeError(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -116,12 +150,28 @@ class ProtVer:
 
     def to_cbor(self) -> bytes:
         """``encCBOR`` (``CBORGroup``): ``[major, minor]``."""
-        raise _codec_stub("ProtVer")
+        c = _cbor()
+        return c.enc_list_len(2) + c.enc_uint(self.major) + c.enc_uint(self.minor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR`` (``CBORGroup``, ``decodeRecordNamed``) over the whole input."""
-        raise _codec_stub("ProtVer")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``groupRecord``: ``decodeRecordNamed "CBORGroup"`` of ``decodeVersion``, ``decodeWord32``.
+
+        Group.hs:33-35; ``decodeVersion = decodeWord32 >>= mkVersion32``
+        (Decoder.hs:452-454) fails above ``MaxVersion``.
+        """
+        n = r.decode_list_len_or_indef()
+        major = r.decode_word(_WORD32_MAX)
+        if major > MAX_VERSION:
+            raise _decode_error(f"Unsupported protocol version {major}")
+        minor = r.decode_word(_WORD32_MAX)
+        r.end_list_like("CBORGroup", n, 2)
+        return cls(major, minor)
 
 
 # ---------------------------------------------------------------------------
@@ -141,12 +191,19 @@ class Network(enum.IntEnum):
 
     def to_cbor(self) -> bytes:
         """``toCBOR . networkToWord8``."""
-        raise _codec_stub("Network")
+        return _cbor().enc_uint(int(self))
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Network:
         """``decodeWord8`` then ``word8ToNetwork`` (fails on unknown ids)."""
-        raise _codec_stub("Network")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Network:
+        w8 = r.decode_word(_WORD8_MAX)
+        if w8 > 1:
+            raise _decode_error("Network: Unknown network id")
+        return cls(w8)
 
 
 # ---------------------------------------------------------------------------
@@ -258,13 +315,55 @@ class BoundedRatio:
         return cls(cls.MAX_BOUND, _checked=True)
 
     def to_cbor(self) -> bytes:
-        """``toCBOR``: ``encodeRatioWithTag`` → tag 30 ``[n, d]``."""
-        raise _codec_stub(type(self).__name__)
+        """``toCBOR``: ``encodeRatioWithTag toCBOR`` → tag 30 ``[n, d]`` as ``Word64``s.
+
+        vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Plain.hs:173-178;
+        BaseTypes.hs:381-385.
+        """
+        c = _cbor()
+        return (
+            c.enc_tag(30)
+            + c.enc_list_len(2)
+            + c.enc_uint(self._value.numerator)
+            + c.enc_uint(self._value.denominator)
+        )
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR``: ``decodeRationalWithTag`` then ``boundRational``."""
-        raise _codec_stub(cls.__name__)
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``decCBOR`` of ``BoundedRatio b Word64`` (BaseTypes.hs:407-429).
+
+        Before v12 (``fromCBOR``, BaseTypes.hs:387-403): ``assertTag 30``, an
+        array (definite or indefinite) of ``decodeInteger``s that must hold
+        exactly two values, a non-zero denominator, ``n % d`` (normalised,
+        so ``[2, 4]`` is accepted as 1/2), then ``boundRational``
+        (Plain.hs:159-168, 180-188). From v12: ``decodeIntegralRational
+        @Word64`` (DecCBOR.hs:271-280), whose elements are ``Word64``s.
+        """
+        if r.decode_tag() != 30:
+            raise _decode_error("Expected tag 30")
+        length = r.decode_list_len_or_indef()
+        values: list[int] = []
+        decode_elem = (lambda: r.decode_word(_WORD64_MAX)) if r.version >= 12 else r.decode_integer
+        if length is None:
+            while not r.decode_break_or():
+                values.append(decode_elem())
+        else:
+            for _ in range(length):
+                values.append(decode_elem())
+        if len(values) != 2:
+            raise _decode_error(f"Rational: size mismatch, expected 2, got {len(values)}")
+        n, d = values
+        if d == 0:
+            raise _decode_error("Denominator cannot be zero")
+        bounded = cls.bound_rational(Fraction(n, d))
+        if bounded is None:
+            raise _decode_error(f"BoundedRatio: {n} % {d} out of bounds")
+        return bounded
 
 
 #: ``positiveIntervalEpsilon`` = 1 % 10^19 (BaseTypes.hs:509-510).
@@ -337,13 +436,39 @@ class Nonce:
         return _nonce_key(self) < _nonce_key(other)
 
     def to_cbor(self) -> bytes:
-        """``encCBOR``: ``[0]`` or ``[1, hash]``."""
-        raise _codec_stub("Nonce")
+        """``encCBOR``: ``[0]`` or ``[1, hash]`` (BaseTypes.hs:575-578)."""
+        c = _cbor()
+        if self.hash is None:
+            return c.enc_list_len(1) + c.enc_uint(0)
+        return c.enc_list_len(2) + c.enc_uint(1) + c.enc_bytes(self.hash)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        """``decCBOR`` (``Summands "Nonce"`` before v12)."""
-        raise _codec_stub("Nonce")
+        """``decCBOR`` (``Summands "Nonce"`` before v12, ``decodeRecordSum`` from v12)."""
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``decodeRecordSum "Nonce"`` (BaseTypes.hs:580-596; Decoder.hs:660-665).
+
+        Both version branches are ``decodeRecordSum``: list (definite or
+        indefinite), ``decodeWord`` constructor tag, fields, then the size
+        check. The hash is ``decodeBytes`` checked to 32 bytes
+        (``packByteString``, DecCBOR.hs:555-561).
+        """
+        n = r.decode_list_len_or_indef()
+        tag = r.decode_word()
+        if tag == 0:
+            out, size = cls(None), 1
+        elif tag == 1:
+            h = r.decode_bytes()
+            if len(h) != 32:
+                raise _decode_error(f"Nonce: hash of {len(h)} bytes, expected 32")
+            out, size = cls(h), 2
+        else:
+            raise _decode_error(f"Nonce: invalid key {tag}")
+        r.end_list_like("Sum Nonce", n, size)
+        return out
 
 
 def _nonce_key(n: Nonce) -> tuple[int, bytes]:
@@ -360,17 +485,23 @@ def nonce_combine(a: Nonce, b: Nonce) -> Nonce:
 
     Haskell: Cardano.Ledger.BaseTypes.(⭒) (BaseTypes.hs:606-612).
     """
-    raise NotImplementedError("nonce_combine lands in m7.4.1-sts-basetypes")
+    if a.hash is None:
+        return b
+    if b.hash is None:
+        return a
+    return Nonce(hashlib.blake2b(a.hash + b.hash, digest_size=32).digest())
 
 
 def mk_nonce_from_output_vrf(output_vrf: bytes) -> Nonce:
     """``mkNonceFromOutputVRF``: ``Nonce (blake2b_256 outputBytes)`` (BaseTypes.hs:614-619)."""
-    raise NotImplementedError("mk_nonce_from_output_vrf lands in m7.4.1-sts-basetypes")
+    return Nonce(hashlib.blake2b(output_vrf, digest_size=32).digest())
 
 
 def mk_nonce_from_number(n: int) -> Nonce:
     """``mkNonceFromNumber``: Blake2b-256 of the big-endian ``Word64`` (BaseTypes.hs:621-626)."""
-    raise NotImplementedError("mk_nonce_from_number lands in m7.4.1-sts-basetypes")
+    if not 0 <= n <= _WORD64_MAX:
+        raise ValueError(f"{n} is not a Word64")
+    return Nonce(hashlib.blake2b(n.to_bytes(8, "big"), digest_size=32).digest())
 
 
 # ---------------------------------------------------------------------------
@@ -399,12 +530,17 @@ class Url:
 
     def to_cbor(self) -> bytes:
         """``encCBOR``: a CBOR text string."""
-        raise _codec_stub("Url")
+        return _cbor().enc_text(self.text)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR``: text of at most 128 bytes (v ≥ 9) or 64 bytes."""
-        raise _codec_stub("Url")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``textDecCBOR 128`` from v9, else ``textDecCBOR 64`` (BaseTypes.hs:679-686)."""
+        return _decode_text_bounded(r, cls)
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -421,11 +557,25 @@ class DnsName:
         return cls(t)
 
     def to_cbor(self) -> bytes:
-        raise _codec_stub("DnsName")
+        return _cbor().enc_text(self.text)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        raise _codec_stub("DnsName")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """Same bounds as :meth:`Url.decode` (BaseTypes.hs:692-698)."""
+        return _decode_text_bounded(r, cls)
+
+
+def _decode_text_bounded(r: _Reader, cls: type[U]) -> U:
+    # textDecCBOR n = decCBOR >>= textSizeN n (BaseTypes.hs:645-661).
+    limit = 128 if r.version >= 9 else 64
+    t = r.decode_string()
+    if len(t.encode("utf-8")) > limit:
+        raise _decode_error(f"Text exceeds {limit} bytes")
+    return cls(t)
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -439,11 +589,17 @@ class Port:
             raise ValueError(f"Port {self.port} is not a Word16")
 
     def to_cbor(self) -> bytes:
-        raise _codec_stub("Port")
+        """``encCBOR`` of the ``Word16``."""
+        return _cbor().enc_uint(self.port)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        raise _codec_stub("Port")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``decodeWord16`` (newtype-derived ``DecCBOR``)."""
+        return cls(r.decode_word(_WORD16_MAX))
 
 
 # ---------------------------------------------------------------------------
@@ -462,11 +618,17 @@ class TxIx:
             raise ValueError(f"TxIx {self.ix} is not a Word16")
 
     def to_cbor(self) -> bytes:
-        raise _codec_stub("TxIx")
+        """``encCBOR`` of the ``Word16``."""
+        return _cbor().enc_uint(self.ix)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        raise _codec_stub("TxIx")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``decodeWord16`` (newtype-derived ``DecCBOR``)."""
+        return cls(r.decode_word(_WORD16_MAX))
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -480,11 +642,17 @@ class CertIx:
             raise ValueError(f"CertIx {self.ix} is not a Word16")
 
     def to_cbor(self) -> bytes:
-        raise _codec_stub("CertIx")
+        """``encCBOR`` of the ``Word16``."""
+        return _cbor().enc_uint(self.ix)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        raise _codec_stub("CertIx")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``decodeWord16`` (newtype-derived ``DecCBOR``)."""
+        return cls(r.decode_word(_WORD16_MAX))
 
 
 # ---------------------------------------------------------------------------
@@ -534,17 +702,31 @@ class ActiveSlotCoeff:
 
     def to_cbor(self) -> bytes:
         """``toCBOR unActiveSlotVal``."""
-        raise _codec_stub("ActiveSlotCoeff")
+        return self.val.to_cbor()
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``mkActiveSlotCoeff <$> decCBOR``."""
-        raise _codec_stub("ActiveSlotCoeff")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        return mk_active_slot_coeff(PositiveUnitInterval.decode(r))  # type: ignore[return-value]
 
 
 def mk_active_slot_coeff(v: PositiveUnitInterval) -> ActiveSlotCoeff:
-    """``mkActiveSlotCoeff`` (BaseTypes.hs:742-756)."""
-    raise NotImplementedError("mk_active_slot_coeff lands in m7.4.1-sts-basetypes")
+    """``mkActiveSlotCoeff`` (BaseTypes.hs:742-756).
+
+    ``unActiveSlotLog = floor (fpPrecision * ln' ((1 :: FixedPoint) - fromRational f))``,
+    or 0 when ``f == maxBound``. With ``FixedPoint = Fixed E34`` that is the
+    raw 34-digit fixed-point integer of ``ln' (1 - f)``.
+    """
+    from vibe.cardano.ledger import non_integral as ni
+
+    if v == PositiveUnitInterval.max_bound():
+        return ActiveSlotCoeff(v, 0)
+    one_minus_f = ni.FP_ONE - ni.fp_from_rational(v.unbound_rational())
+    return ActiveSlotCoeff(v, ni.ln_(one_minus_f))
 
 
 # ---------------------------------------------------------------------------
@@ -607,14 +789,12 @@ def compute_stability_window(k: int, asc: ActiveSlotCoeff) -> int:
     Haskell: Cardano.Ledger.Shelley.StabilityWindow.computeStabilityWindow
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/StabilityWindow.hs:14-22).
     """
-    raise NotImplementedError("compute_stability_window lands in m7.4.1-sts-basetypes")
+    return math.ceil(Fraction(3 * k) / asc.val.unbound_rational())
 
 
 def compute_randomness_stabilisation_window(k: int, asc: ActiveSlotCoeff) -> int:
     """``computeRandomnessStabilisationWindow``: ⌈4k/f⌉ (StabilityWindow.hs:28-34)."""
-    raise NotImplementedError(
-        "compute_randomness_stabilisation_window lands in m7.4.1-sts-basetypes"
-    )
+    return math.ceil(Fraction(4 * k) / asc.val.unbound_rational())
 
 
 def mk_shelley_globals(genesis: ShelleyGenesisGlobalsSource, epoch_info: object) -> Globals:
@@ -623,4 +803,18 @@ def mk_shelley_globals(genesis: ShelleyGenesisGlobalsSource, epoch_info: object)
     Haskell: Cardano.Ledger.Shelley.Genesis.mkShelleyGlobals
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:768-791).
     """
-    raise NotImplementedError("mk_shelley_globals lands in m7.4.1-sts-basetypes")
+    k = genesis.sg_security_param
+    asc = genesis.sg_active_slot_coeff
+    return Globals(
+        epoch_info=epoch_info,
+        slots_per_kes_period=genesis.sg_slots_per_kes_period,
+        stability_window=compute_stability_window(k, asc),
+        randomness_stabilisation_window=compute_randomness_stabilisation_window(k, asc),
+        security_parameter=k,
+        max_kes_evo=genesis.sg_max_kes_evolutions,
+        quorum=genesis.sg_update_quorum,
+        max_lovelace_supply=genesis.sg_max_lovelace_supply,
+        active_slot_coeff=asc,
+        network_id=genesis.sg_network_id,
+        system_start=genesis.sg_system_start,
+    )

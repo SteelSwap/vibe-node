@@ -7,9 +7,10 @@ Haskell module, under `vibe.cardano.ledger.core` (cardano-ledger-core),
 `vibe.cardano.ledger.small_steps` (small-steps) and `vibe.cardano.ledger.api`.
 
 The pages below start with the **contract modules**: the Haskell-named types
-and entry points other systems code against. Entry points that still raise
-`NotImplementedError` are filled in by the ledger module named in their
-docstring. None of them is wired into the running node yet; ledger
+and entry points other systems code against. The base types, `Coin` and their
+CBOR codecs, and the STS interpreter are implemented (m7.4.1) and pinned by
+Haskell goldens; entry points that still raise `NotImplementedError` are
+filled in by the ledger module named in their docstring. None of them is wired into the running node yet; ledger
 validation goes live only at checkpoint C2 (see the
 [rework plan](../../../development/rework-plan.md)).
 
@@ -66,6 +67,27 @@ flowchart LR
 ### Block validation API
 
 ::: vibe.cardano.ledger.eras.shelley.api.validation
+    options:
+      show_source: false
+      members_order: source
+
+### Conway protocol-version gates
+
+Every `pvMajor` branch of the Conway ledger as a named predicate, with the
+PV 9-12 table pinned in `tests/ledger/eras/test_conway_pv_gates.py`.
+
+::: vibe.cardano.ledger.eras.conway.era
+    options:
+      show_source: false
+      members_order: source
+
+### Non-integral arithmetic
+
+`exp'` and `ln'` at the ledger's 34-digit fixed point, matching the reference
+vectors shipped with the Haskell `non-integral` library on every digit.
+`mkActiveSlotCoeff` uses `ln'`.
+
+::: vibe.cardano.ledger.non_integral
     options:
       show_source: false
       members_order: source

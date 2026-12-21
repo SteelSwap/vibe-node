@@ -24,8 +24,11 @@ Mapping of the Haskell free-monad ``Rule`` onto Python:
 * ``Embed sub super`` is :meth:`STS.wrap_failed` / :meth:`STS.wrap_event` on
   the *super* rule, keyed by the sub rule's class.
 
-The interpreter is implemented by m7.4.1-sts-basetypes; in this contract PR
-the entry points are stubs.
+Failure order is Haskell's exactly: ``applyRuleInternal`` keeps failures in
+a list and *prepends* — a failing predicate prepends ``reverse errs``, a
+sub-rule prepends its failures one by one — so the returned list is newest
+first. Events are appended (oldest first). Both orders are observable on the
+wire (``ApplyTxError`` CBOR) and are ported unchanged.
 """
 
 from __future__ import annotations
@@ -386,26 +389,263 @@ class Rule(Protocol):
 
 
 # ---------------------------------------------------------------------------
-# Interpreter entry points
+# Interpreter (applyRuleInternal / applySTSInternal, Extended.hs:680-850)
 # ---------------------------------------------------------------------------
 
-_STUB = "the STS interpreter lands in m7.4.1-sts-basetypes"
+
+@dataclass(frozen=True, slots=True)
+class _Opts:
+    assertions: AssertionPolicy
+    validation: ValidationPolicy
+    events: EventPolicy
+
+
+class _RuleRunner:
+    """One ``applyRuleInternal`` run: the ``StateT ([PredicateFailure], [Event])`` state.
+
+    Haskell: Extended.hs:680-742. ``failures`` is the Haskell list (head at
+    index 0); ``events`` accumulates in emission order.
+    """
+
+    __slots__ = ("_already_failing", "_base", "_ctx", "_opts", "_sts", "events", "failures")
+
+    def __init__(
+        self,
+        sts: type[STS],
+        ctx: TRC[Any, Any, Any] | IRC[Any],
+        base: Any,
+        opts: _Opts,
+        already_failing: bool,
+    ) -> None:
+        self._sts = sts
+        self._ctx = ctx
+        self._base = base
+        self._opts = opts
+        self._already_failing = already_failing
+        self.failures: list[Any] = []
+        self.events: list[Any] = []
+
+    # isFailing (Extended.hs:697-704)
+    def _is_failing(self) -> bool:
+        return self._already_failing or bool(self.failures)
+
+    # validateIf (Extended.hs:738-742)
+    def _validate_if(self, labels: Sequence[Label]) -> bool:
+        vp = self._opts.validation
+        if isinstance(vp, ValidateAll):
+            return True
+        if isinstance(vp, ValidateNone):
+            return False
+        return vp.predicate(list(labels))
+
+    # runClause (Predicate ...) (Extended.hs:711-716)
+    def _predicate(self, errs: Callable[[], Sequence[Any]], or_else: Callable[[Any], Any]) -> None:
+        if isinstance(self._opts.validation, ValidateNone):
+            return
+        es = list(errs())
+        if es:
+            self.failures[:0] = [or_else(e) for e in reversed(es)]
+
+    # -- clauses ------------------------------------------------------------
+
+    def judgment_context(self) -> Any:
+        return self._ctx
+
+    def lift_sts(self, f: Callable[[Any], T]) -> T:
+        return f(self._base)
+
+    def check(self, cond: bool | Callable[[], bool], on_fail: Any) -> None:
+        def errs() -> list[Any]:
+            ok = cond() if callable(cond) else cond
+            return [] if ok else [on_fail]
+
+        self._predicate(errs, _identity)
+
+    def check_either(self, cond: Any, on_fail: Callable[[Any], Any]) -> None:
+        self._predicate(lambda: [] if cond is None else [cond], on_fail)
+
+    def fail_because(self, failure: Any) -> None:
+        self.check(False, failure)
+
+    def fail_on_just(self, cond: Any, on_just: Callable[[Any], Any]) -> None:
+        self._predicate(lambda: [] if cond is None else [on_just(cond)], _identity)
+
+    def fail_on_non_empty(self, cond: Sequence[Any], on_non_empty: Callable[..., Any]) -> None:
+        def errs() -> list[Any]:
+            xs = tuple(cond)
+            return [on_non_empty(xs)] if xs else []
+
+        self._predicate(errs, _identity)
+
+    def fail_on_non_empty_set(self, cond: Any, on_non_empty: Callable[..., Any]) -> None:
+        def errs() -> list[Any]:
+            xs = frozenset(cond)
+            return [on_non_empty(xs)] if xs else []
+
+        self._predicate(errs, _identity)
+
+    def fail_on_non_empty_map(
+        self, cond: Mapping[Any, Any], on_non_empty: Callable[..., Any]
+    ) -> None:
+        self._predicate(lambda: [on_non_empty(cond)] if cond else [], _identity)
+
+    def validate(self, failures: Sequence[Any]) -> None:
+        self._predicate(lambda: failures, _identity)
+
+    def validate_trans(self, t: Callable[[Any], Any], errors: Sequence[Any]) -> None:
+        self._predicate(lambda: errors, t)
+
+    def validate_trans_labeled(
+        self, t: Callable[[Any], Any], labels: Sequence[Label], errors: Sequence[Any]
+    ) -> None:
+        self.labeled(labels, lambda: self.validate_trans(t, errors))
+
+    def labeled(self, labels: Sequence[Label], subrule: Callable[[], None]) -> None:
+        if not labels:
+            raise ValueError("labels is a NonEmpty Label list")
+        if self._validate_if(labels):
+            subrule()
+
+    def labeled_pred(self, labels: Sequence[Label], cond: bool, on_fail: Any) -> None:
+        self.labeled(labels, lambda: self.check(cond, on_fail))
+
+    def labeled_pred_e(
+        self, labels: Sequence[Label], cond: Any, on_fail: Callable[[Any], Any]
+    ) -> None:
+        self.labeled(labels, lambda: self.check_either(cond, on_fail))
+
+    def if_failure_free(self, if_free: Callable[[], T], if_failing: Callable[[], T]) -> T:
+        return if_failing() if self._is_failing() else if_free()
+
+    def when_failure_free(self, action: Callable[[], None]) -> None:
+        self.if_failure_free(action, lambda: None)
+
+    def when_failure_free_default(self, default: T, action: Callable[[], T]) -> T:
+        return self.if_failure_free(action, lambda: default)
+
+    # runClause (SubTrans ...) (Extended.hs:721-731)
+    def trans(self, sub: type[STS], ctx: TRC[Any, Any, Any] | IRC[Any]) -> Any:
+        failing_now = self._is_failing()
+        state, sub_failures, sub_events = _apply_sts_internal(
+            sub, ctx, self._base, self._opts, failing_now
+        )
+        for f in sub_failures:
+            self.failures.insert(0, self._sts.wrap_failed(sub, f))
+        if self._opts.events is EventPolicy.EVENT_POLICY_RETURN:
+            self.events.extend(self._sts.wrap_event(sub, e) for e in sub_events)
+        return state
+
+    # runClause (Writer ...) (Extended.hs:732-734)
+    def tell_event(self, event: Any) -> None:
+        self.tell_events([event])
+
+    def tell_events(self, events: Sequence[Any]) -> None:
+        if self._opts.events is EventPolicy.EVENT_POLICY_RETURN:
+            self.events.extend(events)
+
+
+def _identity(x: Any) -> Any:
+    return x
+
+
+def _apply_rule_internal(
+    sts: type[STS],
+    ctx: TRC[Any, Any, Any] | IRC[Any],
+    rule: Callable[[Rule], T],
+    base: Any,
+    opts: _Opts,
+    already_failing: bool,
+) -> tuple[T, tuple[Any, ...], tuple[Any, ...]]:
+    runner = _RuleRunner(sts, ctx, base, opts, already_failing)
+    result = rule(runner)  # type: ignore[arg-type]
+    return result, tuple(runner.failures), tuple(runner.events)
+
+
+def _assert_pre(ap: AssertionPolicy) -> bool:
+    return ap in (AssertionPolicy.ASSERTIONS_ALL, AssertionPolicy.ASSERTIONS_PRE)
+
+
+def _assert_post(ap: AssertionPolicy) -> bool:
+    return ap in (AssertionPolicy.ASSERTIONS_ALL, AssertionPolicy.ASSERTIONS_POST)
+
+
+def _success_or_first_failure(
+    results: Sequence[tuple[Any, tuple[Any, ...], tuple[Any, ...]]],
+) -> tuple[Any, tuple[Any, ...], tuple[Any, ...]]:
+    # successOrFirstFailure (Extended.hs:756-770): the first rule without
+    # failures wins; otherwise the first rule's state with every rule's failures.
+    for state, failures, events in results:
+        if not failures:
+            return state, (), events
+    if not results:
+        raise RuntimeError("applySTSInternal was called with an empty set of rules")
+    first_state, _, first_events = results[0]
+    all_failures = tuple(f for _, fs, _ in results for f in fs)
+    return first_state, all_failures, first_events
+
+
+def _apply_sts_internal(
+    sts: type[STS],
+    ctx: TRC[Any, Any, Any] | IRC[Any],
+    base: Any,
+    opts: _Opts,
+    already_failing: bool,
+) -> tuple[Any, tuple[Any, ...], tuple[Any, ...]]:
+    """``applySTSInternal`` (Extended.hs:744-850) with ``goRule``/``goSTS`` of ``applySTSOpts``."""
+    if isinstance(ctx, IRC):
+        results = [
+            _apply_rule_internal(sts, ctx, r, base, opts, already_failing)
+            for r in sts.initial_rules()
+        ]
+        return _success_or_first_failure(results)
+
+    if _assert_pre(opts.assertions):
+        for a in sts.assertions:
+            if isinstance(a, PreCondition) and not a.condition(ctx):
+                raise AssertionException(AssertionViolation(sts.name, a.message, ctx, None))
+    results = [
+        _apply_rule_internal(sts, ctx, r, base, opts, already_failing)
+        for r in sts.transition_rules()
+    ]
+    out = _success_or_first_failure(results)
+    if _assert_post(opts.assertions) and not out[1]:
+        for a in sts.assertions:
+            if isinstance(a, PostCondition) and not a.condition(ctx, out[0]):
+                raise AssertionException(AssertionViolation(sts.name, a.message, ctx, out[0]))
+    return out
+
+
+def _opts(opts: ApplySTSOpts) -> _Opts:
+    return _Opts(opts.aso_assertions, opts.aso_validation, opts.aso_events)
+
+
+# ---------------------------------------------------------------------------
+# Interpreter entry points
+# ---------------------------------------------------------------------------
 
 
 def apply_sts_opts(
     sts: type[STS], opts: ApplySTSOpts, ctx: TRC[Any, Any, Any] | IRC[Any], base: Any = None
 ) -> Any:
     """``applySTSOpts``: ``(state, failures)``, or ``((state, failures), events)``
-    under ``EVENT_POLICY_RETURN`` (Extended.hs:586-602).
+    under ``EVENT_POLICY_RETURN`` (Extended.hs:588-602).
+
+    Raises :class:`AssertionException` on a violated assertion.
     """
-    raise NotImplementedError(_STUB)
+    state, failures, events = _apply_sts_internal(sts, ctx, base, _opts(opts), False)
+    if opts.aso_events is EventPolicy.EVENT_POLICY_RETURN:
+        return (state, failures), events
+    return state, failures
 
 
 def apply_sts_opts_result(
     sts: type[STS], opts: ApplySTSOpts, ctx: TRC[Any, Any, Any] | IRC[Any], base: Any = None
 ) -> STSResult[Any]:
-    """``applySTSOptsResult`` (Extended.hs:561-584)."""
-    raise NotImplementedError(_STUB)
+    """``applySTSOptsResult`` (Extended.hs:561-586)."""
+    state, failures, events = _apply_sts_internal(sts, ctx, base, _opts(opts), False)
+    if opts.aso_events is EventPolicy.EVENT_POLICY_DISCARD:
+        events = ()
+    return STSResult(state, failures, events)
 
 
 def apply_sts_opts_either(
@@ -414,24 +654,36 @@ def apply_sts_opts_either(
     """``applySTSOptsEither``: :class:`STSFailures` (``Left``) or the state,
     or ``(state, events)`` under ``EVENT_POLICY_RETURN`` (Extended.hs:604-620).
     """
-    raise NotImplementedError(_STUB)
+    state, failures, events = _apply_sts_internal(sts, ctx, base, _opts(opts), False)
+    if failures:
+        return STSFailures(failures)
+    if opts.aso_events is EventPolicy.EVENT_POLICY_RETURN:
+        return state, events
+    return state
 
 
 def apply_sts(sts: type[STS], ctx: TRC[Any, Any, Any] | IRC[Any], base: Any = None) -> Any:
     """``applySTS``: ``applySTSOptsEither`` with ``ValidateAll``, events discarded (Extended.hs:622-634)."""
-    raise NotImplementedError(_STUB)
+    opts = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, VALIDATE_ALL, EventPolicy.EVENT_POLICY_DISCARD)
+    return apply_sts_opts_either(sts, opts, ctx, base)
 
 
 def reapply_sts(sts: type[STS], ctx: TRC[Any, Any, Any] | IRC[Any], base: Any = None) -> Any:
-    """``reapplySTS``: ``ValidateNone``, assertions off; returns the state (Extended.hs:644-661)."""
-    raise NotImplementedError(_STUB)
+    """``reapplySTS``: ``ValidateNone``, assertions off; returns the state (Extended.hs:649-661)."""
+    opts = ApplySTSOpts(
+        AssertionPolicy.ASSERTIONS_OFF, VALIDATE_NONE, EventPolicy.EVENT_POLICY_DISCARD
+    )
+    return apply_sts_opts(sts, opts, ctx, base)[0]
 
 
 def apply_sts_indifferently(
     sts: type[STS], ctx: TRC[Any, Any, Any] | IRC[Any], base: Any = None
 ) -> tuple[Any, tuple[Any, ...]]:
     """``applySTSIndifferently``: state and failures, all assertions on (Extended.hs:663-674)."""
-    raise NotImplementedError(_STUB)
+    opts = ApplySTSOpts(
+        AssertionPolicy.ASSERTIONS_ALL, VALIDATE_ALL, EventPolicy.EVENT_POLICY_DISCARD
+    )
+    return apply_sts_opts(sts, opts, ctx, base)
 
 
 def run_rule(
@@ -440,5 +692,9 @@ def run_rule(
     rule: Callable[[Rule], T],
     base: Any = None,
 ) -> tuple[T, tuple[Any, ...]]:
-    """``runRule``: run one rule under ``ValidateAll``, events discarded (Extended.hs:894-910)."""
-    raise NotImplementedError(_STUB)
+    """``runRule``: run one rule under ``ValidateAll``, events discarded,
+    assertions off in sub-rules (Extended.hs:898-910).
+    """
+    opts = _Opts(AssertionPolicy.ASSERTIONS_OFF, VALIDATE_ALL, EventPolicy.EVENT_POLICY_DISCARD)
+    result, failures, _ = _apply_rule_internal(sts, ctx, rule, base, opts, False)
+    return result, failures
