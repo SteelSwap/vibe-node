@@ -253,7 +253,7 @@ uv run pytest -m "not slow"
 
 # By keyword / node id
 uv run pytest -k vrf
-uv run pytest packages/vibe-cardano/tests/consensus/test_header_validation.py::TestSlotCheck::test_valid_increasing_slot
+uv run pytest "packages/vibe-cardano/tests/consensus/test_praos_contracts.py::test_record_fields_match_haskell[PraosState]"
 ```
 
 ## Plugins
