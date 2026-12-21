@@ -126,6 +126,6 @@ node's own cabal build plan) and answers one question for the tests: *does
 Haskell accept these bytes, and which hash does it compute from them?* Before
 it existed, that question was answered by pycardano or by our own decoders,
 which is exactly the evidence the challenge cannot accept, because the pass
-mark is agreement with the Haskell node. It builds as a Docker image (one to
-three hours cold, cached afterwards) and talks JSON lines on stdin/stdout; see
+mark is agreement with the Haskell node. It builds as a Docker image (about half
+an hour cold, cached afterwards) and talks JSON lines on stdin/stdout; see
 [the testing guide](../reference/testing.md#ledger-oracle-haskell-1124-libraries).

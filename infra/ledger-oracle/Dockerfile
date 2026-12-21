@@ -116,7 +116,7 @@ RUN cabal update
 # database stays valid). -j4: the Docker VM this was sized for has 8 GB of
 # RAM, and more parallel GHCs run out of memory on the ledger packages.
 RUN --mount=type=cache,id=ledger-oracle-cabal-store,target=/root/.cabal/store \
-    cabal build exe:ledger-oracle --only-dependencies -j4 \
+    cabal build lib:ledger-oracle --only-dependencies -j4 \
     && cp -a /root/.cabal/store /root/.cabal/store.snapshot
 RUN rmdir /root/.cabal/store 2>/dev/null || rm -rf /root/.cabal/store; \
     mv /root/.cabal/store.snapshot /root/.cabal/store

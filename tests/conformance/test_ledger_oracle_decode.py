@@ -195,10 +195,23 @@ def test_header_hash_golden_shelley_based_is_a_dummy(era: str) -> None:
 
 @pytest.mark.parametrize("path", _goldens(N2N, "GenTx"), ids=lambda p: p.name)
 def test_gentx_golden_txid_matches_gentxid(oracle: SubprocessLedgerOracle, path: Path) -> None:
-    """``txId`` of every GenTx golden equals the matching GenTxId golden (N2N and N2C)."""
+    """``txId`` of every GenTx golden equals the matching GenTxId golden (N2N and N2C).
+
+    Byron is the exception: its example ``GenTx`` carries a fixed tx id,
+    ``ByronTx CC.exampleTxId ...`` (Byron/Examples.hs:262-266), and
+    ``exampleTxId = exampleHashTx = serializeCborHash "golden"``
+    (cardano-ledger byron testlib Test/Cardano/Chain/UTxO/Example.hs:78-79,147-148),
+    so ``GenTxId_Byron`` is not the hash of ``GenTx_Byron``. Decoding recomputes
+    the id from the bytes, so only the Shelley-based eras can match.
+    """
     answer = oracle.decode_detailed("gentx", path.read_bytes())
     assert answer.ok, answer.error
     assert answer.era_index == ERA_INDEX[_suffix(path)]
+    if _suffix(path) == "Byron":
+        dummy = hashlib.blake2b(bytes.fromhex("66676f6c64656e"), digest_size=32).digest()
+        assert _cbor_hash32((N2N / "GenTxId_Byron").read_bytes()) == dummy
+        assert answer.hash != dummy
+        return
     for directory in (N2N, N2C):
         txid_golden = directory / path.name.replace("GenTx_", "GenTxId_", 1)
         assert answer.hash == _cbor_hash32(txid_golden.read_bytes()), txid_golden
@@ -297,9 +310,25 @@ def _header_variants() -> dict[str, bytes]:
     }
 
 
-# Observed with the 11.2.4 oracle: see the PR for the run. Keys are (variant,
-# protocol major version); True means Haskell accepts.
-HEADER_LENGTH_VERDICTS: dict[tuple[str, int], bool] = {}
+# Haskell 11.2.4's verdicts (ledger oracle run, 2026-12-21), keyed by (variant,
+# decoder major version); True means accepted. Below version 12 the ``RecD``
+# coder counts the fields it consumed against the definite list length, so a
+# wrong length fails ("Size mismatch when decoding Record RecD") and an
+# indefinite-length list fails too ("Excess terms in array"). From version 12
+# ``decodeRecordNamed`` still rejects a wrong length but accepts
+# indefinite-length lists. The node decodes Conway headers at
+# ``eraProtVerLow @ConwayEra`` = 9 (``eraDecoder``), so on the Conway chain
+# every one of these variants is rejected.
+HEADER_LENGTH_VERDICTS: dict[tuple[str, int], bool] = {
+    **{
+        (v, pv): False
+        for v in ("body-11-fields", "body-9-fields", "header-3-fields")
+        for pv in (9, 10, 11, 12)
+    },
+    **{(v, pv): False for v in ("body-indefinite", "header-indefinite") for pv in (9, 10, 11)},
+    ("body-indefinite", 12): True,
+    ("header-indefinite", 12): True,
+}
 
 
 @pytest.mark.parametrize("major", [9, 10, 11, 12])

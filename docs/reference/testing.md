@@ -288,7 +288,7 @@ the ledger types and the hard-fork-combinator disk and node-to-node codecs of
 | Live node | cardano-node 11.2.4 on the devnet | the devnet | no (`oracle`, `devnet`) |
 
 ```bash
-docker build -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle   # 1-3 h cold
+docker build -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle   # ~30 min cold
 uv run pytest tests/conformance/test_ledger_oracle_decode.py -q -p no:cacheprovider
 ```
 

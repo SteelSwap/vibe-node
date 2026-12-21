@@ -74,7 +74,6 @@ import Cardano.Ledger.Block (Block (..))
 import Cardano.Ledger.Conway (ConwayEra)
 import Cardano.Ledger.Core (
   EraBlockBody,
-  EraTx,
   Tx,
   TxAuxData,
   TxBody,
@@ -94,12 +93,11 @@ import Cardano.Ledger.TxIn (TxId (..))
 import Cardano.Protocol.Crypto (StandardCrypto)
 import qualified Cardano.Protocol.Praos.BlockHeader as Praos
 import qualified Cardano.Protocol.TPraos.BlockHeader as TPraos
-import qualified Codec.CBOR.Read as CBOR
-import Data.Bifunctor (first)
+import qualified Codec.CBOR.Decoding as CBOR (Decoder)
+import qualified Codec.CBOR.Read as CBOR (deserialiseFromBytes)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BSL
 import qualified Data.ByteString.Short as SBS
-import Data.SOP.Strict (index_NS)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Typeable (Typeable)
@@ -111,20 +109,31 @@ import Ouroboros.Consensus.Cardano.Block (
   CardanoGenTx,
   CardanoHeader,
   CodecConfig (CardanoCodecConfig),
+  pattern GenTxAllegra,
+  pattern GenTxAlonzo,
+  pattern GenTxBabbage,
+  pattern GenTxByron,
+  pattern GenTxConway,
+  pattern GenTxDijkstra,
+  pattern GenTxMary,
+  pattern GenTxShelley,
  )
 import Ouroboros.Consensus.Cardano.Node (pattern CardanoNodeToNodeVersion2)
 import Ouroboros.Consensus.HardFork.Combinator (
-  GenTx (HardForkGenTx),
   HardForkBlock (HardForkBlock),
   Header (HardForkHeader),
   OneEraBlock (..),
-  OneEraGenTx (..),
   OneEraHash (..),
   OneEraHeader (..),
+ )
+import Ouroboros.Consensus.HardFork.Combinator.Abstract.SingleEraBlock (
+  eraIndexFromNS,
+  eraIndexToInt,
  )
 import Ouroboros.Consensus.Ledger.SupportsMempool (ConvertRawTxId (toRawTxIdHash), txId)
 import Ouroboros.Consensus.Node.Serialisation (decodeNodeToNode)
 import Ouroboros.Consensus.Shelley.Ledger (CodecConfig (ShelleyCodecConfig))
+import Ouroboros.Consensus.Shelley.Ledger.SupportsProtocol ()
 import Ouroboros.Consensus.Storage.Serialisation (decodeDisk)
 
 -- | What to decode. The names are the wire names of the JSON RPC.
@@ -304,7 +313,11 @@ decodeLedger (SomeEra (proto :: HeaderProtocol) (mHashTx :: Maybe (Tx TopTx era 
   chooseVersion :: Either Text Version
   chooseVersion = case reqProtocolVersion req of
     Nothing -> Right low
-    Just (major, _minor) -> first T.pack (mkVersion major)
+    Just (major, _minor) ->
+      maybe
+        (Left ("unsupported protocol version " <> T.pack (show major) <> " (ledger decoders know 0..13)"))
+        Right
+        (mkVersion major)
 
   withVersion v r = r {resDecoderVersion = Just (getVersion64 v)}
 
@@ -369,13 +382,13 @@ decodeConsensus req = case reqKind req of
       Left e -> failed e
       Right (hdr :: CardanoHeader StandardCrypto) ->
         let HardForkHeader (OneEraHeader ns) = hdr
-         in ok (oneEraHash (headerHash hdr)) "header hash" (index_NS ns)
+         in ok (oneEraHash (headerHash hdr)) "header hash" (eraIndexToInt (eraIndexFromNS ns))
   KGenTx ->
     case fullPlain (decodeNodeToNode ccfg CardanoNodeToNodeVersion2) of
       Left e -> failed e
       Right (gtx :: CardanoGenTx StandardCrypto) ->
-        let HardForkGenTx (OneEraGenTx ns) = gtx
-         in ok (SBS.fromShort (toRawTxIdHash (txId gtx))) "GenTxId (txid)" (index_NS ns)
+        let (idx, raw) = genTxIdRaw gtx
+         in ok (SBS.fromShort raw) "GenTxId (txid)" idx
   _ -> failed "not a consensus kind"
  where
   ccfg = codecConfig (reqByronEpochSlots req)
@@ -391,9 +404,23 @@ decodeConsensus req = case reqKind req of
   blockResult :: CardanoBlock StandardCrypto -> DecodeResult
   blockResult blk =
     let HardForkBlock (OneEraBlock ns) = blk
-     in ok (oneEraHash (blockHash blk)) "block header hash" (index_NS ns)
+     in ok (oneEraHash (blockHash blk)) "block header hash" (eraIndexToInt (eraIndexFromNS ns))
 
   ok h hk idx = DecodeResult True (Just h) (Just hk) Nothing Nothing Nothing (Just idx) []
 
   oneEraHash :: OneEraHash xs -> BS.ByteString
   oneEraHash = SBS.fromShort . getOneEraHash
+
+-- | Era index and raw tx id bytes of a Cardano 'GenTx'. The hard-fork
+-- combinator has no 'ConvertRawTxId' instance of its own, so dispatch to the
+-- per-era instances (Shelley/Ledger/Mempool.hs:258, Byron/Ledger/Mempool.hs:218).
+genTxIdRaw :: CardanoGenTx StandardCrypto -> (Int, SBS.ShortByteString)
+genTxIdRaw = \case
+  GenTxByron g -> (0, toRawTxIdHash (txId g))
+  GenTxShelley g -> (1, toRawTxIdHash (txId g))
+  GenTxAllegra g -> (2, toRawTxIdHash (txId g))
+  GenTxMary g -> (3, toRawTxIdHash (txId g))
+  GenTxAlonzo g -> (4, toRawTxIdHash (txId g))
+  GenTxBabbage g -> (5, toRawTxIdHash (txId g))
+  GenTxConway g -> (6, toRawTxIdHash (txId g))
+  GenTxDijkstra g -> (7, toRawTxIdHash (txId g))
