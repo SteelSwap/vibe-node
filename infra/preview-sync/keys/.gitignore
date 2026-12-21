@@ -1,11 +1,6 @@
-# Pool operator keys — NEVER commit to git
-*.skey
-*.vkey
-*.cert
-*.counter
-*.addr
-*.json
-*.raw
-*.signed
-*.cbor
-*.hex
+# Pool operator keys — NEVER commit to git.
+# Patterns are deliberately broad: backups and rotated copies
+# (*.old, *.bak, *.pre-*-bak, ...) are just as secret as the live files.
+*
+!.gitignore
+!README.md

@@ -124,7 +124,8 @@ class HeaderValidationParams:
     max_kes_evo: int = 62
     slots_per_kes_period: int = 129600
     kes_depth: int = 6
-    max_major_protocol_version: int = 10
+    # VNODE-419: bumped to 11 for PV11 (van Rossem) on Preview 2026-05-08.
+    max_major_protocol_version: int = 11
 
 
 # ---------------------------------------------------------------------------

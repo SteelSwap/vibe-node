@@ -195,16 +195,17 @@ def kes_keygen(depth: int) -> KesSecretKey:
 def kes_keygen_from_seed(seed: bytes, depth: int) -> KesSecretKey:
     """Generate a deterministic KES key tree from a 32-byte seed.
 
-    Uses Blake2b-256 to derive child seeds at each level, matching the
-    Haskell node's approach of deterministic key derivation from a seed.
-
     At depth 0: the seed is used directly as the Ed25519 private key.
-    At depth d: the seed is split into left_seed and right_seed via
-    Blake2b-256 with domain-separated personalization bytes.
+    At depth d: child seeds are derived via Haskell-compatible expandSeed —
+    ``left_seed = Blake2b-256(0x01 || seed)`` and
+    ``right_seed = Blake2b-256(0x02 || seed)``. The domain byte is a
+    one-byte prefix on the seed, NOT a Blake2b personalization parameter
+    (VNODE-417 — using personalization produced internally-consistent but
+    Haskell-incompatible subtrees and rejected every signature whose path
+    descended through a reconstructed sibling).
 
-    Haskell ref: ``genKeyKES`` in ``Cardano.Crypto.KES.Sum`` uses
-        ``Seed`` from ``cardano-crypto-class`` which provides deterministic
-        key generation from an initial seed.
+    Haskell ref: ``Cardano.Crypto.KES.Sum.expandSeed`` built on
+        ``Cardano.Crypto.Libsodium.Hash.expandHashWith`` (cardano-base).
 
     Args:
         seed: 32-byte seed.
@@ -224,14 +225,12 @@ def kes_keygen_from_seed(seed: bytes, depth: int) -> KesSecretKey:
         vk = _ed25519_vk_bytes(sk)
         return KesSecretKey(depth=0, ed25519_sk=sk, ed25519_vk=vk)
 
-    # Derive left and right seeds deterministically via Blake2b-256
-    # with domain separation (personalization bytes).
-    left_seed = hashlib.blake2b(
-        seed, digest_size=HASH_SIZE, person=b"KES-L\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-    ).digest()
-    right_seed = hashlib.blake2b(
-        seed, digest_size=HASH_SIZE, person=b"KES-R\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-    ).digest()
+    # Derive left and right child seeds via Haskell-compatible expandSeed:
+    # Cardano.Crypto.Libsodium.Hash.expandHashWith prepends 0x01 (left) or
+    # 0x02 (right) to the seed then hashes with the configured digest
+    # (Blake2b-256 for SumKES on mainnet). VNODE-417.
+    left_seed = hashlib.blake2b(b"\x01" + seed, digest_size=HASH_SIZE).digest()
+    right_seed = hashlib.blake2b(b"\x02" + seed, digest_size=HASH_SIZE).digest()
 
     left = kes_keygen_from_seed(left_seed, depth - 1)
     right = kes_keygen_from_seed(right_seed, depth - 1)

@@ -108,6 +108,7 @@ PROTOCOL_VERSION_ERA: Final[dict[int, Era]] = {
     8: Era.BABBAGE,  # Babbage intra-era update
     9: Era.CONWAY,  # Babbage -> Conway (governance)
     10: Era.CONWAY,  # Conway intra-era update
+    11: Era.CONWAY,  # VNODE-419: van Rossem intra-Conway update (Preview 2026-05-08)
 }
 
 #: Minimum major protocol version that triggers each era.

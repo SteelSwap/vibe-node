@@ -173,7 +173,7 @@ def _git_grep(term: str, repo_path: Path, max_results: int = 5) -> list[str]:
             stdout = result.stdout.decode("utf-8", errors="replace")
             for line in stdout.strip().splitlines()[:max_results]:
                 results.append(line[:500])  # Truncate long lines
-    except (subprocess.TimeoutExpired, OSError):
+    except subprocess.TimeoutExpired, OSError:
         pass
     return results
 
@@ -186,7 +186,7 @@ def _read_file_section(file_path: Path, center_line: int, context: int = 30) -> 
         end = min(len(lines), center_line + context)
         numbered = [f"{i + 1:>4} | {lines[i]}" for i in range(start, end)]
         return "\n".join(numbered)
-    except (OSError, UnicodeDecodeError):
+    except OSError, UnicodeDecodeError:
         return ""
 
 
@@ -206,7 +206,7 @@ def _find_callers(function_name: str, repo_path: Path, max_results: int = 10) ->
                 # Skip the definition itself — we want callers
                 if f"= {function_name}" not in line and ":: " not in line:
                     results.append(line[:500])
-    except (subprocess.TimeoutExpired, OSError):
+    except subprocess.TimeoutExpired, OSError:
         pass
     return results
 
@@ -302,9 +302,7 @@ SUBSYSTEM_ENTRY_POINTS: dict[str, list[str]] = {
 }
 
 
-def _deep_dive_search(
-    subsystem: str, gap_delta: str, gap_spec_says: str
-) -> dict[str, list[str]]:
+def _deep_dive_search(subsystem: str, gap_delta: str, gap_spec_says: str) -> dict[str, list[str]]:
     """Deep-dive search for a gap that keyword search missed.
 
     Instead of grepping for keywords from the gap description, trace
@@ -374,7 +372,7 @@ def _deep_dive_search(
                         section = _read_file_section(file_path, line_num, context=15)
                         if section:
                             repo_results.append(f"[CONTEXT] {parts[0]}:{parts[1]}\n{section}")
-                    except (ValueError, OSError):
+                    except ValueError, OSError:
                         pass
 
         if repo_results:

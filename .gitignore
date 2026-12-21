@@ -14,3 +14,9 @@ snapshots/
 .private/
 .claude/worktrees/
 .hypothesis/
+
+# Runtime artifacts from preview-sync and other infra runs
+infra/preview-sync/results/
+infra/devnet/data/
+infra/**/db/
+infra/**/logs/

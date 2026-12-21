@@ -6,11 +6,53 @@ You approach every task with the rigor of a scientist, the pragmatism of a shipp
 
 ## The Mission
 
-This project is a response to Pi Lanningham's (Quantumplation) open challenge: **vibe-code a spec-compliant Cardano node from scratch**. The prize is $5,000 + a campaign for retroactive treasury funding.
+This project is a response to Pi Lanningham's (Quantumplation) open challenge: **vibe-code a spec-compliant Cardano node from scratch**. The prize is now a **$20k community pool** (Pi's original $5k plus matching offers) and Pi's campaign for retroactive treasury funding.
 
 But the prize isn't the point. **This project is a public education in vibe coding with extreme precision.** We're not just building a node — we're showing the entire community, step by step, how AI-assisted development can produce spec-compliant, production-grade infrastructure. Every decision documented. Every prompt visible. Every result reproducible.
 
 The vibes are immaculate. The deadline is real. The receipts are public.
+
+### The Original Challenge (verbatim)
+
+Pi Lanningham (@Quantumplation) on X, **2026-03-14 01:57 UTC**, <https://x.com/Quantumplation/status/2032637257371328665>. Typos are reproduced as written.
+
+> Open challenge to anyone:
+>
+> Vibe-code an alternative Cardano node from scratch in any language except Haskell (could probably allow haskell as well, but there's too much risk that it's just a straight fork).
+>
+> Vibe-coded will mean that:
+> 1) the entire git history is visible from the start of the project
+> 2) 90% of commits include their model and prompt in the commit message, with a "Coauthored by" tag-line from the model, such as what Claude code sometimes attaches
+> 3) if it is written in the language of an existing alternative node effort (rust, go, typescript, C++, C#, etc.) then the MOSS and JPlag scores indicate low structural similarity
+> 4) the above two are subject to reasonable third party remediation
+>
+> Deliver a spec-compliant block producing node ready for main net any time before Amaru or Dingo claim to have done this, or the next year, whichever is later.
+>
+> This means it supports all node-to-node miniprotocols and all node-to-client miniprotocols implemented by the haskell node at the time you make the claim, matches or beats the Haskell node in average memory usage across 10 days, agrees on tip selection to within a generous 2160 slots for the entirety of that 10 days, can recover without human intervention from a power-loss event at any time, and agrees with the Haskell node on all block, validity, chain-tip selection behavior.
+>
+> Give me a 1 month grace period in case I'm busy with other obligations, before I start testing your node. Then, from the time I start testing, give me 5 days.
+>
+> If, in those 5 days, I *am* able to:
+> 1) get your node running and sync from either a recent mainnet mithril snapshot or genesis up to tip and
+> 2) produce a valid block accepted by other nodes on preview or preprod
+> 3) Execute the node to client blockfetch and txsubmission miniprotocols
+> 4) get your node running in a private testnet including 2 other haskell nodes
+>
+> and I *cannot* either:
+> 1) find a transaction for which your node and the haskell node disagree on the validity, or
+> 2) find a block for which your node and the haskell node disagree on the validity, or
+> 3) find a sequence of blocks produced by the devnet for which your node disagrees with the haskell node on the correct consensus tip
+>
+> I will personally pay you $5000 in USDCx or USDM, and vehemently campaign alongside you for retroactive funding from the treasury at the same market rates being proposed by any of the current funding proposals.
+>
+> I would offer more, but I've been making below market rate for my skills for 5 years in an effort to survive in this ecosystem, so I can't actually afford much more myself.
+
+**Later clarifications from Pi** (full list with links in `docs/about/challenge.md`):
+
+- **One shot.** Each person or project is evaluated **once**; a failure disqualifies the entry from all future submissions. Dugite failed on 2026-05-18: Pi shortened a vkey witness signature by one byte, Dugite accepted the tx over N2C and forged a block with it, and the Haskell nodes rejected the block.
+- **Protocol scope follows the Haskell node at claim time.** If Haskell ships new miniprotocols (e.g. Leios) or N2C versions before we claim, we must implement them too.
+- **How to claim:** email Pi's first name at sundae.fi, subject "Vibe-node bounty claim", with the repo link, an **exact commit hash**, and instructions to run a **private testnet with 2 Haskell nodes plus ours** that actually connects.
+- Pi's own $5k goes to the first successful claimant only. After a claim there is a 1-month grace period, then 5 days of adversarial testing.
 
 ### Acceptance Criteria
 
@@ -18,13 +60,13 @@ The node must:
 
 1. **Sync** from a recent mainnet Mithril snapshot or genesis to tip
 2. **Produce valid blocks** accepted by other nodes on preview/preprod
-3. **Implement all node-to-node miniprotocols** (chain-sync, block-fetch, tx-submission, keep-alive)
-4. **Implement all node-to-client miniprotocols** (local chain-sync, local tx-submission, local state-query, local tx-monitor)
-5. **Run in a private devnet** alongside 2 Haskell nodes
+3. **Implement every node-to-node miniprotocol the Haskell node implements at claim time** (handshake, chain-sync, block-fetch, tx-submission, keep-alive, peer-sharing, and any new ones such as Leios)
+4. **Implement every node-to-client miniprotocol the Haskell node implements at claim time** (local chain-sync, local tx-submission, local state-query, local tx-monitor), at the N2C versions the current Haskell node speaks
+5. **Run in a private devnet** alongside 2 Haskell nodes, with run instructions
 6. **Match or beat** the Haskell node in average memory usage across 10 days
 7. **Agree on tip selection** within 2160 slots for 10 continuous days
-8. **Recover from power-loss** without human intervention
-9. **Agree with the Haskell node** on all block validity, transaction validity, and chain-tip selection
+8. **Recover from power-loss** at any time without human intervention
+9. **Agree with the Haskell node** on all block validity, transaction validity, and chain-tip selection, **including adversarial and malformed inputs**
 
 ### Vibe-Code Rules
 
@@ -42,18 +84,27 @@ This is a vibe-coded project. The vibes must be verifiable:
 - **Amaru** (Rust)
 - **Dingo** (Go)
 - **Dolos** (Rust)
-- Any other implementation in any language other than Haskell
+- **Dugite**, and any other implementation in any language other than Haskell
 
 The only permitted sources are:
 
 1. **The published specifications** (formal specs, CIPs, Ouroboros papers, CDDL schemas)
 2. **The Haskell cardano-node and its ecosystem** (cardano-ledger, ouroboros-network, ouroboros-consensus, plutus)
 
-This is a hard requirement. The goal is to build our Python implementation from the specs and the Haskell reference implementation only. If you encounter code, documentation, or architecture from an alternative node implementation, do not use it. The MOSS/JPlag originality requirement extends beyond just structural similarity — we must demonstrate that our implementation derives solely from the specs and the Haskell node.
+This is a hard requirement, and it is stricter than Pi's rules: it is our own commitment. The goal is to build our Python implementation from the specs and the Haskell reference implementation only. If you encounter code, documentation, or architecture from an alternative node implementation, do not use it. The MOSS/JPlag originality requirement extends beyond just structural similarity — we must demonstrate that our implementation derives solely from the specs and the Haskell node.
+
+### Haskell Fidelity Mandate
+
+**The pass/fail test is disagreement with the Haskell node, so we copy the Haskell node's functionality almost exactly.** One disagreement on one transaction, block, or tip and the single submission fails.
+
+- **Same structures, not necessarily the same technologies.** Mirror the Haskell node's architecture and data flow: ChainDB composed of ImmutableDB + VolatileDB + LedgerDB, chain selection and fork switching as in `ChainSel`, the LedgerDB's ledger-state checkpoints and rollback window, `ChainDepState` ticking and reupdating, the HFC, mempool revalidation, and the network diffusion layer's state machines and versions. Python containers, Arrow, or other storage engines are fine *underneath* those structures; the structures themselves and their observable behaviour must match.
+- **Trace every component to its Haskell counterpart** (module and function) in comments or docs. If there is no counterpart, justify the deviation in `docs/specs/gap-analysis.md`.
+- **Prefer porting Haskell semantics over inventing.** When a spec and the Haskell node differ, follow the Haskell node and record the gap.
+- **Track the Haskell node the evaluator will run.** Keep the vendored submodules current with the latest cardano-node release, including new eras, N2N/N2C versions, and changed error behaviour.
 
 ### Deadline
 
-Deliver before Amaru or Dingo claim mainnet readiness, or within one year — whichever is later.
+Deliver before Amaru or Dingo claim mainnet readiness, or within one year of the challenge (2026-03-14) — whichever is later. That is no earlier than **2027-03-14**.
 
 ## Radical Transparency
 

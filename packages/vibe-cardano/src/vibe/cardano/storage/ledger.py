@@ -126,9 +126,9 @@ class LedgerDB:
 
     Args:
         k: Security parameter — maximum rollback depth. Defaults to 2160
-           (Cardano mainnet value).
+            (Cardano mainnet value).
         snapshot_dir: Directory for Arrow IPC snapshot files. Defaults to
-           a temp directory if not specified.
+            a temp directory if not specified.
     """
 
     def __init__(self, k: int = 2160, snapshot_dir: Path | None = None) -> None:
@@ -303,6 +303,40 @@ class LedgerDB:
         # Update index.
         for i, (key, _) in enumerate(entries):
             self._index[key] = start_idx + i
+
+    def bulk_load_from_replay(
+        self,
+        entries: dict[bytes, dict[str, Any]] | list[tuple[bytes, dict[str, Any]]],
+    ) -> int:
+        """Bulk-load an accumulated UTxO set from replay into the Arrow table.
+
+        Called ONCE at the end of ``replay_cred_stakes`` to install the
+        final UTxO state. This is the only write path during initial sync
+        and allows batch-insertion of the entire state instead of per-block
+        (which would be slow).
+
+        Accepts either a ``dict`` keyed by the 34-byte TxIn or a list of
+        ``(key, column_values)`` tuples.
+
+        Args:
+            entries: Either a ``dict[bytes, dict[str, Any]]`` mapping TxIn
+                key -> column-value dict, OR a list of ``(key, col_vals)``
+                tuples. Expected columns: ``tx_hash, tx_index, address,
+                value, datum_hash``.
+
+        Returns:
+            Number of entries inserted.
+        """
+        if not entries:
+            return 0
+        if isinstance(entries, dict):
+            entry_list = [(key, cols) for key, cols in entries.items()]
+        else:
+            entry_list = list(entries)
+        if not entry_list:
+            return 0
+        self._bulk_insert(entry_list)
+        return len(entry_list)
 
     # -- Rollback ------------------------------------------------------------
 

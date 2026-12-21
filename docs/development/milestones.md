@@ -12,7 +12,7 @@ This page summarizes the project milestones tracked in [Plane](https://plane.so)
 | **Phase 3 — Chain Sync & Storage** | :material-check-circle: Complete | Block-fetch, Arrow+Dict storage, Byron-Mary ledger, Mithril import, crash recovery — 1,264 tests |
 | **Phase 4 — Ledger & Consensus** | :material-check-circle: Complete | UTxO ledger rules, Plutus evaluation, Ouroboros Praos, VRF/KES — 3,415 tests |
 | **Phase 5 — Block Production & N2C** | :material-check-circle: Complete | Block forging, mempool, N2C miniprotocols, Haskell block acceptance — 4,290+ tests |
-| **Phase 6 — Hardening** | :material-clock-outline: Planned | Power-loss recovery, memory optimization, 10-day soak test |
+| **Phase 6 — Hardening** | :material-progress-clock: In progress | First block accepted on preview (2026-06-02); oracle retirement, Haskell-fidelity review, power-loss recovery, memory, 10-day soak |
 
 ---
 
@@ -252,7 +252,13 @@ The 3-node private devnet (2 Haskell + 1 vibe-node) demonstrates:
 
 ## Phase 6 — Hardening :material-clock-outline:
 
-**Status: PLANNED** — Production readiness and conformance verification.
+**Status: IN PROGRESS** — Production readiness and conformance verification.
+
+Progress since March 2026 (details in the [2026-06-02](devlog/2026-06-02-first-accepted-forge.md) and [2026-12-20](devlog/2026-12-20-state-of-the-node.md) devlog entries):
+
+- **2026-06-02:** first vibe-node block accepted on preview, after the KES `expandHashWith` fix (VNODE-417).
+- **June 2026:** Phase 2B kernel surface, era-aware Praos nonce bootstrap (VNODE-420), PV11 support (VNODE-419), and Mithril-anchor replay. Stake and nonce are still oracle-assisted.
+- **Next:** Haskell-fidelity review, retire both oracles, N2C V23, PV12 (Dijkstra), then the soak tests below.
 
 | Module | Description | Status |
 |--------|-------------|--------|

@@ -29,43 +29,10 @@ from vibe.core.multiplexer import (
 )
 
 from .config import NodeConfig, PeerAddress
-from .inbound_server import N2N_PROTOCOL_IDS
 
-__all__ = ["PeerManager"]
+__all__ = ["PeerManager", "_RangeTracker"]
 
 logger = logging.getLogger(__name__)
-
-
-def _get_new_chain_blocks(
-    chain_db: Any,
-    intersection_hash: bytes,
-    tip_hash: bytes,
-) -> list[tuple[int, bytes, bytes, bytes | None]]:
-    """Walk backward from tip to intersection through VolatileDB.
-
-    Returns list of (slot, block_hash, prev_hash, vrf_output) oldest-first,
-    for blocks AFTER the intersection (not including intersection itself).
-    Used to re-apply nonce state after a fork switch.
-    """
-    from vibe.cardano.serialization.block import decode_block_header
-
-    blocks: list[tuple[int, bytes, bytes, bytes | None]] = []
-    h = tip_hash
-    while h and h != intersection_hash and h in chain_db.volatile_db._block_info:
-        info = chain_db.volatile_db._block_info[h]
-        # Try to get VRF output from the block
-        vrf_out: bytes | None = None
-        block_cbor = chain_db.volatile_db._blocks.get(h)
-        if block_cbor:
-            try:
-                hdr = decode_block_header(block_cbor)
-                vrf_out = hdr.vrf_output
-            except Exception:
-                pass
-        blocks.append((info.slot, info.block_hash, info.predecessor_hash, vrf_out))
-        h = info.predecessor_hash
-    blocks.reverse()  # oldest first
-    return blocks
 
 
 @dataclass
@@ -81,6 +48,37 @@ class _PeerConnection:
     reconnect_delay: float = 1.0
     reconnect_attempt: int = 0
     connected: bool = False
+    protocol_tasks: list = None  # type: ignore[assignment]  # asyncio.Task refs
+
+    def __post_init__(self) -> None:
+        if self.protocol_tasks is None:
+            self.protocol_tasks = []
+
+
+class _RangeTracker:
+    """Track in-flight ranges per peer for re-enqueue on disconnect."""
+
+    def __init__(self, range_queue: asyncio.Queue) -> None:
+        self._range_queue = range_queue
+        self._in_flight: dict[str, list[tuple]] = {}
+
+    def on_range_sent(self, peer_addr: str, range_tuple: tuple) -> None:
+        self._in_flight.setdefault(peer_addr, []).append(range_tuple)
+
+    def on_range_complete(self, peer_addr: str, range_tuple: tuple) -> None:
+        if peer_addr in self._in_flight:
+            try:
+                self._in_flight[peer_addr].remove(range_tuple)
+            except ValueError:
+                pass
+
+    def on_peer_disconnect(self, peer_addr: str) -> None:
+        ranges = self._in_flight.pop(peer_addr, [])
+        for r in ranges:
+            self._range_queue.put_nowait(r)
+
+    def on_no_blocks(self, range_tuple: tuple) -> None:
+        self._range_queue.put_nowait(range_tuple)
 
 
 class PeerManager:
@@ -113,6 +111,19 @@ class PeerManager:
         "_tasks",
         "_known_points",
         "_block_received_event",
+        "_shared_range_queue",
+        "_shared_block_queue",
+        "_processor_task",
+        "_nonce_worker_task",
+        "_range_tracker",
+        "_chain_sync_peer",
+        "_block_notify",
+        "peer_tip_block_no_tvar",
+        "_last_inline_epoch",
+        "_last_sync_epoch",
+        "_peer_registry",
+        "_inline_epoch_cursor",
+        "_shared_epoch_cursor",
     )
 
     def __init__(
@@ -132,6 +143,34 @@ class PeerManager:
         # threading.Event — set when a new block is processed,
         # wakes the forge thread to check leadership immediately.
         self._block_received_event = block_received_event
+        # Peer registry for peer sharing protocol
+        from vibe.cardano.node.peer_registry import PeerRegistry
+
+        self._peer_registry = PeerRegistry()
+        # Multi-peer shared state
+        self._shared_range_queue: asyncio.Queue | None = None
+        self._shared_block_queue: asyncio.Queue | None = None
+        self._processor_task: asyncio.Task | None = None
+        self._nonce_worker_task: asyncio.Task | None = None
+        self._range_tracker: _RangeTracker | None = None
+        self._chain_sync_peer: str | None = None
+        self._block_notify = asyncio.Event()
+        # Best known peer tip block number — updated by chain-sync client
+        # when it receives headers. Read by forge loop to avoid forging
+        # on a chain that's behind the peer tip (would be orphaned).
+        from vibe.core.stm import TVar
+
+        self.peer_tip_block_no_tvar: TVar = TVar(0)
+        self._last_inline_epoch: int | None = None
+        self._last_sync_epoch: int | None = None
+        # VNODE-416 Phase 2B: per-path epoch cursors for apply_adopted_block.
+        # The two cursors are typed distinctly (InlineEpochCursor /
+        # SharedEpochCursor) so a future refactor cannot accidentally
+        # collapse them into one.
+        from .ledger_updater import InlineEpochCursor, SharedEpochCursor
+
+        self._inline_epoch_cursor = InlineEpochCursor()
+        self._shared_epoch_cursor = SharedEpochCursor()
 
     @property
     def known_points(self) -> list[Any]:
@@ -141,6 +180,14 @@ class PeerManager:
     def set_known_points(self, points: list[Any]) -> None:
         """Set known points for chain-sync to start from (instead of Origin)."""
         self._known_points = points
+
+    def _ensure_shared_queues(self) -> tuple[asyncio.Queue, asyncio.Queue]:
+        """Lazily create shared range_queue and block_queue for multi-peer fetch."""
+        if self._shared_range_queue is None:
+            self._shared_range_queue = asyncio.Queue()
+            self._shared_block_queue = asyncio.Queue(maxsize=500)
+            self._range_tracker = _RangeTracker(self._shared_range_queue)
+        return self._shared_range_queue, self._shared_block_queue
 
     @property
     def connected_count(self) -> int:
@@ -198,20 +245,25 @@ class PeerManager:
         """
         while not self._stopped:
             try:
+                logger.info("DEBUG Peer %s: _peer_loop entering _connect_peer", peer.address)
                 await self._connect_peer(peer)
                 # Reset backoff on successful connection.
                 peer.reconnect_delay = 1.0
                 peer.reconnect_attempt = 0
+                logger.info(
+                    "DEBUG Peer %s: _connect_peer returned, mux_task=%s",
+                    peer.address,
+                    peer.mux_task,
+                )
 
                 # Mux is already running (started in _connect_peer after
                 # handshake). Await the mux task until disconnect.
                 if peer.mux_task is not None:
                     await peer.mux_task
+                    logger.info("DEBUG Peer %s: mux_task completed", peer.address)
 
             except (MuxClosedError, BearerClosedError) as exc:
                 # Multiplexer or bearer closed -- normal disconnect path.
-                # Log at INFO rather than WARNING since this is expected
-                # during peer disconnects and node shutdowns.
                 logger.info(
                     "Peer %s: connection closed: %s",
                     peer.address,
@@ -224,6 +276,7 @@ class PeerManager:
                     exc,
                 )
             except asyncio.CancelledError:
+                logger.info("DEBUG Peer %s: _peer_loop cancelled", peer.address)
                 return
             except Exception as exc:
                 logger.error(
@@ -233,6 +286,11 @@ class PeerManager:
                     exc_info=True,
                 )
             finally:
+                logger.info(
+                    "DEBUG Peer %s: _peer_loop finally block, stopped=%s",
+                    peer.address,
+                    self._stopped,
+                )
                 peer.connected = False
                 await self._disconnect_peer(peer)
 
@@ -274,13 +332,41 @@ class PeerManager:
             extra={"event": "peer.connect", "peer": str(peer.address)},
         )
         reader, writer = await asyncio.open_connection(peer.address.host, peer.address.port)
+        # Disable Nagle's algorithm for low-latency segment delivery.
+        # Haskell uses Socket.sendAll per segment; without NODELAY our
+        # small chain-sync headers get buffered for up to 200ms.
+        sock = writer.transport.get_extra_info("socket")
+        if sock is not None:
+            import socket
+
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         bearer = Bearer(reader, writer)
         mux = Multiplexer(bearer, is_initiator=True)
 
-        # Register N2N miniprotocol channels.
-        channels: dict[int, MiniProtocolChannel] = {}
-        for proto_id in N2N_PROTOCOL_IDS:
-            channels[proto_id] = mux.add_protocol(proto_id)
+        # Register N2N miniprotocol channels with dual (init+resp) support.
+        # Handshake is single-direction (initiator only for outbound).
+        # All other protocols get both initiator and responder channels
+        # so we can serve data back to the peer on the same connection.
+        init_channels: dict[int, MiniProtocolChannel] = {}
+        resp_channels: dict[int, MiniProtocolChannel] = {}
+
+        init_channels[HANDSHAKE_PROTOCOL_ID] = mux.add_protocol(HANDSHAKE_PROTOCOL_ID)
+
+        from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID
+
+        for proto_id in [
+            CHAIN_SYNC_N2N_ID,
+            BLOCK_FETCH_N2N_ID,
+            TX_SUBMISSION_N2N_ID,
+            KEEP_ALIVE_PROTOCOL_ID,
+            PEER_SHARING_PROTOCOL_ID,
+        ]:
+            init_ch, resp_ch = mux.add_protocol_pair(proto_id)
+            init_channels[proto_id] = init_ch
+            resp_channels[proto_id] = resp_ch
+
+        # Alias: existing code uses `channels[X]` for initiator protocols.
+        channels = init_channels
 
         peer.bearer = bearer
         peer.mux = mux
@@ -300,13 +386,25 @@ class PeerManager:
         # instead, we await the background mux task.
 
         # Start mux sender/receiver loops in background.
+        logger.info("DEBUG Peer %s: starting mux", peer.address)
         mux_task = asyncio.create_task(mux.run(), name=f"mux-{peer.address}")
 
         try:
             # Run N2N handshake on channel 0.
             hs_channel = channels[HANDSHAKE_PROTOCOL_ID]
+            logger.info("DEBUG Peer %s: starting handshake", peer.address)
             result = await run_handshake_client(hs_channel, self._config.network_magic)
+            logger.info(
+                "DEBUG Peer %s: handshake complete (v%d)", peer.address, result.version_number
+            )
             peer.connected = True
+            # Register peer for peer sharing
+            from vibe.cardano.node.peer_registry import PeerAddress as _PSAddr
+
+            self._peer_registry.add_peer(_PSAddr(ip=peer.address.host, port=peer.address.port))
+            logger.info(
+                "DEBUG Peer %s: registered in peer_registry, about to log connected", peer.address
+            )
             logger.info(
                 "Peer %s connected (v%d, magic %d)",
                 peer.address,
@@ -319,8 +417,22 @@ class PeerManager:
                     "magic": result.version_data.network_magic,
                 },
             )
+        except asyncio.CancelledError:
+            logger.info("DEBUG Peer %s: CANCELLED during handshake/setup phase", peer.address)
+            await mux.close()
+            try:
+                await mux_task
+            except Exception:
+                pass
+            raise
         except (HandshakeError, Exception) as exc:
             # Handshake failed — tear down the mux and propagate.
+            logger.info(
+                "DEBUG Peer %s: handshake/setup error: %s (%s)",
+                peer.address,
+                exc,
+                type(exc).__name__,
+            )
             await mux.close()
             try:
                 await mux_task
@@ -338,6 +450,7 @@ class PeerManager:
 
         stop_event = asyncio.Event()
         peer.stop_event = stop_event
+        peer.protocol_tasks = []  # clear from previous connection
 
         async def _safe_run(coro, name: str) -> None:
             """Run a miniprotocol coroutine, suppressing MuxClosedError on shutdown."""
@@ -350,433 +463,461 @@ class PeerManager:
             except Exception as exc:
                 logger.warning("Peer %s: %s error: %s", peer.address, name, exc)
 
-        # --- Sync pipeline: chain-sync -> block-fetch -> store ---
-        # Chain-sync receives headers, extracts Point(slot, hash),
-        # queues them for block-fetch. Block-fetch downloads full
-        # block bodies and stores them in ChainDB.
-
-        import hashlib
+        # --- Multi-peer sync pipeline ---
+        # Chain-sync runs on the FIRST connected peer only.
+        # ALL peers run block-fetch, sharing range_queue and block_queue.
+        # A single processor task stores blocks from the shared block_queue.
 
         import cbor2pure as cbor2
 
         from vibe.cardano.network.chainsync import Point
 
-        # Queue of points discovered by chain-sync, consumed by block-fetch.
-        fetch_queue: asyncio.Queue[Point] = asyncio.Queue(maxsize=1000)
+        shared_range_queue, shared_block_queue = self._ensure_shared_queues()
         chain_db = self._chain_db
         node_kernel = self._node_kernel
-        _headers_received = 0
+        peer_addr = str(peer.address)
 
-        async def _on_roll_forward(header: object, tip: object) -> None:
-            nonlocal _headers_received
-            _headers_received += 1
+        # --- Chain-sync (first peer only) ---
+        if self._chain_sync_peer is None:
+            self._chain_sync_peer = peer_addr
 
-            # header = [era_tag, CBORTag(24, header_cbor)]
-            # Use the serialization layer to decode header fields.
-            from vibe.cardano.serialization.block import (
-                Era,
-                decode_block_header_raw,
+        if peer_addr == self._chain_sync_peer:
+            fetch_queue: asyncio.Queue[Point] = asyncio.Queue(maxsize=1000)
+            _headers_received = 0
+
+            async def _on_roll_forward(header: object, tip: object) -> None:
+                nonlocal _headers_received
+                _headers_received += 1
+
+                from vibe.cardano.serialization.block import (
+                    Era,
+                    decode_block_header_raw,
+                )
+                from vibe.cardano.serialization.block import (
+                    block_hash as compute_block_hash,
+                )
+
+                try:
+                    if isinstance(header, (list, tuple)) and len(header) >= 2:
+                        era_tag = header[0]
+                        wrapped = header[1]
+                        header_bytes = wrapped.value if hasattr(wrapped, "value") else wrapped
+
+                        hdr_block_number = 0
+                        try:
+                            era = Era(era_tag)
+                            hdr = decode_block_header_raw(header_bytes, era)
+                            slot = hdr.slot
+                            blk_hash = hdr.hash
+                            hdr_block_number = getattr(hdr, "block_number", 0) or 0
+                        except NotImplementedError, ValueError:
+                            inner = cbor2.loads(header_bytes)
+                            hdr_body = inner[0]
+                            slot = hdr_body[1] if isinstance(hdr_body, list) else 0
+                            blk_hash = compute_block_hash(header_bytes)
+                            # Extract block_number from header_body[0]
+                            if isinstance(hdr_body, list) and len(hdr_body) > 0:
+                                hdr_block_number = (
+                                    hdr_body[0] if isinstance(hdr_body[0], int) else 0
+                                )
+
+                        point = Point(slot=slot, hash=blk_hash)
+                        await fetch_queue.put(point)
+
+                        # Haskell-matching chain-sync header event for log correlation
+                        if _headers_received % 1000 == 0:
+                            logger.info(
+                                "ChainSync.Client.DownloadedHeader: slot=%d hash=%s peer=%s",
+                                slot,
+                                blk_hash.hex()[:16],
+                                str(peer.address),
+                            )
+                        else:
+                            logger.debug(
+                                "ChainSync.Client.DownloadedHeader: slot=%d hash=%s peer=%s",
+                                slot,
+                                blk_hash.hex()[:16],
+                                str(peer.address),
+                            )
+
+                        # Track best known peer tip for forge loop
+                        tip_block_no = getattr(tip, "block_number", 0) or 0
+                        if tip_block_no > self.peer_tip_block_no_tvar.value:
+                            self.peer_tip_block_no_tvar._write(tip_block_no)
+
+                        if _headers_received % 1000 == 1 or _headers_received <= 5:
+                            tip_block = tip_block_no
+                            # Use the header's block_number (not session count)
+                            # for accurate sync percentage when resuming
+                            current_block = hdr_block_number
+                            sync_pct = min(
+                                (current_block / tip_block * 100) if tip_block > 0 else 0.0,
+                                100.0,
+                            )
+                            if _headers_received % 10000 == 1:
+                                logger.info(
+                                    "Chain-sync: %d headers (block #%d, %.1f%% synced) from %s",
+                                    _headers_received,
+                                    current_block,
+                                    sync_pct,
+                                    peer.address,
+                                )
+                            else:
+                                logger.debug(
+                                    "Chain-sync header #%d at slot %d block #%d (%.2f%% synced) from %s",
+                                    _headers_received,
+                                    slot,
+                                    current_block,
+                                    sync_pct,
+                                    peer.address,
+                                    extra={
+                                        "event": "chainsync.header",
+                                        "peer": str(peer.address),
+                                        "header_num": _headers_received,
+                                        "slot": slot,
+                                        "block_number": current_block,
+                                        "hash": blk_hash.hex()[:16],
+                                        "sync_pct": round(sync_pct, 2),
+                                        "tip_block": tip_block,
+                                    },
+                                )
+                    else:
+                        if _headers_received % 100 == 1:
+                            logger.debug(
+                                "Peer %s: header #%d (unparsed, tip=%s)",
+                                peer.address,
+                                _headers_received,
+                                tip,
+                            )
+                except Exception as exc:
+                    logger.warning("Peer %s: header parse error: %s", peer.address, exc)
+
+            async def _on_roll_backward(point: object, tip: object) -> None:
+                logger.info(
+                    "Chain rollback to %s (tip=%s) from %s",
+                    point,
+                    tip,
+                    peer.address,
+                    extra={
+                        "event": "chainsync.rollback",
+                        "peer": str(peer.address),
+                        "point": str(point),
+                        "tip": str(tip),
+                    },
+                )
+
+            # Scale pipeline depth with peer count
+            pipeline_depth = 250 * max(1, len(self._config.peers))
+
+            peer.protocol_tasks.append(
+                asyncio.create_task(
+                    _safe_run(
+                        run_chain_sync(
+                            channels[CHAIN_SYNC_N2N_ID],
+                            known_points=self._known_points,
+                            on_roll_forward=_on_roll_forward,
+                            on_roll_backward=_on_roll_backward,
+                            stop_event=stop_event,
+                            pipeline_depth=pipeline_depth,
+                        ),
+                        "chain-sync",
+                    ),
+                    name=f"chainsync-{peer.address}",
+                )
             )
-            from vibe.cardano.serialization.block import (
-                block_hash as compute_block_hash,
-            )
 
-            try:
-                if isinstance(header, (list, tuple)) and len(header) >= 2:
-                    era_tag = header[0]
-                    wrapped = header[1]  # CBORTag(24, inner_bytes)
-                    header_bytes = wrapped.value if hasattr(wrapped, "value") else wrapped
+            # Responder protocols — serve our chain to the peer so they
+            # can follow us and fetch blocks we forge. Without these,
+            # forged blocks never reach peers on outbound connections.
+            if chain_db is not None:
+                # Chain-sync server on responder channel.
+                if CHAIN_SYNC_N2N_ID in resp_channels:
+                    from vibe.cardano.network.chainsync_protocol import run_chain_sync_server
 
-                    try:
-                        era = Era(era_tag)
-                        hdr = decode_block_header_raw(header_bytes, era)
-                        slot = hdr.slot
-                        blk_hash = hdr.hash
-                    except (NotImplementedError, ValueError):
-                        # Byron or unrecognised era -- fall back to inline
-                        inner = cbor2.loads(header_bytes)
-                        hdr_body = inner[0]
-                        slot = hdr_body[1]
-                        blk_hash = compute_block_hash(header_bytes)
+                    cs_follower = chain_db.new_follower()
 
-                    point = Point(slot=slot, hash=blk_hash)
+                    async def _cs_server_with_cleanup() -> None:
+                        try:
+                            await run_chain_sync_server(
+                                resp_channels[CHAIN_SYNC_N2N_ID],
+                                follower=cs_follower,
+                                stop_event=stop_event,
+                            )
+                        finally:
+                            chain_db.close_follower(cs_follower.id)
 
-                    # NOTE: We do NOT update the nonce here from the header.
-                    # Haskell's reupdateChainDepState is tentative — committed
-                    # only after chain selection adopts the block. If we update
-                    # nonce from a header whose block is later rejected (stale,
-                    # fork switch), the nonce state is corrupted. The nonce is
-                    # updated in _on_block AFTER ChainDB confirms adoption.
-                    # STM ensures the forge loop sees consistent nonce+tip.
-
-                    # Queue for block-fetch (still need body for storage)
-                    try:
-                        fetch_queue.put_nowait(point)
-                    except asyncio.QueueFull:
-                        pass
-
-                    if _headers_received % 1000 == 1 or _headers_received <= 5:
-                        # Compute sync percentage from server tip
-                        tip_block = getattr(tip, "block_number", 0) or 0
-                        sync_pct = (
-                            (_headers_received / tip_block * 100)
-                            if tip_block > 0
-                            else 0.0
+                    peer.protocol_tasks.append(
+                        asyncio.create_task(
+                            _safe_run(_cs_server_with_cleanup(), "chain-sync-server"),
+                            name=f"cs-server-{peer.address}",
                         )
-                        logger.info(
-                            "Chain-sync header #%d at slot %d (%.2f%% synced) from %s",
-                            _headers_received,
-                            slot,
-                            sync_pct,
-                            peer.address,
-                            extra={
-                                "event": "chainsync.header",
-                                "peer": str(peer.address),
-                                "header_num": _headers_received,
-                                "slot": slot,
-                                "hash": blk_hash.hex()[:16],
-                                "sync_pct": round(sync_pct, 2),
-                                "tip_block": tip_block,
-                            },
+                    )
+
+                # Block-fetch server on responder channel.
+                if BLOCK_FETCH_N2N_ID in resp_channels:
+                    from vibe.cardano.network.blockfetch_protocol import run_block_fetch_server
+
+                    peer.protocol_tasks.append(
+                        asyncio.create_task(
+                            _safe_run(
+                                run_block_fetch_server(
+                                    resp_channels[BLOCK_FETCH_N2N_ID],
+                                    block_provider=chain_db,
+                                    stop_event=stop_event,
+                                ),
+                                "block-fetch-server",
+                            ),
+                            name=f"bf-server-{peer.address}",
                         )
-                else:
-                    if _headers_received % 100 == 1:
-                        logger.debug(
-                            "Peer %s: header #%d (unparsed, tip=%s)",
-                            peer.address,
-                            _headers_received,
-                            tip,
-                        )
-            except Exception as exc:
-                logger.warning("Peer %s: header parse error: %s", peer.address, exc)
+                    )
 
-        async def _on_roll_backward(point: object, tip: object) -> None:
-            logger.info(
-                "Chain rollback to %s (tip=%s) from %s",
-                point,
-                tip,
-                peer.address,
-                extra={
-                    "event": "chainsync.rollback",
-                    "peer": str(peer.address),
-                    "point": str(point),
-                    "tip": str(tip),
-                },
-            )
-            # TODO: ChainDB rollback to point
+            # Peer-sharing server on responder channel.
+            from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID as _PS_ID
 
-        asyncio.create_task(
-            _safe_run(
-                run_chain_sync(
-                    channels[CHAIN_SYNC_N2N_ID],
-                    known_points=self._known_points,  # Resume from ChainDB tip
-                    on_roll_forward=_on_roll_forward,
-                    on_roll_backward=_on_roll_backward,
-                    stop_event=stop_event,
-                ),
-                "chain-sync",
-            ),
-            name=f"chainsync-{peer.address}",
-        )
+            if _PS_ID in resp_channels:
+                from vibe.cardano.network.peersharing_protocol import run_peer_sharing_server
 
-        # Block-fetch worker: batches points from the queue into ranges,
-        # fetches full block bodies, and stores them in ChainDB.
-        async def _block_fetch_worker() -> None:
-            from vibe.cardano.network.blockfetch_protocol import run_block_fetch_continuous
+                async def _ps_peer_provider(amount: int) -> list:
+                    return self._peer_registry.get_peers(amount)
 
-            bf_channel = channels[BLOCK_FETCH_N2N_ID]
-            _blocks_stored = 0
+                peer.protocol_tasks.append(
+                    asyncio.create_task(
+                        _safe_run(
+                            run_peer_sharing_server(
+                                resp_channels[_PS_ID],
+                                peer_provider=_ps_peer_provider,
+                                stop_event=stop_event,
+                            ),
+                            "peer-sharing-server",
+                        ),
+                        name=f"ps-server-{peer.address}",
+                    )
+                )
 
-            # Use a queue for block-fetch ranges. The chain-sync
-            # _on_roll_forward fills fetch_queue with Points; we
-            # convert to (from, to) range tuples for block-fetch.
-            range_queue: asyncio.Queue[tuple] = asyncio.Queue()
+            # Peer-sharing client on initiator channel.
+            if _PS_ID in channels:
+                from vibe.cardano.network.peersharing import PeerAddress as _PSPeerAddr
+                from vibe.cardano.network.peersharing_protocol import run_peer_sharing_client
 
-            # Background task: drain fetch_queue Points into ranges
+                async def _on_peers_discovered(peers: list[_PSPeerAddr]) -> None:
+                    for p in peers:
+                        logger.info("PeerSharing.Client.Discovered: %s:%d", p.ip, p.port)
+
+                peer.protocol_tasks.append(
+                    asyncio.create_task(
+                        _safe_run(
+                            run_peer_sharing_client(
+                                channels[_PS_ID],
+                                on_peers_received=_on_peers_discovered,
+                                stop_event=stop_event,
+                                peer_info=peer_addr,
+                            ),
+                            "peer-sharing-client",
+                        ),
+                        name=f"ps-client-{peer.address}",
+                    )
+                )
+
+            # Range builder: drain fetch_queue Points into shared range_queue
             async def _range_builder() -> None:
                 while not stop_event.is_set():
                     batch: list[Point] = []
                     try:
-                        point = await asyncio.wait_for(fetch_queue.get(), timeout=1.0)
-                        batch.append(point)
-                        while len(batch) < 100:
-                            try:
-                                batch.append(fetch_queue.get_nowait())
-                            except asyncio.QueueEmpty:
-                                break
+                        point = await asyncio.wait_for(fetch_queue.get(), timeout=0.5)
                     except TimeoutError:
                         continue
+                    batch.append(point)
+                    # Drain any additional points already queued
+                    while len(batch) < 500:
+                        try:
+                            batch.append(fetch_queue.get_nowait())
+                        except asyncio.QueueEmpty:
+                            break
                     if batch:
-                        await range_queue.put((batch[0], batch[-1]))
+                        await shared_range_queue.put((batch[0], batch[-1]))
 
-            builder_task = asyncio.create_task(_range_builder())
+            peer.protocol_tasks.append(
+                asyncio.create_task(
+                    _safe_run(_range_builder(), "range-builder"),
+                    name=f"range-builder-{peer.address}",
+                )
+            )
 
-            async def _on_block(block_cbor: bytes) -> None:
-                nonlocal _blocks_stored
-                from vibe.cardano.consensus.hfc import validate_block
-                from vibe.cardano.serialization.block import (
-                    Era,
-                    decode_block_header,
+            # Start shared processor task (non-producer only).
+            # Producers use inline _on_block for synchronous nonce updates.
+            is_producer = self._config.pool_keys is not None
+            if self._processor_task is None and not is_producer:
+                self._processor_task = asyncio.create_task(
+                    _safe_run(
+                        self._shared_block_processor(stop_event),
+                        "block-processor",
+                    ),
+                    name="shared-block-processor",
                 )
-                from vibe.cardano.serialization.transaction import (
-                    decode_block_body,
+
+            # Nonce worker disabled -- on_block_adopted is called directly
+            # in the shared block processor for immediate forge loop update.
+            # The nonce worker pattern will be needed when blocks truly arrive
+            # out-of-order from multiple peers and need sequential reordering.
+
+        # --- Block-fetch ---
+        # When producing blocks, use inline _on_block callback (old pattern)
+        # so nonce updates happen synchronously in the block-fetch task.
+        # This matches the 79fb652 architecture that achieved 35% forge rate.
+        # Non-producing nodes use the shared queue for parallel multi-peer.
+        is_producer = self._config.pool_keys is not None
+        if is_producer and peer_addr != self._chain_sync_peer:
+            # Non-chain-sync peers on a producer skip block-fetch but
+            # MUST run keep-alive to prevent Haskell's inbound governor
+            # from demoting the idle connection to Cold.
+            from vibe.cardano.network.keepalive_protocol import run_keep_alive_client
+
+            # Keep-alive client on initiator channel.
+            peer.protocol_tasks.append(
+                asyncio.create_task(
+                    _safe_run(
+                        run_keep_alive_client(
+                            channels[KEEP_ALIVE_PROTOCOL_ID],
+                            stop_event=stop_event,
+                            interval=10.0,
+                            peer_info=peer_addr,
+                        ),
+                        "keep-alive",
+                    ),
+                    name=f"keepalive-{peer.address}",
                 )
+            )
+
+            # Peer-sharing client on initiator channel (non-chain-sync peers too).
+            from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID as _PS_ID2
+
+            if _PS_ID2 in channels:
+                from vibe.cardano.network.peersharing import PeerAddress as _PSPeerAddr2
+                from vibe.cardano.network.peersharing_protocol import (
+                    run_peer_sharing_client as _run_ps_client2,
+                )
+
+                async def _on_peers_discovered2(peers: list[_PSPeerAddr2]) -> None:
+                    for p in peers:
+                        logger.info("PeerSharing.Client.Discovered: %s:%d", p.ip, p.port)
+
+                peer.protocol_tasks.append(
+                    asyncio.create_task(
+                        _safe_run(
+                            _run_ps_client2(
+                                channels[_PS_ID2],
+                                on_peers_received=_on_peers_discovered2,
+                                stop_event=stop_event,
+                                peer_info=peer_addr,
+                            ),
+                            "peer-sharing-client",
+                        ),
+                        name=f"ps-client-{peer.address}",
+                    )
+                )
+
+            # Responder bundle on resp_channels (bidirectional support).
+            from vibe.cardano.node.miniprotocol_bundle import launch_responder_bundle
+
+            resp_tasks = await launch_responder_bundle(
+                resp_channels,
+                chain_db,
+                None,
+                stop_event,
+                peer_info=peer_addr,
+                peer_registry=self._peer_registry,
+            )
+            for t in resp_tasks:
+                peer.protocol_tasks.append(t)
+
+            peer.mux_task = mux_task
+            return
+
+        async def _peer_block_fetch() -> None:
+            from vibe.cardano.network.blockfetch_protocol import run_block_fetch_pipelined
+
+            bf_channel = channels[BLOCK_FETCH_N2N_ID]
+            tracker = self._range_tracker
+
+            def _on_range_sent(r: tuple) -> None:
+                if tracker is not None:
+                    tracker.on_range_sent(peer_addr, r)
+
+            def _on_range_complete(r: tuple) -> None:
+                if tracker is not None:
+                    tracker.on_range_complete(peer_addr, r)
+
+            if is_producer:
+                # Producer mode: inline _on_block callback for synchronous
+                # nonce updates (matching commit 79fb652 architecture).
+                _blocks_stored = [0]
+
+                async def _on_block(block_cbor: bytes) -> None:
+                    await self._process_block_inline(
+                        block_cbor,
+                        chain_db,
+                        _blocks_stored,
+                    )
 
                 try:
-                    # --- Parse block from block-fetch wire format ---
-                    # Block-fetch delivers CBORTag(24, raw_bytes) or re-encoded
-                    # CBOR. We need to get to the block array [header, ...].
-                    decoded = cbor2.loads(block_cbor)
-
-                    # Unwrap tag-24 if present
-                    if hasattr(decoded, "tag") and decoded.tag == 24:
-                        inner = decoded.value
-                        if isinstance(inner, bytes):
-                            decoded = cbor2.loads(inner)
-                        else:
-                            decoded = inner
-
-                    # Block-fetch format: [era_int, block_body]
-                    # where block_body = [header, tx_bodies, tx_witnesses, aux, invalid_txs]
-                    if (
-                        isinstance(decoded, list)
-                        and len(decoded) >= 2
-                        and isinstance(decoded[0], int)
-                    ):
-                        era_tag = decoded[0]
-                        block_body = decoded[1]
-                    elif hasattr(decoded, "tag"):
-                        era_tag = decoded.tag
-                        block_body = decoded.value
-                    else:
-                        raise ValueError(f"Unexpected block format: {type(decoded)}")
-
-                    # Build raw_block for storage (era-tagged CBOR)
-                    raw_block = cbor2.dumps(cbor2.CBORTag(era_tag, block_body))
-
-                    # Use the serialization layer to decode header fields
-                    # instead of manually extracting from the CBOR array.
-                    era = Era(era_tag)
-                    try:
-                        hdr = decode_block_header(raw_block)
-                        slot = hdr.slot
-                        block_number = hdr.block_number
-                        prev_hash = hdr.prev_hash or b"\x00" * 32
-                        block_hash = hdr.hash
-                        hdr_cbor = hdr.header_cbor
-                    except NotImplementedError:
-                        # Byron blocks -- fall back to inline extraction
-                        hdr_arr = block_body[0]
-                        hdr_body_arr = hdr_arr[0]
-                        block_number = hdr_body_arr[0]
-                        slot = hdr_body_arr[1]
-                        prev_hash = hdr_body_arr[2] or b"\x00" * 32
-                        hdr_cbor = cbor2.dumps(hdr_arr)
-                        block_hash = hashlib.blake2b(hdr_cbor, digest_size=32).digest()
-
-                    # --- Validate block transactions ---
-                    body = decode_block_body(raw_block)
-                    if body.transactions:
-                        errors = validate_block(
-                            era=era,
-                            block=body.transactions,
-                            ledger_state=(chain_db.ledger_db if chain_db else None),
-                            protocol_params=self._config.protocol_params,
-                            current_slot=slot,
-                        )
-                        if errors:
-                            if self._config.permissive_validation:
-                                logger.warning(
-                                    "Peer %s: block #%d slot=%d has %d "
-                                    "validation errors (permissive): %s",
-                                    peer.address,
-                                    block_number,
-                                    slot,
-                                    len(errors),
-                                    errors[:3],
-                                )
-                            else:
-                                logger.warning(
-                                    "Peer %s: REJECTING block #%d slot=%d: %d errors: %s",
-                                    peer.address,
-                                    block_number,
-                                    slot,
-                                    len(errors),
-                                    errors[:3],
-                                )
-                                return  # Don't store invalid blocks
-
-                    # --- Apply ledger state (UTxO mutations) ---
-                    if chain_db is not None and chain_db.ledger_db is not None:
-                        consumed: list[bytes] = []
-                        created: list[tuple[bytes, dict]] = []
-                        for tx in body.transactions:
-                            if not tx.valid:
-                                continue
-                            tb = tx.body
-                            # Extract consumed inputs
-                            inputs = getattr(tb, "inputs", None)
-                            if inputs:
-                                for inp in inputs:
-                                    tx_id = getattr(inp, "transaction_id", None)
-                                    tx_idx = getattr(inp, "index", None)
-                                    if tx_id is not None and tx_idx is not None:
-                                        payload = getattr(tx_id, "payload", tx_id)
-                                        if isinstance(payload, bytes) and len(payload) == 32:
-                                            key = payload + tx_idx.to_bytes(2, "big")
-                                            consumed.append(key)
-                            # Extract created outputs
-                            outputs = getattr(tb, "outputs", None)
-                            if outputs:
-                                for idx, out in enumerate(outputs):
-                                    key = tx.tx_hash + idx.to_bytes(2, "big")
-                                    addr = str(getattr(out, "address", ""))
-                                    amount = getattr(out, "amount", 0)
-                                    if isinstance(amount, int):
-                                        value = amount
-                                    else:
-                                        value = getattr(amount, "coin", 0) or 0
-                                    datum_hash = getattr(out, "datum_hash", b"") or b""
-                                    if hasattr(datum_hash, "payload"):
-                                        datum_hash = datum_hash.payload
-                                    created.append(
-                                        (
-                                            key,
-                                            {
-                                                "tx_hash": tx.tx_hash,
-                                                "tx_index": idx,
-                                                "address": addr,
-                                                "value": int(value),
-                                                "datum_hash": (
-                                                    datum_hash
-                                                    if isinstance(datum_hash, bytes)
-                                                    else b""
-                                                ),
-                                            },
-                                        )
-                                    )
-                        if consumed or created:
-                            try:
-                                chain_db.ledger_db.apply_block(
-                                    consumed,
-                                    created,
-                                    block_slot=slot,
-                                )
-                            except Exception as exc:
-                                logger.warning(
-                                    "Peer %s: ledger apply error at slot %d: %s",
-                                    peer.address,
-                                    slot,
-                                    exc,
-                                )
-
-                    # --- Store in ChainDB (includes chain selection + follower notification) ---
-                    if chain_db is not None:
-                        header_cbor_wrapped = [
-                            max(0, era_tag - 1) if era_tag >= 2 else 0,
-                            cbor2.CBORTag(24, hdr_cbor),
-                        ]
-                        hdr_vrf_out = getattr(hdr, "vrf_output", None)
-                        result = await chain_db.add_block(
-                            slot=slot,
-                            block_hash=block_hash,
-                            predecessor_hash=prev_hash,
-                            block_number=block_number,
-                            cbor_bytes=raw_block,
-                            header_cbor=header_cbor_wrapped,
-                            vrf_output=hdr_vrf_out,
-                        )
-
-                        if result.adopted and self._block_received_event is not None:
-                            self._block_received_event.set()
-
-                        # Praos chain-dependent state update
-                        if result.adopted and node_kernel is not None:
-                            vrf_out = hdr_vrf_out
-                            if result.rollback_depth > 0 and result.intersection_hash is not None:
-                                # Fork switch — rollback nonce and re-apply
-                                # Walk new chain from intersection to tip via VolatileDB
-                                new_blocks = _get_new_chain_blocks(
-                                    chain_db,
-                                    result.intersection_hash,
-                                    block_hash,
-                                )
-                                node_kernel.on_fork_switch(
-                                    result.intersection_hash,
-                                    new_blocks,
-                                )
-                            else:
-                                # Simple extension
-                                node_kernel.on_block_adopted(
-                                    slot,
-                                    block_hash,
-                                    prev_hash,
-                                    vrf_out,
-                                )
-
-                    _blocks_stored += 1
-                    tx_count = (
-                        len(block_body[1])
-                        if len(block_body) > 1 and isinstance(block_body[1], list)
-                        else 0
+                    await run_block_fetch_pipelined(
+                        bf_channel,
+                        range_queue=shared_range_queue,
+                        on_block_received=_on_block,
+                        stop_event=stop_event,
+                        max_in_flight=20,
+                        block_queue_size=500,
                     )
-                    if _blocks_stored % 100 == 1 or _blocks_stored <= 5:
-                        logger.info(
-                            "Block #%d stored at slot %d (%s, %d txs, %d bytes) from %s [%d total]",
-                            block_number,
-                            slot,
-                            era.name,
-                            tx_count,
-                            len(raw_block),
-                            peer.address,
-                            _blocks_stored,
-                            extra={
-                                "event": "block.stored",
-                                "block_number": block_number,
-                                "slot": slot,
-                                "era": era.name,
-                                "tx_count": tx_count,
-                                "size_bytes": len(raw_block),
-                                "hash": block_hash.hex()[:16],
-                                "peer": str(peer.address),
-                                "total_stored": _blocks_stored,
-                            },
-                        )
                 except Exception as exc:
-                    logger.error(
-                        "Peer %s: block process error: %s",
-                        peer.address,
-                        exc,
-                        exc_info=True,
+                    logger.warning("Peer %s: block-fetch error: %s", peer.address, exc)
+                finally:
+                    if tracker is not None:
+                        tracker.on_peer_disconnect(peer_addr)
+            else:
+                # Non-producer: use shared queue for parallel multi-peer
+                try:
+                    await run_block_fetch_pipelined(
+                        bf_channel,
+                        range_queue=shared_range_queue,
+                        on_block_received=None,
+                        stop_event=stop_event,
+                        max_in_flight=20,
+                        block_queue_size=500,
+                        block_queue=shared_block_queue,
+                        on_range_sent=_on_range_sent,
+                        on_range_complete=_on_range_complete,
                     )
+                except Exception as exc:
+                    logger.warning("Peer %s: block-fetch error: %s", peer.address, exc)
+                finally:
+                    if tracker is not None:
+                        tracker.on_peer_disconnect(peer_addr)
 
-            try:
-                await run_block_fetch_continuous(
-                    bf_channel,
-                    range_queue=range_queue,
-                    on_block_received=_on_block,
-                    stop_event=stop_event,
-                )
-            except Exception as exc:
-                logger.warning("Peer %s: block-fetch error: %s", peer.address, exc)
-            finally:
-                builder_task.cancel()
-
-        asyncio.create_task(
-            _safe_run(_block_fetch_worker(), "block-fetch"),
-            name=f"blockfetch-{peer.address}",
+        peer.protocol_tasks.append(
+            asyncio.create_task(
+                _safe_run(_peer_block_fetch(), "block-fetch"),
+                name=f"blockfetch-{peer.address}",
+            )
         )
 
         # Keep-Alive (protocol 8): periodic pings to keep connection alive.
-        asyncio.create_task(
-            _safe_run(
-                run_keep_alive_client(
-                    channels[KEEP_ALIVE_PROTOCOL_ID],
-                    stop_event=stop_event,
+        # Reduced interval from 90s to 10s because we don't yet run the
+        # responder side of keep-alive -- the Haskell node pings us but
+        # we can't respond. Frequent client pings keep the connection
+        # alive from our side despite the missing responder.
+        peer.protocol_tasks.append(
+            asyncio.create_task(
+                _safe_run(
+                    run_keep_alive_client(
+                        channels[KEEP_ALIVE_PROTOCOL_ID],
+                        stop_event=stop_event,
+                        interval=10.0,
+                        peer_info=peer_addr,
+                    ),
+                    "keep-alive",
                 ),
-                "keep-alive",
-            ),
-            name=f"keepalive-{peer.address}",
+                name=f"keepalive-{peer.address}",
+            )
         )
 
         # Tx-Submission (protocol 4): respond to server's tx requests.
@@ -796,21 +937,448 @@ class PeerManager:
         ) -> list[bytes]:
             return []
 
-        asyncio.create_task(
-            _safe_run(
-                run_tx_submission_client(
-                    channels[TX_SUBMISSION_N2N_ID],
-                    on_request_tx_ids=_on_request_tx_ids,
-                    on_request_txs=_on_request_txs,
-                    stop_event=stop_event,
+        peer.protocol_tasks.append(
+            asyncio.create_task(
+                _safe_run(
+                    run_tx_submission_client(
+                        channels[TX_SUBMISSION_N2N_ID],
+                        on_request_tx_ids=_on_request_tx_ids,
+                        on_request_txs=_on_request_txs,
+                        stop_event=stop_event,
+                    ),
+                    "tx-submission",
                 ),
-                "tx-submission",
-            ),
-            name=f"txsub-{peer.address}",
+                name=f"txsub-{peer.address}",
+            )
         )
+
+        # Launch responder bundle on resp_channels (bidirectional support).
+        # This lets the peer pull headers, blocks, and txs from us, and
+        # responds to keep-alive pings — preventing Haskell's inbound
+        # governor from demoting us to Cold.
+        from vibe.cardano.node.miniprotocol_bundle import launch_responder_bundle
+
+        resp_tasks = await launch_responder_bundle(
+            resp_channels,
+            chain_db,
+            None,
+            stop_event,
+            peer_info=peer_addr,
+            peer_registry=self._peer_registry,
+        )
+        for t in resp_tasks:
+            peer.protocol_tasks.append(t)
 
         # Store the mux task -- peer_loop will await it instead of mux.run().
         peer.mux_task = mux_task
+
+    async def _process_block_inline(
+        self,
+        block_cbor: bytes,
+        chain_db: Any,
+        blocks_stored: list[int],
+    ) -> None:
+        """Process a single block inline (producer mode).
+
+        Uses fast header-only CBOR decoding (~100x faster than full decode)
+        during sync. Full body decode is deferred to the shared processor
+        path which handles validation and ledger state updates.
+
+        Delegation cert tracking uses the lightweight ``apply_certs_from_block_body``
+        which scans raw tx body maps for key 4 — only blocks with certs pay the
+        decode cost. Cert tracking is skipped during bulk sync (>1000 blocks behind
+        tip) since we can't forge until synced anyway.
+        """
+        import cbor2pure as cbor2
+
+        try:
+            from vibe.cardano.serialization.block import (
+                Era,
+                decode_block_header_from_array,
+            )
+
+            # Block-fetch wire format wraps the block in CBOR tag 24
+            # ("encoded CBOR"); inside is [era_int, block_body] HFC format
+            # or a CBORTag(era, block_body) self-tagged variant. Unwrap so
+            # we can pass the inner tagged bytes through to storage.
+            raw_wire = block_cbor
+            decoded = cbor2.loads(block_cbor)
+
+            if hasattr(decoded, "tag") and decoded.tag == 24:
+                inner = decoded.value
+                if isinstance(inner, bytes):
+                    raw_wire = inner
+                    decoded = cbor2.loads(inner)
+                else:
+                    decoded = inner
+
+            if isinstance(decoded, list) and len(decoded) >= 2 and isinstance(decoded[0], int):
+                era_tag = decoded[0]
+                block_body = decoded[1]
+            elif hasattr(decoded, "tag"):
+                era_tag = decoded.tag
+                block_body = decoded.value
+            else:
+                raise ValueError(f"Unexpected block format: {type(decoded)}")
+
+            era = Era(era_tag)
+            raw_block = raw_wire
+
+            hdr = decode_block_header_from_array(block_body, era)
+            slot = hdr.slot
+            block_number = hdr.block_number
+            prev_hash = hdr.prev_hash or b"\x00" * 32
+            block_hash = hdr.hash
+            hdr_cbor = hdr.header_cbor
+
+            if chain_db is not None:
+                header_cbor_wrapped = [
+                    max(0, era_tag - 1) if era_tag >= 2 else 0,
+                    cbor2.CBORTag(24, hdr_cbor),
+                ]
+                hdr_vrf_out = getattr(hdr, "vrf_output", None)
+                result = await chain_db.add_block_async(
+                    slot=slot,
+                    block_hash=block_hash,
+                    predecessor_hash=prev_hash,
+                    block_number=block_number,
+                    cbor_bytes=raw_block,
+                    header_cbor=header_cbor_wrapped,
+                    vrf_output=hdr_vrf_out,
+                )
+
+                if result.adopted and self._block_received_event is not None:
+                    self._block_received_event.set()
+
+            # Delegation cert tracking — only near tip (within 1000 blocks).
+            # During bulk sync, certs are tracked by the shared processor path.
+            # VNODE-416 Phase 2B: route through ``apply_adopted_block`` so
+            # opcert_counters, journal append, and the SnapShots rotation
+            # all fire from the same single-writer entry point.
+            peer_tip_bn = self.peer_tip_block_no_tvar.value
+            near_tip = peer_tip_bn == 0 or block_number >= peer_tip_bn - 1000
+            if self._node_kernel is not None:
+                # Decode body once for both cert tracking and opcert
+                # extraction. ``apply_adopted_block`` accepts ``block_body``
+                # as the raw CBOR array (scanned for key-4 certs) and uses
+                # ``hdr`` via ``block_body[0]`` for opcert extraction.
+                inline_body_arr = None
+                try:
+                    decoded2 = cbor2.loads(raw_block)
+                    if isinstance(decoded2, list) and len(decoded2) >= 2:
+                        inline_body_arr = decoded2[1] if isinstance(decoded2[0], int) else decoded2
+                    elif hasattr(decoded2, "tag"):
+                        inline_body_arr = decoded2.value
+                except Exception as exc:
+                    # Loud: a malformed block body should not be silently
+                    # swallowed here.  The shared path also sees this block
+                    # and will surface the error there.
+                    logger.warning(
+                        "Inline block-body decode failed at slot %d: %s",
+                        slot,
+                        exc,
+                    )
+                    inline_body_arr = None
+
+                from .ledger_updater import apply_adopted_block
+
+                try:
+                    await apply_adopted_block(
+                        node_kernel=self._node_kernel,
+                        ledger_db=(self._chain_db.ledger_db if self._chain_db else None),
+                        block_body=inline_body_arr,
+                        slot=slot,
+                        epoch_cursor=self._inline_epoch_cursor,
+                        epoch_length=self._config.epoch_length,
+                        body=None,  # producer path does not full-decode txs
+                        track_certs=near_tip,
+                        near_tip=near_tip,
+                        rollback_depth=(result.rollback_depth if chain_db is not None else 0),
+                        path_label="inline",
+                    )
+                except Exception:
+                    # Single-writer assert / unwind errors must surface --
+                    # use exc_info so we don't lose the stack.
+                    logger.error(
+                        "apply_adopted_block (inline) failed at slot %d",
+                        slot,
+                        exc_info=True,
+                    )
+                    raise
+
+            # Detect epoch boundary. The stake distribution from nesPd
+            # is authoritative and doesn't need recomputation — it already
+            # includes the correct per-pool totals with UTxO + rewards.
+            # Live delegation tracking will update it incrementally as
+            # new certs arrive in blocks.
+            epoch = slot // self._config.epoch_length
+            if self._last_inline_epoch is None:
+                self._last_inline_epoch = epoch
+            if epoch > self._last_inline_epoch:
+                self._last_inline_epoch = epoch
+
+            blocks_stored[0] += 1
+            # Haskell-matching block-fetch event for log correlation
+            if blocks_stored[0] % 1000 == 0:
+                logger.info(
+                    "BlockFetch.Client.CompletedBlockFetch: hash=%s slot=%d peer=inline",
+                    block_hash.hex()[:16],
+                    slot,
+                )
+                logger.info(
+                    "Block-fetch: %d blocks stored (block #%d at slot %d, %s)",
+                    blocks_stored[0],
+                    block_number,
+                    slot,
+                    era.name,
+                )
+            else:
+                logger.debug(
+                    "BlockFetch.Client.CompletedBlockFetch: hash=%s slot=%d peer=inline",
+                    block_hash.hex()[:16],
+                    slot,
+                )
+        except Exception as exc:
+            logger.error("Block process error: %s", exc, exc_info=True)
+
+    async def _shared_block_processor(self, stop_event: asyncio.Event) -> None:
+        """Pull blocks from shared_block_queue, decode, validate, and store.
+
+        Single processor for all peers — blocks arrive in any order,
+        ChainDB handles out-of-order chain selection.
+        """
+        import hashlib
+
+        import cbor2pure as cbor2
+
+        from vibe.cardano.consensus.hfc import validate_block
+        from vibe.cardano.serialization.block import (
+            Era,
+            decode_block_header_from_array,
+        )
+        from vibe.cardano.serialization.transaction import (
+            decode_block_body_from_array,
+        )
+
+        chain_db = self._chain_db
+        block_queue = self._shared_block_queue
+        _blocks_stored = 0
+
+        while not stop_event.is_set():
+            try:
+                block_cbor = await asyncio.wait_for(block_queue.get(), timeout=0.5)
+            except TimeoutError:
+                continue
+
+            try:
+                raw_wire = block_cbor
+                decoded = cbor2.loads(block_cbor)
+
+                if hasattr(decoded, "tag") and decoded.tag == 24:
+                    inner = decoded.value
+                    if isinstance(inner, bytes):
+                        raw_wire = inner
+                        decoded = cbor2.loads(inner)
+                    else:
+                        decoded = inner
+
+                if isinstance(decoded, list) and len(decoded) >= 2 and isinstance(decoded[0], int):
+                    era_tag = decoded[0]
+                    block_body = decoded[1]
+                elif hasattr(decoded, "tag"):
+                    era_tag = decoded.tag
+                    block_body = decoded.value
+                else:
+                    raise ValueError(f"Unexpected block format: {type(decoded)}")
+
+                raw_block = raw_wire
+
+                era = Era(era_tag)
+                try:
+                    hdr = decode_block_header_from_array(block_body, era)
+                    slot = hdr.slot
+                    block_number = hdr.block_number
+                    prev_hash = hdr.prev_hash or b"\x00" * 32
+                    block_hash = hdr.hash
+                    hdr_cbor = hdr.header_cbor
+                except NotImplementedError:
+                    hdr_arr = block_body[0]
+                    hdr_body_arr = hdr_arr[0]
+                    block_number = hdr_body_arr[0]
+                    slot = hdr_body_arr[1]
+                    prev_hash = hdr_body_arr[2] or b"\x00" * 32
+                    from vibe.cardano.serialization.transaction import (
+                        _normalize_cbor_types,
+                    )
+
+                    hdr_cbor = cbor2.dumps(_normalize_cbor_types(hdr_arr))
+                    block_hash = hashlib.blake2b(hdr_cbor, digest_size=32).digest()
+
+                # Decode body only if block has transactions.
+                # During bulk sync (far from tip), skip pycardano parsing
+                # for speed. Near tip, use full pycardano for proper validation.
+                tx_bodies_raw = block_body[1] if len(block_body) > 1 else []
+                has_txs = hasattr(tx_bodies_raw, "__len__") and len(tx_bodies_raw) > 0
+                peer_tip = self.peer_tip_block_no_tvar.value
+                near_tip = peer_tip > 0 and block_number >= peer_tip - 1000
+                body = (
+                    decode_block_body_from_array(
+                        block_body,
+                        era,
+                        skip_pycardano=not near_tip,
+                    )
+                    if has_txs
+                    else None
+                )
+                if body and body.transactions:
+                    errors = validate_block(
+                        era=era,
+                        block=body.transactions,
+                        ledger_state=(chain_db.ledger_db if chain_db else None),
+                        protocol_params=self._config.protocol_params,
+                        current_slot=slot,
+                    )
+                    if errors:
+                        if self._config.permissive_validation:
+                            logger.warning(
+                                "Block #%d slot=%d has %d validation errors (permissive): %s",
+                                block_number,
+                                slot,
+                                len(errors),
+                                errors[:3],
+                            )
+                        else:
+                            logger.warning(
+                                "REJECTING block #%d slot=%d: %d errors: %s",
+                                block_number,
+                                slot,
+                                len(errors),
+                                errors[:3],
+                            )
+                            continue
+
+                # Store in ChainDB FIRST so apply_adopted_block sees
+                # rollback_depth from the chain selection result (VNODE-416
+                # Phase 2A Delta-D ordering).
+                result = None
+                if chain_db is not None:
+                    header_cbor_wrapped = [
+                        max(0, era_tag - 1) if era_tag >= 2 else 0,
+                        cbor2.CBORTag(24, hdr_cbor),
+                    ]
+                    hdr_vrf_out = getattr(hdr, "vrf_output", None)
+                    result = await chain_db.add_block_async(
+                        slot=slot,
+                        block_hash=block_hash,
+                        predecessor_hash=prev_hash,
+                        block_number=block_number,
+                        cbor_bytes=raw_block,
+                        header_cbor=header_cbor_wrapped,
+                        vrf_output=hdr_vrf_out,
+                    )
+
+                    if result.adopted and self._block_received_event is not None:
+                        self._block_received_event.set()
+
+                # VNODE-416 Phase 2B: route UTxO / cert / opcert / snapshot
+                # bookkeeping through the unified apply path.  This replaces
+                # the previously-silent manual ``apply_block`` +
+                # ``apply_certs_from_block_body`` + epoch-boundary recompute
+                # block.  Exceptions surface (loud) so any single-writer or
+                # journal error is observable.
+                if self._node_kernel is not None:
+                    from .ledger_updater import apply_adopted_block
+
+                    try:
+                        await apply_adopted_block(
+                            node_kernel=self._node_kernel,
+                            ledger_db=(chain_db.ledger_db if chain_db is not None else None),
+                            block_body=block_body,
+                            slot=slot,
+                            epoch_cursor=self._shared_epoch_cursor,
+                            epoch_length=self._config.epoch_length,
+                            body=body,
+                            track_certs=True,
+                            near_tip=near_tip,
+                            rollback_depth=(result.rollback_depth if result is not None else 0),
+                            path_label="shared",
+                        )
+                    except Exception:
+                        logger.error(
+                            "apply_adopted_block (shared) failed at slot %d",
+                            slot,
+                            exc_info=True,
+                        )
+                        raise
+
+                _blocks_stored += 1
+                tx_count = (
+                    len(block_body[1])
+                    if len(block_body) > 1 and isinstance(block_body[1], list)
+                    else 0
+                )
+                # Haskell-matching block-fetch event for log correlation
+                if _blocks_stored % 1000 == 0:
+                    logger.info(
+                        "BlockFetch.Client.CompletedBlockFetch: hash=%s slot=%d peer=shared",
+                        block_hash.hex()[:16],
+                        slot,
+                    )
+                else:
+                    logger.debug(
+                        "BlockFetch.Client.CompletedBlockFetch: hash=%s slot=%d peer=shared",
+                        block_hash.hex()[:16],
+                        slot,
+                    )
+                if _blocks_stored % 1000 == 0:
+                    logger.info(
+                        "Block-fetch: %d blocks stored (block #%d at slot %d, %s)",
+                        _blocks_stored,
+                        block_number,
+                        slot,
+                        era.name,
+                    )
+                elif _blocks_stored % 100 == 1 or _blocks_stored <= 5:
+                    logger.debug(
+                        "Block #%d stored at slot %d (%s, %d txs, %d bytes) [%d total]",
+                        block_number,
+                        slot,
+                        era.name,
+                        tx_count,
+                        len(raw_block),
+                        _blocks_stored,
+                        extra={
+                            "event": "block.stored",
+                            "block_number": block_number,
+                            "slot": slot,
+                            "era": era.name,
+                            "tx_count": tx_count,
+                            "size_bytes": len(raw_block),
+                            "hash": block_hash.hex()[:16],
+                            "total_stored": _blocks_stored,
+                        },
+                    )
+            except Exception as exc:
+                logger.error(
+                    "Block process error: %s",
+                    exc,
+                    exc_info=True,
+                )
+                import os
+
+                if os.environ.get("VIBE_STRICT_SYNC", "").lower() in (
+                    "1",
+                    "true",
+                    "yes",
+                ):
+                    raise
+
+    async def _nonce_worker(self, stop_event: asyncio.Event) -> None:
+        """No-op stub — nonce is now tracked atomically inside ChainDB.add_block().
+
+        Retained to avoid attribute errors from existing task references.
+        """
+        return
 
     async def _disconnect_peer(self, peer: _PeerConnection) -> None:
         """Tear down a peer's multiplexer and bearer."""
@@ -819,10 +1387,37 @@ class PeerManager:
             peer.address,
             extra={"event": "peer.disconnect", "peer": str(peer.address)},
         )
+        # Unregister peer from peer sharing registry
+        from vibe.cardano.node.peer_registry import PeerAddress as _PSAddr
+
+        try:
+            self._peer_registry.remove_peer(_PSAddr(ip=peer.address.host, port=peer.address.port))
+        except Exception:
+            pass  # best-effort cleanup
+        # If this was the chain-sync peer, clear so next connecting peer takes over
+        if self._chain_sync_peer == str(peer.address):
+            logger.info(
+                "Chain-sync peer %s disconnected — next peer will take over",
+                peer.address,
+            )
+            self._chain_sync_peer = None
+            # Reset processor/nonce tasks so they restart with the new chain-sync peer
+            self._processor_task = None
+            self._nonce_worker_task = None
         # Signal miniprotocol runners to stop.
         if peer.stop_event is not None:
             peer.stop_event.set()
             peer.stop_event = None
+        # Cancel all tracked protocol tasks to prevent orphaned coroutines
+        for t in peer.protocol_tasks:
+            if not t.done():
+                t.cancel()
+        for t in peer.protocol_tasks:
+            try:
+                await t
+            except asyncio.CancelledError, Exception:
+                pass
+        peer.protocol_tasks = []
         if peer.mux is not None:
             try:
                 await peer.mux.close()

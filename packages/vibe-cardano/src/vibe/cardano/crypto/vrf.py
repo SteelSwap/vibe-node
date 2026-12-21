@@ -265,9 +265,17 @@ def vrf_nonce_value(vrf_output: bytes) -> bytes:
         nonceHash = blake2b_256("N" || vrf_output)
         nonce     = blake2b_256(nonceHash)
 
+    The input MUST be the raw 64-byte VRF output (``getOutputVRFBytes`` in
+    Haskell). Accepting any other length silently produces a wrong hash
+    input that diverges from the Haskell node for every block thereafter.
+
     Haskell ref: ``vrfNonceValue`` / ``hashVRF SVRFNonce`` in
         ``Ouroboros.Consensus.Protocol.Praos.VRF``
     """
+    if len(vrf_output) != 64:
+        raise ValueError(
+            f"vrf_nonce_value: expected 64-byte raw VRF output, got {len(vrf_output)} bytes"
+        )
     inner = hashlib.blake2b(b"N" + vrf_output, digest_size=32).digest()
     return hashlib.blake2b(inner, digest_size=32).digest()
 

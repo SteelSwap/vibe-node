@@ -79,7 +79,14 @@ class StakeSnapshot:
     Attributes:
         pool_stakes: Mapping from pool_key_hash -> total stake delegated to
             that pool (including the operator's pledge), in lovelace.
-        total_stake: Sum of all pool_stakes values.
+        total_stake: Denominator for sigma. Haskell ``SnapShot._stake`` is
+            the sum over ALL registered credentials' stake (delegated or
+            not). The live path (``take_mark_snapshot``) and Mithril
+            bootstrap (``compact_total_stake`` from ``nesPd[1]``) both
+            populate this correctly. The legacy ``compute_stake_distribution``
+            helper fills it as ``sum(pool_stakes.values())`` instead — only
+            valid when every registered credential delegates to a registered
+            pool, which is true for synthetic test fixtures.
         pool_params: Mapping from pool_key_hash -> PoolParams at snapshot time.
     """
 
@@ -87,7 +94,7 @@ class StakeSnapshot:
     """pool_key_hash -> total delegated stake (lovelace)."""
 
     total_stake: int = 0
-    """Sum of all pool stakes."""
+    """Network-wide registered stake total (sigma denominator)."""
 
     pool_params: dict[bytes, PoolParams] = field(default_factory=dict)
     """pool_key_hash -> PoolParams at the time of the snapshot."""
