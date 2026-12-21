@@ -88,16 +88,22 @@ Do not edit the allowlist by hand to add a file.
 `--require-oracles` applies to tests carrying the four oracle markers
 (`golden`, `conformance`, `oracle`, `devnet`).
 
-## CI Lanes
+## CI
 
-| Job | Runs | Gate |
-|-----|------|------|
-| `unit` | Layout guard, then all of `testpaths` except `tcp` and `tests/benchmark` | every push / PR |
-| `conformance-offline` | `--require-oracles` lane. Today it runs only the layout guard and the divergence-registry plugin tests. The golden (m7.0.4), CDDL (m7.0.5) and frozen-vector (m7.0.10) lanes are added there, ending at `pytest tests/conformance --require-oracles -m "golden or conformance"` | every push / PR |
+CI is three workflows: `lint`, `tests` and `docs`. `tests.yml` runs the whole
+suite (all of `testpaths` except `tcp` and `tests/benchmark`) in **one job on
+every PR**, and it is the only test gate. The layout guard, goldens, CDDL checks
+and frozen Haskell vectors are ordinary tests in that suite. The budget is
+about **5 minutes**: if the suite outgrows it, speed tests up or delete them,
+never add a job. Nothing that needs a running Haskell node (oracle runs,
+devnets, differentials, soaks) runs in CI; those run on the devnet host.
 
-Both jobs build the VRF extension with `scripts/build-vrf.sh`. The script does
+The job builds the VRF extension with `scripts/build-vrf.sh`. The script does
 nothing if a working build is already present, pins CMake to the project
 interpreter and its pybind11, and fails unless `HAS_VRF_NATIVE` is true.
+
+To run one system locally, pass its test paths (CONVENTIONS §7 has the table),
+for example `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.
 
 ## No Silent Skips: `--require-oracles`
 
