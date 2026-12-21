@@ -1,0 +1,399 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
+
+-- | Strict decoding with the cardano-node 11.2.4 libraries.
+--
+-- Two families of decoders are exposed, and they differ in the one thing
+-- that matters for conformance: the decoder 'Version'.
+--
+-- * Ledger kinds (@tx@, @txbody@, @witnesses@, @auxdata@, @header@, @block@)
+--   call 'decodeFullAnnotator' directly, the way cardano-ledger's own golden
+--   and round-trip tests do. The caller chooses the protocol version; when it
+--   does not, the era's 'eraProtVerLow' is used, which is what the node does.
+--
+-- * Consensus kinds (@gentx@, @n2n-block@, @n2n-header@, @disk-block@) go
+--   through the hard-fork-combinator codecs of
+--   'Ouroboros.Consensus.Cardano.Block.CardanoBlock', byte for byte the code
+--   path the node runs on the wire and on disk. Those codecs always decode
+--   with 'eraProtVerLow' of the era named by the HFC tag
+--   (@eraDecoder \@era@ in
+--   vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:320-327);
+--   the requested protocol version is ignored for them.
+--
+-- Haskell counterparts (paths under vendor/, cardano-node 11.2.4 pins):
+--
+-- * cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding.hs:109-127
+--   ('decodeFullDecoder': leftover bytes are an error) and :171-179
+--   ('decodeFullAnnotator': the 'Annotator' is run over the full input, so
+--   memoised types keep their original bytes).
+-- * cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/MemoBytes/Internal.hs:176-222
+--   and Hashes.hs:349-361: hashes are taken over the memoised original bytes.
+-- * cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs:672-675
+--   ('txIdTx', 'txIdTxBody') and :506-507 ('hashTxAuxData').
+-- * cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/Praos/BlockHeader.hs:172-175
+--   ('headerHash'), :207-235 and :241-248 (the PV-gated 'HeaderBody' /
+--   'HeaderRaw' decoders); .../TPraos/BlockHeader.hs:283-284 ('bhHash').
+-- * ouroboros-consensus/.../HardFork/Combinator/Serialisation/SerialiseDisk.hs:52-58
+--   ('decodeDiskHfcBlock') and SerialiseNodeToNode.hs:118-159 (N2N block,
+--   header and GenTx).
+module LedgerOracle.Decode (
+  Kind (..),
+  kindName,
+  parseKind,
+  allKinds,
+  DecodeRequest (..),
+  DecodeResult (..),
+  decode,
+  eraNames,
+) where
+
+import qualified Cardano.Chain.Slotting as Byron
+import qualified Cardano.Crypto.Hash as Hash
+import Cardano.Ledger.Allegra (AllegraEra)
+import Cardano.Ledger.Alonzo (AlonzoEra)
+import Cardano.Ledger.Babbage (BabbageEra)
+import Cardano.Ledger.Binary (
+  Annotator,
+  DecCBOR (decCBOR),
+  DecoderError,
+  EncCBOR,
+  Version,
+  decodeFullAnnotator,
+  getVersion64,
+  mkVersion,
+  serialize',
+ )
+import Cardano.Ledger.Block (Block (..))
+import Cardano.Ledger.Conway (ConwayEra)
+import Cardano.Ledger.Core (
+  EraBlockBody,
+  EraTx,
+  Tx,
+  TxAuxData,
+  TxBody,
+  TxLevel (..),
+  TxWits,
+  eraProtVerLow,
+  hashTxAuxData,
+  txIdTx,
+  txIdTxBody,
+ )
+import Cardano.Ledger.Dijkstra (DijkstraEra)
+import Cardano.Ledger.Dijkstra.Tx (DijkstraEraTx (hashTx))
+import Cardano.Ledger.Hashes (HashHeader (..), TxAuxDataHash (..), extractHash)
+import Cardano.Ledger.Mary (MaryEra)
+import Cardano.Ledger.Shelley (ShelleyEra)
+import Cardano.Ledger.TxIn (TxId (..))
+import Cardano.Protocol.Crypto (StandardCrypto)
+import qualified Cardano.Protocol.Praos.BlockHeader as Praos
+import qualified Cardano.Protocol.TPraos.BlockHeader as TPraos
+import qualified Codec.CBOR.Read as CBOR
+import Data.Bifunctor (first)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy as BSL
+import qualified Data.ByteString.Short as SBS
+import Data.SOP.Strict (index_NS)
+import Data.Text (Text)
+import qualified Data.Text as T
+import Data.Typeable (Typeable)
+import Data.Word (Word64)
+import Ouroboros.Consensus.Block (blockHash, headerHash)
+import Ouroboros.Consensus.Byron.Ledger (CodecConfig (ByronCodecConfig))
+import Ouroboros.Consensus.Cardano.Block (
+  CardanoBlock,
+  CardanoGenTx,
+  CardanoHeader,
+  CodecConfig (CardanoCodecConfig),
+ )
+import Ouroboros.Consensus.Cardano.Node (pattern CardanoNodeToNodeVersion2)
+import Ouroboros.Consensus.HardFork.Combinator (
+  GenTx (HardForkGenTx),
+  HardForkBlock (HardForkBlock),
+  Header (HardForkHeader),
+  OneEraBlock (..),
+  OneEraGenTx (..),
+  OneEraHash (..),
+  OneEraHeader (..),
+ )
+import Ouroboros.Consensus.Ledger.SupportsMempool (ConvertRawTxId (toRawTxIdHash), txId)
+import Ouroboros.Consensus.Node.Serialisation (decodeNodeToNode)
+import Ouroboros.Consensus.Shelley.Ledger (CodecConfig (ShelleyCodecConfig))
+import Ouroboros.Consensus.Storage.Serialisation (decodeDisk)
+
+-- | What to decode. The names are the wire names of the JSON RPC.
+data Kind
+  = KTx
+  | KTxBody
+  | KWitnesses
+  | KAuxData
+  | KHeader
+  | KBlock
+  | KGenTx
+  | KN2NBlock
+  | KN2NHeader
+  | KDiskBlock
+  deriving (Eq, Show, Enum, Bounded)
+
+kindName :: Kind -> Text
+kindName = \case
+  KTx -> "tx"
+  KTxBody -> "txbody"
+  KWitnesses -> "witnesses"
+  KAuxData -> "auxdata"
+  KHeader -> "header"
+  KBlock -> "block"
+  KGenTx -> "gentx"
+  KN2NBlock -> "n2n-block"
+  KN2NHeader -> "n2n-header"
+  KDiskBlock -> "disk-block"
+
+allKinds :: [Kind]
+allKinds = [minBound .. maxBound]
+
+parseKind :: Text -> Maybe Kind
+parseKind t = lookup t [(kindName k, k) | k <- allKinds]
+
+-- | A decode question.
+data DecodeRequest = DecodeRequest
+  { reqKind :: !Kind
+  , reqEra :: !(Maybe Text)
+  -- ^ Required for the ledger kinds; ignored by the consensus kinds, whose
+  -- era comes from the hard-fork tag in the bytes.
+  , reqProtocolVersion :: !(Maybe (Word64, Word64))
+  -- ^ (major, minor). Only the major version is a ledger decoder 'Version';
+  -- the minor is accepted and ignored. 'Nothing' means 'eraProtVerLow'.
+  , reqByronEpochSlots :: !Word64
+  -- ^ Only for Byron blocks inside the consensus kinds (default 21600, the
+  -- mainnet value). It changes the slot derived for EBBs, not validity.
+  , reqCbor :: !BS.ByteString
+  }
+
+-- | The oracle's answer.
+data DecodeResult = DecodeResult
+  { resOk :: !Bool
+  , resHash :: !(Maybe BS.ByteString)
+  -- ^ hash_from_original_bytes (see 'resHashKind' for what it is)
+  , resHashKind :: !(Maybe Text)
+  , resReencode :: !(Maybe BS.ByteString)
+  -- ^ canonical_reencode: the library's own encoder applied to the decoded
+  -- value. For memoised types the encoder replays the original bytes.
+  , resError :: !(Maybe Text)
+  , resDecoderVersion :: !(Maybe Word64)
+  -- ^ the ledger decoder 'Version' that was used (ledger kinds only)
+  , resEraIndex :: !(Maybe Int)
+  -- ^ hard-fork era index found in the bytes (consensus kinds only;
+  -- 0 = Byron .. 7 = Dijkstra)
+  , resExtra :: ![(Text, BS.ByteString)]
+  -- ^ additional named hashes, e.g. Dijkstra's @hashTx@
+  }
+
+failed :: Text -> DecodeResult
+failed e = DecodeResult False Nothing Nothing Nothing (Just e) Nothing Nothing []
+
+-- | Supported era names. Byron has no ledger-kind decoder here (plan: Byron
+-- is DEFER-LOW); Byron blocks and txs are still decoded by the consensus
+-- kinds.
+eraNames :: [Text]
+eraNames = ["shelley", "allegra", "mary", "alonzo", "babbage", "conway", "dijkstra"]
+
+{-------------------------------------------------------------------------------
+  Eras
+-------------------------------------------------------------------------------}
+
+data HeaderProtocol = ViaTPraos | ViaPraos
+
+-- | A Shelley-based era, with everything the ledger kinds need in scope.
+data SomeEra where
+  SomeEra ::
+    forall era.
+    ( EraBlockBody era
+    , DecCBOR (Annotator (Block (TPraos.BHeader StandardCrypto) era))
+    , DecCBOR (Annotator (Block (Praos.Header StandardCrypto) era))
+    , EncCBOR (Block (TPraos.BHeader StandardCrypto) era)
+    , EncCBOR (Block (Praos.Header StandardCrypto) era)
+    ) =>
+    HeaderProtocol ->
+    -- | Dijkstra's whole-transaction hash, when the era has one.
+    Maybe (Tx TopTx era -> BS.ByteString) ->
+    Version ->
+    SomeEra
+
+lookupEra :: Text -> Either Text SomeEra
+lookupEra = \case
+  "shelley" -> Right $ SomeEra @ShelleyEra ViaTPraos Nothing (eraProtVerLow @ShelleyEra)
+  "allegra" -> Right $ SomeEra @AllegraEra ViaTPraos Nothing (eraProtVerLow @AllegraEra)
+  "mary" -> Right $ SomeEra @MaryEra ViaTPraos Nothing (eraProtVerLow @MaryEra)
+  "alonzo" -> Right $ SomeEra @AlonzoEra ViaTPraos Nothing (eraProtVerLow @AlonzoEra)
+  "babbage" -> Right $ SomeEra @BabbageEra ViaPraos Nothing (eraProtVerLow @BabbageEra)
+  "conway" -> Right $ SomeEra @ConwayEra ViaPraos Nothing (eraProtVerLow @ConwayEra)
+  "dijkstra" ->
+    Right $
+      SomeEra @DijkstraEra
+        ViaPraos
+        (Just (Hash.hashToBytes . extractHash . hashTx))
+        (eraProtVerLow @DijkstraEra)
+  "byron" -> Left "byron has no ledger-kind decoder in the oracle; use gentx, n2n-block or disk-block"
+  other -> Left ("unknown era: " <> other)
+
+{-------------------------------------------------------------------------------
+  Entry point
+-------------------------------------------------------------------------------}
+
+decode :: DecodeRequest -> DecodeResult
+decode req
+  | reqKind req `elem` [KGenTx, KN2NBlock, KN2NHeader, KDiskBlock] = decodeConsensus req
+  | otherwise = case reqEra req of
+      Nothing -> failed "era is required for ledger kinds"
+      Just eraName -> case lookupEra eraName of
+        Left e -> failed e
+        Right someEra -> decodeLedger someEra req
+
+{-------------------------------------------------------------------------------
+  Ledger kinds
+-------------------------------------------------------------------------------}
+
+decodeLedger :: SomeEra -> DecodeRequest -> DecodeResult
+decodeLedger (SomeEra (proto :: HeaderProtocol) (mHashTx :: Maybe (Tx TopTx era -> BS.ByteString)) low) req =
+  case chooseVersion of
+    Left e -> failed e
+    Right v -> withVersion v $ case reqKind req of
+      KTx ->
+        run v "Tx" $ \(tx :: Tx TopTx era) ->
+          ( txIdBytes (txIdTx tx)
+          , "txid (blake2b-256 of the original tx body bytes)"
+          , serialize' v tx
+          , [("hash_tx", f tx) | Just f <- [mHashTx]]
+          )
+      KTxBody ->
+        run v "TxBody" $ \(body :: TxBody TopTx era) ->
+          (txIdBytes (txIdTxBody body), "txid (blake2b-256 of the original tx body bytes)", serialize' v body, [])
+      KWitnesses ->
+        run v "TxWits" $ \(wits :: TxWits era) ->
+          let bytes = serialize' v wits
+           in (blake2b256 bytes, "blake2b-256 of the witness set as re-encoded (memoised original bytes)", bytes, [])
+      KAuxData ->
+        run v "TxAuxData" $ \(aux :: TxAuxData era) ->
+          ( Hash.hashToBytes (extractHash (unTxAuxDataHash (hashTxAuxData aux)))
+          , "auxiliary data hash (blake2b-256 of the original bytes)"
+          , serialize' v aux
+          , []
+          )
+      KHeader -> case proto of
+        ViaTPraos ->
+          run v "BHeader" $ \(h :: TPraos.BHeader StandardCrypto) ->
+            (tpraosHash h, "header hash (blake2b-256 of the original header bytes)", serialize' v h, [])
+        ViaPraos ->
+          run v "Header" $ \(h :: Praos.Header StandardCrypto) ->
+            (praosHash h, "header hash (blake2b-256 of the original header bytes)", serialize' v h, [])
+      KBlock -> case proto of
+        ViaTPraos ->
+          run v "Block" $ \(b :: Block (TPraos.BHeader StandardCrypto) era) ->
+            (tpraosHash (blockHeader b), "block header hash", serialize' v b, [])
+        ViaPraos ->
+          run v "Block" $ \(b :: Block (Praos.Header StandardCrypto) era) ->
+            (praosHash (blockHeader b), "block header hash", serialize' v b, [])
+      _ -> failed "not a ledger kind"
+ where
+  chooseVersion :: Either Text Version
+  chooseVersion = case reqProtocolVersion req of
+    Nothing -> Right low
+    Just (major, _minor) -> first T.pack (mkVersion major)
+
+  withVersion v r = r {resDecoderVersion = Just (getVersion64 v)}
+
+  run ::
+    forall a.
+    (Typeable a, DecCBOR (Annotator a)) =>
+    Version ->
+    Text ->
+    (a -> (BS.ByteString, Text, BS.ByteString, [(Text, BS.ByteString)])) ->
+    DecodeResult
+  run v lbl k =
+    case decodeFullAnnotator v lbl decCBOR (BSL.fromStrict (reqCbor req)) :: Either DecoderError a of
+      Left err -> failed (T.pack (show err))
+      Right x ->
+        let (h, hk, re, extra) = k x
+         in DecodeResult True (Just h) (Just hk) (Just re) Nothing Nothing Nothing extra
+
+txIdBytes :: TxId -> BS.ByteString
+txIdBytes = Hash.hashToBytes . extractHash . unTxId
+
+praosHash :: Praos.Header StandardCrypto -> BS.ByteString
+praosHash = Hash.hashToBytes . Praos.headerHash
+
+tpraosHash :: TPraos.BHeader StandardCrypto -> BS.ByteString
+tpraosHash = Hash.hashToBytes . unHashHeader . TPraos.bhHash
+
+blake2b256 :: BS.ByteString -> BS.ByteString
+blake2b256 = Hash.hashToBytes . Hash.hashWith @Hash.Blake2b_256 id
+
+{-------------------------------------------------------------------------------
+  Consensus (hard-fork combinator) kinds
+-------------------------------------------------------------------------------}
+
+-- | The Cardano codec config. Only Byron's needs a parameter (epoch slots);
+-- the Shelley-based ones are nullary (Shelley/Ledger/Config.hs:100).
+codecConfig :: Word64 -> CodecConfig (CardanoBlock StandardCrypto)
+codecConfig epochSlots =
+  CardanoCodecConfig
+    (ByronCodecConfig (Byron.EpochSlots epochSlots))
+    ShelleyCodecConfig
+    ShelleyCodecConfig
+    ShelleyCodecConfig
+    ShelleyCodecConfig
+    ShelleyCodecConfig
+    ShelleyCodecConfig
+    ShelleyCodecConfig
+
+decodeConsensus :: DecodeRequest -> DecodeResult
+decodeConsensus req = case reqKind req of
+  KDiskBlock ->
+    case fullPlain (decodeDisk ccfg) of
+      Left e -> failed e
+      Right f -> case f lazyBytes :: Either DecoderError (CardanoBlock StandardCrypto) of
+        Left err -> failed (T.pack (show err))
+        Right blk -> blockResult blk
+  KN2NBlock ->
+    case fullPlain (decodeNodeToNode ccfg CardanoNodeToNodeVersion2) of
+      Left e -> failed e
+      Right (blk :: CardanoBlock StandardCrypto) -> blockResult blk
+  KN2NHeader ->
+    case fullPlain (decodeNodeToNode ccfg CardanoNodeToNodeVersion2) of
+      Left e -> failed e
+      Right (hdr :: CardanoHeader StandardCrypto) ->
+        let HardForkHeader (OneEraHeader ns) = hdr
+         in ok (oneEraHash (headerHash hdr)) "header hash" (index_NS ns)
+  KGenTx ->
+    case fullPlain (decodeNodeToNode ccfg CardanoNodeToNodeVersion2) of
+      Left e -> failed e
+      Right (gtx :: CardanoGenTx StandardCrypto) ->
+        let HardForkGenTx (OneEraGenTx ns) = gtx
+         in ok (SBS.fromShort (toRawTxIdHash (txId gtx))) "GenTxId (txid)" (index_NS ns)
+  _ -> failed "not a consensus kind"
+ where
+  ccfg = codecConfig (reqByronEpochSlots req)
+  lazyBytes = BSL.fromStrict (reqCbor req)
+
+  fullPlain :: (forall s. CBOR.Decoder s a) -> Either Text a
+  fullPlain dec = case CBOR.deserialiseFromBytes dec lazyBytes of
+    Left err -> Left (T.pack (show err))
+    Right (rest, x)
+      | BSL.null rest -> Right x
+      | otherwise -> Left ("leftover bytes after the value: " <> T.pack (show (BSL.length rest)))
+
+  blockResult :: CardanoBlock StandardCrypto -> DecodeResult
+  blockResult blk =
+    let HardForkBlock (OneEraBlock ns) = blk
+     in ok (oneEraHash (blockHash blk)) "block header hash" (index_NS ns)
+
+  ok h hk idx = DecodeResult True (Just h) (Just hk) Nothing Nothing Nothing (Just idx) []
+
+  oneEraHash :: OneEraHash xs -> BS.ByteString
+  oneEraHash = SBS.fromShort . getOneEraHash

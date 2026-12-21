@@ -268,3 +268,34 @@ uv run pytest packages/vibe-cardano/tests/consensus/test_header_validation.py::T
 | **pytest-benchmark** | Benchmarks | `--benchmark-enable` (off by default) |
 | **pytest-sugar** | Pretty output | disabled in CI with `-p no:sugar` |
 | **pytest-timeout** | Prevent hangs | 300 s default, 60 s in CI |
+
+## Ledger oracle (Haskell 11.2.4 libraries)
+
+The strongest offline oracle is the **ledger oracle** in `infra/ledger-oracle/`:
+a small Haskell program built against the exact library set of cardano-node
+11.2.4 (cardano-ledger-conway 1.24.0.2, cardano-protocol 0.2.0.3,
+ouroboros-consensus 5.5.0.0, GHC 9.6.7, every other package frozen to the
+node's own build plan). It answers "does Haskell accept these bytes, and which
+hash does it compute from them?" for transactions, transaction parts, headers
+and blocks, through the same decoders the node runs: `decodeFullAnnotator` for
+the ledger types and the hard-fork-combinator disk and node-to-node codecs of
+`CardanoBlock`.
+
+| Tier | Oracle | Needs | Runs in CI |
+|------|--------|-------|-----------|
+| Goldens | Haskell golden files in `vendor/` | nothing | yes (`golden`) |
+| Ledger oracle | `vibe-node/ledger-oracle:11.2.4` image | Docker, the image | no (`oracle`) |
+| Live node | cardano-node 11.2.4 on the devnet | the devnet | no (`oracle`, `devnet`) |
+
+```bash
+docker build -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle   # 1-3 h cold
+uv run pytest tests/conformance/test_ledger_oracle_decode.py -q -p no:cacheprovider
+```
+
+From Python, `vibe.tools.oracle.ledger.SubprocessLedgerOracle` runs the image
+and implements `LedgerOracle.decode`. The oracle's own verification (it decodes
+every consensus and ledger golden, its GenTxId hashes equal the goldens, its
+`--version` matches the 11.2.4 release notes, and its verdicts on 1,000 mutated
+Conway transactions equal `cardano-cli 11.2.4`) is
+`tests/conformance/test_ledger_oracle_decode.py`. The wire protocol and the
+pins are documented in `infra/ledger-oracle/README.md`.
