@@ -1,0 +1,5 @@
+module = "m7.4.0b"
+vnode = "VNODE-481"
+state = "merged"
+closes = []
+summary = "Ledger-state, governance-state, transition, forecast and state-query contracts (NewEpochState down to SnapShots, ConwayGovState/Proposals/EnactState/RatifyState, ConwayTransitionConfig, Forecast, api.state_query); field and constructor order checked against the vendored 11.2.4 Haskell by a golden test."

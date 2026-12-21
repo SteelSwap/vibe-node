@@ -19,6 +19,50 @@ cardano-ledger with eras/byron (1,679 functions), eras/shelley (1,463), eras/alo
 - Epoch boundary processing (rewards)
 - Governance (Conway)
 
+## State and epoch contracts
+
+The M7 rework splits the ledger state into contract modules that mirror the Haskell
+modules one-to-one (module m7.4.0b). Each holds the frozen records, with fields in the
+Haskell order (that order is the CBOR order of the ledger-state snapshot), plus stubs
+that name the module that implements them. A golden test
+(`packages/vibe-cardano/tests/ledger/test_state_contract_layout.py`) parses the vendored
+Haskell source and checks every record's field names and order, every sum type's
+constructor order and every cited line range.
+
+| Haskell module | Python contract (`vibe.cardano.ledger.…`) | Main types |
+|---|---|---|
+| `Cardano.Ledger.Shelley.LedgerState` (`.Types`) | `eras.shelley.ledger_state` | `NewEpochState`, `EpochState`, `LedgerState`, `UTxOState` |
+| `Cardano.Ledger.State.{ChainAccount,UTxO,Stake,PoolDistr,SnapShots}` | `core.state.{chain_account,utxo,stake,pool_distr,snapshots}` | `ChainAccountState`, `UTxO`, `PoolDistr`, `SnapShots` (mark/set/go) |
+| `Cardano.Ledger.State.{Account,CertState,StakePool,Governance,LeiosCommittee}` | `core.state.{account,cert_state,stake_pool,governance,leios_committee}` | `DState`, `PState`, `StakePoolState`, `FuturePParams` |
+| `Cardano.Ledger.Conway.Governance` | `eras.conway.governance.state` | `ConwayGovState`, `Committee`, `DefaultVote` |
+| `Cardano.Ledger.Conway.Governance.Proposals` | `eras.conway.governance.proposals` | `Proposals`, `GovActionState`, `GovRelation` |
+| `Cardano.Ledger.Conway.Governance.Internal` | `eras.conway.governance.enact` | `EnactState`, `RatifyState`, `RatifyEnv` |
+| `Cardano.Ledger.{Shelley,Conway}.Transition` | `eras.{shelley,conway}.transition` | `ConwayTransitionConfig`, `inject_into_test_state` |
+| `Cardano.Ledger.Shelley.API.Forecast` | `eras.shelley.api.forecast` | `Forecast`, `future_forecast` (TICKF) |
+| `Cardano.Ledger.Api.State.Query` | `api.state_query` | the `query_*` functions behind local state query |
+
+```mermaid
+classDiagram
+    NewEpochState --> EpochState : nes_es
+    NewEpochState --> PoolDistr : nes_pd
+    EpochState --> ChainAccountState : es_chain_account_state
+    EpochState --> LedgerState : es_l_state
+    EpochState --> SnapShots : es_snapshots
+    LedgerState --> UTxOState : ls_utxo_state
+    LedgerState --> CertState : ls_cert_state
+    UTxOState --> UTxO : utxos_utxo
+    UTxOState --> ConwayGovState : utxos_gov_state
+    ConwayGovState --> Proposals : cgs_proposals
+    ConwayGovState --> FuturePParams : cgs_future_pparams
+    Proposals --> GovActionState : p_props
+    SnapShots --> PoolDistr : ss_stake_mark_pool_distr
+    class NewEpochState {
+        nes_el epoch
+        nes_bprev / nes_bcur blocks made
+        nes_ru reward update
+    }
+```
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
