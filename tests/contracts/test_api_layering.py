@@ -91,6 +91,10 @@ CONTRACTS: list[Planned] = [
         "serialization/cardano_block.py",
         "serialization/gentx.py",
     ),
+    # Haskell cardano-ledger-core module layout: Cardano.Ledger.DRep (DRep,
+    # DRepState) and Cardano.Ledger.Hashes (SafeHash, hash newtypes). Moved out
+    # of conway/tx_cert.py and binary/memo_bytes.py (coordinator ruling).
+    *_p("m7.1.0b-drep-hashes", "ledger/core/drep.py", "ledger/core/hashes.py"),
     *_p(
         "m7.2.0-contracts",
         "storage/immutable_db/api.py",
