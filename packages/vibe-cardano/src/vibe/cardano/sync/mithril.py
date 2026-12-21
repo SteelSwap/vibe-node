@@ -49,8 +49,8 @@ from pycardano.certificate import PoolParams
 
 from vibe.cardano.consensus.praos_state import NEUTRAL, PraosState, _combine
 from vibe.cardano.crypto.vrf import vrf_nonce_value
-from vibe.cardano.storage import ImmutableDB, LedgerDB
-from vibe.cardano.storage.ledger import UTXO_SCHEMA
+from vibe.cardano.storage.immutable import ImmutableDB
+from vibe.cardano.storage.ledger import UTXO_SCHEMA, LedgerDB
 
 __all__ = [
     "bootstrap_praos_nonce",
