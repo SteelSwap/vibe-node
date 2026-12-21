@@ -13,6 +13,31 @@ ChainDB
 └── Followers      — per-client chain-sync state machines
 ```
 
+## Contracts
+
+The M7 storage contracts: the Haskell records as typed Python protocols. Implementations land behind them; see [Storage](../../../development/subsystems/storage.md#module-decomposition).
+
+### ImmutableDB contract
+
+::: vibe.cardano.storage.immutable_db.api
+    options:
+      show_source: false
+      members_order: source
+
+### VolatileDB contract
+
+::: vibe.cardano.storage.volatile_db.api
+    options:
+      show_source: false
+      members_order: source
+
+### File-system contract
+
+::: vibe.cardano.storage.fs.api
+    options:
+      show_source: false
+      members_order: source
+
 ## Modules
 
 ### ChainDB

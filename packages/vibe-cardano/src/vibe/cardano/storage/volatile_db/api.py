@@ -1,0 +1,223 @@
+"""VolatileDB API: the store of recent blocks, on every fork, by hash.
+
+Mirrors ``Ouroboros.Consensus.Storage.VolatileDB.API``
+(vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/
+Ouroboros/Consensus/Storage/VolatileDB/API.hs, cited below as ``API.hs``).
+The implementation (``blocks-N.dat`` files, synchronous writes, garbage
+collection) fills in M7.2.5 under ``vibe.cardano.storage.volatile_db``.
+
+Python shape, as for the ImmutableDB (``docs/specs/gaps/storage.md``): the
+``m`` actions are synchronous, thread-safe methods; an ``STM m (a -> b)``
+getter returns a function over a consistent snapshot; ``Maybe b`` is
+``b | None``; ``MaxSlotNo`` is ``int | None`` with ``None`` for
+``NoMaxSlotNo``.
+
+``ChainHash`` and ``RealPoint`` come from ``vibe.cardano.network.block``
+(m7.7.0 contract, plan §2.3 #6); until it merges they are opaque aliases here.
+``BlockComponent`` lives with the ImmutableDB contract, as both DBs share
+``Ouroboros.Consensus.Storage.Common``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, fields
+from typing import Any, Protocol
+
+from vibe.cardano.storage.immutable_db.api import BlockComponentSpec
+
+__haskell_api__ = "Ouroboros.Consensus.Storage.VolatileDB.API"
+
+__all__ = [
+    "ApiMisuse",
+    "BlockInfo",
+    "ClosedDBError",
+    "CorruptBlockError",
+    "FileSystemError",
+    "MissingBlockError",
+    "ParseError",
+    "TrailingDataError",
+    "UnexpectedFailure",
+    "VolatileDB",
+    "VolatileDBError",
+    "get_is_member",
+    "get_known_block_component",
+    "get_predecessor",
+    "with_db",
+]
+
+# Opaque until m7.7.0-contracts lands (see the module docstring).
+type ChainHash = object
+type RealPoint = object
+
+
+@dataclass(frozen=True, slots=True)
+class BlockInfo:
+    """What the VolatileDB records for each block.
+
+    Exactly the seven Haskell fields: no VRF output or other extras. The
+    predecessor of the first block is the genesis ``ChainHash``, never 32 zero
+    bytes.
+
+    Haskell: ``BlockInfo`` (API.hs:152-161): ``biHash``, ``biSlotNo``,
+    ``biBlockNo``, ``biPrevHash``, ``biIsEBB``, ``biHeaderOffset`` (Word16),
+    ``biHeaderSize`` (Word16).
+    """
+
+    hash: bytes
+    slot_no: int
+    block_no: int
+    prev_hash: ChainHash
+    is_ebb: bool
+    header_offset: int
+    header_size: int
+
+
+# ---------------------------------------------------------------------------
+# Errors
+# ---------------------------------------------------------------------------
+
+
+class VolatileDBError(Exception):
+    """Haskell: ``VolatileDBError`` (API.hs:168-184)."""
+
+    def __post_init__(self) -> None:
+        Exception.__init__(self, *(getattr(self, f.name) for f in fields(self)))  # type: ignore[arg-type]
+
+
+class ApiMisuse(VolatileDBError):
+    """Haskell: ``ApiMisuse`` (API.hs:186-192)."""
+
+
+@dataclass(eq=False)
+class ClosedDBError(ApiMisuse):
+    """The DB is closed; ``cause`` is the failure that closed it, if any
+    (API.hs:187-191).
+    """
+
+    cause: BaseException | None
+
+
+class UnexpectedFailure(VolatileDBError):
+    """Haskell: ``UnexpectedFailure`` (API.hs:194-216)."""
+
+
+@dataclass(eq=False)
+class FileSystemError(UnexpectedFailure):
+    """An ``FsError`` from the file system (API.hs:195)."""
+
+    fs_error: Exception
+
+
+@dataclass(eq=False)
+class ParseError(UnexpectedFailure):
+    """A block failed to decode (API.hs:197)."""
+
+    path: object
+    point: RealPoint
+    error: Exception
+
+
+@dataclass(eq=False)
+class TrailingDataError(UnexpectedFailure):
+    """Bytes left over after decoding a block (API.hs:199)."""
+
+    path: object
+    point: RealPoint
+    trailing: bytes
+
+
+@dataclass(eq=False)
+class MissingBlockError(UnexpectedFailure):
+    """A block known to be present was not found (API.hs:206)."""
+
+    hash: bytes
+
+
+@dataclass(eq=False)
+class CorruptBlockError(UnexpectedFailure):
+    """A block failed the integrity check for ``GET_VERIFIED_BLOCK`` (API.hs:216)."""
+
+    hash: bytes
+
+
+# ---------------------------------------------------------------------------
+# The record
+# ---------------------------------------------------------------------------
+
+
+class VolatileDB[Blk](Protocol):
+    """The VolatileDB record.
+
+    Haskell: ``VolatileDB`` record (API.hs:50-145): ``closeDB``,
+    ``getBlockComponent``, ``putBlock``, ``filterByPredecessor``,
+    ``getBlockInfo``, ``garbageCollect``, ``getMaxSlotNo``.
+    """
+
+    def close_db(self) -> None:
+        """Close the DB. Idempotent after a manual close."""
+        ...
+
+    def get_block_component(self, component: BlockComponentSpec, hash: bytes) -> Any | None:
+        """Read ``component`` of the block with ``hash``; ``None`` if absent."""
+        ...
+
+    def put_block(self, block: Blk) -> None:
+        """Store ``block``; returns after it has been written to disk."""
+        ...
+
+    def filter_by_predecessor(self) -> Callable[[ChainHash], frozenset[bytes]]:
+        """A function from a predecessor ``ChainHash`` to the hashes of its
+        stored successors (empty if none). The predecessor need not be stored.
+        """
+        ...
+
+    def get_block_info(self) -> Callable[[bytes], BlockInfo | None]:
+        """A function from a hash to its :class:`BlockInfo`, ``None`` if absent."""
+        ...
+
+    def garbage_collect(self, slot_no: int) -> None:
+        """Try to remove blocks with a slot **less than** ``slot_no`` (never
+        equal: EBBs share the slot of the next block).
+        """
+        ...
+
+    def get_max_slot_no(self) -> int | None:
+        """The highest slot ever stored, ``None`` for ``NoMaxSlotNo``."""
+        ...
+
+
+# ---------------------------------------------------------------------------
+# Derived functionality (API.hs:220-270)
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def with_db[Blk](open_db: Callable[[], VolatileDB[Blk]]) -> Iterator[VolatileDB[Blk]]:
+    """Open with ``open_db``, yield the DB, close it on exit (also on error).
+
+    Haskell: ``withDB`` (API.hs:227-234).
+    """
+    raise NotImplementedError("M7.2.5 implements with_db")
+    yield  # pragma: no cover
+
+
+def get_is_member[Blk](db: VolatileDB[Blk]) -> Callable[[bytes], bool]:
+    """Haskell: ``getIsMember`` (API.hs:236-240)."""
+    raise NotImplementedError("M7.2.5 implements get_is_member")
+
+
+def get_predecessor[Blk](db: VolatileDB[Blk]) -> Callable[[bytes], ChainHash | None]:
+    """Haskell: ``getPredecessor`` (API.hs:242-246)."""
+    raise NotImplementedError("M7.2.5 implements get_predecessor")
+
+
+def get_known_block_component[Blk](
+    db: VolatileDB[Blk], component: BlockComponentSpec, hash: bytes
+) -> Any:
+    """Like ``get_block_component`` but raises :class:`MissingBlockError`.
+
+    Haskell: ``getKnownBlockComponent`` (API.hs:248-260).
+    """
+    raise NotImplementedError("M7.2.5 implements get_known_block_component")

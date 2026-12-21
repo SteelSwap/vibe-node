@@ -1,28 +1,8 @@
-"""vibe.cardano.node -- Top-level node orchestration for the vibe Cardano node.
+"""vibe.cardano.node — the node runtime (Cardano.Node, Ouroboros.Consensus.Node).
 
-This package provides:
-
-* **NodeConfig** -- Configuration for the full node (network, keys, peers, genesis)
-* **PoolKeys** -- Pool operator key material (cold, KES, VRF, operational cert)
-* **run_node** -- The top-level async entry point that ties everything together
-* **SlotClock** -- Asyncio loop that fires at each slot boundary
-* **PeerManager** -- Manages outbound peer connections with reconnect backoff
-
-Haskell references:
-    - Ouroboros.Consensus.Node (run)
-    - Ouroboros.Consensus.Node.Run (RunNode)
-    - Ouroboros.Consensus.BlockchainTime.WallClock.Default (defaultSystemTime)
-    - Ouroboros.Network.Diffusion (run)
+Import from the submodules. This package ``__init__`` re-exports nothing, so
+importing a node contract (``configuration``, ``topology``,
+``protocol.shelley``) never loads the runtime (plan §2.2 layering guard).
+The entry point is ``python -m vibe.cardano.node`` (``__main__``); the run
+shell is ``run``.
 """
-
-from .config import NodeConfig, PeerAddress, PoolKeys
-from .run import PeerManager, SlotClock, run_node
-
-__all__ = [
-    "NodeConfig",
-    "PeerAddress",
-    "PeerManager",
-    "PoolKeys",
-    "SlotClock",
-    "run_node",
-]

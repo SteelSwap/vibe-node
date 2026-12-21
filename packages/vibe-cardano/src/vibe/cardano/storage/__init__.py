@@ -1,23 +1,11 @@
-"""vibe.cardano.storage — Cardano-specific storage implementations.
+"""vibe.cardano.storage — chain storage (Ouroboros.Consensus.Storage).
 
-- :class:`ChainDB` — coordinator for ImmutableDB, VolatileDB, and LedgerDB
-- :class:`ImmutableDB` — epoch-chunked append-only block storage
-- :class:`VolatileDB` — hash-indexed recent block storage
-- :class:`LedgerDB` — Arrow-backed UTxO state store with diff-based rollback
+Import from the submodules. This package ``__init__`` re-exports nothing, so
+importing a storage contract (``immutable_db.api``, ``volatile_db.api``,
+``fs.api``) never loads an implementation (plan §2.2 layering guard).
+
+- ``immutable_db``, ``volatile_db``, ``fs``: the M7.2 contracts and, as they
+  land, their implementations.
+- ``chaindb``, ``immutable``, ``volatile``, ``ledger``, ``chain_follower``,
+  ``ledger_seq``: the pre-M7 implementations, replaced module by module.
 """
-
-from .chaindb import ChainDB, ChainSelectionError
-from .immutable import ImmutableDB
-from .ledger import BlockDiff, ExceededRollbackError, LedgerDB
-from .volatile import BlockInfo, VolatileDB
-
-__all__ = [
-    "BlockDiff",
-    "BlockInfo",
-    "ChainDB",
-    "ChainSelectionError",
-    "ExceededRollbackError",
-    "ImmutableDB",
-    "LedgerDB",
-    "VolatileDB",
-]
