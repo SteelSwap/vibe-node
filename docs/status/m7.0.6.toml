@@ -1,0 +1,5 @@
+module = "m7.0.6"
+vnode = "VNODE-456"
+state = "verified"
+closes = ["EVID-7"]
+summary = "Devnet of two Haskell cardano-node 11.2.4 block producers generated at bring-up by cardano-testnet create-env, with conway, conway-experimental and testnet-default profiles, the devnet lock (infra/devnet/devnet-run), a Haskell-answered smoke check, and the live N2N tests moved onto a Devnet fixture."

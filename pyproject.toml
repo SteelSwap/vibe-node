@@ -86,6 +86,8 @@ markers = [
 line-length = 99
 target-version = "py314"
 exclude = ["vendor/", ".venv/", "build/", "dist/", "*.egg-info"]
+# Devnet container scripts run on Debian's python3 (3.13), not the project's 3.14.
+per-file-target-version = { "infra/devnet/scripts/*.py" = "py313" }
 
 [tool.ruff.lint]
 select = ["D", "E", "F", "I", "UP", "W"]

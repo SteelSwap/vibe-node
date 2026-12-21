@@ -4,7 +4,7 @@ Verifies that blocks received via block-fetch produce the same hash
 as headers received via chain-sync — ensuring our CBOR decode/re-encode
 pipeline doesn't alter block hashes.
 
-Requires a running Haskell node on localhost:30001.
+The first test needs the devnet (``devnet`` fixture); the second is offline.
 """
 
 import asyncio
@@ -31,14 +31,11 @@ from vibe.core.protocols.agency import PeerRole
 from vibe.core.protocols.runner import ProtocolRunner
 
 
-@pytest.mark.integration
+@pytest.mark.devnet
 @pytest.mark.asyncio
-async def test_block_hash_roundtrip():
+async def test_block_hash_roundtrip(devnet):
     """Block-fetch block hash must match chain-sync header hash."""
-    try:
-        r, w = await asyncio.wait_for(asyncio.open_connection("localhost", 30001), timeout=3)
-    except ConnectionRefusedError, TimeoutError, OSError:
-        pytest.skip("No Haskell node on localhost:30001")
+    r, w = await asyncio.wait_for(asyncio.open_connection(devnet.host, devnet.port), timeout=10)
 
     bearer = Bearer(r, w)
     mux = Multiplexer(bearer, is_initiator=True)
@@ -48,7 +45,7 @@ async def test_block_hash_roundtrip():
     mux_task = asyncio.create_task(mux.run())
 
     try:
-        await run_handshake_client(ch0, 42)
+        await run_handshake_client(ch0, devnet.magic)
 
         cs = ChainSyncClient(
             ProtocolRunner(PeerRole.Initiator, ChainSyncProtocol(), ChainSyncCodec(), ch2)

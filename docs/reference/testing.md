@@ -104,6 +104,29 @@ interpreter and its pybind11, and fails unless `HAS_VRF_NATIVE` is true.
 To run one system locally, pass its test paths (CONVENTIONS §7 has the table),
 for example `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.
 
+## Devnet lane
+
+Tests that need running Haskell nodes run on the private devnet
+(`infra/devnet/`), on the devnet host, one run at a time under the devnet lock.
+`infra/devnet/devnet-run` ships the committed tree of a git ref to the host,
+takes the lock and runs a command there:
+
+```bash
+# Acceptance smoke check: both Haskell nodes forge and agree, header PV per profile
+infra/devnet/devnet-run --purpose "smoke" --duration 25m --profile conway
+
+# tests/integration/devnet (live handshake, chain-sync, block-fetch), --require-oracles
+infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
+    -- infra/devnet/scripts/run_devnet_tests.sh
+```
+
+The tests in `tests/integration/devnet/` get the node's address and the
+network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
+`VIBE_DEVNET_MAGIC`). Without them they skip, so in CI they skip, and under
+`--require-oracles` a skip is a failure. The profiles (`conway`,
+`conway-experimental`, `testnet-default`), the lock protocol and the claim run
+instructions are in `infra/devnet/README.md`.
+
 ## No Silent Skips: `--require-oracles`
 
 If an oracle test skips, CI still reports green but nothing was checked. With

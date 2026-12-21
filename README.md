@@ -121,10 +121,9 @@ uv run pytest
 # Start the node (relay mode, connect to preview/preprod)
 uv run vibe-node serve --network-magic 2 --peers relays-new.cardano-testnet.iohkdev.io:3001
 
-# Start the 3-node devnet
-cd infra/devnet
-./scripts/generate-keys.sh
-docker compose -f docker-compose.devnet.yml up -d
+# Start the private devnet (2 Haskell 11.2.4 nodes; see infra/devnet/README.md)
+docker build -t vibe-node/haskell-oracle:11.2.4 infra/haskell-oracle
+docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
 ```
 
 ## Architecture
