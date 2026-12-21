@@ -112,6 +112,7 @@ CONTRACTS: list[Planned] = [
         "consensus/shelley/integrity.py",
         "consensus/forecast.py",
     ),
+    *_p("m7.3.0a-real-point", "consensus/block/real_point.py"),
     *_p(
         "m7.3.0b-contracts-hfc",
         "consensus/hardfork/cardano/eras.py",

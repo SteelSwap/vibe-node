@@ -32,3 +32,12 @@ Multi-era block validation dispatching — routes validation to the correct era 
     options:
       show_source: false
       members_order: source
+
+### Real Points
+
+`RealPoint` is the point of an actual block: a slot and a header hash, never genesis. It ports `Ouroboros.Consensus.Block.RealPoint` and is its own type, not an alias of the network `Point`, because code that holds one (ImmutableDB and VolatileDB lookups, ChainDB iterators, LedgerDB snapshots) never has to handle genesis. `point_to_with_origin_real_point` and `with_origin_real_point_to_point` convert between the two, mapping genesis to `Origin`. Ordering is by slot, then hash, and the CBOR codec writes `[slot, hash]` byte for byte as `encodeRealPoint` does.
+
+::: vibe.cardano.consensus.block.real_point
+    options:
+      show_source: false
+      members_order: source
