@@ -268,6 +268,7 @@ def test_max_bounds_by_pv_values():
     assert max_bounds_by_pv(plomin_pv) == v.MaxBounds(2**63 - 1, 2**63 - 1)
 
 
+@pytest.mark.property
 @pytest.mark.parametrize(
     ("ll", "expected_pv"),
     [(V1, alonzo_pv), (V2, vasil_pv), (V3, chang_pv), (V4, dijkstra_pv)],
@@ -283,6 +284,7 @@ def test_ledger_language_not_before_but_after(ll, expected_pv, gen_pv):
     assert (ll in ledger_languages_available_in(gen_pv)) == (gen_pv >= expected_pv)
 
 
+@pytest.mark.property
 @given(
     pv_a=st.integers(min_value=-(2**63), max_value=2**63 - 1),
     pv_b=st.integers(min_value=-(2**63), max_value=2**63 - 1),

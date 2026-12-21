@@ -133,6 +133,11 @@ def test_tripping_param_name(ll):
         assert show_param_name(ll, i) == name
         assert read_param_name(ll, show_param_name(ll, i)) == i
     assert read_param_name(ll, "nonExistent-cpu-arguments") is None
+    # ``toEnum`` outside ``[minBound .. maxBound]`` is an error in Haskell.
+    with pytest.raises(IndexError):
+        show_param_name(ll, len(param_names(ll)))
+    with pytest.raises(IndexError):
+        show_param_name(ll, -1)
 
 
 def test_cost_model_parameters():
