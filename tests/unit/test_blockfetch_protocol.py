@@ -30,7 +30,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     encode_batch_done,
     encode_block,
     encode_client_done,
