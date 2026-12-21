@@ -47,13 +47,13 @@ async def launch_responder_bundle(
         List of created ``asyncio.Task`` objects.
     """
     # Lazy imports to avoid circular dependencies.
-    from vibe.cardano.network.blockfetch import BLOCK_FETCH_N2N_ID
+    from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
     from vibe.cardano.network.blockfetch_protocol import run_block_fetch_server
     from vibe.cardano.network.chainsync import CHAIN_SYNC_N2N_ID
     from vibe.cardano.network.chainsync_protocol import run_chain_sync_server
     from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
     from vibe.cardano.network.keepalive_protocol import run_keep_alive_server
-    from vibe.cardano.network.txsubmission import TX_SUBMISSION_N2N_ID
+    from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
     from vibe.cardano.network.txsubmission_protocol import run_tx_submission_server
     from vibe.core.multiplexer import BearerClosedError, MuxClosedError
 
@@ -205,7 +205,7 @@ async def launch_initiator_bundle(
     # Lazy imports to avoid circular dependencies.
     from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
     from vibe.cardano.network.keepalive_protocol import run_keep_alive_client
-    from vibe.cardano.network.txsubmission import TX_SUBMISSION_N2N_ID
+    from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
     from vibe.cardano.network.txsubmission_protocol import run_tx_submission_client
     from vibe.core.multiplexer import BearerClosedError, MuxClosedError
 
