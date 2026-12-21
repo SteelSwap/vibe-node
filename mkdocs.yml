@@ -125,6 +125,7 @@ nav:
     - Code Style: reference/code-style.md
     - Database Schema: reference/schema.md
     - Development Workflow: reference/workflow.md
+    - Preview Deployment: reference/preview-deployment.md
     - Pipelines:
       - Spec Ingestion: reference/pipelines/spec-ingestion.md
       - Code Indexing: reference/pipelines/code-indexing.md

@@ -55,7 +55,7 @@ LedgerSeq also stopped ticking once per intermediate epoch; Haskell's `tickChain
 | N2C | cardano-node 11.2.4 speaks **only V23**; `GetStakeDistribution`/`GetPoolDistr` replaced by `…2` variants | We offer V16–V20, so acceptance criterion 4 currently fails |
 | Upstream | Vendored submodules are 290–1,769 commits behind | Gap analysis and code references are stale |
 | Challenge | Pool is now **$20k**; **one submission per person**; Dugite failed on a single malformed-witness transaction | Any single disagreement with Haskell ends our run. See [The Challenge](../../about/challenge.md). |
-| Infra | Preview relay host (obelisk) and relay VPS offline; KES/opcert expired 2026-08-30 | Redeploy needed: new KES key and opcert (counter 2) |
+| Infra | Preview relay host and relay VPS offline; KES/opcert expired 2026-08-30 | Redeploy needed: new KES key and opcert (counter 2) |
 
 ## Cleanup done today
 
@@ -93,6 +93,6 @@ All work since March now sits on one branch, `m6.10-stake-recompute`, pushed wit
 
 ## What's next
 
-1. **Redeploy on pop-os.** Run a Haskell 11.2.4 preview relay plus vibe-node, sync-only. No forging until stake and nonce match Haskell.
+1. **Redeploy the preview deployment.** Run a Haskell 11.2.4 preview relay plus vibe-node, sync-only. No forging until stake and nonce match Haskell. *Done 2026-12-20; see [Preview Deployment](../../reference/preview-deployment.md) for the setup and the sync stalls it exposed.*
 2. **Haskell-fidelity review.** A subsystem-by-subsystem structural comparison against the *current* Haskell node (storage, chain selection, ledger state, consensus, networking, N2C), producing a remediation plan that mirrors Haskell's structures.
 3. **Then** the stake and nonce fixes, N2C V23, PV12, and the 10-day soak, with the one-shot submission in mind.
