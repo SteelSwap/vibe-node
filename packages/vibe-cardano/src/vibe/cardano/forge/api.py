@@ -370,7 +370,7 @@ class TraceBlockFromFuture:
 def block_context_from_prev_header(header: Any) -> BlockContext:
     """``blockContextFromPrevHeader``: ``BlockContext (succ (blockNo hdr)) (headerPoint hdr)``.
 
-    Haskell: Forge.hs:183-189. Implemented by m7.8.5.
+    Haskell: Forge.hs:184-191. Implemented by m7.8.5.
     """
     raise NotImplementedError("block_context_from_prev_header lands in m7.8.5-block-context")
 
@@ -388,7 +388,7 @@ def mk_current_block_context(
     ``TraceBlockFromFuture``; a tip in the same slot gives a sibling (same
     block number, same predecessor) unless the tip is an EBB.
 
-    Haskell: Forge.hs:191-261. Implemented by m7.8.5.
+    Haskell: Forge.hs:193-261. Implemented by m7.8.5.
     """
     raise NotImplementedError("mk_current_block_context lands in m7.8.5-block-context")
 

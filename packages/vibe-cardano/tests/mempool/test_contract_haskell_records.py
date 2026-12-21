@@ -7,6 +7,8 @@ Each check reads the vendored Haskell source at the 11.2.4 pins
 * every record field, in order, is a dataclass field or Protocol member with
   the snake_case name;
 * every class method, in order, is a Protocol method;
+* every method of the listed class instances (``HasByteSize``, the tx-measure
+  metrics, ``Measure``) is defined on the Python type;
 * every sum type's constructors exist with the Haskell name, and enums carry
   the constructor names in order;
 * every name a Haskell module exports has a Python counterpart, or is a
@@ -118,6 +120,38 @@ def exports(path: Path) -> list[str]:
     return re.findall(r"[(,]\s*([A-Za-z]\w*)", head[head.index("(") :])
 
 
+def instance_methods(path: Path, class_name: str, type_head: str) -> list[str]:
+    """Method names defined by ``instance ... => C (T ...) where``, in order.
+
+    ``type_head`` is the instance type as written after the class name, e.g.
+    ``ByteSize32`` or ``(TxMeasure blk)``.
+    """
+    lines = _source(path)
+    for i, ln in enumerate(lines):
+        if not ln.startswith("instance"):
+            continue
+        j, head = i, []
+        while True:
+            head.append(lines[j].split("--")[0])
+            if re.search(r"\bwhere\s*$", lines[j]):
+                break
+            j += 1
+            if j == len(lines) or (lines[j] and not lines[j][0].isspace()):
+                break
+        target = " ".join(head).split("=>")[-1]
+        if not re.search(rf"\b{class_name}\s+{re.escape(type_head)}\s+where\b", target):
+            continue
+        methods = []
+        for body in lines[j + 1 :]:
+            if body and not body[0].isspace():
+                break
+            if m := re.match(r"^  ([a-z]\w*)\b[^=]*=", body):
+                if m.group(1) not in methods:
+                    methods.append(m.group(1))
+        return methods
+    raise AssertionError(f"instance {class_name} {type_head} not found in {path.name}")
+
+
 def _protocol_members(cls: type) -> list[str]:
     return [
         n
@@ -188,6 +222,51 @@ def test_classes_copy_the_haskell_methods_in_order():
         if got != expected:
             bad.append(f"class {name} ({path.name}): Haskell {expected}, Python {got}")
     assert not bad, "\n".join(bad)
+
+
+# (Haskell file, class, instance type as written, Python class). The Python
+# class must define every method of the Haskell instance. ``Measure``'s
+# ``zero`` of the generic containers (``TxMeasure``, ``MempoolMeasure``) needs
+# the component types and is built at the use site, so those instances are not
+# listed; their ``plus``/``min``/``max`` are checked through ``RECORDS``' types.
+INSTANCES = [
+    (SUPPORTS_HS, "HasByteSize", "ByteSize32", sm.ByteSize32),
+    (SUPPORTS_HS, "TxMeasurePhase1Metrics", "ByteSize32", sm.ByteSize32),
+    (SUPPORTS_HS, "Measure", "(IgnoringOverflow ByteSize32)", sm.ByteSize32),
+    (SUPPORTS_HS, "HasByteSize", "(TxMeasure blk)", sm.TxMeasure),
+    (SUPPORTS_HS, "TxMeasurePhase1Metrics", "(TxMeasure blk)", sm.TxMeasure),
+    (SUPPORTS_HS, "TxMeasurePhase2Metrics", "(TxMeasure blk)", sm.TxMeasure),
+    (SUPPORTS_HS, "Measure", "TrivialTxMeasurePhase2", sm.TrivialTxMeasurePhase2),
+    (SUPPORTS_HS, "TxMeasurePhase2Metrics", "TrivialTxMeasurePhase2", sm.TrivialTxMeasurePhase2),
+    (API_HS, "HasByteSize", "(MempoolMeasure blk)", mempool_api.MempoolMeasure),
+    (API_HS, "TxMeasurePhase1Metrics", "(MempoolMeasure blk)", mempool_api.MempoolMeasure),
+    (API_HS, "TxMeasurePhase2Metrics", "(MempoolMeasure blk)", mempool_api.MempoolMeasure),
+    (API_HS, "Measure", "DiffTimeMeasure", mempool_api.DiffTimeMeasure),
+]
+
+
+def test_instances_define_every_haskell_method():
+    bad = []
+    for path, cls_name, type_head, cls in INSTANCES:
+        expected = [_snake(m) for m in instance_methods(path, cls_name, type_head)]
+        assert expected, f"no methods parsed for instance {cls_name} {type_head}"
+        missing = [m for m in expected if not callable(getattr(cls, m, None))]
+        if missing:
+            bad.append(f"instance {cls_name} {type_head}: {cls.__name__} lacks {missing}")
+    assert not bad, "\n".join(bad)
+
+
+def test_byte_size32_wraps_like_word32_and_mempool_size_is_a_monoid():
+    """``Measure (IgnoringOverflow ByteSize32)`` is ``Word32`` arithmetic (SupportsMempool.hs:549-553).
+
+    ``MempoolSize``'s ``<>`` adds both ``Word32`` fields (Capacity.hs:109-110).
+    """
+    word32_max = (1 << 32) - 1
+    assert sm.ByteSize32(word32_max).plus(sm.ByteSize32(2)) == sm.ByteSize32(1)
+    big = mempool_api.MempoolSize(word32_max, sm.ByteSize32(word32_max))
+    one = mempool_api.MempoolSize(1, sm.ByteSize32(1))
+    assert big.plus(one) == mempool_api.MempoolSize(0, sm.ByteSize32(0))
+    assert mempool_api.MempoolSize.mempty().plus(one) == one
 
 
 # ---------------------------------------------------------------------------

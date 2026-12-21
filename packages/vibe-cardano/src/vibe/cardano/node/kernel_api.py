@@ -255,19 +255,25 @@ def get_mempool_writer(mempool: Mempool) -> Any:
     raise NotImplementedError("get_mempool_writer lands in m7.8.7-mempool-impl")
 
 
-def get_peers_from_current_ledger(kernel: NodeKernel, predicate: Callable[[Any], bool]) -> Any:
-    """``getPeersFromCurrentLedger``: stake-pool relays by descending stake, from the immutable ledger.
+def get_peers_from_current_ledger(
+    kernel: NodeKernel, predicate: Callable[[Any], bool], stm: Any
+) -> Any:
+    """``getPeersFromCurrentLedger`` (``STM m``): stake-pool relays by descending stake.
 
-    Returns ``None`` (``Nothing``) unless ``predicate`` holds for the
-    immutable tip's ledger state. Consumed by ledger-peer selection (m7.7).
+    Read from the immutable tip's ledger state (``ChainDB.getImmutableLedger``)
+    inside the caller's transaction ``stm``. Returns ``None`` (``Nothing``)
+    unless ``predicate`` holds for that ledger state. Consumed by
+    ledger-peer selection (m7.7).
 
-    Haskell: NodeKernel.hs:636-666. Implemented by m7.8.18.
+    Haskell: NodeKernel.hs:639-667. Implemented by m7.8.18.
     """
     raise NotImplementedError("get_peers_from_current_ledger lands in m7.8.18-node-kernel-record")
 
 
-def get_peers_from_current_ledger_after_slot(kernel: NodeKernel, slot: int) -> Any:
-    """``getPeersFromCurrentLedgerAfterSlot``: as above, only when the immutable tip is after ``slot``.
+def get_peers_from_current_ledger_after_slot(kernel: NodeKernel, slot: int, stm: Any) -> Any:
+    """``getPeersFromCurrentLedgerAfterSlot`` (``STM m``): as above, only when the immutable tip is after ``slot``.
+
+    ``stm`` is the caller's ``vibe.core.stm.Transaction``.
 
     Haskell: NodeKernel.hs:668-686. Implemented by m7.8.18.
     """

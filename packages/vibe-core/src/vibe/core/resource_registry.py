@@ -124,12 +124,14 @@ class ResourceRegistry(Protocol):
     """
 
     def allocate[R](
-        self, alloc: Callable[[ResourceKey], R], free: Callable[[R], None]
+        self, alloc: Callable[[int], R], free: Callable[[R], None]
     ) -> tuple[ResourceKey, R]:
         """``allocate``: run ``alloc`` and register ``free`` to run at close.
 
-        Allocation is exception-safe: ``free`` is registered atomically with
-        the allocation.
+        ``alloc`` receives the new resource's ``ResourceId`` (an ``int``;
+        ouroboros-consensus ignores it, e.g. ``allocate registry (const
+        allocater) finalizer`` at STM.hs:185). Allocation is exception-safe:
+        ``free`` is registered atomically with the allocation.
         """
         ...
 
@@ -212,7 +214,7 @@ class Watcher[A, FP]:
     the latest value, not every change.
 
     Haskell: ``data Watcher m a fp = Watcher { wFingerprint, wInitial, wNotify, wReader }``
-    (STM.hs:105-122).
+    (STM.hs:104-122).
     """
 
     w_fingerprint: Callable[[A], FP]
@@ -247,7 +249,7 @@ def fork_linked_watcher_allocate[R, A, FP](
     thread uses it: the resource is the ``BlockForging`` (its KES key),
     finalized by ``finalize`` (NodeKernel.hs:539-570).
 
-    Haskell: STM.hs:168-185.
+    Haskell: STM.hs:168-186.
     """
     raise NotImplementedError(f"fork_linked_watcher_allocate {_STUB}")
 
@@ -260,7 +262,7 @@ def fork_linked_watcher_finalize[A, FP](
 ) -> Thread[NoReturn]:
     """``forkLinkedWatcherFinalize``: a linked watcher thread that runs ``finalizer`` on exit.
 
-    Haskell: STM.hs:187-202.
+    Haskell: STM.hs:188-202.
     """
     raise NotImplementedError(f"fork_linked_watcher_finalize {_STUB}")
 

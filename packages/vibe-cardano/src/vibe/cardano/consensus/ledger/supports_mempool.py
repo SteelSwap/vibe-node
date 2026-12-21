@@ -410,6 +410,22 @@ class ByteSize32:
         """``max`` on the ``Word32``."""
         return self if self.un_byte_size32 >= other.un_byte_size32 else other
 
+    def tx_measure_byte_size(self) -> ByteSize32:
+        """``instance HasByteSize ByteSize32``: ``txMeasureByteSize = id`` (SupportsMempool.hs:559-560)."""
+        return self
+
+    def tx_measure_metric_tx_size_bytes(self) -> ByteSize32:
+        """``instance TxMeasurePhase1Metrics ByteSize32``: ``id`` (SupportsMempool.hs:573-574)."""
+        return self
+
+    def tx_measure_metric_ex_units_memory(self) -> int:
+        """``txMeasureMetricExUnitsMemory _ = 0`` (SupportsMempool.hs:575)."""
+        return 0
+
+    def tx_measure_metric_ex_units_steps(self) -> int:
+        """``txMeasureMetricExUnitsSteps _ = 0`` (SupportsMempool.hs:576)."""
+        return 0
+
 
 @dataclass(frozen=True, slots=True, order=True)
 class IgnoringOverflow[A]:
@@ -476,7 +492,11 @@ class TxMeasure[Phase1: Measure, Phase2: Measure]:
 
     Phase 1 needs no UTxO (bytes, ExUnits); phase 2 does (for Cardano the
     reference-script bytes). The ``Measure`` instance is derived
-    generically, i.e. componentwise. For Conway, ``Phase1`` is the Alonzo
+    generically, i.e. componentwise; ``zero`` is
+    ``TxMeasure(Phase1.zero(), Phase2.zero())`` at the use site, because a
+    generic Python class cannot name its components' types. The byte size
+    and phase-1 metrics come from ``tm_phase1``, the ref-scripts metric from
+    ``tm_phase2`` (SupportsMempool.hs:332-343). For Conway, ``Phase1`` is the Alonzo
     measure (byte size, ExUnits) and ``Phase2`` the ref-scripts size
     (``Ouroboros.Consensus.Shelley.Ledger.Mempool``, m7.8.3).
 
@@ -500,6 +520,26 @@ class TxMeasure[Phase1: Measure, Phase2: Measure]:
     def max(self, other: TxMeasure[Phase1, Phase2]) -> TxMeasure[Phase1, Phase2]:
         """``max``, componentwise."""
         return TxMeasure(self.tm_phase1.max(other.tm_phase1), self.tm_phase2.max(other.tm_phase2))
+
+    def tx_measure_byte_size(self) -> ByteSize32:
+        """``txMeasureByteSize = txMeasureByteSize . tmPhase1`` (SupportsMempool.hs:332-333)."""
+        return self.tm_phase1.tx_measure_byte_size()
+
+    def tx_measure_metric_tx_size_bytes(self) -> ByteSize32:
+        """Phase 1's ``txMeasureMetricTxSizeBytes`` (SupportsMempool.hs:337-338)."""
+        return self.tm_phase1.tx_measure_metric_tx_size_bytes()
+
+    def tx_measure_metric_ex_units_memory(self) -> int:
+        """Phase 1's ``txMeasureMetricExUnitsMemory`` (SupportsMempool.hs:339)."""
+        return self.tm_phase1.tx_measure_metric_ex_units_memory()
+
+    def tx_measure_metric_ex_units_steps(self) -> int:
+        """Phase 1's ``txMeasureMetricExUnitsSteps`` (SupportsMempool.hs:340)."""
+        return self.tm_phase1.tx_measure_metric_ex_units_steps()
+
+    def tx_measure_metric_ref_scripts_size_bytes(self) -> ByteSize32:
+        """Phase 2's ``txMeasureMetricRefScriptsSizeBytes`` (SupportsMempool.hs:342-343)."""
+        return self.tm_phase2.tx_measure_metric_ref_scripts_size_bytes()
 
 
 @dataclass(frozen=True, slots=True)

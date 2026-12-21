@@ -334,7 +334,11 @@ class DiffTimeMeasure:
 class MempoolMeasure[TxMeasureT: Measure, TxEbMeasure: Measure]:
     """Everything measured per tx: block measure, endorser-block measure, validation time.
 
-    The ``Measure`` operations are componentwise.
+    The ``Measure`` operations are componentwise. ``zero`` needs the
+    component types' zeros, which a generic Python class cannot name, so it
+    is ``MempoolMeasure(T.zero(), E.zero(), DiffTimeMeasure.zero())`` at the
+    use site (API.hs:506). The byte-size and metrics accessors read
+    ``mm_tx_measure`` (API.hs:520-529).
 
     Haskell: ``data MempoolMeasure blk = MempoolMeasure { mmTxMeasure, mmTxEbMeasure, mmDiffTime }``
     (API.hs:469-518).
@@ -368,6 +372,26 @@ class MempoolMeasure[TxMeasureT: Measure, TxEbMeasure: Measure]:
             self.mm_diff_time.max(other.mm_diff_time),
         )
 
+    def tx_measure_byte_size(self) -> ByteSize32:
+        """``txMeasureByteSize = txMeasureByteSize . mmTxMeasure`` (API.hs:520-521)."""
+        return self.mm_tx_measure.tx_measure_byte_size()
+
+    def tx_measure_metric_tx_size_bytes(self) -> ByteSize32:
+        """``txMeasureMetricTxSizeBytes . mmTxMeasure`` (API.hs:523-524)."""
+        return self.mm_tx_measure.tx_measure_metric_tx_size_bytes()
+
+    def tx_measure_metric_ex_units_memory(self) -> int:
+        """``txMeasureMetricExUnitsMemory . mmTxMeasure`` (API.hs:525)."""
+        return self.mm_tx_measure.tx_measure_metric_ex_units_memory()
+
+    def tx_measure_metric_ex_units_steps(self) -> int:
+        """``txMeasureMetricExUnitsSteps . mmTxMeasure`` (API.hs:526)."""
+        return self.mm_tx_measure.tx_measure_metric_ex_units_steps()
+
+    def tx_measure_metric_ref_scripts_size_bytes(self) -> ByteSize32:
+        """``txMeasureMetricRefScriptsSizeBytes . mmTxMeasure`` (API.hs:528-529)."""
+        return self.mm_tx_measure.tx_measure_metric_ref_scripts_size_bytes()
+
 
 @dataclass(frozen=True, slots=True)
 class MempoolSize:
@@ -385,6 +409,18 @@ class MempoolSize:
     def __post_init__(self) -> None:
         if not 0 <= self.ms_num_txs < _WORD32:
             raise ValueError(f"msNumTxs out of Word32 range: {self.ms_num_txs}")
+
+    @classmethod
+    def mempty(cls) -> MempoolSize:
+        """``mempty = MempoolSize 0 (ByteSize32 0)`` (Mempool/Capacity.hs:112-114)."""
+        return cls(0, ByteSize32(0))
+
+    def plus(self, other: MempoolSize) -> MempoolSize:
+        """``<>``: field-wise ``Word32`` sums, wrapping on overflow (Mempool/Capacity.hs:109-110)."""
+        return MempoolSize(
+            (self.ms_num_txs + other.ms_num_txs) % _WORD32,
+            self.ms_num_bytes.plus(other.ms_num_bytes),
+        )
 
 
 @dataclass(frozen=True, slots=True)
