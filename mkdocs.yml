@@ -110,6 +110,7 @@ nav:
       - Serialization: development/subsystems/serialization.md
       - Mempool: development/subsystems/mempool.md
       - Storage: development/subsystems/storage.md
+      - ChainDB and LedgerDB: development/subsystems/chaindb-ledgerdb.md
       - Block Production: development/subsystems/block-production.md
     - Development Log:
       - Journal: development/devlog/index.md

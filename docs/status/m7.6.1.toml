@@ -1,0 +1,5 @@
+module = "m7.6.1"
+vnode = "VNODE-518"
+state = "merged"
+closes = []
+summary = "ChainDB and LedgerDB contracts copied field by field from the Haskell 11.2.4 records (chain_db.{api,follower,iterator,chain_diff}, ledger_db.api), with FakeChainDB and FakeLedgerDB; checked against the vendored Haskell sources."

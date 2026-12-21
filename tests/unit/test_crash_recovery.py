@@ -23,7 +23,7 @@ import struct
 from pathlib import Path
 from typing import Any
 
-from vibe.cardano.storage import BlockDiff, LedgerDB
+from vibe.cardano.storage.ledger import BlockDiff, LedgerDB
 from vibe.cardano.storage.recovery import (
     _DIFF_HEADER_FMT,
     _DIFF_HEADER_SIZE,

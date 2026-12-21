@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.storage import BlockDiff, LedgerDB
+from vibe.cardano.storage.ledger import BlockDiff, LedgerDB
 from vibe.cardano.storage.recovery import (
     recover,
     write_diff_log_entry,
