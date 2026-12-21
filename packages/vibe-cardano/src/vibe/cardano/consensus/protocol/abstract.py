@@ -32,6 +32,7 @@ Filled in by plan module 3.5 (``m7.3.5-praos-chain-order``).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -52,6 +53,7 @@ __all__ = [
     "ShouldSwitch",
     "ShouldSwitchOutcome",
     "TranslateProto",
+    "compare_select_view",
     "prefer_candidate_select_view",
     "should_switch",
     "should_switch_to_maybe",
@@ -226,12 +228,17 @@ def should_switch_to_maybe[R](outcome: ShouldSwitchOutcome[R]) -> R | None:
 
 
 class ChainOrder[SV, Cfg, Reason](Protocol):
-    """A chain order on select views, which need not be transitive.
+    """A chain order on select views: a total ``Ord`` plus ``preferCandidate``.
 
     Haskell: ``class Ord sv => ChainOrder sv`` (A:240-276), with
     ``ChainOrderConfig sv`` = ``Cfg`` and ``ReasonForSwitch sv`` = ``Reason``.
-    ``preferCandidate`` must never be replaced by a sort: Praos with the
-    restricted VRF tiebreaker is deliberately not transitive
+    The two are used for different things, exactly as in Haskell. The total
+    ``Ord`` (for select views :func:`compare_select_view`) only sorts candidates
+    for prioritisation (ChainSel's ``sortCandidates``, BlockFetch's
+    ``compareCandidateChains`` via ``compareAnchoredFragments``).
+    Whether to switch is decided by ``preferCandidate``, which must never be
+    replaced by the ``Ord``: Praos with the restricted VRF tiebreaker is
+    deliberately not transitive
     (vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:213-228).
     """
 
@@ -280,6 +287,21 @@ class SelectViewTiebreak[R]:
     """
 
     reason: R
+
+
+def compare_select_view[TV](
+    compare_tiebreaker: Callable[[TV, TV], int], a: SelectView[TV], b: SelectView[TV]
+) -> int:
+    """The total order on select views: ``svBlockNo`` first, then the tiebreaker's ``Ord``.
+
+    For Praos ``compare_tiebreaker`` is
+    :func:`vibe.cardano.consensus.protocol.praos_common.compare_tiebreaker_views`
+    (``comparePraos UnrestrictedVRFTiebreaker``). Used to sort candidates, never
+    to decide a switch (see :class:`ChainOrder`).
+
+    Haskell: ``instance Ord (TiebreakerView p) => Ord (SelectView p)``, ``compare`` (A:358-363).
+    """
+    raise NotImplementedError(_OWNER)
 
 
 type SelectViewReasonForSwitch[R] = Longer | SelectViewTiebreak[R]

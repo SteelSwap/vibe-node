@@ -8,9 +8,11 @@ Praos chain order (``comparePraos`` with the per-era ``VRFTiebreakerFlavor``),
 Haskell sources (ouroboros-consensus 5.5.0.0, cardano-node 11.2.4), ``C`` =
 vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs.
 
-**The restricted chain order is not transitive** (C:213-228). Chain selection
-must call :func:`prefer_candidate` pairwise, exactly where Haskell does, and
-never sort candidates by a key.
+**The restricted chain order is not transitive** (C:213-228). Whether to
+switch is decided by :func:`prefer_candidate`, pairwise, exactly where Haskell
+calls ``preferCandidate``. The total ``Ord`` (:func:`compare_tiebreaker_views`,
+always unrestricted) is only for sorting candidates, as Haskell's ChainSel and
+BlockFetch do; it never decides a switch.
 
 Not mirrored, with the reason: ``PraosCredentialsAgent`` (C:296-297) and the
 ``KESAgentContext`` path of ``instantiatePraosCredentials`` (C:327-330): the
@@ -162,9 +164,11 @@ def compare_praos(
 ) -> ShouldSwitchOutcome[PraosReasonForSwitch]:
     """Compare two tips of equal block number.
 
-    Same issuer and slot: the higher opcert issue number wins. Otherwise the
-    lower tiebreak VRF wins, and under ``RestrictedVRFTiebreaker`` only when
-    the slots are at most ``max_dist`` apart.
+    Same issuer and slot: the higher opcert issue number wins (a lower one
+    keeps ours). Otherwise, including equal issue numbers, the lower tiebreak
+    VRF wins (``Down`` on ``ptvTieBreakVRF``), and under
+    ``RestrictedVRFTiebreaker`` the VRFs are compared only when the slots are
+    at most ``max_dist`` apart; with no comparison it is ``ShouldNotSwitch EQ``.
 
     Haskell: ``comparePraos`` (C:125-168).
     """

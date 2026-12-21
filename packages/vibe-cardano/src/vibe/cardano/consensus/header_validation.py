@@ -34,9 +34,9 @@ stubs below are wired in by plan module 3.8.
 
 Forward references (contracts not on this PR's base; named in annotations only,
 never imported until the branch is rebased onto them): ``WithOrigin``, ``Origin``, ``Point``, ``ChainHash``
-(m7.7.0 ``network.block``); ``AnchoredFragment`` (m7.7.0
-``network.anchored_fragment``); ``RelativeTime``, ``Summary``
-(m7.3.0b ``consensus.hardfork.history``); ``TopLevelConfig`` (m7.3.0b).
+(m7.7.0 ``network.block``); ``RelativeTime``, ``Summary``
+(m7.3.0b ``consensus.hardfork.history``); ``TopLevelConfig``, ``LedgerConfig``
+(m7.3.0b).
 
 Filled in by plan module 3.8 (``m7.3.8-header-envelope``).
 """
@@ -424,8 +424,12 @@ class HeaderWithTime[H]:
     hwt_slot_relative_time: RelativeTime
 
 
-def mk_header_with_time[H](cfg: TopLevelConfig, ledger_state: object, hdr: H) -> HeaderWithTime[H]:
-    """Haskell: ``mkHeaderWithTime`` (HV:649-666)."""
+def mk_header_with_time[H](cfg: LedgerConfig, ledger_state: object, hdr: H) -> HeaderWithTime[H]:
+    """The header with ``slotToWallclock`` of its slot, from the ledger's ``hardForkSummary``.
+
+    Haskell: ``mkHeaderWithTime`` (HV:649-666); takes the ``LedgerConfig``, not the
+    ``TopLevelConfig``.
+    """
     raise NotImplementedError(_OWNER)
 
 
@@ -492,9 +496,9 @@ def mk_header_state_with_time_from_summary[S](
 
 
 def mk_header_state_with_time[S](
-    cfg: TopLevelConfig, ext_ledger_state: object
+    cfg: LedgerConfig, ext_ledger_state: object
 ) -> HeaderStateWithTime[S]:
-    """Haskell: ``mkHeaderStateWithTime`` (HSH:205-215)."""
+    """Haskell: ``mkHeaderStateWithTime`` (HSH:205-215); takes the ``LedgerConfig``."""
     raise NotImplementedError(_OWNER)
 
 
@@ -535,10 +539,17 @@ class HeaderStateHistory[S]:
         """
         raise NotImplementedError(_OWNER)
 
-    def rewind(self, point: Point) -> HeaderStateHistory[S] | None:
+    def rewind(
+        self, point: Point
+    ) -> tuple[HeaderStateHistory[S], HeaderStateWithTime[S] | None] | None:
         """Roll back to ``point``; ``None`` if it is not on the history.
 
-        Haskell: ``rewind`` (HSH:132-147).
+        Also returns the oldest state that was rewound (``None`` if nothing was),
+        which the ChainSync client keeps (``attemptRollback``,
+        ouroboros-consensus ``MiniProtocol/ChainSync/Client.hs`` 2067-2082).
+
+        Haskell: ``rewind`` (HSH:132-147), result ``Maybe (HeaderStateHistory blk,
+        Maybe (HeaderStateWithTime blk))``.
         """
         raise NotImplementedError(_OWNER)
 
@@ -546,10 +557,12 @@ class HeaderStateHistory[S]:
 def validate_header_history[H, S](
     cfg: TopLevelConfig,
     ledger_view: object,
-    hdr: HeaderWithTime[H],
+    hdr: H,
+    slot_time: RelativeTime,
     history: HeaderStateHistory[S],
 ) -> HeaderStateHistory[S]:
-    """Validate ``hdr`` against the current state and append the result; raises ``HeaderError``.
+    """Tick the current state to the header's slot, validate ``hdr`` and append the
+    result with ``slot_time``; raises ``HeaderError``. Does not trim.
 
     Haskell: ``Ouroboros.Consensus.HeaderStateHistory.validateHeader`` (HSH:227-247).
     """
@@ -557,9 +570,11 @@ def validate_header_history[H, S](
 
 
 def header_state_history_from_chain[S](
-    cfg: TopLevelConfig, init_state: object, chain: AnchoredFragment
+    cfg: TopLevelConfig, init_state: object, chain: Sequence[object]
 ) -> HeaderStateHistory[S]:
-    """Build a history by re-applying a chain of blocks (test and recovery helper).
+    """Build a history by re-applying (``tickThenReapply``) a chain of blocks, oldest
+    first, from the initial ``ExtLedgerState`` (test helper; Haskell's ``Chain`` is
+    the mock chain, so ``chain`` is a plain block sequence).
 
     Haskell: ``fromChain`` (HSH:257-277).
     """

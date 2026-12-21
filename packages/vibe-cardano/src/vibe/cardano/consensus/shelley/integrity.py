@@ -13,7 +13,9 @@ Forward references (contracts not on this PR's base; named in annotations only,
 never imported until the branch is rebased onto them): ``Header`` (the Praos protocol header, m7.1.0
 ``protocol.praos.header``).
 
-Filled in by plan module 3.9 (``m7.3.9-praos-header-checks``).
+Filled in by plan module 3.8 (``m7.3.8-header-envelope``): rework plan §2.3
+#9 gives 3.8 ``verify_block_integrity`` and ``verify_header_integrity``, which
+storage 2.2/2.7 wait on.
 """
 
 # ruff: noqa: F821
@@ -24,7 +26,7 @@ from vibe.cardano.consensus.shelley.block import ShelleyBlock
 
 __haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Integrity"
 
-_OWNER = "m7.3.9-praos-header-checks"
+_OWNER = "m7.3.8-header-envelope"
 
 __all__ = ["verify_block_integrity", "verify_header_integrity"]
 

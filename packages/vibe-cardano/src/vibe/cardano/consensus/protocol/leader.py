@@ -171,8 +171,10 @@ def check_leader_nat_value(bn: BoundedNatural, sigma: Fraction, f: ActiveSlotCoe
     """Is ``bn`` below the leader threshold for relative stake ``sigma``?
 
     ``f == 1`` always succeeds. Otherwise ``taylorExpCmp 3 (1/q) (-sigma * c)``
-    with ``c = activeSlotLog f`` and ``1/q = certNatMax / (certNatMax - certNat)``,
-    all in ``FixedPoint``: ``BELOW`` means leader; ``ABOVE`` and ``MaxReached`` do not.
+    with ``c = activeSlotLog f``, ``x = -(fromRational sigma) * c`` and
+    ``1/q = certNatMax / (certNatMax - certNat)`` (or ``certNatMax`` itself when
+    ``certNat == certNatMax``), all in ``FixedPoint``: ``BELOW`` means leader;
+    ``ABOVE`` and ``MaxReached`` do not.
 
     Haskell: ``checkLeaderNatValue`` (BH:377-406).
     """

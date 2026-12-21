@@ -66,14 +66,23 @@ flowchart LR
 | `consensus/protocol/leader.py` | `checkIsLeader`/`meetsLeaderThreshold` (`…Protocol.Praos`), `Cardano.Protocol.TPraos.BlockHeader` (`checkLeaderNatValue`), `Cardano.Ledger.NonIntegral` (`taylorExpCmp`) | m7.3.6 |
 | `consensus/protocol/hotkey.py` | `Ouroboros.Consensus.Protocol.Ledger.HotKey` | m7.3.10 |
 | `consensus/header_validation.py` | `Ouroboros.Consensus.HeaderValidation`, `Ouroboros.Consensus.HeaderStateHistory` | m7.3.8 |
-| `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8 (envelope), m7.3.9 (`blockMatchesHeader`) |
-| `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` | m7.3.9 |
+| `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8 (wrappers, envelope, `blockMatchesHeader`) |
+| `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` | m7.3.8 |
 | `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11 |
 
 Consumers unit-test against `FakeHeaderValidator`
 (`vibe.cardano.testing.fakes.header_validation`): it replays verdicts recorded
 from golden headers and refuses any header it has no verdict for. A test that
 uses it never counts as verified against Haskell.
+
+`block_matches_header`, `verify_block_integrity` and `verify_header_integrity`
+belong to m7.3.8 (rework plan §2.3 #9), because the storage modules that check
+block integrity on open wait on them.
+
+Chain order has two parts, as in Haskell. `prefer_candidate` (`preferCandidate`)
+decides whether to switch, and it is not transitive in Conway (restricted VRF
+tiebreaker). The total order (`compare_select_view`, `compare_tiebreaker_views`)
+only sorts candidates for prioritisation, as ChainSel and BlockFetch do.
 
 Python names differ from Haskell in two places. `HeaderError`'s constructor
 `HeaderEnvelopeError` is `HeaderEnvelopeFailure` in Python, because the name

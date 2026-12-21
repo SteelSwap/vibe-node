@@ -34,9 +34,10 @@ never imported until the branch is rebased onto them): ``Header`` (the Praos pro
 ``protocol.praos.header``); ``ChainHash`` (m7.7.0 ``network.block``);
 ``ChainChecksPParams`` (m7.4.0a ``ledger.eras.shelley.api.validation``).
 
-Filled in by plan modules 3.5 (``m7.3.5-praos-chain-order``: views), 3.8
-(``m7.3.8-header-envelope``: block/header wrappers, envelope checks) and 3.9
-(``m7.3.9-praos-header-checks``: ``blockMatchesHeader``).
+Filled in by plan modules 3.5 (``m7.3.5-praos-chain-order``: views) and 3.8
+(``m7.3.8-header-envelope``: block/header wrappers, envelope checks and
+``blockMatchesHeader``; rework plan §2.3 #9 gives 3.8 ``block_matches_header``,
+which storage 2.2/2.7 wait on).
 """
 
 # ruff: noqa: F821
@@ -56,7 +57,6 @@ __haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Block"
 
 _VIEWS = "m7.3.5-praos-chain-order"
 _ENVELOPE = "m7.3.8-header-envelope"
-_INTEGRITY = "m7.3.9-praos-header-checks"
 
 __all__ = [
     "BlockSizeTooLarge",
@@ -144,7 +144,7 @@ def block_matches_header(hdr: ShelleyHeader, block: ShelleyBlock) -> bool:
     (B:218-223); class method at
     vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/Abstract.hs:162-169.
     """
-    raise NotImplementedError(_INTEGRITY)
+    raise NotImplementedError(_ENVELOPE)
 
 
 def header_hash(hdr: ShelleyHeader) -> bytes:
