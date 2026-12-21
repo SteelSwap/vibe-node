@@ -23,7 +23,6 @@ tests/property/__init__.py
 tests/property/test_bearer_props.py
 tests/property/test_binary_lib_roundtrips.py
 tests/property/test_block_header_props.py
-tests/property/test_cardano_type_roundtrips.py
 tests/property/test_cbor_roundtrip.py
 tests/property/test_codec_splits.py
 tests/property/test_era_type_roundtrips.py
