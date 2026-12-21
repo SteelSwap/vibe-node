@@ -1,0 +1,48 @@
+# M7 per-system CI for m7.0 (Conformance).
+# Owned by the m7.0 session(s): add this system's lanes (goldens, CDDL,
+# frozen vectors) here rather than to the shared workflows.
+# No workflow starts a devnet (rework plan D7); devnets run only on the devnet host, under its lock.
+name: "CI m7.0 Conformance"
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/conformance/**'
+      - 'tests/contracts/**'
+      - 'tests/docs/**'
+      - 'tests/integration/**'
+      - 'packages/vibe-tools/**'
+      - 'infra/**'
+      - 'docs/hooks/**'
+      - 'docs/status/**'
+      - 'mkdocs.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'conftest.py'
+      - '.github/workflows/_m7-system-tests.yml'
+      - '.github/workflows/ci-m7-0.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/conformance/**'
+      - 'tests/contracts/**'
+      - 'tests/docs/**'
+      - 'tests/integration/**'
+      - 'packages/vibe-tools/**'
+      - 'infra/**'
+      - 'docs/hooks/**'
+      - 'docs/status/**'
+      - 'mkdocs.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'conftest.py'
+      - '.github/workflows/_m7-system-tests.yml'
+      - '.github/workflows/ci-m7-0.yml'
+  workflow_dispatch:
+
+jobs:
+  tests:
+    uses: ./.github/workflows/_m7-system-tests.yml
+    with:
+      test-paths: "tests/contracts tests/docs tests/conformance"

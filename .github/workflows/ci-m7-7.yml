@@ -1,0 +1,36 @@
+# M7 per-system CI for m7.7 (Network N2N).
+# Owned by the m7.7 session(s): add this system's lanes (goldens, CDDL,
+# frozen vectors) here rather than to the shared workflows.
+# No workflow starts a devnet (rework plan D7); devnets run only on the devnet host, under its lock.
+name: "CI m7.7 Network N2N"
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/vibe-cardano/src/vibe/cardano/network/**'
+      - 'packages/vibe-core/**'
+      - 'packages/vibe-cardano/tests/network/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'conftest.py'
+      - '.github/workflows/_m7-system-tests.yml'
+      - '.github/workflows/ci-m7-7.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/vibe-cardano/src/vibe/cardano/network/**'
+      - 'packages/vibe-core/**'
+      - 'packages/vibe-cardano/tests/network/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'conftest.py'
+      - '.github/workflows/_m7-system-tests.yml'
+      - '.github/workflows/ci-m7-7.yml'
+  workflow_dispatch:
+
+jobs:
+  tests:
+    uses: ./.github/workflows/_m7-system-tests.yml
+    with:
+      test-paths: "packages/vibe-cardano/tests/network packages/vibe-core/tests"

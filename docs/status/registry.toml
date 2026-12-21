@@ -1,0 +1,1287 @@
+# M7 module registry (generated from the rework plan §1 and its coverage map).
+# Owned by S0b (m7.0.0). The docs hook docs/hooks/m7_status.py joins it with
+# the per-module docs/status/m7.<sys>.<k>.toml files. Do not edit by hand in module PRs.
+
+[[system]]
+id = "m7.0"
+title = "Conformance"
+
+[[system]]
+id = "m7.1"
+title = "Serialization & Crypto"
+
+[[system]]
+id = "m7.2"
+title = "Storage & Node Runtime"
+
+[[system]]
+id = "m7.3"
+title = "Consensus & HFC"
+
+[[system]]
+id = "m7.4"
+title = "Ledger"
+
+[[system]]
+id = "m7.5"
+title = "Plutus"
+
+[[system]]
+id = "m7.6"
+title = "ChainDB & LedgerDB"
+
+[[system]]
+id = "m7.7"
+title = "Network (N2N)"
+
+[[system]]
+id = "m7.8"
+title = "N2C, Mempool, Forge & Kernel"
+
+[[module]]
+id = "m7.0.2"
+slug = "haskell-oracle-toolbox"
+session = "S0a"
+kind = "repair"
+findings = ["EVID-15"]
+labels = []
+
+[[module]]
+id = "m7.0.8"
+slug = "ledger-oracle-decode"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.0.10"
+slug = "ledger-oracle-apply-tx"
+session = "S0a"
+kind = "repair"
+findings = ["EVID-6"]
+labels = []
+
+[[module]]
+id = "m7.0.10b"
+slug = "oracle-extras"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.0.9"
+slug = "tx-differential"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.0.11"
+slug = "block-differential"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.0.0"
+slug = "rework-kickoff"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.0.1"
+slug = "vendor-bump-11.2.4"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.0.3"
+slug = "test-layout-and-registry"
+session = "S0b"
+kind = "repair"
+findings = ["EVID-17"]
+labels = []
+
+[[module]]
+id = "m7.0.4"
+slug = "golden-corpus"
+session = "S0b"
+kind = "repair"
+findings = ["EVID-5", "EVID-16"]
+labels = []
+
+[[module]]
+id = "m7.0.5"
+slug = "cddl-sidecar"
+session = "S0b"
+kind = "repair"
+findings = ["EVID-12"]
+labels = []
+
+[[module]]
+id = "m7.0.6"
+slug = "devnet-11.2.4"
+session = "S0b"
+kind = "repair"
+findings = ["RUN-18", "EVID-7"]
+labels = []
+
+[[module]]
+id = "m7.0.7"
+slug = "tip-monitor"
+session = "S0b"
+kind = "repair"
+findings = ["EVID-8"]
+labels = []
+
+[[module]]
+id = "m7.0.12"
+slug = "devnet-scenarios"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.0.13"
+slug = "soak-memory"
+session = "S0b"
+kind = "repair"
+findings = ["EVID-9", "POP-7"]
+labels = []
+
+[[module]]
+id = "m7.0.14"
+slug = "power-loss-chaos"
+session = "S0b"
+kind = "repair"
+findings = ["EVID-10"]
+labels = []
+
+[[module]]
+id = "m7.0.15"
+slug = "conformance-ci-gate"
+session = "S0b"
+kind = "repair"
+findings = ["EVID-4", "EVID-11"]
+labels = []
+
+[[module]]
+id = "m7.1.0"
+slug = "contracts"
+session = "S1"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.1.1"
+slug = "binary-decoder"
+session = "S1"
+kind = "repair"
+findings = ["SER-5"]
+labels = []
+
+[[module]]
+id = "m7.1.2"
+slug = "dsign-libsodium"
+session = "S1"
+kind = "repair"
+findings = ["CRYPTO-3", "CRYPTO-15"]
+labels = []
+
+[[module]]
+id = "m7.1.3"
+slug = "memobytes-coders"
+session = "S1"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.1.4"
+slug = "ledger-core-types"
+session = "S1"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.1.5"
+slug = "shelley-headers"
+session = "S1"
+kind = "repair"
+findings = ["CPH-18", "SER-8", "SER-9", "CRYPTO-11"]
+labels = []
+
+[[module]]
+id = "m7.1.6"
+slug = "plutus-data-scripts"
+session = "S1"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.1.7"
+slug = "cardano-envelope-codecs"
+session = "S1"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.1.8"
+slug = "value-txout"
+session = "S1"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.1.9"
+slug = "certs-governance"
+session = "S1"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.1.10"
+slug = "txwits-script-integrity"
+session = "S1"
+kind = "repair"
+findings = ["LTX-3", "SER-11", "CRYPTO-14"]
+labels = []
+
+[[module]]
+id = "m7.1.11"
+slug = "conway-tx"
+session = "S1"
+kind = "repair"
+findings = ["SER-10"]
+labels = []
+
+[[module]]
+id = "m7.1.12"
+slug = "block-body-integrity-forge"
+session = "S1"
+kind = "repair"
+findings = ["LTX-16", "SER-15"]
+labels = []
+
+[[module]]
+id = "m7.1.13"
+slug = "gentx-codecs"
+session = "S1"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.1.14"
+slug = "legacy-serialization-removal"
+session = "S1"
+kind = "repair"
+findings = ["STOR-IV-5", "CPH-17", "LTX-6", "EPOCH-07", "SER-1", "SER-2", "SER-12", "SER-16", "SER-M2", "CRYPTO-5", "CRYPTO-6", "EVID-MISS-2"]
+labels = []
+
+[[module]]
+id = "m7.1.15"
+slug = "pre-conway-tx-decoders"
+session = "S1"
+kind = "defer-low"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.2.0"
+slug = "contracts"
+session = "S2"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.2.1"
+slug = "imm-chunks-index"
+session = "S2"
+kind = "repair"
+findings = ["STOR-IV-16", "BHFC-14"]
+labels = []
+
+[[module]]
+id = "m7.2.2"
+slug = "imm-validate-open"
+session = "S2"
+kind = "repair"
+findings = ["STOR-IV-2", "RUN-4"]
+labels = []
+
+[[module]]
+id = "m7.2.3"
+slug = "imm-append-cache"
+session = "S2"
+kind = "repair"
+findings = ["STOR-IV-6", "STOR-IV-14"]
+labels = []
+
+[[module]]
+id = "m7.2.4"
+slug = "imm-iterator"
+session = "S2"
+kind = "repair"
+findings = ["STOR-IV-11"]
+labels = []
+
+[[module]]
+id = "m7.2.5"
+slug = "voldb-port"
+session = "S2"
+kind = "repair"
+findings = ["STOR-IV-7", "STOR-IV-9", "STOR-IV-M3", "CDB-M3"]
+labels = []
+
+[[module]]
+id = "m7.2.6"
+slug = "voldb-cutover"
+session = "S2"
+kind = "repair"
+findings = ["CDB-13", "RUN-9"]
+labels = []
+
+[[module]]
+id = "m7.2.7"
+slug = "imm-cutover-mithril-inplace"
+session = "S2"
+kind = "repair"
+findings = ["STOR-IV-4", "STOR-IV-3", "STOR-IV-13", "RUN-13", "RUN-17", "BHFC-10"]
+labels = []
+
+[[module]]
+id = "m7.2.8"
+slug = "node-checked-db"
+session = "S2"
+kind = "repair"
+findings = ["STOR-IV-12", "STOR-IV-15", "RUN-16"]
+labels = []
+
+[[module]]
+id = "m7.2.9"
+slug = "node-config"
+session = "S2"
+kind = "repair"
+findings = ["RUN-12"]
+labels = []
+
+[[module]]
+id = "m7.2.10"
+slug = "node-topology"
+session = "S2"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.2.11"
+slug = "node-resources-rss"
+session = "S2"
+kind = "repair"
+findings = ["RUN-15"]
+labels = []
+
+[[module]]
+id = "m7.2.12"
+slug = "trace-namespace"
+session = "S2"
+kind = "retired"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.2.13"
+slug = "byron-block-decode"
+session = "S2"
+kind = "repair"
+findings = ["SER-7", "BHFC-1"]
+labels = []
+
+[[module]]
+id = "m7.3.0a"
+slug = "contracts-praos"
+session = "S3a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.3.1"
+slug = "consensus-dead-code"
+session = "S3a"
+kind = "repair"
+findings = ["CDB-19", "CPH-21"]
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.3.3"
+slug = "praos-state"
+session = "S3a"
+kind = "repair"
+findings = ["CDB-15", "CPH-11", "CPH-8", "CPH-22", "RUN-5"]
+labels = []
+
+[[module]]
+id = "m7.3.5"
+slug = "praos-chain-order"
+session = "S3a"
+kind = "repair"
+findings = ["CDB-05", "CPH-3"]
+labels = []
+
+[[module]]
+id = "m7.3.6"
+slug = "leader-value-check"
+session = "S3a"
+kind = "repair"
+findings = ["CPH-16", "FORGE-9", "CRYPTO-13"]
+labels = []
+
+[[module]]
+id = "m7.3.8"
+slug = "header-envelope"
+session = "S3a"
+kind = "repair"
+findings = ["CPH-2", "CPH-15", "CPH-M1", "BHFC-M3"]
+labels = []
+
+[[module]]
+id = "m7.3.9"
+slug = "praos-header-checks"
+session = "S3a"
+kind = "repair"
+findings = ["CPH-1", "EPOCH-19", "CRYPTO-2", "CRYPTO-4", "CRYPTO-10"]
+labels = []
+
+[[module]]
+id = "m7.3.10"
+slug = "hotkey"
+session = "S3a"
+kind = "repair"
+findings = ["CPH-14", "FORGE-5"]
+labels = []
+
+[[module]]
+id = "m7.3.11"
+slug = "ledger-view-forecast"
+session = "S3a"
+kind = "repair"
+findings = ["CPH-7", "CPH-12", "EPOCH-M2"]
+labels = []
+
+[[module]]
+id = "m7.3.18"
+slug = "tpraos-validation"
+session = "S3a"
+kind = "defer-low"
+findings = ["CPH-9", "CRYPTO-M1"]
+labels = []
+
+[[module]]
+id = "m7.3.0b"
+slug = "contracts-hfc"
+session = "S3b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.3.2"
+slug = "cardano-era-index"
+session = "S3b"
+kind = "repair"
+findings = ["STOR-IV-M2", "CPH-M2", "BHFC-11"]
+labels = []
+
+[[module]]
+id = "m7.3.4"
+slug = "hfc-history"
+session = "S3b"
+kind = "repair"
+findings = ["CPH-6"]
+labels = []
+
+[[module]]
+id = "m7.3.7"
+slug = "protocol-config-genesis"
+session = "S3b"
+kind = "repair"
+findings = ["BHFC-6", "BHFC-15"]
+labels = []
+
+[[module]]
+id = "m7.3.12"
+slug = "hfc-telescope"
+session = "S3b"
+kind = "repair"
+findings = ["CPH-5", "BHFC-4"]
+labels = []
+
+[[module]]
+id = "m7.3.13"
+slug = "hfc-apply-ext-ledger"
+session = "S3b"
+kind = "repair"
+findings = ["CPH-4", "BHFC-12"]
+labels = []
+
+[[module]]
+id = "m7.3.14"
+slug = "snapshot-header-state"
+session = "S3b"
+kind = "repair"
+findings = ["CPH-10", "POP-8"]
+labels = []
+
+[[module]]
+id = "m7.3.15"
+slug = "hfc-era-translations"
+session = "S3b"
+kind = "repair"
+findings = ["BHFC-5", "BHFC-9"]
+labels = []
+
+[[module]]
+id = "m7.3.16"
+slug = "cardano-initial-state"
+session = "S3b"
+kind = "repair"
+findings = ["BHFC-7"]
+labels = []
+
+[[module]]
+id = "m7.3.17"
+slug = "hardfork-time-wiring"
+session = "S3b"
+kind = "repair"
+findings = ["CDB-06", "CPH-19", "FORGE-7", "RUN-6", "BHFC-3"]
+labels = []
+
+[[module]]
+id = "m7.4.0a"
+slug = "contracts-tx"
+session = "S4a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.1"
+slug = "sts-basetypes"
+session = "S4a"
+kind = "repair"
+findings = []
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.2"
+slug = "conway-pparams"
+session = "S4a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.5"
+slug = "fees-minutxo"
+session = "S4a"
+kind = "repair"
+findings = []
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.6"
+slug = "conway-utxo"
+session = "S4a"
+kind = "repair"
+findings = ["LTX-9"]
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.7"
+slug = "scripts-needed-timelock"
+session = "S4a"
+kind = "repair"
+findings = ["LTX-11"]
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.8"
+slug = "conway-utxow"
+session = "S4a"
+kind = "repair"
+findings = ["LTX-10", "CRYPTO-1", "CRYPTO-8", "CRYPTO-M3", "CRYPTO-12", "PLU-M2"]
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.9a"
+slug = "conway-utxos-structure"
+session = "S4a"
+kind = "repair"
+findings = []
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.9b"
+slug = "utxos-phase2"
+session = "S4a"
+kind = "repair"
+findings = ["LTX-5", "LTX-12", "PLU-1", "PLU-M1"]
+labels = []
+
+[[module]]
+id = "m7.4.21"
+slug = "conway-ledger-mempool"
+session = "S4a"
+kind = "repair"
+findings = ["LTX-8", "LTX-15", "LTX-17", "EPOCH-02", "SER-14"]
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.22"
+slug = "bbody-ledgers-api"
+session = "S4a"
+kind = "repair"
+findings = ["LTX-MISS-1", "LTX-7", "CRYPTO-7", "EVID-MISS-3"]
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.25"
+slug = "shelley-ledger-glue"
+session = "S4a"
+kind = "repair"
+findings = ["LTX-1"]
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.26"
+slug = "ledger-legacy-removal"
+session = "S4a"
+kind = "repair"
+findings = ["EPOCH-21"]
+labels = []
+
+[[module]]
+id = "m7.4.0b"
+slug = "contracts-state"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.3"
+slug = "conway-gov-types"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.4"
+slug = "ledger-state"
+session = "S4b"
+kind = "repair"
+findings = ["LTX-4", "EPOCH-11"]
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.4.10"
+slug = "deleg-pool"
+session = "S4b"
+kind = "repair"
+findings = ["EPOCH-M1", "EPOCH-20"]
+labels = []
+
+[[module]]
+id = "m7.4.11"
+slug = "certs-govcert"
+session = "S4b"
+kind = "repair"
+findings = ["EPOCH-05", "EPOCH-M3"]
+labels = []
+
+[[module]]
+id = "m7.4.12"
+slug = "conway-gov-rule"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.13"
+slug = "snap-poolreap"
+session = "S4b"
+kind = "repair"
+findings = ["EPOCH-12", "EPOCH-13", "EPOCH-04"]
+labels = []
+
+[[module]]
+id = "m7.4.14"
+slug = "reward-calc"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.15"
+slug = "rupd-pulser"
+session = "S4b"
+kind = "repair"
+findings = ["EPOCH-14"]
+labels = []
+
+[[module]]
+id = "m7.4.16"
+slug = "drep-pulser"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.17"
+slug = "ratify-enact"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.18"
+slug = "genesis-initial-state"
+session = "S4b"
+kind = "repair"
+findings = ["EPOCH-16"]
+labels = []
+
+[[module]]
+id = "m7.4.19"
+slug = "nes-mithril-decode"
+session = "S4b"
+kind = "repair"
+findings = ["LTX-MISS-4", "EPOCH-10"]
+labels = []
+
+[[module]]
+id = "m7.4.20"
+slug = "api-state-query"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.23"
+slug = "epoch-newepoch-hardfork"
+session = "S4b"
+kind = "repair"
+findings = ["EPOCH-01", "BHFC-8"]
+labels = []
+
+[[module]]
+id = "m7.4.24"
+slug = "tick-tickf-forecast"
+session = "S4b"
+kind = "repair"
+findings = ["EPOCH-03", "EPOCH-15", "EPOCH-18"]
+labels = []
+
+[[module]]
+id = "m7.4.27"
+slug = "byron-ledger-pbft"
+session = "S4b"
+kind = "defer-low"
+findings = ["CRYPTO-16", "BHFC-2"]
+labels = []
+
+[[module]]
+id = "m7.5.0"
+slug = "contracts-oracle-sidecar"
+session = "S5"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.5.1"
+slug = "core-ast-flat"
+session = "S5"
+kind = "repair"
+findings = ["PLU-6"]
+labels = []
+
+[[module]]
+id = "m7.5.2"
+slug = "plutus-data"
+session = "S5"
+kind = "repair"
+findings = ["PLU-7", "PLU-M3"]
+labels = []
+
+[[module]]
+id = "m7.5.3"
+slug = "versions-paramnames"
+session = "S5"
+kind = "repair"
+findings = ["PLU-5"]
+labels = []
+
+[[module]]
+id = "m7.5.4"
+slug = "costing"
+session = "S5"
+kind = "repair"
+findings = ["PLU-3"]
+labels = []
+
+[[module]]
+id = "m7.5.5a"
+slug = "builtins-core-variants"
+session = "S5"
+kind = "repair"
+findings = ["PLU-2"]
+labels = []
+
+[[module]]
+id = "m7.5.5b"
+slug = "builtins-crypto"
+session = "S5"
+kind = "repair"
+findings = ["CRYPTO-9", "PLU-10"]
+labels = []
+
+[[module]]
+id = "m7.5.5c"
+slug = "builtins-batch6"
+session = "S5"
+kind = "repair"
+findings = ["PLU-4"]
+labels = []
+
+[[module]]
+id = "m7.5.6"
+slug = "cek"
+session = "S5"
+kind = "repair"
+findings = ["PLU-13", "PLU-14"]
+labels = []
+
+[[module]]
+id = "m7.5.7"
+slug = "ledger-api-eval"
+session = "S5"
+kind = "repair"
+findings = ["PLU-8"]
+labels = []
+
+[[module]]
+id = "m7.5.8"
+slug = "ledger-language-costmodels"
+session = "S5"
+kind = "repair"
+findings = ["PLU-9", "PLU-16"]
+labels = []
+
+[[module]]
+id = "m7.5.9a"
+slug = "txinfo-common-v1v2"
+session = "S5"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.5.9b"
+slug = "txinfo-conway-v3"
+session = "S5"
+kind = "repair"
+findings = ["PLU-11", "PLU-12"]
+labels = []
+
+[[module]]
+id = "m7.5.10"
+slug = "ledger-evaluate"
+session = "S5"
+kind = "repair"
+findings = ["CRYPTO-17", "PLU-15"]
+labels = []
+
+[[module]]
+id = "m7.5.11"
+slug = "txinfo-alonzo-babbage-eras"
+session = "S5"
+kind = "defer-low"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.5.12"
+slug = "cek-native"
+session = "S5"
+kind = "conditional"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.6.1"
+slug = "chaindb-ledgerdb-contracts"
+session = "S6"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.6.2"
+slug = "fragment-diff-paths"
+session = "S6"
+kind = "repair"
+findings = ["CDB-08"]
+labels = []
+
+[[module]]
+id = "m7.6.3"
+slug = "ledgerdb-v2-core"
+session = "S6"
+kind = "repair"
+findings = ["CDB-M2", "CDB-17"]
+labels = []
+
+[[module]]
+id = "m7.6.4"
+slug = "ledgerdb-snapshots-replay"
+session = "S6"
+kind = "repair"
+findings = ["CDB-07", "CDB-16", "RUN-3", "RUN-10", "RUN-11", "EVID-13"]
+labels = []
+
+[[module]]
+id = "m7.6.5"
+slug = "follower-iterator"
+session = "S6"
+kind = "repair"
+findings = ["STOR-IV-10", "CDB-10"]
+labels = []
+
+[[module]]
+id = "m7.6.6"
+slug = "chainsel"
+session = "S6"
+kind = "repair"
+findings = ["STOR-IV-8", "STOR-IV-M1", "CDB-01", "CDB-02", "CDB-09", "CDB-11", "CDB-M1", "CDB-14", "RUN-7"]
+labels = []
+
+[[module]]
+id = "m7.6.7"
+slug = "chaindb-open-background-query"
+session = "S6"
+kind = "repair"
+findings = ["STOR-IV-1", "STOR-IV-M4", "CDB-04", "CDB-18", "RUN-8"]
+labels = []
+
+[[module]]
+id = "m7.6.8"
+slug = "extledgerstate"
+session = "S6"
+kind = "retired"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.6.9"
+slug = "chaindb-cutover"
+session = "S6"
+kind = "repair"
+findings = ["CDB-03", "EPOCH-06", "EPOCH-08", "EPOCH-09", "EPOCH-17", "RUN-2", "RUN-M1", "EVID-MISS-1", "POP-2", "POP-3", "POP-4"]
+labels = ["critical-path", "cutover"]
+
+[[module]]
+id = "m7.7.0"
+slug = "contracts"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.7.1"
+slug = "network-api-types"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.7.2"
+slug = "mux-egress-ingress"
+session = "S7"
+kind = "repair"
+findings = ["NET-2"]
+labels = []
+
+[[module]]
+id = "m7.7.3"
+slug = "driver-limits"
+session = "S7"
+kind = "repair"
+findings = ["NET-12"]
+labels = []
+
+[[module]]
+id = "m7.7.4"
+slug = "handshake-n2n-bundle"
+session = "S7"
+kind = "repair"
+findings = ["NET-1", "NET-4", "POP-1"]
+labels = []
+
+[[module]]
+id = "m7.7.5"
+slug = "peersharing-keepalive"
+session = "S7"
+kind = "repair"
+findings = ["NET-16", "POP-5"]
+labels = []
+
+[[module]]
+id = "m7.7.6"
+slug = "txsubmission-inbound"
+session = "S7"
+kind = "repair"
+findings = ["LTX-MISS-2", "NET-3", "NET-18", "TXSUB-ACK"]
+labels = []
+
+[[module]]
+id = "m7.7.7"
+slug = "chainsync-blockfetch-servers"
+session = "S7"
+kind = "repair"
+findings = ["NET-9", "NET-10", "NET-M1", "NET-M2", "POP-6"]
+labels = []
+
+[[module]]
+id = "m7.7.8"
+slug = "chainsync-client"
+session = "S7"
+kind = "repair"
+findings = ["SER-M1", "NET-8", "NET-14", "NET-13"]
+labels = []
+
+[[module]]
+id = "m7.7.9"
+slug = "blockfetch-client"
+session = "S7"
+kind = "repair"
+findings = ["SER-3", "NET-6"]
+labels = []
+
+[[module]]
+id = "m7.7.10"
+slug = "blockfetch-decision"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.7.11"
+slug = "txsubmission-outbound"
+session = "S7"
+kind = "repair"
+findings = ["NET-11"]
+labels = ["cutover"]
+
+[[module]]
+id = "m7.7.12"
+slug = "n2n-diffusion-wiring"
+session = "S7"
+kind = "repair"
+findings = ["CDB-12", "NET-7", "NET-M3"]
+labels = ["cutover"]
+
+[[module]]
+id = "m7.7.13"
+slug = "chainsync-client-validation"
+session = "S7"
+kind = "repair"
+findings = ["NET-5"]
+labels = []
+
+[[module]]
+id = "m7.8.0a"
+slug = "contracts-n2c"
+session = "S8a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.8.1"
+slug = "n2c-handshake-v23"
+session = "S8a"
+kind = "repair"
+findings = ["NET-17", "N2C-01", "N2C-02", "N2C-14", "N2C-15", "N2C-M1", "EVID-1"]
+labels = []
+
+[[module]]
+id = "m7.8.2"
+slug = "n2c-protocol-codecs"
+session = "S8a"
+kind = "repair"
+findings = ["N2C-03", "N2C-10", "LTM-CODEC"]
+labels = []
+
+[[module]]
+id = "m7.8.6"
+slug = "lsq-query-codecs"
+session = "S8a"
+kind = "repair"
+findings = ["N2C-05", "EVID-2"]
+labels = []
+
+[[module]]
+id = "m7.8.10"
+slug = "local-txsubmission"
+session = "S8a"
+kind = "repair"
+findings = ["LTX-13", "SER-6", "N2C-08", "N2C-09", "N2C-SUBMIT-CODEC", "MEMP-7", "BHFC-M1"]
+labels = []
+
+[[module]]
+id = "m7.8.11"
+slug = "local-txmonitor"
+session = "S8a"
+kind = "repair"
+findings = ["N2C-11"]
+labels = []
+
+[[module]]
+id = "m7.8.12"
+slug = "lsq-server-forker"
+session = "S8a"
+kind = "repair"
+findings = ["N2C-04", "N2C-07"]
+labels = []
+
+[[module]]
+id = "m7.8.13"
+slug = "lsq-shelley-results"
+session = "S8a"
+kind = "repair"
+findings = ["N2C-06"]
+labels = []
+
+[[module]]
+id = "m7.8.14"
+slug = "local-chainsync"
+session = "S8a"
+kind = "repair"
+findings = ["N2C-12", "N2C-13"]
+labels = []
+
+[[module]]
+id = "m7.8.17"
+slug = "n2c-cli-conformance"
+session = "S8a"
+kind = "repair"
+findings = ["N2C-16"]
+labels = []
+
+[[module]]
+id = "m7.8.0b"
+slug = "contracts-mempool-forge"
+session = "S8b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.8.3"
+slug = "mempool-txseq-capacity"
+session = "S8b"
+kind = "repair"
+findings = ["MEMP-6"]
+labels = []
+
+[[module]]
+id = "m7.8.4"
+slug = "hotkey"
+session = "S8b"
+kind = "retired"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.8.5"
+slug = "block-context"
+session = "S8b"
+kind = "repair"
+findings = ["FORGE-3"]
+labels = []
+
+[[module]]
+id = "m7.8.7"
+slug = "mempool-impl"
+session = "S8b"
+kind = "repair"
+findings = ["LTX-MISS-3", "LTX-14", "SER-13", "MEMP-2", "MEMP-3", "MEMP-4", "RUN-M2", "CRYPTO-M2"]
+labels = []
+
+[[module]]
+id = "m7.8.8"
+slug = "shelley-block-forging"
+session = "S8b"
+kind = "repair"
+findings = ["FORGE-8"]
+labels = []
+
+[[module]]
+id = "m7.8.9"
+slug = "ledger-supports-mempool"
+session = "S8b"
+kind = "repair"
+findings = ["LTX-2", "SER-4", "MEMP-1", "RUN-1", "BHFC-M2", "EVID-3"]
+labels = ["cutover"]
+
+[[module]]
+id = "m7.8.15"
+slug = "forge"
+session = "S8b"
+kind = "repair"
+findings = ["CPH-13", "EPOCH-M4", "MEMP-5", "FORGE-1", "FORGE-2", "FORGE-4", "FORGE-6", "TRACE-1"]
+labels = ["critical-path"]
+
+[[module]]
+id = "m7.8.16"
+slug = "thread-supervisor"
+session = "S8b"
+kind = "repair"
+findings = ["KERN-1"]
+labels = []
+
+[[module]]
+id = "m7.8.18"
+slug = "node-kernel-record"
+session = "S8b"
+kind = "repair"
+findings = ["RUN-14"]
+labels = ["critical-path"]

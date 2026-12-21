@@ -1,0 +1,42 @@
+# M7 per-system CI for m7.1 (Serialization & Crypto).
+# Owned by the m7.1 session(s): add this system's lanes (goldens, CDDL,
+# frozen vectors) here rather than to the shared workflows.
+# No workflow starts a devnet (rework plan D7); devnets run only on the devnet host, under its lock.
+name: "CI m7.1 Serialization & Crypto"
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/vibe-cardano/src/vibe/cardano/serialization/**'
+      - 'packages/vibe-cardano/src/vibe/cardano/crypto/**'
+      - 'packages/vibe-cardano/src/vibe/cardano/binary/**'
+      - 'packages/vibe-cardano/src/vibe/cardano/protocol/**'
+      - 'packages/vibe-cardano/tests/serialization/**'
+      - 'packages/vibe-cardano/tests/crypto/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'conftest.py'
+      - '.github/workflows/_m7-system-tests.yml'
+      - '.github/workflows/ci-m7-1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/vibe-cardano/src/vibe/cardano/serialization/**'
+      - 'packages/vibe-cardano/src/vibe/cardano/crypto/**'
+      - 'packages/vibe-cardano/src/vibe/cardano/binary/**'
+      - 'packages/vibe-cardano/src/vibe/cardano/protocol/**'
+      - 'packages/vibe-cardano/tests/serialization/**'
+      - 'packages/vibe-cardano/tests/crypto/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'conftest.py'
+      - '.github/workflows/_m7-system-tests.yml'
+      - '.github/workflows/ci-m7-1.yml'
+  workflow_dispatch:
+
+jobs:
+  tests:
+    uses: ./.github/workflows/_m7-system-tests.yml
+    with:
+      test-paths: "packages/vibe-cardano/tests/serialization packages/vibe-cardano/tests/crypto"

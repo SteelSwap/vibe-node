@@ -6,6 +6,10 @@ Cardano has formal specifications — mathematical descriptions of how the syste
 
 This section documents every divergence we discover, published like errata in a scientific publication. Where the spec says one thing and the Haskell node does another, we record it: what, where, why it matters, and how it affects our implementation.
 
+## Haskell-Fidelity Review (2026-12-20)
+
+The gap documents below compare the specs with the Haskell node. A second, separate question is how far **vibe-node** is from the Haskell node. The [Haskell-fidelity review](../development/haskell-fidelity-review.md) answers it: 289 verified findings against cardano-node 11.2.4. The [M7 rework plan](../development/rework-plan.md) maps each finding to the module that repairs it. Spec-vs-Haskell divergences that turn up during the rework are still recorded here, in the format below.
+
 ## Per-Subsystem Gap Documents
 
 The full gap analysis is split by subsystem — see [gaps/index.md](gaps/index.md) for the complete list of 376 critical gaps with per-gap status tracking.
