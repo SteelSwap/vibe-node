@@ -93,6 +93,6 @@ All work since March now sits on one branch, `m6.10-stake-recompute`, pushed wit
 
 ## What's next
 
-1. **Redeploy on pop-os.** Run a Haskell 11.2.4 preview relay plus vibe-node, sync-only. No forging until stake and nonce match Haskell.
+1. **Redeploy on pop-os.** Run a Haskell 11.2.4 preview relay plus vibe-node, sync-only. No forging until stake and nonce match Haskell. *Done 2026-12-20; see [Preview Deployment (pop-os)](../../reference/preview-deployment.md) for the setup and the sync stalls it exposed.*
 2. **Haskell-fidelity review.** A subsystem-by-subsystem structural comparison against the *current* Haskell node (storage, chain selection, ledger state, consensus, networking, N2C), producing a remediation plan that mirrors Haskell's structures.
 3. **Then** the stake and nonce fixes, N2C V23, PV12, and the 10-day soak, with the one-shot submission in mind.

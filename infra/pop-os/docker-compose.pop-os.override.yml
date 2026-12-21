@@ -1,0 +1,49 @@
+# pop-os SYNC-ONLY override for infra/preview-sync/docker-compose.preview-sync.yml
+#
+# Use together with the base file (project name "preview-sync"); see run.sh and
+# docs/reference/preview-deployment.md.
+#
+# What this changes vs. the base file:
+#   1. Block forging DISABLED. vibe/cardano/node/__main__.py builds PoolKeys only
+#      when `if vrf_key and cold_skey:` (both VIBE_VRF_KEY and VIBE_COLD_SKEY truthy).
+#      An empty string is falsy, so pool_keys stays None, NodeConfig.is_block_producer
+#      is False, and run.py never starts forge_loop() (main thread just waits on
+#      shutdown). Startup logs "producer=False"; `./run.sh forge-check` greps for it. All six key vars
+#      are blanked for clarity; compose cannot unset a var in an override, but empty
+#      is treated exactly like unset by the code.
+#   2. The ./keys:/keys:ro bind mount is REMOVED (volumes list replaced via !override),
+#      so no key material can be visible inside the container even by accident.
+#   3. VIBE_PEERS: ONLY the local Haskell preview relay on this host (host port 3002).
+#      Single-peer on purpose: with several peers the sync-only shared block-fetch
+#      queue receives blocks out of order and drops a range on MsgNoBlocks or a peer
+#      disconnect, which stalled the ChainDB tip on 2026-12-21 at ~#4,578,387. One
+#      peer fetches in order. The relay itself peers with the IOG preview nodes.
+#      Remove this restriction once block-fetch re-requests dropped ranges.
+#   4. Memory caps: vibe-node 16g, metrics-capture 512m.
+#   Everything else (VIBE_USE_LEGACY_PRAOS_ORACLE, VIBE_PERMISSIVE_VALIDATION,
+#   VIBE_STRICT_SYNC, Mithril path, genesis, ports 30010->3001, restart policy)
+#   is inherited unchanged from the base file.
+
+services:
+  vibe-node:
+    environment:
+      VIBE_PEERS: "host.docker.internal:3002"
+      # SYNC-ONLY: empty == unset for __main__.py:112 (`if vrf_key and cold_skey`)
+      VIBE_VRF_KEY: ""
+      VIBE_VRF_VKEY: ""
+      VIBE_KES_KEY: ""
+      VIBE_OPCERT: ""
+      VIBE_COLD_SKEY: ""
+      VIBE_COLD_VKEY: ""
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Replace the base volumes list: identical minus ./keys:/keys:ro
+    volumes: !override
+      - vibe-preview-data:/data
+      - mithril-snapshot:/mithril:ro
+      - preview-genesis:/genesis:ro
+      - ./results:/results
+    mem_limit: 16g
+
+  metrics-capture:
+    mem_limit: 512m
