@@ -236,38 +236,10 @@ are tested offline on output recorded from the 11.2.4 image
 uv run pytest tests/conformance/toolbox -m oracle
 ```
 
-The ledger oracle (strict decode, `applyTx`, `applyBlock` and digests over the
-exact 11.2.4 ledger libraries) and the CDDL validator implement the
-`LedgerOracle` and `CddlValidator` contracts in later conformance modules.
-Ogmios is not used: it compared the Haskell node with itself through JSON.
-
-## Running Subsets
-
-```bash
-# One package subsystem
-uv run pytest packages/vibe-cardano/tests/consensus/
-
-# By marker
-uv run pytest -m golden
-uv run pytest -m "not slow"
-
-# By keyword / node id
-uv run pytest -k vrf
-uv run pytest packages/vibe-cardano/tests/consensus/test_header_validation.py::TestSlotCheck::test_valid_increasing_slot
-```
-
-## Plugins
-
-| Plugin | What it does | Usage |
-|--------|-------------|-------|
-| **divergences** (in-repo) | Divergence registry and `--require-oracles` | Loaded from the root `conftest.py` |
-| **pytest-asyncio** | Async test support | `asyncio_mode = "auto"` |
-| **hypothesis** | Property-based testing | `@given(...)` |
-| **pytest-xdist** | Parallel execution | `-n auto` |
-| **pytest-cov** | Coverage | `--cov=...` |
-| **pytest-benchmark** | Benchmarks | `--benchmark-enable` (off by default) |
-| **pytest-sugar** | Pretty output | disabled in CI with `-p no:sugar` |
-| **pytest-timeout** | Prevent hangs | 300 s default, 60 s in CI |
+The ledger oracle (below) implements the `LedgerOracle` contract: strict
+decode now, `applyTx`, `applyBlock` and digests in later conformance modules.
+The CDDL validator implements `CddlValidator`. Ogmios is not used: it compared
+the Haskell node with itself through JSON.
 
 ## Ledger oracle (Haskell 11.2.4 libraries)
 
@@ -303,3 +275,31 @@ Dugite-class and 1,000 seeded byte mutations of the Conway golden transaction
 equal `cardano-cli 11.2.4`) is
 `tests/conformance/test_ledger_oracle_decode.py`. The wire protocol and the
 pins are documented in `infra/ledger-oracle/README.md`.
+
+## Running Subsets
+
+```bash
+# One package subsystem
+uv run pytest packages/vibe-cardano/tests/consensus/
+
+# By marker
+uv run pytest -m golden
+uv run pytest -m "not slow"
+
+# By keyword / node id
+uv run pytest -k vrf
+uv run pytest packages/vibe-cardano/tests/consensus/test_header_validation.py::TestSlotCheck::test_valid_increasing_slot
+```
+
+## Plugins
+
+| Plugin | What it does | Usage |
+|--------|-------------|-------|
+| **divergences** (in-repo) | Divergence registry and `--require-oracles` | Loaded from the root `conftest.py` |
+| **pytest-asyncio** | Async test support | `asyncio_mode = "auto"` |
+| **hypothesis** | Property-based testing | `@given(...)` |
+| **pytest-xdist** | Parallel execution | `-n auto` |
+| **pytest-cov** | Coverage | `--cov=...` |
+| **pytest-benchmark** | Benchmarks | `--benchmark-enable` (off by default) |
+| **pytest-sugar** | Pretty output | disabled in CI with `-p no:sugar` |
+| **pytest-timeout** | Prevent hangs | 300 s default, 60 s in CI |

@@ -34,12 +34,14 @@ from pathlib import Path
 
 import pytest
 
+from vibe.tools.oracle import types
 from vibe.tools.oracle.ledger import (
     DEFAULT_IMAGE,
     LedgerOracleError,
     SubprocessLedgerOracle,
     image_available,
 )
+from vibe.tools.oracle.toolbox import DockerOracleToolbox
 
 pytestmark = pytest.mark.oracle
 
@@ -369,7 +371,6 @@ def test_praos_header_list_length(
 # Cross-check: oracle vs cardano-cli 11.2.4 (toolbox image, m7.0.2)
 # ---------------------------------------------------------------------------
 
-TOOLBOX_IMAGE = "vibe-node/haskell-oracle:11.2.4"
 MUTATION_SEED = 20261221
 MUTATION_COUNT = 1000
 
@@ -455,14 +456,12 @@ def _dugite_class_mutations(base: bytes) -> dict[str, bytes]:
 
 @pytest.mark.slow
 def test_conway_tx_mutations_agree_with_cardano_cli(
-    oracle: SubprocessLedgerOracle, tmp_path: Path
+    oracle: SubprocessLedgerOracle, oracle_toolbox: DockerOracleToolbox, tmp_path: Path
 ) -> None:
     """On the Dugite-class mutations plus 1,000 seeded byte mutations of the
     Conway golden tx, the oracle's verdict and txid equal
     ``cardano-cli conway transaction txid`` from the 11.2.4 release.
     """
-    if not image_available(TOOLBOX_IMAGE):
-        pytest.skip(f"toolbox image {TOOLBOX_IMAGE} (m7.0.2) is not built")
     base = (LEDGER_ERAS / "conway/impl/golden/tx.cbor").read_bytes()
     structural = _dugite_class_mutations(base)
     seeded = _mutations(base, MUTATION_SEED, MUTATION_COUNT)
@@ -479,7 +478,7 @@ def test_conway_tx_mutations_agree_with_cardano_cli(
     )
     proc = subprocess.run(
         ["docker", "run", "--rm", "-v", f"{tmp_path}:/cases:ro", "--entrypoint", "bash"]
-        + [TOOLBOX_IMAGE, "-c", script],
+        + [oracle_toolbox.image, "-c", script],
         capture_output=True,
         text=True,
         check=True,
@@ -498,6 +497,15 @@ def test_conway_tx_mutations_agree_with_cardano_cli(
             disagreements.append((names[n], data.hex(), oracle_txid, cli[n], answer.error))
     assert cli[0] is not None
     assert not disagreements, disagreements[:5]
+
+
+def test_implements_ledger_oracle_contract(oracle: SubprocessLedgerOracle) -> None:
+    """The client satisfies the ``LedgerOracle`` contract (m7.0.2) and returns its types."""
+    assert isinstance(oracle, types.LedgerOracle)
+    data = (LEDGER_ERAS / "conway/impl/golden/tx.cbor").read_bytes()
+    result = oracle.decode("tx", "conway", (9, 0), data)
+    assert isinstance(result, types.DecodeResult)
+    assert result.ok and result.hash == oracle.decode_detailed("tx", data, era="conway").hash
 
 
 def test_malformed_request_raises(oracle: SubprocessLedgerOracle) -> None:

@@ -35,10 +35,9 @@ import subprocess
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
-if TYPE_CHECKING:
-    from vibe.tools.oracle.types import DecodeResult, Era
+from vibe.tools.oracle.types import DecodeResult, Era
 
 __all__ = [
     "DEFAULT_IMAGE",
@@ -244,8 +243,6 @@ class SubprocessLedgerOracle:
         cbor: bytes,
     ) -> DecodeResult:
         """``LedgerOracle.decode``: strict decode, verdict and original-bytes hash."""
-        from vibe.tools.oracle.types import DecodeResult
-
         answer = self.decode_detailed(
             kind,  # type: ignore[arg-type]
             cbor,
