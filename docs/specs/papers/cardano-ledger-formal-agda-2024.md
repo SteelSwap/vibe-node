@@ -304,7 +304,7 @@ ______________________________________________________________________________
 
 Enact-Wdrl : 
 
-let _newWdrls_ = _s_ .withdrawals _∪ wdrl_ in[�] [ _x_ ← _newWdrls_ ] _x ≤ t_ ______________________________________________________________________________ 
+let _newWdrls_ = _s_ .withdrawals _∪ wdrl_ in[�] \[ _x_ ← _newWdrls_ \] _x ≤ t_ ______________________________________________________________________________ 
 
 - _gid ⊗ t ⊗ e_ � _⊢ s ⇀_ � TreasuryWdrl _wdrl_ ,ENACT � record _s_ { withdrawals = _newWdrls_ } 
 

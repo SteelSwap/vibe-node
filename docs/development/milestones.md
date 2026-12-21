@@ -12,7 +12,8 @@ This page summarizes the project milestones tracked in [Plane](https://plane.so)
 | **Phase 3 — Chain Sync & Storage** | :material-check-circle: Complete | Block-fetch, Arrow+Dict storage, Byron-Mary ledger, Mithril import, crash recovery — 1,264 tests |
 | **Phase 4 — Ledger & Consensus** | :material-check-circle: Complete | UTxO ledger rules, Plutus evaluation, Ouroboros Praos, VRF/KES — 3,415 tests |
 | **Phase 5 — Block Production & N2C** | :material-check-circle: Complete | Block forging, mempool, N2C miniprotocols, Haskell block acceptance — 4,290+ tests |
-| **Phase 6 — Hardening** | :material-progress-clock: In progress | First block accepted on preview (2026-06-02); oracle retirement, Haskell-fidelity review, power-loss recovery, memory, 10-day soak |
+| **Phase 6 — Hardening** | :material-swap-horizontal: Folded into M7 | First block accepted on preview (2026-06-02); Haskell-fidelity review (2026-12-20). Its open items moved into the M7 rework |
+| **M7 — Haskell-Fidelity Rework** | :material-progress-clock: In progress | Repair every system to mirror cardano-node 11.2.4, verified against Haskell; 13 parallel sessions |
 
 ---
 
@@ -250,24 +251,38 @@ The 3-node private devnet (2 Haskell + 1 vibe-node) demonstrates:
 
 ---
 
-## Phase 6 — Hardening :material-clock-outline:
+## Phase 6 — Hardening :material-swap-horizontal:
 
-**Status: IN PROGRESS** — Production readiness and conformance verification.
+**Status: FOLDED INTO M7.** The 2026-12-20 [Haskell-fidelity review](haskell-fidelity-review.md) found that the node mirrors the Haskell node in names only, so the open Phase 6 items continue inside the [M7 rework](#m7-haskell-fidelity-rework) (soak and memory: `m7.0.13`; power loss: `m7.0.14`; devnet tip agreement: `m7.0.7`; Haskell conformance: the m7.0 oracle lane).
 
 Progress since March 2026 (details in the [2026-06-02](devlog/2026-06-02-first-accepted-forge.md) and [2026-12-20](devlog/2026-12-20-state-of-the-node.md) devlog entries):
 
 - **2026-06-02:** first vibe-node block accepted on preview, after the KES `expandHashWith` fix (VNODE-417).
 - **June 2026:** Phase 2B kernel surface, era-aware Praos nonce bootstrap (VNODE-420), PV11 support (VNODE-419), and Mithril-anchor replay. Stake and nonce are still oracle-assisted.
-- **Next:** Haskell-fidelity review, retire both oracles, N2C V23, PV12 (Dijkstra), then the soak tests below.
+- **2026-12-20:** Haskell-fidelity review: 289 verified findings (112 critical). Work continues as M7.
 
 | Module | Description | Status |
 |--------|-------------|--------|
-| M5.10 — Devnet 48h Test | Continuous 48-hour devnet run, tip agreement monitoring | :material-clock-outline: Planned |
-| M5.11 — Preprod Block Production | Produce valid blocks on preprod testnet | :material-clock-outline: Planned |
-| M5.12 — Haskell Conformance Verification | Full end-to-end comparison against Haskell node | :material-clock-outline: Planned |
-| M6.1 — Power-loss Recovery | Verify crash recovery with kill -9 during sync | :material-clock-outline: Planned |
-| M6.2 — Memory Optimization | Match or beat Haskell node memory usage | :material-clock-outline: Planned |
-| M6.3 — 10-Day Soak Test | 10 continuous days of tip agreement within 2160 slots | :material-clock-outline: Planned |
+| M5.10 — Devnet 48h Test | Continuous 48-hour devnet run, tip agreement monitoring | :material-swap-horizontal: Moved to M7 |
+| M5.11 — Preprod Block Production | Produce valid blocks on preprod testnet | :material-swap-horizontal: Moved to M7 |
+| M5.12 — Haskell Conformance Verification | Full end-to-end comparison against Haskell node | :material-swap-horizontal: Moved to M7 |
+| M6.1 — Power-loss Recovery | Verify crash recovery with kill -9 during sync | :material-swap-horizontal: Moved to M7 |
+| M6.2 — Memory Optimization | Match or beat Haskell node memory usage | :material-swap-horizontal: Moved to M7 |
+| M6.3 — 10-Day Soak Test | 10 continuous days of tip agreement within 2160 slots | :material-swap-horizontal: Moved to M7 |
+
+---
+
+## M7 — Haskell-Fidelity Rework :material-progress-clock:
+
+**Status: IN PROGRESS** (started 2026-12-21). The [Haskell-fidelity review](haskell-fidelity-review.md) compared every subsystem with cardano-node 11.2.4 and found 289 divergences. M7 repairs each system so that it mirrors the Haskell node's structures and behaviour, and verifies every module against Haskell (golden bytes, Haskell test vectors or a live 11.2.4 node), never against itself. The full plan, with waves, the dependency graph, the validation gate and the checkpoints, is on the [M7 rework plan](rework-plan.md) page. Work items are tracked in Plane (project VNODE, one Plane module per system or lane).
+
+The tables below are generated at build time from `docs/status/` (one file per merged module).
+
+<!-- m7:summary-table -->
+
+??? note "Every M7 module (generated)"
+
+    <!-- m7:modules-table -->
 
 ---
 

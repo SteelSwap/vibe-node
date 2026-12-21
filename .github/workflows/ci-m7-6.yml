@@ -1,0 +1,34 @@
+# M7 per-system CI for m7.6 (ChainDB & LedgerDB).
+# Owned by the m7.6 session(s): add this system's lanes (goldens, CDDL,
+# frozen vectors) here rather than to the shared workflows.
+# No workflow starts a devnet (rework plan D7); devnets run only on the devnet host, under its lock.
+name: "CI m7.6 ChainDB & LedgerDB"
+
+on:
+  pull_request:
+    branches: [main, 'm7.**']
+    paths:
+      - 'packages/vibe-cardano/src/vibe/cardano/storage/**'
+      - 'packages/vibe-cardano/tests/storage/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'conftest.py'
+      - '.github/workflows/_m7-system-tests.yml'
+      - '.github/workflows/ci-m7-6.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/vibe-cardano/src/vibe/cardano/storage/**'
+      - 'packages/vibe-cardano/tests/storage/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'conftest.py'
+      - '.github/workflows/_m7-system-tests.yml'
+      - '.github/workflows/ci-m7-6.yml'
+  workflow_dispatch:
+
+jobs:
+  tests:
+    uses: ./.github/workflows/_m7-system-tests.yml
+    with:
+      test-paths: "packages/vibe-cardano/tests/storage"

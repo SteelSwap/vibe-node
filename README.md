@@ -20,10 +20,14 @@ This is not just a node — it's a public education in vibe coding with extreme 
 
 ## Current Status
 
-> **Phase 6 — Hardening & public testnet: IN PROGRESS** (status as of 2026-12-20).
+> **M7 — Haskell-fidelity rework: IN PROGRESS** (started 2026-12-21).
+> The [2026-12-20 Haskell-fidelity review](docs/development/haskell-fidelity-review.md) compared every subsystem with cardano-node 11.2.4 and found 289 divergences (112 critical): the node mirrors the Haskell node's structure in name more than in behaviour. M7 repairs each system to mirror 11.2.4 and verifies it against Haskell; see the [rework plan](docs/development/rework-plan.md).
+>
 > On **2026-06-02** a vibe-node block was **accepted into Cardano preview's canonical chain** by a Haskell cardano-node ([slot 113745455](https://preview.cardanoscan.io/block/ca500642af1c3c4d1454905098eeb184b00633e091f6ed7916e81f976c0089a2)). That forge still relied on hand-seeded Praos-nonce and stake-distribution files; deriving both from our own ledger state is the current work. See the [2026-12-20 devlog](docs/development/devlog/2026-12-20-state-of-the-node.md) for the full picture.
 
 ### What the node can do
+
+These are the capabilities the code has today. The [Haskell-fidelity review](docs/development/haskell-fidelity-review.md) found that many of them only approximate the Haskell node. For example, ledger validation never rejects a block or transaction today. The M7 rework fixes that system by system.
 
 - **Sync** from genesis or Mithril snapshot, following the chain tip via pipelined chain-sync + block-fetch
 - **Forge blocks** via VRF leader election with KES-signed headers and operational certificates
@@ -39,14 +43,24 @@ This is not just a node — it's a public education in vibe coding with extreme 
 
 - **Stake and nonce are not yet self-derived.** Preview forging still uses an env-gated legacy Praos-nonce oracle and a stake oracle. Replaying from a Mithril anchor over-counts per-credential stake (~470×).
 - **Behind upstream.** Mainnet is on PV11 and PV12 (Dijkstra) is coming. cardano-node 11.2.4 speaks only N2C V23, and we offer V16–V20.
-- **Structural fidelity.** Several storage and consensus components only approximate their Haskell counterparts (ChainDB/LedgerDB checkpoints, chain selection). A Haskell-fidelity review is next.
+- **Structural fidelity.** The Haskell-fidelity review (2026-12-20) found 289 divergences from cardano-node 11.2.4 across all 14 subsystems; the M7 rework repairs them.
 - **Not yet done:** 10-day soak, memory comparison over 10 days, PV12 support.
 
-### What's next
+### What's next: the M7 rework
 
-- Redeploy the preview node, with a Haskell relay alongside it, sync-only until stake and nonce match Haskell
-- Haskell-fidelity review of every subsystem against the current cardano-node, then remediation
-- Retire both oracles; N2C V23; PV12 (Dijkstra); 10-day soak and memory comparison
+M7 runs in parallel sessions, one per system or lane, and each module is verified against Haskell 11.2.4. Validation goes live in one step at checkpoint C2, never half-enabled. The rows below are updated at each checkpoint; the live per-module status is on the [milestones page](docs/development/milestones.md#m7-haskell-fidelity-rework).
+
+| System | Scope | Findings to close | Status |
+|--------|-------|-------------------|--------|
+| m7.0 Conformance | Haskell 11.2.4 oracle, goldens, CDDL, devnet, tip monitor, memory soak, power-loss chaos, CI | 14 | Wave 0: kickoff |
+| m7.1 Serialization & Crypto | Strict decoders, original-bytes hashing, libsodium, Conway wire types | 25 | Wave 0: contracts |
+| m7.2 Storage & Node Runtime | Haskell-format ImmutableDB/VolatileDB, Mithril in place, config, topology | 26 | Wave 0: contracts |
+| m7.3 Consensus & HFC | Praos state and header checks, HFC history, telescope, ExtLedgerState | 46 | Wave 0: contracts |
+| m7.4 Ledger | Conway STS rules, ledger state, governance, epoch boundary | 41 | Wave 0: contracts |
+| m7.5 Plutus | UPLC 1.71: CEK, costing, builtins, TxInfo, ledger evaluation | 18 | Wave 0: contracts |
+| m7.6 ChainDB & LedgerDB | LedgerDB V2, snapshots, followers, ChainSel | 36 | Wave 0: contracts |
+| m7.7 Network (N2N) | Mux limits, handshake, chain-sync, block-fetch, tx-submission, diffusion | 27 | Wave 0: contracts |
+| m7.8 N2C, Mempool, Forge & Kernel | N2C V23, LSQ, mempool with timeouts, forging, NodeKernel | 53 | Wave 0: contracts |
 
 ### Phase Summary
 
@@ -58,7 +72,8 @@ This is not just a node — it's a public education in vibe coding with extreme 
 | **Phase 3** — Chain Sync & Storage | Complete | Block-fetch, Arrow+Dict storage, Byron-Mary ledger, Mithril, crash recovery — 1,264 tests |
 | **Phase 4** — Ledger & Consensus | Complete | VRF/KES, Alonzo-Conway ledger, Plutus, Praos consensus, HFC, devnet — 3,415 tests |
 | **Phase 5** — Block Production & N2C | Complete | Block forging, mempool, N2C miniprotocols, Haskell block acceptance, 3-node devnet — 4,290+ tests |
-| **Phase 6** — Hardening & Public Testnet | In progress | First block accepted on preview (2026-06-02); oracle retirement, Haskell-fidelity review, PV11/PV12, soak tests |
+| **Phase 6** — Hardening & Public Testnet | Folded into M7 | First block accepted on preview (2026-06-02); Haskell-fidelity review (2026-12-20) |
+| **M7** — Haskell-Fidelity Rework | In progress | Repair every system to mirror cardano-node 11.2.4, verified against Haskell |
 
 ### Benchmarks (Real Preprod)
 

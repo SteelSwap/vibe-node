@@ -47,6 +47,7 @@ not_in_nav: |
   /specs/governance/*.md
   /specs/papers/*.md
   /superpowers/**
+  /hooks/**
   /development/devlog/phase0-wave1.md
   /development/devlog/phase0-wave2.md
   /development/devlog/phase0-wave3.md
@@ -90,6 +91,8 @@ nav:
   - Development:
     - Overview: development/index.md
     - Milestones: development/milestones.md
+    - "M7 Rework Plan": development/rework-plan.md
+    - "Haskell-Fidelity Review": development/haskell-fidelity-review.md
     - Architecture Blueprint: development/architecture-blueprint.md
     - Data Architecture: development/data-architecture.md
     - Library Audit: development/library-audit.md
@@ -153,6 +156,9 @@ nav:
       - STM: node-reference/core/stm.md
       - RWLock: node-reference/core/rwlock.md
 
+hooks:
+  - docs/hooks/m7_status.py
+
 plugins:
   - search
   - mkdocstrings:
@@ -175,6 +181,7 @@ plugins:
 
 markdown_extensions:
   - admonition
+  - footnotes
   - pymdownx.details
   - pymdownx.superfences:
       custom_fences:

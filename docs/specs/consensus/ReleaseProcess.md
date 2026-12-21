@@ -269,7 +269,7 @@ To create a changelog fragment you can follow these steps:
    create a new file inside the `changelog.d` sub-directory of the bundle.
 2. Edit the newly created file(s) by uncommenting and filling in the appropriate
    section (Breaking, etc). Write the entry in the imperative, as per [these
-   guidelines][git-contributing-to-a-project].
+   guidelines][contributing-to-a-project].
 3. Add the file(s) to the branch.
 
 # Cutting a release
