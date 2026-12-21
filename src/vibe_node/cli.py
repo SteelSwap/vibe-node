@@ -125,7 +125,8 @@ def serve(
     import logging
     from datetime import datetime
 
-    from vibe.cardano.node import NodeConfig, PeerAddress, PoolKeys, run_node
+    from vibe.cardano.node.config import NodeConfig, PeerAddress, PoolKeys
+    from vibe.cardano.node.run import run_node
 
     logging.basicConfig(
         level=logging.INFO,
@@ -266,7 +267,7 @@ def _load_pool_keys(
     """
     import json
 
-    from vibe.cardano.node import PoolKeys
+    from vibe.cardano.node.config import PoolKeys
 
     def _read_key_bytes(path: str) -> bytes:
         """Read raw key bytes from a cardano-cli JSON key file."""
