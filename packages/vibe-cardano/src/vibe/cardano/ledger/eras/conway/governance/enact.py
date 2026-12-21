@@ -13,7 +13,7 @@ Python representation: ``Map`` is ``Mapping``, ``Set`` is ``AbstractSet``,
 is ``int``.
 
 Forward references (not on ``main`` yet; named in annotations only, never imported):
-``Coin``, ``CompactForm`` (m7.4.0a ``ledger.core.coin``); ``NonZero`` (m7.4.0a
+``Coin``, ``CompactCoin`` (m7.4.0a ``ledger.core.coin``); ``NonZero`` (m7.4.0a
 ``ledger.core.base_types``); ``ConwayPParams`` (m7.4.0a ``ledger.eras.conway.pparams``);
 ``Credential`` (m7.1.0 ``ledger.core.credential``); ``KeyHash`` (m7.1.0
 ``ledger.core.keys``); ``DRep``, ``DRepState`` (``Cardano.Ledger.DRep``; m7.1.0
@@ -92,7 +92,7 @@ class VotingStakePoolDistr:
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/Internal.hs:705-715).
     """
 
-    vspd_individual_stake: Mapping[KeyHash, CompactForm]
+    vspd_individual_stake: Mapping[KeyHash, CompactCoin]
     vspd_total_voting_stake: NonZero[Coin]
 
 
@@ -106,7 +106,7 @@ class RatifyEnv:
 
     re_instant_stake: ConwayInstantStake
     re_voting_stake_pool_distr: VotingStakePoolDistr
-    re_drep_distr: Mapping[DRep, CompactForm]
+    re_drep_distr: Mapping[DRep, CompactCoin]
     re_drep_state: Mapping[Credential, DRepState]
     re_current_epoch: int
     re_committee_state: CommitteeState

@@ -5,18 +5,20 @@ type is part of the Conway ledger-state encoding even though Leios behaviour is 
 scope (plan §7.2). Every pre-Dijkstra snapshot carries the empty committee.
 
 The committee type itself comes from cardano-base's ``Cardano.Crypto.Leios``
-(``cardano-crypto-leios`` 0.3, which ledger-core 1.23 requires at
-``cardano-ledger-core.cabal:124``) and its CBOR instance from
-``cardano-ledger-binary``. The vendored cardano-base checkout carries
-``cardano-crypto-leios`` 0.2, which has no ``LeiosSeat``, so the record shape below
-follows its use in ``LeiosCommittee.hs`` (``UnsafeLeiosCommittee``,
-``leiosCommitteeSeats``, ``LeiosSeat weight vkey``).
+(``cardano-crypto-leios`` 0.3.0.0, which ledger-core 1.23 requires at
+``cardano-ledger-core.cabal:124`` and which the 11.2.4 release notes pin to
+cardano-base commit 242f1ebde40b137ac024d8b68265e2935e0eba14, tag
+``cardano-crypto-leios-0.3.0.0``). Its CBOR instances are in
+``cardano-ledger-binary``. The vendored cardano-base checkout is at
+``cardano-crypto-leios`` 0.2, which has no ``LeiosSeat``, so the two records below
+cite the 0.3.0.0 tag (reachable in the cardano-base submodule's object store) and
+the vendored codec.
 
 Haskell: Cardano.Ledger.State.LeiosCommittee
 (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/LeiosCommittee.hs).
 
 Forward references (contracts not on ``main`` yet; named in annotations only, never
-imported): ``KeyHash`` (m7.1.0 ``ledger.core.keys``); ``CompactForm`` (``CompactForm
+imported): ``KeyHash`` (m7.1.0 ``ledger.core.keys``); ``CompactCoin`` (``CompactForm
 Coin``; m7.4.0a ``ledger.core.coin``).
 """
 
@@ -35,24 +37,35 @@ __haskell_api__ = "Cardano.Ledger.State.LeiosCommittee"
 
 @dataclass(frozen=True, slots=True)
 class LeiosSeat:
-    """One committee seat: its voting weight and, if honoured, the BLS key and its proof.
+    """One committee seat: its voting weight and, if it has one, the seat's BLS key.
 
-    Haskell: Cardano.Crypto.Leios.LeiosSeat, as used by
-    Cardano.Ledger.State.LeiosCommittee.selectLeiosCommittee
-    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/LeiosCommittee.hs:58-94).
+    A seated committee keeps only the verification key: ``mkLeiosCommittee`` checks
+    the proof of possession when seating and drops it (a key whose proof fails is
+    seated keyless). Encoded as ``[weight, vkey / null]``.
+
+    Haskell: Cardano.Crypto.Leios.LeiosSeat (cardano-base@242f1ebd
+    cardano-crypto-leios/src/Cardano/Crypto/Leios.hs:133-138, ``mkLeiosCommittee``
+    :156-170); codec
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/EncCBOR.hs:487-491,
+    vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:739-740).
     """
 
     seat_weight: Fraction
-    seat_vkey: tuple[bytes, bytes] | None
+    seat_vkey: bytes | None
 
 
 @dataclass(frozen=True, slots=True)
 class LeiosCommittee:
-    """The seated Leios committee of one epoch, in seat order.
+    """The seated Leios committee of one epoch, in seat order; encoded as a list of seats.
 
     Haskell: Cardano.Crypto.Leios.LeiosCommittee (``UnsafeLeiosCommittee``,
-    ``leiosCommitteeSeats``), re-exported by Cardano.Ledger.State.LeiosCommittee
-    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/LeiosCommittee.hs:10-42).
+    ``leiosCommitteeSeats``; cardano-base@242f1ebd
+    cardano-crypto-leios/src/Cardano/Crypto/Leios.hs:142), re-exported by
+    Cardano.Ledger.State.LeiosCommittee
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/LeiosCommittee.hs:10-42);
+    codec
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/EncCBOR.hs:493-496,
+    vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:742-745).
     """
 
     leios_committee_seats: Sequence[LeiosSeat]
@@ -75,7 +88,7 @@ class LeiosCandidate:
     """
 
     lc_pool_id: KeyHash
-    lc_stake: CompactForm
+    lc_stake: CompactCoin
     lc_weight: Fraction
     lc_key: BlsKeyState | None
 

@@ -11,7 +11,7 @@ Python representation: ``Set`` is ``AbstractSet`` (a ``frozenset``), ``StrictSeq
 ``Sequence`` (a ``tuple``), ``StrictMaybe a`` is ``a | None``, ``EpochNo`` is ``int``.
 
 Forward references (contracts not on ``main`` yet; named in annotations only, never
-imported): ``Coin``, ``CompactForm`` (``CompactForm Coin``; m7.4.0a ``ledger.core.coin``);
+imported): ``Coin``, ``CompactCoin`` (``CompactForm Coin``; m7.4.0a ``ledger.core.coin``);
 ``UnitInterval``, ``Url``, ``DnsName``, ``Port``, ``Network`` (m7.4.0a
 ``ledger.core.base_types``); ``KeyHash``,
 ``VRFVerKeyHash`` (m7.1.0 ``ledger.core.keys``); ``Credential`` (m7.1.0
@@ -154,13 +154,13 @@ class StakePoolState:
     sps_owners: Set[KeyHash]
     sps_relays: Sequence[StakePoolRelay]
     sps_metadata: PoolMetadata | None
-    sps_deposit: CompactForm
+    sps_deposit: CompactCoin
     sps_delegators: Set[Credential]
 
 
 def mk_stake_pool_state(
     epoch_no: int,
-    deposit: CompactForm,
+    deposit: CompactCoin,
     delegators: Set[Credential],
     spp: StakePoolParams,
 ) -> StakePoolState:

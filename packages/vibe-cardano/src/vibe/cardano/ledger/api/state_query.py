@@ -17,7 +17,7 @@ Python representation: ``Map`` is ``Mapping``, ``Set`` is ``AbstractSet``,
 Staking)`` keys are ``Coin | Credential``.
 
 Forward references (not on ``main`` yet; named in annotations only, never imported):
-``Coin``, ``CompactForm`` (m7.4.0a ``ledger.core.coin``); ``NonZero``,
+``Coin``, ``CompactCoin`` (m7.4.0a ``ledger.core.coin``); ``NonZero``,
 ``UnitInterval``, ``Network``, ``Globals`` (m7.4.0a ``ledger.core.base_types``);
 ``ConwayPParams`` (m7.4.0a ``ledger.eras.conway.pparams``); ``Credential`` (m7.1.0
 ``ledger.core.credential``); ``KeyHash``, ``VRFVerKeyHash`` (m7.1.0
@@ -105,7 +105,7 @@ class QueryResultIndividualPoolStake:
     """
 
     qrips_stake: Fraction
-    qrips_total_stake: CompactForm
+    qrips_total_stake: CompactCoin
     qrips_vrf: VRFVerKeyHash
     qrips_bls: BlsKey | None
 

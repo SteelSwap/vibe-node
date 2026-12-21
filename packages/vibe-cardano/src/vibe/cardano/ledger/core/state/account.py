@@ -10,7 +10,7 @@ Haskell: Cardano.Ledger.State.Account
 (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Account.hs).
 
 Forward references (contracts not on ``main`` yet; named in annotations only, never
-imported): ``Coin``, ``CompactForm`` (``CompactForm Coin``; m7.4.0a
+imported): ``Coin``, ``CompactCoin`` (``CompactForm Coin``; m7.4.0a
 ``ledger.core.coin``); ``KeyHash`` (m7.1.0 ``ledger.core.keys``); ``Credential``
 (m7.1.0 ``ledger.core.credential``).
 """
@@ -37,12 +37,12 @@ class AccountState(Protocol):
     """
 
     @property
-    def balance(self) -> CompactForm:
+    def balance(self) -> CompactCoin:
         """Reward balance (``balanceAccountStateL``)."""
         ...
 
     @property
-    def deposit(self) -> CompactForm:
+    def deposit(self) -> CompactCoin:
         """Registration deposit (``depositAccountStateL``)."""
         ...
 
@@ -129,7 +129,7 @@ def sum_deposits_accounts(accounts: Accounts) -> Coin:
 
 
 def add_to_balance_accounts(
-    add_balance_map: Mapping[Credential, CompactForm], accounts: Accounts
+    add_balance_map: Mapping[Credential, CompactCoin], accounts: Accounts
 ) -> Accounts:
     """Top up the balances of registered accounts (every key must be registered).
 

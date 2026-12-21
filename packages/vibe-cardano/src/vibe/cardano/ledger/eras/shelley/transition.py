@@ -89,8 +89,9 @@ def tc_network_id(tc: TransitionConfig) -> Network:
 def create_initial_state(tc: ConwayTransitionConfig) -> NewEpochState:
     """The initial ledger state from genesis, without any injected funds or staking.
 
-    Errors on mainnet injection and when the genesis protocol version is outside the
-    era's bounds (``validateProtVerBounds``).
+    Errors on mainnet (``protectMainnet "InitialState"`` with ``const False``, so any
+    mainnet config) and when the genesis protocol version is outside the era's bounds
+    (``validateProtVerBounds``).
 
     Haskell: Cardano.Ledger.Shelley.Transition.createInitialState
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Transition.hs:404-467).

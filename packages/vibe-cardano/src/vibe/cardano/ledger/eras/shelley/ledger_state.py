@@ -7,9 +7,8 @@ era-indexed fields hold the Conway types (``ConwayGovState``, ``ConwayCertState`
 era after Shelley (Types.hs:357-359).
 
 The field order of every record is the Haskell constructor order. The CBOR field
-order sometimes differs (``LedgerState`` encodes the cert state first,
-``EpochState`` encodes the ledger state before the snapshots); m7.4.4/m7.4.19 own the
-codecs.
+order is the same except for ``LedgerState``, which encodes the cert state first
+(Types.hs:506-509); m7.4.4/m7.4.19 own the codecs.
 
 The maps inside these records may be any immutable ``Mapping``. m7.4.4 chooses the
 persistent structure (rework brief ledger-rules §9 R3), because LedgerDB keeps

@@ -7,7 +7,7 @@ Python representation: ``Map``/``VMap`` are ``Mapping``. The Conway ``InstantSta
 record (``ConwayInstantStake``) is m7.4.4's, in ``ledger.eras.conway.state.stake``.
 
 Forward references (contracts not on ``main`` yet; named in annotations only, never
-imported): ``Coin``, ``CompactForm`` (``CompactForm Coin``; m7.4.0a
+imported): ``Coin``, ``CompactCoin`` (``CompactForm Coin``; m7.4.0a
 ``ledger.core.coin``); ``NonZero`` (m7.4.0a ``ledger.core.base_types``); ``KeyHash``
 (m7.1.0 ``ledger.core.keys``); ``Credential`` (m7.1.0 ``ledger.core.credential``).
 """
@@ -37,7 +37,7 @@ class Stake:
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Stake.hs:75-78).
     """
 
-    un_stake: Mapping[Credential, CompactForm]
+    un_stake: Mapping[Credential, CompactCoin]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +48,7 @@ class StakeWithDelegation:
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Stake.hs:104-108).
     """
 
-    swd_stake: NonZero[CompactForm]
+    swd_stake: NonZero[CompactCoin]
     swd_delegation: KeyHash
 
 
@@ -71,7 +71,7 @@ class InstantStake(Protocol):
     """
 
     @property
-    def instant_stake_credentials(self) -> Mapping[Credential, CompactForm]:
+    def instant_stake_credentials(self) -> Mapping[Credential, CompactCoin]:
         """``instantStakeCredentialsL`` (Stake.hs:191)."""
         ...
 

@@ -23,8 +23,9 @@ cardano-ledger with eras/byron (1,679 functions), eras/shelley (1,463), eras/alo
 
 The M7 rework splits the ledger state into contract modules that mirror the Haskell
 modules one-to-one (module m7.4.0b). Each holds the frozen records, with fields in the
-Haskell order (that order is the CBOR order of the ledger-state snapshot), plus stubs
-that name the module that implements them. A golden test
+Haskell order (also the CBOR order of the ledger-state snapshot, except `LedgerState`,
+which encodes its cert state first), plus stubs that name the module that implements
+them. A golden test
 (`packages/vibe-cardano/tests/ledger/test_state_contract_layout.py`) parses the vendored
 Haskell source and checks every record's field names and order, every sum type's
 constructor order and every cited line range.

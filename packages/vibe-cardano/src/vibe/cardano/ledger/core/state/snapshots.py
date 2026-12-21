@@ -14,7 +14,7 @@ Python representation: ``Map``/``VMap`` are ``Mapping``, ``Set`` is ``AbstractSe
 ``EpochNo``/``Word16``/``Int`` are ``int``.
 
 Forward references (contracts not on ``main`` yet; named in annotations only, never
-imported): ``Coin``, ``CompactForm`` (``CompactForm Coin``; m7.4.0a
+imported): ``Coin``, ``CompactCoin`` (``CompactForm Coin``; m7.4.0a
 ``ledger.core.coin``); ``NonZero``, ``UnitInterval`` (m7.4.0a
 ``ledger.core.base_types``); ``KeyHash``, ``VRFVerKeyHash`` (m7.1.0
 ``ledger.core.keys``); ``AccountId`` (m7.1.0 ``ledger.core.address``); ``Credential``
@@ -54,7 +54,7 @@ class StakePoolSnapShot:
     codec :280-321).
     """
 
-    spss_stake: CompactForm
+    spss_stake: CompactCoin
     spss_stake_ratio: Fraction
     spss_self_delegated_owners: Set[KeyHash]
     spss_self_delegated_owners_stake: Coin
@@ -218,7 +218,7 @@ def snap_shot_from_instant_stake(
 
 def calculate_pool_stake(
     include_hash: Callable[[KeyHash], bool], active_stake: ActiveStake
-) -> Mapping[KeyHash, CompactForm]:
+) -> Mapping[KeyHash, CompactCoin]:
     """Stake per pool for the pools ``include_hash`` accepts.
 
     Haskell: Cardano.Ledger.State.SnapShots.calculatePoolStake

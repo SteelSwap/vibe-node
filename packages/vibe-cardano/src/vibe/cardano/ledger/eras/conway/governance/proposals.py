@@ -18,7 +18,7 @@ Python representation: ``Map``/``OMap`` are ``Mapping`` (insertion-ordered for
 over its field type (Haskell's ``GovRelation f`` is generic over the functor ``f``).
 
 Forward references (not on ``main`` yet; named in annotations only, never imported):
-``Coin``, ``CompactForm`` (m7.4.0a ``ledger.core.coin``); ``Credential`` (m7.1.0
+``Coin``, ``CompactCoin`` (m7.4.0a ``ledger.core.coin``); ``Credential`` (m7.1.0
 ``ledger.core.credential``); ``KeyHash`` (m7.1.0 ``ledger.core.keys``);
 ``GovActionId``, ``GovPurposeId``, ``ProposalProcedure``, ``Vote``, ``Voter`` (m7.1.0
 ``ledger.eras.conway.governance.procedures``).
@@ -192,7 +192,7 @@ def proposals_actions(proposals: Proposals) -> Sequence[GovActionState]:
     raise NotImplementedError(_OWNER)
 
 
-def proposals_deposits(proposals: Proposals) -> Mapping[Credential, CompactForm]:
+def proposals_deposits(proposals: Proposals) -> Mapping[Credential, CompactCoin]:
     """Proposal deposits summed per return-account staking credential.
 
     Haskell: Cardano.Ledger.Conway.Governance.Proposals.proposalsDeposits

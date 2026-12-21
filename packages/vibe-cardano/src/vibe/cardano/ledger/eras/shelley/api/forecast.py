@@ -15,7 +15,9 @@ Haskell: Cardano.Ledger.Shelley.API.Forecast
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Forecast.hs).
 
 Forward references (not on ``main`` yet; named in annotations only, never imported):
-``ProtVer``, ``Globals`` (m7.4.0a ``ledger.core.base_types``).
+``ProtVer``, ``Globals`` (m7.4.0a ``ledger.core.base_types``); ``ChainChecksPParams``
+(Haskell ``Cardano.Ledger.Chain``; defined once, by m7.4.0a, in
+``ledger.eras.shelley.api.validation`` next to ``chain_checks``).
 """
 
 # ruff: noqa: F821
@@ -65,19 +67,6 @@ class BabbageForecast:
 
 Forecast = BabbageForecast
 """The Conway era's ``Forecast t era``."""
-
-
-@dataclass(frozen=True, slots=True)
-class ChainChecksPParams:
-    """The parameters the chain checks need (header/body size limits, protocol version).
-
-    Haskell: Cardano.Ledger.Chain.ChainChecksPParams
-    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Chain.hs:32-38).
-    """
-
-    cc_max_bh_size: int
-    cc_max_bb_size: int
-    cc_protocol_version: ProtVer
 
 
 def mk_forecast(nes: NewEpochState) -> Forecast:

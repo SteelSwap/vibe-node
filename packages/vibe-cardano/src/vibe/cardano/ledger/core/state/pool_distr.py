@@ -10,7 +10,7 @@ Python representation: ``Map`` is ``Mapping``, ``StrictMaybe a`` is ``a | None``
 ``Rational`` is ``fractions.Fraction``.
 
 Forward references (contracts not on ``main`` yet; named in annotations only, never
-imported): ``Coin``, ``CompactForm`` (``CompactForm Coin``; m7.4.0a
+imported): ``Coin``, ``CompactCoin`` (``CompactForm Coin``; m7.4.0a
 ``ledger.core.coin``); ``NonZero`` (m7.4.0a ``ledger.core.base_types``); ``KeyHash``,
 ``VRFVerKeyHash`` (m7.1.0 ``ledger.core.keys``).
 """
@@ -40,7 +40,7 @@ class IndividualPoolStake:
     """
 
     individual_pool_stake: Fraction
-    individual_total_pool_stake: CompactForm
+    individual_total_pool_stake: CompactCoin
     individual_pool_stake_vrf: VRFVerKeyHash
     individual_pool_stake_bls: BlsKey | None
 

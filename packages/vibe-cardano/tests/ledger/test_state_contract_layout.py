@@ -22,6 +22,7 @@ import enum
 import importlib
 import inspect
 import re
+import subprocess
 import typing
 from pathlib import Path
 
@@ -53,9 +54,15 @@ CONTRACT_MODULES = [
 ]
 
 # Records whose Haskell definition is not in the vendored tree: ``LeiosSeat`` and
-# ``LeiosCommittee`` come from cardano-crypto-leios ^>=0.3 (re-exported by
-# Cardano.Ledger.State.LeiosCommittee), while the vendored cardano-base ships 0.2.
+# ``LeiosCommittee`` come from cardano-crypto-leios 0.3.0.0 (re-exported by
+# Cardano.Ledger.State.LeiosCommittee), while the vendored cardano-base checkout
+# ships 0.2. The 11.2.4 release notes pin 0.3.0.0 to this cardano-base commit; when
+# the submodule's object store has it, the records are checked against that source.
 NOT_VENDORED = {"LeiosSeat", "LeiosCommittee"}
+LEIOS_COMMIT = "242f1ebde40b137ac024d8b68265e2935e0eba14"
+LEIOS_SOURCE = "cardano-crypto-leios/src/Cardano/Crypto/Leios.hs"
+# Haskell constructor names that differ from the Python class name.
+CTOR_OVERRIDES = {"LeiosCommittee": "UnsafeLeiosCommittee"}
 
 # Python names that do not follow the mechanical snake_case of the Haskell name.
 FIELD_OVERRIDES: dict[str, str] = {}
@@ -115,6 +122,30 @@ def _require(path: Path) -> list[str]:
     if not path.is_file():
         pytest.skip(f"vendor/cardano-ledger submodule not checked out ({path.name})")
     return path.read_text().split("\n")
+
+
+def _leios_source() -> list[str]:
+    """Cardano.Crypto.Leios at the pinned cardano-crypto-leios 0.3.0.0 commit."""
+    try:
+        out = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(REPO / "vendor" / "cardano-base"),
+                "show",
+                f"{LEIOS_COMMIT}:{LEIOS_SOURCE}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        out = None
+    if out is None or out.returncode != 0:
+        pytest.skip(
+            f"cardano-base {LEIOS_COMMIT[:8]} (cardano-crypto-leios 0.3.0.0) not in the object store"
+        )
+    return out.stdout.split("\n")
 
 
 def _strip_comment(line: str) -> str:
@@ -266,7 +297,11 @@ def _union_members() -> set[type]:
 @pytest.mark.parametrize(("module", "cls"), RECORDS, ids=[c.__name__ for _, c in RECORDS])
 def test_record_matches_haskell(module: str, cls: type) -> None:
     if cls.__name__ in NOT_VENDORED:
-        pytest.skip("defining package not vendored at the pin")
+        _, text = _constructor(_leios_source(), CTOR_OVERRIDES.get(cls.__name__, cls.__name__))
+        hs_fields = _record_fields(text)
+        assert hs_fields is not None, text
+        assert [f.name for f in dataclasses.fields(cls)] == [snake(f) for f in hs_fields]
+        return
     match = _CITATION.search(cls.__doc__ or "")
     if match is None:
         assert cls in _union_members(), f"{cls.__name__} has no Haskell citation"
