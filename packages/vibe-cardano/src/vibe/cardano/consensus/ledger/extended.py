@@ -1,0 +1,481 @@
+"""``ExtLedgerState``: the ledger state, the header state and the Peras state, applied together.
+
+The extended ledger state is what the LedgerDB stores, snapshots and rolls
+back: the hard fork ledger state, the ``HeaderState`` (tip annotation plus the
+protocol's ``ChainDepState``) and, since ouroboros-consensus 5.x, a
+``PerasState``. Applying a block ticks all three, runs the **ledger rules
+first and then header validation** (``applyHelper``), and wraps the failure in
+:class:`ExtValidationError`.
+
+Haskell (paths relative to
+``vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/``):
+
+* ``Ledger/Extended.hs`` — ``ExtValidationError`` (:94-99), ``ExtLedgerState``
+  (:120-125), ``ExtLedgerCfg`` (:185-188), ``TickedExtLedgerState``
+  (:206-211), the ``IsLedger`` tick (:216-264), ``applyHelper`` (:266-333),
+  the ``ApplyBlock`` instance (:371-405), ``encodeExtLedgerState`` (:411-438),
+  ``decodeExtLedgerState`` (:455-505), ``encodeDiskExtLedgerState`` (:440-453),
+  ``decodeDiskExtLedgerState`` (:507-520);
+* ``Ledger/Peras.hs`` — ``PerasState`` (:45-49), ``encodePerasState``
+  (:76-88), ``decodePerasState`` (:90-101);
+* ``Peras/Context.hs`` — ``PerasEpochContextResolver`` (:237-250) and its CBOR
+  (:264-301), ``PerasEpochContextNotFoundForRound`` (:317-323);
+* ``Ledger/Abstract.hs`` — ``tickThenApply`` (:244-252), ``tickThenReapply``
+  (:254-262) and their ``LedgerResult`` forms (:202-242);
+* ``Ledger/Basics.hs`` — ``LedgerResult`` (:94-98), ``ComputeLedgerEvents`` (:146);
+* ``Config.hs`` — ``TopLevelConfig`` (:48-56).
+
+**Three fields, codec length 2 or 3** (rework plan §2.4). 11.2.4 encodes
+``[ledgerState, headerState, perasState]`` and decodes a 2-element list (a
+pre-Peras snapshot) with :data:`DEFAULT_PERAS_STATE`. Peras behaviour is NEW
+(plan §7.2): only the placeholder state exists, and it is always the default
+(no Peras certificates exist in Conway blocks, so ``applyHelper``'s
+certificate path is a no-op). The Cardano ``ExtLedgerState_*`` goldens end
+with :data:`DEFAULT_PERAS_STATE_CBOR`.
+
+``TopLevelConfig`` (``Ouroboros.Consensus.Config``), ``LedgerResult`` and
+``ComputeLedgerEvents`` (``Ouroboros.Consensus.Ledger.Basics``) live here
+because ``ExtLedgerCfg`` *is* a ``TopLevelConfig`` and the plan has no
+separate contract path for those Haskell modules.
+
+Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
+(type, tick and apply; m7.3.13-hfc-apply-ext-ledger) and 3.14 (disk codec;
+m7.3.14-snapshot-header-state). 3.13 makes no call-site edits; the block path
+goes live only through plan module 6.9 at checkpoint C2 (§2.4, §4.4).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
+__haskell_api__ = "Ouroboros.Consensus.Ledger.Extended"
+
+# --- Consumed contract types -------------------------------------------------
+# Defined once by their owners (plan §2.2); typing.Any until those merge.
+type HeaderState = Any  # vibe.cardano.consensus.header_validation.HeaderState (m7.3.0a)
+type TickedHeaderState = Any  # vibe.cardano.consensus.header_validation (m7.3.0a)
+type HeaderError = Any  # vibe.cardano.consensus.header_validation.HeaderError (m7.3.0a)
+type ChainDepState = Any  # HardForkChainDepState of PraosState (m7.3.0a / combinator.state)
+type AnnTip = Any  # vibe.cardano.consensus.header_validation.AnnTip (m7.3.0a)
+type LedgerView = Any  # HardForkLedgerView (combinator.protocol)
+type CardanoBlock = Any  # vibe.cardano.serialization.cardano_block (m7.1.0)
+
+__all__ = [
+    "DEFAULT_PERAS_STATE",
+    "DEFAULT_PERAS_STATE_CBOR",
+    "ComputeLedgerEvents",
+    "ExtLedgerCfg",
+    "ExtLedgerState",
+    "ExtValidationError",
+    "ExtValidationErrorHeader",
+    "ExtValidationErrorLedger",
+    "ExtValidationErrorPerasCertInBlock",
+    "ExtValidationErrorPerasEpochContextResolver",
+    "LedgerResult",
+    "PerasEpochContextNotFoundForRound",
+    "PerasEpochContextResolver",
+    "PerasEpochContextResolverError",
+    "PerasState",
+    "TickedExtLedgerState",
+    "TopLevelConfig",
+    "apply_block",
+    "apply_chain_tick",
+    "decode_disk_ext_ledger_state",
+    "decode_ext_ledger_state",
+    "decode_peras_state",
+    "encode_disk_ext_ledger_state",
+    "encode_ext_ledger_state",
+    "encode_peras_state",
+    "reapply_block",
+    "tick_then_apply",
+    "tick_then_reapply",
+]
+
+
+# ---------------------------------------------------------------------------
+# Ouroboros.Consensus.Ledger.Basics / Ouroboros.Consensus.Config
+# ---------------------------------------------------------------------------
+
+
+class ComputeLedgerEvents(Enum):
+    """Whether to collect ledger events while ticking and applying.
+
+    Haskell: ``data ComputeLedgerEvents = ComputeLedgerEvents | OmitLedgerEvents``
+    (Ledger/Basics.hs:146).
+    """
+
+    ComputeLedgerEvents = "ComputeLedgerEvents"
+    OmitLedgerEvents = "OmitLedgerEvents"
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerResult[A]:
+    """A result together with the ledger events emitted while computing it.
+
+    Haskell: ``LedgerResult { lrEvents :: [AuxLedgerEvent blk], lrResult :: !a }``
+    (Ledger/Basics.hs:94-98).
+    """
+
+    lr_events: Sequence[Any]
+    lr_result: A
+
+
+@dataclass(frozen=True, slots=True)
+class TopLevelConfig:
+    """The node's whole static configuration for one block type.
+
+    For Cardano: ``protocol`` is the ``HardForkConsensusConfig``, ``ledger`` the
+    ``HardForkLedgerConfig``, ``block``/``codec``/``storage`` the per-era block,
+    codec and storage configs, ``checkpoints`` the ``CheckpointsMap`` (block
+    number → header hash).
+
+    Haskell: ``TopLevelConfig { topLevelConfigProtocol, topLevelConfigLedger,
+    topLevelConfigBlock, topLevelConfigCodec, topLevelConfigStorage,
+    topLevelConfigCheckpoints }`` (Config.hs:48-56).
+    """
+
+    protocol: Any
+    ledger: Any
+    block: Any
+    codec: Any
+    storage: Any
+    checkpoints: Any
+
+
+@dataclass(frozen=True, slots=True)
+class ExtLedgerCfg:
+    """Configuration of the extended ledger: the whole :class:`TopLevelConfig`.
+
+    Haskell: ``newtype ExtLedgerCfg blk = ExtLedgerCfg { getExtLedgerCfg ::
+    TopLevelConfig blk }`` (Extended.hs:185-188).
+    """
+
+    top_level_config: TopLevelConfig
+
+
+# ---------------------------------------------------------------------------
+# Peras placeholder state
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PerasEpochContextResolver:
+    """Two-epoch window of Peras epoch contexts (current, previous).
+
+    ``None`` is ``NoPerasEnabled``. Peras is not enabled in any Cardano era in
+    11.2.4, so both are always ``None``; a decoder meeting ``PerasEnabled``
+    contexts fails loudly (Peras is NEW, plan §7.2). CBOR ``[1, current,
+    previous]``, each ``NoPerasEnabled`` as the empty list.
+
+    Haskell: ``PerasEpochContextResolver !(PerasEnabled (BoundedPerasEpochContext
+    blk)) !(PerasEnabled (BoundedPerasEpochContext blk))`` (Peras/Context.hs:246-250),
+    CBOR (Peras/Context.hs:264-301).
+    """
+
+    current: None = None
+    previous: None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PerasEpochContextResolverError:
+    """A resolver in an error state; CBOR ``[0, reason]``.
+
+    Haskell: ``PerasEpochContextResolverError !String`` (Peras/Context.hs:242-243).
+    """
+
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class PerasState:
+    """The Peras part of the extended ledger state (a placeholder in the repair).
+
+    ``latest_peras_cert_on_chain_round`` is ``StrictMaybe PerasRoundNo``
+    (``None`` = ``SNothing``). CBOR ``[resolver, maybe round]``.
+
+    Haskell: ``PerasState { perasEpochContextResolver,
+    latestPerasCertOnChainRound }`` (Ledger/Peras.hs:45-49).
+    """
+
+    peras_epoch_context_resolver: PerasEpochContextResolver | PerasEpochContextResolverError
+    latest_peras_cert_on_chain_round: int | None = None
+
+
+DEFAULT_PERAS_STATE = PerasState(PerasEpochContextResolver(None, None), None)
+"""``defaultPerasState``, used when decoding a 2-element ``ExtLedgerState``.
+
+Haskell: ``PerasState { perasEpochContextResolver = PerasEpochContextResolver
+NoPerasEnabled NoPerasEnabled, latestPerasCertOnChainRound = SNothing }``
+(Extended.hs:501-505).
+"""
+
+DEFAULT_PERAS_STATE_CBOR = bytes.fromhex("828301808080")
+"""CBOR of :data:`DEFAULT_PERAS_STATE`: ``[[1, [], []], []]``.
+
+``encodePerasState`` writes a list of 2 (Ledger/Peras.hs:76-88); the resolver
+is ``[1, curr, prev]`` (Peras/Context.hs:297-301); ``NoPerasEnabled`` and
+``SNothing`` are ``encodeMaybe Nothing`` = the empty list
+(Peras/Params.hs:248-251, Util/CBOR.hs:350-351). Every Cardano
+``ExtLedgerState_*`` golden ends with these six bytes.
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class PerasEpochContextNotFoundForRound:
+    """No Peras epoch context for a round (the payload of a resolver failure).
+
+    Haskell: ``PerasEpochContextNotFoundForRound !PerasRoundNo !String``
+    (Peras/Context.hs:317-323).
+    """
+
+    round_no: int
+    reason: str
+
+
+# ---------------------------------------------------------------------------
+# ExtLedgerState
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ExtLedgerState[L]:
+    """The ledger state proper, the header state and the Peras state.
+
+    ``ledger_state`` is the hard fork ledger state
+    (``vibe.cardano.consensus.hardfork.combinator.state.HardForkLedgerState``
+    for Cardano; a parameter, as Haskell's ``LedgerState blk mk``, so the
+    LedgerDB stays generic). ``header_state`` is ``HeaderState blk`` (m7.3.0a):
+    ``WithOrigin AnnTip`` plus the ``HardForkChainDepState``.
+
+    Haskell: ``data ExtLedgerState blk mk = ExtLedgerState { ledgerState,
+    headerState, perasState }`` (Extended.hs:120-125). ``getTip`` is the ledger
+    state's tip (Extended.hs:164-165).
+    """
+
+    ledger_state: L
+    header_state: HeaderState
+    peras_state: PerasState = DEFAULT_PERAS_STATE
+
+
+@dataclass(frozen=True, slots=True)
+class TickedExtLedgerState[TL]:
+    """An extended ledger state ticked to a slot, with the ledger view it produced.
+
+    Haskell: ``TickedExtLedgerState { tickedLedgerState, ledgerView,
+    tickedHeaderState, tickedPerasState }`` (Extended.hs:206-211).
+    """
+
+    ticked_ledger_state: TL
+    ledger_view: LedgerView
+    ticked_header_state: TickedHeaderState
+    ticked_peras_state: PerasState
+
+
+# ---------------------------------------------------------------------------
+# ExtValidationError: all four constructors of 11.2.4
+# ---------------------------------------------------------------------------
+
+
+class ExtValidationError(Exception):
+    """Why a block does not apply to an extended ledger state.
+
+    Haskell: ``data ExtValidationError blk = ExtValidationErrorLedger
+    | ExtValidationErrorHeader | ExtValidationErrorPerasEpochContextResolver
+    | ExtValidationErrorPerasCertInBlock`` (Extended.hs:94-99). The two Peras
+    constructors exist for parity; no Conway block can raise them.
+    """
+
+
+class ExtValidationErrorLedger(ExtValidationError):
+    """The ledger rules rejected the block (``LedgerErr LedgerState blk``, the HFC ledger error).
+
+    Haskell: ``ExtValidationErrorLedger !(LedgerErr LedgerState blk)`` (Extended.hs:95).
+    """
+
+    def __init__(self, error: object) -> None:
+        super().__init__(f"ExtValidationErrorLedger {error!r}")
+        self.error = error
+
+
+class ExtValidationErrorHeader(ExtValidationError):
+    """Header validation rejected the block's header (``HeaderError blk``).
+
+    Haskell: ``ExtValidationErrorHeader !(HeaderError blk)`` (Extended.hs:96).
+    """
+
+    def __init__(self, error: HeaderError) -> None:
+        super().__init__(f"ExtValidationErrorHeader {error!r}")
+        self.error = error
+
+
+class ExtValidationErrorPerasEpochContextResolver(ExtValidationError):
+    """A Peras certificate's round has no epoch context.
+
+    Haskell: ``ExtValidationErrorPerasEpochContextResolver
+    !PerasEpochContextNotFoundForRound`` (Extended.hs:97).
+    """
+
+    def __init__(self, error: PerasEpochContextNotFoundForRound) -> None:
+        super().__init__(f"ExtValidationErrorPerasEpochContextResolver {error!r}")
+        self.error = error
+
+
+class ExtValidationErrorPerasCertInBlock(ExtValidationError):
+    """A Peras certificate in the block failed to decode or verify (``PerasError blk``).
+
+    Haskell: ``ExtValidationErrorPerasCertInBlock !(PerasError blk)`` (Extended.hs:98).
+    """
+
+    def __init__(self, error: object) -> None:
+        super().__init__(f"ExtValidationErrorPerasCertInBlock {error!r}")
+        self.error = error
+
+
+# ---------------------------------------------------------------------------
+# Tick and apply
+# ---------------------------------------------------------------------------
+
+
+def apply_chain_tick[L](
+    evs: ComputeLedgerEvents, cfg: ExtLedgerCfg, slot: int, st: ExtLedgerState[L]
+) -> LedgerResult[TickedExtLedgerState[Any]]:
+    """Tick the ledger, derive the ledger view, tick the header state; Peras unchanged.
+
+    Haskell: ``IsLedger ExtLedgerState blk``, ``applyChainTickLedgerResult``
+    (Extended.hs:216-264).
+    """
+    raise NotImplementedError("apply_chain_tick lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+def apply_block(
+    evs: ComputeLedgerEvents,
+    cfg: ExtLedgerCfg,
+    blk: CardanoBlock,
+    st: TickedExtLedgerState[Any],
+) -> LedgerResult[ExtLedgerState[Any]]:
+    """Apply a block with full validation: ledger rules first, then ``validateHeader``.
+
+    Raises :class:`ExtValidationErrorLedger` or :class:`ExtValidationErrorHeader`.
+
+    Haskell: ``applyBlockLedgerResult = applyHelper applyBlockLedgerResult``
+    (Extended.hs:266-333, 383-384).
+    """
+    raise NotImplementedError("apply_block lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+def reapply_block(
+    evs: ComputeLedgerEvents,
+    cfg: ExtLedgerCfg,
+    blk: CardanoBlock,
+    st: TickedExtLedgerState[Any],
+) -> LedgerResult[ExtLedgerState[Any]]:
+    """Re-apply a block known valid: ledger reapply and ``revalidateHeader``; never raises.
+
+    Haskell: ``reapplyBlockLedgerResult`` (Extended.hs:386-405).
+    """
+    raise NotImplementedError("reapply_block lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+def tick_then_apply[L](
+    evs: ComputeLedgerEvents, cfg: ExtLedgerCfg, blk: CardanoBlock, st: ExtLedgerState[L]
+) -> ExtLedgerState[L]:
+    """``tickThenApply``: tick to the block's slot, then :func:`apply_block`.
+
+    Raises :class:`ExtValidationError`. Ledger-table diffs are the LedgerDB's
+    concern (plan module 6.3); this contract returns the new state.
+
+    Haskell: ``tickThenApply`` / ``tickThenApplyLedgerResult``
+    (Ledger/Abstract.hs:202-221, 244-252).
+    """
+    raise NotImplementedError("tick_then_apply lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+def tick_then_reapply[L](
+    evs: ComputeLedgerEvents, cfg: ExtLedgerCfg, blk: CardanoBlock, st: ExtLedgerState[L]
+) -> ExtLedgerState[L]:
+    """``tickThenReapply``: tick to the block's slot, then :func:`reapply_block`.
+
+    Haskell: ``tickThenReapply`` / ``tickThenReapplyLedgerResult``
+    (Ledger/Abstract.hs:223-242, 254-262).
+    """
+    raise NotImplementedError("tick_then_reapply lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+# ---------------------------------------------------------------------------
+# Serialisation
+# ---------------------------------------------------------------------------
+
+
+def encode_peras_state(st: PerasState) -> bytes:
+    """``encodePerasState``: ``[resolver, maybe latest round]`` (Ledger/Peras.hs:76-88)."""
+    raise NotImplementedError("encode_peras_state lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+def decode_peras_state(data: bytes) -> PerasState:
+    """``decodePerasState``: exactly 2 items (``decodeListLenOf 2``) (Ledger/Peras.hs:90-101).
+
+    A resolver holding ``PerasEnabled`` contexts fails loudly (Peras is NEW).
+    """
+    raise NotImplementedError("decode_peras_state lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+def encode_ext_ledger_state[L](
+    encode_ledger_state: Callable[[L], bytes],
+    encode_chain_dep_state: Callable[[ChainDepState], bytes],
+    encode_ann_tip: Callable[[AnnTip], bytes],
+    encode_peras_state: Callable[[PerasState], bytes],
+    st: ExtLedgerState[L],
+) -> bytes:
+    """``encodeExtLedgerState``: always a list of 3 (Extended.hs:411-438).
+
+    ``[ledgerState, headerState, perasState]`` where ``headerState`` is
+    ``encodeHeaderState`` = ``[WithOrigin annTip, chainDepState]``
+    (HeaderValidation.hs, m7.3.0a).
+    """
+    raise NotImplementedError("encode_ext_ledger_state lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+def decode_ext_ledger_state[L](
+    decode_ledger_state: Callable[[bytes], L],
+    decode_chain_dep_state: Callable[[bytes], ChainDepState],
+    decode_ann_tip: Callable[[bytes], AnnTip],
+    decode_peras_state: Callable[[bytes], PerasState],
+    data: bytes,
+) -> ExtLedgerState[L]:
+    """``decodeExtLedgerState``: a list of 2 (``DEFAULT_PERAS_STATE``) or 3; else an error.
+
+    Any other length fails with ``DecoderErrorCustom "ExtLedgerState"
+    "unexpected list length: n"``, as Haskell (Extended.hs:455-505).
+    """
+    raise NotImplementedError("decode_ext_ledger_state lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+def encode_disk_ext_ledger_state(codec_cfg: Any, st: ExtLedgerState[Any]) -> bytes:
+    """``encodeDiskExtLedgerState``: :func:`encode_ext_ledger_state` with the disk codecs.
+
+    For Cardano the ledger part is the HFC telescope
+    (``encode_telescope``) of per-era ``ShelleyLedgerState`` (the ledger's
+    ``NewEpochState``, plan module 4.19).
+
+    Haskell: ``encodeDiskExtLedgerState`` (Extended.hs:440-453).
+    """
+    raise NotImplementedError(
+        "encode_disk_ext_ledger_state lands in m7.3.14-snapshot-header-state"
+    )
+
+
+def decode_disk_ext_ledger_state(codec_cfg: Any, data: bytes) -> ExtLedgerState[Any]:
+    """``decodeDiskExtLedgerState``: the inverse of :func:`encode_disk_ext_ledger_state`.
+
+    This is what restores the ``HeaderState`` (nonces, OCert counters, last
+    slot) and the ledger protocol version from a Haskell/Mithril snapshot
+    (CPH-10, LIVE-8).
+
+    Haskell: ``decodeDiskExtLedgerState`` (Extended.hs:507-520).
+    """
+    raise NotImplementedError(
+        "decode_disk_ext_ledger_state lands in m7.3.14-snapshot-header-state"
+    )
