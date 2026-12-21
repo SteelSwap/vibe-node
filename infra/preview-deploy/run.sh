@@ -20,6 +20,9 @@ OVERRIDE="$HERE/docker-compose.sync-only.override.yml"
 
 [ -f "$BASE" ] || { echo "base compose file not found: $BASE (set VIBE_REPO)" >&2; exit 1; }
 
+# The override mounts shim/ (the recursion-limit workaround) from next to this script.
+export VIBE_SHIM_DIR="$HERE/shim"
+
 dc() { docker compose -p preview-sync -f "$BASE" -f "$OVERRIDE" "$@"; }
 
 case "${1:-}" in

@@ -26,7 +26,7 @@ from __future__ import annotations
 import cbor2
 import pytest
 
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     BLOCK_FETCH_N2N_ID,
     MSG_BATCH_DONE,
     MSG_BLOCK,

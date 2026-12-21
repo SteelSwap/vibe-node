@@ -1,0 +1,10 @@
+module = "m7.4.0b"
+vnode = "VNODE-481"
+pr = 163
+state = "merged"
+closes = []
+summary = "Ledger-state, governance-state, transition, forecast and state-query contracts (NewEpochState down to SnapShots, ConwayGovState/Proposals/EnactState/RatifyState, ConwayTransitionConfig, Forecast, api.state_query); field and constructor order checked against the vendored 11.2.4 Haskell by a golden test."
+
+[[evidence]]
+label = "golden: state contract layout vs vendored Haskell 11.2.4"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.4.0b-contracts-state/packages/vibe-cardano/tests/ledger/test_state_contract_layout.py"

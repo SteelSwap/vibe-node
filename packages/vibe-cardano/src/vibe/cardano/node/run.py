@@ -876,7 +876,7 @@ def _preimport_modules() -> None:
     import vibe.cardano.crypto.vrf  # noqa: F401
     import vibe.cardano.forge.block  # noqa: F401
     import vibe.cardano.forge.leader  # noqa: F401
-    import vibe.cardano.network.blockfetch  # noqa: F401
+    import vibe.cardano.network.blockfetch.codec  # noqa: F401
     import vibe.cardano.network.blockfetch_protocol  # noqa: F401
     import vibe.cardano.network.chainsync  # noqa: F401
     import vibe.cardano.network.chainsync_protocol  # noqa: F401
