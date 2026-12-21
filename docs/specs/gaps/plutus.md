@@ -1,6 +1,6 @@
 # Plutus — Critical Gap Analysis
 
-**34 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**35 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -619,3 +619,23 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+
+## 35. Plutus availability by (ledger language, protocol version)
+
+**Spec reference:** Plutus Core specification, chapter "Plutus Core on Cardano", sections "Protocol versions" and "Ledger languages" (tables "Introduction of Plutus Core language versions" and "Introduction of built-in functions and types"), `vendor/plutus/doc/plutus-core-spec/cardano/versions.tex`
+
+**Era:** plutus (Alonzo through Conway; PV 5 to 11)
+
+**Spec says:** Features are cumulative across ledger languages and protocol versions: "once we add a feature for any given protocol version/ledger language, we also make it available for all subsequent protocol versions/ledger languages". The tables stop at PV 10: Plutus Core 1.0.0 from PlutusV1 at 5.0 and 1.1.0 from PlutusV3 at 9.0; batch 1 (V1, 5.0), batch 2 (V2, 7.0), batch 3 (V2, 8.0), batch 4 (V3, 9.0), batch 5 (V3, 10.0). No constant bounds are tied to a protocol version.
+
+**Haskell does:** plutus-ledger-api 1.71 `PlutusLedgerApi.Common.Versions` keeps one table per ledger language and drops the cross-language assumption (its Note "New builtins/language versions and protocol versions"). `builtinsIntroducedIn` (Versions.hs:320-351) gives PlutusV2 batch 4b (`IntegerToByteString`, `ByteStringToInteger`) at PV 10, PlutusV1 batches 2-6 and PlutusV2 batches 4a, 5 and 6 at PV 11 (van Rossem), PlutusV3 batch 6 at PV 11, and batch 7 only at `futurePV`. `plcVersionsIntroducedIn` (:362-385) gives Plutus Core 1.1.0 to PlutusV1 and V2 at PV 11 and 1.2.0 to every language at PV 12. `maxBoundsByPV` (:397-401) limits a constant's type tags to 32 and a `constr` tag to 1024 from PV 11.
+
+**Delta:** The spec tables predate van Rossem and omit batch 4b for PlutusV2 at PV 10, batch 6, the retroactive PV 11 extension of PlutusV1/V2 (builtins and Plutus Core 1.1.0) and the PV 11 deserialisation bounds. Read literally, the spec would reject at PV 11 PlutusV1/V2 scripts that Haskell accepts.
+
+**Implications:** Availability is decided by the per-language tables of plutus-ledger-api 1.71, ported table for table in `vibe.cardano.plutus.ledger_api.versions` and checked against the vendored `Versions.hs` and `Spec/Versions.hs`. The major protocol version passed in must be the ledger's current `pvMajor`; a wrong PV flips availability of batch 4b-6, Plutus Core 1.1.0 and the bounds.
+
+**Our status:** Tables ported (m7.5.3). They take effect when `deserialiseScript` (m7.5.7) uses them in `checkBuiltin`, `checkConstant` and `checkConstr`.
+
+**Discovered during:** M7 rework, module 5.3 (versions and parameter names)
+
+---
