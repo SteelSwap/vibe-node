@@ -26,6 +26,16 @@ Haskell references:
 
 This module focuses on **verification** (needed for chain sync). Signing
 is also implemented for testing completeness.
+
+M7 contract (rework plan §2.2, S1 row): this module is the KES contract,
+mirroring ``Cardano.Crypto.KES.Class``
+(vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs) for
+``Sum6KES Ed25519DSIGN Blake2b_256``
+(vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Sum.hs:104). It
+imports only the standard library at import time; the Ed25519 leaf backend is
+loaded lazily inside the helpers. Module m7.1.2 (dsign-libsodium) moves the leaf
+onto ``vibe.cardano.crypto.dsign`` (libsodium) and removes the hard-coded
+mainnet constants.
 """
 
 from __future__ import annotations
@@ -33,10 +43,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-    Ed25519PrivateKey,
-    Ed25519PublicKey,
-)
+__haskell_api__ = "Cardano.Crypto.KES.Class"
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -61,17 +68,21 @@ Although depth-6 supports 64 periods, the protocol limits to 62."""
 
 
 # ---------------------------------------------------------------------------
-# Low-level Ed25519 helpers (using `cryptography` library)
+# Low-level Ed25519 helpers (using `cryptography` library, imported lazily so
+# that this contract module imports only the standard library; m7.1.2 swaps
+# them for vibe.cardano.crypto.dsign)
 # ---------------------------------------------------------------------------
 
 
-def _ed25519_sign(sk: Ed25519PrivateKey, msg: bytes) -> bytes:
+def _ed25519_sign(sk, msg: bytes) -> bytes:
     """Sign a message with an Ed25519 private key."""
     return sk.sign(msg)
 
 
 def _ed25519_verify(vk_bytes: bytes, sig: bytes, msg: bytes) -> bool:
     """Verify an Ed25519 signature. Returns True if valid."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
     try:
         vk = Ed25519PublicKey.from_public_bytes(vk_bytes)
         vk.verify(sig, msg)
@@ -80,7 +91,7 @@ def _ed25519_verify(vk_bytes: bytes, sig: bytes, msg: bytes) -> bool:
         return False
 
 
-def _ed25519_vk_bytes(sk: Ed25519PrivateKey) -> bytes:
+def _ed25519_vk_bytes(sk) -> bytes:
     """Extract the 32-byte public key from an Ed25519 private key."""
     from cryptography.hazmat.primitives.serialization import (
         Encoding,
@@ -88,6 +99,20 @@ def _ed25519_vk_bytes(sk: Ed25519PrivateKey) -> bytes:
     )
 
     return sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+def _ed25519_generate():
+    """Generate a fresh Ed25519 private key."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    return Ed25519PrivateKey.generate()
+
+
+def _ed25519_from_seed(seed: bytes):
+    """Build an Ed25519 private key from a 32-byte seed."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    return Ed25519PrivateKey.from_private_bytes(seed)
 
 
 def _blake2b_256(data: bytes) -> bytes:
@@ -106,7 +131,8 @@ def kes_vk_hash(left_vk: bytes, right_vk: bytes) -> bytes:
     In the sum-composition scheme, an internal node's verification key
     is ``Blake2b-256(vk_left || vk_right)``.
 
-    Haskell ref: ``hashPairOfVKeys`` in ``Cardano.Crypto.KES.Sum``
+    Haskell ref: ``Cardano.Crypto.KES.Class.hashPairOfVKeys``
+        (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:655-661), used by ``SumKES`` (Sum.hs:190-196, 210-211).
 
     Args:
         left_vk: 32-byte verification key of the left child.
@@ -138,8 +164,9 @@ class KesSecretKey:
     """Tree depth. 0 = leaf (Ed25519), >0 = internal node."""
 
     # Leaf fields (depth == 0)
-    ed25519_sk: Ed25519PrivateKey | None = None
-    """Ed25519 private key (only for leaf nodes)."""
+    ed25519_sk: object | None = None
+    """Ed25519 private key object (only for leaf nodes). Today a
+    ``cryptography`` ``Ed25519PrivateKey``; m7.1.2 makes it a libsodium seed."""
 
     ed25519_vk: bytes | None = None
     """Ed25519 public key bytes (only for leaf nodes, 32 bytes)."""
@@ -166,7 +193,8 @@ def kes_keygen(depth: int) -> KesSecretKey:
 
     Supports 2^depth time periods.
 
-    Haskell ref: ``genKeyKES`` in ``Cardano.Crypto.KES.Sum``
+    Haskell ref: ``Cardano.Crypto.KES.Class.genKeyKES``
+        (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:307-328); ``SumKES`` ``genKeyKESWith`` (Sum.hs:247-256).
 
     Args:
         depth: Tree depth (0 = single Ed25519 key, 6 = Cardano mainnet).
@@ -175,7 +203,7 @@ def kes_keygen(depth: int) -> KesSecretKey:
         A fresh ``KesSecretKey``.
     """
     if depth == 0:
-        sk = Ed25519PrivateKey.generate()
+        sk = _ed25519_generate()
         vk = _ed25519_vk_bytes(sk)
         return KesSecretKey(depth=0, ed25519_sk=sk, ed25519_vk=vk)
 
@@ -204,8 +232,9 @@ def kes_keygen_from_seed(seed: bytes, depth: int) -> KesSecretKey:
     Haskell-incompatible subtrees and rejected every signature whose path
     descended through a reconstructed sibling).
 
-    Haskell ref: ``Cardano.Crypto.KES.Sum.expandSeed`` built on
-        ``Cardano.Crypto.Libsodium.Hash.expandHashWith`` (cardano-base).
+    Haskell ref: ``SumKES`` ``genKeyKESWith`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Sum.hs:247-256) built on
+        ``Cardano.Crypto.Libsodium.Hash.expandHashWith``
+        (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/Libsodium/Hash.hs:43-66).
 
     Args:
         seed: 32-byte seed.
@@ -221,7 +250,7 @@ def kes_keygen_from_seed(seed: bytes, depth: int) -> KesSecretKey:
         raise ValueError(f"KES seed must be 32 bytes, got {len(seed)}")
 
     if depth == 0:
-        sk = Ed25519PrivateKey.from_private_bytes(seed)
+        sk = _ed25519_from_seed(seed)
         vk = _ed25519_vk_bytes(sk)
         return KesSecretKey(depth=0, ed25519_sk=sk, ed25519_vk=vk)
 
@@ -251,7 +280,8 @@ def kes_derive_vk(sk: KesSecretKey) -> bytes:
     For a leaf (depth 0): returns the Ed25519 public key (32 bytes).
     For an internal node: returns ``Blake2b-256(vk_left || vk_right)``.
 
-    Haskell ref: ``deriveVerKeyKES`` in ``Cardano.Crypto.KES.Sum``
+    Haskell ref: ``Cardano.Crypto.KES.Class.deriveVerKeyKES`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:217);
+        ``SumKES`` instance (Sum.hs:210-211), ``SingleKES`` instance (Single.hs:117).
 
     Args:
         sk: A KES secret key.
@@ -320,7 +350,8 @@ def kes_sig_size(depth: int) -> int:
     sig_size(0) = 64 (Ed25519 signature)
     sig_size(d) = sig_size(d-1) + 2 * 32 = 64 * (d + 1)
 
-    Haskell ref: ``SizeSignKES`` type family in ``Cardano.Crypto.KES.Sum``
+    Haskell ref: ``SizeSigKES (SumKES h d)`` = ``SizeSigKES d + 2 * SizeVerKeyKES d``
+        in ``Cardano.Crypto.KES.Sum`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Sum.hs).
 
     Args:
         depth: KES tree depth.
@@ -343,7 +374,8 @@ def kes_sign(sk: KesSecretKey, period: int, msg: bytes) -> bytes:
     signs with the Ed25519 key at that leaf, and constructs the full
     signature including sibling VKs at each level.
 
-    Haskell ref: ``signKES`` in ``Cardano.Crypto.KES.Sum``
+    Haskell ref: ``Cardano.Crypto.KES.Class.signKES`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:223-231);
+        ``SumKES`` instance (Sum.hs:213-221), ``SingleKES`` instance (Single.hs:124-126).
 
     Args:
         sk: KES secret key.
@@ -402,8 +434,9 @@ def kes_verify(vk: bytes, depth: int, period: int, sig: bytes, msg: bytes) -> bo
     VKs, verifies the Ed25519 signature at the leaf, and checks that the
     reconstructed root VK matches the expected VK.
 
-    Haskell ref: ``verifySignedKES`` / ``verifySigKES`` in
-        ``Cardano.Crypto.KES.Sum``
+    Haskell ref: ``Cardano.Crypto.KES.Class.verifyKES`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:181-189) and
+        ``verifySignedKES`` (Class.hs:576-584); ``SumKES`` instance (Sum.hs:190-196),
+        ``SingleKES`` instance (Single.hs:104-106).
 
     Args:
         vk: Expected 32-byte KES verification key (root of the tree).
@@ -475,7 +508,8 @@ def kes_update(sk: KesSecretKey, current_period: int) -> KesSecretKey | None:
     The current period's leaf key is securely erased (zeroed), providing
     forward security. Returns None if all periods are exhausted.
 
-    Haskell ref: ``updateKES`` in ``Cardano.Crypto.KES.Sum``
+    Haskell ref: ``Cardano.Crypto.KES.Class.updateKES`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:329-337);
+        ``SumKES`` ``updateKESWith`` (Sum.hs:223-241), ``SingleKES`` (Single.hs:128).
 
     Args:
         sk: Current KES secret key.
