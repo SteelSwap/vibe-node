@@ -13,9 +13,9 @@ Invariants, enforced by :func:`build_value_with` exactly as ``buildValueWith``
 (Value.hs:692-757) does: currency symbols strictly ascending; token names
 strictly ascending within a currency; no empty inner map; no zero quantity;
 keys at most :data:`MAX_KEY_LEN` bytes (``k``, Value.hs:99-101); quantities in
-the signed 128-bit range (``quantity``, Value.hs:160-165).
+the signed 128-bit range (``quantity``, Value.hs:157-161).
 
-Haskell's ``Value`` also caches sizes and negative counts (Value.hs:181-205);
+Haskell's ``Value`` also caches sizes and negative counts (Value.hs:181-207);
 they are pure functions of the map, so they do not take part in equality here
 and 5.5c adds them where costing needs them.
 """
@@ -35,9 +35,9 @@ __all__ = [
     "is_quantity",
 ]
 
-#: ``maxKeyLen = 32`` (Value.hs:88-90).
+#: ``maxKeyLen = 32`` (Value.hs:87-88).
 MAX_KEY_LEN = 32
-#: ``minBound :: Quantity`` and ``maxBound :: Quantity`` (Value.hs:152-157).
+#: ``minBound :: Quantity`` and ``maxBound :: Quantity`` (Value.hs:150-154).
 QUANTITY_MIN = -(2**127)
 QUANTITY_MAX = 2**127 - 1
 
@@ -48,7 +48,7 @@ class ValueBuildError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Value:
-    """``Value``: ``Map K (Map K Quantity)`` in ascending key order (Value.hs:181-205).
+    """``Value``: ``Map K (Map K Quantity)`` in ascending key order (Value.hs:181-207).
 
     ``entries`` is ``toList``: ``((currency, ((token, quantity), ...)), ...)``.
     Build one with :func:`build_value_with`; the constructor does not
@@ -64,7 +64,7 @@ def is_key(b: bytes) -> bool:
 
 
 def is_quantity(i: int) -> bool:
-    """``quantity``: a signed 128-bit integer (Value.hs:160-165)."""
+    """``quantity``: a signed 128-bit integer (Value.hs:157-161)."""
     return QUANTITY_MIN <= i <= QUANTITY_MAX
 
 

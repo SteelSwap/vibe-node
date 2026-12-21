@@ -2,16 +2,16 @@
 
 Haskell: ``UntypedPlutusCore.Core.Type``
 (``vendor/plutus/plutus-core/untyped-plutus-core/src/UntypedPlutusCore/Core/Type.hs``:
-``Term`` at :70-110, ``Program`` at :114-120) and ``PlutusCore.Version``
+``Term`` at :88-104, ``Program`` at :120-125) and ``PlutusCore.Version``
 (``vendor/plutus/plutus-core/plutus-core/src/PlutusCore/Version.hs``:
-``Version`` at :45-46, ``plcVersion100``/``plcVersion110`` at :58-66),
+``Version`` at :45-46, ``plcVersion100``/``plcVersion110`` at :63-68),
 plutus-core 1.71.0.0.
 
 On chain a script is a ``Program NamedDeBruijn DefaultUni DefaultFun ()``
 whose names are fake (``FakeNamedDeBruijn``) and whose annotations are ``()``,
 so here a variable is just its de Bruijn index and a lambda carries no binder:
 the ``Flat (Binder DeBruijn)`` instance encodes nothing and always decodes
-index 0 (PlutusCore/FlatInstances.hs:294-300). Index 1 is the innermost
+index 0 (PlutusCore/FlatInstances.hs:375-378). Index 1 is the innermost
 binder; index 0, or an index larger than the number of enclosing lambdas, is a
 free variable.
 
@@ -69,7 +69,7 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True, order=True)
 class Version:
-    """``Version``: a Plutus Core language version, ordered lexicographically (Version.hs:45-50).
+    """``Version``: a Plutus Core language version, ordered lexicographically (Version.hs:45-56).
 
     The fields are ``Natural`` in Haskell: any non-negative integer decodes.
     """
@@ -82,14 +82,14 @@ class Version:
         return f"{self.major}.{self.minor}.{self.patch}"
 
 
-#: ``plcVersion100`` (Version.hs:58-60): the version without ``constr``/``case``.
+#: ``plcVersion100`` (Version.hs:63-64): the version without ``constr``/``case``.
 PLC_VERSION_100 = Version(1, 0, 0)
-#: ``plcVersion110`` (Version.hs:63-66): the version that adds ``constr`` and ``case``.
+#: ``plcVersion110`` (Version.hs:67-68): the version that adds ``constr`` and ``case``.
 PLC_VERSION_110 = Version(1, 1, 0)
 
 
 class Term:
-    """Base class of the ten ``Term`` constructors (Type.hs:70-110).
+    """Base class of the ten ``Term`` constructors (Type.hs:88-104).
 
     Equality is structural on de Bruijn terms, which is alpha-equivalence.
     """
@@ -196,14 +196,14 @@ class Case(Term):
 
 @dataclass(frozen=True, slots=True)
 class Program:
-    """``Program ann version term`` (Type.hs:114-120)."""
+    """``Program ann version term`` (Type.hs:120-125)."""
 
     version: Version
     term: Term
 
 
 class FreeVariableError(ValueError):
-    """``FreeVariableError``: a de Bruijn index with no binder (PlutusCore/DeBruijn/Internal.hs:250-262)."""
+    """``FreeVariableError``: a de Bruijn index with no binder (PlutusCore/DeBruijn/Internal.hs:252-260)."""
 
     def __init__(self, index: int) -> None:
         super().__init__(f"Free index: {index}")

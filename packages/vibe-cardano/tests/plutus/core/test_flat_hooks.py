@@ -1,7 +1,7 @@
 """The decoder's check hooks, depth safety and encode refusals (m7.5.1).
 
 The hooks are ``decodeTerm``'s ``constantPred``/``builtinPred``/``constrPred``
-(``UntypedPlutusCore.Core.Instance.Flat``, decodeTerm :135-190): module 5.7
+(``UntypedPlutusCore.Core.Instance.Flat``, decodeTerm :132-186): module 5.7
 passes the ledger's bounds through them. What matters here is *when* each one
 runs and what it is given, which these tests pin against Haskell's code:
 
@@ -132,7 +132,7 @@ def test_equality_is_structural_on_de_bruijn_terms() -> None:
 
 
 def test_bls_constants_have_no_flat_encoding() -> None:
-    """Haskell's ``encode`` raises for BLS12-381 elements (G1.hs:86-97 and friends)."""
+    """Haskell's ``encode`` raises for BLS12-381 elements (G1.hs:86-98 and friends)."""
     with pytest.raises(FlatEncodeError):
         encode_program(Program(PLC_VERSION_110, Constant(DefaultUni.BLS12_381_G1_Element, b"")))
 

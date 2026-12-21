@@ -128,7 +128,7 @@ def test_builtin_pretty_names_round_trip() -> None:
 
 @pytest.mark.golden
 def test_universe_tags_match_encode_uni() -> None:
-    """``encodeUni`` (Universe.hs:1083-1098) lists one tag per atom, ``7`` for application."""
+    """``encodeUni`` (Universe.hs:1084-1097) lists one tag per atom, ``7`` for application."""
     src = (PLUTUS / "plutus-core/src/PlutusCore/Default/Universe.hs").read_text()
     table = dict(re.findall(r"encodeUni DefaultUni(\w+) = \[(\d+)\]", src))
     assert {name: int(t) for name, t in table.items()} == {u.name: int(u) for u in DefaultUni}

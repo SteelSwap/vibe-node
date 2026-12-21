@@ -8,17 +8,17 @@ and so tests can write programs readably.
 Haskell (plutus-core 1.71.0.0, under ``vendor/plutus/plutus-core/``):
 
 * ``UntypedPlutusCore.Parser`` (``untyped-plutus-core/src/UntypedPlutusCore/Parser.hs``:
-  ``term`` :103-140, ``program`` :143-151, ``constrTerm`` with its Word64 bound
-  :78-89, the version gates on ``constr``/``case`` :81, :93);
+  ``term`` :96-131, ``program`` :133-141, ``constrTerm`` with its Word64 bound
+  :76-87, the version gates on ``constr``/``case`` :79, :92);
 * ``PlutusCore.Parser.ParserCommon`` (whitespace with ``--`` and nested
   ``{- -}`` comments, ``name`` with its ``-<unique>`` suffix and the
-  text-to-unique map :207-247, ``version`` :197-204);
-* ``PlutusCore.Parser.Type.defaultUni`` (:138-158) and
+  text-to-unique map :215-248, ``version`` :206-212);
+* ``PlutusCore.Parser.Type.defaultUni`` (:135-158) and
   ``PlutusCore.Parser.Builtin`` (constants: signed integers, ``#hex``
   byte strings, Haskell string literals, ``()``, ``True``/``False``, lists,
   arrays, pairs, ``Data`` (``Constr``/``Map``/``List``/``I``/``B``), canonical
   ``Value`` literals, ``0x`` BLS12-381 points);
-* ``PlutusCore.Name.Unique`` (identifier characters :75-87).
+* ``PlutusCore.Name.Unique`` (identifier characters :75-80).
 
 The parser goes straight to de Bruijn form, as ``deBruijnTerm`` does after a
 Haskell parse (variables are resolved by unique, innermost binder first); a
@@ -93,7 +93,7 @@ class BlsPointLiteral:
     """A ``0x…`` BLS12-381 point literal, kept as its unvalidated compressed bytes.
 
     Haskell uncompresses (and validates) it while parsing
-    (``conBLS12_381_G1_Element``/``G2``, Parser/Builtin.hs:118-131); that
+    (``conBLS12_381_G1_Element``/``G2``, Parser/Builtin.hs:138-151); that
     needs the curve code of module 5.5b.
     """
 
@@ -357,7 +357,7 @@ class _Parser:
         return atom
 
     def constant_of(self, uni: Uni, *, parens: bool) -> object:
-        """``constantOf expectParens uni`` (Parser/Builtin.hs:135-155)."""
+        """``constantOf expectParens uni`` (Parser/Builtin.hs:153-170)."""
         if isinstance(uni, UniApply):
             fun = uni.fun
             if isinstance(fun, UniApply):  # (pair a b)
@@ -519,7 +519,7 @@ class _Parser:
         return (k, v)
 
     def value(self) -> Value:
-        """``conValue`` (Parser/Builtin.hs:158-220): a canonical ``Value`` literal."""
+        """``conValue`` (Parser/Builtin.hs:177-220): a canonical ``Value`` literal."""
 
         def inner_entry() -> tuple[bytes, int]:
             self.expect("(")

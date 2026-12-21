@@ -3,23 +3,23 @@
 Haskell (plutus-core 1.71.0.0, paths under ``vendor/plutus/plutus-core/``):
 
 * ``UntypedPlutusCore.Core.Instance.Flat`` (``untyped-plutus-core/src/UntypedPlutusCore/Core/Instance/Flat.hs``):
-  ``termTagWidth`` :104-105, ``encodeTerm`` :113-133, ``decodeTerm`` :135-190
-  with the three check hooks, ``encodeProgram`` :224-238, ``decodeProgram``
-  :240-252, ``UnrestrictedProgram`` :272-312.
+  ``termTagWidth`` :100-101, ``encodeTerm`` :109-130, ``decodeTerm`` :132-186
+  with the three check hooks, ``encodeProgram`` :220-231, ``decodeProgram``
+  :233-244, ``UnrestrictedProgram`` :264-307.
 * ``PlutusCore.FlatInstances`` (``plutus-core/src/PlutusCore/FlatInstances.hs``):
-  ``constantWidth`` :114-115, ``decodeKindedUniFlat`` :129-135, ``Flat Version``
-  :172-174, ``Flat Data`` via ``FlatViaSerialise`` :127, de Bruijn ``Index``
-  as ``Word64`` :277-290, ``Binder DeBruijn`` encodes nothing :294-300.
-* ``PlutusCore.Default.Universe.decodeDefaultUniValue`` (:165-187): constant
+  ``constantWidth`` :118-119, ``decodeKindedUniFlat`` :129-135, ``Flat Version``
+  :177-179, ``Flat Data`` via ``FlatViaSerialise`` :127, de Bruijn ``Index``
+  as ``Word64`` :363, ``Binder DeBruijn`` encodes nothing :375-378.
+* ``PlutusCore.Default.Universe.decodeDefaultUniValue`` (:168-187): constant
   values, lists and arrays both as flat lists.
-* ``PlutusCore.Default.Builtins`` ``instance Flat DefaultFun`` (:2584-2799).
+* ``PlutusCore.Default.Builtins`` ``instance Flat DefaultFun`` (:2584-2804).
 * ``PlutusCore.Value`` ``Flat K``/``Flat Quantity``/``Flat Value`` (:103-108,
   :137-145, :229-240) and ``buildValueWith`` (:692-757).
 * ``PlutusCore.Crypto.BLS12_381.{G1,G2,Pairing}`` ``Flat`` instances: decoding
-  a BLS12-381 constant always fails (G1.hs:86-97, G2.hs:72-83, Pairing.hs:56-63).
+  a BLS12-381 constant always fails (G1.hs:86-91, G2.hs:72-77, Pairing.hs:56-60).
 * The ``flat`` library port in ``flat/src/PlutusCore/Flat/``: ``Run.unflatWith``
   and ``Filler.postAlignedDecoder`` (Run.hs, Filler.hs), ``Decoder.Run.strictDecoder``
-  (the input must end exactly after the final filler: Decoder/Run.hs:28-35),
+  (the input must end exactly after the final filler: Decoder/Run.hs:19-24),
   ``Decoder.Prim`` (``dBool``, ``dBEBits8``, ``ensureBits``, byte-string
   chunks), ``Decoder.Strict`` (``decodeListWith``, ``dWord64``, ``dNatural``,
   ``dInteger``, ``dUTF8``, ``dFiller``) and the matching encoders in
@@ -96,7 +96,7 @@ __all__ = [
     "encode_program",
 ]
 
-#: ``termTagWidth = 4`` (Instance/Flat.hs:104-105).
+#: ``termTagWidth = 4`` (Instance/Flat.hs:100-101).
 TERM_TAG_WIDTH = 4
 _WORD64_MAX = 2**64 - 1
 _MAX_BUILTIN_TAG = max(DefaultFun)
@@ -255,8 +255,8 @@ def decode_program(
 
     Haskell: ``unflatWith (decodeProgram decodeDefaultUniValue checkConstant
     checkBuiltin checkConstr)`` (Run.hs ``unflatWith`` = ``strictDecoder``
-    of ``postAlignedDecoder``; Instance/Flat.hs:240-252). With no hooks this
-    is the ``UnrestrictedProgram`` decoder (Instance/Flat.hs:296-308), which
+    of ``postAlignedDecoder``; Instance/Flat.hs:233-244). With no hooks this
+    is the ``UnrestrictedProgram`` decoder (Instance/Flat.hs:287-305), which
     the conformance suite and ``uplc --if flat`` use; ``deserialiseScript``
     passes hooks that bound constant types, builtins and ``constr`` arity by
     ledger language and protocol version (module 5.7).
@@ -298,7 +298,7 @@ def _decode_term(
     check_builtin: CheckBuiltin | None,
     check_constr: CheckConstr | None,
 ) -> Term:
-    """``decodeTerm`` (Instance/Flat.hs:135-190), with an explicit continuation stack.
+    """``decodeTerm`` (Instance/Flat.hs:132-186), with an explicit continuation stack.
 
     The bits are read in exactly the order Haskell's ``go`` reads them; the
     stack only replaces Haskell's (unbounded) call stack.
@@ -403,7 +403,7 @@ def _finish_constr(tag: int, fields: list[Term], check_constr: CheckConstr | Non
 
 
 def _decode_constant(r: _Reader, check_constant: CheckConstant | None) -> Constant:
-    """``handleTerm 4`` (Instance/Flat.hs:147-157): type tags, ``checkStar``, hook, value."""
+    """``handleTerm 4`` (Instance/Flat.hs:148-156): type tags, ``checkStar``, hook, value."""
     tags: list[int] = []
     while r.bit():  # decodeListWith decodeConstant
         tags.append(r.bits(CONSTANT_TAG_WIDTH))
@@ -419,7 +419,7 @@ def _decode_constant(r: _Reader, check_constant: CheckConstant | None) -> Consta
 
 
 def _decode_value(r: _Reader, uni: Uni) -> object:
-    """``decodeDefaultUniValue uni`` (Universe.hs:165-187), iterative over nested types.
+    """``decodeDefaultUniValue uni`` (Universe.hs:168-187), iterative over nested types.
 
     Lists and arrays are flat lists (``decodeListWith``; one cons bit per
     element, even for ``unit`` elements that take no bits); pairs are the
@@ -623,7 +623,7 @@ class _Writer:
 
 
 def encode_program(program: Program) -> bytes:
-    """Flat-encode a program: ``flat (UnrestrictedProgram program)`` (Instance/Flat.hs:224-238, :303).
+    """Flat-encode a program: ``flat (UnrestrictedProgram program)`` (Instance/Flat.hs:220-231, :298).
 
     Emits the canonical encoding (minimal integers, a minimal final filler,
     255-byte chunks), which is what Haskell produces. Raises
@@ -645,7 +645,7 @@ _NIL = object()
 
 
 def _encode_term(w: _Writer, term: Term) -> None:
-    """``encodeTerm`` (Instance/Flat.hs:113-133) in pre-order with an explicit stack."""
+    """``encodeTerm`` (Instance/Flat.hs:109-130) in pre-order with an explicit stack."""
     stack: list[object] = [term]
     while stack:
         t = stack.pop()
@@ -701,7 +701,7 @@ def _push_list(stack: list[object], items: tuple) -> None:
 
 
 def _encode_constant(w: _Writer, uni: Uni, value: object) -> None:
-    """``encode (Some (ValueOf uni x))``: the type tag list, then the value (FlatInstances.hs:152-165)."""
+    """``encode (Some (ValueOf uni x))``: the type tag list, then the value (FlatInstances.hs:154-167)."""
     for tag in encode_uni(uni):
         w.bit(True)
         w.bits(CONSTANT_TAG_WIDTH, tag)

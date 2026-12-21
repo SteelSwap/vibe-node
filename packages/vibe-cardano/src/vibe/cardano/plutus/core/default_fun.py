@@ -3,8 +3,8 @@
 Haskell: the ``DefaultFun`` data type and its ``Flat`` instance in
 ``PlutusCore.Default.Builtins``
 (``vendor/plutus/plutus-core/plutus-core/src/PlutusCore/Default/Builtins.hs``:
-the type at :91-235, ``Pretty`` at :239-240, ``builtinTagWidth`` and
-``instance Flat DefaultFun`` at :2574-2797), plutus-core 1.71.0.0.
+the type at :91-230, ``Pretty`` at :239-240, ``builtinTagWidth`` and
+``instance Flat DefaultFun`` at :2574-2804), plutus-core 1.71.0.0.
 
 This module holds only the names and the on-chain tags. The meanings
 (``toBuiltinMeaning`` per semantics variant) belong to module 5.5a
@@ -13,7 +13,7 @@ protocol version (``builtinsAvailableIn``) belongs to 5.3/5.7.
 
 **All 106 tags decode**, including the batch-7 builtins (``MultiIndexArray`` …
 ``DropPolicies``, tags 101-105) that no protocol version enables yet: the flat
-decoder accepts them as names, exactly as ``decode`` does at :2694-2799, and
+decoder accepts them as names, exactly as ``decode`` does at :2694-2802, and
 ``deserialiseScript``'s ``checkBuiltin`` (module 5.7) rejects them by
 availability. Tags 106-127 fail to decode.
 
@@ -34,7 +34,7 @@ BUILTIN_TAG_WIDTH = 7
 
 
 class DefaultFun(IntEnum):
-    """``data DefaultFun`` with each constructor's flat tag as its value (Builtins.hs:2584-2691)."""
+    """``data DefaultFun`` with each constructor's flat tag as its value (Builtins.hs:2584-2692)."""
 
     # Batch 1 (Alonzo).
     AddInteger = 0

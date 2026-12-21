@@ -2,8 +2,8 @@
 
 Haskell: ``PlutusCore.Default.Universe``
 (``vendor/plutus/plutus-core/plutus-core/src/PlutusCore/Default/Universe.hs``:
-``DefaultUni`` at :137-151, ``defaultUniSize`` at :160-163, ``encodeUni`` and
-``withDecodedUni`` at :1083-1124) and the kind-checked decoding in
+``DefaultUni`` at :137-151, ``defaultUniSize`` at :162-165, ``encodeUni`` and
+``withDecodedUni`` at :1084-1122) and the kind-checked decoding in
 ``Universe.Core`` (``vendor/plutus/plutus-core/plutus-core/src/Universe/Core.hs``:
 ``decodeKindedUni`` :479-482, ``peelUniTag`` :489-492, ``checkStar`` :586-587,
 ``withApplicable`` :596-616), plutus-core 1.71.0.0.
@@ -45,7 +45,7 @@ __all__ = [
     "uni_pair",
 ]
 
-#: ``constantWidth = 4`` (PlutusCore/FlatInstances.hs:114-115): type tags are 4 bits.
+#: ``constantWidth = 4`` (PlutusCore/FlatInstances.hs:118-119): type tags are 4 bits.
 CONSTANT_TAG_WIDTH = 4
 
 
@@ -90,7 +90,7 @@ class UniApply:
     Only well-kinded applications are ever built by the decoders here; the
     patterns Haskell names are ``DefaultUniList a`` = ``Apply ProtoList a``,
     ``DefaultUniArray a`` = ``Apply ProtoArray a`` and ``DefaultUniPair a b`` =
-    ``Apply (Apply ProtoPair a) b`` (Universe.hs:153-159).
+    ``Apply (Apply ProtoPair a) b`` (Universe.hs:155-160).
     """
 
     fun: Uni
@@ -163,7 +163,7 @@ def encode_uni(uni: Uni) -> list[int]:
 
 
 def default_uni_size(uni: Uni) -> int:
-    """``defaultUniSize`` (Universe.hs:160-163): 1 per atom, ``size f + size a + 1`` per application.
+    """``defaultUniSize`` (Universe.hs:162-165): 1 per atom, ``size f + size a + 1`` per application.
 
     That is exactly the length of ``encodeUni uni``. ``deserialiseScript``'s
     ``checkConstant`` bounds it by ``mbHeader`` (module 5.7).
@@ -182,7 +182,7 @@ def default_uni_size(uni: Uni) -> int:
 def decode_kinded_uni(tags: list[int]) -> tuple[Uni, int] | None:
     """``decodeKindedUni``: a well-kinded type and its kind arity, or ``None``.
 
-    Haskell (Universe/Core.hs:479-482 with Universe.hs:1101-1124): peel tags in
+    Haskell (Universe/Core.hs:479-482 with Universe.hs:1101-1122): peel tags in
     prefix order; tag 7 decodes a function type then an argument type and
     requires ``withApplicable`` to succeed (the function's kind is ``a -> b``
     and the argument has kind ``a``, here always ``*``); an unknown tag, a
@@ -209,7 +209,7 @@ def decode_kinded_uni(tags: list[int]) -> tuple[Uni, int] | None:
             continue
         atom = _ATOM_BY_TAG.get(tag)
         if atom is None:
-            return None  # `_ -> empty` (Universe.hs:1123)
+            return None  # `_ -> empty` (Universe.hs:1122)
         result: Uni = atom
         arity = _ATOM_ARITY[atom]
         # Unwind: feed the finished type to the innermost pending application.
@@ -250,7 +250,7 @@ _ATOM_NAMES = {
 
 
 def atom_by_name(name: str) -> DefaultUni | None:
-    """The atomic type with textual name ``name`` (``defaultUni``, PlutusCore/Parser/Type.hs:138-158)."""
+    """The atomic type with textual name ``name`` (``defaultUni``, PlutusCore/Parser/Type.hs:135-158)."""
     for atom, atom_name in _ATOM_NAMES.items():
         if atom_name == name:
             return atom
@@ -260,7 +260,7 @@ def atom_by_name(name: str) -> DefaultUni | None:
 def pretty_uni(uni: Uni) -> str:
     """Render a type as the textual syntax does: ``integer``, ``(list integer)``, ``(pair a b)``.
 
-    Haskell: ``PrettyBy`` for ``DefaultUni`` (Universe.hs:337-360). Test and
+    Haskell: ``PrettyBy`` for ``DefaultUni`` (Universe.hs:337-352). Test and
     diagnostic support only; it uses the stack for nesting, so it is not for
     attacker-controlled depth.
     """
