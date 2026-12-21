@@ -4,7 +4,7 @@
 **Branch:** `m6.10-stake-recompute`
 **Block:** [`ca500642af1c3c4d1454905098eeb184b00633e091f6ed7916e81f976c0089a2`](https://preview.cardanoscan.io/block/ca500642af1c3c4d1454905098eeb184b00633e091f6ed7916e81f976c0089a2) — slot `113745455`, block_no `4341139`, forged at `2026-06-02T11:57:35Z`
 
-A vibe-node-forged block was validated and adopted by obelisk's preview-net Haskell cardano-node. Verdict: **ACCEPTED**. This is the first time our implementation has produced a block accepted on a public testnet by a vanilla Haskell verifier — passing VRF leader check, KES signature check, header validation, and chain selection.
+A vibe-node-forged block was validated and adopted by our preview Haskell relay (a stock cardano-node). Verdict: **ACCEPTED**. This is the first time our implementation has produced a block accepted on a public testnet by a vanilla Haskell verifier — passing VRF leader check, KES signature check, header validation, and chain selection.
 
 It happened with two oracle files propping up otherwise-broken bootstrap paths. The acceptance proves the forge math works end to end. The reproducibility story is still incomplete: until we delete `/data/praos_state.json` and `/data/stake_oracle.json`, this is not a node anyone else can run from scratch and reproduce.
 
@@ -16,7 +16,7 @@ This entry tells the whole story — what worked, what is still load-bearing-but
 
 ### The KES Fix (VNODE-417)
 
-After three forge attempts on 2026-06-01 were rejected by obelisk's Haskell node with the identical error — `InvalidKesSignatureOCERT 877 875 2 62` — we isolated the bug to seed expansion inside the KES Sum tree.
+After three forge attempts on 2026-06-01 were rejected by our Haskell relay with the identical error — `InvalidKesSignatureOCERT 877 875 2 62` — we isolated the bug to seed expansion inside the KES Sum tree.
 
 **The Haskell side**, `Cardano.Crypto.KES.Sum.expandSeed` (built on `Cardano.Crypto.Libsodium.Hash.expandHashWith`), derives child seeds as:
 
@@ -56,17 +56,17 @@ Forge.Loop.ForgedBlock: slot=113745455
   nonce=7f149d825de6b8e8312bfa4191317183af44e1715a426aadde6ecd623173e59f
 ```
 
-Total forge time: 9.1 ms. BlockFetch.Server.SendBlock served it to obelisk 75 ms later.
+Total forge time: 9.1 ms. BlockFetch.Server.SendBlock served it to the Haskell relay 75 ms later.
 
-The watcher script queried obelisk's Ogmios for `findIntersection` on the forged hash:
+The watcher script queried the relay's Ogmios for `findIntersection` on the forged hash:
 
 ```
 "intersection":{"slot":113745455,"id":"ca500642..."},
 "tip":{"slot":113745566,"id":"9b27c2f54eb0...","height":4341142}
-*** VERDICT: ACCEPTED — hash IS in obelisk chain ***
+*** VERDICT: ACCEPTED — hash IS in relay chain ***
 ```
 
-Obelisk's tip was already 3 blocks ahead at verdict time. Approximately 5 hours later, vibe-node's local chain had extended 64 times past the forged block (last seen at slot `113763315`), and the block had rolled into the immutable database (`chunk-001316.dat` updated 16:55Z, no longer in `/data/volatile`).
+The relay's tip was already 3 blocks ahead at verdict time. Approximately 5 hours later, vibe-node's local chain had extended 64 times past the forged block (last seen at slot `113763315`), and the block had rolled into the immutable database (`chunk-001316.dat` updated 16:55Z, no longer in `/data/volatile`).
 
 Block on Cardanoscan: <https://preview.cardanoscan.io/block/ca500642af1c3c4d1454905098eeb184b00633e091f6ed7916e81f976c0089a2>
 
@@ -76,7 +76,7 @@ From `/tmp/plane-migration/forge-watch.log`, the gates fell in this order betwee
 
 | # | Time (UTC) | Slot | Verdict | Failure / Notes |
 |---|------------|------|---------|-----------------|
-| 1 | 2026-05-31 19:13:58 | 113598838 | AMBIGUOUS | Tailscale SSH timeout — no Haskell verdict captured |
+| 1 | 2026-05-31 19:13:58 | 113598838 | AMBIGUOUS | SSH timeout — no Haskell verdict captured |
 | — | 2026-06-01 00:59:00 | — | (watcher rearm) | Container restarted with Haskell-oracle `epoch_nonce=30199a2a…`, stake=0.0831% |
 | 2 | 2026-06-01 02:20:10 | 113624410 | ACCEPTED→ORPHANED | Header-level acceptance was finally possible after the nonce seed; chain selection later dropped it |
 | 3 | 2026-06-01 05:06:26 | 113634386 | REJECTED | `VRFLeaderValueTooBig` — sigma 2.4× the Haskell set-snapshot value (stake-staleness signature) |
@@ -334,7 +334,7 @@ Ordered by dependency. Each step is small enough to land as a single PR with rev
 
 **Blockers:** none, but only meaningful after Step 6.
 
-**Definition of done:** A clean CI runner — given only the repo + a Tailscale token to reach the preview sidecar — can execute the conformance test from `make preview-conformance` and have it pass.
+**Definition of done:** A clean CI runner — given only the repo + network access to the preview sidecar — can execute the conformance test from `make preview-conformance` and have it pass.
 
 ---
 
@@ -408,17 +408,17 @@ Sum6KES key and exercises sign/verify across periods 0, 1, 31, 32,
 39, 61 — the only test in the repo capable of detecting this class
 of divergence.
 
-First block forged with the fix and accepted by obelisk's preview-net
+First block forged with the fix and accepted by our preview-net
 Haskell cardano-node:
 https://preview.cardanoscan.io/block/ca500642af1c3c4d1454905098eeb184b00633e091f6ed7916e81f976c0089a2
 
 Forge.Loop.ForgedBlock at slot 113745455, block_no 4341139, on
-2026-06-02T11:57:35Z. ogmios findIntersection against obelisk
+2026-06-02T11:57:35Z. ogmios findIntersection against the relay
 returned intersection.id == ca500642...; tip 3 blocks ahead at
 verdict time; block immutabilised by 16:55Z.
 
 Prompt: Diagnose three consecutive InvalidKesSignatureOCERT 877 875
-rejections from obelisk's preview-net Haskell node. Trace the failure
+rejections from our preview-net Haskell relay. Trace the failure
 through kes_serialization.deserialize_kes_sk and kes_sign; compare
 the seed-expansion algorithm against Cardano.Crypto.KES.Sum.expandSeed
 and Cardano.Crypto.Libsodium.Hash.expandHashWith from cardano-base.

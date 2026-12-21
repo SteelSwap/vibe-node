@@ -813,7 +813,7 @@ Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>"
 - [ ] **Step 1: Devnet soak test (5 minutes)**
 
 ```bash
-cd /Users/eldermillenial/Cardano/vibe-node
+cd "$(git rev-parse --show-toplevel)"
 docker compose -f infra/devnet/docker-compose.devnet.yml down -v
 docker compose -f infra/devnet/docker-compose.devnet.yml up -d --build
 sleep 300
@@ -828,7 +828,7 @@ Expected: >20 forged blocks, 0 errors
 Do NOT clear the volume. Stop, rebuild, restart:
 
 ```bash
-cd /Users/eldermillenial/Cardano/vibe-node/infra/preview-sync
+cd "$(git rev-parse --show-toplevel)"/infra/preview-sync
 docker compose -f docker-compose.preview-sync.yml stop vibe-node
 # Add additional Preview peers to VIBE_PEERS if available
 docker compose -f docker-compose.preview-sync.yml up -d --build vibe-node

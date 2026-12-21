@@ -1,6 +1,6 @@
 {
     "machine_info": {
-        "node": "Elders-MacBook-Pro.local",
+        "node": "redacted",
         "processor": "arm",
         "machine": "arm64",
         "python_compiler": "Clang 17.0.0 (clang-1700.6.3.2)",

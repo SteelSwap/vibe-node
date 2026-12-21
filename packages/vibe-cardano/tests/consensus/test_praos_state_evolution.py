@@ -390,11 +390,11 @@ class TestChainDBPublishBoundary:
 
 
 # ---------------------------------------------------------------------------
-# Integration: epoch-boundary nonce match against the obelisk-confirmed value
+# Integration: epoch-boundary nonce match against the Haskell-confirmed value
 # ---------------------------------------------------------------------------
 
 
-# Confirmed by the obelisk Haskell node for preview epoch 1318.
+# Confirmed by our Haskell preview relay for preview epoch 1318.
 PREVIEW_EPOCH_1318_NONCE_HEX = "f9d4b9a9e2088f2b163364b1e219d0bff9e4aeb1ca5610d2464d8b39f9ac8ebe"
 
 
@@ -406,11 +406,11 @@ PREVIEW_EPOCH_1318_NONCE_HEX = "f9d4b9a9e2088f2b163364b1e219d0bff9e4aeb1ca5610d2
         "Expected epoch-1318 nonce: " + PREVIEW_EPOCH_1318_NONCE_HEX
     ),
 )
-def test_preview_epoch_1318_nonce_matches_obelisk():
+def test_preview_epoch_1318_nonce_matches_haskell():
     """End-to-end: replay preview blocks across 1317→1318 boundary.
 
     When fixtures are available, this test asserts that the computed
-    epoch-1318 nonce matches the value the Haskell obelisk node
+    epoch-1318 nonce matches the value our Haskell relay
     independently produced — the single highest-fidelity end-to-end
     check for the nonce evolution path.
     """

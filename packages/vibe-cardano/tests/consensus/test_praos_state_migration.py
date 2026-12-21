@@ -31,7 +31,7 @@ import pytest
 from vibe.cardano.consensus.praos_state import PraosState
 
 # ---------------------------------------------------------------------------
-# Hand-seed data — pulled from the obelisk preview recon (2026-06-03).
+# Hand-seed data — pulled from our Haskell preview relay recon (2026-06-03).
 # Epoch 1317, tip slot 113856635. Used here purely as realistic test bytes.
 # ---------------------------------------------------------------------------
 
