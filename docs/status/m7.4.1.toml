@@ -1,5 +1,6 @@
 module = "m7.4.1"
 vnode = "VNODE-445"
+pr = 172
 state = "merged"
 closes = []
 summary = "STS interpreter, base-type and Coin CBOR codecs (byte-exact against vendored Haskell goldens), ln'/mkActiveSlotCoeff, Conway PV gates; deleted the never-rejecting hfc.validate_block hook and the permissive-validation flag."
