@@ -32,15 +32,17 @@ graph TB
 | Tier | Oracle | What it proves | Marker | Where | Cadence |
 |------|--------|----------------|--------|-------|---------|
 | **1 Golden** | Vectors from the Haskell repos' own golden tests | Byte-exact encodings and hashes | `golden` | `tests/conformance/<area>/` | every PR, offline |
-| **2 CDDL** | The ledger's per-era CDDL schemas | Every encoding we accept or emit fits the schema | `conformance` | `tests/conformance/<area>/` | every PR, offline |
-| **3 Oracle-decode** | Real chain bytes plus the Haskell node's decoding of them | We decode, hash and re-serialise real blocks and transactions as Haskell does | `oracle` | `tests/conformance/<area>/` | every PR (frozen vectors), nightly (fresh) |
-| **4 Oracle-apply** | Ledger state, validity verdicts and errors recorded from the Haskell node | Applying blocks and transactions gives the same state and the same accept/reject | `oracle` | `tests/conformance/<area>/` | every PR (frozen vectors), nightly (fresh) |
+| **2 CDDL** | The ledger's per-era CDDL schemas | Every encoding we accept or emit fits the schema | `golden` | `tests/conformance/<area>/` | every PR, offline |
+| **3 Oracle-decode** | Real chain bytes plus the Haskell node's decoding of them | We decode, hash and re-serialise real blocks and transactions as Haskell does | `oracle` | `tests/conformance/<area>/` | every PR (frozen vectors, `golden`), nightly on the devnet host (fresh, `oracle`) |
+| **4 Oracle-apply** | Ledger state, validity verdicts and errors recorded from the Haskell node | Applying blocks and transactions gives the same state and the same accept/reject | `oracle` | `tests/conformance/<area>/` | every PR (frozen vectors, `golden`), nightly on the devnet host (fresh, `oracle`) |
 | **5 Devnet differential** | Two Haskell nodes on a private devnet with ours | Same tip, same block and transaction acceptance, interoperable miniprotocols | `devnet` | `tests/integration/devnet/` | pre-release, nightly |
 | **6 Soak and chaos** | The Haskell nodes over days, under faults | Tip agreement within 2160 slots for 10 days, memory at or below Haskell, recovery from power loss | `chaos` | devnet harness | release gate |
 
-Offline lanes come first. The golden (m7.0.4), CDDL (m7.0.5) and frozen-vector
-(m7.0.10) lanes run in CI's `conformance-offline` job with `--require-oracles`,
-so a missing oracle fails the build and does not turn into a skip.
+Offline tiers come first. Goldens (m7.0.4), CDDL checks (m7.0.5) and frozen
+Haskell vectors (m7.0.10) are ordinary tests marked `golden` in the one CI job.
+Tiers that need a running Haskell node (fresh oracle runs, devnets, soaks)
+run only on the devnet host, where `--require-oracles` makes a missing oracle
+fail instead of skip.
 
 ### Unit and property tests
 
@@ -96,27 +98,23 @@ Property tests stay Antithesis-friendly:
    agrees with the Haskell nodes, miniprotocol state machines never reach
    invalid states, the tip converges within k slots after a partition heals.
 
-## CI Pipeline
+## Where Each Tier Runs
 
 ```mermaid
 flowchart LR
-    subgraph pr["Every push / PR"]
-        U["unit job<br/>layout guard + unit/property"]
-        CO["conformance-offline<br/>golden, CDDL, frozen vectors<br/>--require-oracles"]
+    subgraph ci["CI: tests.yml, one job, every PR (~5 min)"]
+        U["unit + property<br/>goldens, CDDL, frozen vectors"]
     end
-    subgraph nightly["Nightly"]
+    subgraph host["Devnet host, under the devnet lock"]
         FR["Fresh oracle-decode / apply"]
         DN["Devnet differential"]
+        SK["Soak + chaos"]
     end
-    subgraph release["Release gate"]
-        SK["10-day soak + chaos"]
-    end
-    pr --> nightly --> release
+    ci --> host
 ```
 
-| Stage | Trigger | Failure action |
+| Where | Trigger | Failure action |
 |-------|---------|----------------|
-| `unit` | every push / PR | block merge |
-| `conformance-offline` | every push / PR | block merge |
-| Fresh oracle + devnet | nightly | alert, open a finding |
-| Soak + chaos | release | block release |
+| CI (`tests.yml`) | every push / PR | block merge |
+| Fresh oracle + devnet differential | nightly on the devnet host | alert, open a finding |
+| Soak + chaos | checkpoints and release | block the checkpoint |
