@@ -29,6 +29,7 @@ __all__ = [
     "Always",
     "DontUseBootstrapPeers",
     "DontUseLedgerPeers",
+    "LocalRootConfig",
     "LocalRootPeersGroup",
     "LocalRootPeersGroups",
     "LocalRoots",
@@ -220,6 +221,23 @@ class NetworkTopology:
     extra_config: DontUseBootstrapPeers | UseBootstrapPeers
 
 
+@dataclass(frozen=True, slots=True)
+class LocalRootConfig:
+    """How the governor treats one local root access point; ``producer_addresses``
+    builds one per access point. ``extra_local_root_flags`` is the Cardano
+    ``PeerTrustable``.
+
+    Haskell: ``Ouroboros.Network.PeerSelection.State.LocalRootPeers.LocalRootConfig``
+    (vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/
+    PeerSelection/State/LocalRootPeers.hs:47-53).
+    """
+
+    peer_advertise: PeerAdvertise
+    diffusion_mode: DiffusionMode
+    local_provenance: Provenance
+    extra_local_root_flags: PeerTrustable
+
+
 def read_topology_file(nc: NodeConfiguration) -> NetworkTopology | str:
     """Read ``nc.topology_file``; return the topology or Haskell's error text.
 
@@ -243,10 +261,11 @@ def is_valid_trusted_peer_configuration(topology: NetworkTopology) -> bool:
 def producer_addresses(
     topology: NetworkTopology,
 ) -> tuple[
-    list[tuple[int, int, dict[RelayAccessPoint, tuple[DiffusionMode, PeerAdvertise]]]],
+    list[tuple[int, int, dict[RelayAccessPoint, LocalRootConfig]]],
     dict[RelayAccessPoint, PeerAdvertise],
 ]:
-    """Local root groups (hot valency, warm valency, access points) and public roots.
+    """Local root groups (hot valency, warm valency, a :class:`LocalRootConfig`
+    per access point) and public roots.
 
     Haskell: ``producerAddresses`` (Topology.hs:94-125).
     """

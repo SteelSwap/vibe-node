@@ -9,12 +9,11 @@ collection) fills in M7.2.5 under ``vibe.cardano.storage.volatile_db``.
 Python shape, as for the ImmutableDB (``docs/specs/gaps/storage.md``): the
 ``m`` actions are synchronous, thread-safe methods; an ``STM m (a -> b)``
 getter returns a function over a consistent snapshot; ``Maybe b`` is
-``b | None``; ``MaxSlotNo`` is ``int | None`` with ``None`` for
-``NoMaxSlotNo``.
+``b | None``.
 
-``ChainHash`` and ``RealPoint`` come from ``vibe.cardano.network.block``
-(m7.7.0 contract, plan §2.3 #6); until it merges they are opaque aliases here.
-``BlockComponent`` lives with the ImmutableDB contract, as both DBs share
+``ChainHash`` and ``MaxSlotNo`` come from the network contract
+(``vibe.cardano.network.block``, plan §2.3 #6). ``RealPoint`` and
+``BlockComponent`` come from the ImmutableDB contract, as both DBs share
 ``Ouroboros.Consensus.Storage.Common``.
 """
 
@@ -25,7 +24,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from typing import Any, Protocol
 
-from vibe.cardano.storage.immutable_db.api import BlockComponentSpec
+from vibe.cardano.network.block import ChainHash, MaxSlotNo
+from vibe.cardano.storage.immutable_db.api import BlockComponentSpec, RealPoint
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.VolatileDB.API"
 
@@ -47,18 +47,13 @@ __all__ = [
     "with_db",
 ]
 
-# Opaque until m7.7.0-contracts lands (see the module docstring).
-type ChainHash = object
-type RealPoint = object
-
 
 @dataclass(frozen=True, slots=True)
 class BlockInfo:
     """What the VolatileDB records for each block.
 
     Exactly the seven Haskell fields: no VRF output or other extras. The
-    predecessor of the first block is the genesis ``ChainHash``, never 32 zero
-    bytes.
+    predecessor of the first block is ``GENESIS_HASH``, never 32 zero bytes.
 
     Haskell: ``BlockInfo`` (API.hs:152-161): ``biHash``, ``biSlotNo``,
     ``biBlockNo``, ``biPrevHash``, ``biIsEBB``, ``biHeaderOffset`` (Word16),
@@ -183,8 +178,10 @@ class VolatileDB[Blk](Protocol):
         """
         ...
 
-    def get_max_slot_no(self) -> int | None:
-        """The highest slot ever stored, ``None`` for ``NoMaxSlotNo``."""
+    def get_max_slot_no(self) -> MaxSlotNo:
+        """The highest slot stored, ``NO_MAX_SLOT_NO`` if none. A garbage
+        collection recomputes it from the remaining files (VolatileDB/Impl.hs:481-489).
+        """
         ...
 
 

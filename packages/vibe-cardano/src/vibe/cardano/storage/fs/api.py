@@ -71,7 +71,7 @@ class FsPath:
 
 
 def fs_path_from_list(names: list[str] | tuple[str, ...]) -> FsPath:
-    """Build an :class:`FsPath`; every name must be non-empty.
+    """Build an :class:`FsPath` from its names (no validation, as in Haskell).
 
     Haskell: ``System.FS.API.Types.fsPathFromList`` (Types.hs:143-144).
     """
@@ -226,7 +226,7 @@ class FsError(Exception):
     ``fs_error_stack`` (``PrettyCallStack``) is dropped: the Python traceback
     carries the same information.
 
-    Haskell: ``System.FS.API.Types.FsError`` (Types.hs:285-310).
+    Haskell: ``System.FS.API.Types.FsError`` (Types.hs:285-308).
     """
 
     fs_error_type: FsErrorType

@@ -33,15 +33,16 @@ flowchart LR
 
 | Python contract | Haskell module | Record | Implemented by |
 |---|---|---|---|
-| `vibe.cardano.storage.fs.api` | `System.FS.API` (fs-api 0.4.0.0) | `HasFS` (24 fields) | M7.2.6 |
-| `vibe.cardano.storage.immutable_db.api` | `Ouroboros.Consensus.Storage.ImmutableDB.API` (+ `Storage.Common`) | `ImmutableDB`, `Iterator` | M7.2.6 |
-| `vibe.cardano.storage.volatile_db.api` | `Ouroboros.Consensus.Storage.VolatileDB.API` | `VolatileDB` | M7.2.7 |
+| `vibe.cardano.storage.fs.api` | `System.FS.API` (fs-api 0.4.0.0) | `HasFS` (24 fields) | M7.2.1, M7.2.5 |
+| `vibe.cardano.storage.immutable_db.api` | `Ouroboros.Consensus.Storage.ImmutableDB.API` (+ `Storage.Common`) | `ImmutableDB`, `Iterator` | M7.2.1–M7.2.4; node cutover M7.2.7 |
+| `vibe.cardano.storage.volatile_db.api` | `Ouroboros.Consensus.Storage.VolatileDB.API` | `VolatileDB` | M7.2.5; node cutover M7.2.6 |
 | `vibe.cardano.node.db_lock`, `db_marker`, `recovery` | `Ouroboros.Consensus.Node.{DbLock,DbMarker,Recovery}` | (functions) | M7.2.8 |
 
 Rules the contracts follow (gaps recorded in [Storage gaps](../../specs/gaps/storage.md#storage-api-shape-of-the-python-storage-contracts)):
 
 - Names are the Haskell names in snake case with the record prefix dropped (`tipSlotNo` → `slot_no`, `iteratorNext` → `next`).
 - `Either e a` results are returned as `a | e`; expected misses (`MissingBlock`, `SeekBlockError`) are values, API misuse and unexpected failures are raised, as in Haskell.
+- Points, chain hashes, anchors, `WithOrigin` and `MaxSlotNo` are the network contract's types (`vibe.cardano.network.block`, `anchored_fragment`); `RealPoint` is the network `Point` (a slot and a hash, never genesis).
 - `STM` getters are synchronous snapshot methods; `getIsMember`-style accessors return a function over the snapshot.
 
 The pre-M7 implementations (`chaindb`, `immutable`, `volatile`, `ledger`) stay in place until their replacement modules land. `vibe.cardano.storage` and `vibe.cardano.node` no longer re-export anything: import from the submodule.

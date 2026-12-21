@@ -356,6 +356,20 @@ def test_topology_matches_haskell() -> None:
             [snake(f) for f in record_fields(topo, name)],
             dataclass_fields(getattr(topology, name)),
         )
+    bad.record(
+        "LocalRootConfig",
+        [
+            snake(f)
+            for f in record_fields(
+                _src(
+                    NETWORK / "ouroboros-network/lib/Ouroboros/Network/PeerSelection/State"
+                    "/LocalRootPeers.hs"
+                ),
+                "LocalRootConfig",
+            )
+        ],
+        dataclass_fields(topology.LocalRootConfig),
+    )
     bad.sum_type(
         "RelayAccessPoint",
         constructors(_src(api / "RelayAccessPoint.hs"), "RelayAccessPoint"),

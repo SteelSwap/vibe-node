@@ -14,6 +14,13 @@ as ``Shelley.hs``).
   :func:`check_expected_genesis_hash`, :func:`genesis_hash_to_praos_nonce`)
   are M7.3.7's (plan §2.3 #10), filled in place here.
 
+Not mirrored: ``mkSomeConsensusProtocolShelley``, ``validateGenesis`` and
+their ``ShelleyProtocolInstantiationError``/``GenesisValidationError``. The
+Cardano protocol (``Cardano.Node.Protocol.Cardano``, Cardano.hs:123-188) uses
+only ``readGenesis``, ``readGenesisAny``, ``readLeaderCredentials`` and
+``genesisHashToPraosNonce`` from this module and never validates the Shelley
+genesis, so neither may vibe.
+
 ``ExceptT e IO a`` actions raise the error types below. ``PraosCanBeLeader``
 belongs to the Praos contract (m7.3.0a, ``vibe.cardano.consensus.protocol
 .praos_common``) and ``Nonce`` to the ledger base types (m7.4.0a,

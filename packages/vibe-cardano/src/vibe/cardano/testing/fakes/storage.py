@@ -13,9 +13,8 @@ offsets), header components (``GET_HEADER``, ``GET_RAW_HEADER``,
 files, and crashes. A test that uses them never counts as verified against
 Haskell.
 
-``Point``/``RealPoint`` are not defined yet (m7.7.0), so the ImmutableDB fake
-takes two adapters: ``mk_real_point(slot, hash)`` and ``point_key(point)``,
-which returns ``(slot, hash)`` or ``None`` for the genesis point.
+Points are the network contract's: a ``RealPoint`` is
+:class:`~vibe.cardano.network.block.Point` and the genesis point is ``ORIGIN``.
 """
 
 from __future__ import annotations
@@ -23,6 +22,15 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from vibe.cardano.network.block import (
+    ORIGIN,
+    ChainHash,
+    MaxSlotNo,
+    Origin,
+    Point,
+    PointOrOrigin,
+    max_slot_no_from_maybe,
+)
 from vibe.cardano.storage.immutable_db.api import (
     AppendBlockNotNewerThanTipError,
     BlockComponent,
@@ -48,8 +56,6 @@ from vibe.cardano.storage.immutable_db.api import (
 from vibe.cardano.storage.volatile_db import api as vol
 
 __all__ = ["FakeImmutableDB", "FakeVolatileDB"]
-
-type _Key = tuple[int, bytes]
 
 
 def _resolve(
@@ -101,11 +107,11 @@ class _FakeIterator:
         self._pos += 1
         return IteratorResult(self._db._component(self._component, tip, block))
 
-    def has_next(self) -> object | None:
+    def has_next(self) -> Point | None:
         if self._pos >= len(self._entries):
             return None
         tip = self._entries[self._pos][0]
-        return self._db._mk_real_point(tip.slot_no, tip.hash)
+        return Point(tip.slot_no, tip.hash)
 
     def close(self) -> None:
         self._pos = len(self._entries)
@@ -118,14 +124,10 @@ class FakeImmutableDB[Blk]:
         self,
         *,
         block_to_tip: Callable[[Blk], Tip],
-        mk_real_point: Callable[[int, bytes], object],
-        point_key: Callable[[object], _Key | None],
         encode: Callable[[Blk], bytes] | None = None,
         blocks: Iterable[Blk] = (),
     ) -> None:
         self._block_to_tip = block_to_tip
-        self._mk_real_point = mk_real_point
-        self._point_key = point_key
         self._encode = encode
         self._entries: list[tuple[Tip, Blk]] = []
         self._closed = False
@@ -139,16 +141,14 @@ class FakeImmutableDB[Blk]:
     def _component(self, component: BlockComponentSpec, tip: Tip, block: Blk) -> Any:
         return _resolve(component, block, tip.slot_no, tip.is_ebb, tip.hash, self._encode)
 
-    def _tip_point(self) -> object | None:
+    def _tip_point(self) -> PointOrOrigin:
         tip = self.get_tip()
-        return None if tip is None else self._mk_real_point(tip.slot_no, tip.hash)
+        return ORIGIN if isinstance(tip, Origin) else Point(tip.slot_no, tip.hash)
 
-    def _lookup(self, point: object) -> int | MissingBlock:
-        key = self._point_key(point)
-        assert key is not None, "a RealPoint is never the genesis point"
-        slot_no, hash = key
+    def _lookup(self, point: Point) -> int | MissingBlock:
+        slot_no, hash = point.slot, point.hash
         tip = self.get_tip()
-        if tip is None or slot_no > tip.slot_no:
+        if isinstance(tip, Origin) or slot_no > tip.slot_no:
             return NewerThanTip(point, self._tip_point())
         in_slot = [i for i, (t, _) in enumerate(self._entries) if t.slot_no == slot_no]
         for i in in_slot:
@@ -163,11 +163,11 @@ class FakeImmutableDB[Blk]:
     def close_db(self) -> None:
         self._closed = True
 
-    def get_tip(self) -> Tip | None:
+    def get_tip(self) -> Tip | Origin:
         self._check_open()
-        return self._entries[-1][0] if self._entries else None
+        return self._entries[-1][0] if self._entries else ORIGIN
 
-    def get_block_component(self, component: BlockComponentSpec, point: object) -> Any:
+    def get_block_component(self, component: BlockComponentSpec, point: Point) -> Any:
         self._check_open()
         found = self._lookup(point)
         if not isinstance(found, int):
@@ -179,10 +179,8 @@ class FakeImmutableDB[Blk]:
         self._check_open()
         new = self._block_to_tip(block)
         current = self.get_tip()
-        if current is not None and not CompareTip(new) > CompareTip(current):
-            raise AppendBlockNotNewerThanTipError(
-                self._mk_real_point(new.slot_no, new.hash), self._tip_point()
-            )
+        if not isinstance(current, Origin) and not CompareTip(new) > CompareTip(current):
+            raise AppendBlockNotNewerThanTipError(Point(new.slot_no, new.hash), self._tip_point())
         self._entries.append((new, block))
 
     def stream(
@@ -198,7 +196,7 @@ class FakeImmutableDB[Blk]:
                 return first
         else:
             assert isinstance(start, StreamFromExclusive)
-            if self._point_key(start.point) is None:
+            if isinstance(start.point, Origin):
                 first = 0
             else:
                 found = self._lookup(start.point)
@@ -209,18 +207,16 @@ class FakeImmutableDB[Blk]:
             raise InvalidIteratorRangeError(start, end)
         return _FakeIterator(self, component, self._entries[first : last + 1])
 
-    def get_block_at_or_after_point(self, point: object) -> object | SeekBlockError:
+    def get_block_at_or_after_point(self, point: Point) -> Point | SeekBlockError:
         self._check_open()
         tip = self.get_tip()
-        if tip is None:
+        if isinstance(tip, Origin):
             return SeekBlockError.TIP_IS_ORIGIN
-        key = self._point_key(point)
-        slot_no = 0 if key is None else key[0]
-        if slot_no > tip.slot_no:
+        if point.slot > tip.slot_no:
             return SeekBlockError.TARGET_NEWER_THAN_TIP
         for t, _ in self._entries:
-            if t.slot_no >= slot_no:
-                return self._mk_real_point(t.slot_no, t.hash)
+            if t.slot_no >= point.slot:
+                return Point(t.slot_no, t.hash)
         raise AssertionError("unreachable: the tip is at or after the slot")
 
 
@@ -260,9 +256,9 @@ class FakeVolatileDB[Blk]:
         info = self._block_info_of(block)
         self._blocks.setdefault(info.hash, (info, block))
 
-    def filter_by_predecessor(self) -> Callable[[object], frozenset[bytes]]:
+    def filter_by_predecessor(self) -> Callable[[ChainHash], frozenset[bytes]]:
         self._check_open()
-        successors: dict[object, set[bytes]] = {}
+        successors: dict[ChainHash, set[bytes]] = {}
         for info, _ in self._blocks.values():
             successors.setdefault(info.prev_hash, set()).add(info.hash)
         snapshot = {k: frozenset(v) for k, v in successors.items()}
@@ -277,6 +273,7 @@ class FakeVolatileDB[Blk]:
         self._check_open()
         self._blocks = {h: e for h, e in self._blocks.items() if e[0].slot_no >= slot_no}
 
-    def get_max_slot_no(self) -> int | None:
+    def get_max_slot_no(self) -> MaxSlotNo:
         self._check_open()
-        return max((info.slot_no for info, _ in self._blocks.values()), default=None)
+        slots = (info.slot_no for info, _ in self._blocks.values())
+        return max_slot_no_from_maybe(max(slots, default=None))

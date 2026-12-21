@@ -15,16 +15,21 @@ Python shape (recorded in ``docs/specs/gaps/storage.md``):
   ``STM`` getter (``getTip_``) is a method that returns a consistent snapshot.
 * ``Either e a`` results return ``e | a`` (``MissingBlock``, ``SeekBlockError``);
   thrown errors are the exceptions below.
-* ``WithOrigin (Tip blk)`` is ``Tip | None``; ``None`` is ``Origin``.
+* ``WithOrigin a`` is ``Origin | a`` with :data:`~vibe.cardano.network.block.ORIGIN`,
+  as in the network contract.
 * ``stream`` takes no ``ResourceRegistry``: the caller owns the iterator and
   must call :meth:`Iterator.close` (iterators also close when exhausted).
 * ``PrettyCallStack`` fields are dropped; Python tracebacks replace them.
 
-``Point``, ``RealPoint``, ``ChainHash`` and ``AnchoredFragment.Anchor`` are
-defined once, in ``vibe.cardano.network.block`` / ``anchored_fragment``, by the
-m7.7.0 contract (plan §2.3 #6). Until it merges, the names below are opaque
-aliases so the signatures read as in Haskell; the follow-up replaces them with
-imports. Consumers must not import them from this module.
+Points and anchors come from the network contract (plan §2.3 #6):
+Haskell ``Point blk`` is :data:`~vibe.cardano.network.block.PointOrOrigin` and
+``AnchoredFragment.Anchor blk`` is
+:data:`~vibe.cardano.network.anchored_fragment.AnchorOrGenesis`. Haskell
+``RealPoint blk`` (``Ouroboros.Consensus.Block.RealPoint``: a slot and a hash,
+never genesis) has exactly the fields of the network ``BlockPoint`` case, so
+:data:`RealPoint` here is an alias of :class:`~vibe.cardano.network.block.Point`
+and ``realPointToPoint`` is the identity. It is the single ``RealPoint`` name
+for the storage, ChainDB and LedgerDB contracts.
 """
 
 from __future__ import annotations
@@ -35,6 +40,9 @@ from collections.abc import Iterator as PyIterator
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from typing import Any, Protocol
+
+from vibe.cardano.network.anchored_fragment import AnchorOrGenesis
+from vibe.cardano.network.block import Origin, Point, PointOrOrigin, SlotNo
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.ImmutableDB.API"
 
@@ -64,6 +72,7 @@ __all__ = [
     "NewerThanTip",
     "OpenDBError",
     "ParseError",
+    "RealPoint",
     "SecondaryOffset",
     "SeekBlockError",
     "StreamFrom",
@@ -95,10 +104,10 @@ __all__ = [
     "with_db",
 ]
 
-# Opaque until m7.7.0-contracts lands (see the module docstring).
-type Point = object
-type RealPoint = object
-type Anchor = object
+type RealPoint = Point
+"""Haskell ``Ouroboros.Consensus.Block.RealPoint`` (a slot and a header hash,
+never genesis): the network ``BlockPoint`` case (see the module docstring).
+"""
 
 type SecondaryOffset = int
 """An offset in a secondary index file, a ``Word32``.
@@ -164,11 +173,11 @@ class StreamFromInclusive:
 
 @dataclass(frozen=True, slots=True)
 class StreamFromExclusive:
-    """Lower bound excluding ``point``; use the genesis point to stream from
-    the start (Common.hs:106-110).
+    """Lower bound excluding ``point``; use ``ORIGIN`` (the genesis point) to
+    stream from the start (Common.hs:106-110).
     """
 
-    point: Point
+    point: PointOrOrigin
 
 
 type StreamFrom = StreamFromInclusive | StreamFromExclusive
@@ -251,17 +260,17 @@ class CompareTip:
 
 def tip_to_real_point(tip: Tip) -> RealPoint:
     """Haskell: ``tipToRealPoint`` (API.hs:289-290)."""
-    raise NotImplementedError("needs RealPoint from m7.7.0-contracts; M7.2.3 implements it")
+    raise NotImplementedError("M7.2.3 implements tip_to_real_point")
 
 
-def tip_to_point(tip: Tip | None) -> Point:
-    """``None`` (Origin) maps to the genesis point. Haskell: ``tipToPoint`` (API.hs:292-295)."""
-    raise NotImplementedError("needs Point from m7.7.0-contracts; M7.2.3 implements it")
+def tip_to_point(tip: Tip | Origin) -> PointOrOrigin:
+    """``ORIGIN`` maps to the genesis point. Haskell: ``tipToPoint`` (API.hs:292-295)."""
+    raise NotImplementedError("M7.2.3 implements tip_to_point")
 
 
-def tip_to_anchor(tip: Tip | None) -> Anchor:
-    """``None`` (Origin) maps to ``AnchorGenesis``. Haskell: ``tipToAnchor`` (API.hs:297-302)."""
-    raise NotImplementedError("needs Anchor from m7.7.0-contracts; M7.2.3 implements it")
+def tip_to_anchor(tip: Tip | Origin) -> AnchorOrGenesis:
+    """``ORIGIN`` maps to ``AnchorGenesis``. Haskell: ``tipToAnchor`` (API.hs:297-302)."""
+    raise NotImplementedError("M7.2.3 implements tip_to_anchor")
 
 
 def header_to_tip(header: object) -> Tip:
@@ -319,7 +328,7 @@ class NewerThanTip:
     """The point's slot is after the tip. Haskell: ``MissingBlock.NewerThanTip`` (API.hs:450-452)."""
 
     point: RealPoint
-    tip: Point
+    tip: PointOrOrigin
 
 
 type MissingBlock = EmptySlot | WrongHash | NewerThanTip
@@ -352,7 +361,7 @@ class AppendBlockNotNewerThanTipError(ApiMisuse):
     """The appended block's slot is not newer than the tip (API.hs:376)."""
 
     new_block: RealPoint
-    tip: Point
+    tip: PointOrOrigin
 
 
 @dataclass(eq=False)
@@ -515,8 +524,8 @@ class ImmutableDB[Blk](Protocol):
         """Close the DB. Idempotent."""
         ...
 
-    def get_tip(self) -> Tip | None:
-        """The tip, or ``None`` for Origin. Raises :class:`ClosedDBError`."""
+    def get_tip(self) -> Tip | Origin:
+        """The tip, or ``ORIGIN`` for an empty DB. Raises :class:`ClosedDBError`."""
         ...
 
     def get_block_component(
@@ -577,7 +586,7 @@ def get_known_block_component[Blk](
 
 
 def stream_after_point[Blk](
-    db: ImmutableDB[Blk], component: BlockComponentSpec, start: Point
+    db: ImmutableDB[Blk], component: BlockComponentSpec, start: PointOrOrigin
 ) -> Iterator[Any] | MissingBlock:
     """Stream from ``start`` (exclusive) to the current tip.
 
@@ -587,7 +596,7 @@ def stream_after_point[Blk](
 
 
 def stream_after_known_point[Blk](
-    db: ImmutableDB[Blk], component: BlockComponentSpec, start: Point
+    db: ImmutableDB[Blk], component: BlockComponentSpec, start: PointOrOrigin
 ) -> Iterator[Any]:
     """Like :func:`stream_after_point` but raises :class:`MissingBlockError`.
 
@@ -606,19 +615,19 @@ def has_block[Blk](db: ImmutableDB[Blk], point: RealPoint) -> bool:
     raise NotImplementedError("M7.2.3 implements has_block")
 
 
-def get_tip_point[Blk](db: ImmutableDB[Blk]) -> Point:
+def get_tip_point[Blk](db: ImmutableDB[Blk]) -> PointOrOrigin:
     """Haskell: ``getTipPoint`` (API.hs:607-610)."""
-    raise NotImplementedError("needs Point from m7.7.0-contracts; M7.2.3 implements it")
+    raise NotImplementedError("M7.2.3 implements get_tip_point")
 
 
-def get_tip_anchor[Blk](db: ImmutableDB[Blk]) -> Anchor:
+def get_tip_anchor[Blk](db: ImmutableDB[Blk]) -> AnchorOrGenesis:
     """The tip as an ``AnchoredFragment`` anchor, with its real block number.
 
     Haskell: ``getTipAnchor`` (API.hs:612-615).
     """
-    raise NotImplementedError("needs Anchor from m7.7.0-contracts; M7.2.3 implements it")
+    raise NotImplementedError("M7.2.3 implements get_tip_anchor")
 
 
-def get_tip_slot[Blk](db: ImmutableDB[Blk]) -> int | None:
-    """The tip's slot, ``None`` for Origin. Haskell: ``getTipSlot`` (API.hs:617-620)."""
+def get_tip_slot[Blk](db: ImmutableDB[Blk]) -> SlotNo | Origin:
+    """The tip's slot, or ``ORIGIN``. Haskell: ``getTipSlot`` (API.hs:617-620)."""
     raise NotImplementedError("M7.2.3 implements get_tip_slot")
