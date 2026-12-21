@@ -8,7 +8,8 @@ Mirrors the Haskell Handshake API at the cardano-node 11.2.4 pins
   protocol states, messages, ``RefuseReason``, ``HandshakeProtocolError``,
   ``HandshakeResult``;
 * ``framework/lib/Ouroboros/Network/Protocol/Handshake/Version.hs`` —
-  ``Versions``, ``Version``, ``simpleSingletonVersions``;
+  ``Versions``, ``Version``, ``simpleSingletonVersions``,
+  ``updateVersionData``, ``combineVersions``;
 * ``framework/lib/Ouroboros/Network/Protocol/Handshake/Client.hs`` —
   ``acceptOrRefuse``, ``encodeVersions``, ``decodeQueryResult`` (shared by
   the client and ``Handshake.Server.handshakeServerPeer``);
@@ -43,7 +44,7 @@ a ``str``.
 from __future__ import annotations
 
 import enum
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Generic, Protocol, Self, TypeVar, runtime_checkable
 
@@ -54,6 +55,7 @@ VData = TypeVar("VData")
 R = TypeVar("R")
 A = TypeVar("A")
 Fail = TypeVar("Fail")
+X = TypeVar("X")
 
 type CBORTerm = object
 """A decoded CBOR data item (Haskell ``Codec.CBOR.Term.Term``)."""
@@ -473,13 +475,56 @@ def simple_singleton_versions(
     return Versions({version_number: Version(application, version_data)})
 
 
-def combine_versions(versions: list[Versions]) -> Versions:
-    """Left-biased union of non-empty ``versions`` (the ``Semigroup`` of ``Map``).
+def update_version_data(
+    fn: Callable[[VData], VData], versions: Versions[VNumber, VData, R]
+) -> Versions[VNumber, VData, R]:
+    """Apply ``fn`` to the version data of every version in the table.
 
-    Haskell: ``combineVersions`` / ``foldMapVersions``
-    (.../Protocol/Handshake/Version.hs:72-83).
+    The connection manager uses it to set the diffusion mode in the N2N
+    version data before the handshake (``Ouroboros.Network.ConnectionHandler``,
+    framework/lib/Ouroboros/Network/ConnectionHandler.hs:349, 434).
+
+    Haskell: ``updateVersionData``
+    (.../Protocol/Handshake/Version.hs:56-60).
     """
-    raise NotImplementedError("m7.8.1 implements combine_versions")
+    return Versions(
+        {
+            number: Version(version.version_application, fn(version.version_data))
+            for number, version in versions.get_versions.items()
+        }
+    )
+
+
+def fold_map_versions(
+    f: Callable[[X], Versions[VNumber, VData, R]], xs: Iterable[X]
+) -> Versions[VNumber, VData, R]:
+    """Map each ``x`` to a table and union the tables, left-biased.
+
+    ``Versions`` derives its ``Semigroup`` from ``Map``, whose ``<>`` is a
+    left-biased union: the first table that has a version number wins.
+    ``xs`` must not be empty.
+
+    Haskell: ``foldMapVersions`` (.../Protocol/Handshake/Version.hs:66-78).
+    """
+    tables = [f(x) for x in xs]
+    if not tables:
+        raise ValueError("foldMapVersions: precondition violated")
+    merged: dict[VNumber, Version[VData, R]] = {}
+    for table in tables:
+        for number, version in table.get_versions.items():
+            merged.setdefault(number, version)
+    return Versions(merged)
+
+
+def combine_versions(
+    versions: Iterable[Versions[VNumber, VData, R]],
+) -> Versions[VNumber, VData, R]:
+    """Left-biased union of non-empty ``versions``.
+
+    Haskell: ``combineVersions = foldMapVersions id``
+    (.../Protocol/Handshake/Version.hs:80-83).
+    """
+    return fold_map_versions(lambda table: table, versions)
 
 
 def encode_versions(
@@ -566,5 +611,7 @@ __all__ = [
     "combine_versions",
     "decode_query_result",
     "encode_versions",
+    "fold_map_versions",
     "simple_singleton_versions",
+    "update_version_data",
 ]

@@ -8,7 +8,9 @@ Mirrors, at the cardano-node 11.2.4 pins (ouroboros-consensus 5.5.0.0), with
 paths relative to
 ``vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/``:
 
-* ``Ledger/Query.hs`` — ``Query blk result``, ``QueryFootprint``, ``answerQuery``;
+* ``Ledger/Query.hs`` — ``Query blk result``, ``QueryFootprint``,
+  ``BlockSupportsLedgerQuery``, ``answerQuery``, ``queryName``, the version
+  checks and ``QueryEncoderException``;
 * ``Ledger/Query/Version.hs`` — ``QueryVersion``;
 * ``HardFork/Combinator/Ledger/Query.hs`` — ``BlockQuery (HardForkBlock xs)``
   (``QueryIfCurrent``/``QueryAnytime``/``QueryHardFork``), ``QueryAnytime``,
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
+from typing import ClassVar, Protocol
 
 from vibe.cardano.network.node_to_client.version import NodeToClientVersion
 
@@ -54,6 +57,19 @@ class QueryFootprint(enum.Enum):
     """Needs some table entries, without traversing the backing store."""
     QFTraverseTables = "traverse-tables"
     """Traverses the whole backing store."""
+
+
+class EraBlockQuery(Protocol):
+    """An era's own ``BlockQuery`` constructor (the Shelley-family ones are m7.8.6's).
+
+    In Haskell the footprint is a type index of ``BlockQuery blk footprint
+    result``, and ``Query.BlockQuery`` stores its ``SingI footprint``
+    dictionary (Query.hs:227-228); ``answerQuery`` dispatches on it
+    (Query.hs:257-266). Python reifies that index as the class attribute
+    ``footprint`` of every block-query constructor.
+    """
+
+    footprint: ClassVar[QueryFootprint]
 
 
 class QueryVersion(enum.IntEnum):
@@ -135,7 +151,12 @@ class QueryIfCurrent:
     """
 
     era_index: int
-    query: object
+    query: EraBlockQuery
+
+    @property
+    def footprint(self) -> QueryFootprint:
+        """The era query's footprint (``QueryIfCurrent xs footprint result``)."""
+        return self.query.footprint
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,9 +164,11 @@ class QueryAnytime:
     """Answer ``query`` about the era at ``era_index`` from any era.
 
     Haskell: ``BlockQuery (HardForkBlock xs)`` constructor ``QueryAnytime``
-    (.../HardFork/Combinator/Ledger/Query.hs:102-110).
+    (.../HardFork/Combinator/Ledger/Query.hs:102-110). Its footprint is
+    ``QFNoTables`` (Query.hs:110).
     """
 
+    footprint: ClassVar[QueryFootprint] = QueryFootprint.QFNoTables
     query: QueryAnytimeQuery
     era_index: int
 
@@ -155,9 +178,11 @@ class QueryHardFork:
     """A query about the hard-fork combinator itself.
 
     Haskell: ``BlockQuery (HardForkBlock xs)`` constructor ``QueryHardFork``
-    (.../HardFork/Combinator/Ledger/Query.hs:111-118).
+    (.../HardFork/Combinator/Ledger/Query.hs:111-118). Its footprint is
+    ``QFNoTables`` (Query.hs:118).
     """
 
+    footprint: ClassVar[QueryFootprint] = QueryFootprint.QFNoTables
     query: QueryHardForkQuery
 
 
@@ -200,6 +225,11 @@ class MismatchEraInfo:
     other_era: SingleEraInfo
     ledger_era_index: int
     ledger_era: SingleEraInfo
+
+    def __post_init__(self) -> None:
+        """``Data.SOP.Match.Mismatch`` (sop-extras) cannot name one era twice."""
+        if self.other_era_index == self.ledger_era_index:
+            raise ValueError(f"MismatchEraInfo needs two different eras, got {self!r}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +281,11 @@ class BlockQuery:
 
     query: HardForkBlockQuery
 
+    @property
+    def footprint(self) -> QueryFootprint:
+        """The block query's footprint (the ``SingI footprint`` the constructor stores)."""
+        return self.query.footprint
+
 
 @dataclass(frozen=True, slots=True)
 class GetSystemStart:
@@ -283,6 +318,77 @@ type Query = BlockQuery | GetSystemStart | GetChainBlockNo | GetChainPoint | Deb
 Ouroboros/Consensus/Ledger/Query.hs:223-247)."""
 
 
+def query_name(query: Query) -> str:
+    """The constructor name of a top-level query.
+
+    Haskell: ``queryName`` (.../Ouroboros/Consensus/Ledger/Query.hs:211-217).
+    """
+    match query:
+        case (
+            BlockQuery()
+            | GetSystemStart()
+            | GetChainBlockNo()
+            | GetChainPoint()
+            | DebugLedgerConfig()
+        ):
+            return type(query).__name__
+    raise TypeError(f"not a Query: {query!r}")
+
+
+class QueryEncoderUnsupportedQuery(Exception):
+    """The encoder was given a query the negotiated versions do not support.
+
+    Haskell: ``QueryEncoderException.QueryEncoderUnsupportedQuery``
+    (.../Ouroboros/Consensus/Ledger/Query.hs:353-359), thrown by
+    ``queryEncodeNodeToClient`` (m7.8.6).
+    """
+
+    def __init__(self, query: Query, query_version: QueryVersion, block_version: object) -> None:
+        """Record the query and the two versions it was checked against."""
+        super().__init__(query, query_version, block_version)
+        self.query = query
+        self.query_version = query_version
+        self.block_version = block_version
+
+
+class BlockSupportsLedgerQuery(Protocol):
+    """How a block type answers its own ``BlockQuery`` values.
+
+    ``config`` is the ``ExtLedgerCfg``; ``forker`` is m7.6.1's read-only
+    ``Forker``. ``answer_query`` calls the method matching the query's
+    footprint. For the Cardano block the lookup and traverse methods are the
+    hard-fork ``answerBlockQueryHFLookup``/``answerBlockQueryHFTraverse``
+    (m7.8.12).
+
+    Haskell: class ``BlockSupportsLedgerQuery``
+    (.../Ouroboros/Consensus/Ledger/Query.hs:142-205).
+    """
+
+    def answer_pure_block_query(
+        self, config: object, query: EraBlockQuery | HardForkBlockQuery, ext_ledger_state: object
+    ) -> object:
+        """``answerPureBlockQuery``: a ``QFNoTables`` query on the ledger state alone."""
+        ...
+
+    def answer_block_query_lookup(
+        self, config: object, query: EraBlockQuery | HardForkBlockQuery, forker: object
+    ) -> object:
+        """``answerBlockQueryLookup``: a ``QFLookupTables`` query."""
+        ...
+
+    def answer_block_query_traverse(
+        self, config: object, query: EraBlockQuery | HardForkBlockQuery, forker: object
+    ) -> object:
+        """``answerBlockQueryTraverse``: a ``QFTraverseTables`` query."""
+        ...
+
+    def block_query_is_supported_on_version(
+        self, query: EraBlockQuery | HardForkBlockQuery, block_version: object
+    ) -> bool:
+        """``blockQueryIsSupportedOnVersion``: is the query in this block N2C version?"""
+        ...
+
+
 # ---------------------------------------------------------------------------
 # Stubs filled by m7.8.6 / m7.8.12
 # ---------------------------------------------------------------------------
@@ -299,6 +405,29 @@ def query_is_supported_on_version(
     raise NotImplementedError("m7.8.6 implements query_is_supported_on_version")
 
 
+def query_is_supported_on_node_to_client_version(
+    query: Query, version: NodeToClientVersion
+) -> bool:
+    """``query_is_supported_on_version`` at the block version ``version`` maps to.
+
+    ``False`` when ``supportedNodeToClientVersions`` (m7.8.1) has no entry
+    for ``version``.
+
+    Haskell: ``queryIsSupportedOnNodeToClientVersion``
+    (.../Ouroboros/Consensus/Ledger/Query.hs:316-327).
+    """
+    raise NotImplementedError("m7.8.6 implements query_is_supported_on_node_to_client_version")
+
+
+def query_supported_versions(query: Query) -> list[NodeToClientVersion]:
+    """Every ``NodeToClientVersion`` that supports ``query``.
+
+    Haskell: ``querySupportedVersions``
+    (.../Ouroboros/Consensus/Ledger/Query.hs:342-351).
+    """
+    raise NotImplementedError("m7.8.6 implements query_supported_versions")
+
+
 def answer_query(config: object, forker: object, query: Query) -> object:
     """Answer ``query`` against the ledger state a read-only forker holds.
 
@@ -312,7 +441,9 @@ def answer_query(config: object, forker: object, query: Query) -> object:
 
 __all__ = [
     "BlockQuery",
+    "BlockSupportsLedgerQuery",
     "DebugLedgerConfig",
+    "EraBlockQuery",
     "EraMismatch",
     "GetChainBlockNo",
     "GetChainPoint",
@@ -326,6 +457,7 @@ __all__ = [
     "Query",
     "QueryAnytime",
     "QueryAnytimeQuery",
+    "QueryEncoderUnsupportedQuery",
     "QueryFootprint",
     "QueryHardFork",
     "QueryHardForkQuery",
@@ -335,5 +467,8 @@ __all__ = [
     "answer_query",
     "mk_era_mismatch",
     "node_to_client_version_to_query_version",
+    "query_is_supported_on_node_to_client_version",
     "query_is_supported_on_version",
+    "query_name",
+    "query_supported_versions",
 ]

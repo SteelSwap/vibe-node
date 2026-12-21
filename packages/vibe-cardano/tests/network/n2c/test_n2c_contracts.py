@@ -224,6 +224,31 @@ def test_handshake_version_api_matches_haskell():
     short_wait = re.search(r"^shortWait = Just (\d+)", limits, flags=re.M)
     assert float(short_wait.group(1)) == hs.SHORT_WAIT_S
 
+    # Every function Handshake.Version exports has a contract counterpart.
+    version_hs = _read(HANDSHAKE / "Version.hs")
+    exports = version_hs.split("where", 1)[0]
+    for fn in re.findall(r"^\s*[(,]\s*([a-z]\w*)\s*$", exports, flags=re.M):
+        assert callable(getattr(hs, _snake(fn))), fn
+    # updateVersionData maps versionData and keeps versionApplication.
+    assert "Map.map (\\v -> v { versionData = fn (versionData v) })" in version_hs
+    app = str
+    table = hs.update_version_data(lambda d: d + 1, hs.simple_singleton_versions(23, 1, app))
+    assert table.get_versions == {23: hs.Version(app, 2)}
+    # combineVersions = foldMapVersions id = foldl1 (<>), and an empty fold fails.
+    assert "combineVersions = foldMapVersions id" in version_hs
+    assert "xs -> foldl1 (<>) (map f xs)" in version_hs
+    assert '[] -> error "foldMapVersions: precondition violated"' in version_hs
+    with pytest.raises(ValueError, match="precondition violated"):
+        hs.combine_versions([])
+    # Versions derives Semigroup from Map, whose (<>) is the left-biased union.
+    assert re.search(r"newtype Versions[^}]*\}\s*deriving Semigroup", version_hs)
+    left = hs.simple_singleton_versions(23, "left", app)
+    right = hs.Versions({22: hs.Version(app, "r22"), 23: hs.Version(app, "r23")})
+    assert hs.combine_versions([left, right]).get_versions == {
+        22: hs.Version(app, "r22"),
+        23: hs.Version(app, "left"),
+    }
+
 
 def test_ledger_query_matches_haskell():
     """Ouroboros.Consensus.Ledger.Query (Query.hs:101-247) and Ledger.Query.Version."""
@@ -238,6 +263,28 @@ def test_ledger_query_matches_haskell():
     assert {
         v.name: q.node_to_client_version_to_query_version(v).name for v in n2c.NodeToClientVersion
     } == mapping
+
+    # BlockSupportsLedgerQuery: the class methods, in order.
+    klass = _block(query_hs, r"class$").split("where", 1)[1]
+    methods = [_snake(m) for m in re.findall(r"^\s+(\w+) ::", klass, flags=re.M)]
+    assert [m for m in vars(q.BlockSupportsLedgerQuery) if not m.startswith("_")] == methods
+    # The exported functions (codecs aside, which are m7.8.6's) exist.
+    src = _read(query_hs)
+    exports = src.split(") where", 1)[0]
+    for fn in re.findall(r"^\s*[(,]\s*([a-z]\w*)\s*$", exports, flags=re.M):
+        if fn not in {"queryDecodeNodeToClient", "queryEncodeNodeToClient"}:
+            assert callable(getattr(q, _snake(fn))), fn
+    # QueryEncoderUnsupportedQuery carries (query, QueryVersion, block version).
+    assert adt(query_hs, r"data QueryEncoderException blk$") == {"QueryEncoderUnsupportedQuery": 3}
+    # queryName returns each constructor's name.
+    names = dict(
+        re.findall(r"^\s+(\w+)(?: _)? -> \"(\w+)\"$", _block(query_hs, r"queryName query ="), re.M)
+    )
+    assert set(names) == union_names(q.Query)
+    for name, shown in names.items():
+        cls = getattr(q, name)
+        value = cls(q.QueryHardFork(q.GetCurrentEra())) if name == "BlockQuery" else cls()
+        assert q.query_name(value) == shown
 
 
 def test_hard_fork_query_matches_haskell():
@@ -256,6 +303,23 @@ def test_hard_fork_query_matches_haskell():
         "QS": 1,
     }
     assert python == haskell
+    # QueryAnytime and QueryHardFork are QFNoTables; QueryIfCurrent keeps the
+    # footprint of its era query.
+    hfc_src = _strip_comments(_read(hfc_query))
+    for ctor in ("QueryAnytime", "QueryHardFork"):
+        sig = re.search(rf"^\s+{ctor} ::(.*?)\) (\w+) result$", hfc_src, re.S | re.M)
+        assert getattr(q, ctor).footprint.name == sig.group(2)
+    assert re.search(
+        r"QueryIfCurrent ::\s*QueryIfCurrent xs footprint result ->\s*"
+        r"BlockQuery \(HardForkBlock xs\) footprint",
+        hfc_src,
+    )
+
+    class _Era:
+        footprint = q.QueryFootprint.QFLookupTables
+
+    current = q.BlockQuery(q.QueryIfCurrent(era_index=6, query=_Era()))
+    assert current.footprint is q.QueryFootprint.QFLookupTables
     for alias, header in [
         (q.QueryAnytimeQuery, r"data QueryAnytime result where"),
         (q.QueryHardForkQuery, r"data QueryHardFork xs result where"),
@@ -281,3 +345,6 @@ def test_hard_fork_query_matches_haskell():
     assert q.mk_era_mismatch(m) == q.EraMismatch(
         ledger_era_name="Conway", other_era_name="Shelley"
     )
+    # A Mismatch always names two different eras.
+    with pytest.raises(ValueError):
+        q.MismatchEraInfo(1, q.SingleEraInfo("Shelley"), 1, q.SingleEraInfo("Shelley"))
