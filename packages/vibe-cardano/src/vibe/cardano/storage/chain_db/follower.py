@@ -13,7 +13,7 @@ Implementation: plan module 6.5 (``Impl/Follower.hs``).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from enum import Enum
 from typing import Any, Protocol
 
@@ -23,7 +23,7 @@ __haskell_api__ = "Ouroboros.Consensus.Storage.ChainDB.API"
 type Point = Any  # vibe.cardano.network.block.Point (m7.7.0)
 type ChainUpdate[A] = Any  # vibe.cardano.network.block.ChainUpdate (m7.7.0)
 
-__all__ = ["ChainType", "Follower"]
+__all__ = ["ChainType", "Follower", "traverse_follower"]
 
 
 class ChainType(Enum):
@@ -80,3 +80,11 @@ class Follower[A](Protocol):
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.followerClose`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:1018-1025).
         """
         ...
+
+
+def traverse_follower[A, B](f: Callable[[A], Awaitable[B]], flr: Follower[A]) -> Follower[B]:
+    """Run ``f`` on the component of each ``AddBlock`` the follower yields.
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.traverseFollower`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:1031-1043).
+    """
+    raise NotImplementedError("needs the m7.7.0 ChainUpdate contract (plan module 6.5)")

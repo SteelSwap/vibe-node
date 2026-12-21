@@ -3,8 +3,12 @@
 For consumer unit tests only (plan §2.1): a test that uses this fake never
 counts as verified against Haskell. It holds one selected chain (oldest block
 first) and no forks: an added block that ``accept`` admits extends the chain,
-any other is recorded as invalid and its sender is punished. Ledger queries
-and forkers go to an optional :class:`~vibe.cardano.testing.fakes.ledger_db.FakeLedgerDB`.
+any other is kept as an invalid block and its sender is punished. As for a
+block Haskell writes to the VolatileDB and then finds invalid, an invalid
+block is fetched (``get_is_fetched``), known invalid (``get_is_valid`` gives
+``False``, ``get_is_invalid_block`` names it) and counts for
+``get_max_slot_no``. Ledger queries and read-only forkers go to an optional
+:class:`~vibe.cardano.testing.fakes.ledger_db.FakeLedgerDB`.
 
 The network value types (``Point``, ``AnchoredFragment``, ``ChainUpdate``)
 are not merged yet (m7.7.0), so the consumer passes their constructors in a
@@ -39,6 +43,7 @@ from vibe.cardano.storage.ledger_db.api import (
     Statistics,
     Target,
     get_tip_statistics,
+    open_read_only_forker,
 )
 
 __all__ = ["FakeChainCodec", "FakeChainDB", "FakeFollower"]
@@ -135,6 +140,8 @@ class FakeChainDB[Blk, Hdr]:
         self.ledger_db = ledger_db
         self.accept = accept
         self.invalid: dict[bytes, str] = {}
+        self._invalid_points: set[Hashable] = set()
+        self._invalid_slots: list[int] = []
         self._fingerprint = 0
         self._open = True
         self._changed = asyncio.Event()
@@ -154,6 +161,8 @@ class FakeChainDB[Blk, Hdr]:
             self._changed.set()
         else:
             self.invalid[self.codec.hash_of(blk)] = "rejected by FakeChainDB.accept"
+            self._invalid_points.add(self.codec.point_of(blk))
+            self._invalid_slots.append(self.codec.slot_of(blk))
             self._fingerprint += 1
             await punish.enact(Invalidity.BlockItself)
         return _Promise(True, SuccesfullyAddedBlock(self.get_tip_point()))
@@ -193,7 +202,7 @@ class FakeChainDB[Blk, Hdr]:
     async def open_read_only_forker_at_point(
         self, target: Target
     ) -> GetForkerError | ReadOnlyForker[Any]:
-        return await self._ledger().open_forker_at_target(target)
+        return await open_read_only_forker(self._ledger(), target)
 
     @asynccontextmanager
     async def with_read_only_forker_at_point(
@@ -222,15 +231,17 @@ class FakeChainDB[Blk, Hdr]:
         return None
 
     def get_is_fetched(self) -> Callable[[Hashable], bool]:
-        fetched = {self.codec.point_of(b) for b in self.blocks}
+        fetched = {self.codec.point_of(b) for b in self.blocks} | self._invalid_points
         return fetched.__contains__
 
     def get_is_valid(self) -> Callable[[Hashable], bool | None]:
         valid = {self.codec.point_of(b) for b in self.blocks[-self.k :]} if self.k else set()
-        return lambda p: True if p in valid else None
+        invalid = set(self._invalid_points)
+        return lambda p: True if p in valid else (False if p in invalid else None)
 
     def get_max_slot_no(self) -> int | None:
-        return max((self.codec.slot_of(b) for b in self.blocks), default=None)
+        slots = [self.codec.slot_of(b) for b in self.blocks] + self._invalid_slots
+        return max(slots, default=None)
 
     async def stream(self, registry: Any, component: Any, stream_from: Any, stream_to: Any) -> Any:
         raise NotImplementedError("FakeChainDB.stream needs StreamFrom/StreamTo (m7.2.0)")

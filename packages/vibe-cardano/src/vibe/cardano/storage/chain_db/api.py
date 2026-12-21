@@ -46,6 +46,7 @@ __haskell_api__ = "Ouroboros.Consensus.Storage.ChainDB.API"
 
 # --- Consumed contract types (see ledger_db/api.py for the convention) -------
 type Point = Any  # vibe.cardano.network.block.Point (m7.7.0)
+type Tip = Any  # vibe.cardano.network.block.Tip (m7.7.0)
 type MaxSlotNo = Any  # vibe.cardano.network.block.MaxSlotNo (m7.7.0)
 type AnchoredFragment[H] = Any  # vibe.cardano.network.anchored_fragment (m7.7.0)
 type WithFingerprint[A] = Any  # vibe.cardano.network.blockfetch.consensus_interface (m7.7.0)
@@ -83,11 +84,22 @@ __all__ = [
     "SuccesfullyAddedBlock",
     "WithPoint",
     "add_block",
+    "add_block_",
     "add_block_wait_written_to_disk",
     "branch",
+    "from_chain",
+    "get_current_tip",
+    "get_point",
+    "get_serialised_block_with_point",
+    "get_serialised_header_with_point",
+    "get_tip_block_no",
     "mk_punish_this_thread",
     "no_punishment",
+    "stream_all",
+    "stream_from",
+    "to_chain",
     "trigger_chain_selection",
+    "trigger_chain_selection_async",
 ]
 
 
@@ -529,6 +541,22 @@ class ChainDB[Blk, Hdr](Protocol):
         ...
 
 
+def get_current_tip(chain_db: ChainDB[Any, Any]) -> Tip:
+    """The tip of the current chain: the head anchor of ``get_current_chain`` (STM read).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getCurrentTip`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:528-531).
+    """
+    raise NotImplementedError("needs the m7.7.0 AnchoredFragment contract (plan module 6.2)")
+
+
+def get_tip_block_no(chain_db: ChainDB[Any, Any]) -> int | None:
+    """The block number of ``get_current_tip``; ``None`` is ``Origin`` (STM read).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getTipBlockNo`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:533-536).
+    """
+    raise NotImplementedError("needs the m7.7.0 Tip contract (plan module 6.2)")
+
+
 async def add_block_wait_written_to_disk(
     chain_db: ChainDB[Any, Any], punish: InvalidBlockPunishment, blk: Any
 ) -> bool:
@@ -551,6 +579,24 @@ async def add_block(
     return await promise.block_processed()
 
 
+async def add_block_(
+    chain_db: ChainDB[Any, Any], punish: InvalidBlockPunishment, blk: Any
+) -> None:
+    """``add_block`` without the result (test support).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.addBlock_`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:607-612).
+    """
+    await add_block(chain_db, punish, blk)
+
+
+async def trigger_chain_selection_async(chain_db: ChainDB[Any, Any]) -> ChainSelectionPromise:
+    """Alias of ``chain_sel_async``.
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.triggerChainSelectionAsync`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:614-617).
+    """
+    return await chain_db.chain_sel_async()
+
+
 async def trigger_chain_selection(chain_db: ChainDB[Any, Any]) -> None:
     """Trigger chain selection and wait until it has run.
 
@@ -558,3 +604,69 @@ async def trigger_chain_selection(chain_db: ChainDB[Any, Any]) -> None:
     """
     promise = await chain_db.chain_sel_async()
     await promise.wait_chain_selection_promise()
+
+
+# --- Block components with their point, streaming helpers, test support -------
+
+
+def get_point() -> BlockComponent[Point]:
+    """The block component that is the block's point (slot and hash).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:765-766).
+    """
+    raise NotImplementedError("needs the m7.2.0 BlockComponent contract (plan module 6.5)")
+
+
+def get_serialised_block_with_point() -> BlockComponent[WithPoint[Any]]:
+    """The raw block bytes with the block's point (BlockFetch and local chain-sync servers).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getSerialisedBlockWithPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:768-771).
+    """
+    raise NotImplementedError("needs the m7.2.0 BlockComponent contract (plan module 6.5)")
+
+
+def get_serialised_header_with_point() -> BlockComponent[WithPoint[Any]]:
+    """The nested-context raw header with the block's point (N2N chain-sync server).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getSerialisedHeaderWithPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:779-782).
+    """
+    raise NotImplementedError("needs the m7.2.0 BlockComponent contract (plan module 6.5)")
+
+
+async def stream_all[B](
+    chain_db: ChainDB[Any, Any], registry: ResourceRegistry, component: BlockComponent[B]
+) -> Iterator[B]:
+    """Stream every block of the current chain (empty iterator for an empty ChainDB).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.streamAll`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:907-913).
+    """
+    raise NotImplementedError("needs the m7.2.0 StreamFrom contract (plan module 6.5)")
+
+
+async def stream_from[B](
+    stream_from: StreamFrom,
+    chain_db: ChainDB[Any, Any],
+    registry: ResourceRegistry,
+    component: BlockComponent[B],
+) -> Iterator[B]:
+    """Stream from ``stream_from`` to the current tip; an empty ChainDB gives an empty iterator.
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.streamFrom`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:928-949).
+    """
+    raise NotImplementedError("needs the m7.2.0 StreamFrom contract (plan module 6.5)")
+
+
+async def to_chain(chain_db: ChainDB[Any, Any]) -> Any:
+    """The current chain as a ``Chain`` of blocks (test support).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.toChain`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:788-802).
+    """
+    raise NotImplementedError("needs the m7.7.0 Chain type (plan module 6.5)")
+
+
+async def from_chain(open_db: Callable[[], Any], chain: Any) -> ChainDB[Any, Any]:
+    """Open a ChainDB and add every block of ``chain``, oldest first (test support).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.fromChain`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:804-813).
+    """
+    raise NotImplementedError("needs the m7.7.0 Chain type (plan module 6.5)")

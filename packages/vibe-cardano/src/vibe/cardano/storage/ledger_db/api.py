@@ -113,9 +113,15 @@ __all__ = [
     "ValidateSuccessful",
     "VolatileTip",
     "WhereToTakeSnapshot",
+    "config_ledger_db",
+    "current_point",
+    "forker_current_point",
     "get_tip_statistics",
+    "initialize",
+    "ledger_state_read_only_forker",
     "open_read_only_forker",
     "read_only_forker",
+    "validate",
     "with_tip_forker",
 ]
 
@@ -486,6 +492,22 @@ def read_only_forker[L](forker: Forker[L]) -> ReadOnlyForker[L]:
     return _ReadOnlyView(forker)
 
 
+def forker_current_point[L](forker: Forker[L]) -> Point:
+    """The point of the forker's tip (STM read).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.forkerCurrentPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:194-202).
+    """
+    raise NotImplementedError("needs GetTip on ExtLedgerState (m7.3.0b; plan module 6.3)")
+
+
+def ledger_state_read_only_forker(frk: ReadOnlyForker[Any]) -> ReadOnlyForker[LedgerState]:
+    """View an ``ExtLedgerState`` read-only forker as a ``LedgerState`` one.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.ledgerStateReadOnlyForker`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:204-221).
+    """
+    raise NotImplementedError("needs the m7.3.0b ExtLedgerState contract (plan module 6.3)")
+
+
 @dataclass(frozen=True, slots=True)
 class ValidateArgs[L, Blk, Hdr]:
     """Arguments of ``validate`` (the implementation behind ``validateFork``).
@@ -505,6 +527,14 @@ class ValidateArgs[L, Blk, Hdr]:
     block_cache: Mapping[bytes, Blk]
     num_rollbacks: int
     hdrs: Sequence[Hdr]
+
+
+async def validate[L](evs: ComputeLedgerEvents, args: ValidateArgs[L, Any, Any]) -> ValidateResult:
+    """Roll back, then push the blocks of ``args.hdrs``, reapplying previously applied ones.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.validate`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:299-366).
+    """
+    raise NotImplementedError("plan module 6.3 (m7.6.3-ledgerdb-v2-core)")
 
 
 # --- Table handles and state references (V2) -------------------------------------
@@ -802,6 +832,14 @@ class LedgerDB[L, Blk, Hdr](Protocol):
         ...
 
 
+def current_point(ldb: LedgerDB[Any, Any, Any]) -> Point:
+    """The point of the volatile tip (STM read).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.currentPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:360-364).
+    """
+    raise NotImplementedError("needs GetTip on ExtLedgerState (m7.3.0b; plan module 6.3)")
+
+
 class WhereToTakeSnapshot(Enum):
     """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.WhereToTakeSnapshot`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:366)."""
 
@@ -862,6 +900,14 @@ class LedgerDbCfg:
     ledger_db_cfg_sec_param: int
     ledger_db_cfg: Any
     ledger_db_cfg_compute_ledger_events: ComputeLedgerEvents
+
+
+def config_ledger_db(config: Any, evs: ComputeLedgerEvents) -> LedgerDbCfg:
+    """The LedgerDB configuration from the node's ``TopLevelConfig``.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.configLedgerDb`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:404-414).
+    """
+    raise NotImplementedError("needs the m7.3.0b TopLevelConfig contract (plan module 6.4)")
 
 
 class LedgerDbError(Exception):
@@ -997,6 +1043,23 @@ class InitDB[DB, Blk](Protocol):
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.mkLedgerDb`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:504-507).
         """
         ...
+
+
+async def initialize[DB, Blk](
+    replay_tracer: Callable[[Any], None],
+    snap_tracer: Callable[[Any], None],
+    cfg: LedgerDbCfg,
+    stream: Any,
+    replay_goal: Point,
+    replay_goal_is_ebb: bool,
+    db_iface: InitDB[DB, Blk],
+    snap_manager: Any,
+) -> tuple[InitLog, DB]:
+    """Open the newest usable snapshot (else genesis) and replay the ImmutableDB to its tip.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.initialize`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:532-658).
+    """
+    raise NotImplementedError("plan module 6.4 (m7.6.4-ledgerdb-snapshots-replay)")
 
 
 # --- Pruning ---------------------------------------------------------------------------

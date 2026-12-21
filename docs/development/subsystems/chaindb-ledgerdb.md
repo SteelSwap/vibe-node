@@ -38,12 +38,12 @@ flowchart LR
 
 | Haskell module (11.2.4 pins) | Python contract | Main symbols |
 |---|---|---|
-| `Ouroboros.Consensus.Storage.ChainDB.API` (`ChainDB` record, API.hs:179-522) | `vibe.cardano.storage.chain_db.api` | `ChainDB`, `AddBlockPromise`, `AddBlockResult`, `ChainSelectionPromise`, `WithPoint`, `ChainDbError`, `ChainDbFailure`, `add_block`, `trigger_chain_selection` |
+| `Ouroboros.Consensus.Storage.ChainDB.API` (`ChainDB` record, API.hs:179-522) | `vibe.cardano.storage.chain_db.api` | `ChainDB`, `AddBlockPromise`, `AddBlockResult`, `ChainSelectionPromise`, `WithPoint`, `ChainDbError`, `ChainDbFailure`, `add_block`, `get_current_tip`, `get_serialised_block_with_point`, `stream_all`, `trigger_chain_selection` |
 | `…ChainDB.API.Types.InvalidBlockPunishment` | `vibe.cardano.storage.chain_db.api` | `InvalidBlockPunishment`, `Invalidity`, `no_punishment`, `branch` |
-| `…ChainDB.API` (followers) | `vibe.cardano.storage.chain_db.follower` | `Follower`, `ChainType` |
-| `…ChainDB.API` (iterators) | `vibe.cardano.storage.chain_db.iterator` | `Iterator`, `IteratorResult`, `UnknownRange`, `empty_iterator` |
+| `…ChainDB.API` (followers) | `vibe.cardano.storage.chain_db.follower` | `Follower`, `ChainType`, `traverse_follower` |
+| `…ChainDB.API` (iterators) | `vibe.cardano.storage.chain_db.iterator` | `Iterator`, `IteratorResult`, `UnknownRange`, `empty_iterator`, `traverse_iterator` |
 | `Ouroboros.Consensus.Fragment.Diff` | `vibe.cardano.storage.chain_db.chain_diff` | `ChainDiff`, `diff`, `apply`, `extend`, `truncate` |
-| `Ouroboros.Consensus.Storage.LedgerDB.API`, `.Forker`, `.V2.LedgerSeq`, `.Snapshots` (types) | `vibe.cardano.storage.ledger_db.api` | `LedgerDB`, `Forker`, `ReadOnlyForker`, `Target`, `GetForkerError`, `ValidateResult`, `LedgerTablesHandle`, `StateRef`, `InitDB`, `InitLog`, `DiskSnapshot` |
+| `Ouroboros.Consensus.Storage.LedgerDB.API`, `.Forker`, `.V2.LedgerSeq`, `.Snapshots` (types) | `vibe.cardano.storage.ledger_db.api` | `LedgerDB`, `Forker`, `ReadOnlyForker`, `Target`, `GetForkerError`, `ValidateResult`, `validate`, `LedgerTablesHandle`, `StateRef`, `InitDB`, `InitLog`, `initialize`, `DiskSnapshot` |
 
 Fakes for consumer unit tests: `vibe.cardano.testing.fakes.chain_db.FakeChainDB`
 (one selected chain held in memory) and
@@ -70,7 +70,15 @@ never counts as verified against Haskell.
   (`getPerasWeightSnapshot` … `getTimeResolutionContextHandle`) and LoE are
   NEW capabilities (plan §7.2). `rollback_exceeds_suffix` drops Haskell's
   `PerasWeightSnapshot` argument: it is empty on every 11.2.4 network, so a
-  fragment's weight is its length.
+  fragment's weight is its length. Types the Haskell modules only re-export
+  (`BlockComponent`, `StreamFrom`, `StreamTo`, `SeekBlockError`) belong to the
+  storage contract (m7.2.0); replay and forker trace types come with 6.3 and
+  6.4; the snapshot-converter streaming types are not used by the node.
+- **Helper functions.** The functions the Haskell modules export next to the
+  records (`getCurrentTip`, `streamAll`, `getSerialisedBlockWithPoint`,
+  `validate`, `initialize`, …) are present. Those that need a type from an
+  unmerged contract raise `NotImplementedError` naming the module that fills
+  them in.
 
 ### Consumed types
 
@@ -91,8 +99,11 @@ the owner lands.
 (marker `golden`) reads the vendored Haskell sources and checks, for 22
 records and 20 sum types, that every field and constructor is present with
 the Haskell name and the effect mapping above, that the fakes implement every
-member, and that every `Haskell:` citation in the contracts resolves to the
-cited symbol in the cited line range.
+member, that every name in the export lists of `ChainDB.API`,
+`Fragment.Diff`, `LedgerDB.API` and `LedgerDB.Forker` is in the contracts or
+on a short exclusion list with its reason, and that every `Haskell:`
+citation in the contracts resolves to the cited symbol in the cited line
+range.
 
 ## Implementation modules
 

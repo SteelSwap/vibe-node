@@ -16,6 +16,7 @@ Implementation: plan module 6.5 (``Impl/Iterator.hs``).
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -34,6 +35,7 @@ __all__ = [
     "MissingBlock",
     "UnknownRange",
     "empty_iterator",
+    "traverse_iterator",
 ]
 
 
@@ -107,6 +109,33 @@ def empty_iterator() -> Iterator[Any]:
     Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.emptyIterator`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:829-835).
     """
     return _EmptyIterator()
+
+
+class _TraversedIterator[A, B]:
+    """Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.traverseIterator`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:839-847)."""
+
+    __slots__ = ("_f", "_it")
+
+    def __init__(self, f: Callable[[A], Awaitable[B]], it: Iterator[A]) -> None:
+        self._f = f
+        self._it = it
+
+    async def iterator_next(self) -> IteratorExhausted | IteratorResult[B] | IteratorBlockGCed:
+        res = await self._it.iterator_next()
+        if isinstance(res, IteratorResult):
+            return IteratorResult(await self._f(res.value))
+        return res
+
+    async def iterator_close(self) -> None:
+        await self._it.iterator_close()
+
+
+def traverse_iterator[A, B](f: Callable[[A], Awaitable[B]], it: Iterator[A]) -> Iterator[B]:
+    """Run ``f`` on each component as ``iterator_next`` yields it; closing either closes both.
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.traverseIterator`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:839-847).
+    """
+    return _TraversedIterator(f, it)
 
 
 @dataclass(frozen=True, slots=True)

@@ -343,6 +343,106 @@ def test_sum_constructors_match_haskell():
     assert not problems, "\n".join(problems)
 
 
+# --- Module exports ------------------------------------------------------------
+
+# Haskell exports that have no Python symbol in these contracts, with the reason.
+# Everything else a mirrored Haskell module exports must be defined here.
+_PERAS = "Peras is NEW (plan §7.2)"
+_SYNONYM = "type synonym specialised to ExtLedgerState: Python writes the generic form"
+EXPORT_EXCLUSIONS = {
+    # ChainDB.API
+    **dict.fromkeys(
+        [
+            "AddPerasCertChainSelOutcome",
+            "AddPerasCertPromise",
+            "AddPerasCertResult",
+            "AddPerasVoteResult",
+            "addPerasCertSync",
+            "addPerasVoteSync",
+            "WithBoostedBlockStatus",
+            "forgetBoostedBlockStatus",
+            "PerasVotingViewError",
+            "PerasVotingViewHandle",
+            "isPerasVotingAllowedWithHandle",
+            "PerasCertInclusionViewError",
+            "PerasCertInclusionViewHandle",
+            "needCertWithHandle",
+        ],
+        _PERAS,
+    ),
+    "GetLoEFragment": "Genesis LoE is NEW (plan §7.2)",
+    "LoE": "Genesis LoE is NEW (plan §7.2)",
+    "BlockComponent": "re-export of Storage.Common, owned by m7.2.0",
+    "StreamFrom": "re-export of Storage.Common, owned by m7.2.0",
+    "StreamTo": "re-export of Storage.Common, owned by m7.2.0",
+    "validBounds": "re-export of Storage.Common, owned by m7.2.0",
+    "SeekBlockError": "re-export of ImmutableDB.API, owned by m7.2.0",
+    "IsEBB": "re-export of Ouroboros.Consensus.Block.EBB (consumed block type)",
+    # LedgerDB.API
+    "LedgerDB'": _SYNONYM,
+    "TestInternals'": _SYNONYM,
+    "LedgerDbSerialiseConstraints": "constraint synonym, no runtime value",
+    "CanUpgradeLedgerTables": "class of the V2 in-memory backend, plan module 6.3",
+    "ReplayGoal": "replay tracing, plan module 6.4",
+    "ReplayStart": "replay tracing, plan module 6.4",
+    "TraceReplayEvent": "replay tracing, plan module 6.4",
+    "TraceReplayProgressEvent": "replay tracing, plan module 6.4",
+    "TraceReplayStartEvent": "replay tracing, plan module 6.4",
+    "decorateReplayTracerWithGoal": "replay tracing, plan module 6.4",
+    "decorateReplayTracerWithStart": "replay tracing, plan module 6.4",
+    "StreamingBackend": "snapshot-converter streaming, not used by the node",
+    "Yield": "snapshot-converter streaming, not used by the node",
+    "Sink": "snapshot-converter streaming, not used by the node",
+    "Decoders": "snapshot-converter streaming, not used by the node",
+    # LedgerDB.Forker
+    "Forker'": _SYNONYM,
+    "ReadOnlyForker'": _SYNONYM,
+    "AnnLedgerError'": _SYNONYM,
+    "ForkerKey": "V2 forker bookkeeping, plan module 6.3",
+    "TraceForkerEvent": "forker tracing, plan module 6.3",
+    "TraceForkerEventWithKey": "forker tracing, plan module 6.3",
+    "ForkerWasCommitted": "forker tracing, plan module 6.3",
+    "PushStart": "newtype over RealPoint, flattened into StartedPushingBlockToTheLedgerDb",
+    "PushGoal": "newtype over RealPoint, flattened into StartedPushingBlockToTheLedgerDb",
+    "Pushing": "newtype over RealPoint, flattened into StartedPushingBlockToTheLedgerDb",
+}
+EXPORT_RENAMES = {"LedgerDbCfgF": "LedgerDbCfg"}
+MIRRORED_MODULES = [CHAINDB_API, DIFF, LEDGERDB_API, FORKER]
+
+
+def haskell_exports(rel: str) -> list[str]:
+    """Names in the export list of a Haskell module (``Foo (..)`` → ``Foo``)."""
+    src = _strip_comments(_haskell(rel))
+    m = re.search(r"^module\s+[\w.]+\s*\((.*?)\)\s*where", src, flags=re.S | re.M)
+    assert m, f"no export list in {rel}"
+    names = []
+    for item in _split_top(m.group(1), ","):
+        item = re.sub(r"\(.*\)", "", item).strip()
+        if item and not item.startswith("module "):
+            names.append(item.split(".")[-1] if item[0].isupper() else item.rsplit(".", 1)[-1])
+    return names
+
+
+def test_haskell_exports_are_in_the_contracts():
+    """Every function and type the mirrored Haskell modules export exists, or is excluded."""
+    python = set().union(*(set(m.__all__) for m in CONTRACT_MODULES))
+    problems, exported = [], set()
+    for rel in MIRRORED_MODULES:
+        for name in haskell_exports(rel):
+            exported.add(name)
+            if name in EXPORT_EXCLUSIONS:
+                continue
+            want = EXPORT_RENAMES.get(name, name if name[0].isupper() else snake(name))
+            if want not in python:
+                problems.append(
+                    f"{rel.rsplit('/', 1)[-1]} exports {name}: no {want} in the contracts"
+                )
+    problems += [
+        f"excluded {n} is not exported by Haskell" for n in EXPORT_EXCLUSIONS.keys() - exported
+    ]
+    assert not problems, "\n".join(problems)
+
+
 # --- Citations -----------------------------------------------------------------
 
 CITE = re.compile(
