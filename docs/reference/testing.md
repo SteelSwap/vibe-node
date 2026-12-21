@@ -83,7 +83,6 @@ Do not edit the allowlist by hand to add a file.
 | `slow` | Large data sets, statistical tests | no |
 | `tcp` | Real localhost sockets; excluded by default (`addopts = -m 'not tcp'`) | no |
 | `requires_immutabledb` | Needs a production ImmutableDB on disk | no |
-| `fixture_only` | Legacy Ogmios-fixture tests; removed by m7.0.2 | no |
 
 `--require-oracles` applies to tests carrying the four oracle markers
 (`golden`, `conformance`, `oracle`, `devnet`).
@@ -167,6 +166,58 @@ To point the plugin at another directory, set `VIBE_DIVERGENCE_REGISTRY` or the
 The table below is generated from the registry when the docs are built.
 
 <!-- m7:divergence-registry -->
+
+## Haskell oracle toolbox
+
+The Haskell node decides what is correct, so the test oracle is the Haskell
+node at the release the challenge targets: **cardano-node 11.2.4** (git rev
+`206291115de9`). The toolbox is the image in `infra/haskell-oracle/`: the
+official 11.2.4 linux release tarball (pinned by URL and sha256) on a slim
+base. It holds every release binary: `cardano-node`, `cardano-cli` (11.7.0.0,
+the CLI shipped with 11.2.4), `cardano-testnet`, `db-analyser`,
+`db-synthesizer`, `db-truncater`, `snapshot-converter`, `cardano-submit-api`,
+`cardano-tracer`, `tx-generator`, `bech32`, `kes-agent` and `dmq-node`.
+
+**Get the image.** The build is reproducible, so build it or load a saved copy
+and check the image ID against `infra/haskell-oracle/README.md` (there is no
+registry push):
+
+```bash
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --output type=image,name=vibe-node/haskell-oracle:11.2.4,rewrite-timestamp=true \
+  infra/haskell-oracle
+docker image inspect --format '{{.Id}}' vibe-node/haskell-oracle:11.2.4
+```
+
+**Use it from Python.** `vibe.tools.oracle.toolbox.DockerOracleToolbox`
+implements the `OracleToolbox` contract (`vibe.tools.oracle.types`) by running
+one binary per call with `docker run --rm`. Host paths are bind-mounted for
+the call. `VIBE_ORACLE_IMAGE` overrides the image reference.
+
+| Method | Binary | Haskell answer |
+|--------|--------|----------------|
+| `version(tool)` | `<tool> --version` | release version and git rev |
+| `txid(tx_cbor, era)` | `cardano-cli <era> transaction txid` | tx id from the body's original bytes, or the decoder error |
+| `submit_tx(socket, magic, tx_cbor)` | `cardano-cli <era> transaction submit` | accept, or the ledger's rejection text |
+| `query_tip(socket, magic)` / `query(...)` | `cardano-cli query tip` / `conway query <what>` | N2C query results (JSON) |
+| `ping_tip(host, port, magic)` | `cardano-cli ping --mode tip` | the N2N chain-sync tip (also reaches vibe) |
+| `db_analyser(db, config, ...)` / `store_ledger(...)` | `db-analyser` | analyses, `--store-ledger` snapshots |
+| `synthesize(config, creds, db, slots)` | `db-synthesizer` | a synthetic chain |
+
+In pytest, the `oracle_toolbox` fixture (`tests/conformance/conftest.py`)
+gives a toolbox and skips when docker or the image is missing. Tests that use
+it are marked `oracle`; they never run in CI. Parsers of the binaries' output
+are tested offline on output recorded from the 11.2.4 image
+(`tests/conformance/toolbox/recorded/`).
+
+```bash
+uv run pytest tests/conformance/toolbox -m oracle
+```
+
+The ledger oracle (strict decode, `applyTx`, `applyBlock` and digests over the
+exact 11.2.4 ledger libraries) and the CDDL validator implement the
+`LedgerOracle` and `CddlValidator` contracts in later conformance modules.
+Ogmios is not used: it compared the Haskell node with itself through JSON.
 
 ## Running Subsets
 

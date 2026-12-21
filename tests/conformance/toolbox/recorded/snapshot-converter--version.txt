@@ -1,0 +1,2 @@
+snapshot-converter, part of ouroboros-consensus 5.5.0.0 - linux-aarch64 - ghc-9.6
+git rev unavailable (git info missing at build time)
