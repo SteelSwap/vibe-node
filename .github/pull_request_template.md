@@ -27,7 +27,7 @@
 ## Docs and status
 
 - [ ] Docs pages owned by this system are updated in place (no revision logs): <!-- list -->
-- [ ] `docs/status/m7.<sys>.<k>.toml` added (`state`, `closes`, `pr`, `vnode`, `[[evidence]]`)
+- [ ] `docs/status/m7.<sys>.<k>.toml` added, or updated if an earlier PR of the same module created it (`state`, `closes`, `pr` (a list once the module has several PRs), `vnode`, `[[evidence]]`)
 - [ ] Spec-vs-Haskell gaps found on the way are recorded in `docs/specs/gap-analysis.md` (CLAUDE.md format)
 
 ## Process
