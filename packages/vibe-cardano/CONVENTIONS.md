@@ -138,8 +138,33 @@ oracle case.
 
 ## 7. CI
 
-Each system has its own workflow, `.github/workflows/ci-m7-<sys>.yml`, so the
-shared workflow files are not a conflict hotspot. Each workflow runs on
-changes to its system's paths. Its owner adds lanes (goldens, CDDL, frozen
-vectors) to it. **No workflow starts a devnet.** Devnets run only on the devnet
-host, through the devnet lock (`infra/devnet/devnet-run`, from `m7.0.6`).
+CI is three workflows: `lint`, `tests` and `docs`. **`tests.yml` runs the whole
+pytest suite in one job on every PR and is the only test gate.** Never add a
+job or a workflow:
+
+- Goldens, CDDL checks and frozen Haskell vectors are ordinary pytest tests in
+  that suite, marked `golden`.
+- Nothing that needs a running Haskell node runs in CI: oracle runs, devnets,
+  differentials and soaks run only on the devnet host, through the devnet lock
+  (`infra/devnet/devnet-run`, from `m7.0.6`).
+- The CI budget is about **5 minutes** in total. If the suite outgrows it, speed
+  tests up or delete them.
+- The test count should go down. Each module deletes the obsolete and
+  self-referential tests it replaces; skipped tests are fixed or deleted as
+  their owners touch them.
+
+Per-system separation is by test directory. Run your system locally by path:
+
+| System | Test paths |
+|---|---|
+| m7.0 Conformance | `tests/conformance/`, `tests/integration/devnet/`, `tests/contracts/`, `tests/docs/` |
+| m7.1 Serialization & Crypto | `packages/vibe-cardano/tests/{serialization,crypto}/` |
+| m7.2 Storage & Node Runtime | `packages/vibe-cardano/tests/{storage,node,sync}/` |
+| m7.3 Consensus & HFC | `packages/vibe-cardano/tests/consensus/` |
+| m7.4 Ledger | `packages/vibe-cardano/tests/ledger/` |
+| m7.5 Plutus | `packages/vibe-cardano/tests/plutus/` |
+| m7.6 ChainDB & LedgerDB | `packages/vibe-cardano/tests/storage/` |
+| m7.7 Network (N2N) | `packages/vibe-cardano/tests/network/`, `packages/vibe-core/tests/` |
+| m7.8 N2C, Mempool, Forge & Kernel | `packages/vibe-cardano/tests/{mempool,forge,node}/` |
+
+For example: `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.
