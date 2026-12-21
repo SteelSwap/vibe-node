@@ -1,7 +1,11 @@
-"""Root conftest — auto-detect system crypto libraries."""
+"""Root conftest — auto-detect system crypto libraries, load repo-wide plugins."""
 
 import os
 import sys
+
+# Divergence registry (strict xfails for known Haskell divergences) and the
+# --require-oracles no-silent-skip policy. See docs/reference/testing.md.
+pytest_plugins = ["vibe.tools.conformance.divergences"]
 
 
 def _find_libsecp256k1() -> str | None:

@@ -337,7 +337,10 @@ async def _async_init(config: NodeConfig) -> dict:
     """
     import hashlib
 
-    from vibe.cardano.storage import ChainDB, ImmutableDB, LedgerDB, VolatileDB
+    from vibe.cardano.storage.chaindb import ChainDB
+    from vibe.cardano.storage.immutable import ImmutableDB
+    from vibe.cardano.storage.ledger import LedgerDB
+    from vibe.cardano.storage.volatile import VolatileDB
 
     from .kernel import NodeKernel
 
@@ -875,7 +878,7 @@ def _preimport_modules() -> None:
     import vibe.cardano.crypto.vrf  # noqa: F401
     import vibe.cardano.forge.block  # noqa: F401
     import vibe.cardano.forge.leader  # noqa: F401
-    import vibe.cardano.network.blockfetch  # noqa: F401
+    import vibe.cardano.network.blockfetch.codec  # noqa: F401
     import vibe.cardano.network.blockfetch_protocol  # noqa: F401
     import vibe.cardano.network.chainsync  # noqa: F401
     import vibe.cardano.network.chainsync_protocol  # noqa: F401

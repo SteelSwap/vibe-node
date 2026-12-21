@@ -20,14 +20,25 @@
 #      peer fetches in order. The relay itself peers with the IOG preview nodes.
 #      Remove this restriction once block-fetch re-requests dropped ranges.
 #   4. Memory caps: vibe-node 16g, metrics-capture 512m.
+#   5. VIBE_STRICT_SYNC=false. With strict sync the shared block processor re-raises
+#      any per-block error, its task dies, and nothing restarts it until the chain-sync
+#      peer disconnects. Non-strict logs the error and keeps going.
+#   6. WORKAROUND: shim/sitecustomize.py is mounted at /opt/vibe-shim and put on
+#      PYTHONPATH; it raises the recursion limit to 100,000. Valid preview blocks nest
+#      Plutus Data and tx metadata up to 16,053 levels, and vibe-node's recursive CBOR
+#      decode drops such a block at the default limit, which freezes the tip behind it
+#      (2026-12-21, at #4,661,679). run.sh sets VIBE_SHIM_DIR. Remove once block
+#      decoding is iterative.
 #   Everything else (VIBE_USE_LEGACY_PRAOS_ORACLE, VIBE_PERMISSIVE_VALIDATION,
-#   VIBE_STRICT_SYNC, Mithril path, genesis, ports 30010->3001, restart policy)
+#   Mithril path, genesis, ports 30010->3001, restart policy)
 #   is inherited unchanged from the base file.
 
 services:
   vibe-node:
     environment:
       VIBE_PEERS: "host.docker.internal:3002"
+      VIBE_STRICT_SYNC: "false"
+      PYTHONPATH: /opt/vibe-shim
       # SYNC-ONLY: empty == unset for __main__.py:112 (`if vrf_key and cold_skey`)
       VIBE_VRF_KEY: ""
       VIBE_VRF_VKEY: ""
@@ -43,6 +54,7 @@ services:
       - mithril-snapshot:/mithril:ro
       - preview-genesis:/genesis:ro
       - ./results:/results
+      - ${VIBE_SHIM_DIR:?run this override through run.sh}:/opt/vibe-shim:ro
     mem_limit: 16g
 
   metrics-capture:
