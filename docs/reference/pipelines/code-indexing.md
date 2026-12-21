@@ -24,16 +24,21 @@ After processing all pending tags for a repo, the pipeline restores the submodul
 
 ## Tracked Repositories
 
-| Repo Name | Submodule Path | Tag Pattern | Example Tags |
+| Repo Name | Submodule Path | Tag Pattern | Pinned release (11.2.4 set) |
 |-----------|---------------|-------------|--------------|
-| cardano-node | `vendor/cardano-node` | `^\d+\.\d+\.\d+$` | `8.7.3`, `10.1.4` |
-| cardano-ledger | `vendor/cardano-ledger` | `^cardano-ledger-spec-\|^release/` | `cardano-ledger-spec-2024.04.03` |
-| ouroboros-network | `vendor/ouroboros-network` | `^ouroboros-network-\d` | `ouroboros-network-0.16.0.0` |
-| ouroboros-consensus | `vendor/ouroboros-consensus` | `^ouroboros-consensus-\d` | `ouroboros-consensus-0.21.0.0` |
-| plutus | `vendor/plutus` | `^\d+\.\d+\.\d+\.\d+$` | `1.36.0.0` |
-| formal-ledger-specs | `vendor/formal-ledger-specs` | `^conway-v` | `conway-v1.0` |
+| cardano-node | `vendor/cardano-node` | `^\d+\.\d+\.\d+$` | `11.2.4` |
+| cardano-ledger | `vendor/cardano-ledger` | `^cardano-ledger-spec-\|^release/\|^cardano-ledger-<pkg>-\d\|^cardano-protocol-\d` | `cardano-ledger-conway-1.24.0.2` |
+| ouroboros-network | `vendor/ouroboros-network` | `^ouroboros-network-\d` | `ouroboros-network-2.1.1.0` |
+| ouroboros-consensus | `vendor/ouroboros-consensus` | `^ouroboros-consensus-\d\|^release-ouroboros-consensus` | `release-ouroboros-consensus-5.5.0.0` |
+| plutus | `vendor/plutus` | `^\d+\.\d+\.\d+\.\d+$` | `1.71.0.0` |
+| formal-ledger-specs | `vendor/formal-ledger-specs` | `^conway-v` | `master` @15b60af6 (no release) |
+| cardano-base | `vendor/cardano-base` | `^cardano-crypto-(class\|praos)-\d` | @c42ce806 (crypto-class 2.6.0.1) |
 
-Tag patterns are compiled regex in `src/vibe_node/ingest/config.py`. They filter out pre-release tags, component sub-tags, and other noise that would bloat the index without adding value.
+`vendor/cardano-ledger-protocol` is a second checkout of cardano-ledger at `cardano-protocol-0.2.0.3`, the version the 11.2.4 node uses. It is not indexed separately, because its tags are indexed through `vendor/cardano-ledger`. The pins themselves live in `vendor/pins.toml`; see [Development Workflow](../workflow.md#vendored-haskell-sources-and-version-tracking).
+
+The newest release the index must contain is `release_tag = '11.2.4'` for cardano-node; check it with `SELECT DISTINCT release_tag FROM code_tag_manifest WHERE repo = 'cardano-node'`.
+
+Tag patterns are compiled regex in `packages/vibe-tools/src/vibe/tools/ingest/config.py`. They filter out pre-release tags, component sub-tags, and other noise that would bloat the index without adding value.
 
 ## tree-sitter-haskell Parsing
 

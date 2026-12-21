@@ -12,6 +12,7 @@ GITHUB_REPOS = [
     "IntersectMBO/ouroboros-consensus",
     "IntersectMBO/plutus",
     "IntersectMBO/formal-ledger-specifications",
+    "IntersectMBO/cardano-base",
     "cardano-foundation/CIPs",
 ]
 
@@ -24,7 +25,11 @@ CODE_REPOS: dict[str, str] = {
     "ouroboros-consensus": "vendor/ouroboros-consensus",
     "plutus": "vendor/plutus",
     "formal-ledger-specs": "vendor/formal-ledger-specs",
+    "cardano-base": "vendor/cardano-base",
 }
+# vendor/cardano-ledger-protocol is a second checkout of cardano-ledger at the
+# cardano-protocol release the node uses (vendor/pins.toml). It is not indexed
+# separately: its tags are indexed through vendor/cardano-ledger.
 
 # Regex patterns for filtering release tags per repo.
 # Only tags matching the pattern are processed — keeps out
@@ -41,6 +46,7 @@ TAG_PATTERNS: dict[str, re.Pattern[str]] = {
         r"^cardano-ledger-spec-"
         r"|^release/"
         r"|^cardano-ledger-(conway|babbage|alonzo|shelley|allegra|mary|core|binary|api)-\d"
+        r"|^cardano-protocol-\d"
     ),
     # ouroboros-network: only the main ouroboros-network package tags
     "ouroboros-network": re.compile(r"^ouroboros-network-\d"),
@@ -50,6 +56,8 @@ TAG_PATTERNS: dict[str, re.Pattern[str]] = {
     "plutus": re.compile(r"^\d+\.\d+\.\d+\.\d+$"),
     # formal-ledger-specs: conway versions
     "formal-ledger-specs": re.compile(r"^conway-v"),
+    # cardano-base: crypto package releases (VRF/KES/DSIGN/BLS)
+    "cardano-base": re.compile(r"^cardano-crypto-(class|praos)-\d"),
 }
 
 # Maximum number of tags to index per repo.
@@ -63,4 +71,5 @@ MAX_TAGS_PER_REPO: dict[str, int | None] = {
     "ouroboros-consensus": 15,  # was 6 tags, need modern consensus
     "plutus": 10,  # well-indexed (67 tags), just keep recent
     "formal-ledger-specs": None,  # only 3 tags total
+    "cardano-base": 10,
 }
