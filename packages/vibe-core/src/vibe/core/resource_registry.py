@@ -24,7 +24,8 @@ Haskell sources:
 (one per network thread), so the registry also links asyncio tasks
 (:meth:`ResourceRegistry.fork_linked_task`), with the same semantics: the
 task's exception is re-raised in the registry's owner. This is the only
-member without a Haskell counterpart.
+member without a Haskell counterpart; the deviation is recorded in
+``docs/specs/gaps/block_production.md`` (approved 2026-12-21).
 
 **STM readers.** A :class:`Watcher`'s ``w_reader`` is an STM action; in vibe it
 is a function of a ``vibe.core.stm.Transaction`` (typed ``Any`` because a
