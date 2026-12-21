@@ -111,6 +111,9 @@ ENUMS = [
 ]
 
 _CITATION = re.compile(r"\(?(vendor/cardano-ledger/[\w/.\-]+\.hs):(\d+)-(\d+)")
+_LEIOS_CITATION = re.compile(
+    r"vendor/cardano-base-leios/cardano-crypto-leios/src/Cardano/Crypto/Leios\.hs:(\d+)(?:-(\d+))?"
+)
 
 
 def _ledger(rel: str) -> Path:
@@ -282,7 +285,15 @@ def _union_members() -> set[type]:
 @pytest.mark.parametrize(("module", "cls"), RECORDS, ids=[c.__name__ for _, c in RECORDS])
 def test_record_matches_haskell(module: str, cls: type) -> None:
     if cls.__name__ in LEIOS_RECORDS:
-        _, text = _constructor(_leios_source(), CTOR_OVERRIDES.get(cls.__name__, cls.__name__))
+        cite = _LEIOS_CITATION.search(cls.__doc__ or "")
+        assert cite is not None, f"{cls.__name__} does not cite vendor/cardano-base-leios"
+        lo, hi = int(cite.group(1)), int(cite.group(2) or cite.group(1))
+        line_no, text = _constructor(
+            _leios_source(), CTOR_OVERRIDES.get(cls.__name__, cls.__name__)
+        )
+        assert lo <= line_no <= hi, (
+            f"{cls.__name__} declared at Leios.hs:{line_no}, cited {lo}-{hi}"
+        )
         hs_fields = _record_fields(text)
         assert hs_fields is not None, text
         assert [f.name for f in dataclasses.fields(cls)] == [snake(f) for f in hs_fields]
