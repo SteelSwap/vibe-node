@@ -9,11 +9,12 @@ This is a vibe-coded Cardano node. Every commit tells the story of how AI-assist
 git clone --recursive https://github.com/SteelSwap/vibe-node.git
 cd vibe-node
 
-# Install dependencies (requires Python 3.14+)
+# Install dependencies (requires Python 3.14+, a C/C++ compiler, make and
+# autotools); this also builds libsodium and the _sodium crypto extension
 uv sync --dev
 
-# Build VRF native extension
-uv run python -m vibe.cardano.crypto.vrf_native
+# Check the native crypto extension loads (FORCE=1 rebuilds it)
+./scripts/build-sodium.sh
 
 # Install pre-commit hooks
 uv run pre-commit install

@@ -107,13 +107,14 @@ python scripts/analyze-sync-results.py \
 ## Quick Start
 
 ```bash
-# Clone with submodules (needed for VRF)
+# Clone with submodules (vendor/libsodium-iog is the libsodium cardano-node pins)
 git clone --recurse-submodules https://github.com/SteelSwap/vibe-node.git
 cd vibe-node
-uv sync
 
-# Build VRF native extension (requires cmake + autotools)
-cd packages/vibe-cardano && cmake -B build && cmake --build build && cd ../..
+# Install; this also compiles libsodium and the mandatory _sodium extension
+# (Ed25519, KES leaves, VRF). Needs a C/C++ compiler, make and autotools.
+uv sync
+./scripts/build-sodium.sh   # checks the extension loads (rebuilds if it does not)
 
 # Run the full test suite (~4,000+ tests)
 uv run pytest

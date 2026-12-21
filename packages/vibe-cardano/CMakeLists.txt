@@ -1,46 +1,52 @@
-# CMakeLists.txt — Build the _vrf_native pybind11 extension for vibe-cardano.
+# CMakeLists.txt — the mandatory _sodium extension of vibe-cardano.
 #
-# This builds two things:
-#   1. The IOG libsodium fork from vendor/libsodium-iog/ (static library)
-#   2. The _vrf_native Python extension module linking against it
+# Builds:
+#   1. libsodium from vendor/libsodium-iog (static), pinned to the commit
+#      cardano-node 11.2.4 pins (input-output-hk/libsodium @ dbb48cce);
+#   2. the _sodium pybind11 module (Ed25519 DSIGN + Praos VRF) linked against it.
 #
-# Usage with scikit-build-core (recommended):
-#   pip install . -v
+# scikit-build-core runs this from `uv sync` (packages/vibe-cardano/pyproject.toml
+# sets it as the build backend), so there is no separate build step: an install
+# without the extension cannot happen. scripts/build-sodium.sh forces a rebuild.
 #
-# Usage standalone (for development):
-#   cmake -B build -DCMAKE_BUILD_TYPE=Release
-#   cmake --build build
-#   cp build/_vrf_native*.so src/vibe/cardano/crypto/
-#
-# Prerequisites:
-#   - pybind11 (pip install pybind11)
-#   - autotools (autoconf, automake, libtool) for libsodium build
-#   - C/C++ compiler with C++17 support
+# Prerequisites: a C/C++17 compiler and make (libsodium's `configure` is
+# committed in the submodule, so autotools are not needed). pybind11 and cmake
+# come from the build requirements.
 
 cmake_minimum_required(VERSION 3.18)
-project(vibe_cardano_vrf LANGUAGES C CXX)
+project(vibe_cardano_sodium LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# ---------------------------------------------------------------------------
-# Paths
-# ---------------------------------------------------------------------------
-
-# The IOG libsodium fork lives in vendor/ at the repo root.
-# When building via scikit-build-core, CMAKE_SOURCE_DIR is packages/vibe-cardano/
-# so we navigate up to the repo root.
-set(REPO_ROOT "${CMAKE_SOURCE_DIR}/../..")
-get_filename_component(REPO_ROOT "${REPO_ROOT}" ABSOLUTE)
+# CMAKE_SOURCE_DIR is packages/vibe-cardano; the submodule lives at the repo root.
+get_filename_component(REPO_ROOT "${CMAKE_SOURCE_DIR}/../.." ABSOLUTE)
 set(LIBSODIUM_SRC "${REPO_ROOT}/vendor/libsodium-iog")
 set(LIBSODIUM_PREFIX "${CMAKE_BINARY_DIR}/libsodium-install")
 
+# Without the submodule the package is installed without _sodium. That is only
+# useful for jobs that never run crypto (the docs build): there is no fallback,
+# every dsign/kes/vrf call then raises ImportError with this same instruction,
+# and scripts/build-sodium.sh (CI, Docker) fails unless _sodium imports.
+if(NOT EXISTS "${LIBSODIUM_SRC}/configure")
+    message(WARNING
+        "vendor/libsodium-iog is not checked out: building WITHOUT the mandatory _sodium "
+        "extension; crypto will not work. Run: git submodule update --init vendor/libsodium-iog "
+        "&& ./scripts/build-sodium.sh")
+    return()
+endif()
+
 # ---------------------------------------------------------------------------
-# Build libsodium from source (static, with VRF support)
+# libsodium (static, IOG fork with crypto_vrf_ietfdraft03_*)
 # ---------------------------------------------------------------------------
 
 include(ExternalProject)
+include(ProcessorCount)
+ProcessorCount(NPROC)
+if(NPROC EQUAL 0)
+    set(NPROC 4)
+endif()
 
 ExternalProject_Add(
     libsodium_iog
@@ -52,48 +58,31 @@ ExternalProject_Add(
         "--enable-static"
         "--with-pic"
         "--disable-dependency-tracking"
-    BUILD_COMMAND make -j4
+    BUILD_COMMAND make -j${NPROC}
     INSTALL_COMMAND make install
     BUILD_IN_SOURCE 0
     BUILD_BYPRODUCTS "${LIBSODIUM_PREFIX}/lib/libsodium.a"
 )
 
-# Create an imported target for the static libsodium.
-# Note: We use IMPORTED_LOCATION but NOT INTERFACE_INCLUDE_DIRECTORIES
-# because CMake validates that path at configure time (before ExternalProject
-# has built libsodium). Instead we pass the include dir via
-# target_include_directories on the consuming target.
+# Imported target for the static library. The include directory is passed on
+# the consumer instead of INTERFACE_INCLUDE_DIRECTORIES, because CMake checks
+# that path at configure time, before ExternalProject has installed it.
 add_library(sodium STATIC IMPORTED)
 set_target_properties(sodium PROPERTIES
     IMPORTED_LOCATION "${LIBSODIUM_PREFIX}/lib/libsodium.a"
 )
 add_dependencies(sodium libsodium_iog)
-
-# Ensure the include directory exists so CMake doesn't complain.
 file(MAKE_DIRECTORY "${LIBSODIUM_PREFIX}/include")
 
 # ---------------------------------------------------------------------------
-# Find pybind11
+# The _sodium extension
 # ---------------------------------------------------------------------------
 
 find_package(pybind11 CONFIG REQUIRED)
 
-# ---------------------------------------------------------------------------
-# Build the _vrf_native extension module
-# ---------------------------------------------------------------------------
+pybind11_add_module(_sodium src/vibe/cardano/crypto/_sodium.cpp)
+target_link_libraries(_sodium PRIVATE sodium)
+target_include_directories(_sodium PRIVATE "${LIBSODIUM_PREFIX}/include")
+add_dependencies(_sodium libsodium_iog)
 
-pybind11_add_module(_vrf_native
-    src/vibe/cardano/crypto/_vrf_native.cpp
-)
-
-target_link_libraries(_vrf_native PRIVATE sodium)
-target_include_directories(_vrf_native PRIVATE
-    "${LIBSODIUM_PREFIX}/include"
-)
-add_dependencies(_vrf_native libsodium_iog)
-
-# scikit-build-core handles installation. For standalone builds,
-# the .so lands in the build directory — copy it manually.
-install(TARGETS _vrf_native
-    LIBRARY DESTINATION vibe/cardano/crypto
-)
+install(TARGETS _sodium LIBRARY DESTINATION vibe/cardano/crypto)
