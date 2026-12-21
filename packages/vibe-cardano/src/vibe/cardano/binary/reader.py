@@ -20,10 +20,19 @@ in-memory ``bytes`` buffer with byte offsets:
 The reader never recurses (LIVE-9: the preview chain carries values nested
 thousands deep that the Haskell node accepts).
 
-cborg is a Hackage dependency of cardano-ledger-binary and is not vendored;
-its behaviour here is cited through the ledger-binary wrappers and recorded
-in ``docs/specs/gaps/serialization.md`` where the oracle still has to confirm
-it (bignum canonicity, half-float NaN payloads).
+cborg is a Hackage dependency of cardano-ledger-binary and is not vendored.
+The 11.2.4 build plan resolves it to cborg-0.2.10.0 (cardano-ledger-binary
+needs ``>=0.2.10``, cardano-node ``^>=0.2.4``, and the Hackage index-state
+predates 0.3.0.0). Behaviour that the ledger-binary wrappers do not show is
+cited from that release's ``src/Codec/CBOR/Read.hs``: the token-type table
+(``decodeTokenTypeTable``, Read.hs:1461-1501), ``tryConsumeInteger`` and
+``readBigUInt``/``readBigNInt`` (Read.hs:1758-1849, 2667-2703; the
+non-canonical ``ConsumeInteger`` never checks ``isBigIntRepCanonical``,
+Read.hs:1030-1037), ``tryConsumeBytes`` (definite only, Read.hs:1853-1885),
+``tryConsumeDouble`` (Read.hs:2412-2418) and ``tryConsumeSimple``
+(``0xf8`` takes any byte, Read.hs:2429-2458). The 11.2.4 decode oracle is
+still to confirm the rows that depend on these (the ``oracle_pending``
+corpus rows in ``tests/binary/primitive_corpus.py``).
 """
 
 from __future__ import annotations

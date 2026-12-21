@@ -8,6 +8,9 @@ libraries, at module level or lazily inside a function, fails this guard.
 
 ``GUARDED`` lists the rebuilt modules. Each later module that rebuilds a file
 adds it here in its own PR (for example ``crypto/kes.py`` when module 1.2 lands).
+
+The guard lives with the package it guards (repo-root ``tests/`` only takes
+the prefixes the m7.0.3 layout guard allows).
 """
 
 from __future__ import annotations
@@ -17,9 +20,9 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.serialization, pytest.mark.unit]
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 VC = ROOT / "packages/vibe-cardano/src/vibe/cardano"
 
 FORBIDDEN = ("cbor2", "cbor2pure", "pycardano", "nacl", "cryptography")
