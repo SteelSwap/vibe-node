@@ -1,5 +1,6 @@
 module = "m7.5.2"
 vnode = "VNODE-448"
+pr = 182
 state = "verified"
 closes = ["PLU-7"]
 summary = "PlutusCore.Data CBOR codec (encodeData/decodeData, serialiseData, memoryUsage), iterative at any depth; byte-for-byte with Haskell on DataStability.hs, the cardano-ledger tx and translation goldens (about 6,900 values) and 106 uplc 1.71 oracle boundary cases. PLU-M3 closes when serialization 1.6 decodes datums and redeemers with it."
