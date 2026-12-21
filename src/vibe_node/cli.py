@@ -110,11 +110,6 @@ def serve(
     cold_skey: str = typer.Option(
         None, envvar="VIBE_COLD_SKEY", help="Path to cold signing key file."
     ),
-    permissive_validation: bool = typer.Option(
-        False,
-        envvar="VIBE_PERMISSIVE_VALIDATION",
-        help="Log validation errors but still store blocks.",
-    ),
     mithril_snapshot: str = typer.Option(
         None,
         envvar="VIBE_MITHRIL_SNAPSHOT",
@@ -214,7 +209,6 @@ def serve(
         db_path=Path(db_path),
         genesis_hash=genesis_hash,
         protocol_params=protocol_params,
-        permissive_validation=permissive_validation,
         slots_per_kes_period=slots_per_kes_period,
         initial_pool_stakes=initial_pool_stakes,
         mithril_snapshot_path=Path(mithril_snapshot) if mithril_snapshot else None,

@@ -296,6 +296,34 @@ Full ledger validation of all transactions in the block:
    - Governance (Conway)
 4. **State transitions** — apply all valid transactions to produce new ledger state
 
+**Haskell source:** `Cardano.Ledger.Shelley.API.Validation.applyBlockEither`
+(BBODY), called from ChainSel through `tickThenApply`.
+
+!!! warning "vibe-node today: no ledger validation runs"
+    vibe-node does not apply BBODY or any other ledger rule to received blocks
+    or to mempool transactions yet. The old `hfc.validate_block` hook never
+    rejected anything in a real configuration (it returned "no errors"
+    whenever the protocol parameters were missing or an untyped dictionary,
+    which they always were), so m7.4.1 deleted it together with the
+    `--permissive-validation` flag and `VIBE_PERMISSIVE_VALIDATION`; acceptance
+    behaviour did not change.
+
+    The ledger is being rebuilt as a port of cardano-ledger: the STS framework
+    and base types (m7.4.1), the Conway rules (m7.4.2-m7.4.24), and the
+    Shelley-based ledger glue (m7.4.25). Rules switch on only at the
+    validation cutover (m7.6.9, checkpoint C2 in the
+    [rework plan](../../development/rework-plan.md)); no partial rule set is
+    ever enabled before then, so the node never rejects a block Haskell
+    accepts because of a half-built ledger.
+
+```mermaid
+flowchart LR
+    A["fetched block"] --> B["decode body"]
+    B --> C["ChainDB.add_block"]
+    C --> D["ledger apply (state only, no rules)"]
+    B -. "m7.6.9 cutover" .-> E["tick → header → applyBlockEither (BBODY)"]
+```
+
 ---
 
 ## 6. Chain Selection

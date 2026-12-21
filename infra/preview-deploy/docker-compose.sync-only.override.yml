@@ -20,8 +20,7 @@
 #      peer fetches in order. The relay itself peers with the IOG preview nodes.
 #      Remove this restriction once block-fetch re-requests dropped ranges.
 #   4. Memory caps: vibe-node 16g, metrics-capture 512m.
-#   Everything else (VIBE_USE_LEGACY_PRAOS_ORACLE, VIBE_PERMISSIVE_VALIDATION,
-#   VIBE_STRICT_SYNC, Mithril path, genesis, ports 30010->3001, restart policy)
+#   Everything else (VIBE_USE_LEGACY_PRAOS_ORACLE, VIBE_STRICT_SYNC, Mithril path, genesis, ports 30010->3001, restart policy)
 #   is inherited unchanged from the base file.
 
 services:

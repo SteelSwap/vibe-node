@@ -43,7 +43,6 @@ from .header_validation import (
 )
 from .hfc import (
     Era,
-    EraValidationError,
     HardForkConfig,
     HFCState,
     PastHorizonError,
@@ -55,7 +54,6 @@ from .hfc import (
     slot_to_epoch_hfc,
     translate_ledger_state,
     translate_through_eras,
-    validate_block,
 )
 from .praos import (
     ActiveSlotCoeff,
@@ -96,7 +94,6 @@ __all__ = [
     "leader_check",
     # Hard Fork Combinator
     "Era",
-    "EraValidationError",
     "HardForkConfig",
     "HFCState",
     "PastHorizonError",
@@ -108,5 +105,4 @@ __all__ = [
     "slot_to_epoch_hfc",
     "translate_ledger_state",
     "translate_through_eras",
-    "validate_block",
 ]

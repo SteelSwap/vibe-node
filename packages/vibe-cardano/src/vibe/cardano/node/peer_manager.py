@@ -1151,7 +1151,6 @@ class PeerManager:
 
         import cbor2pure as cbor2
 
-        from vibe.cardano.consensus.hfc import validate_block
         from vibe.cardano.serialization.block import (
             Era,
             decode_block_header_from_array,
@@ -1230,32 +1229,9 @@ class PeerManager:
                     if has_txs
                     else None
                 )
-                if body and body.transactions:
-                    errors = validate_block(
-                        era=era,
-                        block=body.transactions,
-                        ledger_state=(chain_db.ledger_db if chain_db else None),
-                        protocol_params=self._config.protocol_params,
-                        current_slot=slot,
-                    )
-                    if errors:
-                        if self._config.permissive_validation:
-                            logger.warning(
-                                "Block #%d slot=%d has %d validation errors (permissive): %s",
-                                block_number,
-                                slot,
-                                len(errors),
-                                errors[:3],
-                            )
-                        else:
-                            logger.warning(
-                                "REJECTING block #%d slot=%d: %d errors: %s",
-                                block_number,
-                                slot,
-                                len(errors),
-                                errors[:3],
-                            )
-                            continue
+                # No ledger validation runs here until the validation cutover
+                # (rework plan §4.4, m7.6.9): Haskell applies the ledger rules
+                # inside ChainSel, not in the fetch loop.
 
                 # Store in ChainDB FIRST so apply_adopted_block sees
                 # rollback_depth from the chain selection result (VNODE-416

@@ -36,7 +36,6 @@ def main() -> None:
     db_path = os.environ.get("VIBE_DATA_DIR", "./db")
     socket_path = os.environ.get("VIBE_SOCKET_PATH")
     peers_str = os.environ.get("VIBE_PEERS", "")
-    permissive = os.environ.get("VIBE_PERMISSIVE_VALIDATION", "").lower() in ("1", "true", "yes")
     # VNODE-416 nonce-drift fix: wire VIBE_MITHRIL_SNAPSHOT_PATH through
     # to NodeConfig so run.py can fire bootstrap_praos_nonce. Previously
     # this env var was read by docker compose but never threaded into
@@ -157,7 +156,6 @@ def main() -> None:
         db_path=Path(db_path),
         genesis_hash=genesis_hash,
         protocol_params=protocol_params,
-        permissive_validation=permissive,
         slots_per_kes_period=slots_per_kes_period,
         initial_pool_stakes=initial_pool_stakes,
         mithril_snapshot_path=Path(mithril_snapshot_path) if mithril_snapshot_path else None,
