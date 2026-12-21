@@ -1,0 +1,10 @@
+{
+    "block": 57,
+    "epoch": 2,
+    "era": "Dijkstra",
+    "hash": "fbf36359647f513a5ec2cc38015e4d6636efa47c93a48c28dee7fe1358282b49",
+    "slot": 1096,
+    "slotInEpoch": 96,
+    "slotsToEpochEnd": 404,
+    "syncProgress": "100.00"
+}

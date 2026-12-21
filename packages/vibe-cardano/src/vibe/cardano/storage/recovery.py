@@ -46,7 +46,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.ipc as ipc
 
-from vibe.cardano.storage import BlockDiff, LedgerDB
+from vibe.cardano.storage.ledger import BlockDiff, LedgerDB
 
 __all__ = [
     "recover",

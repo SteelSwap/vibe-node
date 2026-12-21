@@ -13,6 +13,49 @@ ChainDB
 └── Followers      — per-client chain-sync state machines
 ```
 
+## ChainDB/LedgerDB API
+
+The contracts copied from the Haskell records (`Ouroboros.Consensus.Storage.ChainDB.API`
+and `Ouroboros.Consensus.Storage.LedgerDB.API`, ouroboros-consensus 5.5.0.0). Other
+systems code against these; the implementations land in M7 rework modules 6.2–6.9.
+See [ChainDB and LedgerDB](../../../development/subsystems/chaindb-ledgerdb.md) for the
+Haskell-to-Python mapping.
+
+### ChainDB API
+
+::: vibe.cardano.storage.chain_db.api
+    options:
+      show_source: false
+      members_order: source
+
+### Follower
+
+::: vibe.cardano.storage.chain_db.follower
+    options:
+      show_source: false
+      members_order: source
+
+### Iterator
+
+::: vibe.cardano.storage.chain_db.iterator
+    options:
+      show_source: false
+      members_order: source
+
+### ChainDiff
+
+::: vibe.cardano.storage.chain_db.chain_diff
+    options:
+      show_source: false
+      members_order: source
+
+### LedgerDB API
+
+::: vibe.cardano.storage.ledger_db.api
+    options:
+      show_source: false
+      members_order: source
+
 ## Modules
 
 ### ChainDB

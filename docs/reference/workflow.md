@@ -34,9 +34,9 @@ def verify_vrf_output(vrf_proof: bytes, slot: int, ...) -> bool:
 
 ### Step 3: Test Against the Haskell Node
 
-The Haskell node is the oracle of truth. Use the Docker Compose stack:
+The Haskell node is the oracle of truth. Use the pinned 11.2.4 tools:
 
-- **Ogmios** — Query chain state, submit transactions, compare block validation
+- **Haskell oracle toolbox** — the 11.2.4 release binaries (`cardano-cli`, `db-analyser`, ...) for tx ids, queries, submissions and ledger snapshots ([testing guide](testing.md#haskell-oracle-toolbox))
 - **cardano-node** — Direct socket communication for miniprotocol testing
 - **Conformance tests** — Compare our output against the Haskell node's for the same inputs
 
@@ -58,7 +58,7 @@ Section 4.2. Uses libsodium bindings for VRF proof verification.
 
 Prompt: Implement VRF verification for the Praos slot leader
 election, following the Shelley formal spec Section 4.2. Test
-against the Haskell node's VRF validation via Ogmios.
+against the Haskell node's VRF validation (11.2.4 oracle).
 
 Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>
 ```
