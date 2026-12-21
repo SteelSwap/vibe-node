@@ -6,4 +6,4 @@ summary = "Network contracts at their final paths: Point, Tip, ChainHash, ChainU
 
 [[evidence]]
 label = "Field/constructor/export checks against the vendored Haskell sources"
-url = "https://github.com/SteelSwap/vibe-node/blob/m7.7.0-contracts/packages/vibe-cardano/tests/network/test_network_contracts.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_network_contracts.py"

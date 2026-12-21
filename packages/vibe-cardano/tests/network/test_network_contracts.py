@@ -8,13 +8,17 @@ export by export:
 * every record field of ``BlockFetchConsensusInterface``, ``ChainComparison``,
   ``WithFingerprint``, ``MempoolSnapshot``, ``TxSubmissionMempoolReader``,
   ``TxSubmissionMempoolWriter``, ``MiniProtocolLimits``, ``MiniProtocolInfo``,
-  ``ProtocolSizeLimits``, ``ProtocolTimeLimits`` and ``HeaderFields`` has a
-  Python member of the same (snake_case) name, in the same order;
+  ``ProtocolSizeLimits``, ``ProtocolTimeLimits``, ``ProtocolTimeLimitsWithRnd``
+  and ``HeaderFields`` has a Python member of the same (snake_case) name, in
+  the same order;
 * every constructor of the sum types has its Python counterpart;
-* every export of ``Ouroboros.Network.Block`` and
-  ``Ouroboros.Network.AnchoredFragment`` is either present or excluded here
-  with a reason, so a Haskell bump that adds one fails this test;
-* the limit constants and the ``MaxSlotNo`` ordering equal Haskell's.
+* every export of ``Ouroboros.Network.Block``,
+  ``Ouroboros.Network.AnchoredFragment``,
+  ``Ouroboros.Network.BlockFetch.ConsensusInterface`` and
+  ``Ouroboros.Network.TxSubmission.Mempool.Reader`` is either present or
+  excluded here with a reason, so a Haskell bump that adds one fails this test;
+* the limit constants, the ``MaxSlotNo`` ordering and ``mapMempoolSnapshot``
+  equal Haskell's.
 
 A missing ``vendor/ouroboros-network`` checkout is an error, not a skip
 (``git submodule update --init vendor/ouroboros-network``).
@@ -162,6 +166,7 @@ def test_record_fields_match_haskell(hs: Path, name: str, py: type, prefix: str)
     [
         (MUX_TYPES_HS, "MiniProtocolLimits", mux.MiniProtocolLimits),
         (LIMITS_HS, "ProtocolTimeLimits", mux.ProtocolTimeLimits),
+        (LIMITS_HS, "ProtocolTimeLimitsWithRnd", mux.ProtocolTimeLimitsWithRnd),
     ],
 )
 def test_newtype_record_fields_match_haskell(hs: Path, name: str, py: type):
@@ -366,6 +371,25 @@ AF_EXCLUDED = {
 }
 
 
+CI_EXPORTS = {
+    "PraosFetchMode": "PraosFetchMode",
+    "FetchMode": "FetchMode",
+    "BlockFetchConsensusInterface": "BlockFetchConsensusInterface",
+    "ChainSelStarvation": "ChainSelStarvation",
+    "ChainComparison": "ChainComparison",
+    "WithFingerprint": "WithFingerprint",
+    "Fingerprint": "Fingerprint",
+    "initialWithFingerprint": "initial_with_fingerprint",
+}
+
+READER_EXPORTS = {
+    "TxSubmissionMempoolReader": "TxSubmissionMempoolReader",
+    "MempoolSnapshot": "MempoolSnapshot",
+    "mapMempoolSnapshot": "map_mempool_snapshot",
+    "mapTxSubmissionMempoolReader": "map_tx_submission_mempool_reader",
+}
+
+
 def _resolve(module: object, dotted: str) -> object:
     obj = module
     for part in dotted.split("."):
@@ -378,6 +402,8 @@ def _resolve(module: object, dotted: str) -> object:
     [
         pytest.param(BLOCK_HS, block, BLOCK_EXPORTS, BLOCK_EXCLUDED, id="Block"),
         pytest.param(AF_HS, af, AF_EXPORTS, AF_EXCLUDED, id="AnchoredFragment"),
+        pytest.param(CI_HS, ci, CI_EXPORTS, {}, id="ConsensusInterface"),
+        pytest.param(READER_HS, mempool, READER_EXPORTS, {}, id="Mempool.Reader"),
     ],
 )
 def test_every_haskell_export_is_ported_or_excluded(hs, module, exports, excluded):
@@ -457,6 +483,37 @@ def test_chain_hash_ordering_is_derived():
         r"deriving instance StandardHash block => Ord\s+\(ChainHash block\)", _source(BLOCK_HS)
     )
     assert block.GENESIS_HASH < block.BlockHash(b"\x00") < block.BlockHash(b"\x01")
+
+
+def test_map_mempool_snapshot_replaces_only_lookup_tx():
+    """``mapMempoolSnapshot`` overrides ``mempoolLookupTx`` alone (Reader.hs:60-67)."""
+    src = _source(READER_HS)
+    body = src[src.index("mapMempoolSnapshot f snap") :]
+    overridden = re.findall(r"^\s*(\w+)\s*=", body[body.index("{") + 1 : body.index("}")], re.M)
+    assert overridden == ["mempoolLookupTx"]
+
+    class Snap:
+        def mempool_tx_ids_after(self, idx: int) -> list[tuple[str, int, int]]:
+            return [("t1", 1, 10)] if idx < 1 else []
+
+        def mempool_lookup_tx(self, idx: int) -> bytes | None:
+            return b"tx1" if idx == 1 else None
+
+        def mempool_has_tx(self, tx_id: str) -> bool:
+            return tx_id == "t1"
+
+    class Reader:
+        mempool_zero_idx = 0
+
+        def mempool_get_snapshot(self) -> Snap:
+            return Snap()
+
+    rdr = mempool.map_tx_submission_mempool_reader(len, Reader())
+    assert rdr.mempool_zero_idx == 0
+    snap = rdr.mempool_get_snapshot()
+    assert snap.mempool_tx_ids_after(0) == [("t1", 1, 10)]
+    assert snap.mempool_lookup_tx(1) == 3 and snap.mempool_lookup_tx(2) is None
+    assert snap.mempool_has_tx("t1") and not snap.mempool_has_tx("t2")
 
 
 def test_point_and_tip_are_defined_once():

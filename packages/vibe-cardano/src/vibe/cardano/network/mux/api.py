@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import random
 from collections.abc import Awaitable, Callable
 from typing import NewType, Protocol, TypeVar
 
@@ -49,6 +50,7 @@ __all__ = [
     "ProtocolRunner",
     "ProtocolSizeLimits",
     "ProtocolTimeLimits",
+    "ProtocolTimeLimitsWithRnd",
     "StartOnDemandOrEagerly",
 ]
 
@@ -259,6 +261,26 @@ class ProtocolTimeLimits(Protocol[St_contra]):
         ...
 
 
+class ProtocolTimeLimitsWithRnd(Protocol[St_contra]):
+    """Per-state time limit drawn with a pseudorandom generator.
+
+    N2N chain-sync uses this form: in ``StNext StMustReply`` an untrusted
+    peer's timeout is drawn uniformly from 135-269 s
+    (``Cardano.Network.Protocol.ChainSync.Codec.TimeLimits.timeLimitsChainSync``,
+    vendor/ouroboros-network/cardano-diffusion/protocols/lib/Cardano/Network/Protocol/ChainSync/Codec/TimeLimits.hs).
+    The generator is threaded through: the call returns the limit and the
+    next generator state.
+
+    Haskell: ``Ouroboros.Network.Protocol.Limits.ProtocolTimeLimitsWithRnd`` (Limits.hs:37-40).
+    """
+
+    def time_limit_for_state_with_rnd(
+        self, state: St_contra, rnd: random.Random
+    ) -> tuple[float | None, random.Random]:
+        """``timeLimitForStateWithRnd``: the limit in seconds and the next generator."""
+        ...
+
+
 class ProtocolLimitFailure(Exception):
     """A peer broke a size or time limit; the connection is torn down.
 
@@ -306,7 +328,11 @@ class ProtocolRunner(Protocol[St, Msg]):
 
     Haskell: ``Ouroboros.Network.Driver.Limits.mkDriverWithLimits``
     (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/Driver/Limits.hs:72-141),
-    ``runPeerWithLimits`` (:400-425) and ``runPipelinedPeerWithLimits`` (:497-522).
+    ``runPeerWithLimits`` (:400-425) and ``runPipelinedPeerWithLimits`` (:497-522);
+    with :class:`ProtocolTimeLimitsWithRnd` (N2N chain-sync),
+    ``mkDriverWithLimitsRnd`` (:183-255), ``runPeerWithLimitsRnd`` (:460-487) and
+    ``runPipelinedPeerWithLimitsRnd`` (:555-581). A missing time limit
+    (``None``) never times out.
     """
 
     @property

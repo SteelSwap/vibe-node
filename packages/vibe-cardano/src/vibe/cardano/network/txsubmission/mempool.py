@@ -22,7 +22,9 @@ Haskell:
 
 from __future__ import annotations
 
-from typing import Protocol, TypeVar
+import dataclasses
+from collections.abc import Callable
+from typing import Generic, Protocol, TypeVar
 
 __haskell_api__ = "Ouroboros.Network.TxSubmission.Mempool.Reader"
 
@@ -30,10 +32,13 @@ __all__ = [
     "MempoolSnapshot",
     "TxSubmissionMempoolReader",
     "TxSubmissionMempoolWriter",
+    "map_mempool_snapshot",
+    "map_tx_submission_mempool_reader",
 ]
 
 TxId = TypeVar("TxId")
 Tx = TypeVar("Tx")
+Tx2 = TypeVar("Tx2")
 Idx = TypeVar("Idx")
 Err = TypeVar("Err")
 
@@ -76,6 +81,63 @@ class TxSubmissionMempoolReader(Protocol[TxId, Tx, Idx]):
     def mempool_zero_idx(self) -> Idx:
         """``mempoolZeroIdx``: ``mempool_tx_ids_after`` of it lists every tx."""
         ...
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _MappedMempoolSnapshot(Generic[TxId, Tx, Tx2, Idx]):
+    """``snap { mempoolLookupTx = fmap f . mempoolLookupTx snap }``."""
+
+    f: Callable[[Tx], Tx2]
+    snap: MempoolSnapshot[TxId, Tx, Idx]
+
+    def mempool_tx_ids_after(self, idx: Idx) -> list[tuple[TxId, Idx, int]]:
+        return self.snap.mempool_tx_ids_after(idx)
+
+    def mempool_lookup_tx(self, idx: Idx) -> Tx2 | None:
+        tx = self.snap.mempool_lookup_tx(idx)
+        return None if tx is None else self.f(tx)
+
+    def mempool_has_tx(self, tx_id: TxId) -> bool:
+        return self.snap.mempool_has_tx(tx_id)
+
+
+def map_mempool_snapshot(
+    f: Callable[[Tx], Tx2], snap: MempoolSnapshot[TxId, Tx, Idx]
+) -> MempoolSnapshot[TxId, Tx2, Idx]:
+    """Map ``f`` over the txs a snapshot returns; ids, indices and sizes are kept.
+
+    Haskell: ``mapMempoolSnapshot`` (Reader.hs:60-67), which replaces only
+    ``mempoolLookupTx``.
+    """
+    return _MappedMempoolSnapshot(f, snap)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _MappedMempoolReader(Generic[TxId, Tx, Tx2, Idx]):
+    """``rdr { mempoolGetSnapshot = mapMempoolSnapshot f <$> mempoolGetSnapshot rdr }``."""
+
+    f: Callable[[Tx], Tx2]
+    rdr: TxSubmissionMempoolReader[TxId, Tx, Idx]
+
+    def mempool_get_snapshot(self) -> MempoolSnapshot[TxId, Tx2, Idx]:
+        return map_mempool_snapshot(self.f, self.rdr.mempool_get_snapshot())
+
+    @property
+    def mempool_zero_idx(self) -> Idx:
+        return self.rdr.mempool_zero_idx
+
+
+def map_tx_submission_mempool_reader(
+    f: Callable[[Tx], Tx2], rdr: TxSubmissionMempoolReader[TxId, Tx, Idx]
+) -> TxSubmissionMempoolReader[TxId, Tx2, Idx]:
+    """Map ``f`` over every snapshot the reader takes.
+
+    Consensus uses it to hand the outbound side ``txForgetValidated``
+    (``Ouroboros.Consensus.Network.NodeToNode``).
+
+    Haskell: ``mapTxSubmissionMempoolReader`` (Reader.hs:29-37).
+    """
+    return _MappedMempoolReader(f, rdr)
 
 
 class TxSubmissionMempoolWriter(Protocol[TxId, Tx, Err]):

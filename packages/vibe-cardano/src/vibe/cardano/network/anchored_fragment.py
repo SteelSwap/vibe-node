@@ -342,6 +342,16 @@ class AnchoredFragment(Generic[B]):
     def __len__(self) -> int:
         return self.length()
 
+    def __eq__(self, other: object) -> bool:
+        """Same anchor and the same blocks in the same order.
+
+        Haskell: the derived ``Eq`` of ``AnchoredSeq`` (AnchoredSeq.hs:93-97).
+        There is no ``Ord`` and no hash, so fragments are unhashable.
+        """
+        raise NotImplementedError(_STUB)
+
+    __hash__ = None  # type: ignore[assignment]
+
     # -- updates ------------------------------------------------------------
 
     def add_block(self, b: B) -> AnchoredFragment[B]:
