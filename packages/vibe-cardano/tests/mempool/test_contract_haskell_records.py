@@ -167,8 +167,6 @@ def _protocol_members(cls: type) -> list[str]:
 # Records and classes
 # ---------------------------------------------------------------------------
 
-# (Haskell file, Haskell record, Python class). Protocols list their members
-# in record order; dataclasses their fields.
 # Leios/Peras members of the 11.2.4 records and classes. They are NEW (plan
 # §7.2), so the M7 contracts leave them out; for Conway they are inert
 # (``fbPerasCert`` is always ``Nothing``, the endorser-block capacity is zero).
@@ -189,6 +187,8 @@ def _expected(name: str, haskell: list[str], cls: type, got: list[str]) -> list[
     return [_snake(m) for m in haskell if m not in absent]
 
 
+# (Haskell file, Haskell record, Python class). Protocols list their members
+# in record order; dataclasses their fields.
 RECORDS = [
     (API_HS, "Mempool", mempool_api.Mempool),
     (API_HS, "MempoolSnapshot", mempool_api.MempoolSnapshot),
