@@ -33,6 +33,8 @@ from vibe.cardano.consensus.hardfork.combinator.state import (
     TransitionInfo,
 )
 from vibe.cardano.consensus.hardfork.history.summary import Summary
+from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents, LedgerResult
+from vibe.cardano.serialization.cardano_block import CardanoBlock
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Ledger"
 
@@ -40,8 +42,6 @@ __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Ledger"
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
 type MismatchEraInfo = Any  # vibe.cardano.consensus.ledger.query.MismatchEraInfo (m7.8.0a)
 type TickedShelleyLedgerState = Any  # vibe.cardano.consensus.shelley.ledger (m7.3.12)
-type CardanoBlock = Any  # vibe.cardano.serialization.cardano_block (m7.1.0)
-type LedgerResult = Any  # (events, state); Ouroboros.Consensus.Ledger.Basics.LedgerResult
 
 __all__ = [
     "HardForkEnvelopeErr",
@@ -147,11 +147,9 @@ def hard_fork_summary(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Sum
 
 
 def apply_chain_tick(
-    evs: object, cfg: HardForkLedgerConfig, slot: int, st: HardForkLedgerState
+    evs: ComputeLedgerEvents, cfg: HardForkLedgerConfig, slot: int, st: HardForkLedgerState
 ) -> TickedHardForkLedgerState:
     """``applyChainTickLedgerResult``: ``extendToSlot``, then tick the current era.
-
-    ``evs`` is ``ComputeLedgerEvents`` (``vibe.cardano.consensus.ledger.extended``).
 
     Haskell: ``IsLedger LedgerState (HardForkBlock xs)``
     ``applyChainTickLedgerResult`` (Ledger.hs:168-209) and ``tickOne``
@@ -161,8 +159,11 @@ def apply_chain_tick(
 
 
 def apply_block_ledger_result(
-    evs: object, cfg: HardForkLedgerConfig, blk: CardanoBlock, st: TickedHardForkLedgerState
-) -> LedgerResult:
+    evs: ComputeLedgerEvents,
+    cfg: HardForkLedgerConfig,
+    blk: CardanoBlock,
+    st: TickedHardForkLedgerState,
+) -> LedgerResult[Any]:
     """``applyBlockLedgerResult``: apply ``blk`` with its era's ledger rules.
 
     Raises :class:`HardForkLedgerErrorWrongEra` when the block's era differs
@@ -176,8 +177,11 @@ def apply_block_ledger_result(
 
 
 def reapply_block_ledger_result(
-    evs: object, cfg: HardForkLedgerConfig, blk: CardanoBlock, st: TickedHardForkLedgerState
-) -> LedgerResult:
+    evs: ComputeLedgerEvents,
+    cfg: HardForkLedgerConfig,
+    blk: CardanoBlock,
+    st: TickedHardForkLedgerState,
+) -> LedgerResult[Any]:
     """``reapplyBlockLedgerResult``: re-apply a block already known valid; never raises.
 
     A wrong-era block here is a bug (Haskell calls ``error``), not a verdict.

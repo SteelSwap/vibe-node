@@ -45,7 +45,7 @@ from vibe.cardano.consensus.hardfork.cardano.protocol_params import cardano_prot
 from vibe.cardano.consensus.hardfork.combinator.state import Current, HardForkState, Past
 from vibe.cardano.consensus.hardfork.history.epoch_info import epoch_info_range
 from vibe.cardano.consensus.hardfork.history.summary import INIT_BOUND
-from vibe.cardano.consensus.in_future_check import DEFAULT_CLOCK_SKEW
+from vibe.cardano.consensus.in_future_check import DEFAULT_CLOCK_SKEW, clock_skew_in_seconds
 from vibe.cardano.consensus.ledger.extended import (
     DEFAULT_PERAS_STATE,
     DEFAULT_PERAS_STATE_CBOR,
@@ -58,6 +58,7 @@ from vibe.cardano.consensus.ledger.extended import (
     PerasEpochContextResolver,
     TickedExtLedgerState,
 )
+from vibe.cardano.ledger.core.base_types import ProtVer
 from vibe.cardano.testing.fakes.clock import FakeBlockchainTime, FakeClock
 from vibe.cardano.testing.fakes.hardfork import fixed_epoch_info
 
@@ -277,9 +278,12 @@ def test_telescope_current_era_is_past_length() -> None:
 @pytest.mark.unit
 def test_protocol_version_and_clock_skew_constants() -> None:
     """cardano-node 11.2.4 ``cardanoProtocolVersion``; ``defaultClockSkew`` = 2 s."""
-    assert cardano_protocol_version(False) == (11, 6)
-    assert cardano_protocol_version(True) == (12, 0)
+    assert cardano_protocol_version(False) == ProtVer(11, 6)
+    assert cardano_protocol_version(True) == ProtVer(12, 0)
     assert DEFAULT_CLOCK_SKEW.seconds == 2
+    # ``realToFrac :: Double -> NominalDiffTime`` floors to picoseconds (Data.Fixed).
+    assert clock_skew_in_seconds(0.1).seconds == Fraction(1, 10)
+    assert clock_skew_in_seconds(Fraction(1, 3)).seconds == Fraction(333_333_333_333, 10**12)
 
 
 # --- unit: the fakes ------------------------------------------------------------
@@ -295,8 +299,9 @@ def test_fixed_epoch_info() -> None:
     assert epoch_info_range(ei, 3) == (259200, 345599)
     devnet = fixed_epoch_info(500, slot_length_from_millisec(200))
     assert devnet.epoch_info_slot_to_relative_time(7) == RelativeTime(Fraction(7, 5))
-    with pytest.raises(ValueError):
-        fixed_epoch_info(0, slot_length_from_sec(1))
+    # Haskell does not validate the size; ``div`` by zero fails on use (Impl.hs:45-47).
+    with pytest.raises(ZeroDivisionError):
+        fixed_epoch_info(0, slot_length_from_sec(1)).epoch_info_epoch(1)
 
 
 @pytest.mark.unit

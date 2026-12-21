@@ -32,12 +32,13 @@ from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
     TriggerHardFork,
 )
 from vibe.cardano.consensus.ledger.extended import ExtLedgerState, TopLevelConfig
+from vibe.cardano.ledger.eras.shelley.ledger_state import NewEpochState
 
 __haskell_api__ = "Ouroboros.Consensus.Cardano.Node"
 
 # --- Consumed contract types -------------------------------------------------
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
-type NewEpochState = Any  # vibe.cardano.ledger.eras.shelley.ledger_state.NewEpochState (m7.4.0b)
+type HasFS = Any  # vibe.cardano.storage.fs.api.HasFS (m7.2.0)
 
 __all__ = [
     "ProtocolInfo",
@@ -58,8 +59,13 @@ class ProtocolInfo:
     pinfo_init_ledger: ExtLedgerState[Any]
 
 
-def protocol_info_cardano(params: CardanoProtocolParams) -> ProtocolInfo:
+def protocol_info_cardano(has_fs: HasFS, params: CardanoProtocolParams) -> ProtocolInfo:
     """``protocolInfoCardano``: the Cardano ``ProtocolInfo`` (block forging is plan system 10).
+
+    ``has_fs`` is Haskell's ``SomeHasFS m`` argument: building the initial
+    ledger state passes it to the ledger's ``injectIntoTestState``, which
+    streams initial funds and staking from files the genesis refers to
+    (Node.hs:930-945; cardano-ledger ``Shelley/Transition.hs:133``).
 
     Haskell: ``protocolInfoCardano`` (Node.hs:495-1052); only the
     ``ProtocolInfo`` half of its result. Mainnet allows one set of Shelley

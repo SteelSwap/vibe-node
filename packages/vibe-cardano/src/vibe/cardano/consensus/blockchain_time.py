@@ -32,16 +32,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, Protocol
-
-if TYPE_CHECKING:
-    from vibe.cardano.consensus.hardfork.history.summary import Summary
+from typing import Any, Protocol
 
 __haskell_api__ = "Ouroboros.Consensus.BlockchainTime"
 
 # --- Consumed contract types -------------------------------------------------
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
 type ResourceRegistry = Any  # vibe.core.resource_registry (m7.8.0b)
+type LedgerConfig = Any  # HardForkLedgerConfig (consensus.hardfork.combinator.state)
 type Tracer = Callable[[Any], None]  # trace sink; trace namespaces are NEW (EVID-14)
 
 __all__ = [
@@ -259,14 +257,14 @@ class HardForkBlockchainTimeArgs:
     Haskell: ``HardForkBlockchainTimeArgs``
     (.../BlockchainTime/WallClock/HardFork.hs:46-65). ``get_ledger_state`` is
     ``hfbtGetLedgerState :: STM m (LedgerState blk EmptyMK)`` (the tip's HFC
-    ledger state); ``summarize`` is ``hardForkSummary hfbtLedgerConfig``
-    applied to it, kept separate so the clock needs no ledger configuration
-    type. ``max_clock_rewind`` is seconds.
+    ledger state); ``ledger_config`` is ``hfbtLedgerConfig`` (for Cardano the
+    ``HardForkLedgerConfig``), which the clock passes with that state to
+    ``hardForkSummary`` (HardFork.hs:77, 101-102). ``max_clock_rewind`` is seconds.
     """
 
     backoff_delay: Callable[[], Awaitable[BackoffDelay]]
     get_ledger_state: Callable[[], Any]
-    summarize: Callable[[Any], Summary]
+    ledger_config: LedgerConfig
     registry: ResourceRegistry
     system_time: SystemTime
     tracer: Tracer

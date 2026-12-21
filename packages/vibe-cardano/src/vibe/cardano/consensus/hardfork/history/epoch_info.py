@@ -106,15 +106,13 @@ class FixedEpochInfo:
     """The :class:`EpochInfo` of a chain whose epoch size and slot length never change.
 
     Haskell: ``fixedEpochInfo`` (Cardano/Slotting/EpochInfo/Impl.hs:21-31).
-    It never raises ``PastHorizonException``.
+    It never raises ``PastHorizonException``. Like Haskell it does not check
+    the epoch size: with size 0, ``epoch_info_epoch`` fails with a division by
+    zero, as ``div`` does in ``fixedEpochInfoEpoch``.
     """
 
     epoch_size: int
     slot_length: SlotLength
-
-    def __post_init__(self) -> None:
-        if self.epoch_size <= 0:
-            raise ValueError("epoch size must be positive")
 
     def epoch_info_size(self, epoch: int) -> int:
         """``epochInfoSize_ = \\_ -> return (EpochSize size)``."""

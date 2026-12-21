@@ -36,12 +36,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.ledger.core.base_types import Nonce, ProtVer
+
 __haskell_api__ = "Ouroboros.Consensus.Cardano.Node"
 
 # --- Consumed contract types -------------------------------------------------
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
-type Nonce = Any  # vibe.cardano.ledger.core.base_types.Nonce (m7.4.0a)
-type ProtVer = tuple[int, int]  # vibe.cardano.ledger.core.base_types.ProtVer (m7.4.0a)
 type NodeProtocolConfiguration = Any  # vibe.cardano.node.configuration (m7.2.0)
 type ByronGenesisConfig = Any  # Byron Genesis.Config (genesis loading, m7.3.7)
 type TransitionConfig = Any  # Cardano.Ledger TransitionConfig LatestKnownEra (m7.4.x)
@@ -69,7 +69,7 @@ __all__ = [
 ]
 
 
-CARDANO_PROTOCOL_VERSION: ProtVer = (11, 6)
+CARDANO_PROTOCOL_VERSION = ProtVer(11, 6)
 """``cardanoProtocolVersion`` without experimental hard forks: ``ProtVer 11 6``.
 
 The greatest protocol version the node declares it handles; Shelley-era
@@ -77,7 +77,7 @@ envelope checks reject headers whose major version exceeds it
 (``ObsoleteNode``). Haskell: Protocol/Cardano.hs:192-194 (cardano-node 11.2.4).
 """
 
-CARDANO_PROTOCOL_VERSION_EXPERIMENTAL: ProtVer = (12, 0)
+CARDANO_PROTOCOL_VERSION_EXPERIMENTAL = ProtVer(12, 0)
 """``cardanoProtocolVersion`` with ``ExperimentalHardForksEnabled``: ``ProtVer 12 0``."""
 
 

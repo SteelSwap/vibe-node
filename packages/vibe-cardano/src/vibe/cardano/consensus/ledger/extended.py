@@ -51,6 +51,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from vibe.cardano.serialization.cardano_block import CardanoBlock
+
 __haskell_api__ = "Ouroboros.Consensus.Ledger.Extended"
 
 # --- Consumed contract types -------------------------------------------------
@@ -61,7 +63,6 @@ type HeaderError = Any  # vibe.cardano.consensus.header_validation.HeaderError (
 type ChainDepState = Any  # HardForkChainDepState of PraosState (m7.3.0a / combinator.state)
 type AnnTip = Any  # vibe.cardano.consensus.header_validation.AnnTip (m7.3.0a)
 type LedgerView = Any  # HardForkLedgerView (combinator.protocol)
-type CardanoBlock = Any  # vibe.cardano.serialization.cardano_block (m7.1.0)
 
 __all__ = [
     "DEFAULT_PERAS_STATE",

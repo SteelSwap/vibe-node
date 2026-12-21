@@ -57,13 +57,21 @@ class ClockSkew:
     seconds: Fraction
 
 
+_PICOS_PER_SECOND = 10**12
+"""Resolution of ``NominalDiffTime`` (``Pico``)."""
+
+
 def clock_skew_in_seconds(seconds: float | Fraction | int) -> ClockSkew:
     """``clockSkewInSeconds`` (InFutureCheck.hs:210-211).
 
-    ``secondsToNominalDiffTime`` keeps picosecond precision; a ``float`` is
-    converted exactly.
+    Haskell takes a ``Double`` and converts it with ``secondsToNominalDiffTime
+    = realToFrac`` (Util/Time.hs:27-28): the exact value of the double, rounded
+    down to whole picoseconds (``Data.Fixed`` ``fromRational`` floors). So
+    ``0.1`` is exactly ``1/10`` here, as in Haskell, not the binary fraction
+    the float holds.
     """
-    return ClockSkew(Fraction(seconds))
+    picos = (Fraction(seconds) * _PICOS_PER_SECOND).__floor__()
+    return ClockSkew(Fraction(picos, _PICOS_PER_SECOND))
 
 
 DEFAULT_CLOCK_SKEW = clock_skew_in_seconds(2)
