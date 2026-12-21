@@ -626,7 +626,7 @@ git commit -m "test: threading wake-on-block and RWLock concurrency"
 - [ ] **Step 1: Rebuild and test at 0.05s slots**
 
 ```bash
-cd /Users/eldermillenial/Cardano/vibe-node
+cd "$(git rev-parse --show-toplevel)"
 python3 -c "
 import json
 with open('infra/devnet/genesis/shelley-genesis.json') as f: d = json.load(f)
@@ -661,7 +661,7 @@ Expected: Zero.
 - [ ] **Step 5: Revert slot length and tear down**
 
 ```bash
-cd /Users/eldermillenial/Cardano/vibe-node
+cd "$(git rev-parse --show-toplevel)"
 python3 -c "
 import json
 with open('infra/devnet/genesis/shelley-genesis.json') as f: d = json.load(f)

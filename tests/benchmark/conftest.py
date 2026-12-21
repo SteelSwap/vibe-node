@@ -9,6 +9,16 @@ from __future__ import annotations
 import cbor2pure as cbor2
 import pytest
 
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_benchmark_update_machine_info(config, machine_info):
+    """Keep the machine's hostname out of committed baselines (benchmarks/baselines.json).
+
+    CPU/arch fields stay: they are what make a baseline interpretable.
+    """
+    machine_info["node"] = "redacted"
+
+
 # ---------------------------------------------------------------------------
 # Synthetic CBOR block builders — one per era
 # ---------------------------------------------------------------------------
