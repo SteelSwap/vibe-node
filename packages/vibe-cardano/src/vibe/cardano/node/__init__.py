@@ -1,28 +1,9 @@
-"""vibe.cardano.node -- Top-level node orchestration for the vibe Cardano node.
+"""vibe.cardano.node -- the node: kernel, runtime and orchestration.
 
-This package provides:
-
-* **NodeConfig** -- Configuration for the full node (network, keys, peers, genesis)
-* **PoolKeys** -- Pool operator key material (cold, KES, VRF, operational cert)
-* **run_node** -- The top-level async entry point that ties everything together
-* **SlotClock** -- Asyncio loop that fires at each slot boundary
-* **PeerManager** -- Manages outbound peer connections with reconnect backoff
-
-Haskell references:
-    - Ouroboros.Consensus.Node (run)
-    - Ouroboros.Consensus.Node.Run (RunNode)
-    - Ouroboros.Consensus.BlockchainTime.WallClock.Default (defaultSystemTime)
-    - Ouroboros.Network.Diffusion (run)
+The kernel contract is :mod:`vibe.cardano.node.kernel_api`
+(``Ouroboros.Consensus.NodeKernel``); the runtime entry point is
+:func:`vibe.cardano.node.run.run_node`. This ``__init__`` re-exports nothing:
+importing a contract under this package runs it, so it must stay free of
+implementation imports (contract-layering guard, rework plan §2.2). Import
+each symbol from the submodule that defines it.
 """
-
-from .config import NodeConfig, PeerAddress, PoolKeys
-from .run import PeerManager, SlotClock, run_node
-
-__all__ = [
-    "NodeConfig",
-    "PeerAddress",
-    "PeerManager",
-    "PoolKeys",
-    "SlotClock",
-    "run_node",
-]
