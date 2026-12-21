@@ -19,6 +19,7 @@ any role.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import NewType
 
@@ -77,6 +78,41 @@ VRFVerKeyHash = NewType("VRFVerKeyHash", bytes)
 
 Haskell: ``newtype VRFVerKeyHash (r :: KeyRoleVRF)`` (LC/Hashes.hs:202).
 """
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class GenDelegPair:
+    """A genesis delegate's key hash and VRF key hash.
+
+    On the wire a 2-element record ``[delegate, vrf]``. The derived ``Ord``
+    (delegate, then VRF hash) matches Haskell's.
+
+    Haskell: ``data GenDelegPair = GenDelegPair {genDelegKeyHash :: KeyHash
+    GenesisDelegate, genDelegVrfHash :: VRFVerKeyHash GenDelegVRF}`` (LC/Hashes.hs:238-242),
+    re-exported by ``Cardano.Ledger.Keys``; codec ``decodeRecordNamed "GenDelegPair"
+    (const 2)`` (LC/Hashes.hs:248-258).
+
+    Attributes:
+        key_hash: ``genDelegKeyHash``.
+        vrf_hash: ``genDelegVrfHash``.
+    """
+
+    key_hash: KeyHash
+    vrf_hash: VRFVerKeyHash
+
+
+@dataclass(frozen=True, slots=True)
+class GenDelegs:
+    """The genesis delegation map.
+
+    Haskell: ``newtype GenDelegs = GenDelegs {unGenDelegs :: Map (KeyHash GenesisRole)
+    GenDelegPair}`` (LC/Hashes.hs:274-278), re-exported by ``Cardano.Ledger.Keys``.
+
+    Attributes:
+        gen_delegs: ``unGenDelegs``: genesis key hash to its delegate pair.
+    """
+
+    gen_delegs: Mapping[KeyHash, GenDelegPair]
 
 
 def hash_key(vk: VKey) -> KeyHash:

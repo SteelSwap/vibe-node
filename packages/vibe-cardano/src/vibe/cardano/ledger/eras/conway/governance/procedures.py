@@ -22,8 +22,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import IntEnum
+from enum import Enum, IntEnum
 from fractions import Fraction
+from typing import NewType
 
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.binary.memo_bytes import SafeHash
@@ -62,6 +63,30 @@ class GovActionId:
 
     tx_id: TxId
     gov_action_ix: int
+
+
+class GovActionPurpose(Enum):
+    """The purpose index of ``GovPurposeId``.
+
+    Haskell: ``data GovActionPurpose = PParamUpdatePurpose | HardForkPurpose |
+    CommitteePurpose | ConstitutionPurpose`` (P:671-676), used only as a type
+    index; it has no CBOR form.
+    """
+
+    PPARAM_UPDATE = "PParamUpdatePurpose"
+    HARD_FORK = "HardForkPurpose"
+    COMMITTEE = "CommitteePurpose"
+    CONSTITUTION = "ConstitutionPurpose"
+
+
+GovPurposeId = NewType("GovPurposeId", GovActionId)
+"""The id of the last enacted action of one purpose, as a new action names it.
+
+Haskell: ``newtype GovPurposeId (p :: GovActionPurpose) = GovPurposeId
+{unGovPurposeId :: GovActionId}`` (P:704-707); its CBOR is the ``GovActionId``'s
+(``deriving newtype``, P:711-714). The purpose index ``p`` is not modelled
+(like key roles); the ``GovAction`` field it appears in fixes it.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +162,7 @@ class ParameterChange:
     (PParamsUpdate era) (StrictMaybe ScriptHash)`` (P:873-880).
     """
 
-    prev_gov_action_id: GovActionId | None
+    prev_gov_action_id: GovPurposeId | None
     pparams_update: object
     guardrails_script_hash: ScriptHash | None
 
@@ -148,7 +173,7 @@ class HardForkInitiation:
     ProtVer`` (P:881-886).
     """
 
-    prev_gov_action_id: GovActionId | None
+    prev_gov_action_id: GovPurposeId | None
     protocol_version: tuple[int, int]
 
 
@@ -166,7 +191,7 @@ class TreasuryWithdrawals:
 class NoConfidence:
     """Haskell: ``NoConfidence (StrictMaybe (GovPurposeId 'CommitteePurpose))`` (P:892-895)."""
 
-    prev_gov_action_id: GovActionId | None
+    prev_gov_action_id: GovPurposeId | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +201,7 @@ class UpdateCommittee:
     UnitInterval`` (P:896-905).
     """
 
-    prev_gov_action_id: GovActionId | None
+    prev_gov_action_id: GovPurposeId | None
     members_to_remove: frozenset[Credential]
     members_to_add: Mapping[Credential, int]
     threshold: Fraction
@@ -188,7 +213,7 @@ class NewConstitution:
     (Constitution era)`` (P:906-910).
     """
 
-    prev_gov_action_id: GovActionId | None
+    prev_gov_action_id: GovPurposeId | None
     constitution: Constitution
 
 
@@ -207,7 +232,7 @@ GovAction = (
     | InfoAction
 )
 """A governance action. Haskell: ``data GovAction era`` (P:872-912); codec P:935-1006,
-tags 0-6 in constructor order. ``GovPurposeId p`` is a ``GovActionId`` here."""
+tags 0-6 in constructor order."""
 
 
 @dataclass(frozen=True, slots=True)

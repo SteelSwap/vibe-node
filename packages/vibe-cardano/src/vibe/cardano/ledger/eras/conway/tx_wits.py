@@ -110,10 +110,13 @@ ConwayTxWits = AlonzoTxWits
 def decode_alonzo_tx_wits(d: Decoder) -> AlonzoTxWits:
     """Decode a witness set, memoizing its bytes.
 
-    Version-gated: from 12 ``decodeSparseKeyed`` (duplicate keys fail), below 12
-    the ``SparseKeyed`` coder. From 9 the vkey and bootstrap sets are non-empty
-    (optional tag 258); from 12 duplicates are also rejected; below 9 plain lists
-    (W:630-649).
+    Version-gated: from 12 ``decodeSparseKeyed``, below 12 the ``SparseKeyed``
+    coder; both reject a repeated map key (``duplicateKey``,
+    vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:562-570)
+    and unknown keys. From 9 the vkey and bootstrap sets are non-empty lists with
+    an optional tag 258 whose duplicate elements are silently collapsed
+    (``Set.fromList``); from 12 duplicate elements are rejected; below 9 plain
+    lists (W:630-649).
 
     Haskell: ``DecCBOR (Annotator (AlonzoTxWitsRaw era))`` (W:619-721) and the
     ``Mem`` deriving for ``AlonzoTxWits`` (W:723-729).

@@ -64,17 +64,30 @@ AddrBootstrap BootstrapAddress`` (A:167-170).
 
 
 @dataclass(frozen=True, slots=True)
+class AccountId:
+    """The staking credential that identifies an account.
+
+    Haskell: ``newtype AccountId = AccountId {unAccountId :: Credential Staking}``
+    (A:189-191); its CBOR is the credential's (``deriving newtype``).
+
+    Attributes:
+        credential: ``unAccountId``.
+    """
+
+    credential: Credential
+
+
+@dataclass(frozen=True, slots=True)
 class AccountAddress:
     """A reward (account) address.
 
     Haskell: ``data AccountAddress = AccountAddress {aaNetworkId :: !Network, aaId ::
-    !AccountId}`` with ``newtype AccountId = AccountId (Credential Staking)``
-    (A:183-190); the deprecated ``RewardAccount`` pattern is the same value
-    (A:194-195).
+    !AccountId}`` (A:183-187); the deprecated ``RewardAccount`` pattern is the same
+    value, with ``raCredential = unAccountId . aaId`` (A:193-195).
     """
 
     network_id: int
-    account_id: Credential
+    account_id: AccountId
 
 
 RewardAccount = AccountAddress
