@@ -8,7 +8,7 @@
 | Subsystem | Directory | Files | Functions | Coverage Notes |
 |-----------|-----------|-------|-----------|---------------|
 | **Network/Protocol** | tests/network/ + tests/unit/test_*sync*/mux/handshake | 19+partial | ~800+ | Strongest — all miniprotocols |
-| **Consensus** | tests/consensus/ | 10 | 364 | Strong — Praos, HFC, nonce, rewards |
+| **Consensus** | tests/consensus/ | 13 | 382 | Praos state, HFC, nonce, rewards; all self-referential (no Haskell vectors yet). The duplicate `PraosState`/`apply_header`/`leader_check` and `chain_selection` tests were deleted with their dead modules (M7.3.1) |
 | **Ledger/Era Rules** | tests/ledger/ + tests/unit/test_*ledger*/byron/shelley/alonzo/babbage/conway | 1+~20 | ~600+ | Strong — all eras |
 | **Crypto** | tests/crypto/ | 5 | ~130 | Good — KES, VRF, opcert |
 | **Plutus** | tests/plutus/ + tests/conformance/ | 4+6 | ~210 | Good — CEK, cost models, conformance |
