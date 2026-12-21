@@ -236,10 +236,45 @@ are tested offline on output recorded from the 11.2.4 image
 uv run pytest tests/conformance/toolbox -m oracle
 ```
 
-The ledger oracle (strict decode, `applyTx`, `applyBlock` and digests over the
-exact 11.2.4 ledger libraries) and the CDDL validator implement the
-`LedgerOracle` and `CddlValidator` contracts in later conformance modules.
-Ogmios is not used: it compared the Haskell node with itself through JSON.
+The ledger oracle (below) implements the `LedgerOracle` contract: strict
+decode now, `applyTx`, `applyBlock` and digests in later conformance modules.
+The CDDL validator implements `CddlValidator`. Ogmios is not used: it compared
+the Haskell node with itself through JSON.
+
+## Ledger oracle (Haskell 11.2.4 libraries)
+
+The strongest offline oracle is the **ledger oracle** in `infra/ledger-oracle/`:
+a small Haskell program built against the exact library set of cardano-node
+11.2.4 (cardano-ledger-conway 1.24.0.2, cardano-protocol 0.2.0.3,
+ouroboros-consensus 5.5.0.0, GHC 9.6.7, every other package frozen to the
+node's own build plan). It answers "does Haskell accept these bytes, and which
+hash does it compute from them?" for transactions, transaction parts, headers
+and blocks, through the same decoders the node runs: `decodeFullAnnotator` for
+the ledger types and the hard-fork-combinator disk and node-to-node codecs of
+`CardanoBlock`.
+
+| Tier | Oracle | Needs | Runs in CI |
+|------|--------|-------|-----------|
+| Goldens | Haskell golden files in `vendor/` | nothing | yes (`golden`) |
+| Ledger oracle | `vibe-node/ledger-oracle:11.2.4` image | Docker, the image | no (`oracle`) |
+| Live node | cardano-node 11.2.4 on the devnet | the devnet | no (`oracle`, `devnet`) |
+
+```bash
+docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle   # ~30 min cold
+uv run pytest tests/conformance/test_ledger_oracle_decode.py -q -p no:cacheprovider
+```
+
+From Python, `vibe.tools.oracle.ledger.SubprocessLedgerOracle` runs the image
+and implements `LedgerOracle.decode`. An answer with `ok: false` is Haskell
+rejecting the bytes; a request the oracle cannot answer (unknown kind or era,
+unsupported protocol version) raises `LedgerOracleError`, so a differential
+test never counts it as agreement. The oracle's own verification (it decodes
+every consensus and ledger golden, its GenTxId hashes equal the goldens, its
+`--version` matches the 11.2.4 release notes, and its verdicts on 17
+Dugite-class and 1,000 seeded byte mutations of the Conway golden transaction
+equal `cardano-cli 11.2.4`) is
+`tests/conformance/test_ledger_oracle_decode.py`. The wire protocol and the
+pins are documented in `infra/ledger-oracle/README.md`.
 
 ## Running Subsets
 
