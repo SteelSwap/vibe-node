@@ -5,7 +5,7 @@
 <!-- What changed and why, in plain words. Link the Plane work item. -->
 
 - Module: `m7.<sys>.<k>-<slug>` · Plane: VNODE-
-- Closes findings: <!-- review IDs, e.g. CDB-01, POP-3 — or "none (library module)" -->
+- Closes findings: <!-- review IDs, e.g. CDB-01, LIVE-3 — or "none (library module)" -->
 
 ## Haskell evidence (required)
 

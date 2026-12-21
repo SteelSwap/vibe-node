@@ -18,7 +18,7 @@ The short answer: **no, not yet.** vibe-node mirrors the Haskell node in names, 
 | **By severity** | **112 critical · 103 high · 53 medium · 21 low** |
 | **By verdict** | 215 confirmed · 33 partially confirmed (the claim held after a correction) · 40 found by the verifiers · 1 unverifiable |
 
-Eight more findings (POP-1 to POP-8) came from our live preview sync. They are not part of the 289, but they are tracked with them (297 IDs in total) and listed at the end of [Full findings](#full-findings).
+Eight more findings (LIVE-1 to LIVE-8) came from our live preview sync. They are not part of the 289, but they are tracked with them (297 IDs in total) and listed at the end of [Full findings](#full-findings).
 
 ### Source pins
 
@@ -357,7 +357,7 @@ The 289 findings, grouped by the 14 subsystem reviews. Counts are by verified se
 
 ### Repair status
 
-The repair is organised by system, not by review subsystem. Every finding, including the POP live findings, is mapped to exactly one owner in the rework plan: a rework module, or the upgrade-track, NEW or DEFER-LOW lists. The table below is generated from the per-module status files at site build time. The per-module view, with the findings each module closes, is in the [rework plan](rework-plan.md).
+The repair is organised by system, not by review subsystem. Every finding, including the LIVE live-sync findings, is mapped to exactly one owner in the rework plan: a rework module, or the upgrade-track, NEW or DEFER-LOW lists. The table below is generated from the per-module status files at site build time. The per-module view, with the findings each module closes, is in the [rework plan](rework-plan.md).
 
 <!-- m7:summary-table -->
 
@@ -802,20 +802,20 @@ Every finding from the review, grouped by subsystem. Expand a section to see its
     | EVID-16 | med | conf | missing | cardano-base VRF and BLS vectors unused | Edge cases untested (14 VRF files) | B/cardano-crypto-praos/test_vectors/; B/cardano-crypto-class/bls12-381-test-vectors/test_vectors/ | packages/vibe-cardano/tests/crypto/test_vrf.py:296-500 | Parametrised vector tests (S) |
     | EVID-17 | low | conf | outdated | Placeholder 'Haskell conformance' tests; plutus 1.58 corpus | Inflated evidence | P/plutus-conformance/test-cases | tests/conformance/test_nespd_matches_haskell.py:23-31; tests/diagnostics/test_pool_distr_xref.py:28 | Delete or xfail; 1.71 corpus (S) |
 
-??? note "Live-sync findings POP-1 to POP-8 (8)"
+??? note "Live-sync findings LIVE-1 to LIVE-8 (8)"
 
     Found on our live preview sync, not by the code review. They carry no review severity ("live") and are tracked alongside the 289 review findings.
 
     | ID | Finding |
     |---|---|
-    | POP-1 | Live stall: the shared range queue silently drops MsgNoBlocks ranges, and the tip freezes |
-    | POP-2 | Bulk sync never mutates the UTxO (body is None under `skip_pycardano`) |
-    | POP-3 | Snapshot restore picks the lexicographically largest `.arrow` file |
-    | POP-4 | Snapshots are stamped with the wall-clock slot, not the ledger tip slot |
-    | POP-5 | Peer-sharing IPv4 addresses are byte-reversed |
-    | POP-6 | The chain-sync server answers FindIntersect with IntersectFound(Origin); Haskell raises InvalidIntersection |
-    | POP-7 | The metrics sidecar samples the uv wrapper process, not Python |
-    | POP-8 | Resumed state reports protocol version 10.0 although preview is at PV11 |
+    | LIVE-1 | Live stall: the shared range queue silently drops MsgNoBlocks ranges, and the tip freezes |
+    | LIVE-2 | Bulk sync never mutates the UTxO (body is None under `skip_pycardano`) |
+    | LIVE-3 | Snapshot restore picks the lexicographically largest `.arrow` file |
+    | LIVE-4 | Snapshots are stamped with the wall-clock slot, not the ledger tip slot |
+    | LIVE-5 | Peer-sharing IPv4 addresses are byte-reversed |
+    | LIVE-6 | The chain-sync server answers FindIntersect with IntersectFound(Origin); Haskell raises InvalidIntersection |
+    | LIVE-7 | The metrics sidecar samples the uv wrapper process, not Python |
+    | LIVE-8 | Resumed state reports protocol version 10.0 although preview is at PV11 |
 
 ## Appendix: verification outcome and notable corrections
 

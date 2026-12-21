@@ -155,7 +155,7 @@ id = "m7.0.13"
 slug = "soak-memory"
 session = "S0b"
 kind = "repair"
-findings = ["EVID-9", "POP-7"]
+findings = ["EVID-9", "LIVE-7"]
 labels = []
 
 [[module]]
@@ -547,7 +547,7 @@ id = "m7.3.14"
 slug = "snapshot-header-state"
 session = "S3b"
 kind = "repair"
-findings = ["CPH-10", "POP-8"]
+findings = ["CPH-10", "LIVE-8"]
 labels = []
 
 [[module]]
@@ -1011,7 +1011,7 @@ id = "m7.6.9"
 slug = "chaindb-cutover"
 session = "S6"
 kind = "repair"
-findings = ["CDB-03", "EPOCH-06", "EPOCH-08", "EPOCH-09", "EPOCH-17", "RUN-2", "RUN-M1", "EVID-MISS-1", "POP-2", "POP-3", "POP-4"]
+findings = ["CDB-03", "EPOCH-06", "EPOCH-08", "EPOCH-09", "EPOCH-17", "RUN-2", "RUN-M1", "EVID-MISS-1", "LIVE-2", "LIVE-3", "LIVE-4"]
 labels = ["critical-path", "cutover"]
 
 [[module]]
@@ -1051,7 +1051,7 @@ id = "m7.7.4"
 slug = "handshake-n2n-bundle"
 session = "S7"
 kind = "repair"
-findings = ["NET-1", "NET-4", "POP-1"]
+findings = ["NET-1", "NET-4", "LIVE-1"]
 labels = []
 
 [[module]]
@@ -1059,7 +1059,7 @@ id = "m7.7.5"
 slug = "peersharing-keepalive"
 session = "S7"
 kind = "repair"
-findings = ["NET-16", "POP-5"]
+findings = ["NET-16", "LIVE-5"]
 labels = []
 
 [[module]]
@@ -1075,7 +1075,7 @@ id = "m7.7.7"
 slug = "chainsync-blockfetch-servers"
 session = "S7"
 kind = "repair"
-findings = ["NET-9", "NET-10", "NET-M1", "NET-M2", "POP-6"]
+findings = ["NET-9", "NET-10", "NET-M1", "NET-M2", "LIVE-6"]
 labels = []
 
 [[module]]
