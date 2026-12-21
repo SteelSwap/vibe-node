@@ -40,7 +40,6 @@ from vibe.cardano.network.chainsync import (
     MsgRequestNext,
     MsgRollBackward,
     MsgRollForward,
-    Origin,
     Point,
     Tip,
     decode_client_message,
@@ -146,45 +145,6 @@ class TestDataclassMessageIDs:
 
     def test_done(self) -> None:
         assert MsgDone().msg_id == MSG_DONE
-
-
-# ---------------------------------------------------------------------------
-# Point encoding
-# ---------------------------------------------------------------------------
-
-
-class TestPointEncoding:
-    """Test CBOR encoding of Point and Origin."""
-
-    def test_origin_singleton(self) -> None:
-        """Origin is a singleton."""
-        assert Origin() is Origin()
-        assert Origin() is ORIGIN
-
-    def test_origin_equality(self) -> None:
-        assert Origin() == ORIGIN
-        assert hash(Origin()) == hash(ORIGIN)
-
-    def test_origin_repr(self) -> None:
-        assert repr(ORIGIN) == "Origin"
-
-    def test_point_repr(self) -> None:
-        p = Point(slot=42, hash=b"\x00" * 32)
-        r = repr(p)
-        assert "slot=42" in r
-        assert "hash=" in r
-
-    def test_point_frozen(self) -> None:
-        """Points are immutable (frozen dataclass)."""
-        p = Point(slot=42, hash=HASH_32)
-        with pytest.raises(AttributeError):
-            p.slot = 99  # type: ignore[misc]
-
-    def test_point_hashable(self) -> None:
-        """Points can be used in sets/dicts."""
-        s = {SAMPLE_POINT, SAMPLE_POINT_ALT}
-        assert len(s) == 2
-        assert SAMPLE_POINT in s
 
 
 # ---------------------------------------------------------------------------

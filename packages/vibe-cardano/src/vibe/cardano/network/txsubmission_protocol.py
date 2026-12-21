@@ -47,7 +47,7 @@ import enum
 import logging
 from collections.abc import Awaitable, Callable
 
-from vibe.cardano.network.txsubmission import (
+from vibe.cardano.network.txsubmission.codec import (
     MsgDone,
     MsgInit,
     MsgReplyTxIds,
