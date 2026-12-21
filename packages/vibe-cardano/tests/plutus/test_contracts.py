@@ -55,6 +55,7 @@ ROOT = Path(__file__).resolve().parents[4]
 LEDGER = ROOT / "vendor/cardano-ledger"
 LANGUAGE_HS = LEDGER / "libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/Language.hs"
 CONWAY_TXINFO_HS = LEDGER / "eras/conway/impl/src/Cardano/Ledger/Conway/TxInfo.hs"
+VERSION_HS = LEDGER / "libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Version.hs"
 
 needs_vendor = pytest.mark.skipif(
     not LANGUAGE_HS.exists(), reason="vendor/cardano-ledger submodule not checked out"
@@ -111,14 +112,25 @@ def test_guard_plutus_matches_haskell():
     body = body[: body.index("in unlessDecoderVersionAtLeast")]
     introduced = {k: int(v) for k, v in re.findall(r"(\w+) -> natVersion @(\d+)", body)}
     assert set(introduced) == {lang.name for lang in Language}
+    # The failure message is `show lang <> "<mid>" <> show v <> "<tail>"`, and
+    # `v :: Version` uses the derived Show of `newtype Version = Version Word32`,
+    # so `show v` is "Version <n>".
+    msg = re.search(
+        r'fail \(show lang <> "([^"]*)" <> show v <> "([^"]*)"\)',
+        src[src.index("guardPlutus ::") :],
+    )
+    assert msg, "guardPlutus failure message not found"
+    assert re.search(
+        r"^newtype Version = Version Word32\n\s+deriving \([^)]*\bShow\b",
+        VERSION_HS.read_text(),
+        re.M,
+    ), "Show Version is no longer the derived newtype instance"
     for lang in Language:
         pv = introduced[lang.name]
         guard_plutus(lang, pv)
         guard_plutus(lang, pv + 1)
-        with pytest.raises(
-            PlutusLanguageNotSupported,
-            match=f"^{lang.name} is not supported until {pv} major protocol version$",
-        ):
+        expected = f"{lang.name}{msg.group(1)}Version {pv}{msg.group(2)}"
+        with pytest.raises(PlutusLanguageNotSupported, match=f"^{re.escape(expected)}$"):
             guard_plutus(lang, pv - 1)
 
 

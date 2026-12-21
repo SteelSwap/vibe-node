@@ -226,9 +226,12 @@ def script_purpose_to_script_info(script_purpose: object, spending_datum: object
 
 
 def guard_conway_features_for_plutus_v1v2(lti: LedgerTxInfo) -> ConwayContextError | None:
-    """Reject Conway-only tx fields in a V1/V2 context (treasury, votes, proposals, donation).
+    """Reject Conway-only tx fields in a V1/V2 context; the first one found wins.
 
-    Haskell: ``guardConwayFeaturesForPlutusV1V2`` (TxInfo.hs:375-404).
+    Haskell: ``guardConwayFeaturesForPlutusV1V2`` (TxInfo.hs:375-404). The
+    checks run in this order: non-empty voting procedures, non-empty
+    proposal procedures, a non-zero treasury donation, a present current
+    treasury value.
     """
     raise NotImplementedError("m7.5.9a-txinfo-common-v1v2 implements this guard")
 

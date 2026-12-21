@@ -129,12 +129,14 @@ def guard_plutus(lang: Language, pv_major: int) -> None:
 
     Haskell: ``guardPlutus`` (Language.hs:643-652), a decoder-time check:
     PlutusV1 from PV 5, V2 from 7, V3 from 9, V4 from 12. Raises
-    :class:`PlutusLanguageNotSupported` with Haskell's message.
+    :class:`PlutusLanguageNotSupported` with Haskell's message, which uses the
+    derived ``Show Version`` (``Version 9``, cardano-ledger-binary
+    ``Cardano/Ledger/Binary/Version.hs:55-56``).
     """
     need = _INTRODUCED_IN_PV[Language(lang)]
     if pv_major < need:
         raise PlutusLanguageNotSupported(
-            f"{Language(lang).name} is not supported until {need} major protocol version"
+            f"{Language(lang).name} is not supported until Version {need} major protocol version"
         )
 
 

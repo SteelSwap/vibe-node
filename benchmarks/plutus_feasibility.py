@@ -9,10 +9,13 @@ replaces the CEK machine: it times the evaluator vibe uses today
 whole tx's ex-units budget.
 
 Budget consumption is measured by the Haskell evaluator, not by ours: the
-plutus 1.71 oracle sidecar (``infra/plutus-oracle``, ``uplc evaluate -S G``,
-whose costs are model E's, the costs the ledger charges PlutusV3 at PV 11)
-counts the budget of each workload, and the iteration count is chosen so the script
-spends as much of ``--cpu``/``--mem`` as fits.
+plutus 1.71 oracle sidecar (``infra/plutus-oracle``, ``uplc evaluate -S G``)
+counts the budget of each workload with variant G's default costs, which are
+cost model E (``ExBudgetingDefaults.cekCostModelForVariant``). At PV 11 the
+ledger runs PlutusV3 under variant E with the *on-chain* cost-model
+parameters, so the budgets here are those of the default parameters. The
+iteration count is chosen so the script spends as much of ``--cpu``/``--mem``
+as fits.
 
 Workloads (UPLC programs, one argument which is ignored):
 

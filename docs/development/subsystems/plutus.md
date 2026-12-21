@@ -90,7 +90,7 @@ uv run pytest packages/vibe-cardano/tests/plutus/test_oracle_sidecar.py -q
 
 Haskell 11.2.4 discards a tx whose validation takes longer than the 1 s mempool soft timeout, so the rework plan (docs/development/rework-plan.md) gates a worst-case Conway tx at **250 ms p99** for full `applyTx`. `benchmarks/plutus_feasibility.py` sizes the Plutus share early: it times today's evaluator (`vibe.cardano.plutus.evaluate.evaluate_script`, the vendored `uplc` Python package) on scripts that spend a whole tx budget (10,000,000,000 CPU, 14,000,000 memory). The Haskell evaluator in the oracle counts each script's budget, and the iteration count is the largest that fits.
 
-Result (5 runs each, development workstation, Python 3.14, arm64):
+Result (5 runs each, on a development workstation with Python 3.14, not the devnet host):
 
 | Workload | Iterations | CPU (Haskell) | Memory (Haskell) | vibe budget matches | Median | Max | Gate |
 |---|---|---|---|---|---|---|---|

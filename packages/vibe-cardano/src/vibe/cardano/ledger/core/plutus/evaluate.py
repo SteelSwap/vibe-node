@@ -264,8 +264,18 @@ class PlutusEvaluator(Protocol):
         (Alonzo/Plutus/Evaluate.hs:83-119). ``epoch_info`` is HFC 3.4's
         ``EpochInfo``, ``system_start`` its ``SystemStart``, ``pparams`` ledger
         4.2's ``PParams``, ``tx`` serialization 1.11's ``ConwayTx`` and ``utxo``
-        ledger 4.4's ``UTxO``. Every failure is collected, not just the first
-        (``merge``, :169-184).
+        ledger 4.4's ``UTxO``.
+
+        The result follows ``merge`` (:169-184) exactly, and its order reaches
+        the ``CollectErrors`` bytes of ``ApplyTxErr``:
+
+        * Both lists come out in **reverse** order of ``ltiScriptsUsed``
+          (each step conses onto the accumulator).
+        * Every ``NoRedeemer`` is collected.
+        * ``NoCostModel`` and ``BadTranslation`` are only computed for a
+          script whose redeemer was found while no failure has been seen
+          yet; once the accumulator is a failure, later scripts with a
+          redeemer are skipped without computing their errors.
         """
         ...
 
