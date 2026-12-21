@@ -21,7 +21,8 @@ from pathlib import Path
 import cbor2
 import pytest
 
-from vibe.cardano.storage import ImmutableDB, LedgerDB
+from vibe.cardano.storage.immutable import ImmutableDB
+from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.sync.mithril import (
     _extract_slot_and_hash,
     _read_blocks_from_secondary,

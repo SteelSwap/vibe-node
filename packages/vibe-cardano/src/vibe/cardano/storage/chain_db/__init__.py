@@ -1,0 +1,16 @@
+"""ChainDB: ImmutableDB + VolatileDB + LedgerDB behind one chain-selecting API.
+
+Mirrors ``Ouroboros.Consensus.Storage.ChainDB`` (ouroboros-consensus 5.5.0.0,
+cardano-node 11.2.4). The contract modules are:
+
+- :mod:`vibe.cardano.storage.chain_db.api`: the ``ChainDB`` record and
+  ``AddBlockPromise`` (``ChainDB.API``);
+- :mod:`vibe.cardano.storage.chain_db.follower`: ``Follower`` and ``ChainType``;
+- :mod:`vibe.cardano.storage.chain_db.iterator`: ``Iterator``,
+  ``IteratorResult`` and ``UnknownRange``;
+- :mod:`vibe.cardano.storage.chain_db.chain_diff`: ``ChainDiff``
+  (``Ouroboros.Consensus.Fragment.Diff``).
+
+This ``__init__`` re-exports nothing, so importing a contract never imports an
+implementation (contract layering rule, ``packages/vibe-cardano/CONVENTIONS.md``).
+"""

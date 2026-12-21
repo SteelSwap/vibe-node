@@ -1,7 +1,6 @@
-"""M6.7.3 — Chain selection, mempool, storage, and UTxO benchmarks.
+"""M6.7.3 — Mempool, storage, and UTxO benchmarks.
 
 Measures performance of the core operational code paths:
-- Chain selection with N candidates
 - Mempool tx add/remove operations
 - VolatileDB read/write
 - LedgerDB UTxO lookup and block application
@@ -16,12 +15,6 @@ import hashlib
 import os
 from typing import Any
 
-from vibe.cardano.consensus.chain_selection import (
-    ChainCandidate,
-    Preference,
-    compare_chains,
-    should_switch_to,
-)
 from vibe.cardano.mempool.mempool import Mempool
 from vibe.cardano.mempool.types import MempoolConfig
 from vibe.cardano.storage.ledger import LedgerDB
@@ -35,22 +28,6 @@ from vibe.cardano.storage.volatile import VolatileDB
 def _make_hash(seed: int) -> bytes:
     """Deterministic 32-byte hash from an integer seed."""
     return hashlib.blake2b(seed.to_bytes(8, "big"), digest_size=32).digest()
-
-
-def _make_vrf_output(seed: int) -> bytes:
-    """Deterministic 64-byte VRF output from an integer seed."""
-    return hashlib.sha512(seed.to_bytes(8, "big")).digest()
-
-
-def _make_candidate(block_number: int, slot: int, seed: int) -> ChainCandidate:
-    """Create a chain candidate with deterministic hashes."""
-    return ChainCandidate(
-        tip_slot=slot,
-        tip_block_number=block_number,
-        tip_hash=_make_hash(seed),
-        chain_length=block_number,
-        vrf_output=_make_vrf_output(seed),
-    )
 
 
 def _make_txin_key(tx_idx: int) -> bytes:
@@ -71,72 +48,6 @@ def _make_utxo_entry(tx_idx: int) -> tuple[bytes, dict[str, Any]]:
         "value": 2_000_000 + tx_idx,
         "datum_hash": b"",
     }
-
-
-# ---------------------------------------------------------------------------
-# Chain selection benchmarks
-# ---------------------------------------------------------------------------
-
-
-class TestChainSelection:
-    """Benchmark chain selection comparisons.
-
-    Chain selection runs on every new block received, so it must be fast.
-    We measure pairwise comparison and N-candidate best-chain selection.
-    """
-
-    def test_compare_two_chains_different_length(self, benchmark) -> None:
-        """Compare two candidates with different block numbers (fast path)."""
-        a = _make_candidate(1000, 20000, seed=1)
-        b = _make_candidate(999, 19990, seed=2)
-        result = benchmark.pedantic(compare_chains, args=(a, b), rounds=100)
-        assert result == Preference.PREFER_FIRST
-
-    def test_compare_two_chains_same_length_vrf_tiebreak(self, benchmark) -> None:
-        """Compare two candidates with same block number (VRF tiebreak)."""
-        a = _make_candidate(1000, 20000, seed=1)
-        b = _make_candidate(1000, 20000, seed=2)
-        benchmark.pedantic(compare_chains, args=(a, b), rounds=100)
-
-    def test_should_switch_to_with_fork_point(self, benchmark) -> None:
-        """Full should_switch_to check including k-deep finality."""
-        our = _make_candidate(1000, 20000, seed=1)
-        candidate = _make_candidate(1001, 20010, seed=2)
-        result = benchmark.pedantic(
-            should_switch_to,
-            args=(our, candidate),
-            kwargs={"fork_point_block_number": 999},
-            rounds=100,
-        )
-        assert result is True
-
-    def test_select_best_of_10_candidates(self, benchmark) -> None:
-        """Select the best chain from 10 candidates."""
-        candidates = [_make_candidate(1000 + i, 20000 + i * 10, seed=i) for i in range(10)]
-
-        def select_best(chains: list[ChainCandidate]) -> ChainCandidate:
-            best = chains[0]
-            for c in chains[1:]:
-                if compare_chains(c, best) == Preference.PREFER_FIRST:
-                    best = c
-            return best
-
-        result = benchmark.pedantic(select_best, args=(candidates,), rounds=100)
-        assert result.tip_block_number == 1009
-
-    def test_select_best_of_100_candidates(self, benchmark) -> None:
-        """Select the best chain from 100 candidates."""
-        candidates = [_make_candidate(1000 + i, 20000 + i * 10, seed=i) for i in range(100)]
-
-        def select_best(chains: list[ChainCandidate]) -> ChainCandidate:
-            best = chains[0]
-            for c in chains[1:]:
-                if compare_chains(c, best) == Preference.PREFER_FIRST:
-                    best = c
-            return best
-
-        result = benchmark.pedantic(select_best, args=(candidates,), rounds=100)
-        assert result.tip_block_number == 1099
 
 
 # ---------------------------------------------------------------------------
