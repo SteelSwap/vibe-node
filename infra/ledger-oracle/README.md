@@ -36,11 +36,13 @@ version for them.
 
 ```bash
 # from the repository root; build natively (arm64 or amd64), never emulated
-docker build -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle
+docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle
 docker run --rm vibe-node/ledger-oracle:11.2.4 --version
 ```
 
-The Dockerfile has four stages: `toolchain` (GHC, cabal, the three C
+`--provenance=false` keeps the image ID stable across rebuilds of the same
+sources (a provenance attestation embeds a timestamp), so test runs can cite
+the ID. The Dockerfile has four stages: `toolchain` (GHC, cabal, the three C
 libraries), `deps` (`cabal build --only-dependencies`, the slow layer: about 25
 minutes on a cold cache with 16 cores and 8 GB of RAM), `build` (the oracle itself, a minute) and
 `runtime` (a slim image with the binary and two shared libraries). The
