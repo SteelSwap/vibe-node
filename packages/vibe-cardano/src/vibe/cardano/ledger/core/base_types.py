@@ -4,8 +4,8 @@ Contract module (M7 rework plan §2.2, S4a row; §2.3 conflict 11). This is the
 single definition of ``ProtVer``, ``Network``, ``Nonce``, the bounded rational
 family (``UnitInterval``, ``PositiveUnitInterval``, ``PositiveInterval``,
 ``NonNegativeInterval``), ``ActiveSlotCoeff``, ``Url``/``DnsName``/``Port``,
-``TxIx``/``CertIx``, ``Mismatch`` and ``Globals``. Every other package imports
-them from here; nobody keeps a copy.
+``TxIx``/``CertIx``, ``NonZero``, ``BlocksMade``, ``Mismatch`` and
+``Globals``. Every other package imports them from here; nobody keeps a copy.
 
 Haskell: ``Cardano.Ledger.BaseTypes``
 (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs),
@@ -37,8 +37,8 @@ from __future__ import annotations
 import enum
 import hashlib
 import math
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Protocol, Self, TypeVar
 
@@ -58,6 +58,7 @@ __all__ = [
     "MAX_VERSION",
     "MIN_VERSION",
     "ActiveSlotCoeff",
+    "BlocksMade",
     "BoundedRatio",
     "CertIx",
     "DnsName",
@@ -65,6 +66,7 @@ __all__ = [
     "Mismatch",
     "Network",
     "NonNegativeInterval",
+    "NonZero",
     "Nonce",
     "NEUTRAL_NONCE",
     "Port",
@@ -82,7 +84,10 @@ __all__ = [
     "mk_nonce_from_number",
     "mk_nonce_from_output_vrf",
     "mk_shelley_globals",
+    "non_zero",
+    "non_zero_or",
     "nonce_combine",
+    "unsafe_non_zero",
 ]
 
 _WORD8_MAX = 2**8 - 1
@@ -681,6 +686,202 @@ class CertIx:
 
 
 # ---------------------------------------------------------------------------
+# NonZero
+# ---------------------------------------------------------------------------
+
+_NON_ZERO_FAIL = "Encountered zero while trying to construct a NonZero value"
+
+
+def _is_zero(x: object) -> bool:
+    """``isZero`` of the ``HasZero`` instances.
+
+    ``Word8``..``Word64``, ``Integer``, ``Int``, ``Natural`` (``int``) and
+    ``Ratio a`` (:class:`~fractions.Fraction`: ``isZero . numerator``) compare
+    with 0 (NonZero.hs:80-100); ``Coin`` is ``(== Coin 0)``
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Coin.hs:245-246).
+    Any other type has no instance, so only :func:`unsafe_non_zero` wraps it
+    (as ``NonZero (CompactForm Coin)`` is built in Haskell, Coin.hs:248-249).
+    """
+    from vibe.cardano.ledger.core.coin import Coin
+
+    if isinstance(x, Coin):
+        return x.un_coin == 0
+    if isinstance(x, bool) or not isinstance(x, (int, Fraction)):
+        raise TypeError(f"no HasZero instance for {type(x).__name__}")
+    return x == 0
+
+
+@dataclass(frozen=True, order=True, slots=True)
+class NonZero(Generic[T]):
+    """``newtype NonZero a = NonZero {unNonZero :: a}``: a value that is not zero.
+
+    The Haskell constructor is not exported. Here ``NonZero(x)`` is
+    ``nonZeroM x``: it raises ``ValueError`` when ``x`` is zero.
+    :func:`non_zero` (``nonZero``) returns ``None`` instead, and
+    :func:`unsafe_non_zero` (``unsafeNonZero``) skips the check. ``Eq``/``Ord``
+    are the inner type's (newtype-derived).
+
+    Haskell: Cardano.Ledger.BaseTypes.NonZero, re-exported by
+    Cardano.Ledger.BaseTypes (BaseTypes.hs:28, 106)
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes/NonZero.hs:76-78,
+    123-141).
+    CBOR: the inner value's encoding (``deriving newtype EncCBOR``,
+    NonZero.hs:78); decoding is the inner ``decCBOR >>= nonZeroM``, so a zero
+    fails (NonZero.hs:102-103, 126-129). The inner codec is passed in, as
+    Haskell picks it by the type argument.
+    """
+
+    un_non_zero: T
+
+    def __post_init__(self) -> None:
+        if _is_zero(self.un_non_zero):
+            raise ValueError(_NON_ZERO_FAIL)
+
+    def to_cbor(self, enc: Callable[[T], bytes]) -> bytes:
+        """``encCBOR``: ``enc`` of the inner value."""
+        return enc(self.un_non_zero)
+
+    @classmethod
+    def from_cbor(cls, data: bytes, version: int, dec: Callable[[_Reader], T]) -> NonZero[T]:
+        """``decCBOR`` over the whole input, the inner value decoded by ``dec``."""
+        return _full(data, version, lambda r: cls.decode(r, dec))
+
+    @classmethod
+    def decode(cls, r: _Reader, dec: Callable[[_Reader], T]) -> NonZero[T]:
+        """``decCBOR >>= nonZeroM`` (NonZero.hs:102-103)."""
+        x = dec(r)
+        if _is_zero(x):
+            raise _decode_error(_NON_ZERO_FAIL)
+        return unsafe_non_zero(x)
+
+
+def non_zero(x: T) -> NonZero[T] | None:
+    """``nonZero``: ``Nothing`` (``None``) for zero (NonZero.hs:123-124)."""
+    return None if _is_zero(x) else unsafe_non_zero(x)
+
+
+def non_zero_or(x: T, d: NonZero[T]) -> NonZero[T]:
+    """``nonZeroOr x d``: ``x`` when it is not zero, else ``d`` (NonZero.hs:131-132)."""
+    nz = non_zero(x)
+    return d if nz is None else nz
+
+
+def unsafe_non_zero(x: T) -> NonZero[T]:
+    """``unsafeNonZero``: wrap without checking (NonZero.hs:140-141)."""
+    out = object.__new__(NonZero)
+    object.__setattr__(out, "un_non_zero", x)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# BlocksMade
+# ---------------------------------------------------------------------------
+
+#: ``lengthThreshold``: maps above this size encode with indefinite length
+#: (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:442-443).
+_LENGTH_THRESHOLD = 23
+_KEY_HASH_SIZE = 28
+
+
+@dataclass(frozen=True, slots=True)
+class BlocksMade:
+    """``newtype BlocksMade = BlocksMade {unBlocksMade :: Map (KeyHash StakePool) Natural}``.
+
+    Blocks made per stake pool in an epoch (``nesBprev``/``nesBcur``). Keys
+    are 28-byte pool key hashes (``KeyHash``, compared as bytes like the
+    Haskell ``Ord``), values ``Natural`` counts. ``Eq`` only, like Haskell;
+    the default is the empty map (``Default`` via ``Map``).
+
+    Haskell: Cardano.Ledger.BaseTypes.BlocksMade
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:916-922).
+    CBOR: the ``Map`` codec (``deriving newtype EncCBOR, DecCBOR``):
+    ``encodeMap`` / ``decodeMap`` with ``KeyHash`` (``Hash``) keys and
+    ``Natural`` values (cardano-ledger-binary EncCBOR.hs:189-190, 318-319,
+    379-380; DecCBOR.hs:158-159, 481-483, 555-561).
+    """
+
+    un_blocks_made: Mapping[bytes, int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for k, v in self.un_blocks_made.items():
+            if len(k) != _KEY_HASH_SIZE:
+                raise ValueError(f"KeyHash must be {_KEY_HASH_SIZE} bytes, got {len(k)}")
+            if v < 0:
+                raise ValueError(f"block count {v} is not a Natural")
+
+    def to_cbor(self, version: int = MAX_VERSION) -> bytes:
+        """``encodeMap`` (Encoder.hs:397-408, 427-438): keys ascending.
+
+        From v2 a map of more than 23 entries is indefinite-length (``bf ...
+        ff``), otherwise definite; below v2 always definite. Keys are
+        ``encodeBytes``; values ``encodeInteger`` (``Natural``).
+        """
+        c = _cbor()
+        body = b"".join(
+            c.enc_bytes(k) + c.enc_integer(self.un_blocks_made[k])
+            for k in sorted(self.un_blocks_made)
+        )
+        n = len(self.un_blocks_made)
+        if version >= 2 and n > _LENGTH_THRESHOLD:
+            return c.enc_map_len_indef() + body + c.enc_break()
+        return c.enc_map_len(n) + body
+
+    @classmethod
+    def from_cbor(cls, data: bytes, version: int) -> Self:
+        """``decCBOR`` over the whole input."""
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``decodeMap decCBOR decCBOR`` = ``decodeMapByKey`` (Decoder.hs:791-820).
+
+        * v ≥ 9: definite or indefinite; a duplicate key fails
+          (``decodeMapLikeEnforceNoDuplicates``, Decoder.hs:824-845, 1033-1053).
+        * v 2-8: definite or indefinite; ``Map.fromList``, so a later
+          duplicate replaces an earlier one.
+        * v < 2: definite only, keys strictly increasing (``decodeMapSkel``,
+          Decoder.hs:726-756).
+
+        Keys: ``decodeBytes`` checked to 28 bytes (``packByteString``);
+        values: ``decodeNatural`` (``decodeInteger``, negatives fail,
+        Decoder.hs:1463-1469).
+        """
+        out: dict[bytes, int] = {}
+        if r.version < 2:
+            n = r.decode_map_len()
+            prev: bytes | None = None
+            for _ in range(n):
+                k, v = _decode_pool_count(r)
+                if prev is not None and not k > prev:
+                    raise _decode_error("Canonicity violation: Map")
+                out[k] = v
+                prev = k
+            return cls(out)
+        length = r.decode_map_len_or_indef()
+        count = 0
+        while (count < length) if length is not None else not r.decode_break_or():
+            k, v = _decode_pool_count(r)
+            out[k] = v
+            count += 1
+        if r.version >= 9 and len(out) != count:
+            raise _decode_error(
+                f"Final number of elements: {len(out)} does not match the total "
+                f"count that was decoded: {count}"
+            )
+        return cls(out)
+
+
+def _decode_pool_count(r: _Reader) -> tuple[bytes, int]:
+    k = r.decode_bytes()
+    if len(k) != _KEY_HASH_SIZE:
+        raise _decode_error(f"KeyHash: {len(k)} bytes, expected {_KEY_HASH_SIZE}")
+    v = r.decode_integer()
+    if v < 0:
+        raise _decode_error("Natural: got a negative number")
+    return k, v
+
+
+# ---------------------------------------------------------------------------
 # Mismatch
 # ---------------------------------------------------------------------------
 
@@ -766,7 +967,11 @@ class Globals:
     Field names are the Haskell record fields in snake_case. ``epoch_info`` is
     the HFC system's ``EpochInfo (Either Text)`` (m7.3.0b contract,
     ``vibe.cardano.consensus.hardfork.history``); ``system_start`` is the
-    ``SystemStart`` UTC time. ``security_parameter`` is a ``NonZero Word64``.
+    ``SystemStart`` UTC time. ``security_parameter`` is Haskell's
+    ``NonZero Word64``, kept as a plain ``int`` with the non-zero check in
+    ``__post_init__``: wrapping it in :class:`NonZero` would change the type
+    every caller reads (``mk_shelley_globals`` and the stability-window
+    arithmetic take the ``int``), so it is not a pure refactor.
 
     Haskell: Cardano.Ledger.BaseTypes.Globals
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:768-801).

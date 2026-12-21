@@ -19,7 +19,8 @@ Semantics ported (cborg 0.2.x, ``Codec.CBOR.Decoding`` / ``Codec.CBOR.Read``):
 * ``decodeWordN`` accepts major type 0 only and fails above ``maxBound``.
 * ``decodeInteger`` accepts major types 0 and 1 and the bignum tags 2 and 3
   (definite byte string content).
-* ``decodeListLenOrIndef`` accepts definite and indefinite arrays;
+* ``decodeListLenOrIndef``/``decodeMapLenOrIndef`` accept definite and
+  indefinite arrays/maps; ``decodeMapLen`` accepts definite maps only;
   ``decodeBreakOr`` consumes a break code if present.
 * Byte and text strings are definite only before protocol version 12 and
   definite-or-indefinite from 12 on (``decodeBytes``/``decodeString`` in
@@ -34,7 +35,10 @@ __all__ = [
     "Reader",
     "enc_bytes",
     "enc_integer",
+    "enc_break",
     "enc_list_len",
+    "enc_map_len",
+    "enc_map_len_indef",
     "enc_tag",
     "enc_text",
     "enc_uint",
@@ -98,6 +102,21 @@ def enc_text(value: str) -> bytes:
 def enc_list_len(n: int) -> bytes:
     """``encodeListLen``: definite array header."""
     return _head(4, n)
+
+
+def enc_map_len(n: int) -> bytes:
+    """``encodeMapLen``: definite map header."""
+    return _head(5, n)
+
+
+def enc_map_len_indef() -> bytes:
+    """``encodeMapLenIndef``: indefinite map header."""
+    return b"\xbf"
+
+
+def enc_break() -> bytes:
+    """``encodeBreak``."""
+    return b"\xff"
 
 
 def enc_tag(tag: int) -> bytes:
@@ -202,6 +221,20 @@ class Reader:
         if major != 4:
             raise CborDecodeError(f"expected list, got major type {major}")
         return None if value == _INDEF else value
+
+    def decode_map_len_or_indef(self) -> int | None:
+        """``decodeMapLenOrIndef``: the length, or ``None`` for an indefinite map."""
+        major, value = self._head()
+        if major != 5:
+            raise CborDecodeError(f"expected map, got major type {major}")
+        return None if value == _INDEF else value
+
+    def decode_map_len(self) -> int:
+        """``decodeMapLen``: a definite map header only."""
+        length = self.decode_map_len_or_indef()
+        if length is None:
+            raise CborDecodeError("expected definite-length map")
+        return length
 
     def decode_break_or(self) -> bool:
         """``decodeBreakOr``: consume a break code if it is next."""

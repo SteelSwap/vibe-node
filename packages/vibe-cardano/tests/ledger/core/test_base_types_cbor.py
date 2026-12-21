@@ -14,6 +14,15 @@ ship at the 11.2.4 pins (vendor/), produced by the Haskell encoders:
 * ``ouroboros-consensus-cardano`` disk goldens ``ChainDepState_{Babbage,Conway}``
   holding a ``PraosState`` whose six ``Nonce`` fields are at positions 2-7
   (vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:270-300).
+* ``ouroboros-consensus-cardano`` disk golden ``LedgerState_Conway``, whose
+  ``NewEpochState`` holds ``nesBprev``/``nesBcur`` = ``BlocksMade`` singletons
+  ``{mkKeyHash 1: 10}`` and ``{mkKeyHash 2: 3}``
+  (vendor/cardano-ledger/eras/shelley/impl/testlib/Test/Cardano/Ledger/Shelley/Examples.hs:215-218;
+  NES layout as in Test/Cardano/Ledger/Shelley/Binary/Golden.hs:91-95).
+* ``ouroboros-consensus-cardano`` query golden ``Result_Conway_GenesisConfig``,
+  written by ``encodeShelleyGenesisNoExtraConfig``; element 4 is
+  ``encCBOR sgSecurityParam``, a ``NonZero Word64``
+  (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Query/LegacyShelleyGenesis.hs:29-34).
 
 Each field is decoded with our decoder from the golden bytes, and our encoder
 must reproduce the golden bytes exactly.
@@ -25,10 +34,12 @@ from pathlib import Path
 
 import pytest
 
-from vibe.cardano.ledger.core._cbor import Reader
+from vibe.cardano.ledger.core._cbor import Reader, enc_uint
 from vibe.cardano.ledger.core.base_types import (
+    BlocksMade,
     Nonce,
     NonNegativeInterval,
+    NonZero,
     ProtVer,
     UnitInterval,
 )
@@ -155,3 +166,35 @@ def test_praos_state_nonces_golden(era):
         kinds.add(nonce.is_neutral)
         assert nonce.to_cbor() == golden
     assert kinds == {True, False}, "golden should cover both Nonce constructors"
+
+
+@pytest.mark.parametrize("version", CONWAY_VERSIONS)
+def test_blocks_made_golden(version):
+    data = _require(CONSENSUS_GOLDEN / "disk" / "LedgerState_Conway")
+    # Telescope → current era [Bound, versioned] → [version, ShelleyLedgerState]
+    # → [tip, NewEpochState, transition] → NewEpochState [nesEL, nesBprev, nesBcur, ...].
+    telescope, _ = _elements(data, 0)
+    current, _ = _elements(data, telescope[-1][0])
+    versioned, _ = _elements(data, current[1][0])
+    shelley_state, _ = _elements(data, versioned[1][0])
+    nes, _ = _elements(data, shelley_state[1][0])
+    counts = []
+    for s, e in nes[1:3]:
+        golden = data[s:e]
+        bm = BlocksMade.from_cbor(golden, version)
+        assert bm.to_cbor(version) == golden
+        counts.append(sorted(bm.un_blocks_made.values()))
+    assert counts == [[10], [3]]
+
+
+def test_non_zero_security_param_golden():
+    data = _require(
+        CONSENSUS_GOLDEN / "QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_GenesisConfig"
+    )
+    outer, _ = _elements(data, 0)
+    genesis, _ = _elements(data, outer[0][0])
+    assert len(genesis) == 15
+    golden = data[slice(*genesis[4])]
+    k = NonZero.from_cbor(golden, 9, lambda r: r.decode_word())
+    assert k == NonZero(10)
+    assert k.to_cbor(enc_uint) == golden

@@ -10,21 +10,28 @@ exists.
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 import pytest
 
 from vibe.cardano.ledger.core._cbor import CborDecodeError
 from vibe.cardano.ledger.core.base_types import (
     MAX_VERSION,
+    BlocksMade,
     Network,
     Nonce,
+    NonZero,
     PositiveUnitInterval,
     ProtVer,
     TxIx,
     UnitInterval,
     Url,
     decode_prot_ver,
+    non_zero,
+    non_zero_or,
+    unsafe_non_zero,
 )
-from vibe.cardano.ledger.core.coin import Coin, DeltaCoin
+from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
 
 H = bytes.fromhex
 
@@ -167,6 +174,69 @@ def test_decode_prot_ver_era_bound(hexs, high, ok):
     else:
         with pytest.raises(CborDecodeError):
             decode_prot_ver(r, high)
+
+
+def test_non_zero_refuses_zero():
+    # nonZero / nonZeroM / nonZeroOr / unsafeNonZero (NonZero.hs:123-141);
+    # HasZero: integral types, Ratio (numerator), Coin (Coin.hs:245-246).
+    word64 = lambda r: r.decode_word()  # noqa: E731
+    assert NonZero.from_cbor(H("0a"), 10, word64) == NonZero(10)
+    with pytest.raises(CborDecodeError, match="Encountered zero"):
+        NonZero.from_cbor(H("00"), 10, word64)  # decCBOR >>= nonZeroM
+    for zero in (0, Fraction(0, 5), Coin(0)):
+        assert non_zero(zero) is None
+        with pytest.raises(ValueError):
+            NonZero(zero)
+    assert non_zero_or(0, NonZero(7)) == NonZero(7)
+    assert non_zero_or(3, NonZero(7)) == NonZero(3)
+    # CompactForm Coin has no HasZero instance: only unsafeNonZero wraps it.
+    with pytest.raises(TypeError):
+        non_zero(CompactCoin(1))
+    assert unsafe_non_zero(CompactCoin(1)).un_non_zero == CompactCoin(1)
+
+
+_PA, _PB = "581c" + "01" * 28, "581c" + "02" * 28
+
+
+# decodeMap = decodeMapByKey (cardano-ledger-binary Decoder.hs:791-820): v >= 9
+# rejects duplicates (Decoder.hs:824-845, 1033-1053); v 2-8 is Map.fromList
+# (last duplicate wins); v < 2 is decodeMapSkel, definite and strictly
+# increasing keys (Decoder.hs:726-756). Keys: 28-byte hashes (packByteString);
+# values: decodeNatural (Decoder.hs:1463-1469).
+@pytest.mark.parametrize(
+    ("version", "hexs", "expected"),
+    [
+        (10, f"a2{_PA}01{_PB}02", {1, 2}),
+        (10, f"bf{_PA}01{_PB}02ff", {1, 2}),
+        (10, f"a2{_PA}01{_PA}02", None),  # duplicate key
+        (8, f"a2{_PA}01{_PA}02", {2}),  # Map.fromList: last wins
+        (1, f"a2{_PA}01{_PB}02", {1, 2}),
+        (1, f"a2{_PB}02{_PA}01", None),  # keys not increasing
+        (1, f"bf{_PA}01ff", None),  # decodeMapLen: definite only
+        (10, "a1581b" + "01" * 27 + "01", None),  # 27-byte key hash
+        (10, f"a1{_PA}20", None),  # negative Natural
+        (10, f"a1{_PA}c249010000000000000000", {2**64}),  # bignum Natural
+    ],
+)
+def test_blocks_made_decoding(version, hexs, expected):
+    if expected is None:
+        with pytest.raises(CborDecodeError):
+            BlocksMade.from_cbor(H(hexs), version)
+    else:
+        bm = BlocksMade.from_cbor(H(hexs), version)
+        assert set(bm.un_blocks_made.values()) == expected
+
+
+def test_blocks_made_encoding_switches_to_indefinite_above_23():
+    # encodeMap: variableMapLenEncoding from v2, lengthThreshold = 23
+    # (Encoder.hs:397-408, 427-443); keys ascending (Map.foldMapWithKey).
+    def bm(n):
+        return BlocksMade({bytes([i]) * 28: i for i in reversed(range(n))})
+
+    entries = lambda n: "".join(f"581c{f'{i:02x}' * 28}{i:02x}" for i in range(n))  # noqa: E731
+    assert bm(23).to_cbor().hex() == "b7" + entries(23)
+    assert bm(24).to_cbor().hex() == "bf" + entries(24) + "ff"
+    assert bm(24).to_cbor(1).hex()[:2] == "b8"
 
 
 @pytest.mark.oracle
