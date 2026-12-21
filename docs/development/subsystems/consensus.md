@@ -16,7 +16,7 @@ ouroboros-consensus (1,973 src functions), ouroboros-consensus-protocol (73 func
 - Chain selection (SelectView, LedgerView)
 - Leader check (VRF)
 - KES key evolution
-- Hard fork combinator (multi-era)
+- Hard fork combinator (multi-era): era index, history (`Summary`/`Qry`/`EpochInfo`), the `HardForkState` telescope, `ExtLedgerState`, protocol parameters and the blockchain clock. Contracts at their final paths since M7.3.0b; see the [consensus reference](../../node-reference/cardano/consensus/index.md#hard-fork-and-time-contracts-m730b)
 - Forecasting (ledger views for header validation)
 
 ## Library Recommendations
