@@ -1,5 +1,6 @@
 module = "m7.0.2"
 vnode = "VNODE-477"
+pr = 168
 state = "merged"
 closes = ["EVID-15"]
 summary = "Haskell oracle toolbox: the cardano-node 11.2.4 release binaries in a reproducible image pinned by image ID (infra/haskell-oracle), the DockerOracleToolbox client and the S0a oracle types contract (vibe.tools.oracle.types); docker-compose cardano-node pinned to 11.2.4 by digest; Ogmios service, tests and eval-pycardano removed."
