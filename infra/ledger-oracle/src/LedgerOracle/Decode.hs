@@ -255,24 +255,27 @@ lookupEra = \case
   Entry point
 -------------------------------------------------------------------------------}
 
-decode :: DecodeRequest -> DecodeResult
+-- | 'Left' is a malformed request (no or unknown era, unsupported protocol
+-- version): the oracle was asked a question it cannot answer, which is not a
+-- Haskell verdict on the bytes. The RPC layer answers it with an error object
+-- (no @hash_from_original_bytes@ key), and the Python client raises instead of
+-- reporting a rejection, so a differential test fails closed. 'Right' with
+-- @resOk = False@ is Haskell rejecting the bytes.
+decode :: DecodeRequest -> Either Text DecodeResult
 decode req
-  | reqKind req `elem` [KGenTx, KN2NBlock, KN2NHeader, KDiskBlock] = decodeConsensus req
+  | reqKind req `elem` [KGenTx, KN2NBlock, KN2NHeader, KDiskBlock] = Right (decodeConsensus req)
   | otherwise = case reqEra req of
-      Nothing -> failed "era is required for ledger kinds"
-      Just eraName -> case lookupEra eraName of
-        Left e -> failed e
-        Right someEra -> decodeLedger someEra req
+      Nothing -> Left "era is required for ledger kinds"
+      Just eraName -> lookupEra eraName >>= \someEra -> decodeLedger someEra req
 
 {-------------------------------------------------------------------------------
   Ledger kinds
 -------------------------------------------------------------------------------}
 
-decodeLedger :: SomeEra -> DecodeRequest -> DecodeResult
+decodeLedger :: SomeEra -> DecodeRequest -> Either Text DecodeResult
 decodeLedger (SomeEra (proto :: HeaderProtocol) (mHashTx :: Maybe (Tx TopTx era -> BS.ByteString)) low) req =
-  case chooseVersion of
-    Left e -> failed e
-    Right v -> withVersion v $ case reqKind req of
+  chooseVersion >>= \v ->
+    Right . withVersion v $ case reqKind req of
       KTx ->
         run v "Tx" $ \(tx :: Tx TopTx era) ->
           ( txIdBytes (txIdTx tx)

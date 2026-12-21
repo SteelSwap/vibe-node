@@ -4,7 +4,7 @@ These tests check the oracle itself: that the Haskell program linked against
 the cardano-node 11.2.4 libraries decodes every consensus and ledger golden in
 ``vendor/`` and reproduces the hashes recorded there, and that its versions
 are the ones in the 11.2.4 release notes. They need the oracle image
-(``docker build -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle``), so
+(``docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle``), so
 they are marked ``oracle`` and never run in CI; without the image they skip
 (and fail under ``--require-oracles``).
 
@@ -34,7 +34,12 @@ from pathlib import Path
 
 import pytest
 
-from vibe.tools.oracle.ledger import DEFAULT_IMAGE, SubprocessLedgerOracle, image_available
+from vibe.tools.oracle.ledger import (
+    DEFAULT_IMAGE,
+    LedgerOracleError,
+    SubprocessLedgerOracle,
+    image_available,
+)
 
 pytestmark = pytest.mark.oracle
 
@@ -176,6 +181,7 @@ def test_header_hash_golden_byron(oracle: SubprocessLedgerOracle) -> None:
     assert answer.hash == golden
 
 
+@pytest.mark.golden
 @pytest.mark.parametrize(
     "era", ["Shelley", "Allegra", "Mary", "Alonzo", "Babbage", "Conway", "Dijkstra"]
 )
@@ -183,7 +189,9 @@ def test_header_hash_golden_shelley_based_is_a_dummy(era: str) -> None:
     """``HeaderHash_<era>`` is not the example block's hash for Shelley-based eras.
 
     ``Test.Consensus.Shelley.Examples`` sets ``exampleHeaderHash`` to
-    ``pleHashHeader`` (Shelley/Examples.hs:103,275), which is
+    ``pleHashHeader`` (ouroboros-consensus-cardano
+    src/unstable-shelley-testlib/Test/Consensus/Shelley/Examples.hs:103,119 for
+    TPraos and :239,277 for Praos), which is
     ``mkDummyHash 0`` = blake2b-256 of the CBOR of ``0`` (cardano-protocol-tpraos
     testlib/Test/Cardano/Protocol/TPraos/Examples.hs:117-118). So these goldens
     pin the hash *encoding*, not a block hash; the block hashes are checked
@@ -249,9 +257,13 @@ def test_dijkstra_hashtx_golden(oracle: SubprocessLedgerOracle) -> None:
 
 
 def _item_end(buf: bytes, pos: int) -> int:
-    """Offset just past the definite-length CBOR item starting at ``pos``."""
+    """Offset just past the CBOR item starting at ``pos``."""
     major, info = buf[pos] >> 5, buf[pos] & 0x1F
     pos += 1
+    if info == 31 and major in (2, 3, 4, 5):  # indefinite length: items up to the break
+        while buf[pos] != 0xFF:
+            pos = _item_end(buf, pos)
+        return pos + 1
     if info < 24:
         arg = info
     elif info <= 27:
@@ -386,17 +398,77 @@ def _mutations(base: bytes, seed: int, count: int) -> list[bytes]:
     return out
 
 
+def _dugite_class_mutations(base: bytes) -> dict[str, bytes]:
+    """Structural mutations of the Conway golden tx, one per Dugite-class defect.
+
+    These are the malformed-input classes the conformance plan names (short
+    and long signatures and keys, duplicate map keys, trailing bytes, sets
+    with and without tag 258, empty sets, indefinite-length containers,
+    non-minimal integers), applied by byte surgery so that each case differs
+    from the golden in exactly one place. The verdict on each one is
+    cardano-cli's, not ours: the test only checks that the oracle agrees.
+    """
+    assert base[0] == 0x84 and base[1] == 0xB4, base[:2].hex()  # [body{20}, wits, valid, aux]
+    body_end = _item_end(base, 1)
+    wits_end = _item_end(base, body_end)
+    # body key 0 (inputs): d9 0102 (tag 258) 81 [txid, ix]
+    assert base[2:6] == b"\x00\xd9\x01\x02", base[2:6].hex()
+    inputs_end = _item_end(base, 3)
+    first_input = base[6:inputs_end]
+    assert first_input[:2] == b"\x81\x82" and first_input[-1] == 0x00, first_input.hex()
+    index_pos = inputs_end - 1
+    first_key_end = _item_end(base, _item_end(base, 2))
+    # witness set key 0 (vkey witnesses): d9 0102 82 [vkey, sig] [vkey, sig]
+    w = body_end
+    assert base[w] & 0xE0 == 0xA0 and base[w + 1 : w + 5] == b"\x00\xd9\x01\x02"
+    vkeys_end = _item_end(base, w + 2)
+    assert base[w + 5] == 0x82
+    first_wit_end = _item_end(base, w + 6)
+    first_wit = base[w + 6 : first_wit_end]
+    assert first_wit[:3] == b"\x82\x58\x20" and first_wit[35:37] == b"\x58\x40"
+    vkey, sig = first_wit[3:35], first_wit[37:101]
+
+    def with_wit(new: bytes) -> bytes:
+        return base[: w + 6] + new + base[first_wit_end:]
+
+    assert base[wits_end] == 0xF5  # is_valid = true
+    return {
+        "sig-63-bytes": with_wit(b"\x82\x58\x20" + vkey + b"\x58\x3f" + sig[:63]),
+        "sig-65-bytes": with_wit(b"\x82\x58\x20" + vkey + b"\x58\x41" + sig + b"\x00"),
+        "vkey-31-bytes": with_wit(b"\x82\x58\x1f" + vkey[:31] + b"\x58\x40" + sig),
+        "vkey-33-bytes": with_wit(b"\x82\x58\x21" + vkey + b"\x00\x58\x40" + sig),
+        "trailing-byte": base + b"\x00",
+        "body-duplicate-key-fee": base[:1] + b"\xb5\x02\x00" + base[2:],
+        "body-duplicate-key-inputs": base[:1] + b"\xb5" + base[2:body_end] + base[2:first_key_end],
+        "body-indefinite-map": base[:1] + b"\xbf" + base[2:body_end] + b"\xff" + base[body_end:],
+        "tx-indefinite-array": b"\x9f" + base[1:] + b"\xff",
+        "inputs-untagged-set": base[:3] + base[6:],
+        "inputs-empty-tagged-set": base[:3] + b"\xd9\x01\x02\x80" + base[inputs_end:],
+        "inputs-empty-untagged-set": base[:3] + b"\x80" + base[inputs_end:],
+        "inputs-duplicate-element": base[:6] + b"\x82" + first_input[1:] * 2 + base[inputs_end:],
+        "input-index-non-minimal": base[:index_pos] + b"\x18\x00" + base[index_pos + 1 :],
+        "vkey-witnesses-empty-tagged-set": base[: w + 2] + b"\xd9\x01\x02\x80" + base[vkeys_end:],
+        "vkey-witnesses-duplicate-element": base[: w + 5] + b"\x83" + first_wit + base[w + 6 :],
+        "is-valid-as-int": base[:wits_end] + b"\x01" + base[wits_end + 1 :],
+    }
+
+
 @pytest.mark.slow
 def test_conway_tx_mutations_agree_with_cardano_cli(
     oracle: SubprocessLedgerOracle, tmp_path: Path
 ) -> None:
-    """On 1,000 mutations of the Conway golden tx, the oracle's verdict and txid
-    equal ``cardano-cli conway transaction txid`` from the 11.2.4 release.
+    """On the Dugite-class mutations plus 1,000 seeded byte mutations of the
+    Conway golden tx, the oracle's verdict and txid equal
+    ``cardano-cli conway transaction txid`` from the 11.2.4 release.
     """
     if not image_available(TOOLBOX_IMAGE):
         pytest.skip(f"toolbox image {TOOLBOX_IMAGE} (m7.0.2) is not built")
     base = (LEDGER_ERAS / "conway/impl/golden/tx.cbor").read_bytes()
-    cases = [base, *_mutations(base, MUTATION_SEED, MUTATION_COUNT)]
+    structural = _dugite_class_mutations(base)
+    seeded = _mutations(base, MUTATION_SEED, MUTATION_COUNT)
+    names = ["golden", *structural, *(f"seeded-{i}" for i in range(len(seeded)))]
+    cases = [base, *structural.values(), *seeded]
+    assert all(data != base for data in cases[1 : 1 + len(structural)])
     for n, data in enumerate(cases):
         envelope = {"type": "Tx ConwayEra", "description": "", "cborHex": data.hex()}
         (tmp_path / f"{n:04d}.json").write_text(json.dumps(envelope))
@@ -423,6 +495,25 @@ def test_conway_tx_mutations_agree_with_cardano_cli(
         answer = oracle.decode_detailed("tx", data, era="conway")
         oracle_txid = answer.hash if answer.ok else None
         if oracle_txid != cli[n]:
-            disagreements.append((n, data.hex(), oracle_txid, cli[n], answer.error))
+            disagreements.append((names[n], data.hex(), oracle_txid, cli[n], answer.error))
     assert cli[0] is not None
     assert not disagreements, disagreements[:5]
+
+
+def test_malformed_request_raises(oracle: SubprocessLedgerOracle) -> None:
+    """A question the oracle cannot answer raises; it is never reported as a rejection.
+
+    Otherwise a differential test would read "unknown era" as Haskell
+    rejecting the bytes and could agree with a wrong vibe-node rejection.
+    """
+    data = (LEDGER_ERAS / "conway/impl/golden/tx.cbor").read_bytes()
+    for kwargs in (
+        {"era": "byron"},
+        {"era": "no-such-era"},
+        {},
+        {"era": "conway", "protocol_version": (99, 0)},
+    ):
+        with pytest.raises(LedgerOracleError):
+            oracle.decode_detailed("tx", data, **kwargs)  # type: ignore[arg-type]
+    with pytest.raises(LedgerOracleError):
+        oracle.decode_detailed("no-such-kind", data, era="conway")  # type: ignore[arg-type]

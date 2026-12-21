@@ -12,7 +12,7 @@ decoders.
 |---|---|---|
 | GHC | 9.6.7 | `vendor/cardano-node/nix/haskell.nix:26` (`ghc967`, the release compiler) |
 | cabal-install | 3.16.1.0 | `vendor/cardano-node/.github/workflows/haskell.yml:45` |
-| CHaP / Hackage index-state | 2026-12-08T17:20:28Z / 2026-09-29T11:48:37Z | `vendor/cardano-node/cabal.project:17-19` |
+| CHaP / Hackage index-state | 2026-12-08T17:20:28Z / 2026-09-29T11:48:37Z | `vendor/cardano-node/cabal.project:15-17` |
 | every Haskell package | as resolved for cardano-node 11.2.4 | `cabal.project.freeze` (generated, see below) |
 | cardano-ledger-conway, -core, -binary | 1.24.0.2, 1.23.0.0, 1.10.1.0 | 11.2.4 release notes, "Package changelogs" |
 | cardano-protocol | 0.2.0.3 | 11.2.4 release notes |
@@ -44,12 +44,12 @@ docker run --rm vibe-node/ledger-oracle:11.2.4 --version
 sources (a provenance attestation embeds a timestamp), so test runs can cite
 the ID. The Dockerfile has four stages: `toolchain` (GHC, cabal, the three C
 libraries), `deps` (`cabal build --only-dependencies`, the slow layer: about 25
-minutes on a cold cache with 16 cores and 8 GB of RAM), `build` (the oracle itself, a minute) and
+minutes on a cold cache), `build` (the oracle itself, a minute) and
 `runtime` (a slim image with the binary and two shared libraries). The
 dependency build uses a BuildKit cache mount for the cabal store, so a failed
-or interrupted build resumes where it stopped. It runs `cabal -j4`, sized for
-a Docker VM with 8 GB of RAM; more parallel GHCs run out of memory on the
-ledger packages.
+or interrupted build resumes where it stopped. It runs `cabal -j4`, which
+needs about 8 GB of memory for the Docker VM; more parallel GHCs run out of
+memory on the ledger packages.
 
 ### Regenerating the freeze file
 
@@ -67,6 +67,14 @@ infra/ledger-oracle/scripts/gen-freeze.sh
 JSON lines on stdin/stdout (`ledger-oracle serve`, the image's default
 command). One request object per line; one answer per line, in order. Every
 answer echoes the request's `id`.
+
+A decode answer always carries `hash_from_original_bytes` (null when Haskell
+rejects); `ok: false` there is Haskell's verdict on the bytes. A request the
+oracle cannot answer (unknown `op`, `kind` or `era`, no `era` for a ledger
+kind, bad hex, a protocol version the ledger has no decoder for) gets an error
+object instead, `{"id", "ok": false, "error_text"}` with no other keys, and the
+Python client raises `LedgerOracleError` on it, so a differential test fails
+closed rather than counting it as a rejection.
 
 ```json
 {"id": 1, "op": "decode", "kind": "tx", "era": "conway", "protocol_version": [10, 0], "cbor": "84a4..."}

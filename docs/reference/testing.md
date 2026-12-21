@@ -288,14 +288,18 @@ the ledger types and the hard-fork-combinator disk and node-to-node codecs of
 | Live node | cardano-node 11.2.4 on the devnet | the devnet | no (`oracle`, `devnet`) |
 
 ```bash
-docker build -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle   # ~30 min cold
+docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle   # ~30 min cold
 uv run pytest tests/conformance/test_ledger_oracle_decode.py -q -p no:cacheprovider
 ```
 
 From Python, `vibe.tools.oracle.ledger.SubprocessLedgerOracle` runs the image
-and implements `LedgerOracle.decode`. The oracle's own verification (it decodes
+and implements `LedgerOracle.decode`. An answer with `ok: false` is Haskell
+rejecting the bytes; a request the oracle cannot answer (unknown kind or era,
+unsupported protocol version) raises `LedgerOracleError`, so a differential
+test never counts it as agreement. The oracle's own verification (it decodes
 every consensus and ledger golden, its GenTxId hashes equal the goldens, its
-`--version` matches the 11.2.4 release notes, and its verdicts on 1,000 mutated
-Conway transactions equal `cardano-cli 11.2.4`) is
+`--version` matches the 11.2.4 release notes, and its verdicts on 17
+Dugite-class and 1,000 seeded byte mutations of the Conway golden transaction
+equal `cardano-cli 11.2.4`) is
 `tests/conformance/test_ledger_oracle_decode.py`. The wire protocol and the
 pins are documented in `infra/ledger-oracle/README.md`.

@@ -21,7 +21,7 @@ repository cardano-haskell-packages
     c00aae8461a256275598500ea0e187588c35a5d5d7454fb57eac18d9edb86a56
     d4a35cd3121aa00d18544bb0ac01c3e1691d618f462c46129271bccf39f7e8ee
 
--- vendor/cardano-node/cabal.project:17-19
+-- vendor/cardano-node/cabal.project:15-17
 index-state:
   , hackage.haskell.org 2026-09-29T11:48:37Z
   , cardano-haskell-packages 2026-12-08T17:20:28Z
@@ -29,7 +29,9 @@ index-state:
 packages: .
 
 constraints:
-  -- vendor/cardano-node/cabal.project:21-28 (kept so the solver behaves the same)
+  -- vendor/cardano-node/cabal.project:19-25 (kept so the solver behaves the same;
+  -- the any.grapesy bound at :26 is left out because the oracle does not
+  -- depend on grapesy)
   , any.crypton-x509-system < 1.6.8 || >= 1.7
   , any.proto-lens >= 0.7.1.7
   , any.alfred-margaret < 2.1.1.0 || > 2.1.1.0
@@ -100,7 +102,7 @@ constraints:
   , snappy-c ==0.1.3
   , optparse-applicative-fork ==0.19.0.0
 
--- vendor/cardano-node/cabal.project:37-38 and :63-69
+-- vendor/cardano-node/cabal.project:31-32 and :62-68
 package acts
   flags: -finitary
 

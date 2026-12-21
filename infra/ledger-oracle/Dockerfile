@@ -7,7 +7,7 @@
 #
 # Build (from the repository root; build natively, never under emulation):
 #
-#   docker build -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle
+#   docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle
 #
 # Stages:
 #   toolchain  GHC + cabal-install + the three C libraries the node links
@@ -113,8 +113,8 @@ RUN cabal update
 # The dependency build runs against a BuildKit cache mount, so a failed or
 # interrupted build keeps every package it finished; the store is then
 # snapshotted into the image layer (same absolute path, so the package
-# database stays valid). -j4: the Docker VM this was sized for has 8 GB of
-# RAM, and more parallel GHCs run out of memory on the ledger packages.
+# database stays valid). -j4 needs about 8 GB of memory; more parallel GHCs
+# run out of memory on the ledger packages.
 RUN --mount=type=cache,id=ledger-oracle-cabal-store,target=/root/.cabal/store \
     cabal build lib:ledger-oracle --only-dependencies -j4 \
     && cp -a /root/.cabal/store /root/.cabal/store.snapshot

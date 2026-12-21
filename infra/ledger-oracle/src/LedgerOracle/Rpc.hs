@@ -75,7 +75,9 @@ respond rid val = case A.parseEither parseOp val of
         "gen-header is not built into this image yet (planned for module m7.0.10b, oracle-extras)"
     "decode" -> case A.parseEither parseDecode val of
       Left err -> errorObject rid (T.pack err)
-      Right req -> withId rid (resultJson (decode req))
+      Right req -> case decode req of
+        Left err -> errorObject rid err
+        Right res -> withId rid (resultJson res)
     other -> errorObject rid ("unknown op: " <> other)
  where
   parseOp = A.withObject "request" $ \o -> maybe "decode" id <$> o .:? "op"

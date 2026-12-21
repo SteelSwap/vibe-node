@@ -203,6 +203,10 @@ class SubprocessLedgerOracle:
         kinds. ``protocol_version`` (major, minor) selects the ledger decoder
         version (only the major matters); ``None`` means the era's
         ``eraProtVerLow``, which is what the node itself uses.
+
+        ``ok=False`` in the answer is Haskell rejecting the bytes. A request
+        the oracle cannot answer (unknown kind or era, bad hex, unsupported
+        protocol version) raises :class:`LedgerOracleError` instead.
         """
         payload: dict[str, object] = {"op": "decode", "kind": kind, "cbor": cbor.hex()}
         if era is not None:
@@ -212,6 +216,12 @@ class SubprocessLedgerOracle:
         if byron_epoch_slots is not None:
             payload["byron_epoch_slots"] = byron_epoch_slots
         answer = self.request(payload)
+        if "hash_from_original_bytes" not in answer:
+            # An error object, not a decode result: the request itself was
+            # malformed (unknown kind or era, bad hex, unsupported protocol
+            # version). That is no Haskell verdict on the bytes, so fail
+            # closed instead of reporting a rejection.
+            raise LedgerOracleError(f"oracle rejected the request: {answer.get('error_text')}")
         extra = answer.get("extra") or {}
         if not isinstance(extra, dict):
             raise LedgerOracleError(f"malformed extra field: {answer!r}")
