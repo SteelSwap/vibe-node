@@ -12,7 +12,7 @@ combinator                ``< 2``    ``2 .. 8``       ``>= 9``
 ========================  =========  ===============  ==============================
 ``decode_set``            tag 258    no tag 258,      optional tag 258,
                           required,  dups collapse    dups fail
-                          ascending
+                          ascending  (last wins)
 ``decode_map``            definite,  dups collapse    dups fail
                           ascending  (last wins)
 ``decode_list``           indef only definite or indefinite
@@ -20,6 +20,11 @@ combinator                ``< 2``    ``2 .. 8``       ``>= 9``
 ``decode_rational``       ``[n,d]``  definite or      optional tag 30
                                      indefinite
 ========================  =========  ===============  ==============================
+
+A decoded ``Map`` (``decode_map``, ``decode_map_by_key``, ``decode_vmap``)
+iterates in ascending key order at every version, like Haskell's ``Map``,
+whatever the wire order; where duplicates collapse, the last entry on the
+wire wins (``Map.fromList`` / ``Set.fromList``, see ``_map_from_list``).
 
 ``decode_bytes`` and ``decode_string`` accept indefinite strings only from
 version 12 (Decoder.hs:358-363, 1555-1560), so every Conway decode (version 9)
@@ -698,8 +703,25 @@ def decode_list_like_enforce_no_duplicates(
 
 
 def _finalize_frozenset(items: list[Any]) -> tuple[int, frozenset[Any]]:
-    s = frozenset(items)
+    s = _set_from_list(items)
     return len(s), s
+
+
+def _set_from_list(items: list[A]) -> frozenset[A]:
+    """Haskell ``Set.fromList``: of equal elements, the LAST one on the wire is kept.
+
+    ``Set.fromList`` folds ``Set.insert`` over the list, and ``insert`` replaces
+    an equal element with the new one (containers ``Data.Set.Internal.insert``,
+    ``EQ -> Bin sz (lazy orig) l r``). A Python set keeps the first equal
+    element it saw, so the list is fed in reverse. This matters only for
+    elements that are equal but distinguishable, e.g. the same value carrying
+    different original bytes (``01`` vs ``18 01``).
+
+    A ``frozenset`` has no iteration order; Haskell's ``Set`` iterates in
+    ascending ``Ord``. Callers that need that order sort by the element's
+    Haskell ``Ord``.
+    """
+    return frozenset(reversed(items))
 
 
 def decode_set_like_enforce_no_duplicates(
@@ -756,12 +778,19 @@ def decode_set(
 ) -> frozenset[A]:
     """A ``Set``.
 
-    * ``>= 9``: optional tag 258, definite or indefinite, duplicates fail.
-    * ``2 .. 8``: no tag 258, definite or indefinite, duplicates collapse.
-    * ``< 2``: tag 258 required, definite, strictly ascending.
+    * ``>= 9``: optional tag 258, definite or indefinite, any order, duplicates
+      fail with ``fail "Final number of elements: ..."``
+      (``decodeSetEnforceNoDuplicates`` :954-965, ``decodeListLikeEnforceNoDuplicates``
+      :1033-1052, ``decodeSetLikeEnforceNoDuplicates`` :1057-1077).
+    * ``2 .. 8``: no tag 258, definite or indefinite, any order, duplicates
+      collapse to the LAST equal element (``Set.fromList <$> decodeCollection``
+      :949; see ``_set_from_list``).
+    * ``< 2``: tag 258 required, definite, strictly ascending, so no
+      duplicates; an out-of-order or repeated element fails with
+      ``DecoderErrorCanonicityViolation "Set"`` (``decodeSetSkel`` :902-928).
 
     ``key`` gives the Haskell ``Ord`` for the ascending check below version 2
-    (default: the value itself).
+    (default: the value itself). The result is a ``frozenset`` (unordered).
 
     Haskell: ``decodeSet`` (Decoder.hs:942-952), ``decodeSetSkel`` (:902-940),
     ``decodeSetEnforceNoDuplicates`` (:954-965).
@@ -770,7 +799,7 @@ def decode_set(
     if v >= _V9:
         return decode_set_like_enforce_no_duplicates(d, decoder)
     if v >= _V2:
-        return frozenset(decode_collection(d, _list_len_or_indef, decoder))
+        return _set_from_list(decode_collection(d, _list_len_or_indef, decoder))
     decode_set_tag(d)
     n = d.decode_list_len()
     return frozenset(_decode_strictly_ascending(d, n, decoder, key or _identity, "Set"))
@@ -784,22 +813,67 @@ def _first(kv: tuple[K, V]) -> K:
     return kv[0]
 
 
-def _finalize_dict(items: list[tuple[K, V]]) -> tuple[int, dict[K, V]]:
-    m = dict(items)
-    return len(m), m
+def _map_from_list(items: list[tuple[K, V]], key: Callable[[K], Any] | None = None) -> dict[K, V]:
+    """Haskell ``Map.fromList``: last entry wins on equal keys; ascending key order.
+
+    * Duplicates: ``Map.fromList`` folds ``insert`` over the list and
+      ``Data.Map.Strict.insert`` answers ``EQ -> Bin sz kx x l r``, replacing
+      both the key and the value with the later ones. So the LAST key object
+      and the LAST value survive. (``dict(items)`` would keep the last value but
+      the FIRST key object and the first key's position.)
+    * Order: a ``Map`` iterates (``toList``, ``foldr``, re-encoding) in
+      ascending ``Ord`` of the key, whatever the wire order was, so the
+      returned ``dict`` is built in that order.
+
+    Equality and ordering use ``key(k)`` when given (the caller's Haskell
+    ``Ord``), else the decoded key itself. Python's ``<`` on ``int``,
+    ``bytes`` (lexicographic, as ``ByteString``), ``str`` (code points, as
+    ``Text``) and tuples of those matches Haskell's derived ``Ord``. Keys with
+    no Python ordering (e.g. ``Term``, which has no port of cborg's ``Ord
+    Term`` yet) cannot be sorted: the result then keeps first-occurrence
+    order, still with last-wins entries. That fallback is a known gap; no
+    ledger decoder uses ``Term`` map keys.
+    """
+    ordering: Callable[[K], Any] = _identity if key is None else key
+    last: dict[Any, tuple[K, V]] = {}
+    for k, v in items:
+        last[ordering(k)] = (k, v)
+    try:
+        ordered = sorted(last.items(), key=_first)
+    except TypeError:
+        ordered = list(last.items())
+    return {k: v for _o, (k, v) in ordered}
+
+
+def _finalize_dict_by(
+    key: Callable[[K], Any] | None,
+) -> Callable[[list[tuple[K, V]]], tuple[int, dict[K, V]]]:
+    def finalize(items: list[tuple[K, V]]) -> tuple[int, dict[K, V]]:
+        m = _map_from_list(items, key)
+        return len(m), m
+
+    return finalize
 
 
 def decode_map_like_enforce_no_duplicates(
     d: Decoder,
     decode_len_or_indef: Callable[[Decoder], int | None],
     decode_key_value: Callable[[Decoder], tuple[K, V]],
+    key: Callable[[K], Any] | None = None,
 ) -> dict[K, V]:
-    """Pairs into a ``dict``; a duplicate key (by decoded value) fails.
+    """Pairs into a ``Map``; a duplicate key (by decoded value) fails.
 
-    Haskell: ``decodeMapLikeEnforceNoDuplicates`` (Decoder.hs:824-846).
+    The pairs are put through ``Map.fromList`` (``_map_from_list``) and the
+    size compared with the number decoded; a shortfall fails with Haskell's
+    ``fail`` message "Final number of elements: N does not match the total
+    count that was decoded: M" (``DecoderErrorDeserialiseFailure`` at the top).
+    Wire order is not checked; the result is in ascending key order.
+
+    Haskell: ``decodeMapLikeEnforceNoDuplicates`` (Decoder.hs:824-846),
+    ``decodeListLikeEnforceNoDuplicates`` (:1033-1052).
     """
     return decode_list_like_enforce_no_duplicates(
-        d, decode_len_or_indef, decode_key_value, _finalize_dict
+        d, decode_len_or_indef, decode_key_value, _finalize_dict_by(key)
     )
 
 
@@ -811,14 +885,21 @@ def decode_map_by_key(
 ) -> dict[K, V]:
     """A ``Map`` whose value decoder sees the key.
 
-    * ``>= 9``: definite or indefinite, duplicate keys fail.
-    * ``2 .. 8``: definite or indefinite, duplicate keys collapse (last wins).
-    * ``< 2``: definite, keys strictly ascending.
+    * ``>= 9``: definite or indefinite, any wire order, a duplicate key fails
+      with ``fail "Final number of elements: ..."``
+      (``decodeMapLikeEnforceNoDuplicates`` Decoder.hs:810, 824-846, 1033-1052).
+    * ``2 .. 8``: definite or indefinite, any wire order, duplicate keys
+      collapse: the LAST key and value win (``Map.fromList <$> decodeCollection``
+      :811; see ``_map_from_list``).
+    * ``< 2``: definite length only, keys strictly ascending, so no
+      duplicates; an out-of-order or repeated key fails with
+      ``DecoderErrorCanonicityViolation "Map"`` (``decodeMapSkel`` :726-756, :813).
 
-    The result keeps wire order; ``key`` gives the Haskell ``Ord`` for the
-    ascending check below version 2.
+    At every version the result iterates in ascending key order, as a Haskell
+    ``Map`` does. ``key`` gives the Haskell ``Ord`` of the decoded key (for the
+    ascending check, duplicate detection and result order); default: the key.
 
-    Haskell: ``decodeMapByKey`` (Decoder.hs:800-821), ``decodeMapSkel`` (:726-756).
+    Haskell: ``decodeMapByKey`` (Decoder.hs:800-821).
     """
 
     def kv(d: Decoder) -> tuple[K, V]:
@@ -827,9 +908,9 @@ def decode_map_by_key(
 
     v = d.version
     if v >= _V9:
-        return decode_map_like_enforce_no_duplicates(d, _map_len_or_indef, kv)
+        return decode_map_like_enforce_no_duplicates(d, _map_len_or_indef, kv, key)
     if v >= _V2:
-        return dict(decode_collection(d, _map_len_or_indef, kv))
+        return _map_from_list(decode_collection(d, _map_len_or_indef, kv), key)
     n = d.decode_map_len()
     ordering = _first if key is None else (lambda p: key(p[0]))
     return dict(_decode_strictly_ascending(d, n, kv, ordering, "Map"))
@@ -846,14 +927,18 @@ def decode_map(
 
 
 def decode_vmap(
-    d: Decoder, decode_key: Callable[[Decoder], K], decode_value: Callable[[Decoder], V]
+    d: Decoder,
+    decode_key: Callable[[Decoder], K],
+    decode_value: Callable[[Decoder], V],
+    key: Callable[[K], Any] | None = None,
 ) -> dict[K, V]:
-    """A ``VMap``: duplicates fail at every version.
+    """A ``VMap``: duplicates fail at every version; ascending key order.
 
-    Haskell: ``decodeVMap`` (Decoder.hs:872-882).
+    Haskell: ``decodeVMap`` (Decoder.hs:872-882): ``VMap.fromMap`` of
+    ``decodeMapLikeEnforceNoDuplicates``.
     """
     return decode_map_like_enforce_no_duplicates(
-        d, _map_len_or_indef, lambda d: (decode_key(d), decode_value(d))
+        d, _map_len_or_indef, lambda d: (decode_key(d), decode_value(d)), key
     )
 
 

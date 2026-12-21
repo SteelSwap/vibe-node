@@ -109,6 +109,9 @@ def test_corpus_case(case: Case) -> None:
             got = decode_full_decoder(v, case.id, decoder, case.data)
             assert got == case.expect, f"v{version}"
             assert case.expect is None or type(got) is type(case.expect), f"v{version}"
+            if case.decoder == "map_int":
+                # Haskell's Map iterates in ascending key order (Decoder.hs:800-846).
+                assert list(got) == sorted(case.expect), f"v{version}"
 
 
 def test_every_decoder_is_exercised() -> None:

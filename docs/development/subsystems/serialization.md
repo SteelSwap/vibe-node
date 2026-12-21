@@ -111,13 +111,13 @@ The version gates follow `Decoder.hs` exactly. Shelley-based eras decode at thei
 | Combinator | v < 2 | v 2-8 | v 9-11 | v 12+ |
 |---|---|---|---|---|
 | `decode_bytes`, `decode_string` | definite | definite | definite | definite or indefinite |
-| `decode_set` | tag 258 required, definite, strictly ascending | no tag 258, duplicates collapse | tag 258 optional, duplicates fail | same as 9 |
+| `decode_set` | tag 258 required, definite, strictly ascending | no tag 258, duplicates collapse, last wins | tag 258 optional, duplicates fail | same as 9 |
 | `decode_map` | definite, strictly ascending keys | duplicates collapse, last wins | duplicates fail | same as 9 |
 | `decode_list` | indefinite only | either | either | either |
 | `decode_maybe` | `[]` / `[x]` exact length | any length form | any length form | any length form |
 | `decode_rational` | `[n, d]` exact, `d > 0` | `[n, d]` any form, `d != 0` | optional tag 30 | optional tag 30 |
 
-Duplicates are found by decoded value, as Haskell's `Set`/`Map` do, so `01` and `18 01` are the same element. The decoder never rejects for depth or size: cborg has no such limit, and the network layer's per-message byte limits are the only bounds the Haskell node applies.
+Duplicates are found by decoded value, as Haskell's `Set`/`Map` do, so `01` and `18 01` are the same element. Where duplicates collapse (v 2-8), the last entry on the wire wins, key and value both: `Map.fromList` and `Set.fromList` insert left to right and containers' `insert` replaces an equal key or element with the new one. A decoded map iterates in ascending key order at every version, whatever the wire order, because a Haskell `Map` does (`toList`, folds and re-encoding all walk it in `Ord` order). Keys with no Python ordering (cborg `Term`, until its `Ord` is ported) keep first-occurrence order; no ledger decoder uses them as map keys. The decoder never rejects for depth or size: cborg has no such limit, and the network layer's per-message byte limits are the only bounds the Haskell node applies.
 
 Decode speed (CPython 3.14, seven Haskell-produced blocks from the consensus and ledger goldens, 92,855 bytes, best of five): `cbor2pure.loads` 51 MB/s, `decode_term` 23 MB/s, `skip_term` 39 MB/s. The `cbor2pure` figure is the baseline for module 1.14's regression gate (the rebuilt path may be at most 20% slower end to end); typed codecs decode straight from the reader and do not build a generic term first.
 
