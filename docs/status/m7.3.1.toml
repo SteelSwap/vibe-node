@@ -1,0 +1,6 @@
+module = "m7.3.1"
+vnode = "VNODE-532"
+pr = 162
+state = "merged"
+closes = ["CDB-19", "CPH-21"]
+summary = "Dead consensus duplicates deleted: second PraosState/apply_header/leader_check (consensus/praos.py), chain_selection.py, the invented header checkpoints, and the consensus __init__ re-export hub, with the tests that only covered them."

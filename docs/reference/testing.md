@@ -180,7 +180,7 @@ uv run pytest -m "not slow"
 
 # By keyword / node id
 uv run pytest -k vrf
-uv run pytest packages/vibe-cardano/tests/consensus/test_praos.py::TestLeaderCheck::test_zero_stake
+uv run pytest packages/vibe-cardano/tests/consensus/test_header_validation.py::TestSlotCheck::test_valid_increasing_slot
 ```
 
 ## Plugins
