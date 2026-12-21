@@ -23,8 +23,8 @@ The defaults of :class:`MempoolTimeoutConfig` come from cardano-node:
 
 **Type parameters.** As in ``consensus.ledger.supports_mempool``, the block
 type's families (``GenTx blk``, ``GenTxId blk``, ``Validated (GenTx blk)``,
-``ApplyTxErr blk``, ``TxMeasure blk``, ``TxEbMeasure blk``,
-``TickedLedgerState blk``, ``LedgerTables blk``) are PEP 695 type parameters.
+``ApplyTxErr blk``, ``TxMeasure blk``, ``TickedLedgerState blk``,
+``LedgerTables blk``) are PEP 695 type parameters.
 ``Point blk`` and ``ChainHash blk`` are m7.7.0's (``vibe.cardano.network.block``)
 and are typed ``Any`` until that contract merges.
 
@@ -36,6 +36,14 @@ here, because a contract may not import ``vibe.core.stm``) and read inside
 the caller's ``atomically``.
 
 **Durations.** Haskell ``DiffTime`` is a ``float`` number of seconds here.
+
+**Leios.** The endorser-block parts of the 11.2.4 records (``mmTxEbMeasure``
+of ``MempoolMeasure``, API.hs:474, and the ``TxEbMeasure`` argument and
+second part of ``snapshotPartition``, API.hs:440-452) are NEW (plan §7.2)
+and absent. The Haskell forge always passes a zero endorser-block capacity
+and requires an empty endorser-block part
+(ouroboros-consensus-diffusion/.../NodeKernel/Forge.hs:477-489), so
+the block part alone is what Conway forging uses.
 """
 
 from __future__ import annotations
@@ -331,28 +339,27 @@ class DiffTimeMeasure:
 
 
 @dataclass(frozen=True, slots=True)
-class MempoolMeasure[TxMeasureT: Measure, TxEbMeasure: Measure]:
-    """Everything measured per tx: block measure, endorser-block measure, validation time.
+class MempoolMeasure[TxMeasureT: Measure]:
+    """Everything measured per tx: block measure and validation time.
 
     The ``Measure`` operations are componentwise. ``zero`` needs the
-    component types' zeros, which a generic Python class cannot name, so it
-    is ``MempoolMeasure(T.zero(), E.zero(), DiffTimeMeasure.zero())`` at the
-    use site (API.hs:506). The byte-size and metrics accessors read
-    ``mm_tx_measure`` (API.hs:520-529).
+    component type's zero, which a generic Python class cannot name, so it
+    is ``MempoolMeasure(T.zero(), DiffTimeMeasure.zero())`` at the use site
+    (API.hs:506). The byte-size and metrics accessors read
+    ``mm_tx_measure`` (API.hs:520-529). The Leios field ``mmTxEbMeasure``
+    (API.hs:474) is NEW (plan §7.2) and absent.
 
     Haskell: ``data MempoolMeasure blk = MempoolMeasure { mmTxMeasure, mmTxEbMeasure, mmDiffTime }``
     (API.hs:469-518).
     """
 
     mm_tx_measure: TxMeasureT
-    mm_tx_eb_measure: TxEbMeasure
     mm_diff_time: DiffTimeMeasure
 
     def plus(self, other: MempoolMeasure) -> MempoolMeasure:
         """``plus = binopComponentwise plus`` (API.hs:507, 511-518)."""
         return MempoolMeasure(
             self.mm_tx_measure.plus(other.mm_tx_measure),
-            self.mm_tx_eb_measure.plus(other.mm_tx_eb_measure),
             self.mm_diff_time.plus(other.mm_diff_time),
         )
 
@@ -360,7 +367,6 @@ class MempoolMeasure[TxMeasureT: Measure, TxEbMeasure: Measure]:
         """``min = binopComponentwise min`` (API.hs:508)."""
         return MempoolMeasure(
             self.mm_tx_measure.min(other.mm_tx_measure),
-            self.mm_tx_eb_measure.min(other.mm_tx_eb_measure),
             self.mm_diff_time.min(other.mm_diff_time),
         )
 
@@ -368,7 +374,6 @@ class MempoolMeasure[TxMeasureT: Measure, TxEbMeasure: Measure]:
         """``max = binopComponentwise max`` (API.hs:509)."""
         return MempoolMeasure(
             self.mm_tx_measure.max(other.mm_tx_measure),
-            self.mm_tx_eb_measure.max(other.mm_tx_eb_measure),
             self.mm_diff_time.max(other.mm_diff_time),
         )
 
@@ -454,7 +459,7 @@ def mk_capacity_bytes_override(size: ByteSize32) -> MempoolCapacityBytesOverride
 # ---------------------------------------------------------------------------
 
 
-class MempoolSnapshot[ValidatedGenTx, GenTxId, TxMeasureT, TxEbMeasure](Protocol):
+class MempoolSnapshot[ValidatedGenTx, GenTxId, TxMeasureT](Protocol):
     """A pure snapshot of the mempool contents (oldest to newest).
 
     Ticket numbers are local to this mempool; ``snapshot_lookup_tx`` often
@@ -477,14 +482,15 @@ class MempoolSnapshot[ValidatedGenTx, GenTxId, TxMeasureT, TxEbMeasure](Protocol
         ...
 
     def snapshot_partition(
-        self, block_capacity: TxMeasureT, eb_capacity: TxEbMeasure
-    ) -> tuple[list[ValidatedGenTx], MempoolMeasure, list[ValidatedGenTx], MempoolMeasure]:
-        """``snapshotPartition``: split for one forging opportunity.
+        self, block_capacity: TxMeasureT
+    ) -> tuple[list[ValidatedGenTx], MempoolMeasure]:
+        """``snapshotPartition``: the txs for one forging opportunity, with their total.
 
-        The first part is the longest prefix whose ``TxMeasure`` fits
-        ``block_capacity``; the second the longest following run whose
-        ``TxEbMeasure`` fits ``eb_capacity`` (empty for Conway, whose
-        endorser-block capacity is zero). Each part comes with its total.
+        The longest prefix (oldest to newest) whose ``TxMeasure`` fits
+        ``block_capacity``. Haskell's endorser-block capacity argument and
+        endorser-block part are Leios, NEW (plan §7.2) and absent; this is
+        Haskell's result for a zero endorser-block capacity, the only one
+        its forge passes (NodeKernel/Forge.hs:477-489).
 
         Haskell: API.hs:440-452.
         """

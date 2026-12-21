@@ -201,8 +201,9 @@ class ForgeBlockArgs[TopLevelConfig, TickedLedgerState, ValidatedGenTx, IsLeader
       of them go into the block.
     * ``fb_current_ticked_ledger_state``: the ledger ticked to
       ``fb_current_slot_no`` (no tables, ``EmptyMK``).
-    * ``fb_peras_cert``: Peras is NEW (plan §7.2), so this is always ``None``
-      for the Cardano block.
+
+    The Peras field ``fbPerasCert`` (Forging.hs:242) is NEW (plan §7.2) and
+    absent; the Haskell forge always sets it to ``Nothing`` (Forge.hs:126).
 
     Precondition: ``BlockForging.check_can_forge`` returned ``None``.
 
@@ -212,7 +213,6 @@ class ForgeBlockArgs[TopLevelConfig, TickedLedgerState, ValidatedGenTx, IsLeader
     fb_config: TopLevelConfig
     fb_current_block_no: int
     fb_current_slot_no: int
-    fb_peras_cert: Any | None
     fb_current_ticked_ledger_state: TickedLedgerState
     fb_txs: tuple[ValidatedGenTx, ...]
     fb_is_leader: IsLeader

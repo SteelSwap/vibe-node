@@ -7,6 +7,9 @@ Each check reads the vendored Haskell source at the 11.2.4 pins
 * every record field, in order, is a dataclass field or Protocol member with
   the snake_case name;
 * every class method, in order, is a Protocol method;
+* except the Leios/Peras members listed in ``NEW_ABSENT``, which are NEW
+  (plan §7.2): they must still be in the Haskell source and must not be in
+  the Python contract;
 * every method of the listed class instances (``HasByteSize``, the tx-measure
   metrics, ``Measure``) is defined on the Python type;
 * every sum type's constructors exist with the Haskell name, and enums carry
@@ -166,6 +169,26 @@ def _protocol_members(cls: type) -> list[str]:
 
 # (Haskell file, Haskell record, Python class). Protocols list their members
 # in record order; dataclasses their fields.
+# Leios/Peras members of the 11.2.4 records and classes. They are NEW (plan
+# §7.2), so the M7 contracts leave them out; for Conway they are inert
+# (``fbPerasCert`` is always ``Nothing``, the endorser-block capacity is zero).
+NEW_ABSENT = {
+    "MempoolMeasure": {"mmTxEbMeasure"},  # API.hs:474
+    "ForgeBlockArgs": {"fbPerasCert"},  # Forging.hs:242
+    "TxLimits": {"txEbMeasure", "ebCapacityTxMeasure", "mempoolEbReservation"},  # :462-495
+}
+
+
+def _expected(name: str, haskell: list[str], cls: type, got: list[str]) -> list[str]:
+    """The Haskell members without ``NEW_ABSENT[name]``, which must be in Haskell, not Python."""
+    absent = NEW_ABSENT.get(name, set())
+    stale = absent - set(haskell)
+    assert not stale, f"NEW_ABSENT[{name}] names {stale}, no longer in the Haskell source"
+    present = {_snake(m) for m in absent} & set(got)
+    assert not present, f"{cls.__name__} has NEW (Leios/Peras) members {present}"
+    return [_snake(m) for m in haskell if m not in absent]
+
+
 RECORDS = [
     (API_HS, "Mempool", mempool_api.Mempool),
     (API_HS, "MempoolSnapshot", mempool_api.MempoolSnapshot),
@@ -201,13 +224,14 @@ CLASSES = [
 def test_records_copy_the_haskell_fields_in_order():
     bad = []
     for path, name, cls in RECORDS:
-        expected = [_snake(f) for f in record_fields(path, name)]
-        assert expected, f"no fields parsed for {name} in {path.name}"
+        fields = record_fields(path, name)
+        assert fields, f"no fields parsed for {name} in {path.name}"
         got = (
             [f.name for f in dataclasses.fields(cls)]
             if dataclasses.is_dataclass(cls)
             else _protocol_members(cls)
         )
+        expected = _expected(name, fields, cls, got)
         if got != expected:
             bad.append(f"{name} ({path.name}): Haskell {expected}, Python {got}")
     assert not bad, "\n".join(bad)
@@ -216,9 +240,10 @@ def test_records_copy_the_haskell_fields_in_order():
 def test_classes_copy_the_haskell_methods_in_order():
     bad = []
     for path, name, cls in CLASSES:
-        expected = [_snake(m) for m in class_methods(path, name)]
-        assert expected, f"no methods parsed for class {name} in {path.name}"
+        methods = class_methods(path, name)
+        assert methods, f"no methods parsed for class {name} in {path.name}"
         got = _protocol_members(cls)
+        expected = _expected(name, methods, cls, got)
         if got != expected:
             bad.append(f"class {name} ({path.name}): Haskell {expected}, Python {got}")
     assert not bad, "\n".join(bad)

@@ -16,7 +16,7 @@ below), ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4).
 block type ``blk`` through type and data families (``GenTx blk``,
 ``Validated (GenTx blk)``, ``ApplyTxErr blk``, ``TxId (GenTx blk)``,
 ``TickedLedgerState blk mk``, ``LedgerTables blk mk``, ``TxMeasurePhase1 blk``,
-``TxMeasurePhase2 blk``, ``TxEbMeasure blk``). Python has no type families, so
+``TxMeasurePhase2 blk``). Python has no type families, so
 the Protocols take them as PEP 695 type parameters, named after the family.
 The ledger-table "map kinds" (``ValuesMK``, ``DiffMK``, ``KeysMK``,
 ``EmptyMK``) are not separate Python types: the docstrings say which one a
@@ -28,11 +28,12 @@ value carries, as the Haskell signatures do.
 ``try``/``except``). A tagged exception keeps the error distinguishable from
 the result in code that is generic over ``ApplyTxErr``.
 
-**Leios (``TxEbMeasure``, ``txEbMeasure``, ``ebCapacityTxMeasure``,
-``mempoolEbReservation``).** They are in the 11.2.4 class, so they are in the
-contract. For Conway they are inert: ``ebCapacityTxMeasure`` is zero and the
-reservation is the identity (``SupportsMempool.hs:462-495``). Leios behaviour
-is NEW (plan §7.2).
+**Leios.** The Leios members of ``class TxLimits`` (``TxEbMeasure``,
+``txEbMeasure``, ``ebCapacityTxMeasure``, ``mempoolEbReservation``,
+SupportsMempool.hs:383-387, 462-495) are NEW (plan §7.2) and absent. For
+Conway they are inert (zero endorser-block capacity, identity reservation:
+ouroboros-consensus-cardano/.../Shelley/Ledger/Mempool.hs:898-903), so
+leaving them out changes no Conway result.
 """
 
 from __future__ import annotations
@@ -574,14 +575,15 @@ class TrivialTxMeasurePhase2:
         return ByteSize32(0)
 
 
-class TxLimits[LedgerConfig, GenTx, TickedLedgerState, TxMeasureT, Phase1, Phase2, TxEbMeasure](
-    Protocol
-):
+class TxLimits[LedgerConfig, GenTx, TickedLedgerState, TxMeasureT, Phase1, Phase2](Protocol):
     """Per-tx and per-block size limits of one block type.
 
     ``TxMeasureT`` is ``TxMeasure Phase1 Phase2``. The two invariants the
     mempool relies on (else ``add_tx`` could block forever): a ``Phase1``
     result is ``<=`` the block capacity's phase 1, and likewise phase 2.
+    The Leios members (``TxEbMeasure``, ``txEbMeasure``,
+    ``ebCapacityTxMeasure``, ``mempoolEbReservation``,
+    SupportsMempool.hs:462-495) are NEW (plan §7.2) and absent.
 
     Haskell: ``class TxLimits blk`` (SupportsMempool.hs:371-495).
     """
@@ -623,29 +625,5 @@ class TxLimits[LedgerConfig, GenTx, TickedLedgerState, TxMeasureT, Phase1, Phase
         """``blockCapacityTxMeasure``: the capacity for txs in one block.
 
         Haskell: SupportsMempool.hs:455-460.
-        """
-        ...
-
-    def tx_eb_measure(self, measure: TxMeasureT) -> TxEbMeasure:
-        """``txEbMeasure``: a tx's Leios endorser-block measure; never zero.
-
-        Haskell: SupportsMempool.hs:462-476 (the ``proxy blk`` argument is the
-        Protocol instance itself).
-        """
-        ...
-
-    def eb_capacity_tx_measure(self, cfg: LedgerConfig, st: TickedLedgerState) -> TxEbMeasure:
-        """``ebCapacityTxMeasure``: endorser-block capacity; zero without Leios (Conway).
-
-        Haskell: SupportsMempool.hs:478-485.
-        """
-        ...
-
-    def mempool_eb_reservation(self, eb: TxEbMeasure) -> TxMeasureT:
-        """``mempoolEbReservation``: room the mempool reserves for endorser blocks.
-
-        The identity for blocks without endorser blocks.
-
-        Haskell: SupportsMempool.hs:487-495.
         """
         ...

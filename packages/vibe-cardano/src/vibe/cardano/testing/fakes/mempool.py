@@ -36,8 +36,8 @@ __all__ = ["FakeMempool", "FakeMempoolSnapshot"]
 class FakeMempoolSnapshot:
     """An immutable view of a :class:`FakeMempool`; implements ``MempoolSnapshot``.
 
-    ``snapshot_partition`` puts every tx in the block part (the fake has no
-    capacity) and returns ``None`` for both measures.
+    ``snapshot_partition`` returns every tx (the fake has no capacity) and
+    ``None`` for the measure.
     """
 
     entries: tuple[tuple[Any, TicketNo, Any], ...]
@@ -58,10 +58,8 @@ class FakeMempoolSnapshot:
     def snapshot_txs_after(self, ticket: TicketNo) -> list[tuple[Any, TicketNo, Any]]:
         return [e for e in self.entries if e[1] > ticket]
 
-    def snapshot_partition(
-        self, block_capacity: Any, eb_capacity: Any
-    ) -> tuple[list[Any], Any, list[Any], Any]:
-        return [tx for tx, _, _ in self.entries], None, [], None
+    def snapshot_partition(self, block_capacity: Any) -> tuple[list[Any], Any]:
+        return [tx for tx, _, _ in self.entries], None
 
     def snapshot_lookup_tx(self, ticket: TicketNo) -> Any | None:
         return self._by_ticket.get(ticket)
