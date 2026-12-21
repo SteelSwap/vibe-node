@@ -1,0 +1,16 @@
+# Plutus oracle sidecar (uplc 1.71.0.0). Its own compose file, so the shared
+# docker-compose.yml stays untouched. Listens on 127.0.0.1 only.
+#
+#   docker compose -f infra/plutus-oracle/compose.yml up -d --build
+#   export VIBE_PLUTUS_ORACLE_URL=http://127.0.0.1:8090
+#   uv run pytest packages/vibe-cardano/tests/plutus/test_oracle_sidecar.py -q
+name: vibe-plutus-oracle
+
+services:
+  plutus-oracle:
+    build:
+      context: .
+    image: vibe-plutus-oracle:1.71.0.0
+    platform: linux/amd64
+    ports:
+      - "127.0.0.1:${PLUTUS_ORACLE_PORT:-8090}:8090"

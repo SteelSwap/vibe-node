@@ -19,7 +19,7 @@ import struct
 from pathlib import Path
 from typing import Any
 
-from vibe.cardano.storage import LedgerDB
+from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.storage.recovery import (
     recover,
     write_snapshot,

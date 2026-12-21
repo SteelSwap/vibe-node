@@ -16,7 +16,6 @@ tests/integration/test_chainsync_live.py
 tests/integration/test_devnet.py
 tests/integration/test_genesis_validation.py
 tests/integration/test_handshake_live.py
-tests/integration/test_phase3_gate.py
 tests/integration/test_replay_synthetic.py
 tests/perf/bench_replay.py
 tests/property/.gitkeep

@@ -16,7 +16,7 @@
 services:
   # ─── Haskell Node (Preview Sync) ──────────────────────────────────
   haskell-node:
-    image: ghcr.io/intersectmbo/cardano-node:10.4.1
+    image: ghcr.io/intersectmbo/cardano-node:11.2.4@sha256:66b992215ca8d7249b6e5ec7e14a6cc038ce609521e80784d3e27eeb8cdae3f1
     platform: linux/amd64
     environment:
       CARDANO_NODE_SOCKET_PATH: /ipc/node.socket
@@ -55,7 +55,7 @@ services:
   # ─── Metrics Capture (cardano-cli query tip) ──────────────────────
   # Uses the same cardano-node image since it includes cardano-cli.
   metrics-capture:
-    image: ghcr.io/intersectmbo/cardano-node:10.4.1
+    image: ghcr.io/intersectmbo/cardano-node:11.2.4@sha256:66b992215ca8d7249b6e5ec7e14a6cc038ce609521e80784d3e27eeb8cdae3f1
     platform: linux/amd64
     entrypoint: ["/bin/bash", "/scripts/haskell-metrics-loop.sh"]
     environment:

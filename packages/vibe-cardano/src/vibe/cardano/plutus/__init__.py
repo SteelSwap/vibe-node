@@ -1,42 +1,17 @@
-"""vibe.cardano.plutus -- Plutus script evaluation bridge.
+"""vibe.cardano.plutus: Plutus script evaluation (plutus-core / plutus-ledger-api 1.71 port).
 
-Provides the interface between vibe-node's ledger and the uplc CEK machine
-for evaluating Plutus scripts (V1, V2, V3).
+The M7 rework (plan module m7.5) replaces the old uplc bridge with a port that
+follows the Haskell package boundaries:
 
-Key components:
-    - ``evaluate.py`` -- Script evaluation via uplc
-    - ``context.py`` -- ScriptContext construction (TxInfo, ScriptPurpose)
-    - ``cost_model.py`` -- Cost model types and parameter vectors
+* ``vibe.cardano.plutus.core``: plutus-core (``Data``, AST, flat, builtins,
+  costing, CEK machine). Contract: :mod:`vibe.cardano.plutus.core.data`.
+* ``vibe.cardano.plutus.ledger_api``: plutus-ledger-api (versions, script
+  deserialisation, evaluation contexts, V1/V2/V3 contexts).
+* The ledger's Plutus bridge lives with the ledger, in
+  ``vibe.cardano.ledger.core.plutus`` and ``vibe.cardano.ledger.eras.conway.tx_info``.
 
-Spec references:
-    * Alonzo ledger formal spec, Section 4 (Plutus scripts)
-    * Babbage ledger formal spec, Section 4 (PlutusV2 extensions)
-    * Conway ledger formal spec (PlutusV3 extensions)
-    * ``cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Plutus/Evaluate.hs``
-    * ``cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Scripts.hs``
-
-Haskell references:
-    * ``evalPlutusScript`` in ``Cardano.Ledger.Alonzo.Plutus.Evaluate``
-    * ``ScriptContext`` in ``PlutusLedgerApi.V1.Contexts`` / V2 / V3
-    * ``CostModel`` in ``Cardano.Ledger.Alonzo.Scripts``
+The pre-rework modules ``evaluate``, ``cost_model`` and ``context`` stay until
+modules 5.3/5.8, 5.9a/5.9b and 5.10 delete them; import them by their full
+module path. This ``__init__`` re-exports nothing, so importing a contract
+under this package never pulls in an implementation (contract layering guard).
 """
-
-from vibe.cardano.plutus.cost_model import (
-    CostModel,
-    ExUnits,
-    PlutusVersion,
-    is_plutus_version_available,
-)
-from vibe.cardano.plutus.evaluate import (
-    EvalResult,
-    evaluate_script,
-)
-
-__all__ = [
-    "CostModel",
-    "ExUnits",
-    "EvalResult",
-    "PlutusVersion",
-    "evaluate_script",
-    "is_plutus_version_available",
-]
