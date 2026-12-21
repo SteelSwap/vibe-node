@@ -46,4 +46,4 @@ jobs:
     uses: ./.github/workflows/_m7-system-tests.yml
     with:
       test-paths: "tests/contracts tests/docs tests/conformance"
-      submodules: "vendor/cardano-ledger"
+      submodules: "vendor/cardano-ledger vendor/plutus"

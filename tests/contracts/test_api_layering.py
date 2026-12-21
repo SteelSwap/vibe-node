@@ -14,13 +14,19 @@ module-level marker naming the Haskell module it mirrors::
 
 Rules checked here:
 
-* every module carrying ``__haskell_api__`` obeys the import rule;
+* every module carrying ``__haskell_api__`` obeys the import rule, and so does
+  every ancestor package ``__init__.py`` (importing a contract runs them);
 * every path planned in §2.2 (``CONTRACTS`` below) is either not created yet
   (reported as an xfail naming the owning contract PR) or carries the marker;
 * the marker is only used on planned paths (changing the list takes a PR to
   this file, owned by the conformance harness session);
 * a planned contract *package* must not be shadowed by, or shadow, a
-  same-named module (``network/blockfetch.py`` vs ``network/blockfetch/``).
+  same-named module (``network/blockfetch.py`` vs ``network/blockfetch/``),
+  and a planned contract *module* must not be shadowed by a same-named package.
+
+``from P import N`` is judged by what ``N`` is: if ``P.N`` is a module, it must
+itself be a contract (whether written absolutely or relatively); otherwise
+``N`` is a symbol and ``P`` must be a contract.
 
 Only imports executed at import time are checked: module level, class
 bodies and ``if TYPE_CHECKING:`` blocks. An import inside a function body
@@ -210,9 +216,16 @@ def _has_marker(tree: ast.Module) -> bool:
     return False
 
 
-def _import_time_imports(tree: ast.Module, module: str, is_pkg: bool) -> list[tuple[int, str]]:
-    """Absolute names imported at import time (not inside function bodies)."""
-    found: list[tuple[int, str]] = []
+Import = tuple[int, str, str | None]
+
+
+def _import_time_imports(tree: ast.Module, module: str, is_pkg: bool) -> list[Import]:
+    """Imports run at import time (not inside function bodies).
+
+    Each entry is ``(line, base, alias)``: ``import a.b`` gives ``("a.b", None)``,
+    ``from P import N`` gives ``(P, N)`` with relative ``P`` made absolute.
+    """
+    found: list[Import] = []
     package = module if is_pkg else module.rpartition(".")[0]
 
     def visit(stmts: list[ast.stmt]) -> None:
@@ -220,18 +233,15 @@ def _import_time_imports(tree: ast.Module, module: str, is_pkg: bool) -> list[tu
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 continue
             if isinstance(node, ast.Import):
-                found.extend((node.lineno, a.name) for a in node.names)
+                found.extend((node.lineno, a.name, None) for a in node.names)
             elif isinstance(node, ast.ImportFrom):
                 if node.level:
-                    base = package.split(".")
-                    base = base[: len(base) - (node.level - 1)]
-                    name = ".".join(base + ([node.module] if node.module else []))
+                    parts = package.split(".")
+                    parts = parts[: len(parts) - (node.level - 1)]
+                    base = ".".join(parts + ([node.module] if node.module else []))
                 else:
-                    name = node.module or ""
-                if node.level and not node.module:
-                    found.extend((node.lineno, f"{name}.{a.name}") for a in node.names)
-                else:
-                    found.append((node.lineno, name))
+                    base = node.module or ""
+                found.extend((node.lineno, base, a.name) for a in node.names)
             for field in ("body", "orelse", "finalbody", "handlers"):
                 child = getattr(node, field, None)
                 if isinstance(child, list):
@@ -242,6 +252,16 @@ def _import_time_imports(tree: ast.Module, module: str, is_pkg: bool) -> list[tu
 
     visit(tree.body)
     return found
+
+
+def _is_source_module(name: str) -> bool:
+    """True if ``name`` is a module or package in one of our source roots."""
+    for prefix, root in SRC_ROOTS.items():
+        if name == prefix or name.startswith(prefix + "."):
+            rest = name.removeprefix(prefix).lstrip(".")
+            p = root.joinpath(*rest.split(".")) if rest else root
+            return p.with_suffix(".py").is_file() or (p / "__init__.py").is_file()
+    return False
 
 
 def _planned_files() -> dict[Path, Planned]:
@@ -267,12 +287,46 @@ def _marked_modules() -> dict[str, Path]:
     return out
 
 
-def _allowed(name: str, contracts: set[str]) -> bool:
-    top = name.split(".")[0]
+def _allowed(
+    base: str, alias: str | None, contracts: set[str], is_module=_is_source_module
+) -> bool:
+    top = base.split(".")[0]
     if top in sys.stdlib_module_names or top == "__future__":
         return True
-    # "from vibe.x.y import Name" may name a contract module or a symbol in one
-    return name in contracts or name.rpartition(".")[0] in contracts
+    if alias is not None:
+        full = f"{base}.{alias}"
+        if full in contracts:
+            return True
+        if is_module(full):
+            return False  # a non-contract submodule, however the import is spelled
+    return base in contracts
+
+
+def _ancestor_inits(f: Path) -> list[Path]:
+    """Package ``__init__.py`` files that run before ``f`` when it is imported."""
+    for root in SRC_ROOTS.values():
+        if f.is_relative_to(root):
+            break
+    else:
+        return []
+    out = []
+    d = f.parent.parent if f.name == "__init__.py" else f.parent
+    while d.is_relative_to(root):
+        if (d / "__init__.py").is_file():
+            out.append(d / "__init__.py")
+        d = d.parent
+    return out
+
+
+def _violations(f: Path, contracts: set[str]) -> list[str]:
+    name = _module_name(f)
+    assert name is not None, f"{f} is outside the known source roots"
+    tree = ast.parse(f.read_text())
+    return [
+        f"{f.relative_to(ROOT)} line {ln}: {base}" + (f" import {alias}" if alias else "")
+        for ln, base, alias in _import_time_imports(tree, name, f.name == "__init__.py")
+        if not _allowed(base, alias, contracts)
+    ]
 
 
 PLANNED = [pytest.param(c, id=c.path.removeprefix(f"{VC}/")) for c in CONTRACTS]
@@ -293,19 +347,18 @@ def test_planned_contract_is_layered(planned: Planned):
             f"contract yet (no {MARKER}); {planned.owner} turns it into one"
         )
     contracts = set(_marked_modules())
-    for f in existing:
-        name = _module_name(f)
-        assert name is not None, f"{f} is outside the known source roots"
-        tree = ast.parse(f.read_text())
-        bad = [
-            f"line {ln}: {imp}"
-            for ln, imp in _import_time_imports(tree, name, f.name == "__init__.py")
-            if not _allowed(imp, contracts)
-        ]
-        assert not bad, (
-            f"contract {name} imports non-contract modules at import time: {bad}. "
-            "Contracts may import only the stdlib and other contract modules (plan §2.1)."
-        )
+    bad = [v for f in existing for v in _violations(f, contracts)]
+    assert not bad, (
+        f"contract imports non-contract modules at import time: {bad}. "
+        "Contracts may import only the stdlib and other contract modules (plan §2.1)."
+    )
+    inits = sorted({i for f in existing for i in _ancestor_inits(f)} - set(existing))
+    bad = [v for i in inits for v in _violations(i, contracts)]
+    assert not bad, (
+        f"importing this contract runs package __init__ files that import non-contract "
+        f"modules: {bad}. Slim those __init__ files to contract-only re-exports (or none) "
+        f"in the contract PR ({planned.owner})."
+    )
 
 
 def test_marker_only_on_planned_contracts():
@@ -322,14 +375,20 @@ def test_contract_packages_do_not_collide_with_modules():
     PR that creates ``x/`` must move ``x.py`` into it in the same PR.
     """
     clashes = []
+    vc = Path(VC)
     for c in CONTRACTS:
         rel = Path(c.path)
-        for parent in [rel.parent, *rel.parent.parents]:
-            if parent == Path(VC) or len(parent.parts) <= len(Path(VC).parts):
+        if c.path.endswith("/"):
+            pkgs = [rel, *rel.parents]
+        else:
+            pkgs = list(rel.parents)
+            if (ROOT / rel).is_file() and (ROOT / rel.with_suffix("")).is_dir():
+                clashes.append(f"{rel} vs {rel.with_suffix('')}/ ({c.owner})")
+        for parent in pkgs:
+            if len(parent.parts) <= len(vc.parts):
                 break
-            pkg_dir = ROOT / parent
-            module = pkg_dir.with_suffix(".py")
-            if module.is_file() and pkg_dir.is_dir():
+            module = (ROOT / parent).with_suffix(".py")
+            if module.is_file() and (ROOT / parent).is_dir():
                 clashes.append(f"{module.relative_to(ROOT)} vs {parent}/ ({c.owner})")
     assert not clashes, f"package/module name clashes: {sorted(set(clashes))}"
 
@@ -348,22 +407,62 @@ def test_import_rule_rejects_implementation_imports():
         "def f():\n"
         "    from vibe.cardano.node import run  # lazy: allowed\n"
     )
-    tree = ast.parse(src)
-    imports = _import_time_imports(tree, "vibe.cardano.storage.chain_db.api", False)
-    names = [n for _, n in imports]
-    assert "vibe.cardano.node" not in names
+    imports = _import_time_imports(ast.parse(src), "vibe.cardano.storage.chain_db.api", False)
+    assert all(base != "vibe.cardano.node" for _, base, _ in imports)
     contracts = {"vibe.cardano.network.block"}
-    bad = [n for n in names if not _allowed(n, contracts)]
-    assert bad == ["vibe.cardano.storage.chaindb"]
+    bad = [
+        (b, a) for _, b, a in imports if not _allowed(b, a, contracts, is_module=lambda _: False)
+    ]
+    assert bad == [("vibe.cardano.storage.chaindb", "ChainDB")]
 
 
 def test_relative_imports_resolve():
     tree = ast.parse("from . import block\nfrom ..mux import api\nfrom .block import Point\n")
-    names = [
-        n for _, n in _import_time_imports(tree, "vibe.cardano.network.anchored_fragment", False)
+    got = [
+        (b, a)
+        for _, b, a in _import_time_imports(tree, "vibe.cardano.network.anchored_fragment", False)
     ]
-    assert names == [
-        "vibe.cardano.network.block",
-        "vibe.cardano.mux",
-        "vibe.cardano.network.block",
+    assert got == [
+        ("vibe.cardano.network", "block"),
+        ("vibe.cardano.mux", "api"),
+        ("vibe.cardano.network.block", "Point"),
     ]
+
+
+def test_absolute_and_relative_spellings_agree():
+    """``from pkg import contract_mod`` is allowed however it is spelled."""
+    contracts = {"vibe.cardano.network.block"}
+    modules = {"vibe.cardano.network", "vibe.cardano.network.block", "vibe.cardano.network.impl"}
+    rel = _import_time_imports(
+        ast.parse("from . import block"), "vibe.cardano.network.anchored_fragment", False
+    )
+    absolute = _import_time_imports(
+        ast.parse("from vibe.cardano.network import block"),
+        "vibe.cardano.network.anchored_fragment",
+        False,
+    )
+    for _, b, a in rel + absolute:
+        assert _allowed(b, a, contracts, is_module=modules.__contains__)
+
+
+def test_contract_package_cannot_import_its_own_implementation():
+    """A marked package ``__init__`` may not pull in an unmarked submodule."""
+    contracts = {"vibe.cardano.consensus.hardfork.history"}
+    modules = {"vibe.cardano.consensus.hardfork.history.summary_impl"}
+    [(_, b, a)] = _import_time_imports(
+        ast.parse("from . import summary_impl"), "vibe.cardano.consensus.hardfork.history", True
+    )
+    assert not _allowed(b, a, contracts, is_module=modules.__contains__)
+    [(_, b, a)] = _import_time_imports(
+        ast.parse("from .summary_impl import Summary"),
+        "vibe.cardano.consensus.hardfork.history",
+        True,
+    )
+    assert not _allowed(b, a, contracts, is_module=modules.__contains__)
+
+
+def test_ancestor_inits_are_found():
+    f = ROOT / VC / "storage/chain_db/api.py"
+    names = [str(p.relative_to(ROOT / VC)) for p in _ancestor_inits(f)]
+    assert "storage/__init__.py" in names
+    assert "__init__.py" in names
