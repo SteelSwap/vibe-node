@@ -1,5 +1,6 @@
 module = "m7.2.0"
 vnode = "VNODE-440"
+pr = 174
 state = "merged"
 summary = "Storage and node-runtime contracts at their final paths: ImmutableDB, VolatileDB and fs-api HasFS records, NodeConfiguration (all 46 POM fields), P2P topology, leader-credential and genesis-read signatures, DB lock/marker/clean-shutdown stubs; in-memory fakes; storage and node package __init__ files no longer re-export implementations."
 
