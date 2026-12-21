@@ -1,14 +1,10 @@
 """Conformance tests: Plutus script evaluation against the Haskell node.
 
-Two test tiers:
-
-1. **Fixture-based tests** (no Docker) — validate our cost model parameter
-   counts, version availability logic, ExUnits type invariants, and
-   serialization round-trips using the uplc package.
-
-2. **Live Ogmios tests** (@pytest.mark.conformance) — for real Plutus
-   transactions from preprod, compare script evaluation outcomes:
-   success/failure agreement and ExUnits consumption within tolerance.
+Unit-level checks of our cost model parameter counts, version availability
+logic, ExUnits type invariants, and serialization round-trips using the uplc
+package. (The live Ogmios tier and the Ogmios-JSON fixture checks were removed
+by m7.0.2: they compared the Haskell node with itself. The plutus system
+replaces this file with the plutus-conformance 1.71 corpus, PLU-14.)
 
 Spec references:
     * Alonzo ledger formal spec, Section 4.1 (Script evaluation)
@@ -24,11 +20,7 @@ Haskell references:
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
-import websockets
 
 from vibe.cardano.plutus.cost_model import (
     COST_MODEL_PARAM_COUNTS,
@@ -40,20 +32,8 @@ from vibe.cardano.plutus.cost_model import (
     is_plutus_version_available,
 )
 
-# Make helpers importable from this directory
-_THIS_DIR = Path(__file__).parent
-if str(_THIS_DIR) not in sys.path:
-    sys.path.insert(0, str(_THIS_DIR))
-
-from helpers import (  # noqa: E402
-    extract_block_metadata,
-    fetch_blocks_from_origin,
-    load_fixture,
-    ogmios_rpc,
-)
-
 # ===================================================================
-# TIER 1: Fixture-based / unit-level Plutus conformance tests
+# Unit-level Plutus cost-model checks
 # ===================================================================
 
 
@@ -272,110 +252,3 @@ class TestCostModelSerialization:
         assert cm1.language_id == 0
         assert cm2.language_id == 1
         assert cm3.language_id == 2
-
-
-class TestFixturePlutusFields:
-    """Validate Plutus-related fields in fixture block data."""
-
-    def test_alonzo_fixture_has_plutus_v1_script(self) -> None:
-        """Alonzo fixture should contain a PlutusV1 script."""
-        block = load_fixture("alonzo")
-        tx = block["transactions"][0]
-        scripts = tx.get("scripts", {})
-        assert len(scripts) > 0
-        for script_hash, script_data in scripts.items():
-            assert script_data["language"] == "plutus:v1"
-
-    def test_babbage_fixture_has_plutus_v2_script(self) -> None:
-        """Babbage fixture should contain a PlutusV2 script."""
-        block = load_fixture("babbage")
-        tx = block["transactions"][0]
-        scripts = tx.get("scripts", {})
-        assert len(scripts) > 0
-        for script_hash, script_data in scripts.items():
-            assert script_data["language"] == "plutus:v2"
-
-    def test_alonzo_fixture_redeemer_has_ex_units(self) -> None:
-        """Redeemers in Alonzo fixture must have execution units."""
-        block = load_fixture("alonzo")
-        tx = block["transactions"][0]
-        for redeemer in tx.get("redeemers", []):
-            eu = redeemer["executionUnits"]
-            assert "memory" in eu
-            assert "cpu" in eu
-            assert eu["memory"] > 0
-            assert eu["cpu"] > 0
-
-    def test_babbage_fixture_redeemer_has_ex_units(self) -> None:
-        """Redeemers in Babbage fixture must have execution units."""
-        block = load_fixture("babbage")
-        tx = block["transactions"][0]
-        for redeemer in tx.get("redeemers", []):
-            eu = redeemer["executionUnits"]
-            assert "memory" in eu
-            assert "cpu" in eu
-            assert eu["memory"] > 0
-            assert eu["cpu"] > 0
-
-    def test_redeemer_purpose_is_valid(self) -> None:
-        """Redeemer purposes must be one of the valid Ogmios values."""
-        valid_purposes = {"spend", "mint", "publish", "withdraw"}
-        for era in ["alonzo", "babbage"]:
-            block = load_fixture(era)
-            for tx in block["transactions"]:
-                for redeemer in tx.get("redeemers", []):
-                    purpose = redeemer["validator"]["purpose"]
-                    assert purpose in valid_purposes, (
-                        f"Invalid redeemer purpose '{purpose}' in {era}"
-                    )
-
-
-# ===================================================================
-# TIER 2: Live Ogmios Plutus conformance tests (requires Docker)
-# ===================================================================
-
-
-@pytest.mark.conformance
-@pytest.mark.timeout(30)
-class TestLivePlutusScriptPresence:
-    """Verify Plutus-related protocol state via Ogmios queries.
-
-    These tests use Ogmios query methods (not chain-sync traversal)
-    for fast, reliable results without needing to seek through blocks.
-    """
-
-    async def test_metadata_extraction_on_early_blocks(
-        self,
-        ogmios_client: websockets.ClientConnection,
-    ) -> None:
-        """Verify script metadata extraction logic works on real blocks.
-
-        Uses early chain blocks (from origin) where we know there are
-        no scripts — validates the extraction doesn't crash and reports
-        zero counts correctly.
-        """
-        blocks = await fetch_blocks_from_origin(ogmios_client, count=5)
-        for block in blocks:
-            meta = extract_block_metadata(block)
-            # Early Byron blocks have no scripts
-            assert meta["script_count"] >= 0
-            assert meta["datum_count"] >= 0
-            assert meta["redeemer_count"] >= 0
-
-    async def test_protocol_params_have_cost_models(
-        self,
-        ogmios_url: str,
-    ) -> None:
-        """Verify current protocol parameters include Plutus cost models.
-
-        Ogmios queryLedgerState/protocolParameters returns cost models
-        for all active Plutus versions.
-        """
-        async with websockets.connect(ogmios_url) as ws:
-            params = await ogmios_rpc(ws, "queryLedgerState/protocolParameters", rpc_id="params")
-
-            # Protocol parameters should include cost model data
-            # The exact key depends on Ogmios version, but it should exist
-            assert "plutusCostModels" in params or "costModels" in params, (
-                f"No cost model data in protocol parameters. Keys: {list(params.keys())}"
-            )
