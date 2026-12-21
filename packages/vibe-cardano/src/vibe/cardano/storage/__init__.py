@@ -1,11 +1,14 @@
-"""vibe.cardano.storage — chain storage (Ouroboros.Consensus.Storage).
+"""vibe.cardano.storage: ChainDB, ImmutableDB, VolatileDB and LedgerDB.
 
-Import from the submodules. This package ``__init__`` re-exports nothing, so
-importing a storage contract (``immutable_db.api``, ``volatile_db.api``,
-``fs.api``) never loads an implementation (plan §2.2 layering guard).
+Mirrors ``Ouroboros.Consensus.Storage``. Import from the submodules. The
+package ``__init__`` re-exports nothing: it is the parent of the contract
+modules (``chain_db.api``, ``ledger_db.api``, ``immutable_db.api``,
+``volatile_db.api`` and ``fs.api``), and importing a contract must not import
+an implementation (contract layering rule,
+``packages/vibe-cardano/CONVENTIONS.md``).
 
-- ``immutable_db``, ``volatile_db``, ``fs``: the M7.2 contracts and, as they
-  land, their implementations.
+- ``chain_db``, ``ledger_db``, ``immutable_db``, ``volatile_db``, ``fs``: the
+  M7 contracts and, as they land, their implementations.
 - ``chaindb``, ``immutable``, ``volatile``, ``ledger``, ``chain_follower``,
   ``ledger_seq``: the pre-M7 implementations, replaced module by module.
 """
