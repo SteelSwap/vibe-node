@@ -123,7 +123,10 @@ def _discover_test_cases(limit: int = 0) -> list[UplcTestCase]:
         rel = uplc_file.relative_to(_CONFORMANCE_DIR)
         name = str(rel.with_suffix("")).replace("/", "::")
 
-        budget_file = uplc_file.with_suffix(".uplc.budget.expected")
+        # plutus >= 1.71 names budget goldens X.budget.expected (was X.uplc.budget.expected)
+        budget_file = uplc_file.with_suffix(".budget.expected")
+        if not budget_file.exists():
+            budget_file = uplc_file.with_suffix(".uplc.budget.expected")
         cases.append(
             UplcTestCase(
                 name=name,

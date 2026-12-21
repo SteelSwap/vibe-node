@@ -40,7 +40,7 @@ Function-level Haskell/Agda source indexed per release tag.
 |--------|------|-------------|
 | id | uuid PK | |
 | repo | varchar(256) | e.g. "cardano-node" |
-| release_tag | varchar(64) | e.g. "10.6.2" |
+| release_tag | varchar(64) | e.g. "11.2.4" |
 | commit_hash | varchar(40) | |
 | commit_date | timestamptz | |
 | file_path | varchar(1024) | |

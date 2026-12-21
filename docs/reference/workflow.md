@@ -77,6 +77,35 @@ PRs are opened for Elder Millenial to review before merging to main:
 4. On approval, merge to main
 5. Update Plane issues and roadmap docs
 
+## Vendored Haskell sources and version tracking
+
+The Haskell node is the oracle, so its sources are vendored as git submodules under `vendor/`, pinned to the exact package set of the cardano-node release we mirror. Today that is **cardano-node 11.2.4**. The pins are listed in `vendor/pins.toml`, and `tests/conformance/test_vendor_pins.py` checks them on every PR.
+
+| Submodule | Pin | Package versions checked |
+|---|---|---|
+| `vendor/cardano-node` | tag `11.2.4` @206291115de9 | cardano-node 11.2.4 |
+| `vendor/ouroboros-consensus` | `release-ouroboros-consensus-5.5.0.0` @88ae3dbc2038 | ouroboros-consensus 5.5.0.0 |
+| `vendor/ouroboros-network` | `ouroboros-network-2.1.1.0` @f4bf3dd06655 | ouroboros-network 2.1.1.0, network-mux 1.2.0.0, cardano-diffusion 1.4.1.0 |
+| `vendor/cardano-ledger` | `cardano-ledger-conway-1.24.0.2` @8af7a3a915a2 | cardano-ledger-conway 1.24.0.2, cardano-ledger-core 1.23.0.0 |
+| `vendor/cardano-ledger-protocol` | `cardano-protocol-0.2.0.3` @526942ec923c | cardano-protocol 0.2.0.3 |
+| `vendor/cardano-base` | @c42ce806b7be | cardano-crypto-class 2.6.0.1, cardano-crypto-praos 2.2.4.0 |
+| `vendor/plutus` | `1.71.0.0` @261766ad1d58 | plutus-core 1.71.0.0, plutus-ledger-api 1.71.0.0 |
+| `vendor/formal-ledger-specs` | `master` @15b60af624de | (no releases) |
+
+**Why two cardano-ledger checkouts.** The node takes each ledger package from CHaP, and CHaP mixes patch branches. No single cardano-ledger commit contains both `cardano-ledger-conway` 1.24.0.2 and `cardano-protocol` 0.2.0.3, and the two differ in behaviour. Below protocol version 12, the 0.2.0.3 Praos header decoders do not enforce list length. So read `libs/cardano-protocol` only from `vendor/cardano-ledger-protocol`, and everything else from `vendor/cardano-ledger`.
+
+**How the pins are found.** cardano-node's `cabal.project` has no `source-repository-package` stanzas; every dependency comes from CHaP at the release's `index-state`. Take each package version from the "Package changelogs" table in the release notes, find the upstream tag for it, and check the `.cabal` file's `version:` at that commit.
+
+**How to bump** (one PR; the conformance harness session owns it):
+
+1. Update `vendor/pins.toml` with the new release's package set.
+2. Move each submodule: `git -C vendor/<x> fetch origin <commit> && git -C vendor/<x> checkout <commit>`, then `git add vendor/<x>`.
+3. Run `uv run pytest tests/conformance/test_vendor_pins.py`.
+4. Re-run the code indexing pipeline so `code_tag_manifest` has the new `release_tag` ([Code Indexing](pipelines/code-indexing.md)).
+5. Leave other systems' comments that cite old vendor paths alone; their owners update them.
+
+A weekly release check (the `watch-latest` lane) records each new stable cardano-node release against the upgrade track. A newer release does not change the pins until the upgrade track moves to it.
+
 ## Gap Analysis Entry Format
 
 When a divergence is discovered, record it in `docs/gap-analysis/`:

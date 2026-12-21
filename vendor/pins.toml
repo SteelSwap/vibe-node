@@ -1,0 +1,90 @@
+# Vendored Haskell sources, pinned to the cardano-node 11.2.4 package set.
+#
+# How the pins were found: cardano-node 11.2.4's cabal.project has no
+# source-repository-package stanzas; every dependency comes from CHaP
+# (index-state cardano-haskell-packages 2026-12-08T17:20:28Z). The package
+# versions come from the "Package changelogs" table of the 11.2.4 release
+# notes; each was matched to its upstream git tag, and the `version:` field
+# of the .cabal file checked at that commit. tests/conformance/test_vendor_pins.py
+# checks the gitlinks and the .cabal versions against this file.
+#
+# To bump: edit this table, move each submodule to its new commit
+# (git -C vendor/<x> fetch origin <commit> && git -C vendor/<x> checkout <commit>),
+# stage the gitlinks, and run the test. See docs/reference/workflow.md.
+
+[target]
+release = "cardano-node 11.2.4"
+published = "2026-12-14"
+chap_index_state = "2026-12-08T17:20:28Z"
+
+[[pin]]
+path = "vendor/cardano-node"
+repo = "https://github.com/IntersectMBO/cardano-node.git"
+tag = "11.2.4"
+commit = "206291115de9cc2c6661827e60748468062f421b"
+packages = { "cardano-node/cardano-node.cabal" = "11.2.4" }
+
+[[pin]]
+path = "vendor/ouroboros-consensus"
+repo = "https://github.com/IntersectMBO/ouroboros-consensus.git"
+tag = "release-ouroboros-consensus-5.5.0.0"
+commit = "88ae3dbc203891130b77247d9efd0f5606da1533"
+packages = { "ouroboros-consensus.cabal" = "5.5.0.0" }
+
+[[pin]]
+path = "vendor/ouroboros-network"
+repo = "https://github.com/IntersectMBO/ouroboros-network.git"
+tag = "ouroboros-network-2.1.1.0"
+commit = "f4bf3dd066553e48695800a4df0c5b0870060400"
+packages = { "ouroboros-network/ouroboros-network.cabal" = "2.1.1.0", "network-mux/network-mux.cabal" = "1.2.0.0", "cardano-diffusion/cardano-diffusion.cabal" = "1.4.1.0" }
+
+[[pin]]
+path = "vendor/cardano-ledger"
+repo = "https://github.com/IntersectMBO/cardano-ledger.git"
+tag = "cardano-ledger-conway-1.24.0.2"
+commit = "8af7a3a915a28ddfb091948dadc90b5609376a07"
+packages = { "eras/conway/impl/cardano-ledger-conway.cabal" = "1.24.0.2", "libs/cardano-ledger-core/cardano-ledger-core.cabal" = "1.23.0.0" }
+note = "libs/cardano-protocol here is 0.2.0.1, NOT the 0.2.0.3 the node uses: read it from vendor/cardano-ledger-protocol."
+
+[[pin]]
+path = "vendor/cardano-ledger-protocol"
+repo = "https://github.com/IntersectMBO/cardano-ledger.git"
+tag = "cardano-protocol-0.2.0.3"
+commit = "526942ec923cff341ade0560740e5f2834e582ee"
+packages = { "libs/cardano-protocol/cardano-protocol.cabal" = "0.2.0.3" }
+note = "Second checkout of cardano-ledger. CHaP mixes patch branches, so no single commit holds conway 1.24.0.2 and protocol 0.2.0.3. Read only libs/cardano-protocol from here."
+
+[[pin]]
+path = "vendor/cardano-base"
+repo = "https://github.com/IntersectMBO/cardano-base.git"
+commit = "c42ce806b7be04108982de6b9cedbbd70caab6c2"
+packages = { "cardano-crypto-class/cardano-crypto-class.cabal" = "2.6.0.1", "cardano-crypto-praos/cardano-crypto-praos.cabal" = "2.2.4.0" }
+note = "The commit the 11.2.4 release notes link for cardano-crypto-class 2.6.0.1 (no tag)."
+
+[[pin]]
+path = "vendor/plutus"
+repo = "https://github.com/IntersectMBO/plutus.git"
+tag = "1.71.0.0"
+commit = "261766ad1d582bce8c86bad1af7a3b0e5355b21c"
+packages = { "plutus-core/plutus-core.cabal" = "1.71.0.0", "plutus-ledger-api/plutus-ledger-api.cabal" = "1.71.0.0" }
+
+[[pin]]
+path = "vendor/formal-ledger-specs"
+repo = "https://github.com/IntersectMBO/formal-ledger-specifications.git"
+branch = "master"
+commit = "15b60af624de190ad6c27841377a31dd227d0ec6"
+packages = {}
+note = "No releases exist; master on 2026-12-18."
+
+# Not Haskell sources; kept as they are.
+[[unpinned]]
+path = "vendor/libsodium-iog"
+reason = "IOG libsodium fork used to build the VRF extension."
+
+[[unpinned]]
+path = "vendor/uplc"
+reason = "Python UPLC evaluator (path dependency); removed by m7.5.10."
+
+[[unpinned]]
+path = "vendor/pycardano"
+reason = "Unused fork checkout; removed by m7.4.26 with the pycardano dependency (plan §6)."
