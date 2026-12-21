@@ -1,5 +1,6 @@
 module = "m7.1.2"
 vnode = "VNODE-472"
+pr = 179
 state = "verified"
 closes = ["CRYPTO-3"]
 summary = "Ed25519, the KES leaf, the OCert cold signature and the VRF all go through the libsodium commit cardano-node 11.2.4 pins (vendor/libsodium-iog @ dbb48cce), via the mandatory _sodium extension that uv sync builds; no Python fallback. KES sign key restructured to cardano-base's (sk, r_1, vk_0, vk_1) layout; strict text-envelope decoders for KES/VRF/cold keys and opcerts that fail instead of fabricating (the library half of CRYPTO-15, which m7.2.9 and m7.8.15 close by wiring them and deleting the forge loop fallback); mainnet KES defaults removed; Shelley VKey-witness check off PyNaCl."
