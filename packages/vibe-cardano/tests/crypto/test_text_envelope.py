@@ -150,3 +150,124 @@ def test_malformed_cbor_is_an_error(decoder, name: str, mutate) -> None:  # noqa
 def test_malformed_envelope_is_an_error(text: str) -> None:
     with pytest.raises(TextEnvelopeDecodeError):
         parse_text_envelope(text)
+
+
+# Edge cases whose verdicts were recorded by running the cardano-cli of the 11.2.4
+# release on the same bytes (`latest stake-pool id --stake-pool-verification-key-file`
+# for the cold vkey, the decode step of `latest query kes-period-info --op-cert-file`
+# for the opcert). True = cardano-cli decoded the file.
+_COLD_HEX = "5820071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f"
+
+
+@pytest.mark.parametrize(
+    ("envelope", "haskell_accepts"),
+    [
+        ({"type": "StakePoolVerificationKey_ed25519", "cborHex": _COLD_HEX}, False),
+        (
+            {"type": "StakePoolVerificationKey_ed25519", "description": 3, "cborHex": _COLD_HEX},
+            False,
+        ),
+        (
+            {
+                "type": "StakePoolVerificationKey_ed25519",
+                "description": "",
+                "cborHex": _COLD_HEX,
+                "x": 1,
+            },
+            True,
+        ),
+        (
+            {
+                "type": "StakePoolVerificationKey_ed25519",
+                "description": "",
+                "cborHex": _COLD_HEX.upper(),
+            },
+            True,
+        ),
+        (
+            {
+                "type": "StakePoolVerificationKey_ed25519",
+                "description": "",
+                "cborHex": "5820 " + _COLD_HEX[4:],
+            },
+            False,
+        ),
+        (
+            {
+                "type": "StakePoolVerificationKey_ed25519",
+                "description": "",
+                "cborHex": " " + _COLD_HEX,
+            },
+            False,
+        ),
+        (
+            {
+                "type": "StakePoolVerificationKey_ed25519",
+                "description": "",
+                "cborHex": _COLD_HEX[1:],
+            },
+            False,
+        ),
+        # non-minimal length head: cborg's decodeBytes accepts it
+        (
+            {
+                "type": "StakePoolVerificationKey_ed25519",
+                "description": "",
+                "cborHex": "590020" + _COLD_HEX[4:],
+            },
+            True,
+        ),
+        # indefinite-length (chunked) byte string: decodeBytes rejects it
+        (
+            {
+                "type": "StakePoolVerificationKey_ed25519",
+                "description": "",
+                "cborHex": "5f5810" + _COLD_HEX[4:36] + "5810" + _COLD_HEX[36:] + "ff",
+            },
+            False,
+        ),
+    ],
+)
+def test_envelope_edge_cases_match_cardano_cli(envelope: dict, haskell_accepts: bool) -> None:
+    try:
+        vk = decode_stake_pool_verification_key(parse_text_envelope(json.dumps(envelope)))
+    except TextEnvelopeDecodeError:
+        assert not haskell_accepts
+    else:
+        assert haskell_accepts
+        assert vk == bytes.fromhex(_COLD_HEX[4:])
+
+
+def _opcert_parts() -> tuple[str, str]:
+    """The cardano-cli opcert's hex split into the four OCert fields and the cold vk."""
+    h = _cbor_hex("throwaway.opcert")
+    assert h[:4] == "8284" and h[-68:-64] == "5820"
+    return h[4:-68], h[-68:]
+
+
+@pytest.mark.parametrize(
+    ("shape", "haskell_accepts"),
+    [
+        ("definite", True),
+        ("indefinite_inner", True),  # decodeRecordNamed accepts 9f ... ff
+        ("indefinite_inner_extra", False),  # "Excess terms in array"
+        ("indefinite_inner_short", False),  # "expected bytes"
+        ("indefinite_outer", False),  # decodeListLenOf 2: "expected list len"
+    ],
+)
+def test_opcert_list_forms_match_cardano_cli(shape: str, haskell_accepts: bool) -> None:
+    fields, cold = _opcert_parts()
+    cbor_hex = {
+        "definite": "8284" + fields + cold,
+        "indefinite_inner": "829f" + fields + "ff" + cold,
+        "indefinite_inner_extra": "829f" + fields + "00ff" + cold,
+        "indefinite_inner_short": "829f" + fields[:72] + "ff" + cold,
+        "indefinite_outer": "9f84" + fields + cold + "ff",
+    }[shape]
+    try:
+        cert = decode_operational_certificate(_with_cbor("throwaway.opcert", cbor_hex))
+    except TextEnvelopeDecodeError:
+        assert not haskell_accepts
+    else:
+        assert haskell_accepts
+        assert cert == decode_operational_certificate(_env("throwaway.opcert"))

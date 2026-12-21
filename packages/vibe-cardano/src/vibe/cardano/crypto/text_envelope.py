@@ -28,13 +28,15 @@ are the node runtime's (``VC/node/protocol/shelley.py``, rework module 2.9); thi
 module only decodes bytes.
 
 The CBOR here is fixed-shape (definite byte strings of a fixed size, definite
-lists of a fixed length, unsigned integers), read by a small strict reader. The
+lists of a fixed length, unsigned integers; the one indefinite form Haskell
+accepts is the ``OCert`` list), read by a small strict reader. The
 version-indexed decoder of ``vibe.cardano.binary`` (rework module 1.1) replaces it
 when it lands.
 """
 
 from __future__ import annotations
 
+import binascii
 import json
 from dataclasses import dataclass
 
@@ -83,9 +85,15 @@ class OperationalCertificate:
 def parse_text_envelope(data: str | bytes) -> TextEnvelope:
     """Parse the JSON of a text envelope file.
 
+    As cardano-api's ``FromJSON TextEnvelope``, all three fields are required
+    strings (cardano-cli 11.2.4: ``key "description" not found``; extra fields are
+    ignored), and ``cborHex`` is plain base16 of either case: no whitespace or
+    odd length (``invalid bytestring size``). ``bytes.fromhex`` would accept
+    spaces, so ``binascii.unhexlify`` is used.
+
     Raises:
-        TextEnvelopeDecodeError: if it is not a JSON object with string ``type`` and
-            hex ``cborHex`` fields.
+        TextEnvelopeDecodeError: if it is not a JSON object with string ``type``,
+            ``description`` and hex ``cborHex`` fields.
     """
     try:
         obj = json.loads(data)
@@ -94,16 +102,18 @@ def parse_text_envelope(data: str | bytes) -> TextEnvelope:
     if not isinstance(obj, dict):
         raise TextEnvelopeDecodeError("text envelope is not a JSON object")
     env_type = obj.get("type")
+    description = obj.get("description")
     cbor_hex = obj.get("cborHex")
-    description = obj.get("description", "")
-    if not isinstance(env_type, str) or not isinstance(cbor_hex, str):
-        raise TextEnvelopeDecodeError("text envelope needs string 'type' and 'cborHex' fields")
-    if not isinstance(description, str):
-        raise TextEnvelopeDecodeError("text envelope 'description' is not a string")
+    if not (
+        isinstance(env_type, str) and isinstance(description, str) and isinstance(cbor_hex, str)
+    ):
+        raise TextEnvelopeDecodeError(
+            "text envelope needs string 'type', 'description' and 'cborHex' fields"
+        )
     try:
-        cbor = bytes.fromhex(cbor_hex)
-    except ValueError as exc:
-        raise TextEnvelopeDecodeError(f"cborHex is not hex: {exc}") from exc
+        cbor = binascii.unhexlify(cbor_hex)
+    except (ValueError, binascii.Error) as exc:
+        raise TextEnvelopeDecodeError(f"cborHex is not base16: {exc}") from exc
     return TextEnvelope(type=env_type, description=description, cbor=cbor)
 
 
@@ -158,15 +168,23 @@ def decode_operational_certificate(env: TextEnvelope) -> OperationalCertificate:
 
     The inner list is the ``OCert`` CBOR group (``encodeOCertFields``/``decodeOCertFields``,
     OCert.hs:115-128): ``vk_hot`` and ``sigma`` are fixed-size byte strings (32, 64),
-    ``n`` a Word64 and ``c_0`` a ``KESPeriod`` (Word).
+    ``n`` a Word64 and ``c_0`` a ``KESPeriod`` (Word). The outer list is
+    ``decodeListLenOf 2`` (definite only), but the ``OCert`` is decoded through
+    ``CBORGroup`` = ``decodeRecordNamed`` (``decodeListLikeT``,
+    cardano-ledger-binary Decoding/Decoder.hs:644-658), which also accepts an
+    indefinite-length list holding exactly the four fields and then a break.
+    cardano-cli 11.2.4 accepts that form and rejects an extra element ("Excess
+    terms in array"); so does this decoder.
     """
     r = _expect(env, OPERATIONAL_CERTIFICATE_TYPE)
     r.list_of(2)
-    r.list_of(4)
+    indefinite = r.list_of_or_indef(4)
     kes_vk = r.bytes_of(32)
     counter = r.uint()
     kes_period = r.uint()
     sigma = r.bytes_of(64)
+    if indefinite:
+        r.break_()
     cold_vk = r.bytes_of(32)
     r.end()
     return OperationalCertificate(
@@ -178,7 +196,9 @@ def decode_operational_certificate(env: TextEnvelope) -> OperationalCertificate:
 
 
 class _Reader:
-    """Definite-length CBOR heads only: unsigned ints, byte strings, arrays."""
+    """Definite-length CBOR heads (unsigned ints, byte strings, arrays), plus the
+    indefinite-length array that ``decodeRecordNamed`` accepts for the ``OCert``.
+    """
 
     __slots__ = ("_buf", "_pos")
 
@@ -215,6 +235,19 @@ class _Reader:
         got = self._head(4)
         if got != length:
             raise TextEnvelopeDecodeError(f"expected a list of {length}, got {got}")
+
+    def list_of_or_indef(self, length: int) -> bool:
+        """A definite list of ``length`` (``False``) or an indefinite list (``True``)."""
+        if self._pos < len(self._buf) and self._buf[self._pos] == 0x9F:
+            self._pos += 1
+            return True
+        self.list_of(length)
+        return False
+
+    def break_(self) -> None:
+        if self._pos >= len(self._buf) or self._buf[self._pos] != 0xFF:
+            raise TextEnvelopeDecodeError(f"excess terms in array at offset {self._pos}")
+        self._pos += 1
 
     def bytes_of(self, size: int) -> bytes:
         got = self._head(2)

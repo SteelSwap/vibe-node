@@ -58,7 +58,8 @@ rebuilds it if it does not (`FORCE=1` rebuilds anyway).
 | Ed25519 edge cases (S ≥ L, small-order R and A, non-canonical encodings, mixed-order A) | verdicts recorded from libsodium at the pinned commit | `test_dsign.py` |
 | VRF `vrf_ver03_*` vectors | cardano-base `cardano-crypto-praos/test_vectors` | `test_vrf_vectors.py` |
 | KES sign key layout (608 bytes), derived vk, signing at all 64 periods | a `cardano-cli node key-gen-KES` key | `test_kes_haskell_compat.py` |
-| opcert, cold vkey, VRF and KES key files; `key-hash-VRF` | files written by cardano-cli 11.2.4 | `test_text_envelope.py`, `test_vrf_vectors.py` |
+| opcert, cold vkey, VRF and KES key files; `key-hash-VRF` | files written (the KES key: re-read) by cardano-cli 11.2.4 | `test_text_envelope.py`, `test_vrf_vectors.py` |
+| text-envelope edge cases (missing `description`, whitespace in `cborHex`, non-minimal and chunked byte strings, indefinite-length opcert lists) | verdicts of cardano-cli 11.2.4 on the same bytes | `test_text_envelope.py` |
 | OCert cold signature, KES signature and VRF output of 100 real preview headers | blocks a Haskell node adopted | `test_preview_headers.py` |
 
 All of these are `golden` tests in `packages/vibe-cardano/tests/crypto/` and run
@@ -116,8 +117,12 @@ are always passed in. There are no mainnet defaults.
 
 Strict decoders for `KesSigningKey_ed25519_kes_2^6`, `VrfSigningKey_PraosVRF`,
 `StakePoolVerificationKey_ed25519`, `NodeOperationalCertificate` and the
-matching verification keys. A wrong `type`, malformed CBOR or trailing bytes is
-an error. Nothing is ever generated in place of a missing or bad file.
+matching verification keys. They accept and reject what cardano-cli 11.2.4
+does: all three JSON fields are required, `cborHex` is plain base16, byte
+strings must be definite-length, and the opcert's inner `OCert` list may be
+indefinite-length (`decodeRecordNamed`). A wrong `type`, malformed CBOR or
+trailing bytes is an error. Nothing is ever generated in place of a missing or
+bad file.
 
 ::: vibe.cardano.crypto.text_envelope
     options:
