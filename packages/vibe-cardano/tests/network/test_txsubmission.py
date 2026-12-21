@@ -11,7 +11,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from vibe.cardano.network.txsubmission import (
+from vibe.cardano.network.txsubmission.codec import (
     MSG_DONE,
     # Constants
     MSG_INIT,

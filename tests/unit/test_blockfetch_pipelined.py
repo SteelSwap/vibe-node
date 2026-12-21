@@ -7,7 +7,7 @@ import asyncio
 import cbor2pure as cbor2
 import pytest
 
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     MSG_REQUEST_RANGE,
     encode_batch_done,
     encode_block,
@@ -278,7 +278,7 @@ class TestNoBlocks:
         async def on_block(b: bytes) -> None:
             blocks.append(b)
 
-        from vibe.cardano.network.blockfetch import encode_no_blocks
+        from vibe.cardano.network.blockfetch.codec import encode_no_blocks
 
         async def responses():
             await asyncio.sleep(0.05)

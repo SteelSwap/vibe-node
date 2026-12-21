@@ -1,5 +1,6 @@
-"""vibe.cardano.ledger.eras -- one package per cardano-ledger era.
+"""vibe.cardano.ledger.eras: one package per ledger era (M7 rework).
 
-``eras/<era>/`` mirrors ``eras/<era>/impl`` in cardano-ledger: the era's types
-and its STS rules. This ``__init__`` re-exports nothing (M7 conventions §1).
+``ledger/eras/<era>/`` mirrors vendor/cardano-ledger/eras/<era>/impl: the era's
+types and its STS rules. This ``__init__`` re-exports nothing (M7 conventions
+§1): import from the submodules.
 """
