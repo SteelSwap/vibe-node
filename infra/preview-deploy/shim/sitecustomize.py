@@ -1,0 +1,14 @@
+"""Deployment workaround (2026-12-21): raise Python's recursion limit for vibe-node.
+
+vibe-node decodes CBOR recursively (cbor2pure + pycardano, about 3 frames per nesting level). Valid
+preview blocks carry Plutus Data and tx metadata nested 500, 4,000 and 16,053 levels deep, which Haskell
+decodes without limit. At Python's default limit (1000) such a block is dropped and the tip stalls behind
+it. Remove this shim once block decoding is iterative (the S1/S5 decoders and the 7.4 receive-path fix).
+"""
+
+import sys
+
+sys.setrecursionlimit(100_000)
+print(
+    f"vibe deployment shim: recursion limit {sys.getrecursionlimit()}", file=sys.stderr, flush=True
+)
