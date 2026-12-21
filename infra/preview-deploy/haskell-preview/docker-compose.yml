@@ -1,0 +1,51 @@
+# Haskell cardano-node PREVIEW relay, run on the same host as the sync-only
+# vibe-node. Trusted upstream/downstream peer for vibe-node and the Haskell
+# oracle we compare against. Relay only: no block-forging credentials are mounted.
+#
+# DB:     ${PREVIEW_DATA_DIR:-$HOME/cardano-data/preview}/db (bootstrap with ./mithril-bootstrap.sh)
+# Config: ./config (official files from https://book.play.dev.cardano.org/environments/preview/,
+#         topology.json = book topology + vibe-node localRoot at
+#         host.docker.internal:30010; SHA256SUMS records them)
+#
+#   docker compose -p preview-haskell up -d
+name: preview-haskell
+
+services:
+  cardano-node:
+    image: ghcr.io/intersectmbo/cardano-node:11.2.4
+    container_name: preview-haskell-relay
+    # The image entrypoint passes "run ..." args straight to cardano-node.
+    command:
+      - run
+      - --config
+      - /config/config.json
+      - --topology
+      - /config/topology.json
+      - --database-path
+      - /data/db
+      - --socket-path
+      - /ipc/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
+    volumes:
+      - ./config:/config:ro
+      - ${PREVIEW_DATA_DIR:-${HOME}/cardano-data/preview}/db:/data/db
+      - preview-node-ipc:/ipc
+    ports:
+      - 3002:3001
+    # Lets topology.json reach vibe-node's host port 30010.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    mem_limit: 12g
+    stop_grace_period: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "400k"
+        max-file: "20"
+
+volumes:
+  preview-node-ipc:
