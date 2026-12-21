@@ -540,3 +540,13 @@ if slot - tip_val.slot > 10:
 **Delta:** Haskell has only threads. vibe-node also runs asyncio event loops (one per network thread), so `ResourceRegistry.fork_linked_task` (`packages/vibe-core/src/vibe/core/resource_registry.py`) links an asyncio task to the registry with the same semantics as `fork_linked_thread`: a crash in the task propagates to the registry's owner, the node exits non-zero, and it recovers on restart. Only the implementation mechanism differs; the observable behaviour does not.
 **Implications:** every long-running asyncio task (mini-protocol clients and servers, the block processor) must be started through `fork_linked_task`, never as a bare `asyncio.create_task`, so that no task can die silently while the node keeps running. m7.8.16 implements it. Approved by Elder Millenial on 2026-12-21 (VNODE-475).
 **Discovered during:** M7.8.0b contract review (VNODE-475)
+
+## Kernel — cancelling a thread waits at most 1 s
+
+**Spec reference:** none (runtime supervision is not in the formal specs). Haskell: `Control.ResourceRegistry.cancelThread` = `uninterruptibleCancel` (resource-registry 0.4.0.0, `src/Control/ResourceRegistry.hs:1278-1279`; not vendored) and `closeRegistry` (`:648-701`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** cancelling a thread throws it `AsyncCancelled` and waits, without a time limit, until it has ended. GHC can interrupt a thread anywhere, even when it is blocked, so in practice the wait is short. `closeRegistry` cancels each thread in turn this way and then frees the resources.
+**Delta:** CPython raises an asynchronous exception only when the target thread next runs Python code, so a thread blocked in a C call (a socket read, `Event.wait()` without a timeout) cannot be interrupted. `vibe.core.resource_registry` therefore waits at most `THREAD_CANCEL_GRACE_S` (1 s) for one cancelled thread, or for all the threads of a registry being closed. A thread still running after that is abandoned. Registry threads are daemon threads, so the process does not wait for it, just as GHC ends all threads when `main` returns. Threads waiting in STM `retry` are woken (`vibe.core.stm.wake_retrying`), and the main thread is woken with a no-op `SIGUSR2`, so neither of them hits the limit.
+**Implications:** a node whose linked thread crashed exits within about 1 s even if another thread is stuck. An abandoned thread may still be running while the registry frees older resources. That only happens while the process is exiting, and the ChainDB recovers on restart. Long-running vibe threads should block with timeouts, or in STM, so that they end promptly when cancelled.
+**Discovered during:** M7.8.16 thread supervisor (VNODE-582)
