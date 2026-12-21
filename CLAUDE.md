@@ -136,6 +136,18 @@ The goal is dual-audience documentation: a newcomer should be able to look at a 
 - **Development log entries in `docs/development/devlog/`** should reference the Plane work items they address
 - Plane is the internal coordination tool; the docs are the public-facing record
 
+### Except Our Private Infrastructure
+Radical transparency covers the **process and the code**, not the machines we run them on. **Never publish anything about our personal deployments.** That means no host or machine names, IP addresses (public, LAN or Tailscale), SSH aliases, usernames or home-directory paths, hardware specs, network layout, and no mention of other services or workloads that share those hosts.
+
+This applies to everything that leaves the local machine: code, configs, scripts, docs, devlogs, commit messages, **branch names**, PR titles and bodies, PR and issue comments, and Plane items.
+
+- Write about deployments generically ("the preview host", "the Haskell relay", "a sync-only vibe-node").
+- Make host-specific values parameters: environment variables with neutral defaults, `host.docker.internal`, or `<ssh-host>`-style placeholders.
+- Keep host-specific facts in private notes only, never in the repo.
+- Before every commit, push or PR, check the diff, message, title, body and branch name for host names, `100.`/private IPs, `/home/` and `/Users/` paths.
+
+Published upstream artifacts, such as the official preview config and peer snapshots, are fine verbatim.
+
 ### Everything Is Reproducible
 - **Setup is one command.** If someone can't go from clone to running node in minutes, we've failed at documentation.
 - **The development environment is codified.** Dockerfiles, nix flakes, or whatever it takes — no "works on my machine."
@@ -299,6 +311,7 @@ When designing test specifications, consider:
 - **Testing**: Conformance tests against Haskell node output are the gold standard. Unit tests for serialization, validation logic, and protocol state machines.
 - **Dependencies**: Minimize them. Every dependency is attack surface and maintenance burden.
 - **Secrets**: Never commit keys, credentials, or node signing keys. Ever.
+- **Private infrastructure**: Never publish details of our personal deployments (host names, IPs, paths, other workloads). See "Except Our Private Infrastructure".
 - **Reproducibility**: If it can't be set up from a fresh clone with minimal steps, it's not done.
 
 ## Voice
