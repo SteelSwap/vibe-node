@@ -202,13 +202,16 @@ _PA, _PB = "581c" + "01" * 28, "581c" + "02" * 28
 # rejects duplicates (Decoder.hs:824-845, 1033-1053); v 2-8 is Map.fromList
 # (last duplicate wins); v < 2 is decodeMapSkel, definite and strictly
 # increasing keys (Decoder.hs:726-756). Keys: 28-byte hashes (packByteString);
-# values: decodeNatural (Decoder.hs:1463-1469).
+# values: decodeNatural (Decoder.hs:1463-1469). Haskell's own checks: the
+# decodeMap doctests (Decoder.hs:783-790: v1 refuses an indefinite map, v2
+# accepts it) and prop_shouldFailMapWithDupKeys (duplicates fail from v9,
+# vendor/cardano-ledger/libs/cardano-ledger-binary/test/Test/Cardano/Ledger/Binary/Failure.hs:54-60).
 @pytest.mark.parametrize(
     ("version", "hexs", "expected"),
     [
         (10, f"a2{_PA}01{_PB}02", {1, 2}),
         (10, f"bf{_PA}01{_PB}02ff", {1, 2}),
-        (10, f"a2{_PA}01{_PA}02", None),  # duplicate key
+        (9, f"a2{_PA}01{_PA}02", None),  # duplicate key, from v9
         (8, f"a2{_PA}01{_PA}02", {2}),  # Map.fromList: last wins
         (1, f"a2{_PA}01{_PB}02", {1, 2}),
         (1, f"a2{_PB}02{_PA}01", None),  # keys not increasing
@@ -237,6 +240,8 @@ def test_blocks_made_encoding_switches_to_indefinite_above_23():
     assert bm(23).to_cbor().hex() == "b7" + entries(23)
     assert bm(24).to_cbor().hex() == "bf" + entries(24) + "ff"
     assert bm(24).to_cbor(1).hex()[:2] == "b8"
+    with pytest.raises(TypeError):  # immutable, as a Haskell Map
+        bm(1).un_blocks_made[bytes(28)] = 1  # type: ignore[index]
 
 
 @pytest.mark.oracle

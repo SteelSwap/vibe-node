@@ -195,6 +195,8 @@ def test_non_zero_security_param_golden():
     genesis, _ = _elements(data, outer[0][0])
     assert len(genesis) == 15
     golden = data[slice(*genesis[4])]
-    k = NonZero.from_cbor(golden, 9, lambda r: r.decode_word())
+    # Written and read at shelleyProtVer = 2 (LegacyShelleyGenesis.hs:28, 49;
+    # cardano-ledger-binary Version.hs:166-167).
+    k = NonZero.from_cbor(golden, 2, lambda r: r.decode_word())
     assert k == NonZero(10)
     assert k.to_cbor(enc_uint) == golden

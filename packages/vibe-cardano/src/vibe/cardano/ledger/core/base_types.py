@@ -40,6 +40,7 @@ import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Protocol, Self, TypeVar
 
 if TYPE_CHECKING:
@@ -788,9 +789,13 @@ class BlocksMade:
     """``newtype BlocksMade = BlocksMade {unBlocksMade :: Map (KeyHash StakePool) Natural}``.
 
     Blocks made per stake pool in an epoch (``nesBprev``/``nesBcur``). Keys
-    are 28-byte pool key hashes (``KeyHash``, compared as bytes like the
-    Haskell ``Ord``), values ``Natural`` counts. ``Eq`` only, like Haskell;
-    the default is the empty map (``Default`` via ``Map``).
+    are 28-byte pool key hashes (``KeyHash``); their Haskell ``Ord`` compares
+    big-endian packed words, which is byte order
+    (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/PackedBytes/Internal.hs:91-94,
+    323-330). Values are ``Natural`` counts. ``Eq`` only, like Haskell; the
+    default is the empty map (``Default`` via ``Map``). The map is copied into
+    a read-only view, so the invariants checked here cannot be broken later,
+    as a Haskell ``Map`` is immutable.
 
     Haskell: Cardano.Ledger.BaseTypes.BlocksMade
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:916-922).
@@ -803,11 +808,13 @@ class BlocksMade:
     un_blocks_made: Mapping[bytes, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for k, v in self.un_blocks_made.items():
-            if len(k) != _KEY_HASH_SIZE:
-                raise ValueError(f"KeyHash must be {_KEY_HASH_SIZE} bytes, got {len(k)}")
-            if v < 0:
-                raise ValueError(f"block count {v} is not a Natural")
+        m = dict(self.un_blocks_made)
+        for k, v in m.items():
+            if not isinstance(k, bytes) or len(k) != _KEY_HASH_SIZE:
+                raise ValueError(f"KeyHash must be {_KEY_HASH_SIZE} bytes, got {k!r}")
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                raise ValueError(f"block count {v!r} is not a Natural")
+        object.__setattr__(self, "un_blocks_made", MappingProxyType(m))
 
     def to_cbor(self, version: int = MAX_VERSION) -> bytes:
         """``encodeMap`` (Encoder.hs:397-408, 427-438): keys ascending.

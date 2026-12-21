@@ -31,7 +31,8 @@ flowchart LR
 ### Base types
 
 `Nonce`, `ProtVer`, `Network`, the bounded rationals (`UnitInterval`, …),
-`ActiveSlotCoeff`, `Url`, `Mismatch` and `Globals`, each defined once.
+`ActiveSlotCoeff`, `Url`/`DnsName`/`Port`, `TxIx`/`CertIx`, `NonZero`,
+`BlocksMade`, `Mismatch` and `Globals`, each defined once.
 
 ::: vibe.cardano.ledger.core.base_types
     options:
