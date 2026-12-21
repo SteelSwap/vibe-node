@@ -17,7 +17,7 @@ from typing import Any
 
 from vibe.cardano.network.blockfetch import BLOCK_FETCH_N2N_ID
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2N_ID
-from vibe.cardano.network.handshake import HANDSHAKE_PROTOCOL_ID
+from vibe.cardano.network.handshake.codec import HANDSHAKE_PROTOCOL_ID
 from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
 from vibe.cardano.network.txsubmission import TX_SUBMISSION_N2N_ID
 from vibe.core.multiplexer import (

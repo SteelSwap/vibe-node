@@ -1,0 +1,5 @@
+module = "m7.8.0a"
+vnode = "VNODE-476"
+state = "merged"
+closes = []
+summary = "N2C contracts: handshake API (network/handshake/api.py), NodeToClientVersion V23 and its version data (network/node_to_client/version.py), LocalStateQuery Query and HFC query types (consensus/ledger/query.py), FakeQueryAnswerer; checked field by field against the 11.2.4 Haskell sources."

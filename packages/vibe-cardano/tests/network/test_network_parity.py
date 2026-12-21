@@ -72,7 +72,7 @@ from vibe.cardano.network.chainsync_protocol import (
 )
 
 # -- Handshake imports --
-from vibe.cardano.network.handshake import (
+from vibe.cardano.network.handshake.codec import (
     MAINNET_NETWORK_MAGIC,
     N2N_V14,
     N2N_V15,

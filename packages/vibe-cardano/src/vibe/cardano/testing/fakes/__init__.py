@@ -22,6 +22,7 @@ Fake                                      Owner (contract PR)                   
 ``fixed_epoch_info`` (real impl.)         m7.3.0b-contracts-hfc                 ``hardfork.py``
 ``FakeHeaderValidator`` (golden headers)  m7.3.0a-contracts-praos               ``header_validation.py``
 ``FakeLedgerOracle`` (recorded answers)   m7.0.2-haskell-oracle-toolbox         ``oracle.py``
+``FakeQueryAnswerer`` (recorded answers)  m7.8.0a-contracts-n2c                 ``n2c.py``
 ``FakeClock``                             m7.3.0b-contracts-hfc                 ``clock.py``
 ========================================  ====================================  =====================================
 

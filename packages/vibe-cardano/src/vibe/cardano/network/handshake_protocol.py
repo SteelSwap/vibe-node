@@ -35,7 +35,7 @@ from typing import Protocol as TypingProtocol
 
 from vibe.core.protocols import Agency, Message, Protocol
 
-from .handshake import (
+from .handshake.codec import (
     HANDSHAKE_TIMEOUT_S,
     HandshakeResponse,
     MsgAcceptVersion,
@@ -391,7 +391,7 @@ async def run_handshake_server(
         raise HandshakeError(f"Invalid MsgProposeVersions: {proposal!r}")
 
     version_map = proposal[1]
-    from .handshake import PeerSharing
+    from .handshake.codec import PeerSharing
 
     client_versions: dict[int, NodeToNodeVersionData] = {}
     for ver_num, ver_data in version_map.items():
@@ -408,7 +408,7 @@ async def run_handshake_server(
 
     if result is not None:
         # Accept — encode and send
-        from .handshake import encode_accept_version
+        from .handshake.codec import encode_accept_version
 
         accept_bytes = encode_accept_version(result)
         try:

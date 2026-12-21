@@ -83,7 +83,7 @@ from vibe.cardano.network.chainsync import (
     encode_roll_backward,
     encode_roll_forward,
 )
-from vibe.cardano.network.handshake import (
+from vibe.cardano.network.handshake.codec import (
     MAINNET_NETWORK_MAGIC,
     N2N_V14,
     N2N_V15,
