@@ -152,6 +152,13 @@ and a `test_id` may appear only once across all files. Any violation stops
 pytest with a usage error. The xfail reason reads
 `<finding> → <owner_branch>: <note>`.
 
+A `test_id` must name a test that exists. If its file is collected but the id
+matches no test in it (the test was renamed or removed, the id has a typo, or
+the data that parametrizes it is missing), the run fails with a
+`divergence-registry` item that lists the stale ids. `-k`, `-m` and
+`--deselect` do not hide it. A `path::name` argument does: it collects only the
+tests it names, so the other ids in that file are not checked.
+
 **To add an entry:** append a `[[divergence]]` table to your system's file,
 then run the test and check it reports `XFAIL`.
 
