@@ -28,6 +28,9 @@ TABLE = {
     "babbage_check_disjoint_ref_inputs": (True, True, False, False),  # Babbage Utxo.hs:224-225
     "conway_tx_info_check_ref_inputs_disjoint": (False, False, True, True),  # TxInfo.hs:512
     "ppu_well_formed_checks_n_opt": (False, False, True, True),  # Conway PParams.hs:953
+    # Alonzo Utxow.hs:296 (checkScriptIntegrityHash)
+    "alonzo_script_integrity_mismatch_reports_expected_bytes": (False, False, True, True),
+    "conway_deleg_preserve_incorrect_delegation": (True, False, False, False),  # Deleg.hs:291
 }
 
 

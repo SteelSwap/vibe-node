@@ -77,6 +77,7 @@ __all__ = [
     "Url",
     "compute_randomness_stabilisation_window",
     "compute_stability_window",
+    "decode_prot_ver",
     "mk_active_slot_coeff",
     "mk_nonce_from_number",
     "mk_nonce_from_output_vrf",
@@ -172,6 +173,30 @@ class ProtVer:
         minor = r.decode_word(_WORD32_MAX)
         r.end_list_like("CBORGroup", n, 2)
         return cls(major, minor)
+
+
+def decode_prot_ver(r: _Reader, prot_ver_high: int) -> ProtVer:
+    """``decodeProtVer @era``: a :class:`ProtVer` whose major is at most ``succVersion high``.
+
+    ``prot_ver_high`` is the era's ``ProtVerHigh`` (11 for Conway). The
+    ``ProtVer`` is decoded first (``decCBOR``), then a major above
+    ``prot_ver_high + 1`` fails; ``succVersion`` itself fails when
+    ``prot_ver_high + 1`` exceeds ``MaxVersion``. Used by the
+    ``HardForkInitiation`` governance action and the Shelley ``PParamsUpdate``.
+
+    Haskell: Cardano.Ledger.BaseTypes.decodeProtVer
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:246-263);
+    succVersion (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Version.hs:153-156).
+    """
+    max_major = prot_ver_high + 1
+    if not MIN_VERSION <= max_major <= MAX_VERSION:
+        raise _decode_error(f"Unsupported protocol version {max_major}")
+    pv = ProtVer.decode(r)
+    if pv.major > max_major:
+        raise _decode_error(
+            f"Protocol version {pv.major} exceeds the maximum expected version of {max_major}"
+        )
+    return pv
 
 
 # ---------------------------------------------------------------------------

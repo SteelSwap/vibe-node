@@ -8,10 +8,12 @@ Haskell module, under `vibe.cardano.ledger.core` (cardano-ledger-core),
 
 The pages below start with the **contract modules**: the Haskell-named types
 and entry points other systems code against. The base types, `Coin` and their
-CBOR codecs, and the STS interpreter are implemented (m7.4.1) and pinned by
-Haskell goldens; entry points that still raise `NotImplementedError` are
-filled in by the ledger module named in their docstring. None of them is wired into the running node yet; ledger
-validation goes live only at checkpoint C2 (see the
+CBOR codecs (byte-exact against vendored Haskell goldens) and the STS
+interpreter (ported clause by clause; its failure order is confirmed by the
+`ApplyTxError` goldens in m7.4.21) are implemented in m7.4.1. Entry points
+that still raise `NotImplementedError` are filled in by the ledger module
+named in their docstring. None of them is wired into the running node yet;
+ledger validation goes live only at checkpoint C2 (see the
 [rework plan](../../../development/rework-plan.md)).
 
 ```mermaid
@@ -83,8 +85,10 @@ PV 9-12 table pinned in `tests/ledger/eras/test_conway_pv_gates.py`.
 
 ### Non-integral arithmetic
 
-`exp'` and `ln'` at the ledger's 34-digit fixed point, matching the reference
-vectors shipped with the Haskell `non-integral` library on every digit.
+`exp'` and `ln'` at the ledger's 34-digit fixed point, matching on every
+digit the reference vectors that cardano-ledger ships next to the Haskell
+`non-integral` library (`libs/non-integral/reference`, produced by its GMP
+reference implementation).
 `mkActiveSlotCoeff` uses `ln'`.
 
 ::: vibe.cardano.ledger.non_integral

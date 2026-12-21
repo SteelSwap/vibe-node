@@ -15,8 +15,11 @@ operation is ``Data.Fixed``'s, so results agree with Haskell to the last digit:
 * ``ceiling`` is the ceiling of ``raw / 10^34``.
 
 Verified against the reference vectors shipped with the Haskell library
-(vendor/cardano-ledger/libs/non-integral/reference/golden_tests{,_result}.txt):
-columns ``exp' x`` and ``-ln' a``, all digits.
+(vendor/cardano-ledger/libs/non-integral/reference/golden_tests{,_result}.txt,
+written by the library's GMP reference implementation non_integral.c):
+columns ``exp' x`` and ``-ln' a``, all digits. Every intermediate value in
+``exp'``/``ln'`` is non-negative, so the reference's truncating division and
+``Data.Fixed``'s flooring ``div`` agree.
 """
 
 from __future__ import annotations

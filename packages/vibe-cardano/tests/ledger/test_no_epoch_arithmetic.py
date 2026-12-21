@@ -14,7 +14,27 @@ from pathlib import Path
 
 import vibe.cardano.ledger as ledger_pkg
 
-PATTERN = re.compile(r"(//|%)\s*[\w.]*epoch_length\b")
+#: A slot/epoch-size name: epoch_length, EPOCH_LEN, epoch_size, slots_per_epoch, ...
+_EPOCH_SIZE = r"[\w.]*(?:epoch_?(?:length|len|size)|slots_?per_?epoch)\w*"
+#: ``x // size``, ``x % size`` or ``divmod(x, size)``, case-insensitive.
+PATTERN = re.compile(
+    rf"(?:(?://|%)\s*\(?\s*{_EPOCH_SIZE}|divmod\([^)]*,\s*{_EPOCH_SIZE})",
+    re.IGNORECASE,
+)
+
+
+def test_pattern_catches_the_known_spellings():
+    for line in (
+        "epoch = slot // epoch_length",
+        "e = s // self.epoch_length",
+        "e = s // EPOCH_LENGTH",
+        "e = s // genesis.epoch_len",
+        "off = s % slots_per_epoch",
+        "e, off = divmod(slot, epoch_size)",
+        "e = s // (cfg.slotsPerEpoch)",
+    ):
+        assert PATTERN.search(line), line
+    assert not PATTERN.search("first = epoch_info.epoch_info_first(epoch)")
 
 
 def test_no_slot_epoch_division_in_ledger():

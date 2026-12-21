@@ -12,7 +12,10 @@ Haskell sources (vendor/cardano-ledger at the 11.2.4 pin):
   (``disjointRefInputs``), eras/conway/impl/src/Cardano/Ledger/Conway/TxInfo.hs:512
   (PlutusV3 ``TxInfo``), eras/conway/impl/src/Cardano/Ledger/Conway/PParams.hs:953-954
   (``ppuWellFormed``), eras/conway/impl/src/Cardano/Ledger/Conway/Rules/HardFork.hs:70-77
-  (``hardforkTransition``).
+  (``hardforkTransition``), eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Rules/Utxow.hs:294-298
+  (``checkScriptIntegrityHash``, reused by Babbage and Conway UTXOW),
+  eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Deleg.hs:282-295
+  (``ConwayDelegCert`` → ``processDelegationInternal``).
 * era bounds ``ProtVerLow``/``ProtVerHigh``:
   libs/cardano-ledger-core/internal/Cardano/Ledger/Internal/Definition/Era.hs:124-133.
 """
@@ -28,7 +31,9 @@ __all__ = [
     "CONWAY_PROT_VER_HIGH",
     "CONWAY_PROT_VER_LOW",
     "HardForkStateUpdate",
+    "alonzo_script_integrity_mismatch_reports_expected_bytes",
     "babbage_check_disjoint_ref_inputs",
+    "conway_deleg_preserve_incorrect_delegation",
     "conway_tx_info_check_ref_inputs_disjoint",
     "hard_fork_state_update",
     "hardfork_allegra_aggregated_rewards",
@@ -117,6 +122,26 @@ def ppu_well_formed_checks_n_opt(pv: ProtVer) -> bool:
     True when a zero ``nOpt`` in an update makes it ill-formed (PV 11 on).
     """
     return not pv.major < 11
+
+
+def alonzo_script_integrity_mismatch_reports_expected_bytes(pv: ProtVer) -> bool:
+    """Which UTXOW failure a script-integrity hash mismatch raises.
+
+    ``checkScriptIntegrityHash``: ``PPViewHashesDontMatch mismatch`` while
+    ``pvMajor < 11``, ``ScriptIntegrityHashMismatch mismatch expectedBytes``
+    from PV 11 (Alonzo/Rules/Utxow.hs:294-298). True selects the PV 11 form.
+    """
+    return not pv.major < 11
+
+
+def conway_deleg_preserve_incorrect_delegation(pv: ProtVer) -> bool:
+    """``pvMajor pv < 10``: the ``preserveIncorrectDelegation`` flag of a ``ConwayDelegCert``.
+
+    Conway/Rules/Deleg.hs:282-295 passes it to ``processDelegationInternal``
+    (Deleg.hs:323-335), which then keeps the old DRep's reverse delegation
+    (ledger issue #4772) during the bootstrap phase.
+    """
+    return pv.major < 10
 
 
 class HardForkStateUpdate(enum.Enum):

@@ -22,6 +22,7 @@ from vibe.cardano.ledger.core.base_types import (
     TxIx,
     UnitInterval,
     Url,
+    decode_prot_ver,
 )
 from vibe.cardano.ledger.core.coin import Coin, DeltaCoin
 
@@ -131,6 +132,41 @@ def test_url_byte_limit_is_version_dependent():
         Url.from_cbor(data, 8)
     with pytest.raises(CborDecodeError):
         Url.from_cbor(enc_text("é" * 65), 10)  # 130 UTF-8 bytes
+
+
+def test_indefinite_text_is_decoded_chunk_by_chunk():
+    # decodeString from v12 = decodeStringDefOrIndef; an indefinite string's
+    # chunks each go through decodeStringDefinite (Decoder.hs:1557-1590), so a
+    # UTF-8 character split across chunks fails. Before v12 indefinite text fails.
+    whole = H("7f" + "62c3a9" + "61" + "61" + "ff")  # "é" | "a"
+    assert Url.from_cbor(whole, 12).text == "éa"
+    with pytest.raises(CborDecodeError):
+        Url.from_cbor(whole, 11)
+    split = H("7f" + "61c3" + "61a9" + "ff")  # 0xC3 | 0xA9: "é" split in two
+    with pytest.raises(CborDecodeError):
+        Url.from_cbor(split, 12)
+
+
+@pytest.mark.parametrize(
+    ("hexs", "high", "ok"),
+    [
+        ("820c00", 11, True),  # Conway: up to succVersion 11 = 12
+        ("820d00", 11, False),  # 13 > 12
+        ("820a00", 11, True),
+        ("820900", 12, True),
+        ("820900", 13, False),  # succVersion 13 = 14 > MaxVersion: always fails
+    ],
+)
+def test_decode_prot_ver_era_bound(hexs, high, ok):
+    # decodeProtVer @era (BaseTypes.hs:246-263); succVersion (Version.hs:153-156).
+    from vibe.cardano.ledger.core._cbor import Reader
+
+    r = Reader(H(hexs), 10)
+    if ok:
+        assert decode_prot_ver(r, high) == ProtVer.from_cbor(H(hexs), 10)
+    else:
+        with pytest.raises(CborDecodeError):
+            decode_prot_ver(r, high)
 
 
 @pytest.mark.oracle

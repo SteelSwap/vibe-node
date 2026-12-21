@@ -217,12 +217,13 @@ class Reader:
             raise CborDecodeError(f"expected tag, got major type {major}")
         return value
 
-    def _string(self, want_major: int) -> bytes:
+    def _string_chunks(self, want_major: int) -> list[bytes]:
+        """The raw chunks of a definite string (one chunk) or an indefinite one."""
         major, length = self._head()
         if major != want_major:
             raise CborDecodeError(f"expected major type {want_major}, got {major}")
         if length != _INDEF:
-            return self._take(length)
+            return [self._take(length)]
         if self.version < 12:
             raise CborDecodeError("indefinite-length string before protocol version 12")
         chunks = []
@@ -231,17 +232,22 @@ class Reader:
             if cmajor != want_major or clen == _INDEF:
                 raise CborDecodeError("bad chunk in indefinite-length string")
             chunks.append(self._take(clen))
-        return b"".join(chunks)
+        return chunks
 
     def decode_bytes(self) -> bytes:
         """``decodeBytes`` (definite before v12; definite or indefinite from v12)."""
-        return self._string(2)
+        return b"".join(self._string_chunks(2))
 
     def decode_string(self) -> str:
-        """``decodeString``: UTF-8 text, same length rules as :meth:`decode_bytes`."""
-        raw = self._string(3)
+        """``decodeString``: UTF-8 text, same length rules as :meth:`decode_bytes`.
+
+        An indefinite string is decoded chunk by chunk, each chunk as a
+        definite UTF-8 string (``decodeStringIndefLen`` runs
+        ``decodeStringDefinite`` per chunk, Decoder.hs:1573-1581), so a
+        multi-byte character split across two chunks is rejected.
+        """
         try:
-            return raw.decode("utf-8")
+            return "".join(c.decode("utf-8") for c in self._string_chunks(3))
         except UnicodeDecodeError as exc:
             raise CborDecodeError("invalid UTF-8 in text string") from exc
 
