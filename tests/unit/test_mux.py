@@ -2410,7 +2410,7 @@ class TestCompatInterface:
         Verifies that the MiniProtocolChannel interface is compatible
         with the Channel protocol expected by run_handshake_client.
         """
-        from vibe.cardano.network.handshake import (
+        from vibe.cardano.network.handshake.codec import (
             N2N_V15,
             PREPROD_NETWORK_MAGIC,
             build_version_table,
@@ -2449,7 +2449,7 @@ class TestCompatInterface:
         # Client receives and decodes
         response_raw = await asyncio.wait_for(ch.recv(), timeout=1.0)
         response = decode_handshake_response(response_raw)
-        from vibe.cardano.network.handshake import MsgAcceptVersion
+        from vibe.cardano.network.handshake.codec import MsgAcceptVersion
 
         assert isinstance(response, MsgAcceptVersion)
         assert response.version_number == N2N_V15

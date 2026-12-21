@@ -25,7 +25,7 @@ from vibe.cardano.network.blockfetch.codec import (
     decode_server_message as decode_blockfetch,
 )
 from vibe.cardano.network.chainsync import Point
-from vibe.cardano.network.handshake import (
+from vibe.cardano.network.handshake.codec import (
     HANDSHAKE_PROTOCOL_ID,
     PREPROD_NETWORK_MAGIC,
     MsgAcceptVersion,

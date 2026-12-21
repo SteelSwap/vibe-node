@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from vibe.cardano.network.handshake import (
+from vibe.cardano.network.handshake.codec import (
     MAINNET_NETWORK_MAGIC,
     PREPROD_NETWORK_MAGIC,
     MsgAcceptVersion,

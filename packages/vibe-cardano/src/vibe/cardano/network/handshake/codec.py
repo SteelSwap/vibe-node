@@ -16,6 +16,13 @@ Wire format references:
 
 Version data encoding (N2N V14+):
     ``[networkMagic :: uint32, initiatorOnly :: bool, peerSharing :: uint8, query :: bool]``
+
+This is the pre-M7 codec, moved here unchanged from ``network/handshake.py``
+when the handshake contract package (:mod:`.api`) was created. The N2C
+version data type is the contract's
+:class:`~vibe.cardano.network.node_to_client.version.NodeToClientVersionData`.
+m7.8.1 (N2C) and m7.7.4 (N2N) replace the remaining message types and
+encoders with ports of ``codecHandshake`` over the :mod:`.api` types.
 """
 
 from __future__ import annotations
@@ -25,6 +32,8 @@ from dataclasses import dataclass
 from typing import Union
 
 import cbor2pure as cbor2
+
+from vibe.cardano.network.node_to_client.version import NodeToClientVersionData
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -111,22 +120,6 @@ class NodeToNodeVersionData:
 
     query: bool = False
     """Query flag — when True the initiator only wants to query, not sync."""
-
-
-@dataclass(frozen=True, slots=True)
-class NodeToClientVersionData:
-    """Parameters carried alongside each proposed N2C version number.
-
-    Encoding: ``[networkMagic, query]``
-    Reference: ``nodeToClientCodecCBORTerm`` in
-    ``Ouroboros.Network.NodeToClient.Version``
-    """
-
-    network_magic: int
-    """Network discriminator (e.g. 764824073 for mainnet)."""
-
-    query: bool = False
-    """Query flag — when True the client only wants to query, not sync."""
 
 
 # ---------------------------------------------------------------------------
