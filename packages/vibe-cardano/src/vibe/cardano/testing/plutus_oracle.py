@@ -142,13 +142,26 @@ class PlutusOracle:
         ``None`` means the program does not parse/decode, or holds a BLS12-381
         point, which has no flat encoding.
         """
+        return self.convert_with_stderr(text=text, flat=flat)[0]
+
+    def convert_with_stderr(
+        self, *, text: str | None = None, flat: bytes | None = None
+    ) -> tuple[bytes | None, str]:
+        """:meth:`convert`, plus ``uplc``'s stderr (empty on success).
+
+        The stderr tells a flat decode failure (``Flat deserialisation
+        failure: ...``) from a free variable found while naming the program
+        (``FreeIndex n``), which ``convert`` alone reports the same way.
+        """
         if (flat is None) == (text is None):
             raise ValueError("give exactly one of flat or text")
         payload = {"flat_hex": flat.hex()} if flat is not None else {"text": text}
         r = self._http.post("/convert", json=payload)
         r.raise_for_status()
         body = r.json()
-        return None if body["error_class"] else bytes.fromhex(body["flat_hex"])
+        if body["error_class"]:
+            return None, body.get("stderr", "")
+        return bytes.fromhex(body["flat_hex"]), ""
 
     def evaluate(
         self,

@@ -15,6 +15,13 @@ returned for it, frozen in ``flat_mutations.golden.json`` as ``null``
 rejection there; the comparison applies
 :func:`~vibe.cardano.plutus.core.term.check_closed` the same way.
 
+On chain ``deserialiseScript`` does not name variables, so for every rejected
+case the golden also freezes *which* step rejected it, read from ``uplc``'s
+stderr: ``"flat"`` (``Flat deserialisation failure``) or ``"free_index"``
+(``FreeIndex``). A case Haskell's flat decoder rejects must be rejected by
+:func:`~vibe.cardano.plutus.core.flat.decode_program` itself, not only by the
+closedness check.
+
 * ``golden`` tests replay the frozen answers in CI (no Haskell needed).
 * The ``oracle`` test re-asks the live sidecar and must reproduce the file.
 
@@ -329,14 +336,48 @@ def _freeze(out: bytes | None) -> str | None:
     return out.hex() if len(out) <= INLINE_LIMIT else "sha256:" + _sha(out)
 
 
-def vibe_convert(raw: bytes) -> bytes | None:
-    """What ``uplc convert --if flat --of flat`` does: decode, name (closedness), re-encode."""
+def vibe_convert(raw: bytes) -> tuple[bytes | None, str | None]:
+    """What ``uplc convert --if flat --of flat`` does: decode, name (closedness), re-encode.
+
+    Returns the re-encoded program, or ``None`` and the step that rejected it
+    (``"flat"`` or ``"free_index"``).
+    """
     try:
         program = decode_program(raw)
+    except FlatDecodeError:
+        return None, "flat"
+    try:
         check_closed(program.term)
-    except FlatDecodeError, FreeVariableError:
-        return None
-    return encode_program(program)
+    except FreeVariableError:
+        return None, "free_index"
+    return encode_program(program), None
+
+
+_DATA_STUB = "m7.5.2-plutus-data implements"
+
+
+def data_pending(exc: NotImplementedError) -> None:
+    """Mark the test xfail only on the ``decode_data``/``encode_data`` contract stub (module 5.2); re-raise anything else."""
+    if not str(exc).startswith(_DATA_STUB):
+        raise exc
+    pytest.xfail(f"Data CBOR codec not implemented yet (module 5.2): {exc}")
+
+
+def _rejected_by(stderr: str) -> str:
+    """Which ``uplc`` step rejected a program, from its stderr."""
+    if "FreeIndex" in stderr:
+        return "free_index"
+    if "Flat deserialisation failure" in stderr:
+        return "flat"
+    raise AssertionError(f"unrecognised uplc rejection: {stderr[:200]!r}")
+
+
+def _haskell_answer(oracle, raw: bytes) -> dict:
+    out, stderr = oracle.convert_with_stderr(flat=raw)
+    answer: dict = {"haskell": _freeze(out)}
+    if out is None:
+        answer["rejected_by"] = _rejected_by(stderr)
+    return answer
 
 
 # --- tests ---------------------------------------------------------------------------------
@@ -359,10 +400,11 @@ def test_flat_mutation_matches_haskell(name: str) -> None:
     """Accept/reject and the re-encoded program agree with plutus-core 1.71."""
     raw = _CASES[name]
     try:
-        ours = vibe_convert(raw)
+        ours, rejected_by = vibe_convert(raw)
     except NotImplementedError as exc:  # pragma: no cover - until module 5.2 lands
-        pytest.xfail(f"Data CBOR codec not implemented yet (module 5.2): {exc}")
+        data_pending(exc)
     assert _freeze(ours) == _GOLDEN[name]["haskell"]
+    assert rejected_by == _GOLDEN[name].get("rejected_by")
 
 
 @pytest.mark.oracle
@@ -374,8 +416,9 @@ def test_golden_reproduced_by_live_sidecar() -> None:
     if oracle is None:
         pytest.skip("VIBE_PLUTUS_ORACLE_URL not set")
     with oracle:
-        live = {n: _freeze(oracle.convert(flat=raw)) for n, raw in _CASES.items()}
-    assert {n: g["haskell"] for n, g in _GOLDEN.items()} == live
+        live = {n: _haskell_answer(oracle, raw) for n, raw in _CASES.items()}
+    frozen = {n: {k: v for k, v in g.items() if k != "input_sha256"} for n, g in _GOLDEN.items()}
+    assert frozen == live
 
 
 def _regenerate() -> None:
@@ -387,7 +430,7 @@ def _regenerate() -> None:
     with oracle:
         uplc = oracle.health()["uplc"].split(" ")[0]
         golden = {
-            n: {"input_sha256": _sha(raw), "haskell": _freeze(oracle.convert(flat=raw))}
+            n: {"input_sha256": _sha(raw), **_haskell_answer(oracle, raw)}
             for n, raw in sorted(_CASES.items())
         }
     GOLDEN.write_text(json.dumps(golden, indent=1, sort_keys=True) + "\n")

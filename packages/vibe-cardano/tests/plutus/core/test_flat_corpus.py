@@ -52,7 +52,13 @@ def _conformance_decode(raw: bytes) -> Program:
     return program
 
 
+_DATA_STUB = "m7.5.2-plutus-data implements"
+
+
 def _data_pending(exc: NotImplementedError) -> None:
+    """Mark the test xfail only on the ``decode_data``/``encode_data`` contract stub (module 5.2); re-raise anything else."""
+    if not str(exc).startswith(_DATA_STUB):
+        raise exc
     pytest.xfail(f"Data CBOR codec not implemented yet (module 5.2): {exc}")
 
 
