@@ -337,7 +337,10 @@ async def _async_init(config: NodeConfig) -> dict:
     """
     import hashlib
 
-    from vibe.cardano.storage import ChainDB, ImmutableDB, LedgerDB, VolatileDB
+    from vibe.cardano.storage.chaindb import ChainDB
+    from vibe.cardano.storage.immutable import ImmutableDB
+    from vibe.cardano.storage.ledger import LedgerDB
+    from vibe.cardano.storage.volatile import VolatileDB
 
     from .kernel import NodeKernel
 
