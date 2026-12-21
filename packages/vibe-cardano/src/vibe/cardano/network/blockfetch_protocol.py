@@ -35,7 +35,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 
-from vibe.cardano.network.blockfetch import (
+from vibe.cardano.network.blockfetch.codec import (
     MsgBatchDone,
     MsgBlock,
     MsgClientDone,
@@ -685,7 +685,7 @@ async def run_block_fetch_pipelined(
 
     import cbor2pure as _cbor2
 
-    from vibe.cardano.network.blockfetch import (
+    from vibe.cardano.network.blockfetch.codec import (
         MSG_BATCH_DONE,
         MSG_BLOCK,
         MSG_NO_BLOCKS,

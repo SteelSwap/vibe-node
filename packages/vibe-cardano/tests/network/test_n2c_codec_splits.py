@@ -51,10 +51,10 @@ from vibe.cardano.network.chainsync import (
 from vibe.cardano.network.chainsync import (
     decode_server_message as cs_decode_server,
 )
-from vibe.cardano.network.txsubmission import (
+from vibe.cardano.network.txsubmission.codec import (
     MsgDone as TxMsgDone,
 )
-from vibe.cardano.network.txsubmission import (
+from vibe.cardano.network.txsubmission.codec import (
     MsgInit,
     MsgReplyTxIds,
     MsgReplyTxs,
@@ -66,13 +66,13 @@ from vibe.cardano.network.txsubmission import (
     encode_request_tx_ids,
     encode_request_txs,
 )
-from vibe.cardano.network.txsubmission import (
+from vibe.cardano.network.txsubmission.codec import (
     decode_client_message as tx_decode_client,
 )
-from vibe.cardano.network.txsubmission import (
+from vibe.cardano.network.txsubmission.codec import (
     decode_server_message as tx_decode_server,
 )
-from vibe.cardano.network.txsubmission import (
+from vibe.cardano.network.txsubmission.codec import (
     encode_done as tx_encode_done,
 )
 
