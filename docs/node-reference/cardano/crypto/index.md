@@ -1,8 +1,77 @@
 # Crypto
 
-Cardano cryptographic primitives — VRF (Verifiable Random Function), KES (Key Evolving Signature), and operational certificates.
+Cardano's cryptographic primitives: Ed25519 signatures (DSIGN), the VRF used for
+leader election, Key Evolving Signatures (KES), operational certificates, and
+the decoders for the key and certificate files a block producer starts with.
+
+## One libsodium, the one the Haskell node uses
+
+The Haskell node does all of this through libsodium. `cardano-crypto-class`
+binds `crypto_sign_ed25519_*` for Ed25519, and `cardano-crypto-praos` binds
+`crypto_vrf_ietfdraft03_*` from IOG's libsodium fork for the VRF. Ed25519
+implementations disagree at the edges: non-canonical `S`, small-order or
+non-canonical points, mixed-order keys. So vibe calls **the same libsodium
+commit** that cardano-node 11.2.4 pins, vendored at `vendor/libsodium-iog`. The
+alternative is a different Ed25519 library, and every edge case would then be a
+possible disagreement on block or transaction validity.
+
+```mermaid
+flowchart LR
+    subgraph py["vibe.cardano.crypto"]
+        DS["dsign<br/>Ed25519"]
+        KES["kes<br/>Sum6KES"]
+        VRF["vrf<br/>PraosVRF"]
+        OC["ocert"]
+        TE["text_envelope"]
+    end
+    SO["_sodium<br/>(pybind11, mandatory)"]
+    LS["libsodium @ vendor/libsodium-iog<br/>(the cardano-node 11.2.4 pin)"]
+    KES -->|leaf sign/verify| DS
+    OC -->|cold signature| DS
+    TE --> KES & OC
+    DS --> SO
+    VRF --> SO
+    SO --> LS
+```
+
+The `_sodium` extension is **mandatory**. There is no Python fallback, and
+importing a crypto function without it raises an `ImportError` that says how to
+build it. `uv sync` builds it: the `vibe-cardano` build backend is
+scikit-build-core, which compiles libsodium from the submodule and links it
+statically into `_sodium`. `./scripts/build-sodium.sh` checks that it loads and
+rebuilds it if it does not (`FORCE=1` rebuilds anyway).
+
+| Haskell (cardano-base) | libsodium | vibe |
+|---|---|---|
+| `Ed25519.genKeyDSIGN` / `deriveVerKeyDSIGN` | `crypto_sign_ed25519_seed_keypair` | `dsign.gen_key_dsign`, `dsign.ed25519_derive_vk` |
+| `Ed25519.signDSIGN` | `crypto_sign_ed25519_detached` | `dsign.ed25519_sign` |
+| `Ed25519.verifyDSIGN` | `crypto_sign_ed25519_verify_detached` | `dsign.ed25519_verify` |
+| `Praos.keypairFromSeed` | `crypto_vrf_ietfdraft03_keypair_from_seed` | `vrf.vrf_keypair_from_seed` |
+| `Praos.prove` / `verify` / `outputFromProof` | `crypto_vrf_ietfdraft03_prove` / `_verify` / `_proof_to_hash` | `vrf.vrf_prove` / `vrf_verify` / `vrf_proof_to_hash` |
+| `SumKES` / `SingleKES` over `Ed25519DSIGN` | the Ed25519 functions above | `kes` |
+
+## How it is checked against Haskell
+
+| Check | Source of truth | Test |
+|---|---|---|
+| RFC 8032 test vectors; the cardano-base DSIGN regression (a 33-byte sign key does not decode) | RFC 8032, `Test.Crypto.Regressions` | `test_dsign.py` |
+| Ed25519 edge cases (S ≥ L, small-order R and A, non-canonical encodings, mixed-order A) | verdicts recorded from libsodium at the pinned commit | `test_dsign.py` |
+| VRF `vrf_ver03_*` vectors | cardano-base `cardano-crypto-praos/test_vectors` | `test_vrf_vectors.py` |
+| KES sign key layout (608 bytes), derived vk, signing at all 64 periods | a `cardano-cli node key-gen-KES` key | `test_kes_haskell_compat.py` |
+| opcert, cold vkey, VRF and KES key files; `key-hash-VRF` | files written by cardano-cli 11.2.4 | `test_text_envelope.py`, `test_vrf_vectors.py` |
+| OCert cold signature, KES signature and VRF output of 100 real preview headers | blocks a Haskell node adopted | `test_preview_headers.py` |
+
+All of these are `golden` tests in `packages/vibe-cardano/tests/crypto/` and run
+in CI without a Haskell node.
 
 ## Modules
+
+### DSIGN (Ed25519)
+
+::: vibe.cardano.crypto.dsign
+    options:
+      show_source: false
+      members_order: source
 
 ### VRF
 
@@ -15,18 +84,42 @@ VRF prove/verify and Praos-specific value extraction (leader value, nonce value)
 
 ### KES
 
-KES key generation, evolution, signing, and verification. Implements the sum-composition KES scheme at depth 6 (Cardano standard).
+`Sum6KES` as cardano-base defines it: the sign key is `(sk, r_1, vk_0, vk_1)`
+at each level, child seeds are expanded with `Blake2b-256(0x01 ‖ seed)` and
+`Blake2b-256(0x02 ‖ seed)`, the right half is generated from `r_1` at the
+half-way update, and `r_1` is then zeroed.
 
 ::: vibe.cardano.crypto.kes
     options:
       show_source: false
       members_order: source
 
+### KES sign key serialization
+
+::: vibe.cardano.crypto.kes_serialization
+    options:
+      show_source: false
+      members_order: source
+
 ### Operational Certificates
 
-Operational certificate creation, validation, and the KES period mapping.
+Operational certificate validation, the cold-key signature, and the KES period
+mapping. `maxKESEvolutions` and `slotsPerKESPeriod` are genesis parameters and
+are always passed in. There are no mainnet defaults.
 
 ::: vibe.cardano.crypto.ocert
+    options:
+      show_source: false
+      members_order: source
+
+### Text envelopes (key and certificate files)
+
+Strict decoders for `KesSigningKey_ed25519_kes_2^6`, `VrfSigningKey_PraosVRF`,
+`StakePoolVerificationKey_ed25519`, `NodeOperationalCertificate` and the
+matching verification keys. A wrong `type`, malformed CBOR or trailing bytes is
+an error. Nothing is ever generated in place of a missing or bad file.
+
+::: vibe.cardano.crypto.text_envelope
     options:
       show_source: false
       members_order: source
