@@ -151,69 +151,11 @@ _TEST_CASES = _ALL_CASES  # Run all conformance cases (was capped at 100)
 # Result comparison helpers
 # ---------------------------------------------------------------------------
 
+# The two failure markers of the corpus' .expected files:
+# shownEvaluationFailure and shownParseError, which plutus 1.71 spells
+# "parse/decode error" (plutus-conformance/src/PlutusConformance/Common.hs:75-80).
 _EVALUATION_FAILURE = "evaluation failure"
-_PARSE_ERROR = "parse error"
-
-# ---------------------------------------------------------------------------
-# V4/Van Rossem (Protocol Version 11) builtins — not yet in Conway (PV 9).
-#
-# These builtins are in Batch 6 of the Plutus builtin rollout schedule.
-# They will be available after the Van Rossem intra-era hard fork.
-#
-# Haskell ref: PlutusLedgerApi.Common.Versions
-#   vanRossemPV = conwayPV + 2 = Protocol Version 11
-#   batch6 builtins are gated behind vanRossemPV
-#
-# Haskell ref: PlutusCore/Default/Builtins.hs
-#   BuiltinSemanticsVariant — maps builtins to protocol versions
-# ---------------------------------------------------------------------------
-_V4_VAN_ROSSEM_BUILTINS = frozenset(
-    {
-        "expmodinteger",
-        "droplist",
-        "insertcoin",
-        "unionvalue",
-        "scalevalue",
-        "unvaluedata",
-        "listtoarray",
-        "valuedata",
-        "valuecontains",
-        "lookupcoin",
-        "lengthofarray",
-        "indexarray",
-        "bls12_381_g1_multiscalarmul",
-        "bls12_381_g2_multiscalarmul",
-    }
-)
-
-# V4/Van Rossem also introduces the 'value' built-in type
-_V4_VAN_ROSSEM_TYPES = frozenset(
-    {
-        "value",
-    }
-)
-
-
-def _is_v4_skip(error_msg: str) -> str | None:
-    """Check if a parse error is due to a V4/Van Rossem builtin or type.
-
-    Returns a descriptive skip reason if V4, None otherwise.
-    """
-    msg_lower = error_msg.lower()
-    for builtin in _V4_VAN_ROSSEM_BUILTINS:
-        if builtin in msg_lower:
-            return (
-                f"V4/Van Rossem builtin '{builtin}' not available in "
-                f"Conway (PV 9). Requires Protocol Version 11."
-            )
-    for typ in _V4_VAN_ROSSEM_TYPES:
-        if f"unknown builtin type {typ}" in msg_lower:
-            return (
-                f"V4/Van Rossem type '{typ}' not available in "
-                f"Conway (PV 9). Requires Protocol Version 11."
-            )
-    return None
-
+_PARSE_ERROR = "parse/decode error"
 
 _BUDGET_RE = re.compile(r"\{cpu:\s*(\d+)\s*\|\s*mem:\s*(\d+)\s*\}")
 
@@ -221,7 +163,7 @@ _BUDGET_RE = re.compile(r"\{cpu:\s*(\d+)\s*\|\s*mem:\s*(\d+)\s*\}")
 def _parse_budget(text: str) -> tuple[int, int] | None:
     """Parse a budget expected file: ({cpu: N\\n| mem: M}) → (cpu, mem).
 
-    Returns None for "parse error", "evaluation failure", or unparseable text.
+    Returns None for "parse/decode error", "evaluation failure", or unparseable text.
     """
     text = text.strip().strip("()")
     m = _BUDGET_RE.search(text)
@@ -320,13 +262,11 @@ class TestUplcConformance:
         except Exception as e:
             if expects_failure or expects_parse_error:
                 # Program is intentionally malformed — parse failure matches
-                # either "evaluation failure" or "parse error" expected output.
+                # either "evaluation failure" or "parse/decode error" expected output.
                 return
-            # Check if this is a V4/Van Rossem builtin we don't support yet
-            v4_reason = _is_v4_skip(str(e))
-            if v4_reason:
-                pytest.skip(v4_reason)
-            pytest.skip(f"Failed to parse UPLC source: {e}")
+            # Not a skip: uplc rejecting a program Haskell accepts is a
+            # disagreement (registered in tests/conformance/divergences/plutus.toml).
+            pytest.fail(f"Failed to parse UPLC source: {e}")
 
         # If we expected a parse error but parsing succeeded, that's a failure
         if expects_parse_error:
@@ -422,7 +362,7 @@ class TestUplcBudgetConformance:
         expected_budget = _parse_budget(budget_raw)
 
         if expected_budget is None:
-            # "parse error" or "evaluation failure" — budget not applicable
+            # "parse/decode error" or "evaluation failure" — budget not applicable
             return
 
         expected_cpu, expected_mem = expected_budget
@@ -432,16 +372,13 @@ class TestUplcBudgetConformance:
         try:
             program = parse(source)
         except Exception as e:
-            v4_reason = _is_v4_skip(str(e))
-            if v4_reason:
-                pytest.skip(v4_reason)
-            pytest.skip(f"Failed to parse: {e}")
+            pytest.fail(f"Failed to parse: {e}")
 
         # --- Evaluate ---
         try:
             result = uplc_eval(program)
         except Exception as e:
-            pytest.skip(f"Evaluation exception: {e}")
+            pytest.fail(f"Evaluation exception: {e}")
 
         # --- Compare budget ---
         actual_cpu = result.cost.cpu
