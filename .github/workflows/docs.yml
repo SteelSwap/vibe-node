@@ -7,12 +7,16 @@ on:
       - 'docs/**'
       - 'mkdocs.yml'
       - '.github/workflows/docs.yml'
+      - 'tests/conformance/divergences/**'
+      - 'packages/vibe-tools/src/vibe/tools/conformance/divergences.py'
   pull_request:
     branches: [main, 'm7.**']
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
       - '.github/workflows/docs.yml'
+      - 'tests/conformance/divergences/**'
+      - 'packages/vibe-tools/src/vibe/tools/conformance/divergences.py'
   workflow_dispatch:
 
 concurrency:
