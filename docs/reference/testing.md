@@ -84,20 +84,20 @@ uv run pytest -k vrf
 uv run pytest -k conway
 
 # A specific test class
-uv run pytest -k TestSlotCheck
+uv run pytest -k TestRelativeStake
 
 # A specific test function
-uv run pytest -k test_valid_increasing_slot
+uv run pytest -k test_record_fields_match_haskell
 ```
 
 ### By file
 
 ```bash
 # Single file
-uv run pytest packages/vibe-cardano/tests/consensus/test_header_validation.py
+uv run pytest packages/vibe-cardano/tests/consensus/test_praos_contracts.py
 
 # Single test
-uv run pytest packages/vibe-cardano/tests/consensus/test_header_validation.py::TestSlotCheck::test_valid_increasing_slot
+uv run pytest "packages/vibe-cardano/tests/consensus/test_praos_contracts.py::test_record_fields_match_haskell[PraosState]"
 ```
 
 ## Markers
