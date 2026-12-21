@@ -161,17 +161,26 @@ def _sleep_forever() -> None:
         time.sleep(0.01)
 
 
+class _UnprintableError(Exception):
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+@pytest.mark.parametrize("error", [ZeroDivisionError, _UnprintableError])
 @pytest.mark.parametrize("swallow", [False, True])
-def test_linked_failure_is_raised_in_the_owner(swallow: bool) -> None:
+def test_linked_failure_is_raised_in_the_owner(swallow: bool, error: type[Exception]) -> None:
     """RR:1425-1449, 1538-1567: the failure reaches the registry's creator thread.
 
-    Catching it in the block does not keep the node alive: Haskell would
-    deliver it again after ``closeRegistry`` (here: raised on leaving the block).
+    ``linkTo`` throws whatever the thread died with, so an exception whose
+    ``repr`` fails must arrive too. Catching it in the block does not keep
+    the node alive either: vibe raises it again on leaving the block. That
+    part is vibe-only (Haskell's ``linkTo`` throws once; recorded in
+    docs/specs/gaps/block_production.md).
     """
 
     def crash() -> None:
         time.sleep(0.05)
-        raise ZeroDivisionError("boom")
+        raise error("boom")
 
     start = time.monotonic()
     with pytest.raises(ExceptionInLinkedThread) as info:
@@ -184,7 +193,7 @@ def test_linked_failure_is_raised_in_the_owner(swallow: bool) -> None:
                     raise
     assert time.monotonic() - start < EXIT_BOUND_S
     assert info.value.label == "crasher"
-    assert isinstance(info.value.exception, ZeroDivisionError)
+    assert isinstance(info.value.exception, error)
     assert info.value.__cause__ is info.value.exception
 
 
@@ -237,7 +246,7 @@ def test_closing_cancels_threads_before_freeing_resources() -> None:
 
 
 def test_registry_refuses_untracked_threads() -> None:
-    """RR:1451-1475 and RR:657-671: only the owner and its forked threads may use it."""
+    """RR:1451-1472 and RR:657-671: only the owner and its forked threads may use it."""
     errors: list[BaseException] = []
     with with_registry() as registry:
 

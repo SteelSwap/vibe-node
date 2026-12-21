@@ -29,8 +29,10 @@ a timeout, a socket read) sees it only when the call returns. The main thread
 is woken at once: the first :func:`with_registry` entered by the main thread
 installs a no-op ``SIGUSR2`` handler for the rest of the process (if
 ``SIGUSR2`` has no handler yet), and a delivery to the main thread sends it
-``SIGUSR2`` so that its blocking call returns (cardano-node itself handles
-only ``SIGHUP``, ``SIGINT`` and ``SIGTERM``). ``vibe.core.stm.atomically``
+``SIGUSR2`` so that its blocking call returns. cardano-node uses ``SIGHUP``,
+``SIGTERM`` and ``SIGINT``, and its diffusion layer ``SIGUSR1`` (the peer
+state dump, vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/
+Diffusion/Handlers.hs:58-61); nothing uses ``SIGUSR2``. ``vibe.core.stm.atomically``
 is woken too (``vibe.core.stm.wake_retrying``), so a thread waiting in STM
 ``retry`` sees the exception at once.
 
@@ -62,13 +64,24 @@ masked. CPython cannot mask, so the registry defers instead: once its owner
 starts closing it, failures of its linked threads are recorded, not thrown,
 and :func:`with_registry` raises the first one after closing. Releasing goes
 on past an exception raised during a release, as ``releaseResources`` does
-(RR:703-731).
+(RR:703-731). CPython also cannot interrupt a commit in
+``vibe.core.stm.atomically``: an asynchronous exception can land between two
+TVar writes, so state left by an interrupted owner must not be persisted on
+the way out.
+
+**A swallowed failure is raised again (vibe-only).** Haskell's ``linkTo``
+throws once (RR:1538-1582); an owner that catches the exception and carries
+on keeps running. vibe re-raises the registry's first linked failure when the
+:func:`with_registry` block exits, unless it is already propagating, so a
+stray ``except BaseException`` cannot keep a node with a dead thread alive
+(recorded in ``docs/specs/gaps/block_production.md``).
 
 **asyncio.** Haskell has only threads. vibe also runs asyncio event loops, so
 :meth:`ResourceRegistry.fork_linked_task` links asyncio tasks with the same
 semantics. It is the only member without a Haskell counterpart; the
-deviation is recorded in ``docs/specs/gaps/block_production.md`` (approved
-2026-12-21), as is the bounded cancel above.
+deviation is recorded in ``docs/specs/gaps/block_production.md`` and was
+approved on 2026-12-21. The bounded cancel and the re-raise above are
+recorded there too.
 
 **STM readers.** A :class:`Watcher`'s ``w_reader`` is an STM action; in vibe
 it is a function of a ``vibe.core.stm.Transaction`` (typed ``Any``: a
@@ -166,10 +179,26 @@ class ExceptionInLinkedThread(SystemExit):
             and not isinstance(exception, (ExceptionInLinkedThread, AsyncCancelled))
             and exception.code in (None, 0)
         )
-        super().__init__(0 if exit_success else f"ExceptionInLinkedThread {label!r} {exception!r}")
+        super().__init__(
+            0
+            if exit_success
+            else f"ExceptionInLinkedThread {label!r} {_show_exception(exception)}"
+        )
         self.label = label
         self.exception = exception
         self.__cause__ = exception
+
+
+def _show_exception(exception: BaseException) -> str:
+    """``repr(exception)``, or a fallback if its ``__repr__`` raises.
+
+    The text is built in the dying thread while it delivers its failure; an
+    error here would lose the failure and leave the node running.
+    """
+    try:
+        return repr(exception)
+    except Exception:
+        return f"<{type(exception).__qualname__}: repr failed>"
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +247,7 @@ class RegistryClosedException(Exception):
 class ResourceRegistryThreadException(Exception):
     """A registry used from the wrong thread: a bug in the caller.
 
-    Haskell: ``data ResourceRegistryThreadException`` (RR:1477-1499). Its two
+    Haskell: ``data ResourceRegistryThreadException`` (RR:1477-1496). Its two
     constructors are the subclasses below; both carry
     ``resource_registry_created_in`` and ``resource_registry_used_in``.
     """
@@ -239,7 +268,7 @@ class ResourceRegistryUsedFromUntrackedThread(ResourceRegistryThreadException):
     """Allocation or release from a thread that is neither the owner nor forked by the registry.
 
     Haskell: constructor ``ResourceRegistryUsedFromUntrackedThread``
-    (RR:1481-1488), thrown by ``ensureKnownThread`` (RR:1451-1475).
+    (RR:1478-1486), thrown by ``ensureKnownThread`` (RR:1451-1472).
     """
 
 
@@ -247,7 +276,7 @@ class ResourceRegistryClosedFromWrongThread(ResourceRegistryThreadException):
     """``close_registry`` or ``release_all`` from a thread other than the owner.
 
     Haskell: constructor ``ResourceRegistryClosedFromWrongThread``
-    (RR:1489-1495), thrown by ``releaseAllBy`` (RR:657-671).
+    (RR:1487-1493), thrown by ``releaseAllBy`` (RR:657-671).
     """
 
 
@@ -443,7 +472,8 @@ class _OSThread[A]:
                 break
             except AsyncCancelled as arrived:  # a cancel thrown as the body ended
                 entered = True
-                exception = exception or arrived
+                if exception is None:
+                    exception = arrived
         self._result, self._exception = result, exception
         try:
             if self._on_exit is not None:
@@ -515,7 +545,7 @@ class ResourceRegistry(Protocol):
       (RR:1425-1449, 1538-1567);
     * a closed registry refuses new allocations (RR:581-600);
     * only the owner and the threads the registry forked may allocate or
-      release (RR:1451-1475), and only the owner may close it (RR:657-671).
+      release (RR:1451-1472), and only the owner may close it (RR:657-671).
 
     Haskell: ``data ResourceRegistry m = ResourceRegistry { registryContext,
     registryState }`` (RR:304-310).
@@ -539,13 +569,13 @@ class ResourceRegistry(Protocol):
         ...
 
     def unsafe_release(self, key: ResourceKey) -> None:
-        """``unsafeRelease``: ``release`` without checking the caller's thread (RR:1202-1219)."""
+        """``unsafeRelease``: ``release`` without checking the caller's thread (RR:1202-1216)."""
         ...
 
     def release_all(self) -> None:
         """``releaseAll``: free every resource, newest first, leaving the registry open.
 
-        Owner thread only (RR:1221-1227, 657-671).
+        Owner thread only (RR:1221-1225, 657-671).
         """
         ...
 
@@ -885,7 +915,8 @@ def with_registry() -> AbstractContextManager[ResourceRegistry]:
     The owner is the thread that enters the block. A linked thread's failure
     is raised there as :class:`ExceptionInLinkedThread`; if it arrives while
     the block is already leaving (normally or with another exception), it is
-    raised once the registry is closed.
+    raised once the registry is closed. If the block caught and swallowed it,
+    it is raised again on exit (vibe-only; module docstring).
     """
     return _WithRegistry()
 

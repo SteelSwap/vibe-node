@@ -51,6 +51,7 @@ sequenceDiagram
 | asynchronous exceptions escape ordinary handlers | no such class | `ExceptionInLinkedThread` and `AsyncCancelled` subclass `SystemExit`, which `except Exception` and asyncio do not swallow |
 | `cancelThread` waits until the thread ends | a thread blocked in C cannot be cancelled | waits at most `THREAD_CANCEL_GRACE_S` (1 s) per thread or per registry close; a stuck thread is abandoned and ends with the process (threads are daemon threads, as GHC threads end when `main` returns) |
 | `closeRegistry` runs with exceptions masked | no masking | once closing starts, failures are recorded and raised after the close |
+| `linkTo` throws once; an owner that swallows it runs on | `except BaseException:` swallows it easily | the first linked failure is raised again when the `with_registry` block exits (deviation recorded in `docs/specs/gaps/block_production.md`) |
 
 The node's thread start-up in `run.py` moves onto the registry in the runtime's thread section (plan module 8.16's wiring step, after module 2.8 creates that section).
 
