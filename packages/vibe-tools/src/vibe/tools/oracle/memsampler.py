@@ -258,7 +258,10 @@ def is_node_process(p: ProcInfo, kind: NodeKind) -> bool:
     """Whether ``p`` is the node process itself (not a wrapper) of the given kind."""
     exe = _executable_name(p)
     if kind == "haskell":
-        return exe == "cardano-node" and len(p.argv) > 1 and p.argv[1] == "run"
+        # Nix-built images may run the binary as ``.cardano-node-wrapped``.
+        names = {exe, _basename(p.argv[0]) if p.argv else ""}
+        is_node = bool(names & {"cardano-node", ".cardano-node-wrapped"})
+        return is_node and len(p.argv) > 1 and p.argv[1] == "run"
     if not _PYTHON_NAME.match(exe):
         return False
     args = p.argv[1:]

@@ -37,12 +37,12 @@ python3 -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
 echo "memsoak: host python $(python3 -c 'import platform; print(platform.python_version())'), cgroup fs $(stat -fc %T /sys/fs/cgroup)"
 
 "${C[@]}" build devnet-init
-"${C[@]}" run --rm devnet-init
+"${C[@]}" run --rm -T devnet-init
 if [ "$RESOURCES_TRACE" = 1 ]; then
     # Haskell's default trace configuration silences Resources
     # (cardano-node/src/Cardano/Node/Tracing/DefaultTraceConfig.hs:53-54);
     # set it to Info so the node prints its own RSS every second.
-    "${C[@]}" run --rm --no-deps --entrypoint python3 devnet-init -c '
+    "${C[@]}" run --rm -T --no-deps --entrypoint python3 devnet-init -c '
 import json
 p = "/env/configuration.yaml"
 cfg = json.load(open(p))
