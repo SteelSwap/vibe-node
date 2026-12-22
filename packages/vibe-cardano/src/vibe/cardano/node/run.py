@@ -502,7 +502,8 @@ async def _async_init(config: NodeConfig) -> dict:
         logger.info("ChainDB loaded: empty (starting from genesis)")
 
     # --- Mempool ---
-    from vibe.cardano.mempool import Mempool, MempoolConfig
+    from vibe.cardano.mempool.mempool import Mempool
+    from vibe.cardano.mempool.types import MempoolConfig
     from vibe.cardano.mempool.validator import LedgerTxValidator
 
     tx_validator = LedgerTxValidator(ledger_db)
