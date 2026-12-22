@@ -279,6 +279,7 @@ class StateStore:
         self._defer_release = 0
         self._release_pending = False
         self._release_retry = False  # a release's checkpoint was partial (a reader): redo it
+        self._checkpoint_retry = False  # a ``checkpoint`` was partial (a reader): redo it
         self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
             weakref.WeakValueDictionary()
         )
@@ -818,6 +819,8 @@ class StateStore:
                 raise
             if self._release_retry and not self._defer_release:
                 self._release_bulk_pages()
+            elif self._checkpoint_retry:  # a checkpoint a reader made partial
+                self._checkpoint_retry = not self._checkpoint_nowait()
             bumped: set[tuple[str, bytes]] = set()
             for _lin, _n, name, owner, changed, _keys in done:
                 if changed and (name, owner) not in bumped:
@@ -1063,13 +1066,11 @@ class StateStore:
         if self._defer_release:
             self._release_pending = True
             return
-        self._db.execute("PRAGMA busy_timeout=0")
-        try:
-            busy = self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
-        finally:
-            self._db.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
+        done = self._checkpoint_nowait()
         _drop_cached(self._path)
-        self._release_retry = bool(busy)
+        self._release_retry = not done
+        if done:
+            self._checkpoint_retry = False
 
     def open_group(self, gid: int) -> Any:
         """A handle on registered group ``gid`` (the anchor's, after a restart)."""
@@ -1122,11 +1123,30 @@ class StateStore:
 
     # -- housekeeping --------------------------------------------------------------------
 
-    def checkpoint(self) -> None:
-        """Fold the WAL back into the database file and truncate it."""
+    def checkpoint(self) -> bool:
+        """Fold the WAL back into the database file and truncate it; ``True`` if it did.
+
+        It never waits for a reader: the store's lock is held, so a busy wait (the
+        connection's 5 s timeout) would stall every point read and flush with it. A
+        reader pinning the WAL (a scan's read transaction) makes it partial; it returns
+        ``False`` and is redone after each flush until one completes
+        (``_checkpoint_retry``), as the bulk release is.
+        """
         with self._lock:
-            if not self._closed and not self._in_load:
-                self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            if self._closed or self._in_load:
+                return False
+            done = self._checkpoint_nowait()
+            self._checkpoint_retry = not done
+            return done
+
+    def _checkpoint_nowait(self) -> bool:
+        """A ``TRUNCATE`` checkpoint with the busy handler off; ``True`` if it completed."""
+        self._db.execute("PRAGMA busy_timeout=0")
+        try:
+            busy = self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        finally:
+            self._db.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
+        return not busy
 
     def disk_bytes(self) -> int:
         """Database plus WAL and shared-memory files, in bytes."""
