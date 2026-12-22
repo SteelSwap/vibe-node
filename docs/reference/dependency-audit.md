@@ -80,48 +80,83 @@ forks that use cbor2 6 too, so the environment holds exactly one `cbor2`.
   `cbor2.CBORDecoder` (it only needs the item's length), so `vibe-core` now
   declares the `cbor2` dependency it always had in practice.
 
-**`legacy_cbor`: what changed from cbor2pure 5.8, and what did not.** The aim
-is the same decoded values and the same bytes, so this PR changes no wire
-behaviour; the codecs themselves are redesigned by their own rework modules.
+**`legacy_cbor`: what changed from the deployed node, and what did not.** The
+baseline is what `main`'s node did at runtime, which is not plain `cbor2pure`:
+the node always imported pycardano 0.19.2, and pycardano's `serialization.py`
+patches cbor2pure on import. It pops the tag-258 decoder, so a set stays
+`CBORTag(258, [...])` in wire order, and it replaces the array decoder, so an
+indefinite-length array is an `IndefiniteFrozenList`: a frozen `FrozenList`,
+not a `list`, which `cbor2pure.dumps` cannot encode. The first version of this
+PR compared against plain `cbor2pure` and missed both; review caught it (see
+the PR's review-fix section). The codecs themselves are redesigned by their own
+rework modules.
 
-| cbor2pure 5.8.1 (fork branch `fix/cbor2pure-indefinite-roundtrip`) | cbor2 6.x | `legacy_cbor` |
+| Deployed node: cbor2pure 5.8.1 (fork branch `fix/cbor2pure-indefinite-roundtrip`) patched by pycardano 0.19.2 | cbor2 6.x | `legacy_cbor` |
 |---|---|---|
-| Indefinite arrays, maps, byte and text strings decode to `IndefiniteArray` / `IndefiniteMap` / `IndefiniteByteString` / `IndefiniteTextString` and re-encode indefinite, strings with their chunks | No such types; the framing is reported to `array_hook`, `indefinite_map_hook`, `indefinite_string_hook` (chunk lengths) | The same four types, built by those hooks; `dumps` writes them back through `encoders` |
+| Tag 258 stays `CBORTag(258, [...])`, elements in wire order | Decodes a `set` / `frozenset` | `CBORTag(258, [...])` in wire order, with and without `raw_tags` |
+| Indefinite arrays decode to `IndefiniteFrozenList` (not a `list`) in every position, and cannot be re-encoded | No such type; the framing is reported to `array_hook` | `IndefiniteArray`, a `list` subclass (a `tuple` in a map key); `dumps` writes it back indefinite |
+| Indefinite maps, byte and text strings decode to `IndefiniteMap` / `IndefiniteByteString` / `IndefiniteTextString` and re-encode indefinite, strings with their chunks | Reported to `indefinite_map_hook`, `indefinite_string_hook` (chunk lengths) | The same three types, built by those hooks; `dumps` writes them back through `encoders` |
 | `loads(..., raw_tags=True)` returns every tag as `CBORTag` | No `raw_tags`; `semantic_decoders` can override any tag | `raw_tags=True` overrides all 23 tags cbor2 6 decodes itself |
 | No decoder for tags 52/54 (IP addresses) | Decodes them | Kept as `CBORTag`; tag 55799's content returned as decoded, not forced immutable |
 | `tag_hook(decoder, tag)`, `object_hook(decoder, dict)` | `tag_hook(tag, immutable)`, `object_hook(map, immutable)` | Not exposed; the only caller passed an identity `tag_hook` and now passes none |
 | Decode errors are `ValueError` / `EOFError`; encode errors `TypeError` / `ValueError` | `CBORDecodeError` / `CBOREncodeError` are none of these | Re-raised as subclasses that are both, so the codecs' `except ValueError` still sees them |
-| No depth limit beyond Python's recursion limit (about 500 levels; about 50,000 under the deployment shim) | `max_depth=400` by default; decoding is iterative | `max_depth=sys.maxsize`, as cborg (no limit) |
+| No depth limit on decode beyond Python's recursion limit (about 500 levels; about 50,000 under the deployment shim) | `max_depth=400` by default; decoding is iterative | `max_depth=sys.maxsize`, as cborg (no limit) |
+| Encoding is pure Python: about 200 levels at the default recursion limit, about 20,000 under the shim, on any thread | Encoding recurses on the C stack: about 8,000 to 10,000 levels on an 8 MB stack (the Linux default), about 16,000 on 16 MB | The node starts its threads with a 64 MiB stack, and `dumps` retries an overflow on a 256 MiB thread, so preview's 16,053-level metadata encodes from any thread |
 | `memoryview` cannot be encoded | Encoded as an array of integers | Refused, as before |
 | `CBORDecoder(fp).decode()` leaves `fp` just past the item | Same | `legacy_cbor.load(fp)` |
 | `canonical=True` sorts map keys by encoded length, then bytes | Same | Same, including for `IndefiniteMap` |
 
-What still differs, all on input the Haskell node rejects as well unless
-noted: cbor2 6 rejects `0xf8` followed by a byte below 32 (5.8 decoded a
-simple value; cborg accepts it, and `vibe.cardano.binary` follows cborg), a
-lone break code (5.8 returned its internal break marker), malformed standard
-tags (a tag 30 that is not a two-element array, a tag 0 that is not a string,
-a bignum whose content is not a byte string, which 5.8 raised as `TypeError`
-or coerced) and an empty bignum `c240` (5.8 rejected it, 6 decodes 0). Lengths
-beyond `sys.maxsize` are an EOF error rather than a `ValueError`. Re-encoding a
-decoded tag-258 set walks a Python set, so the order was already
-process-random (`PYTHONHASHSEED`) for elements holding byte strings, and for
-elements holding maps or tags it also depends on how cbor2 hashes its frozen
-map and `CBORTag`, which differs between 5.8 and 6.
+**The behaviour changes**, each pinned with its count by
+`packages/vibe-cardano/tests/serialization/test_legacy_cbor.py`:
 
-These rows were measured, not assumed: 15,555 inputs (every vendored
-consensus golden and ledger `.cbor` file, every hex field of the repo's JSONL
-vectors, 71 hand-written indefinite/tag/simple-value cases, 4,000 mutations of
-real items, 4,000 random byte strings and 4,000 random structures with
-indefinite forms and tags) went through `cbor2pure.loads` (on `main`'s
-environment) and `legacy_cbor.loads`, with and without `raw_tags`, then
-through `dumps` and `dumps(canonical=True)`, and through the stream decoder
-for its end position. Where both decode (10,095 inputs; 10,857 with
-`raw_tags`) the decoded values are identical, types and chunk lists included,
-and so are the re-encoded bytes, except for 9 inputs whose tag-258 sets hold
-maps or tags (the set order above; their canonical encodings, and all
-`raw_tags` encodings, are identical). The
-stream end positions agree wherever both decode.
+- **Indefinite arrays are lists now.** `isinstance(x, list)` is true for a
+  nested indefinite array, where on `main` it was false. A miniprotocol message
+  sent as an indefinite array was rejected on `main` only because of that;
+  Haskell rejects it on purpose (`decodeListLen` fails on `0x9f`), so every
+  legacy codec now checks `type(msg) is list` at the top of the message
+  (`packages/vibe-cardano/tests/network/test_indefinite_message_array.py`).
+  Peer sharing used to normalise such a message to a list on `main`; it now
+  rejects it, as Haskell does. In a map key an indefinite array decodes as a
+  `tuple`, where `main` kept an `IndefiniteFrozenList`.
+- **Indefinite arrays re-encode indefinite.** `main` could not encode an
+  `IndefiniteFrozenList`; `transaction.py`'s tx-hash fallbacks first turned it
+  into a definite list, so the bytes and the hash came out wrong. `dumps` now
+  writes it back as pycardano's own `default_encoder` does. A map-key array
+  re-encodes definite.
+- **Inputs `main` accepted that are now rejected**, all rejected by the Haskell
+  node too except the first: `0xf8` followed by a byte below 32 (5.8 decoded a
+  simple value; cborg accepts it, and `vibe.cardano.binary` follows cborg); a
+  lone break code where an item is expected (5.8 returned its internal break
+  marker); malformed standard tags (a tag 30 that is not a two-element array,
+  which 5.8 turned into a `Fraction`; a tag 0 that is not a string; a bignum
+  whose content is not a byte string).
+- **Inputs `main` rejected that are now accepted:** an empty bignum (`c240`,
+  `c25fff`) decodes to 0.
+- **Error classes:** a malformed standard tag that failed with `TypeError` is
+  now a decode error (`ValueError`); input that 5.8 read past a lone break code
+  or a `0xf8` simple value before running out (`EOFError`) now fails at that
+  byte (`ValueError`); a length beyond `sys.maxsize` is an `EOFError`, where
+  5.8 said `ValueError`.
+- **Tag 35 holding bytes** (a regular expression, non-raw decoding only): 5.8
+  wrote the pattern's `repr` back, cbor2 6 writes the bytes.
+
+**How it was measured.** 7,845 inputs (the 417 small inputs of the golden, the
+428 vendored consensus and ledger `.cbor` files, 4,000 mutations of those files
+and 3,000 random byte strings) went through `cbor2pure.loads` with pycardano
+imported (on `main`'s environment) and `legacy_cbor.loads`, with and without
+`raw_tags`, then through `dumps` and `dumps(canonical=True)`. The deployed
+decoder accepts 3,860 of them (3,980 with `raw_tags`); `legacy_cbor` rejects
+130 of those (123 with `raw_tags`), all in the categories above, and accepts 1
+that `main` rejected (an empty bignum). Where both decode, the values are
+identical except for 10 inputs with an indefinite array in a map key (9 small
+ones and the Alonzo `translations.cbor` golden). `main` could not re-encode 434
+of the decoded values (477 with `raw_tags`), all because they hold an
+`IndefiniteFrozenList`; every other re-encoding is byte-identical except the
+one tag-35 input. Error classes differ on 110 (67 with `raw_tags`) of the
+inputs both reject. The golden test keeps this comparison: 6,433 rows recorded
+by `golden/record_legacy_cbor_baseline.py` in `main`'s environment, which also
+checks the re-encodings `main` could not do against pycardano's
+`default_encoder`. The earlier golden, recorded without pycardano, is gone.
 
 **Install.** None of the fork PRs is merged and no wheels are released, so
 three sources are temporary pins:

@@ -128,6 +128,14 @@ def test_allowed_exceptions_are_guarded_and_never_cryptography() -> None:
 FORBIDDEN_CBOR = ("cbor2pure", "cbor", "flynn")
 # Every vibe-node Python tree (vendor/ and virtualenvs are not ours).
 REPO_TREES = ("packages", "tests", "scripts", "benchmarks", "infra", "src", "docs")
+# The one file allowed to import cbor2pure: it records main's pre-1.1c behaviour
+# (cbor2pure patched by pycardano) for the legacy_cbor parity golden, and runs only
+# in main's old environment, never in this one.
+BASELINE_RECORDERS = {
+    "packages/vibe-cardano/tests/serialization/golden/record_legacy_cbor_baseline.py": {
+        "cbor2pure"
+    },
+}
 CBOR2_FORK = "github.com/theeldermillenial/cbor2"
 CBOR2_FORK_VERSION = "6.1.5.post5"
 
@@ -147,10 +155,16 @@ def test_no_other_cbor_library_anywhere() -> None:
     violations = []
     for path in _repo_python_files():
         tree = ast.parse(path.read_text(), filename=str(path))
+        rel = path.relative_to(ROOT).as_posix()
         for line, root in _imported_roots(tree):
-            if root in FORBIDDEN_CBOR:
-                violations.append(f"{path.relative_to(ROOT)}:{line} imports {root}")
+            if root in FORBIDDEN_CBOR and root not in BASELINE_RECORDERS.get(rel, set()):
+                violations.append(f"{rel}:{line} imports {root}")
     assert not violations, "\n".join(violations)
+
+
+def test_baseline_recorders_exist() -> None:
+    for rel in BASELINE_RECORDERS:
+        assert (ROOT / rel).is_file(), f"{rel} is exempt but missing"
 
 
 def test_cbor2_is_pinned_to_the_fork() -> None:

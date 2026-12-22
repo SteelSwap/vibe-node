@@ -1,31 +1,38 @@
-"""``legacy_cbor`` keeps cbor2pure 5.8.1's values and bytes on the cbor2 6.x fork (m7.1.1c).
+"""``legacy_cbor`` keeps the deployed node's CBOR values and bytes on the cbor2 6.x fork (m7.1.1c).
 
-``golden/legacy_cbor_cbor2pure.jsonl`` was recorded with ``cbor2pure`` 5.8.1 (Elder's
-fork, branch ``fix/cbor2pure-indefinite-roundtrip``, commit ``f59150a``) in ``main``'s
-environment before the migration, with ``PYTHONHASHSEED=0``. It cannot be regenerated:
-``cbor2pure`` does not install next to cbor2 6. Rows:
+The baseline is what ``main``'s node did at runtime, not plain ``cbor2pure``: the node
+always imported pycardano 0.19.2, which patches cbor2pure 5.8.1 on import (tag 258
+stays ``CBORTag(258, [...])`` in wire order; an indefinite-length array decodes as
+``IndefiniteFrozenList``, which is not a ``list`` and which ``cbor2pure.dumps`` cannot
+encode). ``golden/legacy_cbor_main_runtime.jsonl`` was recorded that way by
+``golden/record_legacy_cbor_baseline.py`` in ``main``'s environment (cbor2pure fork
+commit ``f59150a``, pycardano 0.19.2, ``PYTHONHASHSEED=0``); that script says how to
+recreate it. Rows, each input with ``raw_tags`` off and on:
 
-* small inputs (71 hand-written indefinite/tag/simple-value cases and 500 random
-  structures with indefinite forms and tags), each with ``raw_tags`` off and on: the
-  decoded value (described by ``_describe``, types and string chunks included), the
-  bytes ``dumps`` gives back and the bytes ``dumps(canonical=True)`` gives back;
-* every vendored consensus golden and ledger ``.cbor`` file, as SHA-256 digests of
-  the same three things.
+* ``cbor``: 417 small inputs (71 hand-written indefinite/tag/simple-value cases and
+  random structures): the decoded value (described by ``_describe``; ``IAK`` marks an
+  indefinite array in an immutable position), the bytes ``dumps`` and
+  ``dumps(canonical=True)`` gave (or the error), and the same through pycardano's
+  ``default_encoder``;
+* ``path``: every vendored consensus golden and ledger ``.cbor`` file, as SHA-256
+  digests of the same;
+* ``error_cbor``: 4,743 mutated and random inputs with the decode outcome (both
+  ``raw_tags`` settings). The 68 ``cbor`` rows the patched decoder rejects carry an
+  outcome too, and are tallied with them.
 
-``dumps`` is left out (``null``) for values holding a tag-258 set: re-encoding a set
-walks a Python set, whose order is process-random for elements holding byte strings.
-
-Inputs on which ``legacy_cbor`` and ``cbor2pure`` disagree are not in the golden; each
-kind is pinned by a test below (see ``legacy_cbor``'s docstring for the list).
+Where ``legacy_cbor`` differs from the deployed node, the tests below pin the
+difference and its count; ``legacy_cbor``'s docstring lists them.
 """
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import io
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import cbor2
 import pytest
@@ -42,14 +49,15 @@ from vibe.cardano.serialization.legacy_cbor import (
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[4]
-GOLDEN = Path(__file__).parent / "golden" / "legacy_cbor_cbor2pure.jsonl"
+GOLDEN = Path(__file__).parent / "golden" / "legacy_cbor_main_runtime.jsonl"
 ROWS = [json.loads(line) for line in GOLDEN.read_text().splitlines()]
-SMALL = [r for r in ROWS if "cbor" in r]
+SMALL = [r for r in ROWS if "cbor" in r and "outcome" not in r]
 REAL = [r for r in ROWS if "path" in r]
+OUTCOMES = [r for r in ROWS if "outcome" in r]
 
 
 def _describe(v: object, depth: int = 0) -> object:
-    """Type-exact description of a decoded value (the one the golden was recorded with)."""
+    """Type-exact description of a decoded value (as the recorder describes it)."""
     t = type(v).__name__
     if depth > 200:
         return "DEEP"
@@ -92,39 +100,161 @@ def _describe(v: object, depth: int = 0) -> object:
     return [t, repr(v)]
 
 
+def _immutable_as_tuple(d: Any) -> Any:
+    """``IAK`` (main: ``IndefiniteFrozenList`` in a map key) is a tuple in legacy_cbor."""
+    if isinstance(d, list):
+        if len(d) == 2 and d[0] == "IAK":
+            return ["T", _immutable_as_tuple(d[1])]
+        return [_immutable_as_tuple(x) for x in d]
+    return d
+
+
+def _has_iak(d: Any) -> bool:
+    return isinstance(d, list) and (d[:1] == ["IAK"] or any(_has_iak(x) for x in d))
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _sha_json(d: Any) -> str:
+    return _sha(json.dumps(d, sort_keys=True).encode())
+
+
+def _expected_bytes(row: dict, field: str) -> Any:
+    # main's cbor2pure.dumps raised CBOREncodeTypeError on IndefiniteFrozenList;
+    # legacy_cbor writes it back indefinite, as pycardano's default_encoder does.
+    want = row[field]
+    return row[f"{field}_pycardano"] if isinstance(want, dict) else want
+
+
+def _kind(exc: BaseException) -> list[str]:
+    return [
+        n for n, c in (("V", ValueError), ("E", EOFError), ("T", TypeError)) if isinstance(exc, c)
+    ]
+
+
 def test_golden_is_complete() -> None:
-    assert len(SMALL) == 1039
+    assert len(SMALL) == 766
     assert len(REAL) == 856
+    assert len(OUTCOMES) == 4_811
+
+
+def _has_fraction(d: Any) -> bool:
+    return isinstance(d, list) and (d[:1] == ["Fraction"] or any(_has_fraction(x) for x in d))
 
 
 @pytest.mark.parametrize("row", SMALL, ids=lambda r: f"{r['cbor'][:24]}-{r['raw_tags']}")
-def test_small_inputs_match_cbor2pure(row: dict) -> None:
-    value = legacy_cbor.loads(bytes.fromhex(row["cbor"]), raw_tags=row["raw_tags"])
-    assert _describe(value) == row["value"]
-    if row["dumps"] is not None:
-        assert legacy_cbor.dumps(value).hex() == row["dumps"]
-    assert legacy_cbor.dumps(value, canonical=True).hex() == row["canonical"]
+def test_small_inputs_match_main_runtime(row: dict) -> None:
+    data = bytes.fromhex(row["cbor"])
+    if row["cbor"] in MALFORMED_RATIONALS and not row["raw_tags"]:
+        # main decoded a tag 30 that is not a two-element array (an empty
+        # indefinite array gave Fraction(0, 1)); cbor2 6 rejects it.
+        assert _has_fraction(row["value"])
+        with pytest.raises(ValueError, match="rational"):
+            legacy_cbor.loads(data)
+        return
+    value = legacy_cbor.loads(data, raw_tags=row["raw_tags"])
+    assert _describe(value) == _immutable_as_tuple(row["value"])
+    for field, canonical in (("dumps", False), ("canonical", True)):
+        got = legacy_cbor.dumps(value, canonical=canonical).hex()
+        if _has_iak(row["value"]):
+            # main could not encode these at all; the key re-encodes definite here.
+            assert isinstance(row[field], dict)
+            assert _describe(legacy_cbor.loads(bytes.fromhex(got), raw_tags=row["raw_tags"])) == (
+                _describe(value)
+            )
+        else:
+            assert got == _expected_bytes(row, field)
 
 
-def test_vendored_goldens_match_cbor2pure() -> None:
+def test_vendored_goldens_match_main_runtime() -> None:
     if not (ROOT / REAL[0]["path"]).exists():
         pytest.skip("vendor submodules are not checked out")
     mismatches = []
     for row in REAL:
         value = legacy_cbor.loads((ROOT / row["path"]).read_bytes(), raw_tags=row["raw_tags"])
         got = (
-            _sha(json.dumps(_describe(value), sort_keys=True).encode()),
-            None if row["dumps_sha256"] is None else _sha(legacy_cbor.dumps(value)),
+            _sha_json(_describe(value)),
+            _sha(legacy_cbor.dumps(value)),
             _sha(legacy_cbor.dumps(value, canonical=True)),
         )
-        want = (row["value_sha256"], row["dumps_sha256"], row["canonical_sha256"])
+        want = (row["value"], _expected_bytes(row, "dumps"), _expected_bytes(row, "canonical"))
         if got != want:
             mismatches.append((row["path"], row["raw_tags"]))
-    assert mismatches == []
+    # The one vendored file with an indefinite array inside a map key (IAK): main
+    # decoded it as IndefiniteFrozenList and could not re-encode it.
+    iak = "vendor/cardano-ledger/eras/alonzo/impl/golden/translations.cbor"
+    assert mismatches == [(iak, False), (iak, True)]
+
+
+def test_behaviour_changes_are_the_documented_ones() -> None:
+    """Pin the count of each difference from the deployed node (see the docstring)."""
+    iak = sum(_has_iak(r["value"]) for r in SMALL)
+    reencoded = sum(isinstance(r["dumps"], dict) for r in SMALL)
+    real_reencoded = sum(isinstance(r["dumps"], dict) for r in REAL)
+    rationals = sum(r["cbor"] in MALFORMED_RATIONALS and not r["raw_tags"] for r in SMALL)
+    assert (iak, reencoded, real_reencoded, rationals) == (6, 292, 120, 9)
+
+
+MALFORMED_RATIONALS = frozenset(
+    (
+        "9f827fffbf0044774bdcd3017fffffbf00d81e80ffff",
+        "d905009fbf00a3007f6168ff01d81e5f41624191ff02d8181201a200c67f616aff01bf00f93c0001f93c00"
+        "ffffbf00060182a300f93c000143ef5355022481f93c0002bf00bf00310143aef831ff01817f61756178ff"
+        "02a0ffffa100a200817f6176ff01bfffff",
+        "d81e9fff",
+        "837f6178ff815fff9f7f61776176ff83d81e8081809f03ffff",
+        "81a2000d01d81ebf00a1005fff01bf004191017f616e616dff025f4177415fffffff",
+        "d866a20082a300bf000fff010c02f93c00bfff019fd81ea2002201f93c00a300bf007f6175ffff01bfff02"
+        "bf004164010b025f4196ffffa0ff",
+        "8340a100c6a10082446dfc3a8af93c009fc7d81ea200410301f93c009f9fff9fff815fffff9f81bf0044e8"
+        "f5489effd87943de72c7ffff",
+        "a300d905007f61766176ff0182835fffd81e5f41a1ff7fffbf00d818bf007f61666161ffffff029fff",
+        "a300d81e4001f93c000236",
+    )
+)
+
+
+def test_decode_outcomes_match_main_runtime() -> None:
+    """Decode verdicts and error classes against the deployed node, as a pinned tally."""
+    tally: collections.Counter[tuple[str, str]] = collections.Counter()
+    cases = [(r["cbor"], r["raw_tags"], r["outcome"]) for r in OUTCOMES if "cbor" in r]
+    for r in OUTCOMES:
+        if "error_cbor" in r:
+            cases.append((r["error_cbor"], False, r["outcome"]))
+            cases.append((r["error_cbor"], True, r["outcome_raw_tags"]))
+    for hex_in, raw_tags, outcome in cases:
+        try:
+            legacy_cbor.loads(bytes.fromhex(hex_in), raw_tags=raw_tags)
+            got = "ok"
+        except Exception as exc:
+            got = "".join(_kind(exc))
+        want = outcome if outcome == "ok" else "".join(outcome)
+        tally[(want, got)] += 1
+    assert dict(tally) == EXPECTED_OUTCOMES
+
+
+# (main's outcome, legacy_cbor's): "ok" or the error's classes, V = ValueError,
+# E = EOFError, T = TypeError. Each off-diagonal entry is a documented difference:
+EXPECTED_OUTCOMES: dict[tuple[str, str], int] = {
+    ("ok", "ok"): 4094,
+    ("V", "V"): 1904,
+    ("E", "E"): 3195,
+    # main read on past a lone break code or a 0xf8 simple value below 32 and ran
+    # out of input; cbor2 6 rejects the byte itself.
+    ("E", "V"): 79,
+    # malformed standard tags (tag 0/1 content, bignum content): main raised
+    # TypeError from the tag decoder; now a decode error (a ValueError).
+    ("T", "V"): 58,
+    # a length beyond sys.maxsize: main said ValueError, cbor2 6 says end of input.
+    ("V", "E"): 18,
+    # an empty bignum (c240, c25fff): main rejected it, cbor2 6 decodes 0.
+    ("V", "ok"): 2,
+    # main accepted, cbor2 6 rejects: a top-level lone break code, 0xf8 below 32,
+    # malformed tags (tag 30 not a pair, tag 0 not a string, ...).
+    ("ok", "V"): 204,
+}
 
 
 # --- indefinite framing ------------------------------------------------------------

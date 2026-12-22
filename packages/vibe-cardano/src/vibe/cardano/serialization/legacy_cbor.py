@@ -4,43 +4,48 @@ Until module 1.1c the pre-rework modules (network codecs, ``serialization/``,
 ``forge/``, ``node/``, ``storage/``, ``sync/``, ``plutus/`` and the legacy
 ledger) decoded and encoded Python values through ``cbor2pure`` 5.8.1, the
 pure-Python decoder of Elder's cbor2 fork (branch
-``fix/cbor2pure-indefinite-roundtrip``). ``cbor2pure`` cannot be installed
-next to cbor2 6, so this module reproduces, on top of the cbor2 6.x fork, the
-behaviour of ``cbor2pure`` those modules depend on. It is a port, not a
-redesign: the strict, cborg-faithful decoder is ``vibe.cardano.binary``, and
-these modules move onto it in their own rework modules.
+``fix/cbor2pure-indefinite-roundtrip``), **as patched by pycardano 0.19.2**: the
+node always imported pycardano, and pycardano's ``serialization.py`` changes
+cbor2pure on import (it pops the tag-258 decoder and replaces the array decoder;
+see below). ``cbor2pure`` cannot be installed next to cbor2 6, so this module
+reproduces, on top of the cbor2 6.x fork, the behaviour those modules saw at
+runtime. It is a port, not a redesign: the strict, cborg-faithful decoder is
+``vibe.cardano.binary``, and these modules move onto it in their own rework
+modules.
 
 What is reproduced:
 
-* **Indefinite-length framing.** ``loads`` returns an indefinite-length
-  array, map, byte string or text string as :class:`IndefiniteArray`,
-  :class:`IndefiniteMap`, :class:`IndefiniteByteString` or
-  :class:`IndefiniteTextString` (subclasses of ``list``, ``dict``, ``bytes``
-  and ``str``), and ``dumps`` writes them back indefinite, strings with their
-  original chunk boundaries. cbor2 6 reports the framing through its
-  ``array_hook``, ``indefinite_map_hook`` and ``indefinite_string_hook``
-  decoder options and writes these types through ``encoders``. As in
-  ``cbor2pure``, an array or map decoded in an immutable position (a map key)
-  is a plain ``tuple`` or ``frozendict``, and an empty indefinite string is
-  kept as one empty chunk (so ``5fff`` re-encodes as ``5f40ff``).
+* **Tag 258 as ``CBORTag(258, [...])``, in wire order.** Plain ``cbor2pure``
+  decoded a set to a Python ``set``; pycardano removed that decoder, so the
+  legacy modules always saw the tag. The replay (``sync/replay.py``,
+  ``_unwrap_cbor_set``) and the tx-body re-encode in ``transaction.py``
+  (``_tx_hash``) depend on it: a ``set`` has no wire order, and its iteration
+  order follows ``PYTHONHASHSEED``.
+* **Indefinite-length maps and strings.** ``loads`` returns an indefinite-length
+  map, byte string or text string as :class:`IndefiniteMap`,
+  :class:`IndefiniteByteString` or :class:`IndefiniteTextString` (subclasses of
+  ``dict``, ``bytes`` and ``str``), and ``dumps`` writes them back indefinite,
+  strings with their original chunk boundaries. cbor2 6 reports the framing
+  through its ``indefinite_map_hook`` and ``indefinite_string_hook`` decoder
+  options and writes these types through ``encoders``. A map decoded in an
+  immutable position (a map key) is a plain ``frozendict``, and an empty
+  indefinite string is kept as one empty chunk (``5fff`` re-encodes as
+  ``5f40ff``).
 * **``raw_tags=True``.** Every semantic tag, including the ones cbor2 decodes
   itself (0-5, 25, 28-30, 35-37, 52, 54, 100, 256, 258, 260, 261, 1004,
   43000 and 55799), decodes as a :class:`cbor2.CBORTag`. vibe-node's own
   block storage wraps a block as ``CBORTag(era, block)`` with era tags 0-7.
-* **Tag 258 as ``CBORTag(258, [...])``, in wire order.** Plain ``cbor2pure``
-  decoded a set to a Python ``set``, but the node imports pycardano, which
-  removes that decoder, so the legacy modules always saw the tag. The replay
-  and the tx-body re-encode in ``transaction.py`` depend on it.
 * **The default tag table of 5.8.** Tags 52 and 54 (IP addresses), which
   cbor2 6 decodes and 5.8 did not, stay :class:`cbor2.CBORTag`, and the
   content of tag 55799 (self-described CBOR) is returned as decoded, not
   forced immutable.
-* **Exception classes.** In 5.8 a decode failure was a ``ValueError``
+* **Exception classes, mostly.** In 5.8 a decode failure was a ``ValueError``
   (``CBORDecodeValueError``) or an ``EOFError`` (``CBORDecodeEOF``), and an
   encode failure a ``TypeError`` or ``ValueError``. cbor2 6's exceptions are
   none of these, so the codecs' ``except ValueError`` handlers would no
-  longer see them. ``loads``, ``load`` and ``dumps`` re-raise
-  cbor2's errors as the subclasses below, which are both.
+  longer see them. ``loads``, ``load`` and ``dumps`` re-raise cbor2's errors as
+  the subclasses below, which are both. Where the class still differs, see
+  the last list.
 * **No nesting limit on decode.** cbor2 6 stops at 400 levels unless told
   otherwise; ``cbor2pure`` was bounded only by Python's recursion limit
   (about 500 levels at the default limit, about 50,000 under the deployment's
@@ -56,27 +61,47 @@ What is reproduced:
 * **``memoryview`` is refused by ``dumps``.** 5.8 had no encoder for it;
   cbor2 6 would encode it as an array of integers.
 
-What is not reproduced. The input cases are ones the Haskell node rejects too,
-except the first:
+What changes from the deployed node (each pinned with its count by
+``tests/serialization/test_legacy_cbor.py`` against a golden recorded with
+pycardano imported):
 
-* ``0xf8`` followed by a byte below 32: 5.8 decoded a simple value, cbor2 6
-  rejects it, as RFC 8949 says. cborg accepts it; ``vibe.cardano.binary``
-  follows cborg.
-* A lone break code (``0xff``) where an item is expected: 5.8 returned its
-  internal break marker, cbor2 6 rejects it.
-* Malformed standard tags: a tag 30 that is not a two-element array, a tag 0
-  that is not a string, a bignum (tag 2 or 3) whose content is not a byte
-  string (5.8 raised ``TypeError`` or coerced the content with
-  ``int.from_bytes``); cbor2 6 rejects them all as decode errors. An empty
-  bignum (``c240``) decodes to 0 in cbor2 6; 5.8 rejected it.
-* A length beyond ``sys.maxsize`` is an EOF error in cbor2 6, a ``ValueError``
-  in 5.8.
+* **Indefinite-length arrays.** pycardano made cbor2pure return them as
+  ``IndefiniteFrozenList``, a frozen ``FrozenList`` that is not a ``list``, in
+  every position including map keys. ``loads`` returns :class:`IndefiniteArray`,
+  a ``list`` subclass (and a plain ``tuple`` in an immutable position). So
+  ``isinstance(x, list)`` is now true for a nested indefinite array, where on
+  ``main`` it was false. At the top of a miniprotocol message, where Haskell's
+  ``decodeListLen`` rejects ``0x9f``, the codecs check ``type(msg) is list``
+  instead (module 1.1c, review fix).
+* **Re-encoding indefinite arrays.** ``cbor2pure.dumps`` could not encode an
+  ``IndefiniteFrozenList`` at all (``CBOREncodeTypeError``), so ``main``
+  re-encoded such a value only after ``transaction.py``'s
+  ``_normalize_cbor_types`` turned it into a definite list, changing the bytes
+  (and a tx hash computed from them). ``dumps`` now writes it back indefinite,
+  as pycardano's own ``default_encoder`` did. An indefinite array in a map key
+  re-encodes definite (it decodes as a tuple).
+* **Inputs main accepted and cbor2 6 rejects** (each also rejected by the
+  Haskell node, except the first): ``0xf8`` followed by a byte below 32 (5.8
+  decoded a simple value; RFC 8949 forbids it, but cborg accepts it, and
+  ``vibe.cardano.binary`` follows cborg); a lone break code (``0xff``) where an
+  item is expected (5.8 returned its internal break marker); malformed standard
+  tags (a tag 30 that is not a two-element array, a tag 0 that is not a string,
+  a bignum whose content is not a byte string).
+* **Inputs main rejected and cbor2 6 accepts:** an empty bignum (``c240``,
+  ``c25fff``) decodes to 0.
+* **Error classes:** a malformed standard tag that 5.8 failed with ``TypeError``
+  is now a decode error (``ValueError``); input that 5.8 read past a lone break
+  code or a ``0xf8`` simple value before running out (``EOFError``) now fails at
+  that byte (``ValueError``); a length beyond ``sys.maxsize`` is an
+  ``EOFError`` here, a ``ValueError`` in 5.8.
+* **Tag 35 (regular expression) holding bytes:** 5.8 wrote the pattern's
+  ``repr`` back; cbor2 6 writes the bytes. Only non-raw decoding is affected.
 * ``tag_hook`` and ``object_hook`` signatures: 5.8 passed the decoder first;
   cbor2 6 passes the value and the ``immutable`` flag. No vibe-node caller
   passes either hook to this module.
 
-The differential check behind these lists (15,555 inputs through ``cbor2pure``
-and this module) is described in ``docs/reference/dependency-audit.md``.
+The differential check behind these lists is described in
+``docs/reference/dependency-audit.md``.
 """
 
 from __future__ import annotations
