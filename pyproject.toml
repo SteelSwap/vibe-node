@@ -28,12 +28,19 @@ members = ["packages/*"]
 vibe-core = { workspace = true }
 vibe-cardano = { workspace = true }
 vibe-tools = { workspace = true }
-cbor2pure = { git = "https://github.com/theeldermillenial/cbor2", branch = "fix/cbor2pure-indefinite-roundtrip" }
-# cbor2 6.x fork (Rust core) for the binary token reader (m7.1.1c). Temporary:
-# a pinned commit of theeldermillenial/cbor2#1 that builds from source (needs
-# a Rust toolchain). Switches to the fork's prebuilt wheels (find-links) once
-# they are published.
+# The cbor2 6.x fork (Rust core): theeldermillenial/cbor2#1 (token reader, strict
+# decoding options, pre-encoded data). TEMPORARY git pin until the fork's
+# 6.1.5.post5 wheels are released; then this becomes
+#   cbor2 = { index = "cbor2-fork" }
+# with an explicit flat [[tool.uv.index]] on the release's expanded_assets.
+# Commit 8f9f603 is the one the pycardano and uplc forks pin too; the PR head
+# (441f04f) only adds CI changes on top of it. Building it needs Rust.
 cbor2 = { git = "https://github.com/theeldermillenial/cbor2", rev = "8f9f60319a664e0ea96e47f54f1a27373595ea7e" }
+# pycardano fork on cbor2 6 (theeldermillenial/pycardano#12, stacked on #11).
+# TEMPORARY git pin until those PRs are merged and released.
+pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "ec42c89fdc2e8a235c214adb066a6ea8409274cf" }
+# uplc fork on cbor2 6 (theeldermillenial/uplc#12, stacked on #11): the
+# vendor/uplc submodule, pinned at that PR's head.
 uplc = { path = "vendor/uplc", editable = true }
 
 # setuptools-scm derives "6.1.5.post4.post3" (not PEP 440) for that commit, three
@@ -147,7 +154,6 @@ benchmark = [
 dev = [
     "black>=26.3.1",
     "bump-my-version>=1.2.7",
-    "cbor2pure>=5.8.0",
     "hypothesis>=6.130.0",
     "lancedb>=0.30.0",
     "mkdocs-material>=9.7.5",

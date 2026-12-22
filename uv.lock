@@ -447,14 +447,6 @@ version = "6.1.5.post5"
 source = { git = "https://github.com/theeldermillenial/cbor2?rev=8f9f60319a664e0ea96e47f54f1a27373595ea7e#8f9f60319a664e0ea96e47f54f1a27373595ea7e" }
 
 [[package]]
-name = "cbor2pure"
-version = "5.8.1"
-source = { git = "https://github.com/theeldermillenial/cbor2?branch=fix%2Fcbor2pure-indefinite-roundtrip#f59150a37af8dead546388b2a8e50d47944f6213" }
-dependencies = [
-    { name = "cbor2" },
-]
-
-[[package]]
 name = "certifi"
 version = "2026.2.25"
 source = { registry = "https://pypi.org/simple" }
@@ -648,6 +640,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/db/51/37221f59a111dca5e85be7dbf09696323b5b9f13ff65e0641d535ed06ea8/coverage-7.13.5-cp314-cp314t-win_amd64.whl", hash = "sha256:301e3b7dfefecaca37c9f1aa6f0049b7d4ab8dd933742b607765d757aca77d43", size = 224254, upload-time = "2026-03-17T10:33:11.174Z" },
     { url = "https://files.pythonhosted.org/packages/54/83/6acacc889de8987441aa7d5adfbdbf33d288dad28704a67e574f1df9bcbb/coverage-7.13.5-cp314-cp314t-win_arm64.whl", hash = "sha256:9dacc2ad679b292709e0f5fc1ac74a6d4d5562e424058962c7bb0c658ad25e45", size = 222276, upload-time = "2026-03-17T10:33:13.466Z" },
     { url = "https://files.pythonhosted.org/packages/9e/ee/a4cf96b8ce1e566ed238f0659ac2d3f007ed1d14b181bcb684e19561a69a/coverage-7.13.5-py3-none-any.whl", hash = "sha256:34b02417cf070e173989b3db962f7ed56d2f644307b2cf9d5a0f258e13084a61", size = 211346, upload-time = "2026-03-17T10:33:15.691Z" },
+]
+
+[[package]]
+name = "crc8"
+version = "0.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/4a/aeba5e1ddd6f1035f634899a1fa133c9d57156d392386859e0cf84c1d62b/crc8-0.2.1.tar.gz", hash = "sha256:2ea9e0a04fbb9621daf278da7cba0c11e5fc2f7af74d44d35e08832d3a7a4d23", size = 5980, upload-time = "2024-08-07T20:46:49.448Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d8/f8/6d922e3fb4b175f105150992c62aac05bb0cfe41fb138f9afda5a27f838f/crc8-0.2.1-py3-none-any.whl", hash = "sha256:0c7cc1e442f4e5227a4f1b83a025454fd2d575177c7f78f35814580c7ffd073a", size = 5582, upload-time = "2024-08-07T20:46:42.587Z" },
 ]
 
 [[package]]
@@ -2396,14 +2397,14 @@ wheels = [
 [[package]]
 name = "pycardano"
 version = "0.19.2"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/theeldermillenial/pycardano?rev=ec42c89fdc2e8a235c214adb066a6ea8409274cf#ec42c89fdc2e8a235c214adb066a6ea8409274cf" }
 dependencies = [
     { name = "base58" },
     { name = "blockfrost-python" },
     { name = "cachetools" },
     { name = "cbor2" },
-    { name = "cbor2pure" },
     { name = "cose" },
+    { name = "crc8" },
     { name = "docker" },
     { name = "ecpy" },
     { name = "frozendict" },
@@ -2416,10 +2417,6 @@ dependencies = [
     { name = "typeguard" },
     { name = "websocket-client" },
     { name = "websockets" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/87/05/4da5700d9c4d8ea0bf267e51fafd0d78432ccad96d0803a3d24c58c9f06e/pycardano-0.19.2.tar.gz", hash = "sha256:c9e21b928a06eb7f623995fa3f8dddf36b595372b401d430900b6c816a0eb509", size = 92535, upload-time = "2026-03-01T19:51:43.403Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/aa/4a/765ad7b813bdaee752144d9629794d0cf04d7bfe79cb34799ad48b642740/pycardano-0.19.2-py3-none-any.whl", hash = "sha256:53dc19038051f3d2f4d6966ec5c257bd61000a3ce23ab342589fdf64dce243cf", size = 108253, upload-time = "2026-03-01T19:51:44.797Z" },
 ]
 
 [[package]]
@@ -3579,7 +3576,6 @@ dependencies = [
     { name = "frozendict" },
     { name = "frozenlist2" },
     { name = "pyblst" },
-    { name = "pycardano" },
     { name = "pycryptodome" },
     { name = "pynacl" },
     { name = "python-secp256k1-cardano" },
@@ -3591,11 +3587,10 @@ dependencies = [
 requires-dist = [
     { name = "bitarray", specifier = ">=3.7.2" },
     { name = "bitstring", specifier = ">=4.2.3" },
-    { name = "cbor2", specifier = ">=5.4.6" },
+    { name = "cbor2", git = "https://github.com/theeldermillenial/cbor2?rev=8f9f60319a664e0ea96e47f54f1a27373595ea7e" },
     { name = "frozendict", specifier = ">=2.3.8" },
     { name = "frozenlist2", specifier = ">=1.0.0" },
     { name = "pyblst", specifier = ">=0.3.14" },
-    { name = "pycardano", specifier = ">=0.9.0" },
     { name = "pycryptodome", specifier = ">=3.21.0" },
     { name = "pynacl", specifier = ">=1.6.0" },
     { name = "python-secp256k1-cardano", specifier = ">=0.2.4" },
@@ -3642,7 +3637,6 @@ version = "0.1.0"
 source = { editable = "packages/vibe-cardano" }
 dependencies = [
     { name = "cbor2" },
-    { name = "cbor2pure" },
     { name = "httpx" },
     { name = "pyarrow" },
     { name = "pycardano" },
@@ -3660,10 +3654,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cbor2", git = "https://github.com/theeldermillenial/cbor2?rev=8f9f60319a664e0ea96e47f54f1a27373595ea7e" },
-    { name = "cbor2pure", git = "https://github.com/theeldermillenial/cbor2?branch=fix%2Fcbor2pure-indefinite-roundtrip" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "pyarrow", specifier = ">=19.0.0" },
-    { name = "pycardano", specifier = ">=0.19.2" },
+    { name = "pycardano", git = "https://github.com/theeldermillenial/pycardano?rev=ec42c89fdc2e8a235c214adb066a6ea8409274cf" },
     { name = "pynacl", specifier = "==1.6.2" },
     { name = "rich", specifier = ">=14.3.3" },
     { name = "uplc", editable = "vendor/uplc" },
@@ -3677,6 +3670,12 @@ dev = [{ name = "pytest-benchmark", specifier = ">=5.2.3" }]
 name = "vibe-core"
 version = "0.1.0"
 source = { editable = "packages/vibe-core" }
+dependencies = [
+    { name = "cbor2" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "cbor2", git = "https://github.com/theeldermillenial/cbor2?rev=8f9f60319a664e0ea96e47f54f1a27373595ea7e" }]
 
 [[package]]
 name = "vibe-node"
@@ -3698,7 +3697,6 @@ benchmark = [
 dev = [
     { name = "black" },
     { name = "bump-my-version" },
-    { name = "cbor2pure" },
     { name = "hypothesis" },
     { name = "lancedb" },
     { name = "mkdocs-material" },
@@ -3733,7 +3731,6 @@ benchmark = [
 dev = [
     { name = "black", specifier = ">=26.3.1" },
     { name = "bump-my-version", specifier = ">=1.2.7" },
-    { name = "cbor2pure", git = "https://github.com/theeldermillenial/cbor2?branch=fix%2Fcbor2pure-indefinite-roundtrip" },
     { name = "hypothesis", specifier = ">=6.130.0" },
     { name = "lancedb", specifier = ">=0.30.0" },
     { name = "mkdocs-material", specifier = ">=9.7.5" },
