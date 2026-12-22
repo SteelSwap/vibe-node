@@ -1,0 +1,10 @@
+module = "m7.2.3"
+vnode = "VNODE-454"
+pr = 203
+state = "merged"
+closes = ["STOR-IV-6", "STOR-IV-14"]
+summary = "ImmutableDB append and index cache: appendBlockImpl (CompareTip check, EBB at relative slot 0, primary backfill, new chunk when the slot passes the chunk, secondary entry with CRC, header offset/size and hash), point lookups through Cache.hs's cachedIndex with mmap-backed past chunks (16 by default, decision A4; Haskell keeps 250), and OpenState without re-reads per append. Re-appending all 892 blocks of five Haskell-written preview chunks reproduces every .chunk/.primary/.secondary byte for byte (sha256). The db-analyser reverse-oracle check is written and waits for the oracle image."
+
+[[evidence]]
+label = "Golden append: 892 preview blocks re-appended, every chunk and index file sha256-identical to Haskell's"
+url = "https://github.com/SteelSwap/vibe-node/pull/203"

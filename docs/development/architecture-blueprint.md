@@ -459,7 +459,7 @@ gantt
 **Test gate:**
 
 - 10-day soak: tip agreement within 2160 slots, zero consensus divergence
-- Average RSS <= Haskell node average RSS over 10 days
+- Average memory <= the Haskell node's over 10 days, measured as the node container's cgroup v2 `memory.current`, page cache included (decided 2026-12-22; see [Memory Measurement](preview-sync-benchmark.md))
 - Survive 48 random power-loss events without human intervention
 - All 9 acceptance criteria passing simultaneously
 

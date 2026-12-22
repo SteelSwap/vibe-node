@@ -12,9 +12,9 @@ the chunk number left-padded with zeros to at least five digits:
 ``runGet``/``runGetWithUnconsumed`` (Util.hs:135-170) are the binary
 decoders' error wrappers; the codecs in :mod:`.primary` and
 :mod:`.secondary` raise :class:`~.api.InvalidFileError` themselves.
-``wrapFsError``/``tryImmutableDB`` (Util.hs:111-133) arrive with the DB
-operations that need them (M7.2.2, M7.2.3). ``Two`` (Util.hs:51-54) is a
-Haskell ``Traversable`` helper with no use in Python.
+``tryImmutableDB`` (Util.hs:120-133) is the ``try`` around
+:func:`wrap_fs_error` in the state accessors of :mod:`.state`. ``Two``
+(Util.hs:51-54) is a Haskell ``Traversable`` helper with no use in Python.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ from collections.abc import Buffer, Iterator
 from contextlib import contextmanager
 
 from vibe.cardano.consensus.block.real_point import RealPoint
-from vibe.cardano.storage.fs.api import FsPath, HasFS, fs_path_from_list, mk_fs_path
-from vibe.cardano.storage.immutable_db.api import ChecksumMismatchError
+from vibe.cardano.storage.fs.api import FsError, FsPath, HasFS, fs_path_from_list, mk_fs_path
+from vibe.cardano.storage.immutable_db.api import ChecksumMismatchError, FileSystemError
 from vibe.cardano.storage.immutable_db.chunks import ChunkNo
 
 __all__ = [
@@ -37,6 +37,7 @@ __all__ = [
     "parse_db_file",
     "remove_files_starting_from",
     "render_file",
+    "wrap_fs_error",
 ]
 
 
@@ -118,6 +119,20 @@ def remove_files_starting_from[H](has_fs: HasFS[H], chunk: ChunkNo) -> None:
     ):
         for n in sorted((n for n in file_set if n >= chunk), reverse=True):
             has_fs.remove_file(path_of(n))
+
+
+@contextmanager
+def wrap_fs_error() -> Iterator[None]:
+    """Re-raise an :class:`~vibe.cardano.storage.fs.api.FsError` from the
+    block as :class:`~.api.FileSystemError`, an
+    :class:`~.api.UnexpectedFailure` (the original is the ``__cause__``).
+
+    Haskell: ``wrapFsError`` (Util.hs:111-118).
+    """
+    try:
+        yield
+    except FsError as e:
+        raise FileSystemError(e) from e
 
 
 @contextmanager

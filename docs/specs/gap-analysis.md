@@ -177,7 +177,7 @@ Status values:
 | Consensus | [Praos mode only](gaps/consensus.md#consensus-praos-mode-only-no-genesis-mode-gsm-peras-behaviour-block-diffusion-pipelining-or-checkpoint-enforcement); [float slot arithmetic](gaps/consensus.md#consensus-slot-and-wall-clock-arithmetic-uses-floats-instead-of-fixed-point-time) |
 | Plutus | [Python evaluator](gaps/plutus.md#plutus-the-evaluator-is-python-elders-uplc-fork-not-compiled-code); [integer builtins and budgets](gaps/plutus.md#plutus-integer-builtins-and-budgets-use-cpython-int-with-emulated-truncation-and-saturation); [crypto builtin bindings](gaps/plutus.md#plutus-crypto-builtins-go-through-python-bindings-python-secp256k1-pyblst-not-cardano-crypto-class-ffi) |
 | Mempool | [validation speed under the timeouts](gaps/mempool.md#mempool-python-validation-speed-under-haskells-wall-clock-mempool-timeouts); [`TxSeq` structure](gaps/mempool.md#mempool-txseq-is-an-ordered-structure-with-cumulative-measures-not-a-finger-tree) |
-| Networking | [static peers, no governors](gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only); [socket options](gaps/networking.md#networking-socket-setup-sets-only-tcp_nodelay); [runtime-checked typed protocols](gaps/networking.md#networking-typed-protocol-state-machines-are-enforced-at-runtime-not-by-the-type-checker); [N2N versions and protocols not offered](gaps/miniprotocols_n2n.md#miniprotocols-n2n-v16-txsubmission-inbound-v2-peras-object-diffusion-and-leios-are-not-offered) |
+| Networking | [static peers, no governors](gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only); [socket options](gaps/networking.md#networking-socket-setup-sets-only-tcp_nodelay); [runtime-checked typed protocols](gaps/networking.md#networking-typed-protocol-state-machines-are-enforced-at-runtime-not-by-the-type-checker); [`AnchoredFragment` tree](gaps/networking.md#networking-anchoredfragment-sits-on-an-avl-rope-with-chunked-leaves-not-a-strictfingertree); [N2N versions and protocols not offered](gaps/miniprotocols_n2n.md#miniprotocols-n2n-v16-txsubmission-inbound-v2-peras-object-diffusion-and-leios-are-not-offered) |
 | Block production and kernel | [linked asyncio tasks](gaps/block_production.md#kernel-asyncio-tasks-are-linked-like-forklinkedthread-threads); [1 s cancel limit](gaps/block_production.md#kernel-cancelling-a-thread-waits-at-most-1-s); [re-raise on close](gaps/block_production.md#kernel-a-swallowed-linked-failure-is-raised-again-when-the-registry-closes); [1 s orderly stop before cancel](gaps/block_production.md#kernel-node-threads-get-1-s-to-stop-on-the-shutdown-event-before-the-registry-cancels-them); [`SystemExit`-based cancellation, no masking](gaps/block_production.md#kernel-cancellation-exceptions-derive-from-systemexit-and-nothing-is-masked); [KES key memory, no kes-agent](gaps/block_production.md#forging-kes-secret-keys-live-in-ordinary-python-memory-with-no-kes-agent) |
 | Runtime, crypto, eras, configuration, observability, packaging | Below |
 
@@ -193,7 +193,7 @@ Status values:
 
 **Delta:** vibe-node runs on CPython 3.14 with the GIL. Its threads (receive, serve, chain selection, forging) share one interpreter lock, every value is a boxed, reference-counted object, and the only first-party native code is the VRF extension. Free-threaded CPython is an option, not the plan.
 
-**Implications:** validity is unaffected if every rule is ported exactly. CPU-heavy steps (block and script validation, CBOR decoding) delay header processing and forging where Haskell runs them in parallel, risking late forges and slower catch-up. Python's per-object overhead directly threatens criterion 6; this is why the storage design keeps the UTxO on disk (A1) and why the value types are benchmarked (A8).
+**Implications:** validity is unaffected if every rule is ported exactly. CPU-heavy steps (block and script validation, CBOR decoding) delay header processing and forging where Haskell runs them in parallel, risking late forges and slower catch-up. Python's per-object overhead directly threatens criterion 6; this is why the storage design keeps the UTxO and the large ledger maps on disk in sqlite (A1, A3) and why the value types are benchmarked (A8).
 
 **Status:** kept by decision (the project's Python-first rule).
 
@@ -361,9 +361,9 @@ Status values:
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
-### Node configuration — Haskell features that are parsed but not implemented
+### Node configuration — Haskell settings vibe-node refuses at startup
 
-**Spec reference:** none. Haskell: cardano-node 11.2.4 `POM.hs` and `Types.hs`: `ConsensusMode` (`GenesisMode`), `CheckpointsFile` enforcement, `NodeDatabasePaths = OnePathForAllDbs | MultipleDbPaths` (the ImmutableDB on one path, the volatile, ledger and GSM data on another), `KESAgentSocketPath`, the cardano-rpc gRPC server, `LedgerDB.Backend: V2LSM` (`POM.hs:543-550`), tentative-header pipelining.
+**Spec reference:** none. Haskell: cardano-node 11.2.4 `cardano-node/src/Cardano/Node/Configuration/POM.hs` and `Types.hs`: `ConsensusMode` (`GenesisMode`), `NodeDatabasePaths = OnePathForAllDbs | MultipleDbPaths` (the ImmutableDB on one path, the volatile, ledger and GSM data on another), `--validate-db`, `KESAgentSocketPath`, `ExperimentalHardForksEnabled` (Dijkstra), `LedgerDB.Backend: V2LSM` (`POM.hs:543-550`), `DiffusionMode: InitiatorOnly`, `--shutdown-ipc` and `--shutdown-on-*-synced`, the trace-forwarder socket, the cardano-rpc gRPC server, more than one leader credential (`--bulk-credentials-file`).
 
 **Era:** all
 
@@ -371,31 +371,83 @@ Status values:
 
 **Haskell does:** acts on each of these settings.
 
-**Delta:** the configuration contract (`node/configuration.py`, module 2.0) parses them but leaves them uninterpreted; the node runs `PraosMode`, one database path, a KES key file and the pre-M7 LedgerDB (`storage/ledger.py`) until module 6.9, whose target is the V2 LedgerDB over the sqlite ledger store.
+**Delta:** vibe-node parses all of them exactly as Haskell does (`vibe.cardano.node.parsers`, `pom`, `cardano_config`), then `vibe.cardano.node.__main__.check_supported` refuses every one it does not implement: the node prints the reason and exits with status 1 before it opens a socket or a database. `KESAgentSocketPath` is refused by `read_leader_credentials` (`KESAgentNotSupported`). The official mainnet and preview `config.json` files set `ConsensusMode: GenesisMode`, so they are refused as published; a copy with `PraosMode`, which changes no hash, runs. `CheckpointsFile` is read and checked against `CheckpointsFileHash` but the checkpoints are not enforced during chain selection (see [the consensus entry](gaps/consensus.md#consensus-praos-mode-only-no-genesis-mode-gsm-peras-behaviour-block-diffusion-pipelining-or-checkpoint-enforcement)). `--shelley-bls-key` is ignored, as in 11.2.4. Settings that change no behaviour of a Praos relay or producer (`TraceOptions`, `HermodTracing`, the EKG and Prometheus endpoints) are accepted and ignored. Until module 6.9 the node runs the pre-M7 LedgerDB (`storage/ledger.py`); 6.9 switches it to the V2 LedgerDB over the sqlite ledger store.
 
-**Implications:** a setting that is accepted and silently ignored can make vibe-node behave differently from what the evaluator configured. D1 requires a **loud refusal** of `GenesisMode`. The same rule should apply to `V2LSM`, `MultipleDbPaths`, `KESAgentSocketPath` and checkpoint files: a clear start-up error instead of a silent downgrade.
+Every other setting is parsed and validated as Haskell does (a malformed value stops the node with Haskell's error), but the runtime receives only the Shelley genesis values, the listening address and port, the socket path, the database path and the leader credentials. The settings below are therefore accepted and **not yet acted on**; each changes behaviour in Haskell, and each has an owner:
 
-**Status:** kept by decision (NEW items in the rework plan); loud refusal of `GenesisMode` required by D1.
+| Setting | Haskell effect | Wired by |
+|---|---|---|
+| `ExperimentalProtocolsEnabled` | offers the experimental N2N/N2C versions (`Run.hs:523, 560-586`) | handshake version tables (M7.8.1, M7.7.4) |
+| `RequiresNetworkMagic` | Byron `configReqNetMagic` (`Protocol/Byron.hs:96`) | HFC protocol parameters (M7.3.7) |
+| `Test*HardForkAtEpoch`, `Test*HardForkAtVersion` | `TriggerHardForkAt*` per era (`Protocol/Cardano.hs`) | HFC protocol parameters (M7.3.7) |
+| `MempoolCapacityBytesOverride`, `--mempool-capacity-override`, `MempoolTimeoutSoft/Hard/Capacity` | mempool capacity and the per-tx validation timeouts (`Run.hs:411-414, 525`) | mempool (M7.8.3, M7.8.7) |
+| `PeerSharing` | the peer-sharing protocol's mode | peer sharing (M7.7.5) |
+| `TxSubmissionLogicVersion`, `TxSubmissionInitDelay` | tx-submission inbound logic and its start delay | tx-submission inbound (M7.7.6); the V2 logic is NEW |
+| `LedgerDB.Snapshots`, `QueryBatchSize` (and the legacy `SnapshotInterval`, `NumOfDiskSnapshots`) | LedgerDB snapshot policy and range-query batch size | LedgerDB (M7.6) |
+| `MaxConcurrencyBulkSync`, `MaxConcurrencyDeadline` | block-fetch concurrency | block-fetch decision (M7.7.10) |
+| `ChainSyncIdleTimeout`, `ProtocolIdleTimeout`, `TimeWaitTimeout`, `EgressPollInterval`, `ResponderCoreAffinityPolicy` | protocol and connection timeouts, mux fork policy | driver limits and diffusion wiring (M7.7.3, M7.7.12) |
+| `TargetNumberOf*`, `SyncTargetNumberOf*`, `MinBigLedgerPeersForTrustedState`, `AcceptedConnectionsLimit` | peer-selection governor and connection manager | none: NEW (NET-15), outside the repair |
+| `CheckpointsFile` | checkpoints enforced in chain selection | none: enforcement is out of scope (consensus entry above) |
 
-**Discovered during:** M7 kept-divergence review (2026-12-21)
+**Implications:** only the refused settings stop the node; the settings in the table are silently not acted on until their owner wires them, so a configuration that changes one of them from its default makes vibe-node behave differently from a Haskell node with the same file. Tracing settings are ignored by design. Every refusal is a feature still to build if the evaluator relies on it; `GenesisMode` is the one the official files use.
 
-### Node configuration — the official envelope config format
+**Status:** kept by decision; D1 requires the loud refusal.
 
-**Spec reference:** none. Haskell: `cardano-node/src/Cardano/Node/Configuration/CardanoConfigResolve.hs` (`classifyConfigurationFile` chooses the legacy flat format or the envelope format `{$schema, Version, Configuration}`); the 11.2.4 `configuration/cardano/mainnet-config.json` is an envelope, while `testnet-template-config.json` is flat.
+**Discovered during:** M7 kept-divergence review (2026-12-21); refusals implemented in M7.2.9.
+
+### Node configuration — the envelope format is resolved by a port of the cardano-config subset the node uses
+
+**Spec reference:** none. Haskell: `cardano-node/src/Cardano/Node/Configuration/CardanoConfigResolve.hs` (`classifyConfigurationFile`) and `CardanoConfigAdapter.hs` in cardano-node 11.2.4; the `cardano-config` package 2.2.3.0 (`Cardano.Configuration`, with `resolveConfiguration` and `defaultConfigChecks`; `Cardano.Configuration.CliArgs`; `Cardano.Configuration.File.*`; the `defaults/config.{relay,blockproducer}.json` role defaults), which is a dependency of the node but not one of our vendored submodules.
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** reads both formats.
+**Haskell does:** reads both dialects. A file with a top-level `Configuration` key is an envelope: cardano-config merges it over the relay or block-producer defaults, reads every genesis file and checks its hash while parsing, runs `defaultConfigChecks`, and the adapter turns the result into a `PartialNodeConfiguration` that goes through `makeNodeConfiguration`. Any other file is read by `POM`. Its own test `cardano-config-compare` checks that the 11.2.4 legacy and envelope mainnet files give the same `NodeConfiguration` except the LedgerDB snapshot policy and the Byron protocol-version fields.
 
-**Delta:** module 2.9 was planned for the flat format only.
+**Delta:** `vibe.cardano.node.cardano_config` ports the parts the node uses: classification, the format version (1 and 2; version 1 files are read as version 2 without cardano-config's migration step), role defaults, the deep merge, the hash-checked genesis reads, the CLI socket override, the refusal of node-only flags, the AcceptedConnections and genesis-hash checks of `defaultConfigChecks`, and the adapter. Not ported: the `HermodTracing` section (ignored), the configuration linter, and the version-1 migration. Our comparison test reproduces `cardano-config-compare` and finds the same three differing fields. Typed genesis decoding is left to the HFC module (3.7): today the genesis files are only hash-checked and read as JSON.
 
-**Implications:** the official preview, preprod and mainnet configurations would be rejected or misread, which hurts the Mithril-sync and preview criteria.
+**Implications:** the official 11.2.4 preview, preprod and mainnet files resolve to the same `NodeConfiguration` as in Haskell. A version-1 envelope that needs migration, or a field only the linter rejects, could still be read differently. `cardano-config` should be vendored at the commit cardano-node 11.2.4 pins (2.2.3.0) so the port can be checked line by line.
 
-**Status:** being replaced: D1 requires parsing the 11.2.4 envelope format too. Previously undocumented.
+**Status:** implemented in M7.2.9; the vendoring of `cardano-config` is open.
 
-**Discovered during:** M7 kept-divergence review (2026-12-21)
+**Discovered during:** M7 kept-divergence review (2026-12-21); implemented in M7.2.9.
+
+### Node configuration — Byron leader credentials are read, not decoded
+
+**Spec reference:** none. Haskell: `cardano-node/src/Cardano/Node/Protocol/Byron.hs:125-152` (`readLeaderCredentials`: reads the delegation certificate and the Byron signing key, and checks that the certificate delegates to that key).
+
+**Era:** Byron
+
+**Spec says:** nothing.
+
+**Haskell does:** builds `ByronLeaderCredentials` and can forge Byron (PBFT) blocks with them.
+
+**Delta:** `vibe.cardano.node.protocol.byron.read_leader_credentials` enforces the same pairing errors and reads both files, but does not decode them or check the delegation; vibe-node does not forge Byron blocks.
+
+**Implications:** none on any network past Byron; a cardano-testnet devnet that passes the Byron flags starts, and the files are reported as unused.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.2.9
+
+### Node configuration — the node-to-node listener binds one address family
+
+**Spec reference:** none. Haskell: `gatherConfiguredSockets` (`cardano-node/src/Cardano/Node/Configuration/Socket.hs:128-208`, called from `Cardano.Node.Run.handleSimpleNode`) uses each of `--host-addr` and `--host-ipv6-addr` that is given, and when neither is given resolves the wildcard address and listens on both the IPv4 and the IPv6 result.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** listens on IPv4 and IPv6.
+
+**Delta:** vibe-node listens on one address: `--host-addr`, else `--host-ipv6-addr`, else `0.0.0.0`. Port 0 (the default when `--port` is absent) asks the operating system for a port, as in Haskell.
+
+**Implications:** an IPv6-only peer cannot reach a vibe-node started without `--host-ipv6-addr`. The N2N diffusion wiring (M7.7.12) owns the listener.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.2.9
 
 ### Observability — stdlib logging and a home-made metrics endpoint instead of trace-dispatcher
 

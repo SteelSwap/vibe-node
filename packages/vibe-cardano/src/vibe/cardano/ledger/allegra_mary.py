@@ -42,7 +42,6 @@ from pycardano import (
 
 from vibe.cardano.ledger.shelley import (
     ShelleyProtocolParams,
-    ShelleyUTxO,
     _output_lovelace,
     shelley_min_fee,
 )
@@ -476,7 +475,7 @@ def validate_mary_value_preservation(
 
 def validate_allegra_utxo(
     tx_body: TransactionBody,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: ShelleyProtocolParams,
     current_slot: int,
     tx_size: int,
@@ -567,7 +566,7 @@ def validate_allegra_utxo(
 def validate_mary_tx(
     tx_body: TransactionBody,
     witness_set: object,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: MaryProtocolParams,
     current_slot: int,
     tx_size: int | None = None,

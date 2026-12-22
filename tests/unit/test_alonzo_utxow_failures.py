@@ -66,7 +66,6 @@ from vibe.cardano.ledger.alonzo_types import (
     Redeemer,
     RedeemerTag,
 )
-from vibe.cardano.ledger.shelley import ShelleyUTxO
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -118,14 +117,19 @@ def _make_simple_utxo(
     index: int = 0,
     value: int | Value = 10_000_000,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput, PaymentSigningKey, PaymentVerificationKey]:
+) -> tuple[
+    dict[TransactionInput, TransactionOutput],
+    TransactionInput,
+    PaymentSigningKey,
+    PaymentVerificationKey,
+]:
     """Create a simple UTxO set with one entry (VKey-locked)."""
     sk, vk = _make_key_pair(seed)
     addr = _make_address(vk)
     tx_id = _make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin, sk, vk
 
 
@@ -135,7 +139,7 @@ def _make_script_utxo(
     index: int = 0,
     value: int = 10_000_000,
     datum_hash: bytes | None = None,
-) -> tuple[ShelleyUTxO, TransactionInput]:
+) -> tuple[dict[TransactionInput, TransactionOutput], TransactionInput]:
     """Create a UTxO set with one entry locked by a script address."""
     addr = _make_script_address(script_hash)
     tx_id = _make_tx_id(tx_id_seed)
@@ -144,7 +148,7 @@ def _make_script_utxo(
         txout = TransactionOutput(addr, value, datum_hash=DatumHash(datum_hash))
     else:
         txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin
 
 
@@ -281,7 +285,7 @@ class TestNotAllowedSupplementalDatums:
         )
 
         # UTxO has no datum hashes, outputs have no datum hashes
-        utxo: ShelleyUTxO = {
+        utxo: dict[TransactionInput, TransactionOutput] = {
             TransactionInput(_make_tx_id(30), 0): TransactionOutput(addr, 10_000_000),
         }
 
@@ -313,7 +317,7 @@ class TestNotAllowedSupplementalDatums:
             fee=2_000_000,
         )
 
-        utxo: ShelleyUTxO = {
+        utxo: dict[TransactionInput, TransactionOutput] = {
             TransactionInput(_make_tx_id(31), 0): TransactionOutput(addr, 10_000_000),
         }
 
@@ -660,7 +664,10 @@ class TestMissingCollateralWitness:
         main_txin = TransactionInput(_make_tx_id(91), 0)
         main_txout = TransactionOutput(main_addr, 10_000_000)
 
-        utxo: ShelleyUTxO = {coll_txin: coll_txout, main_txin: main_txout}
+        utxo: dict[TransactionInput, TransactionOutput] = {
+            coll_txin: coll_txout,
+            main_txin: main_txout,
+        }
 
         tx_body = TransactionBody(
             inputs=[main_txin],

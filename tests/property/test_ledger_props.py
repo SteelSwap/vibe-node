@@ -44,7 +44,6 @@ from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 
 from vibe.cardano.ledger.shelley import (
     ShelleyProtocolParams,
-    ShelleyUTxO,
     ShelleyValidationError,
     _output_lovelace,
     apply_shelley_tx,
@@ -102,11 +101,11 @@ def _make_utxo_set(
     num_entries: int,
     value_per_entry: int,
     key_seed: int = 0,
-) -> tuple[ShelleyUTxO, PaymentSigningKey, PaymentVerificationKey]:
+) -> tuple[dict[TransactionInput, TransactionOutput], PaymentSigningKey, PaymentVerificationKey]:
     """Create a UTxO set with multiple entries owned by the same key."""
     sk, vk = _make_key_pair(key_seed)
     addr = _make_address(vk)
-    utxo_set: ShelleyUTxO = {}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {}
     for i in range(num_entries):
         txin = TransactionInput(_make_tx_id(i + 1000), 0)
         utxo_set[txin] = TransactionOutput(addr, value_per_entry)
@@ -207,7 +206,9 @@ class TestOutputsAppearInUtxo:
         input_value = total_output + fee
 
         txin = TransactionInput(_make_tx_id(seed), 0)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(addr, input_value)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, input_value)
+        }
 
         outputs = [TransactionOutput(addr, 2_000_000) for _ in range(num_outputs)]
 
@@ -302,7 +303,9 @@ class TestAdaPreservation:
         input_value = output_total + fee
 
         txin = TransactionInput(_make_tx_id(seed), 0)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(addr, input_value)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, input_value)
+        }
 
         # Total ADA before
         utxo_sum_before = sum(_output_lovelace(v) for v in utxo_set.values())

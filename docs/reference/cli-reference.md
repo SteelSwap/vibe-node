@@ -13,21 +13,125 @@ vibe-node [OPTIONS]
 | `--version`, `-v` | Show version and exit |
 | `--help` | Show help and exit |
 
-## vibe-node serve
+## Running the node: `run`
 
+The node is started exactly as `cardano-node run` (cardano-node 11.2.4) is started:
+the same flags, the same `config.json`, the same `topology.json`. A command line
+that works for a Haskell node works for vibe-node.
+
+```bash
+# The entry point (Docker images and devnets use this form)
+.venv/bin/python -m vibe.cardano.node run --config config.json --topology topology.json \
+    --database-path db --socket-path node.socket --host-addr 0.0.0.0 --port 3001
+
+# The same, through the vibe-node CLI
+vibe-node run --config config.json --topology topology.json --database-path db
+
+# The version, as `cardano-node version` / `cardano-node --version` print it
+.venv/bin/python -m vibe.cardano.node version
 ```
-vibe-node serve [OPTIONS]
-```
 
-Start the Cardano node.
+The command line is parsed in `vibe.cardano.node.parsers` (Haskell:
+`Cardano.Node.Parsers.nodeRunParser` over cardano-config's option parsers), the
+configuration resolved in `vibe.cardano.node.pom` and
+`vibe.cardano.node.cardano_config` (Haskell: `Cardano.Node.Configuration.POM`,
+`CardanoConfigResolve`, `CardanoConfigAdapter`).
 
-| Option | Default | Description |
-|--------|---------|-------------|
-| `--host` | `0.0.0.0` | Host to bind to |
-| `--port` | `3001` | Port to listen on |
+### Flags
 
-!!! note
-    Not yet implemented. The vibes are immaculate, but the node is still being built.
+Options may come in any order, as `--flag VALUE` or `--flag=VALUE`. Giving an
+option twice, two alternatives of one choice, or anything that is not an option
+is an error (exit status 1), as with optparse-applicative.
+
+| Flag | Default | Meaning | vibe-node |
+|------|---------|---------|-----------|
+| `--config FILEPATH` | `configuration/cardano/mainnet-config.json` | The node configuration, either dialect (below) | supported |
+| `--topology FILEPATH` | `configuration/cardano/mainnet-topology.json` | The peer topology | parsed; read by the topology module (M7.2.10), until then peers come from `VIBE_PEERS` |
+| `--database-path FILEPATH` | `mainnet/db/` (or the config's `DatabasePath`) | One directory for all databases | supported |
+| `--immutable-database-path FILEPATH` + `--volatile-database-path FILEPATH` | | Split database directories | refused |
+| `--validate-db` | off | Validate every on-disk block at startup | refused |
+| `--socket-path FILEPATH` | none | The node-to-client socket | supported |
+| `--host-addr IPV4` | all addresses | Node-to-node listening address | supported |
+| `--host-ipv6-addr IPV6` | all addresses | Node-to-node IPv6 listening address | supported (one address family at a time) |
+| `--port PORT` | `0` (an ephemeral port) | Node-to-node listening port; decimal, 0 to 65535 | supported |
+| `--shelley-kes-key FILEPATH` | | KES signing key (text envelope) | supported |
+| `--shelley-kes-agent-socket SOCKET_FILEPATH` | | Take the KES key from a KES agent | refused (no KES-agent client) |
+| `--shelley-vrf-key FILEPATH` | | VRF signing key | supported; as in Haskell (`checkVRFFilePermissions`), any "other" permission bit on the file refuses the start and a "group" bit prints a warning, so keep it at mode `0600` |
+| `--shelley-operational-certificate FILEPATH` | | Operational certificate | supported |
+| `--bulk-credentials-file FILEPATH` | | JSON list of `[opcert, vrf, kes]` envelopes | read; more than one credential is refused |
+| `--byron-delegation-certificate FILEPATH`, `--byron-signing-key FILEPATH` | | Byron (PBFT) credentials | read and checked as a pair, not used (no Byron forging) |
+| `--shelley-bls-key FILEPATH` | | BLS key | ignored, as cardano-node 11.2.4 ignores it (it only selects the block-producer defaults of an envelope configuration) |
+| `--start-as-non-producing-node` | off | Read the credentials but do not forge | supported |
+| `--tracer-socket-network-accept/-connect HOST:PORT`, `--tracer-socket-path-accept/-connect FILEPATH` | | Trace forwarding | refused |
+| `--shutdown-ipc FD`, `--shutdown-on-slot-synced SLOT`, `--shutdown-on-block-synced BLOCK` | | Shutdown triggers | refused |
+| `--grpc-enable`, `--grpc-socket-path`, `--grpc-listen-address`, `--grpc-listen-port`, `--grpc-tls-*` | | The gRPC server | parsed; enabling it is refused |
+| `--mempool-capacity-override BYTES`, `--no-mempool-capacity-override` | | Deprecated; set `MempoolCapacityBytesOverride` instead | legacy configuration only, as in Haskell, which also prints a deprecation warning; `BYTES` is read with Haskell's `Read` (hexadecimal and octal accepted, out-of-range values wrap) |
+| `--delegation-certificate`, `--signing-key`, `--non-producing-node` | | Deprecated aliases | legacy configuration only, as in Haskell |
+
+"Refused" means the node prints why and exits with status 1 before opening a
+socket, instead of running without the requested behaviour. The full list is
+the gap entry *Node configuration: Haskell settings vibe-node refuses at
+startup*, which also lists the settings that are parsed and checked but not yet
+acted on, with the module that will wire each.
+
+### `config.json`: two dialects
+
+As cardano-node 11.2.4 does, vibe-node reads two dialects and tells them apart by
+the top-level `Configuration` key:
+
+- **Envelope** (`{"$schema", "Version", "MinNodeVersion", "Configuration": {...}}`,
+  the format of the official 11.2.x files): sections `Protocol`, `Storage`,
+  `Network`, `LocalConnections`, `Mempool`, `Consensus`, `Testing`, laid over the
+  relay or block-producer defaults (any credential flag selects the latter).
+  Every genesis file must come with its hash, and every file is read and checked
+  while the configuration is parsed. The deprecated flags above are an error with
+  an envelope, as in Haskell.
+- **Legacy** (flat keys such as `ShelleyGenesisFile`, `TargetNumberOfRootPeers`,
+  `LastKnownBlockVersion-Major`): defaults, then the file, then the command line.
+  The file's paths are relative to the file's directory. The genesis hashes are
+  checked when the protocol is instantiated.
+
+Checks done exactly as in Haskell include: the three `MempoolTimeout*` keys are
+all set or all unset (all unset gives soft 1 s, hard 1.5 s, capacity 5 s); the
+peer-selection targets must satisfy `sanePeerSelectionTargets`;
+`ExperimentalHardForksEnabled` gates the Dijkstra genesis and the
+`TestDijkstraHardForkAt*` keys; `CheckpointsFile` is read and checked against
+`CheckpointsFileHash` (vibe-node does not enforce the checkpoints).
+`RequiresNetworkMagic`, the `Test<Era>HardForkAtEpoch`/`AtVersion` keys, the
+mempool, LedgerDB and network settings are parsed and checked but not yet acted
+on; the gap entry names the module that wires each.
+
+`ConsensusMode: GenesisMode` parses (the official mainnet and preview files use
+it) and is then refused: vibe-node implements Praos mode only. Use a copy of the
+file with `"ConsensusMode": "PraosMode"` and without `LowLevelGenesisOptions`
+(valid only in Genesis mode); nothing else changes, so every hash still holds.
+The preview compose file's `genesis-init` service makes that copy with `jq`.
+
+### Genesis hashes
+
+| File | Hash checked |
+|------|--------------|
+| Byron genesis | blake2b-256 of the canonical-JSON rendering (keys sorted, no whitespace), parsed with canonical-json's own grammar: bytes read as Latin-1, only `\"` and `\\` escapes, integers of at most 15 digits, duplicate keys kept |
+| Shelley, Alonzo, Conway, Dijkstra genesis | blake2b-256 of the file bytes |
+| Checkpoints file | blake2b-256 of the file bytes |
+
+A mismatch stops the node with `Wrong genesis file: the actual hash is …, but the
+expected genesis hash given in the node configuration file is …`. The initial
+Praos nonce is the Shelley genesis hash. The network magic and the system start
+are the Byron genesis's `protocolConsts.protocolMagic` and `startTime`: the
+hard-fork combinator takes both from its first era.
+
+### Environment variables
+
+Configuration does not come from the environment. These variables are still
+read, each by the module that owns it, until that module replaces it:
+
+| Variable | Read by | Until |
+|----------|---------|-------|
+| `VIBE_PEERS` | the entry point (outbound peers, `host:port,...`) | M7.2.10 reads `--topology` |
+| `VIBE_MITHRIL_SNAPSHOT_PATH` | the entry point (Mithril bootstrap) | its owner's rework |
+| `VIBE_USE_LEGACY_PRAOS_ORACLE`, `VIBE_LEDGER_ORACLE_CONFIG`, `VIBE_STRICT_SYNC`, `VIBE_ERROR_LOG` | run loop and sync | their owners' rework |
+| `VIBE_METRICS_PORT`, `VIBE_LOG_FORMAT` | metrics and logging | |
 
 ---
 

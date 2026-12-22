@@ -10,9 +10,13 @@ The field order of every record is the Haskell constructor order. The CBOR field
 order is the same except for ``LedgerState``, which encodes the cert state first
 (Types.hs:506-509); m7.4.4/m7.4.19 own the codecs.
 
-The maps inside these records may be any immutable ``Mapping``. m7.4.4 chooses the
-persistent structure (rework brief ledger-rules §9 R3), because LedgerDB keeps
-k = 2160 states and no rule may copy a whole map per block.
+The in-memory ``NewEpochState`` holds no UTxO: ``utxos_utxo`` is ``EMPTY_UTXO`` and the
+UTxO is the LedgerDB table (decision A2, as Haskell's LedgerDB V2 holds
+``l blk EmptyMK`` plus a tables handle; ``consensus.ledger.tables``). The large
+credential-keyed maps (accounts, instant stake, DReps) are ``StateMap``s
+(``ledger.core.state.state_map``), in memory or in the SQLite store of decision A3
+(VNODE-18, ``ledger.state_store``), which also holds the pools' and DReps' delegator
+sets; the small maps are plain mappings.
 
 Haskell: Cardano.Ledger.Shelley.LedgerState.Types, re-exported by
 Cardano.Ledger.Shelley.LedgerState
@@ -24,6 +28,7 @@ Forward references (not on ``main`` yet; named in annotations only, never import
 ``PulsingRewUpdate`` (m7.4.15, ``Cardano.Ledger.Shelley.LedgerState.PulsingReward``);
 ``ConwayInstantStake`` (m7.4.4, ``ledger.eras.conway.state.stake``);
 ``ConwayCertState`` (m7.4.4, ``ledger.eras.conway.state.cert_state``).
+``UTxOTables`` (m7.4.4, ``consensus.ledger.tables``; not a contract module).
 """
 
 # ruff: noqa: F821
@@ -115,13 +120,21 @@ class NewEpochState:
     stashed_avvm_addresses: None
 
 
-def encode_new_epoch_state(nes: NewEpochState) -> bytes:
+def encode_new_epoch_state(nes: NewEpochState, tables: UTxOTables | None = None) -> bytes:
     """``EncCBOR (NewEpochState era)`` for Conway (the inner ledger state of a snapshot).
+
+    With the LedgerDB ``tables``, the UTxO field is written from them (the stowed
+    state's bytes); without, the state's own UTxO, empty in memory.
 
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types, ``EncCBOR (NewEpochState era)``
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:388-405).
     """
-    raise NotImplementedError("m7.4.19-nes-mithril-decode")
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import (
+        encode_new_epoch_state as impl,
+    )
+
+    return impl(nes, CONWAY, tables)
 
 
 def decode_new_epoch_state(data: bytes) -> NewEpochState:
@@ -130,10 +143,18 @@ def decode_new_epoch_state(data: bytes) -> NewEpochState:
     Plan §2.3 #14: m7.6.4 owns the snapshot container, m7.3.14 the HFC telescope and
     ``ExtLedgerState`` envelope; this decodes only the ``NewEpochState`` inside.
 
+    The result holds whatever UTxO the bytes hold (Haskell's ``DecCBOR``); call
+    ``consensus.ledger.tables.unstow_ledger_tables`` to move it into a table.
+
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types, ``DecCBOR (NewEpochState era)``
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:407-425).
     """
-    raise NotImplementedError("m7.4.19-nes-mithril-decode")
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import (
+        decode_new_epoch_state as impl,
+    )
+
+    return impl(data, CONWAY)
 
 
 def total_obligation(cert_state: ConwayCertState, gov_state: ConwayGovState) -> Coin:
@@ -142,7 +163,9 @@ def total_obligation(cert_state: ConwayCertState, gov_state: ConwayGovState) -> 
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types.totalObligation
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:678-679).
     """
-    raise NotImplementedError("m7.4.4-ledger-state")
+    from vibe.cardano.ledger.core.state.cert_state import sum_obligation
+
+    return sum_obligation(all_obligations(cert_state, gov_state))
 
 
 def all_obligations(cert_state: ConwayCertState, gov_state: ConwayGovState) -> Obligations:
@@ -151,7 +174,17 @@ def all_obligations(cert_state: ConwayCertState, gov_state: ConwayGovState) -> O
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types.allObligations
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:674-676).
     """
-    raise NotImplementedError("m7.4.4-ledger-state")
+    from vibe.cardano.ledger.core.coin import Coin
+    from vibe.cardano.ledger.core.state.cert_state import Obligations
+
+    c = cert_state.obligation_cert_state()
+    g = gov_state.obligation_gov_state()
+    return Obligations(
+        Coin(c.obl_stake.un_coin + g.obl_stake.un_coin),
+        Coin(c.obl_pool.un_coin + g.obl_pool.un_coin),
+        Coin(c.obl_drep.un_coin + g.obl_drep.un_coin),
+        Coin(c.obl_proposal.un_coin + g.obl_proposal.un_coin),
+    )
 
 
 def pot_equals_obligation(cert_state: ConwayCertState, utxo_state: UTxOState) -> bool:
@@ -160,4 +193,4 @@ def pot_equals_obligation(cert_state: ConwayCertState, utxo_state: UTxOState) ->
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types.potEqualsObligation
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:664-671).
     """
-    raise NotImplementedError("m7.4.4-ledger-state")
+    return total_obligation(cert_state, utxo_state.utxos_gov_state) == utxo_state.utxos_deposited

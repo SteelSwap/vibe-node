@@ -1,0 +1,122 @@
+"""A synthetic block for the ImmutableDB tests that do not need Cardano
+blocks: the model test and the cache tests.
+
+Port of the parts of ``Test.Ouroboros.Storage.TestBlock`` (vendor/
+ouroboros-consensus/ouroboros-consensus/test/storage-test/Test/Ouroboros/
+Storage/TestBlock.hs) the ImmutableDB uses: a header with slot, block number,
+hash and EBB flag, a body, a disk encoding with the header at a fixed offset,
+a two-byte nested-context prefix and an integrity check (``testBlockIsValid``).
+
+Disk layout (all big-endian)::
+
+    b"TB" | ebb_epoch_plus_one:Q | slot:Q | block_no:Q | hash:32 | valid:B   <- header
+          | body_len:H | body
+"""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+from dataclasses import dataclass
+
+from vibe.cardano.binary.decoding import DecoderErrorCustom, DecoderErrorLeftover
+from vibe.cardano.network.block import HeaderFields
+from vibe.cardano.storage.immutable_db.api import BinaryBlockInfo
+
+MAGIC = b"TB"
+_HEADER = struct.Struct(">QQQ32sB")
+HEADER_OFFSET = len(MAGIC)
+HEADER_SIZE = _HEADER.size
+_BODY_LEN = struct.Struct(">H")
+
+
+@dataclass(frozen=True, slots=True)
+class SynHeader:
+    slot: int
+    block_no: int
+    hash: bytes
+    ebb_epoch: int | None
+    valid: bool = True
+
+    def get_header_fields(self) -> HeaderFields:
+        return HeaderFields(self.slot, self.block_no, self.hash)
+
+    def header_is_ebb(self) -> int | None:
+        return self.ebb_epoch
+
+
+@dataclass(frozen=True, slots=True)
+class SynBlock:
+    header: SynHeader
+    body: bytes = b""
+
+    def get_header(self) -> SynHeader:
+        return self.header
+
+    def get_header_fields(self) -> HeaderFields:
+        return self.header.get_header_fields()
+
+
+def mk_block(
+    slot: int, block_no: int, *, ebb_epoch: int | None = None, body: bytes = b"", salt: int = 0
+) -> SynBlock:
+    """A block whose hash is derived from its fields (and ``salt``, to make
+    distinct blocks with the same fields).
+    """
+    h = hashlib.blake2b(
+        struct.pack(">QQqQ", slot, block_no, -1 if ebb_epoch is None else ebb_epoch, salt) + body,
+        digest_size=32,
+    ).digest()
+    return SynBlock(SynHeader(slot, block_no, h, ebb_epoch), body)
+
+
+def encode_header(h: SynHeader) -> bytes:
+    epoch = 0 if h.ebb_epoch is None else h.ebb_epoch + 1
+    return _HEADER.pack(epoch, h.slot, h.block_no, h.hash, 1 if h.valid else 0)
+
+
+def decode_header(raw: bytes) -> SynHeader:
+    if len(raw) < HEADER_SIZE:
+        raise DecoderErrorCustom("SynHeader", "short header")
+    if len(raw) > HEADER_SIZE:
+        raise DecoderErrorLeftover("SynHeader", raw[HEADER_SIZE:])
+    epoch, slot, block_no, h, valid = _HEADER.unpack(raw)
+    return SynHeader(slot, block_no, h, None if epoch == 0 else epoch - 1, valid == 1)
+
+
+class SynCodec:
+    """An :class:`~vibe.cardano.storage.immutable_db.impl.ImmutableDbCodec`
+    of :class:`SynBlock`.
+    """
+
+    def encode_disk(self, blk: SynBlock) -> bytes:
+        return MAGIC + encode_header(blk.header) + _BODY_LEN.pack(len(blk.body)) + blk.body
+
+    def get_binary_block_info(self, blk: SynBlock) -> BinaryBlockInfo:
+        return BinaryBlockInfo(HEADER_OFFSET, HEADER_SIZE)
+
+    def decode_disk(self, raw: bytes) -> SynBlock:
+        if raw[:2] != MAGIC:
+            raise DecoderErrorCustom("SynBlock", "bad magic")
+        header = decode_header(raw[2 : 2 + HEADER_SIZE])
+        at = 2 + HEADER_SIZE
+        (n,) = _BODY_LEN.unpack_from(raw, at)
+        at += _BODY_LEN.size
+        body = raw[at : at + n]
+        if len(raw) > at + n:
+            raise DecoderErrorLeftover("SynBlock", raw[at + n :])
+        return SynBlock(header, body)
+
+    def reconstruct_prefix_len(self) -> int:
+        return 2
+
+    def reconstruct_nested_ctxt(self, prefix: bytes, block_size: int) -> tuple[bytes, int]:
+        return prefix, block_size
+
+    def decode_disk_dep(self, ctxt: object, raw_header: bytes) -> SynHeader:
+        return decode_header(raw_header)
+
+
+def is_valid(blk: SynBlock) -> bool:
+    """``testBlockIsValid``: the flag in the header."""
+    return blk.header.valid

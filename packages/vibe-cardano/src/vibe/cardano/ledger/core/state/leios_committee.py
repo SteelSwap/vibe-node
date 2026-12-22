@@ -40,7 +40,7 @@ class LeiosSeat:
 
     A seated committee keeps only the verification key: ``mkLeiosCommittee`` checks
     the proof of possession when seating and drops it (a key whose proof fails is
-    seated keyless). Encoded as ``[weight, vkey / null]``.
+    seated keyless). Encoded as ``[weight, [] / [vkey]]`` (``StrictMaybe``).
 
     Haskell: Cardano.Crypto.Leios.LeiosSeat
     (vendor/cardano-base-leios/cardano-crypto-leios/src/Cardano/Crypto/Leios.hs:133-138, ``mkLeiosCommittee``

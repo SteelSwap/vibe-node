@@ -54,7 +54,6 @@ from vibe.cardano.ledger.babbage_types import (
     DatumOptionTag,
     ReferenceScript,
 )
-from vibe.cardano.ledger.shelley import ShelleyUTxO
 
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
@@ -118,14 +117,19 @@ def make_simple_utxo(
     index: int = 0,
     value: int | Value = 10_000_000,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput, PaymentSigningKey, PaymentVerificationKey]:
+) -> tuple[
+    dict[TransactionInput, TransactionOutput],
+    TransactionInput,
+    PaymentSigningKey,
+    PaymentVerificationKey,
+]:
     """Create a simple UTxO set with one entry."""
     sk, vk = make_key_pair(seed)
     addr = make_address(vk)
     tx_id = make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin, sk, vk
 
 
@@ -240,7 +244,9 @@ class TestCollateralReturn:
         addr = make_address(vk)
 
         txin = TransactionInput(make_tx_id(100), 0)
-        utxo: ShelleyUTxO = {txin: TransactionOutput(addr, 5_000_000)}
+        utxo: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 5_000_000)
+        }
 
         return_out = TransactionOutput(addr, 2_000_000)
         # total = 5M - 2M = 3M
@@ -253,7 +259,9 @@ class TestCollateralReturn:
         addr = make_address(vk)
 
         txin = TransactionInput(make_tx_id(100), 0)
-        utxo: ShelleyUTxO = {txin: TransactionOutput(addr, 5_000_000)}
+        utxo: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 5_000_000)
+        }
 
         return_out = TransactionOutput(addr, 2_000_000)
         # total should be 3M but we claim 4M
@@ -267,7 +275,9 @@ class TestCollateralReturn:
         addr = make_address(vk)
 
         txin = TransactionInput(make_tx_id(100), 0)
-        utxo: ShelleyUTxO = {txin: TransactionOutput(addr, 5_000_000)}
+        utxo: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 5_000_000)
+        }
 
         # Correct: total = 5M, no return
         errors = _validate_collateral_return([txin], utxo, None, 5_000_000)
@@ -279,7 +289,9 @@ class TestCollateralReturn:
         addr = make_address(vk)
 
         txin = TransactionInput(make_tx_id(100), 0)
-        utxo: ShelleyUTxO = {txin: TransactionOutput(addr, 5_000_000)}
+        utxo: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 5_000_000)
+        }
 
         errors = _validate_collateral_return([txin], utxo, None, 3_000_000)
         assert len(errors) == 1

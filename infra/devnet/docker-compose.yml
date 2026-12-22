@@ -70,9 +70,9 @@ services:
     environment:
       POOL: "2"
 
-  # Pool 3: vibe-node, from the same configuration and topology. It joins
-  # once the runtime's Haskell-style `run` CLI lands (m7.2.9); until then
-  # devnets run the two Haskell nodes only.
+  # Pool 3: vibe-node, with the same `run` flags, configuration and pool keys
+  # as the Haskell nodes. VIBE_PEERS supplies its outbound peers until m7.2.10
+  # reads them from topology.json.
   vibe-node:
     profiles: [vibe]
     build:
@@ -83,6 +83,8 @@ services:
     depends_on:
       devnet-init:
         condition: service_completed_successfully
+    environment:
+      VIBE_PEERS: haskell-node-1:3001,haskell-node-2:3001
     volumes:
       - env:/env:ro
       - node3:/data
@@ -124,10 +126,10 @@ services:
   # The LIVE-7 shape, for scripts/memsoak.sh only: vibe-node started the way the
   # old images started it, `uv run python -m vibe.cardano.node`, so the
   # container's main process is the uv wrapper and the node is its python
-  # child. It uses the legacy environment-variable configuration and follows
-  # haskell-node-1 as a relay (no keys). It proves that the memory sampler
-  # (vibe.tools.oracle.memsampler) measures the python child, until vibe-node
-  # joins as pool 3 (m7.2.9); then memsoak.sh samples the vibe-node service.
+  # child. It runs as a relay (no keys) with the `run` flags, following
+  # haskell-node-1 through VIBE_PEERS until m7.2.10 reads topology.json. It
+  # proves that the memory sampler (vibe.tools.oracle.memsampler) measures the
+  # python child; memsoak.sh STANDIN=1 depends on its name and argv.
   vibe-uv-standin:
     profiles: [standin]
     build:
@@ -140,14 +142,20 @@ services:
       devnet-init:
         condition: service_completed_successfully
     entrypoint: ["uv", "run", "--frozen", "--no-sync", "python", "-m", "vibe.cardano.node"]
+    command:
+      - run
+      - --config
+      - /env/configuration.yaml
+      - --topology
+      - /env/node-data/node3/topology.json
+      - --database-path
+      - /data/db
     environment:
       VIBE_PEERS: haskell-node-1:3001
-      VIBE_NETWORK_MAGIC: ${DEVNET_MAGIC:-42}
-      VIBE_GENESIS_DIR: /env
-      VIBE_DATA_DIR: /data/db
+    # Its own volume: with both profiles up it must not share pool 3's DB.
     volumes:
       - env:/env:ro
-      - node3:/data
+      - standin:/data
 
   # One-shot helpers (python3 + the toolbox binaries) on the devnet network.
   probe:
@@ -163,3 +171,4 @@ volumes:
   node1:
   node2:
   node3:
+  standin:

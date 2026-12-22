@@ -4,7 +4,7 @@ Mirrors ``Ouroboros.Consensus.Storage.VolatileDB.API``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/
 Ouroboros/Consensus/Storage/VolatileDB/API.hs, cited below as ``API.hs``).
 The implementation (``blocks-N.dat`` files, synchronous writes, garbage
-collection) fills in M7.2.5 under ``vibe.cardano.storage.volatile_db``.
+collection) is :mod:`vibe.cardano.storage.volatile_db.impl`.
 
 Python shape, as for the ImmutableDB (``docs/specs/gaps/storage.md``): the
 ``m`` actions are synchronous, thread-safe methods; an ``STM m (a -> b)``
@@ -198,18 +198,28 @@ def with_db[Blk](open_db: Callable[[], VolatileDB[Blk]]) -> Iterator[VolatileDB[
 
     Haskell: ``withDB`` (API.hs:227-234).
     """
-    raise NotImplementedError("M7.2.5 implements with_db")
-    yield  # pragma: no cover
+    db = open_db()
+    try:
+        yield db
+    finally:
+        db.close_db()
 
 
 def get_is_member[Blk](db: VolatileDB[Blk]) -> Callable[[bytes], bool]:
     """Haskell: ``getIsMember`` (API.hs:236-240)."""
-    raise NotImplementedError("M7.2.5 implements get_is_member")
+    info = db.get_block_info()
+    return lambda h: info(h) is not None
 
 
 def get_predecessor[Blk](db: VolatileDB[Blk]) -> Callable[[bytes], ChainHash | None]:
     """Haskell: ``getPredecessor`` (API.hs:242-246)."""
-    raise NotImplementedError("M7.2.5 implements get_predecessor")
+    info = db.get_block_info()
+
+    def predecessor(h: bytes) -> ChainHash | None:
+        bi = info(h)
+        return None if bi is None else bi.prev_hash
+
+    return predecessor
 
 
 def get_known_block_component[Blk](
@@ -217,6 +227,9 @@ def get_known_block_component[Blk](
 ) -> Any:
     """Like ``get_block_component`` but raises :class:`MissingBlockError`.
 
-    Haskell: ``getKnownBlockComponent`` (API.hs:248-260).
+    Haskell: ``getKnownBlockComponent`` and ``mustExist`` (API.hs:248-270).
     """
-    raise NotImplementedError("M7.2.5 implements get_known_block_component")
+    found = db.get_block_component(component, hash)
+    if found is None:
+        raise MissingBlockError(hash)
+    return found

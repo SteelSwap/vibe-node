@@ -1,0 +1,230 @@
+"""``python -m vibe.cardano.node run``: startup refuses bad input and builds the runtime config."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from vibe.cardano.node import __main__ as entry
+from vibe.cardano.node.config import NodeConfig
+
+ROOT = Path(__file__).resolve().parents[4]
+DEVNET_ENV = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env"
+MAINNET = ROOT / "vendor/cardano-node/configuration/cardano/mainnet-config.json"
+
+
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> list[NodeConfig]:
+    """Capture the NodeConfig run_node would receive instead of starting the node."""
+    calls: list[NodeConfig] = []
+    import vibe.cardano.node.run as run_module
+
+    monkeypatch.setattr(run_module, "run_node", calls.append)
+    monkeypatch.delenv("VIBE_PEERS", raising=False)
+    monkeypatch.delenv("VIBE_MITHRIL_SNAPSHOT_PATH", raising=False)
+    return calls
+
+
+def test_devnet_relay_starts(started: list[NodeConfig], tmp_path: Path) -> None:
+    if not (DEVNET_ENV / "configuration.yaml").exists():
+        pytest.skip("devnet vectors not present")
+    status = entry.main(
+        [
+            "run",
+            "--config",
+            str(DEVNET_ENV / "configuration.yaml"),
+            "--database-path",
+            str(tmp_path / "db"),
+            "--socket-path",
+            str(tmp_path / "node.socket"),
+            "--host-addr",
+            "127.0.0.1",
+            "--port",
+            "3001",
+        ]
+    )
+    assert status == 0
+    (config,) = started
+    sg = json.loads((DEVNET_ENV / "shelley-genesis.json").read_text())
+    assert config.network_magic == sg["networkMagic"]
+    assert config.epoch_length == sg["epochLength"]
+    assert (config.host, config.port) == ("127.0.0.1", 3001)
+    assert config.socket_path == str(tmp_path / "node.socket")
+    assert config.db_path == tmp_path / "db"
+    assert config.pool_keys is None
+    import hashlib
+
+    assert (
+        config.shelley_genesis_hash
+        == hashlib.blake2b(
+            (DEVNET_ENV / "shelley-genesis.json").read_bytes(), digest_size=32
+        ).digest()
+    )
+
+
+def test_genesis_mode_exits_1(started: list[NodeConfig], capsys: pytest.CaptureFixture) -> None:
+    if not MAINNET.exists():
+        pytest.skip("vendor/cardano-node submodule not checked out")
+    assert entry.main(["run", "--config", str(MAINNET)]) == 1
+    assert "GenesisMode" in capsys.readouterr().err
+    assert started == []
+
+
+def test_tampered_genesis_exits_1(
+    started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    if not (DEVNET_ENV / "configuration.yaml").exists():
+        pytest.skip("devnet vectors not present")
+    for f in DEVNET_ENV.iterdir():
+        shutil.copy(f, tmp_path / f.name)
+    sg = tmp_path / "shelley-genesis.json"
+    sg.write_bytes(sg.read_bytes() + b" ")
+    assert entry.main(["run", "--config", str(tmp_path / "configuration.yaml")]) == 1
+    assert "Wrong genesis file" in capsys.readouterr().err
+    assert started == []
+
+
+def test_bad_command_lines(started: list[NodeConfig], capsys: pytest.CaptureFixture) -> None:
+    assert entry.main([]) == 1
+    assert entry.main(["--port", "1"]) == 1
+    assert entry.main(["run", "--port", "x"]) == 1
+    assert "PORT must be a decimal number" in capsys.readouterr().err
+    assert entry.main(["run", "--help"]) == 0
+    assert started == []
+
+
+def test_partial_credentials_exit_1(
+    started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    if not (DEVNET_ENV / "configuration.yaml").exists():
+        pytest.skip("devnet vectors not present")
+    vrf = tmp_path / "vrf.skey"
+    vrf.write_text("{}")
+    vrf.chmod(0o600)
+    status = entry.main(
+        ["run", "--config", str(DEVNET_ENV / "configuration.yaml"), "--shelley-vrf-key", str(vrf)]
+    )
+    assert status == 1
+    assert "--shelley-operational-certificate must also be specified" in capsys.readouterr().err
+    assert started == []
+
+
+# --- checkVRFFilePermissions (Run.hs:880-901) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("mode", "refused", "warned"),
+    [(0o644, True, False), (0o604, True, False), (0o640, False, True), (0o600, False, False)],
+)
+def test_vrf_file_permissions(
+    tmp_path: Path, capsys: pytest.CaptureFixture, mode: int, refused: bool, warned: bool
+) -> None:
+    vrf = tmp_path / "vrf.skey"
+    vrf.write_text("{}")
+    vrf.chmod(mode)
+    if refused:
+        with pytest.raises(entry.VRFPrivateKeyFilePermissionError) as exc:
+            entry.check_vrf_file_permissions(str(vrf))
+        assert str(exc.value) == (
+            f'VRF private key file at: {vrf} has "other" file permissions. '
+            'Please remove all "other" file permissions.'
+        )
+    else:
+        entry.check_vrf_file_permissions(str(vrf))
+    out = capsys.readouterr().out
+    assert (out.startswith(f'WARNING: VRF private key file at: {vrf} has "group"')) is warned
+    assert bool(out) is warned
+
+
+def test_world_readable_vrf_key_exits_1_before_anything_is_read(
+    started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """RunNode checks the VRF key right after resolving the configuration, before
+    the genesis files and the other credentials (Run.hs:200-215).
+    """
+    if not (DEVNET_ENV / "configuration.yaml").exists():
+        pytest.skip("devnet vectors not present")
+    vrf = tmp_path / "vrf.skey"
+    vrf.write_text("not even an envelope")
+    vrf.chmod(0o644)
+    argv = ["run", "--config", str(DEVNET_ENV / "configuration.yaml"), "--shelley-vrf-key"]
+    assert entry.main([*argv, str(vrf)]) == 1
+    assert 'has "other" file permissions' in capsys.readouterr().err
+    # A missing key file is the getFileStatus I/O error, also before the credentials.
+    assert entry.main([*argv, str(tmp_path / "missing.skey")]) == 1
+    assert "missing.skey" in capsys.readouterr().err
+    assert started == []
+
+
+def test_network_magic_and_system_start_come_from_byron(
+    started: list[NodeConfig], tmp_path: Path
+) -> None:
+    """The HFC takes both from its first era (getSameConfigValue; the cross-era
+    equality assertion is compiled out of release builds).
+    """
+    if not (DEVNET_ENV / "configuration.yaml").exists():
+        pytest.skip("devnet vectors not present")
+    for f in DEVNET_ENV.iterdir():
+        shutil.copy(f, tmp_path / f.name)
+    sg_path = tmp_path / "shelley-genesis.json"
+    sg = json.loads(sg_path.read_text())
+    sg["networkMagic"] += 1
+    sg["systemStart"] = "2000-01-01T00:00:00Z"
+    import hashlib
+
+    old_hash = hashlib.blake2b(sg_path.read_bytes(), digest_size=32).hexdigest()
+    sg_path.write_text(json.dumps(sg))
+    new_hash = hashlib.blake2b(sg_path.read_bytes(), digest_size=32).hexdigest()
+    cfg_path = tmp_path / "configuration.yaml"
+    cfg_path.write_text(cfg_path.read_text().replace(old_hash, new_hash))
+    assert entry.main(["run", "--config", str(cfg_path)]) == 0
+    (config,) = started
+    bg = json.loads((tmp_path / "byron-genesis.json").read_text())
+    from datetime import UTC, datetime
+
+    assert config.network_magic == bg["protocolConsts"]["protocolMagic"] != sg["networkMagic"]
+    assert config.system_start == datetime.fromtimestamp(bg["startTime"], tz=UTC)
+
+
+def test_version(capsys: pytest.CaptureFixture) -> None:
+    """``version`` and ``--version`` (cardano-node.hs:91-120) exit 0."""
+    for argv in (["version"], ["--version"]):
+        assert entry.main(argv) == 0
+        assert capsys.readouterr().out.startswith("vibe-node ")
+    assert entry.main(["version", "extra"]) == 1
+
+
+def test_mempool_override_flag_warns(
+    started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """cardano-node.hs:54 (warnIfSet) warns on stderr before runNode; the
+    envelope resolution then refuses the node-only flag (Resolve.hs:333-346).
+    """
+    if not (DEVNET_ENV / "configuration.yaml").exists():
+        pytest.skip("devnet vectors not present")
+    argv = ["run", "--config", str(DEVNET_ENV / "configuration.yaml")]
+    argv += ["--database-path", str(tmp_path / "db")]
+    assert entry.main([*argv, "--no-mempool-capacity-override"]) == 1
+    err = capsys.readouterr().err
+    warning = err.index("WARNING: Option --mempool-capacity-override was set via CLI flags")
+    assert warning < err.index("Invalid option `--no-mempool-capacity-override'")
+    assert entry.main(argv) == 0
+    assert "WARNING" not in capsys.readouterr().err
+
+
+def test_vibe_node_run_alias_passes_help_and_flags_through() -> None:
+    """``vibe-node run`` (src/vibe_node/cli.py) hands every argument, ``--help``
+    included, to this entry point rather than to Typer.
+    """
+    cli = pytest.importorskip("vibe_node.cli")
+    from typer.testing import CliRunner
+
+    result = CliRunner().invoke(cli.app, ["run", "--help"])
+    assert result.exit_code == 0
+    assert result.output.startswith("Usage: python -m vibe.cardano.node run")
+    result = CliRunner().invoke(cli.app, ["run", "--port", "x"])
+    assert result.exit_code == 1
+    assert "PORT must be a decimal number, but was: x" in result.output
