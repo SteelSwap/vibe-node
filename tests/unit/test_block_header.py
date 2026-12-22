@@ -9,13 +9,12 @@ import hashlib
 import cbor2
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
 from vibe.cardano.serialization.block import (
-    Era,
     ProtocolVersion,
     block_hash,
     decode_block_header,
     decode_block_header_raw,
-    detect_era,
 )
 
 # ---------------------------------------------------------------------------
@@ -120,47 +119,6 @@ def _wrap_block(era_tag: int, header_body: list) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# test_detect_era -- known CBOR bytes with era tags 0-7
-# ---------------------------------------------------------------------------
-
-
-class TestDetectEra:
-    """Test era detection from CBOR tags."""
-
-    @pytest.mark.parametrize(
-        "tag,expected_era",
-        [
-            (0, Era.BYRON_MAIN),
-            (1, Era.BYRON_EBB),
-            (2, Era.SHELLEY),
-            (3, Era.ALLEGRA),
-            (4, Era.MARY),
-            (5, Era.ALONZO),
-            (6, Era.BABBAGE),
-            (7, Era.CONWAY),
-        ],
-    )
-    def test_detect_known_eras(self, tag: int, expected_era: Era):
-        """Each tag 0-7 maps to the correct Era enum."""
-        # Manually construct tagged CBOR: tag byte + empty array
-        tagged = _encode_tagged_block(tag, [])
-        assert detect_era(tagged) == expected_era
-
-    def test_detect_unknown_tag(self):
-        """Tags outside 0-7 raise ValueError."""
-        # Tag 15 = 0xCF followed by empty array
-        tagged = bytes([0xCF]) + cbor2.dumps([])
-        with pytest.raises(ValueError, match="Unknown era tag"):
-            detect_era(tagged)
-
-    def test_detect_untagged_raises(self):
-        """Untagged CBOR raises ValueError (not major type 6)."""
-        untagged = cbor2.dumps([1, 2, 3])
-        with pytest.raises(ValueError, match="Expected CBOR tag"):
-            detect_era(untagged)
-
-
-# ---------------------------------------------------------------------------
 # test_decode_shelley_header -- decode a Shelley-format block header
 # ---------------------------------------------------------------------------
 
@@ -170,7 +128,7 @@ class TestDecodeShelleyHeader:
 
     @pytest.fixture
     def shelley_block_cbor(self) -> bytes:
-        return _wrap_block(Era.SHELLEY, _make_shelley_header_body())
+        return _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), _make_shelley_header_body())
 
     def test_decode_fields(self, shelley_block_cbor: bytes):
         """All header fields are correctly extracted."""
@@ -182,7 +140,7 @@ class TestDecodeShelleyHeader:
         assert hdr.issuer_vkey == VKEY32
         assert hdr.block_body_size == 512
         assert hdr.block_body_hash == HASH32
-        assert hdr.era == Era.SHELLEY
+        assert hdr.era == CardanoEra.SHELLEY
 
     def test_decode_operational_cert(self, shelley_block_cbor: bytes):
         """Operational certificate fields are decoded."""
@@ -211,7 +169,7 @@ class TestDecodeShelleyHeader:
         """A null prev_hash (genesis block) decodes as None."""
         body = _make_shelley_header_body()
         body[2] = None  # prev_hash = null
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), body)
 
         hdr = decode_block_header(cbor_bytes)
         assert hdr.prev_hash is None
@@ -221,9 +179,9 @@ class TestDecodeAllegraHeader:
     """Allegra uses the same header format as Shelley (two VRF certs)."""
 
     def test_decode_allegra(self):
-        cbor_bytes = _wrap_block(Era.ALLEGRA, _make_shelley_header_body())
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.ALLEGRA), _make_shelley_header_body())
         hdr = decode_block_header(cbor_bytes)
-        assert hdr.era == Era.ALLEGRA
+        assert hdr.era == CardanoEra.ALLEGRA
         assert hdr.slot == 1000
 
 
@@ -231,18 +189,18 @@ class TestDecodeMaryHeader:
     """Mary uses the same header format as Shelley (two VRF certs)."""
 
     def test_decode_mary(self):
-        cbor_bytes = _wrap_block(Era.MARY, _make_shelley_header_body())
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.MARY), _make_shelley_header_body())
         hdr = decode_block_header(cbor_bytes)
-        assert hdr.era == Era.MARY
+        assert hdr.era == CardanoEra.MARY
 
 
 class TestDecodeAlonzoHeader:
     """Alonzo uses the same header format as Shelley (two VRF certs)."""
 
     def test_decode_alonzo(self):
-        cbor_bytes = _wrap_block(Era.ALONZO, _make_shelley_header_body())
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.ALONZO), _make_shelley_header_body())
         hdr = decode_block_header(cbor_bytes)
-        assert hdr.era == Era.ALONZO
+        assert hdr.era == CardanoEra.ALONZO
 
 
 # ---------------------------------------------------------------------------
@@ -255,7 +213,7 @@ class TestDecodeBabbageHeader:
 
     @pytest.fixture
     def babbage_block_cbor(self) -> bytes:
-        return _wrap_block(Era.BABBAGE, _make_babbage_header_body())
+        return _wrap_block(block_tag_of_era(CardanoEra.BABBAGE), _make_babbage_header_body())
 
     def test_decode_fields(self, babbage_block_cbor: bytes):
         hdr = decode_block_header(babbage_block_cbor)
@@ -266,7 +224,7 @@ class TestDecodeBabbageHeader:
         assert hdr.issuer_vkey == VKEY32
         assert hdr.block_body_size == 1024
         assert hdr.block_body_hash == HASH32
-        assert hdr.era == Era.BABBAGE
+        assert hdr.era == CardanoEra.BABBAGE
         assert hdr.protocol_version == ProtocolVersion(major=7, minor=0)
 
     def test_decode_operational_cert(self, babbage_block_cbor: bytes):
@@ -282,10 +240,10 @@ class TestDecodeConwayHeader:
     def test_decode_conway(self):
         body = _make_babbage_header_body()
         body[12] = 9  # Conway protocol version major
-        cbor_bytes = _wrap_block(Era.CONWAY, body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.CONWAY), body)
         hdr = decode_block_header(cbor_bytes)
 
-        assert hdr.era == Era.CONWAY
+        assert hdr.era == CardanoEra.CONWAY
         assert hdr.protocol_version.major == 9
 
 
@@ -302,18 +260,18 @@ class TestDecodeBlockHeaderRaw:
         header = [header_body, SIG64]
         header_cbor = cbor2.dumps(header)
 
-        hdr = decode_block_header_raw(header_cbor, Era.SHELLEY)
+        hdr = decode_block_header_raw(header_cbor, CardanoEra.SHELLEY)
         assert hdr.slot == 1000
-        assert hdr.era == Era.SHELLEY
+        assert hdr.era == CardanoEra.SHELLEY
 
     def test_babbage_raw(self):
         header_body = _make_babbage_header_body()
         header = [header_body, SIG64]
         header_cbor = cbor2.dumps(header)
 
-        hdr = decode_block_header_raw(header_cbor, Era.BABBAGE)
+        hdr = decode_block_header_raw(header_cbor, CardanoEra.BABBAGE)
         assert hdr.slot == 5000
-        assert hdr.era == Era.BABBAGE
+        assert hdr.era == CardanoEra.BABBAGE
 
 
 # ---------------------------------------------------------------------------
@@ -363,7 +321,7 @@ class TestBlockHash:
 
     def test_header_property_matches(self):
         """BlockHeader.hash property matches block_hash() on its header_cbor."""
-        cbor_bytes = _wrap_block(Era.BABBAGE, _make_babbage_header_body())
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.BABBAGE), _make_babbage_header_body())
         hdr = decode_block_header(cbor_bytes)
 
         assert hdr.hash == block_hash(hdr.header_cbor)
@@ -378,19 +336,19 @@ class TestBlockHash:
 class TestByronBlocks:
     """Byron blocks raise NotImplementedError."""
 
-    def test_byron_main(self):
+    def test_byron_ebb(self):
         cbor_bytes = _encode_tagged_block(0, [[], [], [], {}])
         with pytest.raises(NotImplementedError, match="Byron"):
             decode_block_header(cbor_bytes)
 
-    def test_byron_ebb(self):
+    def test_byron_main(self):
         cbor_bytes = _encode_tagged_block(1, [[], [], [], {}])
         with pytest.raises(NotImplementedError, match="Byron"):
             decode_block_header(cbor_bytes)
 
     def test_byron_raw(self):
         with pytest.raises(NotImplementedError, match="Byron"):
-            decode_block_header_raw(b"", Era.BYRON_MAIN)
+            decode_block_header_raw(b"", CardanoEra.BYRON)
 
 
 # ---------------------------------------------------------------------------
@@ -422,14 +380,14 @@ class TestErrorHandling:
     def test_short_header_body_shelley(self):
         """Shelley header_body with too few fields raises ValueError."""
         short_body = list(range(10))  # need 15
-        cbor_bytes = _wrap_block(Era.SHELLEY, short_body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), short_body)
         with pytest.raises(ValueError, match="expected >= 15 items"):
             decode_block_header(cbor_bytes)
 
     def test_short_header_body_babbage(self):
         """Babbage header_body with too few fields raises ValueError."""
         short_body = list(range(5))  # need at least 10
-        cbor_bytes = _wrap_block(Era.BABBAGE, short_body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.BABBAGE), short_body)
         with pytest.raises(ValueError, match="expected >= 10 items"):
             decode_block_header(cbor_bytes)
 
@@ -521,44 +479,6 @@ class TestBlake2b224KnownVector:
         assert digest.hex() == expected_hex, (
             f"blake2b-224(b'') = {digest.hex()}, expected {expected_hex}"
         )
-
-
-# ---------------------------------------------------------------------------
-# Byron block era detection — tag 0 and tag 1
-# ---------------------------------------------------------------------------
-
-
-class TestByronEraDetection:
-    """Test that minimal CBOR with Byron-era tags are detected correctly.
-
-    The hard-fork combinator uses CBOR tag 0 for Byron main blocks and
-    tag 1 for Byron epoch boundary blocks (EBBs). These tests verify
-    detect_era correctly identifies each variant from the tag alone.
-    """
-
-    def test_byron_block_ebb_tag_zero(self):
-        """Construct minimal CBOR with tag 0, verify detect_era returns BYRON_MAIN.
-
-        Tag 0 = Byron main block in the HFC encoding.
-        CBOR encoding: 0xC0 (tag 0) + payload.
-        """
-        # Minimal tagged CBOR: tag 0 wrapping an empty array
-        tagged_cbor = _encode_tagged_block(0, [])
-        era = detect_era(tagged_cbor)
-        assert era == Era.BYRON_MAIN
-        assert era.value == 0
-
-    def test_byron_block_main_tag_one(self):
-        """Construct minimal CBOR with tag 1, verify detect_era returns BYRON_EBB.
-
-        Tag 1 = Byron epoch boundary block (EBB) in the HFC encoding.
-        CBOR encoding: 0xC1 (tag 1) + payload.
-        """
-        # Minimal tagged CBOR: tag 1 wrapping an empty array
-        tagged_cbor = _encode_tagged_block(1, [])
-        era = detect_era(tagged_cbor)
-        assert era == Era.BYRON_EBB
-        assert era.value == 1
 
 
 # ---------------------------------------------------------------------------
@@ -725,18 +645,6 @@ class TestByronGoldenHeader:
         expected_hash = hashlib.blake2b(golden_bytes, digest_size=32).hexdigest()
         assert h.hex() == expected_hash
 
-    def test_era_detection_not_applicable(self):
-        """Byron golden header is raw (not HFC-tagged), so detect_era should fail.
-
-        The golden bytes are the inner header, not wrapped in a CBOR tag.
-        Byron headers on the wire ARE tag-wrapped by the HFC, but the golden
-        test file contains the unwrapped header.
-        """
-        golden_bytes = bytes.fromhex(_BYRON_GOLDEN_HEADER_HEX)
-        # 0x85 = CBOR array(5), major type 4, not major type 6 (tag)
-        with pytest.raises(ValueError, match="Expected CBOR tag"):
-            detect_era(golden_bytes)
-
 
 class TestShelleyBHBGoldenStructure:
     """Shelley block header body golden structure test (testBHB equivalent).
@@ -812,7 +720,7 @@ class TestShelleyBHBGoldenStructure:
         BHeader = [header_body, kes_signature] round-trips correctly.
         """
         body = self._make_testBHB_header_body()
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), body)
         hdr = decode_block_header(cbor_bytes)
 
         # Field values from testBHB
@@ -822,7 +730,7 @@ class TestShelleyBHBGoldenStructure:
         assert hdr.issuer_vkey == VKEY32, "issuer vkey"
         assert hdr.block_body_size == 0, "bsize = 0 from testBHB"
         assert hdr.block_body_hash == HASH32, "bbHash of empty TxSeq"
-        assert hdr.era == Era.SHELLEY
+        assert hdr.era == CardanoEra.SHELLEY
 
     def test_decode_testBHB_operational_cert(self):
         """Operational cert fields match testBHB's OCert construction.
@@ -830,7 +738,7 @@ class TestShelleyBHBGoldenStructure:
         OCert (snd (testKESKeys p)) 0 (KESPeriod 0) (signedDSIGN ...)
         """
         body = self._make_testBHB_header_body()
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), body)
         hdr = decode_block_header(cbor_bytes)
 
         assert hdr.operational_cert.hot_vkey == VKEY32
@@ -841,7 +749,7 @@ class TestShelleyBHBGoldenStructure:
     def test_decode_testBHB_protocol_version(self):
         """Protocol version = ProtVer 0 0 from testBHB."""
         body = self._make_testBHB_header_body()
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), body)
         hdr = decode_block_header(cbor_bytes)
 
         assert hdr.protocol_version == ProtocolVersion(major=0, minor=0)
@@ -857,7 +765,7 @@ class TestShelleyBHBGoldenStructure:
         original_cbor = cbor2.dumps(header)
 
         # Decode from raw header CBOR
-        hdr = decode_block_header_raw(original_cbor, Era.SHELLEY)
+        hdr = decode_block_header_raw(original_cbor, CardanoEra.SHELLEY)
 
         # The preserved header_cbor should be valid CBOR
         re_decoded = cbor2.loads(hdr.header_cbor)
@@ -892,7 +800,7 @@ class TestShelleyBHBGoldenStructure:
         # Build full block: tag 2 (Shelley) wrapping [header, txs, witnesses, aux]
         header = [body, SIG64]
         block = [header, [], [], {}]
-        cbor_bytes = _encode_tagged_block(Era.SHELLEY, block)
+        cbor_bytes = _encode_tagged_block(block_tag_of_era(CardanoEra.SHELLEY), block)
         hdr = decode_block_header(cbor_bytes)
 
         assert hdr.block_number == 44
@@ -936,7 +844,7 @@ class TestInvalidHeaderSizeRejection:
         """
         body = _make_shelley_header_body()
         body[7] = 999999  # Lie about block body size
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), body)
         hdr = decode_block_header(cbor_bytes)
 
         # The decoder extracts the claimed size faithfully
@@ -954,14 +862,14 @@ class TestInvalidHeaderSizeRejection:
         """
         # Normal header
         body_normal = _make_shelley_header_body()
-        cbor_normal = _wrap_block(Era.SHELLEY, body_normal)
+        cbor_normal = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), body_normal)
         hdr_normal = decode_block_header(cbor_normal)
         size_normal = len(hdr_normal.header_cbor)
 
         # Header with extra-large body size value (bigger CBOR integer encoding)
         body_big = _make_shelley_header_body()
         body_big[7] = 2**32  # Forces 8-byte CBOR integer encoding
-        cbor_big = _wrap_block(Era.SHELLEY, body_big)
+        cbor_big = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), body_big)
         hdr_big = decode_block_header(cbor_big)
         size_big = len(hdr_big.header_cbor)
 
@@ -993,7 +901,7 @@ class TestInvalidHeaderSizeRejection:
         header_body = _make_shelley_header_body()
         header_body[7] = actual_body_size + 100  # Lie: claim 100 bytes more
 
-        cbor_bytes = _wrap_block(Era.SHELLEY, header_body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), header_body)
         hdr = decode_block_header(cbor_bytes)
 
         # The mismatch is detectable
@@ -1011,7 +919,7 @@ class TestInvalidHeaderSizeRejection:
         a simple bounds check would reject it.
         """
         body = _make_shelley_header_body()
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), body)
         hdr = decode_block_header(cbor_bytes)
 
         actual_header_size = len(hdr.header_cbor)
@@ -1031,7 +939,7 @@ class TestInvalidHeaderSizeRejection:
         the limit is large enough.
         """
         body = _make_shelley_header_body()
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.SHELLEY), body)
         hdr = decode_block_header(cbor_bytes)
 
         actual_header_size = len(hdr.header_cbor)
@@ -1047,7 +955,7 @@ class TestInvalidHeaderSizeRejection:
         (header size <= protocol max) applies to all eras.
         """
         body = _make_babbage_header_body()
-        cbor_bytes = _wrap_block(Era.BABBAGE, body)
+        cbor_bytes = _wrap_block(block_tag_of_era(CardanoEra.BABBAGE), body)
         hdr = decode_block_header(cbor_bytes)
 
         actual_size = len(hdr.header_cbor)

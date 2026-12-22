@@ -49,6 +49,8 @@ from typing import Any, Union
 
 import cbor2pure as cbor2
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -166,8 +168,9 @@ class Query:
 
     query_type: QueryType
     params: Any = None
-    era_index: int = 5
-    """Era index: 0=Byron, 1=Shelley, ..., 5=Conway (default)."""
+    era_index: int = CardanoEra.CONWAY
+    """``CardanoEras`` index of the query's era (``CardanoEra``: 0 = Byron,
+    1 = Shelley, ..., 6 = Conway, the default)."""
 
 
 @dataclass(frozen=True, slots=True)

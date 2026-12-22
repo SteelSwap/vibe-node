@@ -39,6 +39,11 @@ from vibe.cardano.binary.decoding import (
     TokenType,
 )
 from vibe.cardano.binary.term import decode_term
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    UnknownBlockTag,
+    era_index_of_block_tag,
+    era_name,
+)
 from vibe.cardano.network.block import GENESIS_HASH, BlockHash, ChainHash, HeaderFields
 
 __all__ = [
@@ -49,17 +54,14 @@ __all__ = [
     "decode_cardano_disk_header",
 ]
 
-_ERA_OF_TAG = {
-    2: "Shelley",
-    3: "Allegra",
-    4: "Mary",
-    5: "Alonzo",
-    6: "Babbage",
-    7: "Conway",
-    8: "Dijkstra",
-}
-"""Disk tag -> era (N:172-180); each era's blocks decode at its
-``eraProtVerLow``."""
+
+def _era_name_of_tag(tag: int) -> str:
+    """The era of a disk tag (Byron for 0 and 1, Dijkstra for 8), by Haskell's
+    ``singleEraName``; each era's blocks decode at its ``eraProtVerLow``.
+    Raises :class:`UnknownBlockTag` outside ``0..8`` (N:181-205).
+    """
+    index, _is_ebb = era_index_of_block_tag(tag)
+    return era_name(index)
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,8 +173,10 @@ def _tag(d: Decoder) -> int:
     if tag in (0, 1):
         enforce_size(d, "BoundaryBlock" if tag == 0 else "Block", 3)
         raise NotImplementedError("Byron disk blocks need the Byron decoder (M7.1.7)")
-    if tag not in _ERA_OF_TAG:
-        raise DecoderErrorUnknownTag("CardanoBlock", tag)
+    try:
+        era_index_of_block_tag(tag)
+    except UnknownBlockTag:
+        raise DecoderErrorUnknownTag("CardanoBlock", tag) from None
     return tag
 
 
@@ -200,7 +204,12 @@ def decode_cardano_disk_block(raw: bytes) -> CardanoDiskBlock:
 
     # Each era decodes at its own eraProtVerLow; the tag is the second byte
     # of a well-formed envelope (an ill-formed one fails in ``block``).
-    era = _ERA_OF_TAG.get(raw[1] if len(raw) > 1 else -1, "Conway")
+    try:
+        era = _era_name_of_tag(raw[1] if len(raw) > 1 else -1)
+    except UnknownBlockTag:
+        era = "Conway"
+    if era == "Byron":
+        era = "Conway"  # Byron fails in ``_tag`` before any version-gated decode
     return decode_full(ERA_PROT_VER_LOW[era], "CardanoBlock", block, raw)
 
 
@@ -212,7 +221,7 @@ def decode_cardano_disk_header(ctxt: CardanoNestedCtxt, raw_header: bytes) -> Ca
     """
     if ctxt.disk_tag in (0, 1):
         raise NotImplementedError("Byron headers need the Byron decoder (M7.1.7)")
-    version = ERA_PROT_VER_LOW[_ERA_OF_TAG[ctxt.disk_tag]]
+    version = ERA_PROT_VER_LOW[_era_name_of_tag(ctxt.disk_tag)]
     return decode_full(
         version,
         "Header",

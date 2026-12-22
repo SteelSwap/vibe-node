@@ -1374,13 +1374,17 @@ class ChainDB:
     def _extract_header_from_block(block_cbor: bytes) -> list | None:
         """Extract wrapped header CBOR from a full block's CBOR bytes.
 
-        Returns [era_tag, CBORTag(24, header_bytes)] suitable for chain-sync
-        serving, or None if extraction fails.
+        Returns [era_index, CBORTag(24, header_bytes)] suitable for chain-sync
+        serving, or None if extraction fails. The block's disk tag becomes the
+        header's ``CardanoEras`` index through ``era_index_of_block_tag``
+        (``decodeDiskHfcBlock`` tags vs the N2N header ``NS``).
 
         Haskell ref: getBlockHeader extracts the header from a SerializedBlock.
         """
         try:
             import cbor2pure as cbor2
+
+            from vibe.cardano.consensus.hardfork.cardano.eras import era_index_of_block_tag
 
             decoded = cbor2.loads(block_cbor)
             if hasattr(decoded, "tag"):
@@ -1394,10 +1398,8 @@ class ChainDB:
                 block_body = decoded
             hdr_arr = block_body[0] if isinstance(block_body, list) else block_body
             hdr_cbor = cbor2.dumps(hdr_arr)
-            return [
-                max(0, era_tag - 1) if era_tag >= 2 else 0,
-                cbor2.CBORTag(24, hdr_cbor),
-            ]
+            era_index, _is_ebb = era_index_of_block_tag(era_tag)
+            return [era_index, cbor2.CBORTag(24, hdr_cbor)]
         except Exception:
             return None
 

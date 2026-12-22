@@ -56,6 +56,7 @@ def forge_loop(
 
     import cbor2pure as cbor2
 
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.consensus.slot_arithmetic import (
         slot_to_wall_clock,
         wall_clock_to_slot,
@@ -364,7 +365,10 @@ def forge_loop(
                     predecessor_hash=forged_predecessor,
                     block_number=forged.block.block_number,
                     cbor_bytes=forged.cbor,
-                    header_cbor=[6, cbor2.CBORTag(24, forged.block.header_cbor)],
+                    header_cbor=[
+                        int(CardanoEra.CONWAY),
+                        cbor2.CBORTag(24, forged.block.header_cbor),
+                    ],
                     vrf_output=proof.vrf_output,
                 )
 

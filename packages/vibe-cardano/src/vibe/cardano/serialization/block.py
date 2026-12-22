@@ -7,7 +7,9 @@ from cardano-ledger.
 Spec references:
   - shelley.cddl: block, header, header_body, operational_cert, protocol_version
   - babbage.cddl: header_body (vrf_result replaces nonce_vrf + leader_vrf)
-  - Hard-fork combinator wraps each era's block in a CBOR tag (0-7)
+  - The hard-fork combinator's disk envelope ``[tag, block]`` (0 = Byron EBB,
+    1 = Byron main, 2..7 = Shelley..Conway); the era comes from
+    ``vibe.cardano.consensus.hardfork.cardano.eras``, the one era index
 
 Block hash = Blake2b-256 of the CBOR-encoded header bytes. This is the
 canonical block identifier used by chain-sync, block-fetch, and consensus.
@@ -19,33 +21,21 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from enum import IntEnum
 
 import cbor2pure as cbor2
 
-
-class Era(IntEnum):
-    """Cardano era tags as used by the hard-fork combinator.
-
-    On the wire, blocks are wrapped in a CBOR tag that identifies the era.
-    The tag value maps directly to these enum members.
-    """
-
-    BYRON_MAIN = 0
-    BYRON_EBB = 1
-    SHELLEY = 2
-    ALLEGRA = 3
-    MARY = 4
-    ALONZO = 5
-    BABBAGE = 6
-    CONWAY = 7
-
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    CardanoEra,
+    era_of_block_tag,
+)
 
 # Eras that use the legacy two-VRF-cert header format (nonce_vrf + leader_vrf)
-_TWO_VRF_ERAS = frozenset({Era.SHELLEY, Era.ALLEGRA, Era.MARY, Era.ALONZO})
+_TWO_VRF_ERAS = frozenset(
+    {CardanoEra.SHELLEY, CardanoEra.ALLEGRA, CardanoEra.MARY, CardanoEra.ALONZO}
+)
 
 # Eras that use the single vrf_result format (Babbage onward)
-_SINGLE_VRF_ERAS = frozenset({Era.BABBAGE, Era.CONWAY})
+_SINGLE_VRF_ERAS = frozenset({CardanoEra.BABBAGE, CardanoEra.CONWAY})
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +101,7 @@ class BlockHeader:
     block_body_size: int
     protocol_version: ProtocolVersion
     operational_cert: OperationalCert
-    era: Era
+    era: CardanoEra
     # The raw CBOR bytes of the full header (header_body + body_signature),
     # retained for hash computation.
     header_cbor: bytes
@@ -123,38 +113,6 @@ class BlockHeader:
     def hash(self) -> bytes:
         """Blake2b-256 hash of the header CBOR — the canonical block ID."""
         return block_hash(self.header_cbor)
-
-
-def detect_era(cbor_bytes: bytes) -> Era:
-    """Detect which era a CBOR-encoded block belongs to from its tag.
-
-    The hard-fork combinator wraps each era's block in a CBOR tag:
-      Tag 0 = Byron main block
-      Tag 1 = Byron EBB
-      Tag 2 = Shelley
-      ...
-      Tag 7 = Conway
-
-    This function parses the CBOR tag byte directly, without fully decoding
-    the block payload. This avoids cbor2's semantic tag conversion (which
-    interprets tags 0-5 as datetime/bignum).
-
-    Args:
-        cbor_bytes: Raw CBOR bytes of a tagged block.
-
-    Returns:
-        The Era enum value.
-
-    Raises:
-        ValueError: If the outer CBOR structure is not a valid era tag.
-    """
-    decoded = cbor2.loads(cbor_bytes, raw_tags=True)
-    if not isinstance(decoded, cbor2.CBORTag):
-        raise ValueError(f"Expected CBOR tag, got {type(decoded).__name__}")
-    try:
-        return Era(decoded.tag)
-    except ValueError:
-        raise ValueError(f"Unknown era tag: {decoded.tag}") from None
 
 
 def block_hash(header_cbor: bytes) -> bytes:
@@ -173,7 +131,7 @@ def block_hash(header_cbor: bytes) -> bytes:
     return hashlib.blake2b(header_cbor, digest_size=32).digest()
 
 
-def _decode_header_body_shelley(items: list, era: Era, header_cbor: bytes) -> BlockHeader:
+def _decode_header_body_shelley(items: list, era: CardanoEra, header_cbor: bytes) -> BlockHeader:
     """Decode a Shelley-through-Alonzo header_body (two VRF certs).
 
     CDDL field order (shelley.cddl):
@@ -236,7 +194,7 @@ def _decode_header_body_shelley(items: list, era: Era, header_cbor: bytes) -> Bl
     )
 
 
-def _decode_header_body_babbage(items: list, era: Era, header_cbor: bytes) -> BlockHeader:
+def _decode_header_body_babbage(items: list, era: CardanoEra, header_cbor: bytes) -> BlockHeader:
     """Decode a Babbage/Conway header_body (single vrf_result).
 
     CDDL field order (babbage.cddl):
@@ -322,8 +280,12 @@ def _decode_header_body_babbage(items: list, era: Era, header_cbor: bytes) -> Bl
     )
 
 
-def _decode_tagged_block(cbor_bytes: bytes) -> tuple[Era, object]:
+def _decode_tagged_block(cbor_bytes: bytes) -> tuple[CardanoEra, object]:
     """Decode a tagged block, returning (era, block_payload).
+
+    The tag is a disk/wire block tag, mapped to the era by
+    :func:`~vibe.cardano.consensus.hardfork.cardano.eras.era_of_block_tag`
+    (Byron EBB and main block are both ``CardanoEra.BYRON``).
 
     Handles two formats:
     1. CBORTag(era, block_body) — our internal storage format
@@ -336,18 +298,12 @@ def _decode_tagged_block(cbor_bytes: bytes) -> tuple[Era, object]:
 
     # Format 1: CBORTag(era, value) — our tagged storage format
     if isinstance(decoded, cbor2.CBORTag):
-        try:
-            era = Era(decoded.tag)
-        except ValueError:
-            raise ValueError(f"Unknown era tag: {decoded.tag}") from None
+        era, _is_ebb = era_of_block_tag(decoded.tag)
         return era, decoded.value
 
     # Format 2: [era_int, block_body] — HFC wire format from block-fetch
     if isinstance(decoded, list) and len(decoded) >= 2 and isinstance(decoded[0], int):
-        try:
-            era = Era(decoded[0])
-        except ValueError:
-            raise ValueError(f"Unknown era tag: {decoded[0]}") from None
+        era, _is_ebb = era_of_block_tag(decoded[0])
         return era, decoded[1]
 
     raise ValueError(f"Expected CBOR tag or [era, body] list, got {type(decoded).__name__}")
@@ -362,7 +318,7 @@ def decode_block_header(cbor_bytes: bytes) -> BlockHeader:
       3. Decode the header: [header_body, body_signature]
       4. Decode header_body fields according to era-specific CDDL
 
-    For Byron blocks (tags 0, 1), raises NotImplementedError — Byron uses
+    For Byron blocks (tags 0 = EBB, 1 = main block), raises NotImplementedError — Byron uses
     a completely different block structure (TxAux) with no pycardano support.
 
     Args:
@@ -378,8 +334,8 @@ def decode_block_header(cbor_bytes: bytes) -> BlockHeader:
     """
     era, block_array = _decode_tagged_block(cbor_bytes)
 
-    if era in (Era.BYRON_MAIN, Era.BYRON_EBB):
-        raise NotImplementedError(f"Byron block decoding not yet supported (era tag {era.value})")
+    if era == CardanoEra.BYRON:
+        raise NotImplementedError("Byron block decoding not yet supported")
 
     if not isinstance(block_array, list) or len(block_array) < 4:
         raise ValueError(
@@ -418,7 +374,7 @@ def decode_block_header(cbor_bytes: bytes) -> BlockHeader:
 
 def decode_block_header_from_array(
     block_array: list | object,
-    era: Era,
+    era: CardanoEra,
     header_cbor_override: bytes | None = None,
 ) -> BlockHeader:
     """Decode a block header from an already-decoded block array.
@@ -439,8 +395,8 @@ def decode_block_header_from_array(
     Returns:
         Decoded BlockHeader.
     """
-    if era in (Era.BYRON_MAIN, Era.BYRON_EBB):
-        raise NotImplementedError(f"Byron block decoding not supported (era {era.value})")
+    if era == CardanoEra.BYRON:
+        raise NotImplementedError("Byron block decoding not supported")
 
     # Accept any sequence type (IndefiniteFrozenList, etc.)
     if not hasattr(block_array, "__getitem__") or len(block_array) < 4:
@@ -482,7 +438,7 @@ def decode_block_header_from_array(
         raise ValueError(f"Unhandled era: {era}")
 
 
-def decode_block_header_raw(header_cbor: bytes, era: Era) -> BlockHeader:
+def decode_block_header_raw(header_cbor: bytes, era: CardanoEra) -> BlockHeader:
     """Decode a block header from raw header CBOR bytes (no block wrapper).
 
     Useful when you already have just the header bytes (e.g., from
@@ -499,8 +455,8 @@ def decode_block_header_raw(header_cbor: bytes, era: Era) -> BlockHeader:
         NotImplementedError: For Byron-era headers.
         ValueError: For malformed CBOR or unexpected structure.
     """
-    if era in (Era.BYRON_MAIN, Era.BYRON_EBB):
-        raise NotImplementedError(f"Byron header decoding not yet supported (era tag {era.value})")
+    if era == CardanoEra.BYRON:
+        raise NotImplementedError("Byron header decoding not yet supported")
 
     header_array = cbor2.loads(header_cbor)
 

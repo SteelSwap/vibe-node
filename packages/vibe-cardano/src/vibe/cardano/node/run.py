@@ -551,7 +551,8 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         fragment = getattr(chain_db, "_chain_fragment", None) or []
         logger.info("Nonce replay: fragment has %d entries", len(fragment))
         if fragment:
-            from vibe.cardano.serialization.block import Era, decode_block_header_raw
+            from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
+            from vibe.cardano.serialization.block import decode_block_header_raw
 
             replayed = 0
             skipped_no_cbor = 0
@@ -567,16 +568,11 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
                     # Extract VRF output from block using the existing decoder
                     import cbor2pure as _cbor2
 
-                    from vibe.cardano.serialization.block import (
-                        Era,
-                        decode_block_header_raw,
-                    )
-
                     outer = _cbor2.loads(block_cbor)
                     era_tag = outer[0]
                     block_data = outer[1].value if hasattr(outer[1], "value") else outer[1]
                     try:
-                        era = Era(era_tag)
+                        era, _is_ebb = era_of_block_tag(era_tag)
                         hdr = decode_block_header_raw(block_data, era)
                         vrf_output = getattr(hdr, "vrf_output", None) or getattr(
                             hdr, "vrf_result", None

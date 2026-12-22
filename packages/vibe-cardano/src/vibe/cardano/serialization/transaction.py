@@ -38,7 +38,7 @@ from pycardano.metadata import AuxiliaryData
 from pycardano.transaction import Transaction, TransactionBody
 from pycardano.witness import TransactionWitnessSet
 
-from vibe.cardano.serialization.block import Era
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_of_block_tag
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ class DecodedBlockBody:
     """
 
     transactions: list[DecodedTransaction]
-    era: Era
+    era: CardanoEra
     tx_count: int
 
 
@@ -228,7 +228,7 @@ def _try_decode_auxiliary_data(raw: object) -> AuxiliaryData | object | None:
 
 def decode_block_body_from_array(
     block_array: list | object,
-    era: Era,
+    era: CardanoEra,
     *,
     skip_pycardano: bool = False,
 ) -> DecodedBlockBody:
@@ -244,8 +244,8 @@ def decode_block_body_from_array(
     Returns:
         DecodedBlockBody with all transactions parsed.
     """
-    if era in (Era.BYRON_MAIN, Era.BYRON_EBB):
-        raise NotImplementedError(f"Byron block decoding not supported (era {era.value})")
+    if era == CardanoEra.BYRON:
+        raise NotImplementedError("Byron block decoding not supported")
 
     def _is_seq(obj: object) -> bool:
         return isinstance(obj, (list, tuple)) or (
@@ -338,7 +338,7 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
     For each transaction, attempts pycardano deserialization first,
     falling back to raw CBOR primitives on failure.
 
-    Byron blocks (tags 0, 1) raise NotImplementedError.
+    Byron blocks (tags 0 = EBB, 1 = main block) raise NotImplementedError.
 
     Args:
         cbor_bytes: Raw CBOR bytes of a tagged block.
@@ -362,13 +362,10 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
     else:
         raise ValueError(f"Expected CBOR tag or [era, body] list, got {type(decoded).__name__}")
 
-    try:
-        era = Era(era_val)
-    except ValueError:
-        raise ValueError(f"Unknown era tag: {era_val}") from None
+    era, _is_ebb = era_of_block_tag(era_val)
 
-    if era in (Era.BYRON_MAIN, Era.BYRON_EBB):
-        raise NotImplementedError(f"Byron block decoding not yet supported (era tag {era.value})")
+    if era == CardanoEra.BYRON:
+        raise NotImplementedError("Byron block decoding not yet supported")
 
     # Accept any sequence-like type (list, IndefiniteFrozenList, IndefiniteArray, etc.)
     # cbor2pure versions use different types for indefinite-length CBOR arrays.

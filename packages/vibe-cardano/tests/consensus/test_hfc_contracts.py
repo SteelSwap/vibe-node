@@ -10,8 +10,8 @@ of the contract that are facts about bytes:
   the Peras state :data:`DEFAULT_PERAS_STATE_CBOR`, and a telescope whose
   length minus one is the :class:`CardanoEra` index (Dijkstra, index 7, is
   ``UnsupportedEra``);
-* ``Block_*``: the hard fork envelope ``[tag, block]`` and the tag-to-era map
-  of ``CardanoBlock``'s disk codec (Cardano/Node.hs:159-205).
+* the block tags and every other era number are checked by
+  ``test_cardano_era_index.py`` (m7.3.2).
 
 The unit tests pin the contract's shape against the Haskell declarations
 (constructor names and field order), which later modules must not change.
@@ -35,10 +35,7 @@ from vibe.cardano.consensus.blockchain_time import (
 )
 from vibe.cardano.consensus.hardfork.cardano.eras import (
     CardanoEra,
-    UnknownBlockTag,
     UnsupportedEra,
-    block_tag_of_era,
-    era_of_block_tag,
     era_of_index,
 )
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import cardano_protocol_version
@@ -178,47 +175,6 @@ def test_ext_ledger_state_dijkstra_golden_is_unsupported_era() -> None:
     assert len(eras) == 8
     with pytest.raises(UnsupportedEra):
         era_of_index(len(eras) - 1)
-
-
-# --- golden: hard fork block envelope tags -----------------------------------
-
-BLOCK_TAGS = [
-    ("Block_Byron_EBB", CardanoEra.BYRON, True),
-    ("Block_Byron_regular", CardanoEra.BYRON, False),
-    ("Block_Shelley", CardanoEra.SHELLEY, False),
-    ("Block_Allegra", CardanoEra.ALLEGRA, False),
-    ("Block_Mary", CardanoEra.MARY, False),
-    ("Block_Alonzo", CardanoEra.ALONZO, False),
-    ("Block_Babbage", CardanoEra.BABBAGE, False),
-    ("Block_Conway", CardanoEra.CONWAY, False),
-]
-
-
-@pytest.mark.golden
-@pytest.mark.parametrize(("name", "era", "is_ebb"), BLOCK_TAGS)
-def test_block_golden_tag_maps_to_era(name: str, era: CardanoEra, is_ebb: bool) -> None:
-    """The ``[tag, block]`` envelope's tag decodes to the golden's era, and back."""
-    data = _golden(name)
-    items = _list_items(data)
-    assert len(items) == 2
-    major, tag, _ = _head(items[0], 0)
-    assert major == 0 and tag is not None
-    assert era_of_block_tag(tag) == (era, is_ebb)
-    assert block_tag_of_era(era, is_ebb=is_ebb) == tag
-
-
-# --- unit: era index edges ----------------------------------------------------
-
-
-@pytest.mark.unit
-def test_dijkstra_tag_and_unknown_tags() -> None:
-    """Tag 8 (Dijkstra) is ``UnsupportedEra``; tags past it are ``UnknownBlockTag``."""
-    with pytest.raises(UnsupportedEra):
-        era_of_block_tag(8)
-    with pytest.raises(UnknownBlockTag):
-        era_of_block_tag(9)
-    with pytest.raises(ValueError):
-        block_tag_of_era(CardanoEra.CONWAY, is_ebb=True)
 
 
 # --- unit: contract shapes that mirror Haskell declarations ------------------

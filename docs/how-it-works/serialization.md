@@ -18,6 +18,34 @@ Here's something that surprises people: on Cardano, the exact bytes of a seriali
 
 This means serialization isn't just "nice to have." It's a consensus-critical component. Get one byte wrong and the chain breaks. Every node must produce bit-identical encoding for the same data, following the exact same CBOR conventions defined in the Cardano specification.
 
+## Which Era Is This? Two Numbers for One Era
+
+Cardano has had seven eras so far (Byron, Shelley, Allegra, Mary, Alonzo, Babbage, Conway), and every block, header, transaction and query on the wire says which era it belongs to. It does so with one of two numbers, and mixing them up is an easy off-by-one bug:
+
+- The **era index** is an era's position in the list of eras: Byron = 0 … Conway = 6. Headers in chain-sync, transactions in tx-submission, local state queries and era-mismatch errors all carry it.
+- The **block tag** is the first number of a stored or fetched block. Byron has two kinds of block, so it has two tags: 0 for an epoch boundary block (EBB) and 1 for a main block. Every later era gets its era index + 1.
+
+| Era | Era index | Block tag |
+|---|---|---|
+| Byron | 0 | 0 (EBB), 1 (main block) |
+| Shelley | 1 | 2 |
+| Allegra | 2 | 3 |
+| Mary | 3 | 4 |
+| Alonzo | 4 | 5 |
+| Babbage | 5 | 6 |
+| Conway | 6 | 7 |
+| Dijkstra (protocol version 12, not supported yet) | 7 | 8 |
+
+```mermaid
+flowchart LR
+  T["block tag<br/>(disk, block-fetch)"] -->|era_of_block_tag| E["CardanoEra<br/>era index 0..6"]
+  N["era index<br/>(headers, txs, queries)"] -->|era_of_index| E
+  E -->|block_tag_of_era| T
+  E -->|ERA_NAMES| S["era name<br/>(era-mismatch errors)"]
+```
+
+vibe-node keeps exactly one copy of this numbering, in `vibe.cardano.consensus.hardfork.cardano.eras`, and every decoder, the forge and the node-to-client codecs convert through it. A Dijkstra tag or index raises `UnsupportedEra` instead of being treated as Conway. The numbers are checked against the Haskell node's own golden files and against its live decoders: Haskell rejects exactly the tags and indices that vibe calls unknown.
+
 ## How It Connects
 
 - Every message in the [**miniprotocols**](miniprotocols.md) is serialized to CBOR before being sent over [**networking**](networking.md) connections.

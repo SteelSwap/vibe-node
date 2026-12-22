@@ -25,9 +25,14 @@ upgrade track (rework plan §7.1, decision D1). In the repair it is not a
 :class:`CardanoEra` member: meeting it raises :class:`UnsupportedEra`, which
 is the "fail loudly on a real Dijkstra transition" rule of plan §2.4.
 
+Every era name is Haskell's ``singleEraName`` (:data:`ERA_NAMES`), which is
+also what the hard fork combinator puts on the wire in an era mismatch
+(``encodeEitherMismatch``) and the prefix of every Cardano golden file name.
+
 Contract module (rework plan §2.2, S3b row): imports only the standard library.
-Implementation: plan module 3.2 (m7.3.2-cardano-era-index) wires these into
-the decoders and deletes the other numberings.
+Module 3.2 (m7.3.2-cardano-era-index) made it the only era numbering in vibe:
+the decoders, the storage adapter, the forge and the N2C codecs all convert
+through these functions.
 """
 
 from __future__ import annotations
@@ -41,10 +46,13 @@ __all__ = [
     "BLOCK_TAG_BYRON_MAIN",
     "DIJKSTRA_BLOCK_TAG",
     "DIJKSTRA_ERA_INDEX",
+    "ERA_NAMES",
     "CardanoEra",
     "UnknownBlockTag",
     "UnsupportedEra",
     "block_tag_of_era",
+    "era_index_of_block_tag",
+    "era_name",
     "era_of_block_tag",
     "era_of_index",
 ]
@@ -83,6 +91,28 @@ BLOCK_TAG_BYRON_MAIN = 1
 
 DIJKSTRA_BLOCK_TAG = 8
 """Disk/wire tag of a Dijkstra block (``Node.hs:180,204``)."""
+
+ERA_NAMES: tuple[str, ...] = (
+    "Byron",
+    "Shelley",
+    "Allegra",
+    "Mary",
+    "Alonzo",
+    "Babbage",
+    "Conway",
+    "Dijkstra",
+)
+"""``singleEraName`` of every ``CardanoEras`` position, Dijkstra included.
+
+Haskell: ``singleEraInfo _ = SingleEraInfo "Byron"``
+(vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/ByronHFC.hs:254-257)
+and ``singleEraName = T.pack (L.eraName @era)`` for the Shelley-based eras
+(vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/ShelleyHFC.hs:252-255).
+The Cardano goldens are named with it (``prefixWithEraName``,
+vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/unstable-cardano-testlib/Test/Consensus/Cardano/Examples.hs:129-133),
+and ``encodeEitherMismatch`` sends it in ``[index, name]`` pairs
+(vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Serialisation/Common.hs:534-563).
+"""
 
 
 class UnsupportedEra(Exception):
@@ -127,6 +157,42 @@ def era_of_index(index: int) -> CardanoEra:
         raise ValueError(f"invalid CardanoEras index: {index}") from None
 
 
+def era_name(index: int) -> str:
+    """Haskell's ``singleEraName`` of the era at ``CardanoEras`` position ``index``.
+
+    Total over ``0..7`` (Dijkstra included: a name is not support);
+    anything else raises ``ValueError``. See :data:`ERA_NAMES`.
+    """
+    if not 0 <= index < len(ERA_NAMES):
+        raise ValueError(f"invalid CardanoEras index: {index}")
+    return ERA_NAMES[index]
+
+
+def era_index_of_block_tag(tag: int) -> tuple[int, bool]:
+    """Map a disk/wire block tag to ``(CardanoEras index, is_ebb)``, Dijkstra included.
+
+    0 → ``(0, True)``, 1 → ``(0, False)``, 2..8 → ``(tag - 1, False)``,
+    anything else → :class:`UnknownBlockTag`. This is the whole of the tag
+    numbering, exactly as Haskell's decoder reads it: the storage and codec
+    layers use it to decode a Dijkstra block as Haskell does (their era
+    decoders still raise for Dijkstra), everything else uses
+    :func:`era_of_block_tag`.
+
+    Haskell: ``decodeDiskHfcBlock`` for ``CardanoBlock``
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/
+    Ouroboros/Consensus/Cardano/Node.hs:181-205): tags 0 and 1 are Byron's own
+    ``decodeByronBlock`` cases, 2..8 ``BlockShelley`` .. ``BlockDijkstra``,
+    and ``DecoderErrorUnknownTag "CardanoBlock"`` for any other tag.
+    """
+    if tag == BLOCK_TAG_BYRON_EBB:
+        return int(CardanoEra.BYRON), True
+    if tag == BLOCK_TAG_BYRON_MAIN:
+        return int(CardanoEra.BYRON), False
+    if 2 <= tag <= DIJKSTRA_BLOCK_TAG:
+        return tag - 1, False
+    raise UnknownBlockTag(tag)
+
+
 def era_of_block_tag(tag: int) -> tuple[CardanoEra, bool]:
     """Map a disk/wire block tag to ``(era, is_ebb)``.
 
@@ -138,15 +204,8 @@ def era_of_block_tag(tag: int) -> tuple[CardanoEra, bool]:
     (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/
     Ouroboros/Consensus/Cardano/Node.hs:181-205).
     """
-    if tag == BLOCK_TAG_BYRON_EBB:
-        return CardanoEra.BYRON, True
-    if tag == BLOCK_TAG_BYRON_MAIN:
-        return CardanoEra.BYRON, False
-    if tag == DIJKSTRA_BLOCK_TAG:
-        raise UnsupportedEra("Dijkstra")
-    if 2 <= tag <= 7:
-        return CardanoEra(tag - 1), False
-    raise UnknownBlockTag(tag)
+    index, is_ebb = era_index_of_block_tag(tag)
+    return era_of_index(index), is_ebb
 
 
 def block_tag_of_era(era: CardanoEra, is_ebb: bool = False) -> int:

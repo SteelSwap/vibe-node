@@ -340,13 +340,14 @@ class TestBlockDecodePipeline:
         block_array = [header, tx_bodies_list, tx_witnesses_list, {}, []]
 
         # Wire format: [era_tag, block_body]
-        return cbor2.dumps([6, block_array])  # era 6 = Babbage
+        return cbor2.dumps([6, block_array])  # disk tag 6 = Babbage
 
     def test_decode_empty_block(self, benchmark):
         """Decode path for a 0-tx Babbage block (most common during sync)."""
         import cbor2pure as cbor2
 
-        from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+        from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
+        from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         block_cbor = self._make_babbage_block(100, num_txs=0)
@@ -355,7 +356,7 @@ class TestBlockDecodePipeline:
             decoded = cbor2.loads(block_cbor)
             era_tag = decoded[0]
             block_body = decoded[1]
-            era = Era(era_tag)
+            era, _is_ebb = era_of_block_tag(era_tag)
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             return hdr, body
@@ -366,7 +367,8 @@ class TestBlockDecodePipeline:
         """Decode path for a 14-tx Babbage block (typical Preview block with txs)."""
         import cbor2pure as cbor2
 
-        from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+        from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
+        from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         block_cbor = self._make_babbage_block(200, num_txs=14)
@@ -375,7 +377,7 @@ class TestBlockDecodePipeline:
             decoded = cbor2.loads(block_cbor)
             era_tag = decoded[0]
             block_body = decoded[1]
-            era = Era(era_tag)
+            era, _is_ebb = era_of_block_tag(era_tag)
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             return hdr, body
@@ -388,7 +390,8 @@ class TestBlockDecodePipeline:
 
         import cbor2pure as cbor2
 
-        from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+        from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
+        from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         vol = VolatileDB(db_dir=None)
@@ -406,7 +409,7 @@ class TestBlockDecodePipeline:
             decoded = cbor2.loads(block_cbor)
             era_tag = decoded[0]
             block_body = decoded[1]
-            era = Era(era_tag)
+            era, _is_ebb = era_of_block_tag(era_tag)
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             db.add_block(
@@ -431,7 +434,8 @@ class TestBlockDecodePipeline:
 
         import cbor2pure as cbor2
 
-        from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+        from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
+        from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         vol = VolatileDB(db_dir=None)
@@ -449,7 +453,7 @@ class TestBlockDecodePipeline:
             decoded = cbor2.loads(block_cbor)
             era_tag = decoded[0]
             block_body = decoded[1]
-            era = Era(era_tag)
+            era, _is_ebb = era_of_block_tag(era_tag)
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             db.add_block(
