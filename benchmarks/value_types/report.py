@@ -64,14 +64,23 @@ def value_types() -> str:
         body = []
         for r in rows:
             if "skipped" in r or "error" in r:
-                body.append([r["candidate"], r.get("skipped") or r.get("error")] + [""] * 8)
+                body.append([r["candidate"], r.get("skipped") or r.get("error")] + [""] * 11)
                 continue
             rt = r.get("cbor_roundtrip_ns") or ""
+            sp = r.get("spread", {})
+
+            def rng(k: str, r=r, sp=sp) -> str:
+                lo, hi = sp.get(k, (None, None))
+                return f"{r[k]} ({lo}-{hi})" if lo is not None and lo != hi else str(r.get(k, ""))
+
             body.append(
                 [
                     r["candidate"],
                     r["traced_bytes_per_instance"],
-                    r["rss_bytes_per_instance"],
+                    rng("footprint_bytes_per_instance"),
+                    rng("rss_bytes_per_instance"),
+                    max(0.0, r.get("gc_tracked_per_instance", 0)),
+                    r.get("gc_full_collect_ms", ""),
                     r["construct_from_fields_ns"],
                     r["construct_from_wire_ns"],
                     f"{r['field_access_ns']} (`{r['hot_field']}`)",
@@ -82,12 +91,16 @@ def value_types() -> str:
                 ]
             )
         out.append(
-            f"#### `{kind}` ({rows[0].get('n', d['n']):,} instances)\n\n"
+            f"#### `{kind}` ({rows[0].get('n', d['n']):,} instances, "
+            f"median of {d.get('runs', 1)} fresh interpreters)\n\n"
             + _table(
                 [
                     "candidate",
-                    "B / instance (tracemalloc)",
-                    "B / instance (RSS)",
+                    "B requested (tracemalloc)",
+                    "B footprint (16-B blocks; min-max)",
+                    "B RSS (min-max)",
+                    "GC-tracked objects / instance",
+                    "full gc.collect() with N alive (ms)",
                     "construct from fields (ns)",
                     "construct from wire (ns)",
                     "field read (ns)",
@@ -117,6 +130,8 @@ def disk_maps() -> str:
         ("stake_write_batched_us", "stake write, one batch + commit per block (µs)"),
         ("stake_write_flushed_us", "stake write, commit per 100 blocks (µs)"),
         ("stake_distribution_s", "stake distribution (s)"),
+        ("delegators_of_largest_pool_ms", "one large pool's delegators (ms)"),
+        ("all_delegator_sets_s", "all delegator sets, key order (s)"),
         ("compaction_s", "compaction (s)"),
         ("build_s", "bulk build (s)"),
         ("disk_mb", "on disk (MB)"),
@@ -125,11 +140,25 @@ def disk_maps() -> str:
     rows = [r for r in d["rows"] if "skipped" not in r]
     body = [[label] + [r.get(k, "") for r in rows] for k, label in keys]
     ds = d["dataset"]
+    dl = d.get("diff_layer") or []
+    dl_txt = (
+        "\n\nIn-RAM diffs of the last k = 2160 blocks in front of the store: "
+        + "; ".join(
+            f"{x['writes_per_block']} writes / block = {x['entries']:,} entries, "
+            f"{x['footprint_mb']} MB ({x['bytes_per_entry']} B / entry)"
+            for x in dl
+            if isinstance(x, dict) and "entries" in x
+        )
+        + "."
+        if dl
+        else ""
+    )
     return (
         f"Dataset: {ds['accounts']:,} accounts, {ds['instant_stake_entries']:,} instant-stake entries, "
         f"{ds['pools']:,} pools, {ds['dreps']:,} DReps (shapes from {ds['shape_source_accounts']:,} real "
         f"accounts and {ds['shape_source_stake_credentials']:,} real stake credentials).\n\n"
         + _table(["metric"] + [r["store"] for r in rows], body)
+        + dl_txt
     )
 
 
@@ -149,9 +178,40 @@ def small_maps() -> str:
             r["lookup_latest_ns"],
         ]
         for r in d["rows"]
-        if "skipped" not in r
+        if "skipped" not in r and r["map"] != "pool_delegators"
     ]
-    return _table(
+    deleg = [
+        [
+            r["churn_per_block"],
+            r["approach"],
+            r["distinct_objects"],
+            r["traced_mb_one_version"],
+            r["traced_mb_for_k_states"],
+            r["apply_us_per_block_tracemalloc_on"],
+        ]
+        for r in d["rows"]
+        if r.get("map") == "pool_delegators" and "skipped" not in r
+    ]
+    first = next((r for r in d["rows"] if r.get("map") == "pool_delegators"), None)
+    deleg_txt = (
+        f"\n\nPool map with `spsDelegators` ({first['entries']:,} pools, "
+        f"{first['delegators']:,} delegators; largest pool {first['max_pool']:,}, "
+        f"size-weighted mean {first['size_weighted_mean']:,}):\n\n"
+        + _table(
+            [
+                "delegation changes / block",
+                "approach",
+                "distinct maps in k states",
+                "MB one version (sets only)",
+                "MB more for k states",
+                "apply (µs / block)",
+            ],
+            deleg,
+        )
+        if first
+        else ""
+    )
+    main = _table(
         [
             "map",
             "updates / block",
@@ -164,6 +224,7 @@ def small_maps() -> str:
         ],
         body,
     )
+    return main + deleg_txt
 
 
 def component_baseline() -> str:

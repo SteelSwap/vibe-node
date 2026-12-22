@@ -8,14 +8,28 @@ held in its UTxO: about 1.3M accounts, 3k pools, 1.5k DReps, and an instant-stak
 Stores (all keyed by the 29-byte packed ``Credential``):
 
 * ``dict``: today's in-RAM baseline (Python dicts of tuples), for comparison.
-* ``sqlite``: stdlib sqlite3, WAL, ``WITHOUT ROWID`` tables, blob keys; stake
-  distribution as one SQL ``GROUP BY``.
+* ``sqlite``: stdlib sqlite3, WAL, ``synchronous=NORMAL`` (a commit is not fsynced;
+  the WAL is fsynced at each checkpoint, so a power loss can drop the latest commits
+  but never corrupts the file), ``WITHOUT ROWID`` tables, blob keys, 16 MiB page
+  cache; stake distribution as one SQL ``GROUP BY``.
+* ``sqlite_full``: the same with ``synchronous=FULL`` and ``fullfsync=ON`` (every commit
+  durable on disk, macOS ``F_FULLFSYNC``; ``fullfsync`` is a no-op on Linux): the
+  upper bound of a durable flush.
+* ``sqlite_idx``: ``sqlite`` plus indexes on the delegation columns, so the pinned
+  ledger's per-pool and per-DRep delegator sets (``spsDelegators``, ``drepDelegs``) can
+  be read from the account rows instead of being held in RAM; adds the cost of
+  reading one pool's delegators and of all delegator sets in key order (what writing
+  the NES snapshot needs).
 * ``arrow``: a sorted Arrow IPC file per map, memory-mapped (zero-copy numpy views),
   plus a small delta dict for writes since the last compaction; stake distribution
   vectorised in numpy; compaction (merge the delta into a new file) at the epoch
   boundary.
 * ``lmdb``: reference only, run from a scratch interpreter (``--lmdb-python``); not a
-  project dependency.
+  project dependency. Opened with ``sync=False, metasync=False`` (no fsync per commit).
+
+Caches: each store is built by one process and measured by a fresh one, so the
+database file is in the OS page cache (warm) for the reads. A cold read after a
+reboot pays a disk read per page miss on top of the figures here.
 
 Per store, in fresh interpreters: bulk build; then open, idle RSS, random point reads,
 cert-like account writes and per-block instant-stake writes, the epoch-boundary stake
@@ -223,12 +237,17 @@ class DictStore:
 
 
 class SqliteStore:
-    def __init__(self, path: Path, build: tuple | None = None):
+    def __init__(self, path: Path, build: tuple | None = None, mode: str = "normal"):
         import sqlite3
 
+        self.mode = mode
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=NORMAL")
+        if mode == "full":
+            self.db.execute("PRAGMA synchronous=FULL")
+            self.db.execute("PRAGMA fullfsync=ON")
+        else:
+            self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.execute("PRAGMA cache_size=-16384")  # 16 MiB page cache
         if build is not None:
             acc, stk = build
@@ -246,6 +265,11 @@ class SqliteStore:
                 "INSERT INTO stk VALUES (?,?)",
                 ((r[:29], int.from_bytes(r[29:37], "little")) for r in stk),
             )
+            if mode == "idx":
+                self.db.execute("CREATE INDEX acc_pool ON acc(pool) WHERE pool IS NOT NULL")
+                self.db.execute(
+                    "CREATE INDEX acc_drep ON acc(drep_kind, drep) WHERE drep_kind IS NOT NULL"
+                )
             self.db.execute("COMMIT")
         self.db.execute("BEGIN")
 
@@ -306,6 +330,19 @@ class SqliteStore:
         self.db.execute("COMMIT")
         self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         self.db.execute("BEGIN")
+
+    def delegators(self, pool: bytes) -> list[bytes]:
+        """``spsDelegators`` of one pool, from the account rows (``sqlite_idx``)."""
+        return [r[0] for r in self.db.execute("SELECT cred FROM acc WHERE pool=?", (pool,))]
+
+    def all_delegator_sets(self) -> int:
+        """Every pool's delegator set in key order (NES snapshot write); returns the rows."""
+        n = 0
+        for _ in self.db.execute(
+            "SELECT pool, cred FROM acc WHERE pool IS NOT NULL ORDER BY pool, cred"
+        ):
+            n += 1
+        return n
 
 
 class ArrowStore:
@@ -599,7 +636,7 @@ class LmdbStore:
 
 
 def _preimport(store: str) -> None:
-    if store == "sqlite":
+    if store.startswith("sqlite"):
         import sqlite3  # noqa: F401
     elif store == "arrow":
         import numpy  # noqa: F401
@@ -610,8 +647,9 @@ def _preimport(store: str) -> None:
 
 
 def _make(store: str, path: Path, build=None):
-    if store == "sqlite":
-        return SqliteStore(path / "acc.sqlite", build)
+    if store.startswith("sqlite"):
+        mode = {"sqlite": "normal", "sqlite_full": "full", "sqlite_idx": "idx"}[store]
+        return SqliteStore(path / "acc.sqlite", build, mode)
     if store == "arrow":
         return ArrowStore(path / "arrow", build)
     if store == "lmdb":
@@ -619,7 +657,43 @@ def _make(store: str, path: Path, build=None):
     raise ValueError(store)
 
 
+K = 2160
+
+
+def diff_layer(writes_per_block: int) -> dict:
+    """RAM held by the last k blocks' instant-stake diffs in front of a disk store:
+    one dict per block of fresh packed-credential keys to coin, as the LedgerDB keeps
+    them until they are older than k and can be flushed.
+    """
+    import tracemalloc
+    from collections import deque
+
+    rng = random.Random(SEED + 2)
+    gc.collect()
+    tracemalloc.start()
+    blocks: deque = deque(maxlen=K)
+    for _ in range(K):
+        blocks.append(
+            {
+                bytes([0]) + rng.randbytes(28): rng.randrange(10**6, 10**13)
+                for _ in range(writes_per_block)
+            }
+        )
+    snap = tracemalloc.take_snapshot()
+    tracemalloc.stop()
+    fp = sum((t.size + 15) & ~15 for t in snap.traces)
+    n = K * writes_per_block
+    return {
+        "writes_per_block": writes_per_block,
+        "entries": n,
+        "footprint_mb": round(fp / 2**20, 1),
+        "bytes_per_entry": round(fp / n, 1),
+    }
+
+
 def child(store: str, phase: str, data: Path, work: Path) -> dict:
+    if store == "difflayer":
+        return {"store": store, "rows": [diff_layer(int(w)) for w in phase.split(",")]}
     res: dict[str, Any] = {"store": store, "phase": phase}
     if phase == "build":
         acc, stk = load_records(data)
@@ -715,6 +789,15 @@ def child(store: str, phase: str, data: Path, work: Path) -> dict:
     res["pools_with_stake"] = len(pd)
     res["drep_entries"] = len(dd)
     res["digest"] = digest(pd, dd)
+    if getattr(s, "mode", None) == "idx":
+        top = sorted(pd, key=pd.get, reverse=True)[:10]
+        t0 = time.perf_counter()
+        sizes = [len(s.delegators(p)) for p in top]
+        res["delegators_of_largest_pool_ms"] = round((time.perf_counter() - t0) / 10 * 1000, 1)
+        res["largest_pool_delegators_mean"] = round(sum(sizes) / 10)
+        t0 = time.perf_counter()
+        res["all_delegator_rows"] = s.all_delegator_sets()
+        res["all_delegator_sets_s"] = round(time.perf_counter() - t0, 2)
     del pd, dd
     gc.collect()
     t0 = time.perf_counter()
@@ -735,7 +818,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--db")
     ap.add_argument("--accounts", type=int, default=N_ACCOUNTS)
-    ap.add_argument("--stores", default="dict,sqlite,arrow,lmdb")
+    ap.add_argument("--stores", default="dict,sqlite,sqlite_full,sqlite_idx,arrow,lmdb")
     ap.add_argument("--lmdb-python", help="interpreter with lmdb installed (reference row)")
     ap.add_argument("--child", nargs=4, metavar=("STORE", "PHASE", "DATA", "WORKDIR"))
     a = ap.parse_args()
@@ -767,13 +850,18 @@ def main() -> None:
         row.pop("phase", None)
         rows.append(row)
         print(row, flush=True)
+    # preview's measured ~6 instant-stake changes per block, and a mainnet-sized 100
+    dl = run_child(Path(__file__), ["difflayer", "6,100", str(data), str(tmp.name)])
+    print("diff layer:", dl, flush=True)
     base = next((r.get("digest") for r in rows if r["store"] == "dict"), None)
     for r in rows:
         if "digest" in r:
             r["matches_dict_baseline"] = (
                 r["digest"] == base and r["digest_after_compaction"] == base
             )
-    path = write_results("disk_maps", {"dataset": shape, "rows": rows})
+    path = write_results(
+        "disk_maps", {"dataset": shape, "rows": rows, "diff_layer": dl.get("rows", dl)}
+    )
     print(path)
 
 

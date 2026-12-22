@@ -112,14 +112,21 @@ Five types, each with the fields Haskell keeps:
 Candidates: `tuple`; `namedtuple`; `dataclass` (frozen, slots); `attrs` (frozen,
 slots); `msgspec` (`Struct`, frozen, `array_like`); `msgspec_nogc` (the same with
 `gc=False`); `packed` (a `bytes` subclass with `__slots__ = ()` over the Haskell byte
-layout, fields read through properties); `pycardano` (its own class, from
-`vendor/pycardano`, where it has one); `pydantic` (reference row only).
+layout, fields read through properties); `bytes` (plain `bytes` over the same layout,
+fields read by module-level functions); `pycardano` (its own class, from
+`vendor/pycardano` at the pinned commit of Elder's fork, where it has one); `pydantic`
+(reference row only).
 
-Method: every (type, candidate) runs in a fresh interpreter over 1,000,000 real
-values. **B / instance (tracemalloc)** is the exact Python heap cost of building the
-instances from their wire bytes, fields included; it is the decision metric.
-**B / instance (RSS)** is the same build measured as resident memory. Timings are the
-best of five runs over 200,000 values. "Wire" is the Haskell byte layout (MemPack for
+Method: every (type, candidate) runs in three fresh interpreters over 1,000,000 real
+values; the tables show the median, with the min-max over the three runs where they
+differ. **B requested (tracemalloc)** is what the build asked the allocator for,
+fields included. pymalloc hands out blocks in 16-byte steps, so **B footprint** (every
+traced allocation of a 200,000-instance build rounded up to 16 bytes) is the real heap
+cost and the decision metric; it agrees with the RSS column to within 1-10 B.
+**GC-tracked objects / instance** counts what the cyclic garbage collector has to
+walk, and the next column times one full `gc.collect()` with all 1,000,000 instances
+alive (CPython untracks tuples that hold only atomic values, so their count is 0).
+Timings are the best of five runs over 200,000 values. "Wire" is the Haskell byte layout (MemPack for
 `txin`/`txout`/`credential`, a fixed record for `account`, the 56-byte secondary entry
 for `header`). The CBOR round trip decodes with `vibe.cardano.binary` and encodes with
 `cbor2pure` (decision B2); every round trip is checked to give back the same bytes.
@@ -227,12 +234,26 @@ Every store must produce the same distribution as the in-RAM dict, before and af
 compaction (checked by digest).
 
 * `dict`: today's in-RAM baseline (Python dicts of tuples).
-* `sqlite`: stdlib `sqlite3`, WAL, `WITHOUT ROWID` tables with blob keys, a 16 MiB page
-  cache; the distribution is one SQL `GROUP BY`.
+* `sqlite`: stdlib `sqlite3`, WAL, `synchronous=NORMAL`, `WITHOUT ROWID` tables with
+  blob keys, a 16 MiB page cache; the distribution is one SQL `GROUP BY`. With
+  `NORMAL` a commit is not fsynced; the WAL is fsynced at each checkpoint, so a power
+  loss can drop the latest commits but leaves a consistent file.
+* `sqlite_full`: the same with `synchronous=FULL` and `fullfsync=ON`: every commit is
+  durable (macOS `F_FULLFSYNC`; `fullfsync` is a no-op on Linux, where `fsync` is
+  already a full flush). The upper bound of a durable flush.
+* `sqlite_idx`: `sqlite` plus partial indexes on the pool and DRep columns, so each
+  pool's `spsDelegators` and each DRep's `drepDelegs` (see section 4) can be read from
+  the account rows instead of being held in RAM.
 * `arrow`: one sorted Arrow IPC file per map, memory-mapped with zero-copy numpy views,
   plus a delta dict for writes since the last compaction; the distribution is
   vectorised in numpy; compaction rewrites the files at the epoch boundary.
-* `lmdb`: reference only, from a scratch interpreter.
+* `lmdb`: reference only, from a scratch interpreter, opened with `sync=False,
+  metasync=False` (no fsync per commit, comparable to `sqlite`).
+
+Each store is built by one process and measured by a fresh one, so its file is in the
+OS page cache: the reads are **warm**. A cold read after a reboot adds a disk read per
+page miss. The dataset delegates accounts to pools uniformly (123 delegators in the
+largest pool), so the per-pool delegator read below is for a small pool.
 
 Dataset: 1,300,000 accounts, 1,039,583 instant-stake entries, 3,000 pools, 1,500 DReps (shapes from 33,956 real accounts and 261,686 real stake credentials).
 
@@ -257,7 +278,7 @@ What the numbers say:
 
 * Every store rebuilds the stake distribution well inside VNODE-18's 5 s budget at
   1.3M accounts (sqlite 0.65 s in one SQL query, Arrow 0.7 s vectorised plus 0.5 s
-  compaction, lmdb 3.7 s in a Python cursor loop; the dicts take 0.5 s), and every
+  compaction, lmdb 1.3-3.7 s in a Python cursor loop; the dicts take 0.5 s), and every
   store gives the same distribution as the dicts.
 * **sqlite keeps the resident set bounded by its page cache**: under 1 MB idle and
   about 20-50 MB after the point reads and through the epoch scan (earlier runs:
@@ -265,18 +286,57 @@ What the numbers say:
   per row when every block commits, 10.8 µs when commits come every 100 blocks (the
   LedgerDB keeps the last k blocks' changes in memory anyway, so only changes that
   can no longer roll back need to reach the store). Point reads take about 3 µs.
+* **Durability costs about 3x per commit.** With every commit fsynced (`sqlite_full`)
+  a per-block commit costs 75 µs per row instead of 23 µs; flushed every 100 blocks it
+  costs 14.7 µs instead of 10.4 µs. Because the store only receives changes older than
+  k blocks, it can commit in large batches and record the slot of the last flush in
+  the same transaction: after a power loss the node reopens a consistent file at that
+  slot and replays forward, as Haskell replays from its newest snapshot.
+* **The in-RAM diffs in front of the store are part of the cost.** The last k = 2160
+  blocks' instant-stake changes stay in RAM until they can no longer roll back: 2 MB at
+  preview's 6 changes per block, 33 MB at 100 per block (about 160 B per entry), on
+  top of the store's own figures.
+* **Indexing the delegation columns** (`sqlite_idx`) makes per-pool delegator sets
+  cheap to read (0.1 ms for one small pool, 0.11 s for all 384,202 delegator rows in
+  key order, which is what encoding the snapshot needs; both scale linearly) but costs
+  70 MB more on disk, about 2x per account write (59 µs against 32 µs), and the query
+  planner then answers the stake distribution through the index (2.1 s against
+  0.7 s; still inside the 5 s budget, and fixable with a planner hint).
+* **Timings move between runs.** lmdb measured 12-18 µs per write and 3.7 s per
+  distribution in the first run and 2-7 µs and 1.3 s in the second, on the same
+  machine under a load of 10-25. The ranking of resident memory does not move.
 * **A memory-mapped file is not free in RSS.** On this machine the Arrow store was
   resident at its full file size (165 MB) as soon as it opened (its pages were in the
   page cache from the build), and the naive compaction in the benchmark held extra
   copies (778 MB at the end). lmdb's resident set grows with every page touched
-  (140-255 MB). The kernel can drop clean file pages under pressure, but criterion 6
+  (140-352 MB). The kernel can drop clean file pages under pressure, but criterion 6
   is judged on RSS, so a store whose working set is a bounded cache is the safer fit.
+  One caveat for Elder: if the memory comparison is made on a container's cgroup
+  memory instead of process RSS, the page cache that sqlite's reads fill is charged to
+  the container too (as reclaimable file pages), so the gap to lmdb narrows there.
+* RSS deltas below zero in the raw results (`sqlite_idx`) are the shared machine
+  swapping pages out mid-run; the sqlite figures that are positive agree with its
+  16 MiB page cache plus the Python result dicts.
 
 ## 4. Small maps: dict vs `immutables.Map` over k = 2160 states
 
 `small_maps.py` keeps the last 2160 versions of the pool map (3,000 real pool
 parameter records, resampled) and of the protocol parameters (31 fields) while blocks
-apply updates. `dict_copy` copies the dict for every block; `dict_cow` lets
+apply updates.
+
+The pinned ledger's pool map is not only parameters. `StakePoolState` carries
+`spsDelegators :: Set (Credential Staking)`
+(vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/StakePool.hs:162-183,
+encoded in the NES at :221-234; added in cardano-ledger-core 1.19), and every
+delegation change edits two of those sets (`unDelegReDelegStakePool`,
+vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/CertState.hs:290-306).
+`DRepState` keeps the same kind of set, `drepDelegs`
+(vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/DRep.hs:166-170).
+So "3,000 pools" holds every pool-delegated credential, about a million on mainnet. The
+preview snapshot used here predates the field (its pool values have 9 fields), so a
+second scenario rebuilds it: 1.3M delegators over 3,000 pools, per-pool sizes
+resampled from preview's real (heavily skewed) delegator counts, and each delegation
+change moves a delegator from a pool to another, both picked in proportion to size. `dict_copy` copies the dict for every block; `dict_cow` lets
 consecutive states share one dict and copies it only when a block changes it;
 `hamt` is `immutables.Map`.
 
@@ -307,6 +367,23 @@ for all 2160 states, and lookups are about 40 % faster than the HAMT's. The HAMT
 pays off if a small map changes in a large fraction of blocks (27.6 MB against 0.3 MB
 at 0.1 updates per block; 304 MB against 1.8 MB at one per block). Copying the whole
 map per block (`dict_copy`) is never acceptable (304 MB for the pools).
+
+**That holds for the pool parameters, not for the delegator sets.** With
+`spsDelegators` inside each pool value, one version alone costs 54-66 MB of set
+tables (the 29-byte credentials themselves come on top, unless they are shared with
+the account map), and a copy-on-write dict must copy the two changed sets on every
+delegation: 13 MB more for k states at preview's 0.002 delegations per block, 61 MB
+at 0.02 and 595 MB at 0.2. A HAMT for the pool map and for each set stays at
+0.05-1.3 MB. Preview's 0.002 per block is far below mainnet's rate, so the sets must
+not be held as copied Python sets across the k states. Two ways out, both measured:
+
+* read them from the account rows of the A3 store (`sqlite_idx` in section 3: no
+  delegator set in RAM at all; 70 MB more on disk and slower account writes), keeping
+  the pool map to its parameters, where a copy-on-write dict is enough; or
+* keep them in RAM as `immutables.Map` (54 MB for one version, about 1 MB more for
+  the k states; a new C dependency).
+
+`drepDelegs` is the same question for DReps.
 
 ## 5. Per-component memory attribution (VNODE-15)
 
