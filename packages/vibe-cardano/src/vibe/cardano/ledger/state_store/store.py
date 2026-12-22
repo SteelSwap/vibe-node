@@ -110,6 +110,12 @@ LOAD_CHUNK_ROWS = 100_000  # rows per commit of a fresh load (bounds SQLite's di
 _LOAD_BATCH = 8192  # rows per executemany of a fresh load
 _SIDE_FILES = ("-wal", "-shm", "-journal")
 _PAGE_CACHE_KIB = 16 * 1024  # writer page cache (A8: 16 MiB)
+# The WAL's size once it is reset (``journal_size_limit``). SQLite reuses the WAL from its
+# start but never shrinks it, so after a big transaction whose TRUNCATE checkpoint a
+# reader made partial (an epoch boundary's builds: about 0.9 GB at 5.2 M accounts) the
+# file, and its pages in the page cache, would stay that large until the next boundary.
+# Above a 100-block flush (a few MiB) and a flush's reap of retired tables.
+JOURNAL_SIZE_LIMIT = 64 << 20
 _READER_CACHE_KIB = 2 * 1024
 _FETCH = 4096
 _IN_CHUNK = 500  # bound parameters per IN (...) query
@@ -123,6 +129,7 @@ def _connect(path: Path, cache_kib: int) -> sqlite3.Connection:
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=FULL")
     db.execute(f"PRAGMA cache_size=-{cache_kib}")
+    db.execute(f"PRAGMA journal_size_limit={JOURNAL_SIZE_LIMIT}")
     return db
 
 

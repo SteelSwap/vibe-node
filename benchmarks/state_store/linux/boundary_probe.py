@@ -225,6 +225,9 @@ def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[st
                 del chain[:j], fa, fs, fp, fsn
         dead_before = len(store.dead_tables())
         a, s, p, sn = chain[-1]
+        # the epoch's blocks, flushes and reaps since the last boundary, nothing dropped
+        end_of_epoch = snap(wal)
+        end_of_epoch["db_resident"] = _resident_mib(db) or 0.0
         if case == "cold":
             store.checkpoint()
             for f in (db, wal):
@@ -289,6 +292,7 @@ def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[st
                 "dead_tables_before_boundary": dead_before,
                 "dead_tables_after_flush": len(store.dead_tables()),
                 "pool_distr_pools": len(pd.un_pool_distr),
+                "end_of_epoch_nothing_dropped": end_of_epoch,
                 "before": before,
                 "boundary_peak": smp.peak,
                 "boundary_samples": smp.n,
@@ -322,6 +326,87 @@ def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[st
     store.close()
     if case == "cold":
         shutil.rmtree(d, ignore_errors=True)
+    return out
+
+
+def phase_walpin(work: Path, limit: int) -> dict[str, Any]:
+    """A scan open across the boundary (a reader on another connection): the WAL afterwards.
+
+    ``limit``: ``journal_size_limit`` in bytes, ``-1`` for SQLite's default (no limit).
+    The boundary's TRUNCATE checkpoint is partial while the scan holds its snapshot; the
+    scan then ends and three ordinary flushes follow.
+    """
+    sys.path.insert(0, str(REPO / "tests/benchmark"))
+    import test_bench_stake_snapshots as b  # type: ignore[import-not-found]
+
+    from vibe.cardano.ledger.state_store import FILE_NAME, StateStore
+    from vibe.cardano.ledger.state_store import store as store_mod
+    from vibe.cardano.ledger.state_store.load import mapped, release_behind
+    from vibe.cardano.ledger.state_store.snapshots import (
+        freeze_drep_pulser_inputs,
+        rotate_snapshots,
+    )
+
+    store_mod.JOURNAL_SIZE_LIMIT = limit
+    d = work / f"walpin{limit}"
+    shutil.rmtree(d, ignore_errors=True)
+    store = StateStore.open(d)
+    src = work / "components.cbor"
+    with mapped(src) as raw, release_behind(src, raw) as rel:
+        with store.loading(fresh=True, consumed=rel.advance):
+            acc, ist, vs, ps = b._decode(raw, store)
+        store.flush([], label=b"loaded")
+    db, wal = d / FILE_NAME, d / f"{FILE_NAME}-wal"
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import Coin
+    from vibe.cardano.ledger.core.state.leios_committee import EMPTY_LEIOS_COMMITTEE
+    from vibe.cardano.ledger.core.state.snapshots import (
+        GoSnapShot,
+        MarkSnapShot,
+        SetSnapShot,
+        SnapShot,
+        SnapShots,
+    )
+    from vibe.cardano.ledger.core.state.stake import ActiveStake
+    from vibe.cardano.ledger.core.state_codec import calculate_pool_distr
+
+    empty = SnapShot(ActiveStake({}), unsafe_non_zero(Coin(1)), {})
+    ss = SnapShots(
+        MarkSnapShot(empty, 0, 0),
+        calculate_pool_distr(empty),
+        SetSnapShot(empty, calculate_pool_distr(empty), EMPTY_LEIOS_COMMITTEE),
+        GoSnapShot(empty),
+        Coin(0),
+    )
+    rows = iter(acc.ca_states.ordered_items())
+    next(rows)  # a reader's snapshot, held across the boundary
+    store.checkpoint()
+    for f in (db, wal):
+        _drop(f)
+    gc.collect()
+    samples = [{"at": "before the boundary, a scan open", **snap(wal)}]
+    with store.bulk_section():
+        new = rotate_snapshots(store, ss, b._ledger_state(acc, ist, ps), 1)
+        pulser = freeze_drep_pulser_inputs(
+            store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps
+        )
+    samples.append({"at": "after the release, the scan still open", **snap(wal)})
+    n = 1 + sum(1 for _ in rows)
+    samples.append({"at": "the scan finished", **snap(wal)})
+    for i in range(3):
+        store.flush([], label=f"after-{i}".encode())
+    time.sleep(1.0)
+    samples.append({"at": "three flushes later", **snap(wal)})
+    out = {
+        "phase": "walpin",
+        "journal_size_limit": limit,
+        "scan_rows": n,
+        "groups": len(store.group_ids()),
+        "samples": samples,
+    }
+    del new, pulser
+    store.close()
+    shutil.rmtree(d, ignore_errors=True)
     return out
 
 
@@ -473,7 +558,7 @@ def main_run(a: argparse.Namespace) -> int:
             _sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", w, check=False)
             (out / "probe_rows.json").write_text(json.dumps(rows, indent=1))
         RESULTS.mkdir(parents=True, exist_ok=True)
-        (RESULTS / "linux_boundary_probe.json").write_text(
+        (RESULTS / f"{a.name}.json").write_text(
             json.dumps(
                 {
                     "benchmark": "M7.4.4c review: epoch boundary probe (benchmarks/state_store/linux/boundary_probe.py)",
@@ -503,6 +588,8 @@ def main() -> int:
     r.add_argument("--epochs", type=int, default=4)
     r.add_argument("--tag", default="vnode596")
     r.add_argument("--repo", default=str(REPO), help="source tree to mount (default: this)")
+    r.add_argument("--phases", default="boundary", help="boundary, walpin (comma-separated)")
+    r.add_argument("--name", default="linux_boundary_probe", help="results file name")
     bnd = sub.add_parser("boundary")
     bnd.add_argument("work")
     bnd.add_argument("case", choices=("cold", "warm"))
@@ -512,6 +599,9 @@ def main() -> int:
     idle.add_argument("store")
     idle.add_argument("groups")
     idle.add_argument("case")
+    wp = sub.add_parser("walpin")
+    wp.add_argument("work")
+    wp.add_argument("limit", type=int)
     cp = sub.add_parser("copy")
     cp.add_argument("src")
     cp.add_argument("dst")
@@ -523,6 +613,8 @@ def main() -> int:
         row = phase_boundary(Path(a.work), a.case, a.blocks, a.epochs)
     elif a.cmd == "idle":
         row = phase_idle(Path(a.store), Path(a.groups), a.case)
+    elif a.cmd == "walpin":
+        row = phase_walpin(Path(a.work), a.limit)
     else:
         copy_store(Path(a.src), Path(a.dst), a.drop == "1")
         return 0
