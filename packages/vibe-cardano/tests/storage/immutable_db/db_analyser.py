@@ -1,41 +1,51 @@
 """Differential check against Haskell's ``db-analyser --show-slot-block-no``.
 
 ``db-analyser`` (ouroboros-consensus-cardano, ``Cardano.Tools.DBAnalyser``)
-prints one ``BlockSlotEvent`` per block it streams from an ImmutableDB:
-``show blockNo <TAB> show slotNo <TAB> show headerHash``
-(Analysis.hs:255-260 and ``showSlotBlockNo``, Analysis.hs:321-329, in
-vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/unstable-cardano-tools/
-Cardano/Tools/DBAnalyser/). A Cardano header hash shows as lowercase hex
-(``Show OneEraHash``, HardFork/Combinator/AcrossEras.hs:439-440).
+streams every header of an ImmutableDB and traces one ``BlockSlotEvent`` per
+block: ``showSlotBlockNo`` runs ``processAll_ db registry GetHeader``
+(Analysis.hs:317-329) and the event shows as
+``show blockNo <TAB> show slotNo <TAB> show headerHash`` (Analysis.hs:255-260),
+in vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/unstable-cardano-tools/
+Cardano/Tools/DBAnalyser/. A Cardano header hash shows as lowercase hex
+(``Show OneEraHash``, HardFork/Combinator/AcrossEras.hs:439-440). The trace
+goes to stderr with a ``[<seconds>s] `` prefix (see the recorded trace in
+``tests/conformance/toolbox/recorded/db-analyser-store-ledger-502.stderr.txt``).
 
-The oracle run happens where a Haskell node's tools are installed, on a copy
-of a DB this code wrote (the reverse oracle: Haskell reads our files)::
+:func:`our_rows` produces the same rows the same way, by streaming the DB with
+:func:`~vibe.cardano.storage.immutable_db.api.stream_all` and ``GET_HEADER``,
+and :func:`compare` compares them with Haskell's.
+
+The oracle run happens where a Haskell node's tools are installed (the 11.2.4
+oracle image, ``infra/haskell-oracle``), on a DB directory whose ``immutable/``
+holds the chunks to compare. For the fixture that is chunks ``00000``-``00001``,
+the only run that starts at genesis::
 
     db-analyser --db <dir> --only-immutable-db --show-slot-block-no \\
-        cardano --config <preview config.json> > show-slot-block-no.txt
+        cardano --config <preview config.json> 2> show-slot-block-no.stderr.txt
 
-and the output file is compared here with what our DB returns for the same
-blocks. Run it by hand as::
+Then compare by hand (from the repository root)::
 
-    python -m tests.storage.immutable_db.db_analyser EXPECTED DB_DIR
+    uv run python packages/vibe-cardano/tests/storage/immutable_db/db_analyser.py \\
+        --expected show-slot-block-no.stderr.txt --immutable <dir>/immutable
 
-(from ``packages/vibe-cardano``). ``test_db_analyser.py`` does the same for
-the fixture runs when the expected file is checked in.
+``test_db_analyser.py`` runs the same comparison when a recorded trace is
+available.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
-from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from vibe.cardano.consensus.block.real_point import RealPoint
-from vibe.cardano.storage.immutable_db import secondary
-from vibe.cardano.storage.immutable_db.api import BlockComponent, tuple_component
-from vibe.cardano.storage.immutable_db.chunks import ChunkInfo, slot_no_of_block_or_ebb
-from vibe.cardano.storage.immutable_db.impl import ImmutableDBImpl
+from vibe.cardano.storage.immutable_db.api import (
+    BlockComponent,
+    iterator_to_list,
+    stream_all,
+    tuple_component,
+)
 
 type Row = tuple[int, int, str]
 """``(block_no, slot_no, header hash hex)``."""
@@ -45,10 +55,10 @@ _INT = re.compile(r"\d+")
 
 
 def parse_show_slot_block_no(text: str) -> list[Row]:
-    """The ``BlockSlotEvent`` rows of a ``--show-slot-block-no`` output. Other
-    lines (``Started ...``, ``Done``, log lines) are skipped; a timestamp or
-    tracer prefix before the first field is tolerated, as is either ``show``
-    of the numbers (``BlockNo 5`` or ``BlockNo {unBlockNo = 5}``).
+    """The ``BlockSlotEvent`` rows of a ``--show-slot-block-no`` trace, in
+    order. Other lines (``Started ...``, ``Done``, log lines) are skipped; a
+    timestamp or tracer prefix before the first field is tolerated, as is
+    either ``show`` of the numbers (``BlockNo 5`` or ``BlockNo {unBlockNo = 5}``).
     """
     rows: list[Row] = []
     for line in text.splitlines():
@@ -62,42 +72,26 @@ def parse_show_slot_block_no(text: str) -> list[Row]:
     return rows
 
 
-_ROW = tuple_component(BlockComponent.GET_HEADER, BlockComponent.GET_SLOT, BlockComponent.GET_HASH)
+def render(row: Row) -> str:
+    """A row as ``db-analyser`` shows it (Analysis.hs:255-260)."""
+    block_no, slot, h = row
+    return f"BlockNo {block_no}\tSlotNo {slot}\t{h}"
 
 
-def our_rows(db: ImmutableDBImpl[Any, Any], points: Iterable[RealPoint]) -> list[Row]:
-    """The same rows from our DB: the header's block number, the slot and the
-    hash, each read through ``get_block_component``.
+_HEADER_AND_HASH = tuple_component(BlockComponent.GET_HEADER, BlockComponent.GET_HASH)
+
+
+def our_rows(db: Any) -> list[Row]:
+    """Our rows: ``stream_all`` over the DB with ``GET_HEADER`` and
+    ``GET_HASH``, as ``showSlotBlockNo`` does with ``processAll_ db registry
+    GetHeader``; block number and slot come from the decoded header's
+    ``get_header_fields()`` (``blockNo``/``blockSlot`` of ``HasHeader``).
     """
     rows: list[Row] = []
-    for pt in points:
-        found = db.get_block_component(_ROW, pt)
-        if not isinstance(found, tuple):
-            raise AssertionError(f"{pt}: {found!r}")
-        header, slot, h = found
-        rows.append((header.get_header_fields().block_no, slot, h.hex()))
+    for header, h in iterator_to_list(stream_all(db, _HEADER_AND_HASH)):
+        fields = header.get_header_fields()
+        rows.append((fields.block_no, fields.slot, h.hex()))
     return rows
-
-
-def points_in(db_dir: Path, chunk_info: ChunkInfo) -> list[RealPoint]:
-    """Every block's point, chunk by chunk, from the secondary indices in
-    ``db_dir`` (the iterators, which ``db-analyser`` uses, are M7.2.4).
-    """
-    points: list[RealPoint] = []
-    for path in sorted(db_dir.glob("*.secondary")):
-        chunk = int(path.stem)
-        size = (db_dir / f"{path.stem}.chunk").stat().st_size
-        first_ebb = False  # Byron EBBs are not decoded yet (cardano_codec).
-        for e in secondary.read_all_entries_in(
-            path.read_bytes(), 0, chunk, lambda _e: False, size, first_ebb
-        ):
-            entry = e.without_block_size
-            points.append(
-                RealPoint(
-                    slot_no_of_block_or_ebb(chunk_info, entry.block_or_ebb), entry.header_hash
-                )
-            )
-    return points
 
 
 def compare(expected: list[Row], ours: list[Row]) -> list[str]:
@@ -107,60 +101,37 @@ def compare(expected: list[Row], ours: list[Row]) -> list[str]:
         problems.append(f"{len(expected)} rows from db-analyser, {len(ours)} from us")
     for i, (a, b) in enumerate(zip(expected, ours, strict=False)):
         if a != b:
-            problems.append(f"row {i}: db-analyser {a}, us {b}")
+            problems.append(f"row {i}: db-analyser {render(a)} | us {render(b)}")
     return problems
 
 
-def open_read_only(db_dir: Path, chunk_info: ChunkInfo, points: list[RealPoint]) -> Any:
-    """``db_dir`` open at its last chunk with its last block as the tip, as
-    validation would leave it (opening is M7.2.2). The tip's block number is
-    only reported, never used by the lookups, so it is read from the last
-    block's header through the Cardano adapter.
-    """
-    from vibe.cardano.storage.fs.api import AllowExisting
-    from vibe.cardano.storage.immutable_db.api import Tip
-    from vibe.cardano.storage.immutable_db.cardano_codec import decode_cardano_disk_block
+def main(argv: list[str] | None = None) -> int:
+    """Compare a recorded trace with our stream of an ImmutableDB directory."""
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    ap.add_argument("--expected", required=True, type=Path, help="db-analyser stderr trace")
+    ap.add_argument("--immutable", required=True, type=Path, help="the immutable/ directory")
+    ap.add_argument("--k", type=int, default=432, help="security parameter (preview: 432)")
+    args = ap.parse_args(argv)
 
-    from .imm_db import open_db_at
+    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
 
-    last_chunk = max(int(p.stem) for p in db_dir.glob("*.secondary"))
-    data = (db_dir / f"{last_chunk:05d}.chunk").read_bytes()
-    entries = secondary.read_all_entries_in(
-        (db_dir / f"{last_chunk:05d}.secondary").read_bytes(),
-        0,
-        last_chunk,
-        lambda _e: False,
-        len(data),
-        False,
-    )
-    last_entry = entries[-1].without_block_size
-    block_no = decode_cardano_disk_block(data[last_entry.block_offset :]).header.block_no
-    last = points[-1]
-    return open_db_at(
-        db_dir,
-        chunk_info=chunk_info,
-        chunk=last_chunk,
-        tip=Tip(last.slot, False, block_no, last.hash),
-        existing=AllowExisting.ALLOW_EXISTING,
-    )
+    from .imm_db import open_dir
 
-
-def main(argv: list[str]) -> int:  # pragma: no cover - manual oracle run
-    from .haskell_db import PREVIEW_CHUNK_INFO
-
-    expected_file, db_dir = Path(argv[0]), Path(argv[1])
-    points = points_in(db_dir, PREVIEW_CHUNK_INFO)
-    expected = parse_show_slot_block_no(expected_file.read_text())
-    db = open_read_only(db_dir, PREVIEW_CHUNK_INFO, points)
+    expected = parse_show_slot_block_no(args.expected.read_text())
+    db = open_dir(args.immutable, cardano_chunk_info(args.k))
     try:
-        problems = compare(expected, our_rows(db, points))
+        problems = compare(expected, our_rows(db))
     finally:
         db.close_db()
-    for p in problems:
+    for p in problems[:50]:
         print(p)
-    print(f"{len(expected)} rows compared, {len(problems)} differences")
-    return 1 if problems else 0
+    print(f"{len(expected)} rows from db-analyser, {len(problems)} differences")
+    return 1 if problems or not expected else 0
 
 
-if __name__ == "__main__":  # pragma: no cover
-    sys.exit(main(sys.argv[1:]))
+if __name__ == "__main__":  # pragma: no cover - manual oracle run
+    if __package__ in (None, ""):
+        # Run as a script: make the test package importable.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+        __package__ = "tests.storage.immutable_db"
+    sys.exit(main())

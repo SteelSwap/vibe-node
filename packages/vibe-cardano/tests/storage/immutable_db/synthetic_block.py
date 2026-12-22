@@ -18,10 +18,17 @@ from __future__ import annotations
 import hashlib
 import struct
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.binary.decoding import DecoderErrorCustom, DecoderErrorLeftover
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.network.block import HeaderFields
-from vibe.cardano.storage.immutable_db.api import BinaryBlockInfo
+from vibe.cardano.storage.immutable_db.api import (
+    BinaryBlockInfo,
+    BlockComponent,
+    Tip,
+    tuple_component,
+)
 
 MAGIC = b"TB"
 _HEADER = struct.Struct(">QQQ32sB")
@@ -120,3 +127,49 @@ class SynCodec:
 def is_valid(blk: SynBlock) -> bool:
     """``testBlockIsValid``: the flag in the header."""
     return blk.header.valid
+
+
+def point(blk: SynBlock) -> RealPoint:
+    return RealPoint(blk.header.slot, blk.header.hash)
+
+
+def block_tip(blk: SynBlock) -> Tip:
+    h = blk.header
+    return Tip(h.slot, h.ebb_epoch is not None, h.block_no, h.hash)
+
+
+ALL_COMPONENTS = tuple_component(
+    BlockComponent.GET_VERIFIED_BLOCK,
+    BlockComponent.GET_BLOCK,
+    BlockComponent.GET_RAW_BLOCK,
+    BlockComponent.GET_HEADER,
+    BlockComponent.GET_RAW_HEADER,
+    BlockComponent.GET_HASH,
+    BlockComponent.GET_SLOT,
+    BlockComponent.GET_IS_EBB,
+    BlockComponent.GET_BLOCK_SIZE,
+    BlockComponent.GET_HEADER_SIZE,
+    BlockComponent.GET_NESTED_CTXT,
+)
+"""Haskell: ``allComponents`` (StateMachine.hs)."""
+
+
+def all_components(blk: SynBlock) -> tuple[Any, ...]:
+    """What ``ALL_COMPONENTS`` must return for ``blk``: the model's
+    ``extractBlockComponent`` (Model.hs:543-559).
+    """
+    raw = SynCodec().encode_disk(blk)
+    h = blk.header
+    return (
+        blk,
+        blk,
+        raw,
+        h,
+        encode_header(h),
+        h.hash,
+        h.slot,
+        h.ebb_epoch is not None,
+        len(raw),
+        len(encode_header(h)),
+        (raw[:2], len(raw)),
+    )
