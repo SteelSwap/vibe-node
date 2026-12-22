@@ -12,6 +12,21 @@ At each slot, every stake pool secretly runs a **VRF lottery** (Verifiable Rando
 
 ![Consensus](../assets/how-it-works/consensus.svg)
 
+## Where the Randomness Comes From
+
+The VRF lottery needs a random seed that nobody can choose: the **epoch nonce**. Every node computes it from the chain itself, so every node gets the same one.
+
+Each block carries a VRF output from the pool that made it. The node folds every block's output into a running value, the **evolving nonce**. Near the end of each epoch the node stops copying the evolving nonce into the **candidate nonce**, so that the last blocks of an epoch cannot steer the next epoch's seed. At the epoch boundary the candidate is mixed with the hash of the last block of the previous epoch, and the result becomes the new epoch nonce.
+
+```mermaid
+flowchart LR
+    B["each block's VRF output"] --> E["evolving nonce"]
+    E -->|"until the cut-off before the epoch end"| C["candidate nonce"]
+    C -->|"at the epoch boundary, mixed with<br/>the previous epoch's last block hash"| N["next epoch nonce"]
+```
+
+How long before the end the candidate freezes depends on the era. In Babbage it is 3k/f slots (25,920 on preview, 129,600 on mainnet); from Conway it is 4k/f slots (34,560 on preview, 172,800 on mainnet), which leaves room for Ouroboros Genesis. vibe-node takes the window from the era, as the Haskell node does, and checks its result against nonce states the Haskell node wrote.
+
 ## Forks and Chain Selection
 
 Sometimes two pools win the same slot and produce competing blocks. This creates a temporary **fork** — two versions of the chain that diverge at one point. The network resolves forks with a simple rule: **the longest chain wins**. Since each pool builds on the chain it knows about, the fork typically resolves within a few slots as one branch naturally gets more blocks added to it.

@@ -159,6 +159,26 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Implications:** vibe-node's header decoder must reject indefinite-length header lists at decoder versions below 12 and accept them from 12, and must pick the version from the era tag (`eraProtVerLow`), not from the protocol version in the header.
 **Discovered during:** M7.0.8 (ledger oracle), verified with the oracle against the Conway example header at decoder versions 9 to 12 (`tests/conformance/test_ledger_oracle_decode.py::test_praos_header_list_length`).
 
+### Consensus — the candidate nonce freezes 3k/f slots before the epoch end in Babbage, 4k/f from Conway
+
+**Spec reference:** Shelley ledger spec, `UPDN` rule (Figure "Update Nonce transition system rules", `vendor/cardano-ledger/eras/shelley/formal-spec/chain.tex`) and erratum "Stability windows" (`vendor/cardano-ledger/eras/shelley/formal-spec/errata.tex:36-54`)
+**Era:** Babbage (3k/f); Conway and Dijkstra (4k/f). The TPraos eras use 3k/f in the ledger's `UPDN`.
+**Spec says:** the candidate nonce is frozen `RandomnessStabilisationWindow` (4k/f) slots before the next epoch; the erratum records that the implementation used `StabilityWindow` (3k/f) for `UPDN` and that consensus switched to 4k/f from Conway.
+**Haskell does:** `protocolInfoCardano` builds `praosParams` with `praosRandomnessStabilisationWindow = computeRandomnessStabilisationWindow k f` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:627-641`), and `partialConsensusConfigBabbage` overrides it with `computeStabilityWindow k f` (`Node.hs:731-741`). `reupdateChainDepState` updates the candidate only while `slot + window < firstSlotNextEpoch` (`vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:506-538`). Both windows are `ceiling` of exact rationals.
+**Delta:** the window is per era, not one protocol constant: 25 920 slots on preview Babbage, 34 560 on preview Conway (k = 432, f = 1/20).
+**Implications:** `vibe.cardano.consensus.protocol.praos.mk_praos_params` takes the era. The preview vectors `babbage_window_3k_f` and `conway_window_4k_f` (`packages/vibe-cardano/tests/consensus/test_praos_chain_dep_state.py`) replay real headers across both cut-offs and give the db-analyser 11.2.4 state only with the era's own window.
+**Discovered during:** M7.3.3 (PraosState), checked against preview `PraosState` values written by cardano-node 11.2.4 db-analyser.
+
+### Consensus — PraosState gained an eighth field without a new serialisation version
+
+**Spec reference:** none (consensus storage format). CDDL: `vendor/ouroboros-consensus/ouroboros-consensus-cardano/cddl/disk/ledger/praos.cddl`
+**Era:** Babbage, Conway, Dijkstra (every Praos era)
+**Spec says:** `versionedPraosState = [0, praosState]`, `praosState` = slot, opcert counters and six nonces.
+**Haskell does:** ouroboros-consensus commit 5598d9fbbb ("Store previous epoch nonce in PraosState", for Peras certificates) added `praosStatePreviousEpochNonce` and changed `enforceSize "PraosState" 7` to `8`, keeping `encodeVersion 0` (`Praos.hs:298-337`). cardano-node 10.x writes the 7-field form; 11.x reads only the 8-field form. The decoder is cborg's: lengths and integers in non-shortest form are accepted (and re-encoded shortest), indefinite-length lists are rejected for the versioned wrapper, the state, `WithOrigin` and the counter map, but accepted for nonces; map keys must be strictly ascending 28-byte strings.
+**Delta:** the same version number covers two layouts; 10.x snapshots (and `query protocol-state` output) cannot be read by 11.x.
+**Implications:** vibe-node implements the 8-field form only, as 11.2.4 does. The acceptance and rejection of 44 mutated encodings, and Haskell's re-encoding of each accepted one, are frozen from the 11.2.4 ledger oracle (`packages/vibe-cardano/tests/consensus/golden/praos_state_decode.oracle.jsonl`, `vibe.tools.oracle.praos_state_vectors`). Test vectors made from 10.x states insert and remove the field around the comparison.
+**Discovered during:** M7.3.3 (PraosState), when db-analyser 11.2.4 could not open a 10.x preview snapshot.
+
 ## Deliberate deviations found in the 2026-12-21 review
 
 On 2026-12-21 we listed every place where vibe-node is built differently from the Haskell node *on purpose*: either Elder Millenial decided it, or it was kept without being written down. Elder's [technology decisions of 2026-12-22](../development/rework-plan.md#technology-decisions-2026-12-22) then changed some of them. Each deviation is recorded once, in the per-system gap document where one exists and here otherwise. Repeated items from the review are merged.
