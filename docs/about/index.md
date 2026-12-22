@@ -19,5 +19,5 @@ git clone https://github.com/SteelSwap/vibe-node.git
 cd vibe-node
 uv sync
 uv run vibe-node infra up    # Start Docker stack
-uv run vibe-node serve        # Start the node (not yet implemented)
+vibe-node run --config config.json --topology topology.json  # Start the node (cardano-node run flags)
 ```

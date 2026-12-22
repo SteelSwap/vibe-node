@@ -1,0 +1,7 @@
+module = "m7.2.9"
+vnode = "VNODE-587"
+pr = 206
+state = "merged"
+closes = ["RUN-12"]
+summary = "One `cardano-node run` entry point (nodeRunParser flags and readers), config.json parsed as POM does, including the 11.2.4 envelope format and YAML, hash-checked genesis reads (Byron over a byte-level port of canonical-json), the checkpoints hash check, readLeaderCredentials from the --shelley-* flags without fabrication and checkVRFFilePermissions. GenesisMode and other unimplemented settings are refused loudly; parsed-but-unwired settings are listed in the gap analysis with their owners. The VIBE_* variables that have a Haskell flag, `vibe-node serve` and the blake2b(magic) nonce fallbacks are deleted. Verified on the official mainnet (JSON and YAML), preview and devnet configs and cardano-config-compare: every genesis hash and the checkpoints hash verify, and a tampered byte is refused with GenesisHashMismatch. The topology half of RUN-12 is M7.2.10's; the Haskell-side refusal comparison waits for a cardano-node 11.2.4 binary."
+
