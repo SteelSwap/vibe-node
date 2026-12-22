@@ -41,9 +41,9 @@ Every tool in the stack was chosen for a reason. Here's what we use, why, and ho
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| **cardano-node** | Latest | Haskell reference node for conformance testing |
+| **cardano-node** | 11.2.4 (pinned by digest) | Haskell reference node, run in Docker Compose |
+| **Haskell oracle toolbox** | 11.2.4 release binaries | The test oracle: cardano-cli, db-analyser, db-synthesizer, snapshot-converter, cardano-testnet ([testing guide](../reference/testing.md#haskell-oracle-toolbox)) |
 | **Mithril** | Latest | Fast snapshot-based chain sync |
-| **Ogmios** | Latest | JSON/WebSocket interface to cardano-node |
 
 ### Documentation & Project Management
 
@@ -101,9 +101,11 @@ PaddleOCR converts the Ouroboros academic papers (which exist only as PDFs) into
 
 Mithril is IOG's fast chain sync protocol. Instead of syncing the Cardano blockchain from genesis (which takes days), Mithril downloads a cryptographically verified snapshot of the chain state and lets the cardano-node start from there. Our Docker Compose stack runs the Mithril client as an init container that downloads the latest preprod snapshot, verifies it against the genesis and ancillary keys, and exits — then the cardano-node starts from the snapshot. This is what makes `vibe-node infra up` give you a synced node in minutes instead of days.
 
-### Ogmios
+### Haskell oracle toolbox
 
-Ogmios is a JSON/WebSocket bridge to the cardano-node. Instead of speaking the raw Ouroboros miniprotocols over Unix sockets (which is what we'll eventually implement), Ogmios lets us query chain state, submit transactions, and compare block validation through a friendly HTTP API. During development, this is our primary interface for conformance testing — we can ask Ogmios "what does the Haskell node think about block X?" and compare it to our own implementation's answer. It's the oracle of truth made accessible.
+The challenge is judged by one question: does our node agree with the Haskell node? So the test oracle is the Haskell node itself, at the exact release Pi will run: **cardano-node 11.2.4**. The toolbox is a small Docker image (`infra/haskell-oracle/`) holding the official 11.2.4 linux release binaries, downloaded from the GitHub release by URL and checked against their sha256. It is built reproducibly and pinned by image ID, so everyone who runs it gets the same bytes. Our Python client (`vibe.tools.oracle.toolbox`) runs one binary per command with `docker run --rm`: `cardano-cli` for tx ids, queries, submissions and `ping` (which also reaches our node over node-to-node chain-sync), `db-analyser` for ledger snapshots and chain-database checks, `db-synthesizer` for synthetic chains.
+
+It replaced Ogmios, which we used in early phases. Ogmios is a JSON bridge in front of the Haskell node, so tests built on it compared the Haskell node with itself through a translation layer, and they never touched our code. The toolbox answers in the Haskell node's own terms (CBOR, tx ids, ledger snapshots, CLI verdicts), and every verdict comes from a pinned release binary. The ledger oracle (a small Haskell program linking the exact 11.2.4 ledger libraries for strict decode and `applyTx`) and the CDDL validator follow as separate sidecars.
 
 ### Plane
 
@@ -112,3 +114,18 @@ Plane is our project management tool — modules, issues, labels, priorities, an
 ### MkDocs Material
 
 MkDocs Material is the documentation framework — it renders our markdown pages into a searchable, navigable site with dark/light mode, Mermaid diagram support, MathJax for mathematical notation, and code syntax highlighting. We use it with custom CSS matching the SteelSwap brand palette (pink-to-orange gradients, warm dark backgrounds) and SVG infographics for the public-facing methodology documentation. The docs deploy automatically to GitHub Pages via a GitHub Actions workflow on every push to main.
+
+### The ledger oracle (a Haskell program in a Python repo)
+
+`infra/ledger-oracle/` is the one Haskell program in this repository. It is a
+**test oracle, not node code**: vibe-node never runs it and nothing in it is
+ported into the node. It links the exact libraries cardano-node 11.2.4 ships
+with (cardano-ledger, cardano-protocol and ouroboros-consensus at the versions
+in the 11.2.4 release notes, built with the node's GHC 9.6.7 and frozen to the
+node's own cabal build plan) and answers one question for the tests: *does
+Haskell accept these bytes, and which hash does it compute from them?* Before
+it existed, that question was answered by pycardano or by our own decoders,
+which is exactly the evidence the challenge cannot accept, because the pass
+mark is agreement with the Haskell node. It builds as a Docker image (about half
+an hour cold, cached afterwards) and talks JSON lines on stdin/stdout; see
+[the testing guide](../reference/testing.md#ledger-oracle-haskell-1124-libraries).

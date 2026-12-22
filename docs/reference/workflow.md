@@ -34,9 +34,9 @@ def verify_vrf_output(vrf_proof: bytes, slot: int, ...) -> bool:
 
 ### Step 3: Test Against the Haskell Node
 
-The Haskell node is the oracle of truth. Use the Docker Compose stack:
+The Haskell node is the oracle of truth. Use the pinned 11.2.4 tools:
 
-- **Ogmios** — Query chain state, submit transactions, compare block validation
+- **Haskell oracle toolbox** — the 11.2.4 release binaries (`cardano-cli`, `db-analyser`, ...) for tx ids, queries, submissions and ledger snapshots ([testing guide](testing.md#haskell-oracle-toolbox))
 - **cardano-node** — Direct socket communication for miniprotocol testing
 - **Conformance tests** — Compare our output against the Haskell node's for the same inputs
 
@@ -58,7 +58,7 @@ Section 4.2. Uses libsodium bindings for VRF proof verification.
 
 Prompt: Implement VRF verification for the Praos slot leader
 election, following the Shelley formal spec Section 4.2. Test
-against the Haskell node's VRF validation via Ogmios.
+against the Haskell node's VRF validation (11.2.4 oracle).
 
 Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>
 ```
@@ -89,10 +89,13 @@ The Haskell node is the oracle, so its sources are vendored as git submodules un
 | `vendor/cardano-ledger` | `cardano-ledger-conway-1.24.0.2` @8af7a3a915a2 | cardano-ledger-conway 1.24.0.2, cardano-ledger-core 1.23.0.0 |
 | `vendor/cardano-ledger-protocol` | `cardano-protocol-0.2.0.3` @526942ec923c | cardano-protocol 0.2.0.3 |
 | `vendor/cardano-base` | @c42ce806b7be | cardano-crypto-class 2.6.0.1, cardano-crypto-praos 2.2.4.0 |
+| `vendor/cardano-base-leios` (shallow) | `cardano-crypto-leios-0.3.0.0` @242f1ebde40b | cardano-crypto-leios 0.3.0.0 |
 | `vendor/plutus` | `1.71.0.0` @261766ad1d58 | plutus-core 1.71.0.0, plutus-ledger-api 1.71.0.0 |
 | `vendor/formal-ledger-specs` | `master` @15b60af624de | (no releases) |
 
 **Why two cardano-ledger checkouts.** The node takes each ledger package from CHaP, and CHaP mixes patch branches. No single cardano-ledger commit contains both `cardano-ledger-conway` 1.24.0.2 and `cardano-protocol` 0.2.0.3, and the two differ in behaviour. Below protocol version 12, the 0.2.0.3 Praos header decoders do not enforce list length. So read `libs/cardano-protocol` only from `vendor/cardano-ledger-protocol`, and everything else from `vendor/cardano-ledger`.
+
+**Why two cardano-base checkouts.** The same holds for cardano-base. `cardano-ledger-core` 1.23.0.0 needs `cardano-crypto-leios` ^>=0.3, because `Cardano.Ledger.State.LeiosCommittee` re-exports its `LeiosCommittee` and `LeiosSeat`, and every stake snapshot in the ledger state encodes one (`ssLeiosCommittee`, `libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:427`). The commit the release notes link for `cardano-crypto-class` 2.6.0.1 carries `cardano-crypto-leios` 0.2.0.0, which has no `LeiosSeat`. The `cardano-crypto-leios-0.3.0.0` tag carries `cardano-crypto-class` 2.6.0.0. So read `cardano-crypto-leios` only from `vendor/cardano-base-leios`, and everything else from `vendor/cardano-base`. The second checkout is marked `shallow = true` in `.gitmodules`, so `git submodule update --init vendor/cardano-base-leios` makes a shallow clone (about 4 MB); add `--depth 1` to fetch only the pinned commit (about 1 MB). CI's `actions/checkout` with `submodules: recursive` fetches it too, so the Leios records in `test_state_contract_layout.py` are checked on every PR.
 
 **How the pins are found.** cardano-node's `cabal.project` has no `source-repository-package` stanzas; every dependency comes from CHaP at the release's `index-state`. Take each package version from the "Package changelogs" table in the release notes, find the upstream tag for it, and check the `.cabal` file's `version:` at that commit.
 

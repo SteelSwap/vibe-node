@@ -1,8 +1,106 @@
 # Ledger
 
-Ledger rules — delegation state tracking, stake distribution computation, and UTxO management.
+Ledger rules and types. The M7 rework rebuilds the ledger as a module-by-module
+port of cardano-ledger 1.24 (cardano-node 11.2.4): one Python module per
+Haskell module, under `vibe.cardano.ledger.core` (cardano-ledger-core),
+`vibe.cardano.ledger.eras.<era>` (cardano-ledger-`<era>`),
+`vibe.cardano.ledger.small_steps` (small-steps) and `vibe.cardano.ledger.api`.
 
-## Modules
+The pages below start with the **contract modules**: the Haskell-named types
+and entry points other systems code against. The base types, `Coin` and their
+CBOR codecs (byte-exact against vendored Haskell goldens) and the STS
+interpreter (ported clause by clause; its failure order is confirmed by the
+`ApplyTxError` goldens in m7.4.21) are implemented in m7.4.1. Entry points
+that still raise `NotImplementedError` are filled in by the ledger module
+named in their docstring. None of them is wired into the running node yet;
+ledger validation goes live only at checkpoint C2 (see the
+[rework plan](../../../development/rework-plan.md)).
+
+```mermaid
+flowchart LR
+  BT["core.base_types<br/>Cardano.Ledger.BaseTypes"] --> PP["eras.conway.pparams<br/>Cardano.Ledger.Conway.PParams"]
+  C["core.coin<br/>Cardano.Ledger.Coin"] --> PP
+  SS["small_steps<br/>Control.State.Transition.Extended"] --> MP["api.mempool<br/>Shelley.API.Mempool"]
+  SS --> V["eras.shelley.api.validation<br/>Shelley.API.Validation"]
+  PP --> MP
+  BT --> V
+```
+
+## Contract modules
+
+### Base types
+
+`Nonce`, `ProtVer`, `Network`, the bounded rationals (`UnitInterval`, …),
+`ActiveSlotCoeff`, `Url`/`DnsName`/`Port`, `TxIx`/`CertIx`, `NonZero`,
+`BlocksMade`, `Mismatch` and `Globals`, each defined once.
+
+::: vibe.cardano.ledger.core.base_types
+    options:
+      show_source: false
+      members_order: source
+
+### Coin
+
+::: vibe.cardano.ledger.core.coin
+    options:
+      show_source: false
+      members_order: source
+
+### STS framework
+
+::: vibe.cardano.ledger.small_steps
+    options:
+      show_source: false
+      members_order: source
+
+### Conway protocol parameters
+
+::: vibe.cardano.ledger.eras.conway.pparams
+    options:
+      show_source: false
+      members_order: source
+
+### Mempool API
+
+::: vibe.cardano.ledger.api.mempool
+    options:
+      show_source: false
+      members_order: source
+
+### Block validation API
+
+::: vibe.cardano.ledger.eras.shelley.api.validation
+    options:
+      show_source: false
+      members_order: source
+
+### Conway protocol-version gates
+
+Every `pvMajor` branch of the Conway ledger as a named predicate, with the
+PV 9-12 table pinned in `tests/ledger/eras/test_conway_pv_gates.py`.
+
+::: vibe.cardano.ledger.eras.conway.era
+    options:
+      show_source: false
+      members_order: source
+
+### Non-integral arithmetic
+
+`exp'` and `ln'` at the ledger's 34-digit fixed point, matching on every
+digit the reference vectors that cardano-ledger ships next to the Haskell
+`non-integral` library (`libs/non-integral/reference`, produced by its GMP
+reference implementation).
+`mkActiveSlotCoeff` uses `ln'`.
+
+::: vibe.cardano.ledger.non_integral
+    options:
+      show_source: false
+      members_order: source
+
+## Legacy modules
+
+These predate the rework and are deleted module by module as the port
+replaces them (rework plan §6).
 
 ### Delegation
 

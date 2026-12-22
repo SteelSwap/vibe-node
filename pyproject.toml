@@ -75,7 +75,6 @@ markers = [
     "golden: Golden tests — byte-exact against vectors produced by the Haskell node (CDDL checks and frozen Haskell vectors included)",
     "oracle: Oracle tests — differential against a live or recorded Haskell oracle",
     "integration: Integration tests — multi-component with Docker Compose",
-    "fixture_only: Legacy Ogmios-fixture tests — marker removed by m7.0.2",
     "devnet: Devnet integration tests — 3-node private cluster validation",
     "chaos: Chaos tests — fault injection (power loss, partitions, peer churn)",
     "slow: Slow tests — benchmarks, statistical tests, large data sets",
@@ -144,5 +143,4 @@ dev = [
     "pytest-xdist>=3.5.0",
     "ruff>=0.15.7",
     "ty>=0.0.25",
-    "websockets>=15.0",
 ]

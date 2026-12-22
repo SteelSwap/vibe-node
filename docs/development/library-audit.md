@@ -241,19 +241,17 @@ This covers the full UPLC evaluation pipeline. Building our own would duplicate 
 
 #### Consensus-Critical Issues to Fix
 
-!!! danger "Issue #35: PlutusMap Duplicate Keys"
-    **This is a consensus-critical bug.** The Haskell node preserves duplicate keys in CBOR-encoded PlutusData maps. The `uplc` package deduplicates them because `cbor2` drops duplicates during decoding. A script that checks for duplicate keys will produce **different results** than the Haskell node.
+!!! success "Issue #35: PlutusMap Duplicate Keys (resolved by the port)"
+    The Haskell node preserves duplicate keys in CBOR-encoded PlutusData maps. The `uplc` package deduplicates them because `cbor2` drops duplicates during decoding ([OpShin/uplc#35](https://github.com/OpShin/uplc/issues/35)), so a script that looks at duplicate keys would see different data than the Haskell node.
 
-    **Status:** Open issue ([OpShin/uplc#35](https://github.com/OpShin/uplc/issues/35)). A fix branch exists but is incomplete.
-
-    **Our plan:** Fix this and contribute upstream. This must be resolved before we can trust script evaluation results for consensus. We will create a specific unit test that exercises duplicate-key PlutusData to verify the fix.
+    **Status:** resolved for vibe-node by porting `PlutusCore.Data` instead of patching `uplc`. `vibe.cardano.plutus.core.data` (module m7.5.2) decodes maps as association lists, keeping every key in order, and is checked against plutus 1.71.0.0's `uplc` on duplicate and unsorted keys (`packages/vibe-cardano/tests/plutus/core/`). The `uplc` dependency itself is removed by module m7.5.10.
 
 Other issues to verify and contribute back:
 
 | Issue | Severity | Plan |
 |-------|----------|------|
 | **Cost model verified against Aiken, not Haskell** | High | Run uplc against `cardano-cli evaluate-script` for independent verification |
-| **`SerialiseData` CBOR fidelity** | High | Compare byte-for-byte against Haskell's `serialiseData` on real mainnet scripts |
+| **`SerialiseData` CBOR fidelity** | High | Resolved by the `PlutusCore.Data` port (m7.5.2): `encode_data` equals the 1.71 `serialiseData` builtin byte for byte on the boundary corpus and on every `Data` in the cardano-ledger goldens |
 | **Integer division edge cases** | Medium | Verify truncation-toward-zero behavior against Haskell for MIN_INT, division by zero |
 | **Per-era base cost model TODO** | Medium | Code has a TODO about version-specific base models; audit impact |
 | **`ConsByteString` byte truncation** | Low | Verify values outside 0-255 truncate to low 8 bits (matching Haskell) |
@@ -470,6 +468,6 @@ Total runtime dependencies added by this audit:
 | pycardano doesn't support Python 3.14 | Contribute 3.14 compatibility upstream; pycardano's dependencies (cbor2, PyNaCl) already support 3.14 |
 | Python dict memory at mainnet scale (1.4 GiB for 15M entries) | NumPy hash table fallback (0.3 GiB) available; total architecture still well under Haskell's 24 GiB |
 | Native extension build across platforms | libsodium is built from the vendored submodule and linked statically by `uv sync`, so every platform runs the same commit |
-| uplc PlutusMap duplicate key bug (issue #35) causes consensus divergence | Fix upstream and add unit test exercising duplicate-key PlutusData; block on this before trusting script evaluation |
+| uplc PlutusMap duplicate key bug (issue #35) causes consensus divergence | Resolved by porting `PlutusCore.Data` (m7.5.2), verified against the 1.71 `uplc` oracle; `uplc` is removed in m7.5.10 |
 | uplc cost model verified against Aiken, not Haskell | Run independent verification against `cardano-cli evaluate-script`; compare budgets on real mainnet scripts |
 | uplc pure Python CEK machine too slow for sync | Profile first; Cython compilation of hot path as Phase 2; Rust/PyO3 rewrite as Phase 3 if needed |

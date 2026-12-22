@@ -41,7 +41,7 @@ Docker Compose infrastructure management.
 vibe-node infra up [OPTIONS]
 ```
 
-Start the full Docker Compose stack (ParadeDB, Ollama, Mithril, cardano-node, Ogmios).
+Start the full Docker Compose stack (ParadeDB, Ollama, PaddleOCR, Mithril, cardano-node 11.2.4).
 
 | Option | Default | Description |
 |--------|---------|-------------|

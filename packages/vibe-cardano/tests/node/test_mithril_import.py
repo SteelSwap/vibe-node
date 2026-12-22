@@ -62,7 +62,8 @@ def test_node_config_from_dict_no_mithril_snapshot():
 @pytest.mark.asyncio
 async def test_mithril_import_triggered_when_empty(tmp_path: Path):
     """When ChainDB is empty and snapshot path is set, import is called."""
-    from vibe.cardano.storage import ImmutableDB, LedgerDB
+    from vibe.cardano.storage.immutable import ImmutableDB
+    from vibe.cardano.storage.ledger import LedgerDB
 
     snapshot_dir = tmp_path / "snapshot"
     snapshot_dir.mkdir()

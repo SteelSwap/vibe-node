@@ -83,6 +83,17 @@ def test_unregistered_tests_unchanged(pytester, registry) -> None:
     result.assert_outcomes(passed=1, failed=1)
 
 
+def test_unknown_test_id_fails_unless_narrowed(pytester, registry) -> None:
+    registry("plutus", _entry("test_sample.py::test_fial") + _entry("test_other.py::test_x"))
+    result = _run(pytester, "-k", "test_pass", "test_sample.py")
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(
+        ["*1 registered test id(s) match no*", "*test_sample.py::test_fial"]
+    )
+    # A path::name argument narrows the file; test_other.py was never collected.
+    _run(pytester, "test_sample.py::test_pass").assert_outcomes(passed=1)
+
+
 def test_registry_dir_from_env(pytester, registry, monkeypatch) -> None:
     other = pytester.mkdir("elsewhere")
     other.joinpath("network.toml").write_text(_entry("test_sample.py::test_fail", "LIVE-3"))

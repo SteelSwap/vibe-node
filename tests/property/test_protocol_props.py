@@ -42,7 +42,7 @@ from vibe.cardano.network.chainsync_protocol import (
     CsMsgRollBackward,
     CsMsgRollForward,
 )
-from vibe.cardano.network.handshake import (
+from vibe.cardano.network.handshake.codec import (
     NodeToNodeVersionData,
     PeerSharing,
 )

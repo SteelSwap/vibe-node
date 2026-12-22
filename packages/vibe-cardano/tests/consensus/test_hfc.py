@@ -36,7 +36,6 @@ from vibe.cardano.consensus.hfc import (
     slot_to_epoch_hfc,
     translate_ledger_state,
     translate_through_eras,
-    validate_block,
 )
 from vibe.cardano.consensus.slot_arithmetic import (
     BYRON_EPOCH_LENGTH,
@@ -480,52 +479,6 @@ class TestHFCState:
         conway_start = dict(_era_start_slots(MAINNET_HFC_CONFIG))[Era.CONWAY]
         state.advance_to_slot(conway_start + 1000)
         assert state.next_era_boundary() is None
-
-
-# ---------------------------------------------------------------------------
-# Validation dispatch (mock blocks)
-# ---------------------------------------------------------------------------
-
-
-class TestValidateBlock:
-    """Test that validate_block dispatches to the correct era without crashing.
-
-    We use empty block lists since full validation requires real
-    pycardano objects — the dispatch mechanism is what we're testing.
-    """
-
-    def test_byron_empty_block(self) -> None:
-        errors = validate_block(Era.BYRON, [], {}, None, 0)
-        assert errors == []
-
-    def test_shelley_empty_block(self) -> None:
-        errors = validate_block(Era.SHELLEY, [], {}, None, 0)
-        assert errors == []
-
-    def test_allegra_empty_block(self) -> None:
-        errors = validate_block(Era.ALLEGRA, [], {}, None, 0)
-        assert errors == []
-
-    def test_mary_empty_block(self) -> None:
-        errors = validate_block(Era.MARY, [], {}, None, 0)
-        assert errors == []
-
-    def test_alonzo_empty_block(self) -> None:
-        errors = validate_block(Era.ALONZO, [], {}, None, 0)
-        assert errors == []
-
-    def test_babbage_empty_block(self) -> None:
-        errors = validate_block(Era.BABBAGE, [], {}, None, 0)
-        assert errors == []
-
-    def test_conway_empty_block(self) -> None:
-        errors = validate_block(Era.CONWAY, [], {}, None, 0)
-        assert errors == []
-
-    def test_non_list_block_returns_empty(self) -> None:
-        """If block is not a list, validators return empty errors."""
-        errors = validate_block(Era.BYRON, "not_a_list", {}, None, 0)
-        assert errors == []
 
 
 # ---------------------------------------------------------------------------

@@ -83,7 +83,6 @@ Do not edit the allowlist by hand to add a file.
 | `slow` | Large data sets, statistical tests | no |
 | `tcp` | Real localhost sockets; excluded by default (`addopts = -m 'not tcp'`) | no |
 | `requires_immutabledb` | Needs a production ImmutableDB on disk | no |
-| `fixture_only` | Legacy Ogmios-fixture tests; removed by m7.0.2 | no |
 
 `--require-oracles` applies to tests carrying the four oracle markers
 (`golden`, `conformance`, `oracle`, `devnet`).
@@ -153,6 +152,13 @@ and a `test_id` may appear only once across all files. Any violation stops
 pytest with a usage error. The xfail reason reads
 `<finding> → <owner_branch>: <note>`.
 
+A `test_id` must name a test that exists. If its file is collected but the id
+matches no test in it (the test was renamed or removed, the id has a typo, or
+the data that parametrizes it is missing), the run fails with a
+`divergence-registry` item that lists the stale ids. `-k`, `-m` and
+`--deselect` do not hide it. A `path::name` argument does: it collects only the
+tests it names, so the other ids in that file are not checked.
+
 **To add an entry:** append a `[[divergence]]` table to your system's file,
 then run the test and check it reports `XFAIL`.
 
@@ -168,6 +174,115 @@ The table below is generated from the registry when the docs are built.
 
 <!-- m7:divergence-registry -->
 
+## Haskell oracle toolbox
+
+The Haskell node decides what is correct, so the test oracle is the Haskell
+node at the release the challenge targets: **cardano-node 11.2.4** (git rev
+`206291115de9`). The toolbox is the image in `infra/haskell-oracle/`: the
+official 11.2.4 linux release tarball (pinned by URL and sha256) on a slim
+base. It holds every release binary: `cardano-node`, `cardano-cli` (11.7.0.0,
+the CLI shipped with 11.2.4), `cardano-testnet`, `db-analyser`,
+`db-synthesizer`, `db-truncater`, `snapshot-converter`, `cardano-submit-api`,
+`cardano-tracer`, `tx-generator`, `bech32`, `kes-agent` and `dmq-node`.
+
+**Get the image.** The build is reproducible, so build it or load a saved copy
+and check the image ID against `infra/haskell-oracle/README.md` (there is no
+registry push):
+
+```bash
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --output type=image,name=vibe-node/haskell-oracle:11.2.4,rewrite-timestamp=true \
+  infra/haskell-oracle
+docker image inspect --format '{{.Id}}' vibe-node/haskell-oracle:11.2.4
+```
+
+**Use it from Python.** `vibe.tools.oracle.toolbox.DockerOracleToolbox`
+implements the `OracleToolbox` contract (`vibe.tools.oracle.types`) by running
+one binary per call with `docker run --rm`. Host paths are bind-mounted for
+the call. `VIBE_ORACLE_IMAGE` overrides the image reference.
+
+| Method | Binary | Haskell answer |
+|--------|--------|----------------|
+| `version(tool)` | `<tool> --version` | release version and git rev |
+| `txid(tx_cbor, era)` | `cardano-cli <era> transaction txid` | tx id from the body's original bytes, or the decoder error |
+| `submit_tx(socket, magic, tx_cbor)` | `cardano-cli <era> transaction submit` | accept, or the ledger's rejection text |
+| `query_tip(socket, magic)` / `query(...)` | `cardano-cli query tip` / `<era> query <what>` | N2C query results (JSON) |
+| `ping_tip(host, port, magic)` | `cardano-cli ping --mode tip` | the N2N chain-sync tip (also reaches vibe); see the hash note below |
+| `db_analyser(db, config, ...)` / `store_ledger(...)` | `db-analyser` | stdout plus the analysis trace (stderr); `--store-ledger` snapshots |
+| `synthesize(config, creds, db, slots)` | `db-synthesizer` | a synthetic chain |
+
+Three behaviours of the 11.2.4 binaries that the client handles, each checked
+on recorded output:
+
+- **`ping` hashes are not zero-padded.** `cardano-cli ping` prints a tip hash
+  with `hexStr` (`Cardano.Network.Ping`, Ping.hs:530-531): `0x` followed by
+  each byte in hex without padding, so byte `0x01` prints as `1`. The string
+  usually cannot be decoded back to bytes. `PingTip.hash_hex` keeps it as
+  printed; compare a known hash with `ping_hex_str(hash) == tip.hash_hex`.
+- **db-analyser reports on stderr.** Its analysis tracer writes one line per
+  event to stderr; stdout holds only `ImmutableDB tip: ...` and a few
+  analyses' tables. `--store-ledger SLOT` snapshots at the first block at or
+  after `SLOT`, in `<db>/ledger/<N>_db-analyser`, and `store_ledger` returns
+  that directory.
+- **Only the node's ledger verdict is a rejection.** `submit_tx` reports
+  `accepted=False` only for `Error while submitting tx:
+  ShelleyTxValidationError ...` (or the Byron and era-mismatch forms). A
+  refused handshake, a missing socket or cardano-cli's own era check raise
+  `ToolboxError`.
+
+Every toolbox container gets `CARDANO_CLI` and `CARDANO_NODE` set, which
+`cardano-testnet create-env` needs to find the binaries.
+
+In pytest, the `oracle_toolbox` fixture (`tests/conformance/conftest.py`)
+gives a toolbox and skips when docker or the image is missing. Tests that use
+it are marked `oracle`; they never run in CI. Parsers of the binaries' output
+are tested offline on output recorded from the 11.2.4 image
+(`tests/conformance/toolbox/recorded/`).
+
+```bash
+uv run pytest tests/conformance/toolbox -m oracle
+```
+
+The ledger oracle (below) implements the `LedgerOracle` contract: strict
+decode now, `applyTx`, `applyBlock` and digests in later conformance modules.
+The CDDL validator implements `CddlValidator`. Ogmios is not used: it compared
+the Haskell node with itself through JSON.
+
+## Ledger oracle (Haskell 11.2.4 libraries)
+
+The strongest offline oracle is the **ledger oracle** in `infra/ledger-oracle/`:
+a small Haskell program built against the exact library set of cardano-node
+11.2.4 (cardano-ledger-conway 1.24.0.2, cardano-protocol 0.2.0.3,
+ouroboros-consensus 5.5.0.0, GHC 9.6.7, every other package frozen to the
+node's own build plan). It answers "does Haskell accept these bytes, and which
+hash does it compute from them?" for transactions, transaction parts, headers
+and blocks, through the same decoders the node runs: `decodeFullAnnotator` for
+the ledger types and the hard-fork-combinator disk and node-to-node codecs of
+`CardanoBlock`.
+
+| Tier | Oracle | Needs | Runs in CI |
+|------|--------|-------|-----------|
+| Goldens | Haskell golden files in `vendor/` | nothing | yes (`golden`) |
+| Ledger oracle | `vibe-node/ledger-oracle:11.2.4` image | Docker, the image | no (`oracle`) |
+| Live node | cardano-node 11.2.4 on the devnet | the devnet | no (`oracle`, `devnet`) |
+
+```bash
+docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle   # ~30 min cold
+uv run pytest tests/conformance/test_ledger_oracle_decode.py -q -p no:cacheprovider
+```
+
+From Python, `vibe.tools.oracle.ledger.SubprocessLedgerOracle` runs the image
+and implements `LedgerOracle.decode`. An answer with `ok: false` is Haskell
+rejecting the bytes; a request the oracle cannot answer (unknown kind or era,
+unsupported protocol version) raises `LedgerOracleError`, so a differential
+test never counts it as agreement. The oracle's own verification (it decodes
+every consensus and ledger golden, its GenTxId hashes equal the goldens, its
+`--version` matches the 11.2.4 release notes, and its verdicts on 17
+Dugite-class and 1,000 seeded byte mutations of the Conway golden transaction
+equal `cardano-cli 11.2.4`) is
+`tests/conformance/test_ledger_oracle_decode.py`. The wire protocol and the
+pins are documented in `infra/ledger-oracle/README.md`.
+
 ## Running Subsets
 
 ```bash
@@ -180,7 +295,7 @@ uv run pytest -m "not slow"
 
 # By keyword / node id
 uv run pytest -k vrf
-uv run pytest packages/vibe-cardano/tests/consensus/test_praos.py::TestLeaderCheck::test_zero_stake
+uv run pytest "packages/vibe-cardano/tests/consensus/test_praos_contracts.py::test_record_fields_match_haskell[PraosState]"
 ```
 
 ## Plugins

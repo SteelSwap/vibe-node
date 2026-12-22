@@ -23,13 +23,11 @@ ingest_app = typer.Typer(help="Data ingestion commands.", invoke_without_command
 from vibe_node.cli_infra import infra_app, register_db_extras
 
 research_app = typer.Typer(help="Research and analysis commands.", invoke_without_command=True)
-eval_app = typer.Typer(help="Evaluation and benchmarking commands.", invoke_without_command=True)
 
 app.add_typer(db_app, name="db")
 app.add_typer(ingest_app, name="ingest")
 app.add_typer(infra_app, name="infra")
 app.add_typer(research_app, name="research")
-app.add_typer(eval_app, name="eval")
 
 # Register snapshot, restore, search on the db app
 register_db_extras(db_app)
@@ -110,11 +108,6 @@ def serve(
     cold_skey: str = typer.Option(
         None, envvar="VIBE_COLD_SKEY", help="Path to cold signing key file."
     ),
-    permissive_validation: bool = typer.Option(
-        False,
-        envvar="VIBE_PERMISSIVE_VALIDATION",
-        help="Log validation errors but still store blocks.",
-    ),
     mithril_snapshot: str = typer.Option(
         None,
         envvar="VIBE_MITHRIL_SNAPSHOT",
@@ -127,7 +120,8 @@ def serve(
     import logging
     from datetime import datetime
 
-    from vibe.cardano.node import NodeConfig, PeerAddress, PoolKeys, run_node
+    from vibe.cardano.node.config import NodeConfig, PeerAddress, PoolKeys
+    from vibe.cardano.node.run import run_node
 
     logging.basicConfig(
         level=logging.INFO,
@@ -214,7 +208,6 @@ def serve(
         db_path=Path(db_path),
         genesis_hash=genesis_hash,
         protocol_params=protocol_params,
-        permissive_validation=permissive_validation,
         slots_per_kes_period=slots_per_kes_period,
         initial_pool_stakes=initial_pool_stakes,
         mithril_snapshot_path=Path(mithril_snapshot) if mithril_snapshot else None,
@@ -268,7 +261,7 @@ def _load_pool_keys(
     """
     import json
 
-    from vibe.cardano.node import PoolKeys
+    from vibe.cardano.node.config import PoolKeys
 
     def _read_key_bytes(path: str) -> bytes:
         """Read raw key bytes from a cardano-cli JSON key file."""
@@ -1072,44 +1065,3 @@ def qa_validate(
         await close_pool()
 
     asyncio.run(_run())
-
-
-# ===========================================================================
-# Eval commands
-# ===========================================================================
-
-
-@eval_app.callback(invoke_without_command=True)
-def eval_callback(ctx: typer.Context):
-    """Evaluation and benchmarking commands."""
-    if ctx.invoked_subcommand is None:
-        typer.echo(ctx.get_help())
-
-
-@eval_app.command(name="pycardano")
-def eval_pycardano(
-    ogmios_url: str = typer.Option(
-        "ws://localhost:1337",
-        "--ogmios-url",
-        "-u",
-        help="Ogmios WebSocket URL.",
-    ),
-) -> None:
-    """Evaluate pycardano block deserialization coverage per era.
-
-    Connects to the Docker Compose Ogmios instance, fetches one block
-    from each Cardano era (Byron through Conway), attempts to deserialize
-    with pycardano, and reports field-level coverage.
-
-    Requires: docker compose up cardano-node ogmios
-    """
-    import asyncio
-
-    from vibe.cardano.serialization.eval_pycardano import print_results, run_evaluation
-
-    typer.echo("pycardano Deserialization Coverage Evaluation")
-    typer.echo(f"Ogmios: {ogmios_url}")
-    typer.echo("")
-
-    results = asyncio.run(run_evaluation(ogmios_url))
-    print_results(results)
