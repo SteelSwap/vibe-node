@@ -16,7 +16,6 @@ tests/property/__init__.py
 tests/property/test_bearer_props.py
 tests/property/test_binary_lib_roundtrips.py
 tests/property/test_block_header_props.py
-tests/property/test_cardano_type_roundtrips.py
 tests/property/test_cbor_roundtrip.py
 tests/property/test_codec_splits.py
 tests/property/test_era_type_roundtrips.py
@@ -72,7 +71,6 @@ tests/unit/test_mithril_import.py
 tests/unit/test_multi_peer_blockfetch.py
 tests/unit/test_mux.py
 tests/unit/test_mux_timeout.py
-tests/unit/test_plutus_data.py
 tests/unit/test_plutus_evaluate.py
 tests/unit/test_protocol_framework.py
 tests/unit/test_protocol_runner.py

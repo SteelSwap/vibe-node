@@ -7,10 +7,13 @@ Haskell module, under `vibe.cardano.ledger.core` (cardano-ledger-core),
 `vibe.cardano.ledger.small_steps` (small-steps) and `vibe.cardano.ledger.api`.
 
 The pages below start with the **contract modules**: the Haskell-named types
-and entry points other systems code against. Entry points that still raise
-`NotImplementedError` are filled in by the ledger module named in their
-docstring. None of them is wired into the running node yet; ledger
-validation goes live only at checkpoint C2 (see the
+and entry points other systems code against. The base types, `Coin` and their
+CBOR codecs (byte-exact against vendored Haskell goldens) and the STS
+interpreter (ported clause by clause; its failure order is confirmed by the
+`ApplyTxError` goldens in m7.4.21) are implemented in m7.4.1. Entry points
+that still raise `NotImplementedError` are filled in by the ledger module
+named in their docstring. None of them is wired into the running node yet;
+ledger validation goes live only at checkpoint C2 (see the
 [rework plan](../../../development/rework-plan.md)).
 
 ```mermaid
@@ -28,7 +31,8 @@ flowchart LR
 ### Base types
 
 `Nonce`, `ProtVer`, `Network`, the bounded rationals (`UnitInterval`, …),
-`ActiveSlotCoeff`, `Url`, `Mismatch` and `Globals`, each defined once.
+`ActiveSlotCoeff`, `Url`/`DnsName`/`Port`, `TxIx`/`CertIx`, `NonZero`,
+`BlocksMade`, `Mismatch` and `Globals`, each defined once.
 
 ::: vibe.cardano.ledger.core.base_types
     options:
@@ -66,6 +70,29 @@ flowchart LR
 ### Block validation API
 
 ::: vibe.cardano.ledger.eras.shelley.api.validation
+    options:
+      show_source: false
+      members_order: source
+
+### Conway protocol-version gates
+
+Every `pvMajor` branch of the Conway ledger as a named predicate, with the
+PV 9-12 table pinned in `tests/ledger/eras/test_conway_pv_gates.py`.
+
+::: vibe.cardano.ledger.eras.conway.era
+    options:
+      show_source: false
+      members_order: source
+
+### Non-integral arithmetic
+
+`exp'` and `ln'` at the ledger's 34-digit fixed point, matching on every
+digit the reference vectors that cardano-ledger ships next to the Haskell
+`non-integral` library (`libs/non-integral/reference`, produced by its GMP
+reference implementation).
+`mkActiveSlotCoeff` uses `ln'`.
+
+::: vibe.cardano.ledger.non_integral
     options:
       show_source: false
       members_order: source

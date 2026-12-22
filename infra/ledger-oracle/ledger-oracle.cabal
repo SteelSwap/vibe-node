@@ -1,0 +1,79 @@
+cabal-version: 3.0
+name: ledger-oracle
+version: 0.1.0.0
+synopsis: Test oracle answering decode questions with the cardano-node 11.2.4 libraries
+description:
+  A JSON-lines server for vibe-node's conformance tests. It decodes
+  transactions, headers and blocks with the exact cardano-ledger,
+  cardano-protocol and ouroboros-consensus versions that cardano-node 11.2.4
+  links, and reports what Haskell accepts, rejects and hashes. It is a test
+  oracle, not part of the node.
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+common warnings
+  default-language: GHC2021
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wno-unticked-promoted-constructors
+
+library
+  import: warnings
+  hs-source-dirs: src
+  exposed-modules:
+    LedgerOracle.Decode
+    LedgerOracle.Rpc
+    LedgerOracle.Version
+
+  -- Every package whose version --version prints is listed here, so that
+  -- cabal defines its VERSION_<pkg> macro. Versions are pinned in
+  -- cabal.project / cabal.project.freeze, not here.
+  build-depends:
+    aeson,
+    base,
+    base16-bytestring,
+    bytestring,
+    cardano-binary,
+    cardano-crypto-class,
+    cardano-crypto-praos,
+    cardano-diffusion:api,
+    cardano-ledger-allegra,
+    cardano-ledger-alonzo,
+    cardano-ledger-api,
+    cardano-ledger-babbage,
+    cardano-ledger-binary,
+    cardano-ledger-byron,
+    cardano-ledger-conway,
+    cardano-ledger-core,
+    cardano-ledger-dijkstra,
+    cardano-ledger-mary,
+    cardano-ledger-shelley,
+    cardano-protocol,
+    cardano-protocol-tpraos,
+    cardano-slotting,
+    cardano-strict-containers,
+    cborg,
+    containers,
+    microlens,
+    ouroboros-consensus:{ouroboros-consensus, protocol, cardano},
+    ouroboros-network:api,
+    plutus-core,
+    plutus-ledger-api,
+    sop-core,
+    text,
+
+executable ledger-oracle
+  import: warnings
+  hs-source-dirs: app
+  main-is: Main.hs
+  ghc-options: -threaded -rtsopts "-with-rtsopts=-N1 -A16m"
+  build-depends:
+    aeson,
+    base,
+    bytestring,
+    ledger-oracle,

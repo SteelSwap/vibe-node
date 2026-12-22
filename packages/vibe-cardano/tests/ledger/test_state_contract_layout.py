@@ -22,7 +22,6 @@ import enum
 import importlib
 import inspect
 import re
-import subprocess
 import typing
 from pathlib import Path
 
@@ -53,14 +52,14 @@ CONTRACT_MODULES = [
     "vibe.cardano.ledger.api.state_query",
 ]
 
-# Records whose Haskell definition is not in the vendored tree: ``LeiosSeat`` and
-# ``LeiosCommittee`` come from cardano-crypto-leios 0.3.0.0 (re-exported by
-# Cardano.Ledger.State.LeiosCommittee), while the vendored cardano-base checkout
-# ships 0.2. The 11.2.4 release notes pin 0.3.0.0 to this cardano-base commit; when
-# the submodule's object store has it, the records are checked against that source.
-NOT_VENDORED = {"LeiosSeat", "LeiosCommittee"}
-LEIOS_COMMIT = "242f1ebde40b137ac024d8b68265e2935e0eba14"
-LEIOS_SOURCE = "cardano-crypto-leios/src/Cardano/Crypto/Leios.hs"
+# Records whose Haskell definition is in cardano-crypto-leios, not cardano-ledger:
+# ``LeiosSeat`` and ``LeiosCommittee`` come from cardano-crypto-leios 0.3.0.0
+# (re-exported by Cardano.Ledger.State.LeiosCommittee). vendor/cardano-base ships 0.2.0.0,
+# so they are checked against the second checkout at the 0.3.0.0 pin (vendor/pins.toml).
+LEIOS_RECORDS = {"LeiosSeat", "LeiosCommittee"}
+LEIOS_SOURCE = (
+    REPO / "vendor" / "cardano-base-leios" / "cardano-crypto-leios/src/Cardano/Crypto/Leios.hs"
+)
 # Haskell constructor names that differ from the Python class name.
 CTOR_OVERRIDES = {"LeiosCommittee": "UnsafeLeiosCommittee"}
 
@@ -112,6 +111,9 @@ ENUMS = [
 ]
 
 _CITATION = re.compile(r"\(?(vendor/cardano-ledger/[\w/.\-]+\.hs):(\d+)-(\d+)")
+_LEIOS_CITATION = re.compile(
+    r"vendor/cardano-base-leios/cardano-crypto-leios/src/Cardano/Crypto/Leios\.hs:(\d+)(?:-(\d+))?"
+)
 
 
 def _ledger(rel: str) -> Path:
@@ -126,26 +128,12 @@ def _require(path: Path) -> list[str]:
 
 def _leios_source() -> list[str]:
     """Cardano.Crypto.Leios at the pinned cardano-crypto-leios 0.3.0.0 commit."""
-    try:
-        out = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(REPO / "vendor" / "cardano-base"),
-                "show",
-                f"{LEIOS_COMMIT}:{LEIOS_SOURCE}",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+    if not LEIOS_SOURCE.is_file():
+        pytest.fail(
+            "vendor/cardano-base-leios is not checked out; run "
+            "`git submodule update --init vendor/cardano-base-leios` (missing oracle data is an error)"
         )
-    except OSError:
-        out = None
-    if out is None or out.returncode != 0:
-        pytest.skip(
-            f"cardano-base {LEIOS_COMMIT[:8]} (cardano-crypto-leios 0.3.0.0) not in the object store"
-        )
-    return out.stdout.split("\n")
+    return LEIOS_SOURCE.read_text().split("\n")
 
 
 def _strip_comment(line: str) -> str:
@@ -296,8 +284,16 @@ def _union_members() -> set[type]:
 
 @pytest.mark.parametrize(("module", "cls"), RECORDS, ids=[c.__name__ for _, c in RECORDS])
 def test_record_matches_haskell(module: str, cls: type) -> None:
-    if cls.__name__ in NOT_VENDORED:
-        _, text = _constructor(_leios_source(), CTOR_OVERRIDES.get(cls.__name__, cls.__name__))
+    if cls.__name__ in LEIOS_RECORDS:
+        cite = _LEIOS_CITATION.search(cls.__doc__ or "")
+        assert cite is not None, f"{cls.__name__} does not cite vendor/cardano-base-leios"
+        lo, hi = int(cite.group(1)), int(cite.group(2) or cite.group(1))
+        line_no, text = _constructor(
+            _leios_source(), CTOR_OVERRIDES.get(cls.__name__, cls.__name__)
+        )
+        assert lo <= line_no <= hi, (
+            f"{cls.__name__} declared at Leios.hs:{line_no}, cited {lo}-{hi}"
+        )
         hs_fields = _record_fields(text)
         assert hs_fields is not None, text
         assert [f.name for f in dataclasses.fields(cls)] == [snake(f) for f in hs_fields]

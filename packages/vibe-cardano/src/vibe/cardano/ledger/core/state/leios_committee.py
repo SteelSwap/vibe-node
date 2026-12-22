@@ -9,10 +9,9 @@ The committee type itself comes from cardano-base's ``Cardano.Crypto.Leios``
 ``cardano-ledger-core.cabal:124`` and which the 11.2.4 release notes pin to
 cardano-base commit 242f1ebde40b137ac024d8b68265e2935e0eba14, tag
 ``cardano-crypto-leios-0.3.0.0``). Its CBOR instances are in
-``cardano-ledger-binary``. The vendored cardano-base checkout is at
-``cardano-crypto-leios`` 0.2, which has no ``LeiosSeat``, so the two records below
-cite the 0.3.0.0 tag (reachable in the cardano-base submodule's object store) and
-the vendored codec.
+``cardano-ledger-binary``. vendor/cardano-base is at ``cardano-crypto-leios`` 0.2,
+which has no ``LeiosSeat``, so the two records below cite the second checkout
+vendor/cardano-base-leios (the 0.3.0.0 tag, vendor/pins.toml) and the vendored codec.
 
 Haskell: Cardano.Ledger.State.LeiosCommittee
 (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/LeiosCommittee.hs).
@@ -43,8 +42,8 @@ class LeiosSeat:
     the proof of possession when seating and drops it (a key whose proof fails is
     seated keyless). Encoded as ``[weight, vkey / null]``.
 
-    Haskell: Cardano.Crypto.Leios.LeiosSeat (cardano-base@242f1ebd
-    cardano-crypto-leios/src/Cardano/Crypto/Leios.hs:133-138, ``mkLeiosCommittee``
+    Haskell: Cardano.Crypto.Leios.LeiosSeat
+    (vendor/cardano-base-leios/cardano-crypto-leios/src/Cardano/Crypto/Leios.hs:133-138, ``mkLeiosCommittee``
     :156-170); codec
     (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/EncCBOR.hs:487-491,
     vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:739-740).
@@ -59,8 +58,8 @@ class LeiosCommittee:
     """The seated Leios committee of one epoch, in seat order; encoded as a list of seats.
 
     Haskell: Cardano.Crypto.Leios.LeiosCommittee (``UnsafeLeiosCommittee``,
-    ``leiosCommitteeSeats``; cardano-base@242f1ebd
-    cardano-crypto-leios/src/Cardano/Crypto/Leios.hs:142), re-exported by
+    ``leiosCommitteeSeats``;
+    vendor/cardano-base-leios/cardano-crypto-leios/src/Cardano/Crypto/Leios.hs:142), re-exported by
     Cardano.Ledger.State.LeiosCommittee
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/LeiosCommittee.hs:10-42);
     codec

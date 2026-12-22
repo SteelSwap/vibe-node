@@ -13,8 +13,8 @@ Haskell: ``Cardano.Ledger.Coin``
 * Arithmetic is the ``Sum Integer`` / ``Sum Word64`` monoid; ``CompactCoin``
   addition does **not** check for overflow, like Haskell (``Word64`` wraps).
 
-CBOR codecs are implemented and verified against Haskell goldens by
-m7.4.1-sts-basetypes; in this contract PR they are stubs.
+CBOR follows ``cborg`` token by token (:mod:`vibe.cardano.ledger.core._cbor`);
+``from_cbor`` is ``decodeFullDecoder`` at the given protocol version.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ import math
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Self
+
+from vibe.cardano.ledger.core.base_types import _cbor, _full, _Reader
 
 __haskell_api__ = "Cardano.Ledger.Coin"
 
@@ -50,10 +52,6 @@ _WORD64_MAX = 2**64 - 1
 _WORD64_MOD = 2**64
 
 
-def _codec_stub(name: str) -> NotImplementedError:
-    return NotImplementedError(f"{name}: CBOR codec lands in m7.4.1-sts-basetypes")
-
-
 def integer_to_word64(c: int) -> int | None:
     """``integerToWord64``: ``None`` outside ``[0, maxBound Word64]`` (Coin.hs:176-182)."""
     if c < 0 or c > _WORD64_MAX:
@@ -63,7 +61,7 @@ def integer_to_word64(c: int) -> int | None:
 
 @dataclass(frozen=True, order=True, slots=True)
 class Coin:
-    """``newtype Coin = Coin {unCoin :: Integer}`` (Coin.hs:92-113).
+    """``newtype Coin = Coin {unCoin :: Integer}`` (Coin.hs:93-112).
 
     CBOR: encodes the ``Integer`` (``encodeInteger``); decodes a ``Word64``
     (``decodeWord64``), so negative or oversized amounts never decode.
@@ -91,18 +89,22 @@ class Coin:
         return None if w is None else CompactCoin(w)
 
     def to_cbor(self) -> bytes:
-        """``encCBOR``: the ``Integer`` (``encodeInteger``)."""
-        raise _codec_stub("Coin")
+        """``encCBOR``: the ``Integer`` (``encodeInteger``, newtype-derived, Coin.hs:105)."""
+        return _cbor().enc_integer(self.un_coin)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        """``decCBOR``: ``Coin . toInteger <$> decodeWord64`` (Coin.hs:108-113)."""
-        raise _codec_stub("Coin")
+        """``decCBOR``: ``Coin . toInteger <$> decodeWord64`` (Coin.hs:107-112)."""
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        return cls(r.decode_word(_WORD64_MAX))
 
 
 @dataclass(frozen=True, order=True, slots=True)
 class DeltaCoin:
-    """``newtype DeltaCoin = DeltaCoin Integer`` (Coin.hs:115-122): CBOR is the ``Integer``."""
+    """``newtype DeltaCoin = DeltaCoin Integer`` (Coin.hs:114-119): CBOR is the ``Integer``."""
 
     delta: int
 
@@ -116,11 +118,17 @@ class DeltaCoin:
         return DeltaCoin(-self.delta)
 
     def to_cbor(self) -> bytes:
-        raise _codec_stub("DeltaCoin")
+        """``encodeInteger``."""
+        return _cbor().enc_integer(self.delta)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        raise _codec_stub("DeltaCoin")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``decodeInteger`` (DecCBOR.hs:154-156): ints and tag 2/3 bignums."""
+        return cls(r.decode_integer())
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -142,11 +150,17 @@ class CompactCoin:
         return Coin(self.un_compact_coin)
 
     def to_cbor(self) -> bytes:
-        raise _codec_stub("CompactCoin")
+        """``encCBOR (CompactCoin c) = encCBOR c`` (Word64; Coin.hs:190-191)."""
+        return _cbor().enc_uint(self.un_compact_coin)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        raise _codec_stub("CompactCoin")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``CompactCoin <$> decCBOR`` = ``decodeWord64`` (Coin.hs:193-194)."""
+        return cls(r.decode_word(_WORD64_MAX))
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -162,7 +176,7 @@ class CompactDeltaCoin:
 
 @dataclass(frozen=True, order=True, slots=True)
 class CoinPerByte:
-    """``newtype CoinPerByte = CoinPerByte {unCoinPerByte :: CompactForm Coin}`` (Coin.hs:220-223).
+    """``newtype CoinPerByte = CoinPerByte {unCoinPerByte :: CompactForm Coin}`` (Coin.hs:220-222).
 
     CBOR: the inner ``CompactForm Coin``.
     """
@@ -170,11 +184,16 @@ class CoinPerByte:
     un_coin_per_byte: CompactCoin
 
     def to_cbor(self) -> bytes:
-        raise _codec_stub("CoinPerByte")
+        """Newtype-derived: the inner ``CompactForm Coin`` (Coin.hs:220-222)."""
+        return self.un_coin_per_byte.to_cbor()
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        raise _codec_stub("CoinPerByte")
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        return cls(CompactCoin.decode(r))
 
 
 def add_delta_coin(c: Coin, d: DeltaCoin) -> Coin:

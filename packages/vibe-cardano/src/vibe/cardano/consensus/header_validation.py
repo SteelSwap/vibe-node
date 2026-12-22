@@ -1,154 +1,358 @@
-"""Block header validation for Ouroboros Praos.
+"""Header validation: contract for ``Ouroboros.Consensus.HeaderValidation`` and ``.HeaderStateHistory``.
 
-Implements the header-level validation checks that consensus performs
-on every incoming block header before accepting it into the chain.
-These checks are independent of the ledger state (UTxO, etc.) and
-focus on the consensus-layer properties: slot ordering, block number
-sequencing, VRF leader eligibility, KES signatures, and operational
-certificate validity.
+Contract module (M7 rework plan §2.2, S3a row; plan module 3.0a). It holds:
 
-The seven checks performed (in order):
+* ``AnnTip``, ``HeaderState`` and ``TickedHeaderState``, with their CBOR;
+* the envelope checks (``validateEnvelope``: block number, slot number,
+  previous hash, checkpoints, then the block's ``additionalEnvelopeChecks``)
+  and ``HeaderEnvelopeError``;
+* ``validateHeader`` (envelope first, then the protocol's
+  ``updateChainDepState``) and ``revalidateHeader``; ``HeaderError``;
+* ``HeaderWithTime``;
+* ``HeaderStateHistory`` and ``HeaderStateWithTime``
+  (``Ouroboros.Consensus.HeaderStateHistory``), used by ChainSync and the
+  ChainDB;
+* :class:`HeaderValidator`: the seam the node and ``FakeHeaderValidator``
+  (``vibe.cardano.testing.fakes.header_validation``) share. It has no Haskell
+  record: it is ``validateHeader`` with the configuration applied.
 
-1. **Slot monotonicity** — header slot > previous header slot
-2. **Block number sequencing** — header block_number == prev + 1
-3. **Previous hash linkage** — header prev_hash == hash(prev_header)
-4. **VRF leader eligibility** — VRF proof verifies against the pool's
-   VRF VK from the stake distribution, and the output passes the
-   Praos leader check (certified_nat_max_check)
-5. **KES signature** — the KES signature on the header body is valid
-   under the hot key from the operational certificate
-6. **Operational certificate** — all 6 OCERT predicates pass
-7. **Protocol version** — the protocol version in the header is valid
-   for the current era
+Haskell sources (ouroboros-consensus 5.5.0.0, cardano-node 11.2.4):
 
-Spec references:
-    - Shelley formal spec, Section "Blockchain layer" — CHAIN rule
-    - Shelley formal spec, Figure 16 — OCERT transition
-    - Ouroboros Praos paper, Section 4 — block verification
+* ``HV`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs;
+* ``HSH`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderStateHistory.hs.
 
-Haskell references:
-    - Ouroboros.Consensus.Protocol.Praos (validateHeader)
-    - Ouroboros.Consensus.Shelley.Protocol (validateHeader)
-    - Cardano.Ledger.Shelley.Rules.Bbody, Overlay
+Python representation: ``blk`` is generic. ``TipInfo blk`` is the header hash
+for every Shelley-based block (``TipInfoIsEBB`` exists only for Byron, which is
+DEFER-LOW). ``Except e a`` is "return ``a`` or raise ``e``". In Haskell the
+type ``HeaderEnvelopeError`` and the ``HeaderError`` constructor wrapping it
+share a name; in Python the exception hierarchy for envelope errors is
+:class:`HeaderEnvelopeError` and the ``HeaderError`` constructor is
+:class:`HeaderEnvelopeFailure`.
+
+Plan §4.4: until checkpoint C2 nothing here may make vibe reject a header; the
+stubs below are wired in by plan module 3.8.
+
+Forward references (contracts not on this PR's base; named in annotations only,
+never imported until the branch is rebased onto them): ``WithOrigin``, ``Origin``, ``Point``, ``ChainHash``
+(m7.7.0 ``network.block``); ``RelativeTime``, ``Summary``
+(m7.3.0b ``consensus.hardfork.history``); ``TopLevelConfig``, ``LedgerConfig``
+(m7.3.0b).
+
+Filled in by plan module 3.8 (``m7.3.8-header-envelope``).
 """
+
+# ruff: noqa: F821
 
 from __future__ import annotations
 
-import hashlib
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from enum import Enum, auto
-from typing import Any
+from typing import TYPE_CHECKING, Protocol
 
-from vibe.cardano.crypto.ocert import (
-    OperationalCert as CryptoOperationalCert,
-)
-from vibe.cardano.crypto.ocert import (
-    validate_ocert,
-)
-from vibe.cardano.crypto.vrf import certified_nat_max_check
+if TYPE_CHECKING:
+    from vibe.cardano.consensus.protocol.abstract import ConsensusProtocol
 
-# ---------------------------------------------------------------------------
-# Validation error types
-# ---------------------------------------------------------------------------
+__haskell_api__ = "Ouroboros.Consensus.HeaderValidation"
 
+_OWNER = "m7.3.8-header-envelope"
 
-class HeaderValidationFailure(Enum):
-    """Categories of header validation failure.
-
-    Haskell ref: ``PraosValidationErr`` in
-        ``Ouroboros.Consensus.Protocol.Praos``
-    """
-
-    SLOT_NOT_INCREASING = auto()
-    """Header slot <= previous header slot."""
-
-    BLOCK_NUMBER_MISMATCH = auto()
-    """Header block_number != prev_block_number + 1."""
-
-    PREV_HASH_MISMATCH = auto()
-    """Header prev_hash != hash of previous header."""
-
-    VRF_VERIFICATION_FAILED = auto()
-    """VRF proof failed to verify against the pool's VRF VK."""
-
-    VRF_LEADER_CHECK_FAILED = auto()
-    """VRF output did not pass the Praos leader eligibility threshold."""
-
-    POOL_NOT_IN_STAKE_DISTRIBUTION = auto()
-    """The block issuer is not in the stake distribution."""
-
-    KES_SIGNATURE_INVALID = auto()
-    """KES signature on the header body is invalid."""
-
-    OCERT_INVALID = auto()
-    """Operational certificate validation failed."""
-
-    PROTOCOL_VERSION_INVALID = auto()
-    """Protocol version is not valid for the current era."""
-
-
-@dataclass(frozen=True, slots=True)
-class HeaderValidationError:
-    """A structured header validation error with detail context.
-
-    Attributes:
-        failure: The category of validation failure.
-        detail: Human-readable detail string.
-    """
-
-    failure: HeaderValidationFailure
-    detail: str
+__all__ = [
+    "AnnTip",
+    "CheckpointMismatch",
+    "HeaderEnvelopeError",
+    "HeaderEnvelopeFailure",
+    "HeaderError",
+    "HeaderProtocolError",
+    "HeaderState",
+    "HeaderStateHistory",
+    "HeaderStateWithTime",
+    "HeaderValidator",
+    "HeaderWithTime",
+    "OtherHeaderEnvelopeError",
+    "TickedHeaderState",
+    "UnexpectedBlockNo",
+    "UnexpectedPrevHash",
+    "UnexpectedSlotNo",
+    "ann_tip_hash",
+    "ann_tip_point",
+    "decode_ann_tip",
+    "decode_header_state",
+    "encode_ann_tip",
+    "encode_header_state",
+    "expected_first_block_no",
+    "expected_next_block_no",
+    "genesis_header_state",
+    "header_state_block_no",
+    "header_state_point",
+    "header_state_history_from_chain",
+    "mk_header_state_with_time",
+    "mk_header_state_with_time_from_summary",
+    "mk_header_with_time",
+    "minimum_next_slot_no",
+    "minimum_possible_slot_no",
+    "revalidate_header",
+    "tick_header_state",
+    "validate_envelope",
+    "validate_header",
+    "validate_header_history",
+    "validate_if_checkpoint",
+]
 
 
 # ---------------------------------------------------------------------------
-# Protocol parameters for validation
+# Annotated tip and header state
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
-class HeaderValidationParams:
-    """Protocol parameters needed for header validation.
+class AnnTip:
+    """The tip of a header chain: slot, block number and the tip info (the header hash).
+
+    Haskell: ``data AnnTip blk`` (HV:116-121).
 
     Attributes:
-        active_slot_coeff: The f parameter (typically 0.05 on mainnet).
-        max_kes_evo: Maximum KES evolutions (62 on mainnet).
-        slots_per_kes_period: Slots per KES period (129600 on mainnet).
-        kes_depth: KES tree depth (6 on mainnet).
-        max_major_protocol_version: Highest valid major protocol version.
+        ann_tip_slot_no: ``annTipSlotNo``.
+        ann_tip_block_no: ``annTipBlockNo``.
+        ann_tip_info: ``annTipInfo``: ``TipInfo blk``, the header hash for Shelley blocks.
     """
 
-    active_slot_coeff: float = 0.05
-    max_kes_evo: int = 62
-    slots_per_kes_period: int = 129600
-    kes_depth: int = 6
-    # VNODE-419: bumped to 11 for PV11 (van Rossem) on Preview 2026-05-08.
-    max_major_protocol_version: int = 11
+    ann_tip_slot_no: int
+    ann_tip_block_no: int
+    ann_tip_info: bytes
 
 
-# ---------------------------------------------------------------------------
-# Stake distribution lookup
-# ---------------------------------------------------------------------------
+def ann_tip_hash(tip: AnnTip) -> bytes:
+    """Haskell: ``annTipHash`` (HV:127-128)."""
+    raise NotImplementedError(_OWNER)
+
+
+def ann_tip_point(tip: AnnTip) -> Point:
+    """``BlockPoint annTipSlotNo (annTipHash tip)``.
+
+    Haskell: ``annTipPoint`` (HV:130-131).
+    """
+    raise NotImplementedError(_OWNER)
 
 
 @dataclass(frozen=True, slots=True)
-class PoolInfo:
-    """Stake distribution entry for a single pool.
+class HeaderState[ChainDepState]:
+    """The header-level state: the annotated tip and the protocol's chain-dependent state.
+
+    Haskell: ``data HeaderState blk`` (HV:185-189).
 
     Attributes:
-        vrf_vk: 32-byte VRF verification key for this pool.
-        relative_stake: Pool's relative stake as a float in [0.0, 1.0].
-        cold_vk: 32-byte cold (pool operator) verification key.
-        ocert_issue_number: Current on-chain OCert issue number for this pool.
+        header_state_tip: ``headerStateTip``: ``WithOrigin (AnnTip blk)``.
+        header_state_chain_dep: ``headerStateChainDep``: for Praos a ``PraosState``.
     """
 
-    vrf_vk: bytes
-    relative_stake: float
-    cold_vk: bytes
-    ocert_issue_number: int
+    header_state_tip: WithOrigin[AnnTip]
+    header_state_chain_dep: ChainDepState
 
 
-#: Type alias for the stake distribution: pool_id (issuer_vkey hash) -> PoolInfo
-StakeDistribution = dict[bytes, PoolInfo]
+@dataclass(frozen=True, slots=True)
+class TickedHeaderState[TickedChainDepState]:
+    """A header state whose chain-dependent state is ticked to a slot.
+
+    Haskell: ``data instance Ticked (HeaderState blk) = TickedHeaderState`` (HV:226-229).
+
+    Attributes:
+        unticked_header_state_tip: ``untickedHeaderStateTip``.
+        ticked_header_state_chain_dep: ``tickedHeaderStateChainDep``.
+    """
+
+    unticked_header_state_tip: WithOrigin[AnnTip]
+    ticked_header_state_chain_dep: TickedChainDepState
+
+
+def tick_header_state[S, T, LV, Cfg](
+    protocol: ConsensusProtocol[Cfg, S, T, LV, object, object, object],
+    cfg: Cfg,
+    ledger_view: LV,
+    slot: int,
+    state: HeaderState[S],
+) -> TickedHeaderState[T]:
+    """Tick the chain-dependent state inside the header state.
+
+    Haskell: ``tickHeaderState`` (HV:232-244).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def genesis_header_state[S](chain_dep_state: S) -> HeaderState[S]:
+    """``HeaderState Origin``.
+
+    Haskell: ``genesisHeaderState`` (HV:246-247).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def header_state_block_no(state: HeaderState[object]) -> WithOrigin[int]:
+    """Haskell: ``headerStateBlockNo`` (HV:249-250)."""
+    raise NotImplementedError(_OWNER)
+
+
+def header_state_point(state: HeaderState[object]) -> Point:
+    """Haskell: ``headerStatePoint`` (HV:252-256)."""
+    raise NotImplementedError(_OWNER)
+
+
+# ---------------------------------------------------------------------------
+# Envelope errors
+# ---------------------------------------------------------------------------
+
+
+class HeaderEnvelopeError(Exception):
+    """A header-envelope failure.
+
+    Haskell: ``data HeaderEnvelopeError blk`` (HV:262-284). One subclass per constructor.
+    """
+
+
+@dataclass(eq=True)
+class UnexpectedBlockNo(HeaderEnvelopeError):
+    """Haskell: constructor ``UnexpectedBlockNo expected actual`` (HV:263-266)."""
+
+    expected: int
+    actual: int
+
+
+@dataclass(eq=True)
+class UnexpectedSlotNo(HeaderEnvelopeError):
+    """The slot is below the minimum next slot.
+
+    Haskell: constructor ``UnexpectedSlotNo expected actual`` (HV:267-270).
+    """
+
+    expected: int
+    actual: int
+
+
+@dataclass(eq=True)
+class UnexpectedPrevHash(HeaderEnvelopeError):
+    """The header's previous hash is not the tip's hash.
+
+    Haskell: constructor ``UnexpectedPrevHash oldTip prevHash`` (HV:271-274).
+
+    Attributes:
+        old_tip: ``WithOrigin (HeaderHash blk)``: the current tip's hash.
+        prev_hash: ``ChainHash blk``: the header's previous hash.
+    """
+
+    old_tip: WithOrigin[bytes]
+    prev_hash: ChainHash
+
+
+@dataclass(eq=True)
+class CheckpointMismatch(HeaderEnvelopeError):
+    """The header's hash differs from the configured checkpoint at its block number.
+
+    Haskell: constructor ``CheckpointMismatch blockNo expected actual`` (HV:275-279).
+    """
+
+    block_no: int
+    expected: bytes
+    actual: bytes
+
+
+@dataclass(eq=True)
+class OtherHeaderEnvelopeError(HeaderEnvelopeError):
+    """A block-specific envelope error; for Shelley blocks an ``EnvelopeError``.
+
+    Haskell: constructor ``OtherHeaderEnvelopeError`` (HV:280-281).
+    """
+
+    error: object
+
+
+# ---------------------------------------------------------------------------
+# Header errors
+# ---------------------------------------------------------------------------
+
+
+class HeaderError(Exception):
+    """A header failure: the protocol fields or the envelope.
+
+    Haskell: ``data HeaderError blk`` (HV:448-453).
+    """
+
+
+@dataclass(eq=True)
+class HeaderProtocolError(HeaderError):
+    """Haskell: constructor ``HeaderProtocolError (ValidationErr (BlockProtocol blk))`` (HV:450)."""
+
+    error: Exception
+
+
+@dataclass(eq=True)
+class HeaderEnvelopeFailure(HeaderError):
+    """Haskell: constructor ``HeaderEnvelopeError (HeaderEnvelopeError blk)`` of ``HeaderError`` (HV:452).
+
+    Renamed in Python: the name ``HeaderEnvelopeError`` is the envelope-error type.
+    """
+
+    error: HeaderEnvelopeError
+
+
+# ---------------------------------------------------------------------------
+# Envelope validation
+# ---------------------------------------------------------------------------
+
+
+def expected_first_block_no() -> int:
+    """Block number of the first block: 0.
+
+    Haskell: ``expectedFirstBlockNo`` default of ``class BasicEnvelopeValidation`` (HV:311-313).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def expected_next_block_no(prev: int) -> int:
+    """``succ prev``. (Only Byron overrides it, for EBBs; Byron is DEFER-LOW.)
+
+    Haskell: ``expectedNextBlockNo`` default (HV:315-324).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def minimum_possible_slot_no() -> int:
+    """The minimum slot of the first block: 0.
+
+    Haskell: ``minimumPossibleSlotNo`` default (HV:326-331).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def minimum_next_slot_no(prev: int) -> int:
+    """``succ prev``: slots strictly increase. (Only Byron overrides it, for EBBs.)
+
+    Haskell: ``minimumNextSlotNo`` default (HV:333-342).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def validate_envelope[H](
+    cfg: TopLevelConfig,
+    ledger_view: object,
+    old_tip: WithOrigin[AnnTip],
+    hdr: H,
+) -> None:
+    """Check block number, slot, previous hash and checkpoint, then the block's
+    ``additionalEnvelopeChecks`` (for Shelley blocks ``envelopeChecks``); raises
+    :class:`HeaderEnvelopeError`.
+
+    Haskell: ``validateEnvelope`` (HV:368-429); ``additionalEnvelopeChecks`` of
+    ``class ValidateEnvelope`` (HV:345-365).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def validate_if_checkpoint(checkpoints: Mapping[int, bytes], block_no: int, hash_: bytes) -> None:
+    """Raise ``CheckpointMismatch`` if ``block_no`` has a configured checkpoint with a
+    different hash. The checkpoint map is empty unless the node configuration sets one.
+
+    Haskell: ``validateIfCheckpoint`` (HV:431-441).
+    """
+    raise NotImplementedError(_OWNER)
 
 
 # ---------------------------------------------------------------------------
@@ -156,197 +360,222 @@ StakeDistribution = dict[bytes, PoolInfo]
 # ---------------------------------------------------------------------------
 
 
-def _blake2b_256(data: bytes) -> bytes:
-    """Blake2b-256 hash."""
-    return hashlib.blake2b(data, digest_size=32).digest()
+def validate_header[H, S, T](
+    cfg: TopLevelConfig,
+    ledger_view: object,
+    hdr: H,
+    state: TickedHeaderState[T],
+) -> HeaderState[S]:
+    """Validate the envelope, then the protocol fields; return the new header state.
 
+    Raises :class:`HeaderEnvelopeFailure` or :class:`HeaderProtocolError`.
 
-def _pool_id_from_vkey(issuer_vkey: bytes) -> bytes:
-    """Derive pool ID from issuer verification key (Blake2b-224 hash).
-
-    The pool ID in Cardano is the Blake2b-224 hash of the cold
-    verification key.
-
-    Haskell ref: ``hashKey`` in ``Cardano.Ledger.Keys``
+    Haskell: ``validateHeader`` (HV:514-535).
     """
-    return hashlib.blake2b(issuer_vkey, digest_size=28).digest()
+    raise NotImplementedError(_OWNER)
 
 
-def validate_header(
-    header: Any,
-    stake_distribution: StakeDistribution,
-    params: HeaderValidationParams | None = None,
-    prev_header: Any | None = None,
-) -> list[HeaderValidationError]:
-    """Validate a block header against the Ouroboros Praos rules.
+def revalidate_header[H, S, T](
+    cfg: TopLevelConfig,
+    ledger_view: object,
+    hdr: H,
+    state: TickedHeaderState[T],
+) -> HeaderState[S]:
+    """Re-apply a header known to be valid: ``reupdateChainDepState``, no checks
+    (the envelope check is an assertion only).
 
-    Performs all seven consensus-level header checks. Returns a list of
-    validation errors (empty list means the header is valid).
-
-    The ``header`` and ``prev_header`` are expected to be
-    ``BlockHeader`` instances from ``vibe.cardano.serialization.block``,
-    but we use ``Any`` typing to avoid circular imports. Required
-    attributes:
-
-        header.slot: int
-        header.block_number: int
-        header.prev_hash: bytes | None
-        header.issuer_vkey: bytes (32-byte cold VK)
-        header.header_cbor: bytes (raw CBOR for hashing)
-        header.operational_cert.hot_vkey: bytes
-        header.operational_cert.sequence_number: int
-        header.operational_cert.kes_period: int
-        header.operational_cert.sigma: bytes
-        header.protocol_version.major: int
-
-    Spec ref: Shelley formal spec, CHAIN rule — header-level predicates.
-
-    Haskell ref: ``validateHeader`` in
-        ``Ouroboros.Consensus.Protocol.Praos``
-
-    Args:
-        header: Decoded block header.
-        stake_distribution: Mapping from pool_id -> PoolInfo.
-        params: Protocol parameters (uses mainnet defaults if None).
-        prev_header: Previous block header (None for first block after genesis).
-
-    Returns:
-        List of HeaderValidationError (empty = valid).
+    Haskell: ``revalidateHeader`` (HV:544-574).
     """
-    if params is None:
-        params = HeaderValidationParams()
+    raise NotImplementedError(_OWNER)
 
-    errors: list[HeaderValidationError] = []
 
-    # --- Check 1: Slot monotonicity ---
-    # header.slot > prev_header.slot
-    if prev_header is not None:
-        if header.slot <= prev_header.slot:
-            errors.append(
-                HeaderValidationError(
-                    HeaderValidationFailure.SLOT_NOT_INCREASING,
-                    f"Header slot {header.slot} <= previous slot {prev_header.slot}",
-                )
-            )
+class HeaderValidator[H, S, T](Protocol):
+    """``validateHeader`` (HV:514-535) with the configuration applied.
 
-    # --- Check 2: Block number sequencing ---
-    # header.block_number == prev_block_number + 1
-    if prev_header is not None:
-        expected_bn = prev_header.block_number + 1
-        if header.block_number != expected_bn:
-            errors.append(
-                HeaderValidationError(
-                    HeaderValidationFailure.BLOCK_NUMBER_MISMATCH,
-                    f"Header block_number {header.block_number} != expected {expected_bn}",
-                )
-            )
+    Python-only seam (no Haskell record): the node's real validator and
+    ``FakeHeaderValidator`` both satisfy it. Same contract as
+    :func:`validate_header`: return the new ``HeaderState`` or raise ``HeaderError``.
+    """
 
-    # --- Check 3: Previous hash linkage ---
-    # header.prev_hash == Blake2b-256(prev_header.header_cbor)
-    if prev_header is not None:
-        expected_hash = _blake2b_256(prev_header.header_cbor)
-        if header.prev_hash != expected_hash:
-            errors.append(
-                HeaderValidationError(
-                    HeaderValidationFailure.PREV_HASH_MISMATCH,
-                    f"Header prev_hash {header.prev_hash.hex()[:16]}... != "
-                    f"expected {expected_hash.hex()[:16]}...",
-                )
-            )
+    def validate_header(
+        self, ledger_view: object, hdr: H, state: TickedHeaderState[T]
+    ) -> HeaderState[S]:
+        """Haskell: ``validateHeader cfg`` (HV:514-535)."""
+        ...
 
-    # --- Look up the pool in the stake distribution ---
-    pool_id = _pool_id_from_vkey(header.issuer_vkey)
-    pool_info = stake_distribution.get(pool_id)
 
-    if pool_info is None:
-        errors.append(
-            HeaderValidationError(
-                HeaderValidationFailure.POOL_NOT_IN_STAKE_DISTRIBUTION,
-                f"Pool {pool_id.hex()[:16]}... not in stake distribution",
-            )
-        )
-        # Can't do VRF/KES/OCert checks without pool info — return early
-        # but still check protocol version below
-    else:
-        # --- Check 4: VRF leader eligibility ---
-        # The VRF proof is embedded in the header. For now we check
-        # leader eligibility via certified_nat_max_check on the VRF output.
-        # Full VRF proof verification requires the native extension.
-        #
-        # We extract the VRF output from the header. The header format
-        # stores it differently per era (nonce_vrf + leader_vrf vs
-        # vrf_result), but for leader check we need the VRF output bytes.
-        #
-        # For now, we accept the VRF check as a placeholder that will
-        # be completed when the native VRF extension is available.
-        # The leader check math is pure Python and always available.
-        vrf_output = getattr(header, "vrf_output", None)
-        if vrf_output is not None:
-            if not certified_nat_max_check(
-                vrf_output,
-                pool_info.relative_stake,
-                params.active_slot_coeff,
-            ):
-                errors.append(
-                    HeaderValidationError(
-                        HeaderValidationFailure.VRF_LEADER_CHECK_FAILED,
-                        f"VRF output does not satisfy leader check for "
-                        f"pool with stake {pool_info.relative_stake:.6f}",
-                    )
-                )
+# ---------------------------------------------------------------------------
+# Header with time
+# ---------------------------------------------------------------------------
 
-        # --- Check 5: KES signature ---
-        # Verified as part of the OCert check (predicate 4 of OCERT rule)
 
-        # --- Check 6: Operational certificate validation ---
-        ocert_data = header.operational_cert
-        current_kes_period = header.slot // params.slots_per_kes_period
+@dataclass(frozen=True, slots=True)
+class HeaderWithTime[H]:
+    """A header with the relative time of its slot, computed by the header's own chain.
 
-        crypto_ocert = CryptoOperationalCert(
-            kes_vk=ocert_data.hot_vkey,
-            cert_count=ocert_data.sequence_number,
-            kes_period_start=ocert_data.kes_period,
-            cold_sig=ocert_data.sigma,
-        )
+    Haskell: ``data HeaderWithTime blk`` (HV:599-603).
 
-        # Extract the header body CBOR for KES signature verification.
-        # The KES signature covers the header body, which is the first
-        # element of the header CBOR array. We need the raw CBOR of
-        # just the header body.
-        header_body_cbor = getattr(header, "header_body_cbor", b"")
+    Attributes:
+        hwt_header: ``hwtHeader``.
+        hwt_slot_relative_time: ``hwtSlotRelativeTime``.
+    """
 
-        # The KES signature is the second element of the header array
-        kes_sig = getattr(header, "kes_signature", b"")
+    hwt_header: H
+    hwt_slot_relative_time: RelativeTime
 
-        ocert_errors = validate_ocert(
-            ocert=crypto_ocert,
-            cold_vk=pool_info.cold_vk,
-            current_kes_period=current_kes_period,
-            current_issue_no=pool_info.ocert_issue_number,
-            header_body_cbor=header_body_cbor,
-            kes_sig=kes_sig,
-            max_kes_evo=params.max_kes_evo,
-            kes_depth=params.kes_depth,
-        )
 
-        if ocert_errors:
-            for oe in ocert_errors:
-                errors.append(
-                    HeaderValidationError(
-                        HeaderValidationFailure.OCERT_INVALID,
-                        f"OCert: {oe.failure.name} — {oe.detail}",
-                    )
-                )
+def mk_header_with_time[H](cfg: LedgerConfig, ledger_state: object, hdr: H) -> HeaderWithTime[H]:
+    """The header with ``slotToWallclock`` of its slot, from the ledger's ``hardForkSummary``.
 
-    # --- Check 7: Protocol version ---
-    proto_major = header.protocol_version.major
-    if proto_major > params.max_major_protocol_version:
-        errors.append(
-            HeaderValidationError(
-                HeaderValidationFailure.PROTOCOL_VERSION_INVALID,
-                f"Protocol major version {proto_major} exceeds maximum "
-                f"{params.max_major_protocol_version}",
-            )
-        )
+    Haskell: ``mkHeaderWithTime`` (HV:649-666); takes the ``LedgerConfig``, not the
+    ``TopLevelConfig``.
+    """
+    raise NotImplementedError(_OWNER)
 
-    return errors
+
+# ---------------------------------------------------------------------------
+# CBOR
+# ---------------------------------------------------------------------------
+
+
+def encode_ann_tip(tip: AnnTip) -> bytes:
+    """List of 3: slot, hash, block number.
+
+    Haskell: ``defaultEncodeAnnTip`` (HV:672-682).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def decode_ann_tip(data: bytes) -> AnnTip:
+    """Haskell: ``defaultDecodeAnnTip`` (HV:684-693)."""
+    raise NotImplementedError(_OWNER)
+
+
+def encode_header_state[S](
+    encode_chain_dep_state: Callable[[S], bytes], state: HeaderState[S]
+) -> bytes:
+    """List of 2: ``WithOrigin`` annotated tip, chain-dependent state.
+
+    Haskell: ``encodeHeaderState`` (HV:728-740).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def decode_header_state[S](
+    decode_chain_dep_state: Callable[[bytes], S], data: bytes
+) -> HeaderState[S]:
+    """Haskell: ``decodeHeaderState`` (HV:742-750)."""
+    raise NotImplementedError(_OWNER)
+
+
+# ---------------------------------------------------------------------------
+# Header state history (Ouroboros.Consensus.HeaderStateHistory)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class HeaderStateWithTime[S]:
+    """A header state with the relative time of its tip's slot.
+
+    Haskell: ``data HeaderStateWithTime blk`` (HSH:156-160).
+
+    Attributes:
+        hswt_header_state: ``hswtHeaderState``.
+        hswt_slot_time: ``hswtSlotTime``.
+    """
+
+    hswt_header_state: HeaderState[S]
+    hswt_slot_time: RelativeTime
+
+
+def mk_header_state_with_time_from_summary[S](
+    summary: Summary, state: HeaderState[S]
+) -> HeaderStateWithTime[S]:
+    """Haskell: ``mkHeaderStateWithTimeFromSummary`` (HSH:189-203)."""
+    raise NotImplementedError(_OWNER)
+
+
+def mk_header_state_with_time[S](
+    cfg: LedgerConfig, ext_ledger_state: object
+) -> HeaderStateWithTime[S]:
+    """Haskell: ``mkHeaderStateWithTime`` (HSH:205-215); takes the ``LedgerConfig``."""
+    raise NotImplementedError(_OWNER)
+
+
+@dataclass(frozen=True, slots=True)
+class HeaderStateHistory[S]:
+    """The header states of the last ``k`` blocks of a chain, anchored at its immutable tip.
+
+    ChainSync uses it to rewind a peer's candidate to an intersection without
+    re-validating headers.
+
+    Haskell: ``newtype HeaderStateHistory blk = HeaderStateHistory
+    {unHeaderStateHistory :: AnchoredSeq (WithOrigin SlotNo) (HeaderStateWithTime blk)
+    (HeaderStateWithTime blk)}`` (HSH:63-70).
+
+    Attributes:
+        anchor: The anchor of the ``AnchoredSeq``.
+        states: The states after the anchor, oldest first.
+    """
+
+    anchor: HeaderStateWithTime[S]
+    states: Sequence[HeaderStateWithTime[S]]
+
+    def current(self) -> HeaderStateWithTime[S]:
+        """The most recent state (the anchor if empty).
+
+        Haskell: ``current`` (HSH:82-83).
+        """
+        raise NotImplementedError(_OWNER)
+
+    def append(self, state: HeaderStateWithTime[S]) -> HeaderStateHistory[S]:
+        """Haskell: ``append`` (HSH:86-87)."""
+        raise NotImplementedError(_OWNER)
+
+    def trim(self, n: int) -> HeaderStateHistory[S]:
+        """Keep at most ``n`` states, advancing the anchor.
+
+        Haskell: ``trim`` (HSH:95-97).
+        """
+        raise NotImplementedError(_OWNER)
+
+    def rewind(
+        self, point: Point
+    ) -> tuple[HeaderStateHistory[S], HeaderStateWithTime[S] | None] | None:
+        """Roll back to ``point``; ``None`` if it is not on the history.
+
+        Also returns the oldest state that was rewound (``None`` if nothing was),
+        which the ChainSync client keeps (``attemptRollback``,
+        ouroboros-consensus ``MiniProtocol/ChainSync/Client.hs`` 2067-2082).
+
+        Haskell: ``rewind`` (HSH:132-147), result ``Maybe (HeaderStateHistory blk,
+        Maybe (HeaderStateWithTime blk))``.
+        """
+        raise NotImplementedError(_OWNER)
+
+
+def validate_header_history[H, S](
+    cfg: TopLevelConfig,
+    ledger_view: object,
+    hdr: H,
+    slot_time: RelativeTime,
+    history: HeaderStateHistory[S],
+) -> HeaderStateHistory[S]:
+    """Tick the current state to the header's slot, validate ``hdr`` and append the
+    result with ``slot_time``; raises ``HeaderError``. Does not trim.
+
+    Haskell: ``Ouroboros.Consensus.HeaderStateHistory.validateHeader`` (HSH:227-247).
+    """
+    raise NotImplementedError(_OWNER)
+
+
+def header_state_history_from_chain[S](
+    cfg: TopLevelConfig, init_state: object, chain: Sequence[object]
+) -> HeaderStateHistory[S]:
+    """Build a history by re-applying (``tickThenReapply``) a chain of blocks, oldest
+    first, from the initial ``ExtLedgerState`` (test helper; Haskell's ``Chain`` is
+    the mock chain, so ``chain`` is a plain block sequence).
+
+    Haskell: ``fromChain`` (HSH:257-277).
+    """
+    raise NotImplementedError(_OWNER)

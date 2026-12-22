@@ -3,15 +3,14 @@
 The enum orders, tags and protocol-version thresholds are read from the
 vendored cardano-ledger sources (pinned to the cardano-node 11.2.4 package
 set), not restated here, so a submodule bump that changes them fails this test.
-The remaining tests pin structural guarantees of the contract types (deep
-``Data`` equality without recursion, the ``ScriptResult`` monoid) and the
-``FakePlutusEvaluator`` that consumer unit tests use.
+The remaining tests pin structural guarantees of the contract types (``Data``
+equality, the ``ScriptResult`` monoid) and the ``FakePlutusEvaluator`` that
+consumer unit tests use. ``Data`` CBOR and depth are tested in ``core/``.
 """
 
 from __future__ import annotations
 
 import re
-import sys
 from pathlib import Path
 
 import pytest
@@ -157,22 +156,6 @@ def test_data_equality_and_hash_are_structural():
     assert I(1) != B(b"\x01")
     assert List((I(1),)) != Constr(0, (I(1),))
     assert Map(((I(1), I(2)),)) != Map(((I(2), I(1)),))  # Map keeps order, as Haskell's [(k, v)]
-
-
-def test_data_deep_nesting_does_not_recurse():
-    """CBOR allows Data nested far beyond Python's recursion limit; eq/hash stay iterative."""
-    depth = sys.getrecursionlimit() * 20
-
-    def nest(leaf: int):
-        d = I(leaf)
-        for _ in range(depth):
-            d = List((d,))
-        return d
-
-    x, y, z = nest(7), nest(7), nest(8)
-    assert x == y
-    assert hash(x) == hash(y)
-    assert x != z
 
 
 # --- Cardano.Ledger.Plutus.CostModels --------------------------------------------

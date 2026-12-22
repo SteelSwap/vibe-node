@@ -20,6 +20,10 @@ Registry
     ``divergence_registry`` ini option, else the default above (relative paths
     resolve against the pytest rootdir).
 
+    A registered ``test_id`` that matches no collected test in a file that was
+    collected (renamed or removed test, typo, missing test data) adds a failing
+    ``divergence-registry`` item that lists it.
+
 No silent skips
     With ``--require-oracles``, a test marked ``conformance``, ``golden``,
     ``oracle`` or ``devnet`` that is skipped (``pytest.skip``, ``skipif``,
@@ -157,14 +161,77 @@ def pytest_configure(config: pytest.Config) -> None:
         raise pytest.UsageError(f"divergence registry: {exc}") from exc
 
 
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Mark every registered test as a strict xfail."""
+class UnknownRegistryIds(pytest.Item):
+    """A failing item standing for registered test ids that match no collected test.
+
+    An item rather than a usage error so the message also survives pytest-xdist,
+    whose workers collect: every worker adds the same item.
+    """
+
+    def __init__(self, *, unknown: list[str], **kwargs: object) -> None:
+        super().__init__(**kwargs)
+        self.unknown = unknown
+
+    def runtest(self) -> None:
+        """Fail, listing the unknown ids."""
+        raise RegistryError(
+            f"{len(self.unknown)} registered test id(s) match no collected test (renamed "
+            "or removed test, typo, or missing test data); delete or fix them:\n  "
+            + "\n  ".join(self.unknown)
+        )
+
+    def repr_failure(
+        self, excinfo: pytest.ExceptionInfo[BaseException], style: object = None
+    ) -> str:
+        """Show the message alone, without a traceback."""
+        return str(excinfo.value)
+
+    def reportinfo(self) -> tuple[Path, None, str]:
+        """Locate the failure at the registry."""
+        return self.path, None, "divergence registry"
+
+
+def _narrowed_files(config: pytest.Config) -> set[Path]:
+    """Files the command line narrows to particular tests (``path::name`` arguments)."""
+    base = config.invocation_params.dir
+    return {(base / arg.split("::", 1)[0]).resolve() for arg in config.args if "::" in arg}
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_collection_modifyitems(
+    session: pytest.Session, config: pytest.Config, items: list[pytest.Item]
+) -> Iterator[None]:
+    """Mark every registered test as a strict xfail; fail on ids that match no test.
+
+    The part before ``yield`` runs before ``-k``/``-m``/``--deselect`` drop items,
+    so a registered id missing there was not collected at all: the test was
+    renamed or removed, the id has a typo, or the data that parametrizes it is
+    missing. That is checked for every file that was collected, unless the
+    command line names single tests in it (``path::name``). The failure is added
+    after deselection, so it is never filtered out.
+    """
     registry = config.stash.get(_REGISTRY_KEY, {})
-    if not registry:
-        return
-    for item in items:
-        if div := registry.get(item.nodeid):
-            item.add_marker(pytest.mark.xfail(strict=True, reason=div.reason))
+    unknown: list[str] = []
+    if registry:
+        collected: set[str] = set()
+        files: set[Path] = set()
+        for item in items:
+            collected.add(item.nodeid)
+            files.add(item.path.resolve())
+            if div := registry.get(item.nodeid):
+                item.add_marker(pytest.mark.xfail(strict=True, reason=div.reason))
+        files -= _narrowed_files(config)
+        unknown = sorted(
+            f"{div.system}.toml: {test_id}"
+            for test_id, div in registry.items()
+            if test_id not in collected
+            and (config.rootpath / test_id.split("::", 1)[0]).resolve() in files
+        )
+    yield
+    if unknown:
+        items.append(
+            UnknownRegistryIds.from_parent(session, name="divergence-registry", unknown=unknown)
+        )
 
 
 def _skip_reason(longrepr: object) -> str:
