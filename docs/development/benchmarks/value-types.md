@@ -134,8 +134,10 @@ values; the tables show the median, with the min-max over the three runs where t
 differ. **B requested (tracemalloc)** is what the build asked the allocator for,
 fields included. pymalloc hands out blocks in 16-byte steps, so **B footprint** (every
 traced allocation of a 200,000-instance build rounded up to 16 bytes) is the real heap
-cost and the decision metric; it agrees with the RSS column to within 1-10 B (pydantic
-excepted, whose RSS moved by up to 90 B between runs while the machine swapped).
+cost and the decision metric; it agrees with the RSS column to within 1-25 B for
+`txin`, `credential`, `account` and `header`. For `txout`, the largest builds, RSS moved
+by up to 160 B between runs and fell below the footprint because the shared machine
+swapped pages out during the runs, so RSS is not used to rank there.
 **GC-tracked objects / instance** counts what the cyclic garbage collector has to
 walk, and the next column times one full `gc.collect()` with all 1,000,000 instances
 alive (CPython untracks tuples that hold only atomic values, so their count is 0).
@@ -148,76 +150,76 @@ for `header`). The CBOR round trip decodes with `vibe.cardano.binary` and encode
 
 | candidate | B requested (tracemalloc) | B footprint (16-B blocks; min-max) | B RSS (min-max) | GC-tracked objects / instance | full gc.collect() with N alive (ms) | construct from fields (ns) | construct from wire (ns) | field read (ns) | dict insert (ns) | dict lookup (ns) | layout round trip (ns) | CBOR round trip (ns) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tuple | 129.3 | 144.2 | 144.9 | 0.0 | 8.9 | 37.4 | 154.1 | 23.2 (`index`) | 35.3 | 52.3 | 213.9 | 3475.8 |
-| namedtuple | 137.3 | 160.2 | 161.0 | 1.0 | 121.1 | 108.1 | 220.6 | 28.0 (`index`) | 39.0 | 52.3 | 305.6 | 3597.2 |
-| dataclass | 113.3 | 128.2 | 128.9 | 1.0 | 31.8 | 138.2 | 256.4 | 22.8 (`index`) | 85.9 | 157.8 | 349.2 | 3622.9 |
-| attrs | 129.3 | 144.2 | 144.9 | 1.0 | 43.3 | 178.4 | 342.6 | 28.6 (`index`) | 118.1 | 219.5 | 459.2 | 4548.0 |
-| msgspec | 113.3 | 128.2 | 128.9 | 0.0 | 9.4 | 47.3 | 185.7 | 28.2 (`index`) | 50.2 | 73.8 | 303.4 | 4136.2 |
-| msgspec_nogc | 97.3 | 112.2 | 112.8 | 0.0 | 7.2 | 33.3 | 160.4 | 25.4 (`index`) | 45.2 | 63.6 | 268.5 | 3809.9 |
-| packed | 88.0 | 96.0 | 96.5 | 1.0 | 23.3 | 147.8 | 64.3 | 86.9 (`index`) | 34.5 | 36.6 | 258.2 | 3975.9 |
-| bytes | 67.0 | 80.0 | 80.4 | 0.0 | 6.9 | 105.8 | 98.9 | 107.1 (`index`) | 39.1 | 47.0 | 590.1 | 4450.9 |
-| pycardano | 233.3 | 256.2 | 257.4 | 2.0 | 137.8 | 186.8 | 251.3 | 27.2 (`index`) | 278.9 | 477.0 | 515.0 | 4755.8 |
-| pydantic | 561.3 | 592.2 | 597.9 (573.9-597.9) | 3.0 | 173.5 | 790.4 | 897.9 | 44.4 (`index`) | 147.7 | 565.4 | 1094.0 | 5321.8 |
+| tuple | 129.3 | 144.2 | 144.9 | 0.0 | 8.4 | 36.2 | 148.0 | 22.9 (`index`) | 35.0 | 49.4 | 209.1 | 3420.4 |
+| namedtuple | 137.3 | 160.2 | 161.0 | 1.0 | 115.9 | 111.4 | 226.1 | 28.1 (`index`) | 49.8 | 57.0 | 311.1 | 3741.7 |
+| dataclass | 113.3 | 128.2 | 128.9 (123.0-128.9) | 1.0 | 35.0 | 146.7 | 280.4 | 23.5 (`index`) | 92.3 | 149.5 | 376.0 | 4714.5 |
+| attrs | 129.3 | 144.2 | 144.9 | 1.0 | 36.8 | 142.0 | 265.2 | 22.8 (`index`) | 87.1 | 149.5 | 354.9 | 3607.9 |
+| msgspec | 113.3 | 128.2 | 128.9 | 0.0 | 7.9 | 38.4 | 152.7 | 22.8 (`index`) | 41.0 | 66.1 | 243.9 | 3481.6 |
+| msgspec_nogc | 97.3 | 112.2 | 112.8 | 0.0 | 7.0 | 30.5 | 145.3 | 22.5 (`index`) | 40.5 | 65.8 | 247.1 | 3450.6 |
+| packed | 88.0 | 96.0 | 96.5 | 1.0 | 23.0 | 154.1 | 67.4 | 87.6 (`index`) | 35.6 | 40.3 | 260.4 | 3906.5 |
+| bytes | 67.0 | 80.0 | 80.4 | 0.0 | 5.7 | 85.5 | 81.8 | 91.2 (`index`) | 33.6 | 35.1 | 491.6 | 3928.9 |
+| pycardano | 233.3 | 256.2 | 257.4 | 2.0 | 117.2 | 149.6 | 248.4 | 23.2 (`index`) | 203.7 | 344.6 | 326.9 | 3606.1 |
+| pydantic | 561.3 | 592.2 | 598.0 (563.8-598.0) | 3.0 | 179.8 | 946.4 | 1011.2 | 42.8 (`index`) | 134.6 | 439.3 | 985.3 | 4916.6 |
 
 #### `txout` (1,000,000 instances, median of 3 fresh interpreters)
 
 | candidate | B requested (tracemalloc) | B footprint (16-B blocks; min-max) | B RSS (min-max) | GC-tracked objects / instance | full gc.collect() with N alive (ms) | construct from fields (ns) | construct from wire (ns) | field read (ns) | dict insert (ns) | dict lookup (ns) | layout round trip (ns) | CBOR round trip (ns) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tuple | 317.4 | 323.3 | 332.1 | 0.0 | 16.3 | 73.5 | 791.0 | 23.3 (`coin`) |  |  | 1487.7 |  |
-| namedtuple | 325.4 | 339.3 | 348.7 | 1.0 | 66.1 | 153.7 | 860.4 | 27.0 (`coin`) |  |  | 1609.6 |  |
-| dataclass | 301.4 | 307.3 | 316.1 (316.1-316.2) | 1.0 | 63.6 | 355.1 | 1086.8 | 21.4 (`coin`) |  |  | 1848.5 |  |
-| attrs | 317.4 | 323.3 | 332.1 | 1.0 | 72.7 | 295.8 | 1016.5 | 22.0 (`coin`) |  |  | 1784.0 |  |
-| msgspec | 301.4 | 307.3 | 316.1 | 0.0 | 15.6 | 67.5 | 780.1 | 22.0 (`coin`) |  |  | 1543.8 |  |
-| msgspec_nogc | 285.4 | 291.3 | 300.0 | 0.0 | 15.7 | 61.5 | 802.2 | 22.1 (`coin`) |  |  | 1607.0 |  |
-| packed | 201.9 | 208.2 | 217.6 | 1.0 | 70.1 | 853.0 | 90.3 | 284.7 (`coin`) |  |  | 4099.4 |  |
-| bytes | 181.8 | 191.7 | 200.9 (200.8-200.9) | 0.0 | 17.4 | 779.0 | 112.9 | 291.1 (`coin`) |  |  | 4454.6 |  |
-| pycardano | 1196.4 | 1257.7 | 1265.0 (1265.0-1265.1) | 8.1 | 572.6 | 5129.4 | 6059.8 | 23.7 (`coin`) |  |  |  |  |
-| pydantic | 1317.4 | 1331.3 | 1362.6 | 3.0 | 230.2 | 1294.8 | 2085.6 | 40.8 (`coin`) |  |  | 2700.9 |  |
+| tuple | 317.4 | 323.3 | 288.2 (261.6-332.1) | 0.0 | 16.9 | 74.5 | 800.6 | 23.5 (`coin`) |  |  | 1515.4 |  |
+| namedtuple | 325.4 | 339.3 | 195.9 (188.6-348.7) | 1.0 | 67.8 | 161.1 | 936.9 | 27.9 (`coin`) |  |  | 1619.4 |  |
+| dataclass | 301.4 | 307.3 | 265.0 (155.9-316.1) | 1.0 | 60.8 | 358.7 | 1108.1 | 22.3 (`coin`) |  |  | 1890.1 |  |
+| attrs | 317.4 | 323.3 | 175.4 (174.8-288.3) | 1.0 | 73.5 | 300.2 | 1038.6 | 22.3 (`coin`) |  |  | 1799.4 |  |
+| msgspec | 301.4 | 307.3 | 316.1 | 0.0 | 15.3 | 69.2 | 808.3 | 22.1 (`coin`) |  |  | 1574.5 |  |
+| msgspec_nogc | 285.4 | 291.3 | 300.0 (300.0-300.1) | 0.0 | 14.3 | 57.7 | 778.4 | 21.8 (`coin`) |  |  | 1526.8 |  |
+| packed | 201.9 | 208.2 | 217.6 | 1.0 | 66.5 | 844.7 | 83.1 | 270.5 (`coin`) |  |  | 3855.0 |  |
+| bytes | 181.8 | 191.7 | 200.8 (200.8-200.9) | 0.0 | 17.4 | 771.5 | 113.1 | 286.6 (`coin`) |  |  | 4188.4 |  |
+| pycardano | 1196.4 | 1257.7 | 1112.7 (1101.2-1112.9) | 8.1 | 562.1 | 4989.8 | 6151.3 | 23.7 (`coin`) |  |  |  |  |
+| pydantic | 1317.4 | 1331.3 | 1251.4 (1209.2-1362.7) | 3.0 | 252.1 | 1276.7 | 2050.5 | 40.9 (`coin`) |  |  | 2677.3 |  |
 
 #### `credential` (1,000,000 instances, median of 3 fresh interpreters)
 
 | candidate | B requested (tracemalloc) | B footprint (16-B blocks; min-max) | B RSS (min-max) | GC-tracked objects / instance | full gc.collect() with N alive (ms) | construct from fields (ns) | construct from wire (ns) | field read (ns) | dict insert (ns) | dict lookup (ns) | layout round trip (ns) | CBOR round trip (ns) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tuple | 125.0 | 128.0 | 128.6 | 0.0 | 6.4 | 36.9 | 103.9 | 21.1 (`hash`) | 36.9 | 44.3 | 181.5 | 3432.5 |
-| namedtuple | 133.0 | 144.0 | 144.6 | 1.0 | 34.3 | 108.8 | 175.9 | 27.2 (`hash`) | 34.6 | 48.2 | 275.0 | 3533.8 |
-| dataclass | 109.0 | 112.0 | 112.5 | 1.0 | 30.1 | 137.9 | 206.0 | 21.5 (`hash`) | 81.7 | 134.5 | 315.9 | 3603.9 |
-| attrs | 125.0 | 128.0 | 128.6 | 1.0 | 52.9 | 140.3 | 212.0 | 20.6 (`hash`) | 89.1 | 139.0 | 317.7 | 3620.1 |
-| msgspec | 109.0 | 112.0 | 112.5 | 0.0 | 7.2 | 36.4 | 101.8 | 21.9 (`hash`) | 41.5 | 49.2 | 207.2 | 3443.0 |
-| msgspec_nogc | 93.0 | 96.0 | 96.4 | 0.0 | 5.8 | 28.4 | 94.0 | 21.6 (`hash`) | 40.3 | 53.5 | 201.9 | 3428.5 |
-| packed | 80.0 | 80.0 | 80.4 | 1.0 | 19.7 | 158.7 | 61.2 | 45.5 (`hash`) | 32.9 | 31.2 | 220.4 | 3669.3 |
-| bytes | 62.0 | 64.0 | 64.3 | 0.0 | 4.7 | 102.4 | 80.7 | 53.8 (`hash`) | 33.3 | 29.6 | 469.6 | 3946.1 |
-| pycardano | 229.0 | 240.0 | 241.0 | 2.0 | 92.9 | 203.7 | 251.1 | 22.6 (`hash`) | 79798.1 | 77972.9 | 364.5 | 3820.2 |
-| pydantic | 557.0 | 576.0 | 546.1 (524.5-581.6) | 3.0 | 190.4 | 717.0 | 739.0 | 37.9 (`hash`) | 132.6 | 490.4 | 848.5 | 4453.9 |
+| tuple | 125.0 | 128.0 | 128.6 (128.6-128.7) | 0.0 | 6.7 | 37.4 | 103.6 | 21.6 (`hash`) | 37.8 | 52.9 | 181.7 | 3466.5 |
+| namedtuple | 133.0 | 144.0 | 144.6 (144.6-144.7) | 1.0 | 37.4 | 109.9 | 184.1 | 28.1 (`hash`) | 37.0 | 55.8 | 291.0 | 3612.3 |
+| dataclass | 109.0 | 112.0 | 112.5 (112.5-112.6) | 1.0 | 32.7 | 138.1 | 211.9 | 21.9 (`hash`) | 85.1 | 148.0 | 325.0 | 3648.4 |
+| attrs | 125.0 | 128.0 | 128.6 | 1.0 | 54.6 | 149.4 | 218.1 | 21.0 (`hash`) | 93.5 | 150.4 | 329.9 | 3687.4 |
+| msgspec | 109.0 | 112.0 | 112.6 | 0.0 | 7.9 | 39.0 | 106.4 | 22.8 (`hash`) | 43.3 | 61.0 | 215.4 | 3483.7 |
+| msgspec_nogc | 93.0 | 96.0 | 96.5 (96.4-96.5) | 0.0 | 6.5 | 29.9 | 97.0 | 22.3 (`hash`) | 41.7 | 62.2 | 207.9 | 3480.5 |
+| packed | 80.0 | 80.0 | 80.4 | 1.0 | 21.0 | 162.3 | 65.6 | 45.5 (`hash`) | 35.4 | 41.9 | 228.2 | 3745.3 |
+| bytes | 62.0 | 64.0 | 64.3 (64.3-64.4) | 0.0 | 5.2 | 105.0 | 85.3 | 53.5 (`hash`) | 34.8 | 34.9 | 472.2 | 4052.9 |
+| pycardano | 229.0 | 240.0 | 241.0 (237.4-241.0) | 2.0 | 93.5 | 209.7 | 254.1 | 22.4 (`hash`) | 75255.2 | 76235.1 | 361.3 | 3739.4 |
+| pydantic | 557.0 | 576.0 | 581.6 | 3.0 | 145.7 | 688.9 | 739.8 | 37.4 (`hash`) | 120.7 | 398.9 | 805.9 | 4320.8 |
 
 #### `account` (1,000,000 instances, median of 3 fresh interpreters)
 
 | candidate | B requested (tracemalloc) | B footprint (16-B blocks; min-max) | B RSS (min-max) | GC-tracked objects / instance | full gc.collect() with N alive (ms) | construct from fields (ns) | construct from wire (ns) | field read (ns) | dict insert (ns) | dict lookup (ns) | layout round trip (ns) | CBOR round trip (ns) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tuple | 155.9 | 157.2 | 157.8 | 0.0 | 9.7 | 54.1 | 280.4 | 27.5 (`balance`) |  |  | 544.2 | 4471.8 |
-| namedtuple | 163.9 | 173.2 | 173.9 | 1.0 | 49.1 | 128.8 | 362.2 | 30.1 (`balance`) |  |  | 683.7 | 4724.9 |
-| dataclass | 139.9 | 141.2 | 141.8 | 1.0 | 44.1 | 255.4 | 497.2 | 25.3 (`balance`) |  |  | 820.7 | 4815.7 |
-| attrs | 155.9 | 157.2 | 157.9 | 1.0 | 47.1 | 220.0 | 460.6 | 26.0 (`balance`) |  |  | 796.3 | 4800.9 |
-| msgspec | 139.9 | 141.2 | 141.8 | 0.0 | 9.9 | 51.4 | 275.4 | 25.8 (`balance`) |  |  | 585.3 | 4584.4 |
-| msgspec_nogc | 123.9 | 125.2 | 125.7 | 0.0 | 9.1 | 41.2 | 266.0 | 25.7 (`balance`) |  |  | 567.2 | 4499.6 |
-| packed | 128.0 | 128.0 | 129.1 | 1.0 | 35.4 | 350.9 | 62.6 | 90.1 (`balance`) |  |  | 807.5 | 5540.7 |
-| bytes | 107.0 | 112.0 | 113.1 | 0.0 | 9.3 | 285.1 | 84.0 | 99.9 (`balance`) |  |  | 1083.3 | 5671.2 |
+| tuple | 155.9 | 157.2 | 157.8 (157.8-157.9) | 0.0 | 9.1 | 53.1 | 278.7 | 26.7 (`balance`) |  |  | 544.3 | 4432.0 |
+| namedtuple | 163.9 | 173.2 | 173.9 | 1.0 | 45.4 | 126.5 | 357.9 | 29.9 (`balance`) |  |  | 673.2 | 4581.3 |
+| dataclass | 139.9 | 141.2 | 141.8 | 1.0 | 40.9 | 250.7 | 489.5 | 24.9 (`balance`) |  |  | 812.5 | 4768.7 |
+| attrs | 155.9 | 157.2 | 157.9 | 1.0 | 44.0 | 218.5 | 457.5 | 25.1 (`balance`) |  |  | 774.5 | 4701.4 |
+| msgspec | 139.9 | 141.2 | 141.8 | 0.0 | 9.1 | 50.8 | 271.8 | 26.7 (`balance`) |  |  | 576.4 | 4475.8 |
+| msgspec_nogc | 123.9 | 125.2 | 125.7 (125.7-125.8) | 0.0 | 7.8 | 41.6 | 261.1 | 26.0 (`balance`) |  |  | 561.3 | 4491.2 |
+| packed | 128.0 | 128.0 | 129.1 | 1.0 | 30.3 | 353.6 | 60.4 | 90.8 (`balance`) |  |  | 828.0 | 5402.3 |
+| bytes | 107.0 | 112.0 | 113.1 | 0.0 | 6.9 | 284.9 | 82.6 | 98.5 (`balance`) |  |  | 1080.4 | 5551.7 |
 | pycardano | no such type in this library |  |  |  |  |  |  |  |  |  |  |  |
-| pydantic | 571.9 | 589.2 | 512.5 (504.0-594.8) | 3.0 | 167.0 | 861.9 | 1075.8 | 43.3 (`balance`) |  |  | 1391.8 | 5596.5 |
+| pydantic | 571.9 | 589.2 | 594.8 | 3.0 | 157.2 | 839.0 | 1049.8 | 42.3 (`balance`) |  |  | 1332.4 | 5505.9 |
 
 #### `header` (1,000,000 instances, median of 3 fresh interpreters)
 
 | candidate | B requested (tracemalloc) | B footprint (16-B blocks; min-max) | B RSS (min-max) | GC-tracked objects / instance | full gc.collect() with N alive (ms) | construct from fields (ns) | construct from wire (ns) | field read (ns) | dict insert (ns) | dict lookup (ns) | layout round trip (ns) | CBOR round trip (ns) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tuple | 284.8 | 303.8 | 305.1 | 0.0 | 11.3 | 54.1 | 468.8 | 23.8 (`slot`) |  |  | 737.3 |  |
-| namedtuple | 292.8 | 319.8 | 321.7 | 1.0 | 61.6 | 131.4 | 550.6 | 28.4 (`slot`) |  |  | 828.7 |  |
-| dataclass | 268.8 | 287.8 | 289.0 (289.0-289.1) | 1.0 | 84.9 | 320.7 | 749.0 | 24.0 (`slot`) |  |  | 1044.5 |  |
-| attrs | 284.8 | 303.8 | 305.0 (305.0-305.1) | 1.0 | 56.4 | 265.1 | 705.5 | 23.1 (`slot`) |  |  | 1003.0 |  |
-| msgspec | 268.8 | 287.8 | 289.0 | 0.0 | 17.8 | 52.6 | 471.6 | 24.3 (`slot`) |  |  | 792.4 |  |
-| msgspec_nogc | 252.8 | 271.8 | 272.9 (272.9-273.0) | 0.0 | 8.8 | 42.5 | 462.3 | 22.6 (`slot`) |  |  | 745.3 |  |
-| packed | 112.0 | 112.0 | 113.1 | 1.0 | 22.7 | 331.3 | 61.6 | 87.6 (`slot`) |  |  | 815.0 |  |
-| bytes | 89.0 | 96.0 | 96.5 | 0.0 | 6.1 | 265.6 | 84.3 | 95.4 (`slot`) |  |  | 1173.6 |  |
+| tuple | 284.8 | 303.8 | 305.1 | 0.0 | 10.0 | 54.2 | 452.2 | 23.5 (`slot`) |  |  | 678.7 |  |
+| namedtuple | 292.8 | 319.8 | 321.7 | 1.0 | 59.3 | 128.2 | 550.4 | 28.4 (`slot`) |  |  | 867.0 |  |
+| dataclass | 268.8 | 287.8 | 289.0 | 1.0 | 129.9 | 318.2 | 739.6 | 23.1 (`slot`) |  |  | 1072.1 |  |
+| attrs | 284.8 | 303.8 | 305.1 (305.0-305.1) | 1.0 | 55.0 | 262.5 | 702.7 | 23.3 (`slot`) |  |  | 1013.5 |  |
+| msgspec | 268.8 | 287.8 | 289.0 | 0.0 | 13.3 | 50.3 | 455.9 | 23.8 (`slot`) |  |  | 784.3 |  |
+| msgspec_nogc | 252.8 | 271.8 | 272.9 (272.9-273.0) | 0.0 | 9.4 | 42.1 | 447.2 | 22.3 (`slot`) |  |  | 781.8 |  |
+| packed | 112.0 | 112.0 | 113.1 | 1.0 | 21.6 | 320.2 | 61.8 | 86.8 (`slot`) |  |  | 841.4 |  |
+| bytes | 89.0 | 96.0 | 96.5 | 0.0 | 6.1 | 261.6 | 81.8 | 94.3 (`slot`) |  |  | 1119.6 |  |
 | pycardano | no such type in this library |  |  |  |  |  |  |  |  |  |  |  |
-| pydantic | 1284.8 | 1311.8 | 1335.5 | 3.0 | 201.0 | 1178.3 | 1624.8 | 39.9 (`slot`) |  |  | 1792.8 |  |
+| pydantic | 1284.8 | 1311.8 | 1335.5 | 3.0 | 197.3 | 1125.4 | 1563.7 | 38.9 (`slot`) |  |  | 1757.1 |  |
 
 What the numbers say:
 
@@ -226,20 +228,20 @@ What the numbers say:
   each instance carries a GC header and is tracked by the cyclic collector. Footprint
   per `TxIn` 80 B (packed 96 B, slots dataclass 128 B, tuple 144 B, pycardano 256 B);
   per `TxOut` 192 B (packed 208 B, best structured 291-323 B, pycardano 1,258 B); per
-  `Credential` 64 B; per `header` entry 96 B against 272-304 B as objects.
+  `Credential` 64 B; per `header` entry 96 B against 272-320 B as objects.
 * **Garbage-collector cost follows tracking, not size.** With 1,000,000 `TxOut`s
-  alive, one full `gc.collect()` takes 17 ms for plain bytes (untracked), 64-73 ms for
+  alive, one full `gc.collect()` takes 17 ms for plain bytes (untracked), 61-74 ms for
   the packed subclass, the slots dataclass and attrs (one tracked object each) and
-  573 ms for pycardano (8 tracked objects per output). CPython untracks tuples of
+  562 ms for pycardano (8 tracked objects per output). CPython untracks tuples of
   atomic values and msgspec untracks structs whose fields cannot hold references, so
   both stay near the plain-bytes figure.
 * **Bytes cost on field reads.** Reading a field through a property or a module
-  function costs 85-110 ns for `TxIn`'s index and about 290 ns for `TxOut`'s coin
+  function costs about 90 ns for `TxIn`'s index and 270-290 ns for `TxOut`'s coin
   (MemPack must be walked), against about 22 ns for an attribute. Built from the wire,
-  bytes are the fastest (60-115 ns: the wire *is* the value) against 160-1,090 ns for
+  bytes are the fastest (60-115 ns: the wire *is* the value) against 97-1,110 ns for
   the structured candidates.
 * **As dict keys**, bytes (subclass or plain) and tuples are the fastest (bytes cache
-  their hash): 37-52 ns per lookup, against 135-220 ns for a frozen `dataclass` or
+  their hash): 35-53 ns per lookup, against about 150 ns for a frozen `dataclass` or
   `attrs` class, which hashes and compares in Python.
 * **msgspec** measured as the fastest structured candidate (the size of a slots
   dataclass, 16 B less with `gc=False`, tuple-fast to build). **Elder rejected it
@@ -247,10 +249,10 @@ What the numbers say:
   the numbers are kept here as the record of what was measured.
 * **pycardano's classes** cost 2-5x the memory and hash slowly:
   `TransactionInput.__hash__` hashes `str(transaction_id) + str(index)` and
-  `StakeCredential.__hash__` CBOR-encodes the credential on every call (about 80 µs
+  `StakeCredential.__hash__` CBOR-encodes the credential on every call (about 75 µs
   per dict operation). They are fine at the edges (building and signing transactions)
   but not as keys of resident state; the hash fixes belong in the pycardano fork (B3).
-* **pydantic** costs 4-6x the memory of a dataclass; reference only.
+* **pydantic** costs 4-5x the memory of a dataclass; reference only.
 
 ## 3. Disk-backed maps for the account state (VNODE-18, A3)
 
@@ -491,12 +493,12 @@ rank candidates but vary by up to 2x between runs.
 
 | value / map | recommendation | numbers behind it | status |
 |---|---|---|---|
-| `TxIn` (store keys, diff keys) | **plain 34-byte `bytes`**, fields read by functions; a Haskell-named class only as a thin view where code needs one (the B3 type audit decides the class) | 80 B vs 96 B (`bytes` subclass), 128 B (slots dataclass), 144 B (tuple), 256 B (pycardano); not GC-tracked; dict lookup 47 ns vs 158 ns (dataclass) | no new dependency; ordered stores key it as tx id + index **big-endian** (`Ord TxIn`), not the MemPack bytes |
-| `TxOut` (store values, k-state diffs) | **plain MemPack `bytes`**, unpacked on demand; a structured view only on the validation path | 192 B vs 208 B (subclass), 291-323 B structured, 1,258 B pycardano; full `gc.collect()` over 1M: 17 ms vs 64-73 ms; reading `coin` costs about 290 ns vs 22 ns | no new dependency |
-| `Credential` (account key) | **plain 29-byte `bytes`** (tag + hash) | 64 B vs 80-128 B; pycardano's `StakeCredential` hash costs about 80 µs | no new dependency |
-| account entry (`ConwayAccountState`) | lives in the sqlite store; in RAM only while a block or the epoch boundary uses it, as a **frozen slots dataclass** | structured candidates within 125-158 B; bytes save 16-30 B here | decided (Elder, 2026-12-22: msgspec rejected) |
-| header / per-block index entry | **no per-block Python objects** (A4: Haskell's index files, mmap'd); any cache holds the **56-byte entry as plain bytes** | 96 B vs 272-304 B as objects; the legacy index costs 268 B per block | no new dependency |
-| structured hot records in general | **frozen slots dataclass** | msgspec measured 2-5x faster to build and 16 B smaller with `gc=False` | decided (Elder, 2026-12-22): msgspec rejected |
+| `TxIn` (store keys, diff keys) | **plain 34-byte `bytes`**, fields read by functions; a Haskell-named class only as a thin view where code needs one (the B3 type audit decides the class) | 80 B vs 96 B (`bytes` subclass), 128 B (slots dataclass), 144 B (tuple), 256 B (pycardano); not GC-tracked; dict lookup 35 ns vs 150 ns (dataclass) | no new dependency; ordered stores key it as tx id + index **big-endian** (`Ord TxIn`), not the MemPack bytes |
+| `TxOut` (store values, k-state diffs) | **plain MemPack `bytes`**, unpacked on demand; a structured view only on the validation path | 192 B vs 208 B (subclass), 291-323 B structured, 1,258 B pycardano; full `gc.collect()` over 1M: 17 ms vs 61-74 ms; reading `coin` costs about 290 ns vs 22 ns | no new dependency |
+| `Credential` (account key) | **plain 29-byte `bytes`** (tag + hash) | 64 B vs 80-128 B; pycardano's `StakeCredential` hash costs about 75 µs | no new dependency |
+| account entry (`ConwayAccountState`) | lives in the sqlite store; in RAM only while a block or the epoch boundary uses it, as a **frozen slots dataclass** | structured candidates 125-173 B (slots dataclass 141 B); plain bytes 112 B | decided (Elder, 2026-12-22: msgspec rejected) |
+| header / per-block index entry | **no per-block Python objects** (A4: Haskell's index files, mmap'd); any cache holds the **56-byte entry as plain bytes** | 96 B vs 272-320 B as objects; the legacy index costs 268 B per block | no new dependency |
+| structured hot records in general | **frozen slots dataclass** | msgspec measured 3-6x faster to build and 16 B smaller with `gc=False` | decided (Elder, 2026-12-22): msgspec rejected |
 | large account maps and the pools' delegator sets (accounts, instant stake, delegations, DReps, `spsDelegators`, `drepDelegs`) | **stdlib `sqlite3`** (WAL, `WITHOUT ROWID`, blob keys, bounded page cache) behind a `Mapping`; the last k blocks' changes as in-memory diffs, flushed in batches | RSS 29-33 MB at 1.3M-5.2M accounts vs 345 MB of dicts at 1.3M; stake distribution 0.5-2.6 s (< 5 s); see [UTxO Store Benchmarks](utxo-store.md#account-map-scaling-vnode-18-sqlite-against-arrow) for the scaling | decided (Elder, 2026-12-22); index vs separate table for the delegator sets: M7.4.4b measures |
 | UTxO tables (A1) | **sqlite3 for the UTxO too** (question for Elder) | sqlite 13-17 MB RSS at 2.8M-11.2M entries; mmap'd Arrow 1.9 GB RSS after 100k lookups at 4x, 86-150 MB with `MADV_DONTNEED`; details on [UTxO Store Benchmarks](utxo-store.md) | **open: Elder's call** (A1 as decided is Arrow) |
 | stake pools (~3k), parameters only | **dict, copy-on-write** across the k states | 0.44 MB for 2160 states at preview's churn, 3.5 MB at 10x it; lookups 16 ns vs 30 ns for the HAMT | decided: no `immutables` anywhere |
