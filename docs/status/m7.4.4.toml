@@ -35,3 +35,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 label = "m7.4.4b (VNODE-18): mainnet-scale store benchmark (1.3M accounts): 20 MiB idle vs 1,266 MiB in memory, 26 MiB load peak, +0.74 s epoch scan"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/benchmark/test_bench_state_store.py"
 
+[[evidence]]
+label = "m7.4.4b (VNODE-18): the same benchmark on Linux (cgroup v2, 6 GB limit) at 1.3M/2.6M/5.2M accounts: 16 MiB anon idle at every scale, 105 MiB of k diffs, load peak = snapshot bytes + 21-24 MiB with a WAL as large as the database, 108-215 ms per 100-block flush, synchronous FULL vs NORMAL within noise"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_state_store.json"
+
+[[evidence]]
+label = "m7.4.4b (VNODE-18): delegator sets as tables vs partial indexes on the account rows (1.3M accounts, preview-skewed sizes, Linux): same disk and reads, tables 26% cheaper per delegation change, identical stake-distribution plan; indexes cannot hold Haskell's PV9 drepDelegs, so tables stay"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/delegator_sets.json"
+

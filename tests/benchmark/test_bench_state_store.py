@@ -18,12 +18,27 @@ node's encoders, then each phase runs in a fresh interpreter:
   versions of diffs resident.
 
 Footprint: macOS ``phys_footprint`` (counts compressed pages), Linux ``VmRSS``, sampled
-every 5 ms for the peak. Run directly for the numbers in the PR and in
-docs/development/subsystems/ledger.md::
+every 5 ms for the peak. On Linux every row also carries the split the soak measures:
+``/proc/self/status`` ``RssAnon``/``RssFile``/``VmSwap`` and the cgroup v2
+``memory.current`` and ``memory.stat`` ``anon``/``file``/``active_file``/``inactive_file``
+(absolute MiB, with the 1-minute load average); the peaks track ``RssAnon``,
+``RssFile`` and the cgroup's ``current``/``anon``/``file`` as well.
+
+``scan`` and ``blocks`` take a case: ``cold`` copies the store file without leaving
+it in the page cache (``posix_fadvise(DONTNEED)``) and opens the copy; ``warm`` copies
+it and reads it through first; ``none`` (the default) opens the file ``load`` wrote.
+``blocks`` takes the ``synchronous`` mode too (``FULL``, the store's; ``NORMAL``; or
+``ALTERNATE``, which switches between the two flush by flush on one connection, so both
+see the same file and cache), and measures the memory around its last flush (kept out
+of the flush timings).
+
+Run directly for the numbers in the PR and in docs/development/subsystems/ledger.md::
 
     .venv/bin/python tests/benchmark/test_bench_state_store.py [N_ACCOUNTS]
 
-The pytest entry point runs a reduced size.
+``benchmarks/state_store/linux/run_linux.py`` runs the phases in a Linux container
+(6 GB cgroup limit, one fresh container per phase and case). The pytest entry point
+runs a reduced size.
 """
 
 from __future__ import annotations
@@ -34,6 +49,8 @@ import gc
 import json
 import os
 import random
+import shutil
+import statistics
 import struct
 import subprocess
 import sys
@@ -61,17 +78,112 @@ def footprint() -> int:
     raise OSError("no VmRSS")
 
 
-class Peak:
-    """Samples the footprint in a thread; ``peak`` is the highest value seen."""
+_LINUX = sys.platform.startswith("linux")
+_CGROUP = Path("/sys/fs/cgroup")
+_PROC_KEYS = ("RssAnon", "RssFile", "RssShmem", "VmSwap", "VmHWM")
+_CG_KEYS = ("anon", "file", "active_file", "inactive_file")
 
-    def __init__(self) -> None:
+
+def linux_mem() -> dict[str, float]:
+    """The Linux split in MiB (absolute): ``proc.*`` and ``cgroup.*``; empty elsewhere."""
+    if not _LINUX:
+        return {}
+    out: dict[str, float] = {}
+    with open("/proc/self/status") as f:
+        for line in f:
+            k, _, rest = line.partition(":")
+            if k in _PROC_KEYS:
+                out[f"proc.{k}"] = round(int(rest.split()[0]) / 1024, 1)
+    try:
+        out["cgroup.current"] = _mib(int((_CGROUP / "memory.current").read_text()))
+        with open(_CGROUP / "memory.stat") as f:
+            for line in f:
+                k, _, v = line.partition(" ")
+                if k in _CG_KEYS:
+                    out[f"cgroup.{k}"] = _mib(int(v))
+    except OSError:
+        pass
+    return out
+
+
+def page_cache_mib(path: Path) -> float | None:
+    """MiB of ``path`` in the page cache (Linux ``mincore``; touches no page), else None."""
+    if not _LINUX or not path.exists() or path.stat().st_size == 0:
+        return None
+    libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
+    libc.mmap.restype = ctypes.c_void_p
+    libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int]
+    libc.mmap.argtypes += [ctypes.c_int, ctypes.c_long]
+    libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p]
+    size = path.stat().st_size
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        addr = libc.mmap(None, size, 1, 1, fd, 0)  # PROT_READ, MAP_SHARED
+        if addr in (None, ctypes.c_void_p(-1).value):
+            return None
+        try:
+            pg = os.sysconf("SC_PAGE_SIZE")
+            vec = ctypes.create_string_buffer((size + pg - 1) // pg)
+            if libc.mincore(ctypes.c_void_p(addr), size, vec) != 0:
+                return None
+            return _mib(sum(b & 1 for b in vec.raw) * pg)
+        finally:
+            libc.munmap(ctypes.c_void_p(addr), size)
+    finally:
+        os.close(fd)
+
+
+def sample(label: str, base: int, db: Path | None = None) -> dict[str, object]:
+    """One measurement point: footprint growth over ``base`` plus the Linux split.
+
+    ``db``: a store directory; its database file's page-cache residency is added.
+    """
+    row: dict[str, object] = {"at": label, "footprint_mib": _mib(footprint() - base)}
+    row.update(linux_mem())
+    if _LINUX:
+        row["loadavg_1m"] = round(os.getloadavg()[0], 2)
+        if db is not None:
+            from vibe.cardano.ledger.state_store import FILE_NAME
+
+            row["db_page_cache_mib"] = page_cache_mib(db / FILE_NAME)
+    return row
+
+
+class Peak:
+    """Samples the footprint in a thread; ``peak`` is the highest value seen.
+
+    On Linux ``peaks`` also holds the highest ``RssAnon``, ``RssFile`` and cgroup
+    ``current``/``anon``/``file`` seen (MiB, absolute).
+    """
+
+    _TRACK = ("proc.RssAnon", "proc.RssFile", "cgroup.current", "cgroup.anon", "cgroup.file")
+
+    def __init__(self, watch: Path | None = None) -> None:
         self.peak = footprint()
+        self.peaks: dict[str, float] = {}
+        self._watch = watch  # a file whose largest size is recorded (the WAL)
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._run, daemon=True)
+        self._take()
+
+    def _take(self) -> None:
+        self.peak = max(self.peak, footprint())
+        if self._watch is not None:
+            try:
+                size = _mib(self._watch.stat().st_size)
+            except OSError:
+                size = 0.0
+            self.peaks["wal_file_mib"] = max(self.peaks.get("wal_file_mib", 0.0), size)
+        if _LINUX:
+            m = linux_mem()
+            for k in self._TRACK:
+                if k in m:
+                    self.peaks[k] = max(self.peaks.get(k, 0.0), m[k])
 
     def _run(self) -> None:
         while not self._stop.wait(0.005):
-            self.peak = max(self.peak, footprint())
+            self._take()
 
     def __enter__(self) -> Peak:
         self._t.start()
@@ -80,11 +192,80 @@ class Peak:
     def __exit__(self, *_: object) -> None:
         self._stop.set()
         self._t.join()
-        self.peak = max(self.peak, footprint())
+        self._take()
+
+    def row(self, base: int) -> dict[str, float]:
+        return {"footprint_mib": _mib(self.peak - base), **self.peaks}
 
 
 def _mib(b: float) -> float:
     return round(b / 2**20, 1)
+
+
+def _fadvise_dontneed(fd: int) -> None:
+    if hasattr(os, "posix_fadvise"):  # Linux; not on macOS
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+
+
+def prepare_store(work: Path, case: str, tag: str) -> Path:
+    """The store directory a ``scan``/``blocks`` run opens, per ``case``.
+
+    ``none``: the one ``load`` wrote. ``cold``: a copy whose pages (and the source's)
+    are dropped from the page cache, so the run starts with none of the file cached.
+    ``warm``: a copy read through once, so the run starts with all of it cached.
+    """
+    from vibe.cardano.ledger.state_store import FILE_NAME
+
+    src = work / "store"
+    if case == "none":
+        return src
+    dst = work / f"run-{tag}"
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.mkdir()
+    for f in src.iterdir():  # the database (the WAL is empty after load's checkpoint)
+        with open(f, "rb", buffering=0) as fi, open(dst / f.name, "wb", buffering=0) as fo:
+            while b := fi.read(64 * 2**20):
+                fo.write(b)
+            os.fsync(fo.fileno())
+            if case == "cold":
+                _fadvise_dontneed(fo.fileno())
+                _fadvise_dontneed(fi.fileno())
+    if case == "warm":
+        with open(dst / FILE_NAME, "rb", buffering=0) as f:
+            while f.read(16 * 2**20):
+                pass
+    elif case != "cold":
+        raise ValueError(f"case {case!r}")
+    return dst
+
+
+def fsync_probe(d: Path, n: int = 100) -> float:
+    """Median ms of a 4 KiB append plus ``fsync`` in ``d`` (the filesystem's sync cost)."""
+    f = d / "fsync-probe"
+    times = []
+    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        for _ in range(n):
+            t0 = time.perf_counter()
+            os.write(fd, b"\0" * 4096)
+            os.fsync(fd)
+            times.append(time.perf_counter() - t0)
+    finally:
+        os.close(fd)
+        f.unlink()
+    return round(statistics.median(times) * 1e3, 3)
+
+
+def _page_cache_settings(store) -> dict[str, object]:  # type: ignore[no-untyped-def]
+    """The store's own page caches (SQLite ``cache_size``) and its ``mmap_size``."""
+    from vibe.cardano.ledger.state_store import store as st
+
+    return {
+        "sqlite_writer_cache_mib": st._PAGE_CACHE_KIB / 1024,
+        "sqlite_reader_cache_mib": st._READER_CACHE_KIB / 1024,
+        "sqlite_mmap_size": store._db.execute("PRAGMA mmap_size").fetchone()[0],
+    }
 
 
 def _devnet_templates():  # type: ignore[no-untyped-def]
@@ -205,12 +386,24 @@ def _decode(raw: bytes, store):  # type: ignore[no-untyped-def]
     )
 
 
-def phase_load(work: Path, mode: str) -> dict[str, object]:
+def phase_load(work: Path, mode: str, case: str = "none") -> dict[str, object]:
     from vibe.cardano.ledger.state_store import StateStore
 
-    raw = (work / "components.cbor").read_bytes()
+    src = work / "components.cbor"
+    if case != "none":  # the snapshot file starts uncached (cold) or cached (warm)
+        fd = os.open(src, os.O_RDONLY)
+        try:
+            if case == "cold":
+                _fadvise_dontneed(fd)
+            else:
+                while os.read(fd, 16 * 2**20):
+                    pass
+        finally:
+            os.close(fd)
+    raw = src.read_bytes()  # the snapshot bytes: held before the baseline, as before
     gc.collect()
     base = footprint()
+    samples = [sample("before load (snapshot bytes read)", base)]
     store = None
     if mode == "store":
         db = work / "store"
@@ -219,7 +412,7 @@ def phase_load(work: Path, mode: str) -> dict[str, object]:
                 f.unlink()
         store = StateStore.open(db)
     t0 = time.perf_counter()
-    with Peak() as pk:
+    with Peak(None if store is None else Path(f"{store.path}-wal")) as pk:
         if store is not None:
             with store.loading(fresh=True):
                 parts = _decode(raw, store)
@@ -227,29 +420,37 @@ def phase_load(work: Path, mode: str) -> dict[str, object]:
         else:
             parts = _decode(raw, None)
     dt = time.perf_counter() - t0
+    del raw
     gc.collect()
+    samples.append(sample("after load", base, work / "store" if mode == "store" else None))
     out: dict[str, object] = {
         "phase": f"load_{mode}",
+        "case": case,
         "seconds": round(dt, 1),
         "peak_mib": _mib(pk.peak - base),
         "after_mib": _mib(footprint() - base),
+        "peak": pk.row(base),
+        "samples": samples,
     }
     if store is not None:
         out["disk_mib"] = _mib(store.disk_bytes())
+        out.update(_page_cache_settings(store))
         store.close()
     del parts
     return out
 
 
-def phase_scan(work: Path, mode: str) -> dict[str, object]:
+def phase_scan(work: Path, mode: str, case: str = "none") -> dict[str, object]:
     from vibe.cardano.ledger.eras.conway.state import ConwayAccounts, ConwayInstantStake
     from vibe.cardano.ledger.state_store import StateStore
     from vibe.cardano.ledger.state_store.rows import ACCOUNTS, INSTANT_STAKE
 
+    d = prepare_store(work, case, f"scan-{case}") if mode == "store" else None
     gc.collect()
     base = footprint()
-    if mode == "store":
-        store = StateStore.open(work / "store")
+    samples = [sample("before open", base, d)]
+    if d is not None:
+        store = StateStore.open(d)
         acc = ConwayAccounts(store.anchor_map(ACCOUNTS))
         ist = ConwayInstantStake(store.anchor_map(INSTANT_STAKE))
         n = len(acc.ca_states)
@@ -260,25 +461,38 @@ def phase_scan(work: Path, mode: str) -> dict[str, object]:
         n = len(acc.ca_states)
     gc.collect()
     idle = footprint() - base
+    samples.append(sample("idle", base, d))
     t0 = time.perf_counter()
     with Peak() as pk:
         active = ist.resolve_instant_stake(acc)
     dt = time.perf_counter() - t0
+    samples.append(sample("after scan, result held", base, d))
     out = {
         "phase": f"scan_{mode}",
+        "case": case,
         "accounts": n,
         "active": len(active.un_active_stake),
         "idle_mib": _mib(idle),
         "scan_peak_mib": _mib(pk.peak - base),
         "seconds": round(dt, 2),
+        "peak": pk.row(base),
     }
     del active
     gc.collect()
     out["after_scan_mib"] = _mib(footprint() - base)
+    samples.append(sample("after scan, result freed", base, d))
+    out["samples"] = samples
+    if d is not None:
+        out.update(_page_cache_settings(store))
+        store.close()
+        if d != work / "store":
+            shutil.rmtree(d)
     return out
 
 
-def phase_blocks(work: Path, n_blocks: int, k: int, flush_every: int) -> dict[str, object]:
+def phase_blocks(
+    work: Path, n_blocks: int, k: int, flush_every: int, case: str = "none", sync: str = "FULL"
+) -> dict[str, object]:
     import dataclasses
 
     from vibe.cardano.ledger.core.coin import CompactCoin
@@ -286,16 +500,21 @@ def phase_blocks(work: Path, n_blocks: int, k: int, flush_every: int) -> dict[st
     from vibe.cardano.ledger.state_store import StateStore
     from vibe.cardano.ledger.state_store.rows import ACCOUNTS, INSTANT_STAKE, key_cred
 
-    store = StateStore.open(work / "store")
+    d = prepare_store(work, case, f"blocks-{case}-{sync}")
+    store = StateStore.open(d)
+    modes = ("FULL", "NORMAL") if sync == "ALTERNATE" else (sync,)
+    by_mode: dict[str, list[float]] = {m: [] for m in modes}
     acc = ConwayAccounts(store.anchor_map(ACCOUNTS))
     ist = ConwayInstantStake(store.anchor_map(INSTANT_STAKE))
     rng = random.Random(7)
     keys = [key_cred(r[0]) for r in store._db.execute(f"SELECT key FROM {ACCOUNTS.name}")]
     gc.collect()
     base = footprint()
+    samples = [sample("opened (account keys listed)", base, d)]
     chain = [(acc, ist)]
-    t_block = t_flush = 0.0
-    flushes = 0
+    t_block = 0.0
+    flush_ms: list[float] = []
+    flush_peak: dict[str, float] = {}
     zero = CompactCoin(0)
     for b in range(n_blocks):
         # one block's inputs, drawn outside the timed region
@@ -315,24 +534,61 @@ def phase_blocks(work: Path, n_blocks: int, k: int, flush_every: int) -> dict[st
         t_block += time.perf_counter() - t0
         if len(chain) > k + flush_every:
             j = len(chain) - 1 - k
-            t0 = time.perf_counter()
             fa, fs = chain[j]
-            store.flush([fa.ca_states, fs.cis_credential_stake], label=f"b{b}".encode())
-            t_flush += time.perf_counter() - t0
-            flushes += 1
+            label = f"b{b}".encode()
+            if b >= n_blocks - flush_every:  # the last flush: memory around it, untimed
+                gc.collect()
+                samples.append(
+                    sample(f"k = {k} versions of diffs, before the last flush", base, d)
+                )
+                with Peak() as pk:
+                    store.flush([fa.ca_states, fs.cis_credential_stake], label=label)
+                flush_peak = pk.row(base)
+                del chain[:j]
+                gc.collect()
+                samples.append(sample("after the last flush", base, d))
+                continue
+            mode = modes[len(flush_ms) % len(modes)]  # ALTERNATE: FULL, NORMAL, FULL, ...
+            store._db.execute(f"PRAGMA synchronous={mode}")
+            t0 = time.perf_counter()
+            store.flush([fa.ca_states, fs.cis_credential_stake], label=label)
+            flush_ms.append((time.perf_counter() - t0) * 1e3)
+            by_mode[mode].append(flush_ms[-1])
             del chain[:j]
     gc.collect()
     grown = footprint() - base
+    samples.append(sample("end: k versions of diffs resident", base, d))
+    disk = store.disk_bytes()
+    settings = _page_cache_settings(store)
     store.close()
+    if d != work / "store":
+        shutil.rmtree(d)
+    t_flush = sum(flush_ms) / 1e3
+    probe = fsync_probe(work)
     return {
         "phase": "blocks",
+        "fsync_4k_ms_median": probe,
+        "case": case,
+        "synchronous": sync,
         "blocks": n_blocks,
         "k": k,
-        "flushes": flushes,
+        "flushes_timed": len(flush_ms),
         "us_per_block_apply": round(t_block / n_blocks * 1e6, 1),
-        "ms_per_flush": round(t_flush / max(flushes, 1) * 1e3, 1),
-        "us_per_block_amortised_flush": round(t_flush / n_blocks * 1e6, 1),
+        "ms_per_flush": round(statistics.mean(flush_ms), 1) if flush_ms else None,
+        "ms_per_flush_median": round(statistics.median(flush_ms), 1) if flush_ms else None,
+        "ms_per_flush_max": round(max(flush_ms), 1) if flush_ms else None,
+        "us_per_block_amortised_flush": round(
+            t_flush / max(len(flush_ms) * flush_every, 1) * 1e6, 1
+        ),
+        "ms_per_flush_median_by_sync": {
+            m: round(statistics.median(v), 1) for m, v in by_mode.items() if v
+        },
+        "flushes_by_sync": {m: len(v) for m, v in by_mode.items()},
         "diffs_resident_mib": _mib(grown),
+        "last_flush_peak": flush_peak,
+        "disk_mib": _mib(disk),
+        "samples": samples,
+        **settings,
     }
 
 
@@ -354,23 +610,35 @@ def run(n_accounts: int, work: Path, k: int = 2160, extra: int = 1000) -> list[d
 
 
 def test_state_store_bench_small(tmp_path: Path) -> None:
-    rows = {r.get("phase", "gen"): r for r in run(20_000, tmp_path, k=50, extra=150)}
+    rows = {r.get("phase", "gen"): r for r in run(20_000, tmp_path, k=50, extra=250)}
     assert rows["scan_store"]["active"] == rows["scan_memory"]["active"]
-    assert rows["blocks"]["flushes"] > 0
+    assert rows["blocks"]["flushes_timed"] > 0
+
+
+def _main(argv: list[str]) -> None:
+    """``--one PHASE WORK ...``: one phase in this process, its row as JSON on stdout.
+
+    gen WORK N | load WORK MODE [CASE] | scan WORK MODE [CASE] |
+    blocks WORK N_BLOCKS K [CASE [SYNC]]
+    """
+    phase, work, rest = argv[0], Path(argv[1]), argv[2:]
+    if phase == "gen":
+        work.mkdir(parents=True, exist_ok=True)
+        row: dict[str, object] = generate(work / "components.cbor", int(rest[0]))
+    elif phase == "load":
+        row = phase_load(work, *rest)
+    elif phase == "scan":
+        row = phase_scan(work, *rest)
+    elif phase == "blocks":
+        row = phase_blocks(work, int(rest[0]), int(rest[1]), 100, *rest[2:])
+    else:
+        raise SystemExit(f"unknown phase {phase}")
+    print(json.dumps(row))
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--one":
-        phase, work = sys.argv[2], Path(sys.argv[3])
-        if phase == "gen":
-            work.mkdir(parents=True, exist_ok=True)
-            print(json.dumps(generate(work / "components.cbor", int(sys.argv[4]))))
-        elif phase == "load":
-            print(json.dumps(phase_load(work, sys.argv[4])))
-        elif phase == "scan":
-            print(json.dumps(phase_scan(work, sys.argv[4])))
-        elif phase == "blocks":
-            print(json.dumps(phase_blocks(work, int(sys.argv[4]), int(sys.argv[5]), 100)))
+        _main(sys.argv[2:])
     else:
         n = int(sys.argv[1]) if len(sys.argv) > 1 else 1_300_000
         with tempfile.TemporaryDirectory() as td:
