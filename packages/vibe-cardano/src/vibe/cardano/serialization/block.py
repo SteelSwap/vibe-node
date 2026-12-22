@@ -23,6 +23,7 @@ import hashlib
 from dataclasses import dataclass
 
 from vibe.cardano.consensus.hardfork.cardano.eras import (
+    ByronBlockNotSupported,
     CardanoEra,
     era_of_block_tag,
 )
@@ -317,7 +318,7 @@ def decode_block_header(cbor_bytes: bytes) -> BlockHeader:
       3. Decode the header: [header_body, body_signature]
       4. Decode header_body fields according to era-specific CDDL
 
-    For Byron blocks (tags 0 = EBB, 1 = main block), raises NotImplementedError — Byron uses
+    For Byron blocks (tags 0 = EBB, 1 = main block), raises ByronBlockNotSupported — Byron uses
     a completely different block structure (TxAux) with no pycardano support.
 
     Args:
@@ -328,13 +329,13 @@ def decode_block_header(cbor_bytes: bytes) -> BlockHeader:
         Decoded BlockHeader with all fields populated.
 
     Raises:
-        NotImplementedError: For Byron-era blocks.
+        ByronBlockNotSupported: For Byron-era blocks (a ``NotImplementedError``).
         ValueError: For malformed CBOR or unexpected structure.
     """
     era, block_array = _decode_tagged_block(cbor_bytes)
 
     if era == CardanoEra.BYRON:
-        raise NotImplementedError("Byron block decoding not yet supported")
+        raise ByronBlockNotSupported("block")
 
     if not isinstance(block_array, list) or len(block_array) < 4:
         raise ValueError(
@@ -393,9 +394,12 @@ def decode_block_header_from_array(
 
     Returns:
         Decoded BlockHeader.
+
+    Raises:
+        ByronBlockNotSupported: For Byron-era blocks (a ``NotImplementedError``).
     """
     if era == CardanoEra.BYRON:
-        raise NotImplementedError("Byron block decoding not supported")
+        raise ByronBlockNotSupported("block")
 
     # Accept any sequence type (IndefiniteFrozenList, etc.)
     if not hasattr(block_array, "__getitem__") or len(block_array) < 4:
@@ -451,11 +455,11 @@ def decode_block_header_raw(header_cbor: bytes, era: CardanoEra) -> BlockHeader:
         Decoded BlockHeader.
 
     Raises:
-        NotImplementedError: For Byron-era headers.
+        ByronBlockNotSupported: For Byron-era headers (a ``NotImplementedError``).
         ValueError: For malformed CBOR or unexpected structure.
     """
     if era == CardanoEra.BYRON:
-        raise NotImplementedError("Byron header decoding not yet supported")
+        raise ByronBlockNotSupported("header")
 
     header_array = legacy_cbor.loads(header_cbor)
 

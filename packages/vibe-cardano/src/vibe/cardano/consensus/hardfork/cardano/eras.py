@@ -44,6 +44,7 @@ __haskell_api__ = "Ouroboros.Consensus.Cardano.Block"
 __all__ = [
     "BLOCK_TAG_BYRON_EBB",
     "BLOCK_TAG_BYRON_MAIN",
+    "ByronBlockNotSupported",
     "DIJKSTRA_BLOCK_TAG",
     "DIJKSTRA_ERA_INDEX",
     "ERA_NAMES",
@@ -126,6 +127,26 @@ class UnsupportedEra(Exception):
     def __init__(self, era_name: str) -> None:
         super().__init__(f"unsupported era: {era_name} (upgrade track, rework plan §7.1)")
         self.era_name = era_name
+
+
+class ByronBlockNotSupported(NotImplementedError):
+    """A Byron block, EBB or header (block tag 0 or 1, ``CardanoEras`` index 0).
+
+    Haskell 11.2.4 decodes Byron (``decodeByronBlock``/``decodeByronBoundaryBlock``
+    behind ``decodeDiskHfcBlock`` tags 0 and 1, .../Ouroboros/Consensus/Cardano/Node.hs:159-205);
+    vibe has no Byron codec until module 2.13. Like :class:`UnsupportedEra` this is
+    not a validity verdict: the decode boundary stops here instead of reading Byron
+    fields with a Shelley layout (the old fallback took the protocol magic for the
+    block number). It subclasses ``NotImplementedError`` so every existing
+    ``except NotImplementedError`` path (ChainDB's inline Byron header fallback,
+    the Mithril and replay readers) behaves exactly as before (plan §4.4).
+    """
+
+    def __init__(self, what: str = "block", *, is_ebb: bool | None = None) -> None:
+        kind = {True: "boundary (EBB) ", False: "main ", None: ""}[is_ebb]
+        super().__init__(f"Byron {kind}{what} decoding is not supported yet (module 2.13)")
+        self.what = what
+        self.is_ebb = is_ebb
 
 
 class UnknownBlockTag(ValueError):

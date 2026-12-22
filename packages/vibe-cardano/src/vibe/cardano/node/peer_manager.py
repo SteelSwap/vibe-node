@@ -515,7 +515,7 @@ class PeerManager:
                         except ValueError, UnsupportedEra:
                             # Dijkstra headers (no decoder yet) take the
                             # structural path, as before m7.3.2. A Byron
-                            # header raises NotImplementedError to the
+                            # header raises ByronBlockNotSupported to the
                             # handler below and is dropped, as before (its
                             # payload is [[0|1, size], tag24 header], which
                             # the structural path never could read).
@@ -1191,7 +1191,7 @@ class PeerManager:
                 raw_block = raw_wire
 
                 era, _is_ebb = era_of_block_tag(era_tag)
-                # A Byron block raises NotImplementedError here, loudly. The
+                # A Byron block raises ByronBlockNotSupported here, loudly. The
                 # old fallback indexed a Byron header as a Shelley one and
                 # died on a TypeError, so the block is dropped as before;
                 # Byron decoding is m7.2.13.

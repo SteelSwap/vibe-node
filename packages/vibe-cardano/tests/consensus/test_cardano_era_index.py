@@ -43,6 +43,7 @@ from vibe.cardano.consensus.hardfork.cardano.eras import (
     DIJKSTRA_BLOCK_TAG,
     DIJKSTRA_ERA_INDEX,
     ERA_NAMES,
+    ByronBlockNotSupported,
     CardanoEra,
     UnknownBlockTag,
     UnsupportedEra,
@@ -302,11 +303,12 @@ def test_storage_adapter_reads_the_golden_era(path: Path) -> None:
     """``decode_cardano_disk_block`` keeps the tag; Byron is the one era it cannot decode."""
     from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 
-    name, _ = _era_label(path)
+    name, is_ebb = _era_label(path)
     data = path.read_bytes()
     if name == "Byron":
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(ByronBlockNotSupported) as exc:
             decode_cardano_disk_block(data)
+        assert exc.value.is_ebb is is_ebb  # tag 0 = EBB, 1 = main (Node.hs:194-196)
         return
     blk = decode_cardano_disk_block(data)
     _expect_era(era_index_of_block_tag(blk.header.disk_tag)[0], name)
@@ -319,10 +321,33 @@ def test_legacy_header_decoder_reports_the_golden_era(path: Path) -> None:
 
     name, _ = _era_label(path)
     if name == "Byron":
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(ByronBlockNotSupported):
             decode_block_header(path.read_bytes())
         return
     assert decode_block_header(path.read_bytes()).era.name == name.upper()
+
+
+@pytest.mark.parametrize(
+    "path", [p for p in _goldens(DISK, "Block") if "Byron" in p.name], ids=_ids
+)
+def test_legacy_body_decoder_refuses_byron_goldens(path: Path) -> None:
+    """``decode_block_body`` stops at a Byron golden with the typed error, tag 0 an EBB."""
+    from vibe.cardano.serialization.transaction import decode_block_body
+
+    _, is_ebb = _era_label(path)
+    with pytest.raises(ByronBlockNotSupported) as exc:
+        decode_block_body(path.read_bytes())
+    assert exc.value.is_ebb is is_ebb
+
+
+def test_byron_error_keeps_the_not_implemented_paths() -> None:
+    """``ByronBlockNotSupported`` is a ``NotImplementedError`` (plan §4.4: no new rejection).
+
+    ChainDB's inline Byron header fallback and the Mithril and replay readers
+    catch ``NotImplementedError``; the typed error must still reach them.
+    """
+    assert issubclass(ByronBlockNotSupported, NotImplementedError)
+    assert not issubclass(ByronBlockNotSupported, ValueError)
 
 
 @pytest.mark.parametrize("path", _goldens(N2N, "Header"), ids=_ids)
@@ -330,7 +355,7 @@ def test_chain_sync_header_decode_by_ns_index(path: Path) -> None:
     """Chain-sync decodes ``[index, tag24 header]`` with ``era_of_index(index)``.
 
     Shelley..Conway decode to their own era; Byron raises the typed
-    ``NotImplementedError`` (never a misread, Byron is m7.2.13); Dijkstra is
+    ``ByronBlockNotSupported`` (never a misread, Byron is m7.2.13); Dijkstra is
     ``UnsupportedEra`` before any decoder runs.
     """
     from vibe.cardano.serialization.block import decode_block_header_raw
@@ -344,7 +369,7 @@ def test_chain_sync_header_decode_by_ns_index(path: Path) -> None:
         return
     era = era_of_index(index)
     if era is CardanoEra.BYRON:
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(ByronBlockNotSupported):
             decode_block_header_raw(path.read_bytes(), era)
         return
     assert decode_block_header_raw(_unwrap24(payload), era).era is era
@@ -374,5 +399,9 @@ def test_mithril_tip_reader_tells_ebb_from_main_block(name: str) -> None:
         pytest.skip("goldens not checked out")
     slot, block_hash = _extract_slot_and_hash(path.read_bytes())
     assert len(block_hash) == 32
-    if name.endswith("EBB"):
-        assert slot % 21600 == 0  # an EBB has no slot of its own: the first slot of its epoch
+    # Haskell forges the goldens' EBB with ``forgeEBB cfg (SlotNo 0)`` and the
+    # regular block at ``SlotNo 1`` (``exampleEBB``/``exampleBlock``,
+    # vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/unstable-byron-testlib/
+    # Test/Consensus/Byron/Examples.hs:132-150). An EBB has no slot of its own:
+    # its slot is the first slot of its epoch (``boundaryBlockSlot``), epoch 0 here.
+    assert slot == (0 if name.endswith("EBB") else 1)

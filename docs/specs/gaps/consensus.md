@@ -1366,8 +1366,6 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
----
-
 ## Consensus — the legacy decoders cannot decode Byron or Dijkstra, and still pass Dijkstra headers through unchecked
 
 **Spec reference:** none. Haskell: `decodeDiskHfcBlock` and the HFC `SerialiseNodeToNode` `NS` decoders (`Ouroboros.Consensus.Cardano.Node`, `HardFork.Combinator.Serialisation.SerialiseNodeToNode`) decode every era of `CardanoEras`, Byron and Dijkstra included.
@@ -1378,7 +1376,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** decodes a Byron or Dijkstra header and block with that era's codec, and rejects only an unknown tag (`DecoderErrorUnknownTag "CardanoBlock"`, tag 9 and above) or an invalid `NS` index (8 and above).
 
-**Delta:** since M7.3.2 every era number goes through `consensus/hardfork/cardano/eras.py`, checked against the goldens and the live 11.2.4 decoders, and vibe calls exactly the same tags and indices unknown. But vibe has no Byron or Dijkstra codec: the chain-sync header callback in `node/peer_manager.py` keeps its old structural fallback for Dijkstra headers (now on `UnsupportedEra`) and drops a Byron header with a logged `NotImplementedError` (it did before too, through a `TypeError`), the disk adapter `storage/cardano_disk.py` still decodes tag 8 with the Conway layout at decoder version 12, and block-fetch drops Byron and Dijkstra blocks after logging the error.
+**Delta:** since M7.3.2 every era number goes through `consensus/hardfork/cardano/eras.py`, checked against the goldens and the live 11.2.4 decoders, and vibe calls exactly the same tags and indices unknown. But vibe has no Byron or Dijkstra codec: the chain-sync header callback in `node/peer_manager.py` keeps its old structural fallback for Dijkstra headers (now on `UnsupportedEra`) and drops a Byron header with a logged `ByronBlockNotSupported` (a `NotImplementedError` subclass defined in `eras.py`; it was dropped before too, through a `TypeError`), the disk adapter `storage/cardano_disk.py` raises `ByronBlockNotSupported` for a 3-item list behind tag 0 or 1 and still decodes tag 8 with the Conway layout at decoder version 12, and block-fetch drops Byron and Dijkstra blocks after logging the error. `ChainDB._extract_header_from_block` wraps a stored Byron block's header as `[0, tag24 header]`, where Haskell's N2N Byron header is `[0, [[0|1, size], tag24 header]]` (the `CardanoNodeToNodeVersion2/Header_Byron_*` goldens); it serves no Byron chain today.
 
 **Implications:** no effect on the Conway repair target. M7.3.2 keeps these paths so it adds no rejection before checkpoint C2 (plan §4.4). Byron decoding is module 2.13; Dijkstra is the upgrade track (see the era coverage entry in `docs/specs/gap-analysis.md`).
 

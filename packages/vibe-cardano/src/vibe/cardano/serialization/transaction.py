@@ -37,7 +37,11 @@ from pycardano.metadata import AuxiliaryData
 from pycardano.transaction import Transaction, TransactionBody
 from pycardano.witness import TransactionWitnessSet
 
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_of_block_tag
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    ByronBlockNotSupported,
+    CardanoEra,
+    era_of_block_tag,
+)
 from vibe.cardano.serialization import legacy_cbor
 
 logger = logging.getLogger(__name__)
@@ -245,7 +249,7 @@ def decode_block_body_from_array(
         DecodedBlockBody with all transactions parsed.
     """
     if era == CardanoEra.BYRON:
-        raise NotImplementedError("Byron block decoding not supported")
+        raise ByronBlockNotSupported("block body")
 
     def _is_seq(obj: object) -> bool:
         return isinstance(obj, (list, tuple)) or (
@@ -338,7 +342,7 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
     For each transaction, attempts pycardano deserialization first,
     falling back to raw CBOR primitives on failure.
 
-    Byron blocks (tags 0 = EBB, 1 = main block) raise NotImplementedError.
+    Byron blocks (tags 0 = EBB, 1 = main block) raise ByronBlockNotSupported.
 
     Args:
         cbor_bytes: Raw CBOR bytes of a tagged block.
@@ -347,7 +351,7 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
         DecodedBlockBody with all transactions parsed.
 
     Raises:
-        NotImplementedError: For Byron-era blocks.
+        ByronBlockNotSupported: For Byron-era blocks (a ``NotImplementedError``).
         ValueError: For malformed CBOR or unexpected structure.
     """
     decoded = legacy_cbor.loads(cbor_bytes, raw_tags=True)
@@ -362,10 +366,10 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
     else:
         raise ValueError(f"Expected CBOR tag or [era, body] list, got {type(decoded).__name__}")
 
-    era, _is_ebb = era_of_block_tag(era_val)
+    era, is_ebb = era_of_block_tag(era_val)
 
     if era == CardanoEra.BYRON:
-        raise NotImplementedError("Byron block decoding not yet supported")
+        raise ByronBlockNotSupported("block body", is_ebb=is_ebb)
 
     # Accept any sequence-like type (list, IndefiniteFrozenList, IndefiniteArray, etc.)
     # cbor2pure versions use different types for indefinite-length CBOR arrays.
