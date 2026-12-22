@@ -36,8 +36,9 @@ import dataclasses
 from collections.abc import Callable
 
 from vibe.cardano.binary.decoding import (
-    DecoderErrorDeserialiseFailure,
+    Decoder,
     DecoderErrorSizeMismatch,
+    TokenType,
 )
 from vibe.cardano.network.block import (
     ORIGIN,
@@ -66,9 +67,8 @@ __all__ = [
 ]
 
 _WORD64_MAX = 2**64 - 1
-_INT_MAX = 2**63 - 1  # GHC ``Int`` on 64-bit platforms
 
-# CBOR major types (RFC 8949 §3.1).
+# CBOR major types (RFC 8949 §3.1), for the encoder.
 _MAJOR_UINT = 0
 _MAJOR_BYTES = 2
 _MAJOR_ARRAY = 4
@@ -176,29 +176,6 @@ def _encode_head(major: int, value: int) -> bytes:
     return bytes([major << 5 | 27]) + value.to_bytes(8, "big")
 
 
-def _decode_head(data: bytes, offset: int, major: int, expected: str) -> tuple[int, int]:
-    """Read a definite-length CBOR head of ``major`` type at ``offset``.
-
-    Any argument width is accepted (cborg's non-canonical ``decodeListLen``,
-    ``decodeWord64`` and ``decodeBytes`` accept non-shortest heads); an
-    indefinite-length head (additional info 31), a reserved one (28-30) or
-    another major type fails with cborg's message ``expected``.
-    """
-    if offset >= len(data):
-        raise DecoderErrorDeserialiseFailure("RealPoint", offset, "end of input")
-    initial = data[offset]
-    info = initial & 0x1F
-    if initial >> 5 != major or info > 27:
-        raise DecoderErrorDeserialiseFailure("RealPoint", offset, expected)
-    if info < 24:
-        return info, offset + 1
-    width = 1 << (info - 24)
-    end = offset + 1 + width
-    if end > len(data):
-        raise DecoderErrorDeserialiseFailure("RealPoint", offset, "end of input")
-    return int.from_bytes(data[offset + 1 : end], "big"), end
-
-
 def _encode_hash_bytes(h: HeaderHash) -> bytes:
     """The Cardano block's hash encoder: the hash as a CBOR byte string.
 
@@ -209,17 +186,19 @@ def _encode_hash_bytes(h: HeaderHash) -> bytes:
     return _encode_head(_MAJOR_BYTES, len(h)) + bytes(h)
 
 
-def _decode_hash_bytes(data: bytes, offset: int) -> tuple[HeaderHash, int]:
+def _decode_hash_bytes(d: Decoder) -> HeaderHash:
     """The Cardano block's hash decoder: a definite-length CBOR byte string.
 
-    Inverse of :func:`_encode_hash_bytes` (cborg ``decodeBytes``; no length
-    check, the hash is as long as the byte string).
+    Inverse of :func:`_encode_hash_bytes`. ``OneEraHash``'s ``decode`` is
+    ``ShortByteString``'s, cborg ``decodeByteArray``: definite length only at
+    every protocol version, and no length check (the hash is as long as the
+    byte string). The shared :class:`~vibe.cardano.binary.decoding.Decoder`'s
+    ``decode_bytes`` is the ledger's version-gated one (indefinite strings from
+    version 12), so an indefinite string is refused here first.
     """
-    length, start = _decode_head(data, offset, _MAJOR_BYTES, "expected bytes")
-    end = start + length
-    if end > len(data):
-        raise DecoderErrorDeserialiseFailure("RealPoint", offset, "end of input")
-    return bytes(data[start:end]), end
+    if d.peek_token_type() is TokenType.BYTES_INDEF:
+        d.fail("expected bytes")
+    return d.decode_bytes()
 
 
 def encode_real_point(
@@ -247,21 +226,26 @@ def encode_real_point(
 
 
 def decode_real_point(
-    data: bytes,
-    offset: int = 0,
-    decode_hash: Callable[[bytes, int], tuple[HeaderHash, int]] = _decode_hash_bytes,
-) -> tuple[RealPoint, int]:
-    """Decode one ``RealPoint`` at ``offset``; return it and the offset after it.
+    d: Decoder,
+    decode_hash: Callable[[Decoder], HeaderHash] = _decode_hash_bytes,
+) -> RealPoint:
+    """Decode one ``RealPoint`` from ``d``: ``[slot, hash]``.
 
-    ``enforceSize "RealPoint" 2``, then the slot (``decode @SlotNo``, i.e.
-    ``decodeWord64``), then ``decodeHash``. Like Haskell's ``Decoder``, it
-    reads exactly one value and leaves any bytes after it to the caller; a
-    whole-input decode checks the returned offset equals ``len(data)``
-    (``decodeFullDecoder``'s leftover check).
+    ``enforceSize "RealPoint" 2`` (``decodeListLen`` then ``matchSize``), then
+    the slot (``decode @SlotNo``, i.e. ``decodeWord64``), then ``decodeHash``.
+    Like the Haskell ``Decoder``, it reads exactly one value from the shared
+    token reader and leaves the rest of the input to the caller; a whole-input
+    decode is ``decode_full_decoder(version, "RealPoint", decode_real_point,
+    data)`` (the version does not matter: none of these primitives is
+    version-gated).
 
-    ``decode_hash`` is Haskell's ``decodeHash`` argument, taking ``(data,
-    offset)`` and returning ``(hash, next offset)``; the default is the Cardano
-    block's (a CBOR byte string).
+    A RealPoint is never genesis: genesis is the empty list (``encodePoint
+    GenesisPoint = encodeListLen 0``), which fails ``enforceSize`` here. Code
+    that may see genesis decodes a network ``Point`` and converts it with
+    :func:`point_to_with_origin_real_point`.
+
+    ``decode_hash`` is Haskell's ``decodeHash`` argument; the default is the
+    Cardano block's (a definite CBOR byte string).
 
     Haskell: ``decodeRealPoint`` (RealPoint.hs:88-93) and ``enforceSize``
     (vendor/cardano-base/cardano-binary/src/Cardano/Binary/FromCBOR.hs:191-202).
@@ -269,14 +253,11 @@ def decode_real_point(
     Raises:
         DecoderErrorSizeMismatch: a definite-length list whose length is not 2.
         DecoderErrorDeserialiseFailure: not a definite-length list, a slot that
-            is not an unsigned integer, or input that ends early.
+            is not an unsigned 64-bit integer, a hash that ``decode_hash``
+            rejects, or input that ends early.
     """
-    length, offset_after_len = _decode_head(data, offset, _MAJOR_ARRAY, "expected list len")
-    if length > _INT_MAX:
-        # cborg's decodeListLen fails on a length that does not fit an Int.
-        raise DecoderErrorDeserialiseFailure("RealPoint", offset, "expected list len")
-    if length != 2:
-        raise DecoderErrorSizeMismatch("RealPoint", 2, length)
-    slot, offset = _decode_head(data, offset_after_len, _MAJOR_UINT, "expected word64")
-    h, offset = decode_hash(data, offset)
-    return RealPoint(slot=slot, hash=h), offset
+    actual = d.decode_list_len()
+    if actual != 2:
+        raise DecoderErrorSizeMismatch("RealPoint", 2, actual)
+    slot = d.decode_word64()
+    return RealPoint(slot=slot, hash=decode_hash(d))

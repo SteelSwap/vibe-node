@@ -23,7 +23,10 @@ The CBOR vectors are derived by hand from the Haskell encoder, which is::
 The decoder (``RealPoint.hs:91-93``) is ``enforceSize "RealPoint" 2`` (cborg
 ``decodeListLen`` then ``matchSize``), ``decode @SlotNo`` (``decodeWord64``)
 and ``decodeHash``. cborg's non-canonical decoders accept non-shortest heads
-and reject indefinite-length lists and byte strings.
+and reject indefinite-length lists and byte strings. The Python decoder runs
+on the shared token reader (``vibe.cardano.binary.decoder.VersionedDecoder``);
+none of its primitives is version-gated, so the decode tests run at the lowest
+and the highest supported version.
 """
 
 from __future__ import annotations
@@ -35,9 +38,15 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import (
+    MAX_VERSION,
+    MIN_VERSION,
     DecoderErrorDeserialiseFailure,
+    DecoderErrorLeftover,
     DecoderErrorSizeMismatch,
+    Version,
+    decode_full_decoder,
 )
 from vibe.cardano.consensus.block import real_point as rp_mod
 from vibe.cardano.consensus.block.real_point import (
@@ -53,6 +62,18 @@ from vibe.cardano.consensus.block.real_point import (
     with_origin_real_point_to_point,
 )
 from vibe.cardano.network.block import GENESIS_POINT, ORIGIN, HeaderFields, Point
+
+VERSIONS = [
+    pytest.param(MIN_VERSION, id="v-min"),
+    pytest.param(MAX_VERSION, id="v-max"),
+]
+
+
+def _decode(data: bytes, version: Version = MAX_VERSION, **kw):
+    """Run ``decode_real_point`` on the shared reader; return the value and the offset after it."""
+    d = VersionedDecoder(data, version)
+    return decode_real_point(d, **kw), d.offset()
+
 
 ROOT = Path(__file__).resolve().parents[4]
 REAL_POINT_HS = (
@@ -197,20 +218,23 @@ def test_encode_golden(point, hex_):
 
 @pytest.mark.unit
 @pytest.mark.golden
+@pytest.mark.parametrize("version", VERSIONS)
 @pytest.mark.parametrize(("point", "hex_"), GOLDENS)
-def test_decode_golden(point, hex_):
+def test_decode_golden(point, hex_, version):
     data = bytes.fromhex(hex_)
-    assert decode_real_point(data) == (point, len(data))
+    assert _decode(data, version) == (point, len(data))
+    assert decode_full_decoder(version, "RealPoint", decode_real_point, data) == point
 
 
 @pytest.mark.unit
 @pytest.mark.golden
 def test_custom_hash_codec():
     """``encodeHash``/``decodeHash`` are parameters (RealPoint.hs:79, 89)."""
-    enc = encode_real_point(RealPoint(2, b"\x01\x02"), encode_hash=lambda h: h)
-    assert enc == bytes.fromhex("82020102")
-    got = decode_real_point(enc, decode_hash=lambda d, o: (d[o : o + 2], o + 2))
-    assert got == (RealPoint(2, b"\x01\x02"), 4)
+    # A hash codec that writes the hash as a CBOR text string.
+    enc = encode_real_point(RealPoint(2, b"ab"), encode_hash=lambda h: bytes([0x60 | len(h)]) + h)
+    assert enc == bytes.fromhex("8202626162")
+    got = _decode(enc, decode_hash=lambda d: d.decode_string().encode())
+    assert got == (RealPoint(2, b"ab"), 5)
 
 
 @pytest.mark.unit
@@ -229,9 +253,10 @@ def test_custom_hash_codec():
         pytest.param("82" + "01" + "590020" + H0.hex(), RealPoint(1, H0), id="bytes-2byte-len"),
     ],
 )
-def test_decode_accepts_non_canonical(hex_, point):
+@pytest.mark.parametrize("version", VERSIONS)
+def test_decode_accepts_non_canonical(hex_, point, version):
     data = bytes.fromhex(hex_)
-    assert decode_real_point(data) == (point, len(data))
+    assert _decode(data, version) == (point, len(data))
 
 
 @pytest.mark.unit
@@ -247,8 +272,29 @@ def test_decode_accepts_non_canonical(hex_, point):
 def test_decode_wrong_list_length_is_size_mismatch(hex_, actual):
     """``enforceSize "RealPoint" 2`` raises ``DecoderErrorSizeMismatch`` (FromCBOR.hs:195-202)."""
     with pytest.raises(DecoderErrorSizeMismatch) as e:
-        decode_real_point(bytes.fromhex(hex_))
+        _decode(bytes.fromhex(hex_))
     assert (e.value.label, e.value.expected, e.value.actual) == ("RealPoint", 2, actual)
+    # A whole-input decode reports it as a deserialise failure (``cborError`` is
+    # ``fail . show``), with the size mismatch as the cause.
+    with pytest.raises(DecoderErrorDeserialiseFailure) as full:
+        decode_full_decoder(MAX_VERSION, "RealPoint", decode_real_point, bytes.fromhex(hex_))
+    assert isinstance(full.value.__cause__, DecoderErrorSizeMismatch)
+
+
+@pytest.mark.unit
+@pytest.mark.golden
+def test_decode_genesis_point_fails():
+    """A RealPoint is never genesis.
+
+    ``encodePoint GenesisPoint`` is ``encodeListLen 0`` (ouroboros-network
+    ``Ouroboros.Network.Block.encodePoint``), so the genesis point's bytes
+    fail ``enforceSize "RealPoint" 2``; genesis reaches a RealPoint holder only
+    as ``Origin`` through ``pointToWithOriginRealPoint``.
+    """
+    with pytest.raises(DecoderErrorSizeMismatch) as e:
+        _decode(bytes.fromhex("80"))
+    assert e.value.actual == 0
+    assert point_to_with_origin_real_point(GENESIS_POINT) is ORIGIN
 
 
 @pytest.mark.unit
@@ -270,9 +316,10 @@ def test_decode_wrong_list_length_is_size_mismatch(hex_, actual):
         pytest.param("82" + "01", id="missing-hash"),
     ],
 )
-def test_decode_rejects(hex_):
+@pytest.mark.parametrize("version", VERSIONS)
+def test_decode_rejects(hex_, version):
     with pytest.raises(DecoderErrorDeserialiseFailure):
-        decode_real_point(bytes.fromhex(hex_))
+        _decode(bytes.fromhex(hex_), version)
 
 
 @pytest.mark.unit
@@ -280,9 +327,19 @@ def test_decode_composes_at_offset():
     """Like a Haskell ``Decoder``: reads one value, returns where it stopped."""
     a, b = RealPoint(1, H0), RealPoint(2, H1)
     data = encode_real_point(a) + encode_real_point(b)
-    got_a, off = decode_real_point(data)
-    got_b, end = decode_real_point(data, off)
-    assert (got_a, got_b, end) == (a, b, len(data))
+    d = VersionedDecoder(data, MAX_VERSION)
+    got_a = decode_real_point(d)
+    off = d.offset()
+    got_b = decode_real_point(d)
+    assert (got_a, got_b, off, d.offset()) == (a, b, len(encode_real_point(a)), len(data))
+
+
+@pytest.mark.unit
+def test_decode_full_rejects_leftover():
+    """``decodeFullDecoder``'s leftover check: trailing bytes after one RealPoint fail."""
+    data = encode_real_point(RealPoint(1, H0)) + b"\x00"
+    with pytest.raises(DecoderErrorLeftover):
+        decode_full_decoder(MAX_VERSION, "RealPoint", decode_real_point, data)
 
 
 @pytest.mark.unit
@@ -297,7 +354,7 @@ def test_encode_rejects_non_word64_slot(slot):
 def test_cbor_round_trip(slot, h):
     p = RealPoint(slot, h)
     data = encode_real_point(p)
-    assert decode_real_point(data) == (p, len(data))
+    assert _decode(data) == (p, len(data))
 
 
 # ---------------------------------------------------------------------------
