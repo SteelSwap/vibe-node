@@ -3,7 +3,7 @@ vnode = "VNODE-465"
 pr = [178, 197]
 state = "merged"
 closes = ["SER-5"]
-summary = "Strict, version-gated binary decoder: a pure-Python port of the cardano-ledger-binary decoder and the cborg token layer (iterative decodeTerm, version-gated sets/maps/strings/rationals, decodeFullDecoder errors, Annotator slices). All 469 vendored Haskell CBOR goldens decode and re-encode byte-exactly; GenTx slices hash to the Haskell TxIds; a 201-input ledger-binary corpus covers protocol versions 1-12. Oracle table passed: the ledger oracle's decode_primitive endpoint (m7.0.10, PR #193) agrees with all 769 (case, version) rows, including the former oracle-pending cases. Module 1.1c (VNODE-592) re-bases the token layer on the cbor2 6.x fork's CBORTokenReader; on it, fuzz batches of 200,000 and 3 x 50,000 inputs through the oracle's decodeTerm give 0 disagreements in verdict, failure offset or message, and the oracle table (now 228 cases, 904 rows) checks every failure's offset."
+summary = "Strict, version-gated binary decoder: a pure-Python port of the cardano-ledger-binary decoder and the cborg token layer (iterative decodeTerm, version-gated sets/maps/strings/rationals, decodeFullDecoder errors, Annotator slices). All 469 vendored Haskell CBOR goldens decode and re-encode byte-exactly; GenTx slices hash to the Haskell TxIds; a 201-input ledger-binary corpus covers protocol versions 1-12. Oracle table passed: the ledger oracle's decode_primitive endpoint (m7.0.10, PR #193) agrees with all 769 (case, version) rows, including the former oracle-pending cases. Module 1.1c (VNODE-592) re-bases the token layer on the cbor2 6.x fork's CBORTokenReader; on it, fuzz batches of 200,000 and 3 x 50,000 inputs through the oracle's decodeTerm give 0 disagreements in verdict, failure offset or message, and the oracle table (now 228 cases, 904 rows) checks every failure's offset. The fork is now the only CBOR library: cbor2pure is removed (the legacy modules use legacy_cbor, byte-identical on a 15,555-input differential check against cbor2pure), pycardano and uplc are pinned to forks on cbor2 6 (uplc to plutus 1.71, which fixes 20 Plutus conformance divergences), and a repo-wide guard forbids any other CBOR library."
 
 [[evidence]]
 label = "Haskell golden corpus (consensus + ledger goldens, GenTxId hashes)"
@@ -16,3 +16,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "oracle table: decode_primitive verdicts on all 769 (case, version) rows (m7.0.10, PR #193)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl"
+
+[[evidence]]
+label = "legacy_cbor against cbor2pure 5.8.1: 1,895 frozen rows of the differential check (m7.1.1c)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/serialization/test_legacy_cbor.py"

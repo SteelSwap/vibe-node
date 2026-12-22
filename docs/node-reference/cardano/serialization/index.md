@@ -40,6 +40,15 @@ The port of `cardano-ledger-binary`'s decoder: the `Decoder` contract, the `Deco
       show_source: false
       members_order: source
 
+### Legacy CBOR codec
+
+`legacy_cbor`, the generic CBOR codec of the legacy modules (network codecs, `serialization/block.py` and `transaction.py`, forge, node, storage, sync, legacy ledger and Plutus glue). It keeps the decoded values and bytes of the `cbor2pure` 5.8 codec those modules were written against (indefinite-length types with their chunks, `raw_tags`, no nesting limit, `ValueError`/`EOFError` errors) on Elder's cbor2 6.x fork; module 1.1c replaced `cbor2pure` with it. New code uses the versioned decoder above instead; each legacy module moves off it in its own rework module.
+
+::: vibe.cardano.serialization.legacy_cbor
+    options:
+      show_source: false
+      members_order: source
+
 ### Block
 
 Block and header CBOR decoding across all eras (Byron through Conway). Includes block hash computation.
