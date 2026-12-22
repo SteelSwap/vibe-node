@@ -28,7 +28,10 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   input decoded is the staging file fsynced, renamed over the store and the directory
   fsynced. A crash at any point leaves either the old store (and a staging file that
   ``StateStore`` deletes when it opens) or the new one; a decode error deletes the
-  staging file and leaves the old store untouched.
+  staging file and leaves the old store untouched. A failure after the rename (the
+  directory fsync) raises ``FsError``, as an fs-api operation would; every failure
+  before it keeps the old store and goes up as it was raised (``OSError``,
+  ``sqlite3.Error``, or ``RuntimeError`` when the old WAL cannot be folded back).
 * **Reads.** A point read looks up the diffs and reads the writer connection under one
   hold of the store lock, so a flush on another thread cannot move the anchor between
   the two. Scans (``scan``) run on their own read connection in a read transaction, so
@@ -40,10 +43,31 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
 One file per state directory (``FILE_NAME``); the store is a value passed around, not a
 global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s
 (docs/specs/gaps/ledger.md, "sqlite under the account maps").
+
+* **Where it lives, and who opens it.** The state directory is the LedgerDB's
+  directory, ``<db>/ledger/`` (Haskell mounts the LedgerDB there,
+  ``ChainDB/Impl/Args.hs:225``, ``RelativeMountPoint "ledger"``). The store takes no
+  lock of its own: the DB root's ``lock`` file (``withLockDB``, ``DbLock.hs:28-38``,
+  taken around the whole node run at ``Node.hs:845``; ``with_lock_db`` in vibe, #205)
+  covers the tree, so one process owns the store. Inside that process only the
+  LedgerDB opens it (once S6 wires it). A tool or test that opens a real DB directory
+  must hold ``with_lock_db`` too (stricter than Haskell, where db-analyser takes no
+  lock).
+* **Names.** Haskell lists snapshots as the ``<number>[_suffix]`` entries of that
+  directory (``snapshotFromPath``/``defaultListSnapshots``, ``Snapshots.hs:305-323``).
+  ``FILE_NAME``, the staging name and SQLite's ``-wal``/``-shm``/``-journal`` siblings
+  start with a letter, so none of them can be taken for a snapshot.
+* **Label mismatch on reopen.** If ``label`` is not the point of the snapshot being
+  restored (for example the new store survived a failed directory fsync), the store
+  is repaired, never refused: rebuilt from the snapshot, or that snapshot is treated
+  as invalid and the next older one (in the end genesis) is tried, as
+  ``tryNewestFirst`` does (``LedgerDB/API.hs:586-653``). That logic belongs to the
+  LedgerDB's open path (M7.6.3/M7.6.9), not to this module.
 """
 
 from __future__ import annotations
 
+import errno
 import itertools
 import os
 import sqlite3
@@ -56,6 +80,7 @@ from typing import Any
 from vibe.cardano.ledger.state_store.changelog import DELETED, Lineage, Node, StaleVersionError
 from vibe.cardano.ledger.state_store.rows import MAP_TABLES, SET_TABLES, MapTable, SetTable
 from vibe.cardano.ledger.state_store.views import SqliteStateMap, SqliteStateSet
+from vibe.cardano.storage.fs.api import FsError, FsErrorPath, FsErrorType, FsPath, MountPoint
 
 __all__ = ["FILE_NAME", "LOAD_CHUNK_ROWS", "SCHEMA_VERSION", "ReaderLease", "StateStore"]
 
@@ -118,6 +143,48 @@ def _fsync_path(path: Path, *, directory: bool = False) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+_ERRNO_FS_ERROR_TYPE: dict[int, FsErrorType] = {
+    errno.EACCES: FsErrorType.FS_INSUFFICIENT_PERMISSIONS,
+    errno.EPERM: FsErrorType.FS_INSUFFICIENT_PERMISSIONS,
+    errno.EROFS: FsErrorType.FS_INSUFFICIENT_PERMISSIONS,
+    errno.ENOSPC: FsErrorType.FS_DEVICE_FULL,
+    errno.EMFILE: FsErrorType.FS_TOO_MANY_OPEN_FILES,
+    errno.ENFILE: FsErrorType.FS_TOO_MANY_OPEN_FILES,
+    errno.ENOENT: FsErrorType.FS_RESOURCE_DOES_NOT_EXIST,
+    errno.ENXIO: FsErrorType.FS_RESOURCE_DOES_NOT_EXIST,
+    errno.EEXIST: FsErrorType.FS_RESOURCE_ALREADY_EXIST,
+    errno.EBUSY: FsErrorType.FS_RESOURCE_ALREADY_IN_USE,
+    errno.EISDIR: FsErrorType.FS_RESOURCE_INAPPROPRIATE_TYPE,
+    errno.ENOTDIR: FsErrorType.FS_RESOURCE_INAPPROPRIATE_TYPE,
+    errno.EINVAL: FsErrorType.FS_INVALID_ARGUMENT,
+    errno.EBADF: FsErrorType.FS_INVALID_ARGUMENT,
+    errno.ENAMETOOLONG: FsErrorType.FS_INVALID_ARGUMENT,
+    errno.ELOOP: FsErrorType.FS_INVALID_ARGUMENT,
+}
+"""fs-api's ``ioToFsErrorType`` (``System.FS.API.Types``, Types.hs:421-463, fs-api 0.4.0.0)
+for the errnos an ``open``/``fsync``/``rename`` can raise: its errno guards first, then
+its guards on the ``IOErrorType`` GHC's ``errnoToIOError`` gives the errno (``EIO`` is
+``HardwareFault``, so ``FsOther``). Any other errno is ``FsOther``. M7.2.1's real-disk
+``HasFS`` carries the full table (``storage.fs.io.io_to_fs_error_type``); this subset
+goes when that lands."""
+
+
+def _fs_error(e: OSError, path: Path) -> FsError:
+    """``e`` as fs-api's ``ioToFsError`` would raise it for ``path`` (Types.hs:395-408).
+
+    The mount point is the store's directory (the LedgerDB's ``<db>/ledger``,
+    ``ChainDB/Impl/Args.hs:225``) and the path the store file's name in it.
+    """
+    kind = FsErrorType.FS_OTHER if e.errno is None else _ERRNO_FS_ERROR_TYPE.get(e.errno)
+    return FsError(
+        kind or FsErrorType.FS_OTHER,
+        FsErrorPath(MountPoint(str(path.parent)), FsPath((path.name,))),
+        e.strerror or str(e),
+        e.errno,
+        False,
+    )
 
 
 def _drop_cached(path: Path) -> None:
@@ -510,6 +577,10 @@ class StateStore:
         Before the rename the old store's WAL is folded back and every connection to it
         closed, so no WAL or shared-memory file of the old database is left beside the
         new one (SQLite would replay a leftover WAL into the new file).
+
+        An ``OSError`` before the rename deletes the staging file and keeps the old
+        store; one after it (the directory fsync) leaves the new store open and raises
+        ``FsError`` (``_fs_error``), chained from the ``OSError``.
         """
         try:
             sdb.execute("PRAGMA journal_mode=WAL")  # the store's mode, kept in the header
@@ -523,7 +594,7 @@ class StateStore:
             _remove_db_files(stage)
             raise
         self._close_readers()
-        live, closed = self._db, False
+        live, closed, renamed = self._db, False, False
         try:
             busy = live.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
             if busy:  # a reader outside this store pins the WAL: keep the old store
@@ -536,9 +607,21 @@ class StateStore:
             # new file must never come back beside the old WAL (SQLite would replay it)
             _fsync_path(self._path.parent, directory=True)
             os.replace(stage, self._path)
+            renamed = True
             _fsync_path(self._path.parent, directory=True)
+        except OSError as e:
+            if not renamed:  # the old store is intact: the error goes up as it is
+                _remove_db_files(stage)
+                raise
+            # The new store is in place but the rename may not be durable, so after a
+            # power loss the old file can come back. An ``FsError``, as any fs-api
+            # operation would raise: the node maps it to DatabaseCorruption (or DiskFull
+            # / InsufficientPermissions, ``Exit.hs:141-145``) and writes no clean marker,
+            # and the next start checks the store's label against its snapshot.
+            raise _fs_error(e, self._path) from e
         except BaseException:
-            _remove_db_files(stage)
+            if not renamed:
+                _remove_db_files(stage)
             raise
         finally:  # the new store, or the old one if the rename did not happen
             if closed:

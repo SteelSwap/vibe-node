@@ -396,7 +396,46 @@ flowchart TD
     F --> C["old store: checkpoint WAL,<br/>close connections (after each scan's step),<br/>remove -wal/-shm, fsync directory"]
     C --> R["rename staging → store<br/>fsync directory"]
     R --> O["reopen (WAL, synchronous=FULL)"]
+    R -. "directory fsync fails" .-> E["FsError (new store open;<br/>label checked on next start)"]
 ```
+
+**Where the store lives, and who may open it.** The state directory is the LedgerDB's
+directory, `<db>/ledger/`, where Haskell mounts the LedgerDB
+(`ChainDB/Impl/Args.hs:225`, `RelativeMountPoint "ledger"`). The store takes no lock
+of its own. The DB root's `lock` file (`withLockDB`, `DbLock.hs:28-38`, held around
+the whole node run at `Node.hs:845`; vibe's `with_lock_db` lands with #205) covers the
+whole tree, so one process owns the store; inside that process only the LedgerDB opens
+it. A tool or a test that opens a real DB directory must hold `with_lock_db` as well.
+That is stricter than Haskell, whose db-analyser takes no lock at the pin.
+
+**Names.** Haskell lists snapshots by parsing every entry of that directory as
+`<number>[_suffix]` (`snapshotFromPath`: `readMaybe` on the text before the first `_`;
+`defaultListSnapshots`, `Snapshots.hs:305-323`). The store's file
+(`ledger-state-maps.sqlite`), its staging file (`.loading`) and SQLite's
+`-wal`/`-shm`/`-journal` siblings all start with a letter, so none of them can be taken
+for a snapshot. `test_store_file_names_are_never_taken_for_snapshots` pins this with a
+port of the parse, over the fixed names and every name a flush and a fresh load write.
+
+**A failure after the rename.** Everything before the rename leaves the old store, and
+its error goes up as it was raised (`OSError`, `sqlite3.Error`, or `RuntimeError` for a
+pinned WAL). Once the staging file is renamed over the store, the new store is in
+place and stays open, but the rename may not be durable. A failed directory fsync
+there raises `FsError` (the fs-api type; `FsErrorType` from the errno as
+`ioToFsErrorType` maps it, the store's directory as mount point and its file name as
+path), chained from the `OSError`. The node's exit mapping (`to_exit_reason`, #205)
+turns it into DatabaseCorruption, or DiskFull / InsufficientPermissions for
+`FsDeviceFull` / `FsInsufficientPermissions` (`Exit.hs:141-145`), so no clean marker is
+written. `test_a_failed_directory_fsync_after_the_rename_raises_fs_error` and
+`test_a_failed_directory_fsync_before_the_rename_keeps_the_old_store` pin both sides.
+
+**A label mismatch on reopen is repaired, never refused.** After that failure, or after
+a crash between the rename and the next LedgerDB snapshot, the store's `label` can
+differ from the point of the snapshot being restored. The LedgerDB then rebuilds the
+store from the snapshot, or treats that snapshot as invalid and tries the next older
+one, in the end replaying from genesis, as Haskell's `tryNewestFirst` does with a
+snapshot it cannot use (`LedgerDB/API.hs:586-653`). The node never refuses to start
+(criterion 8). That logic belongs to the LedgerDB's open path (M7.6.3/M7.6.9), not to
+this module.
 
 **The epoch boundary.** `ConwayInstantStake.resolve_instant_stake` over store-backed
 maps is one SQL join over the anchor rows. Credentials changed in memory since the
@@ -431,7 +470,7 @@ LedgerDB snapshot as the flushed state plus this store (the shape S6's handle-st
 settles). On restart S6
 must open the store, compare its `label` with the snapshot's point, and either reattach
 the anchor views or rebuild the store from the snapshot's `state` file by decoding it
-with the store. It must also replay the blocks after the anchor.
+with the store (a mismatch is repaired, never refused: see above). It must also replay the blocks after the anchor.
 
 **Threads.** SQLite access, version bookkeeping and flushes are serialised by the
 store's lock. A point read (and the read before a write) holds the lock across both

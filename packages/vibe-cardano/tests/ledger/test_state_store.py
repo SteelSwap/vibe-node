@@ -11,12 +11,14 @@ the store.
 from __future__ import annotations
 
 import dataclasses
+import errno
 import hashlib
 import itertools
 import json
 import mmap
 import os
 import random
+import re
 import sqlite3
 import subprocess
 import sys
@@ -77,6 +79,7 @@ from vibe.cardano.ledger.state_store.rows import (
     to_u64,
 )
 from vibe.cardano.ledger.state_store.store import _SIDE_FILES, STAGING_SUFFIX
+from vibe.cardano.storage.fs.api import FsError, FsErrorPath, FsErrorType, FsPath, MountPoint
 
 from .test_ledger_state_golden import (
     CONSENSUS,
@@ -1308,6 +1311,185 @@ def test_a_wal_pinned_outside_the_store_keeps_the_old_store(tmp_path: Path) -> N
         assert not store._staging_path.exists()
         assert store.label == b"newer"
         assert store.count_rows(INSTANT_STAKE, b"") == 2
+
+
+def _fail_dir_fsync(
+    monkeypatch: pytest.MonkeyPatch, store: StateStore, *, after_rename: bool, err: int
+) -> list[Path]:
+    """Make the swap's directory fsync fail, before or after the rename (``os.replace``)."""
+    real = store_mod._fsync_path
+    failed: list[Path] = []
+
+    def fsync(path: Path, *, directory: bool = False) -> None:
+        renamed = not store._staging_path.exists()
+        if directory and renamed == after_rename:
+            failed.append(path)
+            raise OSError(err, os.strerror(err), str(path))
+        real(path, directory=directory)
+
+    monkeypatch.setattr(store_mod, "_fsync_path", fsync)
+    return failed
+
+
+@pytest.mark.parametrize(
+    ("err", "kind"),
+    [
+        (errno.EIO, FsErrorType.FS_OTHER),
+        (errno.ENOSPC, FsErrorType.FS_DEVICE_FULL),
+        (errno.EACCES, FsErrorType.FS_INSUFFICIENT_PERMISSIONS),
+    ],
+    ids=["EIO", "ENOSPC", "EACCES"],
+)
+def test_a_failed_directory_fsync_after_the_rename_raises_fs_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, err: int, kind: FsErrorType
+) -> None:
+    """After the rename the new store is in place: the failure is an ``FsError`` (as fs-api
+    raises), chained from the ``OSError``, and the store stays open on the new file.
+
+    The node maps the ``FsError`` with ``to_exit_reason`` (#205, ``Exit.hs:141-145``):
+    ``FsDeviceFull`` to DiskFull, ``FsInsufficientPermissions`` to
+    InsufficientPermissions, anything else to DatabaseCorruption.
+    """
+    rng = random.Random(23)
+    entries = sorted((cred_key(_cred(rng)), CompactCoin(2)) for _ in range(20))
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(1)
+        store.flush([m], label=b"old")
+        failed = _fail_dir_fsync(monkeypatch, store, after_rename=True, err=err)
+        with pytest.raises(FsError) as info:
+            with store.loading(fresh=True):
+                store.load_map(INSTANT_STAKE, iter(entries))
+        monkeypatch.undo()
+        e = info.value
+        assert failed == [tmp_path]  # only the fsync after the rename failed
+        assert e.fs_error_type is kind and e.fs_error_no == err
+        assert e.fs_error_path == FsErrorPath(None, FsPath((FILE_NAME,)))
+        assert e.fs_error_path.mount_point == MountPoint(str(tmp_path))
+        assert isinstance(e.__cause__, OSError) and e.__cause__.errno == err
+        # the new store is in place and open, nothing staged is left
+        assert not any(Path(f"{store._staging_path}{x}").exists() for x in ("", *_SIDE_FILES))
+        assert store.label is None
+        assert store.count_rows(INSTANT_STAKE, b"") == len(entries)
+        assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        store.set_label(b"new")
+    with StateStore.open(tmp_path) as again:
+        assert again.label == b"new"
+        assert again.count_rows(INSTANT_STAKE, b"") == len(entries)
+        assert again._db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert again._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_a_failed_directory_fsync_before_the_rename_keeps_the_old_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before the rename nothing changed: the ``OSError`` goes up as it is, the old store stays."""
+    rng = random.Random(24)
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(1)
+        store.flush([m], label=b"old")
+        failed = _fail_dir_fsync(monkeypatch, store, after_rename=False, err=errno.EIO)
+        with pytest.raises(OSError) as info:
+            with store.loading(fresh=True):
+                store.load_map(INSTANT_STAKE, iter([(cred_key(_cred(rng)), CompactCoin(2))]))
+        monkeypatch.undo()
+        assert not isinstance(info.value, FsError)
+        assert failed == [tmp_path]
+        assert not any(Path(f"{store._staging_path}{x}").exists() for x in ("", *_SIDE_FILES))
+        assert store.label == b"old"
+        assert store.count_rows(INSTANT_STAKE, b"") == 1
+    with StateStore.open(tmp_path) as again:
+        assert again.label == b"old"
+
+
+_WORD64 = 2**64
+
+
+def _read_word64(s: str) -> int | None:
+    """``readMaybe s :: Maybe Word64``, accepting at least what GHC's ``Read`` does.
+
+    ``Read Word64`` reads an ``Integer`` and wraps it (``fromInteger``): surrounding
+    white space, any nesting of parentheses, a leading ``-``, and decimal, ``0x`` or
+    ``0o`` literals. Every string it accepts starts with white space, ``(``, ``-`` or
+    a digit.
+    """
+    t = s.strip()
+    while True:
+        if t.startswith("(") and t.endswith(")"):
+            t = t[1:-1].strip()
+        elif t.startswith("-"):
+            t = t[1:].strip()
+            v = _read_word64(t)
+            return None if v is None else -v % _WORD64
+        else:
+            break
+    if re.fullmatch(r"[0-9]+", t):
+        return int(t) % _WORD64
+    if re.fullmatch(r"0[xX][0-9a-fA-F]+|0[oO][0-7]+", t):
+        return int(t, 0) % _WORD64
+    return None
+
+
+def _snapshot_from_path(name: str) -> tuple[int, str | None] | None:
+    """Port of ``snapshotFromPath`` (Snapshots.hs:305-315): the number before the first
+    ``_`` (``readMaybe``) and the suffix after it (``Nothing`` when there is no ``_``).
+    ``defaultListSnapshots`` (:317-323) applies it to every entry of the LedgerDB's
+    directory.
+    """
+    prefix, sep, rest = name.partition("_")
+    n = _read_word64(prefix)
+    if n is None:
+        return None
+    return n, (rest if sep else None)
+
+
+def test_the_parse_port_reads_snapshot_names() -> None:
+    assert _snapshot_from_path("4492799") == (4492799, None)
+    assert _snapshot_from_path("4492799_db-analyser") == (4492799, "db-analyser")
+    assert _snapshot_from_path("12_") == (12, "")
+    assert _snapshot_from_path(" (0x1f) _a_b") == (31, "a_b")
+    assert _snapshot_from_path("-1") == (_WORD64 - 1, None)
+    for bad in ("", "_12", "1e3", "12a", "lock", "clean", "ledger-state-maps.sqlite"):
+        assert _snapshot_from_path(bad) is None, bad
+
+
+def test_store_file_names_are_never_taken_for_snapshots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store lives in the LedgerDB's directory, where Haskell lists snapshots by name:
+    neither the store, its staging file nor any SQLite sibling may parse as one.
+    """
+    names = {
+        f"{base}{side}"
+        for base in (FILE_NAME, f"{FILE_NAME}{STAGING_SUFFIX}")
+        for side in ("", *_SIDE_FILES)
+    }
+    _small_chunks(monkeypatch)
+    rng = random.Random(25)
+    seen: set[str] = set()
+    real = StateStore._commit_chunk
+
+    def spy(self: StateStore) -> None:
+        real(self)
+        seen.update(p.name for p in tmp_path.iterdir())
+
+    monkeypatch.setattr(StateStore, "_commit_chunk", spy)
+    with StateStore.open(tmp_path) as store:  # every name a flush and a fresh load write
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(1)
+        store.flush([m], label=b"old")
+        seen.update(p.name for p in tmp_path.iterdir())
+        with store.loading(fresh=True):
+            store.load_map(
+                INSTANT_STAKE,
+                iter(sorted((cred_key(_cred(rng)), CompactCoin(2)) for _ in range(20))),
+            )
+        seen.update(p.name for p in tmp_path.iterdir())
+    assert f"{FILE_NAME}{STAGING_SUFFIX}" in seen and f"{FILE_NAME}-wal" in seen
+    for name in names | seen:
+        assert name[:1].isalpha(), name
+        assert _snapshot_from_path(name) is None, name
 
 
 # -- versions ------------------------------------------------------------------------------
