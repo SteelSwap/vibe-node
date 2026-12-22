@@ -1,7 +1,7 @@
 """Integration test: handshake with a real cardano-node.
 
-VNODE-168 — Connect to Docker Compose cardano-node, execute the
-handshake miniprotocol, verify AcceptVersion with correct network magic.
+VNODE-168 — Connect to a devnet Haskell cardano-node (``devnet`` fixture),
+execute the handshake miniprotocol, verify AcceptVersion with the devnet magic.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import pytest
 
 from vibe.cardano.network.handshake.codec import (
     MAINNET_NETWORK_MAGIC,
-    PREPROD_NETWORK_MAGIC,
     MsgAcceptVersion,
     MsgRefuse,
     build_version_table,
@@ -19,13 +18,13 @@ from vibe.cardano.network.handshake.codec import (
 )
 from vibe.core.multiplexer.segment import MuxSegment
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.devnet
 
 
 @pytest.mark.timeout(10)
-async def test_handshake_accepted(bearer):
-    """Handshake with preprod node succeeds and returns AcceptVersion."""
-    versions = build_version_table(PREPROD_NETWORK_MAGIC)
+async def test_handshake_accepted(bearer, devnet):
+    """Handshake with the devnet node succeeds and returns AcceptVersion."""
+    versions = build_version_table(devnet.magic)
     propose = encode_propose_versions(versions)
     seg = MuxSegment(timestamp=0, protocol_id=0, is_initiator=True, payload=propose)
     await bearer.write_segment(seg)
@@ -34,13 +33,13 @@ async def test_handshake_accepted(bearer):
     msg = decode_handshake_response(resp.payload)
 
     assert isinstance(msg, MsgAcceptVersion)
-    assert msg.version_data.network_magic == PREPROD_NETWORK_MAGIC
+    assert msg.version_data.network_magic == devnet.magic
 
 
 @pytest.mark.timeout(10)
-async def test_handshake_selects_highest_version(bearer):
+async def test_handshake_selects_highest_version(bearer, devnet):
     """Node selects the highest mutually supported version."""
-    versions = build_version_table(PREPROD_NETWORK_MAGIC)
+    versions = build_version_table(devnet.magic)
     propose = encode_propose_versions(versions)
     seg = MuxSegment(timestamp=0, protocol_id=0, is_initiator=True, payload=propose)
     await bearer.write_segment(seg)
@@ -56,7 +55,7 @@ async def test_handshake_selects_highest_version(bearer):
 @pytest.mark.timeout(10)
 async def test_handshake_wrong_magic_refused(bearer):
     """Handshake with wrong network magic is refused."""
-    # Use mainnet magic against preprod node
+    # Use mainnet magic against the devnet node
     versions = build_version_table(MAINNET_NETWORK_MAGIC)
     propose = encode_propose_versions(versions)
     seg = MuxSegment(timestamp=0, protocol_id=0, is_initiator=True, payload=propose)

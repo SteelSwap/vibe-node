@@ -1,5 +1,5 @@
 module = "m7.0.0"
 vnode = "VNODE-435"
-pr = 155
+pr = [155, 185]
 state = "merged"
 summary = "Rework kickoff: conventions, fakes skeleton, contract layering test, status plumbing, PR template, public review and plan pages."

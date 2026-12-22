@@ -27,7 +27,6 @@ from vibe.cardano.network.blockfetch.codec import (
 from vibe.cardano.network.chainsync import Point
 from vibe.cardano.network.handshake.codec import (
     HANDSHAKE_PROTOCOL_ID,
-    PREPROD_NETWORK_MAGIC,
     MsgAcceptVersion,
     build_version_table,
     decode_handshake_response,
@@ -36,24 +35,21 @@ from vibe.cardano.network.handshake.codec import (
 from vibe.core.multiplexer.bearer import connect
 from vibe.core.multiplexer.segment import MuxSegment
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.devnet
 
 
 @pytest.mark.timeout(15)
-async def test_blockfetch_handshake_and_request(cardano_node_available):
+async def test_blockfetch_handshake_and_request(devnet):
     """Verify we can handshake and send a block-fetch request without crashing.
 
-    We request a range using known preprod genesis points. The server may
-    respond with NoBlocks (if the range is invalid) or StartBatch.
+    We request a range at a point the devnet chain does not contain, so the
+    server may respond with NoBlocks; StartBatch is accepted too.
     Either response proves the protocol works.
     """
-    if not cardano_node_available:
-        pytest.skip("cardano-node not available")
-
-    bearer = await connect("localhost", 3001)
+    bearer = await connect(devnet.host, devnet.port)
 
     # Handshake
-    versions = build_version_table(PREPROD_NETWORK_MAGIC)
+    versions = build_version_table(devnet.magic)
     seg = MuxSegment(
         timestamp=0,
         protocol_id=HANDSHAKE_PROTOCOL_ID,
@@ -65,11 +61,11 @@ async def test_blockfetch_handshake_and_request(cardano_node_available):
     hs = decode_handshake_response(resp.payload)
     assert isinstance(hs, MsgAcceptVersion)
 
-    # Send a block-fetch request with a known point (slot 0, genesis hash for preprod)
+    # Send a block-fetch request for a point that is not on the devnet chain.
     # The server should respond with either StartBatch or NoBlocks
-    genesis_point = Point(
+    absent_point = Point(
         slot=0,
-        hash=bytes.fromhex("d4b8de7a11d929a323373cbab6c1a9bdc931beffff11db111cf9d57356ee1937"),
+        hash=bytes(32),
     )
 
     await bearer.write_segment(
@@ -77,7 +73,7 @@ async def test_blockfetch_handshake_and_request(cardano_node_available):
             timestamp=0,
             protocol_id=BLOCK_FETCH_N2N_ID,
             is_initiator=True,
-            payload=encode_request_range(genesis_point, genesis_point),
+            payload=encode_request_range(absent_point, absent_point),
         )
     )
 

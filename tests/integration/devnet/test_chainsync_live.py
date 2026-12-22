@@ -1,6 +1,6 @@
 """Integration test: chain-sync with a real cardano-node.
 
-VNODE-171 + VNODE-156 — Connect to Docker Compose cardano-node,
+VNODE-171 + VNODE-156 — Connect to a devnet Haskell cardano-node,
 handshake, run chain-sync, sync block headers, verify hashes.
 """
 
@@ -20,7 +20,7 @@ from vibe.cardano.network.chainsync import (
 )
 from vibe.core.multiplexer.segment import MuxSegment
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.devnet
 
 CHAINSYNC_PROTOCOL_ID = 2
 
