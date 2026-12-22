@@ -11,7 +11,7 @@
 | Dependency | Workarounds | Severity | Primary Issue |
 |-----------|-------------|----------|---------------|
 | **pycardano** | 11 | High | Missing Block/Byron types; incomplete era coverage; dual-type architecture |
-| **cbor2pure** | 5 | Medium | Semantic tag conflict workaround (now partially redundant); no indefinite-length list API |
+| **cbor2pure** | 5 (removed) | — | Removed in m7.1.1c: the legacy modules use `legacy_cbor` on the cbor2 6.x fork |
 | **Cross-dependency** | 5 | Medium | Block format variability; CBOR re-encoding roundtrips |
 | **uplc** | 3 | Low | Missing cost model injection API; CBOR roundtrip for data conversion |
 | **cryptography/PyNaCl** | 3 (resolved) | — | All Ed25519 through `dsign` (PyNaCl, differential-tested against the pinned libsodium); `cryptography` dropped |
@@ -19,6 +19,8 @@
 ---
 
 ## cbor2pure Workarounds (5)
+
+`cbor2pure` was removed in module 1.1c; see [cbor2 6.x fork](#cbor2-6x-fork). The entries below are the March 2026 audit, kept as the record.
 
 ### 1.1 `_strip_tag()` manual CBOR tag parsing
 - **File:** `serialization/block.py:52-86`
@@ -46,6 +48,219 @@
 - **Issue:** Permanent choice to avoid cbor2 C binding bugs.
 - **Removable:** No — deliberate permanent pattern.
 - **Note:** Test files still use bare `import cbor2` — acceptable since tests don't hit the C binding bug path.
+
+---
+
+## cbor2 6.x fork
+
+Tech decision B1 puts the generic CBOR pieces in Elder's cbor2 fork (branch
+`cardano/6.1.5`, Rust core). Since module 1.1c (VNODE-592) it is the only CBOR
+library in vibe-node: `cbor2pure` is gone, and pycardano and uplc come from
+forks that use cbor2 6 too, so the environment holds exactly one `cbor2`.
+
+**Who uses it, and how.**
+
+- `vibe.cardano.binary.reader.CborReader` reads every head through
+  `cbor2.CBORTokenReader` (theeldermillenial/cbor2#1: absolute start/end
+  offsets, `preferred` flag, errors with an `offset`). The cborg acceptance
+  rules stay in vibe-node: the expected-type check, the `TokenType` table,
+  one-byte bignum tags, and `0xf8` followed by a byte below 32, which cborg
+  accepts and RFC 8949 (and therefore cbor2) rejects. So do cborg's failure
+  offsets and messages: cbor2 reports every error at the token's start in its
+  own words, while cborg fails after the head when a definite string's payload
+  is cut short, and says `end of input`, `expected bytes` or `invalid UTF8`.
+  `CborReader.read_token` maps one to the other. Among the rebuilt modules
+  (`GUARDED` in `packages/vibe-cardano/tests/binary/test_forbidden_imports.py`)
+  only `binary/reader.py` may import `cbor2`.
+- The legacy modules (network codecs, `serialization/`, `forge/`, `node/`,
+  `storage/`, `sync/`, `plutus/`, the legacy ledger) used to import
+  `cbor2pure`. They now import `vibe.cardano.serialization.legacy_cbor`, a
+  port of the `cbor2pure` behaviour they depend on, on top of cbor2 6 (below).
+- `vibe.core.protocols.runner` frames each incoming mini-protocol message with
+  `cbor2.CBORDecoder` (it only needs the item's length), so `vibe-core` now
+  declares the `cbor2` dependency it always had in practice.
+
+**`legacy_cbor`: what changed from the deployed node, and what did not.** The
+baseline is what `main`'s node did at runtime, which is not plain `cbor2pure`:
+the node always imported pycardano 0.19.2, and pycardano's `serialization.py`
+patches cbor2pure on import. It pops the tag-258 decoder, so a set stays
+`CBORTag(258, [...])` in wire order, and it replaces the array decoder, so an
+indefinite-length array is an `IndefiniteFrozenList`: a frozen `FrozenList`,
+not a `list`, which `cbor2pure.dumps` cannot encode. The first version of this
+PR compared against plain `cbor2pure` and missed both; review caught it (see
+the PR's review-fix section). The codecs themselves are redesigned by their own
+rework modules.
+
+| Deployed node: cbor2pure 5.8.1 (fork branch `fix/cbor2pure-indefinite-roundtrip`) patched by pycardano 0.19.2 | cbor2 6.x | `legacy_cbor` |
+|---|---|---|
+| Tag 258 stays `CBORTag(258, [...])`, elements in wire order | Decodes a `set` / `frozenset` | `CBORTag(258, [...])` in wire order, with and without `raw_tags` |
+| Indefinite arrays decode to `IndefiniteFrozenList` (not a `list`) in every position, and cannot be re-encoded | No such type; the framing is reported to `array_hook` | `IndefiniteArray`, a `list` subclass (a `tuple` in a map key); `dumps` writes it back indefinite |
+| Indefinite maps, byte and text strings decode to `IndefiniteMap` / `IndefiniteByteString` / `IndefiniteTextString` and re-encode indefinite, strings with their chunks | Reported to `indefinite_map_hook`, `indefinite_string_hook` (chunk lengths) | The same three types, built by those hooks; `dumps` writes them back through `encoders` |
+| `loads(..., raw_tags=True)` returns every tag as `CBORTag` | No `raw_tags`; `semantic_decoders` can override any tag | `raw_tags=True` overrides all 23 tags cbor2 6 decodes itself |
+| No decoder for tags 52/54 (IP addresses) | Decodes them | Kept as `CBORTag`; tag 55799's content returned as decoded, not forced immutable |
+| `tag_hook(decoder, tag)`, `object_hook(decoder, dict)` | `tag_hook(tag, immutable)`, `object_hook(map, immutable)` | Not exposed; the only caller passed an identity `tag_hook` and now passes none |
+| Decode errors are `ValueError` / `EOFError`; encode errors `TypeError` / `ValueError` | `CBORDecodeError` / `CBOREncodeError` are none of these | Re-raised as subclasses that are both, so the codecs' `except ValueError` still sees them |
+| No depth limit on decode beyond Python's recursion limit (about 500 levels; about 50,000 under the deployment shim) | `max_depth=400` by default; decoding is iterative | `max_depth=sys.maxsize`, as cborg (no limit) |
+| Encoding is pure Python: about 200 levels at the default recursion limit, about 20,000 under the shim, on any thread | Encoding recurses on the C stack: on an 8 MB stack (the Linux default) about 7,200 to 8,000 levels on Linux arm64 and up to about 10,000 in other builds, about twice that on 16 MB (frame sizes depend on the build: the x86_64 CI build fits 16,053) | The node starts its threads with a 64 MiB stack, and `dumps` retries an overflow on a 256 MiB thread, so preview's 16,053-level metadata encodes from any thread |
+| `memoryview` cannot be encoded | Encoded as an array of integers | Refused, as before |
+| `CBORDecoder(fp).decode()` leaves `fp` just past the item | Same | `legacy_cbor.load(fp)` |
+| `canonical=True` sorts map keys by encoded length, then bytes | Same | Same, including for `IndefiniteMap` |
+
+**The behaviour changes**, each pinned with its count by
+`packages/vibe-cardano/tests/serialization/test_legacy_cbor.py`:
+
+- **Indefinite arrays are lists now.** `isinstance(x, list)` is true for a
+  nested indefinite array, where on `main` it was false. A miniprotocol message
+  sent as an indefinite array was rejected on `main` only because of that;
+  Haskell rejects it on purpose (`decodeListLen` fails on `0x9f`), so every
+  legacy codec now checks `type(msg) is list` at the top of the message
+  (`packages/vibe-cardano/tests/network/test_indefinite_message_array.py`).
+  Peer sharing used to normalise such a message to a list on `main`; it now
+  rejects it, as Haskell does. In a map key an indefinite array decodes as a
+  `tuple`, where `main` kept an `IndefiniteFrozenList`.
+- **Indefinite arrays re-encode indefinite.** `main` could not encode an
+  `IndefiniteFrozenList`; `transaction.py`'s tx-hash fallbacks first turned it
+  into a definite list, so the bytes and the hash came out wrong. `dumps` now
+  writes it back as pycardano's own `default_encoder` does. A map-key array
+  re-encodes definite.
+- **Inputs `main` accepted that are now rejected**, all rejected by the Haskell
+  node too except the first: `0xf8` followed by a byte below 32 (5.8 decoded a
+  simple value; cborg accepts it, and `vibe.cardano.binary` follows cborg); a
+  lone break code where an item is expected (5.8 returned its internal break
+  marker); malformed standard tags (a tag 30 that is not a two-element array,
+  which 5.8 turned into a `Fraction`; a tag 0 that is not a string; a bignum
+  whose content is not a byte string).
+- **Inputs `main` rejected that are now accepted:** an empty bignum (`c240`,
+  `c25fff`) decodes to 0.
+- **Error classes:** a malformed standard tag that failed with `TypeError` is
+  now a decode error (`ValueError`); input that 5.8 read past a lone break code
+  or a `0xf8` simple value before running out (`EOFError`) now fails at that
+  byte (`ValueError`); a length beyond `sys.maxsize` is an `EOFError`, where
+  5.8 said `ValueError`.
+- **Tag 35 holding bytes** (a regular expression, non-raw decoding only): 5.8
+  wrote the pattern's `repr` back, cbor2 6 writes the bytes.
+
+**How it was measured.** 7,845 inputs (the 417 small inputs of the golden, the
+428 vendored consensus and ledger `.cbor` files, 4,000 mutations of those files
+and 3,000 random byte strings) went through `cbor2pure.loads` with pycardano
+imported (on `main`'s environment) and `legacy_cbor.loads`, with and without
+`raw_tags`, then through `dumps` and `dumps(canonical=True)`. The deployed
+decoder accepts 3,860 of them (3,980 with `raw_tags`); `legacy_cbor` rejects
+130 of those (123 with `raw_tags`), all in the categories above, and accepts 1
+that `main` rejected (an empty bignum). Where both decode, the values are
+identical except for 10 inputs with an indefinite array in a map key (9 small
+ones and the Alonzo `translations.cbor` golden). `main` could not re-encode 434
+of the decoded values (477 with `raw_tags`), all because they hold an
+`IndefiniteFrozenList`; every other re-encoding is byte-identical except the
+one tag-35 input. Error classes differ on 110 (67 with `raw_tags`) of the
+inputs both reject. The golden test keeps this comparison: 6,433 rows recorded
+by `golden/record_legacy_cbor_baseline.py` in `main`'s environment, which also
+checks the re-encodings `main` could not do against pycardano's
+`default_encoder`. The earlier golden, recorded without pycardano, is gone.
+
+**Install.** cbor2 comes from the fork's published `6.1.5.post5` release
+(tag `6.1.5.post5`, branch `cardano/6.1.5`: theeldermillenial/cbor2#1 token
+reader and strict options, #2 wheel builds, #3 iterative encoder). pycardano
+and uplc are still pinned to unmerged fork PRs:
+
+| Package | Source today | Why |
+|---|---|---|
+| `cbor2` | the release's prebuilt wheels, through an explicit flat index on its `expanded_assets` page | the fork's `6.1.5.post5` release; the pycardano and uplc forks name the same index, so the lock holds one cbor2 |
+| `pycardano` | git, `theeldermillenial/pycardano` commit `2b507cb` | #12 (`cardano/conway-strict`, stacked on #11 `feat/cbor2-indefinite`): cbor2 6 backend, strict Conway decoding |
+| `uplc` | the `vendor/uplc` submodule (editable path source), now at `4a3676f` | #12 (`plutus-1.71-gaps`, stacked on #11 `plutus-1.71-core`): cbor2 6, plutus 1.71 builtins, semantics variants and cost models |
+
+`cbor2` is a direct dependency of `vibe-cardano` and `vibe-core`, pinned
+`==6.1.5.post5`, with this source in the root `pyproject.toml`:
+
+```toml
+[tool.uv.sources]
+cbor2 = { index = "cbor2-fork" }
+
+[[tool.uv.index]]
+name = "cbor2-fork"
+url = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5"
+format = "flat"
+explicit = true
+```
+
+`explicit = true` matters: without it uv also looks at PyPI for cbor2 and can
+pick upstream cbor2 6.3.0, a different library without the fork's token reader
+and strict options. The release has wheels for CPython 3.10 to 3.15 (free-threaded
+wheels for 3.14 and 3.15) on Linux (manylinux and musllinux, x86_64 and
+aarch64), macOS arm64 and Windows (win32, amd64, arm64), so installing needs no
+Rust toolchain. The earlier git
+pin of commit `8f9f603` needed one, and a `[tool.uv.extra-build-variables]`
+pretend version, because setuptools-scm derived `6.1.5.post4.post3` (not PEP
+440) for that commit; both are gone. pycardano's git source needs neither
+(poetry-core, pure Python).
+
+A GitHub `expanded_assets` page publishes no hashes, so `uv.lock` records the
+wheel and sdist URLs without sha256 values and uv does not check them. The
+release's `SHA256SUMS` lists them; the wheels checked against it by hand match.
+
+A new fork release has to be picked up in all three places at once (this
+repository, the pycardano fork and the uplc fork): uv refuses a resolution in
+which two packages name different cbor2 sources.
+
+**Docker.** `infra/devnet/Dockerfile.vibe-node` and
+`infra/preview-sync/Dockerfile.preview-sync` install a Rust toolchain (rustup,
+added for pycardano's native dependencies) and git in their build stage, and
+run `uv sync --frozen`. With the release index, cbor2 installs from a wheel;
+the Rust step is needed only if another dependency still builds from source.
+Neither image was rebuilt for this change (the devnet host is locked).
+
+**Guard.** `test_forbidden_imports.py` also checks the whole repository:
+no file imports `cbor2pure` (or the `cbor` and `flynn` packages); both
+`pyproject.toml` files pin `cbor2==6.1.5.post5`, the root source is the fork
+(a 40-character commit or the explicit fork index), `uv.lock` holds one
+`cbor2`, from the fork, and no `cbor2pure`; and the installed distribution is
+the fork's (version, `CBORTokenReader`/`CBORPreEncoded`, and `direct_url.json`
+when there is one).
+
+**Before this change.** The 1.1c branch installed cbor2 6 next to `cbor2pure`
+5.8 and pycardano 0.19.2 from PyPI. Both import names cbor2 6 removed
+(`CBORDecodeValueError`, `FrozenDict`), and `cbor2pure` assigns to
+`CBORTag.value`, which is read-only in 6, so most of the node failed to
+import: CI's unit job reported 127 failures and errors.
+
+**Modules on `legacy_cbor`** (the former `cbor2pure` importers, 29 source
+files, December 2026), by owning module. Each moves onto `vibe.cardano.binary`
+and its encoders in its own module:
+
+| File (under `packages/vibe-cardano/src/vibe/cardano/` unless noted) | Owner |
+|---|---|
+| `network/handshake/codec.py`, `network/handshake_protocol.py` | m7.7.4 handshake-n2n-bundle, m7.8.1 n2c-handshake-v23 |
+| `network/keepalive.py`, `network/peersharing.py` | m7.7.5 peersharing-keepalive |
+| `network/txsubmission/codec.py` | m7.7.6 txsubmission-inbound, m7.7.11 txsubmission-outbound |
+| `network/chainsync.py`, `network/chainsync_protocol.py` | m7.7.7 chainsync-blockfetch-servers, m7.7.8 chainsync-client |
+| `network/blockfetch/codec.py`, `network/blockfetch_protocol.py` | m7.7.7, m7.7.9 blockfetch-client |
+| `network/local_chainsync.py` | m7.8.14 local-chainsync |
+| `network/local_statequery.py` | m7.8.6 lsq-query-codecs |
+| `network/local_txsubmission.py` | m7.8.10 local-txsubmission |
+| `network/local_txmonitor.py` | m7.8.11 local-txmonitor |
+| `packages/vibe-core/src/vibe/core/protocols/runner.py` (plain `cbor2`, framing only) | m7.7.3 driver-limits |
+| `serialization/block.py`, `serialization/transaction.py` | m7.1.14 legacy-serialization-removal |
+| `forge/block.py` | m7.1.12 block-body-integrity-forge |
+| `node/forge_loop.py` | m7.8.15 forge |
+| `node/run.py`, `node/__main__.py`, `node/peer_manager.py` | m7.7.12 n2n-diffusion-wiring |
+| `ledger/alonzo.py`, `ledger/alonzo_types.py` | m7.4.26 ledger-legacy-removal |
+| `ledger/byron.py` | m7.4.27 byron-ledger-pbft |
+| `plutus/cost_model.py`, `plutus/evaluate.py` | m7.5.8 ledger-language-costmodels, m7.5.10 ledger-evaluate |
+| `storage/chaindb.py` | m7.6.9 chaindb-cutover |
+| `sync/mithril.py` | m7.2.7 imm-cutover-mithril-inplace |
+| `sync/replay.py` | m7.6.4 ledgerdb-snapshots-replay |
+
+Several of them re-encode decoded values instead of keeping the original
+bytes (the tx-body hash fallback in `serialization/transaction.py`, header
+re-encoding in `serialization/block.py`, `sync/replay.py`,
+`storage/chaindb.py` and `node/peer_manager.py`, the script-integrity
+datums in `ledger/alonzo_types.py`). That is wrong against Haskell, which
+hashes the bytes it received (`MemoBytes`, `Annotator`), with either CBOR
+library; their owning modules replace it.
+
+Two more cborg-semantics readers outside `binary/` (`plutus/core/data.py`
+and the interim `ledger/core/_cbor.py`) should move onto `CborReader` so there
+is one reader (gap entry "CBOR comes from Python libraries").
 
 ---
 
@@ -113,9 +328,10 @@ disagreements over Wycheproof, ed25519-speccheck, 2,888 crafted edge cases and
 
 | Dependency | Fork? | Priority Fixes | Upstream PR? |
 |-----------|-------|---------------|-------------|
-| **cbor2pure** | Yes → SteelSwap/cbor2 | Indefinite-length list API; audit edge cases | Yes |
-| **uplc** | Yes → SteelSwap/uplc | String-04 escape parsing; cost model parameter API | Yes |
-| **pycardano** | Yes → SteelSwap/pycardano | Conway field support; type stub completion; Block types (stretch) | Yes |
+| **cbor2pure** | Removed (m7.1.1c) | Replaced by `legacy_cbor` on the cbor2 6.x fork | N/A |
+| **cbor2** (6.x) | Yes → theeldermillenial/cbor2 `cardano/6.1.5` | Token reader with offsets, strictness options, pre-encoded splicing (#1, open); release wheels on the GitHub release (#2, open; none released yet) | Yes (generic RFC 8949 features) |
+| **uplc** | Yes → theeldermillenial/uplc (`vendor/uplc`) | cbor2 6, plutus 1.71 builtins, semantics variants and cost models (#11, #12, open); cost model parameter API | Yes |
+| **pycardano** | Yes → theeldermillenial/pycardano | cbor2 6 backend (#11), strict Conway decoding (#12), both open; type stub completion | Yes |
 | **cryptography** | No | None: dropped from `vibe-cardano` (Ed25519 is PyNaCl via `dsign`) | N/A |
 
 ## Fork Maintenance Strategy

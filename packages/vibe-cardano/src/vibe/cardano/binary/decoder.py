@@ -199,15 +199,17 @@ class VersionedDecoder(CborReader):
         Haskell: ``withSlice`` (Annotated.hs:227-231); the slice is taken now
         instead of through an ``Annotator`` because the input is in hand.
         """
-        start = self._pos
+        tr = self._tr
+        start = tr.position
         value = f(self)
-        return value, self._data[start : self._pos]
+        return value, self._data[start : tr.position]
 
     def decode_with_byte_span(self, f: Callable[[Decoder], A]) -> tuple[A, int, int]:
         """Haskell: ``decodeWithByteSpan`` (Decoder.hs:1656-1657)."""
-        start = self._pos
+        tr = self._tr
+        start = tr.position
         value = f(self)
-        return value, start, self._pos
+        return value, start, tr.position
 
     # -- version-gated strings (Decoder.hs:353-363, 1551-1612) ---------------
 

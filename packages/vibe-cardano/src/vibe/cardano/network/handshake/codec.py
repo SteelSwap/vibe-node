@@ -31,9 +31,8 @@ import enum
 from dataclasses import dataclass
 from typing import Union
 
-import cbor2pure as cbor2
-
 from vibe.cardano.network.node_to_client.version import NodeToClientVersionData
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -357,7 +356,7 @@ def encode_n2c_propose_versions(versions: dict[int, NodeToClientVersionData]) ->
     """
     version_map = {k: _encode_n2c_version_data(v) for k, v in sorted(versions.items())}
     msg = [_MSG_PROPOSE_VERSIONS, version_map]
-    return cbor2.dumps(msg)
+    return legacy_cbor.dumps(msg)
 
 
 def encode_n2c_accept_version(version_number: int, version_data: NodeToClientVersionData) -> bytes:
@@ -367,7 +366,7 @@ def encode_n2c_accept_version(version_number: int, version_data: NodeToClientVer
     """
     ver_data = _encode_n2c_version_data(version_data)
     msg = [_MSG_ACCEPT_VERSION, version_number, ver_data]
-    return cbor2.dumps(msg)
+    return legacy_cbor.dumps(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -395,7 +394,7 @@ def encode_propose_versions(versions: dict[int, NodeToNodeVersionData]) -> bytes
     # Map.toAscList serialisation order.
     version_map = {k: _encode_version_data(v) for k, v in sorted(versions.items())}
     msg = [_MSG_PROPOSE_VERSIONS, version_map]
-    return cbor2.dumps(msg)
+    return legacy_cbor.dumps(msg)
 
 
 def encode_accept_version(accept: MsgAcceptVersion) -> bytes:
@@ -405,7 +404,7 @@ def encode_accept_version(accept: MsgAcceptVersion) -> bytes:
     """
     ver_data = _encode_version_data(accept.version_data)
     msg = [_MSG_ACCEPT_VERSION, accept.version_number, ver_data]
-    return cbor2.dumps(msg)
+    return legacy_cbor.dumps(msg)
 
 
 def encode_refuse(refuse: MsgRefuse) -> bytes:
@@ -423,7 +422,7 @@ def encode_refuse(refuse: MsgRefuse) -> bytes:
     else:
         raise ValueError(f"Unknown refuse reason: {reason!r}")
     msg = [_MSG_REFUSE, reason_term]
-    return cbor2.dumps(msg)
+    return legacy_cbor.dumps(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -489,9 +488,13 @@ def decode_handshake_response(cbor_bytes: bytes) -> HandshakeResponse:
     Raises:
         ValueError: If the message tag is unrecognised or structure is invalid.
     """
-    decoded = cbor2.loads(cbor_bytes)
-    if not isinstance(decoded, list) or len(decoded) < 2:
-        raise ValueError(f"Expected CBOR list with >= 2 elements, got: {decoded!r}")
+    decoded = legacy_cbor.loads(cbor_bytes)
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    if type(decoded) is not list or len(decoded) < 2:
+        raise ValueError(
+            f"Expected CBOR list with >= 2 elements, got {type(decoded).__name__}: {decoded!r}"
+        )
 
     tag = decoded[0]
 

@@ -31,14 +31,13 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-import cbor2pure as cbor2
-
 from vibe.cardano.crypto.kes import (
     CARDANO_KES_DEPTH,
     KesSecretKey,
     kes_sign,
 )
 from vibe.cardano.crypto.ocert import OperationalCert
+from vibe.cardano.serialization import legacy_cbor
 
 from .leader import LeaderProof
 
@@ -168,10 +167,10 @@ def _build_block_body(
     #
     # The body hash uses hashAlonzoSegWits which hashes each part separately:
     #   hash( hash(bodies) || hash(wits) || hash(auxdata) || hash(isvalid) )
-    bodies_cbor = cbor2.dumps(selected_txs)  # CBOR array of tx bodies
-    wits_cbor = cbor2.dumps([])  # CBOR array of witness sets
-    auxdata_cbor = cbor2.dumps({})  # CBOR map of auxiliary data
-    isvalid_cbor = cbor2.dumps([])  # CBOR array of invalid tx indices
+    bodies_cbor = legacy_cbor.dumps(selected_txs)  # CBOR array of tx bodies
+    wits_cbor = legacy_cbor.dumps([])  # CBOR array of witness sets
+    auxdata_cbor = legacy_cbor.dumps({})  # CBOR map of auxiliary data
+    isvalid_cbor = legacy_cbor.dumps([])  # CBOR array of invalid tx indices
 
     # Body is the concatenation of the 4 parts (no outer array wrapper)
     body_cbor = bodies_cbor + wits_cbor + auxdata_cbor + isvalid_cbor
@@ -351,14 +350,14 @@ def forge_block(
     )
 
     # Step 4: CBOR-encode the header body (this is the KES-signed message)
-    header_body_cbor = cbor2.dumps(header_body)
+    header_body_cbor = legacy_cbor.dumps(header_body)
 
     # Step 5: KES-sign the header body
     kes_signature = kes_sign(kes_sk, kes_period, header_body_cbor)
 
     # Step 6: Assemble header = [header_body, kes_signature]
     header_array = [header_body, kes_signature]
-    header_cbor = cbor2.dumps(header_array)
+    header_cbor = legacy_cbor.dumps(header_array)
 
     # Step 7: Compute block hash = Blake2b-256(header_cbor)
     block_hash = hashlib.blake2b(header_cbor, digest_size=32).digest()
