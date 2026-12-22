@@ -168,7 +168,12 @@ returns a new id and leaves the old one valid.
 
 `stage` says where a rejection came from: `decode` (the bytes are not a
 transaction of the era; `err_text` is the `DecoderError`), `txMeasurePhase1`
-(the measure check: Conway reports an oversized transaction as `MaxTxSizeUTxO`), `applyTx` (a ledger predicate failure).
+(the measure check: Conway reports an oversized transaction as
+`MaxTxSizeUTxO`), `txMeasurePhase2` (the measure that needs the UTxO: from Conway,
+`ConwayTxRefScriptsSizeTooBig`, `Shelley/Ledger/Mempool.hs:780-786`), `applyTx` (a ledger predicate failure). As in
+the node, `apply_tx` reads only the transaction's own keys from the loaded
+snapshot (`roforkerReadTables`, `Mempool/Update.hs:239`; the in-memory
+backend's `implRead`, `V2/InMemory.hs:118-119`) and then the mempool's diffs.
 `err_text` is the `show` of the HFC `ApplyTxErr`; `era_err_text` is the
 `show` of the era's `ApplyTxError`, the text `cardano-cli transaction submit`
 prints; `err_cbor` is `encodeNodeToClient` of the `ApplyTxErr` at

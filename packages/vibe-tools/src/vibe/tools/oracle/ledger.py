@@ -147,8 +147,14 @@ class ApplyTxAnswer:
     err_cbor: bytes | None
 
     def result(self) -> ApplyTxResult:
-        """The contract's :class:`~vibe.tools.oracle.types.ApplyTxResult`."""
-        return ApplyTxResult(self.accepted, self.txid, self.err_cbor, self.err_text)
+        """The contract's :class:`~vibe.tools.oracle.types.ApplyTxResult`.
+
+        Its ``err_text`` is the one ``cardano-cli transaction submit`` gives:
+        the era's ``ApplyTxError`` (``era_err_text``), or the decoder failure
+        for ``stage == "decode"``.
+        """
+        text = self.era_err_text if self.era_err_text is not None else self.err_text
+        return ApplyTxResult(self.accepted, self.txid, self.err_cbor, text)
 
 
 def default_command(image: str = DEFAULT_IMAGE, mounts: Sequence[str] = ()) -> list[str]:

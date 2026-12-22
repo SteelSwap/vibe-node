@@ -8,7 +8,12 @@ sources produced each verdict and had to agree before anything was frozen
 (``python -m vibe.tools.oracle.apply_tx_vectors``):
 
 * a live cardano-node 11.2.4 whose tip was the snapshot slot ``S``, answering
-  ``cardano-cli conway transaction submit`` (row field ``node``);
+  ``cardano-cli conway transaction submit`` (row field ``node``). Rows with
+  ``stage == "decode"`` never reached the node: ``cardano-cli`` refuses to
+  send bytes its own ledger decoder rejects, so their ``node`` verdict is
+  cardano-cli 11.2.4's. Sent raw over N2C, the node's codec (consensus
+  Shelley/Ledger/Mempool.hs:285-290 inside ouroboros-network
+  Ouroboros/Network/Block.hs:477-486) fails the same decode;
 * the ledger oracle (infra/ledger-oracle) replaying the same thing offline:
   ``load_snapshot`` of the real snapshot in ``devnet-conway/snapshot/``,
   ``tick`` to ``S + 1`` (Ouroboros.Consensus.Mempool.Impl.Common.tickLedgerState,
@@ -57,8 +62,10 @@ VECTORS = Path(__file__).parent / "vectors" / "ledger"
 ROWS = [json.loads(x) for x in (VECTORS / "apply_tx.jsonl").read_text().splitlines() if x]
 META = json.loads((VECTORS / "apply_tx.meta.json").read_text())
 DESERIALISE = re.compile(r'DeserialiseFailure \d+ "[^"]*"')
-#: Conway's ``eraProtVerLow``: the version GenTx and ApplyTxErr are decoded at
-#: (Cardano/Ledger/Conway/Era.hs; consensus Shelley/Ledger/Mempool.hs decodeShelleyTx).
+#: Conway's ``eraProtVerLow``: the version the node decodes a GenTx at
+#: (consensus Shelley/Ledger/Mempool.hs:285-290, ``eraDecoder``) and encodes an
+#: ``ApplyTxErr`` at for LocalTxSubmission (Shelley/Node/Serialisation.hs:398-401,
+#: ``toEraCBOR``; cardano-ledger-core Cardano/Ledger/Core/Era.hs:232-233).
 CONWAY = Version(9)
 #: Conway's index in ``CardanoEras`` (Ouroboros/Consensus/Cardano/Block.hs:245-258).
 CONWAY_INDEX = 6
@@ -115,7 +122,7 @@ def test_vibe_rejects_what_haskell_cannot_decode() -> None:
     """A 63-byte vkey signature fails to decode, as in Haskell.
 
     Haskell: ``WitVKey`` decodes the signature with ``decodeSignedDSIGN``, a
-    fixed 64-byte read (cardano-ledger-core Cardano/Ledger/Keys/WitVKey.hs:104-108;
+    fixed 64-byte read (cardano-ledger-core Cardano/Ledger/Keys/WitVKey.hs:106-110;
     cardano-binary FixedSizeCodec.hs:51-52). The node never reaches the ledger.
     """
     for r in ROWS:
@@ -154,7 +161,7 @@ def test_vibe_apply_tx_error_cbor_round_trips() -> None:
     for r in ROWS:
         if not r["accepted"] and r["stage"] != "decode":
             raw = _era_local(r["err_cbor"])
-            assert ApplyTxError.from_cbor(raw, 11).to_cbor() == raw, r["n"]
+            assert ApplyTxError.from_cbor(raw, CONWAY).to_cbor() == raw, r["n"]
 
 
 def _devnet_globals() -> Globals:

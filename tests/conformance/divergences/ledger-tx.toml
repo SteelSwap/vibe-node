@@ -28,7 +28,7 @@ note = "decode_conway_tx and ConwayTx.tx_id are stubs; Haskell txIdTx hashes the
 test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_rejects_what_haskell_cannot_decode"
 finding = "LTX-3"
 owner_branch = "m7.1.10-txwits-script-integrity"
-note = "a 63-byte vkey signature must fail WitVKey's fixed 64-byte decode (WitVKey.hs:104-108, FixedSizeCodec.hs:51-52); vibe's WitVKey decoder and (m7.1.11) Conway tx decoder are stubs"
+note = "a 63-byte vkey signature must fail WitVKey's fixed 64-byte decode (WitVKey.hs:106-110, FixedSizeCodec.hs:51-52); vibe's WitVKey decoder and (m7.1.11) Conway tx decoder are stubs"
 
 [[divergence]]
 test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_apply_tx_error_cbor_round_trips"

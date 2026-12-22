@@ -230,10 +230,16 @@ def main(argv: list[str] | None = None) -> int:
             f"{len(disagree)} of {len(answers)} verdicts differ; nothing frozen", file=sys.stderr
         )
         return 1
-    freeze(run, rows, meta)
-    if meta["snapshot_roundtrip_digests"] not in (None, meta["snapshot_digests"]):
-        print("snapshot-converter round trip changed the digests", file=sys.stderr)
+    # Acceptance: digests(load_snapshot(s)) is stable across snapshot-converter
+    # (Mem -> LSM -> Mem, apply_tx_corpus.py roundtrip). Checked before
+    # anything is written; a run without the round trip is not frozen.
+    if meta["snapshot_roundtrip_digests"] != meta["snapshot_digests"]:
+        print(
+            "snapshot-converter round trip missing or changed the digests; nothing frozen",
+            file=sys.stderr,
+        )
         return 1
+    freeze(run, rows, meta)
     print(f"{len(rows)} vectors frozen ({accepted} accepted); the live node agrees on every one")
     return 0
 

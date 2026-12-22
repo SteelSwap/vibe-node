@@ -28,8 +28,9 @@
 --   'OmitLedgerEvents', at the given slot or, by default, the slot after the
 --   ledger tip ('ForgeInUnknownSlot').
 -- * @apply_tx@: the mempool's add-transaction path for one transaction
---   (@.../Mempool/Update.hs:209@ 'txMeasurePhase1', @:338-347@
---   'applyMempoolDiffs' and 'txMeasurePhase2', @Mempool/Impl/Common.hs:383-405@
+--   (@.../Mempool/Update.hs:209@ 'txMeasurePhase1', @:239@ the tx's keys
+--   read from the anchor's tables, @:338-347@ 'applyMempoolDiffs' and
+--   'txMeasurePhase2', @Mempool/Impl/Common.hs:383-405@
 --   'validateNewTransaction' = 'applyTx', then 'prependMempoolDiffs' so the
 --   next transaction sees this one's outputs). Local submission uses
 --   'Intervene' (@Mempool/Update.hs:99-131@), which is the default here.
@@ -138,11 +139,12 @@ import Ouroboros.Consensus.Ledger.Tables (
   KeysMK (..),
   LedgerTables (..),
   ValuesMK (..),
+  ltliftA2,
   CanStowLedgerTables (stowLedgerTables),
   withLedgerTables,
  )
 import Ouroboros.Consensus.Ledger.Tables.Diff (Diff (..))
-import Ouroboros.Consensus.Ledger.Tables.Utils (forgetLedgerTables, ltprj)
+import Ouroboros.Consensus.Ledger.Tables.Utils (forgetLedgerTables, ltprj, restrictValuesMK)
 import Ouroboros.Consensus.Node.ProtocolInfo (ProtocolInfo (..))
 import Ouroboros.Consensus.Node.Serialisation (encodeNodeToClient)
 import Ouroboros.Consensus.Protocol.Abstract (ChainDepState)
@@ -358,9 +360,13 @@ applyTxOp env req =
               wti = if arIntervene req then Intervene else DoNotIntervene
               -- Mempool/Update.hs:209: phase 1 on the state without values.
               phase1 = runExcept (txMeasurePhase1 cfg (forgetLedgerTables ticked) gtx)
-              -- Mempool/Update.hs:342-347: the tx's inputs, read through the
+              -- Mempool/Update.hs:239: the mempool reads only the tx's keys
+              -- from the anchor ('roforkerReadTables'; the in-memory
+              -- backend's 'implRead', V2/InMemory.hs:118-119, is
+              -- 'Map.restrictKeys'), then (:342-347) reads them through the
               -- diffs of everything applied so far.
-              withValues = applyMempoolDiffs values (getTransactionKeySets gtx) ticked
+              keys = getTransactionKeySets gtx
+              withValues = applyMempoolDiffs (ltliftA2 restrictValuesMK values keys) keys ticked
               phase2 = runExcept (txMeasurePhase2 cfg withValues gtx)
               applied = runExcept (applyTx cfg wti slot gtx withValues)
               rejected stage err =
@@ -394,9 +400,12 @@ applyTxOp env req =
                       , "state" .= sid'
                       ]
 
--- | Decode an era transaction the way the node's codecs do (at the era's
--- 'eraProtVerLow', @Shelley/Ledger/Block.hs:320-327@) and wrap it as the
--- era's 'GenTx' ('mkShelleyTx', @Shelley/Ledger/Mempool.hs:228-230@).
+-- | Decode an era transaction the way the node's codecs do: the 'FromCBOR'
+-- instance of 'GenTx' (@Shelley/Ledger/Mempool.hs:285-290@) is 'eraDecoder'
+-- (the era's 'eraProtVerLow') inside a CBOR-in-CBOR wrapper that rejects
+-- trailing bytes (ouroboros-network @Ouroboros/Network/Block.hs:477-486@);
+-- here the payload is given unwrapped. Then wrap it as the era's 'GenTx'
+-- ('mkShelleyTx', @Shelley/Ledger/Mempool.hs:228-230@).
 -- Outer 'Left': unsupported era; inner 'Left': Haskell rejects the bytes.
 decodeGenTx :: Text -> BS.ByteString -> Either Text (Either Text (CardanoGenTx StandardCrypto))
 decodeGenTx era bytes = case era of
