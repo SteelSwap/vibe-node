@@ -1,0 +1,539 @@
+"""M7.4.4c memory/crash review (VNODE-596): an independent probe of the epoch boundary.
+
+Benchmark only (not in CI). It re-measures what ``tests/benchmark/test_bench_stake_snapshots.py``
+reports, with its own clock and its own memory probe, in a Linux container with a 6 GB
+cgroup limit and no swap:
+
+* a sampler thread reads cgroup v2 ``memory.current`` and ``memory.stat`` (``anon``,
+  ``file``, ``file_dirty``, ``file_writeback``, ``active_file``, ``inactive_file``),
+  ``/proc/self/status`` (``RssAnon``, ``RssFile``, ``VmSwap``) and the WAL's size every
+  5 ms; ``memory.peak`` (the container's lifetime peak; the 6.10 kernel cannot reset it)
+  is read before and after each boundary, so a boundary that sets a new peak shows it;
+* the epoch boundary is what EPOCH does with the store (``rotate_snapshots`` +
+  ``calculatePoolDistr`` + ``freeze_drep_pulser_inputs`` inside one ``bulk_section``),
+  then the flush that records the new groups and retires the old ones;
+* ``idle`` reopens the warm run's store in a fresh container from a fresh copy of the
+  database file (``cold``: the copy's pages dropped by the container that made it;
+  ``warm``: left cached, charged to that container) and reattaches the anchor's
+  snapshots, and reports ``memory.current`` with nothing dropped by the probe.
+
+The workload (the synthetic accounts, instant stake, 3,000 pools and 1,000 DReps, and the
+blocks between boundaries) is the stake-snapshot benchmark's. The generator holds the
+whole synthetic state in RAM (6 GB at 5.2 M accounts), so it runs outside the limit
+(``--components``: a directory of ``s<N>/components.cbor`` written by
+``test_bench_stake_snapshots.py --one gen``); it is a test harness, not the node.
+
+One command (Docker required)::
+
+    python benchmarks/state_store/linux/boundary_probe.py run --out SCRATCH --components DIR
+
+Results: ``benchmarks/state_store/results/linux_boundary_probe.json`` (interpreter and
+SQLite versions only; no hardware). Containers, the volume and the image are removed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gc
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+RESULTS = HERE.parent / "results"
+LIMIT = "6g"
+CG = Path("/sys/fs/cgroup")
+STAT_KEYS = ("anon", "file", "file_dirty", "file_writeback", "active_file", "inactive_file")
+PROC_KEYS = ("RssAnon", "RssFile", "VmSwap")
+MIB = 1 << 20
+
+
+# -- the probe (inside the container) ---------------------------------------------------------
+
+
+def _cg_int(name: str) -> int | None:
+    try:
+        return int((CG / name).read_text())
+    except OSError, ValueError:
+        return None
+
+
+def snap(wal: Path | None = None) -> dict[str, float]:
+    """One reading, MiB."""
+    out: dict[str, float] = {}
+    cur = _cg_int("memory.current")
+    if cur is not None:
+        out["memory.current"] = round(cur / MIB, 1)
+    try:
+        with open(CG / "memory.stat") as f:
+            for line in f:
+                k, _, v = line.partition(" ")
+                if k in STAT_KEYS:
+                    out[k] = round(int(v) / MIB, 1)
+    except OSError:
+        pass
+    with open("/proc/self/status") as f:
+        for line in f:
+            k, _, v = line.partition(":")
+            if k in PROC_KEYS:
+                out[k] = round(int(v.split()[0]) / 1024, 1)
+    if wal is not None:
+        try:
+            out["wal"] = round(wal.stat().st_size / MIB, 1)
+        except OSError:
+            out["wal"] = 0.0
+    return out
+
+
+class Sampler:
+    """The highest value of every reading while the block runs, every 5 ms."""
+
+    def __init__(self, wal: Path) -> None:
+        self.wal = wal
+        self.peak: dict[str, float] = {}
+        self.n = 0
+        self._stop = threading.Event()
+        self._t = threading.Thread(target=self._run, daemon=True)
+
+    def _take(self) -> None:
+        for k, v in snap(self.wal).items():
+            if v > self.peak.get(k, -1.0):
+                self.peak[k] = v
+        self.n += 1
+
+    def _run(self) -> None:
+        while not self._stop.wait(0.005):
+            self._take()
+
+    def __enter__(self) -> Sampler:
+        self._take()
+        self._t.start()
+        return self
+
+    def __exit__(self, *_a: object) -> None:
+        self._stop.set()
+        self._t.join()
+        self._take()
+
+
+def _peak() -> float | None:
+    v = _cg_int("memory.peak")
+    return None if v is None else round(v / MIB, 1)
+
+
+def _resident_mib(path: Path) -> float | None:
+    sys.path.insert(0, str(REPO / "tests/benchmark"))
+    from test_bench_state_store import page_cache_mib  # type: ignore[import-not-found]
+
+    return page_cache_mib(path)
+
+
+def _drop(path: Path) -> None:
+    if not path.exists():
+        return
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    finally:
+        os.close(fd)
+
+
+def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[str, Any]:
+    sys.path.insert(0, str(REPO / "tests/benchmark"))
+    import random
+
+    import test_bench_stake_snapshots as b  # type: ignore[import-not-found]
+
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import Coin
+    from vibe.cardano.ledger.core.state.leios_committee import EMPTY_LEIOS_COMMITTEE
+    from vibe.cardano.ledger.core.state.snapshots import (
+        GoSnapShot,
+        MarkSnapShot,
+        SetSnapShot,
+        SnapShot,
+        SnapShots,
+    )
+    from vibe.cardano.ledger.core.state.stake import ActiveStake
+    from vibe.cardano.ledger.core.state_codec import calculate_pool_distr
+    from vibe.cardano.ledger.state_store import FILE_NAME, StateStore
+    from vibe.cardano.ledger.state_store.load import mapped, release_behind
+    from vibe.cardano.ledger.state_store.rows import ACCOUNTS, key_cred
+    from vibe.cardano.ledger.state_store.snapshots import (
+        freeze_drep_pulser_inputs,
+        rotate_snapshots,
+    )
+
+    d = work / f"probe-{case}"
+    shutil.rmtree(d, ignore_errors=True)
+    t0 = time.perf_counter()
+    store = StateStore.open(d)
+    src = work / "components.cbor"
+    with mapped(src) as raw, release_behind(src, raw) as rel:
+        with store.loading(fresh=True, consumed=rel.advance):
+            acc, ist, vs, ps = b._decode(raw, store)
+        store.flush([], label=b"loaded")
+    t_load = time.perf_counter() - t0
+    peak_after_load = _peak()
+    db, wal = d / FILE_NAME, d / f"{FILE_NAME}-wal"
+    rng = random.Random(4)
+    n_acc = store.count_rows(ACCOUNTS, b"")
+    stride = max(1, n_acc // b.SAMPLE_KEYS)
+    keys = [
+        key_cred(r[0])
+        for i, r in enumerate(store._db.execute(f"SELECT key FROM {ACCOUNTS.name}"))
+        if i % stride == 0
+    ]
+    pools = list(ps.ps_stake_pools)
+    empty = SnapShot(ActiveStake({}), unsafe_non_zero(Coin(1)), {})
+    ss = SnapShots(
+        MarkSnapShot(empty, 0, 0),
+        calculate_pool_distr(empty),
+        SetSnapShot(empty, calculate_pool_distr(empty), EMPTY_LEIOS_COMMITTEE),
+        GoSnapShot(empty),
+        Coin(0),
+    )
+    chain: list[tuple[Any, Any, Any, Any]] = [(acc, ist, ps, ss)]
+    del acc, ist, ps, ss
+    pulser = None
+    rows: list[dict[str, Any]] = []
+    for epoch in range(1, epochs + 1):
+        flush_ms: list[float] = []
+        for i in range(n_blocks):
+            a, s, p, sn = chain[-1]
+            chain.append((*b._block(rng, keys, pools, (a, s, p)), sn))
+            if len(chain) > b.K + b.FLUSH_EVERY:
+                j = len(chain) - 1 - b.K
+                fa, fs, fp, fsn = chain[j]
+                tf = time.perf_counter()
+                store.flush(
+                    [fa.ca_states, fs.cis_credential_stake],
+                    b._pool_sets(fp),
+                    label=f"e{epoch}b{i}".encode(),
+                    groups=b._groups(fsn) + ([pulser.group.gid] if pulser else []),
+                )
+                flush_ms.append((time.perf_counter() - tf) * 1e3)
+                del chain[:j], fa, fs, fp, fsn
+        dead_before = len(store.dead_tables())
+        a, s, p, sn = chain[-1]
+        if case == "cold":
+            store.checkpoint()
+            for f in (db, wal):
+                _drop(f)
+        else:
+            with open(db, "rb", buffering=0) as f:
+                while f.read(16 * MIB):
+                    pass
+        gc.collect()
+        time.sleep(0.2)
+        before = snap(wal)
+        before["db_resident"] = _resident_mib(db) or 0.0
+        peak0 = _peak()
+        load0 = os.getloadavg()[0]
+        with Sampler(wal) as smp:
+            t0 = time.perf_counter()
+            with store.bulk_section():
+                new = rotate_snapshots(store, sn, b._ledger_state(a, s, p), epoch)
+                t_rot = time.perf_counter() - t0
+                pulser = freeze_drep_pulser_inputs(
+                    store, a.ca_states, s.cis_credential_stake, vs.vs_dreps
+                )
+                t_pul = time.perf_counter() - t0 - t_rot
+                t_rel0 = time.perf_counter()
+            t_rel = time.perf_counter() - t_rel0
+            t_boundary = time.perf_counter() - t0
+        peak1 = _peak()
+        after = snap(wal)
+        t0 = time.perf_counter()
+        pd = calculate_pool_distr(new.ss_stake_mark.ms_snap_shot)
+        t_pd = time.perf_counter() - t0
+        chain[-1] = (a, s, p, new)
+        sn = None
+        with Sampler(wal) as fsmp:
+            t0 = time.perf_counter()
+            store.flush(
+                [a.ca_states, s.cis_credential_stake],
+                b._pool_sets(p),
+                label=f"boundary-{epoch}".encode(),
+                groups=b._groups(new) + [pulser.group.gid],
+            )
+            chain = [chain[-1]]
+            gc.collect()
+            store.flush([], label=f"boundary-{epoch}".encode())
+            t_flush = time.perf_counter() - t0
+        time.sleep(1.0)
+        settled = snap(wal)
+        rows.append(
+            {
+                "epoch": epoch,
+                "case": case,
+                "boundary_seconds": round(t_boundary, 2),
+                "rotate_seconds": round(t_rot, 2),
+                "pulser_seconds": round(t_pul, 2),
+                "release_seconds": round(t_rel, 2),
+                "pool_distr_seconds": round(t_pd, 4),
+                "boundary_flush_seconds": round(t_flush, 2),
+                "block_flush_ms_median": round(statistics.median(flush_ms), 1)
+                if flush_ms
+                else None,
+                "block_flush_ms_max": round(max(flush_ms), 1) if flush_ms else None,
+                "dead_tables_before_boundary": dead_before,
+                "dead_tables_after_flush": len(store.dead_tables()),
+                "pool_distr_pools": len(pd.un_pool_distr),
+                "before": before,
+                "boundary_peak": smp.peak,
+                "boundary_samples": smp.n,
+                "memory.peak_before": peak0,
+                "memory.peak_after": peak1,
+                "after_release": after,
+                "flush_peak": fsmp.peak,
+                "settled_1s_after_flush": settled,
+                "anon_growth_mib": round(smp.peak.get("RssAnon", 0) - before.get("RssAnon", 0), 1),
+                "loadavg_1m_start": round(load0, 2),
+                "loadavg_1m_end": round(os.getloadavg()[0], 2),
+            }
+        )
+        print(json.dumps(rows[-1]), file=sys.stderr, flush=True)
+    del chain, a, s, p, new, pd
+    gc.collect()
+    time.sleep(1.0)
+    end = snap(wal)
+    (work / f"probe-{case}-groups.json").write_text(json.dumps(store.anchor_groups()))
+    out = {
+        "phase": "boundary",
+        "case": case,
+        "accounts": n_acc,
+        "blocks_per_epoch": n_blocks,
+        "load_seconds": round(t_load, 1),
+        "memory.peak_after_load": peak_after_load,
+        "epochs": rows,
+        "end_idle_nothing_dropped": end,
+        "db_file_mib": round(db.stat().st_size / MIB, 1),
+    }
+    store.close()
+    if case == "cold":
+        shutil.rmtree(d, ignore_errors=True)
+    return out
+
+
+def phase_idle(store_dir: Path, gids_file: Path, case: str) -> dict[str, Any]:
+    """A fresh container, a fresh copy of the store file: reattach, sample, stream once."""
+    from vibe.cardano.ledger.core.state_codec import calculate_pool_distr
+    from vibe.cardano.ledger.state_store import FILE_NAME, StateStore
+    from vibe.cardano.ledger.state_store.snapshots import stored_snap_shot
+
+    gids = json.loads(gids_file.read_text())
+    db = store_dir / FILE_NAME
+    samples = [{"at": "start", **snap(), "db_resident": _resident_mib(db)}]
+    t0 = time.perf_counter()
+    store = StateStore.open(store_dir)
+    handles = [store.open_group(g) for g in gids]
+    stake = [stored_snap_shot(h) for h in handles if h.kind == "stake"]
+    distr = [calculate_pool_distr(x) for x in stake]
+    t_attach = time.perf_counter() - t0
+    gc.collect()
+    time.sleep(1.0)
+    samples.append(
+        {
+            "at": "reattached, PoolDistr in RAM (nothing dropped)",
+            **snap(),
+            "db_resident": _resident_mib(db),
+        }
+    )
+    t0 = time.perf_counter()
+    n = sum(1 for _ in stake[-1].ss_active_stake.un_active_stake.ordered_rows())
+    t_scan = time.perf_counter() - t0
+    time.sleep(1.0)
+    samples.append(
+        {"at": "after one streaming pass over go", **snap(), "db_resident": _resident_mib(db)}
+    )
+    store.close()
+    return {
+        "phase": "idle",
+        "case": case,
+        "snapshots": len(stake),
+        "pool_distr_pools": [len(x.un_pool_distr) for x in distr],
+        "reattach_seconds": round(t_attach, 3),
+        "stream_rows": n,
+        "stream_seconds": round(t_scan, 2),
+        "memory.peak": _peak(),
+        "samples": samples,
+        "loadavg_1m_end": round(os.getloadavg()[0], 2),
+    }
+
+
+def copy_store(src: Path, dst: Path, drop: bool) -> None:
+    """A fresh copy of the store directory; ``drop``: its pages leave the page cache."""
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(src, dst)
+    if drop:
+        for f in dst.iterdir():
+            _drop(f)
+
+
+# -- the driver (on the machine running Docker) -------------------------------------------------
+
+
+def _sh(*cmd: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, check=check, capture_output=True, text=True)
+
+
+def main_run(a: argparse.Namespace) -> int:
+    image, volume = f"vibe-probe-linux:{a.tag}", f"vibe-probe-{a.tag}"
+    out = Path(a.out).resolve()
+    ctx = out / "context"
+    ctx.mkdir(parents=True, exist_ok=True)
+    comps = Path(a.components).resolve()
+    repo = Path(a.repo).resolve()  # e.g. a ``git archive`` of the commit measured
+    log = open(out / "probe.log", "a")  # noqa: SIM115
+    _sh("docker", "build", "-q", "-t", image, "-f", str(HERE / "Dockerfile"), str(ctx))
+    _sh("docker", "volume", "create", volume)
+    base = ["docker", "run", "--rm", "-e", "PYTHONPYCACHEPREFIX=/tmp/pycache"]
+    mounts = ["-v", f"{volume}:/data", "-v", f"{repo}:/repo:ro"]
+    limited = [f"--memory={LIMIT}", f"--memory-swap={LIMIT}"]
+    me = "/repo/benchmarks/state_store/linux/boundary_probe.py"
+
+    def one(name: str, *args: str, extra: tuple[str, ...] = ()) -> dict[str, Any] | None:
+        cmd = [*base, "--name", name, *limited, *mounts, *extra, image, "python", me, *args]
+        t0 = time.time()
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        log.write(f"== {name} exit {p.returncode} {time.time() - t0:.0f}s\n{p.stderr[-6000:]}\n")
+        log.flush()
+        print(f"== {name}: exit {p.returncode}, {time.time() - t0:.0f} s", flush=True)
+        if p.returncode != 0:
+            return {
+                "phase": name,
+                "error": f"exit {p.returncode}",
+                "oom_killed": p.returncode == 137,
+            }
+        return json.loads(p.stdout.strip().splitlines()[-1])
+
+    env = json.loads(
+        _sh(
+            "docker",
+            "run",
+            "--rm",
+            image,
+            "python",
+            "-c",
+            "import platform, sqlite3, json; print(json.dumps({'python': platform.python_version(),"
+            " 'implementation': platform.python_implementation(), 'sqlite': sqlite3.sqlite_version}))",
+        ).stdout
+    )
+    rows: list[dict[str, Any]] = []
+    try:
+        for n in (int(x) for x in a.accounts.split(",")):
+            w = f"/data/s{n}"
+            _sh(
+                *base,
+                *mounts,
+                "-v",
+                f"{comps / f's{n}'}:/src:ro",
+                image,
+                "sh",
+                "-c",
+                f"mkdir -p {w} && cp /src/components.cbor {w}/",
+            )
+            for case in ("cold", "warm"):
+                r = one(
+                    f"vibe-probe-{n}-{case}", "boundary", w, case, str(a.blocks), str(a.epochs)
+                )
+                if r is not None:
+                    rows.append({"accounts_requested": n, **r})
+            for case in ("cold", "warm"):  # a fresh copy, made (and cached or not) elsewhere
+                _sh(
+                    *base,
+                    *mounts,
+                    image,
+                    "python",
+                    me,
+                    "copy",
+                    f"{w}/probe-warm",
+                    f"{w}/idle-{case}",
+                    "1" if case == "cold" else "0",
+                )
+                r = one(
+                    f"vibe-probe-{n}-idle-{case}",
+                    "idle",
+                    f"{w}/idle-{case}",
+                    f"{w}/probe-warm-groups.json",
+                    case,
+                )
+                if r is not None:
+                    rows.append({"accounts_requested": n, **r})
+            _sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", w, check=False)
+            (out / "probe_rows.json").write_text(json.dumps(rows, indent=1))
+        RESULTS.mkdir(parents=True, exist_ok=True)
+        (RESULTS / "linux_boundary_probe.json").write_text(
+            json.dumps(
+                {
+                    "benchmark": "M7.4.4c review: epoch boundary probe (benchmarks/state_store/linux/boundary_probe.py)",
+                    "machine": env,
+                    "measured_in": f"Linux container, {LIMIT[:-1]} GB cgroup limit (no swap), Docker volume",
+                    "units": "seconds; MiB (absolute readings)",
+                    "rows": rows,
+                },
+                indent=1,
+            )
+            + "\n"
+        )
+    finally:
+        _sh("docker", "volume", "rm", "-f", volume, check=False)
+        _sh("docker", "rmi", image, check=False)
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--out", required=True)
+    r.add_argument("--components", required=True)
+    r.add_argument("--accounts", default="1300000,2600000,5200000")
+    r.add_argument("--blocks", type=int, default=2660)
+    r.add_argument("--epochs", type=int, default=4)
+    r.add_argument("--tag", default="vnode596")
+    r.add_argument("--repo", default=str(REPO), help="source tree to mount (default: this)")
+    bnd = sub.add_parser("boundary")
+    bnd.add_argument("work")
+    bnd.add_argument("case", choices=("cold", "warm"))
+    bnd.add_argument("blocks", type=int)
+    bnd.add_argument("epochs", type=int)
+    idle = sub.add_parser("idle")
+    idle.add_argument("store")
+    idle.add_argument("groups")
+    idle.add_argument("case")
+    cp = sub.add_parser("copy")
+    cp.add_argument("src")
+    cp.add_argument("dst")
+    cp.add_argument("drop")
+    a = ap.parse_args()
+    if a.cmd == "run":
+        return main_run(a)
+    if a.cmd == "boundary":
+        row = phase_boundary(Path(a.work), a.case, a.blocks, a.epochs)
+    elif a.cmd == "idle":
+        row = phase_idle(Path(a.store), Path(a.groups), a.case)
+    else:
+        copy_store(Path(a.src), Path(a.dst), a.drop == "1")
+        return 0
+    for f in ("memory.max", "memory.swap.max"):
+        try:
+            row[f"cgroup.{f}"] = (CG / f).read_text().strip()
+        except OSError:
+            pass
+    print(json.dumps(row))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
