@@ -244,6 +244,12 @@ _CHILD = textwrap.dedent(
         after(sn, "_write_pools", 1)
     elif mode == "pulser":  # inside the pulser copy's transaction, two tables copied
         after(sn, "_copy_map", 2)
+    elif mode == "pulser-accounts":  # the narrow accounts copy done, nothing committed
+        after(sn, "_copy_map", 1)
+    elif mode == "pool-ids":  # the mark's pool ids assigned, its active rows not yet
+        after(st.StateStore, "assign_pool_ids", 1)
+    elif mode == "pool-ids-pulser":  # the pulser's pool ids assigned (the third rotation's
+        after(st.StateStore, "assign_pool_ids", 4)  # are 1-3), its copy not yet
     elif mode == "release":  # between the WAL checkpoint and the page-cache drop
         after(st, "_drop_cached", 1, before=True)
     ls = nes.nes_es.es_l_state
@@ -277,6 +283,9 @@ _MODES = {  # mode -> the anchor that must survive
     "sums": "v0",
     "pools": "v0",
     "pulser": "v0",
+    "pulser-accounts": "v0",
+    "pool-ids": "v0",
+    "pool-ids-pulser": "v0",
     "release": "v0",
     "reap": "v0",
     "reap-later": "v1",
@@ -522,3 +531,44 @@ def test_a_reader_across_the_release_neither_blocks_it_nor_keeps_its_pages(
         assert len(drops) > n_drops  # and dropped the pages the late checkpoint wrote
         store.flush([], label=b"again")
         assert len(drops) == n_drops + 1  # once
+
+
+# -- the boundary's page drop is a store-internal switch (follow-up 2) -----------------------
+
+
+@pytest.mark.parametrize("release", [True, False])
+def test_the_bulk_page_drop_is_a_constructor_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, release: bool
+) -> None:
+    """``release_bulk_pages`` (default on): a bulk build drops the file's cached pages once.
+
+    Off, the build's WAL is still checkpointed into the file and truncated; only the page
+    drop is skipped. The two are measured against each other in
+    ``benchmarks/state_store/linux/boundary_probe.py``.
+    """
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
+    from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
+
+    rng = random.Random(9)
+    active = {
+        KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
+            unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(rng.randbytes(28))
+        )
+        for _ in range(5_000)
+    }
+    drops: list[Path] = []
+    monkeypatch.setattr(store_mod, "_drop_cached", drops.append)
+    kw = {} if release else {"release_bulk_pages": False}
+    with StateStore.open(tmp_path, **kw) as store:
+        wal = Path(f"{store.path}-wal")
+        with store.bulk_section():
+            _materialize_snap_shot(store, active, {})
+            _materialize_snap_shot(store, active, {})
+        assert wal.stat().st_size == 0  # checkpointed and truncated either way
+        assert drops == ([store.path] if release else [])
+        store.flush([], label=b"after")
+        assert drops == ([store.path] if release else [])

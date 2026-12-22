@@ -65,6 +65,7 @@ from vibe.cardano.ledger.state_store import StateStore
 from vibe.cardano.ledger.state_store.ledger import flush_ledger_state
 from vibe.cardano.ledger.state_store.rows import cred_key
 from vibe.cardano.ledger.state_store.snapshots import (
+    DRepPulserAccount,
     FrozenMap,
     StoredPulserGovState,
     active_stake_split_at,
@@ -337,7 +338,7 @@ def test_drep_pulser_copies_keep_the_boundary_values(tmp_path: Path) -> None:
                 j = len(w.sys) - 1 - K
                 flush_ledger_state(store, w.sys[j], f"s{step}".encode())
                 del w.sys[:j], w.ref[:j]
-        assert dict(frozen.dp_accounts) == want[0]
+        assert dict(frozen.dp_accounts) == _pulser_view(want[0])
         assert dict(frozen.dp_instant_stake) == want[1]
         assert _dreps_bytes(frozen.dp_drep_state) == want[2]
         assert [k for k, _v in frozen.dp_accounts.ordered_items()] == sorted(want[0], key=cred_ord)
@@ -350,6 +351,171 @@ def _dreps_bytes(m: Any) -> bytes:
     e = Enc(9)
     e.map_(m, enc_credential, enc_drep_state, key=cred_ord)
     return e.result()
+
+
+def _pulser_view(accounts: Any) -> dict[Any, DRepPulserAccount]:
+    """What the DRep pulser reads of each account (``computeDRepDistr``, DRepPulser.hs:200-242)."""
+    return {
+        c: DRepPulserAccount(s.balance, s.stake_pool_delegation, s.drep_delegation)
+        for c, s in accounts.items()
+    }
+
+
+# -- pool ids and the narrow pulser copy (follow-up 2, decided 2026-12-22) ----------------
+
+
+def _pool_types(store: StateStore, table: str) -> dict[str, int]:
+    q = f"SELECT typeof(pool), count(*) FROM {table} GROUP BY 1"
+    return {t: int(n) for t, n in store._db.execute(q)}
+
+
+@_needs_devnet
+def test_snapshot_tables_store_registered_pools_as_small_ids(tmp_path: Path) -> None:
+    """The mark's ``active`` and the pulser's ``accounts`` hold a pool id, not 28 bytes.
+
+    Registered pools (and the pools the version's diffs name) get an id in the store-wide
+    ``pool_ids`` dictionary; an anchor row naming a pool the dictionary lacks keeps the
+    hash (here: delegations to unregistered pools flushed before the boundary). The
+    snapshot's CBOR and ``PoolDistr`` stay the in-memory reference's.
+    """
+    rng = random.Random(21)
+    raw = _devnet_state()
+    store = StateStore.open(tmp_path)
+    w = _World(
+        store,
+        [nes_codec.decode_new_epoch_state(raw, CONWAY, store)],
+        [nes_codec.decode_new_epoch_state(raw, CONWAY)],
+    )
+    unregistered = [rng.randbytes(28) for _ in range(40)]
+    try:
+        for step in range(40):  # unregistered pools reach the anchor through flushes
+            _block(w, rng, unregistered)
+            if len(w.sys) > K + 1:
+                j = len(w.sys) - 1 - K
+                flush_ledger_state(store, w.sys[j], f"s{step}".encode())
+                del w.sys[:j], w.ref[:j]
+        _boundary(w, 101)
+        _check_snapshots(w, len(w.sys) - 1)
+        mark = w.sys[-1].nes_es.es_snapshots.ss_stake_mark.ms_snap_shot
+        active = mark.ss_active_stake.un_active_stake.group.tables["active"]
+        types = _pool_types(store, active)
+        assert types.get("integer", 0) > 0 and types.get("blob", 0) > 0, types
+        registered = {bytes(p) for p in _parts(w.ref[-1])[2].ps_stake_pools}
+        named = dict(store._db.execute("SELECT id, pool FROM pool_ids"))
+        assert registered <= set(named.values())
+        # every hash left in a row is a pool the dictionary does not hold
+        blobs = {
+            p
+            for (p,) in store._db.execute(f"SELECT pool FROM {active} WHERE typeof(pool) = 'blob'")
+        }
+        assert not blobs & set(named.values())
+        assert all(len(p) == 28 for p in blobs)
+        acc, ist, _ps, vs = _parts(w.sys[-1])
+        pulser = freeze_drep_pulser_inputs(
+            store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps
+        )
+        assert _pool_types(store, pulser.group.tables["accounts"]).get("integer", 0) > 0
+        assert dict(pulser.dp_accounts) == _pulser_view(_parts(w.ref[-1])[0].ca_states)
+    finally:
+        store.close()
+
+
+@_needs_devnet
+def test_drep_pulser_accounts_copy_only_what_the_pulser_reads(tmp_path: Path) -> None:
+    """``dpAccounts`` keeps balance, pool and DRep delegation; the deposit is never read.
+
+    ``computeDRepDistr`` reads ``balanceAccountStateL``, ``stakePoolDelegationAccountStateL``
+    and ``dRepDelegationAccountStateL`` (DRepPulser.hs:200-242), ``defaultStakePoolVote``
+    the DRep delegation (Governance.hs:564-581), ``done``/``pulseM`` the size and key order
+    (DRepPulser.hs:293-300); a pulser is never encoded (``DRPulsing`` encodes as
+    ``DRComplete`` of ``finishDRepPulser``, DRepPulser.hs:468-472).
+    """
+    raw = _devnet_state()
+    with StateStore.open(tmp_path) as store:
+        nes = nes_codec.decode_new_epoch_state(raw, CONWAY, store)
+        ref = nes_codec.decode_new_epoch_state(raw, CONWAY)
+        acc, ist, _ps, vs = _parts(nes)
+        pulser = freeze_drep_pulser_inputs(
+            store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps
+        )
+        cols = [
+            r[1]
+            for r in store._db.execute(f"PRAGMA table_info({pulser.group.tables['accounts']})")
+        ]
+        assert cols == ["key", "balance", "pool", "drep"]
+        racc, rist, _rps, rvs = _parts(ref)
+        assert dict(pulser.dp_accounts) == _pulser_view(racc.ca_states)
+        assert dict(pulser.dp_instant_stake) == dict(rist.cis_credential_stake)
+        assert _dreps_bytes(pulser.dp_drep_state) == _dreps_bytes(rvs.vs_dreps)
+        assert len(pulser.dp_accounts) == len(racc.ca_states)
+
+
+def _delegate(w: _World, pool: bytes) -> None:
+    """A new version on both chains: one new account, 5 ADA, delegated to ``pool``."""
+    from vibe.cardano.ledger.eras.conway.state.account import ConwayAccountState
+
+    from .test_state_store import _with_parts
+
+    cred = KeyHashObj(KeyHash(hashlib.sha256(pool).digest()[:28]))
+    st_ = ConwayAccountState(CompactCoin(5_000_000), CompactCoin(2_000_000), KeyHash(pool), None)
+    for chain in (w.sys, w.ref):
+        acc, ist, ps, vs = _parts(chain[-1])
+        chain.append(_with_parts(chain[-1], acc.with_delta({cred: st_}), ist, ps, vs))
+
+
+@_needs_devnet
+def test_pool_ids_survive_a_rolled_back_build_and_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An id assigned in a build that rolls back is never read back as that pool.
+
+    The failed build gives pool ``x`` an id; the rollback discards it, the version is
+    rolled back, and the next build gives the same id to pool ``y``. The snapshot built
+    then decodes ``y``; after a restart the anchor's snapshots decode as before.
+    """
+    from vibe.cardano.ledger.state_store import snapshots as sn
+
+    raw = _devnet_state()
+    store = StateStore.open(tmp_path)
+    w = _World(
+        store,
+        [nes_codec.decode_new_epoch_state(raw, CONWAY, store)],
+        [nes_codec.decode_new_epoch_state(raw, CONWAY)],
+    )
+    x, y = b"\x11" * 28, b"\x22" * 28
+    try:
+        _delegate(w, x)
+        real = sn._total_active_stake
+
+        def boom(*_a: Any, **_k: Any) -> Any:
+            raise RuntimeError("injected")
+
+        monkeypatch.setattr(sn, "_total_active_stake", boom)
+        s = w.sys[-1]
+        with pytest.raises(RuntimeError, match="injected"):
+            rotate_snapshots(store, s.nes_es.es_snapshots, s.nes_es.es_l_state, 101)
+        monkeypatch.setattr(sn, "_total_active_stake", real)
+        del w.sys[-1], w.ref[-1], s  # the version naming x is rolled back
+        assert x not in {p for (p,) in store._db.execute("SELECT pool FROM pool_ids")}
+        _delegate(w, y)
+        _boundary(w, 101)
+        _check_snapshots(w, len(w.sys) - 1)
+        mark = w.sys[-1].nes_es.es_snapshots.ss_stake_mark.ms_snap_shot
+        ys = [
+            v
+            for v in mark.ss_active_stake.un_active_stake.values()
+            if bytes(v.swd_delegation) == y
+        ]
+        assert len(ys) == 1
+        flush_ledger_state(store, w.sys[-1], b"v1")
+        want = [_enc_snap(v) for v in _three(w.sys[-1].nes_es.es_snapshots)]
+        gids = ledger_state_groups(w.sys[-1])[:3]
+    finally:
+        store.close()
+    del w
+    gc.collect()
+    with StateStore.open(tmp_path) as store:
+        assert [_enc_snap(stored_snap_shot(store.open_group(g))) for g in gids] == want
 
 
 # -- crash safety --------------------------------------------------------------------------
