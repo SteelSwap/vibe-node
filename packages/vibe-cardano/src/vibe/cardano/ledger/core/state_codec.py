@@ -534,7 +534,13 @@ def enc_relay(e: Enc, r: StakePoolRelay) -> None:
 
 
 def dec_stake_pool_state(d: D, ix: Interns) -> StakePoolState:
-    """``DecShareCBOR StakePoolState``: an 11-field record (StakePool.hs:250-266)."""
+    """``DecShareCBOR StakePoolState``: an 11-field record (StakePool.hs:250-266).
+
+    Every field but the delegators is a plain ``decCBOR``, so ``spsMetadata`` is the
+    default ``StrictMaybe`` form ``[]`` / ``[metadata]`` (``decodeStrictMaybe``,
+    vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:464-465),
+    not the ``null`` form ``StakePoolParams`` uses (StakePool.hs:746).
+    """
 
     def body(d: D) -> StakePoolState:
         return StakePoolState(
@@ -546,7 +552,7 @@ def dec_stake_pool_state(d: D, ix: Interns) -> StakePoolState:
             sps_account_id=dec_account_id(d, ix),
             sps_owners=decode_set(d, lambda d: dec_key_hash(d)),
             sps_relays=tuple(decode_seq(d, dec_relay)),
-            sps_metadata=decode_null_strict_maybe(d, dec_pool_metadata),
+            sps_metadata=decode_strict_maybe(d, dec_pool_metadata),
             sps_deposit=dec_compact_coin(d),
             sps_delegators=decode_set(d, lambda d: dec_credential(d, ix), key=cred_ord),
         )
@@ -555,7 +561,10 @@ def dec_stake_pool_state(d: D, ix: Interns) -> StakePoolState:
 
 
 def enc_stake_pool_state(e: Enc, s: StakePoolState) -> None:
-    """``EncCBOR StakePoolState`` (StakePool.hs:220-233)."""
+    """``EncCBOR StakePoolState`` (StakePool.hs:220-233): ``Rec`` of ``To`` fields.
+
+    ``To (spsMetadata sps)`` is ``encodeStrictMaybe`` (EncCBOR.hs:315-316): ``[]`` / ``[x]``.
+    """
     e.list_len(11)
     e.bytes_(s.sps_vrf)
     e.strict_maybe(s.sps_bls_key, enc_bls_key_state)
@@ -565,7 +574,7 @@ def enc_stake_pool_state(e: Enc, s: StakePoolState) -> None:
     enc_account_id(e, s.sps_account_id)
     e.set_(s.sps_owners, enc_bytes)
     e.seq(s.sps_relays, enc_relay)
-    e.null_maybe(s.sps_metadata, enc_pool_metadata)
+    e.strict_maybe(s.sps_metadata, enc_pool_metadata)
     enc_compact_coin(e, s.sps_deposit)
     e.set_(s.sps_delegators, enc_credential, key=cred_ord)
 

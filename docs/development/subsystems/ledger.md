@@ -138,8 +138,16 @@ decodes and re-encodes, byte for byte, the consensus disk goldens
 `shelley/disk/LedgerState`, and the cardano-ledger-api query goldens
 `queryChainAccountState`, `queryAccountsDeposits`, `queryPoolState`,
 `queryPoolParameters`, `queryStakeSnapshots`, `queryDRepState` and
-`queryStakePoolDelegsAndRewards`. The golden's output is rebuilt with `mk_tx_out` from
-the Haskell example's address and value and matches the Haskell MemPack bytes.
+`queryStakePoolDelegsAndRewards`, and cardano-ledger-binary's `LeiosCommitteePV12`/`PV13`.
+The golden's output is rebuilt with `mk_tx_out` from the Haskell example's address and
+value and matches the Haskell MemPack bytes (at the Shelley era too, where an ada-only
+base-address output stays `TxOutCompact`).
+
+The MemPack `TxOut` codec and `mk_tx_out` were also checked against every entry of a
+preview LedgerDB `tables` file written by a Haskell node (2,811,789 outputs, all six
+constructors, inline datums, native and Plutus V1-V3 reference scripts): each one
+unpacks and re-packs to the same bytes and is rebuilt byte for byte by `mk_tx_out`.
+One vector per shape is frozen in `packages/vibe-cardano/tests/ledger/golden/tx_out_mempack_preview.json`.
 `test_instant_stake.py` transcribes Haskell's `InstantStakeIncludesRewards` property.
 
 ### Persistent maps (decision R3)

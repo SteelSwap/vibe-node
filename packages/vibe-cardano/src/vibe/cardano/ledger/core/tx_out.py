@@ -258,7 +258,7 @@ def _validate_timelock(raw: bytes, version: int) -> None:
         decode_record_sum,
         decode_seq,
     )
-    from vibe.cardano.binary.decoding import Decoder
+    from vibe.cardano.binary.decoding import Decoder, DecoderError
 
     def timelock(d: Decoder) -> None:
         def body(d: Decoder, tag: int) -> tuple[int, None]:
@@ -282,7 +282,7 @@ def _validate_timelock(raw: bytes, version: int) -> None:
 
     try:
         decode_full(version, "Timelock", timelock, raw)
-    except ValueError as e:
+    except (DecoderError, ValueError) as e:  # decodeMemoBytes' failure is unpack's failure
         raise MemPackError(f"Timelock: {e}") from e
 
 
@@ -527,19 +527,37 @@ def mk_tx_out(
     multi_asset: Mapping[bytes, Mapping[bytes, int]] | None = None,
     datum: object = NO_DATUM,
     script: NativeScript | PlutusScript | None = None,
+    era: TxOutEra = TxOutEra.CONWAY,
 ) -> CompactTxOut:
-    """``mkTxOut``: pick the compact constructor Haskell picks.
+    """``mkTxOut``: pick the compact constructor Haskell picks for ``era``.
 
     ``addr`` is the serialized address (the wire ``CompactAddr``); ``multi_asset``
     maps policy id to asset name to quantity (zero quantities already removed, as
-    ``MultiAsset`` normalizes them). An ada-only output to a Shelley base address
-    (types 0 to 3) with no datum or only a datum hash, and no script, becomes
+    ``MultiAsset`` normalizes them). From Alonzo, an ada-only output to a Shelley base
+    address (types 0 to 3) with no datum or only a datum hash, and no script, becomes
     ``TxOut_AddrHash28_AdaOnly`` / ``..._DataHash32``; anything else keeps its
-    address bytes (Babbage/TxOut.hs:436-472).
+    address bytes (Babbage/TxOut.hs:436-472, the ``AlonzoTxOut`` pattern
+    vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxOut.hs:315-333).
+    Shelley to Mary have the single constructor ``TxOutCompact`` (tag 0) whatever the
+    address (the ``ShelleyTxOut`` pattern,
+    vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxOut.hs:139-145).
+    A field the era's ``TxOut`` cannot hold raises ``ValueError``.
     """
     if not 0 <= coin < 2**64:
         raise ValueError(f"coin {coin} is outside Word64")
     ma = {pid: dict(assets) for pid, assets in (multi_asset or {}).items() if assets}
+    if era < TxOutEra.ALONZO:
+        if script is not None or not isinstance(datum, _NoDatum):
+            raise ValueError(f"a {era.name} TxOut has no datum or reference script")
+        if ma and era < TxOutEra.MARY:
+            raise ValueError(f"a {era.name} TxOut holds only ada")
+        p = Packer()
+        p.tag(0)
+        p.short_bytes(addr)
+        _pack_value(p, coin, ma)  # CompactForm Coin and ada-only CompactValue share bytes
+        return CompactTxOut(p.result())
+    if era < TxOutEra.BABBAGE and (script is not None or isinstance(datum, InlineDatum)):
+        raise ValueError("an Alonzo TxOut has no inline datum or reference script")
     header = addr[0] if addr else 0xFF
     is_base = len(addr) == 1 + 2 * _HASH28 and header >> 4 <= 3 and header & 0x0F <= 1
     p = Packer()

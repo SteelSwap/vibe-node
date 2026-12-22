@@ -10,6 +10,10 @@ label = "Consensus and ledger-api goldens round-trip (NewEpochState, query resul
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py"
 
 [[evidence]]
+label = "Haskell-written MemPack TxOuts from a preview LedgerDB tables file (one vector per shape; all 2,811,789 entries checked)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/tx_out_mempack_preview.json"
+
+[[evidence]]
 label = "Haskell InstantStakeIncludesRewards property, transcribed"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_instant_stake.py"
 

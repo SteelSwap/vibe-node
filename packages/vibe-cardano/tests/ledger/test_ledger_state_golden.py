@@ -21,22 +21,38 @@ m7.3.14's: these tests step over it structurally and splice the re-encoded state
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, decode_list
+from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.core._encoder import Enc
-from vibe.cardano.ledger.core.credential import KeyHashObj
-from vibe.cardano.ledger.core.state_codec import dec_chain_account_state, enc_chain_account_state
+from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+from vibe.cardano.ledger.core.state_codec import (
+    Interns,
+    dec_chain_account_state,
+    dec_leios_committee,
+    dec_stake_pool_state,
+    enc_chain_account_state,
+    enc_leios_committee,
+    enc_stake_pool_state,
+)
 from vibe.cardano.ledger.core.tx_out import (
+    NO_DATUM,
     CompactTxOut,
+    DatumHash,
+    InlineDatum,
     MemPackError,
+    NativeScript,
+    PlutusScript,
     TxOutEra,
     mk_tx_out,
     pack_tx_in,
+    unpack_tx_in,
 )
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.eras.shelley.ledger_state import (
@@ -49,6 +65,8 @@ pytestmark = pytest.mark.golden
 REPO = Path(__file__).resolve().parents[4]
 CONSENSUS = REPO / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden"
 QUERIES = REPO / "vendor/cardano-ledger/libs/cardano-ledger-api/golden/conway/cbor"
+BINARY = REPO / "vendor/cardano-ledger/libs/cardano-ledger-binary/golden"
+PREVIEW_TX_OUTS = Path(__file__).parent / "golden/tx_out_mempack_preview.json"
 
 if not CONSENSUS.is_dir() or not QUERIES.is_dir():
     pytest.skip("vendor submodules not checked out", allow_module_level=True)
@@ -177,20 +195,156 @@ def test_tx_out_mem_pack() -> None:
     )
 
 
+def test_shelley_tx_out_mem_pack() -> None:
+    """Shelley to Mary have only ``TxOutCompact`` (Shelley/TxOut.hs:139-145).
+
+    The Shelley golden's output goes to a base address with an ada-only value, which
+    from Alonzo on would be ``TxOut_AddrHash28_AdaOnly``; ``mk_tx_out`` at the Shelley
+    era must keep tag 0 and ``CompactForm Coin``, as the Haskell bytes do.
+    """
+    data = (CONSENSUS / "cardano/disk/LedgerState_Shelley").read_bytes()
+    s, e = _nes_in_hfc(data)
+    nes = nes_codec.decode_new_epoch_state(data[s:e], nes_codec.SHELLEY)
+    [out] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
+    built = mk_tx_out(out.compact_addr(), out.coin(), era=TxOutEra.SHELLEY)
+    assert built.mempack() == out.mempack()
+    assert mk_tx_out(out.compact_addr(), out.coin()).tag == 2  # the Conway form differs
+
+
+def _preview_vectors() -> list[dict]:  # type: ignore[type-arg]
+    return json.loads(PREVIEW_TX_OUTS.read_text())["vectors"]
+
+
+def test_tx_out_mem_pack_preview() -> None:
+    """Haskell-written MemPack ``TxIn``/``TxOut`` bytes from a preview LedgerDB tables file.
+
+    One vector per constructor and address/datum/script shape (``golden/``'s ``source``
+    says where they come from). Each output unpacks and re-packs to the same bytes, and
+    ``mk_tx_out`` rebuilds it from its ``viewTxOut`` fields byte for byte: the
+    ``AddrHash28`` encodings, the multi-asset rep of ``to`` (Mary/Value.hs:613-741) and
+    the constructor choice of ``mkTxOut`` (Babbage/TxOut.hs:436-472).
+    """
+    for v in _preview_vectors():
+        tx_in, raw = bytes.fromhex(v["tx_in"]), bytes.fromhex(v["tx_out"])
+        assert pack_tx_in(unpack_tx_in(tx_in)) == tx_in, v["case"]
+        out = CompactTxOut.from_mempack(raw, TxOutEra.CONWAY)
+        assert out.mempack() == raw, v["case"]
+        addr = bytes.fromhex(v["address"])
+        assert (out.compact_addr(), out.coin()) == (addr, v["coin"]), v["case"]
+        d = v["datum"]
+        datum = (
+            NO_DATUM
+            if d is None
+            else DatumHash(bytes.fromhex(d["hash"]))
+            if "hash" in d
+            else InlineDatum(bytes.fromhex(d["inline"]))
+        )
+        sc = v["script"]
+        script = (
+            None
+            if sc is None
+            else NativeScript(bytes.fromhex(sc["native"]))
+            if "native" in sc
+            else PlutusScript(sc["plutus"], bytes.fromhex(sc["bytes"]))
+        )
+        ma = {
+            bytes.fromhex(pid): {bytes.fromhex(n): q for n, q in assets.items()}
+            for pid, assets in v["multi_asset"].items()
+        }
+        assert mk_tx_out(addr, v["coin"], ma, datum, script).mempack() == raw, v["case"]
+        # StakeRefBase only (Conway/State/Stake.hs:99-117): header types 0-3, bit 5 = script.
+        expected = None
+        if addr[0] >> 4 <= 3:
+            h = addr[29:]
+            expected = ScriptHashObj(h) if addr[0] & 0x20 else KeyHashObj(h)  # type: ignore[arg-type]
+        assert out.staking_credential() == expected, v["case"]
+
+
+def test_leios_committee_golden() -> None:
+    """``LeiosCommittee``: the list of ``[weight, [] / [vkey]]`` seats, as ``SetSnapShot`` stores it.
+
+    cardano-ledger-binary's ``LeiosCommitteePV12``/``PV13`` goldens
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/test/Test/Cardano/Ledger/Binary/GoldenSpec.hs:40-60;
+    codecs EncCBOR.hs:487-496, DecCBOR.hs:739-746).
+    """
+    for version in (12, 13):
+        data = (BINARY / f"LeiosCommitteePV{version}.cbor").read_bytes()
+        committee = decode_full(version, "LeiosCommittee", dec_leios_committee, data)
+        e = Enc(version)
+        enc_leios_committee(e, committee)
+        assert e.result() == data
+        assert [s.seat_vkey is None for s in committee.leios_committee_seats] == [True, False]
+
+
+def test_stake_pool_state_metadata_is_strict_maybe() -> None:
+    """``StakePoolState``'s metadata is a plain ``StrictMaybe``: ``[]`` / ``[metadata]``.
+
+    ``EncCBOR``/``DecCBOR StakePoolState`` write every field with ``To``/``From``
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/StakePool.hs:220-266),
+    so ``spsMetadata`` goes through ``encodeStrictMaybe``/``decodeStrictMaybe``
+    (cardano-ledger-binary EncCBOR.hs:315-316, DecCBOR.hs:464-465), unlike
+    ``StakePoolParams``' ``null`` form (StakePool.hs:722, 746). No Haskell golden holds
+    a non-empty ``PState``, so the record is assembled from the Haskell
+    ``queryPoolParameters`` golden's field bytes in the instance's order.
+    """
+    data = (QUERIES / "queryPoolParameters.cbor").read_bytes()
+    d = VersionedDecoder(data, 9)
+    assert d.decode_list_len() == 2
+    d.decode_term()  # the empty first example
+    d.decode_map_len()
+    d.decode_term()  # pool id key
+    assert d.decode_list_len() == 9
+    fields = []
+    for _ in range(9):
+        s0 = d.offset()
+        d.decode_term()
+        fields.append(data[s0 : d.offset()])
+    _pid, vrf, pledge, cost, margin, account, owners, relays, metadata = fields
+    assert metadata[0] == 0x82  # SJust in the params' null form is the bare record
+    assert account[:2] == b"\x58\x1d"  # header byte, then the staking hash
+    script = account[2] & 0x10
+    account_id = b"\x82" + (b"\x01" if script else b"\x00") + b"\x58\x1c" + account[3:]
+    head = b"\x8b" + vrf + b"\x80" + pledge + cost + margin + account_id + owners + relays
+    tail = b"\x00" + b"\xd9\x01\x02\x80"  # deposit 0, no delegators (tag 258 from v9)
+    for md in (b"\x81" + metadata, b"\x80"):
+        raw = head + md + tail
+        sps = decode_full(9, "StakePoolState", lambda d: dec_stake_pool_state(d, Interns()), raw)
+        e = Enc(9)
+        enc_stake_pool_state(e, sps)
+        assert e.result() == raw
+    # The params' forms (bare record, ``null``) are not a ``StrictMaybe``.
+    for md in (metadata, b"\xf6"):
+        with pytest.raises(DecoderErrorDeserialiseFailure):
+            decode_full(
+                9, "StakePoolState", lambda d: dec_stake_pool_state(d, Interns()), head + md + tail
+            )
+
+
 def test_tx_out_mem_pack_rejections() -> None:
     """``unpack`` failures: unknown tag, leftover bytes, short buffer (MemPack.hs:1477-1500).
 
     ``ShelleyTxOut`` has only tag 0 (Shelley/TxOut.hs:65-78); ``BabbageTxOut`` 0 to 5
-    (Babbage/TxOut.hs:163-218).
+    (Babbage/TxOut.hs:163-218). A ``VarLen Word64`` takes at most 10 bytes and the first
+    of 10 may carry only one value bit (``unpack7BitVarLenLast 0b_1111_1110``,
+    MemPack.hs:1566-1576, 1636-1648). A native reference script is decoded when
+    unpacked (``unpackMemoBytesM``, Allegra/Scripts.hs:277-280) and ``TimelockRaw`` has
+    no tag 6 (Allegra/Scripts.hs:246-259).
     """
     _, nes = _conway_nes()
     [out] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
     good = out.mempack()
+    assert good[59:61] == b"\x01\x64"  # CompactValueMultiAsset, ada 100 as one VarLen byte
+    native = bytes.fromhex(
+        next(v for v in _preview_vectors() if v["case"] == "t5-addr7-datum0-script0")["tx_out"]
+    )
     for bad, era in [
         (good + b"\x00", TxOutEra.CONWAY),
         (good[:-1], TxOutEra.CONWAY),
         (b"\x06" + good[1:], TxOutEra.CONWAY),
         (b"\x01" + good[1:], TxOutEra.SHELLEY),
+        (good[:60] + b"\x82" + b"\x80" * 8 + b"\x00" + good[61:], TxOutEra.CONWAY),
+        (good[:60] + b"\x80" * 10 + b"\x64" + good[61:], TxOutEra.CONWAY),
+        (native.replace(b"\x82\x02\x82\x82\x04", b"\x82\x02\x82\x82\x06"), TxOutEra.CONWAY),
     ]:
         with pytest.raises(MemPackError):
             CompactTxOut.from_mempack(bad, era)
