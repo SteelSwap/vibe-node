@@ -14,7 +14,9 @@ skipped without the image (failing under ``--require-oracles``).
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Iterator
+from types import SimpleNamespace
 
 import pytest
 
@@ -111,7 +113,11 @@ def test_client_runs_the_checked_id_not_the_tag(monkeypatch: pytest.MonkeyPatch)
         def __init__(self, command, **_kw) -> None:
             started.append(list(command))
 
-    monkeypatch.setattr("vibe.tools.oracle.ledger.subprocess.Popen", _Proc)
+    # Replace the module's ``subprocess`` name only: patching ``subprocess.Popen``
+    # itself would reach every thread of the test process.
+    monkeypatch.setattr(
+        "vibe.tools.oracle.ledger.subprocess", SimpleNamespace(Popen=_Proc, PIPE=subprocess.PIPE)
+    )
     o = SubprocessLedgerOracle(image="some/tag:latest", mounts=["/x"])
     assert o.image_id == pinned
     assert started == [["docker", "run", "--rm", "-i", "--network", "none", "-v",
