@@ -543,19 +543,41 @@ if slot - tip_val.slot > 10:
 
 **Status:** kept by decision (C1, 2026-12-22).
 
-## Kernel — cancelling a linked thread injects an asynchronous exception
+## Kernel — cancelling a thread waits at most 1 s
 
-**Spec reference:** none. Haskell: resource-registry 0.4.0.0 (`cancelThread = uninterruptibleCancel`, masked `closeRegistry` and allocation, `linkTo` rethrowing `ExceptionInLinkedThread` once); io-classes `AsyncCancelled`.
+**Spec reference:** none (runtime supervision is not in the formal specs). Haskell: `Control.ResourceRegistry.cancelThread` = `uninterruptibleCancel` (resource-registry 0.4.0.0, `src/Control/ResourceRegistry.hs:1278-1279`; not vendored) and `closeRegistry` (`:648-701`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** cancelling a thread throws it `AsyncCancelled` and waits, without a time limit, until it has ended. GHC can interrupt a thread anywhere, even when it is blocked, so in practice the wait is short. `closeRegistry` cancels each thread in turn this way and then frees the resources.
+**Delta:** CPython raises an asynchronous exception only when the target thread next runs Python code, so a thread blocked in a C call (a socket read, `Event.wait()` without a timeout) cannot be interrupted. `vibe.core.resource_registry` therefore waits at most `THREAD_CANCEL_GRACE_S` (1 s) for one cancelled thread, or for all the threads of a registry being closed. A thread still running after that is abandoned. Registry threads are daemon threads, so the process does not wait for it, just as GHC ends all threads when `main` returns. Threads waiting in STM `retry` are woken (`vibe.core.stm.wake_retrying`), and the main thread is woken with a no-op `SIGUSR2`, so neither of them hits the limit.
+**Implications:** a node whose linked thread crashed exits within about 1 s even if another thread is stuck. An abandoned thread may still be running while the registry frees older resources. That only happens while the process is exiting, and the ChainDB recovers on restart. Long-running vibe threads should block with timeouts, or in STM, so that they end promptly when cancelled.
+**Discovered during:** M7.8.16 thread supervisor (VNODE-582)
+**Status:** kept by decision (C1, 2026-12-22).
+
+## Kernel — a swallowed linked failure is raised again when the registry closes
+
+**Spec reference:** none (runtime supervision is not in the formal specs). Haskell: `linkTo`/`linkToOnly` and `forkRepeat` (resource-registry 0.4.0.0, `src/Control/ResourceRegistry.hs:1538-1582`; not vendored) and `withRegistry` (`:733-737`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** when a linked thread dies, a helper thread throws `ExceptionInLinkedThread` to the registry's owner once. If the owner catches it and carries on, nothing throws it again; `withRegistry` closes the registry and returns normally when the block ends. cardano-node's owner (`runWith`, `Ouroboros/Consensus/Node.hs:481-499`) never swallows it: it traces the exception and rethrows it.
+**Delta:** `vibe.core.resource_registry.with_registry` remembers the registry's first linked failure and raises it when the `with` block exits, unless that exception is already propagating. In Python a bare `except:` or `except BaseException:` swallows it far more easily than a Haskell `catch` does, and the node must never run on with a dead thread.
+**Implications:** none for an owner that, like `runWith`, lets the exception propagate: the exit status and the exception are the same as Haskell's. An owner that swallows it still ends the block with the failure instead of returning normally.
+**Discovered during:** M7.8.16 adversarial review (VNODE-582)
+**Status:** kept by decision (C1, 2026-12-22).
+
+## Kernel — cancellation exceptions derive from `SystemExit`, and nothing is masked
+
+**Spec reference:** none. Haskell: io-classes `AsyncCancelled` and `ExceptionInLinkedThread` (asynchronous exceptions that ordinary handlers do not catch); resource-registry 0.4.0.0 runs allocation and `closeRegistry` with asynchronous exceptions masked.
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** cancels a thread with an asynchronous exception that ordinary handlers do not catch, waits for it without a time limit, and runs registry allocation and closing masked.
+**Haskell does:** delivers cancellation as an asynchronous exception, and masks it while the registry allocates or closes resources.
 
-**Delta:** CPython cannot interrupt another thread natively, so the thread supervisor (#177, module 8.16) injects an exception with `PyThreadState_SetAsyncExc`. The exception derives from `SystemExit` so ordinary `except Exception` handlers do not swallow it; a `SIGUSR2` wakes threads blocked in system calls; cancellation waits at most 1 s; there is no masking; a swallowed linked failure is raised again when the registry closes.
+**Delta:** `vibe.core.resource_registry` injects the exception with `PyThreadState_SetAsyncExc`. `AsyncCancelled` and `ExceptionInLinkedThread` subclass `SystemExit`, the only Python exception family that `except Exception` does not catch. CPython cannot mask, so the registry defers instead: once its owner starts closing it, failures of its linked threads are recorded, not thrown, and `with_registry` raises the first one after closing (see the two entries above for the 1 s cancel limit and the re-raise on close).
 
-**Implications:** this affects shutdown only. An abandoned thread may outlive resources that were freed, and an exception can land in the middle of a commit. Power-loss recovery does not depend on clean cancellation: it depends on the ChainDB reopening correctly.
+**Implications:** affects shutdown only. An exception can still land in the middle of Python code that Haskell would run masked, for example between two `TVar` writes of an `atomically` commit, so state left by an interrupted owner must not be persisted on the way out. Power-loss recovery depends on the ChainDB reopening correctly, not on clean cancellation.
 
 **Status:** kept by decision (C1: keep #177 as it is).
 

@@ -1,0 +1,10 @@
+module = "m7.0.13"
+vnode = "VNODE-473"
+pr = 192
+state = "merged"
+closes = ["LIVE-7"]
+summary = "One external memory sampler (vibe.tools.oracle.memsampler, the MemSampler contract) samples, from the Docker host every 10 s, the current VmRSS, the cgroup memory and docker stats of each node's real process: cardano-node, and for vibe-node the python interpreter, never a uv wrapper (LIVE-7). Reports mean/p50/p95/max per node. Old metrics scripts and metrics-capture sidecars removed; the preview image execs python directly."
+
+[[evidence]]
+label = "Devnet run vibe-devnet-m7-0-13-20261222t002030-0368: python child selected under uv run; VmRSS = ps; VmRSS = cardano-node's own Resources RSS for 361/361 pairs (PR #192)"
+url = "https://github.com/SteelSwap/vibe-node/pull/192"

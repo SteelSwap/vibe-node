@@ -9,17 +9,21 @@ a value, ``FAIL`` (``DecoderErrorDeserialiseFailure``) or ``LEFTOVER``
 
 Every expectation is taken from the Haskell source, never from running vibe:
 ``why`` cites the line (ledger-binary ``Decoder.hs``, the ledger-binary test
-suite, or the cborg behaviour the wrapper lifts). Cases marked
-``oracle_pending`` depend on cborg internals that are not vendored (cborg is a
-Hackage dependency; the 11.2.4 build plan resolves it to cborg-0.2.10.0) and
-are the questions the brief leaves to the 11.2.4 oracle: bignum canonicity,
-half-float NaN, two-byte simple values. Their verdicts are read from
-cborg-0.2.10.0 ``src/Codec/CBOR/Read.hs`` (``CBORG_SRC``), and the oracle run
-is still to confirm them.
+suite, or the cborg behaviour the wrapper lifts). The cases citing
+``CBORG_SRC`` depend on cborg internals that are not vendored (cborg is a
+Hackage dependency; the 11.2.4 build plan resolves it to cborg-0.2.10.0):
+bignum canonicity, half-float NaN, two-byte simple values. They were the
+``oracle_pending`` questions the brief leaves to the 11.2.4 oracle; their
+verdicts were read from cborg-0.2.10.0 ``src/Codec/CBOR/Read.hs`` and the
+oracle run (module m7.0.10) confirmed every one of them, so none is pending
+any more (``oracle_pending`` stays as a field for future questions).
 
 The same table is the input of the oracle run (rework plan §4.4 / brief
 module 1 verification item 2): ``to_jsonl()`` writes it in a language-neutral
-form for the Haskell side.
+form for the Haskell side, ``vibe.tools.oracle.primitive_table`` sends it to
+the ledger oracle's ``decode_primitive`` endpoint, and the oracle's verdicts
+are frozen in ``golden/primitive_decoders.oracle.jsonl``
+(``test_decoder_oracle.py`` checks the corpus and vibe against them offline).
 
 Decoder names (``decoder`` field) and their Haskell counterparts:
 
@@ -155,7 +159,6 @@ CASES: list[Case] = [
         "c240",
         0,
         f'{CBORG_SRC}:2667-2683 readBigUInt; Magic.hs:582-590 uintegerFromBytes "" = 0',
-        oracle_pending=True,
     ),
     Case(
         "integer-leading-zero",
@@ -164,7 +167,6 @@ CASES: list[Case] = [
         "c2420001",
         1,
         f"{CBORG_SRC}:1030-1037 ConsumeInteger ignores isBigIntRepCanonical (2706-2707)",
-        oracle_pending=True,
     ),
     Case(
         "integer-small-bignum",
@@ -173,7 +175,6 @@ CASES: list[Case] = [
         "c24101",
         1,
         f"{CBORG_SRC}:1030-1037 ConsumeInteger ignores isBigIntRepCanonical (2706-2707)",
-        oracle_pending=True,
     ),
     Case(
         "integer-indef-bignum",
@@ -182,7 +183,6 @@ CASES: list[Case] = [
         "c25f4101ff",
         FAIL,
         f"{CBORG_SRC}:2667-2683 readBigUInt -> tryConsumeBytes 0x5f = DecodeFailure (1885)",
-        oracle_pending=True,
     ),
     Case(
         "integer-wide-tag",
@@ -191,7 +191,6 @@ CASES: list[Case] = [
         "d8024101",
         FAIL,
         f"{CBORG_SRC}:1758-1849 tryConsumeInteger matches 0xc2/0xc3 only",
-        oracle_pending=True,
     ),
     Case("integer-tag-not-bytes", "integer", ALL, "c201", FAIL, f"{CBORG}: bignum needs bytes"),
     Case("natural-neg", "natural", ALL, "20", FAIL, f"{D}:1463-1468 negative Natural"),
@@ -216,7 +215,6 @@ CASES: list[Case] = [
         "f97e00",
         "nan",
         f"{CBORG_SRC}:2412-2418 tryConsumeDouble 0xf9 (Magic.hs:322-327 wordToFloat16)",
-        oracle_pending=True,
     ),
     Case("double-not-float", "double", ALL, "f4", FAIL, f"{CBORG}: expected double"),
     Case(
@@ -244,7 +242,6 @@ CASES: list[Case] = [
         "f810",
         16,
         f"{CBORG_SRC}:2457 tryConsumeSimple 0xf8 takes any byte",
-        oracle_pending=True,
     ),
     # --- byte strings: definite only below version 12 (Decoder.hs:358-363) ---
     Case("bytes-def", "bytes", ALL, "43010203", b"\x01\x02\x03", f"{D}:358-363"),

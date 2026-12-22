@@ -135,9 +135,12 @@ RUN cabal build exe:ledger-oracle -j4 \
 ############################################################################
 FROM debian:${DEBIAN}-slim AS runtime
 
+# liburing2: blockio-uring, linked through ouroboros-consensus's lsm
+# sublibrary (a dependency of unstable-cardano-tools, which reads the node
+# configuration for load_snapshot). libstdc++6: the lsm-tree C++ bits.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates libffi8 libgmp10 libnuma1 libsystemd0 libtinfo6 \
-      zlib1g \
+      liburing2 libstdc++6 zlib1g \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/lib/libsodium.so* /usr/local/lib/
 COPY --from=build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
@@ -145,7 +148,7 @@ COPY --from=build /out/ledger-oracle /usr/local/bin/ledger-oracle
 RUN ldconfig && ledger-oracle --version
 
 LABEL org.opencontainers.image.title="vibe-node ledger-oracle" \
-      org.opencontainers.image.description="Decode oracle linking the cardano-node 11.2.4 ledger and consensus libraries" \
+      org.opencontainers.image.description="Decode and ledger-state oracle linking the cardano-node 11.2.4 ledger and consensus libraries" \
       org.opencontainers.image.version="11.2.4"
 
 ENTRYPOINT ["ledger-oracle"]

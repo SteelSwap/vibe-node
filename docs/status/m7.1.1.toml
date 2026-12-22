@@ -14,5 +14,5 @@ label = "ledger-binary vectors and version-gate corpus"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/primitive_corpus.py"
 
 [[evidence]]
-label = "oracle table: decode_primitive verdicts on all 769 (case, version) rows (m7.0.10)"
-url = "https://github.com/SteelSwap/vibe-node/pull/193"
+label = "oracle table: decode_primitive verdicts on all 769 (case, version) rows (m7.0.10, PR #193)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl"
