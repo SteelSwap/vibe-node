@@ -1,0 +1,6 @@
+module = "m7.2.8"
+vnode = "VNODE-493"
+pr = 205
+state = "merged"
+closes = ["STOR-IV-12", "STOR-IV-15", "RUN-16"]
+summary = "run.py is Haskell's run shell: stdWithCheckedDB (protocolMagicId marker, BSD flock on lock with DbLocked after 2 s, the clean marker via runWithCheckedDB and toExitReason), ensureValidateAll after an unclean stop, SIGTERM as ExitSuccess, and the receive, serve and forge threads as linked threads of the resource registry (KERN-1 wiring for VNODE-582). The legacy start-up sits unchanged in _legacy_open_chain_db_and_ledger; storage/recovery.py is deleted. Subprocess tests: SIGTERM and SIGINT leave clean, kill -9 does not and the next start opens with ValidateAllChunks/ValidateAll, a corruption crash in a linked thread exits 1 within 2 s with no clean, and as in GHC's masked exit path a later signal, a thread failing while it stops or a ChainDB close error cannot change the exit status or the marker. The preview deployment writes the missing protocolMagicId once (run.sh migrate-db-marker). Haskell interop checks (marker bytes, lock both ways, clean marker handed between the nodes) run cardano-node 11.2.4 from the oracle image via vibe.tools.oracle.haskell_node; they need a Linux host and are not yet run."

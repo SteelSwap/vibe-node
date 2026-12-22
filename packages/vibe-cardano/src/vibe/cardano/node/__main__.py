@@ -24,6 +24,12 @@ def _read_key_bytes(path: str) -> bytes:
 
 
 def main() -> None:
+    # SIGTERM ends the node with status 0 from here on, configuration reading
+    # included: cardano-node's runNode installs its handler first (Run.hs:188).
+    from vibe.cardano.node.run import install_sig_term_handler
+
+    install_sig_term_handler()
+
     from vibe.cardano.node.logging_config import configure_logging
 
     configure_logging(level=logging.INFO)

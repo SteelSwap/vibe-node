@@ -7,7 +7,8 @@ Chain storage — the ChainDB architecture with VolatileDB, ImmutableDB, and Led
 ```
 ChainDB
 ├── VolatileDB     — recent blocks (last k), in-memory with on-disk backing
-├── ImmutableDB    — finalized blocks, epoch-based Arrow IPC files
+├── ImmutableDB    — finalized blocks, per-epoch chunk files with own-format indexes
+│                    (the Haskell-format immutable_db package replaces them in M7.2.7)
 ├── LedgerDB       — UTxO state, periodic snapshots
 ├── Chain Fragment — last k blocks of the selected chain (in-memory)
 └── Followers      — per-client chain-sync state machines
@@ -34,6 +35,148 @@ The M7 storage contracts: the Haskell records as typed Python protocols. Impleme
 ### File-system contract
 
 ::: vibe.cardano.storage.fs.api
+    options:
+      show_source: false
+      members_order: source
+
+## ImmutableDB format and chunk geometry
+
+The `immutable_db` package keeps Haskell's on-disk format byte for byte (technology decision
+A6), so a Mithril-restored `db/immutable/` opens in place and either node can read what the
+other wrote. The node switches to it from `vibe.cardano.storage.immutable` (below) in the
+cutover module M7.2.7.
+The codecs live in `vibe.cardano.storage.immutable_db`, one module per Haskell module of
+`Ouroboros.Consensus.Storage.ImmutableDB` (ouroboros-consensus 5.5.0.0):
+
+| Module | Haskell | What it does |
+|---|---|---|
+| `chunks` | `Chunks.Internal`, `Chunks.Layout` | Slot ↔ (chunk, relative slot), EBB slots, Cardano chunk size |
+| `primary` | `Impl.Index.Primary` | `.primary` codec and queries (`filledSlots`, `nextFilledSlot`, `truncateToSlot`, `unfinalise`, `backfill`, ...) |
+| `secondary` | `Impl.Index.Secondary` | `.secondary` entry codec, `readEntries`, `readAllEntries`, `appendEntry`, `truncateToEntry` |
+| `index` | `Impl.Index` | The `Index` record and `fileBackedIndex` (the cached index is M7.2.3) |
+| `types`, `util` | `Impl.Types`, `Impl.Util` | `BlockOrEBB`, `ValidationPolicy`, `ChunkFileError`; file names `NNNNN.chunk/.primary/.secondary` |
+| `state`, `impl` | `Impl.State`, `Impl` | `OpenState`, `ImmutableDbArgs`; the DB operations arrive in M7.2.2 (open, tip, close), M7.2.3 (append, reads) and M7.2.4 (streams) |
+
+Every file operation goes through the `HasFS` record. `vibe.cardano.storage.fs.io` is the real
+file system (`System.FS.IO.ioHasFS`): raw file descriptors, no user-space buffering and no
+`fsync`, as in Haskell. The read-only index functions also take any bytes-like buffer
+(`*_in` variants), so index files can be read through `mmap` (decision A4).
+
+### Chunk geometry
+
+A Cardano node uses one chunk size for the whole chain: **10·k slots**, with one extra slot for
+an epoch boundary block (EBB). The hard-fork combinator takes the chunk info of the first era,
+Byron, whose epoch is `kEpochSlots k = 10·k`; Shelley fixes the same 10·k so a Shelley-only net
+has the same layout. Preview (k = 432) has 4320-slot chunks; mainnet (k = 2160) has 21600-slot
+chunks, one per Byron epoch.
+
+Relative slot 0 of every chunk is reserved for an EBB. The regular block of slot `s` goes to
+chunk `s div 10k`, relative slot `s mod 10k + 1`. An EBB of epoch `e` goes to relative slot 0
+of chunk `e` and shares its slot with the chunk's first regular slot, which it precedes.
+
+### Files of one chunk
+
+```mermaid
+flowchart LR
+    subgraph P["NNNNN.primary"]
+        direction TB
+        PV["version byte = 1"]
+        P0["offset[0] = 0"]
+        P1["offset[1] (end of slot 0)"]
+        PN["... offset[i+1] (end of slot i) ..."]
+        PV --- P0 --- P1 --- PN
+    end
+    subgraph S["NNNNN.secondary (56 bytes per block)"]
+        direction TB
+        E0["entry 0: block_offset u64 · header_offset u16 · header_size u16 ·<br/>CRC-32 u32 · header_hash 32 B · slot or epoch u64"]
+        E1["entry 1"]
+        EN["..."]
+        E0 --- E1 --- EN
+    end
+    subgraph C["NNNNN.chunk"]
+        direction TB
+        B0["block 0: [era tag, [header, body ...]]"]
+        B1["block 1"]
+        BN["..."]
+        B0 --- B1 --- BN
+    end
+    PN -- "slot i filled iff offset[i] ≠ offset[i+1];<br/>offset[i] is its entry's position" --> E1
+    E1 -- "block_offset; size = next entry's<br/>block_offset (or file size) − this one" --> B1
+    E1 -. "header = block[header_offset : + header_size]<br/>hash = Blake2b-256(header)" .-> B1
+```
+
+* **Primary index**: a version byte (1), then one big-endian `Word32` per relative slot plus one.
+  Slot `i` is filled when `offset[i] ≠ offset[i+1]`, and its secondary entry starts at
+  `offset[i]`. A finished chunk is padded to the end ("finalised"), so a 10·k chunk always has
+  10·k + 2 offsets (17 289 bytes on preview).
+* **Secondary index**: one 56-byte big-endian entry per block, in slot order. Block sizes are
+  not stored; they come from the next entry's offset, or the chunk file's size for the last one.
+  The last field is the slot, or the epoch for an EBB (only a chunk's first entry can be one).
+* **Chunk file**: the blocks' disk encodings, back to back: `[era tag, block]`. For every
+  Shelley-based era the header starts at offset 3 (the 2-byte `[tag,` envelope plus the
+  block's own list head) and the header hash is Blake2b-256 of that slice. Byron also slices
+  from offset 3, but its hash covers `[tag, header]`, so the envelope is put back first.
+* **CRC**: CRC-32 of the whole block (fs-api's `computeCRC`, the same function as Python's
+  `zlib.crc32`).
+
+### How it is verified
+
+The tests in `packages/vibe-cardano/tests/storage/immutable_db/` use chunk triples written by
+Haskell (`tests/fixtures/haskell-db/preview/immutable`: preview Mithril snapshot chunks 0-1 and
+preview chain chunks written by cardano-node 11.2.4): every primary and secondary file
+re-encodes byte for byte, rebuilding the primary index by appending offsets reproduces it, every
+one of the 892 blocks matches its CRC and header hash, and the header slices chain by slot and
+prev-hash. Haskell's golden disk blocks (`golden/cardano/disk/Block_*`) confirm the header
+offset for every era and Byron's hash envelope. Preview has no EBBs, so EBB geometry is
+checked on generated data, together with the ported `Primary.hs` and `Chunks.hs` properties.
+
+The chunk assertions of `Chunks.Internal` (`assertSameChunk`, `assertWithinBounds`,
+`assertChunkCanContainEBB`) follow Haskell's `asserts` cabal flag: off by default, as in
+cardano-node release builds, and on in the tests, as in the ouroboros-consensus test builds.
+With them off, an oversized `.primary` file in a chunk that validation skips gives the same
+out-of-range relative slots Haskell gives, instead of an error.
+
+::: vibe.cardano.storage.immutable_db.chunks
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.primary
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.secondary
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.index
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.types
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.util
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.state
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.impl
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.fs.io
     options:
       show_source: false
       members_order: source
@@ -112,7 +255,7 @@ In-memory block storage for recent (non-finalized) blocks. Keyed by block hash w
 
 ### Immutable DB
 
-Epoch-based archival storage using Arrow IPC format. Blocks are moved here once they're deeper than k in the chain.
+The ImmutableDB module the node runs, `vibe.cardano.storage.immutable`, uses vibe-node's own on-disk format: one chunk file per epoch, a primary index of big-endian `uint64` offsets, a hash-keyed secondary index and no CRC. Blocks are moved here once they're deeper than k in the chain. The cutover module M7.2.7 replaces it with the Haskell-format `immutable_db` package above.
 
 ::: vibe.cardano.storage.immutable
     options:

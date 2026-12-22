@@ -7,7 +7,7 @@ Tests cover:
 - PeerManager connect/disconnect/reconnect
 - N2N and N2C miniprotocol bundle registration
 - Forge loop structure (mock leadership check)
-- Graceful shutdown via signal / event
+- run_node entering the run shell
 """
 
 from __future__ import annotations
@@ -391,21 +391,26 @@ class TestForgeLoop:
 
 
 # ---------------------------------------------------------------------------
-# Graceful shutdown tests
+# Run shell
 # ---------------------------------------------------------------------------
 
 
-class TestGracefulShutdown:
-    """Tests for the shutdown mechanism."""
+class TestRunNode:
+    """``run_node`` is the shell around the legacy open (the shell itself runs
+    in a subprocess in ``test_run_shell.py``).
+    """
 
-    @pytest.mark.skip(
-        reason="run_node is now sync and registers signal handlers — requires main thread, not testable as unit test"
-    )
-    def test_run_node_shutdown_via_event(self) -> None:
-        """run_node exits cleanly when the shutdown event is triggered.
+    def test_run_node_enters_the_shell(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+        from vibe.cardano.node import run
 
-        run_node is now a sync function that registers signal handlers on the
-        main thread and spawns OS threads. Cannot be unit-tested from a pytest
-        thread. Tested manually via devnet integration.
-        """
-        pass
+        calls: list[tuple] = []
+
+        def fake_shell(db_path, magic, chain_db_args, open_chain_db):
+            calls.append((db_path, magic, chain_db_args))
+            raise SystemExit(0)
+
+        monkeypatch.setattr(run, "run_shell", fake_shell)
+        config = NodeConfig(network_magic=2, db_path=tmp_path / "db")
+        with pytest.raises(SystemExit):
+            run.run_node(config)
+        assert calls == [(tmp_path / "db", 2, run.ChainDbArgs())]
