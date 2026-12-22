@@ -18,10 +18,15 @@ VNODE-18) and the small-map question. Plane: VNODE-95, 96, 97, 98, 99 and VNODE-
       flushed in batches. No new dependency.
     * **msgspec: rejected.** Frozen `slots` dataclasses stay the convention.
     * **No `immutables` anywhere.**
-    * **A1 (UTxO) stays a memory-mapped Arrow file** unless a UTxO-scale comparison
-      says otherwise: that comparison, measured on Linux, is
-      [UTxO Store Benchmarks (A1)](utxo-store.md), together with the account-map
-      scaling at 1.3M, 2.6M and 5.2M accounts.
+    * **A1 (UTxO): sqlite too** (decided later on 2026-12-22). A1 first kept a
+      memory-mapped Arrow file unless a UTxO-scale comparison said otherwise; that
+      comparison, measured on Linux, is [UTxO Store Benchmarks (A1)](utxo-store.md),
+      together with the account-map scaling at 1.3M, 2.6M and 5.2M accounts, and on
+      it Elder chose sqlite for the UTxO tables. The mark/set/go stake snapshots and
+      the DRep pulser's delegator sets go in the same store (M7.4.4c).
+    * **Memory measure:** criterion 6 is judged on the node container's total cgroup
+      v2 `memory.current`, page cache included; `VmRSS` and `anon`/`file` are
+      breakdowns ([Memory Measurement](../preview-sync-benchmark.md)).
 
 ## How to run
 
@@ -345,11 +350,11 @@ What the numbers say:
   resident at its full file size (165 MB) as soon as it opened (its pages were in the
   page cache from the build), and the naive compaction in the benchmark held extra
   copies (778 MB at the end). lmdb's resident set grows with every page touched
-  (140-352 MB). The kernel can drop clean file pages under pressure, but criterion 6
-  is judged on RSS, so a store whose working set is a bounded cache is the safer fit.
-  One caveat for Elder: if the memory comparison is made on a container's cgroup
-  memory instead of process RSS, the page cache that sqlite's reads fill is charged to
-  the container too (as reclaimable file pages), so the gap to lmdb narrows there.
+  (140-352 MB). The kernel can drop clean file pages under pressure, but until it does
+  they count, so a store whose working set is a bounded cache is the safer fit. Since
+  2026-12-22 criterion 6 is judged on the container's cgroup `memory.current` (page
+  cache included), so the page cache that sqlite's reads fill is charged to the
+  container too (as reclaimable file pages), and the gap to lmdb narrows there.
 * RSS deltas below zero in the raw results (`sqlite_idx`) are the shared machine
   swapping pages out mid-run; the sqlite figures that are positive agree with its
   16 MiB page cache plus the Python result dicts.
@@ -473,7 +478,7 @@ breakdown inside it); this local run has no Haskell process beside it.
 ```mermaid
 flowchart LR
   subgraph disk["On disk, read through a bounded cache"]
-    UTXO["UTxO tables (A1)<br/>Arrow file or sqlite: see the A1 page<br/>key = tx id + index big-endian, value = MemPack TxOut"]
+    UTXO["UTxO tables (A1, decided)<br/>sqlite3, the same store<br/>key = tx id + index big-endian, value = MemPack TxOut"]
     ACC["Accounts, instant stake, delegations, DReps,<br/>pools' delegator sets (A3, decided)<br/>sqlite3 rows keyed by packed Credential"]
     IDX["ImmutableDB index (A4)<br/>Haskell index files, 56-byte entries"]
   end
@@ -500,7 +505,7 @@ rank candidates but vary by up to 2x between runs.
 | header / per-block index entry | **no per-block Python objects** (A4: Haskell's index files, mmap'd); any cache holds the **56-byte entry as plain bytes** | 96 B vs 272-320 B as objects; the legacy index costs 268 B per block | no new dependency |
 | structured hot records in general | **frozen slots dataclass** | msgspec measured 3-6x faster to build and 16 B smaller with `gc=False` | decided (Elder, 2026-12-22): msgspec rejected |
 | large account maps and the pools' delegator sets (accounts, instant stake, delegations, DReps, `spsDelegators`, `drepDelegs`) | **stdlib `sqlite3`** (WAL, `WITHOUT ROWID`, blob keys, bounded page cache) behind a `Mapping`; the last k blocks' changes as in-memory diffs, flushed in batches | RSS 29-33 MB at 1.3M-5.2M accounts vs 345 MB of dicts at 1.3M; stake distribution 0.5-2.6 s (< 5 s); see [UTxO Store Benchmarks](utxo-store.md#account-map-scaling-vnode-18-sqlite-against-arrow) for the scaling | decided (Elder, 2026-12-22); index vs separate table for the delegator sets: M7.4.4b measures |
-| UTxO tables (A1) | **sqlite3 for the UTxO too** (question for Elder) | committed memory is a wash: sparse-index Arrow 7-9 MB, sqlite 13 MB at 2.8M-11.2M entries; a mapped Arrow file refills RSS to the whole 2 GB file between flushes at 20x preview's rates, sqlite stays at its cache; sqlite needs no LSM/recovery layer of our own but costs slower lookups and full-copy snapshots; details on [UTxO Store Benchmarks](utxo-store.md) | **open: Elder's call** (A1 as decided is Arrow) |
+| UTxO tables (A1) | **sqlite3 for the UTxO too** | committed memory is a wash: sparse-index Arrow 7-9 MB, sqlite 13 MB at 2.8M-11.2M entries; a mapped Arrow file refills RSS to the whole 2 GB file between flushes at 20x preview's rates, sqlite stays at its cache; sqlite needs no LSM/recovery layer of our own but costs slower lookups and full-copy snapshots; details on [UTxO Store Benchmarks](utxo-store.md) | decided (Elder, 2026-12-22): sqlite; built by modules 6.3 and 6.4, Arrow storage code deleted by 6.9 |
 | stake pools (~3k), parameters only | **dict, copy-on-write** across the k states | 0.44 MB for 2160 states at preview's churn, 3.5 MB at 10x it; lookups 16 ns vs 30 ns for the HAMT | decided: no `immutables` anywhere |
 | protocol parameters | **one shared frozen record**, replaced at the epoch boundary | 0.02 MB for all 2160 states | no new dependency |
 | pycardano types | at the edges only (building and signing transactions), not as resident or keyed state | 2-5x the memory; `TransactionInput` hashes a string, `StakeCredential` CBOR-encodes on every hash | fix the hashes in the fork (B3) |

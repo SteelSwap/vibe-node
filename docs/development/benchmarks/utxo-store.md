@@ -1,14 +1,22 @@
 # UTxO Store Benchmarks (A1)
 
-Decision **A1** keeps the UTxO in a memory-mapped Arrow file sorted by `TxIn`, with
-the full MemPack `TxOut` bytes, a compact numpy index and the last k states' changes as
-small in-memory diffs. Before module 6.3 builds it, Elder asked (2026-12-22) for the
-mechanism to be checked against the alternatives at the preview UTxO's real size and at
-2x and 4x, with the memory split that decides it measured on Linux, plus the scaling of
-the account maps that VNODE-18 puts in sqlite. A1 stays Arrow unless these numbers say
-otherwise; if they do, the choice goes back to Elder. Plane: VNODE-95.
+**Decision:** sqlite chosen by Elder Millenial on 2026-12-22. The UTxO tables move to
+stdlib `sqlite3`, the same store as the account maps (VNODE-18), and the mark/set/go
+stake snapshots and the DRep pulser's delegator sets join it; see A1 and A3 in the
+[rework plan](../rework-plan.md#technology-decisions-2026-12-22) and
+[Data Architecture](../data-architecture.md). This page is the benchmark record behind
+that decision.
 
-!!! question "For Elder: sqlite for the UTxO too, because of RSS at mainnet-like rates and the code we would not write"
+Decision **A1** as first taken kept the UTxO in a memory-mapped Arrow file sorted by
+`TxIn`, with the full MemPack `TxOut` bytes, a compact numpy index and the last k
+states' changes as small in-memory diffs. Before module 6.3 built it, Elder asked
+(2026-12-22) for the mechanism to be checked against the alternatives at the preview
+UTxO's real size and at 2x and 4x, with the memory split that decides it measured on
+Linux, plus the scaling of the account maps that VNODE-18 puts in sqlite. A1 was to stay
+Arrow unless these numbers said otherwise, in which case the choice went back to Elder.
+Plane: VNODE-95.
+
+!!! question "Put to Elder: sqlite for the UTxO too, because of RSS at mainnet-like rates and the code we would not write"
     **Committed memory does not separate the candidates.** An Arrow file with a
     sparse index (the first key of each 65,536-row batch, 172 keys at 4x) holds
     **7-9 MB of anonymous memory at 1x, 2x and 4x**, sqlite **13 MB** (its
@@ -28,8 +36,8 @@ otherwise; if they do, the choice goes back to Elder. Plane: VNODE-95.
     default backend writes per snapshot) and 17 % more disk.
 
     **Recommendation: put the UTxO tables in sqlite** (as the first run recommended,
-    for corrected reasons below). No node code changes until Elder decides; if A1
-    stays Arrow, the conditions under [Recommendation](#recommendation-for-a1) apply.
+    for corrected reasons below). Elder accepted it on 2026-12-22; the conditions
+    under [Recommendation](#recommendation-for-a1) for keeping Arrow no longer apply.
 
 ## Adversarial review (2026-12-22)
 
@@ -186,8 +194,15 @@ the candidates and are not absolute numbers.
 
 ### Which memory figure
 
-The node's memory will be compared with the Haskell node's, and the comparison may use
-any of three figures. They charge these stores differently:
+The node's memory will be compared with the Haskell node's. When these runs were made
+the comparison could have used any of three figures, and they charge these stores
+differently (below). **Decided 2026-12-22:** criterion 6's measure is the node
+container's total cgroup v2 `memory.current`, page cache included, with `VmRSS` and
+`anon`/`file` as breakdowns ([Memory Measurement](../preview-sync-benchmark.md)). Under
+that measure the page cache of the store file counts for every candidate, mapped or
+read, until the kernel reclaims it, so sqlite's page cache, any `mmap_size` and the
+cache of the store and snapshot files are all part of the number module 6.3 must
+size and measure.
 
 | figure | what it counts | mapped Arrow file | sqlite or `read()` |
 |---|---|---|---|
@@ -453,9 +468,8 @@ grows until the next compaction, which the table does not charge to it.
 
 ## Recommendation for A1
 
-**Use sqlite for the UTxO tables as well.** This reverses A1's mechanism, so it is
-Elder's call; nothing in the node changes until he decides. The reasons, from the
-tables above:
+**Use sqlite for the UTxO tables as well.** This reversed A1's mechanism, so it was
+Elder's call; he chose sqlite on 2026-12-22. The reasons, from the tables above:
 
 1. **Committed memory is not the reason.** A sparse-index Arrow store holds
    7-9 MB of anonymous memory and sqlite 13 MB, both flat from 2.8M to
@@ -483,7 +497,7 @@ tables above:
    updates fragment the B-tree. Module 6.3 should size the page cache (16-64 MiB) from
    its own sync measurements.
 
-If A1 stays Arrow, these numbers set the conditions: use the **sparse** batch index,
+Had A1 stayed Arrow, these numbers would have set the conditions: use the **sparse** batch index,
 not 8 B per entry; either read with `read()` and a bounded cache, or map it and accept
 that RSS includes the touched file between `madvise` calls (call `MADV_DONTNEED`, not
 `MADV_PAGEOUT`, after every flush, scan and compaction); run the compaction in a
