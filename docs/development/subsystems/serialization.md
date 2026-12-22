@@ -23,6 +23,8 @@ The M7 rework (rework plan, `docs/development/rework-plan.md`, §2.2) splits the
 ```mermaid
 flowchart TD
     subgraph binary["binary (cardano-ledger-binary)"]
+        rdr["reader.py, term.py<br/>cborg tokens, decodeTerm"]
+        vdec["decoder.py<br/>Binary.Decoding.Decoder"]
         dec["decoding.py<br/>Cardano.Ledger.Binary.Decoding"]
         memo["memo_bytes.py<br/>Cardano.Ledger.MemoBytes"]
     end
@@ -53,6 +55,7 @@ flowchart TD
         blk["cardano_block.py<br/>SerialiseHFC CardanoEras"]
         gentx["gentx.py<br/>GenTx / GenTxId"]
     end
+    rdr --> vdec -.->|"implements Decoder"| dec
     dec --> memo
     memo --> keys
     keys --> cred --> addr
@@ -74,7 +77,7 @@ flowchart TD
 
 | Contract | Haskell module (11.2.4 pins) | Filled by |
 |---|---|---|
-| `binary/decoding.py` | `Cardano.Ledger.Binary.Decoding` | 1.1 binary-decoder |
+| `binary/decoding.py` | `Cardano.Ledger.Binary.Decoding` | 1.1 binary-decoder (done; implementation in `binary/{reader,term,decoder}.py`, below) |
 | `binary/memo_bytes.py` | `Cardano.Ledger.MemoBytes` | 1.3 memobytes-coders |
 | `crypto/dsign.py` | `Cardano.Crypto.DSIGN.Class` (Ed25519) | 1.2 dsign-libsodium |
 | `crypto/kes.py` | `Cardano.Crypto.KES.Class` (Sum6KES) | implemented; 1.2 moves its Ed25519 leaf onto `dsign` |
@@ -90,6 +93,34 @@ flowchart TD
 
 Types owned by other systems appear in these contracts as plain placeholders (`int` for `Coin`, `SlotNo`, `EpochNo` and the network id; `(major, minor)` for `ProtVer`; `object` for `PParamsUpdate`, `StakePoolParams`, `MaryValue`, `Datum`, `Script` and the era blocks) until their owners' contracts merge; each placeholder's docstring names the eventual type and owner.
 
+### The binary decoder
+
+Module 1.1 ports the decoding half of `cardano-ledger-binary` and the cborg token layer under it. Every later codec in this subsystem is written against it.
+
+| vibe module | Haskell counterpart | What it does |
+|---|---|---|
+| `binary/reader.py` (`CborReader`) | cborg `Codec.CBOR.Decoding` primitives, as `Decoder.hs:1368-1724` lifts them | Token reader over `bytes` with byte offsets. Accepts non-canonical argument widths (only `decode_word_canonical` rejects them), range-checks `Word8`..`Int64`, rejects additional info 28-31 where a definite argument is needed, reads bignums (tags 2/3) only in `decode_integer`, rejects invalid UTF-8. |
+| `binary/term.py` (`decode_term`) | cborg `decodeTerm` / `Codec.CBOR.Term` | Generic term decoder with cborg's constructors (`TInt`/`TInteger`, `TBytesI`, `TListI`, `TMapI`, `THalf` ...). Iterative: an explicit stack, no recursion, so the 16,053-deep metadata on preview decodes (LIVE-9). `skip_term` uses the same loop without building values. |
+| `binary/decoder.py` (`VersionedDecoder`) | `Cardano.Ledger.Binary.Decoding.Decoder` | The reader plus a protocol `Version` and the version-gated combinators. |
+| `binary/decoding.py` | `Cardano.Ledger.Binary.Decoding` | The contract: `DecoderError` constructors, `decode_full_decoder` / `decode_full_annotator`, nested CBOR (tag 24), `with_slice` (the `Annotator` original-bytes slice). |
+
+`decode_full_decoder(version, label, f, data)` behaves like Haskell's `decodeFullDecoder` (`Decoding.hs:109-127`): any failure inside `f` becomes `DecoderErrorDeserialiseFailure label`, and bytes left after `f` become `DecoderErrorLeftover`. Inner errors (size mismatch, canonicity, unknown tag) are kept as the Python `__cause__`, so differential tests can still see the class.
+
+The version gates follow `Decoder.hs` exactly. Shelley-based eras decode at their `eraProtVerLow` (Conway is 9), so the rows that matter today are 2-8 and 9+:
+
+| Combinator | v < 2 | v 2-8 | v 9-11 | v 12+ |
+|---|---|---|---|---|
+| `decode_bytes`, `decode_string` | definite | definite | definite | definite or indefinite |
+| `decode_set` | tag 258 required, definite, strictly ascending | no tag 258, duplicates collapse, last wins | tag 258 optional, duplicates fail | same as 9 |
+| `decode_map` | definite, strictly ascending keys | duplicates collapse, last wins | duplicates fail | same as 9 |
+| `decode_list` | indefinite only | either | either | either |
+| `decode_maybe` | `[]` / `[x]` exact length | any length form | any length form | any length form |
+| `decode_rational` | `[n, d]` exact, `d > 0` | `[n, d]` any form, `d != 0` | optional tag 30 | optional tag 30 |
+
+Duplicates are found by decoded value, as Haskell's `Set`/`Map` do, so `01` and `18 01` are the same element. Where duplicates collapse (v 2-8), the last entry on the wire wins, key and value both: `Map.fromList` and `Set.fromList` insert left to right and containers' `insert` replaces an equal key or element with the new one. A decoded map iterates in ascending key order at every version, whatever the wire order, because a Haskell `Map` does (`toList`, folds and re-encoding all walk it in `Ord` order). Keys with no Python ordering (cborg `Term`, until its `Ord` is ported) keep first-occurrence order; no ledger decoder uses them as map keys. The decoder never rejects for depth or size: cborg has no such limit, and the network layer's per-message byte limits are the only bounds the Haskell node applies.
+
+Decode speed (CPython 3.14, seven Haskell-produced blocks from the consensus and ledger goldens, 92,855 bytes, best of five): `cbor2pure.loads` 51 MB/s, `decode_term` 23 MB/s, `skip_term` 39 MB/s. The `cbor2pure` figure is the baseline for module 1.14's regression gate (the rebuilt path may be at most 20% slower end to end); typed codecs decode straight from the reader and do not build a generic term first.
+
 ### Three block encodings
 
 | Where | Encoding | Haskell |
@@ -102,6 +133,13 @@ The legacy `serialization/block.py` and `serialization/transaction.py` decoders 
 
 ## Test Strategy
 Every codec is checked against bytes the Haskell node produced or accepted (the golden corpus and the oracle toolbox of the conformance system), never against a vibe round-trip alone. The contract layer itself is checked by `tests/contracts/test_api_layering.py`: each planned contract path must exist, carry `__haskell_api__` and import only the standard library and other contracts.
+
+The binary decoder's tests live in `packages/vibe-cardano/tests/binary/` (marker `serialization`):
+
+- **Haskell goldens** (`test_haskell_goldens.py`, marker `golden`): all of the CBOR goldens vendored with ouroboros-consensus-cardano and cardano-ledger (about 470 files: blocks, headers, ledger states, transactions, queries, Byron payloads) decode in full, and re-encoding the decoded term the cborg way gives back the same bytes. The `with_slice` body of each Shelley-based `GenTx` golden hashes to the TxId in the matching `GenTxId` golden.
+- **Decoder corpus** (`primitive_corpus.py`): about 200 crafted inputs (about 770 input-version pairs over protocol versions 1, 2, 8, 9 and 12), with the result Haskell's `decodeFullDecoder` gives. Each verdict cites its source: a `Decoder.hs` line, a doctest, or a ledger-binary test (`Failure.hs`, `Success.hs`, `Vintage/Failure.hs`). The same table exports as JSON lines for the decode oracle; rows marked `oracle_pending` (non-canonical bignums, half-float NaN, two-byte simple values below 32) depend on cborg internals that are not vendored. Their verdicts are read from the cborg release the 11.2.4 build plan resolves (cborg-0.2.10.0, `Codec/CBOR/Read.hs`), and the decode oracle is still to confirm them.
+- **Robustness** (`test_reader_robustness.py`): 20,000-deep lists, maps and tags decode and skip (LIVE-9), and a fixed-seed Hypothesis fuzz checks that arbitrary bytes only ever raise `DecoderError`.
+- **Guard** (`packages/vibe-cardano/tests/binary/test_forbidden_imports.py`): the rebuilt modules may not import `cbor2`, `cbor2pure`, `pycardano`, `nacl` or `cryptography`, either at module level or lazily. Each module that rebuilds a file adds it to the guard's list.
 
 ## Phase Assignment
 **Implementation Phase:** M7.1 (serialization + crypto system of the rework plan)

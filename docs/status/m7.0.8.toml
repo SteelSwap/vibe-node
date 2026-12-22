@@ -1,0 +1,6 @@
+module = "m7.0.8"
+vnode = "VNODE-488"
+pr = 166
+state = "merged"
+closes = []
+summary = "Ledger oracle: a Haskell program linking the exact cardano-node 11.2.4 libraries (frozen build plan, GHC 9.6.7) answers strict decodes and original-bytes hashes over JSON lines; Python client vibe.tools.oracle.ledger."

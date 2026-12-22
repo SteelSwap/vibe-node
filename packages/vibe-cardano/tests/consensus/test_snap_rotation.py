@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 
 from vibe.cardano.consensus.epoch_boundary import StakeSnapshot
-from vibe.cardano.consensus.header_validation import PoolInfo
 from vibe.cardano.consensus.snap import (
+    PoolInfo,
     SnapShots,
     build_pool_info_map,
     rotate_snapshots,

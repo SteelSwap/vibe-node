@@ -1,6 +1,6 @@
 # Plutus — Critical Gap Analysis
 
-**34 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**35 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -337,13 +337,13 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Spec says:** The CBOR encoder for Data objects is defined with five cases: Map uses definite-length head (major type 5), List uses indefinite-length array (major type 4) with break byte, Constr uses ecTag followed by indefinite-length array with break, I uses eZ integer encoding, B uses eBS bytestring encoding.
 
-**Haskell does:** No implementing Haskell code was found for review. The Haskell test witsDuplicatePlutusData shows a witness set encoding with a map of length 1, key 4, value being a tag-258 set of length 2 containing two copies of Data (I 0), which tests duplicate plutus data in witness sets rather than the core Data encoder directly.
+**Haskell does:** `PlutusCore.Data.encodeData` (plutus-core 1.71.0.0, `PlutusCore/Data.hs:145-198`): `Map` is a definite map; `List` and the `Constr` fields use Serialise's list encoding, which writes `[]` as the definite empty list `0x80` and every non-empty list as an indefinite array closed by a break; `Constr i` uses tag `121+i` (0-6), `1280+(i-7)` (7-127), otherwise tag 102 with the definite pair `[i, fields]`; `I` uses `encodeInteger` (major type 0/1 up to 64 bits, tag 2/3 bignum with a chunked payload above); `B` uses `encodeBs` (64-byte chunks above 64 bytes).
 
-**Delta:** Cannot verify implementation correctness since no Haskell source for the Data encoder was provided. The Haskell test focuses on a higher-level witness set structure (duplicate plutus data) rather than directly testing each case of the e_data encoder. Key areas that need verification: (1) Map uses definite-length vs indefinite-length encoding, (2) List and Constr use indefinite-length encoding, (3) ecTag mapping for constructor indices (121-127 for 0-6, 1280+ for 7-13, tag 102 fallback for others
+**Delta:** The spec's List/Constr rule says "indefinite-length array" for every list; Haskell writes the empty list definite (`0x80`). The spec does not say that a `Constr` tag outside `Word64` is still encoded (as a cborg bignum) but never decodes again ("soft failure", Data.hs:151-160).
 
-**Implications:** Python implementation must ensure: Maps use definite-length CBOR major type 5 heads, Lists use indefinite-length arrays (0x9f...0xff), Constr uses the correct tag mapping (121+i for i<7, 1280+(i-7) for 7<=i<14 or similar, tag 102 for general case) followed by indefinite array, integers use proper eZ encoding, bytestrings use eBS with chunking for long values.
+**Implications:** Follow Haskell: empty lists encode as `0x80`; out-of-range `Constr` tags encode with cborg's unchunked bignum and are rejected on decode.
 
-**Our status:** TODO
+**Our status:** Ported in `vibe.cardano.plutus.core.data` (m7.5.2, `encode_data`/`decode_data`). Verified byte-for-byte against plutus-core `test/CBOR/DataStability.hs`, every datum and redeemer in cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` and `golden/translations.cbor` (about 6,900 values), and 106 boundary cases answered by the plutus 1.71.0.0 `uplc` oracle (`packages/vibe-cardano/tests/plutus/core/`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -373,13 +373,13 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Spec says:** Bytestrings in Plutus Data CBOR encoding must be serialised as sequences of blocks, each block at most 64 bytes long. Not all valid CBOR bytestring encodings are accepted — only those conforming to this chunking restriction.
 
-**Haskell does:** No implementing Haskell code was provided for analysis. The implementation likely uses indefinite-length CBOR bytestring encoding with 64-byte maximum chunk sizes, and the decoder rejects any bytestring chunk exceeding 64 bytes.
+**Haskell does:** `encodeBs` writes up to 64 bytes as one definite bytestring and longer values as an indefinite bytestring of 64-byte chunks (Data.hs:185-198). `decodeBoundedBytes` rejects any definite bytestring over 64 bytes, whether a `B` leaf, a bignum payload or an indefinite-string chunk (Data.hs:232-266). Indefinite strings with empty chunks are accepted; a nested indefinite chunk or a text chunk is rejected by cborg's `decodeBytes`.
 
-**Delta:** Without the Haskell implementation, we cannot verify the exact chunking strategy (e.g., whether short bytestrings <= 64 bytes use definite-length encoding or still use indefinite-length with a single chunk, and the exact error handling for oversized chunks). The Python implementation must match the exact encoding choices to ensure binary compatibility.
+**Delta:** The spec states the 64-byte rule only for encoding. Haskell also applies it to bignum payloads (`decodeBoundedBigInteger`), and short values are always definite, never a single indefinite chunk.
 
-**Implications:** The Python implementation must: (1) split bytestrings into chunks of at most 64 bytes when encoding Plutus Data to CBOR, (2) reject any CBOR-encoded bytestring where a chunk exceeds 64 bytes during decoding, (3) produce byte-identical output to the Haskell implementation for the same input to ensure on-chain compatibility. Without the reference implementation, we need to use golden test vectors from the Haskell test suite or on-chain data to validate exact encoding format.
+**Implications:** Match Haskell on both sides; the decoder must check every definite bytestring, including bignum payloads.
 
-**Our status:** TODO
+**Our status:** Ported in `vibe.cardano.plutus.core.data` (m7.5.2, `encode_data`/`decode_data`). Verified byte-for-byte against plutus-core `test/CBOR/DataStability.hs`, every datum and redeemer in cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` and `golden/translations.cbor` (about 6,900 values), and 106 boundary cases answered by the plutus 1.71.0.0 `uplc` oracle (`packages/vibe-cardano/tests/plutus/core/`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -571,13 +571,13 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Spec says:** The Constr case of the Data type is encoded using CBOR tags based on an early version of a proposed CBOR extension for discriminated unions (CBOR alternatives). The encoding scheme maps constructor indices to specific CBOR tags: indices 0-6 map to tags 121-127, indices 7-127 map to tags 1280-1400, and all other indices use tag 102 with a general two-element list encoding.
 
-**Haskell does:** No implementing Haskell code was provided for review. The existing test (witsDuplicatePlutusData) tests a witness set containing duplicate Plutus Data items encoded as integers (I 0) within a tag-258 (set) tagged list, embedded in a map with key 4.
+**Haskell does:** `decodeConstr` (Data.hs:286-307) reads the tag with `decodeTag64`, so non-minimal tag heads are accepted; tags 121-127 map to 0-6 and 1280-1400 to 7-127; tag 102 needs a definite length-2 (or indefinite, then a break) outer list whose first element is a `Word64` (major type 0 only; bignums and negatives are rejected). Any other tag fails, including tag 2/3 written with a long head, because cborg classifies only the one-byte heads `0xc2`/`0xc3` as bignums.
 
-**Delta:** Cannot verify implementation correctness since no Haskell encoding/decoding code was provided. The test only exercises the trivial I(0) data case within a witness structure, not the Constr tag encoding scheme itself (tags 121-127, 1280-1400, or 102).
+**Delta:** The spec does not say how the decoder treats non-canonical forms: Haskell accepts non-minimal heads and tag-102 forms for small indices, and rejects out-of-`Word64` indices that the encoder can still produce.
 
-**Implications:** The Python implementation must correctly implement all three tag ranges for Constr encoding: compact (121+i for i in 0..6), medium (1280+(i-7) for i in 7..127), and general (tag 102 with [index, args] for i >= 128 or i < 0). Without reference Haskell implementation code, we must rely on the spec and the plutus-core documentation for correctness. The duplicate data test suggests that plutus data witness sets (tag 258) must handle duplicates properly.
+**Implications:** Decode with cborg's lenient head rules; keep original bytes wherever a hash is taken (ledger `Data era`, module 1.6).
 
-**Our status:** TODO
+**Our status:** Ported in `vibe.cardano.plutus.core.data` (m7.5.2, `encode_data`/`decode_data`). Verified byte-for-byte against plutus-core `test/CBOR/DataStability.hs`, every datum and redeemer in cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` and `golden/translations.cbor` (about 6,900 values), and 106 boundary cases answered by the plutus 1.71.0.0 `uplc` oracle (`packages/vibe-cardano/tests/plutus/core/`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -619,3 +619,23 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+
+## 35. Plutus availability by (ledger language, protocol version)
+
+**Spec reference:** Plutus Core specification, chapter "Plutus Core on Cardano", sections "Protocol versions" and "Ledger languages" (tables "Introduction of Plutus Core language versions" and "Introduction of built-in functions and types"), `vendor/plutus/doc/plutus-core-spec/cardano/versions.tex`
+
+**Era:** plutus (Alonzo through Conway; PV 5 to 11)
+
+**Spec says:** Features are cumulative across ledger languages and protocol versions: "once we add a feature for any given protocol version/ledger language, we also make it available for all subsequent protocol versions/ledger languages". The tables stop at PV 10: Plutus Core 1.0.0 from PlutusV1 at 5.0 and 1.1.0 from PlutusV3 at 9.0; batch 1 (V1, 5.0), batch 2 (V2, 7.0), batch 3 (V2, 8.0), batch 4 (V3, 9.0), batch 5 (V3, 10.0). No constant bounds are tied to a protocol version.
+
+**Haskell does:** plutus-ledger-api 1.71 `PlutusLedgerApi.Common.Versions` keeps one table per ledger language and drops the cross-language assumption (its Note "New builtins/language versions and protocol versions"). `builtinsIntroducedIn` (Versions.hs:320-351) gives PlutusV2 batch 4b (`IntegerToByteString`, `ByteStringToInteger`) at PV 10, PlutusV1 batches 2-6 and PlutusV2 batches 4a, 5 and 6 at PV 11 (van Rossem), PlutusV3 batch 6 at PV 11, and batch 7 only at `futurePV`. `plcVersionsIntroducedIn` (:362-385) gives Plutus Core 1.1.0 to PlutusV1 and V2 at PV 11 and 1.2.0 to every language at PV 12. `maxBoundsByPV` (:397-401) limits a constant's type tags to 32 and a `constr` tag to 1024 from PV 11.
+
+**Delta:** The spec tables predate van Rossem and omit batch 4b for PlutusV2 at PV 10, batch 6, the retroactive PV 11 extension of PlutusV1/V2 (builtins and Plutus Core 1.1.0) and the PV 11 deserialisation bounds. Read literally, the spec would reject at PV 11 PlutusV1/V2 scripts that Haskell accepts.
+
+**Implications:** Availability is decided by the per-language tables of plutus-ledger-api 1.71, ported table for table in `vibe.cardano.plutus.ledger_api.versions` and checked against the vendored `Versions.hs` and `Spec/Versions.hs`. The major protocol version passed in must be the ledger's current `pvMajor`; a wrong PV flips availability of batch 4b-6, Plutus Core 1.1.0 and the bounds.
+
+**Our status:** Tables ported (m7.5.3). They take effect when `deserialiseScript` (m7.5.7) uses them in `checkBuiltin`, `checkConstant` and `checkConstr`.
+
+**Discovered during:** M7 rework, module 5.3 (versions and parameter names)
+
+---

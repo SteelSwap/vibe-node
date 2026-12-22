@@ -69,7 +69,7 @@ async def test_rollback_unwinds_snapshot_ring() -> None:
 
 @pytest.mark.asyncio
 async def test_rollback_republishes_prev_pool_info_atomically() -> None:
-    from vibe.cardano.consensus.header_validation import PoolInfo
+    from vibe.cardano.consensus.snap import PoolInfo
 
     kernel = NodeKernel(chain_db=None)
     kernel._replay_complete = True

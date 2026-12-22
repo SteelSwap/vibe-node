@@ -35,6 +35,7 @@ __haskell_api__ = "Cardano.Ledger.Plutus.CostModels"
 __all__ = [
     "CostModel",
     "CostModelApplyError",
+    "CostModelApplyWarn",
     "CostModels",
     "CostModelsUpdate",
     "ExUnits",
@@ -79,6 +80,36 @@ class CostModelApplyError(Exception):
         super().__init__(kind, detail)
         self.kind = kind
         self.detail = detail
+
+
+@dataclass(frozen=True, slots=True)
+class CostModelApplyWarn:
+    """A non-fatal warning: the ledger supplied more or fewer parameters than expected.
+
+    Haskell: ``PlutusCore.Evaluation.Machine.CostModelInterface.CostModelApplyWarn``
+    (``vendor/plutus/plutus-core/plutus-core/src/PlutusCore/Evaluation/Machine/CostModelInterface.hs:255-259``):
+    ``CMTooManyParamsWarn {cmExpected, cmActual} | CMTooFewParamsWarn {cmExpected, cmActual}``.
+    Defined next to :class:`CostModelApplyError` so the ledger and
+    plutus-ledger-api share one type; ``tagWithParamNames``
+    (``vibe.cardano.plutus.ledger_api.param_name``) emits it and
+    ``mkEvaluationContext`` (5.7) returns it. ``kind`` is the constructor name.
+    """
+
+    kind: str
+    expected: int
+    actual: int
+
+    def __post_init__(self) -> None:
+        if self.kind not in ("CMTooManyParamsWarn", "CMTooFewParamsWarn"):
+            raise ValueError(f"unknown CostModelApplyWarn constructor {self.kind!r}")
+
+    def __str__(self) -> str:
+        """Haskell's ``Pretty CostModelApplyWarn`` text (CostModelInterface.hs:272-286)."""
+        what = "Too many" if self.kind == "CMTooManyParamsWarn" else "Too few"
+        return (
+            f"applyParams warn: {what} cost model parameters passed, expected "
+            f"{self.expected} but got {self.actual}"
+        )
 
 
 @dataclass(frozen=True, slots=True)

@@ -29,7 +29,7 @@
 #      decode drops such a block at the default limit, which freezes the tip behind it
 #      (2026-12-21, at #4,661,679). run.sh sets VIBE_SHIM_DIR. Remove once block
 #      decoding is iterative.
-#   Everything else (VIBE_USE_LEGACY_PRAOS_ORACLE, VIBE_PERMISSIVE_VALIDATION,
+#   Everything else (VIBE_USE_LEGACY_PRAOS_ORACLE,
 #   Mithril path, genesis, ports 30010->3001, restart policy)
 #   is inherited unchanged from the base file.
 
