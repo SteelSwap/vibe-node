@@ -384,16 +384,28 @@ class TestRunNode:
     """
 
     def test_run_node_enters_the_shell(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+        import threading
+
         from vibe.cardano.node import run
+        from vibe.cardano.serialization import legacy_cbor
 
         calls: list[tuple] = []
 
         def fake_shell(db_path, magic, chain_db_args, open_chain_db):
-            calls.append((db_path, magic, chain_db_args))
+            # run_node sized the thread stacks before the shell starts any thread.
+            calls.append((db_path, magic, chain_db_args, threading.stack_size()))
             raise SystemExit(0)
 
         monkeypatch.setattr(run, "run_shell", fake_shell)
         config = NodeConfig(network_magic=2, db_path=tmp_path / "db")
-        with pytest.raises(SystemExit):
-            run.run_node(config)
-        assert calls == [(tmp_path / "db", 2, run.ChainDbArgs())]
+        # run_node sets the process-wide thread stack size; restore it so later
+        # tests in this worker see the default.
+        previous = threading.stack_size()
+        try:
+            with pytest.raises(SystemExit):
+                run.run_node(config)
+        finally:
+            threading.stack_size(previous)
+        assert calls == [
+            (tmp_path / "db", 2, run.ChainDbArgs(), legacy_cbor.NODE_THREAD_STACK_SIZE)
+        ]

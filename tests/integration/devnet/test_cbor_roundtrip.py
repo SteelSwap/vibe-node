@@ -10,7 +10,6 @@ The first test needs the devnet (``devnet`` fixture); the second is offline.
 import asyncio
 import hashlib
 
-import cbor2pure as cbor2
 import pytest
 
 from vibe.cardano.network.blockfetch_protocol import (
@@ -26,6 +25,7 @@ from vibe.cardano.network.chainsync_protocol import (
     CsMsgRollForward,
 )
 from vibe.cardano.network.handshake_protocol import run_handshake_client
+from vibe.cardano.serialization import legacy_cbor
 from vibe.core.multiplexer import Bearer, Multiplexer
 from vibe.core.protocols.agency import PeerRole
 from vibe.core.protocols.runner import ProtocolRunner
@@ -59,7 +59,7 @@ async def test_block_hash_roundtrip(devnet):
             resp = await cs.request_next()
             assert isinstance(resp, CsMsgRollForward)
             header_bytes = resp.header[1].value
-            inner = cbor2.loads(header_bytes)
+            inner = legacy_cbor.loads(header_bytes)
             slot = inner[0][1]
             block_hash = hashlib.blake2b(header_bytes, digest_size=32).digest()
             cs_points.append((slot, block_hash, header_bytes))
@@ -81,12 +81,12 @@ async def test_block_hash_roundtrip(devnet):
 
         # For each block, verify hash matches chain-sync
         for i, block_cbor in enumerate(blocks):
-            decoded = cbor2.loads(block_cbor)
+            decoded = legacy_cbor.loads(block_cbor)
 
             # Unwrap tag-24
             if hasattr(decoded, "tag") and decoded.tag == 24:
                 inner_bytes = decoded.value
-                inner = cbor2.loads(inner_bytes)
+                inner = legacy_cbor.loads(inner_bytes)
             else:
                 inner = decoded
 
@@ -97,7 +97,7 @@ async def test_block_hash_roundtrip(devnet):
                 block_body = inner
 
             bf_header = block_body[0]
-            bf_header_cbor = cbor2.dumps(bf_header)
+            bf_header_cbor = legacy_cbor.dumps(bf_header)
             bf_hash = hashlib.blake2b(bf_header_cbor, digest_size=32).digest()
 
             cs_slot, cs_hash, cs_header_bytes = cs_points[i]
@@ -122,24 +122,24 @@ async def test_block_hash_roundtrip(devnet):
 
 @pytest.mark.asyncio
 async def test_cbor_roundtrip_preserves_bytes():
-    """cbor2pure decode → re-encode preserves bytes exactly."""
+    """legacy_cbor decode → re-encode preserves bytes exactly."""
     # Test with various CBOR structures typical in Cardano blocks
     test_cases = [
         # Simple array
-        cbor2.dumps([1, 2, 3]),
+        legacy_cbor.dumps([1, 2, 3]),
         # Nested arrays
-        cbor2.dumps([[1, 2], [3, 4], None, []]),
+        legacy_cbor.dumps([[1, 2], [3, 4], None, []]),
         # CBOR tag
-        cbor2.dumps(cbor2.CBORTag(6, [[0, 100, None], b"\x00" * 32])),
+        legacy_cbor.dumps(legacy_cbor.CBORTag(6, [[0, 100, None], b"\x00" * 32])),
         # Bytes
-        cbor2.dumps(b"\xde\xad\xbe\xef" * 100),
+        legacy_cbor.dumps(b"\xde\xad\xbe\xef" * 100),
         # Mixed
-        cbor2.dumps([cbor2.CBORTag(24, b"\x82\x01\x02"), 42, b"\xff"]),
+        legacy_cbor.dumps([legacy_cbor.CBORTag(24, b"\x82\x01\x02"), 42, b"\xff"]),
     ]
 
     for i, original in enumerate(test_cases):
-        decoded = cbor2.loads(original)
-        reencoded = cbor2.dumps(decoded)
+        decoded = legacy_cbor.loads(original)
+        reencoded = legacy_cbor.dumps(decoded)
         assert original == reencoded, (
             f"Case {i}: roundtrip changed bytes ({len(original)}B → {len(reencoded)}B)"
         )

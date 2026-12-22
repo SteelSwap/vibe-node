@@ -86,13 +86,14 @@ def load_shapes(db_arg: str | None) -> tuple[list[tuple], list[int]]:
     """Real account shapes (balance, deposit, pool-delegated, DRep kind) and real
     per-credential instant stake, from the snapshot's state and UTxO tables.
     """
-    import cbor2
     from _mempack import read_tx_out
     from _preview_db import db_path, iter_tables, latest_snapshot
 
+    from vibe.cardano.serialization import legacy_cbor
+
     db = db_path(db_arg)
     snap = latest_snapshot(db)
-    state = cbor2.loads((snap / "state").read_bytes())
+    state = legacy_cbor.loads((snap / "state").read_bytes())
     dstate = state[1][0][-1][1][1][1][3][1][0][2]
     shapes = []
     for _cred, v in dstate[0][0].items():
