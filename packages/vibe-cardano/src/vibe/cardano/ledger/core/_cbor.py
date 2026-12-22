@@ -37,6 +37,7 @@ __all__ = [
     "enc_integer",
     "enc_break",
     "enc_list_len",
+    "enc_list_len_indef",
     "enc_map_len",
     "enc_map_len_indef",
     "enc_tag",
@@ -102,6 +103,11 @@ def enc_text(value: str) -> bytes:
 def enc_list_len(n: int) -> bytes:
     """``encodeListLen``: definite array header."""
     return _head(4, n)
+
+
+def enc_list_len_indef() -> bytes:
+    """``encodeListLenIndef``: indefinite array header."""
+    return b"\x9f"
 
 
 def enc_map_len(n: int) -> bytes:
@@ -214,6 +220,15 @@ class Reader:
             n = int.from_bytes(self._take(blen), "big")
             return n if value == 2 else -1 - n
         raise CborDecodeError(f"expected integer, got major type {major}")
+
+    def decode_int64(self) -> int:
+        """``decodeInt64``: major 0 or 1 within ``Int64`` (no bignums)."""
+        major, value = self._head()
+        if major == 0 and value != _INDEF and value <= 2**63 - 1:
+            return value
+        if major == 1 and value != _INDEF and value <= 2**63 - 1:
+            return -1 - value
+        raise CborDecodeError(f"expected Int64, got major type {major}")
 
     def decode_list_len_or_indef(self) -> int | None:
         """``decodeListLenOrIndef``: the length, or ``None`` for an indefinite array."""

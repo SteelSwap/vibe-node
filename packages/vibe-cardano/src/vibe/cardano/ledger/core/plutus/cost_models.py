@@ -1,21 +1,23 @@
 """Cost models, execution units and language views: the ledger side of Plutus costing.
 
 Contract module (rework plan §2.2, S5 row; §2.3 conflict #3: this is the one
-``CostModel``/``CostModels``/``ExUnits`` type in the repo). It covers three
-Haskell modules, grouped as the ledger consumes them:
+``CostModel``/``CostModels`` type in the repo). It covers two Haskell
+modules, grouped as the ledger consumes them:
 
 * ``Cardano.Ledger.Plutus.CostModels``:
   ``vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/CostModels.hs``
   (``CostModels.hs`` below).
-* ``Cardano.Ledger.Plutus.ExUnits`` (``ExUnits`` only; ``Prices`` arrives with
-  5.8 once ledger 4.1's ``NonNegativeInterval`` exists):
-  ``.../Cardano/Ledger/Plutus/ExUnits.hs``.
 * The language view used by the script-integrity hash,
   ``Cardano.Ledger.Alonzo.PParams.{LangDepView,getLanguageView,encodeLangViews}``:
   ``vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/PParams.hs:531-585``.
   ``getLanguageView`` reads only the cost models and the major protocol
   version from ``PParams``, so it takes those two values here, which keeps this
   contract independent of ledger 4.2's ``PParams`` type.
+
+``ExUnits``, ``Prices`` and ``OrdExUnits`` (``Cardano.Ledger.Plutus.ExUnits``)
+live in :mod:`vibe.cardano.ledger.core.plutus.ex_units` (rework plan §11.1).
+``ConwayPParams`` (ledger 4.2) carries ``CostModels`` through a private raw
+``Map Word8 [Int64]`` codec until 5.8 fills the functions below.
 
 Real here: the value types. Every function is a stub implemented by module 5.8
 (``m7.5.8-ledger-language-costmodels``), which verifies it against the
@@ -24,7 +26,7 @@ Real here: the value types. Every function is a stub implemented by module 5.8
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
@@ -38,7 +40,6 @@ __all__ = [
     "CostModelApplyWarn",
     "CostModels",
     "CostModelsUpdate",
-    "ExUnits",
     "LangDepView",
     "cost_model_init_param_count",
     "cost_model_param_names",
@@ -56,7 +57,6 @@ __all__ = [
     "mk_cost_model_lazy",
     "mk_cost_models",
     "mk_cost_models_lenient",
-    "point_wise_ex_units",
     "update_cost_models",
 ]
 
@@ -110,26 +110,6 @@ class CostModelApplyWarn:
             f"applyParams warn: {what} cost model parameters passed, expected "
             f"{self.expected} but got {self.actual}"
         )
-
-
-@dataclass(frozen=True, slots=True)
-class ExUnits:
-    """Execution units: memory and CPU steps (ExUnits.hs:104, pattern ``ExUnits`` :140-144).
-
-    Both are ``Natural``. Haskell deliberately has no ``Ord`` instance
-    (ExUnits.hs:86); compare with :func:`point_wise_ex_units`.
-    """
-
-    mem: int
-    steps: int
-
-
-def point_wise_ex_units(op: Callable[[int, int], bool], a: ExUnits, b: ExUnits) -> bool:
-    """``pointWiseExUnits op a b = op memA memB && op stepsA stepsB`` (ExUnits.hs:152-153).
-
-    Implemented by m7.5.8-ledger-language-costmodels.
-    """
-    raise NotImplementedError(_TODO_5_8)
 
 
 @dataclass(frozen=True, slots=True)

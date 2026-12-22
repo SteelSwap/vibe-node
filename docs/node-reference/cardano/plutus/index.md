@@ -20,6 +20,13 @@ The public API other systems code against. Each module mirrors one Haskell modul
       show_source: false
       members_order: source
 
+### Cardano.Ledger.Plutus.ExUnits
+
+::: vibe.cardano.ledger.core.plutus.ex_units
+    options:
+      show_source: false
+      members_order: source
+
 ### Cardano.Ledger.Plutus.CostModels
 
 ::: vibe.cardano.ledger.core.plutus.cost_models

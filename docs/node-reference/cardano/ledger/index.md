@@ -10,7 +10,8 @@ The pages below start with the **contract modules**: the Haskell-named types
 and entry points other systems code against. The base types, `Coin` and their
 CBOR codecs (byte-exact against vendored Haskell goldens) and the STS
 interpreter (ported clause by clause; its failure order is confirmed by the
-`ApplyTxError` goldens in m7.4.21) are implemented in m7.4.1. Entry points
+`ApplyTxError` goldens in m7.4.21) are implemented in m7.4.1; the Conway
+protocol parameters, their CBOR/JSON codecs and `ppuWellFormed` in m7.4.2. Entry points
 that still raise `NotImplementedError` are filled in by the ledger module
 named in their docstring. None of them is wired into the running node yet;
 ledger validation goes live only at checkpoint C2 (see the
@@ -31,7 +32,7 @@ flowchart LR
 ### Base types
 
 `Nonce`, `ProtVer`, `Network`, the bounded rationals (`UnitInterval`, …),
-`ActiveSlotCoeff`, `Url`/`DnsName`/`Port`, `TxIx`/`CertIx`, `NonZero`,
+`ActiveSlotCoeff`, `Url`/`DnsName`/`Port`, `EpochInterval`, `TxIx`/`CertIx`, `NonZero`,
 `BlocksMade`, `Mismatch` and `Globals`, each defined once.
 
 ::: vibe.cardano.ledger.core.base_types
@@ -54,6 +55,10 @@ flowchart LR
       members_order: source
 
 ### Conway protocol parameters
+
+`ConwayPParams`, `PParamsUpdate`, the voting thresholds and parameter groups,
+`apply_pp_update` and `pp_u_well_formed`; one `ERA_PPARAMS` table (`eraPParams`)
+drives the CBOR and JSON codecs.
 
 ::: vibe.cardano.ledger.eras.conway.pparams
     options:
