@@ -51,7 +51,6 @@ from vibe.cardano.ledger.allegra_mary import (
     validate_mary_value_preservation,
     validate_validity_interval,
 )
-from vibe.cardano.ledger.shelley import ShelleyUTxO
 
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
@@ -104,14 +103,19 @@ def make_simple_utxo(
     index: int = 0,
     value: int | Value = 10_000_000,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput, PaymentSigningKey, PaymentVerificationKey]:
+) -> tuple[
+    dict[TransactionInput, TransactionOutput],
+    TransactionInput,
+    PaymentSigningKey,
+    PaymentVerificationKey,
+]:
     """Create a simple UTxO set with one entry."""
     sk, vk = make_key_pair(seed)
     addr = make_address(vk)
     tx_id = make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin, sk, vk
 
 

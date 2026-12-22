@@ -1,0 +1,18 @@
+module = "m7.4.4"
+vnode = "VNODE-501"
+pr = 0
+state = "merged"
+closes = ["LTX-4", "EPOCH-11"]
+summary = "Ledger state: NewEpochState with a full-output UTxO (TxIn to MemPack CompactTxOut, mkTxOut constructor choice) and Haskell-shaped accounts, instant stake, cert/voting/pool state, snapshots (ledger-core 1.23 mark/set/go with Leios committee), PoolDistr and NonMyopic, all with Haskell CBOR for Shelley through Conway. The consensus LedgerState/ExtLedgerState goldens and seven ledger-api query goldens round-trip byte for byte. Large maps are immutables.Map (HAMT): k = 2160 versions of a 1M-entry UTxO cost 158 MiB instead of about 86 GB of dict copies. Gov state and the reward pulser stay undecoded terms until m7.4.3 and m7.4.15."
+
+[[evidence]]
+label = "Consensus and ledger-api goldens round-trip (NewEpochState, query results, MemPack TxOut)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py"
+
+[[evidence]]
+label = "Haskell InstantStakeIncludesRewards property, transcribed"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_instant_stake.py"
+
+[[evidence]]
+label = "Persistent-map memory benchmark at k = 2160"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/benchmark/test_bench_ledger_state_maps.py"

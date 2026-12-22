@@ -41,7 +41,6 @@ tests/unit/test_allegra_mary.py
 tests/unit/test_allegra_mary_gaps.py
 tests/unit/test_alonzo.py
 tests/unit/test_alonzo_audit.py
-tests/unit/test_alonzo_types.py
 tests/unit/test_alonzo_utxow_failures.py
 tests/unit/test_alonzo_valid_bbody.py
 tests/unit/test_babbage.py

@@ -45,4 +45,7 @@ def sum_coin_utxo(utxo: UTxO) -> Coin:
     Haskell: Cardano.Ledger.State.UTxO.sumCoinUTxO
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/UTxO.hs:192-195).
     """
-    raise NotImplementedError("m7.4.4-ledger-state")
+    # sumAllCoin over the outputs' ada (Coin's Integer addition: no wrap-around).
+    from vibe.cardano.ledger.core.coin import Coin
+
+    return Coin(sum(out.coin() for out in utxo.un_utxo.values()))

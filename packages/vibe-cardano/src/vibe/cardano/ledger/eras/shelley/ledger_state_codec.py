@@ -1,0 +1,364 @@
+"""CBOR of ``NewEpochState`` and the records inside it, for Conway and for Shelley.
+
+``NewEpochState`` is what a LedgerDB snapshot stores (inside the consensus envelope,
+which m7.3.14 and m7.6.4 own). The codec here is the Haskell instance chain:
+
+``NewEpochState`` → ``EpochState`` → ``LedgerState`` (cert state first) →
+``UTxOState`` (UTxO map with MemPack keys and values) → era cert state, gov state,
+instant stake; plus ``SnapShots``, ``NonMyopic``, ``PoolDistr``, ``BlocksMade``.
+
+An era is described by an ``EraCodec``: the protocol version the state is encoded at
+(``toEraCBOR``/``fromEraCBOR``: ``eraProtVerLow``, 9 for Conway and 2 for Shelley),
+the ``TxOut`` MemPack instance, and the era's cert-state and instant-stake codecs.
+
+Two fields are carried as one undecoded, well-formed CBOR term until their owners'
+types land (re-encoding writes the same bytes back):
+
+* the governance state (``ConwayGovState`` / ``ShelleyGovState``): m7.4.3 owns the
+  Conway proposals/committee/constitution types and m7.4.2 the protocol parameters;
+* ``nesRu``'s ``PulsingRewUpdate``: m7.4.15 owns the reward pulser.
+
+Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs
+(``EpochState`` codec :128-161, ``UTxOState`` :248-284, ``NewEpochState`` :388-425,
+``LedgerState`` :498-530); ``toEraCBOR``/``fromEraCBOR``
+(vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core/Era.hs:233-262).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import immutables
+
+from vibe.cardano.binary.decoder import (
+    VersionedDecoder,
+    decode_full,
+    decode_map,
+    decode_record_named,
+    decode_strict_maybe,
+)
+from vibe.cardano.binary.decoding import TokenType
+from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.ledger.core.state.utxo import UTxO
+from vibe.cardano.ledger.core.state_codec import (
+    Interns,
+    UndecodedTerm,
+    dec_blocks_made,
+    dec_chain_account_state,
+    dec_coin,
+    dec_pool_distr,
+    dec_snap_shots,
+    enc_blocks_made,
+    enc_chain_account_state,
+    enc_coin,
+    enc_pool_distr,
+    enc_snap_shots,
+    enc_undecoded,
+)
+from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.ledger.core.tx_out import (
+    CompactTxOut,
+    MemPackError,
+    TxOutEra,
+    pack_tx_in,
+    unpack_tx_in,
+)
+from vibe.cardano.ledger.eras.shelley.ledger_state import (
+    EpochState,
+    LedgerState,
+    NewEpochState,
+    UTxOState,
+)
+from vibe.cardano.ledger.eras.shelley.pool_rank import dec_non_myopic, enc_non_myopic
+
+__all__ = [
+    "ALLEGRA",
+    "ALONZO",
+    "BABBAGE",
+    "CONWAY",
+    "MARY",
+    "SHELLEY",
+    "EraCodec",
+    "UndecodedGovState",
+    "decode_new_epoch_state",
+    "encode_new_epoch_state",
+    "dec_utxo_mempack",
+    "enc_utxo_mempack",
+]
+
+D = VersionedDecoder
+
+_GOV_OWNER = "m7.4.3-conway-gov-types"
+_RU_OWNER = "m7.4.15-rupd-pulser"
+
+
+@dataclass(frozen=True, slots=True)
+class UndecodedGovState(UndecodedTerm):
+    """The era's ``GovState`` as one undecoded term, until m7.4.3's typed codec lands."""
+
+    def obligation_gov_state(self) -> Any:
+        """``obligationGovState`` needs the proposals, which this does not decode."""
+        raise NotImplementedError(self.owner)
+
+
+@dataclass(frozen=True, slots=True)
+class EraCodec:
+    """How one era's ``NewEpochState`` is laid out.
+
+    ``stashed_avvm`` is ``"null"`` for every era after Shelley (``StashedAVVMAddresses
+    = ()``, Types.hs:357-359); Shelley's is a ``UTxO`` kept undecoded.
+    """
+
+    name: str
+    version: int
+    tx_out_era: TxOutEra
+    dec_cert_state: Callable[[D, Interns], Any]
+    enc_cert_state: Callable[[Enc, Any], None]
+    dec_instant_stake: Callable[[D, Interns], Any]
+    enc_instant_stake: Callable[[Enc, Any], None]
+    stashed_avvm: str
+
+
+def _conway() -> EraCodec:
+    from vibe.cardano.ledger.eras.conway.state.cert_state import (
+        dec_conway_cert_state,
+        enc_conway_cert_state,
+    )
+    from vibe.cardano.ledger.eras.conway.state.stake import (
+        dec_conway_instant_stake,
+        enc_conway_instant_stake,
+    )
+
+    return EraCodec(
+        "Conway",
+        9,
+        TxOutEra.CONWAY,
+        dec_conway_cert_state,
+        enc_conway_cert_state,
+        dec_conway_instant_stake,
+        enc_conway_instant_stake,
+        "null",
+    )
+
+
+def _shelley_based(name: str, version: int, tx_out_era: TxOutEra, stashed: str) -> EraCodec:
+    """Shelley to Babbage: ``ShelleyCertState`` with ``ShelleyAccounts``, ``ShelleyInstantStake``."""
+    from vibe.cardano.ledger.eras.shelley.state import (
+        dec_shelley_cert_state,
+        dec_shelley_instant_stake,
+        enc_shelley_cert_state,
+        enc_shelley_instant_stake,
+    )
+
+    return EraCodec(
+        name,
+        version,
+        tx_out_era,
+        dec_shelley_cert_state,
+        enc_shelley_cert_state,
+        dec_shelley_instant_stake,
+        enc_shelley_instant_stake,
+        stashed,
+    )
+
+
+CONWAY = _conway()
+# eraProtVerLow: Shelley 2, Allegra 3, Mary 4, Alonzo 5, Babbage 7
+# (vendor/cardano-ledger/libs/cardano-ledger-core/internal/Cardano/Ledger/Internal/Definition/Era.hs:95-132).
+SHELLEY = _shelley_based("Shelley", 2, TxOutEra.SHELLEY, "utxo")
+ALLEGRA = _shelley_based("Allegra", 3, TxOutEra.ALLEGRA, "null")
+MARY = _shelley_based("Mary", 4, TxOutEra.MARY, "null")
+ALONZO = _shelley_based("Alonzo", 5, TxOutEra.ALONZO, "null")
+BABBAGE = _shelley_based("Babbage", 7, TxOutEra.BABBAGE, "null")
+
+
+# ---------------------------------------------------------------------------
+# UTxO with MemPack keys and values
+# ---------------------------------------------------------------------------
+
+
+def _tx_in_ord(t: TxIn) -> tuple[bytes, int]:
+    """``Ord TxIn``: transaction id, then index (TxIn.hs:57-62)."""
+    return (t.tx_id, t.index)
+
+
+def _dec_mem_pack(d: D, what: str, unpack: Callable[[bytes], Any]) -> Any:
+    """``decodeMemPack``: a byte string whose contents ``unpack`` fully (Decoding.hs:275-276)."""
+    raw = d.decode_byte_array()
+    try:
+        return unpack(raw)
+    except MemPackError as err:
+        d.fail(f"{what}: {err}")
+
+
+def _dec_tx_in(d: D) -> TxIn:
+    """``DecShareCBOR TxIn``: MemPack bytes, or the CBOR ``[txid, ix]`` (TxIn.hs:130-142)."""
+    t = d.peek_token_type()
+    if t in (TokenType.BYTES, TokenType.BYTES_INDEF):
+        return _dec_mem_pack(d, "TxIn", unpack_tx_in)
+
+    def body(d: D) -> TxIn:
+        return TxIn(TxId(d.decode_fixed_sized(32)), d.decode_word16())  # type: ignore[arg-type]
+
+    return decode_record_named(d, "TxIn", lambda _t: 2, body)
+
+
+def _dec_tx_out(d: D, era: TxOutEra) -> CompactTxOut:
+    """``DecShareCBOR TxOut``: MemPack bytes (Babbage/TxOut.hs:526-541, Shelley/TxOut.hs:169-177).
+
+    The CBOR ``TxOut`` alternative (pre-UTxO-HD snapshots) needs the wire decoder of
+    m7.1.8, which is not on ``main``; it fails here until then.
+    """
+    t = d.peek_token_type()
+    if t in (TokenType.BYTES, TokenType.BYTES_INDEF):
+        return _dec_mem_pack(d, "TxOut", lambda raw: CompactTxOut.from_mempack(raw, era))
+    raise NotImplementedError("m7.1.8-value-txout: CBOR-encoded TxOut inside UTxOState")
+
+
+def dec_utxo_mempack(d: D, era: TxOutEra) -> UTxO:
+    """``DecShareCBOR (UTxO era)``: ``decodeMap`` of ``TxIn`` to ``TxOut`` (UTxO.hs:120-128)."""
+    m = decode_map(d, _dec_tx_in, lambda d: _dec_tx_out(d, era), key=_tx_in_ord)
+    return UTxO(immutables.Map(m))
+
+
+def enc_utxo_mempack(e: Enc, utxo: UTxO) -> None:
+    """``encodeMap encodeMemPack encodeMemPack . unUTxO`` (Types.hs:256-259)."""
+    e.map_(
+        utxo.un_utxo,
+        lambda e, k: e.bytes_(pack_tx_in(k)),
+        lambda e, v: e.bytes_(v.mempack()),
+        key=_tx_in_ord,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The records
+# ---------------------------------------------------------------------------
+
+
+def _dec_utxo_state(d: D, ix: Interns, era: EraCodec) -> UTxOState:
+    """``DecShareCBOR UTxOState`` (Types.hs:263-284)."""
+
+    def body(d: D) -> UTxOState:
+        utxo = dec_utxo_mempack(d, era.tx_out_era)
+        deposited = dec_coin(d)
+        fees = dec_coin(d)
+        _, raw = d.with_slice(lambda d: d.decode_term())
+        gov = UndecodedGovState(_GOV_OWNER, raw)
+        stake = era.dec_instant_stake(d, ix)
+        return UTxOState(utxo, deposited, fees, gov, stake, dec_coin(d))
+
+    return decode_record_named(d, "UTxOState", lambda _s: 6, body)
+
+
+def _enc_utxo_state(e: Enc, s: UTxOState, era: EraCodec) -> None:
+    """``EncCBOR UTxOState`` (Types.hs:248-261)."""
+    e.list_len(6)
+    enc_utxo_mempack(e, s.utxos_utxo)
+    enc_coin(e, s.utxos_deposited)
+    enc_coin(e, s.utxos_fees)
+    _enc_gov_state(e, s.utxos_gov_state)
+    era.enc_instant_stake(e, s.utxos_instant_stake)
+    enc_coin(e, s.utxos_donation)
+
+
+def _enc_gov_state(e: Enc, g: Any) -> None:
+    if isinstance(g, UndecodedTerm):
+        enc_undecoded(e, g)
+        return
+    raise NotImplementedError(f"{_GOV_OWNER}: typed GovState encoding")
+
+
+def _dec_ledger_state(d: D, ix: Interns, era: EraCodec) -> LedgerState:
+    """``DecShareCBOR LedgerState``: cert state, then UTxO state (Types.hs:512-530)."""
+
+    def body(d: D) -> LedgerState:
+        cert = era.dec_cert_state(d, ix)
+        return LedgerState(_dec_utxo_state(d, ix, era), cert)
+
+    return decode_record_named(d, "LedgerState", lambda _s: 2, body)
+
+
+def _enc_ledger_state(e: Enc, s: LedgerState, era: EraCodec) -> None:
+    e.list_len(2)
+    era.enc_cert_state(e, s.ls_cert_state)
+    _enc_utxo_state(e, s.ls_utxo_state, era)
+
+
+def _dec_epoch_state(d: D, ix: Interns, era: EraCodec) -> EpochState:
+    """``DecCBOR EpochState`` (Types.hs:145-161)."""
+
+    def body(d: D) -> EpochState:
+        cas = dec_chain_account_state(d)
+        ls = _dec_ledger_state(d, ix, era)
+        snaps = dec_snap_shots(d, ix)
+        return EpochState(cas, ls, snaps, dec_non_myopic(d, ix))
+
+    return decode_record_named(d, "EpochState", lambda _s: 4, body)
+
+
+def _enc_epoch_state(e: Enc, s: EpochState, era: EraCodec) -> None:
+    """``EncCBOR EpochState`` (Types.hs:128-143)."""
+    e.list_len(4)
+    enc_chain_account_state(e, s.es_chain_account_state)
+    _enc_ledger_state(e, s.es_l_state, era)
+    enc_snap_shots(e, s.es_snapshots)
+    enc_non_myopic(e, s.es_non_myopic)
+
+
+def dec_new_epoch_state(d: D, era: EraCodec) -> NewEpochState:
+    """``DecCBOR NewEpochState``: ``RecD NewEpochState`` of 7 fields (Types.hs:407-425)."""
+    ix = Interns()
+
+    def body(d: D) -> NewEpochState:
+        epoch = d.decode_word64()
+        bprev = dec_blocks_made(d)
+        bcur = dec_blocks_made(d)
+        es = _dec_epoch_state(d, ix, era)
+        ru = decode_strict_maybe(
+            d, lambda d: UndecodedTerm(_RU_OWNER, d.with_slice(lambda d: d.decode_term())[1])
+        )
+        pd = dec_pool_distr(d, ix)
+        if era.stashed_avvm == "null":
+            d.decode_null()
+            stashed: Any = None
+        else:
+            stashed = UndecodedTerm(
+                "m7.1.8-value-txout", d.with_slice(lambda d: d.decode_term())[1]
+            )
+        return NewEpochState(epoch, bprev, bcur, es, ru, pd, stashed)
+
+    return decode_record_named(d, "NewEpochState", lambda _s: 7, body)
+
+
+def enc_new_epoch_state(e: Enc, nes: NewEpochState, era: EraCodec) -> None:
+    """``EncCBOR NewEpochState`` (Types.hs:388-405)."""
+    e.list_len(7)
+    e.word(nes.nes_el)
+    enc_blocks_made(e, nes.nes_bprev)
+    enc_blocks_made(e, nes.nes_bcur)
+    _enc_epoch_state(e, nes.nes_es, era)
+    e.strict_maybe(nes.nes_ru, enc_undecoded)
+    enc_pool_distr(e, nes.nes_pd)
+    if era.stashed_avvm == "null":
+        e.null()
+    else:
+        enc_undecoded(e, nes.stashed_avvm_addresses)  # type: ignore[arg-type]
+
+
+def decode_new_epoch_state(data: bytes, era: EraCodec = CONWAY) -> NewEpochState:
+    """``decodeFull`` of a ``NewEpochState`` at the era's lowest protocol version."""
+    return decode_full(era.version, "NewEpochState", lambda d: dec_new_epoch_state(d, era), data)
+
+
+def encode_new_epoch_state(nes: NewEpochState, era: EraCodec = CONWAY) -> bytes:
+    """``toEraCBOR``: the ``NewEpochState`` at the era's lowest protocol version."""
+    e = Enc(era.version)
+    enc_new_epoch_state(e, nes, era)
+    return e.result()
+
+
+def utxo_map(utxo: UTxO) -> Mapping[TxIn, CompactTxOut]:
+    return utxo.un_utxo

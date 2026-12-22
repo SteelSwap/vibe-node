@@ -61,7 +61,6 @@ from vibe.cardano.ledger.alonzo_types import (
     RedeemerTag,
     compute_script_integrity_hash,
 )
-from vibe.cardano.ledger.shelley import ShelleyUTxO
 
 # ---------------------------------------------------------------------------
 # Shared helpers (reused from test_alonzo.py patterns)
@@ -108,14 +107,19 @@ def _make_simple_utxo(
     index: int = 0,
     value: int | Value = 10_000_000,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput, PaymentSigningKey, PaymentVerificationKey]:
+) -> tuple[
+    dict[TransactionInput, TransactionOutput],
+    TransactionInput,
+    PaymentSigningKey,
+    PaymentVerificationKey,
+]:
     """Create a simple UTxO set with one entry."""
     sk, vk = _make_key_pair(seed)
     addr = _make_address(vk)
     tx_id = _make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin, sk, vk
 
 

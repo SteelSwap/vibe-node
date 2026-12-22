@@ -26,8 +26,6 @@ if TYPE_CHECKING:
 
 __haskell_api__ = "Cardano.Ledger.State.Stake"
 
-_OWNER = "m7.4.4-ledger-state"
-
 
 @dataclass(frozen=True, slots=True)
 class Stake:
@@ -94,7 +92,9 @@ def sum_all_stake(stake: Stake) -> Coin:
     Haskell: Cardano.Ledger.State.Stake.sumAllStake
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Stake.hs:91-93).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.coin import Coin
+
+    return Coin(sum(c.un_compact_coin for c in stake.un_stake.values()))
 
 
 def sum_all_active_stake(active_stake: ActiveStake) -> NonZero[Coin]:
@@ -103,4 +103,6 @@ def sum_all_active_stake(active_stake: ActiveStake) -> NonZero[Coin]:
     Haskell: Cardano.Ledger.State.Stake.sumAllActiveStake
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Stake.hs:157-160).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.state_codec import sum_all_active_stake as impl
+
+    return impl(active_stake)

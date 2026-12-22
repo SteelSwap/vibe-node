@@ -61,10 +61,6 @@ Lovelace = int
 # UTxO type alias
 # ---------------------------------------------------------------------------
 
-# UTxO set: maps TransactionInput -> TransactionOutput
-# Using pycardano types directly for Shelley+ eras.
-ShelleyUTxO = dict[TransactionInput, TransactionOutput]
-
 # ---------------------------------------------------------------------------
 # Shelley protocol parameters
 # ---------------------------------------------------------------------------
@@ -211,7 +207,7 @@ def _extract_network_id(addr) -> int | None:
 
 def validate_shelley_utxo(
     tx_body: TransactionBody,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: ShelleyProtocolParams,
     current_slot: int,
     tx_size: int,
@@ -388,7 +384,7 @@ def _verify_vkey_signature(
 def validate_shelley_witnesses(
     tx_body: TransactionBody,
     witness_set: TransactionWitnessSet,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
 ) -> list[str]:
     """Validate the UTXOW transition rules for a Shelley transaction.
 
@@ -549,7 +545,7 @@ def validate_shelley_witnesses(
 def validate_shelley_tx(
     tx_body: TransactionBody,
     witness_set: TransactionWitnessSet,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: ShelleyProtocolParams,
     current_slot: int,
     tx_size: int,
@@ -608,10 +604,10 @@ def _produced_utxos(
 
 def apply_shelley_tx(
     tx: Transaction,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: ShelleyProtocolParams,
     current_slot: int,
-) -> ShelleyUTxO:
+) -> dict[TransactionInput, TransactionOutput]:
     """Validate and apply a single Shelley transaction to the UTxO set.
 
     If the transaction is valid, returns a new UTxO set with consumed
@@ -658,10 +654,10 @@ def apply_shelley_tx(
 
 def apply_shelley_block(
     block_txs: list[Transaction],
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: ShelleyProtocolParams,
     current_slot: int,
-) -> ShelleyUTxO:
+) -> dict[TransactionInput, TransactionOutput]:
     """Validate and apply all transactions in a Shelley block.
 
     Transactions are applied sequentially -- each transaction sees the

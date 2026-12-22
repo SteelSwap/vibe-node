@@ -121,7 +121,12 @@ def encode_new_epoch_state(nes: NewEpochState) -> bytes:
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types, ``EncCBOR (NewEpochState era)``
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:388-405).
     """
-    raise NotImplementedError("m7.4.19-nes-mithril-decode")
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import (
+        encode_new_epoch_state as impl,
+    )
+
+    return impl(nes, CONWAY)
 
 
 def decode_new_epoch_state(data: bytes) -> NewEpochState:
@@ -133,7 +138,12 @@ def decode_new_epoch_state(data: bytes) -> NewEpochState:
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types, ``DecCBOR (NewEpochState era)``
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:407-425).
     """
-    raise NotImplementedError("m7.4.19-nes-mithril-decode")
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import (
+        decode_new_epoch_state as impl,
+    )
+
+    return impl(data, CONWAY)
 
 
 def total_obligation(cert_state: ConwayCertState, gov_state: ConwayGovState) -> Coin:
@@ -142,7 +152,9 @@ def total_obligation(cert_state: ConwayCertState, gov_state: ConwayGovState) -> 
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types.totalObligation
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:678-679).
     """
-    raise NotImplementedError("m7.4.4-ledger-state")
+    from vibe.cardano.ledger.core.state.cert_state import sum_obligation
+
+    return sum_obligation(all_obligations(cert_state, gov_state))
 
 
 def all_obligations(cert_state: ConwayCertState, gov_state: ConwayGovState) -> Obligations:
@@ -151,7 +163,17 @@ def all_obligations(cert_state: ConwayCertState, gov_state: ConwayGovState) -> O
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types.allObligations
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:674-676).
     """
-    raise NotImplementedError("m7.4.4-ledger-state")
+    from vibe.cardano.ledger.core.coin import Coin
+    from vibe.cardano.ledger.core.state.cert_state import Obligations
+
+    c = cert_state.obligation_cert_state()
+    g = gov_state.obligation_gov_state()
+    return Obligations(
+        Coin(c.obl_stake.un_coin + g.obl_stake.un_coin),
+        Coin(c.obl_pool.un_coin + g.obl_pool.un_coin),
+        Coin(c.obl_drep.un_coin + g.obl_drep.un_coin),
+        Coin(c.obl_proposal.un_coin + g.obl_proposal.un_coin),
+    )
 
 
 def pot_equals_obligation(cert_state: ConwayCertState, utxo_state: UTxOState) -> bool:
@@ -160,4 +182,4 @@ def pot_equals_obligation(cert_state: ConwayCertState, utxo_state: UTxOState) ->
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types.potEqualsObligation
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:664-671).
     """
-    raise NotImplementedError("m7.4.4-ledger-state")
+    return total_obligation(cert_state, utxo_state.utxos_gov_state) == utxo_state.utxos_deposited

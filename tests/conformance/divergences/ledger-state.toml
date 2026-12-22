@@ -13,3 +13,9 @@
 # note = "header hash recomputed from re-encoding"
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py::test_utxo_state_accepts_cbor_tx_out"
+finding = "CDB-16"
+owner_branch = "m7.1.8-value-txout"
+note = "UTxOState entries in CBOR TxOut form (pre-MemPack snapshots) need m7.1.8's BabbageTxOut decoder"

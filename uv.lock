@@ -1278,6 +1278,12 @@ wheels = [
 ]
 
 [[package]]
+name = "immutables"
+version = "0.21"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/69/41/0ccaa6ef9943c0609ec5aa663a3b3e681c1712c1007147b84590cec706a0/immutables-0.21.tar.gz", hash = "sha256:b55ffaf0449790242feb4c56ab799ea7af92801a0a43f9e2f4f8af2ab24dfc4a", size = 89008, upload-time = "2024-10-10T00:55:01.434Z" }
+
+[[package]]
 name = "importlib-metadata"
 version = "8.7.1"
 source = { registry = "https://pypi.org/simple" }
@@ -3600,6 +3606,7 @@ dependencies = [
     { name = "cbor2pure" },
     { name = "cryptography" },
     { name = "httpx" },
+    { name = "immutables" },
     { name = "pyarrow" },
     { name = "pycardano" },
     { name = "rich" },
@@ -3617,6 +3624,7 @@ requires-dist = [
     { name = "cbor2pure", git = "https://github.com/theeldermillenial/cbor2?branch=fix%2Fcbor2pure-indefinite-roundtrip" },
     { name = "cryptography", specifier = ">=44.0.0" },
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "immutables", specifier = ">=0.21" },
     { name = "pyarrow", specifier = ">=19.0.0" },
     { name = "pycardano", specifier = ">=0.19.2" },
     { name = "rich", specifier = ">=14.3.3" },
