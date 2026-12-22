@@ -512,9 +512,13 @@ class PeerManager:
                             slot = hdr.slot
                             blk_hash = hdr.hash
                             hdr_block_number = getattr(hdr, "block_number", 0) or 0
-                        except NotImplementedError, ValueError, UnsupportedEra:
-                            # Byron and Dijkstra headers (no decoder here)
-                            # take the structural path, as before m7.3.2.
+                        except ValueError, UnsupportedEra:
+                            # Dijkstra headers (no decoder yet) take the
+                            # structural path, as before m7.3.2. A Byron
+                            # header raises NotImplementedError to the
+                            # handler below and is dropped, as before (its
+                            # payload is [[0|1, size], tag24 header], which
+                            # the structural path never could read).
                             inner = legacy_cbor.loads(header_bytes)
                             hdr_body = inner[0]
                             slot = hdr_body[1] if isinstance(hdr_body, list) else 0

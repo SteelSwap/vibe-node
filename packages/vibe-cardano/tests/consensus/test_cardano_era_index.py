@@ -325,6 +325,32 @@ def test_legacy_header_decoder_reports_the_golden_era(path: Path) -> None:
     assert decode_block_header(path.read_bytes()).era.name == name.upper()
 
 
+@pytest.mark.parametrize("path", _goldens(N2N, "Header"), ids=_ids)
+def test_chain_sync_header_decode_by_ns_index(path: Path) -> None:
+    """Chain-sync decodes ``[index, tag24 header]`` with ``era_of_index(index)``.
+
+    Shelley..Conway decode to their own era; Byron raises the typed
+    ``NotImplementedError`` (never a misread, Byron is m7.2.13); Dijkstra is
+    ``UnsupportedEra`` before any decoder runs.
+    """
+    from vibe.cardano.serialization.block import decode_block_header_raw
+
+    name, _ = _era_label(path)
+    index_term, payload = _items(_term(path.read_bytes()))
+    index = _int(index_term)
+    if index == DIJKSTRA_ERA_INDEX:
+        with pytest.raises(UnsupportedEra):
+            era_of_index(index)
+        return
+    era = era_of_index(index)
+    if era is CardanoEra.BYRON:
+        with pytest.raises(NotImplementedError):
+            decode_block_header_raw(path.read_bytes(), era)
+        return
+    assert decode_block_header_raw(_unwrap24(payload), era).era is era
+    assert era.name == name.upper()
+
+
 @pytest.mark.parametrize("path", _goldens(DISK, "Block"), ids=_ids)
 def test_chain_sync_header_wrapper_uses_the_n2n_index(path: Path) -> None:
     """The ChainDB wraps a stored block's header with the index of the N2N ``Header_*`` golden."""
