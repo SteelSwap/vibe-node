@@ -817,10 +817,9 @@ class StateStore:
                 self._db.execute("ROLLBACK")
                 self._owners.clear()
                 raise
-            if self._release_retry and not self._defer_release:
-                self._release_bulk_pages()
-            elif self._checkpoint_retry:  # a checkpoint a reader made partial
-                self._checkpoint_retry = not self._checkpoint_nowait()
+            # the commit is durable: move the anchors before any housekeeping can raise,
+            # or a version older than the new anchor would read its rows through stale
+            # diffs instead of raising ``StaleVersionError``
             bumped: set[tuple[str, bytes]] = set()
             for _lin, _n, name, owner, changed, _keys in done:
                 if changed and (name, owner) not in bumped:
@@ -829,6 +828,10 @@ class StateStore:
             for lin, n, name, owner, _changed, keys in done:
                 if lin is not None and n is not None:
                     lin.advance_anchor(n, keys, self.stamp(name, owner))
+            if self._release_retry and not self._defer_release:
+                self._release_bulk_pages()
+            elif self._checkpoint_retry:  # a checkpoint a reader made partial
+                self._checkpoint_retry = not self._checkpoint_nowait()
 
     def _flush_map(self, m: SqliteStateMap[Any, Any], done: list[_Done]) -> None:
         if not isinstance(m, SqliteStateMap) or m.node.lineage.store is not self:
