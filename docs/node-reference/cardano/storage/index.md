@@ -196,10 +196,12 @@ returns, no index file is mapped, so validation and `deleteAfter` can truncate s
 
 The ImmutableDB is generic over its block codec (`ImmutableDbCodec`, Haskell's
 `ImmutableDbSerialiseConstraints`). The Cardano codec belongs to the serialization module
-M7.1.7; until it lands, `cardano_codec` is a temporary adapter that reads the disk encoding
-`[tag, era_block]` with the token-level CBOR reader, keeps the block bytes as they are, and
-finds the header's extent and its block number, slot and previous hash. It handles every
-well-formed Shelley-based block; Byron blocks raise `NotImplementedError`. The rest of the
+M7.1.7; until it lands, `cardano_codec` wraps `vibe.cardano.storage.cardano_disk`, a temporary
+adapter shared with the VolatileDB. It reads the disk encoding `[tag, era_block]` with the
+token-level CBOR reader, keeps the block bytes as they are, and finds the header's extent and
+its block number, slot and previous hash. It handles every well-formed Shelley-based block;
+behind a Byron tag, a list of other than 3 items fails to decode as the Byron decoder does,
+and a 3-item list raises `NotImplementedError`. The rest of the
 header and the body are skipped as CBOR terms, not decoded, so a block the era decoder would
 reject is not reported as a `ParseError` until M7.1.7 (see the gap analysis).
 
@@ -280,6 +282,11 @@ out-of-range relative slots Haskell gives, instead of an error.
       members_order: source
 
 ::: vibe.cardano.storage.immutable_db.cardano_codec
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.cardano_disk
     options:
       show_source: false
       members_order: source
