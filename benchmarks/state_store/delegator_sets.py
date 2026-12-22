@@ -13,7 +13,9 @@ with deriving the sets from the account rows through partial indexes:
   ``CREATE INDEX ... (pool) WHERE pool IS NOT NULL`` and
   ``CREATE INDEX ... (drep) WHERE drep < x'02'`` (DRep credentials only: abstain and
   no-confidence have no delegator set). ``WITHOUT ROWID`` index entries carry the
-  primary key, so an index range is a pool's (or DRep's) delegators in key order.
+  primary key, so an index range is a pool's (or DRep's) delegators in key order;
+* ``index_late``: the same indexes created after the rows are inserted (as a snapshot
+  load could), so their pages are laid out in order (``index`` grows them row by row).
 
 Measured on both, at 1.3 M accounts with skewed per-pool and per-DRep sizes (the
 preview ledger's real distribution, quantile-mapped to 3,000 pools and 1,000 DReps;
@@ -30,7 +32,9 @@ preview ledger's real distribution, quantile-mapped to 3,000 pools and 1,000 DRe
 * one pool's and one DRep's set read (all of them, the largest, the count);
 * the full ordered read the ``NewEpochState`` encoder needs: every pool's and DRep's
   set in Haskell ``Ord``, encoded with the node's credential encoder; the bytes are
-  compared with ``Enc.set_`` over the same sets held in memory;
+  compared with ``Enc.set_`` over the same sets held in memory (for the indexes the
+  DRep sets three ways: one query per DRep, one index scan, which is not in ``Ord``, and
+  two range scans, script DReps then key-hash DReps, which are);
 * the epoch stake-distribution query of ``state_store/ledger.py`` with
   ``EXPLAIN QUERY PLAN`` and its time, cold and warm; for ``index`` also with the
   partial index ruled out (``+a.pool IS NOT NULL``; ``NOT INDEXED``).
@@ -65,7 +69,7 @@ N_POOLS, N_DREPS = 3000, 1000
 BLOCKS_PER_FLUSH = 100
 DELEG_PER_BLOCK = 10
 BALANCE_PER_BLOCK = 10
-FLUSHES = 5
+FLUSHES = 15
 
 ACC, IST, DREPS = "conway_accounts", "instant_stake", "dreps"
 POOL_SET, DREP_SET = "pool_delegators", "drep_delegators"
@@ -246,9 +250,13 @@ def create(db: sqlite3.Connection, scheme: str) -> None:
     if scheme == "tables":
         db.execute(POOL_DELEGATORS.ddl())
         db.execute(DREP_DELEGATORS.ddl())
-    else:
-        db.execute(f"CREATE INDEX {IDX_POOL} ON {ACC}(pool) WHERE pool IS NOT NULL")
-        db.execute(f"CREATE INDEX {IDX_DREP} ON {ACC}(drep) WHERE {DREP_CRED}")
+    elif scheme == "index":
+        create_indexes(db)
+
+
+def create_indexes(db: sqlite3.Connection) -> None:
+    db.execute(f"CREATE INDEX {IDX_POOL} ON {ACC}(pool) WHERE pool IS NOT NULL")
+    db.execute(f"CREATE INDEX {IDX_DREP} ON {ACC}(drep) WHERE {DREP_CRED}")
 
 
 def to_i64(x: int) -> int:
@@ -275,6 +283,8 @@ def build(path: Path, scheme: str, data: Data) -> dict[str, object]:
             db.executemany(f"INSERT INTO {POOL_SET} VALUES (?, ?)", ((p, m) for m in ms))
         for d, ms in data.drep_sets().items():
             db.executemany(f"INSERT INTO {DREP_SET} VALUES (?, ?)", ((d, m) for m in ms))
+    if scheme == "index_late":  # the indexes built after the rows: their pages in order
+        create_indexes(db)
     db.execute("COMMIT")
     build_s = time.perf_counter() - t0
     db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -516,6 +526,12 @@ def ordered_queries(scheme: str) -> dict[str, str]:
         # one index scan: groups in delegation-blob order, NOT the DRep credential Ord
         "dreps_one_scan": f"SELECT drep, key FROM {ACC} WHERE {DREP_CRED} ORDER BY drep, key",
         "drep_one": f"SELECT key FROM {ACC} WHERE drep = ? AND {DREP_CRED} ORDER BY key",
+        # two index range scans, script DReps (blob tag 1) first, then key-hash DReps
+        # (tag 0): Credential Ord. The literal DREP_CRED term lets the partial index serve.
+        "dreps_scripts": f"SELECT drep, key FROM {ACC} WHERE drep >= x'01' AND {DREP_CRED}"
+        " ORDER BY drep, key",
+        "dreps_keys": f"SELECT drep, key FROM {ACC} WHERE drep < x'01' AND {DREP_CRED}"
+        " ORDER BY drep, key",
     }
 
 
@@ -565,13 +581,30 @@ def bench_ordered(path: Path, scheme: str, data: Data, ref: dict[str, bytes]) ->
             row["dreps_read_s"] = round(time.perf_counter() - t0, 3)
             t0 = time.perf_counter()
             dig, _ = _encode_sets(data.dreps, per_drep(), lambda d: d)
+            row["dreps_read_encode_s"] = round(time.perf_counter() - t0, 3)
             one = _grouped((drep_blob(b), k) for b, k in db.execute(q["dreps_one_scan"]))
             try:
                 dig1, _ = _encode_sets(data.dreps, one, lambda d: d)
                 row["dreps_one_index_scan_bytes_match"] = dig1 == ref["dreps"]
             except AssertionError:
                 row["dreps_one_index_scan_bytes_match"] = False
-        row["dreps_read_encode_s"] = round(time.perf_counter() - t0, 3)
+
+            def two_scans() -> Iterator[tuple[bytes, bytes]]:
+                for name in ("dreps_scripts", "dreps_keys"):
+                    for b, k in db.execute(q[name]):
+                        yield drep_blob(b), k
+
+            if case == "cold":
+                drop_cache(path)
+            t0 = time.perf_counter()
+            n2 = sum(1 for _ in two_scans())
+            row["dreps_two_scans_read_s"] = round(time.perf_counter() - t0, 3)
+            t0 = time.perf_counter()
+            dig2, _ = _encode_sets(data.dreps, _grouped(two_scans()), lambda d: d)
+            row["dreps_two_scans_read_encode_s"] = round(time.perf_counter() - t0, 3)
+            row["dreps_two_scans_bytes_match"] = dig2 == ref["dreps"] and n2 == n
+        if scheme == "tables":
+            row["dreps_read_encode_s"] = round(time.perf_counter() - t0, 3)
         row["dreps_rows"] = n
         row["dreps_bytes_match"] = dig == ref["dreps"]
         if case == "cold":
@@ -591,7 +624,7 @@ STAKE_SQL = (
 def stake_variants(scheme: str) -> dict[str, str]:
     """``state_store/ledger.py``'s active-stake query, and forms that rule the index out."""
     v = {"as_in_ledger_py": STAKE_SQL.format(hint="", cond="a.pool IS NOT NULL")}
-    if scheme == "index":
+    if scheme != "tables":
         v["unary_plus"] = STAKE_SQL.format(hint="", cond="+a.pool IS NOT NULL")
         v["not_indexed"] = STAKE_SQL.format(hint=" NOT INDEXED", cond="a.pool IS NOT NULL")
     return v
@@ -624,7 +657,7 @@ def bench_stake(path: Path, scheme: str) -> dict[str, object]:
         row["checksum"] = hashlib.sha256(str(tot).encode()).hexdigest()[:16]
         row["key_ordered"] = ordered
         out[name] = row
-    if scheme == "index":  # what the planner would do with statistics (the store runs no ANALYZE)
+    if scheme != "tables":  # what the planner would do with statistics (the store runs no ANALYZE)
         db = connect(path)
         db.execute("ANALYZE")
         out["plan_after_analyze"] = {n: plan(db, s) for n, s in stake_variants(scheme).items()}
@@ -690,7 +723,7 @@ def main() -> int:
         },
         "schemes": {},
     }
-    for scheme in ("tables", "index"):
+    for scheme in ("tables", "index", "index_late"):
         path = work / f"{scheme}.sqlite"
         r: dict[str, object] = {"build": build(path, scheme, data)}
         r["set_reads"] = bench_set_reads(path, scheme, data)

@@ -421,82 +421,101 @@ store-only numbers (PR #198) are of the same order.
 
 The same phases in a Linux container (`benchmarks/state_store/linux/run_linux.py`:
 one fresh container per phase, a 6 GB cgroup limit with no swap, the stores on a
-Docker volume). Each row records `/proc/self/status` `RssAnon`/`RssFile`/`VmSwap`, the
-cgroup's `memory.current` and `memory.stat` `anon`/`file`/`active_file`/`inactive_file`,
-the store file's page-cache residency (`mincore`) and the 1-minute load average. *Cold*:
-the store file is copied with its pages dropped from the page cache before the run;
-*warm*: the copy is read through first. SQLite's own page cache is 16 MiB for the
-writer connection and 2 MiB per scan reader (`cache_size`), inside `RssAnon`; the store
-does not memory-map the file (`mmap_size` 0), so its pages never appear in `RssFile`
-(about 12 MiB throughout: the interpreter and libraries). `VmSwap` was 0 in every row.
-Raw rows: `benchmarks/state_store/results/linux_state_store.json`. Figures in MiB;
-"anon" is the process's `RssAnon`, absolute; "cache" is the cgroup's `file`.
+Docker volume). Every row records the cgroup's `memory.max` and `memory.swap.max`
+(6,144 and 0 MiB in every row: the limit was applied), `/proc/self/status`
+`RssAnon`/`RssFile`/`VmSwap`, the cgroup's `memory.current` and `memory.stat`
+`anon`/`file`/`active_file`/`inactive_file`, the store file's page-cache residency
+(`mincore`) and the 1-minute load average. *Cold*: the store file is copied with its
+pages dropped from the page cache, and dropped again just before the timed region
+(opening the store counts the accounts and the block run lists every account key, both
+of which read the account table); every cold row records 0 MiB of the store file
+cached when the clock starts. *Warm*: the copy is read through first. SQLite's own page
+cache is 16 MiB for the writer connection and 2 MiB per scan reader (`cache_size`),
+inside `RssAnon`; the store does not memory-map the file (`mmap_size` 0), so its pages
+never appear in `RssFile` (about 12 MiB throughout: the interpreter and libraries).
+`VmSwap` was 0 in every row. Raw rows:
+`benchmarks/state_store/results/linux_state_store.json`. Figures in MiB; "anon" is the
+process's `RssAnon`, absolute; "cache" is the cgroup's `file`.
 
 | Measure (SQLite store, cold unless noted) | 1.3 M accounts | 2.6 M | 5.2 M |
 |---|---|---|---|
 | Snapshot bytes held by the decoder (`state` input) | 220 | 440 | 880 |
-| Load: peak anon (snapshot bytes included) | 256 | 477 | 917 |
-| Load: peak growth beyond the snapshot bytes | 21 | 23 | 24 |
+| Load: peak anon (snapshot bytes included) | 257 | 477 | 917 |
+| Load: peak growth beyond the snapshot bytes | 22 | 23 | 25 |
 | Load: WAL file at its largest (one-transaction load) | 319 | 638 | 1,276 |
-| Load: peak cache / peak `memory.current` | 858 / 1,137 | 1,714 / 2,232 | 3,328 / 4,323 |
-| Load: time | 18.6 s | 33.9 s | 81.2 s |
-| After load: anon / cache (all `inactive_file`) | 36 / 539 | 37 / 1,076 | 36 / 2,008 |
+| Load: peak cache / peak `memory.current` | 858 / 1,136 | 1,714 / 2,232 | 3,437 / 4,436 |
+| Load: of that peak cache, the snapshot file's own pages | 221 | 441 | 890 |
+| Load: time | 17.1 s | 32.4 s | 69.0 s |
+| After load: anon / cache (all `inactive_file`) | 37 / 539 | 37 / 1,076 | 37 / 2,161 |
 | Disk after load (database; WAL truncated) | 318 | 636 | 1,271 |
-| Idle, store opened: anon (growth over the bare interpreter) | 31 (16) | 32 (16) | 32 (16) |
+| Idle, store opened: anon (growth over the bare interpreter) | 32 (16) | 32 (16) | 32 (16) |
 | Idle: store file in the page cache (opening counts the accounts) | 125 | 249 | 498 |
-| Epoch scan (`resolve_instant_stake`): time cold / warm | 2.76 / 2.74 s | 5.68 / 6.04 s | 11.6 / 12.1 s |
+| Epoch scan (`resolve_instant_stake`): time cold / warm | 2.81 / 2.79 s | 5.82 / 5.92 s | 12.5 / 13.8 s |
 | Epoch scan: peak anon (the in-RAM `ActiveStake` result) | 434 | 833 | 1,629 |
 | Epoch scan: peak cache | 179 | 357 | 714 |
-| After the scan, result freed: anon | 248 | 356 | 390 |
-| Blocks: apply per block, cold / warm | 0.46 / 0.38 ms | 0.59 / 0.39 ms | 0.76 / 0.41 ms |
+| After the scan, result freed: anon | 246 | 360 | 381 |
+| Blocks: apply per block, cold / warm | 0.70 / 0.42 ms | 0.86 / 0.39 ms | 1.06 / 0.48 ms |
 | Blocks: k = 2,160 versions of diffs resident (anon growth) | 105 | 105 | 105 |
-| Flush of 100 blocks, median (max), `synchronous=FULL`, cold | 108 (122) ms | 160 (206) ms | 215 (241) ms |
-| Around the last flush: anon before → peak → after | 286 → 286 → 286 | 435 → 435 → 435 | 734 → 734 → 734 |
-| Around the last flush: cache before → after | 212 → 212 | 395 → 395 | 757 → 757 |
+| Flush of 100 blocks, median (max), `synchronous=FULL`, cold | 115 (121) ms | 160 (168) ms | 257 (315) ms |
+| Flush: visiting every pool's unchanged delegator set (3,000 owners) | 4.6 ms | 4.8 ms | 5.4 ms |
+| Around the last flush: anon before → after (incl. the benchmark's key list) | 286 → 286 | 435 → 435 | 734 → 734 |
+| Around the last flush: cache before → after | 196 → 196 | 279 → 279 | 405 → 405 |
 
 The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak growth
-1,104 MiB (1.3 M) and 2,169 MiB (2.6 M), peak anon 1,340 and 2,624 MiB; idle 754 and
-1,504 MiB; epoch scan 2.64 s and 5.43 s. The 5.2 M in-memory run was not attempted
+1,105 MiB (1.3 M) and 2,168 MiB (2.6 M), peak anon 1,340 and 2,624 MiB; idle 754 and
+1,505 MiB; epoch scan 2.33 s and 5.30 s. The 5.2 M in-memory run was not attempted
 (it would not fit the 6 GB limit).
 
 **What changes from the macOS table.**
 
 * *Idle and steady state hold:* 16 MiB of anonymous memory over the bare interpreter,
   flat from 1.3 M to 5.2 M accounts; the k versions of diffs are 105 MiB at every scale.
-  Flushing adds nothing measurable to anonymous memory.
-* *The load peak is the snapshot bytes:* the 26 MiB macOS figure (21 MiB here) is
+  Flushing adds nothing measurable to anonymous memory. The "around the last flush"
+  anon figures are mostly the benchmark's own list of every account key (149 / 299 /
+  597 MiB, held to draw random accounts), not the store.
+* *The load peak is the snapshot bytes:* the 26 MiB macOS figure (22 MiB here) is
   growth *beyond* the `state` file, which the decoder holds whole (220 MiB at 1.3 M,
-  linear in accounts). The process's real peak during a load is 256 / 477 / 917 MiB
+  linear in accounts). The process's real peak during a load is 257 / 477 / 917 MiB
   anon. Decoding from a memory-mapped or streamed file would remove that, if it matters
   (it is a once-per-boot peak).
 * *The one-transaction load doubles the file traffic:* the WAL grows to the whole
   database (319 MiB at 1.3 M) before the checkpoint truncates it, so the disk briefly
-  holds about twice the database, and the cgroup's page cache peaks at 858 / 1,714 /
-  3,328 MiB. It is all clean, `inactive_file` page cache that the kernel reclaims under
-  pressure (nothing was swapped or OOM-killed at 5.2 M in 6 GB), but it is inside
-  `memory.current`, and a cgroup-limit or `memory.current` reading counts it while a
-  `docker stats` reading (`current - inactive_file`) does not. Which one the 10-day
-  comparison uses decides whether this matters.
+  holds about twice the database, and the store's pages in the cgroup's page cache peak
+  at about twice the database (database plus WAL: 637 / 1,273 / 2,547 MiB). The cold
+  rows' peak cache (858 / 1,714 / 3,437 MiB) adds the snapshot file's own pages, which
+  the same container read. It is all clean, `inactive_file` page cache that the kernel
+  reclaims under pressure (nothing was swapped or OOM-killed at 5.2 M in 6 GB), but it
+  is inside `memory.current`, and a cgroup-limit or `memory.current` reading counts it
+  while a `docker stats` reading (`current - inactive_file`) does not. Which one the
+  10-day comparison uses decides whether this matters.
 * *The epoch scan's peak is the result, not the store:* 434 MiB anon at 1.3 M is the
   `ActiveStake` (about 340 bytes per active credential), linear in accounts (1.6 GB at
-  5.2 M). After it is freed, 248 MiB stays with the allocator (macOS: 323 MiB). This is
-  the "computed stake distribution stays in RAM" part of the decision; note that the
-  `NewEpochState` keeps three such snapshots (mark, set, go), so their representation is
-  a criterion-6 item of its own (not this module's).
-* *Flush cost grows with the table:* 108 → 160 → 215 ms per 100-block flush from 1.3 M
-  to 5.2 M accounts (macOS 1.3 M: 165 ms), about 1.1 to 2.2 ms per block amortised.
-  Per-block apply stays under 1 ms.
-* *Cold versus warm* changes times by a few percent; what differs is the page cache:
-  a cold store pulls in only what it touches (125 MiB to open and count at 1.3 M,
-  179 MiB after a scan).
+  5.2 M). After it is freed, about 250 MiB stays with the allocator (macOS: 323 MiB).
+  This is the "computed stake distribution stays in RAM" part of the decision; note
+  that the `NewEpochState` keeps three such snapshots (mark, set, go), so their
+  representation is a criterion-6 item of its own (not this module's).
+* *Flush cost grows with the table:* 115 → 160 → 257 ms per 100-block flush from 1.3 M
+  to 5.2 M accounts (an earlier run: 108 / 160 / 215 ms; macOS 1.3 M: 165 ms), about
+  1.1 to 2.6 ms per block amortised. The timed flushes write the account and
+  instant-stake maps only; `flush_ledger_state` also hands every pool's delegator set
+  to `flush`, which costs about 5 ms per flush when none changed.
+* *Cold versus warm:* the epoch scan takes the same time with none of the store cached
+  (2.81 s) as with all of it (2.79 s): it is bound by Python decoding, not reads. Block
+  application is not: 0.70 ms per block cold against 0.42 ms warm at 1.3 M, 1.06 against
+  0.48 ms at 5.2 M (random point reads). Caveat: "cold" is cold for the Linux VM; the
+  VM's virtual disk is backed by a file on the host, which the host may cache, so a cold
+  read on bare metal can cost more than here. The 5.2 M warm runs also lost part of
+  their cache to reclaim outside the cgroup (the VM's own memory pressure, with
+  `memory.current` well under the limit), so warm 5.2 M figures are not fully warm.
 
 **`synchronous=FULL` versus `NORMAL` (Linux).** In WAL mode `FULL` adds one `fsync`
 of the WAL per commit; `NORMAL` syncs only at checkpoints. Measured flush by flush on
-one connection (40 flushes of 100 blocks, alternating): median 111.4 vs 110.6 ms at
-1.3 M accounts, 155.2 vs 157.2 ms at 2.6 M, 239.3 vs 235.1 ms at 5.2 M: no difference
-beyond noise (a 4 KiB `fsync` on the volume took 0.35 to 1.9 ms). `FULL` stays. These
-are Docker's Linux VM disk; a bare-metal disk's `fsync` may cost more, but one `fsync`
-per 100 blocks stays a fraction of a 100 ms flush.
+one connection (40 flushes of 100 blocks, alternating): median 109.7 vs 110.8 ms at
+1.3 M accounts, 155.4 vs 156.0 ms at 2.6 M, 242.3 vs 243.7 ms at 5.2 M (an earlier run:
+111.4 vs 110.6, 155.2 vs 157.2, 239.3 vs 235.1): no difference beyond noise (a 4 KiB
+`fsync` on the volume took 0.36 to 1.95 ms). `FULL` stays. These are Docker's Linux VM
+disk; a bare-metal disk's `fsync` may cost more, but one `fsync` per 100 blocks stays a
+fraction of a 100 ms flush.
 
 #### Delegator sets: separate tables or partial indexes on the account rows
 
@@ -506,35 +525,48 @@ next to the pool and DRep columns of the account rows, as Haskell keeps both the
 account's delegation and the reverse sets. The alternative derives the sets from the
 account rows through partial indexes: `(pool) WHERE pool IS NOT NULL` and
 `(drep) WHERE drep < x'02'` (DRep credentials only). `benchmarks/state_store/delegator_sets.py`
-compares both at 1.3 M accounts, with the per-pool and per-DRep sizes of the preview
+compares them at 1.3 M accounts, with the per-pool and per-DRep sizes of the preview
 ledger (`benchmarks/state_store/preview_delegation_skew.json`, quantile-mapped to 3,000
 pools and 1,000 DReps: largest pool 44,775 delegators, median 45; largest DRep 16,630,
-median 693), in the same Linux container. Raw:
-`benchmarks/state_store/results/delegator_sets.json`.
+median 693), in the same Linux container, in two layouts: indexes created before the
+rows (grown row by row, pages scattered) and indexes created after them (as a snapshot
+load would build them; pages in order). The tables are filled owner by owner, as the
+decoder streams them, so the fair comparison is with the late-built indexes. Writes are
+medians of 15 flushes of 1,000 changes. Raw: `benchmarks/state_store/results/delegator_sets.json`.
 
-| Measure (1.3 M accounts, Linux) | Tables (current) | Partial indexes |
-|---|---|---|
-| Disk: the sets / the indexes (whole database) | 86 + 53 MiB (317 MiB) | 85 + 53 MiB (315 MiB) |
-| Build (one transaction) | 4.8 s | 5.4 s |
-| Delegation change (account row + both sets), flushed 1,000 per transaction | 95 µs | 129 µs |
-| Balance-only write, `INSERT OR REPLACE` (what `flush` issues) | 26 µs | 67 µs |
-| Balance-only write, `UPDATE` of the changed columns | 5.6 µs | 5.5 µs |
-| Epoch reward write (1.235 M balances), `REPLACE` / `UPDATE` | 1.34 / 1.29 s | 3.94 / 1.40 s |
-| One pool's set: mean, median, largest (44,775) | 80 µs, 13 µs, 7.4 ms | 78 µs, 13 µs, 6.7 ms |
-| One DRep's set: mean, largest (16,630) | 144 µs, 2.8 ms | 138 µs, 2.5 ms |
-| All pool sets in `Ord`, read + encode (warm; cold read) | 0.92 s (0.29 s) | 0.83 s (0.81 s) |
-| All DRep sets in `Ord`, read + encode (warm) | 0.55 s, one scan | 1.0 s, one query per DRep |
-| Encoded bytes equal to `Enc.set_` over the in-memory sets | yes | yes (DReps only per DRep) |
-| Stake-distribution query: plan; time cold / warm | `SCAN a` + PK join; 0.93 / 0.84 s | `SCAN a` + PK join; 0.95 / 0.78 s |
+| Measure (1.3 M accounts, Linux) | Tables (current) | Indexes, built late | Indexes, built early |
+|---|---|---|---|
+| Disk: the sets / the indexes (whole database) | 86 + 53 MiB (317 MiB) | 76 + 47 MiB (300 MiB) | 85 + 53 MiB (315 MiB) |
+| Build (one transaction) | 5.1 s | 3.5 s | 5.1 s |
+| Delegation change (account row + both sets), `REPLACE` / `UPDATE` | 95 / 114 µs | 115 / 134 µs | 122 / 128 µs |
+| Balance-only write, `INSERT OR REPLACE` (what `flush` issues) / `UPDATE` | 26 / 5.4 µs | 71 / 6.2 µs | 65 / 5.4 µs |
+| Epoch reward write (1.235 M balances), `REPLACE` / `UPDATE` | 1.39 / 1.32 s | 4.60 / 1.40 s | 4.28 / 1.43 s |
+| One pool's set: mean, median, largest (44,775) | 77 µs, 13 µs, 7.3 ms | 76 µs, 13 µs, 7.1 ms | 92 µs, 14 µs, 9.2 ms |
+| All pool sets in `Ord`: read, cold / warm; read + encode | 0.31 / 0.30 s; 0.84 s | 0.31 / 0.31 s; 0.84 s | 0.97 / 0.96 s; 0.89 s |
+| All DRep sets in `Ord`, read + encode | 0.51 s (one scan) | 0.47 s per DRep; 0.59 s (two scans) | 0.50 s per DRep; 0.64 s (two scans) |
+| Encoded bytes equal to `Enc.set_` over the in-memory sets | yes | yes (not with one `ORDER BY drep` scan) | yes (not with one scan) |
+| Stake-distribution query: plan; time cold / warm | `SCAN a` + PK join; 0.80 / 0.77 s | same plan; 0.92 / 0.80 s | same plan; 0.99 / 0.78 s |
+| Per flush: visit every pool's set (`flush_ledger_state`) | about 5 ms | none | none |
+
+Run-to-run noise is large here: an earlier run
+put the early-built index's cold ordered pool read at 0.81 s and a later one at 7.6 s,
+and the write medians move by 10 to 20 %. What holds across runs: the tables are 15 to
+20 % cheaper per delegation change than the late-built indexes (against the early-built
+ones the gap ranged from 25 % cheaper to 5 % dearer); the late-built indexes are 12 %
+smaller (17 MiB at 1.3 M) and build faster; reads are the same once the indexes are laid
+out in order; `REPLACE` costs 3 to 12 times an `UPDATE` once any index covers the row.
 
 The stake-distribution query (`state_store/ledger.py`) keeps its plan with the partial
-index present: `SCAN a` (the account table in key order) and a primary-key lookup
-into the instant stake, also after `ANALYZE`; `+a.pool IS NOT NULL` and `NOT INDEXED`
-give the same plan and time. One index scan cannot give the DRep sets in `Ord`: the
-account row's DRep blob is tagged as the `DRep` CBOR (key hash 0, script 1), while
-the `Credential` order puts scripts first, so a single `ORDER BY drep` yields the
-key-hash DReps first and the bytes differ; the per-DRep queries (or re-tagging the
-blob) are needed.
+index present: `SCAN a` (the account table in key order) and a primary-key lookup into
+the instant stake, also after `ANALYZE`; `+a.pool IS NOT NULL` and `NOT INDEXED` give
+the same plan and time (plans for every query are in the raw results). One `ORDER BY
+drep` index scan does not give the DRep sets in `Ord`: the account row's DRep blob is
+tagged as the `DRep` CBOR (key hash 0, script 1), while `Credential` `Ord` puts scripts
+first (`vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Credential.hs:98-101`,
+derived `Ord`), so it yields the key-hash DReps first and
+the bytes differ. Two range scans of the same index, script DReps (`drep >= x'01'`) then
+key-hash DReps (`drep < x'01'`), each with the index's own `drep < x'02'` term so the
+partial index serves them, do give `Ord`, and their bytes match.
 
 *Consistency.* With tables, a delegation change is three writes (the account row and
 two set rows) that must agree; they commit in one transaction, so the risk is a rule
@@ -555,21 +587,28 @@ pin, paths under `vendor/cardano-ledger/eras/*/impl/src/Cardano/Ledger/`):
   queries differently, and, through the unregistration rule, leave accounts delegated
   that Haskell cleared; the difference would outlive the hard fork. A node that syncs
   from genesis replays that period. Deriving `drepDelegs` is therefore not an option.
-* `spsDelegators`: Haskell asserts after every `LEDGER` step that the pool sets equal
-  the sets derived from the accounts ("Reverse stake pool delegations must match",
-  `Shelley/Rules/Ledger.hs:274-279, 447-468`), so for pools a derived set is
-  equivalent.
+* `spsDelegators`: the `LEDGER` rule's postcondition "Reverse stake pool delegations
+  must match" compares the pool sets with the sets derived from the accounts
+  (`Shelley/Rules/Ledger.hs:274-279, 447-468`). It runs only in builds with
+  `STS_ASSERT`
+  (`vendor/cardano-ledger/libs/small-steps/src/Control/State/Transition/Extended.hs:636-642`; the released
+  node has assertions off), so it states the invariant the rules keep rather than
+  checking it in production; `POOLREAP` clears retired pools' accounts through
+  `spsDelegators` (`Shelley/Rules/PoolReap.hs:221, 236-238`). For pools a derived set is
+  equivalent while that invariant holds.
 
-*Proposal (not applied).* Keep the separate tables. The indexes save no disk (an index
-entry and a set row are the same bytes), read the same, cost a third more per
-delegation change, are slower on a cold ordered read, need a query per DRep for the
-DRep order, and cannot represent Haskell's protocol-version-9 `drepDelegs`; for pools
-alone they would be equivalent but not faster. One finding applies to the current
-schema: `flush` rewrites every changed account with `INSERT OR REPLACE`, which costs
-26 µs per balance-only write against 5.6 µs for an `UPDATE` of the changed columns
-(and 67 µs once any index covers the row). An `UPDATE` path for keys known to exist
-(the changelog knows whether a key was in the anchor) is worth taking when S6 tunes
-the flush.
+*Proposal (not applied).* Keep the separate tables for both. For DReps it is required:
+a derived `drepDelegs` cannot represent Haskell's protocol-version-9 states. For pools
+the indexes would be equivalent: 11 MiB smaller at 1.3 M, no 5 ms per-flush visit of
+every pool, the same reads, but about a fifth dearer per re-delegation, and
+`spsDelegators` would become a field computed by a query instead of the stored set
+Haskell keeps; one representation for both relations is simpler. A late-built pool
+index is the fallback if disk or flush time ever matter more. One finding applies to
+the current schema: `flush` rewrites every changed account with `INSERT OR REPLACE`,
+which costs 26 µs per balance-only write against 5.4 µs for an `UPDATE` of the changed
+columns (and about 70 µs once any index covers the row). An `UPDATE` path for keys
+known to exist (the changelog knows whether a key was in the anchor) is worth taking
+when S6 tunes the flush.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

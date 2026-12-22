@@ -106,6 +106,35 @@ def linux_mem() -> dict[str, float]:
     return out
 
 
+def cgroup_limits() -> dict[str, object]:
+    """The cgroup v2 ``memory.max``/``memory.swap.max`` this process runs under.
+
+    MiB, or ``"max"``: the evidence that the container's limit was applied. Empty
+    elsewhere.
+    """
+    out: dict[str, object] = {}
+    if not _LINUX:
+        return out
+    for f in ("memory.max", "memory.swap.max"):
+        try:
+            v = (_CGROUP / f).read_text().strip()
+        except OSError:
+            continue
+        out[f"cgroup.{f}"] = v if v == "max" else _mib(int(v))
+    return out
+
+
+def drop_page_cache(d: Path) -> None:
+    """Drop the store file's clean pages from the page cache (Linux; no-op elsewhere)."""
+    from vibe.cardano.ledger.state_store import FILE_NAME
+
+    fd = os.open(d / FILE_NAME, os.O_RDONLY)
+    try:
+        _fadvise_dontneed(fd)
+    finally:
+        os.close(fd)
+
+
 def page_cache_mib(path: Path) -> float | None:
     """MiB of ``path`` in the page cache (Linux ``mincore``; touches no page), else None."""
     if not _LINUX or not path.exists() or path.stat().st_size == 0:
@@ -266,6 +295,27 @@ def _page_cache_settings(store) -> dict[str, object]:  # type: ignore[no-untyped
         "sqlite_reader_cache_mib": st._READER_CACHE_KIB / 1024,
         "sqlite_mmap_size": store._db.execute("PRAGMA mmap_size").fetchone()[0],
     }
+
+
+def _pool_set_flush_ms(store) -> float:  # type: ignore[no-untyped-def]
+    """Median ms a flush spends on the pools' delegator sets when none changed.
+
+    ``flush_ledger_state`` hands every pool's ``spsDelegators`` to ``flush`` (with
+    ``complete_sets``), so each flush visits every owner even when no set changed; the
+    timed flushes above pass only the account and instant-stake maps. Here: unchanged
+    anchor views (the cheapest case), ``synchronous=FULL``.
+    """
+    from vibe.cardano.ledger.state_store.rows import POOL_DELEGATORS
+
+    store._db.execute("PRAGMA synchronous=FULL")
+    owners = sorted(store._disk_owners(POOL_DELEGATORS))
+    times = []
+    for _ in range(7):
+        views = {o: store.anchor_set(POOL_DELEGATORS, o) for o in owners}
+        t0 = time.perf_counter()
+        store.flush([], {POOL_DELEGATORS: views})
+        times.append((time.perf_counter() - t0) * 1e3)
+    return round(statistics.median(times), 1)
 
 
 def _devnet_templates():  # type: ignore[no-untyped-def]
@@ -462,6 +512,11 @@ def phase_scan(work: Path, mode: str, case: str = "none") -> dict[str, object]:
     gc.collect()
     idle = footprint() - base
     samples.append(sample("idle", base, d))
+    if d is not None and case == "cold":
+        # opening counted the accounts (a scan of that table): drop it again, so the
+        # timed scan starts with none of the store file cached
+        drop_page_cache(d)
+        samples.append(sample("cold: before the scan, cache dropped", base, d))
     t0 = time.perf_counter()
     with Peak() as pk:
         active = ist.resolve_instant_stake(acc)
@@ -511,6 +566,9 @@ def phase_blocks(
     gc.collect()
     base = footprint()
     samples = [sample("opened (account keys listed)", base, d)]
+    if case == "cold":  # listing the keys read the account table: start the blocks cold
+        drop_page_cache(d)
+        samples.append(sample("cold: before the first block, cache dropped", base, d))
     chain = [(acc, ist)]
     t_block = 0.0
     flush_ms: list[float] = []
@@ -558,6 +616,7 @@ def phase_blocks(
     gc.collect()
     grown = footprint() - base
     samples.append(sample("end: k versions of diffs resident", base, d))
+    pool_sets_ms = _pool_set_flush_ms(store)
     disk = store.disk_bytes()
     settings = _page_cache_settings(store)
     store.close()
@@ -585,6 +644,7 @@ def phase_blocks(
         },
         "flushes_by_sync": {m: len(v) for m, v in by_mode.items()},
         "diffs_resident_mib": _mib(grown),
+        "ms_per_flush_pool_sets_unchanged": pool_sets_ms,
         "last_flush_peak": flush_peak,
         "disk_mib": _mib(disk),
         "samples": samples,
@@ -633,6 +693,7 @@ def _main(argv: list[str]) -> None:
         row = phase_blocks(work, int(rest[0]), int(rest[1]), 100, *rest[2:])
     else:
         raise SystemExit(f"unknown phase {phase}")
+    row.update(cgroup_limits())
     print(json.dumps(row))
 
 
