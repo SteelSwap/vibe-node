@@ -112,9 +112,19 @@ def test_status_file_counts(status_dir: Path):
     assert "[#7](https://github.com/SteelSwap/vibe-node/pull/7)" in table
 
 
+def test_module_landing_in_several_prs_lists_each(status_dir: Path):
+    _write(status_dir, "m7.0.3.toml", 'module = "m7.0.3"\nstate = "merged"\npr = [184, 190]\n')
+    table = hook.render_modules(hook.load(status_dir))
+    assert (
+        "[#184](https://github.com/SteelSwap/vibe-node/pull/184), "
+        "[#190](https://github.com/SteelSwap/vibe-node/pull/190)"
+    ) in table
+
+
 @pytest.mark.parametrize(
     ("name", "body", "message"),
     [
+        ("m7.0.3.toml", 'module = "m7.0.3"\nstate = "merged"\npr = ["7"]\n', "list of integers"),
         ("m7.0.99.toml", 'module = "m7.0.99"\nstate = "merged"\n', "not in registry"),
         ("m7.0.3.toml", 'module = "m7.0.4"\nstate = "merged"\n', "must equal the file name"),
         ("m7.0.3.toml", 'module = "m7.0.3"\nstate = "done"\n', "state must be one of"),

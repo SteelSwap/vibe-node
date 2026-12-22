@@ -1,12 +1,10 @@
-"""Tests for LedgerTxValidator — full era-aware mempool tx validation.
+"""Tests for LedgerTxValidator — the decode-only mempool validator.
 
 Tests cover:
     - Valid CBOR transaction accepted (well-formed pycardano Transaction)
     - Invalid CBOR rejected (garbage bytes)
     - Malformed CBOR rejected (valid CBOR but not a transaction structure)
-    - Validator with protocol_params passes them through
     - Validator without ledger_db still works (graceful degradation)
-    - Era property is settable and used
 
 Haskell ref:
     Ouroboros.Consensus.Ledger.SupportsMempool (applyTx tests)
@@ -70,9 +68,8 @@ class TestLedgerTxValidator:
     def test_valid_cbor_tx_accepted(self) -> None:
         """A well-formed pycardano Transaction passes CBOR decode.
 
-        The tx will fail UTxO validation (inputs don't exist in the
-        empty ledger), but it should NOT fail at the CBOR decode stage.
-        The errors returned should be ledger-rule errors, not decode errors.
+        No ledger rules run until m7.4.21 is wired in, so the only possible
+        error is a decode error, and a well-formed tx produces none.
         """
         tx_cbor = _make_minimal_tx_cbor()
         validator = LedgerTxValidator(ledger_db=None)
@@ -106,21 +103,6 @@ class TestLedgerTxValidator:
 
         assert len(errors) > 0, "Non-transaction CBOR should produce errors"
 
-    def test_validator_with_protocol_params(self) -> None:
-        """Protocol params are stored and accessible."""
-        sentinel = {"min_fee_a": 44, "min_fee_b": 155381}
-        validator = LedgerTxValidator(
-            ledger_db=None,
-            protocol_params=sentinel,
-        )
-        assert validator.protocol_params is sentinel
-
-        # Validation still works (params are passed through to validate_block)
-        tx_cbor = _make_minimal_tx_cbor()
-        errors = validator.validate_tx(tx_cbor, current_slot=0)
-        # Should get ledger errors (missing inputs), not crashes
-        assert isinstance(errors, list)
-
     def test_validator_without_ledger_still_works(self) -> None:
         """Passing ledger_db=None doesn't crash — graceful degradation.
 
@@ -134,28 +116,6 @@ class TestLedgerTxValidator:
 
         # Must return a list (possibly with errors, but no crash)
         assert isinstance(errors, list)
-
-    def test_era_property_settable(self) -> None:
-        """The current_era property can be set and read back."""
-        from vibe.cardano.consensus.hfc import Era
-
-        validator = LedgerTxValidator(ledger_db=None)
-        assert validator.current_era is None  # default
-
-        validator.current_era = Era.BABBAGE
-        assert validator.current_era == Era.BABBAGE
-
-        validator.current_era = Era.CONWAY
-        assert validator.current_era == Era.CONWAY
-
-    def test_protocol_params_property_settable(self) -> None:
-        """The protocol_params property can be updated after construction."""
-        validator = LedgerTxValidator(ledger_db=None)
-        assert validator.protocol_params is None
-
-        new_params = {"min_fee_a": 44}
-        validator.protocol_params = new_params
-        assert validator.protocol_params is new_params
 
     def test_apply_tx_noop(self) -> None:
         """apply_tx is a no-op and doesn't raise."""

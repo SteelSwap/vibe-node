@@ -114,3 +114,18 @@ Plane is our project management tool — modules, issues, labels, priorities, an
 ### MkDocs Material
 
 MkDocs Material is the documentation framework — it renders our markdown pages into a searchable, navigable site with dark/light mode, Mermaid diagram support, MathJax for mathematical notation, and code syntax highlighting. We use it with custom CSS matching the SteelSwap brand palette (pink-to-orange gradients, warm dark backgrounds) and SVG infographics for the public-facing methodology documentation. The docs deploy automatically to GitHub Pages via a GitHub Actions workflow on every push to main.
+
+### The ledger oracle (a Haskell program in a Python repo)
+
+`infra/ledger-oracle/` is the one Haskell program in this repository. It is a
+**test oracle, not node code**: vibe-node never runs it and nothing in it is
+ported into the node. It links the exact libraries cardano-node 11.2.4 ships
+with (cardano-ledger, cardano-protocol and ouroboros-consensus at the versions
+in the 11.2.4 release notes, built with the node's GHC 9.6.7 and frozen to the
+node's own cabal build plan) and answers one question for the tests: *does
+Haskell accept these bytes, and which hash does it compute from them?* Before
+it existed, that question was answered by pycardano or by our own decoders,
+which is exactly the evidence the challenge cannot accept, because the pass
+mark is agreement with the Haskell node. It builds as a Docker image (about half
+an hour cold, cached afterwards) and talks JSON lines on stdin/stdout; see
+[the testing guide](../reference/testing.md#ledger-oracle-haskell-1124-libraries).

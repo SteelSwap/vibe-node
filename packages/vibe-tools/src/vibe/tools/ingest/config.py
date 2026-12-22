@@ -30,6 +30,8 @@ CODE_REPOS: dict[str, str] = {
 # vendor/cardano-ledger-protocol is a second checkout of cardano-ledger at the
 # cardano-protocol release the node uses (vendor/pins.toml). It is not indexed
 # separately: its tags are indexed through vendor/cardano-ledger.
+# vendor/cardano-base-leios (cardano-crypto-leios 0.3.0.0, two records the
+# state-contract layout test reads from the checkout) is not indexed.
 
 # Regex patterns for filtering release tags per repo.
 # Only tags matching the pattern are processed — keeps out

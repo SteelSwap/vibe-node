@@ -33,8 +33,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from vibe.cardano.consensus.header_validation import PoolInfo
-from vibe.cardano.consensus.snap import SnapShots
+from vibe.cardano.consensus.snap import PoolInfo, SnapShots
 from vibe.cardano.ledger.delegation import DelegationStateDelta
 
 __all__ = ["StakeJournalEntry"]

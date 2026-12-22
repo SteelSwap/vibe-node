@@ -147,6 +147,18 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 | Nonce checkpoints (per-block snapshots) | ADDRESSED |
 | STM consistency (atomic tip+nonce+stake reads) | ADDRESSED |
 
+## Entries Found During the M7 Rework
+
+### Serialization — Praos header lists must be definite-length below protocol version 12
+
+**Spec reference:** Conway CDDL, `header = [header_body, body_signature]` and `header_body = [ ...10 fields ]` (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl:61-75`)
+**Era:** Babbage, Conway (Praos headers decoded below protocol version 12); Dijkstra differs
+**Spec says:** A CDDL array may be encoded with a definite or an indefinite length; nothing restricts header arrays to the definite form.
+**Haskell does:** cardano-protocol 0.2.0.3 decodes `HeaderBody` and `HeaderRaw` with the `RecD` coder below version 12 (`vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/Praos/BlockHeader.hs:207-248`). `decodeCount (RecD cn) n = decodeRecordNamed "RecD" (const n) (pure (n, cn))` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:482`) runs the list-length check around a decoder that reads no fields, so an indefinite-length list fails with "Excess terms in array" and a wrong definite length fails with a size mismatch. From version 12 `decodeRecordNamed` wraps the field decoders, so indefinite-length lists are accepted; wrong lengths are still rejected. The node decodes every era's headers at that era's `eraProtVerLow` (`eraDecoder`, `vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:319-327`): 7 for Babbage, 9 for Conway, 12 for Dijkstra (`vendor/cardano-ledger/libs/cardano-ledger-core/internal/Cardano/Ledger/Internal/Definition/Era.hs:124,132,140`).
+**Delta:** On Babbage and Conway chains Haskell rejects indefinite-length header and header-body lists that the CDDL allows; on Dijkstra it accepts them. Headers with 9 or 11 body fields, or 3 header elements, are rejected in every version.
+**Implications:** vibe-node's header decoder must reject indefinite-length header lists at decoder versions below 12 and accept them from 12, and must pick the version from the era tag (`eraProtVerLow`), not from the protocol version in the header.
+**Discovered during:** M7.0.8 (ledger oracle), verified with the oracle against the Conway example header at decoder versions 9 to 12 (`tests/conformance/test_ledger_oracle_decode.py::test_praos_header_list_length`).
+
 ## Entry Format
 
 ```markdown
