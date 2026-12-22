@@ -1,0 +1,137 @@
+# Private devnet: two Haskell cardano-node 11.2.4 block producers (pools 1 and
+# 2) and, with the `vibe` profile, vibe-node as pool 3, all from one generated
+# environment. Run it only through infra/devnet/devnet-run (the devnet lock);
+# the project name is always vibe-devnet-<session>-<run-id>.
+#
+# PROFILE selects the environment profile: conway (default),
+# conway-experimental or testnet-default (infra/devnet/scripts/init_env.py).
+# No host ports are published: everything talks on the compose network.
+
+x-haskell-node: &haskell-node
+  image: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
+  restart: "no"
+  depends_on:
+    devnet-init:
+      condition: service_completed_successfully
+  stop_grace_period: 30s
+
+services:
+  devnet-init:
+    build:
+      context: .
+      dockerfile: Dockerfile.init
+      args:
+        HASKELL_IMAGE: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
+    image: vibe-devnet-init:11.2.4
+    restart: "no"
+    volumes:
+      - env:/env
+    # DEVNET_INIT_ARGS passes extra create-env parameters (for example
+    # --active-slots-coeff 0.2); empty means cardano-testnet's defaults.
+    environment:
+      PROFILE: ${PROFILE:-conway}
+      DEVNET_INIT_ARGS: ${DEVNET_INIT_ARGS:-}
+    command:
+      - sh
+      - -c
+      - exec python3 /opt/devnet/init_env.py --profile "$$PROFILE" --out /env $$DEVNET_INIT_ARGS
+
+  # Pool 1. Flags as cardano-testnet passes them
+  # (cardano-testnet/src/Testnet/Start/Cardano.hs:408-460).
+  haskell-node-1:
+    <<: *haskell-node
+    volumes:
+      - env:/env:ro
+      - node1:/data
+    command: &node-run
+      - sh
+      - -c
+      - >-
+        exec cardano-node run
+        --config /env/configuration.yaml
+        --topology /env/node-data/node$${POOL}/topology.json
+        --database-path /data/db
+        --socket-path /data/node.socket
+        --host-addr 0.0.0.0 --port 3001
+        --shelley-kes-key /env/pools-keys/pool$${POOL}/kes.skey
+        --shelley-vrf-key /env/pools-keys/pool$${POOL}/vrf.skey
+        --shelley-operational-certificate /env/pools-keys/pool$${POOL}/opcert.cert
+        --byron-delegation-certificate /env/pools-keys/pool$${POOL}/byron-delegation.cert
+        --byron-signing-key /env/pools-keys/pool$${POOL}/byron-delegate.key
+    environment:
+      POOL: "1"
+
+  haskell-node-2:
+    <<: *haskell-node
+    volumes:
+      - env:/env:ro
+      - node2:/data
+    command: *node-run
+    environment:
+      POOL: "2"
+
+  # Pool 3: vibe-node, from the same configuration and topology. It joins
+  # once the runtime's Haskell-style `run` CLI lands (m7.2.9); until then
+  # devnets run the two Haskell nodes only.
+  vibe-node:
+    profiles: [vibe]
+    build:
+      context: ../..
+      dockerfile: infra/devnet/Dockerfile.vibe-node
+    image: vibe-devnet-vibe-node:local
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    volumes:
+      - env:/env:ro
+      - node3:/data
+    command:
+      - run
+      - --config
+      - /env/configuration.yaml
+      - --topology
+      - /env/node-data/node3/topology.json
+      - --database-path
+      - /data/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
+      - --shelley-kes-key
+      - /env/pools-keys/pool3/kes.skey
+      - --shelley-vrf-key
+      - /env/pools-keys/pool3/vrf.skey
+      - --shelley-operational-certificate
+      - /env/pools-keys/pool3/opcert.cert
+
+  # The live N2N tests in tests/integration/devnet, against haskell-node-1
+  # (infra/devnet/scripts/run_devnet_tests.sh).
+  devnet-tests:
+    profiles: [tests]
+    build:
+      context: ../..
+      dockerfile: infra/devnet/Dockerfile.vibe-node
+      target: devnet-tests
+    image: vibe-devnet-tests:local
+    restart: "no"
+    environment:
+      VIBE_DEVNET_N2N: haskell-node-1:3001
+      VIBE_DEVNET_MAGIC: ${DEVNET_MAGIC:-42}
+
+  # One-shot helpers (python3 + the toolbox binaries) on the devnet network.
+  probe:
+    profiles: [probe]
+    image: vibe-devnet-init:11.2.4
+    restart: "no"
+    volumes:
+      - env:/env:ro
+    entrypoint: ["python3"]
+
+volumes:
+  env:
+  node1:
+  node2:
+  node3:
