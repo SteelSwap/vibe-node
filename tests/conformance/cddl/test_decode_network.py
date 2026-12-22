@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-import cbor2pure as cbor2
+import cbor2
 import pytest
 from cddl_helpers import cardano_overrides
 

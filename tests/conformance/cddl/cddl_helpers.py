@@ -19,7 +19,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-import cbor2pure as cbor2
+import cbor2
 
 REPO = Path(__file__).resolve().parents[3]
 VENDOR = REPO / "vendor"
