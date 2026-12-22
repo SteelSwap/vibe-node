@@ -1,6 +1,6 @@
 module = "m7.0.10b"
 vnode = "VNODE-545"
-pr = 0
+pr = 195
 state = "merged"
 closes = []
 summary = "The Dugite case over raw N2C: the seven 63-byte-signature corpus transactions, sent as MsgSubmitTx (NodeToClientV_23, HFC GenTx) to a live cardano-node 11.2.4, each end the connection with a LocalTxSubmission codec DeserialiseFailure: no MsgRejectTx, no mempool entry, tip unchanged, node still running; controls get MsgAcceptTx/MsgRejectTx. The pinned ledger oracle (new n2c-gentx and n2c-apply-tx-err kinds) agrees on all 12 steps, reject reasons byte for byte; frozen as golden vectors, vibe's N2C codec is strict-xfail (N2C-SUBMIT-CODEC, m7.8.10). The oracle gains encode and update_cost_models (86 frozen encodings around the 23-entry threshold; vibe's BlocksMade matches) and is now a reproducible, pinned image whose ID every vector meta records."
