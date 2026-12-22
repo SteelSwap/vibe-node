@@ -9,7 +9,7 @@ also frozen as a golden in
 
 Every storage component takes a :class:`HasFS` instead of touching ``os``
 directly, exactly as the Haskell DBs do. That lets the same code run on the
-real file system (the implementation lands with M7.2.1/M7.2.5) or on
+real file system (:func:`vibe.cardano.storage.fs.io.io_has_fs`) or on
 :class:`vibe.cardano.testing.fakes.fs.SimHasFS`, which injects faults.
 
 Python deviations, recorded in ``docs/specs/gaps/storage.md``: the record's
@@ -21,6 +21,7 @@ dropped in favour of Python tracebacks; ``MutableByteArray`` buffers are
 from __future__ import annotations
 
 import enum
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -75,7 +76,7 @@ def fs_path_from_list(names: list[str] | tuple[str, ...]) -> FsPath:
 
     Haskell: ``System.FS.API.Types.fsPathFromList`` (Types.hs:143-144).
     """
-    raise NotImplementedError("M7.2.1 implements fs_path_from_list")
+    return FsPath(tuple(names))
 
 
 def mk_fs_path(names: list[str] | tuple[str, ...]) -> FsPath:
@@ -83,7 +84,7 @@ def mk_fs_path(names: list[str] | tuple[str, ...]) -> FsPath:
 
     Haskell: ``System.FS.API.Types.mkFsPath`` (Types.hs:153-154).
     """
-    raise NotImplementedError("M7.2.1 implements mk_fs_path")
+    return fs_path_from_list(names)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +102,7 @@ def fs_to_file_path(mount_point: MountPoint, path: FsPath) -> str:
 
     Haskell: ``System.FS.API.Types.fsToFilePath`` (Types.hs:217-219).
     """
-    raise NotImplementedError("M7.2.1 implements fs_to_file_path")
+    return os.path.join(mount_point.path, *path.fs_path_to_list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,10 +380,20 @@ class HasFS[H](Protocol):
 def with_file[H](has_fs: HasFS[H], path: FsPath, mode: OpenMode) -> Iterator[Handle[H]]:
     """Open ``path``, yield the handle, close it on exit.
 
-    Haskell: ``System.FS.API.withFile`` (API.hs:214-216).
+    Haskell: ``System.FS.API.withFile`` (API.hs:214-216), a ``bracket`` over
+    ``hOpen`` and ``hClose``.
     """
-    raise NotImplementedError("M7.2.1 implements with_file")
-    yield  # pragma: no cover
+    h = has_fs.h_open(path, mode)
+    try:
+        yield h
+    finally:
+        has_fs.h_close(h)
+
+
+def _reached_eof[H](has_fs: HasFS[H], h: Handle[H], message: str) -> FsError:
+    return FsError(
+        FsErrorType.FS_REACHED_EOF, has_fs.mk_fs_error_path(h.handle_path), message, None, False
+    )
 
 
 def h_get_exactly[H](has_fs: HasFS[H], h: Handle[H], n: int) -> bytes:
@@ -390,7 +401,15 @@ def h_get_exactly[H](has_fs: HasFS[H], h: Handle[H], n: int) -> bytes:
 
     Haskell: ``System.FS.API.Lazy.hGetExactly`` (API/Lazy.hs:29-51).
     """
-    raise NotImplementedError("M7.2.1 implements h_get_exactly")
+    parts: list[bytes] = []
+    remaining = n
+    while remaining > 0:
+        bs = has_fs.h_get_some(h, remaining)
+        if not bs:
+            raise _reached_eof(has_fs, h, f"hGetExactly found eof before reading {n} bytes")
+        parts.append(bs)
+        remaining -= len(bs)
+    return b"".join(parts)
 
 
 def h_get_exactly_at[H](has_fs: HasFS[H], h: Handle[H], n: int, offset: int) -> bytes:
@@ -398,15 +417,31 @@ def h_get_exactly_at[H](has_fs: HasFS[H], h: Handle[H], n: int, offset: int) -> 
 
     Haskell: ``System.FS.API.Lazy.hGetExactlyAt`` (API/Lazy.hs:55-81).
     """
-    raise NotImplementedError("M7.2.1 implements h_get_exactly_at")
+    parts: list[bytes] = []
+    remaining = n
+    while remaining > 0:
+        bs = has_fs.h_get_some_at(h, remaining, offset)
+        if not bs:
+            raise _reached_eof(has_fs, h, f"hGetExactlyAt found eof before reading {n} bytes")
+        parts.append(bs)
+        remaining -= len(bs)
+        offset += len(bs)
+    return b"".join(parts)
+
+
+_GET_ALL_BUFFER_SIZE = 64 * 1024
+"""``bufferSize = 64 * 1024`` in ``hGetAll``/``hGetAllAt`` (API/Lazy.hs:89, 106)."""
 
 
 def h_get_all[H](has_fs: HasFS[H], h: Handle[H]) -> bytes:
-    """Read to EOF from the current offset.
+    """Read to EOF from the current offset, 64 KiB at a time.
 
     Haskell: ``System.FS.API.Lazy.hGetAll`` (API/Lazy.hs:86-95).
     """
-    raise NotImplementedError("M7.2.1 implements h_get_all")
+    parts: list[bytes] = []
+    while chunk := has_fs.h_get_some(h, _GET_ALL_BUFFER_SIZE):
+        parts.append(chunk)
+    return b"".join(parts)
 
 
 def h_get_all_at[H](has_fs: HasFS[H], h: Handle[H], offset: int) -> bytes:
@@ -414,12 +449,23 @@ def h_get_all_at[H](has_fs: HasFS[H], h: Handle[H], offset: int) -> bytes:
 
     Haskell: ``System.FS.API.Lazy.hGetAllAt`` (API/Lazy.hs:99-112).
     """
-    raise NotImplementedError("M7.2.1 implements h_get_all_at")
+    parts: list[bytes] = []
+    while chunk := has_fs.h_get_some_at(h, _GET_ALL_BUFFER_SIZE, offset):
+        parts.append(chunk)
+        offset += len(chunk)
+    return b"".join(parts)
 
 
 def h_put_all[H](has_fs: HasFS[H], h: Handle[H], data: bytes) -> int:
     """Write all of ``data`` (looping over :meth:`HasFS.h_put_some`); no fsync.
 
-    Haskell: ``System.FS.API.Lazy.hPutAll`` (API/Lazy.hs:115-126).
+    Returns the number of bytes written (``len(data)``).
+
+    Haskell: ``System.FS.API.Lazy.hPutAll`` (API/Lazy.hs:115-126) over
+    ``System.FS.API.Strict.hPutAllStrict`` (API/Strict.hs:17-32).
     """
-    raise NotImplementedError("M7.2.1 implements h_put_all")
+    total = len(data)
+    written = 0
+    while written < total:
+        written += has_fs.h_put_some(h, data if written == 0 else data[written:])
+    return written
