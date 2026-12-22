@@ -124,8 +124,13 @@ _IN_CHUNK = 500  # bound parameters per IN (...) query
 _Done = tuple[Lineage | None, Node | None, str, bytes, bool, Iterable[bytes]]
 
 
+_BUSY_TIMEOUT_MS = 5000  # sqlite3.connect's default timeout, restored after a no-wait checkpoint
+
+
 def _connect(path: Path, cache_kib: int) -> sqlite3.Connection:
-    db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    db = sqlite3.connect(
+        path, isolation_level=None, check_same_thread=False, timeout=_BUSY_TIMEOUT_MS / 1000
+    )
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=FULL")
     db.execute(f"PRAGMA cache_size=-{cache_kib}")
@@ -267,6 +272,7 @@ class StateStore:
         self._next_gid = 1
         self._defer_release = 0
         self._release_pending = False
+        self._release_retry = False  # a release's checkpoint was partial (a reader): redo it
         self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
             weakref.WeakValueDictionary()
         )
@@ -796,6 +802,8 @@ class StateStore:
                 self._db.execute("ROLLBACK")
                 self._owners.clear()
                 raise
+            if self._release_retry and not self._defer_release:
+                self._release_bulk_pages()
             bumped: set[tuple[str, bytes]] = set()
             for _lin, _n, name, owner, changed, _keys in done:
                 if changed and (name, owner) not in bumped:
@@ -1030,13 +1038,24 @@ class StateStore:
         without this the pages of the WAL (as large as the transaction) and of the new
         tables stay charged until the kernel needs them (the same reasoning as a fresh
         load's ``_drop_cached``). The account pages the next blocks read come back on
-        demand. A reader pinning the WAL makes the checkpoint partial, never an error.
+        demand.
+
+        A reader pinning the WAL makes the checkpoint partial, never an error, and never a
+        wait: the busy handler (the connection's 5 s timeout, during which the store's
+        lock is held) is off for it. The frames the reader pinned are checkpointed into
+        the file later, after the page drop, so the release is redone after each flush
+        until a checkpoint completes (``_release_retry``).
         """
         if self._defer_release:
             self._release_pending = True
             return
-        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self._db.execute("PRAGMA busy_timeout=0")
+        try:
+            busy = self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        finally:
+            self._db.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
         _drop_cached(self._path)
+        self._release_retry = bool(busy)
 
     def open_group(self, gid: int) -> Any:
         """A handle on registered group ``gid`` (the anchor's, after a restart)."""

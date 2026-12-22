@@ -528,6 +528,15 @@ def main_run(a: argparse.Namespace) -> int:
                 "-c",
                 f"mkdir -p {w} && cp /src/components.cbor {w}/",
             )
+            phases = set(a.phases.split(","))
+            if "walpin" in phases:  # SQLite's default (no limit) vs the store's limit
+                for limit in ("-1", str(64 << 20)):
+                    r = one(f"vibe-probe-{n}-walpin{limit}", "walpin", w, limit)
+                    if r is not None:
+                        rows.append({"accounts_requested": n, **r})
+            if "boundary" not in phases:
+                _sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", w, check=False)
+                continue
             for case in ("cold", "warm"):
                 r = one(
                     f"vibe-probe-{n}-{case}", "boundary", w, case, str(a.blocks), str(a.epochs)
