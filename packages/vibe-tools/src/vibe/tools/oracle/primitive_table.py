@@ -33,7 +33,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from types import ModuleType
 
-from vibe.tools.oracle.ledger import DEFAULT_IMAGE, SubprocessLedgerOracle
+from vibe.tools.oracle.ledger import DEFAULT_IMAGE, SubprocessLedgerOracle, require_freezable
 
 REPO = Path(__file__).resolve().parents[6]
 CORPUS = REPO / "packages/vibe-cardano/tests/binary/primitive_corpus.py"
@@ -122,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     with SubprocessLedgerOracle(image=args.image) as oracle:
         version = oracle.version()
         answers = list(run_oracle(rows, oracle))
+        iid = oracle.image_id
     mismatched = [
         (r["id"], r["version"], r["expect"], expectation(a["verdict"]))  # type: ignore[arg-type]
         for r, a in zip(rows, answers, strict=True)
@@ -137,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"{len(answers)} rows match {args.out} ({version.get('target')})")
         return 0
+    require_freezable(iid)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(text)
     print(f"wrote {len(answers)} rows to {args.out}; {len(mismatched)} corpus disagreements")

@@ -64,6 +64,51 @@ classDiagram
     }
 ```
 
+### Conway governance state (m7.4.3)
+
+The governance records inside `UTxOState` are filled and serialise exactly as
+cardano-ledger 1.24 does:
+
+- **`Proposals`** (`Cardano.Ledger.Conway.Governance.Proposals`): the action states in
+  proposal order (Haskell's `OMap`, a Python insertion-ordered mapping; that order is
+  the ratification order) plus four proposal trees, one per purpose (parameter
+  change, hard fork, committee, constitution). Each tree is a root (`PRoot`: the last
+  enacted action and its children) and a graph of the pending nodes (`PGraph` of
+  `PEdges`). Only the roots and the ordered actions are serialised; `mkProposals`
+  rebuilds the trees on decode and fails if an action names a parent that is not in
+  its tree. Inside `ConwayGovState`, a repeated action id is dropped silently
+  (`OMap.|>`); the standalone decoder rejects it.
+- **`EnactState`**, **`RatifyState`**, **`Committee`**, **`FuturePParams`**, and the
+  DRep pulser state in its completed form (`DRComplete`: `PulsingSnapshot` plus
+  `RatifyState`). Haskell never writes a running pulser: it finishes it first.
+- **Ratification order**: `action_priority`/`reorder_actions` (a stable sort:
+  no confidence, update committee, new constitution, hard fork, parameter change,
+  treasury withdrawals, info).
+
+```mermaid
+flowchart TB
+  GS["ConwayGovState"] --> P["Proposals"]
+  GS --> CM["Committee (StrictMaybe)"]
+  GS --> FP["FuturePParams"]
+  GS --> DP["DRComplete"]
+  DP --> PS["PulsingSnapshot"]
+  DP --> RS["RatifyState"]
+  RS --> ES["EnactState"]
+  P --> OM["OMap GovActionId GovActionState<br/>(serialised, in order)"]
+  P --> R["GovRelation PRoot<br/>(roots serialised)"]
+  P --> G["GovRelation PGraph<br/>(rebuilt by mkProposals)"]
+```
+
+The leaves these records hold belong to other modules: credentials (m7.1.4), the
+procedure wire types (m7.1.9), protocol parameters (m7.4.2) and `DRepState`
+(m7.1.0b). The governance codecs reach them through one module,
+`eras/conway/governance/_wire.py`, which calls the owner's codec where a contract
+declares one and otherwise ports the Haskell instance (the wire-type encoders, and
+the `KeyHash`/`SafeHash`/`GovActionId`/`Vote`/`Anchor`/`Constitution`/`DRep`
+decoders). Until the owners land, the golden tests check these records with the
+three missing leaves read by test stand-ins, and the fully typed round trips are
+strict-xfail entries in `tests/conformance/divergences/ledger-state.toml`.
+
 ## Protocol parameters (Conway)
 
 `vibe.cardano.ledger.eras.conway.pparams` (module m7.4.2) is the single Conway

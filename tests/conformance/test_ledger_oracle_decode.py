@@ -40,6 +40,8 @@ from vibe.tools.oracle.ledger import (
     LedgerOracleError,
     SubprocessLedgerOracle,
     image_available,
+    image_id,
+    is_pinned,
 )
 from vibe.tools.oracle.toolbox import DockerOracleToolbox
 
@@ -102,6 +104,8 @@ def oracle() -> Iterator[SubprocessLedgerOracle]:
             f"ledger oracle image {DEFAULT_IMAGE} is not built "
             "(docker build -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle)"
         )
+    if not is_pinned(image_id(DEFAULT_IMAGE)):
+        pytest.skip(f"{DEFAULT_IMAGE} is not a pinned build (test_ledger_oracle_state.py)")
     if not DISK.is_dir() or not LEDGER_ERAS.is_dir():
         pytest.skip("vendor/ouroboros-consensus or vendor/cardano-ledger is not checked out")
     with SubprocessLedgerOracle() as o:
@@ -225,6 +229,41 @@ def test_gentx_golden_txid_matches_gentxid(oracle: SubprocessLedgerOracle, path:
     for directory in (N2N, N2C):
         txid_golden = directory / path.name.replace("GenTx_", "GenTxId_", 1)
         assert answer.hash == _cbor_hash32(txid_golden.read_bytes()), txid_golden
+
+
+@pytest.mark.parametrize("path", _goldens(N2C, "GenTx"), ids=lambda p: p.name)
+def test_n2c_gentx_golden_decodes(oracle: SubprocessLedgerOracle, path: Path) -> None:
+    """``n2c-gentx`` (m7.0.10b) reads every CardanoNodeToClientVersion19 GenTx golden.
+
+    The decoder MsgSubmitTx runs (``decodeNodeToClient``, HFC
+    SerialiseNodeToClient.hs:362-367): the era index is the golden's, and for
+    the Shelley-based eras the tx id is the GenTxId golden's.
+    """
+    answer = oracle.decode_detailed("n2c-gentx", path.read_bytes())
+    assert answer.ok, answer.error
+    assert answer.era_index == ERA_INDEX[_suffix(path)]
+    if _suffix(path) != "Byron":
+        txid_golden = N2C / path.name.replace("GenTx_", "GenTxId_", 1)
+        assert answer.hash == _cbor_hash32(txid_golden.read_bytes())
+
+
+@pytest.mark.parametrize("path", _goldens(N2C, "ApplyTxErr"), ids=lambda p: p.name)
+def test_n2c_apply_tx_err_golden_decodes(oracle: SubprocessLedgerOracle, path: Path) -> None:
+    """``n2c-apply-tx-err`` (m7.0.10b) reads every ApplyTxErr golden, the MsgRejectTx payload.
+
+    ``HardForkApplyTxErr`` at CardanoNodeToClientVersion19
+    (SerialiseNodeToClient.hs:383-388): from-era errors report their era,
+    wrong-era errors -1; the answer's ``value_text`` is the ``show``.
+    """
+    answer = oracle.decode_detailed("n2c-apply-tx-err", path.read_bytes())
+    assert answer.ok, answer.error
+    assert answer.value_text
+    if "WrongEra" in path.name:
+        assert answer.era_index == -1
+        assert answer.value_text.startswith("HardForkApplyTxErrWrongEra")
+    else:
+        assert answer.era_index == ERA_INDEX[_suffix(path)]
+        assert answer.value_text.startswith("HardForkApplyTxErrFromEra")
 
 
 # ---------------------------------------------------------------------------
