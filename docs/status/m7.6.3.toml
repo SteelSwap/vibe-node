@@ -1,5 +1,6 @@
 module = "m7.6.3"
 vnode = "VNODE-528"
+pr = 209
 state = "merged"
 closes = ["CDB-M2", "CDB-17"]
 summary = "LedgerDB V2 core: the LedgerDB and forker contracts made synchronous and thread-safe; generic LedgerSeq, forkers, validate, switch and garbage collection under the L0-L3 lock order; the V2 backend seam and the in-memory reference backend (one base dict plus one diff per state); TestBlock state machine, diff algebra, concurrency and memory tests. Not wired into the running node yet (module 6.9); the sqlite UTxO backend follows PR #200."
