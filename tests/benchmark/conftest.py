@@ -12,11 +12,15 @@ import pytest
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_benchmark_update_machine_info(config, machine_info):
-    """Keep the machine's hostname out of committed baselines (benchmarks/baselines.json).
+    """Keep host and hardware details out of committed baselines (benchmarks/baselines.json).
 
-    CPU/arch fields stay: they are what make a baseline interpretable.
+    Only the Python implementation and version are kept. The project does not publish
+    details of the machines it runs on (host name, CPU model, core count, OS build).
     """
-    machine_info["node"] = "redacted"
+    keep = {"python_implementation", "python_version"}
+    for key in list(machine_info):
+        if key not in keep:
+            del machine_info[key]
 
 
 # ---------------------------------------------------------------------------
