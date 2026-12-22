@@ -540,3 +540,41 @@ if slot - tip_val.slot > 10:
 **Delta:** Haskell has only threads. vibe-node also runs asyncio event loops (one per network thread), so `ResourceRegistry.fork_linked_task` (`packages/vibe-core/src/vibe/core/resource_registry.py`) links an asyncio task to the registry with the same semantics as `fork_linked_thread`: a crash in the task propagates to the registry's owner, the node exits non-zero, and it recovers on restart. Only the implementation mechanism differs; the observable behaviour does not.
 **Implications:** every long-running asyncio task (mini-protocol clients and servers, the block processor) must be started through `fork_linked_task`, never as a bare `asyncio.create_task`, so that no task can die silently while the node keeps running. m7.8.16 implements it. Approved by Elder Millenial on 2026-12-21 (VNODE-475).
 **Discovered during:** M7.8.0b contract review (VNODE-475)
+
+**Status:** kept by decision (C1, 2026-12-22).
+
+## Kernel — cancelling a linked thread injects an asynchronous exception
+
+**Spec reference:** none. Haskell: resource-registry 0.4.0.0 (`cancelThread = uninterruptibleCancel`, masked `closeRegistry` and allocation, `linkTo` rethrowing `ExceptionInLinkedThread` once); io-classes `AsyncCancelled`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** cancels a thread with an asynchronous exception that ordinary handlers do not catch, waits for it without a time limit, and runs registry allocation and closing masked.
+
+**Delta:** CPython cannot interrupt another thread natively, so the thread supervisor (#177, module 8.16) injects an exception with `PyThreadState_SetAsyncExc`. The exception derives from `SystemExit` so ordinary `except Exception` handlers do not swallow it; a `SIGUSR2` wakes threads blocked in system calls; cancellation waits at most 1 s; there is no masking; a swallowed linked failure is raised again when the registry closes.
+
+**Implications:** this affects shutdown only. An abandoned thread may outlive resources that were freed, and an exception can land in the middle of a commit. Power-loss recovery does not depend on clean cancellation: it depends on the ChainDB reopening correctly.
+
+**Status:** kept by decision (C1: keep #177 as it is).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+## Forging — KES secret keys live in ordinary Python memory, with no kes-agent
+
+**Spec reference:** none. Haskell: cardano-crypto-class keeps KES sign keys in mlocked libsodium memory (`MLockedSeed`, `MLockedSizedBytes`) and erases them with `forgetSignKeyKES` as the hot key evolves; cardano-node `Types.hs` `KESSource = KESKeyFilePath | KESAgentSocketPath`, `Protocol/Shelley.hs` reads a key from a kes-agent socket; `HotKey.mkDynamicHotKey`; `readLeaderCredentialsBulk`.
+
+**Era:** Shelley onwards
+
+**Spec says:** KES gives forward security: old-period keys must be unrecoverable.
+
+**Haskell does:** locks KES secrets in memory, erases each old period's key, and can take keys from a kes-agent or a bulk credentials file.
+
+**Delta:** `crypto/kes.py` and `consensus/protocol/hotkey.py` keep the KES secret as Python `bytes`; evolving drops the reference, and garbage-collected copies may linger. Keys come from a key file only (`--shelley-kes-key` after module 2.9). There is no kes-agent client, no bulk credentials and no mlocking. Evolution and poisoning semantics are ported.
+
+**Implications:** no effect on validity or bytes. Forward security is weaker (old-period keys may be recoverable from swap or a memory dump). It matters for configuration if the evaluator sets a kes-agent socket instead of a KES key file.
+
+**Status:** kept by decision (kes-agent is a NEW item in the rework plan).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)

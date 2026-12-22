@@ -49,15 +49,14 @@ The pre-M7 implementations (`chaindb`, `immutable`, `volatile`, `ledger`) stay i
 
 ## Library Recommendations
 
-See the full **[Data Architecture Evaluation](../data-architecture.md)** for benchmarks and rationale.
+See **[Data Architecture](../data-architecture.md)** for the design and its rationale (technology decisions A1 to A7, 2026-12-22).
 
 | Component | Engine | Python Package |
 |-----------|--------|---------------|
-| UTxO set (LedgerDB) | Arrow table + Python dict | `pyarrow` |
-| Volatile blocks (VolatileDB) | Arrow table + Python dict | `pyarrow` |
-| Immutable blocks (ImmutableDB) | Chunked flat files | stdlib `io` / `mmap` |
-| Ledger snapshots | Arrow IPC files (LZ4) | `pyarrow` |
-| Analytics (optional) | DuckDB zero-copy over Arrow | `duckdb`, `pyarrow` |
+| UTxO tables (LedgerDB) | Memory-mapped Arrow file sorted by TxIn (full `TxOut` bytes), compact NumPy index, small diff dicts for the last *k* states | `pyarrow`; `numpy` for the index (VNODE-19, not yet a dependency) |
+| Volatile blocks (VolatileDB) | Haskell's `blocks-N.dat` files; no block bytes in RAM | stdlib `io` |
+| Immutable blocks (ImmutableDB) | Haskell's chunk, primary and secondary files; Mithril database opened in place; index read through `mmap` | stdlib `io` / `mmap` |
+| Ledger snapshots | Haskell's state format, with the UTxO tables as the Arrow file | `pyarrow` |
 
 ## Test Strategy
 

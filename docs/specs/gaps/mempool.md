@@ -187,3 +187,47 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+
+## Deliberate deviations (vibe-node vs Haskell)
+
+The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
+
+## Mempool — Python validation speed under Haskell's wall-clock mempool timeouts
+
+**Spec reference:** none (timeouts are a node feature). Haskell: cardano-node 11.2.4 `cardano-node/src/Cardano/Node/Configuration/POM.hs:943-947` (mempool timeouts default to soft 1 s, hard 1.5 s, capacity 5 s); `Ouroboros.Consensus.Mempool.API` and `.Update`.
+
+**Era:** all
+
+**Spec says:** a transaction's validity does not depend on time taken.
+
+**Haskell does:** the timeouts are on by default. A transaction whose validation takes longer than the soft timeout is discarded; past the hard timeout the node also disconnects from the peer that sent it; and when the cumulative validation time of the mempool's transactions exceeds the capacity timeout, the mempool counts as full. Validation speed therefore decides what enters the mempool.
+
+**Delta:** vibe-node ports the same timeout semantics (module 8.7) but runs the ledger rules, CBOR decoding and the Plutus evaluator in Python.
+
+**Implications:** a heavy script transaction that Haskell validates in under 1 s can time out in vibe-node: a transaction-validity disagreement. Slow replay also lengthens power-loss recovery. The timing gate in the rework plan measures this; a native CEK (B6) is the planned remedy if needed.
+
+**Status:** kept by decision, guarded by the timing gate.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Mempool — `TxSeq` is an ordered structure with cumulative measures, not a finger tree
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Mempool/TxSeq.hs` (`StrictFingerTree` of `TxTicket`s with a `TxSeqMeasure`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** O(log n) splits and lookups by ticket number and by cumulative size.
+
+**Delta:** module 8.3 uses an ordered structure with cumulative measures (`vibe.cardano.mempool.txseq`).
+
+**Implications:** the same order, the same splits and the same capacity decisions. Splits may cost O(n), which only matters over about two blocks of transactions.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
