@@ -1,0 +1,22 @@
+Name:	cardano-node
+State:	S (sleeping)
+Tgid:	3272366
+Pid:	3272366
+PPid:	3272318
+Uid:	0	0	0	0
+Gid:	0	0	0	0
+NStgid:	3272366	1
+NSpid:	3272366	1
+VmPeak:	1073833424 kB
+VmSize:	1073833420 kB
+VmHWM:	  123336 kB
+VmRSS:	  123336 kB
+RssAnon:	   56808 kB
+RssFile:	   66528 kB
+RssShmem:	       0 kB
+VmData:	   69196 kB
+VmStk:	     132 kB
+VmExe:	   69552 kB
+VmLib:	       8 kB
+VmSwap:	       0 kB
+Threads:	12

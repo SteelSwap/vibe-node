@@ -19,7 +19,7 @@
 #      disconnect, which stalled the ChainDB tip on 2026-12-21 at ~#4,578,387. One
 #      peer fetches in order. The relay itself peers with the IOG preview nodes.
 #      Remove this restriction once block-fetch re-requests dropped ranges.
-#   4. Memory caps: vibe-node 16g, metrics-capture 512m.
+#   4. Memory cap: vibe-node 16g.
 #   5. VIBE_STRICT_SYNC=false. With strict sync the shared block processor re-raises
 #      any per-block error, its task dies, and nothing restarts it until the chain-sync
 #      peer disconnects. Non-strict logs the error and keeps going.
@@ -56,6 +56,3 @@ services:
       - ./results:/results
       - ${VIBE_SHIM_DIR:?run this override through run.sh}:/opt/vibe-shim:ro
     mem_limit: 16g
-
-  metrics-capture:
-    mem_limit: 512m
