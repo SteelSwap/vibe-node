@@ -234,7 +234,7 @@ Every implementation step must follow this loop:
 
 1. **Consult the spec** — Use `vibe-node db search` to find relevant spec sections before writing implementation code. Note the document, section, and equation numbers. *(TODO: Replace with Search MCP once M0.7 is implemented.)*
 2. **Implement against the spec** — Code should trace back to specific spec definitions and rules. Include spec references in comments where the mapping isn't obvious.
-3. **Test against the Haskell node** — The Haskell node is the oracle of truth. Use Ogmios and the Docker Compose cardano-node for conformance testing.
+3. **Test against the Haskell node** — The Haskell node is the oracle of truth. Use the 11.2.4 Haskell oracle toolbox (`infra/haskell-oracle`) and the Docker Compose cardano-node for conformance testing.
 4. **Document observed gaps** — Any divergence between spec and Haskell implementation is recorded in `docs/specs/gap-analysis.md` using the standard entry format.
 
 ### Gap Analysis Entry Format

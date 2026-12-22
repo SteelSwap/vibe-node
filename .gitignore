@@ -20,3 +20,7 @@ infra/preview-sync/results/
 infra/devnet/data/
 infra/**/db/
 infra/**/logs/
+
+# Devnet: private host settings for infra/devnet/devnet-run, and Hypothesis data
+infra/devnet/devnet.local.env
+infra/devnet/.hypothesis/

@@ -19,6 +19,29 @@ graph TB
     LEDGER --> STORE[Storage]
 ```
 
+## Threads and the NodeKernel
+
+Haskell's node runs every long-lived thread inside one resource registry, created near the top of `Ouroboros.Consensus.Node.runWith` (`withRegistry`, `Node.hs:481-483`). `initNodeKernel` forks its threads there with `forkLinkedThread` (`NodeKernel.blockForging`, `NodeKernel.blockFetchLogic`, `NodeKernel.GSM`, ...) and the mempool forks its ledger-sync watcher with `forkLinkedWatcher`. A linked thread that dies re-throws its exception in the thread that made the registry; `runWith` traces it on the consensus error tracer and rethrows it, the registry closes (other threads cancelled, resources freed newest first) and cardano-node exits with status 1 (`Cardano.Node.Handlers.TopLevel`).
+
+vibe mirrors this with `vibe.core.resource_registry` ([reference](../node-reference/core/stm.md#resource-registry-thread-supervisor)):
+
+```mermaid
+graph TD
+    MAIN["main thread: with_registry()"] -->|fork_linked_thread| FORGE["forging thread per credential"]
+    MAIN -->|fork_linked_watcher| SYNC["mempool ledger-sync watcher"]
+    MAIN -->|fork_linked_thread| CHAINSEL["ChainSel runner"]
+    MAIN -->|fork_linked_thread| NET["network threads (asyncio loops)"]
+    NET -->|fork_linked_task| TASKS["mini-protocol tasks"]
+    FORGE -. "exception" .-> MAIN
+    SYNC -. "exception" .-> MAIN
+    CHAINSEL -. "exception" .-> MAIN
+    NET -. "exception" .-> MAIN
+    TASKS -. "exception" .-> MAIN
+    MAIN -->|"close: cancel threads, free resources, exit 1"| EXIT["process exit"]
+```
+
+The registry is implemented (plan module 8.16). The node's start-up in `vibe.cardano.node.run` still starts its receive, serve and ChainSel threads directly as daemon threads; they move onto the registry in the runtime's thread section once plan module 2.8 has created it, and the NodeKernel record that holds the registry is plan module 8.18.
+
 ## Design Principles
 
 - **Correctness first.** The Haskell node is the oracle. If we disagree, we're wrong.

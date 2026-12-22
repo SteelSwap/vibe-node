@@ -1,8 +1,13 @@
-# Dockerfile for vibe-node in the devnet cluster
+# Dockerfile for vibe-node in the devnet cluster (pool 3).
+# Base images are pinned by digest. The entrypoint runs the venv's python
+# directly, with no `uv run` wrapper (LIVE-7: `uv run` re-syncs at start-up).
 # Multi-stage build: compile VRF native extension, then copy to slim runtime
 
 # ── Stage 1: Build everything ────────────────────────────────────────
-FROM python:3.14-slim AS builder
+ARG PYTHON_IMAGE=python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.12.23@sha256:61d393e44e249f2e4b526b6c7ddcecce245946826e608e11c93ad4f5bba55b21
+FROM ${UV_IMAGE} AS uv
+FROM ${PYTHON_IMAGE} AS builder
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -21,7 +26,7 @@ RUN apt-get update && \
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 ENV PATH="/root/.cargo/bin:${PATH}"
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=uv /uv /usr/local/bin/uv
 
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
@@ -31,25 +36,34 @@ COPY vendor/libsodium-iog/ vendor/libsodium-iog/
 COPY vendor/uplc/ vendor/uplc/
 COPY conftest.py ./
 
-# Install all Python dependencies
-RUN uv sync --frozen --no-dev 2>/dev/null || uv sync --no-dev || true
+# Install the runtime dependencies from the lock file (no dev group).
+RUN uv sync --frozen --no-dev
+ENV PY=/app/.venv/bin/python
 
 # Build VRF native extension (IOG libsodium fork + pybind11)
 RUN cd packages/vibe-cardano && \
     uv pip install pybind11 cmake && \
-    PYBIND11_DIR=$(uv run python -c "import pybind11; print(pybind11.get_cmake_dir())") && \
-    PYTHON_EXE=$(uv run python -c "import sys; print(sys.executable)") && \
+    PYBIND11_DIR=$($PY -c "import pybind11; print(pybind11.get_cmake_dir())") && \
+    PYTHON_EXE=$PY && \
     cmake -B build -DCMAKE_BUILD_TYPE=Release \
         -Dpybind11_DIR="$PYBIND11_DIR" \
         -DPYTHON_EXECUTABLE="$PYTHON_EXE" && \
     cmake --build build -j$(nproc) && \
-    CRYPTO_DIR=$(uv run python -c "import vibe.cardano.crypto; import os; print(os.path.dirname(vibe.cardano.crypto.__file__))") && \
+    CRYPTO_DIR=$($PY -c "import vibe.cardano.crypto; import os; print(os.path.dirname(vibe.cardano.crypto.__file__))") && \
     cp build/_vrf_native*.so "$CRYPTO_DIR/" && \
-    uv run python -c "from vibe.cardano.crypto.vrf import HAS_VRF_NATIVE; assert HAS_VRF_NATIVE" && \
+    $PY -c "from vibe.cardano.crypto.vrf import HAS_VRF_NATIVE; assert HAS_VRF_NATIVE" && \
     rm -rf build packages/vibe-cardano/build vendor/libsodium-iog
 
-# ── Stage 2: Slim runtime (copy venv from builder) ───────────────────
-FROM python:3.14-slim
+# ── Devnet test runner (infra/devnet/scripts/run_devnet_tests.sh) ────
+# The builder plus the dev dependency group and the test tree. Built only
+# when the compose `tests` profile asks for this target.
+FROM builder AS devnet-tests
+RUN uv sync --frozen
+COPY tests/ tests/
+ENTRYPOINT ["/app/.venv/bin/python", "-m", "pytest"]
+
+# ── Slim runtime (copy venv from builder) ────────────────────────────
+FROM ${PYTHON_IMAGE}
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -58,16 +72,16 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
-
 WORKDIR /app
 
 # Copy the entire app + installed venv from builder
 COPY --from=builder /app /app
 
 # Verify VRF works in the runtime image
-RUN uv run python -c "from vibe.cardano.crypto.vrf import HAS_VRF_NATIVE; assert HAS_VRF_NATIVE; print('VRF native OK')"
+RUN /app/.venv/bin/python -c "from vibe.cardano.crypto.vrf import HAS_VRF_NATIVE; assert HAS_VRF_NATIVE; print('VRF native OK')"
 
-# Auto-detect libsecp256k1 and start the node
-ENTRYPOINT ["/bin/sh", "-c", "export PYSECP_SO=$(find /usr/lib -name 'libsecp256k1.so*' -type f 2>/dev/null | head -1); exec uv run python -m vibe.cardano.node"]
+# libsecp256k1 path for pysecp256k1, resolved once at build time.
+RUN ln -s "$(find /usr/lib -name 'libsecp256k1.so*' -type f | head -1)" /usr/local/lib/libsecp256k1.so
+ENV PYSECP_SO=/usr/local/lib/libsecp256k1.so
+ENTRYPOINT ["/app/.venv/bin/python", "-m", "vibe.cardano.node"]
 EXPOSE 3001

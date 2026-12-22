@@ -38,7 +38,7 @@ import threading
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-__all__ = ["TVar", "Transaction", "atomically", "RetryTransaction"]
+__all__ = ["TVar", "Transaction", "atomically", "RetryTransaction", "wake_retrying"]
 
 T = TypeVar("T")
 
@@ -215,3 +215,16 @@ def atomically(fn: Callable[[Transaction], T], max_retries: int = 1000) -> T:
             continue
 
     raise RuntimeError(f"STM transaction failed after {max_retries} retries")
+
+
+def wake_retrying() -> None:
+    """Wake every transaction blocked in ``retry`` so that it runs again now.
+
+    Used by ``vibe.core.resource_registry`` after it throws an asynchronous
+    exception into a thread: a thread blocked in ``retry`` re-runs Python code
+    at once and sees the exception, instead of after the 1 s re-check. GHC's
+    ``throwTo`` wakes a thread blocked in ``retry`` the same way. Waiters whose
+    TVars did not change just block again.
+    """
+    with _retry_cond:
+        _retry_cond.notify_all()

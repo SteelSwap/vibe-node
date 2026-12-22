@@ -1,0 +1,10 @@
+# devnet-init: the 11.2.4 Haskell toolbox image plus python3 for
+# scripts/init_env.py (generate + patch the environment) and
+# scripts/probe_header_pv.py (record header protocol versions).
+# The base is built from infra/haskell-oracle (pinned by sha256; see its README).
+ARG HASKELL_IMAGE=vibe-node/haskell-oracle:11.2.4
+FROM ${HASKELL_IMAGE}
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 \
+ && rm -rf /var/lib/apt/lists/*
+COPY scripts/init_env.py scripts/probe_header_pv.py /opt/devnet/

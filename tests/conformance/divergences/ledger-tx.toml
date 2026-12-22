@@ -13,3 +13,31 @@
 # note = "header hash recomputed from re-encoding"
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+# EVID-6 vectors (m7.0.10): 500 devnet transactions, every verdict agreed by a
+# live cardano-node 11.2.4 and the ledger oracle
+# (tests/conformance/vectors/ledger/apply_tx.jsonl). vibe's side is stubbed.
+
+[[divergence]]
+test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_decodes_and_hashes_the_vectors_like_haskell"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+note = "decode_conway_tx and ConwayTx.tx_id are stubs; Haskell txIdTx hashes the body's original bytes (cardano-ledger-core Core.hs:671-672)"
+
+[[divergence]]
+test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_rejects_what_haskell_cannot_decode"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+note = "a 63-byte vkey signature must fail WitVKey's fixed 64-byte decode (WitVKey.hs:106-110, FixedSizeCodec.hs:51-52); vibe's WitVKey decoder and (m7.1.11) Conway tx decoder are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_apply_tx_error_cbor_round_trips"
+finding = "LTX-17"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+note = "ApplyTxError.from_cbor/to_cbor are stubs; the vectors hold 11.2.4's ApplyTxErr CBOR for every ledger rejection"
+
+[[divergence]]
+test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_mempool_gives_the_haskell_verdicts"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+note = "the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation) are stubs, and so is decode_new_epoch_state (m7.4.19) for the starting state; 11.2.4 accepts 218 and rejects 282 of the vectors"

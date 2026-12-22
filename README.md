@@ -86,23 +86,9 @@ M7 runs in parallel sessions, one per system or lane, and each module is verifie
 | Lookup latency | 0.70 us/op |
 | Parse throughput | 15,208 blocks/s |
 
-### Preview Full Sync Benchmark
+### Memory measurement (criterion 6)
 
-Infrastructure for benchmarking full preview testnet sync against the Haskell cardano-node. See [benchmark methodology](docs/development/preview-sync-benchmark.md) for details.
-
-```bash
-# Sync vibe-node against preview testnet with metrics capture
-./scripts/run-sync-benchmark.sh --interval 30
-
-# Sync Haskell node for comparison
-./scripts/run-haskell-sync-benchmark.sh --interval 30
-
-# Analyze and compare results
-python scripts/analyze-sync-results.py \
-    --vibe infra/preview-sync/results/vibe-node-metrics.json \
-    --haskell infra/preview-sync/results/haskell-node-metrics.json \
-    --output benchmarks/preview-sync/
-```
+`vibe.tools.oracle.memsampler` samples the current RSS, the cgroup memory and `docker stats` of the real node processes (the python process for vibe-node, never a `uv` wrapper; `cardano-node` for Haskell) every 10 s, on the devnet and on the preview deployment, and summarises mean/p50/p95/max per node. Methodology and results: [Memory Measurement](docs/development/preview-sync-benchmark.md).
 
 ## Quick Start
 
@@ -121,10 +107,10 @@ uv run pytest
 # Start the node (relay mode, connect to preview/preprod)
 uv run vibe-node serve --network-magic 2 --peers relays-new.cardano-testnet.iohkdev.io:3001
 
-# Start the 3-node devnet
-cd infra/devnet
-./scripts/generate-keys.sh
-docker compose -f docker-compose.devnet.yml up -d
+# Start the private devnet (2 Haskell 11.2.4 nodes; see infra/devnet/README.md)
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --output type=image,name=vibe-node/haskell-oracle:11.2.4,rewrite-timestamp=true infra/haskell-oracle
+docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
 ```
 
 ## Architecture

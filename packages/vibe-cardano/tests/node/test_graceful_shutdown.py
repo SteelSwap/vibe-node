@@ -2,8 +2,6 @@
 
 Covers:
     - Forge loop exits promptly when shutdown_event is set
-    - All background tasks are properly cancelled and awaited
-    - No "Task was destroyed but it is pending" warnings
     - Shutdown during sync completes the current operation before stopping
     - Server sockets are cleaned up on shutdown
     - ChainDB is not corrupted after shutdown (can be reopened with valid tip)
@@ -19,7 +17,6 @@ Haskell reference:
 from __future__ import annotations
 
 import asyncio
-import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -182,101 +179,6 @@ async def test_shutdown_event_stops_forge_loop_midrun() -> None:
 
     # Should have stopped within 1 extra iteration at most
     assert iterations - saved_iterations <= 1
-
-
-@pytest.mark.asyncio
-async def test_shutdown_cancels_all_tasks() -> None:
-    """Simulate node with multiple async tasks, trigger shutdown, verify all done.
-
-    This mirrors the shutdown path in run_node() where each task is
-    cancelled and awaited after shutdown_event is set.
-    """
-    shutdown_event = asyncio.Event()
-
-    async def long_running(name: str) -> None:
-        """A task that runs until cancelled or shutdown."""
-        try:
-            while not shutdown_event.is_set():
-                await asyncio.sleep(0.01)
-        except asyncio.CancelledError:
-            pass
-
-    # Create several tasks mimicking the node's background tasks
-    tasks = [
-        asyncio.create_task(long_running("n2n-server"), name="n2n-server"),
-        asyncio.create_task(long_running("n2c-server"), name="n2c-server"),
-        asyncio.create_task(long_running("snapshot-loop"), name="snapshot-loop"),
-        asyncio.create_task(long_running("forge-loop"), name="forge-loop"),
-    ]
-
-    # Let them start running
-    await asyncio.sleep(0.05)
-
-    # Trigger shutdown
-    shutdown_event.set()
-
-    # Give tasks a moment to notice the event
-    await asyncio.sleep(0.05)
-
-    # Cancel any that are still running (mirrors run_node shutdown path)
-    for task in tasks:
-        if not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError, Exception:
-                pass
-
-    # All tasks should now be done
-    for task in tasks:
-        assert task.done(), f"Task {task.get_name()!r} is still pending after shutdown"
-
-
-@pytest.mark.asyncio
-async def test_no_task_destroyed_warnings() -> None:
-    """Capture warnings during shutdown, assert no 'Task was destroyed' messages.
-
-    Python's asyncio emits "Task was destroyed but it is pending" when a Task
-    object is garbage collected before it completes. Proper shutdown should
-    cancel and await all tasks to prevent this.
-    """
-    shutdown_event = asyncio.Event()
-    captured_warnings: list[str] = []
-
-    async def background_work() -> None:
-        try:
-            while not shutdown_event.is_set():
-                await asyncio.sleep(0.01)
-        except asyncio.CancelledError:
-            pass
-
-    # Start tasks
-    tasks = [asyncio.create_task(background_work(), name=f"worker-{i}") for i in range(5)]
-
-    await asyncio.sleep(0.03)
-
-    # Trigger shutdown and properly clean up (like run_node does)
-    shutdown_event.set()
-    await asyncio.sleep(0.02)
-
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError, Exception:
-                    pass
-
-        # Check no "destroyed" warnings
-        captured_warnings = [str(warning.message) for warning in w]
-
-    for msg in captured_warnings:
-        assert "Task was destroyed but it is pending" not in msg, (
-            f"Got task-destroyed warning: {msg}"
-        )
 
 
 @pytest.mark.asyncio

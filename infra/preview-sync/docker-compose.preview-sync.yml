@@ -1,7 +1,8 @@
 # vibe-node preview testnet sync benchmark
 #
 # Runs vibe-node against the public preview testnet to measure sync performance.
-# A metrics sidecar captures RSS, block height, and timing data periodically.
+# Memory is sampled from the host by vibe.tools.oracle.memsampler
+# (infra/preview-deploy/run.sh memsample; docs/development/preview-sync-benchmark.md).
 #
 # Usage:
 #   docker compose -f docker-compose.preview-sync.yml build
@@ -85,29 +86,6 @@ services:
       timeout: 5s
       retries: 30
       start_period: 10s
-    restart: unless-stopped
-
-  # ─── Metrics Capture Sidecar ──────────────────────────────────────
-  # Monitors vibe-node via /proc and writes periodic snapshots to JSON.
-  metrics-capture:
-    build:
-      context: ../..
-      dockerfile: infra/preview-sync/Dockerfile.preview-sync
-    entrypoint: ["uv", "run", "python", "/app/scripts/capture-metrics.py"]
-    environment:
-      METRICS_TARGET: "vibe.cardano.node"
-      METRICS_INTERVAL: "${METRICS_INTERVAL:-30}"
-      METRICS_OUTPUT: "/results/vibe-node-metrics.json"
-      METRICS_NODE_TYPE: "vibe-node"
-      METRICS_NODE_HOST: "vibe-node"
-      METRICS_NODE_PORT: "3001"
-      METRICS_NETWORK_MAGIC: "2"
-    volumes:
-      - ./results:/results
-    pid: "service:vibe-node"
-    depends_on:
-      vibe-node:
-        condition: service_started
     restart: unless-stopped
 
 volumes:
