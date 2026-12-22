@@ -1,0 +1,769 @@
+{"cbor": "00", "decoder": "word", "id": "word-0", "verdict": {"ok": true, "value": 0}, "version": 1}
+{"cbor": "00", "decoder": "word", "id": "word-0", "verdict": {"ok": true, "value": 0}, "version": 2}
+{"cbor": "00", "decoder": "word", "id": "word-0", "verdict": {"ok": true, "value": 0}, "version": 8}
+{"cbor": "00", "decoder": "word", "id": "word-0", "verdict": {"ok": true, "value": 0}, "version": 9}
+{"cbor": "00", "decoder": "word", "id": "word-0", "verdict": {"ok": true, "value": 0}, "version": 12}
+{"cbor": "17", "decoder": "word", "id": "word-23", "verdict": {"ok": true, "value": 23}, "version": 1}
+{"cbor": "17", "decoder": "word", "id": "word-23", "verdict": {"ok": true, "value": 23}, "version": 2}
+{"cbor": "17", "decoder": "word", "id": "word-23", "verdict": {"ok": true, "value": 23}, "version": 8}
+{"cbor": "17", "decoder": "word", "id": "word-23", "verdict": {"ok": true, "value": 23}, "version": 9}
+{"cbor": "17", "decoder": "word", "id": "word-23", "verdict": {"ok": true, "value": 23}, "version": 12}
+{"cbor": "1801", "decoder": "word", "id": "word-nonmin-8", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "1801", "decoder": "word", "id": "word-nonmin-8", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "1801", "decoder": "word", "id": "word-nonmin-8", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "1801", "decoder": "word", "id": "word-nonmin-8", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "1801", "decoder": "word", "id": "word-nonmin-8", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "190001", "decoder": "word", "id": "word-nonmin-16", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "190001", "decoder": "word", "id": "word-nonmin-16", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "190001", "decoder": "word", "id": "word-nonmin-16", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "190001", "decoder": "word", "id": "word-nonmin-16", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "190001", "decoder": "word", "id": "word-nonmin-16", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "1a00000001", "decoder": "word", "id": "word-nonmin-32", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "1a00000001", "decoder": "word", "id": "word-nonmin-32", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "1a00000001", "decoder": "word", "id": "word-nonmin-32", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "1a00000001", "decoder": "word", "id": "word-nonmin-32", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "1a00000001", "decoder": "word", "id": "word-nonmin-32", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "1b0000000000000001", "decoder": "word", "id": "word-nonmin-64", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "1b0000000000000001", "decoder": "word", "id": "word-nonmin-64", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "1b0000000000000001", "decoder": "word", "id": "word-nonmin-64", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "1b0000000000000001", "decoder": "word", "id": "word-nonmin-64", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "1b0000000000000001", "decoder": "word", "id": "word-nonmin-64", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "1bffffffffffffffff", "decoder": "word", "id": "word-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 1}
+{"cbor": "1bffffffffffffffff", "decoder": "word", "id": "word-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 2}
+{"cbor": "1bffffffffffffffff", "decoder": "word", "id": "word-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 8}
+{"cbor": "1bffffffffffffffff", "decoder": "word", "id": "word-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 9}
+{"cbor": "1bffffffffffffffff", "decoder": "word", "id": "word-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 12}
+{"cbor": "1c", "decoder": "word", "id": "word-ai28", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 1}
+{"cbor": "1c", "decoder": "word", "id": "word-ai28", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 2}
+{"cbor": "1c", "decoder": "word", "id": "word-ai28", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 8}
+{"cbor": "1c", "decoder": "word", "id": "word-ai28", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 9}
+{"cbor": "1c", "decoder": "word", "id": "word-ai28", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 12}
+{"cbor": "1d", "decoder": "word", "id": "word-ai29", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 1}
+{"cbor": "1d", "decoder": "word", "id": "word-ai29", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 2}
+{"cbor": "1d", "decoder": "word", "id": "word-ai29", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 8}
+{"cbor": "1d", "decoder": "word", "id": "word-ai29", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 9}
+{"cbor": "1d", "decoder": "word", "id": "word-ai29", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 12}
+{"cbor": "1e", "decoder": "word", "id": "word-ai30", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 1}
+{"cbor": "1e", "decoder": "word", "id": "word-ai30", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 2}
+{"cbor": "1e", "decoder": "word", "id": "word-ai30", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 8}
+{"cbor": "1e", "decoder": "word", "id": "word-ai30", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 9}
+{"cbor": "1e", "decoder": "word", "id": "word-ai30", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 12}
+{"cbor": "1f", "decoder": "word", "id": "word-ai31", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 1}
+{"cbor": "1f", "decoder": "word", "id": "word-ai31", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 2}
+{"cbor": "1f", "decoder": "word", "id": "word-ai31", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 8}
+{"cbor": "1f", "decoder": "word", "id": "word-ai31", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 9}
+{"cbor": "1f", "decoder": "word", "id": "word-ai31", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 12}
+{"cbor": "20", "decoder": "word", "id": "word-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 1}
+{"cbor": "20", "decoder": "word", "id": "word-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 2}
+{"cbor": "20", "decoder": "word", "id": "word-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 8}
+{"cbor": "20", "decoder": "word", "id": "word-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 9}
+{"cbor": "20", "decoder": "word", "id": "word-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word\""}, "ok": false}, "version": 12}
+{"cbor": "1900", "decoder": "word", "id": "word-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 1}
+{"cbor": "1900", "decoder": "word", "id": "word-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 2}
+{"cbor": "1900", "decoder": "word", "id": "word-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 8}
+{"cbor": "1900", "decoder": "word", "id": "word-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 9}
+{"cbor": "1900", "decoder": "word", "id": "word-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 12}
+{"cbor": "", "decoder": "word", "id": "word-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 1}
+{"cbor": "", "decoder": "word", "id": "word-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 2}
+{"cbor": "", "decoder": "word", "id": "word-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 8}
+{"cbor": "", "decoder": "word", "id": "word-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 9}
+{"cbor": "", "decoder": "word", "id": "word-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"end of input\""}, "ok": false}, "version": 12}
+{"cbor": "0102", "decoder": "word", "id": "word-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"02\""}, "ok": false}, "version": 1}
+{"cbor": "0102", "decoder": "word", "id": "word-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"02\""}, "ok": false}, "version": 2}
+{"cbor": "0102", "decoder": "word", "id": "word-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"02\""}, "ok": false}, "version": 8}
+{"cbor": "0102", "decoder": "word", "id": "word-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"02\""}, "ok": false}, "version": 9}
+{"cbor": "0102", "decoder": "word", "id": "word-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"02\""}, "ok": false}, "version": 12}
+{"cbor": "18ff", "decoder": "word8", "id": "word8-ok", "verdict": {"ok": true, "value": 255}, "version": 1}
+{"cbor": "18ff", "decoder": "word8", "id": "word8-ok", "verdict": {"ok": true, "value": 255}, "version": 2}
+{"cbor": "18ff", "decoder": "word8", "id": "word8-ok", "verdict": {"ok": true, "value": 255}, "version": 8}
+{"cbor": "18ff", "decoder": "word8", "id": "word8-ok", "verdict": {"ok": true, "value": 255}, "version": 9}
+{"cbor": "18ff", "decoder": "word8", "id": "word8-ok", "verdict": {"ok": true, "value": 255}, "version": 12}
+{"cbor": "1900ff", "decoder": "word8", "id": "word8-nonmin", "verdict": {"ok": true, "value": 255}, "version": 1}
+{"cbor": "1900ff", "decoder": "word8", "id": "word8-nonmin", "verdict": {"ok": true, "value": 255}, "version": 2}
+{"cbor": "1900ff", "decoder": "word8", "id": "word8-nonmin", "verdict": {"ok": true, "value": 255}, "version": 8}
+{"cbor": "1900ff", "decoder": "word8", "id": "word8-nonmin", "verdict": {"ok": true, "value": 255}, "version": 9}
+{"cbor": "1900ff", "decoder": "word8", "id": "word8-nonmin", "verdict": {"ok": true, "value": 255}, "version": 12}
+{"cbor": "190100", "decoder": "word8", "id": "word8-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word8\""}, "ok": false}, "version": 1}
+{"cbor": "190100", "decoder": "word8", "id": "word8-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word8\""}, "ok": false}, "version": 2}
+{"cbor": "190100", "decoder": "word8", "id": "word8-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word8\""}, "ok": false}, "version": 8}
+{"cbor": "190100", "decoder": "word8", "id": "word8-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word8\""}, "ok": false}, "version": 9}
+{"cbor": "190100", "decoder": "word8", "id": "word8-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word8\""}, "ok": false}, "version": 12}
+{"cbor": "1a00010000", "decoder": "word16", "id": "word16-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word16\""}, "ok": false}, "version": 1}
+{"cbor": "1a00010000", "decoder": "word16", "id": "word16-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word16\""}, "ok": false}, "version": 2}
+{"cbor": "1a00010000", "decoder": "word16", "id": "word16-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word16\""}, "ok": false}, "version": 8}
+{"cbor": "1a00010000", "decoder": "word16", "id": "word16-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word16\""}, "ok": false}, "version": 9}
+{"cbor": "1a00010000", "decoder": "word16", "id": "word16-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word16\""}, "ok": false}, "version": 12}
+{"cbor": "1affffffff", "decoder": "word32", "id": "word32-max", "verdict": {"ok": true, "value": 4294967295}, "version": 1}
+{"cbor": "1affffffff", "decoder": "word32", "id": "word32-max", "verdict": {"ok": true, "value": 4294967295}, "version": 2}
+{"cbor": "1affffffff", "decoder": "word32", "id": "word32-max", "verdict": {"ok": true, "value": 4294967295}, "version": 8}
+{"cbor": "1affffffff", "decoder": "word32", "id": "word32-max", "verdict": {"ok": true, "value": 4294967295}, "version": 9}
+{"cbor": "1affffffff", "decoder": "word32", "id": "word32-max", "verdict": {"ok": true, "value": 4294967295}, "version": 12}
+{"cbor": "1b0000000100000000", "decoder": "word32", "id": "word32-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word32\""}, "ok": false}, "version": 1}
+{"cbor": "1b0000000100000000", "decoder": "word32", "id": "word32-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word32\""}, "ok": false}, "version": 2}
+{"cbor": "1b0000000100000000", "decoder": "word32", "id": "word32-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word32\""}, "ok": false}, "version": 8}
+{"cbor": "1b0000000100000000", "decoder": "word32", "id": "word32-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word32\""}, "ok": false}, "version": 9}
+{"cbor": "1b0000000100000000", "decoder": "word32", "id": "word32-range", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected word32\""}, "ok": false}, "version": 12}
+{"cbor": "1bffffffffffffffff", "decoder": "word64", "id": "word64-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 1}
+{"cbor": "1bffffffffffffffff", "decoder": "word64", "id": "word64-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 2}
+{"cbor": "1bffffffffffffffff", "decoder": "word64", "id": "word64-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 8}
+{"cbor": "1bffffffffffffffff", "decoder": "word64", "id": "word64-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 9}
+{"cbor": "1bffffffffffffffff", "decoder": "word64", "id": "word64-max", "verdict": {"ok": true, "value": 18446744073709551615}, "version": 12}
+{"cbor": "1818", "decoder": "word_canonical", "id": "wordc-ok", "verdict": {"ok": true, "value": 24}, "version": 1}
+{"cbor": "1818", "decoder": "word_canonical", "id": "wordc-ok", "verdict": {"ok": true, "value": 24}, "version": 2}
+{"cbor": "1818", "decoder": "word_canonical", "id": "wordc-ok", "verdict": {"ok": true, "value": 24}, "version": 8}
+{"cbor": "1818", "decoder": "word_canonical", "id": "wordc-ok", "verdict": {"ok": true, "value": 24}, "version": 9}
+{"cbor": "1818", "decoder": "word_canonical", "id": "wordc-ok", "verdict": {"ok": true, "value": 24}, "version": 12}
+{"cbor": "1817", "decoder": "word_canonical", "id": "wordc-nonmin", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 1}
+{"cbor": "1817", "decoder": "word_canonical", "id": "wordc-nonmin", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 2}
+{"cbor": "1817", "decoder": "word_canonical", "id": "wordc-nonmin", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 8}
+{"cbor": "1817", "decoder": "word_canonical", "id": "wordc-nonmin", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 9}
+{"cbor": "1817", "decoder": "word_canonical", "id": "wordc-nonmin", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 12}
+{"cbor": "1900ff", "decoder": "word_canonical", "id": "wordc-nonmin16", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 1}
+{"cbor": "1900ff", "decoder": "word_canonical", "id": "wordc-nonmin16", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 2}
+{"cbor": "1900ff", "decoder": "word_canonical", "id": "wordc-nonmin16", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 8}
+{"cbor": "1900ff", "decoder": "word_canonical", "id": "wordc-nonmin16", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 9}
+{"cbor": "1900ff", "decoder": "word_canonical", "id": "wordc-nonmin16", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 12}
+{"cbor": "1b00000000ffffffff", "decoder": "word_canonical", "id": "wordc-nonmin64", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 1}
+{"cbor": "1b00000000ffffffff", "decoder": "word_canonical", "id": "wordc-nonmin64", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 2}
+{"cbor": "1b00000000ffffffff", "decoder": "word_canonical", "id": "wordc-nonmin64", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 8}
+{"cbor": "1b00000000ffffffff", "decoder": "word_canonical", "id": "wordc-nonmin64", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 9}
+{"cbor": "1b00000000ffffffff", "decoder": "word_canonical", "id": "wordc-nonmin64", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"non-canonical word\""}, "ok": false}, "version": 12}
+{"cbor": "20", "decoder": "int", "id": "int-neg1", "verdict": {"ok": true, "value": -1}, "version": 1}
+{"cbor": "20", "decoder": "int", "id": "int-neg1", "verdict": {"ok": true, "value": -1}, "version": 2}
+{"cbor": "20", "decoder": "int", "id": "int-neg1", "verdict": {"ok": true, "value": -1}, "version": 8}
+{"cbor": "20", "decoder": "int", "id": "int-neg1", "verdict": {"ok": true, "value": -1}, "version": 9}
+{"cbor": "20", "decoder": "int", "id": "int-neg1", "verdict": {"ok": true, "value": -1}, "version": 12}
+{"cbor": "3800", "decoder": "int", "id": "int-neg1-nonmin", "verdict": {"ok": true, "value": -1}, "version": 1}
+{"cbor": "3800", "decoder": "int", "id": "int-neg1-nonmin", "verdict": {"ok": true, "value": -1}, "version": 2}
+{"cbor": "3800", "decoder": "int", "id": "int-neg1-nonmin", "verdict": {"ok": true, "value": -1}, "version": 8}
+{"cbor": "3800", "decoder": "int", "id": "int-neg1-nonmin", "verdict": {"ok": true, "value": -1}, "version": 9}
+{"cbor": "3800", "decoder": "int", "id": "int-neg1-nonmin", "verdict": {"ok": true, "value": -1}, "version": 12}
+{"cbor": "3b7fffffffffffffff", "decoder": "int", "id": "int-min", "verdict": {"ok": true, "value": -9223372036854775808}, "version": 1}
+{"cbor": "3b7fffffffffffffff", "decoder": "int", "id": "int-min", "verdict": {"ok": true, "value": -9223372036854775808}, "version": 2}
+{"cbor": "3b7fffffffffffffff", "decoder": "int", "id": "int-min", "verdict": {"ok": true, "value": -9223372036854775808}, "version": 8}
+{"cbor": "3b7fffffffffffffff", "decoder": "int", "id": "int-min", "verdict": {"ok": true, "value": -9223372036854775808}, "version": 9}
+{"cbor": "3b7fffffffffffffff", "decoder": "int", "id": "int-min", "verdict": {"ok": true, "value": -9223372036854775808}, "version": 12}
+{"cbor": "3b8000000000000000", "decoder": "int", "id": "int-below-min", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 1}
+{"cbor": "3b8000000000000000", "decoder": "int", "id": "int-below-min", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 2}
+{"cbor": "3b8000000000000000", "decoder": "int", "id": "int-below-min", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 8}
+{"cbor": "3b8000000000000000", "decoder": "int", "id": "int-below-min", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 9}
+{"cbor": "3b8000000000000000", "decoder": "int", "id": "int-below-min", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 12}
+{"cbor": "1b7fffffffffffffff", "decoder": "int", "id": "int-max", "verdict": {"ok": true, "value": 9223372036854775807}, "version": 1}
+{"cbor": "1b7fffffffffffffff", "decoder": "int", "id": "int-max", "verdict": {"ok": true, "value": 9223372036854775807}, "version": 2}
+{"cbor": "1b7fffffffffffffff", "decoder": "int", "id": "int-max", "verdict": {"ok": true, "value": 9223372036854775807}, "version": 8}
+{"cbor": "1b7fffffffffffffff", "decoder": "int", "id": "int-max", "verdict": {"ok": true, "value": 9223372036854775807}, "version": 9}
+{"cbor": "1b7fffffffffffffff", "decoder": "int", "id": "int-max", "verdict": {"ok": true, "value": 9223372036854775807}, "version": 12}
+{"cbor": "1b8000000000000000", "decoder": "int", "id": "int-above-max", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 1}
+{"cbor": "1b8000000000000000", "decoder": "int", "id": "int-above-max", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 2}
+{"cbor": "1b8000000000000000", "decoder": "int", "id": "int-above-max", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 8}
+{"cbor": "1b8000000000000000", "decoder": "int", "id": "int-above-max", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 9}
+{"cbor": "1b8000000000000000", "decoder": "int", "id": "int-above-max", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int\""}, "ok": false}, "version": 12}
+{"cbor": "387f", "decoder": "int8", "id": "int8-min", "verdict": {"ok": true, "value": -128}, "version": 1}
+{"cbor": "387f", "decoder": "int8", "id": "int8-min", "verdict": {"ok": true, "value": -128}, "version": 2}
+{"cbor": "387f", "decoder": "int8", "id": "int8-min", "verdict": {"ok": true, "value": -128}, "version": 8}
+{"cbor": "387f", "decoder": "int8", "id": "int8-min", "verdict": {"ok": true, "value": -128}, "version": 9}
+{"cbor": "387f", "decoder": "int8", "id": "int8-min", "verdict": {"ok": true, "value": -128}, "version": 12}
+{"cbor": "3880", "decoder": "int8", "id": "int8-below", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 1}
+{"cbor": "3880", "decoder": "int8", "id": "int8-below", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 2}
+{"cbor": "3880", "decoder": "int8", "id": "int8-below", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 8}
+{"cbor": "3880", "decoder": "int8", "id": "int8-below", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 9}
+{"cbor": "3880", "decoder": "int8", "id": "int8-below", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 12}
+{"cbor": "1880", "decoder": "int8", "id": "int8-above", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 1}
+{"cbor": "1880", "decoder": "int8", "id": "int8-above", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 2}
+{"cbor": "1880", "decoder": "int8", "id": "int8-above", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 8}
+{"cbor": "1880", "decoder": "int8", "id": "int8-above", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 9}
+{"cbor": "1880", "decoder": "int8", "id": "int8-above", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected int8\""}, "ok": false}, "version": 12}
+{"cbor": "c249010000000000000000", "decoder": "integer", "id": "integer-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 1}
+{"cbor": "c249010000000000000000", "decoder": "integer", "id": "integer-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 2}
+{"cbor": "c249010000000000000000", "decoder": "integer", "id": "integer-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 8}
+{"cbor": "c249010000000000000000", "decoder": "integer", "id": "integer-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 9}
+{"cbor": "c249010000000000000000", "decoder": "integer", "id": "integer-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 12}
+{"cbor": "c349010000000000000000", "decoder": "integer", "id": "integer-neg-big", "verdict": {"ok": true, "value": -18446744073709551617}, "version": 1}
+{"cbor": "c349010000000000000000", "decoder": "integer", "id": "integer-neg-big", "verdict": {"ok": true, "value": -18446744073709551617}, "version": 2}
+{"cbor": "c349010000000000000000", "decoder": "integer", "id": "integer-neg-big", "verdict": {"ok": true, "value": -18446744073709551617}, "version": 8}
+{"cbor": "c349010000000000000000", "decoder": "integer", "id": "integer-neg-big", "verdict": {"ok": true, "value": -18446744073709551617}, "version": 9}
+{"cbor": "c349010000000000000000", "decoder": "integer", "id": "integer-neg-big", "verdict": {"ok": true, "value": -18446744073709551617}, "version": 12}
+{"cbor": "3bffffffffffffffff", "decoder": "integer", "id": "integer-nint64", "verdict": {"ok": true, "value": -18446744073709551616}, "version": 1}
+{"cbor": "3bffffffffffffffff", "decoder": "integer", "id": "integer-nint64", "verdict": {"ok": true, "value": -18446744073709551616}, "version": 2}
+{"cbor": "3bffffffffffffffff", "decoder": "integer", "id": "integer-nint64", "verdict": {"ok": true, "value": -18446744073709551616}, "version": 8}
+{"cbor": "3bffffffffffffffff", "decoder": "integer", "id": "integer-nint64", "verdict": {"ok": true, "value": -18446744073709551616}, "version": 9}
+{"cbor": "3bffffffffffffffff", "decoder": "integer", "id": "integer-nint64", "verdict": {"ok": true, "value": -18446744073709551616}, "version": 12}
+{"cbor": "c240", "decoder": "integer", "id": "integer-empty-bignum", "verdict": {"ok": true, "value": 0}, "version": 1}
+{"cbor": "c240", "decoder": "integer", "id": "integer-empty-bignum", "verdict": {"ok": true, "value": 0}, "version": 2}
+{"cbor": "c240", "decoder": "integer", "id": "integer-empty-bignum", "verdict": {"ok": true, "value": 0}, "version": 8}
+{"cbor": "c240", "decoder": "integer", "id": "integer-empty-bignum", "verdict": {"ok": true, "value": 0}, "version": 9}
+{"cbor": "c240", "decoder": "integer", "id": "integer-empty-bignum", "verdict": {"ok": true, "value": 0}, "version": 12}
+{"cbor": "c2420001", "decoder": "integer", "id": "integer-leading-zero", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "c2420001", "decoder": "integer", "id": "integer-leading-zero", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "c2420001", "decoder": "integer", "id": "integer-leading-zero", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "c2420001", "decoder": "integer", "id": "integer-leading-zero", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "c2420001", "decoder": "integer", "id": "integer-leading-zero", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "c24101", "decoder": "integer", "id": "integer-small-bignum", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "c24101", "decoder": "integer", "id": "integer-small-bignum", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "c24101", "decoder": "integer", "id": "integer-small-bignum", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "c24101", "decoder": "integer", "id": "integer-small-bignum", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "c24101", "decoder": "integer", "id": "integer-small-bignum", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "c25f4101ff", "decoder": "integer", "id": "integer-indef-bignum", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 1}
+{"cbor": "c25f4101ff", "decoder": "integer", "id": "integer-indef-bignum", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 2}
+{"cbor": "c25f4101ff", "decoder": "integer", "id": "integer-indef-bignum", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 8}
+{"cbor": "c25f4101ff", "decoder": "integer", "id": "integer-indef-bignum", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 9}
+{"cbor": "c25f4101ff", "decoder": "integer", "id": "integer-indef-bignum", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 12}
+{"cbor": "d8024101", "decoder": "integer", "id": "integer-wide-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 1}
+{"cbor": "d8024101", "decoder": "integer", "id": "integer-wide-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 2}
+{"cbor": "d8024101", "decoder": "integer", "id": "integer-wide-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 8}
+{"cbor": "d8024101", "decoder": "integer", "id": "integer-wide-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 9}
+{"cbor": "d8024101", "decoder": "integer", "id": "integer-wide-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 12}
+{"cbor": "c201", "decoder": "integer", "id": "integer-tag-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 1}
+{"cbor": "c201", "decoder": "integer", "id": "integer-tag-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 2}
+{"cbor": "c201", "decoder": "integer", "id": "integer-tag-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 8}
+{"cbor": "c201", "decoder": "integer", "id": "integer-tag-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 9}
+{"cbor": "c201", "decoder": "integer", "id": "integer-tag-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected integer\""}, "ok": false}, "version": 12}
+{"cbor": "20", "decoder": "natural", "id": "natural-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 1}
+{"cbor": "20", "decoder": "natural", "id": "natural-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 2}
+{"cbor": "20", "decoder": "natural", "id": "natural-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 8}
+{"cbor": "20", "decoder": "natural", "id": "natural-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 9}
+{"cbor": "20", "decoder": "natural", "id": "natural-neg", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 12}
+{"cbor": "c34100", "decoder": "natural", "id": "natural-neg-big", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 1}
+{"cbor": "c34100", "decoder": "natural", "id": "natural-neg-big", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 2}
+{"cbor": "c34100", "decoder": "natural", "id": "natural-neg-big", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 8}
+{"cbor": "c34100", "decoder": "natural", "id": "natural-neg-big", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 9}
+{"cbor": "c34100", "decoder": "natural", "id": "natural-neg-big", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding Natural.\\nError: got a negative number\""}, "ok": false}, "version": 12}
+{"cbor": "c249010000000000000000", "decoder": "natural", "id": "natural-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 1}
+{"cbor": "c249010000000000000000", "decoder": "natural", "id": "natural-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 2}
+{"cbor": "c249010000000000000000", "decoder": "natural", "id": "natural-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 8}
+{"cbor": "c249010000000000000000", "decoder": "natural", "id": "natural-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 9}
+{"cbor": "c249010000000000000000", "decoder": "natural", "id": "natural-big", "verdict": {"ok": true, "value": 18446744073709551616}, "version": 12}
+{"cbor": "f93c00", "decoder": "double", "id": "double-half", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "f93c00", "decoder": "double", "id": "double-half", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "f93c00", "decoder": "double", "id": "double-half", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "f93c00", "decoder": "double", "id": "double-half", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "f93c00", "decoder": "double", "id": "double-half", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "fa3f800000", "decoder": "double", "id": "double-single", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "fa3f800000", "decoder": "double", "id": "double-single", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "fa3f800000", "decoder": "double", "id": "double-single", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "fa3f800000", "decoder": "double", "id": "double-single", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "fa3f800000", "decoder": "double", "id": "double-single", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "fb3ff0000000000000", "decoder": "double", "id": "double-double", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "fb3ff0000000000000", "decoder": "double", "id": "double-double", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "fb3ff0000000000000", "decoder": "double", "id": "double-double", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "fb3ff0000000000000", "decoder": "double", "id": "double-double", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "fb3ff0000000000000", "decoder": "double", "id": "double-double", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "f97c00", "decoder": "double", "id": "double-half-inf", "verdict": {"ok": true, "value": {"float": "inf"}}, "version": 1}
+{"cbor": "f97c00", "decoder": "double", "id": "double-half-inf", "verdict": {"ok": true, "value": {"float": "inf"}}, "version": 2}
+{"cbor": "f97c00", "decoder": "double", "id": "double-half-inf", "verdict": {"ok": true, "value": {"float": "inf"}}, "version": 8}
+{"cbor": "f97c00", "decoder": "double", "id": "double-half-inf", "verdict": {"ok": true, "value": {"float": "inf"}}, "version": 9}
+{"cbor": "f97c00", "decoder": "double", "id": "double-half-inf", "verdict": {"ok": true, "value": {"float": "inf"}}, "version": 12}
+{"cbor": "f97e00", "decoder": "double", "id": "double-half-nan", "verdict": {"ok": true, "value": "nan"}, "version": 1}
+{"cbor": "f97e00", "decoder": "double", "id": "double-half-nan", "verdict": {"ok": true, "value": "nan"}, "version": 2}
+{"cbor": "f97e00", "decoder": "double", "id": "double-half-nan", "verdict": {"ok": true, "value": "nan"}, "version": 8}
+{"cbor": "f97e00", "decoder": "double", "id": "double-half-nan", "verdict": {"ok": true, "value": "nan"}, "version": 9}
+{"cbor": "f97e00", "decoder": "double", "id": "double-half-nan", "verdict": {"ok": true, "value": "nan"}, "version": 12}
+{"cbor": "f4", "decoder": "double", "id": "double-not-float", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected double\""}, "ok": false}, "version": 1}
+{"cbor": "f4", "decoder": "double", "id": "double-not-float", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected double\""}, "ok": false}, "version": 2}
+{"cbor": "f4", "decoder": "double", "id": "double-not-float", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected double\""}, "ok": false}, "version": 8}
+{"cbor": "f4", "decoder": "double", "id": "double-not-float", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected double\""}, "ok": false}, "version": 9}
+{"cbor": "f4", "decoder": "double", "id": "double-not-float", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected double\""}, "ok": false}, "version": 12}
+{"cbor": "fb3ff0000000000000", "decoder": "float", "id": "float-double", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected float\""}, "ok": false}, "version": 1}
+{"cbor": "fb3ff0000000000000", "decoder": "float", "id": "float-double", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected float\""}, "ok": false}, "version": 2}
+{"cbor": "fb3ff0000000000000", "decoder": "float", "id": "float-double", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected float\""}, "ok": false}, "version": 8}
+{"cbor": "fb3ff0000000000000", "decoder": "float", "id": "float-double", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected float\""}, "ok": false}, "version": 9}
+{"cbor": "fb3ff0000000000000", "decoder": "float", "id": "float-double", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected float\""}, "ok": false}, "version": 12}
+{"cbor": "f93c00", "decoder": "float", "id": "float-half", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "f93c00", "decoder": "float", "id": "float-half", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "f93c00", "decoder": "float", "id": "float-half", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "f93c00", "decoder": "float", "id": "float-half", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "f93c00", "decoder": "float", "id": "float-half", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "f5", "decoder": "bool", "id": "bool-true", "verdict": {"ok": true, "value": true}, "version": 1}
+{"cbor": "f5", "decoder": "bool", "id": "bool-true", "verdict": {"ok": true, "value": true}, "version": 2}
+{"cbor": "f5", "decoder": "bool", "id": "bool-true", "verdict": {"ok": true, "value": true}, "version": 8}
+{"cbor": "f5", "decoder": "bool", "id": "bool-true", "verdict": {"ok": true, "value": true}, "version": 9}
+{"cbor": "f5", "decoder": "bool", "id": "bool-true", "verdict": {"ok": true, "value": true}, "version": 12}
+{"cbor": "f4", "decoder": "bool", "id": "bool-false", "verdict": {"ok": true, "value": false}, "version": 1}
+{"cbor": "f4", "decoder": "bool", "id": "bool-false", "verdict": {"ok": true, "value": false}, "version": 2}
+{"cbor": "f4", "decoder": "bool", "id": "bool-false", "verdict": {"ok": true, "value": false}, "version": 8}
+{"cbor": "f4", "decoder": "bool", "id": "bool-false", "verdict": {"ok": true, "value": false}, "version": 9}
+{"cbor": "f4", "decoder": "bool", "id": "bool-false", "verdict": {"ok": true, "value": false}, "version": 12}
+{"cbor": "f6", "decoder": "bool", "id": "bool-null", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bool\""}, "ok": false}, "version": 1}
+{"cbor": "f6", "decoder": "bool", "id": "bool-null", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bool\""}, "ok": false}, "version": 2}
+{"cbor": "f6", "decoder": "bool", "id": "bool-null", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bool\""}, "ok": false}, "version": 8}
+{"cbor": "f6", "decoder": "bool", "id": "bool-null", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bool\""}, "ok": false}, "version": 9}
+{"cbor": "f6", "decoder": "bool", "id": "bool-null", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bool\""}, "ok": false}, "version": 12}
+{"cbor": "f6", "decoder": "null", "id": "null-ok", "verdict": {"ok": true, "value": null}, "version": 1}
+{"cbor": "f6", "decoder": "null", "id": "null-ok", "verdict": {"ok": true, "value": null}, "version": 2}
+{"cbor": "f6", "decoder": "null", "id": "null-ok", "verdict": {"ok": true, "value": null}, "version": 8}
+{"cbor": "f6", "decoder": "null", "id": "null-ok", "verdict": {"ok": true, "value": null}, "version": 9}
+{"cbor": "f6", "decoder": "null", "id": "null-ok", "verdict": {"ok": true, "value": null}, "version": 12}
+{"cbor": "f7", "decoder": "null", "id": "null-undef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected null\""}, "ok": false}, "version": 1}
+{"cbor": "f7", "decoder": "null", "id": "null-undef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected null\""}, "ok": false}, "version": 2}
+{"cbor": "f7", "decoder": "null", "id": "null-undef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected null\""}, "ok": false}, "version": 8}
+{"cbor": "f7", "decoder": "null", "id": "null-undef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected null\""}, "ok": false}, "version": 9}
+{"cbor": "f7", "decoder": "null", "id": "null-undef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected null\""}, "ok": false}, "version": 12}
+{"cbor": "e0", "decoder": "simple", "id": "simple-0", "verdict": {"ok": true, "value": 0}, "version": 1}
+{"cbor": "e0", "decoder": "simple", "id": "simple-0", "verdict": {"ok": true, "value": 0}, "version": 2}
+{"cbor": "e0", "decoder": "simple", "id": "simple-0", "verdict": {"ok": true, "value": 0}, "version": 8}
+{"cbor": "e0", "decoder": "simple", "id": "simple-0", "verdict": {"ok": true, "value": 0}, "version": 9}
+{"cbor": "e0", "decoder": "simple", "id": "simple-0", "verdict": {"ok": true, "value": 0}, "version": 12}
+{"cbor": "f7", "decoder": "simple", "id": "simple-undef", "verdict": {"ok": true, "value": 23}, "version": 1}
+{"cbor": "f7", "decoder": "simple", "id": "simple-undef", "verdict": {"ok": true, "value": 23}, "version": 2}
+{"cbor": "f7", "decoder": "simple", "id": "simple-undef", "verdict": {"ok": true, "value": 23}, "version": 8}
+{"cbor": "f7", "decoder": "simple", "id": "simple-undef", "verdict": {"ok": true, "value": 23}, "version": 9}
+{"cbor": "f7", "decoder": "simple", "id": "simple-undef", "verdict": {"ok": true, "value": 23}, "version": 12}
+{"cbor": "f8ff", "decoder": "simple", "id": "simple-two-byte", "verdict": {"ok": true, "value": 255}, "version": 1}
+{"cbor": "f8ff", "decoder": "simple", "id": "simple-two-byte", "verdict": {"ok": true, "value": 255}, "version": 2}
+{"cbor": "f8ff", "decoder": "simple", "id": "simple-two-byte", "verdict": {"ok": true, "value": 255}, "version": 8}
+{"cbor": "f8ff", "decoder": "simple", "id": "simple-two-byte", "verdict": {"ok": true, "value": 255}, "version": 9}
+{"cbor": "f8ff", "decoder": "simple", "id": "simple-two-byte", "verdict": {"ok": true, "value": 255}, "version": 12}
+{"cbor": "f810", "decoder": "simple", "id": "simple-two-byte-low", "verdict": {"ok": true, "value": 16}, "version": 1}
+{"cbor": "f810", "decoder": "simple", "id": "simple-two-byte-low", "verdict": {"ok": true, "value": 16}, "version": 2}
+{"cbor": "f810", "decoder": "simple", "id": "simple-two-byte-low", "verdict": {"ok": true, "value": 16}, "version": 8}
+{"cbor": "f810", "decoder": "simple", "id": "simple-two-byte-low", "verdict": {"ok": true, "value": 16}, "version": 9}
+{"cbor": "f810", "decoder": "simple", "id": "simple-two-byte-low", "verdict": {"ok": true, "value": 16}, "version": 12}
+{"cbor": "43010203", "decoder": "bytes", "id": "bytes-def", "verdict": {"ok": true, "value": {"bytes": "010203"}}, "version": 1}
+{"cbor": "43010203", "decoder": "bytes", "id": "bytes-def", "verdict": {"ok": true, "value": {"bytes": "010203"}}, "version": 2}
+{"cbor": "43010203", "decoder": "bytes", "id": "bytes-def", "verdict": {"ok": true, "value": {"bytes": "010203"}}, "version": 8}
+{"cbor": "43010203", "decoder": "bytes", "id": "bytes-def", "verdict": {"ok": true, "value": {"bytes": "010203"}}, "version": 9}
+{"cbor": "43010203", "decoder": "bytes", "id": "bytes-def", "verdict": {"ok": true, "value": {"bytes": "010203"}}, "version": 12}
+{"cbor": "5a0000000101", "decoder": "bytes", "id": "bytes-def-nonmin-len", "verdict": {"ok": true, "value": {"bytes": "01"}}, "version": 1}
+{"cbor": "5a0000000101", "decoder": "bytes", "id": "bytes-def-nonmin-len", "verdict": {"ok": true, "value": {"bytes": "01"}}, "version": 2}
+{"cbor": "5a0000000101", "decoder": "bytes", "id": "bytes-def-nonmin-len", "verdict": {"ok": true, "value": {"bytes": "01"}}, "version": 8}
+{"cbor": "5a0000000101", "decoder": "bytes", "id": "bytes-def-nonmin-len", "verdict": {"ok": true, "value": {"bytes": "01"}}, "version": 9}
+{"cbor": "5a0000000101", "decoder": "bytes", "id": "bytes-def-nonmin-len", "verdict": {"ok": true, "value": {"bytes": "01"}}, "version": 12}
+{"cbor": "5f41014102ff", "decoder": "bytes", "id": "bytes-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 1}
+{"cbor": "5f41014102ff", "decoder": "bytes", "id": "bytes-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 2}
+{"cbor": "5f41014102ff", "decoder": "bytes", "id": "bytes-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 8}
+{"cbor": "5f41014102ff", "decoder": "bytes", "id": "bytes-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 9}
+{"cbor": "5f41014102ff", "decoder": "bytes", "id": "bytes-indef-v12", "verdict": {"ok": true, "value": {"bytes": "0102"}}, "version": 12}
+{"cbor": "5fff", "decoder": "bytes", "id": "bytes-indef-empty-v12", "verdict": {"ok": true, "value": {"bytes": ""}}, "version": 12}
+{"cbor": "5f5f4101ffff", "decoder": "bytes", "id": "bytes-indef-nested", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected bytes\""}, "ok": false}, "version": 12}
+{"cbor": "5f6161ff", "decoder": "bytes", "id": "bytes-indef-text-chunk", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected bytes\""}, "ok": false}, "version": 12}
+{"cbor": "440102", "decoder": "bytes", "id": "bytes-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"end of input\""}, "ok": false}, "version": 1}
+{"cbor": "440102", "decoder": "bytes", "id": "bytes-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"end of input\""}, "ok": false}, "version": 2}
+{"cbor": "440102", "decoder": "bytes", "id": "bytes-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"end of input\""}, "ok": false}, "version": 8}
+{"cbor": "440102", "decoder": "bytes", "id": "bytes-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"end of input\""}, "ok": false}, "version": 9}
+{"cbor": "440102", "decoder": "bytes", "id": "bytes-truncated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"end of input\""}, "ok": false}, "version": 12}
+{"cbor": "6161", "decoder": "bytes", "id": "bytes-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 1}
+{"cbor": "6161", "decoder": "bytes", "id": "bytes-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 2}
+{"cbor": "6161", "decoder": "bytes", "id": "bytes-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 8}
+{"cbor": "6161", "decoder": "bytes", "id": "bytes-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 9}
+{"cbor": "6161", "decoder": "bytes", "id": "bytes-not-bytes", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 12}
+{"cbor": "6161", "decoder": "string", "id": "string-def", "verdict": {"ok": true, "value": "a"}, "version": 1}
+{"cbor": "6161", "decoder": "string", "id": "string-def", "verdict": {"ok": true, "value": "a"}, "version": 2}
+{"cbor": "6161", "decoder": "string", "id": "string-def", "verdict": {"ok": true, "value": "a"}, "version": 8}
+{"cbor": "6161", "decoder": "string", "id": "string-def", "verdict": {"ok": true, "value": "a"}, "version": 9}
+{"cbor": "6161", "decoder": "string", "id": "string-def", "verdict": {"ok": true, "value": "a"}, "version": 12}
+{"cbor": "7f6161ff", "decoder": "string", "id": "string-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected string\""}, "ok": false}, "version": 1}
+{"cbor": "7f6161ff", "decoder": "string", "id": "string-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected string\""}, "ok": false}, "version": 2}
+{"cbor": "7f6161ff", "decoder": "string", "id": "string-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected string\""}, "ok": false}, "version": 8}
+{"cbor": "7f6161ff", "decoder": "string", "id": "string-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected string\""}, "ok": false}, "version": 9}
+{"cbor": "7f61616162ff", "decoder": "string", "id": "string-indef-v12", "verdict": {"ok": true, "value": "ab"}, "version": 12}
+{"cbor": "62c328", "decoder": "string", "id": "string-bad-utf8", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 1}
+{"cbor": "62c328", "decoder": "string", "id": "string-bad-utf8", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 2}
+{"cbor": "62c328", "decoder": "string", "id": "string-bad-utf8", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 8}
+{"cbor": "62c328", "decoder": "string", "id": "string-bad-utf8", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 9}
+{"cbor": "62c328", "decoder": "string", "id": "string-bad-utf8", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 12}
+{"cbor": "63eda080", "decoder": "string", "id": "string-surrogate", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 1}
+{"cbor": "63eda080", "decoder": "string", "id": "string-surrogate", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 2}
+{"cbor": "63eda080", "decoder": "string", "id": "string-surrogate", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 8}
+{"cbor": "63eda080", "decoder": "string", "id": "string-surrogate", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 9}
+{"cbor": "63eda080", "decoder": "string", "id": "string-surrogate", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid UTF8\""}, "ok": false}, "version": 12}
+{"cbor": "420102", "decoder": "fixed2", "id": "fixed2-ok", "verdict": {"ok": true, "value": {"bytes": "0102"}}, "version": 1}
+{"cbor": "420102", "decoder": "fixed2", "id": "fixed2-ok", "verdict": {"ok": true, "value": {"bytes": "0102"}}, "version": 2}
+{"cbor": "420102", "decoder": "fixed2", "id": "fixed2-ok", "verdict": {"ok": true, "value": {"bytes": "0102"}}, "version": 8}
+{"cbor": "420102", "decoder": "fixed2", "id": "fixed2-ok", "verdict": {"ok": true, "value": {"bytes": "0102"}}, "version": 9}
+{"cbor": "420102", "decoder": "fixed2", "id": "fixed2-ok", "verdict": {"ok": true, "value": {"bytes": "0102"}}, "version": 12}
+{"cbor": "4101", "decoder": "fixed2", "id": "fixed2-short", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Fixed2: wrong length, expected 2 bytes but got 1\""}, "ok": false}, "version": 1}
+{"cbor": "4101", "decoder": "fixed2", "id": "fixed2-short", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Fixed2: wrong length, expected 2 bytes but got 1\""}, "ok": false}, "version": 2}
+{"cbor": "4101", "decoder": "fixed2", "id": "fixed2-short", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Fixed2: wrong length, expected 2 bytes but got 1\""}, "ok": false}, "version": 8}
+{"cbor": "4101", "decoder": "fixed2", "id": "fixed2-short", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Fixed2: wrong length, expected 2 bytes but got 1\""}, "ok": false}, "version": 9}
+{"cbor": "4101", "decoder": "fixed2", "id": "fixed2-short", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Fixed2: wrong length, expected 2 bytes but got 1\""}, "ok": false}, "version": 12}
+{"cbor": "43010203", "decoder": "fixed2", "id": "fixed2-long", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Fixed2: wrong length, expected 2 bytes but got 3\""}, "ok": false}, "version": 1}
+{"cbor": "43010203", "decoder": "fixed2", "id": "fixed2-long", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Fixed2: wrong length, expected 2 bytes but got 3\""}, "ok": false}, "version": 2}
+{"cbor": "43010203", "decoder": "fixed2", "id": "fixed2-long", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Fixed2: wrong length, expected 2 bytes but got 3\""}, "ok": false}, "version": 8}
+{"cbor": "43010203", "decoder": "fixed2", "id": "fixed2-long", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Fixed2: wrong length, expected 2 bytes but got 3\""}, "ok": false}, "version": 9}
+{"cbor": "43010203", "decoder": "fixed2", "id": "fixed2-long", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Fixed2: wrong length, expected 2 bytes but got 3\""}, "ok": false}, "version": 12}
+{"cbor": "5f41014102ff", "decoder": "fixed2", "id": "fixed2-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 1}
+{"cbor": "5f41014102ff", "decoder": "fixed2", "id": "fixed2-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 2}
+{"cbor": "5f41014102ff", "decoder": "fixed2", "id": "fixed2-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 8}
+{"cbor": "5f41014102ff", "decoder": "fixed2", "id": "fixed2-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected bytes\""}, "ok": false}, "version": 9}
+{"cbor": "5f41014102ff", "decoder": "fixed2", "id": "fixed2-indef-v12", "verdict": {"ok": true, "value": {"bytes": "0102"}}, "version": 12}
+{"cbor": "83", "decoder": "list_len", "id": "list-len", "verdict": {"ok": true, "value": 3}, "version": 1}
+{"cbor": "83", "decoder": "list_len", "id": "list-len", "verdict": {"ok": true, "value": 3}, "version": 2}
+{"cbor": "83", "decoder": "list_len", "id": "list-len", "verdict": {"ok": true, "value": 3}, "version": 8}
+{"cbor": "83", "decoder": "list_len", "id": "list-len", "verdict": {"ok": true, "value": 3}, "version": 9}
+{"cbor": "83", "decoder": "list_len", "id": "list-len", "verdict": {"ok": true, "value": 3}, "version": 12}
+{"cbor": "9803", "decoder": "list_len", "id": "list-len-nonmin", "verdict": {"ok": true, "value": 3}, "version": 1}
+{"cbor": "9803", "decoder": "list_len", "id": "list-len-nonmin", "verdict": {"ok": true, "value": 3}, "version": 2}
+{"cbor": "9803", "decoder": "list_len", "id": "list-len-nonmin", "verdict": {"ok": true, "value": 3}, "version": 8}
+{"cbor": "9803", "decoder": "list_len", "id": "list-len-nonmin", "verdict": {"ok": true, "value": 3}, "version": 9}
+{"cbor": "9803", "decoder": "list_len", "id": "list-len-nonmin", "verdict": {"ok": true, "value": 3}, "version": 12}
+{"cbor": "9f", "decoder": "list_len", "id": "list-len-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 1}
+{"cbor": "9f", "decoder": "list_len", "id": "list-len-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 2}
+{"cbor": "9f", "decoder": "list_len", "id": "list-len-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 8}
+{"cbor": "9f", "decoder": "list_len", "id": "list-len-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 9}
+{"cbor": "9f", "decoder": "list_len", "id": "list-len-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 12}
+{"cbor": "9f", "decoder": "list_len_or_indef", "id": "list-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 1}
+{"cbor": "9f", "decoder": "list_len_or_indef", "id": "list-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 2}
+{"cbor": "9f", "decoder": "list_len_or_indef", "id": "list-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 8}
+{"cbor": "9f", "decoder": "list_len_or_indef", "id": "list-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 9}
+{"cbor": "9f", "decoder": "list_len_or_indef", "id": "list-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 12}
+{"cbor": "bf", "decoder": "map_len_or_indef", "id": "map-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 1}
+{"cbor": "bf", "decoder": "map_len_or_indef", "id": "map-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 2}
+{"cbor": "bf", "decoder": "map_len_or_indef", "id": "map-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 8}
+{"cbor": "bf", "decoder": "map_len_or_indef", "id": "map-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 9}
+{"cbor": "bf", "decoder": "map_len_or_indef", "id": "map-len-or-indef", "verdict": {"ok": true, "value": null}, "version": 12}
+{"cbor": "a2", "decoder": "map_len_or_indef", "id": "map-len-or-indef-def", "verdict": {"ok": true, "value": 2}, "version": 1}
+{"cbor": "a2", "decoder": "map_len_or_indef", "id": "map-len-or-indef-def", "verdict": {"ok": true, "value": 2}, "version": 2}
+{"cbor": "a2", "decoder": "map_len_or_indef", "id": "map-len-or-indef-def", "verdict": {"ok": true, "value": 2}, "version": 8}
+{"cbor": "a2", "decoder": "map_len_or_indef", "id": "map-len-or-indef-def", "verdict": {"ok": true, "value": 2}, "version": 9}
+{"cbor": "a2", "decoder": "map_len_or_indef", "id": "map-len-or-indef-def", "verdict": {"ok": true, "value": 2}, "version": 12}
+{"cbor": "d818", "decoder": "tag", "id": "tag-24", "verdict": {"ok": true, "value": 24}, "version": 1}
+{"cbor": "d818", "decoder": "tag", "id": "tag-24", "verdict": {"ok": true, "value": 24}, "version": 2}
+{"cbor": "d818", "decoder": "tag", "id": "tag-24", "verdict": {"ok": true, "value": 24}, "version": 8}
+{"cbor": "d818", "decoder": "tag", "id": "tag-24", "verdict": {"ok": true, "value": 24}, "version": 9}
+{"cbor": "d818", "decoder": "tag", "id": "tag-24", "verdict": {"ok": true, "value": 24}, "version": 12}
+{"cbor": "c2", "decoder": "tag", "id": "tag-bignum-header", "verdict": {"ok": true, "value": 2}, "version": 1}
+{"cbor": "c2", "decoder": "tag", "id": "tag-bignum-header", "verdict": {"ok": true, "value": 2}, "version": 2}
+{"cbor": "c2", "decoder": "tag", "id": "tag-bignum-header", "verdict": {"ok": true, "value": 2}, "version": 8}
+{"cbor": "c2", "decoder": "tag", "id": "tag-bignum-header", "verdict": {"ok": true, "value": 2}, "version": 9}
+{"cbor": "c2", "decoder": "tag", "id": "tag-bignum-header", "verdict": {"ok": true, "value": 2}, "version": 12}
+{"cbor": "db0000000000000102", "decoder": "tag", "id": "tag-258-wide", "verdict": {"ok": true, "value": 258}, "version": 1}
+{"cbor": "db0000000000000102", "decoder": "tag", "id": "tag-258-wide", "verdict": {"ok": true, "value": 258}, "version": 2}
+{"cbor": "db0000000000000102", "decoder": "tag", "id": "tag-258-wide", "verdict": {"ok": true, "value": 258}, "version": 8}
+{"cbor": "db0000000000000102", "decoder": "tag", "id": "tag-258-wide", "verdict": {"ok": true, "value": 258}, "version": 9}
+{"cbor": "db0000000000000102", "decoder": "tag", "id": "tag-258-wide", "verdict": {"ok": true, "value": 258}, "version": 12}
+{"cbor": "d90102820102", "decoder": "set_int", "id": "set-v1-ok", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 1}
+{"cbor": "820102", "decoder": "set_int", "id": "set-v1-no-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected tag\""}, "ok": false}, "version": 1}
+{"cbor": "d90102820201", "decoder": "set_int", "id": "set-v1-unsorted", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 6 \"Canonicity violation while decoding Set\""}, "ok": false}, "version": 1}
+{"cbor": "d90102820101", "decoder": "set_int", "id": "set-v1-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 6 \"Canonicity violation while decoding Set\""}, "ok": false}, "version": 1}
+{"cbor": "d901029f0102ff", "decoder": "set_int", "id": "set-v1-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"expected list len\""}, "ok": false}, "version": 1}
+{"cbor": "d9010a820102", "decoder": "set_int", "id": "set-v1-tag266", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Found unknown tag 266 while decoding Set\""}, "ok": false}, "version": 1}
+{"cbor": "820102", "decoder": "set_int", "id": "set-v2-ok", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 2}
+{"cbor": "820102", "decoder": "set_int", "id": "set-v2-ok", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 8}
+{"cbor": "820101", "decoder": "set_int", "id": "set-v2-dup", "verdict": {"ok": true, "value": {"set": [1]}}, "version": 2}
+{"cbor": "820101", "decoder": "set_int", "id": "set-v2-dup", "verdict": {"ok": true, "value": {"set": [1]}}, "version": 8}
+{"cbor": "9f0201ff", "decoder": "set_int", "id": "set-v2-unsorted", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 2}
+{"cbor": "9f0201ff", "decoder": "set_int", "id": "set-v2-unsorted", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 8}
+{"cbor": "d90102820102", "decoder": "set_int", "id": "set-v2-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len or indef\""}, "ok": false}, "version": 2}
+{"cbor": "d90102820102", "decoder": "set_int", "id": "set-v2-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len or indef\""}, "ok": false}, "version": 8}
+{"cbor": "820102", "decoder": "set_int", "id": "set-v9-ok", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 9}
+{"cbor": "820102", "decoder": "set_int", "id": "set-v9-ok", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 12}
+{"cbor": "d90102820102", "decoder": "set_int", "id": "set-v9-tag", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 9}
+{"cbor": "d90102820102", "decoder": "set_int", "id": "set-v9-tag", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 12}
+{"cbor": "9f0102ff", "decoder": "set_int", "id": "set-v9-indef", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 9}
+{"cbor": "9f0102ff", "decoder": "set_int", "id": "set-v9-indef", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 12}
+{"cbor": "d901029f0102ff", "decoder": "set_int", "id": "set-v9-tag-indef", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 9}
+{"cbor": "d901029f0102ff", "decoder": "set_int", "id": "set-v9-tag-indef", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 12}
+{"cbor": "80", "decoder": "set_int", "id": "set-v9-empty", "verdict": {"ok": true, "value": {"set": []}}, "version": 9}
+{"cbor": "80", "decoder": "set_int", "id": "set-v9-empty", "verdict": {"ok": true, "value": {"set": []}}, "version": 12}
+{"cbor": "820201", "decoder": "set_int", "id": "set-v9-unsorted", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 9}
+{"cbor": "820201", "decoder": "set_int", "id": "set-v9-unsorted", "verdict": {"ok": true, "value": {"set": [1, 2]}}, "version": 12}
+{"cbor": "820101", "decoder": "set_int", "id": "set-v9-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 9}
+{"cbor": "820101", "decoder": "set_int", "id": "set-v9-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 12}
+{"cbor": "d90102820101", "decoder": "set_int", "id": "set-v9-dup-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 6 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 9}
+{"cbor": "d90102820101", "decoder": "set_int", "id": "set-v9-dup-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 6 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 12}
+{"cbor": "9f0101ff", "decoder": "set_int", "id": "set-v9-dup-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 9}
+{"cbor": "9f0101ff", "decoder": "set_int", "id": "set-v9-dup-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 12}
+{"cbor": "82011801", "decoder": "set_int", "id": "set-v9-dup-by-value", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 9}
+{"cbor": "82011801", "decoder": "set_int", "id": "set-v9-dup-by-value", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 12}
+{"cbor": "d9010a820102", "decoder": "set_int", "id": "set-v9-tag266", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Expecteg tag 258 but got tag 266\""}, "ok": false}, "version": 9}
+{"cbor": "d9010a820102", "decoder": "set_int", "id": "set-v9-tag266", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Expecteg tag 258 but got tag 266\""}, "ok": false}, "version": 12}
+{"cbor": "a201010202", "decoder": "map_int", "id": "map-v1-ok", "verdict": {"ok": true, "value": {"map": [[1, 1], [2, 2]]}}, "version": 1}
+{"cbor": "bf01010202ff", "decoder": "map_int", "id": "map-v1-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected map len\""}, "ok": false}, "version": 1}
+{"cbor": "a202020101", "decoder": "map_int", "id": "map-v1-unsorted", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Canonicity violation while decoding Map\""}, "ok": false}, "version": 1}
+{"cbor": "a201010102", "decoder": "map_int", "id": "map-v1-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Canonicity violation while decoding Map\""}, "ok": false}, "version": 1}
+{"cbor": "bf01010202ff", "decoder": "map_int", "id": "map-v2-indef", "verdict": {"ok": true, "value": {"map": [[1, 1], [2, 2]]}}, "version": 2}
+{"cbor": "bf01010202ff", "decoder": "map_int", "id": "map-v2-indef", "verdict": {"ok": true, "value": {"map": [[1, 1], [2, 2]]}}, "version": 8}
+{"cbor": "a201010102", "decoder": "map_int", "id": "map-v2-dup", "verdict": {"ok": true, "value": {"map": [[1, 2]]}}, "version": 2}
+{"cbor": "a201010102", "decoder": "map_int", "id": "map-v2-dup", "verdict": {"ok": true, "value": {"map": [[1, 2]]}}, "version": 8}
+{"cbor": "a202020101", "decoder": "map_int", "id": "map-v2-unsorted", "verdict": {"ok": true, "value": {"map": [[1, 1], [2, 2]]}}, "version": 2}
+{"cbor": "a202020101", "decoder": "map_int", "id": "map-v2-unsorted", "verdict": {"ok": true, "value": {"map": [[1, 1], [2, 2]]}}, "version": 8}
+{"cbor": "bf01010202ff", "decoder": "map_int", "id": "map-v9-ok", "verdict": {"ok": true, "value": {"map": [[1, 1], [2, 2]]}}, "version": 9}
+{"cbor": "bf01010202ff", "decoder": "map_int", "id": "map-v9-ok", "verdict": {"ok": true, "value": {"map": [[1, 1], [2, 2]]}}, "version": 12}
+{"cbor": "a202020101", "decoder": "map_int", "id": "map-v9-unsorted", "verdict": {"ok": true, "value": {"map": [[1, 1], [2, 2]]}}, "version": 9}
+{"cbor": "a202020101", "decoder": "map_int", "id": "map-v9-unsorted", "verdict": {"ok": true, "value": {"map": [[1, 1], [2, 2]]}}, "version": 12}
+{"cbor": "a201010102", "decoder": "map_int", "id": "map-v9-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 9}
+{"cbor": "a201010102", "decoder": "map_int", "id": "map-v9-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 12}
+{"cbor": "bf01010102ff", "decoder": "map_int", "id": "map-v9-dup-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 6 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 9}
+{"cbor": "bf01010102ff", "decoder": "map_int", "id": "map-v9-dup-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 6 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 12}
+{"cbor": "a20101180102", "decoder": "map_int", "id": "map-v9-dup-by-value", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 6 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 9}
+{"cbor": "a20101180102", "decoder": "map_int", "id": "map-v9-dup-by-value", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 6 \"Final number of elements: 1 does not match the total count that was decoded: 2\""}, "ok": false}, "version": 12}
+{"cbor": "820102", "decoder": "list_int", "id": "list-v1-def", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list start\""}, "ok": false}, "version": 1}
+{"cbor": "9f0102ff", "decoder": "list_int", "id": "list-v1-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 1}
+{"cbor": "820102", "decoder": "list_int", "id": "list-v2-def", "verdict": {"ok": true, "value": [1, 2]}, "version": 2}
+{"cbor": "820102", "decoder": "list_int", "id": "list-v2-def", "verdict": {"ok": true, "value": [1, 2]}, "version": 8}
+{"cbor": "820102", "decoder": "list_int", "id": "list-v2-def", "verdict": {"ok": true, "value": [1, 2]}, "version": 9}
+{"cbor": "820102", "decoder": "list_int", "id": "list-v2-def", "verdict": {"ok": true, "value": [1, 2]}, "version": 12}
+{"cbor": "9f0102ff", "decoder": "list_int", "id": "list-v2-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 2}
+{"cbor": "9f0102ff", "decoder": "list_int", "id": "list-v2-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 8}
+{"cbor": "9f0102ff", "decoder": "list_int", "id": "list-v2-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 9}
+{"cbor": "9f0102ff", "decoder": "list_int", "id": "list-v2-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 12}
+{"cbor": "810102", "decoder": "list_int", "id": "list-excess", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"02\""}, "ok": false}, "version": 2}
+{"cbor": "810102", "decoder": "list_int", "id": "list-excess", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"02\""}, "ok": false}, "version": 8}
+{"cbor": "810102", "decoder": "list_int", "id": "list-excess", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"02\""}, "ok": false}, "version": 9}
+{"cbor": "810102", "decoder": "list_int", "id": "list-excess", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"02\""}, "ok": false}, "version": 12}
+{"cbor": "80", "decoder": "nonempty_int", "id": "nonempty-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Empty list found, expected non-empty\""}, "ok": false}, "version": 2}
+{"cbor": "80", "decoder": "nonempty_int", "id": "nonempty-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Empty list found, expected non-empty\""}, "ok": false}, "version": 8}
+{"cbor": "80", "decoder": "nonempty_int", "id": "nonempty-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Empty list found, expected non-empty\""}, "ok": false}, "version": 9}
+{"cbor": "80", "decoder": "nonempty_int", "id": "nonempty-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Empty list found, expected non-empty\""}, "ok": false}, "version": 12}
+{"cbor": "9fff", "decoder": "nonempty_int", "id": "nonempty-v1-empty", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Empty list found, expected non-empty\""}, "ok": false}, "version": 1}
+{"cbor": "8101", "decoder": "nonempty_int", "id": "nonempty-ok", "verdict": {"ok": true, "value": [1]}, "version": 2}
+{"cbor": "8101", "decoder": "nonempty_int", "id": "nonempty-ok", "verdict": {"ok": true, "value": [1]}, "version": 9}
+{"cbor": "80", "decoder": "maybe_int", "id": "maybe-v1-nothing", "verdict": {"ok": true, "value": null}, "version": 1}
+{"cbor": "8101", "decoder": "maybe_int", "id": "maybe-v1-just", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "9fff", "decoder": "maybe_int", "id": "maybe-v1-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 1}
+{"cbor": "820301", "decoder": "maybe_int", "id": "maybe-v1-two", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"too many elements while decoding Maybe.\""}, "ok": false}, "version": 1}
+{"cbor": "9fff", "decoder": "maybe_int", "id": "maybe-v2-indef-nothing", "verdict": {"ok": true, "value": null}, "version": 2}
+{"cbor": "9fff", "decoder": "maybe_int", "id": "maybe-v2-indef-nothing", "verdict": {"ok": true, "value": null}, "version": 9}
+{"cbor": "9f01ff", "decoder": "maybe_int", "id": "maybe-v2-indef-just", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "9f01ff", "decoder": "maybe_int", "id": "maybe-v2-indef-just", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "9f0102ff", "decoder": "maybe_int", "id": "maybe-v2-indef-two", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"too many elements in break-style decoding of Maybe.\""}, "ok": false}, "version": 2}
+{"cbor": "9f0102ff", "decoder": "maybe_int", "id": "maybe-v2-indef-two", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"too many elements in break-style decoding of Maybe.\""}, "ok": false}, "version": 9}
+{"cbor": "820102", "decoder": "maybe_int", "id": "maybe-v2-def-two", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"too many elements in length-style decoding of Maybe.\""}, "ok": false}, "version": 2}
+{"cbor": "820102", "decoder": "maybe_int", "id": "maybe-v2-def-two", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"too many elements in length-style decoding of Maybe.\""}, "ok": false}, "version": 9}
+{"cbor": "9f01ff", "decoder": "smaybe_int", "id": "smaybe-v1-indef", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "820001", "decoder": "either_int", "id": "either-left", "verdict": {"ok": true, "value": [false, 1]}, "version": 1}
+{"cbor": "820001", "decoder": "either_int", "id": "either-left", "verdict": {"ok": true, "value": [false, 1]}, "version": 2}
+{"cbor": "820001", "decoder": "either_int", "id": "either-left", "verdict": {"ok": true, "value": [false, 1]}, "version": 8}
+{"cbor": "820001", "decoder": "either_int", "id": "either-left", "verdict": {"ok": true, "value": [false, 1]}, "version": 9}
+{"cbor": "820001", "decoder": "either_int", "id": "either-left", "verdict": {"ok": true, "value": [false, 1]}, "version": 12}
+{"cbor": "820101", "decoder": "either_int", "id": "either-right", "verdict": {"ok": true, "value": [true, 1]}, "version": 1}
+{"cbor": "820101", "decoder": "either_int", "id": "either-right", "verdict": {"ok": true, "value": [true, 1]}, "version": 2}
+{"cbor": "820101", "decoder": "either_int", "id": "either-right", "verdict": {"ok": true, "value": [true, 1]}, "version": 8}
+{"cbor": "820101", "decoder": "either_int", "id": "either-right", "verdict": {"ok": true, "value": [true, 1]}, "version": 9}
+{"cbor": "820101", "decoder": "either_int", "id": "either-right", "verdict": {"ok": true, "value": [true, 1]}, "version": 12}
+{"cbor": "820301", "decoder": "either_int", "id": "either-bad-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 3 while decoding Either\""}, "ok": false}, "version": 1}
+{"cbor": "820301", "decoder": "either_int", "id": "either-bad-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 3 while decoding Either\""}, "ok": false}, "version": 2}
+{"cbor": "820301", "decoder": "either_int", "id": "either-bad-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 3 while decoding Either\""}, "ok": false}, "version": 8}
+{"cbor": "820301", "decoder": "either_int", "id": "either-bad-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 3 while decoding Either\""}, "ok": false}, "version": 9}
+{"cbor": "820301", "decoder": "either_int", "id": "either-bad-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 3 while decoding Either\""}, "ok": false}, "version": 12}
+{"cbor": "9f0001ff", "decoder": "either_int", "id": "either-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 1}
+{"cbor": "9f0001ff", "decoder": "either_int", "id": "either-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 2}
+{"cbor": "9f0001ff", "decoder": "either_int", "id": "either-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 8}
+{"cbor": "9f0001ff", "decoder": "either_int", "id": "either-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 9}
+{"cbor": "9f0001ff", "decoder": "either_int", "id": "either-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 12}
+{"cbor": "820102", "decoder": "rational", "id": "rational-v1", "verdict": {"ok": true, "value": {"rational": [1, 2]}}, "version": 1}
+{"cbor": "820100", "decoder": "rational", "id": "rational-v1-zero-den", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding Rational.\\nError: invalid denominator\""}, "ok": false}, "version": 1}
+{"cbor": "820120", "decoder": "rational", "id": "rational-v1-neg-den", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding Rational.\\nError: invalid denominator\""}, "ok": false}, "version": 1}
+{"cbor": "9f0102ff", "decoder": "rational", "id": "rational-v1-indef", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 1}
+{"cbor": "d81e820102", "decoder": "rational", "id": "rational-v1-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len\""}, "ok": false}, "version": 1}
+{"cbor": "9f0102ff", "decoder": "rational", "id": "rational-v2-indef", "verdict": {"ok": true, "value": {"rational": [1, 2]}}, "version": 2}
+{"cbor": "9f0102ff", "decoder": "rational", "id": "rational-v2-indef", "verdict": {"ok": true, "value": {"rational": [1, 2]}}, "version": 8}
+{"cbor": "820120", "decoder": "rational", "id": "rational-v2-neg-den", "verdict": {"ok": true, "value": {"rational": [-1, 1]}}, "version": 2}
+{"cbor": "820120", "decoder": "rational", "id": "rational-v2-neg-den", "verdict": {"ok": true, "value": {"rational": [-1, 1]}}, "version": 8}
+{"cbor": "820100", "decoder": "rational", "id": "rational-v2-zero-den", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Denominator cannot be zero\""}, "ok": false}, "version": 2}
+{"cbor": "820100", "decoder": "rational", "id": "rational-v2-zero-den", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Denominator cannot be zero\""}, "ok": false}, "version": 8}
+{"cbor": "820100", "decoder": "rational", "id": "rational-v2-zero-den", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Denominator cannot be zero\""}, "ok": false}, "version": 9}
+{"cbor": "820100", "decoder": "rational", "id": "rational-v2-zero-den", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Denominator cannot be zero\""}, "ok": false}, "version": 12}
+{"cbor": "d81e820102", "decoder": "rational", "id": "rational-v2-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len or indef\""}, "ok": false}, "version": 2}
+{"cbor": "d81e820102", "decoder": "rational", "id": "rational-v2-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"expected list len or indef\""}, "ok": false}, "version": 8}
+{"cbor": "83010203", "decoder": "rational", "id": "rational-three", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Size mismatch when decoding Rational.\\nExpected 2, but found 3.\""}, "ok": false}, "version": 2}
+{"cbor": "83010203", "decoder": "rational", "id": "rational-three", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Size mismatch when decoding Rational.\\nExpected 2, but found 3.\""}, "ok": false}, "version": 8}
+{"cbor": "83010203", "decoder": "rational", "id": "rational-three", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Size mismatch when decoding Rational.\\nExpected 2, but found 3.\""}, "ok": false}, "version": 9}
+{"cbor": "83010203", "decoder": "rational", "id": "rational-three", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"Size mismatch when decoding Rational.\\nExpected 2, but found 3.\""}, "ok": false}, "version": 12}
+{"cbor": "8101", "decoder": "rational", "id": "rational-one", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Size mismatch when decoding Rational.\\nExpected 2, but found 1.\""}, "ok": false}, "version": 2}
+{"cbor": "8101", "decoder": "rational", "id": "rational-one", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Size mismatch when decoding Rational.\\nExpected 2, but found 1.\""}, "ok": false}, "version": 8}
+{"cbor": "8101", "decoder": "rational", "id": "rational-one", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Size mismatch when decoding Rational.\\nExpected 2, but found 1.\""}, "ok": false}, "version": 9}
+{"cbor": "8101", "decoder": "rational", "id": "rational-one", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Size mismatch when decoding Rational.\\nExpected 2, but found 1.\""}, "ok": false}, "version": 12}
+{"cbor": "d81e820102", "decoder": "rational", "id": "rational-v9-tag", "verdict": {"ok": true, "value": {"rational": [1, 2]}}, "version": 9}
+{"cbor": "d81e820102", "decoder": "rational", "id": "rational-v9-tag", "verdict": {"ok": true, "value": {"rational": [1, 2]}}, "version": 12}
+{"cbor": "820102", "decoder": "rational", "id": "rational-v9-no-tag", "verdict": {"ok": true, "value": {"rational": [1, 2]}}, "version": 9}
+{"cbor": "820102", "decoder": "rational", "id": "rational-v9-no-tag", "verdict": {"ok": true, "value": {"rational": [1, 2]}}, "version": 12}
+{"cbor": "d819820102", "decoder": "rational", "id": "rational-v9-wrong-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Expecteg tag 30 but got tag 25\""}, "ok": false}, "version": 9}
+{"cbor": "d819820102", "decoder": "rational", "id": "rational-v9-wrong-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Expecteg tag 30 but got tag 25\""}, "ok": false}, "version": 12}
+{"cbor": "82c24901000000000000000002", "decoder": "rational", "id": "rational-v9-bignum", "verdict": {"ok": true, "value": {"rational": [9223372036854775808, 1]}}, "version": 9}
+{"cbor": "82c24901000000000000000002", "decoder": "rational", "id": "rational-v9-bignum", "verdict": {"ok": true, "value": {"rational": [9223372036854775808, 1]}}, "version": 12}
+{"cbor": "820102", "decoder": "record2", "id": "record-ok", "verdict": {"ok": true, "value": [1, 2]}, "version": 1}
+{"cbor": "820102", "decoder": "record2", "id": "record-ok", "verdict": {"ok": true, "value": [1, 2]}, "version": 2}
+{"cbor": "820102", "decoder": "record2", "id": "record-ok", "verdict": {"ok": true, "value": [1, 2]}, "version": 8}
+{"cbor": "820102", "decoder": "record2", "id": "record-ok", "verdict": {"ok": true, "value": [1, 2]}, "version": 9}
+{"cbor": "820102", "decoder": "record2", "id": "record-ok", "verdict": {"ok": true, "value": [1, 2]}, "version": 12}
+{"cbor": "9f0102ff", "decoder": "record2", "id": "record-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 1}
+{"cbor": "9f0102ff", "decoder": "record2", "id": "record-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 2}
+{"cbor": "9f0102ff", "decoder": "record2", "id": "record-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 8}
+{"cbor": "9f0102ff", "decoder": "record2", "id": "record-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 9}
+{"cbor": "9f0102ff", "decoder": "record2", "id": "record-indef", "verdict": {"ok": true, "value": [1, 2]}, "version": 12}
+{"cbor": "830102", "decoder": "record2", "id": "record-wrong-len", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Record R.\\nExpected 3, but found 2.\""}, "ok": false}, "version": 1}
+{"cbor": "830102", "decoder": "record2", "id": "record-wrong-len", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Record R.\\nExpected 3, but found 2.\""}, "ok": false}, "version": 2}
+{"cbor": "830102", "decoder": "record2", "id": "record-wrong-len", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Record R.\\nExpected 3, but found 2.\""}, "ok": false}, "version": 8}
+{"cbor": "830102", "decoder": "record2", "id": "record-wrong-len", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Record R.\\nExpected 3, but found 2.\""}, "ok": false}, "version": 9}
+{"cbor": "830102", "decoder": "record2", "id": "record-wrong-len", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Record R.\\nExpected 3, but found 2.\""}, "ok": false}, "version": 12}
+{"cbor": "9f010203ff", "decoder": "record2", "id": "record-indef-excess", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding R.\\nError: Excess terms in array\""}, "ok": false}, "version": 1}
+{"cbor": "9f010203ff", "decoder": "record2", "id": "record-indef-excess", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding R.\\nError: Excess terms in array\""}, "ok": false}, "version": 2}
+{"cbor": "9f010203ff", "decoder": "record2", "id": "record-indef-excess", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding R.\\nError: Excess terms in array\""}, "ok": false}, "version": 8}
+{"cbor": "9f010203ff", "decoder": "record2", "id": "record-indef-excess", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding R.\\nError: Excess terms in array\""}, "ok": false}, "version": 9}
+{"cbor": "9f010203ff", "decoder": "record2", "id": "record-indef-excess", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding R.\\nError: Excess terms in array\""}, "ok": false}, "version": 12}
+{"cbor": "8100", "decoder": "sum01", "id": "sum-tag0", "verdict": {"ok": true, "value": "C0"}, "version": 1}
+{"cbor": "8100", "decoder": "sum01", "id": "sum-tag0", "verdict": {"ok": true, "value": "C0"}, "version": 2}
+{"cbor": "8100", "decoder": "sum01", "id": "sum-tag0", "verdict": {"ok": true, "value": "C0"}, "version": 8}
+{"cbor": "8100", "decoder": "sum01", "id": "sum-tag0", "verdict": {"ok": true, "value": "C0"}, "version": 9}
+{"cbor": "8100", "decoder": "sum01", "id": "sum-tag0", "verdict": {"ok": true, "value": "C0"}, "version": 12}
+{"cbor": "820105", "decoder": "sum01", "id": "sum-tag1", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 1}
+{"cbor": "820105", "decoder": "sum01", "id": "sum-tag1", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 2}
+{"cbor": "820105", "decoder": "sum01", "id": "sum-tag1", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 8}
+{"cbor": "820105", "decoder": "sum01", "id": "sum-tag1", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 9}
+{"cbor": "820105", "decoder": "sum01", "id": "sum-tag1", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 12}
+{"cbor": "810105", "decoder": "sum01", "id": "sum-size-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Sum S.\\nExpected 2, but found 1.\""}, "ok": false}, "version": 1}
+{"cbor": "810105", "decoder": "sum01", "id": "sum-size-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Sum S.\\nExpected 2, but found 1.\""}, "ok": false}, "version": 2}
+{"cbor": "810105", "decoder": "sum01", "id": "sum-size-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Sum S.\\nExpected 2, but found 1.\""}, "ok": false}, "version": 8}
+{"cbor": "810105", "decoder": "sum01", "id": "sum-size-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Sum S.\\nExpected 2, but found 1.\""}, "ok": false}, "version": 9}
+{"cbor": "810105", "decoder": "sum01", "id": "sum-size-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Sum S.\\nExpected 2, but found 1.\""}, "ok": false}, "version": 12}
+{"cbor": "9f0105ff", "decoder": "sum01", "id": "sum-indef", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 1}
+{"cbor": "9f0105ff", "decoder": "sum01", "id": "sum-indef", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 2}
+{"cbor": "9f0105ff", "decoder": "sum01", "id": "sum-indef", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 8}
+{"cbor": "9f0105ff", "decoder": "sum01", "id": "sum-indef", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 9}
+{"cbor": "9f0105ff", "decoder": "sum01", "id": "sum-indef", "verdict": {"ok": true, "value": ["C1", 5]}, "version": 12}
+{"cbor": "a10001", "decoder": "sparse", "id": "sparse-required", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 1}
+{"cbor": "a10001", "decoder": "sparse", "id": "sparse-required", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 2}
+{"cbor": "a10001", "decoder": "sparse", "id": "sparse-required", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 8}
+{"cbor": "a10001", "decoder": "sparse", "id": "sparse-required", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 9}
+{"cbor": "a10001", "decoder": "sparse", "id": "sparse-required", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 12}
+{"cbor": "a201020001", "decoder": "sparse", "id": "sparse-both", "verdict": {"ok": true, "value": {"map": [[0, 1], [1, 2]]}}, "version": 1}
+{"cbor": "a201020001", "decoder": "sparse", "id": "sparse-both", "verdict": {"ok": true, "value": {"map": [[0, 1], [1, 2]]}}, "version": 2}
+{"cbor": "a201020001", "decoder": "sparse", "id": "sparse-both", "verdict": {"ok": true, "value": {"map": [[0, 1], [1, 2]]}}, "version": 8}
+{"cbor": "a201020001", "decoder": "sparse", "id": "sparse-both", "verdict": {"ok": true, "value": {"map": [[0, 1], [1, 2]]}}, "version": 9}
+{"cbor": "a201020001", "decoder": "sparse", "id": "sparse-both", "verdict": {"ok": true, "value": {"map": [[0, 1], [1, 2]]}}, "version": 12}
+{"cbor": "bf0001ff", "decoder": "sparse", "id": "sparse-indef", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 1}
+{"cbor": "bf0001ff", "decoder": "sparse", "id": "sparse-indef", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 2}
+{"cbor": "bf0001ff", "decoder": "sparse", "id": "sparse-indef", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 8}
+{"cbor": "bf0001ff", "decoder": "sparse", "id": "sparse-indef", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 9}
+{"cbor": "bf0001ff", "decoder": "sparse", "id": "sparse-indef", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 12}
+{"cbor": "a1180001", "decoder": "sparse", "id": "sparse-key-nonmin", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 1}
+{"cbor": "a1180001", "decoder": "sparse", "id": "sparse-key-nonmin", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 2}
+{"cbor": "a1180001", "decoder": "sparse", "id": "sparse-key-nonmin", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 8}
+{"cbor": "a1180001", "decoder": "sparse", "id": "sparse-key-nonmin", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 9}
+{"cbor": "a1180001", "decoder": "sparse", "id": "sparse-key-nonmin", "verdict": {"ok": true, "value": {"map": [[0, 1]]}}, "version": 12}
+{"cbor": "a10101", "decoder": "sparse", "id": "sparse-missing", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"R: Missing required field(s): \\\"a\\\": 0\""}, "ok": false}, "version": 1}
+{"cbor": "a10101", "decoder": "sparse", "id": "sparse-missing", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"R: Missing required field(s): \\\"a\\\": 0\""}, "ok": false}, "version": 2}
+{"cbor": "a10101", "decoder": "sparse", "id": "sparse-missing", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"R: Missing required field(s): \\\"a\\\": 0\""}, "ok": false}, "version": 8}
+{"cbor": "a10101", "decoder": "sparse", "id": "sparse-missing", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"R: Missing required field(s): \\\"a\\\": 0\""}, "ok": false}, "version": 9}
+{"cbor": "a10101", "decoder": "sparse", "id": "sparse-missing", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"R: Missing required field(s): \\\"a\\\": 0\""}, "ok": false}, "version": 12}
+{"cbor": "a200010002", "decoder": "sparse", "id": "sparse-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Duplicate field key 0\""}, "ok": false}, "version": 1}
+{"cbor": "a200010002", "decoder": "sparse", "id": "sparse-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Duplicate field key 0\""}, "ok": false}, "version": 2}
+{"cbor": "a200010002", "decoder": "sparse", "id": "sparse-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Duplicate field key 0\""}, "ok": false}, "version": 8}
+{"cbor": "a200010002", "decoder": "sparse", "id": "sparse-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Duplicate field key 0\""}, "ok": false}, "version": 9}
+{"cbor": "a200010002", "decoder": "sparse", "id": "sparse-dup", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Duplicate field key 0\""}, "ok": false}, "version": 12}
+{"cbor": "a200010201", "decoder": "sparse", "id": "sparse-unknown", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Unknown field key 2\""}, "ok": false}, "version": 1}
+{"cbor": "a200010201", "decoder": "sparse", "id": "sparse-unknown", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Unknown field key 2\""}, "ok": false}, "version": 2}
+{"cbor": "a200010201", "decoder": "sparse", "id": "sparse-unknown", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Unknown field key 2\""}, "ok": false}, "version": 8}
+{"cbor": "a200010201", "decoder": "sparse", "id": "sparse-unknown", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Unknown field key 2\""}, "ok": false}, "version": 9}
+{"cbor": "a200010201", "decoder": "sparse", "id": "sparse-unknown", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"R: Unknown field key 2\""}, "ok": false}, "version": 12}
+{"cbor": "a12001", "decoder": "sparse", "id": "sparse-neg-key", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected word\""}, "ok": false}, "version": 1}
+{"cbor": "a12001", "decoder": "sparse", "id": "sparse-neg-key", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected word\""}, "ok": false}, "version": 2}
+{"cbor": "a12001", "decoder": "sparse", "id": "sparse-neg-key", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected word\""}, "ok": false}, "version": 8}
+{"cbor": "a12001", "decoder": "sparse", "id": "sparse-neg-key", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected word\""}, "ok": false}, "version": 9}
+{"cbor": "a12001", "decoder": "sparse", "id": "sparse-neg-key", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected word\""}, "ok": false}, "version": 12}
+{"cbor": "d8184101", "decoder": "nested_int", "id": "nested-ok", "verdict": {"ok": true, "value": 1}, "version": 1}
+{"cbor": "d8184101", "decoder": "nested_int", "id": "nested-ok", "verdict": {"ok": true, "value": 1}, "version": 2}
+{"cbor": "d8184101", "decoder": "nested_int", "id": "nested-ok", "verdict": {"ok": true, "value": 1}, "version": 8}
+{"cbor": "d8184101", "decoder": "nested_int", "id": "nested-ok", "verdict": {"ok": true, "value": 1}, "version": 9}
+{"cbor": "d8184101", "decoder": "nested_int", "id": "nested-ok", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "d818420102", "decoder": "nested_int", "id": "nested-leftover", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Found unexpected leftover bytes while decoding Int./nLeftover: \\\"\\\\STX\\\"\""}, "ok": false}, "version": 1}
+{"cbor": "d818420102", "decoder": "nested_int", "id": "nested-leftover", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Found unexpected leftover bytes while decoding Int./nLeftover: \\\"\\\\STX\\\"\""}, "ok": false}, "version": 2}
+{"cbor": "d818420102", "decoder": "nested_int", "id": "nested-leftover", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Found unexpected leftover bytes while decoding Int./nLeftover: \\\"\\\\STX\\\"\""}, "ok": false}, "version": 8}
+{"cbor": "d818420102", "decoder": "nested_int", "id": "nested-leftover", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Found unexpected leftover bytes while decoding Int./nLeftover: \\\"\\\\STX\\\"\""}, "ok": false}, "version": 9}
+{"cbor": "d818420102", "decoder": "nested_int", "id": "nested-leftover", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Found unexpected leftover bytes while decoding Int./nLeftover: \\\"\\\\STX\\\"\""}, "ok": false}, "version": 12}
+{"cbor": "d8194101", "decoder": "nested_int", "id": "nested-wrong-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 25 while decoding decodeNestedCborTag\""}, "ok": false}, "version": 1}
+{"cbor": "d8194101", "decoder": "nested_int", "id": "nested-wrong-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 25 while decoding decodeNestedCborTag\""}, "ok": false}, "version": 2}
+{"cbor": "d8194101", "decoder": "nested_int", "id": "nested-wrong-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 25 while decoding decodeNestedCborTag\""}, "ok": false}, "version": 8}
+{"cbor": "d8194101", "decoder": "nested_int", "id": "nested-wrong-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 25 while decoding decodeNestedCborTag\""}, "ok": false}, "version": 9}
+{"cbor": "d8194101", "decoder": "nested_int", "id": "nested-wrong-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Found unknown tag 25 while decoding decodeNestedCborTag\""}, "ok": false}, "version": 12}
+{"cbor": "d8185f4101ff", "decoder": "nested_int", "id": "nested-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"expected bytes\""}, "ok": false}, "version": 1}
+{"cbor": "d8185f4101ff", "decoder": "nested_int", "id": "nested-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"expected bytes\""}, "ok": false}, "version": 2}
+{"cbor": "d8185f4101ff", "decoder": "nested_int", "id": "nested-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"expected bytes\""}, "ok": false}, "version": 8}
+{"cbor": "d8185f4101ff", "decoder": "nested_int", "id": "nested-indef-old", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"expected bytes\""}, "ok": false}, "version": 9}
+{"cbor": "d8185f4101ff", "decoder": "nested_int", "id": "nested-indef-v12", "verdict": {"ok": true, "value": 1}, "version": 12}
+{"cbor": "1bffffffffffffffff", "decoder": "term", "id": "term-uint64-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551615}}, "version": 1}
+{"cbor": "1bffffffffffffffff", "decoder": "term", "id": "term-uint64-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551615}}, "version": 2}
+{"cbor": "1bffffffffffffffff", "decoder": "term", "id": "term-uint64-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551615}}, "version": 8}
+{"cbor": "1bffffffffffffffff", "decoder": "term", "id": "term-uint64-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551615}}, "version": 9}
+{"cbor": "1bffffffffffffffff", "decoder": "term", "id": "term-uint64-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551615}}, "version": 12}
+{"cbor": "1b7fffffffffffffff", "decoder": "term", "id": "term-uint64-int", "verdict": {"ok": true, "value": {"term": "TInt", "value": 9223372036854775807}}, "version": 1}
+{"cbor": "1b7fffffffffffffff", "decoder": "term", "id": "term-uint64-int", "verdict": {"ok": true, "value": {"term": "TInt", "value": 9223372036854775807}}, "version": 2}
+{"cbor": "1b7fffffffffffffff", "decoder": "term", "id": "term-uint64-int", "verdict": {"ok": true, "value": {"term": "TInt", "value": 9223372036854775807}}, "version": 8}
+{"cbor": "1b7fffffffffffffff", "decoder": "term", "id": "term-uint64-int", "verdict": {"ok": true, "value": {"term": "TInt", "value": 9223372036854775807}}, "version": 9}
+{"cbor": "1b7fffffffffffffff", "decoder": "term", "id": "term-uint64-int", "verdict": {"ok": true, "value": {"term": "TInt", "value": 9223372036854775807}}, "version": 12}
+{"cbor": "3b8000000000000000", "decoder": "term", "id": "term-nint-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": -9223372036854775809}}, "version": 1}
+{"cbor": "3b8000000000000000", "decoder": "term", "id": "term-nint-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": -9223372036854775809}}, "version": 2}
+{"cbor": "3b8000000000000000", "decoder": "term", "id": "term-nint-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": -9223372036854775809}}, "version": 8}
+{"cbor": "3b8000000000000000", "decoder": "term", "id": "term-nint-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": -9223372036854775809}}, "version": 9}
+{"cbor": "3b8000000000000000", "decoder": "term", "id": "term-nint-big", "verdict": {"ok": true, "value": {"term": "TInteger", "value": -9223372036854775809}}, "version": 12}
+{"cbor": "c249010000000000000000", "decoder": "term", "id": "term-bignum", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551616}}, "version": 1}
+{"cbor": "c249010000000000000000", "decoder": "term", "id": "term-bignum", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551616}}, "version": 2}
+{"cbor": "c249010000000000000000", "decoder": "term", "id": "term-bignum", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551616}}, "version": 8}
+{"cbor": "c249010000000000000000", "decoder": "term", "id": "term-bignum", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551616}}, "version": 9}
+{"cbor": "c249010000000000000000", "decoder": "term", "id": "term-bignum", "verdict": {"ok": true, "value": {"term": "TInteger", "value": 18446744073709551616}}, "version": 12}
+{"cbor": "d8024101", "decoder": "term", "id": "term-wide-tag2", "verdict": {"ok": true, "value": {"term": "TTagged", "value": [2, {"term": "TBytes", "value": {"bytes": "01"}}]}}, "version": 1}
+{"cbor": "d8024101", "decoder": "term", "id": "term-wide-tag2", "verdict": {"ok": true, "value": {"term": "TTagged", "value": [2, {"term": "TBytes", "value": {"bytes": "01"}}]}}, "version": 2}
+{"cbor": "d8024101", "decoder": "term", "id": "term-wide-tag2", "verdict": {"ok": true, "value": {"term": "TTagged", "value": [2, {"term": "TBytes", "value": {"bytes": "01"}}]}}, "version": 8}
+{"cbor": "d8024101", "decoder": "term", "id": "term-wide-tag2", "verdict": {"ok": true, "value": {"term": "TTagged", "value": [2, {"term": "TBytes", "value": {"bytes": "01"}}]}}, "version": 9}
+{"cbor": "d8024101", "decoder": "term", "id": "term-wide-tag2", "verdict": {"ok": true, "value": {"term": "TTagged", "value": [2, {"term": "TBytes", "value": {"bytes": "01"}}]}}, "version": 12}
+{"cbor": "5f41014102ff", "decoder": "term", "id": "term-bytes-indef", "verdict": {"ok": true, "value": {"term": "TBytesI", "value": {"bytes": "0102"}}}, "version": 1}
+{"cbor": "5f41014102ff", "decoder": "term", "id": "term-bytes-indef", "verdict": {"ok": true, "value": {"term": "TBytesI", "value": {"bytes": "0102"}}}, "version": 2}
+{"cbor": "5f41014102ff", "decoder": "term", "id": "term-bytes-indef", "verdict": {"ok": true, "value": {"term": "TBytesI", "value": {"bytes": "0102"}}}, "version": 8}
+{"cbor": "5f41014102ff", "decoder": "term", "id": "term-bytes-indef", "verdict": {"ok": true, "value": {"term": "TBytesI", "value": {"bytes": "0102"}}}, "version": 9}
+{"cbor": "5f41014102ff", "decoder": "term", "id": "term-bytes-indef", "verdict": {"ok": true, "value": {"term": "TBytesI", "value": {"bytes": "0102"}}}, "version": 12}
+{"cbor": "9f01ff", "decoder": "term", "id": "term-list-indef", "verdict": {"ok": true, "value": {"term": "TListI", "value": [{"term": "TInt", "value": 1}]}}, "version": 1}
+{"cbor": "9f01ff", "decoder": "term", "id": "term-list-indef", "verdict": {"ok": true, "value": {"term": "TListI", "value": [{"term": "TInt", "value": 1}]}}, "version": 2}
+{"cbor": "9f01ff", "decoder": "term", "id": "term-list-indef", "verdict": {"ok": true, "value": {"term": "TListI", "value": [{"term": "TInt", "value": 1}]}}, "version": 8}
+{"cbor": "9f01ff", "decoder": "term", "id": "term-list-indef", "verdict": {"ok": true, "value": {"term": "TListI", "value": [{"term": "TInt", "value": 1}]}}, "version": 9}
+{"cbor": "9f01ff", "decoder": "term", "id": "term-list-indef", "verdict": {"ok": true, "value": {"term": "TListI", "value": [{"term": "TInt", "value": 1}]}}, "version": 12}
+{"cbor": "bf0101ff", "decoder": "term", "id": "term-map-indef", "verdict": {"ok": true, "value": {"term": "TMapI", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 1}
+{"cbor": "bf0101ff", "decoder": "term", "id": "term-map-indef", "verdict": {"ok": true, "value": {"term": "TMapI", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 2}
+{"cbor": "bf0101ff", "decoder": "term", "id": "term-map-indef", "verdict": {"ok": true, "value": {"term": "TMapI", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 8}
+{"cbor": "bf0101ff", "decoder": "term", "id": "term-map-indef", "verdict": {"ok": true, "value": {"term": "TMapI", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 9}
+{"cbor": "bf0101ff", "decoder": "term", "id": "term-map-indef", "verdict": {"ok": true, "value": {"term": "TMapI", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 12}
+{"cbor": "a201010101", "decoder": "term", "id": "term-map-dup", "verdict": {"ok": true, "value": {"term": "TMap", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}], [{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 1}
+{"cbor": "a201010101", "decoder": "term", "id": "term-map-dup", "verdict": {"ok": true, "value": {"term": "TMap", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}], [{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 2}
+{"cbor": "a201010101", "decoder": "term", "id": "term-map-dup", "verdict": {"ok": true, "value": {"term": "TMap", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}], [{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 8}
+{"cbor": "a201010101", "decoder": "term", "id": "term-map-dup", "verdict": {"ok": true, "value": {"term": "TMap", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}], [{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 9}
+{"cbor": "a201010101", "decoder": "term", "id": "term-map-dup", "verdict": {"ok": true, "value": {"term": "TMap", "value": [[{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}], [{"term": "TInt", "value": 1}, {"term": "TInt", "value": 1}]]}}, "version": 12}
+{"cbor": "f97c00", "decoder": "term", "id": "term-half", "verdict": {"ok": true, "value": {"term": "THalf", "value": {"float": "inf"}}}, "version": 1}
+{"cbor": "f97c00", "decoder": "term", "id": "term-half", "verdict": {"ok": true, "value": {"term": "THalf", "value": {"float": "inf"}}}, "version": 2}
+{"cbor": "f97c00", "decoder": "term", "id": "term-half", "verdict": {"ok": true, "value": {"term": "THalf", "value": {"float": "inf"}}}, "version": 8}
+{"cbor": "f97c00", "decoder": "term", "id": "term-half", "verdict": {"ok": true, "value": {"term": "THalf", "value": {"float": "inf"}}}, "version": 9}
+{"cbor": "f97c00", "decoder": "term", "id": "term-half", "verdict": {"ok": true, "value": {"term": "THalf", "value": {"float": "inf"}}}, "version": 12}
+{"cbor": "f8ff", "decoder": "term", "id": "term-simple", "verdict": {"ok": true, "value": {"term": "TSimple", "value": 255}}, "version": 1}
+{"cbor": "f8ff", "decoder": "term", "id": "term-simple", "verdict": {"ok": true, "value": {"term": "TSimple", "value": 255}}, "version": 2}
+{"cbor": "f8ff", "decoder": "term", "id": "term-simple", "verdict": {"ok": true, "value": {"term": "TSimple", "value": 255}}, "version": 8}
+{"cbor": "f8ff", "decoder": "term", "id": "term-simple", "verdict": {"ok": true, "value": {"term": "TSimple", "value": 255}}, "version": 9}
+{"cbor": "f8ff", "decoder": "term", "id": "term-simple", "verdict": {"ok": true, "value": {"term": "TSimple", "value": 255}}, "version": 12}
+{"cbor": "ff", "decoder": "term", "id": "term-stray-break", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"unexpected break\""}, "ok": false}, "version": 1}
+{"cbor": "ff", "decoder": "term", "id": "term-stray-break", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"unexpected break\""}, "ok": false}, "version": 2}
+{"cbor": "ff", "decoder": "term", "id": "term-stray-break", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"unexpected break\""}, "ok": false}, "version": 8}
+{"cbor": "ff", "decoder": "term", "id": "term-stray-break", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"unexpected break\""}, "ok": false}, "version": 9}
+{"cbor": "ff", "decoder": "term", "id": "term-stray-break", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"unexpected break\""}, "ok": false}, "version": 12}
+{"cbor": "82ff", "decoder": "term", "id": "term-break-in-def", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"unexpected break\""}, "ok": false}, "version": 1}
+{"cbor": "82ff", "decoder": "term", "id": "term-break-in-def", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"unexpected break\""}, "ok": false}, "version": 2}
+{"cbor": "82ff", "decoder": "term", "id": "term-break-in-def", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"unexpected break\""}, "ok": false}, "version": 8}
+{"cbor": "82ff", "decoder": "term", "id": "term-break-in-def", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"unexpected break\""}, "ok": false}, "version": 9}
+{"cbor": "82ff", "decoder": "term", "id": "term-break-in-def", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"unexpected break\""}, "ok": false}, "version": 12}
+{"cbor": "bf01ff", "decoder": "term", "id": "term-break-map-value", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"unexpected break\""}, "ok": false}, "version": 1}
+{"cbor": "bf01ff", "decoder": "term", "id": "term-break-map-value", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"unexpected break\""}, "ok": false}, "version": 2}
+{"cbor": "bf01ff", "decoder": "term", "id": "term-break-map-value", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"unexpected break\""}, "ok": false}, "version": 8}
+{"cbor": "bf01ff", "decoder": "term", "id": "term-break-map-value", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"unexpected break\""}, "ok": false}, "version": 9}
+{"cbor": "bf01ff", "decoder": "term", "id": "term-break-map-value", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"unexpected break\""}, "ok": false}, "version": 12}
+{"cbor": "9f01", "decoder": "term", "id": "term-unterminated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"end of input\""}, "ok": false}, "version": 1}
+{"cbor": "9f01", "decoder": "term", "id": "term-unterminated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"end of input\""}, "ok": false}, "version": 2}
+{"cbor": "9f01", "decoder": "term", "id": "term-unterminated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"end of input\""}, "ok": false}, "version": 8}
+{"cbor": "9f01", "decoder": "term", "id": "term-unterminated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"end of input\""}, "ok": false}, "version": 9}
+{"cbor": "9f01", "decoder": "term", "id": "term-unterminated", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"end of input\""}, "ok": false}, "version": 12}
+{"cbor": "1c", "decoder": "term", "id": "term-reserved", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 1}
+{"cbor": "1c", "decoder": "term", "id": "term-reserved", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 2}
+{"cbor": "1c", "decoder": "term", "id": "term-reserved", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 8}
+{"cbor": "1c", "decoder": "term", "id": "term-reserved", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 9}
+{"cbor": "1c", "decoder": "term", "id": "term-reserved", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 12}
+{"cbor": "dc", "decoder": "term", "id": "term-reserved-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 1}
+{"cbor": "dc", "decoder": "term", "id": "term-reserved-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 2}
+{"cbor": "dc", "decoder": "term", "id": "term-reserved-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 8}
+{"cbor": "dc", "decoder": "term", "id": "term-reserved-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 9}
+{"cbor": "dc", "decoder": "term", "id": "term-reserved-tag", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"invalid token encoding\""}, "ok": false}, "version": 12}
+{"cbor": "5f6161ff", "decoder": "term", "id": "term-indef-chunk-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected bytes\""}, "ok": false}, "version": 1}
+{"cbor": "5f6161ff", "decoder": "term", "id": "term-indef-chunk-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected bytes\""}, "ok": false}, "version": 2}
+{"cbor": "5f6161ff", "decoder": "term", "id": "term-indef-chunk-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected bytes\""}, "ok": false}, "version": 8}
+{"cbor": "5f6161ff", "decoder": "term", "id": "term-indef-chunk-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected bytes\""}, "ok": false}, "version": 9}
+{"cbor": "5f6161ff", "decoder": "term", "id": "term-indef-chunk-mismatch", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected bytes\""}, "ok": false}, "version": 12}
+{"cbor": "8101ff", "decoder": "term", "id": "term-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"ff\""}, "ok": false}, "version": 1}
+{"cbor": "8101ff", "decoder": "term", "id": "term-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"ff\""}, "ok": false}, "version": 2}
+{"cbor": "8101ff", "decoder": "term", "id": "term-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"ff\""}, "ok": false}, "version": 8}
+{"cbor": "8101ff", "decoder": "term", "id": "term-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"ff\""}, "ok": false}, "version": 9}
+{"cbor": "8101ff", "decoder": "term", "id": "term-leftover", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"ff\""}, "ok": false}, "version": 12}
