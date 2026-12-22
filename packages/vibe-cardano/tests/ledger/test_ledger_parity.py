@@ -100,7 +100,6 @@ from vibe.cardano.ledger.conway_types import (
 )
 from vibe.cardano.ledger.shelley import (
     ShelleyProtocolParams,
-    ShelleyUTxO,
     shelley_min_fee,
     validate_shelley_utxo,
 )
@@ -152,7 +151,7 @@ def _make_txout(
 
 def _make_utxo(
     inputs_and_amounts: list[tuple[TransactionInput, int]] | None = None,
-) -> ShelleyUTxO:
+) -> dict[TransactionInput, TransactionOutput]:
     """Build a UTxO set from (input, lovelace_amount) pairs."""
     if inputs_and_amounts is None:
         inputs_and_amounts = [(_make_txin(), 10_000_000)]
@@ -819,7 +818,9 @@ class TestMaryMultiAssetValuePreservation:
             coin=5_000_000,
             multi_asset=MultiAsset({policy: Asset({asset_name: 100})}),
         )
-        utxo: ShelleyUTxO = {txin: TransactionOutput(MAINNET_ADDR, input_value)}
+        utxo: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(MAINNET_ADDR, input_value)
+        }
 
         # Output: 3 ADA + 50 tokens (burned 50)
         output_value = Value(
@@ -855,7 +856,9 @@ class TestMaryMultiAssetValuePreservation:
             coin=5_000_000,
             multi_asset=MultiAsset({policy: Asset({asset_name: 100})}),
         )
-        utxo: ShelleyUTxO = {txin: TransactionOutput(MAINNET_ADDR, input_value)}
+        utxo: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(MAINNET_ADDR, input_value)
+        }
 
         # Output: only ADA, no tokens (tokens lost!)
         tx_body = TransactionBody(

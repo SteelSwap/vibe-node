@@ -38,7 +38,7 @@ K = 2160
 
 
 def build(db: Path, trace: bool) -> dict:
-    import cbor2pure
+    import cbor2
     from _mempack import read_tx_in, read_tx_out
 
     from vibe.cardano.ledger.shelley_delegation import DelegationState
@@ -75,7 +75,7 @@ def build(db: Path, trace: bool) -> dict:
             if len(newest) >= K:
                 break
         for h, raw in newest[-K:]:
-            _era, blk = cbor2pure.loads(raw)
+            _era, blk = cbor2.loads(raw)
             hb = blk[0][0]
             vol.add_block(h, hb[1], hb[2] or b"", hb[0], raw)
         del newest
@@ -105,7 +105,7 @@ def build(db: Path, trace: bool) -> dict:
     prof.register("LedgerDB (UTxO tables)", ldb)
 
     with prof.step("Ledger state (accounts, pools, DReps)"):
-        state = cbor2pure.loads((snap / "state").read_bytes())
+        state = cbor2.loads((snap / "state").read_bytes())
         _vstate, pstate, dstate = state[1][0][-1][1][1][1][3][1][0]
         deleg = DelegationState()
         for (_tag, h), v in dstate[0][0].items():

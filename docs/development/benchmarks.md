@@ -112,7 +112,9 @@ CBOR encoding scales linearly with tx count but adds only ~1us per transaction.
 These are micro-benchmarks of code paths. Node memory is not measured here:
 the whole-node comparison with the Haskell node (current RSS, cgroup memory
 and `docker stats` of the real node processes, sampled every 10 s over long
-soaks) uses the external sampler `vibe.tools.oracle.memsampler`. See
+soaks) uses the external sampler `vibe.tools.oracle.memsampler`. Criterion 6
+is judged on the node container's total cgroup v2 `memory.current`, page cache
+included (decided 2026-12-22); RSS and anon/file are breakdowns. See
 [Memory Measurement](preview-sync-benchmark.md).
 
 ## Bottleneck Analysis

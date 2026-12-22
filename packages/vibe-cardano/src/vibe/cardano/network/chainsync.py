@@ -35,9 +35,13 @@ from typing import Union
 
 import cbor2pure as cbor2
 
-# Point, Tip and Origin are defined once in the m7.7.0 contract module
-# vibe.cardano.network.block; re-exported here for existing importers until
-# m7.7.1 moves them to the final path.
+# Point, Tip and Origin live in vibe.cardano.network.block, with their
+# cborg-exact codecs (encode_point/read_point/encode_tip/read_tip). They are
+# re-exported here so existing importers (local_chainsync, blockfetch.codec,
+# n2c) keep working until their owners switch. The term-level helpers below
+# (_encode_point .. _decode_tip) work on cbor2-decoded lists for this codec's
+# cbor2 framing; they are replaced when the chain-sync codec moves to the
+# strict reader.
 from vibe.cardano.network.block import (
     ORIGIN,
     Origin,
