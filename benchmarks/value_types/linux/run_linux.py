@@ -15,7 +15,8 @@ What it does, all on this machine:
    ``tables/tvar`` (mounted read-only) into a Docker volume.
 4. Per run, scale, candidate and case (cold, warm): one fresh container with a 6 GB
    cgroup limit (``--memory=6g --memory-swap=6g``: no swap) runs
-   ``utxo_store.py measure``. Before the pressure phase the container signals through
+   ``utxo_store.py measure``; every sample records the cgroup's ``memory.max``, so the
+   results show the limit in force. Before the pressure phase the container signals through
    the output directory and this script lowers its limit to 2 GB with ``docker
    update``, so the second process inside fills the cgroup and reclaim happens inside
    the benchmark's cgroup only, never across the Docker VM.
@@ -54,8 +55,10 @@ CANDIDATES = (
     "arrow_mmap",
     "arrow_mmap_dontneed",
     "arrow_mmap_pageout",
+    "arrow_mmap_sparse",
     "arrow_pieces_lru",
     "sqlite",
+    "sqlite_cache64",
 )
 
 
@@ -159,7 +162,6 @@ def flatten(d, prefix: str = "") -> dict[str, float]:
 DROP = (
     "proc.VmRSS",
     "cgroup.file_mapped",
-    "cgroup.max",
     "cgroup.shmem",
     "proc.RssShmem",
     "events.low",
@@ -202,6 +204,8 @@ def aggregate(rows: list[dict], keys: tuple[str, ...]) -> list[dict]:
 
 def write_utxo(out: Path) -> None:
     rows = [json.loads(p.read_text()) for p in sorted((out / "m").glob("*.json"))]
+    for r in rows:
+        r.setdefault("rate_mult", 1)  # 1: the real per-block rates
     builds = {
         int(p.stem.removeprefix("build_s")): json.loads(p.read_text())
         for p in sorted(out.glob("build_s*.json"))
@@ -214,7 +218,7 @@ def write_utxo(out: Path) -> None:
             f"pressure phase at a {PRESSURE_LIMIT[:-1]} GB limit",
             "block_rates": json.loads((out / "rates.json").read_text())["summary"],
             "builds": builds,
-            "groups": aggregate(rows, ("candidate", "scale", "case")),
+            "groups": aggregate(rows, ("candidate", "scale", "case", "rate_mult")),
         },
     )
 
@@ -250,6 +254,12 @@ def main() -> int:
     ap.add_argument("--only", default="utxo,accounts")
     ap.add_argument("--skip-build", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="first N UTxO entries (smoke test)")
+    ap.add_argument(
+        "--rate-mult",
+        type=int,
+        default=1,
+        help="multiply the real per-block UTxO changes (synthetic stress rows)",
+    )
     ap.add_argument("--aggregate-only", action="store_true", help="rewrite results from --out")
     a = ap.parse_args()
     if a.aggregate_only:
@@ -332,6 +342,8 @@ def main() -> int:
                 for c in a.candidates.split(","):
                     for case in a.cases.split(","):
                         name = f"vibe-a1-{run}-{s}x-{c}-{case}".replace("_", "-")
+                        if a.rate_mult != 1:
+                            name += f"-rates-x{a.rate_mult}"
                         t0 = time.time()
                         r = run_measure(
                             name,
@@ -350,6 +362,8 @@ def main() -> int:
                                 f"/data/work-{name}",
                                 "--rates",
                                 "/out/rates.json",
+                                "--rate-mult",
+                                str(a.rate_mult),
                             ],
                             tables,
                             out,

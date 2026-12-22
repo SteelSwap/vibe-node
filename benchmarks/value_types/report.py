@@ -322,6 +322,129 @@ def _af(g: dict, at: str) -> str:
     )
 
 
+UTXO_ORDER = (
+    "arrow_mmap",
+    "arrow_mmap_dontneed",
+    "arrow_mmap_pageout",
+    "arrow_mmap_sparse",
+    "arrow_pieces_lru",
+    "sqlite",
+    "sqlite_cache64",
+)
+ADVISED = ("arrow_mmap_dontneed", "arrow_mmap_pageout", "arrow_mmap_sparse")
+
+
+def utxo_scaling() -> str:
+    """One row per candidate: how memory, disk and lookups move from 1x to 2x to 4x."""
+    d = _load("utxo_store")
+    if not d:
+        return ""
+    real = [g for g in d["groups"] if g.get("rate_mult", 1) == 1]
+    by = {(g["candidate"], g["scale"], g["case"]): g for g in real}
+    scales = sorted({g["scale"] for g in real})
+    disk_key = {"arrow_pieces_lru": "arrow_pieces_lru"}
+
+    def per_scale(c: str, case: str, key: str, base: str | None = None, nd: int = 0) -> str:
+        vals = []
+        for sc in scales:
+            g = by.get((c, sc, case))
+            m = None if g is None else _med(g, key)
+            if m is not None and base:
+                m -= _med(g, base) or 0.0
+            vals.append(_fmt(m, nd))
+        return " / ".join(vals)
+
+    rows = []
+    for c in UTXO_ORDER:
+        if not any(k[0] == c for k in by):
+            continue
+        dk = disk_key.get(c, "sqlite" if c.startswith("sqlite") else "arrow_mmap")
+        disk = " / ".join(_fmt(d["builds"][str(sc)]["disk_mb"][dk]) for sc in scales)
+        rows.append(
+            [
+                c,
+                per_scale(
+                    c,
+                    "warm",
+                    "samples.after 3160 blocks (10 flushes).proc.RssAnon",
+                    BASE + ".proc.RssAnon",
+                ),
+                per_scale(
+                    c, "warm", "samples.after compaction.proc.RssAnon", BASE + ".proc.RssAnon"
+                ),
+                per_scale(
+                    c, "cold", "samples.after 100k lookups.proc.RssFile", BASE + ".proc.RssFile"
+                ),
+                per_scale(
+                    c,
+                    "cold",
+                    "samples.after 3160 blocks (10 flushes).proc.RssFile",
+                    BASE + ".proc.RssFile",
+                ),
+                per_scale(c, "cold", "pressure.rescanned.cgroup.docker_stats"),
+                disk,
+                per_scale(c, "warm", "lookups.p50_us", nd=1),
+                per_scale(c, "cold", "lookups.p50_us", nd=1),
+            ]
+        )
+    sc_lbl = " / ".join(f"{s}x" for s in scales)
+    return _table(
+        [
+            "candidate",
+            f"anon, steady state ({sc_lbl})",
+            "anon after a compaction",
+            "RssFile after 100k cold lookups",
+            "RssFile after 3160 blocks (cold)",
+            "docker stats, store fully read (cold)",
+            "on disk (MB)",
+            "lookup p50 warm (µs)",
+            "lookup p50 cold (µs)",
+        ],
+        rows,
+    )
+
+
+def utxo_stress() -> str:
+    """Rows run at a multiple of the real per-block rates (synthetic stress)."""
+    d = _load("utxo_store")
+    if not d:
+        return ""
+    gs = [g for g in d["groups"] if g.get("rate_mult", 1) != 1]
+    order = {c: i for i, c in enumerate(UTXO_ORDER)}
+    gs.sort(key=lambda g: (g["rate_mult"], g["scale"], order.get(g["candidate"], 9), g["case"]))
+    rows = []
+    for g in gs:
+        rows.append(
+            [
+                f"{g['candidate']} ({g['case']})",
+                f"{g['scale']}x, rates x{g['rate_mult']}",
+                _mr(g, "apply.deletes_per_block_mean", 1),
+                _mr(g, "apply.k_window_entries"),
+                _mr(g, "apply.k_window_rss_anon_mb"),
+                _mr(g, "apply.rss_file_before_flush_max_mb", 0, BASE + ".proc.RssFile"),
+                _af(g, "after 3160 blocks (10 flushes)"),
+                _mr(g, "apply.apply_us_per_block_p50", 0),
+                _mr(g, "apply.flush_rows_mean"),
+                _mr(g, "apply.flush_ms_p50", 1),
+            ]
+        )
+    return _table(
+        [
+            "candidate (case)",
+            "scale, rates",
+            "deletes per block",
+            "k-window entries",
+            "k window, RssAnon (MB)",
+            "RssFile before a flush, max (MB)",
+            "after 3160 blocks: anon / file (MB)",
+            "apply p50 (µs / block)",
+            "rows per flush",
+            "flush p50 (ms)",
+        ],
+        rows,
+    )
+
+
 def utxo_store() -> str:
     d = _load("utxo_store")
     if not d:
@@ -359,20 +482,9 @@ def utxo_store() -> str:
             ]
         )
     out.append("#### Data and on-disk size\n\n" + _table(bh, brow))
-    groups = d["groups"]
+    groups = [g for g in d["groups"] if g.get("rate_mult", 1) == 1]
     scales = sorted({g["scale"] for g in groups})
-    order = {
-        c: i
-        for i, c in enumerate(
-            (
-                "arrow_mmap",
-                "arrow_mmap_dontneed",
-                "arrow_mmap_pageout",
-                "arrow_pieces_lru",
-                "sqlite",
-            )
-        )
-    }
+    order = {c: i for i, c in enumerate(UTXO_ORDER)}
     for sc in scales:
         gs = sorted(
             (g for g in groups if g["scale"] == sc),
@@ -380,11 +492,7 @@ def utxo_store() -> str:
         )
         mem = []
         for g in gs:
-            adv = (
-                _af(g, "after scan + madvise")
-                if g["candidate"] in ("arrow_mmap_dontneed", "arrow_mmap_pageout")
-                else ""
-            )
+            adv = _af(g, "after scan + madvise") if g["candidate"] in ADVISED else ""
             mem.append(
                 [
                     f"{g['candidate']} ({g['case']})",
@@ -397,9 +505,13 @@ def utxo_store() -> str:
                     _mr(g, "samples.after full scan.page_cache_mb"),
                     _mr(g, "samples.after scan + madvise.page_cache_mb"),
                     _mr(g, "samples.after full scan.cgroup.docker_stats"),
+                    _mr(g, "pressure.rescanned.proc.RssFile", 0, BASE + ".proc.RssFile"),
                     _mr(g, "pressure.under.proc.RssFile", 0, BASE + ".proc.RssFile"),
+                    _mr(g, "pressure.rescanned.page_cache_mb"),
                     _mr(g, "pressure.under.page_cache_mb"),
+                    _mr(g, "pressure.events.max"),
                     _mr(g, "pressure.events.oom_kill"),
+                    _mr(g, "pressure.valid"),
                 ]
             )
         out.append(
@@ -417,9 +529,13 @@ def utxo_store() -> str:
                     "store file in page cache after scan",
                     "... after madvise",
                     "docker stats after scan (container)",
+                    "RssFile re-scanned, before pressure",
                     "RssFile under pressure",
-                    "store file in page cache under pressure",
+                    "store file in page cache before pressure",
+                    "... under pressure",
+                    "cgroup limit hits (memory.events max)",
                     "OOM kills",
+                    "pressure held (1 = hog resident throughout)",
                 ],
                 mem,
             )
@@ -438,6 +554,9 @@ def utxo_store() -> str:
                     _mr(g, "compact_s", 1),
                     _mr(g, "compact_peak.RssAnon", 0, BASE + ".proc.RssAnon"),
                     _mr(g, "disk_mb_after"),
+                    _mr(g, "durability.durable_flush_ms_p50", 1),
+                    _mr(g, "durability.snapshot_s", 1),
+                    _mr(g, "durability.snapshot_new_disk_mb"),
                     _mr(g, "pressure.lookups.p50_us", 1),
                     _mr(g, "pressure.lookups.p99_us", 0),
                     _mr(g, "samples.after full scan.loadavg_1m", 0),
@@ -458,6 +577,9 @@ def utxo_store() -> str:
                     "compaction (s)",
                     "compaction peak RssAnon (MB)",
                     "on disk after (MB)",
+                    "durable flush p50 (ms / 500 rows)",
+                    "tables snapshot (s)",
+                    "snapshot: new bytes on disk (MB)",
                     "lookup p50 under pressure (µs)",
                     "lookup p99 under pressure (µs)",
                     "load (1 min)",
@@ -537,7 +659,9 @@ if __name__ == "__main__":
         ("Disk maps", disk_maps),
         ("Small maps", small_maps),
         ("Component baseline", component_baseline),
+        ("UTxO scaling (A1)", utxo_scaling),
         ("UTxO store (A1)", utxo_store),
+        ("UTxO rate stress (A1)", utxo_stress),
         ("Account-map scaling", account_scaling),
     ):
         print(f"<!-- {title} -->\n{fn()}\n")

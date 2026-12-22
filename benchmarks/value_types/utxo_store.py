@@ -22,12 +22,19 @@ Candidates (one ``Store`` class each, same lookups, scans and block diffs):
   charged to the cgroup as file pages; ``MADV_PAGEOUT`` (Linux 5.4+) also reclaims
   them from the page cache if no one else maps them. On macOS ``MADV_DONTNEED`` is a
   hint the kernel may defer and there is no ``MADV_PAGEOUT``.
+* ``arrow_mmap_sparse``: ``arrow_mmap_dontneed`` without the dense index: a "fence"
+  list of the first key of every 65,536-row batch (172 keys at 4x) picks the batch,
+  and a binary search over that batch's mapped key column finds the row (zero-copy
+  numpy view). This is how sqlite's B-tree and an LSM's fence pointers find a key, and
+  it checks whether the 8 B per entry of anonymous index is needed at all.
 * ``arrow_pieces_lru``: the same sorted data in 256-row record batches, read with a
   ``pyarrow.OSFile`` (``read()`` calls, no mmap) and kept in a bounded LRU of batches
   (32 MiB); the same uint64 index in RAM.
 * ``sqlite``: stdlib ``sqlite3``, ``WITHOUT ROWID`` table ``(k BLOB PRIMARY KEY, v
   BLOB)``, the same 34-byte key (so the B-tree order is ``Ord TxIn``), WAL,
   ``synchronous=NORMAL``, a 16 MiB page cache, no mmap.
+* ``sqlite_cache64``: the same with a 64 MiB page cache, enough for every interior
+  B-tree page at 4x, to check how much of sqlite's cold-lookup cost is the cache size.
 
 Rollback and flushing, as the LedgerDB does it: the last k = 2160 blocks' changes stay
 in RAM as one diff per block (and one overlay map for lookups); once a block is older
@@ -42,9 +49,13 @@ streaming pass, batch by batch. This is the shape of Haskell's on-disk V2 backen
 Phases, each followed by a memory sample (``_linuxmem.sample``): open; 100,000 random
 point lookups of existing keys; a full ordered scan that hands every entry to Python;
 applying 3,160 blocks at the real per-block input/output counts of the newest preview
-blocks (10 flushes); a compaction; then memory pressure: the host lowers the
-container's limit and a second process allocates anonymous memory toward it while
-10,000 more lookups run.
+blocks (10 flushes); a compaction; durability (10 flushes of the same size made
+durable: sqlite ``synchronous=FULL``, Arrow fsync of the run file and its directory;
+then a snapshot of the tables as a Haskell-style ledger snapshot needs one: sqlite's
+online backup API into a new file, Arrow hard links of base and runs); then memory
+pressure: the store is scanned again without any ``madvise`` (so a mapped store is
+fully mapped again), the host lowers the container's limit and a second process
+allocates anonymous memory toward it while 10,000 more lookups run.
 
 Subcommands: ``rates`` (host, reads the ImmutableDB: per-block UTxO deletes and
 inserts), ``build`` (container: the stores for one scale from the snapshot tables),
@@ -91,8 +102,10 @@ CANDIDATES = (
     "arrow_mmap",
     "arrow_mmap_dontneed",
     "arrow_mmap_pageout",
+    "arrow_mmap_sparse",
     "arrow_pieces_lru",
     "sqlite",
+    "sqlite_cache64",
 )
 BIG_BATCH = 65_536
 SMALL_BATCH = 256
@@ -103,6 +116,8 @@ FLUSH_EVERY = 100
 APPLY_BLOCKS = K + 10 * FLUSH_EVERY
 N_LOOKUPS = 100_000
 N_PRESSURE_LOOKUPS = 10_000
+N_DURABLE_FLUSHES = 10
+PRESSURE_MARGIN_MB = 192
 SEED = 20261222
 KEY_LEN = 34
 
@@ -218,6 +233,14 @@ def _sync(path: Path, drop: bool) -> None:
         os.fsync(fd)
         if drop and hasattr(os, "posix_fadvise"):
             os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    finally:
+        os.close(fd)
+
+
+def _sync_dir(d: Path) -> None:
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(fd)
     finally:
         os.close(fd)
 
@@ -413,7 +436,7 @@ class _Runs:
         self.runs: list = []  # (np S34 keys, offsets memoryview, data memoryview, mapping)
         self.n = 0
 
-    def write(self, pending: dict[bytes, bytes | None]) -> None:
+    def write(self, pending: dict[bytes, bytes | None], durable: bool = False) -> None:
         import numpy as np
         import pyarrow as pa
 
@@ -430,6 +453,9 @@ class _Runs:
         # fsyncs the new base (like a WAL checkpoint)
         with pa.OSFile(str(path), "wb") as s, pa.ipc.new_file(s, t.schema) as w:
             w.write_table(t, max_chunksize=len(ks) or 1)
+        if durable:  # the run and its directory entry survive a power loss
+            _sync(path, drop=False)
+            _sync_dir(self.dir)
         src = pa.memory_map(str(path), "r")
         rb = pa.ipc.open_file(src).get_batch(0)
         v = rb.column(1)
@@ -473,11 +499,12 @@ class _Runs:
 class ArrowStore:
     """Sorted Arrow base file + runs. ``mode``: mmap (pyarrow), pymmap (+advice), pieces."""
 
-    def __init__(self, d: Path, mode: str, advice: int | None = None):
+    def __init__(self, d: Path, mode: str, advice: int | None = None, sparse: bool = False):
         import numpy as np
         import pyarrow as pa
 
         self.np, self.pa, self.dir, self.mode, self.advice = np, pa, d, mode, advice
+        self.sparse = sparse
         self.name = "pieces" if mode == "pieces" else "base"
         self.batch = SMALL_BATCH if mode == "pieces" else BIG_BATCH
         self.runs = _Runs(d / "runs")
@@ -489,8 +516,7 @@ class ArrowStore:
     def _open(self) -> None:
         np, pa = self.np, self.pa
         path = self.dir / f"{self.name}.arrow"
-        self.prefix = np.load(self.dir / f"{self.name}.prefix.npy")
-        self.n = len(self.prefix)
+        self.prefix = None if self.sparse else np.load(self.dir / f"{self.name}.prefix.npy")
         self.pymm = None
         if self.mode == "pieces":
             self.src = pa.OSFile(str(path), "rb")
@@ -507,6 +533,13 @@ class ArrowStore:
                 self.src = pa.memory_map(str(path), "r")
             self.reader = pa.ipc.open_file(self.src)
             self.batches = [self._views(self.reader.get_batch(i)) for i in range(self.nb)]
+            if self.sparse:
+                # zero-copy S34 views of each batch's mapped key column, and the first
+                # key of every batch as the only index held in RAM
+                self.kcols = [
+                    np.frombuffer(kmv, dtype=f"S{KEY_LEN}") for kmv, _o, _d, _n in self.batches
+                ]
+                self.fences = [kmv[:KEY_LEN].tobytes() for kmv, _o, _d, _n in self.batches]
 
     @property
     def nb(self) -> int:
@@ -551,6 +584,16 @@ class ArrowStore:
         return data[offs[r] : offs[r + 1]].tobytes()
 
     def _base_row(self, k: bytes) -> int | None:
+        if self.sparse:
+            b = bisect.bisect_right(self.fences, k) - 1
+            if b < 0:
+                return None
+            col = self.kcols[b]
+            i = int(col.searchsorted(k))
+            # numpy strips trailing NULs from an S element: compare on the stripped key
+            if i < len(col) and col[i] == k.rstrip(b"\0"):
+                return b * self.batch + i
+            return None
         # a numpy uint64 needle: a Python int would make numpy compare in float64
         p = self.np.uint64(int.from_bytes(k[:8], "big"))
         lo = int(self.prefix.searchsorted(p, "left"))
@@ -596,8 +639,15 @@ class ArrowStore:
         if self.pymm is not None and self.advice is not None:
             self.pymm.madvise(self.advice)
 
-    def flush(self, pending: dict[bytes, bytes | None]) -> None:
-        self.runs.write(pending)
+    def flush(self, pending: dict[bytes, bytes | None], durable: bool = False) -> None:
+        self.runs.write(pending, durable)
+
+    def snapshot(self, dst: Path) -> None:
+        """Hard-link base and runs (immutable files) into ``dst``; fsync the directory."""
+        dst.mkdir(parents=True)
+        for p in [self.dir / f"{self.name}.arrow", *(r[4] for r in self.runs.runs)]:
+            os.link(p, dst / p.name)
+        _sync_dir(dst)
 
     def compact(self) -> None:
         """Merge base and runs into a new base file in one pass, batch by batch."""
@@ -650,6 +700,7 @@ class ArrowStore:
         import gc
 
         self.batches = []
+        self.kcols = []
         self.reader = None
         if self.mode == "pieces":
             self.cache.clear()
@@ -665,14 +716,15 @@ class ArrowStore:
 
 
 class SqliteStore:
-    def __init__(self, d: Path):
+    def __init__(self, d: Path, cache_kib: int = SQLITE_CACHE_KIB):
         import sqlite3
 
+        self.sqlite3 = sqlite3
         self.path = d / "utxo.sqlite"
         self.db = sqlite3.connect(self.path, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
-        self.db.execute(f"PRAGMA cache_size=-{SQLITE_CACHE_KIB}")
+        self.db.execute(f"PRAGMA cache_size=-{cache_kib}")
         self.db.execute("PRAGMA mmap_size=0")
         self.q = "SELECT v FROM utxo WHERE k=?"
 
@@ -697,8 +749,10 @@ class SqliteStore:
     def advise(self) -> None:
         pass
 
-    def flush(self, pending: dict[bytes, bytes | None]) -> None:
+    def flush(self, pending: dict[bytes, bytes | None], durable: bool = False) -> None:
         db = self.db
+        # FULL: the WAL is fsynced at every commit (NORMAL: only at checkpoints)
+        db.execute(f"PRAGMA synchronous={'FULL' if durable else 'NORMAL'}")
         db.execute("BEGIN")
         db.executemany(
             "DELETE FROM utxo WHERE k=?", ((k,) for k, v in pending.items() if v is None)
@@ -708,6 +762,15 @@ class SqliteStore:
             ((k, v) for k, v in pending.items() if v is not None),
         )
         db.execute("COMMIT")
+
+    def snapshot(self, dst: Path) -> None:
+        """Online backup API into ``dst/utxo.sqlite`` (a full copy), fsynced."""
+        dst.mkdir(parents=True)
+        out = self.sqlite3.connect(dst / "utxo.sqlite")
+        self.db.backup(out)  # one step, no sleeps between pages
+        out.close()
+        _sync(dst / "utxo.sqlite", drop=False)
+        _sync_dir(dst)
 
     def compact(self) -> None:
         self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -719,12 +782,15 @@ class SqliteStore:
 def open_store(candidate: str, d: Path):
     if candidate == "sqlite":
         return SqliteStore(d)
+    if candidate == "sqlite_cache64":
+        return SqliteStore(d, 65_536)
     if candidate == "arrow_mmap":
         return ArrowStore(d, "mmap")
     if candidate == "arrow_pieces_lru":
         return ArrowStore(d, "pieces")
     advice = {
         "arrow_mmap_dontneed": "MADV_DONTNEED",
+        "arrow_mmap_sparse": "MADV_DONTNEED",
         "arrow_mmap_pageout": "MADV_PAGEOUT",
     }[candidate]
     # CPython's mmap module has no MADV_PAGEOUT constant; Linux's value is 21
@@ -734,11 +800,11 @@ def open_store(candidate: str, d: Path):
     )
     if value is None:
         raise SystemExit(f"{advice} not available here")
-    return ArrowStore(d, "pymmap", value)
+    return ArrowStore(d, "pymmap", value, sparse=candidate == "arrow_mmap_sparse")
 
 
 def store_files(candidate: str) -> list[str]:
-    if candidate == "sqlite":
+    if candidate.startswith("sqlite"):
         return ["utxo.sqlite"]
     if candidate == "arrow_pieces_lru":
         return ["pieces.arrow", "pieces.prefix.npy"]
@@ -750,6 +816,35 @@ def store_files(candidate: str) -> list[str]:
 
 def _pct(xs: list[int], p: float) -> float:
     return round(xs[min(len(xs) - 1, int(len(xs) * p))] / 1000, 2)
+
+
+def _more_spend_keys(data: Path, n: int, have: set[bytes]) -> list[bytes]:
+    """More distinct existing keys to spend (rate-multiplied runs), read from the base
+    file in the data directory (not the store's working copy), then dropped from the
+    page cache so the store under test starts as cold as before.
+    """
+    import numpy as np
+    import pyarrow as pa
+
+    path = data / "base.arrow"
+    total = len(np.load(data / "base.prefix.npy", mmap_mode="r"))
+    rng = random.Random(SEED + 13)
+    out: list[bytes] = []
+    with pa.memory_map(str(path), "r") as src:
+        rd = pa.ipc.open_file(src)
+        cols: dict[int, memoryview] = {}
+        for row in rng.sample(range(total), min(total, n + len(have) + 1000)):
+            b, r = divmod(row, BIG_BATCH)
+            if b not in cols:
+                cols[b] = memoryview(rd.get_batch(b).column(0).buffers()[1])
+            k = cols[b][r * KEY_LEN : (r + 1) * KEY_LEN].tobytes()
+            if k not in have:
+                out.append(k)
+                if len(out) == n:
+                    break
+        cols.clear()
+    drop_cache(path)
+    return out
 
 
 def lookups(store, keys: list[bytes]) -> dict:
@@ -782,6 +877,7 @@ def apply_blocks(store, rates, spend: list[bytes], values: list[bytes]) -> dict:
     f_dels: list[bytes] = []
     sp = iter(spend)
     per_block, flush_ms, flush_rows = [], [], []
+    pre_flush_file: list[float] = []  # RssFile just before each flush (and its advice)
     missing = 0
     pc = time.perf_counter_ns
     rss0 = proc_status().get("RssAnon", 0.0)
@@ -820,6 +916,7 @@ def apply_blocks(store, rates, spend: list[bytes], values: list[bytes]) -> dict:
         if b + 1 == K:
             rss_window = proc_status().get("RssAnon", 0.0)
         if pending_blocks == FLUSH_EVERY:
+            pre_flush_file.append(proc_status().get("RssFile", 0.0))
             t0 = pc()
             store.flush(pending)
             store.advise()
@@ -851,28 +948,66 @@ def apply_blocks(store, rates, spend: list[bytes], values: list[bytes]) -> dict:
         "flush_ms_p50": round(statistics.median(flush_ms), 2) if flush_ms else 0,
         "flush_ms_max": round(max(flush_ms), 2) if flush_ms else 0,
         "k_window_entries": sum(len(i) + len(d) for i, d in window),
+        "rss_file_before_flush_max_mb": max(pre_flush_file) if pre_flush_file else None,
         "k_window_rss_anon_mb": round((rss_window or rss0) - rss0, 1),
     }
 
 
+def durability(store, spend: list[bytes], values: list[bytes], snap: Path) -> dict:
+    """Durable flushes of the measured mean size, then a snapshot of the tables."""
+    rng = random.Random(SEED + 11)
+    sp = iter(spend)
+    ms = []
+    for _ in range(N_DURABLE_FLUSHES):
+        pending: dict[bytes, bytes | None] = {next(sp): None for _ in range(250)}
+        txid = rng.randbytes(32)
+        for j in range(250):
+            pending[txid + j.to_bytes(2, "big")] = values[rng.randrange(len(values))]
+        t0 = time.perf_counter_ns()
+        store.flush(pending, durable=True)
+        store.advise()
+        ms.append((time.perf_counter_ns() - t0) / 1e6)
+    out: dict[str, Any] = {
+        "durable_flush_rows": 500,
+        "durable_flush_ms_p50": round(statistics.median(ms), 2),
+        "durable_flush_ms_max": round(max(ms), 2),
+    }
+    with PeakProc() as pk:
+        t0 = time.perf_counter()
+        store.snapshot(snap)
+        out["snapshot_s"] = round(time.perf_counter() - t0, 2)
+    out["snapshot_peak"] = pk.peak
+    out["snapshot_new_disk_mb"] = round(
+        sum(p.stat().st_size for p in snap.rglob("*") if p.is_file() and p.stat().st_nlink == 1)
+        / 2**20,
+        1,
+    )
+    store.advise()
+    return out
+
+
 HOG = r"""
-import os, sys, time
+import sys, time
 CG = '/sys/fs/cgroup/'
 mx = int(open(CG + 'memory.max').read())
 margin = int(sys.argv[1]) << 20
-chunks = []
-step = 64 << 20
 def anon():
     for line in open(CG + 'memory.stat'):
         k, v = line.split()
         if k == 'anon':
             return int(v)
-while anon() + step < mx - margin:
+# the target is fixed once, from the idle store's anonymous memory: memory.stat is
+# flushed lazily, so re-reading it while allocating overshoots and gets this process
+# OOM-killed (which would silently end the pressure)
+step = 64 << 20
+n = max(0, (mx - margin - anon()) // step)
+chunks = []
+for _ in range(n):
     b = bytearray(step)
     for i in range(0, step, 4096):
         b[i] = 1
     chunks.append(b)
-print('ready', len(chunks) * 64, flush=True)
+print('ready', n * 64, flush=True)
 time.sleep(3600)
 """
 
@@ -880,6 +1015,10 @@ time.sleep(3600)
 def pressure(store, keys: list[bytes], files: list[Path], hs: Path | None) -> dict:
     """Ask the host to lower the cgroup limit, then fill it with anonymous memory."""
     out: dict[str, Any] = {}
+    # map (or read) the whole store again, with no advice afterwards: the pressure test
+    # is about pages the kernel has to take back, so they must be there first
+    store.scan()
+    out["rescanned"] = sample("pressure: store re-scanned, no advice", files)
     if hs is not None:
         (hs.with_suffix(".ready")).write_text("1")
         go = hs.with_suffix(".go")
@@ -892,7 +1031,11 @@ def pressure(store, keys: list[bytes], files: list[Path], hs: Path | None) -> di
     out["limit_mb"] = cgroup_memory().get("max")
     ev0 = memory_events()
     out["before"] = sample("pressure: limit lowered", files)
-    hog = subprocess.Popen([sys.executable, "-c", HOG, "64"], stdout=subprocess.PIPE, text=True)
+    # 192 MB stay free of the hog: kernel memory, the interpreter's own mapped libraries
+    # and the store's file pages; a 2 GB store must fit its working set in what is left
+    hog = subprocess.Popen(
+        [sys.executable, "-c", HOG, str(PRESSURE_MARGIN_MB)], stdout=subprocess.PIPE, text=True
+    )
     line = hog.stdout.readline().split()
     out["hog_mb"] = int(line[1]) if len(line) == 2 else None
     out["under"] = sample("pressure: hog resident", files)
@@ -903,6 +1046,8 @@ def pressure(store, keys: list[bytes], files: list[Path], hs: Path | None) -> di
     out["hog_exit"] = hog.returncode
     ev1 = memory_events()
     out["events"] = {k: ev1.get(k, 0) - ev0.get(k, 0) for k in ev1}
+    # the phase only counts if the hog stayed resident for the lookups
+    out["valid"] = int(out["hog_mb"] is not None and out["events"].get("oom_kill", 0) == 0)
     return out
 
 
@@ -941,7 +1086,14 @@ def measure(a) -> dict:
         values.append(raw[i + 4 : i + 4 + n])
         i += 4 + n
     del raw
-    rates = [tuple(r) for r in json.loads(Path(a.rates).read_text())["rates"]][-APPLY_BLOCKS:]
+    rates = [
+        (r[0] * a.rate_mult, r[1] * a.rate_mult)
+        for r in json.loads(Path(a.rates).read_text())["rates"][-APPLY_BLOCKS:]
+    ]
+    res["rate_mult"] = a.rate_mult
+    need = sum(r[0] for r in rates) + N_DURABLE_FLUSHES * 250
+    if len(spend) < need:
+        spend += _more_spend_keys(data, need - len(spend), set(spend))
     # every candidate loads the same libraries first (the node imports them anyway), so
     # the deltas from this sample on are the store's own
     import sqlite3  # noqa: F401
@@ -960,7 +1112,12 @@ def measure(a) -> dict:
 
     res["lookups"] = lookups(store, keys[:N_LOOKUPS])
     if a.candidate == "arrow_pieces_lru":
+        import pyarrow as pa
+
         res["lookups"]["lru_misses"] = store.misses
+        # what the LRU holds vs what pyarrow's pool has allocated (the bound is the former)
+        res["lookups"]["lru_mb"] = round(store.cache_bytes / 2**20, 1)
+        res["lookups"]["arrow_pool_mb"] = round(pa.total_allocated_bytes() / 2**20, 1)
     samples.append(sample("after 100k lookups", store_paths))
 
     with PeakProc() as pk:
@@ -970,7 +1127,7 @@ def measure(a) -> dict:
     res["scan_rows"] = rows
     res["scan_peak"] = pk.peak
     samples.append(sample("after full scan", store_paths))
-    if a.candidate in ("arrow_mmap_dontneed", "arrow_mmap_pageout"):
+    if a.candidate in ("arrow_mmap_dontneed", "arrow_mmap_pageout", "arrow_mmap_sparse"):
         t0 = time.perf_counter()
         store.advise()
         res["madvise_ms"] = round((time.perf_counter() - t0) * 1000, 2)
@@ -997,6 +1154,10 @@ def measure(a) -> dict:
         "expected": sum(k not in spent for k in keys[:1000]),
         "values_digest": h.hexdigest()[:16],  # equal across candidates of one scale
     }
+    # the last spend keys: the apply phase takes its spends from the front
+    durable_spend = spend[-N_DURABLE_FLUSHES * 250 :]
+    res["durability"] = durability(store, durable_spend, values, work / "snapshot")
+    samples.append(sample("after durable flushes + snapshot", store_paths))
     if not a.no_pressure:
         hs = Path(a.handshake) if a.handshake else None
         res["pressure"] = pressure(store, keys[N_LOOKUPS:], store_paths, hs)
@@ -1033,6 +1194,12 @@ def main() -> None:
     m.add_argument("--out", required=True)
     m.add_argument("--handshake")
     m.add_argument("--no-pressure", action="store_true")
+    m.add_argument(
+        "--rate-mult",
+        type=int,
+        default=1,
+        help="multiply every block's deletes and inserts (synthetic stress; default: real)",
+    )
     a = ap.parse_args()
     if a.cmd == "rates":
         rates = block_rates(a.db, a.blocks)

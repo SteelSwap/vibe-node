@@ -8,18 +8,52 @@ mechanism to be checked against the alternatives at the preview UTxO's real size
 the account maps that VNODE-18 puts in sqlite. A1 stays Arrow unless these numbers say
 otherwise; if they do, the choice goes back to Elder. Plane: VNODE-95.
 
-!!! question "For Elder: the numbers argue for sqlite, not Arrow, for the UTxO"
-    On process memory, stdlib `sqlite3` holds the UTxO in **13-17 MB of RSS at every
-    scale** (2.8M, 5.6M and 11.2M entries), with nothing file-backed in the process.
-    The best Arrow variant (memory-mapped, `MADV_DONTNEED` after every flush and scan)
-    holds **86 MB at 4x for its index alone and about 150 MB after a compaction**, and
-    plain memory-mapped Arrow (A1 as written) grows to the size of the file: **1.9 GB
-    of RSS after 100,000 random lookups at 4x**. Arrow is faster (point lookups
-    2-39x, flushes 2-25x) and 15 % smaller on disk, but it needs a run/compaction layer
-    we would write ourselves; sqlite gives in-place updates and a crash-safe WAL, and
-    is already the VNODE-18 store. **Recommendation: put the UTxO tables in sqlite
-    too.** No node code changes until Elder decides; if A1 stays Arrow, the conditions
-    under [Recommendation](#recommendation-for-a1) apply.
+!!! question "For Elder: sqlite for the UTxO too, because of RSS at mainnet-like rates and the code we would not write"
+    **Committed memory does not separate the candidates.** An Arrow file with a
+    sparse index (the first key of each 65,536-row batch, 172 keys at 4x) holds
+    **7-9 MB of anonymous memory at 1x, 2x and 4x**, sqlite **13 MB** (its
+    16 MiB page cache). The 86 MB "index" of the first run was a design choice, not a
+    cost of Arrow, and the 2 GB of mapped pages are clean file pages the kernel takes
+    back under pressure (measured: 2,006 MB down to 92-134 MB at a 2 GB limit).
+
+    **What separates them is how the pages are charged, and who writes the storage
+    engine.** A memory-mapped store counts every page it touches in the process's RSS
+    until it calls `madvise`; at 20x preview's block rates (54 UTxO deletes per block,
+    a mainnet-like order of magnitude) the mapping refills to the whole 2 GB file
+    between two 100-block flushes, `madvise` or not. sqlite reads through the page
+    cache, so its RSS stays at its own cache size, and it gives in-place updates and a
+    crash-safe WAL without a run/compaction layer of our own. It costs slower lookups
+    (5-8 µs warm, 150 µs cold at 4x, against 2-3 µs), a full copy per
+    ledger snapshot (3-6 s and 2.45 GB at 4x, which is also what Haskell's
+    default backend writes per snapshot) and 17 % more disk.
+
+    **Recommendation: put the UTxO tables in sqlite** (as the first run recommended,
+    for corrected reasons below). No node code changes until Elder decides; if A1
+    stays Arrow, the conditions under [Recommendation](#recommendation-for-a1) apply.
+
+## Adversarial review (2026-12-22)
+
+A second agent tried to break the first run's conclusions, re-ran the matrix with the
+fixes below, and added the rows marked *new*. Every number on this page is from the
+re-run.
+
+| check | finding | what changed |
+|---|---|---|
+| RSS from Linux, not macOS | Yes: every figure is `/proc/self/status` and cgroup v2 `memory.stat` inside the container. | Nothing. |
+| 6 GB limit applied | Yes, but the results file dropped `memory.max` as a constant, so it did not show. | `memory.max` is now kept in every sample. |
+| warm vs cold page cache | Yes: 0 MB of the store in the page cache after the cold copy, the whole file after the warm read. | Nothing; "cold" is cold in the Linux VM only (see caveats). |
+| eviction under pressure | **Not exercised for a full mapping.** The pressure phase ran after the compaction had re-opened the file, so the mapping held about 200 MB, not 2 GB; "falls from 2 GB to 15 MB" was wrong. | The store is scanned again (no advice) before the limit drops: 2,006 MB mapped, then evicted. |
+| pressure process | Its stopping rule re-read the lazily flushed `memory.stat` and could overshoot the limit; in a re-run with the old rule it was OOM-killed in 10 of 12 runs of the two smallest-memory Arrow candidates at 4x, so their "under pressure" lookups ran without pressure. | The target is fixed once from the idle store, with 192 MB left free; a `pressure held` column flags any run where the hog did not stay resident. |
+| `madvise` took effect | Yes: `RssFile` 2,004 MB to 2 MB after `MADV_DONTNEED`; `MADV_PAGEOUT` also empties the page cache (2,002 MB to 0). | Nothing. |
+| mmap residency after eviction chance | Without pressure the kernel evicts nothing (6 GB limit); residency is "pages touched". | The pressure phase above is the eviction measurement. |
+| read-in-pieces cache bound | The LRU holds 32.0 MB and pyarrow's pool 32-33 MB, so the bound holds for the data; the process holds about 20 MB more (allocator), and a full scan through `read()` leaves about 140 MB more in pyarrow's allocator at 4x. | Recorded (`lru_mb`, `arrow_pool_mb`). |
+| sqlite page cache vs OS cache | Separated: sqlite's own cache is in `RssAnon`; the kernel's page cache of the file is the cgroup `file` and the `mincore` count. sqlite's cold-lookup cost was mostly its 16 MiB cache. | *New* `sqlite_cache64` (64 MiB page cache). |
+| the 86 MB Arrow index | A dense uint64 per entry is one design; a B-tree or an LSM keeps one fence key per page or batch. | *New* `arrow_mmap_sparse`. |
+| per-block rates from real blocks | Yes: the newest 50,000 preview blocks' inputs and outputs (collateral for phase-2-invalid transactions). Preview carries 2.7 deletes per block, too few to load any store. | *New* stress rows at 20x those counts, the only way to see RSS between flushes. |
+| Arrow flush a node could use | Not as measured: run files were not fsynced, no manifest tied files to a slot, and the directory was not fsynced after a rename. | Crash safety stated below; *new* durable-flush and snapshot measurements. |
+| 2x/4x synthesis | Keeps outputs per transaction, index values and every `TxOut` byte; the same digest of 1,000 lookups across candidates at each scale. sqlite's B-tree is built from sorted keys (fully packed), its best case on disk. | Caveat added. |
+| account-map scaling | Arrow's "RSS grows 130 B per account" is mapped file pages; anonymous memory after the distribution is flat for both stores. Arrow's real cost is the peak while it computes the distribution (94 to 339 MB, linear). | Scaling table re-cut into anonymous and file memory. |
+| privacy | No hardware fields in any results file or doc; `machine()` records the interpreter only. | Nothing. |
 
 ## How to run
 
@@ -28,6 +62,11 @@ One command, on any machine with Docker; read-only on the Haskell database:
 ```bash
 uv run --group benchmark python benchmarks/value_types/linux/run_linux.py \
     --db <haskell cardano-node db dir> [--out <scratch dir>]
+# the stress rows: real per-block counts times 20, at 4x
+uv run --group benchmark python benchmarks/value_types/linux/run_linux.py \
+    --db <haskell cardano-node db dir> --out <same scratch dir> --skip-build \
+    --only utxo --scales 4 --rate-mult 20 \
+    --candidates arrow_mmap_dontneed,arrow_mmap_sparse,arrow_pieces_lru,sqlite,sqlite_cache64
 python benchmarks/value_types/report.py   # the tables below, from results/*.json
 ```
 
@@ -49,7 +88,8 @@ The UTxO is the preview snapshot's `tables/tvar` (slot 89,766,608): **2,811,789
 entries**, read entry by entry, never copied into the repository. The 2x and 4x sets
 add copies of every real entry under transaction id `blake2b(tx id || copy number)`,
 so the number of outputs per transaction, the index values and every `TxOut` byte keep
-the real distribution (size, multi-asset, datum and script shares below).
+the real distribution (size, multi-asset, datum and script shares below). 4x
+(11.2M entries) is about the size of mainnet's UTxO set.
 
 Per-block apply uses the real counts of the newest 50,000 preview blocks: a valid
 transaction spends its inputs and creates its outputs, a phase-2-invalid one spends its
@@ -62,8 +102,10 @@ collateral and creates its collateral return.
 | `arrow_mmap` | Arrow IPC file, 65,536-row record batches sorted by `TxIn`; key = tx id + index **big-endian** (byte order = Haskell `Ord TxIn`, derived on `(TxId, TxIx)`, vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/TxIn.hs:70-71); value = the MemPack `TxOut` bytes; a uint64 array of the first 8 key bytes in RAM (8 B per entry) | `pyarrow.memory_map`, zero-copy views |
 | `arrow_mmap_dontneed` | the same | Python `mmap`, plus `madvise(MADV_DONTNEED)` on the whole mapping after a scan, after every flush and after a compaction |
 | `arrow_mmap_pageout` | the same | the same with `MADV_PAGEOUT` (Linux 5.4+; CPython has no constant for it, so the benchmark passes Linux's value 21) |
-| `arrow_pieces_lru` | the same data in 256-row batches | `pyarrow.OSFile` (`read()` calls, no mmap); a 32 MiB LRU of decoded batches |
+| `arrow_mmap_sparse` (*new*) | the same file; **no dense index**: the first key of each batch (172 keys at 4x) picks the batch, a binary search over the batch's mapped key column finds the row | as `arrow_mmap_dontneed` |
+| `arrow_pieces_lru` | the same data in 256-row batches | `pyarrow.OSFile` (`read()` calls, no mmap); a 32 MiB LRU of decoded batches; the dense uint64 index |
 | `sqlite` | stdlib `sqlite3`, `WITHOUT ROWID` table `(k BLOB PRIMARY KEY, v BLOB)` with the same 34-byte key, so the B-tree is in `Ord TxIn` order | WAL, `synchronous=NORMAL`, 16 MiB page cache, no mmap |
+| `sqlite_cache64` (*new*) | the same | the same with a 64 MiB page cache |
 
 On Linux, `MADV_DONTNEED` on a shared file mapping unmaps the pages from the process
 (`RssFile` drops) and leaves them in the page cache; `MADV_PAGEOUT` also drops them
@@ -71,7 +113,7 @@ from the page cache when no other process maps them. On macOS `MADV_DONTNEED` is
 the kernel may defer, and there is no `MADV_PAGEOUT`, which is why these numbers come
 from Linux.
 
-### The k window and the flush
+### The k window, the flush and crash safety
 
 ```mermaid
 flowchart LR
@@ -88,9 +130,30 @@ store. An Arrow file cannot change in place, so the Arrow candidates need the ru
 compaction layer above, which is the shape of Haskell's on-disk V2 backend: an LSM tree
 over MemPack `TxIn`/`TxOut` bytes
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus-lsm/Ouroboros/Consensus/Storage/LedgerDB/V2/LSM.hs:139-176).
-The run and compaction policy here is ours. Neither store fsyncs a flush (like a WAL
-commit under `synchronous=NORMAL`); the compaction and the sqlite checkpoint are
-fsynced.
+The run and compaction policy here is ours.
+
+**Crash safety, as measured.** The timed flushes are not durable for either store.
+sqlite under `synchronous=NORMAL` fsyncs its WAL only at checkpoints: a power loss can
+drop the last commits but does not corrupt the database. An Arrow run file is written
+without fsync, so a power loss can leave a torn file, and the Arrow layer as
+benchmarked has no manifest saying which base and runs make up the tables at which
+slot, nor does it fsync the directory after the compaction's rename. A node needs, per
+flush: the run fsynced, the directory fsynced, and a manifest (slot, file list)
+replaced atomically; on start it opens only the files the manifest lists and replays
+the ImmutableDB from that slot. sqlite needs the slot written in the same transaction
+as the flush. The *durability* phase times both made durable (500 rows per flush;
+sqlite `synchronous=FULL`, Arrow fsync of the run and its directory): medians of 3-12 ms for every candidate,
+so durability does not separate them. What separates them is that sqlite's recovery
+exists and the Arrow one would be ours.
+
+**Snapshots.** Haskell writes a ledger snapshot (state plus tables) every 40 × k slots
+by default
+(vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Snapshots.hs:645-648).
+Its default in-memory backend writes the whole UTxO table into each snapshot
+(V2/InMemory.hs:161-167); its LSM backend saves an lsm-tree snapshot that shares the
+immutable runs (V2/LSM.hs:381-390). The same split holds here: the Arrow store
+snapshots by hard-linking its immutable files (no time, no new bytes); sqlite copies
+the database with its online backup API (3-6 s and the whole file at 4x).
 
 ### Phases and metrics
 
@@ -99,23 +162,42 @@ cache (`posix_fadvise(POSIX_FADV_DONTNEED)`, unprivileged) so no cached page is 
 with an earlier container. **Cold** opens that copy; **warm** reads it once first, in
 the same container. Then: open; 100,000 random point lookups of existing keys; a full
 ordered scan that hands every entry to Python (checking the order); 3,160 blocks at
-the real rates (10 flushes of 100 blocks after the k window fills); a compaction (sqlite:
-a WAL checkpoint); and memory pressure: the host lowers the container's limit to 2 GB
-(`docker update`) and a second process in the container allocates anonymous memory up
-to 64 MB below it while 10,000 more lookups run.
+the real rates (10 flushes of 100 blocks after the k window fills); a compaction
+(sqlite: a WAL checkpoint); a check that every candidate returns the same values for
+the same 1,000 keys; **durability**: 10 durable flushes of 500 rows and a snapshot of
+the tables; and **memory pressure**: the store is scanned once more with no advice
+(so a mapped store is fully mapped again), the host lowers the container's limit to
+2 GB (`docker update`), and a second process in the container allocates anonymous
+memory up to 192 MB below it (a target fixed before it starts) while 10,000 more
+lookups run. A row whose pressure process did not stay resident is flagged.
 
 After every phase the benchmark records, for its own process, `RssAnon`, `RssFile`
 and `VmSwap` from `/proc/self/status` (the fields `vibe.tools.oracle.memsampler` reads
-for the soak); for the container, the cgroup v2 `memory.current` and the `anon`,
-`file`, `active_file` and `inactive_file` of `memory.stat`; how much of the store file
-is in the page cache (`mincore`); the load average; and the VM-wide swap counters.
-Every candidate gives the same values for the same 1,000 keys after compaction
-(digest per scale in the results).
+for the soak); for the container, the cgroup v2 `memory.current`, `memory.max` and the
+`anon`, `file`, `active_file` and `inactive_file` of `memory.stat`; how much of the
+store file is in the page cache (`mincore`); the load average; and the VM-wide swap
+counters. The stress rows also record `RssFile` just before each flush, which is the
+most a mapped store holds between two `madvise` calls.
 
 The runs used **a 6 GB cgroup limit with no swap** (`--memory=6g --memory-swap=6g`);
 the pressure phase lowers it to 2 GB so that reclaim happens inside the benchmark's
 cgroup only. Timings come from a machine that was shared with other work: they rank
 the candidates and are not absolute numbers.
+
+### Which memory figure
+
+The node's memory will be compared with the Haskell node's, and the comparison may use
+any of three figures. They charge these stores differently:
+
+| figure | what it counts | mapped Arrow file | sqlite or `read()` |
+|---|---|---|---|
+| process RSS (`VmRSS` = `RssAnon` + `RssFile`) | anonymous memory plus file pages mapped into the process | every page touched since the last `madvise` | its own page cache only (anonymous) |
+| `docker stats` (cgroup `memory.current - inactive_file`) | anonymous memory plus the container's *active* page cache | touched pages, which the kernel promotes to active more readily | page cache read more than once (active), e.g. the B-tree's upper levels |
+| committed (`RssAnon`, cgroup `anon`) | what cannot be dropped without swap | index, caches, allocator | page cache size setting, allocator |
+
+File pages, mapped or not, are clean and reclaimable: the pressure phase shows the
+kernel taking them back without an OOM kill. They still count in the first two
+figures until it does.
 
 ### Haskell's baseline
 
@@ -124,11 +206,23 @@ The node the evaluator runs defaults to the `V2InMemory` LedgerDB backend
 POM.hs:514), which keeps the whole UTxO in the GHC heap
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs).
 Every candidate here keeps the UTxO out of anonymous memory; the question is how much
-of it each one lets into the process's RSS.
+of it each one lets into the figures above.
 
 ## Results
 
 <!-- utxo-store tables: python benchmarks/value_types/report.py -->
+
+#### Scaling at a glance (MB unless stated; median of 3 runs; 1x / 2x / 4x)
+
+| candidate | anon, steady state (1x / 2x / 4x) | anon after a compaction | RssFile after 100k cold lookups | RssFile after 3160 blocks (cold) | docker stats, store fully read (cold) | on disk (MB) | lookup p50 warm (µs) | lookup p50 cold (µs) |
+|---|---|---|---|---|---|---|---|---|
+| arrow_mmap | 27 / 53 / 90 | 110 / 77 / 148 | 495 / 975 / 1,868 | 504 / 1,004 / 2,005 | 638 / 1,039 / 2,010 | 522 / 1,044 / 2,088 | 2.5 / 2.7 / 3.2 | 2.6 / 2.9 / 6.1 |
+| arrow_mmap_dontneed | 28 / 52 / 89 | 111 / 76 / 147 | 495 / 974 / 1,866 | 4 / 3 / 3 | 694 / 1,147 / 2,224 | 522 / 1,044 / 2,088 | 2.4 / 2.8 / 3.6 | 2.6 / 2.9 / 4.7 |
+| arrow_mmap_pageout | 27 / 53 / 90 | 110 / 77 / 148 | 495 / 975 / 1,866 | 4 / 4 / 3 | 693 / 1,144 / 2,225 | 522 / 1,044 / 2,088 | 2.4 / 2.8 / 3.1 | 2.6 / 3.0 / 4.2 |
+| arrow_mmap_sparse | 7 / 9 / 7 | 45 / 33 / 62 | 495 / 975 / 1,870 | 3 / 3 / 3 | 629 / 1,106 / 2,145 | 522 / 1,044 / 2,088 | 1.8 / 1.9 / 2.4 | 1.9 / 2.1 / 2.9 |
+| arrow_pieces_lru | 73 / 93 / 136 | 112 / 94 / 184 | 2 / 2 / 2 | 3 / 3 / 3 | 229 / 203 / 293 | 525 / 1,050 / 2,099 | 16.2 / 16.8 / 19.9 | 16.4 / 17.6 / 18.1 |
+| sqlite | 13 / 13 / 13 | 13 / 13 / 13 | 0 / 0 / 0 | 0 / 0 / 0 | 95 / 115 / 227 | 613 / 1,226 / 2,452 | 5.0 / 5.7 / 7.7 | 12.5 / 31.6 / 150.3 |
+| sqlite_cache64 | 63 / 63 / 63 | 63 / 63 / 63 | 0 / 0 / 0 | 0 / 0 / 0 | 145 / 165 / 277 | 613 / 1,226 / 2,452 | 5.0 / 5.9 / 6.2 | 14.2 / 25.3 / 53.8 |
 
 Per-block rates from the newest 50,000 preview blocks: 2.67 UTxO deletes and 2.9 inserts per block (max 224 and 652).
 
@@ -142,152 +236,187 @@ Per-block rates from the newest 50,000 preview blocks: 2.67 UTxO deletes and 2.9
 
 #### 1x: memory (MB; process RssAnon / RssFile growth over the pre-open baseline; median (min-max) of 3 runs)
 
-| candidate (case) | idle after open | after 100k lookups | after full scan | after scan + madvise | after 3160 blocks (10 flushes) | after compaction | store file in page cache after scan | ... after madvise | docker stats after scan (container) | RssFile under pressure | store file in page cache under pressure | OOM kills |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| arrow_mmap (cold) | 23 (22-23) / 8 | 27 (24-27) / 495 | 28 (27-29) / 503 |  | 30 (28-31) / 504 | 114 (114-115) / 9 (9-10) | 500 |  | 538 (536-541) | 55 (39-57) | 51 (40-53) | 0 |
-| arrow_mmap (warm) | 20 (16-20) / 10 | 24 (20-24) / 503 | 24 (21-25) / 503 |  | 26 (21-27) / 504 | 110 (108-110) / 9 | 500 |  | 90 (85-93) | 54 (43-60) | 51 (42-56) | 0 |
-| arrow_mmap_dontneed (cold) | 23 (22-23) / 10 | 27 (25-27) / 495 | 28 (26-29) / 503 | 28 (26-29) / 2 | 30 (26-31) / 4 | 114 (113-114) / 4 | 500 | 500 | 591 (587-594) | 54 (42-58) | 51 (41-54) | 0 |
-| arrow_mmap_dontneed (warm) | 20 (16-20) / 10 | 24 (20-24) / 503 | 25 (20-26) / 503 | 25 (20-26) / 2 | 25 (20-28) / 4 | 110 (107-111) / 4 | 500 | 500 | 90 (85-95) | 55 (43-61) | 52 (42-57) | 0 |
-| arrow_mmap_pageout (cold) | 24 (20-24) / 10 | 26 (24-27) / 495 | 28 (24-28) / 503 | 28 (24-28) / 3 (2-3) | 30 (25-30) / 4 | 113 (111-115) / 4 | 500 | 0 | 590 (586-595) | 56 (36-59) | 52 (35-55) | 0 |
-| arrow_mmap_pageout (warm) | 20 (16-20) / 10 | 24 (20-24) / 503 | 25 (21-25) / 503 | 25 (21-25) / 2 (2-3) | 27 (21-27) / 4 | 110 (108-110) / 4 | 500 | 0 | 90 (86-94) | 56 (44-60) | 52 (43-56) | 0 |
-| arrow_pieces_lru (cold) | 24 (20-24) / 1 | 77 (74-77) / 2 | 76 (73-76) / 2 |  | 76 (73-77) / 4 (3-4) | 115 (111-115) / 4 | 503 |  | 138 (133-149) | 4 | 78 (62-84) | 0 |
-| arrow_pieces_lru (warm) | 20 (16-20) / 1 | 76 (71-76) / 2 | 75 (71-76) / 2 |  | 75 (71-76) / 4 (3-4) | 112 (107-112) / 4 | 503 |  | 142 (135-146) | 4 | 78 (68-84) | 0 |
-| sqlite (cold) | 0 (-0-0) / 0 (0-1) | 16 / 0 (0-1) | 16 / 1 (0-1) |  | 16 / 1 (0-1) | 16 / 1 (0-1) | 613 |  | 75 (75-76) | 1 (0-1) | 110 (109-110) | 0 |
-| sqlite (warm) | 0 (-2-0) / 0 (0-1) | 13 (11-13) / 0 (0-1) | 13 (11-13) / 0 (0-1) |  | 13 (11-13) / 0 (0-1) | 13 (11-13) / 0 (0-1) | 613 |  | 75 (75-77) | 0 (0-1) | 98 (97-99) | 0 |
+| candidate (case) | idle after open | after 100k lookups | after full scan | after scan + madvise | after 3160 blocks (10 flushes) | after compaction | store file in page cache after scan | ... after madvise | docker stats after scan (container) | RssFile re-scanned, before pressure | RssFile under pressure | store file in page cache before pressure | ... under pressure | cgroup limit hits (memory.events max) | OOM kills | pressure held (1 = hog resident throughout) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| arrow_mmap (cold) | 23 / 8 | 27 (26-27) / 495 | 28 (28-29) / 503 |  | 30 (30-31) / 504 | 113 (113-114) / 9 | 500 |  | 546 (536-548) | 505 | 171 (169-172) | 501 | 174 (173-176) | 7,662 (7,541-7,672) | 0 | 1 |
+| arrow_mmap (warm) | 20 / 10 | 24 / 503 | 25 (25-26) / 503 |  | 27 (27-28) / 504 | 110 (110-111) / 9 | 500 |  | 98 (90-100) | 505 | 171 (165-174) | 501 | 172 (170-179) | 7,671 (7,435-7,802) | 0 | 1 |
+| arrow_mmap_dontneed (cold) | 23 (23-24) / 10 | 27 (26-27) / 495 | 28 / 503 | 28 / 2 | 30 / 4 | 113 / 4 | 500 | 500 | 599 (591-599) | 505 | 170 (165-171) | 501 | 172 (169-175) | 7,701 (7,670-7,890) | 0 | 1 |
+| arrow_mmap_dontneed (warm) | 20 / 10 | 24 / 503 | 26 (25-26) / 503 | 26 (25-26) / 2 | 28 (27-28) / 4 | 111 (110-111) / 4 | 500 | 500 | 98 (91-100) | 505 | 172 (169-174) | 501 | 173 (172-178) | 7,672 (7,514-7,768) | 0 | 1 |
+| arrow_mmap_pageout (cold) | 23 / 10 | 27 / 495 | 28 / 503 | 28 / 2 | 30 / 4 (3-4) | 113 / 4 | 500 | 0 | 597 (590-598) | 505 | 169 (160-170) | 501 | 170 (164-175) | 7,757 (7,585-8,001) | 0 | 1 |
+| arrow_mmap_pageout (warm) | 20 / 10 | 24 / 503 | 25 / 503 | 25 / 2 | 27 / 4 | 110 (110-111) / 4 | 500 | 0 | 97 (91-100) | 505 | 169 (162-173) | 501 | 171 (166-177) | 7,703 (7,495-7,943) | 0 | 1 |
+| arrow_mmap_sparse (cold) | 2 / 10 | 6 / 495 | 6 / 503 | 6 / 2 | 8 / 3 (3-4) | 49 (49-50) / 4 | 500 | 500 | 577 (569-577) | 505 | 166 (164-170) | 501 | 168 (168-175) | 8,496 (8,218-8,510) | 0 | 1 |
+| arrow_mmap_sparse (warm) | 2 / 10 | 4 / 503 | 5 / 503 | 5 / 2 | 7 / 3 (3-4) | 45 (45-46) / 4 | 500 | 500 | 78 (70-80) | 505 | 170 (166-170) | 501 | 171 (171-175) | 8,313 (8,191-8,337) | 0 | 1 |
+| arrow_pieces_lru (cold) | 23 (23-24) / 1 | 78 (77-80) / 2 | 77 (71-79) / 2 |  | 78 (75-79) / 3 | 113 (113-115) / 4 | 503 |  | 148 (143-155) | 4 | 4 | 503 | 191 (188-200) | 4,605 (4,472-4,640) | 0 | 1 |
+| arrow_pieces_lru (warm) | 20 / 1 | 76 (73-76) / 2 | 69 (69-73) / 2 |  | 73 / 4 (3-4) | 112 (110-112) / 4 | 503 |  | 142 (138-143) | 4 | 4 | 503 | 202 (197-206) | 4,476 (4,407-4,525) | 0 | 1 |
+| sqlite (cold) | 0 (-0-0) / 0 | 16 (15-16) / 0 | 16 (15-16) / 0 |  | 16 (15-16) / 0 | 16 (15-16) / 0 | 613 |  | 76 (75-77) | 0 | 0 | 614 | 170 | 4,197 (4,193-4,198) | 0 | 1 |
+| sqlite (warm) | 0 / 0 | 13 / 0 | 13 / 0 |  | 13 / 0 | 13 / 0 | 613 |  | 77 (76-77) | 0 | 0 | 614 | 236 (235-236) | 4,249 (4,249-4,250) | 0 | 1 |
+| sqlite_cache64 (cold) | 0 (-0-0) / 0 (0-1) | 66 (65-66) / 0 (0-1) | 66 (65-66) / 0 (0-1) |  | 66 (65-66) / 0 (0-1) | 66 (65-66) / 0 (0-1) | 613 |  | 127 (126-127) | 0 (0-1) | 0 (0-1) | 614 | 149 | 4,393 (4,350-4,394) | 0 | 1 |
+| sqlite_cache64 (warm) | 0 / 0 | 63 / 0 | 63 / 0 |  | 63 / 0 | 63 / 0 | 613 |  | 127 (126-127) | 0 | 0 | 614 | 185 (185-186) | 4,466 (4,464-4,470) | 0 | 1 |
 
 #### 1x: timings (rankings, not absolute numbers)
 
-| candidate (case) | open (s) | lookup p50 (µs) | lookup p99 (µs) | full scan (s) | apply p50 (µs / block) | flush p50 (ms / 100 blocks) | compaction (s) | compaction peak RssAnon (MB) | on disk after (MB) | lookup p50 under pressure (µs) | lookup p99 under pressure (µs) | load (1 min) | VM swap-out pages |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| arrow_mmap (cold) | 0.03 (0.03-0.12) | 3.2 (2.9-10.9) | 86 (52-499) | 0.7 (0.6-2.8) | 4.5 (4.4-12.4) | 0.4 (0.4-1.0) | 0.8 (0.6-3.5) | 176 (165-210) | 522 | 149.5 (138.9-433.5) | 803 (748-29,286) | 2 (2-3) | 0 |
-| arrow_mmap (warm) | 0.01 (0.01-0.07) | 2.6 (2.6-2.9) | 7 (6-11) | 0.7 (0.6-0.7) | 4.1 (4.0-5.2) | 0.3 | 0.9 (0.5-1.1) | 206 (159-207) | 522 | 155.0 (133.2-167.1) | 568 (453-674) | 2 (2-3) | 0 |
-| arrow_mmap_dontneed (cold) | 0.02 (0.01-0.02) | 3.0 (2.8-3.3) | 82 (70-88) | 0.7 (0.7-0.8) | 5.6 (5.5-5.7) | 0.9 (0.8-1.0) | 0.9 (0.6-1.0) | 191 (168-210) | 522 | 153.0 (152.5-164.2) | 791 (779-1,075) | 2 | 0 |
-| arrow_mmap_dontneed (warm) | 0.01 | 2.8 (2.7-2.8) | 8 (7-8) | 0.7 | 5.6 (5.4-5.7) | 0.9 | 0.8 (0.7-0.8) | 202 (201-208) | 522 | 147.8 (137.0-328.9) | 686 (633-2,387) | 2 | 0 |
-| arrow_mmap_pageout (cold) | 0.02 (0.01-0.06) | 2.9 (2.8-3.1) | 80 (59-126) | 0.7 (0.7-0.8) | 49.7 (43.8-60.5) | 1.3 (1.3-1.4) | 3.0 (2.9-3.3) | 173 (169-176) | 522 | 158.4 (142.5-190.2) | 800 (740-1,897) | 2 | 0 |
-| arrow_mmap_pageout (warm) | 0.01 | 2.8 (2.7-3.1) | 9 (7-32) | 0.7 | 50.4 (44.7-59.8) | 1.7 (1.2-1.8) | 3.1 (3.1-13.9) | 166 (148-205) | 522 | 151.8 (142.8-167.7) | 762 (549-1,445) | 2 | 0 |
-| arrow_pieces_lru (cold) | 0.01 | 18.4 (18.4-19.2) | 104 (98-117) | 0.8 | 19.0 (18.9-19.6) | 0.4 (0.4-0.5) | 1.0 (0.9-1.1) | 142 (128-147) | 525 | 104.8 (95.8-144.4) | 714 (213-1,136) | 2 | 0 |
-| arrow_pieces_lru (warm) | 0.01 (0.01-0.02) | 19.2 (18.3-19.7) | 46 (38-78) | 0.8 (0.8-1.0) | 19.8 (18.2-21.8) | 0.5 (0.4-0.5) | 1.1 (1.0-1.5) | 136 (112-148) | 525 | 111.1 (89.9-147.7) | 442 (182-1,256) | 2 | 0 |
-| sqlite (cold) | 0.00 | 20.1 (17.7-32.1) | 545 (223-814) | 1.5 (1.2-1.8) | 7.5 (7.2-8.6) | 3.4 (3.1-3.7) | 0.0 | 16 | 614 | 35.6 (34.5-55.4) | 106 (100-582) | 2 | 0 |
-| sqlite (warm) | 0.00 | 6.1 (5.6-6.1) | 20 (14-21) | 1.1 (1.1-1.2) | 7.2 (7.0-7.7) | 3.6 (2.8-11.7) | 0.0 | 13 (11-13) | 614 | 59.0 (24.8-88.7) | 515 (93-1,137) | 2 | 0 |
+| candidate (case) | open (s) | lookup p50 (µs) | lookup p99 (µs) | full scan (s) | apply p50 (µs / block) | flush p50 (ms / 100 blocks) | compaction (s) | compaction peak RssAnon (MB) | on disk after (MB) | durable flush p50 (ms / 500 rows) | tables snapshot (s) | snapshot: new bytes on disk (MB) | lookup p50 under pressure (µs) | lookup p99 under pressure (µs) | load (1 min) | VM swap-out pages |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| arrow_mmap (cold) | 0.03 (0.02-0.04) | 2.6 (2.5-2.9) | 48 (47-58) | 0.6 (0.6-0.7) | 4.4 (3.9-4.6) | 0.3 (0.2-0.3) | 1.2 (0.6-1.6) | 209 (209-210) | 522 | 6.8 (1.2-8.5) | 0.0 | 0 | 81.0 (78.9-82.5) | 223 (222-229) | 2 (1-3) | 0 |
+| arrow_mmap (warm) | 0.01 (0.01-0.03) | 2.5 (2.5-2.8) | 7 (6-10) | 0.7 (0.6-0.7) | 3.8 (3.7-4.2) | 0.2 | 0.5 (0.5-1.2) | 202 (163-207) | 522 | 1.5 (0.7-5.9) | 0.0 | 0 | 78.3 (78.2-85.8) | 219 (219-246) | 2 (2-3) | 0 |
+| arrow_mmap_dontneed (cold) | 0.01 | 2.6 (2.5-2.6) | 56 (49-59) | 0.6 | 5.0 (4.9-5.2) | 0.6 | 0.9 (0.6-1.1) | 209 (166-210) | 522 | 7.0 (1.1-10.2) | 0.0 | 0 | 81.6 (79.5-99.5) | 231 (220-276) | 2 (2-3) | 0 |
+| arrow_mmap_dontneed (warm) | 0.01 | 2.4 (2.4-2.5) | 6 | 0.6 | 4.9 (4.8-5.0) | 0.6 (0.5-0.6) | 0.5 (0.5-1.1) | 207 (163-207) | 522 | 0.9 (0.9-5.0) | 0.0 | 0 | 81.6 (80.5-82.8) | 226 (220-232) | 2 (2-3) | 0 |
+| arrow_mmap_pageout (cold) | 0.01 | 2.6 (2.5-2.6) | 55 (55-63) | 0.6 | 58.1 (44.2-59.9) | 1.1 (1.0-1.1) | 2.9 (2.9-3.6) | 174 (168-174) | 522 | 1.3 (0.8-4.7) | 0.0 | 0 | 82.8 (77.8-98.2) | 223 (219-393) | 2 (2-3) | 0 |
+| arrow_mmap_pageout (warm) | 0.01 (0.00-0.01) | 2.4 (2.4-2.5) | 7 (6-7) | 0.6 (0.6-0.7) | 60.3 (52.9-60.6) | 1.0 (0.9-1.6) | 3.1 (3.1-3.5) | 146 (146-158) | 522 | 5.8 (0.9-9.7) | 0.0 | 0 | 81.7 (76.5-107.5) | 220 (218-508) | 2 (1-3) | 0 |
+| arrow_mmap_sparse (cold) | 0.01 | 1.9 (1.9-2.2) | 58 (48-88) | 0.7 (0.6-0.7) | 4.4 (4.0-4.6) | 0.9 (0.7-0.9) | 1.1 (0.8-1.2) | 153 (147-188) | 522 | 4.7 (1.6-8.1) | 0.0 | 0 | 109.8 (85.8-110.1) | 360 (293-449) | 2 (2-3) | 0 |
+| arrow_mmap_sparse (warm) | 0.00 | 1.8 (1.8-2.2) | 5 (5-12) | 0.6 (0.6-0.8) | 4.2 (4.2-5.5) | 0.9 (0.7-1.8) | 0.8 (0.5-1.1) | 164 (141-184) | 522 | 1.9 (1.2-5.4) | 0.0 | 0 | 89.4 (85.6-110.4) | 309 (292-368) | 2 (2-3) | 0 |
+| arrow_pieces_lru (cold) | 0.01 | 16.4 (15.8-18.3) | 89 (76-95) | 0.7 (0.7-0.8) | 17.2 (16.6-19.2) | 0.3 (0.2-0.3) | 1.2 (0.9-2.0) | 144 (142-154) | 525 | 5.0 (2.0-7.4) | 0.0 | 0 | 87.8 (74.3-94.2) | 279 (151-330) | 2 | 0 |
+| arrow_pieces_lru (warm) | 0.00 (0.00-0.01) | 16.2 (16.2-17.7) | 32 (31-34) | 0.8 (0.7-0.8) | 18.2 (17.2-18.3) | 0.3 (0.2-0.3) | 1.0 (0.7-1.5) | 112 (110-138) | 525 | 1.8 (1.6-7.7) | 0.0 | 0 | 82.5 (71.5-84.7) | 170 (149-172) | 2 | 0 |
+| sqlite (cold) | 0.00 | 12.5 (12.3-19.8) | 101 (86-246) | 1.3 (1.0-1.4) | 7.0 (6.2-7.5) | 3.2 (2.6-3.8) | 0.0 | 16 (15-16) | 614 | 3.2 (2.9-10.0) | 1.1 (0.6-1.6) | 614 | 24.9 (22.8-27.5) | 89 (74-221) | 2 (1-2) | 0 |
+| sqlite (warm) | 0.00 | 5.0 (5.0-5.4) | 10 (10-16) | 0.9 (0.9-1.1) | 6.1 (6.0-6.8) | 3.0 (2.6-3.1) | 0.0 | 13 | 614 | 3.1 (2.7-8.9) | 0.8 (0.5-1.9) | 614 | 26.8 (21.2-27.6) | 126 (103-194) | 2 (1-3) | 0 |
+| sqlite_cache64 (cold) | 0.00 | 14.2 (12.8-19.6) | 100 (83-151) | 1.1 (1.0-1.1) | 6.2 (6.2-6.4) | 2.9 (2.6-3.5) | 0.0 | 66 (65-66) | 614 | 3.0 (2.8-11.1) | 0.6 (0.5-1.4) | 614 | 31.8 (23.8-33.6) | 89 (82-114) | 1 (1-2) | 0 |
+| sqlite_cache64 (warm) | 0.00 | 5.0 (4.8-5.0) | 11 (11-14) | 1.0 | 6.3 (6.0-6.4) | 2.8 (2.5-3.1) | 0.0 | 63 | 614 | 3.0 (2.7-10.1) | 0.5 (0.4-1.7) | 614 | 30.1 (29.7-32.9) | 136 (130-154) | 2 (1-2) | 0 |
 
 #### 2x: memory (MB; process RssAnon / RssFile growth over the pre-open baseline; median (min-max) of 3 runs)
 
-| candidate (case) | idle after open | after 100k lookups | after full scan | after scan + madvise | after 3160 blocks (10 flushes) | after compaction | store file in page cache after scan | ... after madvise | docker stats after scan (container) | RssFile under pressure | store file in page cache under pressure | OOM kills |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| arrow_mmap (cold) | 43 (43-45) / 13 | 46 (46-49) / 975 | 49 (49-50) / 1,003 |  | 49 (49-54) / 1,004 | 74 / 15 (14-15) | 1,001 |  | 1,005 (1,004-1,005) | 74 (60-74) | 70 (56-70) | 0 |
-| arrow_mmap (warm) | 43 (41-45) / 18 (18-19) | 45 (43-47) / 1,002 | 46 (44-48) / 1,003 |  | 47 (45-52) / 1,004 | 75 (73-76) / 15 (14-15) | 1,001 |  | 114 (110-115) | 70 (58-72) | 66 (54-68) | 0 |
-| arrow_mmap_dontneed (cold) | 43 (43-45) / 18 | 47 (46-48) / 975 | 49 (48-50) / 1,003 | 49 (48-50) / 2 | 49 (48-54) / 4 | 74 (73-74) / 4 | 1,001 | 1,001 | 1,112 (1,112-1,114) | 75 (60-119) | 71 (56-115) | 0 |
-| arrow_mmap_dontneed (warm) | 43 (43-47) / 19 (18-19) | 45 (45-49) / 1,002 | 47 (47-51) / 1,004 (1,003-1,004) | 47 (47-51) / 2 | 48 (47-55) / 4 (3-4) | 76 (76-79) / 4 | 1,001 | 1,001 | 112 (110-115) | 71 (63-115) | 67 (59-111) | 0 |
-| arrow_mmap_pageout (cold) | 43 (41-45) / 18 | 47 (44-48) / 974 (974-975) | 48 (46-50) / 1,003 | 48 (46-50) / 2 | 48 (46-54) / 3 (3-4) | 73 (71-74) / 4 | 1,001 | 0 | 1,111 (1,109-1,114) | 75 (63-77) | 71 (59-73) | 0 |
-| arrow_mmap_pageout (warm) | 43 (41-45) / 19 (18-19) | 45 (43-47) / 1,002 | 47 (45-49) / 1,003 (1,003-1,004) | 47 (45-49) / 2 (2-3) | 47 (45-53) / 4 | 76 (74-77) / 4 | 1,001 | 0 | 113 (110-116) | 69 (65-71) | 65 (61-67) | 0 |
-| arrow_pieces_lru (cold) | 44 (42-45) / 1 | 96 (94-100) / 2 | 96 (90-100) / 2 |  | 96 (94-100) / 4 (3-4) | 96 (94-96) / 4 | 1,007 |  | 156 (149-170) | 4 | 72 (15-115) | 0 |
-| arrow_pieces_lru (warm) | 44 (42-45) / 1 | 92 (90-93) / 2 | 90 (88-93) / 2 |  | 92 (91-93) / 4 (3-4) | 91 (89-92) / 4 | 1,007 |  | 153 (151-157) | 4 | 16 (12-77) | 0 |
-| sqlite (cold) | 0 (-2-0) / 0 | 17 (15-17) / 0 | 17 (15-17) / 0 |  | 17 (15-17) / 0 | 17 (15-17) / 0 | 1,226 |  | 77 (75-78) | 0 | 108 (81-111) | 0 |
-| sqlite (warm) | 0 (-2-0) / 0 (0-1) | 13 (11-13) / 0 (0-1) | 13 (11-13) / 0 (0-1) |  | 13 (11-13) / 0 (0-1) | 13 (11-13) / 0 (0-1) | 1,226 |  | 78 (75-80) | 0 (0-1) | 97 (94-99) | 0 |
+| candidate (case) | idle after open | after 100k lookups | after full scan | after scan + madvise | after 3160 blocks (10 flushes) | after compaction | store file in page cache after scan | ... after madvise | docker stats after scan (container) | RssFile re-scanned, before pressure | RssFile under pressure | store file in page cache before pressure | ... under pressure | cgroup limit hits (memory.events max) | OOM kills | pressure held (1 = hog resident throughout) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| arrow_mmap (cold) | 45 / 13 | 48 / 975 | 48 (48-50) / 1,003 |  | 52 (52-54) / 1,004 | 73 (73-74) / 14 | 1,001 |  | 1,006 (1,005-1,006) | 1,005 | 188 (180-190) | 1,001 | 189 (182-192) | 12,662 (12,613-12,872) | 0 | 1 |
+| arrow_mmap (warm) | 45 / 18 (18-19) | 47 / 1,002 | 49 (48-49) / 1,004 (1,003-1,004) |  | 53 (52-53) / 1,004 | 77 (76-77) / 14 (14-15) | 1,001 |  | 115 (115-117) | 1,005 | 184 (180-186) | 1,001 | 185 (181-188) | 12,744 (12,669-12,902) | 0 | 1 |
+| arrow_mmap_dontneed (cold) | 45 / 18 | 48 / 974 (974-975) | 50 (49-50) / 1,003 | 50 (49-50) / 2 | 54 (53-54) / 3 | 74 (73-74) / 4 | 1,001 | 1,001 | 1,114 (1,113-1,114) | 1,005 | 186 (186-191) | 1,001 | 188 (187-192) | 12,880 (12,787-12,891) | 0 | 1 |
+| arrow_mmap_dontneed (warm) | 45 / 18 (18-19) | 47 / 1,002 | 49 (48-49) / 1,003 (1,003-1,004) | 49 (48-49) / 2 | 52 (49-53) / 4 | 76 (76-77) / 4 | 1,001 | 1,001 | 116 | 1,005 | 185 (180-188) | 1,001 | 186 (181-189) | 12,969 (12,864-13,184) | 0 | 1 |
+| arrow_mmap_pageout (cold) | 45 / 18 | 48 (48-49) / 975 (974-975) | 50 (49-50) / 1,003 | 50 (49-50) / 2 | 54 (53-54) / 4 (3-4) | 74 (73-74) / 4 | 1,001 | 0 | 1,113 (1,113-1,114) | 1,005 | 190 (184-190) | 1,001 | 191 (186-192) | 12,767 (12,758-12,930) | 0 | 1 |
+| arrow_mmap_pageout (warm) | 45 / 18 | 47 / 1,002 | 49 / 1,003 | 49 / 2 | 53 / 3 | 77 / 4 | 1,001 | 0 | 116 | 1,005 | 184 (182-186) | 1,001 | 186 (183-187) | 12,962 (12,877-13,051) | 0 | 1 |
+| arrow_mmap_sparse (cold) | 2 / 18 | 5 / 975 | 7 (6-8) / 1,003 | 7 (6-8) / 2 | 11 (10-12) / 3 | 31 (30-32) / 4 | 1,001 | 1,001 | 1,071 (1,070-1,072) | 1,005 | 165 (158-165) | 1,001 | 166 (159-166) | 16,469 (16,414-16,962) | 0 | 1 |
+| arrow_mmap_sparse (warm) | 2 / 18 | 4 / 1,002 | 6 (5-6) / 1,003 | 6 (5-6) / 2 | 9 (9-10) / 3 (3-4) | 33 (33-34) / 4 | 1,001 | 1,001 | 73 (72-73) | 1,005 | 159 (158-160) | 1,001 | 160 (159-161) | 16,883 (16,794-17,043) | 0 | 1 |
+| arrow_pieces_lru (cold) | 45 / 1 | 95 (94-98) / 2 | 90 (90-98) / 2 |  | 95 (94-98) / 3 | 97 (97-100) / 4 | 1,007 |  | 161 (155-170) | 4 | 4 | 1,007 | 196 (195-199) | 7,386 (7,364-7,390) | 0 | 1 |
+| arrow_pieces_lru (warm) | 45 / 1 | 93 (93-94) / 2 | 93 (88-93) / 2 |  | 93 (93-94) / 3 | 94 (91-94) / 4 | 1,007 |  | 161 (156-163) | 4 | 4 | 1,007 | 136 (135-138) | 7,902 (7,882-7,917) | 0 | 1 |
+| sqlite (cold) | 0 (-0-0) / 0 (0-1) | 16 / 0 (0-1) | 16 / 0 (0-1) |  | 16 / 0 (0-1) | 16 / 0 (0-1) | 1,226 |  | 78 | 0 (0-1) | 0 (0-1) | 1,227 | 170 | 4,732 (4,728-4,735) | 0 | 1 |
+| sqlite (warm) | 0 (-2-0) / 0 | 13 (11-13) / 0 | 13 (11-13) / 0 |  | 13 (11-13) / 0 | 13 (11-13) / 0 | 1,226 |  | 78 (75-78) | 0 | 0 | 1,227 | 233 (233-235) | 5,154 (5,149-5,156) | 0 | 1 |
+| sqlite_cache64 (cold) | 0 / 0 | 66 / 0 | 66 / 0 |  | 66 / 0 | 66 / 0 | 1,226 |  | 128 (128-129) | 0 | 0 | 1,227 | 156 | 4,899 (4,898-4,900) | 0 | 1 |
+| sqlite_cache64 (warm) | 0 (-2-0) / 0 (0-1) | 63 (61-63) / 0 (0-1) | 63 (61-63) / 0 (0-1) |  | 63 (61-63) / 0 (0-1) | 63 (61-63) / 0 (0-1) | 1,226 |  | 128 (127-128) | 0 (0-1) | 0 (0-1) | 1,227 | 183 (183-185) | 5,378 (5,367-5,381) | 0 | 1 |
 
 #### 2x: timings (rankings, not absolute numbers)
 
-| candidate (case) | open (s) | lookup p50 (µs) | lookup p99 (µs) | full scan (s) | apply p50 (µs / block) | flush p50 (ms / 100 blocks) | compaction (s) | compaction peak RssAnon (MB) | on disk after (MB) | lookup p50 under pressure (µs) | lookup p99 under pressure (µs) | load (1 min) | VM swap-out pages |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| arrow_mmap (cold) | 0.06 (0.06-0.23) | 7.0 (3.8-8.5) | 297 (111-708) | 1.9 (1.3-2.1) | 5.9 (4.3-6.6) | 0.6 (0.3-0.8) | 2.6 (2.0-3.5) | 254 (254-258) | 1,044 | 171.9 (167.8-412.7) | 1,203 (1,109-1,972) | 2 | 0 |
-| arrow_mmap (warm) | 0.03 (0.02-0.10) | 2.9 (2.8-3.3) | 11 (7-18) | 1.4 (1.4-1.5) | 4.2 (4.2-6.5) | 0.3 | 1.7 (1.5-1.9) | 220 (204-243) | 1,044 | 180.7 (161.8-236.1) | 930 (804-1,947) | 2 | 0 |
-| arrow_mmap_dontneed (cold) | 0.04 (0.03-0.05) | 3.8 (3.4-5.4) | 134 (93-142) | 1.6 (1.3-2.1) | 6.6 (6.4-10.0) | 1.3 (1.3-2.8) | 1.4 (1.2-3.3) | 254 (226-260) | 1,044 | 165.6 (159.2-500.1) | 1,228 (946-11,338) | 2 | 0 |
-| arrow_mmap_dontneed (warm) | 0.02 (0.01-0.03) | 3.0 (2.9-3.0) | 10 (10-12) | 1.4 | 6.5 (6.4-6.8) | 1.2 (1.1-1.3) | 1.5 (1.2-1.9) | 242 (222-252) | 1,044 | 152.3 (151.8-179.8) | 694 (482-1,464) | 2 | 0 |
-| arrow_mmap_pageout (cold) | 0.05 (0.02-0.07) | 3.1 (3.0-3.4) | 82 (80-108) | 1.2 (1.2-1.5) | 62.9 (46.4-69.8) | 1.4 (1.3-1.7) | 9.6 (5.8-12.5) | 251 (237-285) | 1,044 | 225.5 (158.9-379.2) | 1,377 (1,273-1,626) | 2 | 0 |
-| arrow_mmap_pageout (warm) | 0.01 (0.01-0.17) | 3.0 (2.8-3.4) | 9 (8-19) | 1.4 (1.3-1.5) | 65.8 (51.6-73.1) | 1.5 (1.4-1.6) | 9.1 (7.8-9.4) | 240 (222-274) | 1,044 | 298.8 (182.6-326.0) | 1,212 (999-1,299) | 2 (2-3) | 0 |
-| arrow_pieces_lru (cold) | 0.02 | 22.9 (18.8-35.5) | 228 (131-633) | 1.8 (1.7-3.3) | 20.8 (20.2-35.0) | 0.5 (0.4-0.6) | 2.8 (2.1-6.2) | 222 (209-231) | 1,050 | 187.6 (116.7-372.9) | 1,256 (245-1,525) | 2 (2-3) | 0 |
-| arrow_pieces_lru (warm) | 0.06 (0.03-0.13) | 22.8 (19.6-31.7) | 195 (74-335) | 3.0 (1.8-3.5) | 27.2 (21.1-29.3) | 0.6 (0.4-0.6) | 3.4 (1.9-5.7) | 209 (206-220) | 1,050 | 382.6 (112.8-461.2) | 1,846 (213-2,230) | 2 (2-3) | 0 |
-| sqlite (cold) | 0.00 (0.00-0.01) | 49.5 (32.7-79.1) | 571 (392-797) | 3.0 (2.8-3.1) | 8.4 (7.8-9.4) | 3.2 (3.2-4.0) | 0.0 | 17 (15-17) | 1,227 | 37.2 (31.2-45.7) | 302 (238-338) | 2 (1-3) | 0 |
-| sqlite (warm) | 0.00 | 6.5 (6.0-7.0) | 25 (15-28) | 2.2 (2.1-2.4) | 8.0 (7.5-8.7) | 4.1 (3.4-4.3) | 0.0 | 13 (11-13) | 1,227 | 38.2 (32.3-41.6) | 138 (135-196) | 2 (2-3) | 0 |
+| candidate (case) | open (s) | lookup p50 (µs) | lookup p99 (µs) | full scan (s) | apply p50 (µs / block) | flush p50 (ms / 100 blocks) | compaction (s) | compaction peak RssAnon (MB) | on disk after (MB) | durable flush p50 (ms / 500 rows) | tables snapshot (s) | snapshot: new bytes on disk (MB) | lookup p50 under pressure (µs) | lookup p99 under pressure (µs) | load (1 min) | VM swap-out pages |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| arrow_mmap (cold) | 0.04 (0.03-0.06) | 2.9 (2.9-3.0) | 77 (57-83) | 1.3 | 4.1 (3.8-4.1) | 0.2 | 1.7 (1.6-1.8) | 218 (217-253) | 1,044 | 2.5 (1.4-4.7) | 0.0 | 0 | 118.0 (114.5-131.2) | 254 (241-285) | 2 | 0 |
+| arrow_mmap (warm) | 0.01 (0.01-0.02) | 2.7 (2.6-2.8) | 7 (7-9) | 1.3 | 4.0 (3.8-4.1) | 0.2 | 1.2 (1.2-1.4) | 264 (236-281) | 1,044 | 2.3 (1.6-6.5) | 0.0 | 0 | 115.7 (112.5-134.9) | 255 (244-300) | 3 (2-3) | 0 |
+| arrow_mmap_dontneed (cold) | 0.03 (0.02-0.03) | 2.9 (2.9-3.2) | 87 (76-95) | 1.3 (1.2-1.4) | 5.7 (5.7-6.7) | 0.7 (0.7-1.1) | 1.2 | 280 (247-282) | 1,044 | 2.5 (1.3-2.8) | 0.0 | 0 | 114.8 (112.0-131.7) | 250 (234-294) | 2 (2-3) | 0 |
+| arrow_mmap_dontneed (warm) | 0.01 | 2.8 (2.7-2.8) | 8 | 1.3 (1.2-1.7) | 6.1 (5.9-6.7) | 0.9 (0.7-1.1) | 1.2 (1.1-1.4) | 245 (214-272) | 1,044 | 4.1 (3.1-5.1) | 0.0 | 0 | 120.6 (114.0-135.5) | 299 (239-415) | 2 | 0 |
+| arrow_mmap_pageout (cold) | 0.02 | 3.0 (2.9-3.0) | 76 (76-84) | 1.2 (1.2-1.3) | 59.5 (58.5-63.0) | 1.2 (1.2-1.3) | 6.7 (6.5-7.0) | 251 (247-285) | 1,044 | 1.1 (0.8-2.8) | 0.0 | 0 | 119.3 (113.2-122.5) | 281 (238-387) | 2 | 0 |
+| arrow_mmap_pageout (warm) | 0.01 | 2.8 | 8 (7-11) | 1.3 (1.3-1.6) | 62.1 (61.5-73.0) | 1.2 (1.1-1.8) | 7.0 (6.7-8.7) | 272 (215-272) | 1,044 | 1.3 (1.0-1.7) | 0.0 | 0 | 128.4 (110.8-131.9) | 295 (237-4,196) | 2 | 0 |
+| arrow_mmap_sparse (cold) | 0.01 | 2.1 (2.0-2.1) | 71 (69-75) | 1.3 | 4.6 (4.5-5.6) | 1.1 (1.0-1.2) | 1.4 (1.2-1.7) | 176 (174-217) | 1,044 | 2.2 (2.1-4.7) | 0.0 | 0 | 163.8 (152.0-175.5) | 445 (400-446) | 2 | 0 |
+| arrow_mmap_sparse (warm) | 0.00 | 1.9 (1.9-2.0) | 7 (6-8) | 1.3 (1.2-1.3) | 4.4 (4.3-4.5) | 1.0 (0.9-1.1) | 1.3 (1.1-1.4) | 201 (171-222) | 1,044 | 3.8 (2.4-4.5) | 0.0 | 0 | 158.1 (151.9-180.1) | 548 (417-581) | 2 | 0 |
+| arrow_pieces_lru (cold) | 0.01 | 17.6 (17.4-18.7) | 116 (103-117) | 1.5 (1.4-1.7) | 18.5 (18.0-20.3) | 0.3 (0.2-0.3) | 1.9 (1.6-3.1) | 191 (190-193) | 1,050 | 4.0 (2.5-6.6) | 0.0 | 0 | 93.2 (82.4-95.8) | 193 (174-213) | 2 | 0 |
+| arrow_pieces_lru (warm) | 0.01 | 16.8 (16.4-18.0) | 34 (31-44) | 1.5 (1.4-1.6) | 18.0 (17.8-18.9) | 0.2 (0.2-0.3) | 2.3 (1.6-2.7) | 222 (212-224) | 1,050 | 1.8 (1.4-10.6) | 0.0 | 0 | 94.1 (82.2-95.2) | 173 (158-175) | 2 | 0 |
+| sqlite (cold) | 0.00 | 31.6 (23.8-34.1) | 215 (120-1,692) | 2.3 (2.3-3.5) | 7.1 (6.6-7.4) | 3.0 (2.9-5.8) | 0.0 | 16 | 1,227 | 3.2 (2.9-6.2) | 1.8 (1.4-3.3) | 1,227 | 27.2 (25.5-66.0) | 204 (203-1,740) | 2 | 0 |
+| sqlite (warm) | 0.00 | 5.7 (5.3-5.8) | 16 (10-19) | 1.9 (1.8-2.0) | 6.8 (6.4-6.8) | 2.9 (2.9-7.9) | 0.0 | 13 (11-13) | 1,227 | 3.0 (3.0-9.8) | 1.2 (0.9-3.0) | 1,227 | 38.0 (29.6-39.8) | 157 (126-176) | 2 (1-2) | 0 |
+| sqlite_cache64 (cold) | 0.00 | 25.3 (25.3-31.4) | 125 (118-1,525) | 3.5 (3.1-3.9) | 8.8 (7.5-13.0) | 5.0 (2.8-6.1) | 0.0 | 66 | 1,227 | 8.7 (6.7-9.6) | 3.4 (1.6-3.6) | 1,227 | 34.0 (26.5-34.3) | 1,678 (245-1,705) | 2 | 0 |
+| sqlite_cache64 (warm) | 0.00 | 5.9 (5.3-6.1) | 19 (13-21) | 2.1 (1.9-2.2) | 6.9 (6.5-13.5) | 3.1 (3.0-7.0) | 0.0 | 63 (61-63) | 1,227 | 8.3 (3.0-11.1) | 2.1 (1.1-2.8) | 1,227 | 37.3 (37.1-38.9) | 152 (144-156) | 2 (1-2) | 0 |
 
 #### 4x: memory (MB; process RssAnon / RssFile growth over the pre-open baseline; median (min-max) of 3 runs)
 
-| candidate (case) | idle after open | after 100k lookups | after full scan | after scan + madvise | after 3160 blocks (10 flushes) | after compaction | store file in page cache after scan | ... after madvise | docker stats after scan (container) | RssFile under pressure | store file in page cache under pressure | OOM kills |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| arrow_mmap (cold) | 86 / 24 | 90 / 1,868 | 91 (91-92) / 2,004 |  | 91 (91-92) / 2,005 | 151 (151-152) / 25 (25-26) | 2,002 |  | 1,945 (1,944-1,945) | 15 (14-15) | 12 (11-12) | 0 |
-| arrow_mmap (warm) | 86 / 35 (34-35) | 88 (88-89) / 1,952 | 90 (89-90) / 2,004 (2,004-2,005) |  | 90 / 2,005 (2,005-2,006) | 148 / 25 | 2,002 |  | 158 (157-166) | 17 (16-17) | 13 | 0 |
-| arrow_mmap_dontneed (cold) | 86 (86-87) / 34 | 90 / 1,866 | 91 (91-92) / 2,004 | 91 (90-92) / 2 | 91 (90-91) / 3 (3-4) | 151 (150-151) / 4 | 2,002 | 2,002 | 2,160 (2,158-2,168) | 15 (15-16) | 11 (11-13) | 0 |
-| arrow_mmap_dontneed (warm) | 86 (86-88) / 35 (34-35) | 88 (88-90) / 1,952 | 90 (88-91) / 2,004 | 90 (88-91) / 2 | 89 (88-91) / 3 | 148 (146-150) / 4 | 2,002 | 2,002 | 160 (156-167) | 17 (15-18) | 13 (11-15) | 0 |
-| arrow_mmap_pageout (cold) | 87 (86-87) / 34 (33-34) | 90 / 1,866 (1,865-1,866) | 91 (91-92) / 2,004 | 91 (91-92) / 2 (2-3) | 92 (91-92) / 4 (3-4) | 152 (151-152) / 4 (3-4) | 2,002 | 0 | 2,161 (2,160-2,168) | 14 (14-15) | 11 (10-12) | 0 |
-| arrow_mmap_pageout (warm) | 86 (84-86) / 35 (34-35) | 88 (87-89) / 1,952 | 90 (87-90) / 2,004 | 89 (87-90) / 2 | 90 (89-91) / 4 (3-4) | 148 (146-149) / 4 (3-4) | 2,002 | 0 | 160 (158-168) | 15 (14-17) | 12 (11-13) | 0 |
-| arrow_pieces_lru (cold) | 87 (85-88) / 1 | 144 (144-147) / 2 | 144 (144-147) / 2 |  | 145 (144-148) / 3 (3-4) | 186 / 4 | 2,013 |  | 211 (207-215) | 4 | 6 (0-7) | 0 |
-| arrow_pieces_lru (warm) | 87 (87-89) / 1 | 139 (138-139) / 2 | 139 (136-139) / 2 |  | 138 (138-139) / 4 (3-4) | 184 (184-186) / 4 | 2,013 |  | 204 (200-211) | 4 | 0 | 0 |
-| sqlite (cold) | 1 / 0 (0-1) | 16 / 0 (0-1) | 16 / 0 (0-1) |  | 16 / 0 (0-1) | 16 (16-17) / 0 (0-1) | 2,452 |  | 80 (79-89) | 0 (0-1) | 106 (97-107) | 0 |
-| sqlite (warm) | 0 (0-2) / 0 (0-1) | 13 (13-15) / 0 (0-1) | 13 (13-15) / 0 (0-1) |  | 13 (13-15) / 0 (0-1) | 13 (13-15) / 0 (0-1) | 2,452 |  | 78 (78-81) | 0 (0-1) | 106 (106-108) | 0 |
+| candidate (case) | idle after open | after 100k lookups | after full scan | after scan + madvise | after 3160 blocks (10 flushes) | after compaction | store file in page cache after scan | ... after madvise | docker stats after scan (container) | RssFile re-scanned, before pressure | RssFile under pressure | store file in page cache before pressure | ... under pressure | cgroup limit hits (memory.events max) | OOM kills | pressure held (1 = hog resident throughout) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| arrow_mmap (cold) | 88 (84-88) / 24 | 92 (88-92) / 1,868 | 92 (90-92) / 2,004 |  | 94 (90-94) / 2,005 | 151 (150-151) / 26 (25-26) | 2,002 |  | 1,946 (1,944-1,947) | 2,006 | 134 (133-136) | 2,002 | 136 (135-137) | 18,287 (17,038-18,631) | 0 | 1 |
+| arrow_mmap (warm) | 86 (84-86) / 35 | 88 (86-88) / 1,952 | 90 (88-90) / 2,004 |  | 90 (88-90) / 2,005 | 148 (146-148) / 26 | 2,002 |  | 161 (160-162) | 2,006 | 133 (133-135) | 2,002 | 135 (135-136) | 18,260 (18,198-18,670) | 0 | 1 |
+| arrow_mmap_dontneed (cold) | 87 (86-88) / 34 | 90 (90-92) / 1,866 | 92 / 2,004 | 92 / 2 (2-3) | 92 / 3 (3-4) | 152 (151-152) / 4 | 2,002 | 2,002 | 2,161 (2,160-2,162) | 2,006 | 134 | 2,002 | 135 (134-135) | 17,183 (17,033-17,313) | 0 | 1 |
+| arrow_mmap_dontneed (warm) | 86 / 35 | 88 / 1,952 | 89 (89-90) / 2,004 | 89 (89-90) / 2 | 89 (89-90) / 3 | 147 (147-148) / 4 | 2,002 | 2,002 | 160 (160-161) | 2,006 | 134 (133-135) | 2,002 | 135 (135-136) | 17,267 (17,215-17,276) | 0 | 1 |
+| arrow_mmap_pageout (cold) | 87 (87-88) / 34 | 90 (90-92) / 1,866 | 92 (92-93) / 2,004 | 92 (91-93) / 2 | 94 (91-95) / 3 | 152 (151-152) / 4 | 2,002 | 0 | 2,162 (2,161-2,163) | 2,006 | 133 (133-134) | 2,002 | 135 | 17,708 (17,661-17,789) | 0 | 1 |
+| arrow_mmap_pageout (warm) | 86 (84-86) / 35 | 88 (86-88) / 1,952 | 90 (87-90) / 2,004 | 90 (87-90) / 2 | 90 (87-90) / 3 | 148 (145-148) / 4 | 2,002 | 0 | 161 (158-161) | 2,006 | 133 (133-135) | 2,002 | 135 (135-137) | 17,626 (16,331-17,673) | 0 | 1 |
+| arrow_mmap_sparse (cold) | 3 / 34 | 5 (5-6) / 1,870 | 7 (6-8) / 2,004 | 7 (6-8) / 2 | 9 (8-10) / 3 | 65 (65-66) / 4 | 2,002 | 2,002 | 2,076 (2,076-2,077) | 2,006 | 92 (92-94) | 2,002 | 92 (92-93) | 30,562 (26,187-30,651) | 0 | 1 |
+| arrow_mmap_sparse (warm) | 2 (-1-2) / 34 (34-35) | 4 (1-4) / 1,952 | 5 (1-6) / 2,004 | 5 (1-6) / 2 | 7 (3-8) / 3 (3-4) | 62 (60-63) / 4 | 2,002 | 2,002 | 76 (71-77) | 2,006 | 93 (93-94) | 2,002 | 92 (92-94) | 25,171 (24,880-26,422) | 0 | 1 |
+| arrow_pieces_lru (cold) | 88 (87-88) / 1 | 144 (143-147) / 2 | 144 (143-147) / 2 |  | 144 (143-147) / 3 | 187 (187-188) / 4 | 2,013 |  | 210 (210-214) | 4 | 4 | 2,013 | 128 (126-130) | 9,270 (8,944-9,284) | 0 | 1 |
+| arrow_pieces_lru (warm) | 88 (87-88) / 1 | 137 (137-140) / 2 | 134 (134-135) / 2 |  | 136 (136-138) / 3 | 184 (183-185) / 4 (3-4) | 2,013 |  | 202 (201-202) | 4 | 4 | 2,013 | 128 (126-129) | 9,272 (9,233-9,276) | 0 | 1 |
+| sqlite (cold) | 1 / 0 | 16 (15-16) / 0 | 16 (15-16) / 0 |  | 16 (15-16) / 0 | 16 (15-16) / 0 | 2,452 |  | 80 (79-80) | 0 | 0 | 2,453 | 227 (227-229) | 5,040 (4,956-5,040) | 0 | 1 |
+| sqlite (warm) | 0 (-0-0) / 0 (0-1) | 13 (12-13) / 0 (0-1) | 13 (12-13) / 0 (0-1) |  | 13 / 0 (0-1) | 13 / 0 (0-1) | 2,452 |  | 81 | 0 (0-1) | 0 (0-1) | 2,453 | 227 (226-227) | 3,835 (3,771-3,980) | 0 | 1 |
+| sqlite_cache64 (cold) | 1 / 0 | 66 / 0 | 66 / 0 |  | 66 / 0 | 66 / 0 | 2,452 |  | 137 (136-138) | 0 | 0 | 2,453 | 170 (170-171) | 5,201 (2,983-5,297) | 0 | 1 |
+| sqlite_cache64 (warm) | 0 (-2-0) / 0 (0-1) | 63 (61-63) / 0 (0-1) | 63 (61-63) / 0 (0-1) |  | 63 (61-63) / 0 (0-1) | 63 (61-63) / 0 (0-1) | 2,452 |  | 131 (128-131) | 0 (0-1) | 0 (0-1) | 2,453 | 177 (172-178) | 3,807 (3,763-3,930) | 0 | 1 |
 
 #### 4x: timings (rankings, not absolute numbers)
 
-| candidate (case) | open (s) | lookup p50 (µs) | lookup p99 (µs) | full scan (s) | apply p50 (µs / block) | flush p50 (ms / 100 blocks) | compaction (s) | compaction peak RssAnon (MB) | on disk after (MB) | lookup p50 under pressure (µs) | lookup p99 under pressure (µs) | load (1 min) | VM swap-out pages |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| arrow_mmap (cold) | 0.26 (0.10-0.28) | 6.9 (6.0-8.1) | 375 (288-461) | 3.2 (3.2-3.3) | 5.4 (5.2-6.3) | 0.4 | 5.2 (5.0-5.4) | 401 (370-414) | 2,088 | 473.5 (327.0-509.6) | 4,361 (2,606-5,358) | 2 (2-3) | 7,720 (0-43,729) |
-| arrow_mmap (warm) | 0.18 (0.07-0.20) | 4.5 (4.2-5.0) | 29 (17-56) | 4.4 (2.7-4.6) | 7.5 (4.1-17.5) | 0.5 (0.2-0.8) | 3.8 (3.2-7.4) | 421 (414-427) | 2,088 | 258.5 (254.0-510.7) | 1,798 (1,336-3,500) | 2 (2-3) | 0 (0-89) |
-| arrow_mmap_dontneed (cold) | 0.14 (0.12-0.34) | 4.8 (4.7-13.2) | 282 (105-787) | 3.0 (3.0-8.8) | 10.5 (7.8-33.0) | 1.7 (1.4-3.2) | 3.2 (2.8-7.4) | 428 (349-449) | 2,088 | 227.9 (183.0-579.4) | 2,640 (1,691-4,405) | 2 | 0 |
-| arrow_mmap_dontneed (warm) | 0.07 (0.04-0.08) | 3.4 (3.3-3.6) | 12 (12-18) | 3.3 (2.7-4.1) | 14.6 (6.5-21.7) | 1.8 (1.1-2.3) | 3.7 (2.9-4.4) | 392 (356-395) | 2,088 | 201.0 (154.8-357.5) | 2,122 (1,350-2,242) | 2 | 0 |
-| arrow_mmap_pageout (cold) | 0.14 (0.13-0.74) | 4.6 (4.3-16.5) | 454 (108-893) | 3.0 (2.9-5.3) | 82.6 (60.0-150.0) | 2.2 (2.0-2.5) | 20.8 (16.4-34.5) | 420 (409-449) | 2,088 | 433.4 (322.2-442.8) | 3,233 (2,443-3,830) | 2 | 0 (0-2,972) |
-| arrow_mmap_pageout (warm) | 0.06 (0.05-0.08) | 3.5 (3.2-4.4) | 15 (8-25) | 3.0 (2.7-3.2) | 87.0 (72.9-112.7) | 2.4 (2.0-2.5) | 18.1 (17.0-34.6) | 435 (364-460) | 2,088 | 451.0 (386.0-501.0) | 2,550 (2,499-2,628) | 2 (2-3) | 0 (0-19,658) |
-| arrow_pieces_lru (cold) | 0.23 (0.22-0.26) | 30.5 (20.9-41.1) | 648 (632-888) | 4.0 (3.2-4.5) | 24.6 (18.7-26.9) | 0.5 (0.4-0.5) | 5.9 (5.0-8.9) | 407 (405-411) | 2,099 | 420.1 (173.8-481.0) | 4,352 (2,690-15,743) | 2 (2-3) | 0 (0-894) |
-| arrow_pieces_lru (warm) | 0.09 (0.06-0.12) | 19.8 (18.2-20.8) | 66 (53-79) | 3.4 (3.2-3.5) | 20.1 (18.2-21.8) | 0.4 (0.4-0.5) | 4.3 (3.9-4.3) | 395 (380-408) | 2,099 | 103.0 (88.0-113.1) | 641 (487-673) | 2 | 0 |
-| sqlite (cold) | 0.00 | 178.8 (152.5-188.0) | 802 (609-891) | 8.7 (6.2-14.5) | 17.4 (10.4-21.5) | 10.3 (4.6-13.1) | 0.0 | 16 (16-17) | 2,453 | 148.8 (67.4-206.8) | 527 (518-788) | 2 | 0 |
-| sqlite (warm) | 0.00 | 8.4 (8.3-15.0) | 29 (25-210) | 5.0 (4.4-5.0) | 8.9 (8.8-9.6) | 3.9 (3.7-4.9) | 0.0 | 13 (13-15) | 2,453 | 41.3 (41.0-50.6) | 202 (179-202) | 2 | 0 |
+| candidate (case) | open (s) | lookup p50 (µs) | lookup p99 (µs) | full scan (s) | apply p50 (µs / block) | flush p50 (ms / 100 blocks) | compaction (s) | compaction peak RssAnon (MB) | on disk after (MB) | durable flush p50 (ms / 500 rows) | tables snapshot (s) | snapshot: new bytes on disk (MB) | lookup p50 under pressure (µs) | lookup p99 under pressure (µs) | load (1 min) | VM swap-out pages |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| arrow_mmap (cold) | 0.18 (0.17-0.22) | 6.1 (5.6-6.8) | 384 (374-1,112) | 2.9 (2.8-3.1) | 5.2 (5.1-5.9) | 0.3 (0.3-0.4) | 4.4 (3.2-4.8) | 428 (396-433) | 2,088 | 3.8 (3.7-13.3) | 0.0 | 0 | 146.7 (144.8-147.0) | 694 (466-1,916) | 2 (1-2) | 0 |
+| arrow_mmap (warm) | 0.08 (0.06-0.13) | 3.2 (3.2-3.5) | 12 (11-13) | 2.7 (2.6-2.7) | 4.5 (4.3-5.6) | 0.3 (0.2-0.3) | 3.2 (2.9-4.2) | 391 (379-414) | 2,088 | 6.5 (3.3-15.3) | 0.0 | 0 | 141.0 (134.7-151.5) | 400 (258-1,583) | 2 | 0 |
+| arrow_mmap_dontneed (cold) | 0.09 (0.04-0.10) | 4.7 (3.5-7.3) | 449 (152-598) | 3.0 (2.6-3.5) | 6.8 (6.3-8.4) | 1.2 (1.1-1.4) | 4.3 (3.2-5.7) | 394 (367-435) | 2,088 | 6.6 (6.4-30.0) | 0.0 | 0 | 158.6 (136.8-161.6) | 2,174 (243-2,244) | 2 | 0 |
+| arrow_mmap_dontneed (warm) | 0.03 (0.02-0.09) | 3.6 (2.8-4.0) | 15 (9-16) | 2.7 (2.5-2.8) | 6.0 (5.9-7.1) | 1.0 (1.0-1.3) | 3.5 (2.7-4.7) | 410 (386-411) | 2,088 | 6.1 (5.3-17.3) | 0.0 | 0 | 141.4 (139.4-157.0) | 276 (258-1,751) | 2 | 0 |
+| arrow_mmap_pageout (cold) | 0.10 (0.04-0.10) | 4.2 (3.5-6.0) | 555 (83-1,321) | 2.9 (2.6-3.0) | 68.9 (64.3-71.0) | 1.7 (1.4-1.8) | 15.1 (14.5-16.6) | 453 (451-456) | 2,088 | 5.5 (5.2-16.5) | 0.0 | 0 | 156.6 (140.2-171.5) | 575 (248-2,100) | 2 | 0 |
+| arrow_mmap_pageout (warm) | 0.02 (0.02-0.04) | 3.1 (3.0-3.2) | 9 | 2.6 (2.6-2.8) | 58.0 (57.6-81.7) | 2.0 (1.7-2.1) | 15.3 (14.6-15.9) | 432 (389-434) | 2,088 | 12.1 (4.6-12.6) | 0.0 | 0 | 140.5 (137.6-158.2) | 300 (253-614) | 2 (1-2) | 0 |
+| arrow_mmap_sparse (cold) | 0.05 (0.03-0.07) | 2.9 (2.5-4.4) | 276 (105-294) | 2.8 (2.6-2.9) | 5.1 (4.7-5.7) | 1.4 (1.3-1.7) | 3.3 (2.1-4.0) | 346 (264-347) | 2,088 | 3.3 (2.2-14.9) | 0.0 | 0 | 298.7 (246.9-349.0) | 1,488 (470-1,662) | 2 (1-2) | 0 |
+| arrow_mmap_sparse (warm) | 0.00 (0.00-0.01) | 2.4 (2.3-2.7) | 12 (10-18) | 2.7 (2.6-3.0) | 5.2 (5.0-6.1) | 1.4 (1.4-2.1) | 2.9 (2.9-3.1) | 262 (258-278) | 2,088 | 6.1 (4.7-8.6) | 0.0 | 0 | 245.6 (231.7-339.2) | 619 (539-926) | 2 (1-2) | 0 |
+| arrow_pieces_lru (cold) | 0.03 (0.02-0.06) | 18.1 (18.0-24.6) | 545 (533-621) | 3.0 (3.0-3.3) | 18.5 (18.4-18.7) | 0.4 (0.3-0.4) | 4.6 (3.6-6.2) | 394 (382-403) | 2,099 | 5.1 (2.9-13.0) | 0.0 | 0 | 95.5 (94.0-97.8) | 290 (170-2,366) | 2 | 0 |
+| arrow_pieces_lru (warm) | 0.04 (0.01-0.14) | 19.9 (16.1-21.1) | 68 (33-72) | 3.1 (3.0-5.7) | 17.7 (17.2-34.8) | 0.3 (0.3-0.5) | 6.5 (4.8-7.3) | 397 (365-404) | 2,099 | 4.7 (1.5-20.4) | 0.0 | 0 | 88.8 (84.5-90.3) | 374 (162-550) | 2 | 0 |
+| sqlite (cold) | 0.00 | 150.3 (149.7-164.0) | 756 (640-1,852) | 6.5 (5.9-7.5) | 9.3 (8.5-15.2) | 4.0 (3.6-5.4) | 0.0 | 16 (15-16) | 2,453 | 5.4 (3.2-5.5) | 5.7 (5.0-10.0) | 2,453 | 56.1 (48.8-146.7) | 1,383 (250-1,553) | 2 (2-3) | 619 (133-11,962) |
+| sqlite (warm) | 0.00 | 7.7 (7.2-7.9) | 22 (20-29) | 4.3 (4.2-4.8) | 8.5 (7.8-14.0) | 4.5 (3.4-6.8) | 0.0 | 13 | 2,453 | 7.5 (3.1-8.0) | 5.8 (3.0-6.8) | 2,453 | 64.8 (48.5-87.3) | 356 (199-422) | 2 | 259 (0-7,037) |
+| sqlite_cache64 (cold) | 0.00 | 53.8 (36.2-65.1) | 573 (132-615) | 5.5 (4.5-7.0) | 8.2 (7.9-10.7) | 3.5 (3.4-4.9) | 0.0 | 66 | 2,453 | 3.2 (3.0-4.4) | 3.4 (2.6-4.7) | 2,453 | 62.2 (61.8-63.5) | 245 (212-345) | 2 | 0 (0-54) |
+| sqlite_cache64 (warm) | 0.00 | 6.2 (6.1-6.6) | 15 (13-17) | 4.0 (3.8-4.5) | 7.3 (7.3-12.6) | 3.2 (3.1-4.9) | 0.0 | 63 (61-63) | 2,453 | 3.1 (3.0-5.3) | 3.2 (3.0-7.8) | 2,453 | 46.8 (46.7-55.2) | 180 (176-198) | 2 (2-3) | 0 (0-163) |
+
+#### Stress: 20x preview's per-block UTxO changes, 4x UTxO (synthetic)
+
+| candidate (case) | scale, rates | deletes per block | k-window entries | k window, RssAnon (MB) | RssFile before a flush, max (MB) | after 3160 blocks: anon / file (MB) | apply p50 (µs / block) | rows per flush | flush p50 (ms) |
+|---|---|---|---|---|---|---|---|---|---|
+| arrow_mmap_dontneed (cold) | 4x, rates x20 | 54.2 | 254,020 | 12 | 1,979 (1,978-1,979) | 124 (124-125) / 2 | 95 (89-95) | 9,984 | 7.9 (7.3-8.6) |
+| arrow_mmap_dontneed (warm) | 4x, rates x20 | 54.2 | 254,020 | 12 | 1,979 | 124 (122-124) / 2 | 88 (84-114) | 9,984 | 8.4 (7.5-8.8) |
+| arrow_mmap_sparse (cold) | 4x, rates x20 | 54.2 | 254,020 | 12 | 1,979 | 41 (39-41) / 2 | 70 (65-95) | 9,984 | 8.6 (8.2-10.1) |
+| arrow_mmap_sparse (warm) | 4x, rates x20 | 54.2 | 254,020 | 12 | 1,979 | 42 (37-42) / 2 | 65 (61-73) | 9,984 | 9.1 (7.8-9.5) |
+| arrow_pieces_lru (cold) | 4x, rates x20 | 54.2 | 254,020 | 13 | 2 | 178 (175-179) / 2 | 359 (342-391) | 9,984 | 2.5 (2.2-2.5) |
+| arrow_pieces_lru (warm) | 4x, rates x20 | 54.2 | 254,020 | 13 (13-16) | 2 | 170 (169-172) / 2 | 371 (351-383) | 9,984 | 2.5 (2.3-2.5) |
+| sqlite (cold) | 4x, rates x20 | 54.2 | 254,020 | 20 | 0 (0-1) | 45 (45-46) / 0 (0-1) | 184 (184-192) | 9,984 | 313.6 (276.2-390.1) |
+| sqlite (warm) | 4x, rates x20 | 54.2 | 254,020 | 21 | 0 (0-1) | 46 / 0 (0-1) | 181 (161-200) | 9,984 | 230.6 (222.6-240.9) |
+| sqlite_cache64 (cold) | 4x, rates x20 | 54.2 | 254,020 | 21 (20-21) | 0 (0-1) | 96 (95-96) / 0 (0-1) | 176 (176-184) | 9,984 | 265.6 (261.4-399.9) |
+| sqlite_cache64 (warm) | 4x, rates x20 | 54.2 | 254,020 | 21 (20-21) | 0 (0-1) | 96 (94-96) / 0 (0-1) | 170 (170-185) | 9,984 | 225.8 (205.3-226.6) |
 
 ### What the numbers say
 
-* **Plain memory-mapped Arrow becomes the file in RSS.** 100,000 random lookups map
-  1.9 GB of the 2.1 GB file at 4x (and 495 of 522 MB at 1x): every page the kernel
-  reads in around a lookup stays mapped in the process until something unmaps it.
-  After a full scan `RssFile` is the whole file. On process RSS this is the whole
-  UTxO resident, only as file pages instead of heap.
-* **`MADV_DONTNEED` fixes that at known points and is cheap.** One call over the whole
-  mapping takes 5-9 ms at 1x and 17-52 ms over the 2.1 GB file at 4x; after it `RssFile` is 2-4 MB and stays there across
-  the apply phase (one call per flush). The pages stay in the page cache, so the next
-  lookups are minor faults: per-block apply rises from about 5 to 6-15 µs. What stays
-  resident is anonymous: the uint64 index (22 / 43 / 86 MB at 1x / 2x / 4x) and, after
-  a compaction, 25-85 MB more that the allocators keep (151 MB in all at 4x). Between two
-  calls `RssFile` grows with the pages touched since the last one.
-* **`MADV_PAGEOUT` buys nothing over `DONTNEED` for RSS** and drops the pages from the
-  page cache too, so every lookup after a flush reads from disk: apply costs 50-87 µs
-  per block (10x) and a compaction 3-21 s instead of 1-5 s.
-* **Reading Arrow in pieces** (`arrow_pieces_lru`) keeps `RssFile` at 2-4 MB without
-  any advice, but its anonymous memory is the index plus the batch cache and
-  pyarrow's pool (138-145 MB at 4x), and a lookup that misses the cache decodes a whole
-  256-row batch: 18-31 µs per lookup against 3-7 µs for the mapping.
-* **sqlite is flat.** 13-17 MB of anonymous memory (its 16 MiB page cache) and nothing
-  file-backed, at 1x, 2x and 4x alike, through lookups, scans, flushes and pressure. Its
-  reads go through the kernel's page cache, which is charged to the container
-  (`memory.stat` `file`: the whole 2.45 GB file after a scan at 4x) but not to the
-  process. It is slower: warm lookups 6-8 µs against 3-5 µs; cold lookups at 4x
-  179 µs against 5-7 µs, because the B-tree's inner pages do not fit the 16 MiB cache
-  and come from disk, while the Arrow candidates keep their index in RAM; flushes
-  3-10 ms per 100 blocks against under 2 ms. It needs no compaction.
+* **Committed memory is small and flat for the sparse Arrow store and for sqlite.**
+  At 1x, 2x and 4x the sparse Arrow store holds 7-9 MB of anonymous memory and sqlite
+  13 MB (64 MB with a 64 MiB cache). The dense uint64 index costs 8 B per entry
+  (22 / 43 / 86 MB) and buys nothing: the sparse store's lookups are the fastest here
+  (2.4 µs warm, 2.9 µs cold at 4x). The read-in-pieces store holds 136 MB at 4x
+  (index, 32 MiB LRU, allocator). A compaction run inside the process leaves 55-60 MB
+  more with the allocators.
+* **A mapped file is in RSS until something unmaps it.** 100,000 random lookups map
+  1.87 GB of the 2.09 GB file at 4x, and a scan maps all of it; `MADV_DONTNEED`
+  brings `RssFile` back to 2-4 MB in 16-20 ms at 4x. At preview's rates nothing much is
+  touched between two flushes, so the advised stores sit at 3 MB after the apply
+  phase. **At 20x those rates (the stress table) the mapping is back to 1,979 MB
+  before every flush**, for the dense and the sparse store alike: `madvise` at flush
+  points does not bound RSS once blocks carry mainnet-like numbers of inputs.
+* **The kernel takes mapped pages back.** Re-scanned to 2,006 MB and put under a 2 GB
+  limit with a second process holding all but 192 MB of it, every mapped store fell
+  to 92-134 MB of `RssFile`, with no OOM kill and the pressure held in every run.
+  Lookups under that pressure: 141-159 µs for the dense mapped stores, 246-299 µs for
+  the sparse one (its binary search touches about 16 key pages per lookup), 89-96 µs
+  for pieces and 47-65 µs for sqlite.
+* **`MADV_PAGEOUT` buys nothing over `DONTNEED`** for RSS and drops the pages from the
+  page cache too: apply costs 58-69 µs per block (10x) and a compaction about 15 s
+  instead of 3-4 s.
+* **sqlite's page cache is charged to the container, not the process.** After a scan
+  the whole 2.45 GB file is in the cgroup's page cache; `docker stats` counts the part
+  on the active list (80-277 MB here; sqlite's re-read pages become active as mapped
+  pages do). Under the 2 GB limit it keeps 170-227 MB of the file cached.
+* **Lookups and writes.** sqlite: 5-8 µs warm; cold at 4x 150 µs with a 16 MiB cache
+  and 54 µs with 64 MiB (the B-tree's interior pages, an estimated 25 MB at 4x, fit the
+  larger cache). At 20x the preview rates sqlite applies a block in 170-184 µs and
+  flushes 10,000 rows in 226-314 ms; the mapped stores take 65-95 µs and 8-9 ms, the
+  pieces store 359-371 µs and 2.5 ms.
+* **Durability and snapshots.** Durable flushes of 500 rows cost 3-12 ms (medians)
+  for every candidate. A tables snapshot is free for Arrow (hard links of immutable
+  files) and a 3-6 s full copy for sqlite at 4x (2,453 MB of new bytes).
 * **Disk.** Arrow 522 / 1,044 / 2,088 MB (about 195 B per entry), sqlite 613 / 1,226 /
-  2,452 MB (about 229 B per entry, +17 %). MB here and in every table is 2^20 bytes.
-* **Under pressure nothing is killed.** With the limit at 2 GB and the second process
-  filling it, every candidate's file pages are reclaimed (the mapped ones included:
-  `RssFile` falls from 2 GB to 15 MB at 4x) and lookups slow to 0.04-0.5 ms (p50); no
-  OOM kill in 90 runs. Anonymous memory has nowhere to go (no swap), so only the
-  anonymous part of each candidate is truly committed.
-* **`docker stats` is not a stable measure of a mapped file.** It subtracts the
-  container's `inactive_file`; after the same scan it showed 1.9-2.2 GB for a cold
-  `arrow_mmap` run and 158 MB for a warm one, depending only on which LRU list the
-  pages sat on. Process `RssFile` (what the soak's sampler records) does not move with
-  that.
-* **The block path is not the bottleneck at preview rates.** Per-block apply with the
-  k window in RAM is 4-27 µs for every candidate except `MADV_PAGEOUT`; the window
-  itself (12,701 entries at preview's 2.7 deletes and 2.9 inserts per block) is too
-  small to see in RSS. At mainnet rates the window grows with the rate (section 3 of
-  [Value-Type Benchmarks](value-types.md#3-disk-backed-maps-for-the-account-state-vnode-18-a3):
-  about 160 B per entry).
+  2,452 MB (about 229 B per entry, +17 %, packed). MB here and in every table is
+  2^20 bytes.
 
 ## Account-map scaling (VNODE-18: sqlite against Arrow)
 
 `disk_maps.py` from the [A8 page](value-types.md#3-disk-backed-maps-for-the-account-state-vnode-18-a3),
-in the same Linux container, at 1.3M, 2.6M and 5.2M accounts shaped from the real
-preview accounts (29 % pool-delegated, 20 % DRep-delegated) and the real per-credential
-stake: 100,000 point reads, 20,000 account writes, 100,000 instant-stake writes
-committed per block and per 100 blocks, the epoch-boundary stake distribution and a
-compaction. Memory is the process's `RssAnon` / `RssFile` growth over the store's
-pre-open baseline (MB); median (min-max) of three runs. Both stores give the same
-distribution at every size.
+in the same Linux container, at 1.3M (about mainnet's account count), 2.6M and 5.2M
+accounts shaped from the real preview accounts (29 % pool-delegated, 20 %
+DRep-delegated) and the real per-credential stake: 100,000 point reads, 20,000 account
+writes, 100,000 instant-stake writes committed per block and per 100 blocks, the
+epoch-boundary stake distribution and a compaction. Memory is the process's
+`RssAnon` / `RssFile` growth over the store's pre-open baseline (MB); median
+(min-max) of three runs. Both stores give the same distribution at every size. These
+runs open the store right after building it, so its file is in the page cache (warm),
+and this Arrow store maps its files with no `madvise`. They are the first run's
+numbers; the review re-cut them but did not need to re-run them.
 
 | accounts | store | idle: anon / file (MB) | after 100k reads | after writes | after stake distribution | peak anon in distribution (MB) | cgroup page cache (MB) | point read (µs) | stake write, commit per block (µs / row) | stake write, commit per 100 blocks (µs / row) | account write (µs) | stake distribution (s) | compaction (s) | bulk build (s) | on disk (MB) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -298,65 +427,84 @@ distribution at every size.
 | 5,200,000 | arrow | 0 / 2 | 0 / 502 (497-502) | 6 / 504 (499-504) | 19 / 656 | 339 (337-341) | 1,763 (1,679-1,774) | 6.0 (5.7-9.7) | 0.1 (0.1-0.2) | 0.2 (0.1-0.2) | 3.3 (3.0-5.6) | 1.62 (1.35-2.84) | 2.12 (1.82-9.13) | 2.0 (1.7-2.6) | 653 |
 | 5,200,000 | sqlite | 0 (-0-1) / 0 | 16 (16-17) / 0 | 16 (16-17) / 0 | 33 / 0 | 33 | 1,172 (1,038-1,172) | 3.8 (3.6-16.0) | 29.9 (27.3-47.9) | 19.1 (18.4-23.6) | 34.8 (32.5-82.0) | 2.58 (1.94-2.91) | 0.00 | 12.6 (10.7-15.6) | 964 |
 
-The answer, at mainnet-like account counts:
+The answer, split the way the UTxO tables are:
 
 | | 1.3M accounts | 2.6M | 5.2M | how it grows |
 |---|---|---|---|---|
-| sqlite: process RSS after the stake distribution (anon + file) | 29 MB | 33 MB | 33 MB | flat (its page cache) |
-| Arrow (mmap): process RSS after the stake distribution | 197 MB | 380 MB | 675 MB | linear, about 130 B per account |
-| sqlite: on disk | 241 MB | 482 MB | 964 MB | linear, about 195 B per account |
-| Arrow: on disk | 163 MB | 326 MB | 653 MB | linear, about 130 B per account |
+| sqlite: anonymous memory after the stake distribution | 29 MB | 33 MB | 33 MB | flat (its 16 MiB page cache) |
+| Arrow: anonymous memory after the stake distribution | 31 MB | 51 MB | 19 MB | flat (allocator noise) |
+| sqlite: peak anonymous memory during the distribution | 41 MB | 33 MB | 33 MB | flat |
+| Arrow: peak anonymous memory during the distribution | 94 MB | 181 MB | 339 MB | linear, about 65 B per account (vectorised temporaries) |
+| Arrow: mapped file pages after the distribution (`RssFile`) | 166 MB | 329 MB | 656 MB | the whole file; reclaimable |
+| sqlite: page cache after the distribution (cgroup `file`, not in RSS) | 319 MB | 604 MB | 1,172 MB | the whole file; reclaimable |
+| sqlite: on disk | 241 MB | 482 MB | 964 MB | about 195 B per account |
+| Arrow: on disk | 163 MB | 326 MB | 653 MB | about 130 B per account |
 | sqlite: stake distribution | 0.54 s | 1.24 s | 2.58 s | linear, inside VNODE-18's 5 s |
 | Arrow: stake distribution | 0.56 s | 0.92 s | 1.62 s | linear |
-| sqlite: stake write, commit per 100 blocks | 8.5 µs / row | 13.2 µs | 19.1 µs | grows with B-tree depth and cache misses |
+| sqlite: stake write, committed per 100 blocks | 8.5 µs / row | 13.2 µs | 19.1 µs | grows with B-tree depth and cache misses |
 
-**sqlite scales better in memory** (its RSS does not grow with the number of
-accounts), **Arrow scales better on disk** (about two thirds of sqlite's size) **and in
-time** (its distribution is vectorised; sqlite's is one SQL query). Arrow's writes look
-free only because they go to an in-RAM delta that grows until the next compaction,
-which is memory the table above does not charge to it at the epoch boundary.
+**Committed memory at rest is flat for both stores.** At the epoch boundary sqlite's
+peak stays flat while Arrow's vectorised distribution needs about 65 B per account
+for its temporaries (339 MB at 5.2M). Both stores leave their whole file in the page
+cache after the distribution; Arrow's shows in process RSS because it is mapped.
+**Arrow is smaller on disk** (about two thirds of sqlite) **and faster** at the
+distribution. Arrow's writes look free only because they go to an in-RAM delta that
+grows until the next compaction, which the table does not charge to it.
 
 ## Recommendation for A1
 
-**Use sqlite for the UTxO tables as well, and keep Arrow out of the UTxO path.** This
-reverses A1's mechanism, so it is Elder's call; nothing in the node changes until he
-decides. The reasons, from the tables above:
+**Use sqlite for the UTxO tables as well.** This reverses A1's mechanism, so it is
+Elder's call; nothing in the node changes until he decides. The reasons, from the
+tables above:
 
-1. Memory is the requirement, and sqlite is the only candidate whose process RSS does
-   not depend on the UTxO's size or on what was read last: 13-17 MB at 2.8M, 5.6M and
-   11.2M entries. The best Arrow variant holds 86-150 MB at 4x (index plus allocator
-   leftovers) and needs `madvise` discipline to stay there; plain A1 holds the file.
-2. The store must take writes. Arrow needs a run/compaction layer (an LSM tree of our
-   own) with its own crash recovery; sqlite updates in place and its WAL is crash-safe.
-   "Prefer existing tools over writing our own."
-3. One storage engine for A1 and A3: the same flush, the same recovery, the same
-   tuning, and the same answer to "what does the node keep in RSS".
-4. What sqlite costs: about 2.3x slower warm lookups, 26-39x slower cold lookups at 4x (inner
-   B-tree pages from disk; raising the page cache trades RSS for that), 17 % more disk,
-   3-10 ms per 100-block flush. None of these is near the per-block budget at the
-   measured rates; sync throughput after a cold start is the place to watch.
+1. **Committed memory is not the reason.** A sparse-index Arrow store holds
+   7-9 MB of anonymous memory and sqlite 13 MB, both flat from 2.8M to
+   11.2M entries, and both a small fraction of the GHC heap Haskell's default backend
+   spends on the same UTxO.
+2. **RSS at mainnet-like rates is.** At 20x preview's per-block counts a mapped store
+   touches its whole 2 GB file between two 100-block flushes (the stress table:
+   1,979 MB of `RssFile` before a flush, with `madvise` after every flush). If
+   the comparison uses process RSS, a mapped UTxO reports the file; sqlite reports its
+   cache. Reading Arrow with `read()` instead (`arrow_pieces_lru`) avoids that, but
+   carries 170-178 MB of anonymous memory and is the slowest candidate on the
+   block path at 20x (359-371 µs per block).
+3. **The store must take writes and survive a power loss.** Arrow needs a run,
+   compaction and manifest layer with its own recovery (an LSM tree of our own);
+   sqlite updates in place and its WAL recovery exists. "Prefer existing tools over
+   writing our own."
+4. **One storage engine for A1 and A3**: the same flush, recovery, tuning and memory
+   story as VNODE-18.
+5. **What sqlite costs:** lookups 5-8 µs warm against 2-3 µs for the sparse
+   Arrow store, and 150 µs cold at 4x (the page cache decides: 64 MiB gives
+   54 µs for about 50 MB more anonymous memory); 170-184 µs per block
+   at 20x preview's rate against 65-70 µs for the mapped sparse store; a
+   full copy per ledger snapshot (3-6 s and 2.45 GB at 4x, every 40 × k slots, as
+   Haskell's default backend writes its whole table); 17 % more disk, more once
+   updates fragment the B-tree. Module 6.3 should size the page cache (16-64 MiB) from
+   its own sync measurements.
 
-If A1 stays Arrow, these numbers set the conditions: map it with Python's `mmap` and
-call `madvise(MADV_DONTNEED)` after every flush, scan and compaction (not
-`MADV_PAGEOUT`); budget 8 B per entry of anonymous memory for the index; run the
-compaction in a short-lived child process (its peak is 400 MB of anonymous memory at 4x,
-three copies of the index while it is rebuilt, and 25-85 MB stays with the allocators
-afterwards); and measure the RSS between flushes at mainnet rates, where more pages are
-touched per flush interval.
+If A1 stays Arrow, these numbers set the conditions: use the **sparse** batch index,
+not 8 B per entry; either read with `read()` and a bounded cache, or map it and accept
+that RSS includes the touched file between `madvise` calls (call `MADV_DONTNEED`, not
+`MADV_PAGEOUT`, after every flush, scan and compaction); run the compaction in a
+short-lived child process (260-450 MB of anonymous memory at its peak at 4x, and
+55-60 MB left with the allocators afterwards); and add the manifest, fsyncs and
+recovery described under [crash safety](#the-k-window-the-flush-and-crash-safety).
 
 ## Caveats
 
 * **Shared machine.** The containers ran on a development machine under other load:
   timings are rankings (the min-max columns show their spread), memory figures are
-  exact. In 6 of 90 UTxO runs, all at 4x, the VM-wide swap-out counter moved (up to
-  44k pages);
-  the benchmark's own cgroup has no swap, and its `VmSwap` stayed 0.
-* **Preview's block rates.** 2.7 deletes and 2.9 inserts per block keep the k window
-  and the flushes small; mainnet blocks carry far more, which raises every candidate's
-  flush cost and, for the mapped Arrow file, the pages touched between two
-  `madvise` calls.
+  exact. The VM-wide swap counters moved in a few runs; the benchmark's own cgroup
+  has no swap, and its `VmSwap` stayed 0.
+* **Rates.** The main tables use preview's 2.7 deletes and 2.9 inserts per block. The
+  stress rows multiply every block's counts by 20 (54 deletes per block), a synthetic
+  load of the order of mainnet's, not mainnet's distribution.
 * **Synthetic 2x and 4x.** The copies keep every distribution of the real entries but
   not the real access locality: lookups and spends are uniform over the keys, which is
-  the worst case for every cache here.
-* **Cold means "not in the page cache"**, not "after a reboot": the files were dropped
-  from the cache with `posix_fadvise`, the device's own cache was not.
+  the worst case for every cache here. sqlite's B-tree is built from sorted keys and
+  so fully packed; after long random inserts and deletes B-tree pages typically fill
+  to about 70 %, so its file grows, while Arrow's compaction re-packs.
+* **Cold means "not in the Linux page cache"**, not "after a reboot": the files were
+  dropped with `posix_fadvise` inside the container's VM, whose virtual disk is a file
+  on the host that the host may still cache. Cold latencies are a lower bound.
