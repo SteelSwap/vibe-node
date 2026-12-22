@@ -56,9 +56,17 @@ never counts as verified against Haskell.
 - **Names.** Every record field keeps its Haskell name in `snake_case`
   (`forkerReadTables` → `forker_read_tables`, `closeDB` → `close_db`).
 - **Effects.** A field of type `STM m a` that only reads is a plain method
-  returning a consistent snapshot; a field of type `m a`, or an `STM` field
-  that waits (`blockWrittenToDisk`, `blockProcessed`), is an `async` method;
-  the `withReadOnlyForkerAtPoint` bracket is an async context manager; a pure
+  returning a consistent snapshot. The LedgerDB is synchronous and
+  thread-safe (decision C2): every field of the LedgerDB records
+  (`LedgerDB`, `TestInternals`, `InitDB`, the forkers, `LedgerTablesHandle`)
+  is a plain method, and so are the ChainDB fields that only open or read
+  LedgerDB forkers (`allocInRegistryReadOnlyForkerAtPoint`,
+  `openReadOnlyForkerAtPoint`, `getStatistics`); async callers use
+  `asyncio.to_thread`. Any other ChainDB field of type `m a`, or an `STM`
+  field that waits (`blockWrittenToDisk`, `blockProcessed`), is an `async`
+  method. `forkerCommit` takes the caller's `PublishTxn` and returns a
+  synchronous cleanup. Continuation brackets (`withTipForker`,
+  `withReadOnlyForkerAtPoint`) are `contextlib` context managers; a pure
   value field (`tablesSize`) is a property.
 - **Type parameters.** `blk` and `Header blk` are the type parameters `Blk`
   and `Hdr`; the LedgerDB's `l` is `L`. A state with table diffs
@@ -110,7 +118,7 @@ range.
 | Plan module | Haskell counterpart | Python target |
 |---|---|---|
 | 6.2 fragment diff and paths | `Fragment.Diff`, `ChainDB.Impl.Paths` | `chain_db/chain_diff.py`, `chain_db/paths.py` |
-| 6.3 LedgerDB V2 core | `LedgerDB.V2.{LedgerSeq,Forker,InMemory}`, `LedgerDB.Forker` | `ledger_db/v2/` |
+| 6.3 LedgerDB V2 core | `LedgerDB.V2`, `.V2.{LedgerSeq,Forker,InMemory,Backend}`, `LedgerDB.Forker`, `LedgerDB.Args`, `Ledger.Tables.Diff` | `ledger_db/v2/`, `ledger_db/{forker,args,diff}.py` (merged; not wired into the node) |
 | 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize` | `ledger_db/snapshots.py` |
 | 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/iterator.py` |
 | 6.6 ChainSel | `ChainDB.Impl.ChainSel` | `chain_db/chain_sel.py` |
@@ -118,4 +126,29 @@ range.
 | 6.9 cutover | — | the running node uses the new ChainDB; legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
 
 Until 6.9 the running node still uses the legacy `vibe.cardano.storage.chaindb`
-and `vibe.cardano.storage.ledger`; the contracts change no runtime behaviour.
+and `vibe.cardano.storage.ledger`; the contracts and the V2 core change no
+runtime behaviour.
+
+### LedgerDB V2 core (6.3)
+
+The V2 LedgerDB is generic over the ledger type: the ledger configuration in
+`LedgerDbCfg.ledger_db_cfg` is the `ApplyBlock` dictionary (`get_tip`,
+`get_block_key_sets`, `tick_then_apply`, `tick_then_reapply`, `ledger_error`),
+which Haskell resolves by type class. Its tests run it on a port of the
+Haskell `TestBlock` ledger (`vibe.cardano.testing.ledger_db_test_block`):
+
+| Test | Haskell counterpart |
+|---|---|
+| `tests/storage/ledger_db_v2/test_state_machine.py` | `Test.Ouroboros.Storage.LedgerDB.StateMachine` (`Init`, `GetState`, `ValidateAndCommit`, `OpenAndCloseForker`, `DropAndRestore`, `checkNoLeakedHandles`) |
+| `tests/storage/ledger_db_v2/test_diff.py` | `Test.Consensus.Ledger.Tables.Diff` |
+| `tests/storage/ledger_db_v2/test_in_memory_handle.py` | `V2.InMemory` semantics against full dicts |
+| `tests/storage/ledger_db_v2/test_v2_forker.py`, `test_v2_ledger_seq.py` | `openStateRefAtTarget`, `implForkerCommit`, `validate`, `LedgerSeq` (including several states at one slot) |
+| `tests/storage/ledger_db_v2/test_chain_db_forker_registry.py` | `ChainDB.Impl.Query.getReadOnlyForkerAtPoint`'s registry use (key released on `PointNotOnChain` / `PointTooOld`) |
+| `tests/storage/ledger_db_v2/test_concurrency.py` | the STM and `RAWLock` guarantees (consistent views, held handles, lock order) |
+| `tests/storage/ledger_db_v2/test_memory.py` | criterion 6: one base plus one diff per state |
+| `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py` | Haskell state-machine traces from plan 0.10b (skipped until exported) |
+
+The snapshot actions of the Haskell state machine, `try_take_snapshot` and
+`initialize`'s replay are module 6.4; `get_header_state_history` needs the
+ExtLedgerState header state (m7.3.13). The sqlite UTxO backend of the single
+ledger store implements `v2/backend.py`'s seam in a follow-up to PR #200.

@@ -1913,7 +1913,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** keeps the whole `NewEpochState` in RAM in persistent, key-ordered structures, shared between the *k* states the LedgerDB holds.
 
-**Delta:** the state contracts (`vibe.cardano.ledger.core.state`) expose `Mapping` and `AbstractSet` interfaces. Per the 2026-12-22 decisions: the UTxO is not in NES at all (A2; it lives in the LedgerDB tables, see [storage](storage.md#storage-ledgerdb-utxo-tables-on-a-memory-mapped-arrow-file-instead-of-v2inmemorys-in-ram-datamap)); the big maps (accounts, instant stake, DReps) are disk-backed and loaded at epoch boundaries (A3, VNODE-18); small maps may be HAMTs or plain containers. The NES shape and its CBOR stay Haskell's.
+**Delta:** the state contracts (`vibe.cardano.ledger.core.state`) expose `Mapping` and `AbstractSet` interfaces. Per the 2026-12-22 decisions: the UTxO is not in NES at all (A2; it lives in the LedgerDB tables, see [storage](storage.md#ledgerdb-utxo-tables-in-the-nodes-single-sqlite-store-with-diff-layers-and-pinned-generations-v2-handle-semantics-kept)); the big maps (accounts, instant stake, DReps) are disk-backed and loaded at epoch boundaries (A3, VNODE-18); small maps may be HAMTs or plain containers. The NES shape and its CBOR stay Haskell's.
 
 **Implications:** any iteration or encoding must follow Haskell's key order, never Python insertion order, or the CBOR, the pulser chunking and the reward results differ. The *k*-state memory must stay within the C2 memory gate.
 

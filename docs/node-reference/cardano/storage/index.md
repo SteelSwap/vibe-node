@@ -9,7 +9,8 @@ ChainDB
 ├── VolatileDB     — recent blocks (last k), in-memory with on-disk backing
 ├── ImmutableDB    — finalized blocks, per-epoch chunk files with own-format indexes
 │                    (the Haskell-format immutable_db package replaces them in M7.2.7)
-├── LedgerDB       — UTxO state, periodic snapshots
+├── LedgerDB       — ledger states of the last k blocks (V2: LedgerSeq of
+│                    state + table handle), periodic snapshots
 ├── Chain Fragment — last k blocks of the selected chain (in-memory)
 └── Followers      — per-client chain-sync state machines
 ```
@@ -224,6 +225,104 @@ Haskell-to-Python mapping.
       show_source: false
       members_order: source
 
+### LedgerDB V2 core
+
+The V2 LedgerDB of ouroboros-consensus 5.5.0.0 (`Ouroboros.Consensus.Storage.LedgerDB.V2`,
+`.V2.LedgerSeq`, `.V2.Forker`, `.V2.InMemory`, `.V2.Backend`, `.Forker`, `.Args`),
+generic over the ledger type. It is not wired into the running node until
+module 6.9; the snapshot and replay half is module 6.4.
+
+```mermaid
+flowchart LR
+    subgraph LDB["V2LedgerDB (impl)"]
+        cell["PublishCell: LedgerSeq<br/>(ldbSeq)"]
+        prev["previously applied<br/>(ldbPrevApplied)"]
+        l1["open_handles_lock (L1)"]
+    end
+    seq["LedgerSeq<br/>anchor + k StateRefs"] --> ref["StateRef<br/>state + table handle"]
+    ref --> h["LedgerTablesHandle"]
+    h --> mem["in-memory backend<br/>base dict + diff per state"]
+    h -.-> sql["sqlite UTxO group<br/>(follow-up)"]
+    cell --> seq
+    forker["Forker<br/>private LedgerSeq"] -- "forker_commit(txn)" --> cell
+    LDB -- "open_forker_at_target" --> forker
+```
+
+- **Everything is synchronous and thread-safe.** Readers take no lock on
+  published values; opening a state reference takes the `open_handles_lock`
+  read side so its handle cannot be closed under it; garbage collection,
+  commit cleanup and `close_db` take the write side. The lock order is
+  L0 `chain_sel_lock` → L1 `open_handles_lock` → L2 publish lock → L3 leaf
+  locks, checked at run time (`v2/locks.py`).
+- **Commit through a publish transaction.** `forker_commit(txn)` stages the
+  new `LedgerSeq` in the caller's transaction and returns the cleanup; the
+  ChainDB (6.6) passes its own transaction so the chain and the ledger switch
+  together.
+- **One base, one diff per state.** The in-memory backend keeps the tables
+  at the anchor as one dict and each newer state as a diff against its
+  parent; garbage collection moves the base forward. A held handle keeps
+  reading its own version, and a handle dropped without `close` pins
+  nothing (the resources hold handles weakly; its finalizer queues a
+  `TraceLedgerTablesHandleLeaked`). The memory test (1 000 000 entries, k = 432)
+  bounds it at 1.1× one plain base dict plus one plain diff dict per state
+  (measured 1.001×).
+- **The backend seam.** `backend.py` names Haskell's `Backend` class methods
+  (`mk_resources`, `release_resources`,
+  `create_and_populate_state_ref_from_genesis`,
+  `open_state_ref_from_snapshot`) and the store interface (`TableBase`,
+  `TableBackend`) that the sqlite UTxO group of the single ledger store
+  implements in a follow-up to the account store of PR #200.
+
+::: vibe.cardano.storage.ledger_db.v2.impl
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.v2.ledger_seq
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.v2.forker
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.forker
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.v2.in_memory
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.v2.backend
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.v2.locks
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.v2.publish
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.args
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.diff
+    options:
+      show_source: false
+      members_order: source
+
 ## Modules
 
 ### ChainDB
@@ -264,7 +363,8 @@ The ImmutableDB module the node runs, `vibe.cardano.storage.immutable`, uses vib
 
 ### Ledger DB
 
-UTxO state storage with periodic snapshots for crash recovery.
+The legacy UTxO state storage the running node still uses, with periodic
+snapshots for crash recovery. Module 6.9 replaces it with the V2 LedgerDB above.
 
 ::: vibe.cardano.storage.ledger
     options:

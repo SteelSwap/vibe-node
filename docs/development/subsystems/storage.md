@@ -49,14 +49,14 @@ The pre-M7 implementations (`chaindb`, `immutable`, `volatile`, `ledger`) stay i
 
 ## Library Recommendations
 
-See **[Data Architecture](../data-architecture.md)** for the design and its rationale (technology decisions A1 to A7, 2026-12-22).
+See **[Data Architecture](../data-architecture.md)** for the design and its rationale (technology decisions A1 to A7 and the single sqlite store, 2026-12-22).
 
 | Component | Engine | Python Package |
 |-----------|--------|---------------|
-| UTxO tables (LedgerDB) | Memory-mapped Arrow file sorted by TxIn (full `TxOut` bytes), compact NumPy index, small diff dicts for the last *k* states | `pyarrow`; `numpy` for the index (VNODE-19, not yet a dependency) |
+| UTxO tables (LedgerDB) | V2 table handles: the tables at the anchor in the node's single sqlite ledger store (34-byte `TxIn` keys, `TxOut` bytes), one in-RAM diff per state for the last *k* states; an in-memory reference backend for tests | stdlib `sqlite3` (follow-up to PR #200) |
 | Volatile blocks (VolatileDB) | Haskell's `blocks-N.dat` files; no block bytes in RAM | stdlib `io` |
 | Immutable blocks (ImmutableDB) | Haskell's chunk, primary and secondary files; Mithril database opened in place; index read through `mmap` | stdlib `io` / `mmap` |
-| Ledger snapshots | Haskell's state format, with the UTxO tables as the Arrow file | `pyarrow` |
+| Ledger snapshots | Haskell's state format (module 6.4) | stdlib `io` |
 
 ## Test Strategy
 
