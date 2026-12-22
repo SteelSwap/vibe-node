@@ -1885,3 +1885,35 @@ def test_a_housekeeping_error_after_the_commit_still_advances_the_anchor(
         with pytest.raises(StaleVersionError):
             older.get(b)  # older than the committed anchor: unreadable, never ``newer``'s row
         assert newer[b] == CompactCoin(3)
+
+
+def test_every_committing_connection_is_wal_and_synchronous_full(tmp_path: Path) -> None:
+    """The durability the commit gate measured (VNODE-596) is the store's, on every writer.
+
+    A flush is durable once it returns only under WAL with ``synchronous=FULL``; the
+    gate's latencies assume it. The writer connection is replaced when a fresh load
+    swaps the file in (``_swap_in``), so the pragmas are checked on the replacement
+    too, and the reader connections must never write.
+    """
+
+    def pragmas(db: sqlite3.Connection) -> tuple[Any, ...]:
+        return (
+            db.execute("PRAGMA journal_mode").fetchone()[0],
+            db.execute("PRAGMA synchronous").fetchone()[0],
+            db.execute("PRAGMA journal_size_limit").fetchone()[0],
+        )
+
+    want = ("wal", 2, store_mod.JOURNAL_SIZE_LIMIT)
+    rng = random.Random(31)
+    with StateStore.open(tmp_path) as store:
+        assert pragmas(store._db) == want
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(1)
+        store.flush([m])
+        with store.loading(fresh=True):
+            store.load_map(INSTANT_STAKE, iter(()))
+        assert pragmas(store._db) == want  # the connection a fresh load opened
+        rows = store.anchor_map(INSTANT_STAKE).ordered_items()
+        list(rows)
+        (reader,) = store._readers
+        assert reader.execute("PRAGMA query_only").fetchone()[0] == 1
