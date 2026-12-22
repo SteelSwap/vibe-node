@@ -6,9 +6,11 @@ Every transaction you submit goes through a waiting room before it makes it into
 
 When you send a transaction from your wallet, it doesn't go directly into a block. First, your local node validates it against the current [ledger rules](ledger.md). If it passes, it enters the mempool — a holding area for valid-but-unconfirmed transactions. From there, the transaction is shared with other nodes via the [tx-submission miniprotocol](miniprotocols.md), and their mempools fill up too.
 
-The mempool has a size limit. It can't grow forever or it would consume all available memory. When the mempool is full and a new valid transaction arrives, older transactions may be evicted to make room. This is why transactions with higher fees tend to be processed more reliably during periods of high network activity.
+The mempool is an ordered list, first come first served. Each new transaction is checked against the ledger state *after* every transaction already waiting, so a wallet can submit a chain of transactions where each spends the previous one's outputs.
 
-When a block producer wins a slot, it reaches into the mempool and selects transactions to include in the new block, typically preferring transactions that maximize fee revenue while fitting within the block size limit.
+The mempool has a size limit: twice what fits in one block (by bytes, script execution units and reference-script size), plus a limit on the total time spent validating the waiting transactions. Nothing is ever evicted to make room. When the mempool is full, a new transaction simply waits until space frees up, and fees play no part in the order.
+
+When a block producer wins a slot, it takes the longest run of transactions from the front of the list that fits in a block, in the order they arrived.
 
 ![Mempool](../assets/how-it-works/mempool.svg)
 
@@ -16,7 +18,7 @@ When a block producer wins a slot, it reaches into the mempool and selects trans
 
 The mempool isn't just a passive queue — it actively maintains its state. When a new block arrives from the network, the mempool removes every transaction that was included in that block. It also removes transactions that would now be invalid because a block consumed the same UTxO they were trying to spend (conflicting transactions).
 
-This "scrubbing" process happens every time the chain tip advances. The result is that the mempool always reflects transactions that are valid against the *current* chain state, not some stale version. If the chain rolls back due to a fork, the mempool even re-validates and potentially re-admits transactions from the abandoned branch.
+This "scrubbing" happens every time the chain tip changes, including when the node switches to a fork: every waiting transaction is re-validated against the new tip, and the ones that are no longer valid are dropped. The mempool does not pick up transactions from blocks on an abandoned branch; those have to be resubmitted or relayed again.
 
 ## How It Connects
 
