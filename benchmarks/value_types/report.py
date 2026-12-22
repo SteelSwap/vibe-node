@@ -276,6 +276,260 @@ def component_baseline() -> str:
     return _table(head, body) + summary
 
 
+# -- A1 UTxO store and account-map scaling (Linux container runs) ---------------------
+
+BASE = "samples.op inputs loaded"
+
+
+def _st(g: dict, key: str) -> dict | None:
+    """``{"median", "min", "max"}`` of one aggregated metric (stored as a 3-list)."""
+    x = g["stats"].get(key)
+    return None if x is None else dict(zip(("median", "min", "max"), x, strict=True))
+
+
+def _med(g: dict, key: str) -> float | None:
+    x = _st(g, key)
+    return None if x is None else x["median"]
+
+
+def _fmt(v: float | None, nd: int = 0) -> str:
+    if v is None:
+        return ""
+    return f"{v:,.{nd}f}"
+
+
+def _mr(g: dict, key: str, nd: int = 0, base: str | None = None) -> str:
+    """Median (min-max) of ``key``, minus the median of ``base`` if given."""
+    x = _st(g, key)
+    if x is None:
+        return ""
+    b = _med(g, base) if base else 0.0
+    b = b or 0.0
+    med, lo, hi = x["median"] - b, x["min"] - b, x["max"] - b
+    if _fmt(lo, nd) == _fmt(hi, nd):
+        return _fmt(med, nd)
+    return f"{_fmt(med, nd)} ({_fmt(lo, nd)}-{_fmt(hi, nd)})"
+
+
+def _af(g: dict, at: str) -> str:
+    """Process RssAnon / RssFile growth (MB) over the pre-open baseline."""
+    k = f"samples.{at}.proc"
+    if _st(g, f"{k}.RssAnon") is None:
+        return ""
+    return (
+        f"{_mr(g, k + '.RssAnon', 0, BASE + '.proc.RssAnon')} / "
+        f"{_mr(g, k + '.RssFile', 0, BASE + '.proc.RssFile')}"
+    )
+
+
+def utxo_store() -> str:
+    d = _load("utxo_store")
+    if not d:
+        return ""
+    out = []
+    r = d["block_rates"]
+    out.append(
+        f"Per-block rates from the newest {r['blocks']:,} preview blocks: "
+        f"{r['deletes_mean']} UTxO deletes and {r['inserts_mean']} inserts per block "
+        f"(max {r['deletes_max']} and {r['inserts_max']})."
+    )
+    bh = [
+        "scale",
+        "entries",
+        "TxOut bytes mean / p50 / p99",
+        "multi-asset / datum / script share",
+        "Arrow file (MB)",
+        "Arrow, 256-row batches (MB)",
+        "sqlite (MB)",
+        "uint64 index in RAM (MB)",
+    ]
+    brow = []
+    for sc, b in sorted(d["builds"].items(), key=lambda kv: int(kv[0])):
+        dm = b["disk_mb"]
+        brow.append(
+            [
+                f"{sc}x",
+                f"{b['entries']:,}",
+                f"{b['value_bytes_mean']} / {b['value_bytes_p50']} / {b['value_bytes_p99']}",
+                f"{b['multi_asset_share']} / {b['datum_share']} / {b['script_share']}",
+                _fmt(dm["arrow_mmap"]),
+                _fmt(dm["arrow_pieces_lru"]),
+                _fmt(dm["sqlite"]),
+                _fmt(dm["prefix_index_ram"], 1),
+            ]
+        )
+    out.append("#### Data and on-disk size\n\n" + _table(bh, brow))
+    groups = d["groups"]
+    scales = sorted({g["scale"] for g in groups})
+    order = {
+        c: i
+        for i, c in enumerate(
+            (
+                "arrow_mmap",
+                "arrow_mmap_dontneed",
+                "arrow_mmap_pageout",
+                "arrow_pieces_lru",
+                "sqlite",
+            )
+        )
+    }
+    for sc in scales:
+        gs = sorted(
+            (g for g in groups if g["scale"] == sc),
+            key=lambda g: (order.get(g["candidate"], 9), g["case"]),
+        )
+        mem = []
+        for g in gs:
+            adv = (
+                _af(g, "after scan + madvise")
+                if g["candidate"] in ("arrow_mmap_dontneed", "arrow_mmap_pageout")
+                else ""
+            )
+            mem.append(
+                [
+                    f"{g['candidate']} ({g['case']})",
+                    _af(g, "idle after open"),
+                    _af(g, "after 100k lookups"),
+                    _af(g, "after full scan"),
+                    adv,
+                    _af(g, "after 3160 blocks (10 flushes)"),
+                    _af(g, "after compaction"),
+                    _mr(g, "samples.after full scan.page_cache_mb"),
+                    _mr(g, "samples.after scan + madvise.page_cache_mb"),
+                    _mr(g, "samples.after full scan.cgroup.docker_stats"),
+                    _mr(g, "pressure.under.proc.RssFile", 0, BASE + ".proc.RssFile"),
+                    _mr(g, "pressure.under.page_cache_mb"),
+                    _mr(g, "pressure.events.oom_kill"),
+                ]
+            )
+        out.append(
+            f"#### {sc}x: memory (MB; process RssAnon / RssFile growth over the pre-open "
+            f"baseline; median (min-max) of {gs[0]['runs']} runs)\n\n"
+            + _table(
+                [
+                    "candidate (case)",
+                    "idle after open",
+                    "after 100k lookups",
+                    "after full scan",
+                    "after scan + madvise",
+                    "after 3160 blocks (10 flushes)",
+                    "after compaction",
+                    "store file in page cache after scan",
+                    "... after madvise",
+                    "docker stats after scan (container)",
+                    "RssFile under pressure",
+                    "store file in page cache under pressure",
+                    "OOM kills",
+                ],
+                mem,
+            )
+        )
+        tim = []
+        for g in gs:
+            tim.append(
+                [
+                    f"{g['candidate']} ({g['case']})",
+                    _mr(g, "open_s", 2),
+                    _mr(g, "lookups.p50_us", 1),
+                    _mr(g, "lookups.p99_us", 0),
+                    _mr(g, "scan_s", 1),
+                    _mr(g, "apply.apply_us_per_block_p50", 1),
+                    _mr(g, "apply.flush_ms_p50", 1),
+                    _mr(g, "compact_s", 1),
+                    _mr(g, "compact_peak.RssAnon", 0, BASE + ".proc.RssAnon"),
+                    _mr(g, "disk_mb_after"),
+                    _mr(g, "pressure.lookups.p50_us", 1),
+                    _mr(g, "pressure.lookups.p99_us", 0),
+                    _mr(g, "samples.after full scan.loadavg_1m", 0),
+                    _mr(g, "swap_pages_delta.pswpout"),
+                ]
+            )
+        out.append(
+            f"#### {sc}x: timings (rankings, not absolute numbers)\n\n"
+            + _table(
+                [
+                    "candidate (case)",
+                    "open (s)",
+                    "lookup p50 (µs)",
+                    "lookup p99 (µs)",
+                    "full scan (s)",
+                    "apply p50 (µs / block)",
+                    "flush p50 (ms / 100 blocks)",
+                    "compaction (s)",
+                    "compaction peak RssAnon (MB)",
+                    "on disk after (MB)",
+                    "lookup p50 under pressure (µs)",
+                    "lookup p99 under pressure (µs)",
+                    "load (1 min)",
+                    "VM swap-out pages",
+                ],
+                tim,
+            )
+        )
+    return "\n\n".join(out)
+
+
+def account_scaling() -> str:
+    d = _load("account_scaling")
+    if not d:
+        return ""
+    groups = sorted(d["groups"], key=lambda g: (g["accounts"], g["store"]))
+    body = []
+    for g in groups:
+        lm = "linux_mem."
+
+        def af(at: str, g=g, lm=lm) -> str:
+            k = f"{lm}{at}"
+            if _st(g, k + ".RssAnon") is None:
+                return ""
+            return (
+                f"{_mr(g, k + '.RssAnon', 0, lm + 'baseline.RssAnon')} / "
+                f"{_mr(g, k + '.RssFile', 0, lm + 'baseline.RssFile')}"
+            )
+
+        body.append(
+            [
+                f"{g['accounts']:,}",
+                g["store"],
+                af("idle"),
+                af("after_reads"),
+                af("after_writes"),
+                af("after_distribution"),
+                _mr(g, lm + "peak_during_distribution.RssAnon", 0, lm + "baseline.RssAnon"),
+                _mr(g, lm + "after_distribution.cgroup.file"),
+                _mr(g, "point_read_us", 1),
+                _mr(g, "stake_write_batched_us", 1),
+                _mr(g, "stake_write_flushed_us", 1),
+                _mr(g, "account_write_us", 1),
+                _mr(g, "stake_distribution_s", 2),
+                _mr(g, "compaction_s", 2),
+                _mr(g, "build_s", 1),
+                _mr(g, "disk_mb"),
+            ]
+        )
+    return _table(
+        [
+            "accounts",
+            "store",
+            "idle: anon / file (MB)",
+            "after 100k reads",
+            "after writes",
+            "after stake distribution",
+            "peak anon in distribution (MB)",
+            "cgroup page cache (MB)",
+            "point read (µs)",
+            "stake write, commit per block (µs / row)",
+            "stake write, commit per 100 blocks (µs / row)",
+            "account write (µs)",
+            "stake distribution (s)",
+            "compaction (s)",
+            "bulk build (s)",
+            "on disk (MB)",
+        ],
+        body,
+    )
+
+
 if __name__ == "__main__":
     for title, fn in (
         ("Hot types", hot_types),
@@ -283,5 +537,7 @@ if __name__ == "__main__":
         ("Disk maps", disk_maps),
         ("Small maps", small_maps),
         ("Component baseline", component_baseline),
+        ("UTxO store (A1)", utxo_store),
+        ("Account-map scaling", account_scaling),
     ):
         print(f"<!-- {title} -->\n{fn()}\n")

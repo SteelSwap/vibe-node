@@ -51,6 +51,7 @@ from __future__ import annotations
 import argparse
 import gc
 import hashlib
+import json
 import os
 import random
 import sys
@@ -60,7 +61,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from _common import PeakRss, emit, rss_bytes, run_child, write_results
+from _common import PeakRss, emit, machine, rss_bytes, run_child, write_results
 
 N_ACCOUNTS = 1_300_000
 N_POOLS = 3_000
@@ -81,8 +82,10 @@ STK_LEN = 29 + 8
 # -- dataset -------------------------------------------------------------------------
 
 
-def synthesise(db_arg: str | None, path: Path, n_accounts: int) -> dict:
-    """Write the sorted account and instant-stake records; return the shape summary."""
+def load_shapes(db_arg: str | None) -> tuple[list[tuple], list[int]]:
+    """Real account shapes (balance, deposit, pool-delegated, DRep kind) and real
+    per-credential instant stake, from the snapshot's state and UTxO tables.
+    """
     import cbor2pure
     from _mempack import read_tx_out
     from _preview_db import db_path, iter_tables, latest_snapshot
@@ -103,7 +106,18 @@ def synthesise(db_arg: str | None, path: Path, n_accounts: int) -> dict:
             stake[f.address[:29]] += f.coin
         elif len(f.address) == 57 and f.address[0] >> 4 in (0, 1, 2, 3):
             stake[bytes([1 if f.address[0] & 0x20 else 0]) + f.address[29:57]] += f.coin
-    stakes = [c for c in stake.values() if c > 0]
+    return shapes, [c for c in stake.values() if c > 0]
+
+
+def synthesise(
+    db_arg: str | None, path: Path, n_accounts: int, shapes_file: str | None = None
+) -> dict:
+    """Write the sorted account and instant-stake records; return the shape summary."""
+    if shapes_file:  # shapes dumped on the host (the Linux container has no CBOR decoder)
+        d = json.loads(Path(shapes_file).read_text())
+        shapes, stakes = [tuple(x) for x in d["shapes"]], d["stakes"]
+    else:
+        shapes, stakes = load_shapes(db_arg)
     rng = random.Random(SEED)
     pools = sorted(rng.randbytes(28) for _ in range(N_POOLS))
     dreps = sorted(rng.randbytes(28) for _ in range(N_DREPS))
@@ -691,6 +705,15 @@ def diff_layer(writes_per_block: int) -> dict:
     }
 
 
+def _split(res: dict, label: str) -> None:
+    """On Linux, this process's RssAnon/RssFile and the cgroup's anon/file split (MB)."""
+    if sys.platform != "linux":
+        return
+    from _linuxmem import cgroup_memory, proc_status
+
+    res.setdefault("linux_mem", {})[label] = {**proc_status(), "cgroup": cgroup_memory()}
+
+
 def child(store: str, phase: str, data: Path, work: Path) -> dict:
     if store == "difflayer":
         return {"store": store, "rows": [diff_layer(int(w)) for w in phase.split(",")]}
@@ -727,11 +750,13 @@ def child(store: str, phase: str, data: Path, work: Path) -> dict:
         del acc, stk
         gc.collect()
         r_base = rss_bytes()
+        _split(res, "baseline")
         t0 = time.perf_counter()
         s = _make(store, work)
         res["open_s"] = round(time.perf_counter() - t0, 2)
         gc.collect()
         res["rss_idle_mb"] = round((rss_bytes() - r_base) / 2**20, 1)
+        _split(res, "idle")
     r_ops = r_base
     pools = pool_ids()
 
@@ -740,6 +765,7 @@ def child(store: str, phase: str, data: Path, work: Path) -> dict:
         s.get(k)
     res["point_read_us"] = round((time.perf_counter_ns() - t0) / len(o["reads"]) / 1000, 2)
     res["rss_after_reads_mb"] = round((rss_bytes() - r_ops) / 2**20, 1)
+    _split(res, "after_reads")
 
     t0 = time.perf_counter_ns()
     n = 0
@@ -781,11 +807,21 @@ def child(store: str, phase: str, data: Path, work: Path) -> dict:
         res[f"stake_write_{label}_us"] = round((time.perf_counter_ns() - t0) / len(sw) / 1000, 2)
     gc.collect()  # the op lists stay alive: every RSS figure is over the same baseline
     res["rss_after_writes_mb"] = round((rss_bytes() - r_ops) / 2**20, 1)
+    _split(res, "after_writes")
+    peak_split = None
+    if sys.platform == "linux":
+        from _linuxmem import PeakProc
+
+        peak_split = PeakProc().__enter__()
     with PeakRss() as pk:
         t0 = time.perf_counter()
         pd, dd = s.distribution()
         res["stake_distribution_s"] = round(time.perf_counter() - t0, 2)
     res["peak_rss_during_scan_mb"] = round((pk.peak - r_ops) / 2**20, 1)
+    if peak_split is not None:
+        peak_split.__exit__(None, None, None)
+        res.setdefault("linux_mem", {})["peak_during_distribution"] = peak_split.peak
+    _split(res, "after_distribution")
     res["pools_with_stake"] = len(pd)
     res["drep_entries"] = len(dd)
     res["digest"] = digest(pd, dd)
@@ -810,6 +846,7 @@ def child(store: str, phase: str, data: Path, work: Path) -> dict:
     del pd, dd
     gc.collect()
     res["rss_end_mb"] = round((rss_bytes() - r_ops) / 2**20, 1)
+    _split(res, "end")
     res["note"] = "RSS figures (MB) are deltas over the process holding only the op lists"
     return res
 
@@ -821,14 +858,22 @@ def main() -> None:
     ap.add_argument("--stores", default="dict,sqlite,sqlite_full,sqlite_idx,arrow,lmdb")
     ap.add_argument("--lmdb-python", help="interpreter with lmdb installed (reference row)")
     ap.add_argument("--child", nargs=4, metavar=("STORE", "PHASE", "DATA", "WORKDIR"))
+    ap.add_argument("--dump-shapes", help="write the real shapes to this file and exit (host)")
+    ap.add_argument("--shapes", help="synthesise from a --dump-shapes file (no --db needed)")
+    ap.add_argument("--results-path", help="write the results here, not results/disk_maps.json")
+    ap.add_argument("--no-difflayer", action="store_true")
     a = ap.parse_args()
     if a.child:
         store, phase, data, work = a.child
         emit(child(store, phase, Path(data), Path(work)))
         return
+    if a.dump_shapes:
+        shapes, stakes = load_shapes(a.db)
+        Path(a.dump_shapes).write_text(json.dumps({"shapes": shapes, "stakes": stakes}))
+        return
     tmp = tempfile.TemporaryDirectory(prefix="vibe-diskmap-")
     data = Path(tmp.name) / "records.bin"
-    shape = synthesise(a.db, data, a.accounts)
+    shape = synthesise(a.db, data, a.accounts, a.shapes)
     print("dataset:", shape, flush=True)
     rows = []
     for store in a.stores.split(","):
@@ -850,18 +895,27 @@ def main() -> None:
         row.pop("phase", None)
         rows.append(row)
         print(row, flush=True)
-    # preview's measured ~6 instant-stake changes per block, and a mainnet-sized 100
-    dl = run_child(Path(__file__), ["difflayer", "6,100", str(data), str(tmp.name)])
-    print("diff layer:", dl, flush=True)
+    dl: dict = {}
+    if not a.no_difflayer:
+        # preview's measured ~6 instant-stake changes per block, and a mainnet-sized 100
+        dl = run_child(Path(__file__), ["difflayer", "6,100", str(data), str(tmp.name)])
+        print("diff layer:", dl, flush=True)
     base = next((r.get("digest") for r in rows if r["store"] == "dict"), None)
+    if base is None:  # no dict row: compare the stores with each other
+        base = next((r.get("digest") for r in rows if "digest" in r), None)
     for r in rows:
         if "digest" in r:
             r["matches_dict_baseline"] = (
                 r["digest"] == base and r["digest_after_compaction"] == base
             )
-    path = write_results(
-        "disk_maps", {"dataset": shape, "rows": rows, "diff_layer": dl.get("rows", dl)}
-    )
+    payload = {"dataset": shape, "rows": rows, "diff_layer": dl.get("rows", dl)}
+    if a.results_path:
+        Path(a.results_path).write_text(
+            json.dumps({"benchmark": "disk_maps", "machine": machine(), **payload}) + "\n"
+        )
+        print(a.results_path)
+        return
+    path = write_results("disk_maps", payload)
     print(path)
 
 
