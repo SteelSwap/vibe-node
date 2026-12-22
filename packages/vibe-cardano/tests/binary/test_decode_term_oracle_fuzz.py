@@ -8,8 +8,13 @@ ouroboros-consensus and cardano-ledger. Every input goes to the oracle's
 ``decode_primitive`` endpoint with the ``term`` decoder
 (``decodeFullDecoder version label decodeTerm``, cardano-ledger-binary
 ``Decoding.hs:109-127``), in one batch, and vibe must give the same verdict:
-the same ``Term`` (compared as the oracle's JSON), ``DeserialiseFailure`` or
-``Leftover``.
+the same ``Term`` (compared as the oracle's JSON), ``Leftover``, or the same
+``DeserialiseFailure`` down to its byte offset and cborg's message (compared
+as the oracle's ``show`` text, ``DeserialiseFailure 10 "end of input"``).
+Comparing the offset is what catches a reader that fails at the right token
+but at the wrong byte, such as a definite string cut short in its payload
+(cborg fails after the head, cbor2 at the head's start); the structured
+generator makes such strings on purpose.
 
 Needs the oracle image (infra/ledger-oracle), so ``oracle``: skipped without
 it. Deterministic for a given seed (Antithesis-friendly). The batch size and
@@ -87,8 +92,10 @@ def _same(a: object, b: object) -> bool:
 def _vibe(data: bytes, version: int) -> object:
     try:
         t = decode_full_decoder(Version(version), "fuzz", lambda d: d.decode_term(), data)
-    except DecoderErrorDeserialiseFailure:
-        return FAIL
+    except DecoderErrorDeserialiseFailure as e:
+        # Haskell's ``show`` of the failure; the messages are ASCII, so JSON
+        # string quoting is the same as ``show``'s.
+        return f"{FAIL} {e.offset} {json.dumps(e.message)}"
     except DecoderErrorLeftover:
         return LEFTOVER
     return json.loads(json.dumps(_json(t)))
@@ -189,12 +196,37 @@ def _item(rng: random.Random, depth: int = 0) -> bytes:
     return _item(rng, depth + 1)
 
 
+def _short_string(rng: random.Random) -> bytes:
+    """A definite byte or text string cut short in its head or its payload.
+
+    Sometimes as an indefinite string's chunk, a bignum's byte string, or the
+    last element of an array or tag, so the failing token is not at offset 0.
+    """
+    major = rng.choice((2, 3))
+    n = rng.randint(1, 40)
+    payload = rng.randbytes(n) if major == 2 else ("x" * n).encode()
+    s = _head(major, n, rng) + payload
+    s = s[: rng.randrange(len(s))]
+    wrap = rng.random()
+    if wrap < 0.15:
+        return bytes([0x5F if major == 2 else 0x7F]) + s
+    if wrap < 0.25 and major == 2:
+        return rng.choice((b"\xc2", b"\xc3")) + s
+    if wrap < 0.45:
+        return _head(4, rng.randint(1, 3), rng) + _item(rng, 6) + s
+    if wrap < 0.55:
+        return _head(6, rng.choice((24, 2**32, rng.getrandbits(64))), rng) + s
+    return s
+
+
 def _structured(rng: random.Random) -> bytes:
-    b = _item(rng)
     r = rng.random()
-    if r < 0.05:
+    if r < 0.12:
+        return _short_string(rng)
+    b = _item(rng)
+    if r < 0.17:
         return b[: rng.randint(0, len(b))]
-    if r < 0.08:
+    if r < 0.20:
         return b + _item(rng)
     return b
 
@@ -274,7 +306,12 @@ def test_decode_term_agrees_with_the_oracle() -> None:
     for i, (version, data) in enumerate(batch):
         a = answers[i]
         assert "error" in a or a["ok"], f"the oracle could not answer request {i}: {a}"
-        want = a["value"] if a["ok"] else a["error"]["kind"]
+        if a["ok"]:
+            want = a["value"]
+        elif a["error"]["kind"] == FAIL:
+            want = a["error"]["text"]
+        else:
+            want = a["error"]["kind"]
         got = _vibe(data, version)
         if not _same(got, want):
             disagreements.append((i, version, data.hex(), got, want))
