@@ -1805,3 +1805,43 @@ def test_a_scan_dropped_before_its_first_item_gives_its_connection_back(tmp_path
         assert len(store._readers) == 1 and not store._readers[0].in_transaction
         busy = store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
         assert busy == 0  # no reader pins the WAL
+
+
+def test_checkpoint_with_a_reader_open_never_waits_and_is_redone_after_a_flush(
+    tmp_path: Path,
+) -> None:
+    """``checkpoint`` holds the store lock: a reader pinning the WAL must not make it wait.
+
+    The ``TRUNCATE`` checkpoint waits for readers through the connection's busy handler
+    (5 s); under the store's lock every point read and flush on another thread waits with
+    it (memory review, open question 12). It must return at once, partial, and be redone
+    after a later flush once the reader has gone, as the bulk release is (66737c16).
+    """
+    import time
+
+    rng = random.Random(23)
+    with StateStore.open(tmp_path) as store:
+        wal = Path(f"{store.path}-wal")
+        m = store.empty_map(INSTANT_STAKE)
+        for _ in range(200):
+            m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+        store.flush([m])
+        m = m.copy()
+        m[_cred(rng)] = CompactCoin(2)
+        store.flush([m])  # frames in the WAL, which the reader's snapshot will include
+        rows = store.anchor_map(INSTANT_STAKE).ordered_items()
+        first = next(rows)  # a scan's read transaction pins the WAL
+        m = m.copy()
+        m[_cred(rng)] = CompactCoin(3)
+        store.flush([m])  # frames after the reader's snapshot
+        t0 = time.perf_counter()
+        done = store.checkpoint()
+        waited = time.perf_counter() - t0
+        assert waited < 1.0, waited  # no busy wait under the store lock
+        assert done is False and wal.stat().st_size > 0  # partial: the reader pins the WAL
+        assert [first, *rows][-1] is not None  # the reader ends
+        m = m.copy()
+        m[_cred(rng)] = CompactCoin(4)
+        store.flush([m])
+        assert wal.stat().st_size == 0  # redone after the flush: the WAL is truncated
+        assert store.checkpoint() is True
