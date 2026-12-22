@@ -16,7 +16,27 @@ The node organizes its data into three distinct stores, each with a different jo
 
 ## Crash Recovery
 
-One of the acceptance criteria for this node is recovering from power loss without human intervention. The storage layer makes this possible. When the node restarts after a crash, it loads the most recent ledger snapshot, then replays only the blocks since that snapshot from the immutable and volatile stores. There's no need to resync the entire chain from the network — recovery takes seconds to minutes, not hours.
+One of the acceptance criteria for this node is recovering from power loss without human intervention. The node does it the way the Haskell node does, with three small files in the database folder:
+
+- **`protocolMagicId`** holds the network's number (`2` for preview). If the folder belongs to another network, or is not empty and has no such file, the node refuses to start instead of deleting someone else's data.
+- **`lock`** is held while the node runs, so two nodes (vibe-node or Haskell) can never write to the same database at once.
+- **`clean`** says "the last shutdown was orderly". The node deletes it as soon as the database is open and writes it back only when it stops on purpose (`SIGTERM`, Ctrl-C) or because of an ordinary error. A power cut, a `kill -9` or a sign of disk corruption leaves no `clean` file.
+
+When the node starts and `clean` is missing, it does not trust what is on disk: it checks every immutable chunk and every recent block before using them, cutting off anything damaged at the point where the damage starts. Then it loads the most recent ledger snapshot and replays only the blocks after it. There is no need to resync from the network; recovery takes minutes, not hours.
+
+```mermaid
+graph LR
+    STOP["Last stop"] --> Q{"clean file<br/>present?"}
+    Q -- "yes (orderly stop)" --> FAST["Check only the newest chunk"]
+    Q -- "no (power loss, kill -9, corruption)" --> FULL["Check every chunk and block"]
+    FAST --> RUN["Run; delete clean"]
+    FULL --> RUN
+    RUN --> END{"How does it stop?"}
+    END -- "SIGTERM, Ctrl-C, ordinary error" --> W["Write clean"]
+    END -- "power loss, kill -9, disk corruption" --> N["No clean"]
+```
+
+The full check is switched on now; the new ImmutableDB and VolatileDB implementations, which are being ported from Haskell, are what carry it out.
 
 ## How It Connects
 

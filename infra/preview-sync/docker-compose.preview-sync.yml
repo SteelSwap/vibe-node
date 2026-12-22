@@ -10,6 +10,11 @@
 #   docker compose -f docker-compose.preview-sync.yml logs -f vibe-node
 #
 # Results and error logs are written to the ./results/ bind mount.
+#
+# A vibe-preview-data volume created before M7.2.8 has no /data/protocolMagicId,
+# and the node refuses a non-empty database without it (as the Haskell node
+# does). infra/preview-deploy/run.sh up writes it once; run directly, do the
+# same first (docs/reference/preview-deployment.md, "Database marker").
 
 services:
   # ─── Genesis Config Fetch ───────────────────────────────────────
