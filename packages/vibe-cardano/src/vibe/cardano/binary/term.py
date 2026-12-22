@@ -16,17 +16,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING
 
 from vibe.cardano.binary.decoding import TokenType
-from vibe.cardano.binary.reader import TOKEN_TYPES
-
-if TYPE_CHECKING:
-    from vibe.cardano.binary.reader import CborReader
+from vibe.cardano.binary.reader import TOKEN_TYPES, CborReader
 
 __all__ = ["Term", "TermKind", "decode_term"]
 
 _MAX_INT = (1 << 63) - 1
+
+# The chunks of an indefinite string, read as cborg reads them.
+_plain_bytes = CborReader.decode_bytes
+_plain_string = CborReader.decode_string
 
 
 class TermKind(Enum):
@@ -100,7 +100,10 @@ def decode_term(r: CborReader, build: bool = True) -> Term | None:
     stack: list[list] = []
     T = TokenType
     types = TOKEN_TYPES
-    initial = r._initial
+    # Dispatch needs only the initial byte. A head cut short still fails at
+    # the token's start with "end of input": either ``read_token`` or the
+    # reader primitive the branch calls (``_initial``) reports it.
+    initial = r._peek_byte
     read = r.read_token
     while True:
         tt = types[initial()]
@@ -118,7 +121,7 @@ def decode_term(r: CborReader, build: bool = True) -> Term | None:
             tok = read()
             n = tok.argument
             if n > _MAX_INT:
-                r.fail("expected list len")
+                r._fail_at(tok.start, "expected list len")
             if n:
                 stack.append([TermKind.LIST, n, [], None])
                 continue
@@ -127,7 +130,7 @@ def decode_term(r: CborReader, build: bool = True) -> Term | None:
             tok = read()
             n = tok.argument
             if n > _MAX_INT:
-                r.fail("expected map len")
+                r._fail_at(tok.start, "expected map len")
             if n:
                 stack.append([TermKind.MAP, 2 * n, [], None])
                 continue
@@ -150,14 +153,18 @@ def decode_term(r: CborReader, build: bool = True) -> Term | None:
         elif tt is T.BYTES_INDEF:
             read()
             chunks = []
+            # cborg's chunks are plain definite strings at every version: the
+            # unbound ``CborReader`` method, not ``VersionedDecoder.decode_bytes``,
+            # which takes an indefinite string from version 12 (oracle:
+            # ``5f5f4101ffff`` fails at 1 with "expected bytes" at v12 too).
             while not r.decode_break_or():
-                chunks.append(r.decode_bytes())
+                chunks.append(_plain_bytes(r))
             term = Term(TermKind.BYTES_I, b"".join(chunks)) if build else None
         elif tt is T.STRING_INDEF:
             read()
             parts = []
             while not r.decode_break_or():
-                parts.append(r.decode_string())
+                parts.append(_plain_string(r))
             term = Term(TermKind.STRING_I, "".join(parts)) if build else None
         elif tt is T.BOOL:
             bv = read().value

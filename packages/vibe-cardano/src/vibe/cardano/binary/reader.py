@@ -42,10 +42,13 @@ What stays here, because it is cborg's rule rather than RFC 8949's:
   reader did (cbor2's own conversion quiets it); single and double precision
   use the token's value, which is bit-identical to ``struct``.
 
-cbor2 errors (``CBORDecodeError`` and its ``CBORDecodeEOF`` subclass, both
-with an ``offset`` attribute) become ``DecoderErrorDeserialiseFailure`` at
-that offset; every malformed input therefore still surfaces as a
-``DecoderError``.
+cbor2 errors (``CBORDecodeError`` and its ``CBORDecodeEOF`` subclass) become
+``DecoderErrorDeserialiseFailure`` with cborg's offset and message rather than
+cbor2's (``read_token``): every malformed input therefore still surfaces as a
+``DecoderError``, at the byte and with the words the Haskell node reports.
+Range and length failures (``expected word8``, ``non-canonical word``,
+``expected list len``) are reported at the failing token's start, as cborg
+does.
 
 cborg is a Hackage dependency of cardano-ledger-binary and is not vendored.
 The 11.2.4 build plan resolves it to cborg-0.2.10.0 (cardano-ledger-binary
@@ -67,7 +70,7 @@ from __future__ import annotations
 import struct
 from typing import NoReturn
 
-from cbor2 import CBORDecodeError, CBORToken, CBORTokenReader
+from cbor2 import CBORDecodeEOF, CBORDecodeError, CBORToken, CBORTokenReader
 
 from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure, TokenType
 
@@ -75,6 +78,10 @@ __all__ = ["CborReader", "TOKEN_TYPES"]
 
 _MAX_INT = (1 << 63) - 1
 _MAX_WORD = (1 << 64) - 1
+# Head length (initial byte plus argument) by additional information 0-27.
+_HEAD_LENGTH = (1,) * 24 + (2, 3, 5, 9)
+# Head length by initial byte; 1 for additional information 28-31.
+_HEAD_SIZE = tuple(_HEAD_LENGTH[ib & 0x1F] if ib & 0x1F <= 27 else 1 for ib in range(256))
 
 _PACK_HALF_BITS = struct.Struct(">H").pack
 _UNPACK_HALF = struct.Struct(">e").unpack
@@ -166,7 +173,24 @@ class CborReader:
         self.fail("end of input")
 
     def _initial(self) -> int:
-        """The initial byte of the next token, without consuming it."""
+        """The initial byte of the next token, without consuming it.
+
+        Fails with ``end of input`` at the token's start when the input ends
+        inside the token's head, before any type check, because cborg does:
+        the 11.2.4 ledger oracle answers ``decodeWord`` on ``3a00`` with
+        ``DeserialiseFailure 0 "end of input"``, not ``expected word``
+        (m7.1.1c fix; corpus row ``word-head-short-wrong-type``).
+        """
+        p = self._tr.position
+        if p >= self._end:
+            self._eof()
+        ib = self._data[p]
+        if p + _HEAD_SIZE[ib] > self._end:
+            self._eof()
+        return ib
+
+    def _peek_byte(self) -> int:
+        """The initial byte of the next token, needing only that byte (cborg ``peekTokenType``)."""
         p = self._tr.position
         if p >= self._end:
             self._eof()
@@ -175,17 +199,52 @@ class CborReader:
     def read_token(self) -> CBORToken:
         """Consume the next head (and a definite string's payload) as a ``CBORToken``.
 
-        A cbor2 error (malformed head, reserved additional information, input
-        ending early, invalid UTF-8) becomes ``DecoderErrorDeserialiseFailure``
-        at the offset cbor2 reports. Breaks are returned as tokens: whether a
-        break is allowed where it stands is the caller's rule.
+        A cbor2 error becomes ``DecoderErrorDeserialiseFailure`` with cborg's
+        offset and message, not cbor2's (cbor2 reports every failure at the
+        token's start, in its own words):
+
+        * input ending inside the head: ``end of input`` at the token's start;
+        * a definite byte or text string whose head is complete but whose
+          payload is cut short: ``end of input`` at the offset after the head,
+          where cborg's ``tryConsumeBytes`` (Read.hs:1853-1885) and
+          ``tryConsumeString`` stand when they ask for the payload;
+        * a definite string longer than ``maxBound :: Int``: ``expected bytes``
+          / ``expected string`` at the token's start;
+        * invalid UTF-8 in a definite text string: ``invalid UTF8`` at the
+          token's start (cborg ``decodeString``).
+
+        All four were confirmed against the 11.2.4 ledger oracle (m7.1.1c fix;
+        ``golden/primitive_decoders.oracle.jsonl``). Breaks are returned as
+        tokens: whether a break is allowed where it stands is the caller's rule.
         """
         try:
             return self._tr.read_token()
         except CBORDecodeError as e:
-            raise DecoderErrorDeserialiseFailure(
-                "", getattr(e, "offset", self._tr.position), str(e)
-            ) from e
+            # A failed read leaves the position at the token's start.
+            raise self._cborg_failure(self._tr.position, e) from e
+
+    def _cborg_failure(self, p: int, e: CBORDecodeError) -> DecoderErrorDeserialiseFailure:
+        """Map a cbor2 error on the token at ``p`` to cborg's ``DeserialiseFailure``."""
+        data = self._data
+        ib = data[p] if p < self._end else 0
+        major, ai = ib >> 5, ib & 0x1F
+        if (major == 2 or major == 3) and ai <= 27:
+            hl = _HEAD_LENGTH[ai]
+            if p + hl <= self._end:
+                # The head is complete: the length is too large, the payload is
+                # cut short, or (text only) the payload is not UTF-8.
+                n = int.from_bytes(data[p + 1 : p + hl], "big") if hl > 1 else ai
+                if n > _MAX_INT:
+                    return DecoderErrorDeserialiseFailure(
+                        "", p, "expected bytes" if major == 2 else "expected string"
+                    )
+                if isinstance(e, CBORDecodeEOF):
+                    return DecoderErrorDeserialiseFailure("", p + hl, "end of input")
+                if major == 3:
+                    return DecoderErrorDeserialiseFailure("", p, "invalid UTF8")
+        if isinstance(e, CBORDecodeEOF):
+            return DecoderErrorDeserialiseFailure("", p, "end of input")
+        return DecoderErrorDeserialiseFailure("", getattr(e, "offset", p), str(e))
 
     # ------------------------------------------------------------------
     # Position and peeking
@@ -205,7 +264,7 @@ class CborReader:
 
     def peek_token_type(self) -> TokenType:
         """Haskell: ``peekTokenType`` (Decoder.hs:1720-1721); cborg ``tokenTypeTable``."""
-        return TOKEN_TYPES[self._initial()]
+        return TOKEN_TYPES[self._peek_byte()]
 
     # ------------------------------------------------------------------
     # Unsigned and signed integers
@@ -218,9 +277,10 @@ class CborReader:
         return self.read_token().argument  # type: ignore[return-value]
 
     def _bounded_word(self, limit: int, what: str) -> int:
+        p = self._tr.position
         v = self.decode_word()
         if v > limit:
-            self.fail(f"expected {what}")
+            self._fail_at(p, f"expected {what}")
         return v
 
     def decode_word8(self) -> int:
@@ -245,7 +305,7 @@ class CborReader:
             self.fail("expected word")
         t = self.read_token()
         if not t.preferred:
-            self._fail_at(t.end, "non-canonical word")
+            self._fail_at(t.start, "non-canonical word")
         return t.argument  # type: ignore[return-value]
 
     def decode_neg_word(self) -> int:
@@ -263,15 +323,16 @@ class CborReader:
         if ib <= 0x1B or 0x20 <= ib <= 0x3B:
             t = self.read_token()
             if t.argument > _MAX_INT:  # type: ignore[operator]
-                self._fail_at(t.end, "expected int")
+                self._fail_at(t.start, "expected int")
             return t.value
         self.fail("expected int")
 
     def _bounded_int(self, bits: int, what: str) -> int:
+        p = self._tr.position
         v = self.decode_int()
         lim = 1 << (bits - 1)
         if not -lim <= v < lim:
-            self.fail(f"expected {what}")
+            self._fail_at(p, f"expected {what}")
         return v
 
     def decode_int8(self) -> int:
@@ -306,10 +367,20 @@ class CborReader:
         if ib <= 0x1B or 0x20 <= ib <= 0x3B:
             return self.read_token().value
         if ib == 0xC2 or ib == 0xC3:
+            p = self._tr.position
             self.read_token()
             if not 0x40 <= self._initial() <= 0x5B:
-                self.fail("expected integer")
-            n = int.from_bytes(self.read_token().value, "big")
+                # cborg matches the tag and its byte string as one token, so a
+                # wrong token after the tag fails at the tag (oracle: ``c2f6``
+                # fails at 0), and so does a length beyond ``maxBound :: Int``.
+                self._fail_at(p, "expected integer")
+            try:
+                payload = self.read_token().value
+            except DecoderErrorDeserialiseFailure as e:
+                if e.message == "expected bytes":
+                    self._fail_at(p, "expected integer")
+                raise
+            n = int.from_bytes(payload, "big")
             return n if ib == 0xC2 else -1 - n
         self.fail("expected integer")
 
@@ -359,9 +430,7 @@ class CborReader:
         if 0xE0 <= ib <= 0xF7:
             return self.read_token().argument  # type: ignore[return-value]
         if ib == 0xF8:
-            p = self._tr.position
-            if p + 2 > self._end:
-                self._eof()
+            p = self._tr.position  # ``_initial`` checked that both bytes are there
             nn = self._data[p + 1]
             if nn < 32:
                 self._tr.position = p + 2
@@ -414,7 +483,7 @@ class CborReader:
         t = self.read_token()
         n = t.argument
         if n > _MAX_INT:  # type: ignore[operator]
-            self._fail_at(t.end, f"expected {what}")
+            self._fail_at(t.start, f"expected {what}")
         return n  # type: ignore[return-value]
 
     def decode_list_len(self) -> int:
