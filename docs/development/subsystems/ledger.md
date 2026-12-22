@@ -359,7 +359,8 @@ store.
   dropped bytes are never read again: the reader only moves forward, and the one
   backward read, `with_slice`, wraps an undecoded term (gov state, reward update,
   stashed AVVM addresses) inside which no store load, and so no drop, runs
-  (`test_input_pages_are_released_behind_the_decoder` asserts it at every drop). A
+  (`test_input_pages_are_released_behind_the_decoder` asserts it at every drop, and that
+  no drop during the decode ends past the offset the decoder reported). A
   re-read would still be correct, only slower: the file is read-only. A no-op where
   `posix_fadvise` does not exist (macOS). `binary/` is untouched: the offset is read
   through the reader's existing `offset()`.
@@ -577,11 +578,15 @@ before, so it is cached and charged to another cgroup. The snapshot's residency 
 | Time, cold | 14.5 → 14.9 s | 29.6 → 29.6 s | 60.5 → 60.9 s |
 | Minor page faults, cold | 8,550 → 8,410 | 12,243 → 12,009 | 19,262 → 19,026 |
 
-* *Cold, the case a restart from a snapshot is:* the peak falls by the snapshot's size
-  less 8 MiB, and after the load nothing of it stays charged (262 / 484 / 925 → 42 /
-  43 / 53 MiB). What is left of the cache peak is the staging file's own written pages
-  (118 / 241 / 495 MiB: the cache peak less the snapshot's 9), which a chunk commit drops
-  only once they are written back.
+* *Cold, the case a restart from a snapshot is:* the snapshot's own residency falls from
+  its whole size to 9 MiB, and after the load nothing of it stays charged (262 / 484 /
+  925 → 42 / 43 / 53 MiB). The peak `memory.current` falls by 112 / 229 / 444 MiB,
+  about half the snapshot's size, not all of it: the two peaks are at different times.
+  Nothing dropped, the peak comes at the end of the load, when the whole snapshot is
+  cached; with the drop it is the staging file's own written pages (118 / 241 / 495
+  MiB: the cache peak less the snapshot's 9), which a chunk commit drops only once they
+  are written back. A review re-measure (kernel `memory.peak`, cold) agrees: 283 → 172
+  MiB at 1.3 M, 518 → 295 MiB at 2.6 M.
 * *One call is not enough* (verified, not assumed): `fadvise` alone and `madvise` alone
   leave the cgroup's `file` and `memory.current` where they were; `madvise` alone only
   moves `RssFile`.

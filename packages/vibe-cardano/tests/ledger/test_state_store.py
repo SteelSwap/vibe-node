@@ -985,19 +985,37 @@ def _big_devnet_state(n: int) -> bytes:
 
 
 def _spy_releases(monkeypatch: pytest.MonkeyPatch) -> tuple[list[tuple[int, int]], list[int]]:
-    """Record every dropped range; each drop asserts no ``with_slice`` is open before it.
+    """Record every dropped range; each drop asserts it is behind the decoder.
 
-    A ``with_slice`` re-reads ``[start, offset)`` when its term ends: if one were open
-    across a drop, the range dropped would be read again.
+    A drop during the decode ends at or before the offset the decoder reported (never
+    ahead of it: those pages are still to be read). A ``with_slice`` re-reads
+    ``[start, offset)`` when its term ends: if one were open across a drop, the range
+    dropped would be read again.
     """
     ranges: list[tuple[int, int]] = []
     open_slices: list[int] = []
+    reported: list[int] = []  # the decoder's offsets handed to ``advance``
+    finishing: list[bool] = []
     real_drop, real_slice = InputRelease._drop_pages, VersionedDecoder.with_slice
+    real_advance, real_finish = InputRelease.advance, InputRelease.finish
 
     def drop(self: InputRelease, start: int, end: int) -> None:
         assert all(s >= end for s in open_slices), (open_slices, start, end)
+        if not finishing:
+            assert reported and end <= reported[-1], (reported[-1:], start, end)
         ranges.append((start, end))
         real_drop(self, start, end)
+
+    def advance(self: InputRelease, offset: int) -> None:
+        reported.append(offset)
+        real_advance(self, offset)
+
+    def finish(self: InputRelease) -> None:
+        finishing.append(True)
+        try:
+            real_finish(self)
+        finally:
+            finishing.pop()
 
     def with_slice(self: VersionedDecoder, f: Any) -> Any:
         open_slices.append(self.offset())
@@ -1007,6 +1025,8 @@ def _spy_releases(monkeypatch: pytest.MonkeyPatch) -> tuple[list[tuple[int, int]
             open_slices.pop()
 
     monkeypatch.setattr(InputRelease, "_drop_pages", drop)
+    monkeypatch.setattr(InputRelease, "advance", advance)
+    monkeypatch.setattr(InputRelease, "finish", finish)
     monkeypatch.setattr(VersionedDecoder, "with_slice", with_slice)
     return ranges, open_slices
 
