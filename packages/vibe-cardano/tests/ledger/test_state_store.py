@@ -18,6 +18,7 @@ import random
 import subprocess
 import sys
 import textwrap
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -557,6 +558,140 @@ def test_kill_during_flushes_leaves_a_flushed_version(tmp_path: Path) -> None:
     _crash_and_reopen(tmp_path, "kill")
 
 
+# SIGKILL at a chosen statement of a flush or a snapshot load. The child flushes v0..v2,
+# then arms the kill and runs v3 (a flush, or a load in one transaction). ``_db`` is
+# wrapped so the kill lands right after the named statement (before the WAL checkpoint),
+# or after 100 rows of a batched insert. The expected label after reopening is the last version that must
+# have survived.
+_POINT_CHILD = textwrap.dedent(
+    """
+    import hashlib, os, random, signal, sys
+    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.eras.conway.state import ConwayAccounts, ConwayAccountState
+    from vibe.cardano.ledger.state_store import StateStore
+    from vibe.cardano.ledger.state_store.rows import ACCOUNTS, cred_key
+    from vibe.cardano.ledger.eras.conway.state.account import enc_conway_accounts
+
+    path, point = sys.argv[1], sys.argv[2]
+    rng = random.Random(78)
+    store = StateStore(path)
+    armed = False
+
+    def die():
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    class Cur:
+        def __init__(self, c):
+            self._c = c
+
+        def executemany(self, sql, rows):
+            if armed and point == "mid_rows" and sql.startswith("INSERT OR REPLACE"):
+                def gen():
+                    for i, r in enumerate(rows):
+                        if i == 100:
+                            die()
+                        yield r
+                return self._c.executemany(sql, gen())
+            return self._c.executemany(sql, rows)
+
+        def __getattr__(self, a):
+            return getattr(self._c, a)
+
+    class Db:
+        def __init__(self, db):
+            self._db = db
+
+        def execute(self, sql, *args):
+            if armed and point == "at_checkpoint" and sql.startswith("PRAGMA wal_checkpoint"):
+                die()  # the load is committed, in the WAL only
+            r = self._db.execute(sql, *args)
+            if armed and (
+                (point == "after_delete" and sql.startswith("DELETE FROM conway_accounts"))
+                or (point == "after_label" and "('label'" in sql)
+                or (point == "after_commit" and sql == "COMMIT")
+            ):
+                die()
+            return r
+
+        def cursor(self):
+            return Cur(self._db.cursor())
+
+        def __getattr__(self, a):
+            return getattr(self._db, a)
+
+    store._db = Db(store._db)
+
+    def digest(a):
+        e = Enc(9)
+        enc_conway_accounts(e, a)
+        return hashlib.sha256(e.result()).hexdigest()
+
+    def entries():
+        return {
+            KeyHashObj(KeyHash(rng.randbytes(28))): ConwayAccountState(
+                CompactCoin(rng.randrange(2**64)), CompactCoin(7), None, None
+            )
+            for _ in range(500)
+        }
+
+    accounts = ConwayAccounts(store.empty_map(ACCOUNTS))
+    for i in range(4):
+        label = f"v{i}"
+        if i == 3 and point in ("load", "at_checkpoint"):
+            new = dict(sorted(entries().items(), key=lambda kv: cred_key(kv[0])))
+            print(label, digest(ConwayAccounts(new)), flush=True)
+            armed = True
+            with store.loading(fresh=True):
+                store.load_map(ACCOUNTS, ((cred_key(c), s) for c, s in new.items()))
+                store.set_label(label.encode())
+                die() if point == "load" else None
+            break
+        accounts = (
+            ConwayAccounts(store.empty_map(ACCOUNTS)) if i == 3 else accounts
+        ).with_delta(entries())
+        print(label, digest(accounts), flush=True)
+        armed = i == 3
+        store.flush([accounts.ca_states], label=label.encode())
+    """
+)
+
+
+@pytest.mark.parametrize(
+    ("point", "survivor"),
+    [
+        ("after_delete", "v2"),  # a fresh map's first flush emptied the table, uncommitted
+        ("mid_rows", "v2"),  # 100 rows of the batched insert written, uncommitted
+        ("after_label", "v2"),  # every row and the new label written, uncommitted
+        ("after_commit", "v3"),  # committed: durable before ``flush`` returns
+        ("load", "v2"),  # a snapshot load, killed inside its transaction
+        ("at_checkpoint", "v3"),  # a committed load, killed before the WAL is folded back
+    ],
+)
+def test_sigkill_at_each_point_leaves_one_flushed_version(
+    tmp_path: Path, point: str, survivor: str
+) -> None:
+    db = tmp_path / "s.sqlite"
+    res = subprocess.run(
+        [sys.executable, "-c", _POINT_CHILD, str(db), point],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONHASHSEED": "0"},
+        check=False,
+    )
+    assert res.returncode == -9, res.stderr
+    digests = dict(line.split() for line in res.stdout.splitlines())
+    assert set(digests) == {"v0", "v1", "v2", "v3"}
+    with StateStore(db) as store:
+        assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert store.label == survivor.encode()
+        e = Enc(9)
+        enc_conway_accounts(e, ConwayAccounts(store.anchor_map(ACCOUNTS)))
+        assert hashlib.sha256(e.result()).hexdigest() == digests[survivor]
+
+
 # -- versions ------------------------------------------------------------------------------
 
 
@@ -683,3 +818,190 @@ def test_flush_drops_the_flushed_history(tmp_path: Path) -> None:
         store.flush([versions[5]])
         assert len(lin.hist) == 5
         assert len(versions[-1]) == 10 and len(versions[5]) == 5
+
+
+# -- threads: a flush on one thread, reads of held versions on another -----------------------
+
+
+def test_point_read_racing_a_flush_never_sees_a_newer_version(tmp_path: Path) -> None:
+    """Thread B reads x at version n; thread A flushes f, a descendant that changed x.
+
+    B's diff lookup finds nothing (x is unchanged since the anchor), so B reads the
+    anchor. A must not move the anchor to f in between, or B returns f's value for n.
+    """
+    from vibe.cardano.ledger.state_store.changelog import Lineage
+
+    x = KeyHashObj(KeyHash(b"\x01" * 28))
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(INSTANT_STAKE)
+        m[x] = CompactCoin(1)
+        store.flush([m])
+        n = store.anchor_map(INSTANT_STAKE).copy()
+        f = n.copy()
+        f[x] = CompactCoin(2)
+        looked, flushed = threading.Event(), threading.Event()
+        orig = Lineage.lookup
+
+        def lookup(self: Lineage, node: Any, kb: bytes) -> Any:
+            v = orig(self, node, kb)
+            if threading.current_thread().name == "reader":
+                looked.set()
+                flushed.wait(0.5)  # the flush gets its chance here
+            return v
+
+        got: list[Any] = []
+
+        def reader() -> None:
+            try:
+                got.append(n.get(x))
+            except StaleVersionError as e:
+                got.append(e)
+
+        def flusher() -> None:
+            looked.wait()
+            store.flush([f])
+            flushed.set()
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(Lineage, "lookup", lookup)
+            ts = [threading.Thread(target=reader, name="reader"), threading.Thread(target=flusher)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        assert got == [CompactCoin(1)]
+        assert store.anchor_map(INSTANT_STAKE)[x] == CompactCoin(2)
+
+
+def test_drep_scan_racing_a_flush_does_not_yield_newer_delegators(tmp_path: Path) -> None:
+    """A lazy scan of the DReps of version n, with a flush of a descendant in between.
+
+    The DRepState of a row read after the flush holds a view of its delegator rows; if
+    the flush rewrote them, that view is a newer version's set, so the scan must raise.
+    """
+    k1, k2, x = (KeyHashObj(KeyHash(bytes([i]) * 28)) for i in (1, 2, 9))
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(DREPS)
+        for k in (k1, k2):
+            m[k] = DRepState(
+                10, None, CompactCoin(1), store.empty_set(DREP_DELEGATORS, cred_key(k))
+            )
+        store.flush([m])
+        n = store.anchor_map(DREPS).copy()
+        f = n.copy()
+        d2 = f[k2]
+        f[k2] = dataclasses.replace(d2, drep_delegs=d2.drep_delegs.with_delta({x: True}))
+        g = n.copy()  # a version whose DRep 1 is untouched by the flush below
+        it = iter(n.items())
+        first_key, first = next(it)
+        store.flush([f])
+        with pytest.raises(StaleVersionError, match="rewritten by a flush"):
+            next(it)
+        assert first_key == k1 and list(first.drep_delegs) == []  # k1's rows were not touched
+        with pytest.raises(StaleVersionError):
+            list(g.items())  # n's siblings are below the new anchor anyway
+
+
+def test_reads_of_held_versions_on_another_thread_agree_with_the_reference(
+    tmp_path: Path,
+) -> None:
+    """A writer thread applies blocks and flushes k back; a reader thread reads held versions.
+
+    Every read the reader gets back is the value that version had (or a
+    ``StaleVersionError`` once the version falls below the anchor), never another one's.
+    """
+    rng = random.Random(31)
+    creds = [_cred(rng) for _ in range(40)]
+    k = 4
+    old_interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        with StateStore.open(tmp_path) as store:
+            versions: list[tuple[Any, dict[Any, Any]]] = [(store.empty_map(INSTANT_STAKE), {})]
+            stop = threading.Event()
+            bad: list[str] = []
+            reads = [0]
+
+            def reader() -> None:
+                r = random.Random(32)
+                while not stop.is_set():
+                    sm, ref = versions[r.randrange(len(versions))]
+                    c = r.choice(creds)
+                    try:
+                        got = sm.get(c)
+                    except StaleVersionError:
+                        continue
+                    reads[0] += 1
+                    if got != ref.get(c):
+                        bad.append(f"{c}: {got} != {ref.get(c)}")
+
+            t = threading.Thread(target=reader)
+            t.start()
+            try:
+                for _ in range(400):
+                    sm, ref = versions[-1]
+                    delta = {
+                        rng.choice(creds): (
+                            None if rng.random() < 0.3 else CompactCoin(rng.randrange(1, 10**6))
+                        )
+                        for _ in range(5)
+                    }
+                    nm = sm.copy()
+                    nm.apply_delta(delta)
+                    nref = {**ref, **delta}
+                    nref = {c: v for c, v in nref.items() if v is not None}
+                    versions = [*versions[-(k + 2) :], (nm, nref)]
+                    if len(versions) > k + 1:
+                        store.flush([versions[-1 - k][0]])
+            finally:
+                stop.set()
+                t.join()
+            assert reads[0] > 0
+            assert not bad, bad[:5]
+    finally:
+        sys.setswitchinterval(old_interval)
+
+
+@_needs_devnet
+def test_flush_refuses_a_large_map_held_in_memory(tmp_path: Path) -> None:
+    """An in-memory accounts map (say, from an era translation) would not be written."""
+    w = _start(tmp_path)
+    try:
+        flush_ledger_state(w.store, w.sys[0], b"loaded")
+        acc, ist, ps, vs = _parts(w.sys[0])
+        plain = ConwayAccounts(InMemoryStateMap(cred_ord, dict(acc.ca_states.items())))
+        with pytest.raises(TypeError, match="InMemoryStateMap is not in the store"):
+            flush_ledger_state(w.store, _with_parts(w.sys[0], plain, ist, ps, vs), b"next")
+        assert w.store.label == b"loaded"
+    finally:
+        w.store.close()
+
+
+def test_fresh_drep_map_flush_retires_every_delegator_view(tmp_path: Path) -> None:
+    """A DRep map built from empty replaces every DRep's rows; older views of them go stale."""
+    rng = random.Random(15)
+    c, x = _cred(rng), _cred(rng)
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(DREPS)
+        s = store.empty_set(DREP_DELEGATORS, cred_key(c)).with_delta({x: True})
+        m[c] = DRepState(10, None, CompactCoin(1), s)
+        store.flush([m])
+        held = store.anchor_map(DREPS)[c]
+        assert list(held.drep_delegs) == [x]
+        store.flush([store.empty_map(DREPS)])  # e.g. an era translation's new map
+        with pytest.raises(StaleVersionError):
+            list(held.drep_delegs)
+
+
+def test_a_scan_dropped_before_its_first_item_gives_its_connection_back(tmp_path: Path) -> None:
+    """``zip`` over an empty map and a store map opens the store scan and never advances it."""
+    rng = random.Random(17)
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(1)
+        store.flush([m])
+        a = store.anchor_map(INSTANT_STAKE)
+        assert list(zip({}.items(), a.items(), strict=False)) == []
+        assert len(store._readers) == 1 and not store._readers[0].in_transaction
+        busy = store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        assert busy == 0  # no reader pins the WAL

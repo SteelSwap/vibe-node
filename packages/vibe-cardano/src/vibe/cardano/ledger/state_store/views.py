@@ -62,9 +62,11 @@ class SqliteStateMap[K, V](StateMap[K, V]):
 
     def _read(self, kb: bytes) -> Any:
         n = self._node
-        v = n.lineage.lookup(n, kb)
-        if v is MISSING:
-            v = n.lineage.store.read_value(self._table, kb)
+        store = n.lineage.store
+        with store._lock:  # the diff lookup and the anchor read see the same anchor
+            v = n.lineage.lookup(n, kb)
+            if v is MISSING:
+                v = store.read_value(self._table, kb)
         return v
 
     def __getitem__(self, k: K) -> V:
@@ -129,23 +131,31 @@ class SqliteStateMap[K, V](StateMap[K, V]):
     def __setitem__(self, k: K, v: V) -> None:
         if v is None:
             raise TypeError("a StateMap value cannot be None (None deletes in apply_delta)")
-        self._put(self._writable(), self._table.key_blob(k), v)
+        kb = self._table.key_blob(k)
+        with self._node.lineage.store._lock:
+            self._put(self._writable(), kb, v)
 
     def __delitem__(self, k: K) -> None:
-        if k not in self:
-            raise KeyError(k)
-        self._put(self._writable(), self._table.key_blob(k), DELETED)
+        try:
+            kb = self._table.key_blob(k)
+        except AttributeError, TypeError:
+            raise KeyError(k) from None
+        with self._node.lineage.store._lock:
+            if self._read(kb) is DELETED:
+                raise KeyError(k)
+            self._put(self._writable(), kb, DELETED)
 
     def apply_delta(self, delta: Mapping[K, V | None]) -> None:
-        n = self._writable()
-        lin = n.lineage
         key_blob = self._table.key_blob
         items = [(key_blob(k), DELETED if v is None else v) for k, v in delta.items()]
-        olds = lin.lookup_many(n, [kb for kb, _v in items])
-        unknown = [kb for (kb, _v), o in zip(items, olds, strict=True) if o is MISSING]
-        on_disk = lin.store.existing_keys(self._table, unknown) if unknown else set()
-        for (kb, v), o in zip(items, olds, strict=True):
-            lin.write(n, kb, v, (kb in on_disk) if o is MISSING else (o is not DELETED))
+        with self._node.lineage.store._lock:
+            n = self._writable()
+            lin = n.lineage
+            olds = lin.lookup_many(n, [kb for kb, _v in items])
+            unknown = [kb for (kb, _v), o in zip(items, olds, strict=True) if o is MISSING]
+            on_disk = lin.store.existing_keys(self._table, unknown) if unknown else set()
+            for (kb, v), o in zip(items, olds, strict=True):
+                lin.write(n, kb, v, (kb in on_disk) if o is MISSING else (o is not DELETED))
 
     def copy(self) -> SqliteStateMap[K, V]:
         n = self._node
@@ -185,9 +195,10 @@ class SqliteStateSet[A](StateSet[A]):
         return self._node.lineage.owner
 
     def _has(self, n: Node, mb: bytes) -> bool:
-        v = n.lineage.lookup(n, mb)
-        if v is MISSING:
-            return n.lineage.store.has_member(self._table, n.lineage.owner, mb)
+        with n.lineage.store._lock:  # the diff lookup and the anchor read see the same anchor
+            v = n.lineage.lookup(n, mb)
+            if v is MISSING:
+                return n.lineage.store.has_member(self._table, n.lineage.owner, mb)
         return v is not DELETED
 
     def __contains__(self, x: object) -> bool:
@@ -212,14 +223,17 @@ class SqliteStateSet[A](StateSet[A]):
     def with_delta(self, delta: Mapping[A, bool]) -> SqliteStateSet[A]:
         n = self._node
         lin = n.lineage
-        c = lin.child(n)
         member_blob = self._table.member_blob
         items = [(member_blob(x), True if present else DELETED) for x, present in delta.items()]
-        olds = lin.lookup_many(c, [mb for mb, _v in items])
-        unknown = [mb for (mb, _v), o in zip(items, olds, strict=True) if o is MISSING]
-        on_disk = lin.store.existing_members(self._table, lin.owner, unknown) if unknown else set()
-        for (mb, v), o in zip(items, olds, strict=True):
-            lin.write(c, mb, v, (mb in on_disk) if o is MISSING else (o is not DELETED))
+        with lin.store._lock:
+            c = lin.child(n)
+            olds = lin.lookup_many(c, [mb for mb, _v in items])
+            unknown = [mb for (mb, _v), o in zip(items, olds, strict=True) if o is MISSING]
+            on_disk = (
+                lin.store.existing_members(self._table, lin.owner, unknown) if unknown else set()
+            )
+            for (mb, v), o in zip(items, olds, strict=True):
+                lin.write(c, mb, v, (mb in on_disk) if o is MISSING else (o is not DELETED))
         return SqliteStateSet(c, self._table)
 
     def __repr__(self) -> str:

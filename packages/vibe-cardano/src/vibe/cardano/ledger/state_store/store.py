@@ -20,9 +20,13 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   snapshot written after it.
 * **Loading.** A ``NewEpochState`` decoded with a store streams the big maps into it
   (``load_map``/``load_set``) inside one transaction; no full map is built in memory.
-* **Reads.** Point reads go to the writer connection under the store lock. Scans
-  (``scan``) run on their own read connection in a read transaction, so a scan sees one
-  snapshot even if a flush commits meanwhile (WAL readers do not block the writer).
+* **Reads.** A point read looks up the diffs and reads the writer connection under one
+  hold of the store lock, so a flush on another thread cannot move the anchor between
+  the two. Scans (``scan``) run on their own read connection in a read transaction, so
+  a scan sees one snapshot even if a flush commits meanwhile (WAL readers do not block
+  the writer). A scan of the DReps checks, row by row, that the delegator rows its
+  ``DRepState`` views will read were not rewritten since the scan began; if they were,
+  it raises ``StaleVersionError`` instead of yielding a newer version's set.
 
 One file per state directory (``FILE_NAME``); the store is a value passed around, not a
 global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s
@@ -39,11 +43,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from vibe.cardano.ledger.state_store.changelog import DELETED, Lineage, Node
+from vibe.cardano.ledger.state_store.changelog import DELETED, Lineage, Node, StaleVersionError
 from vibe.cardano.ledger.state_store.rows import MAP_TABLES, SET_TABLES, MapTable, SetTable
 from vibe.cardano.ledger.state_store.views import SqliteStateMap, SqliteStateSet
 
-__all__ = ["FILE_NAME", "SCHEMA_VERSION", "StateStore"]
+__all__ = ["FILE_NAME", "SCHEMA_VERSION", "ReaderLease", "StateStore"]
 
 FILE_NAME = "ledger-state-maps.sqlite"
 SCHEMA_VERSION = 1
@@ -104,8 +108,9 @@ class StateStore:
     # -- bookkeeping used by the changelog -----------------------------------------------
 
     def next_serial(self) -> int:
-        self._serial += 1
-        return self._serial
+        with self._lock:
+            self._serial += 1
+            return self._serial
 
     def stamp(self, name: str, owner: bytes) -> tuple[int, int]:
         """(reload epoch, flush generation) of a table or of one owner's rows."""
@@ -233,6 +238,7 @@ class StateStore:
             over = sorted(lin.cumulative(n).items())
             if lin.fresh:
                 return _merge(iter(()), over, None, self, None)
+            pin = self._pin(table)
             db = self._reader()
             try:
                 db.execute("BEGIN")
@@ -250,7 +256,15 @@ class StateStore:
             except BaseException:
                 self._release(db)
                 raise
-        return _merge(_rows(first, cur), over, convert, self, db)
+        return _merge(_rows(first, cur), over, convert, self, ReaderLease(self, db), pin)
+
+    def _pin(self, table: MapTable | SetTable) -> tuple[int, str, dict[bytes, int]] | None:
+        """For a table whose rows hold views of a nested set: the generations they had."""
+        nested = getattr(table, "nested", None)
+        if nested is None:
+            return None
+        name = nested.name
+        return (self._epoch, name, {o: g for (t, o), g in self._gens.items() if t == name})
 
     def _release(self, db: sqlite3.Connection) -> None:
         try:
@@ -402,6 +416,9 @@ class StateStore:
         if lin.fresh:
             db.execute(f"DELETE FROM {table.name}")
             if nested is not None:
+                # every owner's rows go: views of them (held in older values) go stale
+                for o in self._disk_owners(nested):
+                    done.append((None, None, nested.name, o, True, ()))
                 db.execute(f"DELETE FROM {nested.name}")
                 self._owners.pop(nested.name, None)
         dels = [(kb,) for kb, v in cum.items() if v is DELETED]
@@ -500,6 +517,30 @@ class StateStore:
         return f"StateStore({self._path.name})"
 
 
+class ReaderLease:
+    """A scan's read connection, given back to the pool exactly once.
+
+    A generator's ``finally`` never runs if the generator is dropped before its first
+    ``next`` (``zip`` over an empty map and a store map does that), which would leave
+    the connection in its read transaction, pinning the WAL, until the garbage
+    collector closed it. The lease also gives it back when it is collected.
+    """
+
+    __slots__ = ("_db", "_store")
+
+    def __init__(self, store: StateStore, db: sqlite3.Connection) -> None:
+        self._store = store
+        self._db: sqlite3.Connection | None = db
+
+    def release(self) -> None:
+        db, self._db = self._db, None
+        if db is not None:
+            self._store._release(db)
+
+    def __del__(self) -> None:
+        self.release()
+
+
 def _rows(first: list[Any], cur: sqlite3.Cursor) -> Iterator[Any]:
     batch = first
     while batch:
@@ -512,9 +553,16 @@ def _merge(
     over: list[tuple[bytes, Any]],
     table: MapTable | None,
     store: StateStore,
-    db: sqlite3.Connection | None,
+    lease: ReaderLease | None,
+    pin: tuple[int, str, dict[bytes, int]] | None = None,
 ) -> Iterator[tuple[bytes, Any]]:
-    """Anchor rows (ascending key) merged with the cumulative diff (ascending key)."""
+    """Anchor rows (ascending key) merged with the cumulative diff (ascending key).
+
+    ``pin`` (a table with nested sets, ``StateStore._pin``): a row's value holds a view
+    of its owner's nested rows as they are when the value is built. Built after a flush
+    that rewrote them, that view would show a newer version than the scan's, so the
+    scan raises ``StaleVersionError`` instead (V1 ``RewindReadFwdError``).
+    """
     try:
         from_row = None if table is None else table.from_row
         i = 0
@@ -523,7 +571,21 @@ def _merge(
         while row is not None or i < n_over:
             if row is not None and (i >= n_over or row[0] < over[i][0]):
                 kb = row[0]
-                yield kb, (True if from_row is None else from_row(store, kb, row[1:]))
+                if from_row is None:
+                    v: Any = True
+                elif pin is None:
+                    v = from_row(store, kb, row[1:])
+                else:
+                    with store._lock:
+                        epoch, name, gens = pin
+                        if store._epoch != epoch or store._gens.get((name, kb), 0) != gens.get(
+                            kb, 0
+                        ):
+                            raise StaleVersionError(
+                                f"{name}: rewritten by a flush while the scan ran"
+                            )
+                        v = from_row(store, kb, row[1:])
+                yield kb, v
                 row = next(rows, None)
                 continue
             kb, v = over[i]
@@ -533,5 +595,5 @@ def _merge(
             if v is not DELETED:
                 yield kb, v
     finally:
-        if db is not None:
-            store._release(db)
+        if lease is not None:
+            lease.release()

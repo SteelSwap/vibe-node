@@ -27,7 +27,7 @@ from vibe.cardano.ledger.state_store.rows import (
     key_cred,
     to_u64,
 )
-from vibe.cardano.ledger.state_store.store import StateStore
+from vibe.cardano.ledger.state_store.store import ReaderLease, StateStore
 from vibe.cardano.ledger.state_store.views import SqliteStateMap
 
 __all__ = ["active_stake", "flush_ledger_state", "ledger_state_store_parts"]
@@ -37,8 +37,8 @@ _U64 = 1 << 64
 
 def ledger_state_store_parts(
     nes: Any,
-) -> tuple[list[SqliteStateMap[Any, Any]], dict[SetTable, dict[bytes, Set[Any]]]]:
-    """The store-backed maps of ``nes`` and its pools' delegator sets (by pool id)."""
+) -> tuple[list[StateMap[Any, Any]], dict[SetTable, dict[bytes, Set[Any]]]]:
+    """The large maps of ``nes`` (the ``StateMap`` fields) and its pools' delegator sets (by pool id)."""
     ls = nes.nes_es.es_l_state
     cs = ls.ls_cert_state
     maps: list[StateMap[Any, Any]] = []
@@ -56,18 +56,25 @@ def ledger_state_store_parts(
     if vs is not None:
         maps.append(vs.vs_dreps)
     pools = {bytes(k): v.sps_delegators for k, v in cs.pstate.ps_stake_pools.items()}
-    return [m for m in maps if isinstance(m, SqliteStateMap)], {POOL_DELEGATORS: pools}
+    return maps, {POOL_DELEGATORS: pools}
 
 
 def flush_ledger_state(store: StateStore, nes: Any, label: bytes) -> None:
     """Make ``nes`` the store's anchor: one atomic, durable flush tagged ``label``.
 
-    Every store-backed map of ``nes`` must belong to ``store``. Pools absent from
-    ``nes`` lose their delegator rows. Afterwards versions older than ``nes`` (and
-    forks below it) raise ``StaleVersionError``.
+    Every large map of ``nes`` must be a view of ``store``: an in-memory one (say, built
+    by an era translation) would not be written, and the store would carry ``label``
+    over rows of an older version, so it raises ``TypeError`` (as does a view of another
+    store). A delegator set may be any ``Set`` (rewritten in full). Pools absent from
+    ``nes`` lose their delegator rows. Afterwards versions older than ``nes`` (and forks
+    below it) raise ``StaleVersionError``.
     """
     maps, sets = ledger_state_store_parts(nes)
-    store.flush(maps, sets, label=label)
+    views = [m for m in maps if isinstance(m, SqliteStateMap)]
+    if len(views) != len(maps):
+        bad = next(m for m in maps if not isinstance(m, SqliteStateMap))
+        raise TypeError(f"flush_ledger_state: a {type(bad).__name__} is not in the store")
+    store.flush(views, sets, label=label)
 
 
 def active_stake(accounts: Any, stake: Any) -> Iterator[tuple[Any, int, bytes]] | None:
@@ -120,7 +127,7 @@ def _active_stake(store: StateStore, an: Node, sn: Node) -> Iterator[tuple[Any, 
             pool = bytes(a.stake_pool_delegation)
             over.append((kb, total, pools.setdefault(pool, pool)))
         if alin.fresh:
-            return _merge_stake(iter(()), over, dirty, pools, store, None)
+            return _merge_stake(iter(()), over, dirty, pools, None)
         db = store._reader()
         try:
             db.execute("BEGIN")
@@ -139,7 +146,7 @@ def _active_stake(store: StateStore, an: Node, sn: Node) -> Iterator[tuple[Any, 
         except BaseException:
             store._release(db)
             raise
-    return _merge_stake(_batches(first, cur), over, dirty, pools, store, db)
+    return _merge_stake(_batches(first, cur), over, dirty, pools, ReaderLease(store, db))
 
 
 def _batches(first: list[Any], cur: Any) -> Iterator[Any]:
@@ -154,8 +161,7 @@ def _merge_stake(
     over: list[tuple[bytes, int, bytes]],
     dirty: set[bytes],
     pools: dict[bytes, bytes],
-    store: StateStore,
-    db: Any,
+    lease: ReaderLease | None,
 ) -> Iterator[tuple[Any, int, bytes]]:
     try:
         i, n_over = 0, len(over)
@@ -179,5 +185,5 @@ def _merge_stake(
             yield key_cred(okb), total, opool
             i += 1
     finally:
-        if db is not None:
-            store._release(db)
+        if lease is not None:
+            lease.release()

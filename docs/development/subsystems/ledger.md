@@ -345,16 +345,43 @@ per commit is negligible. With `NORMAL`, power loss could undo a committed flush
 the store would then disagree with a LedgerDB snapshot written after it.
 `test_crash_mid_flush_leaves_the_previous_version` kills a writer between the rows and
 the `COMMIT`; `test_kill_during_flushes_leaves_a_flushed_version` kills a flushing
-writer at an arbitrary moment. Both check that `PRAGMA integrity_check` passes and that
-the reopened store's bytes equal the labelled version's. Left to S6 (6.x): writing the
+writer at an arbitrary moment; `test_sigkill_at_each_point_leaves_one_flushed_version`
+kills it after a fresh table's `DELETE`, after 100 rows of a batched insert, after the
+label is written, just after `COMMIT` (the new version must survive), inside a snapshot
+load and just before a committed load's WAL checkpoint. Each checks that `PRAGMA
+integrity_check` passes and that the reopened store's bytes equal the labelled
+version's. `flush_ledger_state` refuses (`TypeError`) a `NewEpochState` whose large map
+is held in memory (an era translation that built a `dict`, say): it would not be
+written, and the store would carry the new label over an older version's rows. Left to
+S6 (6.x): writing the
 LedgerDB snapshot as the flushed state plus this store (V1's `bsCopy`). On restart S6
 must open the store, compare its `label` with the snapshot's point, and either reattach
 the anchor views or rebuild the store from the snapshot's `state` file by decoding it
 with the store. It must also replay the blocks after the anchor.
 
 **Threads.** SQLite access, version bookkeeping and flushes are serialised by the
-store's lock. Scans run on their own read connection inside a read transaction, so a
-flush that commits during a scan does not change what the scan yields.
+store's lock. A point read (and the read before a write) holds the lock across both
+the diff lookup and the SQLite read, so a flush on another thread cannot move the
+anchor between them: a reader of version n gets n's value or `StaleVersionError`,
+never a newer version's value. Scans run on their own read connection inside a read
+transaction, so a flush that commits during a scan does not change the rows it yields.
+A `DRepState` built by a DReps scan holds a view of that DRep's delegator rows; if a
+flush rewrote them after the scan began, the scan raises `StaleVersionError` rather
+than yield a newer version's set. A scan dropped before its first item still gives its
+read connection back (`ReaderLease`). The adversarial review (2026-12-22) found the
+first two races and added `test_point_read_racing_a_flush_never_sees_a_newer_version`,
+`test_drep_scan_racing_a_flush_does_not_yield_newer_delegators` and a two-thread
+stress test.
+
+**Open for S6: queries on old versions.** A version below the anchor raises
+`StaleVersionError`. The ledger thread never reads one, but a local-state-query client
+that acquired a point and keeps querying it could, once a flush passes that point. In
+V1 a forker keeps working after a flush: it reads through a backing-store value handle
+(`bsvhRead`), a consistent view of the anchor it was opened on, taken while it held the
+`LedgerDBLock` read lock (`V1/Forker.hs:54-77, 113-137`, `V1/BackingStore/API.hs:159-180`
+at `ouroboros-consensus@48e3c4c0d4^`). S6 must give query forkers the same guarantee:
+hold flushes back while one is open, or give them a pinned read connection with their
+own cumulative diff.
 
 **Numbers at mainnet scale** (`tests/benchmark/test_bench_state_store.py`, run
 directly: 1.3 M accounts, 1.2 M instant-stake entries, 3,000 pools with 1.235 M
