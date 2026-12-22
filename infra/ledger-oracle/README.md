@@ -357,6 +357,124 @@ gate (`n2c_vectors.agree`) passes every frozen step and flags each mutated one
 (an answer to a short signature, another codec offset, other reason bytes, a
 mempool change, an exited node).
 
+## Storage-model traces (m7.0.10b)
+
+vibe's ChainDB and LedgerDB code is checked against what **Haskell's own
+storage-test models** answer, not against Python ports of them. A second
+program, `storage-traces/` (`exe:storage-traces`), compiles
+ouroboros-consensus 5.5.0.0's `Test.Ouroboros.Storage.ChainDB.Paths`
+(storage-test) against `unstable-consensus-testlib` (the storage
+`TestBlock`) and the library's `Ouroboros.Consensus.Storage.ChainDB.Impl.Paths`.
+It runs their generators with fixed seeds and prints one JSON case per line.
+Pass 1 covers the ChainDB `Paths` functions. Pass 2 adds the LedgerDB V2
+state machine.
+
+Design:
+
+- **Same build plan.** `storage-traces.project` imports `cabal.project`
+  and `cabal.project.freeze`, so every package the oracle links resolves to
+  the same version and flags. The exporter adds only test libraries the
+  11.2.4 plan already pins (QuickCheck 2.18.0.0, tasty 1.5.4,
+  quickcheck-state-machine 0.10.4, `unstable-consensus-testlib`).
+- **A separate image.** Three Dockerfile stages (`storage-traces-deps`,
+  `storage-traces-build`, `storage-traces`) start from the oracle's `deps`
+  stage. They come before `runtime`, so the default target and the pinned
+  ledger-oracle image ID are unchanged. A rebuild after this change gave
+  `sha256:cc147188…` again. Keeping the oracle executable separate means a
+  change to the exporter never re-pins the oracle.
+- **Haskell's code, unchanged.** The test module comes from the
+  `ouroboros-consensus-5.5.0.0` tarball that the `deps` stage fetched from
+  CHaP: the tarball the library itself is built from, covered by the
+  index signature. The build checks its SHA-256 (`PATHS_TEST_SHA256`). The
+  module is byte-identical to `vendor/ouroboros-consensus` at `88ae3dbc`;
+  `tests/conformance/storage/test_chaindb_paths_vectors.py` checks the
+  vendored file against the same hash. The only edit removes the export list
+  `(tests)`, so that the exporter can import `ReachableSetup`, its
+  `Arbitrary` instance and the generators. The build fails if any other line
+  would change. The build then runs Haskell's own `prop_isReachable` (1,000
+  tests, fixed replay seed) through the module's tasty tree. Nothing in this
+  repository re-implements `isReachable`, `computePath` or
+  `maximalCandidates`. `app/Main.hs` only picks the inputs of the two
+  functions that have no Haskell generator and writes JSON.
+
+```bash
+# from the repository root; reuses the oracle's toolchain/deps layers (a few minutes warm)
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --target storage-traces \
+  --output type=image,name=vibe-node/storage-traces:11.2.4,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/storage-traces:11.2.4   # compare with the pin below
+python -m vibe.tools.oracle.storage_traces            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.storage_traces --check    # regenerate and compare byte for byte
+```
+
+The same `rewrite-timestamp` / `unpack` error as above ends the build after
+the image is named, so compare the image ID, not the exit status. Two builds
+with `--no-cache-filter storage-traces-build,storage-traces` gave the same ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| arm64 | `sha256:8d18aea6e4e075ad68c754b426e4ef31554d96cd2626e701297144f74ee78a56` | `sha256:d6bf5e137cc21eacde25f63bc6adac71a075732d34217b7baa8addfb4e88c1a8` |
+
+`vibe.tools.oracle.storage_traces.PINNED_IMAGES` holds the same values. The
+generator runs the image by its checked ID, with `--network none`, and
+writes nothing unless the ID is pinned. `VIBE_STORAGE_TRACES_ALLOW_UNPINNED=1`
+allows `--check` against a development build.
+
+`storage-traces paths KIND SEED0 COUNT SIZES` prints case `i` from
+`unGen gen (mkQCGen (SEED0 + i)) (i mod SIZES)`. With `SIZES` = 100,
+the sizes cycle through 0..99, QuickCheck's own schedule for a 100-test run.
+`storage-traces version --json` gives the linked versions, and
+`storage-traces tasty` runs the module's own test tree.
+
+The vectors, in `tests/conformance/vectors/storage/chaindb-paths/`:
+
+| File | Cases | Seeds | What Haskell computed |
+|---|---|---|---|
+| `is_reachable.jsonl` | 300 | 545000000 + i | `ReachableSetup` exactly as its `Arbitrary` instance makes it (current chain, fork tip, the `LookupBlockInfo` map, the expected `ChainDiff`), and `isReachable`'s answer; `prop_isReachable` holds on all 300 |
+| `compute_path.jsonl` | 300 | 545100000 + i | a block-info map (a `ReachableSetup`'s, or a chain from genesis with a fork, from `genChainHelper` / `generateFork`; a quarter of the blocks removed in a third of the cases), `StreamFrom` / `StreamTo`, and `computePath`'s `Maybe Path` |
+| `maximal_candidates.jsonl` | 200 | 545200000 + i | a chain and 0–4 forks (`generateChain`, `generateFork`; some blocks removed in a quarter of the cases), the successor index, `B`, an optional size limit, and `maximalCandidates`' list in Haskell's order |
+
+Each `.meta.json` records the exporter image ID, GHC and linked versions,
+the freeze file, the ouroboros-consensus commit, the module hashes, the
+seeds, the case count, the file's SHA-256, a coverage summary and the JSON
+form. The coverage summary counts reachable and unreachable cases, chains
+and forks anchored at genesis, full rollbacks, forks shorter than the
+rollback, EBB fork tips, every `Path` constructor, size limit 0 and several
+candidates. The JSON form, lossless for the storage `TestBlock`:
+
+- **hash**: the `TestHeaderHash` `Int` that hashable computes for the
+  header, as a JSON integer. Its `Ord` is signed `Int` order, which fixes
+  every `Set` and `Map` order (`maximalCandidates` successors, `block_info`
+  lists).
+- **chain hash**: `"genesis"` or a hash.
+- **point**: `"origin"` or `{"slot", "hash"}`.
+- **anchor**: `"genesis"` or `{"slot", "hash", "block_no"}`.
+- **header**: every `TestHeader` field: `hash`, `prev`, `body_hash`, `slot`,
+  `block_no`, `chain_length`, and `ebb` (null or the EBB epoch).
+- **block info**: `VolatileDB.BlockInfo`, in ascending hash order.
+- **fragments and `ChainDiff` suffixes**: `{"anchor", "headers"}`, oldest
+  first.
+- **`StreamFrom`**: `{"inclusive": real_point}` or `{"exclusive": point}`.
+- **`Path`**: null, `{"tag": "NotInVolatileDB", "end"}`,
+  `{"tag": "CompletelyInVolatileDB", "points"}` or
+  `{"tag": "PartiallyInVolatileDB", "predecessor", "points"}`.
+
+Objects have sorted keys (aeson, `ordered-keymap`). These are the conventions
+of the LedgerDB V2 trace replayer: points are `"origin"` or `{"slot",
+"hash"}`. The storage `TestBlock` hashes are integers, not that `TestBlock`'s
+hash paths.
+
+The offline test `tests/conformance/storage/test_chaindb_paths_vectors.py`
+(default CI, no Docker) checks the following:
+
+- the files match their metas;
+- every case has the documented form;
+- Haskell's answers agree with their own inputs.
+
+It does **not** run vibe's code. The replay of every case against
+`vibe.cardano.storage.chain_db.paths` belongs to module 6.2 (PR #214).
+
 ## Python client
 
 `packages/vibe-tools/src/vibe/tools/oracle/ledger.py`
@@ -371,7 +489,8 @@ checked ID (above); its `image_id` is what the vector generators record. Overrid
 
 This image serves the decode endpoints of m7.0.8, the `decode_primitive`
 and ledger-state endpoints of m7.0.10, and the N2C decode kinds and the
-encoders of m7.0.10b. `apply_block` (m7.0.11) and the extras
-of m7.0.10b (`gen-header`, storage-model traces, …) extend this same program;
+encoders of m7.0.10b. `apply_block` (m7.0.11) and the remaining extras
+of m7.0.10b (`gen-header`, …) extend this same program; the storage-model
+traces are the separate `storage-traces` image (above);
 a consumer module may add an endpoint here in its own PR. Snapshots are the
 v1 in-memory format; LSM snapshots go through `snapshot-converter` first.

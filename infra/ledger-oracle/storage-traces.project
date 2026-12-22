@@ -1,0 +1,12 @@
+-- Build plan of the storage-traces exporter (storage-traces/, README.md
+-- "Storage-model traces"): the ledger oracle's own project (repository,
+-- index-state, the 11.2.4 constraints and flags) and its freeze file, plus
+-- the exporter package. Every package the oracle links resolves to the same
+-- version and flags, so the exporter links the same ouroboros-consensus
+-- 5.5.0.0 build as ledger-oracle.
+--
+--   cabal build exe:storage-traces --project-file=storage-traces.project
+import: cabal.project
+import: cabal.project.freeze
+
+packages: storage-traces

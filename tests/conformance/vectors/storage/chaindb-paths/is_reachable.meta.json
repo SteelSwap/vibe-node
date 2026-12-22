@@ -1,0 +1,94 @@
+{
+  "cases": 300,
+  "coverage": {
+    "cases": 300,
+    "current_chain_anchored_at_genesis": 13,
+    "current_chain_empty": 14,
+    "ebb_on_current_chain": 256,
+    "fork_anchored_at_genesis": 4,
+    "fork_shorter_than_rollback": 51,
+    "fork_suffix_empty": 10,
+    "fork_tip_is_ebb": 64,
+    "max_current_chain": 95,
+    "max_fork_suffix": 98,
+    "max_rollback": 65,
+    "property_holds": 300,
+    "reachable": 223,
+    "rollback_whole_chain": 18,
+    "rollback_zero": 32,
+    "unreachable": 77
+  },
+  "exporter": {
+    "command": [
+      "paths",
+      "is-reachable",
+      "545000000",
+      "300",
+      "100"
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/Dockerfile (--target storage-traces)",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/storage-traces:11.2.4",
+    "image_id": "sha256:8d18aea6e4e075ad68c754b426e4ef31554d96cd2626e701297144f74ee78a56",
+    "packages": {
+      "QuickCheck": "2.18.0.0",
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "cardano-slotting": "0.2.2.0",
+      "containers": "0.6.7",
+      "hashable": "1.5.1.0",
+      "ouroboros-consensus": "5.5.0.0",
+      "ouroboros-network": "2.1.1.0",
+      "splitmix": "0.1.3.2",
+      "tasty": "1.5.4",
+      "tasty-quickcheck": "0.11.1"
+    }
+  },
+  "fields": {
+    "block_info": "[block_info]: the LookupBlockInfo map",
+    "current_chain": "fragment",
+    "expected": "chain_diff: the setup's fork, what prop_isReachable expects",
+    "fork_tip": "real_point",
+    "is_reachable": "chain_diff: isReachable (flip Map.lookup blockInfo) currentChain forkTip",
+    "property_holds": "bool: is_reachable == expected (prop_isReachable)",
+    "seed": "int: mkQCGen seed of this case (seed0 + line index)",
+    "size": "int: QuickCheck size (line index mod sizes)"
+  },
+  "generation": {
+    "count": 300,
+    "rule": "case i (line i, from 0): seed = seed0 + i, size = i mod sizes, case = unGen gen (mkQCGen seed) size",
+    "seed0": 545000000,
+    "sizes": 100
+  },
+  "haskell": {
+    "function": "isReachable (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Paths.hs:393-482)",
+    "generator": "instance Arbitrary (ReachableSetup TestBlock) (ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/Paths.hs:258-290); the property is prop_isReachable (ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/Paths.hs:42-46)",
+    "library_module": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Paths.hs",
+    "library_module_sha256": "d376790dcc2de779803efea3349c2b44026afca9266368201b4a8fe8bc986161",
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "package": "ouroboros-consensus-5.5.0.0",
+    "target": "cardano-node 11.2.4",
+    "test_module": "ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/Paths.hs",
+    "test_module_sha256": "8bfcbe0084953c5e357e077eddfd96407f47b0ba0f0b5a6ff6593cc528763393"
+  },
+  "json_form": {
+    "anchor": "\"genesis\" (AnchorGenesis) or {\"slot\", \"hash\", \"block_no\"} (Anchor)",
+    "block_info": "{\"hash\", \"slot\", \"block_no\", \"prev\": chain_hash, \"is_ebb\", \"header_offset\", \"header_size\"}: VolatileDB.BlockInfo; lists are in ascending hash order (Map.elems)",
+    "chain_diff": "null (Nothing) or {\"rollback\", \"suffix\": {\"anchor\", \"headers\": [{\"slot\", \"hash\", \"block_no\"}], oldest first}}: ChainDiff (HeaderFields TestBlock)",
+    "chain_hash": "\"genesis\" (GenesisHash) or a hash (BlockHash)",
+    "fragment": "{\"anchor\", \"headers\": [header], oldest first}: AnchoredFragment (Header TestBlock)",
+    "hash": "TestHeaderHash: the Int Haskell's hashable computes for the header (Test.Ouroboros.Storage.TestBlock.hashHeader), as a JSON integer (signed 64-bit); Ord is Int order, which decides Set/Map order",
+    "header": "{\"hash\", \"prev\": chain_hash, \"body_hash\", \"slot\", \"block_no\", \"chain_length\", \"ebb\": null (RegularBlock) or the EBB epoch}: every field of TestHeader",
+    "keys": "every object's keys are sorted (aeson, ordered-keymap); one case per line",
+    "path": "null (Nothing), {\"tag\": \"NotInVolatileDB\", \"end\": real_point}, {\"tag\": \"CompletelyInVolatileDB\", \"points\": [real_point]} or {\"tag\": \"PartiallyInVolatileDB\", \"predecessor\": hash, \"points\": [real_point]}; points oldest first",
+    "point": "\"origin\" (GenesisPoint) or {\"slot\", \"hash\"} (BlockPoint)",
+    "real_point": "{\"slot\", \"hash\"}",
+    "stream_from": "{\"inclusive\": real_point} or {\"exclusive\": point}",
+    "stream_to": "{\"inclusive\": real_point}",
+    "successors": "[{\"prev\": chain_hash, \"succs\": [hash]}] in Map order (genesis first, then ascending hash), sets ascending: the VolatileDB successor index (filterByPredecessor) of block_info"
+  },
+  "regenerate": "python -m vibe.tools.oracle.storage_traces",
+  "replay": "consumer PR #214 (module 6.2, VNODE-520) replays every case against vibe.cardano.storage.chain_db.paths; this file is Haskell's answer only",
+  "sha256": "a0173bbc43c88ed0e6b278ef1eaf966f047591851df1897d38dbdec01c5b837b"
+}
