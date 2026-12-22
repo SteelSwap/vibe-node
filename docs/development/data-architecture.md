@@ -1,5 +1,9 @@
 # Data Architecture
 
+!!! info "Measured follow-up (A8)"
+    The value-type, disk-map and small-map measurements behind these decisions (A1,
+    A3, A8) are in [Value-Type Benchmarks (A8)](benchmarks/value-types.md).
+
 This page explains how vibe-node stores the chain and the ledger state, and why. The binding constraint is acceptance criterion 6: **match or beat the Haskell node's average memory (RSS) over 10 days.** Memory is pass/fail, so the storage design is chosen to keep as little as possible resident in RAM, while every structure and every observable behaviour mirrors the Haskell node.
 
 !!! note "Decision of 2026-12-22: Arrow stays"
