@@ -35,9 +35,8 @@ COPY vendor/libsodium-iog/ vendor/libsodium-iog/
 COPY vendor/uplc/ vendor/uplc/
 COPY conftest.py ./
 
-# Install all Python dependencies (including psutil for metrics capture)
+# Install all Python dependencies
 RUN uv sync --frozen --no-dev 2>/dev/null || uv sync --no-dev || true
-RUN uv pip install psutil
 
 # Build VRF native extension (IOG libsodium fork + pybind11)
 RUN cd packages/vibe-cardano && \
@@ -63,24 +62,21 @@ RUN apt-get update && \
         procps \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
-
 WORKDIR /app
 
 # Copy the entire app + installed venv from builder
 COPY --from=builder /app /app
 
-# Copy metrics capture script into the image
-COPY scripts/capture-metrics.py /app/scripts/capture-metrics.py
-
 # Verify VRF works in the runtime image
-RUN uv run python -c "from vibe.cardano.crypto.vrf import HAS_VRF_NATIVE; assert HAS_VRF_NATIVE; print('VRF native OK')"
+RUN /app/.venv/bin/python -c "from vibe.cardano.crypto.vrf import HAS_VRF_NATIVE; assert HAS_VRF_NATIVE; print('VRF native OK')"
 
 # Preview network config
 ENV VIBE_NETWORK_MAGIC=2
 ENV VIBE_PEERS="preview-node.play.dev.cardano.org:3001"
 ENV VIBE_DATA_DIR="/data"
 
-# Auto-detect libsecp256k1 and start the node
-ENTRYPOINT ["/bin/sh", "-c", "export PYSECP_SO=$(find /usr/lib -name 'libsecp256k1.so*' -type f 2>/dev/null | head -1); exec uv run python -m vibe.cardano.node"]
+# Auto-detect libsecp256k1, then exec the venv's python directly: the node is
+# the container's main process, with no `uv run` wrapper (LIVE-7), so the
+# memory sampler and `docker stats` see the node itself.
+ENTRYPOINT ["/bin/sh", "-c", "export PYSECP_SO=$(find /usr/lib -name 'libsecp256k1.so*' -type f 2>/dev/null | head -1); exec /app/.venv/bin/python -m vibe.cardano.node"]
 EXPOSE 3001

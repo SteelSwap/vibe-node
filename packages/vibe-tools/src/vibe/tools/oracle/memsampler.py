@@ -72,7 +72,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -117,9 +117,17 @@ SUMMARY_METRICS: tuple[str, ...] = (
     "docker_mem_bytes",
 )
 
-#: ``status`` lines dropped when a fixture is recorded: they describe the host's
-#: CPUs and memory nodes, not the process.
-_HOST_STATUS_KEYS = ("Cpus_allowed", "Cpus_allowed_list", "Mems_allowed", "Mems_allowed_list")
+#: The only ``status`` lines kept when a snapshot is recorded: identity and
+#: memory. The rest (CPU and memory-node masks, CPU vulnerability and feature
+#: flags, signal-queue limits) describes the host, not the process.
+_RECORDED_STATUS_KEYS = frozenset(
+    "Name State Tgid Pid PPid Uid Gid NStgid NSpid VmPeak VmSize VmHWM VmRSS RssAnon RssFile "
+    "RssShmem VmData VmStk VmExe VmLib VmSwap Threads".split()
+)
+
+#: ``stat`` field 39 (``processor``, the CPU the task last ran on) is zeroed
+#: in a recorded snapshot for the same reason.
+_STAT_PROCESSOR_FIELD = 39
 
 _PYTHON_NAME = re.compile(r"^python(\d+(\.\d+)*)?$")
 
@@ -193,7 +201,7 @@ class ProcInfo:
 def _read_text(path: Path) -> str | None:
     try:
         return path.read_text(errors="replace")
-    except (FileNotFoundError, ProcessLookupError, PermissionError, NotADirectoryError):
+    except FileNotFoundError, ProcessLookupError, PermissionError, NotADirectoryError:
         return None
 
 
@@ -204,7 +212,7 @@ def _read_proc(proc_root: Path, pid: int) -> ProcInfo | None:
         return None
     try:
         fields = parse_stat(stat)
-    except (ValueError, IndexError):
+    except ValueError, IndexError:
         return None
     raw = _read_text(base / "cmdline")
     argv = tuple(a for a in (raw or "").split("\0") if a) if raw is not None else ()
@@ -213,7 +221,9 @@ def _read_proc(proc_root: Path, pid: int) -> ProcInfo | None:
         exe: str | None = os.readlink(base / "exe")
     except OSError:
         exe = None
-    return ProcInfo(pid=pid, ppid=fields.ppid, name=status.get("Name", fields.comm), argv=argv, exe=exe)
+    return ProcInfo(
+        pid=pid, ppid=fields.ppid, name=status.get("Name", fields.comm), argv=argv, exe=exe
+    )
 
 
 def scan_processes(proc_root: Path = Path("/proc")) -> dict[int, ProcInfo]:
@@ -419,7 +429,12 @@ class MemRow:
     def as_sample(self) -> MemSample:
         if self.vmrss_kb is None:
             raise MemSamplerError(f"{self.node}: {self.error or 'no sample'}")
-        return MemSample(node=self.node, ts=self.ts, vmrss_kb=self.vmrss_kb, cgroup_anon_bytes=self.cgroup_anon_bytes)
+        return MemSample(
+            node=self.node,
+            ts=self.ts,
+            vmrss_kb=self.vmrss_kb,
+            cgroup_anon_bytes=self.cgroup_anon_bytes,
+        )
 
 
 def read_rows(lines: Iterable[str]) -> list[MemRow]:
@@ -452,7 +467,9 @@ class ContainerNode:
         self.socket_path, self.n2n_addr = socket_path, n2n_addr
 
     def _docker(self, *args: str) -> str:
-        res = subprocess.run([self.docker, *args], capture_output=True, text=True, timeout=60, check=False)
+        res = subprocess.run(
+            [self.docker, *args], capture_output=True, text=True, timeout=60, check=False
+        )
         if res.returncode != 0:
             raise MemSamplerError(f"docker {' '.join(args)}: {res.stderr.strip()}")
         return res.stdout.strip()
@@ -538,7 +555,9 @@ class ProcMemSampler:
         for node, metrics in summarize(self.rows, since, until).items():
             s = metrics.get("vmrss_kb")
             if s is not None:
-                per_node[node] = MemStats(samples=s.samples, mean_kb=s.mean, p95_kb=s.p95, max_kb=int(s.max))
+                per_node[node] = MemStats(
+                    samples=s.samples, mean_kb=s.mean, p95_kb=s.p95, max_kb=int(s.max)
+                )
         return MemReport(since=since, until=until, per_node=per_node)
 
 
@@ -680,7 +699,9 @@ def compare_with_resources(
 def _ps_rss_kb(pid: int) -> int | None:
     if shutil.which("ps") is None:
         return None
-    res = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        ["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, check=False
+    )
     return int(res.stdout.strip()) if res.returncode == 0 and res.stdout.strip() else None
 
 
@@ -692,16 +713,28 @@ def _copy(src: Path, dst: Path, transform: Callable[[str], str] | None = None) -
     dst.write_text(transform(text) if transform else text)
 
 
-def _strip_host_lines(status: str) -> str:
-    keep = [line for line in status.splitlines() if line.partition(":")[0] not in _HOST_STATUS_KEYS]
+def _recorded_status(status: str) -> str:
+    keep = [
+        line for line in status.splitlines() if line.partition(":")[0] in _RECORDED_STATUS_KEYS
+    ]
     return "\n".join(keep) + "\n"
 
 
-def snapshot(nodes: Sequence[ContainerNode], sampler: ProcMemSampler, out: Path) -> dict[str, object]:
+def _recorded_stat(stat: str) -> str:
+    rpar = stat.rindex(")")
+    rest = stat[rpar + 1 :].split()
+    rest[_STAT_PROCESSOR_FIELD - 3] = "0"
+    return stat[: rpar + 1] + " " + " ".join(rest) + "\n"
+
+
+def snapshot(
+    nodes: Sequence[ContainerNode], sampler: ProcMemSampler, out: Path
+) -> dict[str, object]:
     """Record each node's process tree and memory files under ``out`` and check them with ``ps``.
 
     ``out/proc`` and ``out/cgroup`` mirror ``/proc`` and ``/sys/fs/cgroup`` for
-    just these processes (``status`` without the host CPU/memory-node lines),
+    just these processes (``status`` reduced to identity and memory lines and
+    ``stat`` with its ``processor`` field zeroed: nothing about the host),
     so a test can point :class:`ProcMemSampler` and :func:`find_node_pid` at
     them. ``out/snapshot.json`` records, per node, the processes, the selected
     pid, ``ps -o rss=`` read just before and just after the sampler's own read,
@@ -716,14 +749,21 @@ def snapshot(nodes: Sequence[ContainerNode], sampler: ProcMemSampler, out: Path)
             tree = descendants(procs, root)
             entry["root_pid"] = root
             entry["processes"] = [
-                {"pid": p, "ppid": procs[p].ppid, "name": procs[p].name, "argv": list(procs[p].argv)} for p in tree
+                {
+                    "pid": p,
+                    "ppid": procs[p].ppid,
+                    "name": procs[p].name,
+                    "argv": list(procs[p].argv),
+                }
+                for p in tree
             ]
             pid = find_node_pid(procs, root, node.kind)
             entry["node_pid"] = pid
             for p in tree:
                 src, dst = sampler.proc_root / str(p), out / "proc" / str(p)
-                _copy(src / "status", dst / "status", _strip_host_lines)
-                for name in ("stat", "cmdline", "cgroup"):
+                _copy(src / "status", dst / "status", _recorded_status)
+                _copy(src / "stat", dst / "stat", _recorded_stat)
+                for name in ("cmdline", "cgroup"):
                     _copy(src / name, dst / name)
             before = _ps_rss_kb(pid)
             row = sampler.read(node.name, node.kind, pid)
@@ -760,7 +800,14 @@ def _parse_node(spec: str, proc_root: Path, docker: str) -> ContainerNode:
 def _docker_stats(docker: str, nodes: Sequence[ContainerNode]) -> dict[str, str]:
     """``docker stats --no-stream`` memory usage per container, without the limit."""
     res = subprocess.run(
-        [docker, "stats", "--no-stream", "--format", "{{.ID}}\t{{.Name}}\t{{.MemUsage}}", *(n.container for n in nodes)],
+        [
+            docker,
+            "stats",
+            "--no-stream",
+            "--format",
+            "{{.ID}}\t{{.Name}}\t{{.MemUsage}}",
+            *(n.container for n in nodes),
+        ],
         capture_output=True,
         text=True,
         timeout=60,
@@ -770,7 +817,11 @@ def _docker_stats(docker: str, nodes: Sequence[ContainerNode]) -> dict[str, str]
     for line in res.stdout.splitlines():
         cid, name, mem = (line.split("\t") + ["", "", ""])[:3]
         for n in nodes:
-            if n.container in (cid, name) or cid.startswith(n.container) or n.container.startswith(cid):
+            if (
+                n.container in (cid, name)
+                or cid.startswith(n.container)
+                or n.container.startswith(cid)
+            ):
                 usage[n.name] = mem.split(" / ")[0].strip()
     return usage
 
@@ -793,7 +844,9 @@ def _cmd_sample(args: argparse.Namespace) -> int:
             fh.flush()
             sampler.rows.clear()  # the file is the record; keep memory flat over long soaks
             n += 1
-            if (args.count is not None and n >= args.count) or (deadline is not None and time.monotonic() >= deadline):
+            if (args.count is not None and n >= args.count) or (
+                deadline is not None and time.monotonic() >= deadline
+            ):
                 return 0
             time.sleep(max(0.0, args.interval - (time.monotonic() - tick)))
 
@@ -805,7 +858,9 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
     return 0 if all("error" not in e for e in result["nodes"].values()) else 1  # type: ignore[union-attr]
 
 
-def _resources_check(rows: list[MemRow], spec: str, tolerance: float) -> tuple[str, dict[str, object]]:
+def _resources_check(
+    rows: list[MemRow], spec: str, tolerance: float
+) -> tuple[str, dict[str, object]]:
     name, _, path = spec.partition("=")
     traces = parse_resources_trace(Path(path).read_text(errors="replace").splitlines())
     pairs = compare_with_resources([r for r in rows if r.node == name], traces)
@@ -837,7 +892,9 @@ def _ps_check(snapshot_dir: Path) -> dict[str, object]:
             "root_pid": e["root_pid"],
             "root_argv0": (root["argv"] or [root["name"]])[0],
             "node_pid": e["node_pid"],
-            "node_argv": e["processes"][[p["pid"] for p in e["processes"]].index(e["node_pid"])]["argv"],
+            "node_argv": e["processes"][[p["pid"] for p in e["processes"]].index(e["node_pid"])][
+                "argv"
+            ],
             "vmrss_kb": rss,
             "ps_rss_kb": [e["ps_rss_kb_before"], e["ps_rss_kb_after"]],
             # ps reads the same counter; the sampler's read lies between the two ps reads.
@@ -856,8 +913,10 @@ def _cmd_report(args: argparse.Namespace) -> int:
         "rows": len(rows),
         "error_rows": sum(1 for r in rows if r.error),
         "summary": {n: {m: asdict(s) for m, s in per.items()} for n, per in summary.items()},
-        "haskell_resources_check": dict(_resources_check(rows, s, args.tolerance) for s in args.resources),
-        "ps_check": {str(d): _ps_check(d) for d in args.snapshot},
+        "haskell_resources_check": dict(
+            _resources_check(rows, s, args.tolerance) for s in args.resources
+        ),
+        "ps_check": {d.name: _ps_check(d) for d in args.snapshot},
         "tip_agreement": None,  # M7.0.7's tip monitor joins here once it lands
     }
     text = json.dumps(report, indent=2, sort_keys=True)
@@ -870,7 +929,9 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m vibe.tools.oracle.memsampler", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="python -m vibe.tools.oracle.memsampler", description=__doc__.split("\n")[0]
+    )
     parser.add_argument("--proc-root", type=Path, default=Path("/proc"))
     parser.add_argument("--cgroup-root", type=Path, default=Path("/sys/fs/cgroup"))
     parser.add_argument("--docker", default="docker", help="docker CLI")
@@ -882,22 +943,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--interval", type=float, default=10.0)
     p.add_argument("--duration", type=float, help="seconds (default: until killed)")
     p.add_argument("--count", type=int, help="stop after this many rounds")
-    p.add_argument("--docker-stats", action="store_true", help="also record `docker stats` memory usage")
+    p.add_argument(
+        "--docker-stats", action="store_true", help="also record `docker stats` memory usage"
+    )
     p.add_argument("--out", type=Path, required=True)
     p.set_defaults(func=_cmd_sample)
 
-    p = sub.add_parser("snapshot", help="record /proc and cgroup files of each node and check VmRSS with ps")
+    p = sub.add_parser(
+        "snapshot", help="record /proc and cgroup files of each node and check VmRSS with ps"
+    )
     p.add_argument("--node", action="append", required=True, help=node_help)
     p.add_argument("--out", type=Path, required=True)
     p.set_defaults(func=_cmd_snapshot)
 
-    p = sub.add_parser("report", help="summarise samples; check against Resources traces and ps snapshots")
+    p = sub.add_parser(
+        "report", help="summarise samples; check against Resources traces and ps snapshots"
+    )
     p.add_argument("--samples", type=Path, required=True)
     p.add_argument("--since", type=float)
     p.add_argument("--until", type=float)
-    p.add_argument("--resources", action="append", default=[], help="NAME=cardano-node stdout log (repeatable)")
-    p.add_argument("--snapshot", action="append", default=[], type=Path, help="snapshot directory (repeatable)")
-    p.add_argument("--tolerance", type=float, default=0.01, help="Resources check tolerance (default 1%%)")
+    p.add_argument(
+        "--resources",
+        action="append",
+        default=[],
+        help="NAME=cardano-node stdout log (repeatable)",
+    )
+    p.add_argument(
+        "--snapshot",
+        action="append",
+        default=[],
+        type=Path,
+        help="snapshot directory (repeatable)",
+    )
+    p.add_argument(
+        "--tolerance", type=float, default=0.01, help="Resources check tolerance (default 1%%)"
+    )
     p.add_argument("--out", type=Path)
     p.set_defaults(func=_cmd_report)
 

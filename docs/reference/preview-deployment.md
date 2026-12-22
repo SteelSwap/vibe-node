@@ -22,7 +22,6 @@ flowchart LR
         end
         subgraph ps["compose project: preview-sync"]
             VN["vibe-node (sync-only)<br/>host :30010 → :3001"]
-            MC["metrics-capture"]
             V1[("preview-sync_vibe-preview-data")]
             V2[("preview-sync_mithril-snapshot")]
             V3[("preview-sync_preview-genesis")]
@@ -36,7 +35,8 @@ flowchart LR
     VN --- V1
     VN --- V2
     VN --- V3
-    MC -.->|samples| VN
+    MS["memsampler (host)<br/>run.sh memsample"] -.->|/proc, cgroup| VN
+    MS -.->|/proc, cgroup| HR
 ```
 
 vibe-node makes one outbound connection, to the relay, and the relay connects back to it as a trusted `localRoot`. Only the relay talks to the wider preview network.
@@ -51,8 +51,8 @@ vibe-node makes one outbound connection, to the relay, and the relay connects ba
 
 | File | Purpose |
 |---|---|
-| `infra/preview-deploy/run.sh` | `config\|build\|up\|logs\|ps\|down\|forge-check` wrapper for the `preview-sync` project. `VIBE_REPO` selects the checkout providing `infra/preview-sync/`; it defaults to the checkout containing the script. |
-| `infra/preview-deploy/docker-compose.sync-only.override.yml` | Sync-only override: blanks the keys, removes the key mount, restricts `VIBE_PEERS` to the local relay, adds `host.docker.internal`, sets `VIBE_STRICT_SYNC=false`, mounts the recursion-limit shim, sets memory caps (vibe-node 16g, metrics 512m). |
+| `infra/preview-deploy/run.sh` | `config\|build\|up\|logs\|ps\|down\|forge-check\|memsample` wrapper for the `preview-sync` project; `memsample` runs the memory sampler on the host (see below). `VIBE_REPO` selects the checkout providing `infra/preview-sync/`; it defaults to the checkout containing the script. |
+| `infra/preview-deploy/docker-compose.sync-only.override.yml` | Sync-only override: blanks the keys, removes the key mount, restricts `VIBE_PEERS` to the local relay, adds `host.docker.internal`, sets `VIBE_STRICT_SYNC=false`, mounts the recursion-limit shim, sets the vibe-node memory cap (16g). |
 | `infra/preview-deploy/shim/sitecustomize.py` | **Workaround**, mounted at `/opt/vibe-shim` and put on `PYTHONPATH`: raises Python's recursion limit to 100,000 so deeply nested blocks decode (see Known issues). Logs `vibe deployment shim: recursion limit 100000` at startup. |
 | `infra/preview-deploy/haskell-preview/docker-compose.yml` | The Haskell relay (`preview-haskell` project, `mem_limit` 12g, `restart: unless-stopped`). The DB directory is `${PREVIEW_DATA_DIR:-$HOME/cardano-data/preview}/db`. |
 | `infra/preview-deploy/haskell-preview/mithril-bootstrap.sh` | One-time Mithril v2 `cardano-db` download, with ancillary files, into the relay's DB directory. Refuses to overwrite an existing DB. |
@@ -106,4 +106,4 @@ These are open defects in the node, seen on this deployment. They are being fixe
 
 ## Memory baseline (criterion 6)
 
-The first data point, taken 2026-12-21 at ~01:05Z: Haskell relay RSS **3.76 GiB** (at tip, about 5 hours up) and vibe-node RSS **2.75 GiB**. These are **not comparable yet**: vibe-node was stalled, far from tip, and validates almost nothing. The `metrics-capture` sidecar currently samples the `uv run` wrapper process instead of the Python node, so it does not record usable memory numbers yet.
+The first data point, taken 2026-12-21 at ~01:05Z: Haskell relay RSS **3.76 GiB** (at tip, about 5 hours up) and vibe-node RSS **2.75 GiB**. These are **not comparable yet**: vibe-node was stalled, far from tip, and validates almost nothing. That data point predates the m7.0.13 sampler. From now on memory is measured with `run.sh memsample`: the host-side `vibe.tools.oracle.memsampler` samples the current RSS, the cgroup memory and `docker stats` of the vibe-node python process and of the relay's `cardano-node` every 10 s into `infra/preview-sync/results/memsamples.jsonl` (methodology: [Memory Measurement](../development/preview-sync-benchmark.md)). The `metrics-capture` sidecar, which sampled the `uv run` wrapper instead of the node, is gone. The running vibe-node container still has the old `uv run` entrypoint until its next rebuild; the sampler picks the python child either way.

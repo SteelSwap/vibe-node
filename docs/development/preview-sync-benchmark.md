@@ -1,133 +1,108 @@
-# Preview Sync Benchmark
+# Memory Measurement (criterion 6)
 
-This document describes the methodology for benchmarking vibe-node's full sync performance against the Haskell cardano-node on the Cardano **preview testnet**.
+Acceptance criterion 6 says vibe-node must **match or beat the Haskell node in average memory usage across 10 days**. This page describes how we measure that: one external sampler, `vibe.tools.oracle.memsampler` (module m7.0.13), that reads the memory of the real node processes from the outside, the same way for vibe-node and for cardano-node, on the devnet and on the preview deployment.
 
-## Motivation
+## What is measured
 
-Acceptance criterion #6 requires vibe-node to **match or beat the Haskell node in average memory usage across 10 days**. Before attempting that 10-day soak test, we need to understand baseline sync performance: how long does it take to sync the full preview chain, and what are the memory and throughput characteristics?
+Every 10 seconds, for each node, the sampler writes one JSON line:
 
-This benchmark provides:
+| Field | Source | Notes |
+|---|---|---|
+| `vmrss_kb` | `VmRSS` in `/proc/<pid>/status` | **Current** resident set size. This is the headline number. |
+| `stat_rss_bytes` | field 24 (`rss`) of `/proc/<pid>/stat` × page size | Exactly how cardano-node computes the RSS it reports about itself (see the control below). Equal to `vmrss_kb × 1024`. |
+| `vmhwm_kb` | `VmHWM` in `/proc/<pid>/status` | Peak RSS. Recorded for information only: the criterion is about average usage, so a peak is never the comparison. |
+| `cgroup_current_bytes` | cgroup v2 `memory.current` (v1 `memory.usage_in_bytes`) | The container's whole memory charge, page cache included. |
+| `cgroup_anon_bytes` | `anon` in v2 `memory.stat` (v1 `total_rss`) | Anonymous memory: heap, stacks, arenas. |
+| `cgroup_file_bytes`, `cgroup_inactive_file_bytes` | `file`, `inactive_file` (v1 `total_cache`, `total_inactive_file`) | Page cache. |
+| `docker_mem_bytes` | usage minus inactive page cache | What `docker stats` shows as memory usage (the Docker CLI subtracts `inactive_file`). |
+| `docker_stats_mem` | `docker stats --no-stream` | The text `docker stats` itself prints, recorded next to the computed value as a cross-check. |
 
-- **Baseline sync time** — wall-clock time to reach chain tip from genesis
-- **Memory profile** — peak RSS, mean RSS, and P95 RSS throughout the sync
-- **Throughput curve** — blocks/second at various points in the sync (historical vs. near-tip)
-- **Apples-to-apples comparison** — both nodes run on the same hardware, same network, same metrics capture
+Pi may compare RSS, the cgroup or `docker stats`, so all three are recorded and summarised. `memsampler report` gives the mean, p50, p95 and max of `vmrss_kb`, `cgroup_current_bytes`, `cgroup_anon_bytes` and `docker_mem_bytes` per node, over the whole file or any `--since`/`--until` window. Percentiles are nearest-rank.
 
-## Methodology
+## Which process: the node, never a wrapper (LIVE-7)
 
-### Setup
+The old metrics sidecar (`scripts/capture-metrics.py`, removed in m7.0.13) looked for a process whose command line contained `vibe.cardano.node`. The images started vibe-node with `uv run python -m vibe.cardano.node`, so the container's main process was the `uv` wrapper, whose command line also contains `vibe.cardano.node`, and the sidecar sampled the wrapper. The Haskell sampler (`haskell-metrics-loop.sh`, also removed) could not see the node's PID across containers at all.
 
-Both nodes sync the **preview testnet** (network magic 2) from genesis, connecting to the public relay at `relays-new.cardano-testnet.iohkdev.io:3001`.
+```mermaid
+flowchart LR
+    subgraph container["container (vibe-uv-standin)"]
+        uv["PID 1: uv run --frozen --no-sync<br/>python -m vibe.cardano.node<br/><i>wrapper: never sampled</i>"]
+        py["python -m vibe.cardano.node<br/><b>the node: sampled</b>"]
+        uv --> py
+    end
+    S["memsampler (host)"] -->|docker inspect: State.Pid| uv
+    S -->|/proc scan: descendants,<br/>python + -m vibe.cardano.node| py
+    S -->|/proc/pid/status, stat, cgroup| py
+```
 
-| Parameter | vibe-node | Haskell node |
-|-----------|-----------|--------------|
-| Image | Custom (Dockerfile.preview-sync) | `ghcr.io/intersectmbo/cardano-node:10.4.1` |
-| Network | Preview (magic 2) | Preview (magic 2) |
-| Relay | `relays-new.cardano-testnet.iohkdev.io:3001` | Same |
-| Storage | Docker volume | Docker volume |
-| Metrics interval | 30s (configurable) | 30s (configurable) |
+The sampler runs on the Docker host, outside the containers. For each node it takes the container's main process (`docker inspect`, `State.Pid`) and all its descendants, and picks:
 
-### Metrics Captured
+- for cardano-node, the process whose executable is `cardano-node` and whose first argument is `run`;
+- for vibe-node, a **Python interpreter** running `-m vibe.cardano.node` or the `vibe-node` console script. A `uv`, `sh` or other wrapper is never selected, whatever its command line says.
 
-Every `METRICS_INTERVAL` seconds (default 30), the metrics sidecar captures:
+If two processes match, the topmost one is the node; two unrelated matches are an error rather than a guess. The PID is resolved again at every sample, so a restarted node is followed.
 
-| Metric | Source (vibe-node) | Source (Haskell) |
-|--------|-------------------|-----------------|
-| Wall-clock elapsed | `time.monotonic()` | `date +%s` |
-| Current RSS | `/proc/PID/status` VmRSS | `/proc/PID/status` VmRSS |
-| Peak RSS | `/proc/PID/status` VmPeak | `/proc/PID/status` VmPeak |
-| Block height | Node query (TODO) | `cardano-cli query tip` |
-| Sync progress | Computed | `cardano-cli query tip` syncProgress |
+The images now start the node without a wrapper: `infra/devnet/Dockerfile.vibe-node` (m7.0.6) and `infra/preview-sync/Dockerfile.preview-sync` (m7.0.13) exec the venv's python directly. The sampler does not rely on that: the devnet proof below runs vibe-node under `uv run` on purpose.
 
-### Analysis
+## The Haskell control
 
-The analysis script (`scripts/analyze-sync-results.py`) computes:
+cardano-node 11.2.4 reports its own RSS: `startResourceTracer` (`cardano-node/src/Cardano/Node/Tracing/Tracers/Resources.hs:19-38`) traces `readResourceStats` every second (`tcResourceFrequency`, default 1000 ms, `Cardano/Node/Tracing/API.hs:107-109`). On Linux, `readResourceStatsInternal` (trace-resources 0.2.4, `Cardano/Logging/Resources/Linux.hs:105-130`) reads `/proc/self/stat` and sets `RSS = rss × 4096`. It appears as the `Resources` trace (`"kind": "ResourceStats"`, `"RSS"` in bytes) and as the `Mem.resident` metric.
 
-- **Overall throughput**: final_block_height / total_elapsed_seconds
-- **Interval throughput**: blocks synced between consecutive samples, divided by time delta
-- **Throughput percentiles**: P50, P95, P99 of interval throughput values
-- **Memory statistics**: peak, mean, and P95 of RSS samples
-- **Comparison delta**: ratio of vibe-node value to Haskell value for key metrics
+The node's default trace configuration silences `Resources` (`DefaultTraceConfig.hs:53-54`), so the devnet soak turns it on at `Info` (`RESOURCES_TRACE=1`). `memsampler report --resources NODE=LOG` pairs every sample with the node's nearest `Resources` trace (at most 0.5 s apart) and checks that the two agree within 1%. For vibe-node, the check is against `ps -o rss= -p <python pid>`, read just before and just after the sampler's own read (`memsampler snapshot`).
 
-## Hardware Specs
+## Running it
 
-*To be filled when the actual benchmark is run.*
+On the devnet, through the devnet lock (two Haskell nodes, plus vibe-node under `uv run` until it joins as pool 3):
 
-| Spec | Value |
-|------|-------|
-| Machine | TBD |
-| CPU | TBD |
-| Cores | TBD |
-| RAM | TBD |
-| Storage | TBD |
-| OS | TBD |
-| Docker version | TBD |
+```bash
+infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
+    -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
+```
+
+The results land in `$VIBE_DEVNET_DIR/logs/<project>.mem/` on the devnet host: `samples.jsonl`, the `snapshot-start/` and `snapshot-end/` recordings of every node's `/proc` and cgroup files, the Haskell nodes' logs and `report.json`. Runs longer than 2 hours (the 48-hour dry run, the 10-day soak) are announced to Elder first, as the devnet lock rules require.
+
+On the preview deployment, on its host, next to the running nodes (no restart needed):
+
+```bash
+infra/preview-deploy/run.sh memsample                     # until interrupted
+infra/preview-deploy/run.sh memsample --duration 259200   # 72 hours
+PYTHONPATH=packages/vibe-tools/src python3 -m vibe.tools.oracle.memsampler report \
+    --samples infra/preview-sync/results/memsamples.jsonl
+```
+
+The sampler needs only the Python standard library (3.10 or later), read access to `/proc` and `/sys/fs/cgroup`, and the Docker CLI.
 
 ## Results
 
-*Placeholder — to be populated after running the benchmark.*
+### Devnet proof (m7.0.13, 2026-12-22)
 
-### Sync Performance Comparison
+One `memsoak.sh` run on the devnet host under the devnet lock, `conway` profile: the two Haskell 11.2.4 block producers and `vibe-uv-standin`, which runs vibe-node the old way, `uv run --frozen --no-sync python -m vibe.cardano.node`, as a relay following `haskell-node-1` (it synced the devnet chain from Origin during the run). 30 minutes, one sample every 10 s, 181 samples per node, no sample errors. The host is cgroup v2.
 
-| Metric | vibe-node | Haskell node | Delta |
-|--------|-----------|--------------|-------|
-| Wall-clock time | TBD | TBD | TBD |
-| Final block height | TBD | TBD | — |
-| Overall throughput | TBD blocks/s | TBD blocks/s | TBD |
-| Throughput (P50) | TBD blocks/s | TBD blocks/s | TBD |
-| Throughput (P95) | TBD blocks/s | TBD blocks/s | TBD |
-| Throughput (P99) | TBD blocks/s | TBD blocks/s | TBD |
-| Peak RSS | TBD MiB | TBD MiB | TBD |
-| Mean RSS | TBD MiB | TBD MiB | TBD |
-| P95 RSS | TBD MiB | TBD MiB | TBD |
+**Process selection (LIVE-7).** In the stand-in container the main process is `uv` and the node is its child `/app/.venv/bin/python -m vibe.cardano.node`; the sampler picked the child both times. The `uv` wrapper's own VmRSS was 23,856 kB, the node's 133,032 kB: the old sidecar would have reported about a sixth of the real figure.
 
-## Reproducing the Benchmark
+**Checks against the oracles.**
 
-### Prerequisites
+| Check | Result |
+|---|---|
+| vibe-node: sampler VmRSS = `ps -o rss= -p <python pid>` (start and end snapshots) | equal, both times (130,008 kB and 133,032 kB) |
+| cardano-node: sampler VmRSS = the node's own `Resources` RSS (nearest trace, at most 0.5 s apart), within 1% | `haskell-node-1`: 181 of 181 pairs equal (difference 0); `haskell-node-2`: 180 of 180 equal |
+| cardano-node: sampler VmRSS = `ps -o rss=` | equal for both nodes, both snapshots |
+| `docker stats` text vs the sampler's computed `docker_mem_bytes` | within 1.3% (they are read about a second apart) |
 
-- Docker and Docker Compose
-- ~50 GB free disk space (for both nodes' chain data)
-- Stable internet connection to preview testnet relays
+**What was measured** (kB for VmRSS, KiB for the rest):
 
-### Run vibe-node sync
+| Node | VmRSS mean | VmRSS p95 | VmRSS max | cgroup `memory.current` mean | cgroup `anon` mean | `docker stats` mean |
+|---|---|---|---|---|---|---|
+| haskell-node-1 | 126,129 | 130,820 | 130,988 | 65,466 | 60,909 | 62,925 |
+| haskell-node-2 | 122,759 | 123,168 | 123,336 | 62,381 | 57,862 | 59,834 |
+| vibe-uv-standin | 131,951 | 133,032 | 133,032 | 110,769 | 87,960 | 95,339 |
 
-```bash
-# From the repository root:
-./scripts/run-sync-benchmark.sh --interval 30
+These numbers prove the instrument, not criterion 6: a 30-minute devnet with a few hundred blocks, and vibe-node as a non-forging relay on its legacy configuration path. They also show why all three measures are recorded. A cardano-node's RSS includes about 66 MB of file-backed pages (`RssFile`, mostly the mapped executable), and the page cache for a file is charged to the cgroup that first read it. Both Haskell containers map the same image file, so their cgroup charge is about half their RSS, while vibe-node's is closer to its RSS. The comparison over the C1/C2 soaks reports all three.
 
-# Or in background:
-./scripts/run-sync-benchmark.sh --interval 30 --detach
-```
+The 48-hour dry run and the 10-day soak profile with light `cardano-cli` load are still to be scheduled with Elder (long devnet holds are announced first).
 
-### Run Haskell node sync
+## What is not measured here
 
-```bash
-# From the repository root:
-./scripts/run-haskell-sync-benchmark.sh --interval 30
-
-# Or in background:
-./scripts/run-haskell-sync-benchmark.sh --interval 30 --detach
-```
-
-### Analyze results
-
-```bash
-python scripts/analyze-sync-results.py \
-    --vibe infra/preview-sync/results/vibe-node-metrics.json \
-    --haskell infra/preview-sync/results/haskell-node-metrics.json \
-    --hardware infra/preview-sync/results/hardware-info.json \
-    --output benchmarks/preview-sync/
-```
-
-This produces:
-
-- `benchmarks/preview-sync/comparison-report.md` — Markdown table
-- `benchmarks/preview-sync/comparison-summary.json` — machine-readable JSON
-
-### Notes
-
-- Run both benchmarks on the **same machine** for a fair comparison
-- Avoid running them simultaneously (they compete for network and disk I/O)
-- The Haskell node image is `linux/amd64` — on ARM Macs, it runs under Rosetta/QEMU which adds overhead. For fair comparison, use an x86_64 host or run both under the same emulation.
-- Preview testnet sync typically takes several hours to a day depending on hardware
-- Metrics capture is resilient to node restarts (it waits for the target process)
+- vibe-node's own in-process RSS metric (the runtime system, RUN-15, module m7.2.11). When it lands, the sampler's `vmrss_kb` is the number to check it against.
+- Tip agreement over the same window (module m7.0.7): the report has a `tip_agreement` slot for it.
+- Reducing vibe-node's memory: that belongs to the systems that own the memory (for example m7.4.4 and m7.6.3).
