@@ -52,16 +52,6 @@ def _conformance_decode(raw: bytes) -> Program:
     return program
 
 
-_DATA_STUB = "m7.5.2-plutus-data implements"
-
-
-def _data_pending(exc: NotImplementedError) -> None:
-    """Mark the test xfail only on the ``decode_data``/``encode_data`` contract stub (module 5.2); re-raise anything else."""
-    if not str(exc).startswith(_DATA_STUB):
-        raise exc
-    pytest.xfail(f"Data CBOR codec not implemented yet (module 5.2): {exc}")
-
-
 @pytest.mark.golden
 def test_corpus_is_present() -> None:
     """The vendored corpus is checked out (CI checks submodules out recursively)."""
@@ -74,16 +64,13 @@ def test_corpus_flat_input(case: Path) -> None:
     """The ``.flat`` input is accepted or rejected as Haskell did, and round-trips byte-for-byte."""
     raw = (case / f"{case.name}.flat").read_bytes()
     expected = (case / f"{case.name}.flat.expected").read_bytes()
-    try:
-        if expected == PARSE_ERROR:
-            with pytest.raises((FlatDecodeError, FreeVariableError)):
-                _conformance_decode(raw)
-            return
-        program = _conformance_decode(raw)
-        assert encode_program(program) == raw
-        assert program == parse_program((case / f"{case.name}.uplc").read_text())
-    except NotImplementedError as exc:  # pragma: no cover - until module 5.2 lands
-        _data_pending(exc)
+    if expected == PARSE_ERROR:
+        with pytest.raises((FlatDecodeError, FreeVariableError)):
+            _conformance_decode(raw)
+        return
+    program = _conformance_decode(raw)
+    assert encode_program(program) == raw
+    assert program == parse_program((case / f"{case.name}.uplc").read_text())
 
 
 _OUTPUT_CASES = [
@@ -98,12 +85,9 @@ _OUTPUT_CASES = [
 def test_corpus_flat_expected_output(case: Path) -> None:
     """The Haskell-encoded result program decodes, matches ``.uplc.expected`` and re-encodes identically."""
     raw = (case / f"{case.name}.flat.expected").read_bytes()
-    try:
-        program = _conformance_decode(raw)
-        assert encode_program(program) == raw
-        assert program == parse_program((case / f"{case.name}.uplc.expected").read_text())
-    except NotImplementedError as exc:  # pragma: no cover - until module 5.2 lands
-        _data_pending(exc)
+    program = _conformance_decode(raw)
+    assert encode_program(program) == raw
+    assert program == parse_program((case / f"{case.name}.uplc.expected").read_text())
 
 
 # --- tag tables read from the Haskell sources ---------------------------------------------

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import pytest
 
+from vibe.cardano.plutus.core.data import Data, I
+from vibe.cardano.plutus.core.data import List as DList
 from vibe.cardano.plutus.core.default_fun import DefaultFun
 from vibe.cardano.plutus.core.flat import (
     FlatDecodeError,
@@ -118,6 +120,20 @@ def test_deep_constant_values() -> None:
     back = decode_program(raw).term
     assert back == c
     assert hash(back) == hash(c)
+
+
+def test_deep_data_constant_decodes_without_recursion() -> None:
+    """A ``Data`` constant decodes through module 5.2's iterative ``decode_data_at``.
+
+    ``FlatViaSerialise`` runs ``deserialiseOrFail`` on the CBOR bytes, which
+    has no depth limit; a ``RecursionError`` here would split vibe from Haskell.
+    """
+    d: Data = I(0)
+    for _ in range(200_000):
+        d = DList((d,))
+    c = Constant(DefaultUni.Data, d)
+    raw = encode_program(Program(PLC_VERSION_110, c))
+    assert decode_program(raw).term == c
 
 
 def test_equality_is_structural_on_de_bruijn_terms() -> None:

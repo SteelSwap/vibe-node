@@ -3,7 +3,7 @@ vnode = "VNODE-443"
 state = "verified"
 closes = []
 pr = 183
-summary = "Untyped Plutus Core terms, built-in types and functions, and a strict, iterative flat decoder/encoder that accepts and rejects exactly as plutus-core 1.71 does, checked against the plutus-conformance flat corpus and 1,087 frozen Haskell answers on malformed programs. Library only; module 5.7 wires it into deserialiseScript and 5.10 retires vendor/uplc. Data constants wait on module 5.2."
+summary = "Untyped Plutus Core terms, built-in types and functions, and a strict, iterative flat decoder/encoder that accepts and rejects exactly as plutus-core 1.71 does, checked against the plutus-conformance flat corpus and 1,087 frozen Haskell answers on malformed programs. Library only; module 5.7 wires it into deserialiseScript and 5.10 retires vendor/uplc. Data constants decode through module 5.2's decode_data_at."
 
 [[evidence]]
 label = "plutus-conformance 1.71 flat corpus: accept/reject, alpha-equivalence to .uplc, byte-identical re-encoding"

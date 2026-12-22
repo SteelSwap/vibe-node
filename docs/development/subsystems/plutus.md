@@ -112,7 +112,7 @@ What the decoder copies from Haskell, each pinned by a frozen Haskell answer:
 
 Free variables are not a decode error on chain; the conformance runner and `uplc` reject them when naming variables, so the tests apply `check_closed` where they compare with those tools. `vibe.cardano.plutus.core.text` parses and prints the textual syntax for tests only; the node never parses text.
 
-`Data` constants go through the `decode_data` contract, which module 5.2 implements. Until then the corpus and mutation cases that hold `Data` are expected failures (`xfail`). Haskell's `deserialiseOrFail` accepts trailing bytes after a `Data` constant's CBOR item, and so does the spec (`dData(t) = (t', d)` for some `t'`). The contract's `decode_data` rejects them, so 5.2 must give the flat decoder a decode that tolerates them. The frozen case `data-trailing-cbor` checks this.
+`Data` constants decode through module 5.2's iterative `decode_data_at` (`vibe.cardano.plutus.core.data`), so a deeply nested `Data` constant cannot raise `RecursionError`. Haskell's `FlatViaSerialise` runs `deserialiseOrFail`, which accepts trailing bytes after a `Data` constant's CBOR item, and so does the spec (`dData(t) = (t', d)` for some `t'`). The flat decoder therefore discards `decode_data_at`'s end offset instead of calling the ledger's leftover-rejecting `decode_data`. The frozen case `data-trailing-cbor` checks this.
 
 ## Oracle
 

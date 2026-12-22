@@ -353,16 +353,6 @@ def vibe_convert(raw: bytes) -> tuple[bytes | None, str | None]:
     return encode_program(program), None
 
 
-_DATA_STUB = "m7.5.2-plutus-data implements"
-
-
-def data_pending(exc: NotImplementedError) -> None:
-    """Mark the test xfail only on the ``decode_data``/``encode_data`` contract stub (module 5.2); re-raise anything else."""
-    if not str(exc).startswith(_DATA_STUB):
-        raise exc
-    pytest.xfail(f"Data CBOR codec not implemented yet (module 5.2): {exc}")
-
-
 def _rejected_by(stderr: str) -> str:
     """Which ``uplc`` step rejected a program, from its stderr."""
     if "FreeIndex" in stderr:
@@ -399,10 +389,7 @@ def test_golden_covers_every_case() -> None:
 def test_flat_mutation_matches_haskell(name: str) -> None:
     """Accept/reject and the re-encoded program agree with plutus-core 1.71."""
     raw = _CASES[name]
-    try:
-        ours, rejected_by = vibe_convert(raw)
-    except NotImplementedError as exc:  # pragma: no cover - until module 5.2 lands
-        data_pending(exc)
+    ours, rejected_by = vibe_convert(raw)
     assert _freeze(ours) == _GOLDEN[name]["haskell"]
     assert rejected_by == _GOLDEN[name].get("rejected_by")
 

@@ -49,7 +49,7 @@ from collections.abc import Callable
 
 from vibe.cardano.plutus.core.data import (
     DataDecodeError,
-    decode_data,
+    decode_data_at,
     encode_data,
 )
 from vibe.cardano.plutus.core.default_fun import BUILTIN_TAG_WIDTH, DefaultFun
@@ -481,14 +481,14 @@ def _decode_atom(r: _Reader, uni: DefaultUni) -> object:
         return r.text()
     if uni is DefaultUni.Data:
         raw = r.bytestring()
-        # FlatViaSerialise (Codec/Extras/FlatViaSerialise.hs): a byte string,
-        # then ``deserialiseOrFail``. KNOWN GAP until module 5.2: Haskell's
-        # ``deserialiseOrFail`` accepts trailing bytes after the CBOR item
-        # (frozen case ``data-trailing-cbor`` in the mutation goldens), while
-        # the ``decode_data`` contract rejects them; 5.2 must give this call a
-        # trailing-tolerant decode or the golden fails.
+        # FlatViaSerialise (Codec/Extras/FlatViaSerialise.hs:35-38): a byte
+        # string, then ``deserialiseOrFail`` running ``decodeData``.
+        # ``deserialiseOrFail`` stops at the end of the first CBOR item and
+        # ignores any bytes after it (frozen case ``data-trailing-cbor``), so
+        # this is ``decode_data_at`` (iterative, any depth) with the end
+        # offset discarded, not the leftover-rejecting ``decode_data``.
         try:
-            return decode_data(raw)
+            return decode_data_at(raw, 0)[0]
         except DataDecodeError as exc:
             raise FlatDecodeError(str(exc)) from None
     if uni is DefaultUni.Value:
