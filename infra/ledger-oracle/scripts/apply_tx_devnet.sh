@@ -25,13 +25,14 @@ docker compose -f infra/devnet/docker-compose.yml build -q devnet-init
 
 out="$DEVNET_LOG_DIR/$PROJECT-applytx"
 mkdir -p "$out"
+# Keep what the offline replay needs (and the node log); the databases go,
+# on success or failure.
+trap 'rm -rf "$out/chain-db" "$out/obs-db" "$out/observer/db"' EXIT
 docker run --rm --name "$PROJECT-applytx" --network none \
     --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD/infra/ledger-oracle/scripts:/scripts:ro" -v "$out:/out" \
     vibe-devnet-init:11.2.4 \
     python3 /scripts/apply_tx_corpus.py all --out /out
 
-# Keep what the offline replay needs; the databases stay behind.
-rm -rf "$out/chain-db" "$out/obs-db" "$out/observer/db"
 echo "apply_tx_devnet: results in $out"
 ls -la "$out"

@@ -121,6 +121,11 @@ def chain(out: Path) -> None:
     shutil.copytree(db, obs)
     for sub in ("volatile", "ledger", "lsm"):
         shutil.rmtree(obs / sub, ignore_errors=True)
+    # db-synthesizer writes no DB marker; the node refuses a non-empty
+    # database without one (NoDbMarkerAndNotEmpty). The marker is the network
+    # magic in decimal (ouroboros-consensus-diffusion
+    # Ouroboros/Consensus/Node/DbMarker.hs:161-173).
+    (obs / "protocolMagicId").write_text(str(MAGIC))
 
     # db-analyser --store-ledger on a copy (it writes into <db>/ledger).
     work = out / "analyser-db"
