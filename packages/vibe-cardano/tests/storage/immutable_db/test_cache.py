@@ -18,7 +18,6 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.storage.fs.api import AllowExisting
 from vibe.cardano.storage.immutable_db import cache as cache_mod
@@ -53,7 +52,7 @@ from vibe.cardano.storage.immutable_db.types import (
 from vibe.cardano.testing.fakes.fs import SimHasFS
 
 from .imm_db import index_of, open_db_at
-from .synthetic_block import SynBlock, SynCodec, SynHeader, is_valid, mk_block
+from .synthetic_block import SynBlock, SynCodec, SynHeader, is_valid, mk_block, point
 
 EPOCH = 5
 CHUNK_INFO = simple_chunk_info(EPOCH)
@@ -91,10 +90,6 @@ def build(
             db.append_block(blk)
             blocks.append(blk)
     return db, blocks, events, clock
-
-
-def point(blk: SynBlock) -> RealPoint:
-    return RealPoint(blk.header.slot, blk.header.hash)
 
 
 def read_chunk(db: ImmutableDBImpl[Any, Any], blocks: list[SynBlock], chunk: int) -> None:
