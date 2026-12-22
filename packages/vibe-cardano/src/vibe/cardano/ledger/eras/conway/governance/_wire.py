@@ -1,5 +1,9 @@
 """CBOR for the foreign leaf types inside the Conway governance state.
 
+Owner of the ported wire-type codecs below: m7.1.4 (credentials and hashes) and
+m7.1.9 (procedure wire types). Those modules move them into their own contracts;
+until then they live here and the governance codecs import them from here only.
+
 The governance state records (``GovActionState``, ``Proposals``, ``EnactState``,
 ``RatifyState``, ``ConwayGovState``, ``PulsingSnapshot``) hold values whose types
 other lanes own: credentials and key hashes (m7.1.4), the procedure wire types
