@@ -131,11 +131,11 @@ def block_rates(db_arg: str | None, n_blocks: int) -> list[tuple[int, int]]:
     one (listed in the block's ``invalid_transactions``) spends its collateral and
     creates its collateral return (conway.cddl ``block``; the UTXOS rule).
     """
-    import cbor2pure
+    import cbor2
     from _preview_db import chunk_numbers, db_path, iter_chunk_blocks
 
     def items(x):
-        if isinstance(x, cbor2pure.CBORTag):
+        if isinstance(x, cbor2.CBORTag):
             x = x.value
         return list(x) if x is not None else []
 
@@ -144,7 +144,7 @@ def block_rates(db_arg: str | None, n_blocks: int) -> list[tuple[int, int]]:
     for chunk in reversed(chunk_numbers(db)):
         rows = []
         for raw in iter_chunk_blocks(db, chunk):
-            era, blk = cbor2pure.loads(raw)
+            era, blk = cbor2.loads(raw)
             if era < 2:
                 rows.append((0, 0))
                 continue

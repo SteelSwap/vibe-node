@@ -57,10 +57,10 @@ SEED = 20261222
 
 def real_pool_values(db_arg: str | None) -> list[tuple]:
     """Pool parameter records from a real ledger snapshot, as plain tuples."""
-    import cbor2pure
+    import cbor2
     from _preview_db import db_path, latest_snapshot
 
-    state = cbor2pure.loads((latest_snapshot(db_path(db_arg)) / "state").read_bytes())
+    state = cbor2.loads((latest_snapshot(db_path(db_arg)) / "state").read_bytes())
     pstate = state[1][0][-1][1][1][1][3][1][0][1]
     out = []
     for v in pstate[0].values():
@@ -113,10 +113,10 @@ def preview_delegator_counts(db_arg: str | None) -> list[int]:
     """Delegators per pool in the real snapshot (``ConwayAccountState`` pool field)."""
     import collections
 
-    import cbor2pure
+    import cbor2
     from _preview_db import db_path, latest_snapshot
 
-    state = cbor2pure.loads((latest_snapshot(db_path(db_arg)) / "state").read_bytes())
+    state = cbor2.loads((latest_snapshot(db_path(db_arg)) / "state").read_bytes())
     accounts = state[1][0][-1][1][1][1][3][1][0][2][0][0]
     c: collections.Counter = collections.Counter()
     for v in accounts.values():

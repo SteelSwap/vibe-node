@@ -144,7 +144,7 @@ alive (CPython untracks tuples that hold only atomic values, so their count is 0
 Timings are the best of five runs over 200,000 values. "Wire" is the Haskell byte layout (MemPack for
 `txin`/`txout`/`credential`, a fixed record for `account`, the 56-byte secondary entry
 for `header`). The CBOR round trip decodes with `vibe.cardano.binary` and encodes with
-`cbor2pure` (decision B2); every round trip is checked to give back the same bytes.
+`cbor2` (decision B2); every round trip is checked to give back the same bytes.
 
 #### `txin` (1,000,000 instances, median of 3 fresh interpreters)
 

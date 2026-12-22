@@ -114,9 +114,9 @@ def _load_tables(db: Path, n: int, part: str) -> list[bytes]:
 
 def _account_shapes(db: Path) -> list[tuple]:
     """(balance, deposit, has_pool, drep_kind) of every account in the snapshot."""
-    import cbor2pure
+    import cbor2
 
-    state = cbor2pure.loads((latest_snapshot(db) / "state").read_bytes())
+    state = cbor2.loads((latest_snapshot(db) / "state").read_bytes())
     nes = state[1][0][-1][1][1][1]
     dstate = nes[3][1][0][2]
     shapes = []
@@ -279,7 +279,7 @@ PACKED_ACCESSORS: dict[str, dict[str, Any]] = {
 }
 
 
-# -- CBOR round trips (vibe.cardano.binary decoder, cbor2pure encoder: decision B2) --
+# -- CBOR round trips (vibe.cardano.binary decoder, cbor2 encoder: decision B2) --
 
 
 def _cbor_codec(kind: str):
@@ -290,13 +290,13 @@ def _cbor_codec(kind: str):
     """
     if kind not in ("txin", "credential", "account"):
         return None
-    import cbor2pure
+    import cbor2
 
     from vibe.cardano.binary.decoder import VersionedDecoder, decode_null_maybe
     from vibe.cardano.binary.decoding import mk_version
 
     v = mk_version(10)
-    dumps = cbor2pure.dumps
+    dumps = cbor2.dumps
 
     if kind == "txin":
 
