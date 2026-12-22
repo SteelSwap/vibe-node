@@ -89,6 +89,10 @@ infra/devnet/devnet-run --purpose "smoke after #NNN" --duration 25m --profile co
 # The live N2N tests (tests/integration/devnet):
 infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
     -- infra/devnet/scripts/run_devnet_tests.sh
+
+# A memory soak with the m7.0.13 sampler (current RSS, cgroup, docker stats):
+infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
+    -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
 ```
 
 ```mermaid
@@ -146,7 +150,7 @@ The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`.
 
 | Path | What it is |
 |---|---|
-| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `probe` (profile `probe`) |
+| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof), `probe` (profile `probe`) |
 | `Dockerfile.init` | the toolbox image plus `python3`, for `init_env.py` and the probe |
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
@@ -155,6 +159,7 @@ The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`.
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/run_devnet_tests.sh` | runs `tests/integration/devnet` against `haskell-node-1` |
+| `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host); see `docs/development/preview-sync-benchmark.md` |
 | `scripts/monitor-tips.py` | the old tip monitor; replaced by the oracle tip monitor (m7.0.7) |
 
 ## Troubleshooting

@@ -118,6 +118,10 @@ infra/devnet/devnet-run --purpose "smoke" --duration 25m --profile conway
 # tests/integration/devnet (live handshake, chain-sync, block-fetch), --require-oracles
 infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
     -- infra/devnet/scripts/run_devnet_tests.sh
+
+# Memory soak: the m7.0.13 sampler on the real node processes (current RSS, cgroup, docker stats)
+infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
+    -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
 ```
 
 The tests in `tests/integration/devnet/` get the node's address and the
@@ -125,7 +129,8 @@ network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
 `VIBE_DEVNET_MAGIC`). Without them they skip, so in CI they skip, and under
 `--require-oracles` a skip is a failure. The profiles (`conway`,
 `conway-experimental`, `testnet-default`), the lock protocol and the claim run
-instructions are in `infra/devnet/README.md`.
+instructions are in `infra/devnet/README.md`; the memory methodology is in
+[Memory Measurement](../development/preview-sync-benchmark.md).
 
 ## No Silent Skips: `--require-oracles`
 
