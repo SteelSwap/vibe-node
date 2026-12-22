@@ -10,7 +10,8 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   cumulative diff up to a chosen version in ONE transaction and makes it the anchor;
   versions older than that become unreadable (``StaleVersionError``). That is the
   removed LedgerDB V1's behaviour, not V2's (a V2 forker keeps its duplicated handle
-  readable); this shape is provisional pending S6's handle-style note.
+  readable). Decision 1 (2026-12-22) pins versions per forker the V2 way; M7.6.3's
+  pinned read views remove ``StaleVersionError``, building on this load/anchor/flush.
   The LedgerDB decides what to flush (the immutable tip: a version k blocks back).
 * **Crash safety (criterion 8).** WAL journal, ``synchronous=FULL``: a flush commits
   atomically and is durable once ``flush`` returns, so the store is always exactly one
@@ -704,8 +705,8 @@ class StateStore:
         retired pool). ``label`` tags the new anchor.
 
         Design provenance: the removed V1's ``flushLedgerDB`` = ``splitForFlushing`` +
-        ``bsWrite`` (see ``changelog``). V2, the pinned flavour, has no flush; the
-        shape is provisional pending S6's handle-style note.
+        ``bsWrite`` (see ``changelog``). V2, the pinned flavour, has no flush; a version a
+        forker pins must stay readable after a flush passes it (decision 1, M7.6.3).
         """
         with self._lock:
             self._check_open()

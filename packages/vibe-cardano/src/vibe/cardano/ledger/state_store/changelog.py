@@ -14,7 +14,10 @@ Behaviour to match: LedgerDB **V2**, the only flavour in the pinned tree (cardan
   owns its own handle and its acquired point stays readable until it closes it.
   Pruning takes write access to the same lock.
 
-**PROVISIONAL shape (pending the S6 LedgerDB handle-style note).** The mechanism below
+**Version handling: decided, not yet built here.** Elder's decision 1 (2026-12-22,
+docs/development/subsystems/ledger.md, "The account-map store") pins the store to V2's
+handle design: each forker pins its version, as V2's duplicated handle
+does. The mechanism below
 (the anchor is what SQLite holds; every newer version is a ``Node`` holding only its own
 diff; a flush writes the cumulative diff up to a chosen version in one transaction and
 makes it the anchor; a rollback drops newer versions) is a diff-over-anchor design in
@@ -24,9 +27,10 @@ provenance only at ``ouroboros-consensus@48e3c4c0d4^``: ``V1/DbChangelog.hs:265-
 ``V1/BackingStore/API.hs:95-115``). It is kept because criterion 6 (memory) rules out
 k whole copies of the large maps (docs/specs/gaps/ledger.md). Where it differs from V2's
 observable behaviour, V2 wins: today a version below the anchor raises
-``StaleVersionError``, whereas a V2 forker's duplicated handle keeps answering. Pinning
-versions the V2 way, for the UTxO tables and these maps at the same version, is S6's
-(6.3/6.9) and will reshape this module.
+``StaleVersionError``, whereas a V2 forker's duplicated handle keeps answering. M7.6.3's
+pinned read view per forker (the UTxO tables and these maps at the same version) removes
+that error, building on this module; until then nothing outside the ledger thread holds
+a store version.
 
 How a read finds "the newest diff on the ancestry" cheaply: each lineage keeps
 ``hist``, key -> the writes of that key still in memory as ``(depth, serial, value)``, in
@@ -72,7 +76,8 @@ class StaleVersionError(RuntimeError):
     The version is older than the last flush, on a fork that branched off below it, or
     from before a reload. V2 has no such error: a forker owns a duplicated
     ``LedgerTablesHandle`` and keeps reading its acquired point until it closes it
-    (V2.hs:601-622). This error is a known divergence left to S6 (6.3/6.9); the removed
+    (V2.hs:601-622). This error is a known divergence that M7.6.3's pinned read views
+    remove (decision 1, 2026-12-22); it must never become observable. The removed
     V1's ``RewindReadFwdError`` (DbChangelog.hs:529-549 at ouroboros-consensus@48e3c4c0d4^)
     is the provenance of the current shape.
     """
