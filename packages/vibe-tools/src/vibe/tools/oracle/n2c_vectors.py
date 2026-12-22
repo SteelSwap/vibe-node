@@ -49,7 +49,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from vibe.tools.oracle.ledger import DEFAULT_IMAGE, SubprocessLedgerOracle
+from vibe.tools.oracle.ledger import DEFAULT_IMAGE, SubprocessLedgerOracle, require_freezable
 from vibe.tools.oracle.toolbox import PINNED_IMAGES as TOOLBOX_PINS
 
 REPO = Path(__file__).resolve().parents[6]
@@ -315,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(d)[:800], file=sys.stderr)
         print(f"{len(disagree)} of {len(steps)} steps differ; nothing frozen", file=sys.stderr)
         return 1
+    require_freezable(meta["oracle"]["image_id"])
     freeze(run, rows, meta)
     print(f"{len(rows)} steps frozen; the live node and the oracle agree on every one")
     return 0

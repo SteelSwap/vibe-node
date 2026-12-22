@@ -76,6 +76,7 @@ __all__ = [
     "image_available",
     "image_id",
     "is_pinned",
+    "require_freezable",
     "require_pinned",
 ]
 
@@ -257,6 +258,22 @@ def require_pinned(image: str = DEFAULT_IMAGE) -> str:
     return iid
 
 
+def require_freezable(iid: str | None) -> str:
+    """Return ``iid``; raise :class:`LedgerOracleError` unless it is a pinned build.
+
+    Every writer of frozen oracle output calls this before writing, so
+    ``VIBE_LEDGER_ORACLE_ALLOW_UNPINNED`` can answer questions while an
+    endpoint is developed but can never produce a golden vector.
+    """
+    if not is_pinned(iid):
+        raise LedgerOracleError(
+            f"oracle image {iid} is not a pinned build; nothing is frozen "
+            "(infra/ledger-oracle/README.md, 'Pinned image')"
+        )
+    assert iid is not None
+    return iid
+
+
 def image_available(image: str = DEFAULT_IMAGE) -> bool:
     """Return True when docker is installed and ``image`` exists locally."""
     if shutil.which("docker") is None:
@@ -292,14 +309,17 @@ class SubprocessLedgerOracle:
         ``mounts`` are host directories the oracle may read (snapshots,
         node configuration and genesis files); see :func:`default_command`.
         With the default command the image must be pinned
-        (:func:`require_pinned`); :attr:`image_id` is its ID, for the meta of
-        frozen vectors. An explicit ``command`` is run as given
+        (:func:`require_pinned`) and is run by that ID, never by the tag;
+        :attr:`image_id` is the ID, for the meta of frozen vectors. An explicit ``command`` is run as given
         (``image_id`` None).
         """
         self.image_id: str | None = None
         if command is None:
             self.image_id = require_pinned(image)
-        self._command = list(command) if command is not None else default_command(image, mounts)
+            # Run the ID that was checked, not the tag: a tag re-pointed
+            # between the check and ``docker run`` must not answer.
+            command = default_command(self.image_id, mounts)
+        self._command = list(command)
         self._proc = subprocess.Popen(
             self._command,
             stdin=subprocess.PIPE,

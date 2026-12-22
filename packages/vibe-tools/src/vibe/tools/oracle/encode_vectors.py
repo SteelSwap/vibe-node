@@ -33,7 +33,7 @@ import json
 import sys
 from pathlib import Path
 
-from vibe.tools.oracle.ledger import DEFAULT_IMAGE, SubprocessLedgerOracle
+from vibe.tools.oracle.ledger import DEFAULT_IMAGE, SubprocessLedgerOracle, require_freezable
 
 REPO = Path(__file__).resolve().parents[6]
 GOLDEN = REPO / "packages/vibe-cardano/tests/ledger/golden"
@@ -207,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         same = OUT.read_text() == text
         print(f"{len(rows)} encodings; " + ("identical" if same else "DIFFERENT"))
         return 0 if same else 1
+    require_freezable(meta["oracle"]["image_id"])
     GOLDEN.mkdir(parents=True, exist_ok=True)
     OUT.write_text(text)
     META.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")

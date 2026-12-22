@@ -43,7 +43,12 @@ import shutil
 import sys
 from pathlib import Path
 
-from vibe.tools.oracle.ledger import DEFAULT_IMAGE, ApplyTxAnswer, SubprocessLedgerOracle
+from vibe.tools.oracle.ledger import (
+    DEFAULT_IMAGE,
+    ApplyTxAnswer,
+    SubprocessLedgerOracle,
+    require_freezable,
+)
 
 REPO = Path(__file__).resolve().parents[6]
 VECTORS = REPO / "tests/conformance/vectors/ledger"
@@ -211,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{len(fresh)} vectors replayed; {len(bad)} differ" + (f": {bad[:20]}" if bad else "")
         )
         if not bad and args.record_image:
+            require_freezable(meta["oracle"]["image_id"])
             old_meta["oracle"] = meta["oracle"]
             (VECTORS / "apply_tx.meta.json").write_text(
                 json.dumps(old_meta, indent=2, sort_keys=True) + "\n"
@@ -254,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    require_freezable(meta["oracle"]["image_id"])
     freeze(run, rows, meta)
     print(f"{len(rows)} vectors frozen ({accepted} accepted); the live node agrees on every one")
     return 0

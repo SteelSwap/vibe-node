@@ -21,11 +21,13 @@ import pytest
 from vibe.tools.oracle import apply_tx_vectors, encode_vectors, n2c_vectors, primitive_table
 from vibe.tools.oracle.ledger import (
     DEFAULT_IMAGE,
+    PINNED_IMAGES,
     LedgerOracleError,
     SubprocessLedgerOracle,
     image_available,
     image_id,
     is_pinned,
+    require_freezable,
 )
 
 pytestmark = pytest.mark.oracle
@@ -94,6 +96,37 @@ def test_client_refuses_an_unpinned_image(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr("vibe.tools.oracle.ledger.image_id", lambda _image: "sha256:" + "0" * 64)
     with pytest.raises(LedgerOracleError, match="not a pinned build"):
         SubprocessLedgerOracle()
+
+
+def test_client_runs_the_checked_id_not_the_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``docker run`` gets the pinned ID that was checked, so a re-pointed tag cannot answer."""
+    pinned = PINNED_IMAGES[0].manifest_digest
+    monkeypatch.delenv("VIBE_LEDGER_ORACLE_ALLOW_UNPINNED", raising=False)
+    monkeypatch.setattr("vibe.tools.oracle.ledger.image_id", lambda _image: pinned)
+    started: list[list[str]] = []
+
+    class _Proc:
+        stdin = stdout = stderr = None
+
+        def __init__(self, command, **_kw) -> None:
+            started.append(list(command))
+
+    monkeypatch.setattr("vibe.tools.oracle.ledger.subprocess.Popen", _Proc)
+    o = SubprocessLedgerOracle(image="some/tag:latest", mounts=["/x"])
+    assert o.image_id == pinned
+    assert started == [["docker", "run", "--rm", "-i", "--network", "none", "-v",
+                        "/x:/x:ro", pinned, "serve"]]  # fmt: skip
+
+
+def test_unpinned_output_is_never_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``VIBE_LEDGER_ORACLE_ALLOW_UNPINNED`` answers questions but cannot write vectors."""
+    with pytest.raises(LedgerOracleError, match="nothing is frozen"):
+        require_freezable("sha256:" + "0" * 64)
+    with pytest.raises(LedgerOracleError, match="nothing is frozen"):
+        require_freezable(None)
+    pin = PINNED_IMAGES[0]
+    assert require_freezable(pin.manifest_digest) == pin.manifest_digest
+    assert require_freezable(pin.config_digest) == pin.config_digest
 
 
 def test_encode_reproduces_the_frozen_vectors(oracle: SubprocessLedgerOracle) -> None:

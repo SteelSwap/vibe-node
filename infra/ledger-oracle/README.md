@@ -68,11 +68,16 @@ build,runtime`) gave the same image ID.
 
 Built with Docker 28.3.2 (BuildKit 0.23.2). `vibe.tools.oracle.ledger.PINNED_IMAGES`
 holds the same values. The Python client refuses any other image
-(`require_pinned`): a local tag such as `vibe-node/ledger-oracle:11.2.4` can
-name any build, so a stale build cannot answer for 11.2.4. Set
-`VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1` only while developing a new endpoint,
-and never freeze vectors from such a build: the generators record
-`oracle.image_id` in every `*.meta.json`. Changing anything under
+(`require_pinned`) and then runs the image by the ID it checked, never by the
+tag: a local tag such as `vibe-node/ledger-oracle:11.2.4` can name any build
+(and can be re-pointed between the check and `docker run`), so a stale build
+cannot answer for 11.2.4. Set `VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1` only
+while developing a new endpoint: such a build answers questions, but every
+generator refuses to write its output (`require_freezable`, before
+`apply_tx_vectors --run`/`--record-image`, `primitive_table`,
+`encode_vectors` and `n2c_vectors --run` write anything). The generators
+record `oracle.image_id` in every `*.meta.json`, and an offline test checks
+each recorded ID is a pin. Changing anything under
 `infra/ledger-oracle/` changes the image ID: rebuild, add the new ID here and
 in `PINNED_IMAGES`, and re-check the frozen vectors with it
 (`apply_tx_vectors --check --record-image`, `primitive_table --check`,
@@ -344,7 +349,13 @@ to the mempool and kept running; the oracle's `n2c-gentx` fails at the same
 place (offset + 2 for the `MsgSubmitTx` head). `V` got `MsgAcceptTx`; the
 flipped copy and `V` again got `MsgRejectTx` whose reason bytes equal the
 oracle's `err_cbor`. `tests/conformance/test_ledger_n2c_submit_vectors.py`
-checks all of it offline.
+checks all of it offline, and ties the bytes to Haskell: the client's own
+encoders (imported from `n2c_submit.py`) reproduce every frozen frame, the
+V23 `MsgProposeVersions`, and consensus' golden
+`CardanoNodeToClientVersion19/GenTx_Conway` byte for byte; the comparison
+gate (`n2c_vectors.agree`) passes every frozen step and flags each mutated one
+(an answer to a short signature, another codec offset, other reason bytes, a
+mempool change, an exited node).
 
 ## Python client
 
@@ -352,8 +363,8 @@ checks all of it offline.
 (`SubprocessLedgerOracle`) starts `docker run -i … serve` and implements
 `LedgerOracle.decode`, `load_snapshot`, `tick`, `apply_tx` and `digests` from
 the oracle contract (`vibe.tools.oracle.types`), plus `encode` and
-`update_cost_models`. It refuses an image that is not pinned (above); its
-`image_id` is what the vector generators record. Override the image with
+`update_cost_models`. It refuses an image that is not pinned and runs the
+checked ID (above); its `image_id` is what the vector generators record. Override the image with
 `VIBE_LEDGER_ORACLE_IMAGE`.
 
 ## Scope
