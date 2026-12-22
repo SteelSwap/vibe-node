@@ -22,12 +22,14 @@ trace (cardano-node). No test compares the sampler with itself.
 
 from __future__ import annotations
 
+import ast
 import json
 import statistics
 from pathlib import Path
 
 import pytest
 
+from vibe.tools.oracle import memsampler
 from vibe.tools.oracle.memsampler import (
     ContainerNode,
     MemSamplerError,
@@ -54,6 +56,13 @@ def _snapshot() -> dict:
 
 def _sampler() -> ProcMemSampler:
     return ProcMemSampler(SNAP / "proc", SNAP / "cgroup", page_size=_snapshot()["page_size"])
+
+
+def test_runs_on_host_python_310():
+    """The sampler runs on the Docker host's own python3 (3.10 or later), with the contract."""
+    oracle = Path(memsampler.__file__).parent
+    for name in ("memsampler.py", "types.py"):
+        ast.parse((oracle / name).read_text(), feature_version=(3, 10))
 
 
 def test_contracts():

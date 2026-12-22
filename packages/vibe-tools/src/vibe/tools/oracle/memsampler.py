@@ -201,7 +201,7 @@ class ProcInfo:
 def _read_text(path: Path) -> str | None:
     try:
         return path.read_text(errors="replace")
-    except FileNotFoundError, ProcessLookupError, PermissionError, NotADirectoryError:
+    except (FileNotFoundError, ProcessLookupError, PermissionError, NotADirectoryError):
         return None
 
 
@@ -212,7 +212,7 @@ def _read_proc(proc_root: Path, pid: int) -> ProcInfo | None:
         return None
     try:
         fields = parse_stat(stat)
-    except ValueError, IndexError:
+    except (ValueError, IndexError):
         return None
     raw = _read_text(base / "cmdline")
     argv = tuple(a for a in (raw or "").split("\0") if a) if raw is not None else ()
