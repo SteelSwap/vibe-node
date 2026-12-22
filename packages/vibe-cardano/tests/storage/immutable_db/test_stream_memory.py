@@ -19,8 +19,6 @@ from typing import Any
 import pytest
 
 from vibe.cardano.consensus.block.real_point import RealPoint
-from vibe.cardano.storage.fs.api import MountPoint
-from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.immutable_db.api import (
     BlockComponent,
     Iterator,
@@ -28,16 +26,19 @@ from vibe.cardano.storage.immutable_db.api import (
     StreamFromInclusive,
     StreamToInclusive,
     Tip,
+    has_block,
     stream_all,
+    tuple_component,
 )
 from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info
 from vibe.cardano.storage.immutable_db.types import Block
 
 from .haskell_db import entries_of
-from .stream_db import components, open_fixture_db, open_synth_db, synth_block
+from .imm_db import open_db_at, open_fixture_db
+from .synthetic_block import SynCodec, mk_block
 
 C = BlockComponent
-RAW = components(C.GET_HASH, C.GET_SLOT, C.GET_RAW_BLOCK)
+RAW = tuple_component(C.GET_HASH, C.GET_SLOT, C.GET_RAW_BLOCK)
 
 EPOCH_SIZE = 100
 CHUNKS = 60
@@ -67,16 +68,16 @@ def stream_peak(open_iterator: Callable[[], Iterator[Any]]) -> tuple[int, int, i
 
 def test_synthetic_chunks_stream_in_bounded_memory(tmp_path: Path) -> None:
     ci = simple_chunk_info(EPOCH_SIZE)
-    blocks = []
+    db = open_db_at(tmp_path, chunk_info=ci, codec=SynCodec())
+    n_blocks = 0
     for chunk in range(CHUNKS):
         for i in range(BLOCKS_PER_CHUNK):
             slot = chunk * EPOCH_SIZE + 2 * i + 1
-            blocks.append(synth_block(slot, False, len(blocks), body_size=BODY))
-    fs = io_has_fs(MountPoint(str(tmp_path)))
-    db = open_synth_db(fs, ci, blocks)
-    del blocks
+            db.append_block(mk_block(slot, n_blocks, body=bytes([i]) * BODY))
+            n_blocks += 1
     chunk_size = max((tmp_path / f"{c:05d}.chunk").stat().st_size for c in range(CHUNKS))
     n, total, peak = stream_peak(lambda: stream_all(db, RAW))
+    db.close_db()
     assert n == CHUNKS * BLOCKS_PER_CHUNK
     assert total >= 50 * chunk_size  # many chunks streamed
     print(f"synthetic: {n} blocks, {total} bytes, chunk {chunk_size}, peak {peak}")
@@ -95,9 +96,15 @@ def test_haskell_chunks_stream_in_bounded_memory(tmp_path: Path, chunks: tuple[i
     tip = db.get_tip()
     assert isinstance(tip, Tip)
     end = RealPoint(tip.slot_no, tip.hash)
+    # A lookup in the current chunk builds the index cache's tuple of that
+    # chunk's offsets once (``CurrentChunkInfo.offsets_tuple``, Haskell's
+    # ``currentChunkOffsets``): memory of the open DB, not of a stream, so it
+    # is built before measuring.
+    assert has_block(db, end)
     n, total, peak = stream_peak(
         lambda: db.stream(RAW, StreamFromInclusive(start), StreamToInclusive(end))  # type: ignore[return-value]
     )
+    db.close_db()
     assert n == sum(len(entries_of(c)) for c in chunks)
     assert total == sum(sizes)
     print(f"{chunks}: {n} blocks, {total} bytes, chunk {max(sizes)}, peak {peak}")

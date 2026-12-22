@@ -3,7 +3,7 @@ vnode = "VNODE-459"
 pr = 204
 state = "merged"
 closes = ["STOR-IV-11"]
-summary = "ImmutableDB iterator: streamImpl over the Index interface, one chunk's secondary entries at a time with lazy block reads; StreamFrom inclusive/exclusive, StreamTo inclusive, MissingBlock on unknown points; streamAll, streamAfterPoint, streamAfterKnownPoint and streamAPI for LedgerDB replay. Streaming the Haskell-written preview chunks yields every block's exact bytes, hash, slot and block number, with the peak heap below one chunk. The db-analyser row-for-row comparison is written and waits for the oracle image."
+summary = "ImmutableDB iterator: streamImpl wired as ImmutableDBImpl.stream over the DB environment and the Index interface, one chunk's secondary entries at a time with lazy block reads, decoded through the DB codec with the same getSlotInfo/extractBlockComponent as the point lookups; StreamFrom inclusive/exclusive, StreamTo inclusive, MissingBlock on unknown points; streamAll, streamAfterPoint, streamAfterKnownPoint and streamAPI for LedgerDB replay. Streaming the Haskell-written preview chunks yields every block's exact bytes, hash, slot and block number, with the peak heap below one chunk. The db-analyser row-for-row comparison is written and waits for the oracle image."
 
 [[evidence]]
 label = "Streaming the Haskell-written preview chunks: exact block bytes, hashes, slots and block numbers"

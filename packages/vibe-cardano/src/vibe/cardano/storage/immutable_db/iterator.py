@@ -1,9 +1,23 @@
-"""ImmutableDB iterators: stream blocks one chunk at a time.
+"""ImmutableDB iterators and block reads: stream blocks one chunk at a time.
 
 Mirrors ``Ouroboros.Consensus.Storage.ImmutableDB.Impl.Iterator``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/
 Ouroboros/Consensus/Storage/ImmutableDB/Impl/Iterator.hs, pin
 ``release-ouroboros-consensus-5.5.0.0``, cited as ``Iterator.hs``).
+
+:func:`stream_impl` is ``ImmutableDBImpl.stream`` (``stream_ = streamImpl
+dbEnv``, Impl.hs:294). :func:`get_slot_info` and
+:func:`extract_block_component` are the one lookup and the one block reader of
+the DB: ``ImmutableDBImpl.get_block_component`` (``getBlockComponentImpl``,
+Impl.hs:447-496) and the iterators both go through them, as in Haskell.
+``seekBlockForwards``/``getBlockAtOrAfterPointImpl`` (Iterator.hs:759-818)
+sit next to ``getBlockComponentImpl`` in :mod:`.impl` and call
+:func:`get_slot_info`.
+
+Blocks and headers are decoded by the DB's codec (``env.codec_config``, an
+:class:`~.impl.ImmutableDbCodec`, for Cardano
+:class:`~.cardano_codec.CardanoImmutableCodec`), as ``extractBlockComponent``
+decodes through the ``CodecConfig blk`` it is given.
 
 An iterator holds one open chunk file and the secondary index entries of that
 chunk that are still to be streamed, never more: the entries of the next
@@ -11,9 +25,6 @@ chunk are read when the current one runs out, and each block is read with one
 ``pread`` (``hGetExactlyAt``) when :meth:`ImmutableDBIterator.next` asks for
 it. Memory is bounded by one chunk's index entries plus the block being read,
 however long the stream.
-
-``getBlockAtOrAfterPointImpl``/``seekBlockForwards`` (Iterator.hs:759-818)
-also live in Iterator.hs; they belong to the point lookups of M7.2.3.
 
 Python shape (recorded in ``docs/specs/gaps/storage.md``, "API shape"):
 
@@ -41,30 +52,11 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from types import TracebackType
-from typing import Any, Protocol, Self
+from typing import TYPE_CHECKING, Any, Self
 
-from vibe.cardano.binary.decoder import decode_full, enforce_size
-from vibe.cardano.binary.decoding import (
-    MIN_VERSION,
-    Decoder,
-    DecoderErrorLeftover,
-    DecoderErrorUnknownTag,
-)
-from vibe.cardano.binary.term import decode_term
-from vibe.cardano.consensus.block.real_point import (
-    RealPoint,
-    point_to_with_origin_real_point,
-    real_point_to_point,
-)
-from vibe.cardano.network.block import ORIGIN, Origin, PointOrOrigin
-from vibe.cardano.serialization.cardano_block import (
-    DISK_TAG_BYRON_EBB,
-    DISK_TAG_CONWAY,
-    DISK_TAG_DIJKSTRA,
-    DISK_TAG_SHELLEY,
-    RECONSTRUCT_PREFIX_LEN,
-    CardanoBlock,
-)
+from vibe.cardano.binary.decoding import DecoderError, DecoderErrorLeftover
+from vibe.cardano.consensus.block.real_point import RealPoint, point_to_with_origin_real_point
+from vibe.cardano.network.block import Origin
 from vibe.cardano.storage.fs.api import FsPath, Handle, HasFS, ReadMode, h_get_exactly_at
 from vibe.cardano.storage.immutable_db.api import (
     BlockComponent,
@@ -87,6 +79,7 @@ from vibe.cardano.storage.immutable_db.api import (
     Tip,
     TrailingDataError,
     WrongHash,
+    tip_to_point,
     valid_bounds,
 )
 from vibe.cardano.storage.immutable_db.chunks import (
@@ -101,15 +94,16 @@ from vibe.cardano.storage.immutable_db.chunks import (
 )
 from vibe.cardano.storage.immutable_db.index import Index, read_offset
 from vibe.cardano.storage.immutable_db.secondary import BlockSize, Entry
-from vibe.cardano.storage.immutable_db.state import OpenState
+from vibe.cardano.storage.immutable_db.state import ImmutableDBEnv, OpenState, with_open_state
 from vibe.cardano.storage.immutable_db.types import EBB, WithBlockSize, is_block_or_ebb
 from vibe.cardano.storage.immutable_db.util import check_checksum, fs_path_chunk_file
 
+if TYPE_CHECKING:
+    from vibe.cardano.storage.immutable_db.impl import ImmutableDbCodec
+
 __all__ = [
     "CurrentChunkInfo",
-    "DiskNestedCtxt",
     "ImmutableDBIterator",
-    "IteratorEnv",
     "IteratorState",
     "SlotInfo",
     "extract_block_component",
@@ -134,53 +128,6 @@ class CurrentChunkInfo:
     chunk_offset: int
 
 
-class IteratorEnv[H, Blk](Protocol):
-    """What the iterator needs from the DB environment.
-
-    Haskell: the ``hasFS``, ``checkIntegrity``, ``chunkInfo`` and
-    ``codecConfig`` fields of ``ImmutableDBEnv`` (Impl/State.hs:54-62) and
-    ``withOpenState`` (Impl/State.hs:228-280). The environment itself arrives
-    with ``open_db`` (M7.2.2); any object with these members works, which is
-    how the tests stream over Haskell-written files before then.
-    """
-
-    @property
-    def has_fs(self) -> HasFS[H]:
-        """``hasFS``."""
-        ...
-
-    @property
-    def chunk_info(self) -> ChunkInfo:
-        """``chunkInfo``."""
-        ...
-
-    @property
-    def codec_config(self) -> object:
-        """``codecConfig``."""
-        ...
-
-    @property
-    def check_integrity(self) -> Callable[[Blk], bool]:
-        """``checkIntegrity``."""
-        ...
-
-    def with_open_state[R](self, action: Callable[[HasFS[H], OpenState[H]], R]) -> R:
-        """Run ``action`` on a snapshot of the open state under the DB's read
-        lock. Raises :class:`~.api.ClosedDBError` if the DB is closed. An
-        :class:`~vibe.cardano.storage.fs.api.FsError` raised by ``action`` is
-        wrapped as :class:`~.api.FileSystemError`; that and any other
-        :class:`~.api.UnexpectedFailure` close the DB and propagate. The
-        iterator relies on this: it lets the ``FsError`` of a truncated or
-        unreadable chunk file propagate, and this wrapper turns it into a
-        ``FileSystemError`` that closes the DB.
-
-        Haskell: ``withOpenState`` (Impl/State.hs:228-280), which runs the
-        action under ``tryImmutableDB = try . wrapFsError``
-        (Impl/Util.hs:111-133).
-        """
-        ...
-
-
 # ---------------------------------------------------------------------------
 # Looking up a point (getSlotInfo)
 # ---------------------------------------------------------------------------
@@ -188,17 +135,7 @@ class IteratorEnv[H, Blk](Protocol):
 type SlotInfo = tuple[ChunkSlot, tuple[Entry, BlockSize], SecondaryOffset]
 """Where a block is: its chunk slot, its secondary entry and block size, and
 the entry's offset in the secondary index (the ``Right`` of ``getSlotInfo``,
-Iterator.hs:289-295)."""
-
-
-def _tip_to_point(tip: Tip | Origin) -> PointOrOrigin:
-    """``tipToPoint`` (API.hs:292-295).
-
-    Private here until M7.2.3 fills :func:`~.api.tip_to_point`.
-    """
-    if isinstance(tip, Origin):
-        return ORIGIN
-    return real_point_to_point(RealPoint(tip.slot_no, tip.hash))
+Iterator.hs:281-295)."""
 
 
 def get_slot_info[H](
@@ -208,11 +145,12 @@ def get_slot_info[H](
 
     A slot newer than the tip is :class:`~.api.NewerThanTip`. Otherwise the
     primary index says which of the slot's candidates are filled: the EBB and
-    the regular block when the slot is the first of an EBB-capable chunk,
-    only the regular block otherwise. None filled is
-    :class:`~.api.EmptySlot` (with the relative slot indices looked at and the
-    offsets of a cached current chunk); filled but with other hashes is
-    :class:`~.api.WrongHash`, EBB's hash first.
+    the regular block when the slot is the first of an EBB-capable chunk
+    (``readOffsets`` of both), only the regular block otherwise
+    (``readOffset``). None filled is :class:`~.api.EmptySlot` (with the
+    relative slot indices looked at and the offsets of a cached current
+    chunk); filled but with other hashes is :class:`~.api.WrongHash`, EBB's
+    hash first. The secondary entries say whether the match is the EBB.
 
     Haskell: ``getSlotInfo`` (Iterator.hs:269-352).
     """
@@ -220,13 +158,12 @@ def get_slot_info[H](
     chunk, if_boundary, if_regular = chunk_slot_for_unknown_block(chunk_info, slot)
 
     if isinstance(current_tip, Origin) or slot > current_tip.slot_no:
-        return NewerThanTip(pt, _tip_to_point(current_tip))
+        return NewerThanTip(pt, tip_to_point(current_tip))
 
     to_read: list[tuple[bool, SecondaryOffset]]
     if if_boundary is not None:
         relb, relr = if_boundary.chunk_relative, if_regular.chunk_relative
-        offsets, cached = index.read_offsets(chunk, [relb, relr])
-        ebb_offset, blk_offset = offsets
+        (ebb_offset, blk_offset), cached = index.read_offsets(chunk, [relb, relr])
         if ebb_offset is None and blk_offset is None:
             return EmptySlot(pt, chunk, (relb.index, relr.index), cached)
         to_read = []
@@ -258,87 +195,6 @@ def get_slot_info[H](
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class DiskNestedCtxt:
-    """A block's nested header context as read from disk: the first
-    ``RECONSTRUCT_PREFIX_LEN`` (2) bytes of the block and the block's size.
-
-    These are the arguments of ``reconstructNestedCtxt``; for a Cardano block
-    the second prefix byte is the era tag (``reconstructHfcNestedCtxt``,
-    vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/
-    ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:209-222).
-    Serialization module 1.7 turns this into the decoded context; until then
-    :data:`~.api.BlockComponent.GET_NESTED_CTXT` returns this record.
-
-    Haskell: ``readNestedCtxt`` in ``extractBlockComponent``
-    (Iterator.hs:706-717), before ``reconstructNestedCtxt`` is applied.
-    """
-
-    prefix: bytes
-    block_size: int
-
-    @property
-    def disk_tag(self) -> int:
-        """The era tag of the disk encoding ``[tag, block]`` (byte 1)."""
-        return self.prefix[1]
-
-
-def _decode_disk_envelope(d: Decoder) -> CardanoBlock:
-    enforce_size(d, "CardanoBlock", 2)
-    tag = d.decode_word()
-    if tag > DISK_TAG_DIJKSTRA:
-        raise DecoderErrorUnknownTag("CardanoBlock", tag)
-    _, era_block = d.with_slice(lambda d: decode_term(d, build=False))
-    era_index = 0 if tag <= 1 else tag - 1
-    return CardanoBlock(era_index, era_block, is_ebb=tag == DISK_TAG_BYRON_EBB)
-
-
-def _decode_disk_adapter(
-    codec_config: object, raw: bytes, header_ctxt: DiskNestedCtxt | None
-) -> Any:
-    """TEMPORARY ADAPTER, replaced when serialization module 1.7
-    (m7.1.7-cardano-envelope-codecs) fills ``decode_disk_block`` and the
-    header codec: the one place the iterator decodes bytes.
-
-    * ``header_ctxt is None``: ``raw`` is a whole disk block. Checks the
-      ``[tag, block]`` envelope as ``decodeDiskHfcBlock`` does (two elements,
-      a known tag, no trailing bytes) and that the era block is one
-      well-formed CBOR item, and returns a
-      :class:`~vibe.cardano.serialization.cardano_block.CardanoBlock` whose
-      ``block`` is the era block's bytes (that field is a placeholder until
-      the era block types land).
-    * Otherwise ``raw`` is the header slice of a block with that nested
-      context: its first CBOR item is decoded with the legacy
-      :func:`vibe.cardano.serialization.block.decode_block_header_raw`
-      (Shelley to Conway), then bytes after that item are
-      :class:`~vibe.cardano.binary.decoding.DecoderErrorLeftover`, as
-      ``deserialiseFromBytes`` returns them as trailing (Iterator.hs:736-757).
-      Byron and Dijkstra headers raise ``NotImplementedError``.
-
-    ``codec_config`` is unused (Byron's epoch size is the only part of
-    ``CardanoCodecConfig`` a decoder reads).
-
-    Haskell: ``decodeDisk ccfg`` (``decodeDiskHfcBlock``, Cardano/Node.hs:181-207)
-    and ``decodeDiskDep ccfg ctxt`` as used by ``parseBlock``/``parseHeader``
-    (Iterator.hs:719-735).
-    """
-    del codec_config
-    if header_ctxt is None:
-        return decode_full(MIN_VERSION, "CardanoBlock", _decode_disk_envelope, raw)
-    tag = header_ctxt.disk_tag
-    if not DISK_TAG_SHELLEY <= tag <= DISK_TAG_CONWAY:
-        raise NotImplementedError(f"header decoding of disk tag {tag} waits for m7.1.7")
-    from vibe.cardano.serialization.block import Era, decode_block_header_raw
-
-    era = Era(tag)
-
-    def decode_header(d: Decoder) -> Any:
-        _, header_bytes = d.with_slice(lambda d: decode_term(d, build=False))
-        return decode_block_header_raw(header_bytes, era)
-
-    return decode_full(MIN_VERSION, "Header", decode_header, raw)
-
-
 def _h_get_exactly_at_crc[H](
     has_fs: HasFS[H], h: Handle[H], n: int, offset: int
 ) -> tuple[bytes, int]:
@@ -352,11 +208,11 @@ def _h_get_exactly_at_crc[H](
     return data, zlib.crc32(data)
 
 
-def extract_block_component[H, Blk](
+def extract_block_component[H, Blk, Hdr](
     has_fs: HasFS[H],
     chunk_info: ChunkInfo,
     chunk: ChunkNo,
-    codec_config: object,
+    codec: ImmutableDbCodec[Blk, Hdr],
     check_integrity: Callable[[Blk], bool],
     e_hnd: Handle[H],
     entry_with_size: WithBlockSize[Entry],
@@ -369,8 +225,11 @@ def extract_block_component[H, Blk](
     I/O. Byte components are ``pread`` at the entry's offsets, never through
     the handle's position: the raw block is checked against the entry's
     CRC-32 (:class:`~.api.ChecksumMismatchError`); the raw header is not (it
-    is only part of the block). ``GET_BLOCK``/``GET_HEADER`` decode those bytes
-    (:class:`~.api.ParseError`, :class:`~.api.TrailingDataError`);
+    is only part of the block). ``GET_NESTED_CTXT`` reads the codec's
+    ``reconstruct_prefix_len`` leading bytes and returns
+    ``codec.reconstruct_nested_ctxt``; ``GET_BLOCK`` decodes with
+    ``codec.decode_disk``, ``GET_HEADER`` with ``codec.decode_disk_dep`` under
+    that context (:class:`~.api.ParseError`, :class:`~.api.TrailingDataError`);
     ``GET_VERIFIED_BLOCK`` also runs ``check_integrity``
     (:class:`~.api.CorruptBlockError`). ``GetApply`` evaluates its function
     before its argument.
@@ -378,11 +237,11 @@ def extract_block_component[H, Blk](
     Haskell: ``extractBlockComponent`` (Iterator.hs:605-757).
     """
     return _BlockReader(
-        has_fs, chunk_info, chunk, codec_config, check_integrity, e_hnd, entry_with_size
+        has_fs, chunk_info, chunk, codec, check_integrity, e_hnd, entry_with_size
     ).go(component)
 
 
-class _BlockReader[H, Blk]:
+class _BlockReader[H, Blk, Hdr]:
     """The ``where`` clause of ``extractBlockComponent`` (Iterator.hs:629-757)
     as an object, so reading a block creates no reference cycle (a recursive
     closure would leave garbage for the cycle collector on every block).
@@ -392,7 +251,7 @@ class _BlockReader[H, Blk]:
         "block_size",
         "check_integrity",
         "chunk_file",
-        "codec_config",
+        "codec",
         "e_hnd",
         "entry",
         "has_fs",
@@ -405,13 +264,13 @@ class _BlockReader[H, Blk]:
         has_fs: HasFS[H],
         chunk_info: ChunkInfo,
         chunk: ChunkNo,
-        codec_config: object,
+        codec: ImmutableDbCodec[Blk, Hdr],
         check_integrity: Callable[[Blk], bool],
         e_hnd: Handle[H],
         entry_with_size: WithBlockSize[Entry],
     ) -> None:
         self.has_fs = has_fs
-        self.codec_config = codec_config
+        self.codec = codec
         self.check_integrity = check_integrity
         self.e_hnd = e_hnd
         self.block_size = entry_with_size.block_size
@@ -436,33 +295,42 @@ class _BlockReader[H, Blk]:
             self.has_fs, self.e_hnd, entry.header_size, entry.block_offset + entry.header_offset
         )
 
-    def read_nested_ctxt(self) -> DiskNestedCtxt:
-        """``readNestedCtxt`` (Iterator.hs:706-717)."""
-        prefix = h_get_exactly_at(
-            self.has_fs, self.e_hnd, RECONSTRUCT_PREFIX_LEN, self.entry.block_offset
-        )
-        return DiskNestedCtxt(prefix, self.block_size)
-
-    def parse(self, raw: bytes, header_ctxt: DiskNestedCtxt | None) -> Any:
-        """``parseBlock``/``parseHeader`` and ``throwParseErrors`` (Iterator.hs:719-757):
-        bytes after the decoded item are :class:`~.api.TrailingDataError`, any
-        other decode failure is :class:`~.api.ParseError`. Both are
-        ``UnexpectedFailure``, so ``with_open_state`` closes the DB.
-
-        Every exception of the decoder except ``NotImplementedError`` counts as
-        a decode failure: the legacy header decoder behind the adapter raises
-        cbor2 errors (an ``EOFError`` among them), ``ValueError``,
-        ``TypeError`` and others, where a Haskell decoder can only return
-        ``Left``.
+    def read_nested_ctxt(self) -> object:
+        """``readNestedCtxt`` (Iterator.hs:706-717): the block's first
+        ``reconstructPrefixLen`` bytes and its size, through
+        ``reconstructNestedCtxt``.
         """
+        codec = self.codec
+        prefix = h_get_exactly_at(
+            self.has_fs, self.e_hnd, codec.reconstruct_prefix_len(), self.entry.block_offset
+        )
+        return codec.reconstruct_nested_ctxt(prefix, self.block_size)
+
+    def parse_block(self, raw: bytes) -> Blk:
+        """``parseBlock`` (Iterator.hs:719-722)."""
         try:
-            return _decode_disk_adapter(self.codec_config, raw, header_ctxt)
-        except DecoderErrorLeftover as e:
-            raise TrailingDataError(self.chunk_file, self.pt, e.leftover) from e
-        except NotImplementedError:
-            raise
-        except Exception as e:
-            raise ParseError(self.chunk_file, self.pt, e) from e
+            return self.codec.decode_disk(raw)
+        except DecoderError as e:
+            raise self.parse_error(e) from e
+
+    def parse_header(self, ctxt: object, raw: bytes) -> Hdr:
+        """``parseHeader`` (Iterator.hs:724-735)."""
+        try:
+            return self.codec.decode_disk_dep(ctxt, raw)
+        except DecoderError as e:
+            raise self.parse_error(e) from e
+
+    def parse_error(self, e: DecoderError) -> TrailingDataError | ParseError:
+        """``throwParseErrors`` (Iterator.hs:736-757): bytes after the decoded
+        item are :class:`~.api.TrailingDataError`, any other decode failure is
+        :class:`~.api.ParseError`. Both are ``UnexpectedFailure``, so
+        ``with_open_state`` closes the DB. The codec reports every decode
+        failure as a :class:`~vibe.cardano.binary.decoding.DecoderError`
+        (``decode_full``), as a Haskell decoder can only return ``Left``.
+        """
+        if isinstance(e, DecoderErrorLeftover):
+            return TrailingDataError(self.chunk_file, self.pt, e.leftover)
+        return ParseError(self.chunk_file, self.pt, e)
 
     def go(self, c: BlockComponentSpec) -> Any:
         """``go`` (Iterator.hs:631-655)."""
@@ -489,10 +357,10 @@ class _BlockReader[H, Blk]:
             case BlockComponent.GET_NESTED_CTXT:
                 return self.read_nested_ctxt()
             case BlockComponent.GET_BLOCK:
-                return self.parse(self.read_block(), None)
+                return self.parse_block(self.read_block())
             case BlockComponent.GET_HEADER:
                 raw_hdr = self.read_header()
-                return self.parse(raw_hdr, self.read_nested_ctxt())
+                return self.parse_header(self.read_nested_ctxt(), raw_hdr)
             case BlockComponent.GET_VERIFIED_BLOCK:
                 blk = self.go(BlockComponent.GET_BLOCK)
                 if not self.check_integrity(blk):
@@ -591,12 +459,13 @@ class ImmutableDBIterator[H, Blk]:
     Haskell: ``IteratorHandle{ithHasFS, ithIndex, ithVarState, ithEndChunk,
     ithEndHash}`` (Iterator.hs:68-83) with ``iteratorNextImpl``,
     ``iteratorHasNextImpl`` and ``iteratorCloseImpl`` (Iterator.hs:430-515)
-    as its methods.
+    as its methods; ``env`` is the ``ImmutableDBEnv`` that ``mkIterator``
+    closes over (Iterator.hs:119-133).
     """
 
     def __init__(
         self,
-        env: IteratorEnv[H, Blk],
+        env: ImmutableDBEnv[H, Blk],
         index: Index[H],
         state: IteratorState[H],
         end_chunk: ChunkNo,
@@ -627,8 +496,10 @@ class ImmutableDBIterator[H, Blk]:
 
     def next(self) -> IteratorResult[Any] | IteratorExhausted:
         """Read the next block's component, then advance; exhausted (and
-        closed) after the end bound. Raises :class:`~.api.ClosedDBError` if the
-        DB is closed.
+        closed) after the end bound. Runs under :func:`~.state.with_open_state`,
+        like every read of the DB: raises :class:`~.api.ClosedDBError` if the
+        DB is closed, and an :class:`~.api.UnexpectedFailure` while reading
+        (CRC, decoding, a file-system error) closes the DB.
 
         Haskell: ``iteratorNextImpl`` (Iterator.hs:430-471).
         """
@@ -653,7 +524,7 @@ class ImmutableDBIterator[H, Blk]:
                 self._step(current)
                 return IteratorResult(b)
 
-            return env.with_open_state(action)
+            return with_open_state(env, action)
 
     def has_next(self) -> RealPoint | None:
         """The point of the next block, or ``None`` once exhausted or closed.
@@ -745,7 +616,7 @@ def _find_first_block[H](
 
 
 def stream_impl[H, Blk](
-    env: IteratorEnv[H, Blk],
+    env: ImmutableDBEnv[H, Blk],
     component: BlockComponentSpec,
     start: StreamFrom,
     end: StreamTo,
@@ -759,6 +630,8 @@ def stream_impl[H, Blk](
     DB (the regular block of a slot to its EBB), and
     :class:`~.api.ClosedDBError` when the DB is closed. With an exclusive
     start the iterator is opened at the start block and stepped past it.
+    Runs under :func:`~.state.with_open_state` on the last state put, as the
+    other reads do.
 
     Haskell: ``streamImpl`` (Iterator.hs:119-267).
     """
@@ -821,4 +694,4 @@ def stream_impl[H, Blk](
                 raise
         return it
 
-    return env.with_open_state(action)
+    return with_open_state(env, action)

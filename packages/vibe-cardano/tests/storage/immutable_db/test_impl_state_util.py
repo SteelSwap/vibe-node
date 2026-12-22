@@ -110,23 +110,7 @@ def test_mk_open_state_closes_handles_on_failure() -> None:
     assert bytes(fs.files[("00000.primary",)]) == b"\x01" + bytes(4)
 
 
-def test_unimplemented_operations_name_their_module(tmp_path) -> None:
-    fs = io_has_fs(MountPoint(str(tmp_path)))
-    idx = file_backed_index(fs, PREVIEW_CHUNK_INFO)
-    ost = state.mk_open_state(fs, idx, 0, ORIGIN, AllowExisting.MUST_BE_NEW)
-    env = state.ImmutableDBEnv(
-        has_fs=fs,
-        internal_state=state.DbOpen(ost),
-        check_integrity=lambda _b: True,
-        chunk_info=PREVIEW_CHUNK_INFO,
-        tracer=None,
-        cache_config=impl.DEFAULT_CACHE_CONFIG,
-        codec_config=None,
-    )
-    db = impl.ImmutableDBImpl(env)
-    with pytest.raises(NotImplementedError, match="M7.2.4"):
-        db.stream(None, None, None)  # type: ignore[arg-type]
-    db.close_db()
+def test_unimplemented_operations_name_their_module() -> None:
     args = impl.ImmutableDbArgs(
         has_fs=SimHasFS(),
         chunk_info=PREVIEW_CHUNK_INFO,

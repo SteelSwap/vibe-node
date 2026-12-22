@@ -23,7 +23,7 @@ from .haskell_db import (
     fixture_bytes,
     shelley_header_fields,
 )
-from .stream_db import open_dir, open_fixture_db
+from .imm_db import open_dir, open_fixture_db
 from .test_append_golden import append_run, open_for_run
 
 RECORDED_TRACE = (

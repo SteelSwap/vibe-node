@@ -6,7 +6,11 @@ chunk-file slice its secondary entry points at, with that entry's hash and
 slot, a matching CRC, and a header whose block number and slot chain up.
 Bounds, missing blocks, ``iteratorHasNext`` and closing follow
 Impl/Iterator.hs (streamImpl, getSlotInfo, stepIterator, iteratorNextImpl,
-iteratorHasNextImpl, iteratorCloseImpl, Iterator.hs:119-515).
+iteratorHasNextImpl, iteratorCloseImpl, Iterator.hs:119-515). Every test
+streams a real ``ImmutableDBImpl`` (``ImmutableDBImpl.stream``) opened in
+place on a copy of the files; blocks and headers decode through the DB's
+codec (``CardanoImmutableCodec``), as ``extractBlockComponent`` does through
+its ``CodecConfig``.
 """
 
 from __future__ import annotations
@@ -20,8 +24,6 @@ import pytest
 
 from vibe.cardano.consensus.block.real_point import RealPoint, real_point_to_point
 from vibe.cardano.network.block import ORIGIN
-from vibe.cardano.serialization.block import BlockHeader
-from vibe.cardano.serialization.cardano_block import CardanoBlock
 from vibe.cardano.storage.fs.api import ReadMode
 from vibe.cardano.storage.immutable_db.api import (
     BlockComponent,
@@ -46,29 +48,38 @@ from vibe.cardano.storage.immutable_db.api import (
     stream_after_point,
     stream_all,
     traverse_iterator,
+    tuple_component,
     valid_bounds,
+)
+from vibe.cardano.storage.immutable_db.cardano_codec import (
+    CardanoDiskBlock,
+    CardanoDiskHeader,
+    CardanoNestedCtxt,
 )
 from vibe.cardano.storage.immutable_db.chunks import (
     chunk_slot_for_regular_block,
     simple_chunk_info,
 )
-from vibe.cardano.storage.immutable_db.iterator import DiskNestedCtxt, ImmutableDBIterator
+from vibe.cardano.storage.immutable_db.impl import ImmutableDBImpl
+from vibe.cardano.storage.immutable_db.iterator import ImmutableDBIterator
 from vibe.cardano.storage.immutable_db.types import Block
 from vibe.cardano.testing.fakes.fs import SimHasFS
 
 from .haskell_db import (
     CONSECUTIVE_RUNS,
     PREVIEW_CHUNK_INFO,
+    copy_fixtures,
     entries_of,
     fixture_bytes,
     shelley_header_fields,
 )
-from .stream_db import StreamDB, components, open_fixture_db, open_synth_db, synth_block
+from .imm_db import file_backed_index_at, open_db_at, open_dir, open_fixture_db
+from .synthetic_block import SynCodec, mk_block
 
 pytestmark = pytest.mark.golden
 
 C = BlockComponent
-ALL = components(
+ALL = tuple_component(
     C.GET_HASH,
     C.GET_SLOT,
     C.GET_IS_EBB,
@@ -79,7 +90,15 @@ ALL = components(
     C.GET_NESTED_CTXT,
     C.GET_HEADER,
 )
-POINT = components(C.GET_SLOT, C.GET_HASH)
+POINT = tuple_component(C.GET_SLOT, C.GET_HASH)
+
+# Haskell's DB always uses the cached index (``cachedIndex``,
+# Impl/Validation.hs:97-104), but streaming must not depend on the index:
+# the file-backed one computes the last entry's block size from the chunk
+# file size it is passed, the cache from its own entries.
+INDEX_KINDS = pytest.mark.parametrize(
+    "make_index", [None, file_backed_index_at], ids=["cached", "file_backed"]
+)
 
 
 def expected_rows(chunks: tuple[int, ...]) -> list[dict[str, object]]:
@@ -112,12 +131,12 @@ def points(chunks: tuple[int, ...]) -> list[RealPoint]:
 
 
 @pytest.fixture
-def db01(tmp_path: Path) -> StreamDB:
+def db01(tmp_path: Path) -> ImmutableDBImpl:
     return open_fixture_db(tmp_path, (0, 1))
 
 
 @pytest.fixture
-def db3(tmp_path: Path) -> StreamDB:
+def db3(tmp_path: Path) -> ImmutableDBImpl:
     return open_fixture_db(tmp_path, (30380, 30381, 30382))
 
 
@@ -135,15 +154,17 @@ def check_rows(got: list[tuple], rows: list[dict[str, object]]) -> None:
         assert raw_hdr == row["header"]
         assert hsize == len(raw_hdr)
         assert hashlib.blake2b(raw_hdr, digest_size=32).digest() == h
-        assert ctxt == DiskNestedCtxt(raw[:2], len(raw))
-        assert isinstance(header, BlockHeader)
+        assert ctxt == CardanoNestedCtxt(raw[1], len(raw))
+        assert isinstance(header, CardanoDiskHeader)
+        assert header.raw == raw_hdr
+        hf = header.get_header_fields()
         fields = row["fields"]
-        assert header.block_number == fields.block_no  # type: ignore[attr-defined]
-        assert header.slot == slot == fields.slot  # type: ignore[attr-defined]
-        assert header.hash == h
+        assert hf.block_no == fields.block_no  # type: ignore[attr-defined]
+        assert hf.slot == slot == fields.slot  # type: ignore[attr-defined]
+        assert hf.hash == h
         if prev_block_no is not None:
-            assert header.block_number == prev_block_no + 1
-        prev_block_no = header.block_number
+            assert hf.block_no == prev_block_no + 1
+        prev_block_no = hf.block_no
 
 
 # ---------------------------------------------------------------------------
@@ -151,14 +172,41 @@ def check_rows(got: list[tuple], rows: list[dict[str, object]]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_stream_all_yields_every_fixture_block_from_genesis(db01: StreamDB) -> None:
+@INDEX_KINDS
+def test_stream_all_yields_every_fixture_block_from_genesis(
+    tmp_path: Path, make_index: object
+) -> None:
+    db = open_fixture_db(tmp_path, (0, 1), make_index=make_index)
     rows = expected_rows((0, 1))
-    got = iterator_to_list(stream_all(db01, ALL))
+    got = iterator_to_list(stream_all(db, ALL))
     assert len(got) == 432
     check_rows(got, rows)
 
 
-def test_stream_over_three_conway_chunks(db3: StreamDB) -> None:
+@INDEX_KINDS
+def test_current_chunk_last_block_size_comes_from_the_state(
+    tmp_path: Path, make_index: object
+) -> None:
+    """The last block of the current chunk is sized by the state's
+    ``currentChunkOffset``, not the chunk file's size, which may already
+    include a block appended after the state was read (Iterator.hs:548-573).
+    Bytes past the offset, as an append in flight leaves them, are not
+    streamed.
+    """
+    db = open_fixture_db(tmp_path, (0, 1), make_index=make_index)
+    with (tmp_path / "00001.chunk").open("ab") as f:
+        f.write(b"\x82\x06\x80")
+    check_rows(iterator_to_list(stream_all(db, ALL)), expected_rows((0, 1)))
+    # The point lookup sizes it the same way (getBlockComponentImpl,
+    # Impl.hs:471-484).
+    last_raw = fixture_bytes(1, "chunk")[entries_of(1)[-1].block_offset :]
+    last = db.get_block_component(
+        tuple_component(C.GET_BLOCK_SIZE, C.GET_RAW_BLOCK), points((0, 1))[-1]
+    )
+    assert last == (len(last_raw), last_raw)
+
+
+def test_stream_over_three_conway_chunks(db3: ImmutableDBImpl) -> None:
     rows = expected_rows((30380, 30381, 30382))
     first = RealPoint(rows[0]["slot"], rows[0]["hash"])  # type: ignore[arg-type]
     tip = db3.get_tip()
@@ -181,17 +229,19 @@ def test_streamed_blocks_are_the_secondary_entries_in_order(tmp_path: Path, run:
     assert iterator_to_list(it) == [(p.slot, p.hash) for p in pts]  # type: ignore[arg-type]
 
 
-def test_get_block_and_verified_block_decode_the_disk_envelope(db01: StreamDB) -> None:
+def test_get_block_and_verified_block_decode_through_the_codec(db01: ImmutableDBImpl) -> None:
     rows = expected_rows((0, 1))
-    it = stream_all(db01, components(C.GET_BLOCK, C.GET_VERIFIED_BLOCK))
+    it = stream_all(db01, tuple_component(C.GET_BLOCK, C.GET_VERIFIED_BLOCK))
     seen = 0
     while not isinstance(step := it.next(), IteratorExhausted):
         blk, vblk = step.value
-        raw = rows[seen]["raw"]
-        assert isinstance(blk, CardanoBlock)
+        row = rows[seen]
+        assert isinstance(blk, CardanoDiskBlock)
         assert blk == vblk
-        assert (blk.era_index, blk.is_ebb) == (4, False)  # Alonzo: disk tag 5
-        assert blk.block == raw[2:]  # type: ignore[index]
+        assert blk.raw == row["raw"]
+        assert blk.header.disk_tag == 5  # Alonzo
+        assert blk.header.raw == row["header"]
+        assert blk.header.get_header_fields().hash == row["hash"]
         seen += 1
     assert seen == len(rows)
 
@@ -201,7 +251,7 @@ def test_get_block_and_verified_block_decode_the_disk_envelope(db01: StreamDB) -
 # ---------------------------------------------------------------------------
 
 
-def test_inclusive_and_exclusive_bounds_across_chunks(db3: StreamDB) -> None:
+def test_inclusive_and_exclusive_bounds_across_chunks(db3: ImmutableDBImpl) -> None:
     pts = points((30380, 30381, 30382))
     n80 = len(entries_of(30380))
     last80, first81 = pts[n80 - 1], pts[n80]
@@ -219,7 +269,7 @@ def test_inclusive_and_exclusive_bounds_across_chunks(db3: StreamDB) -> None:
     assert run(StreamFromInclusive(pts[0]), pts[-1]) == pts
 
 
-def test_missing_end_bound_is_checked_first(db3: StreamDB) -> None:
+def test_missing_end_bound_is_checked_first(db3: ImmutableDBImpl) -> None:
     pts = points((30380, 30381, 30382))
     tip = db3.get_tip()
     tip_point = real_point_to_point(RealPoint(tip.slot_no, tip.hash))  # type: ignore[union-attr]
@@ -258,7 +308,7 @@ def test_missing_end_bound_is_checked_first(db3: StreamDB) -> None:
     assert db3.get_tip() == tip
 
 
-def test_invalid_ranges_raise_and_keep_the_db_open(db3: StreamDB) -> None:
+def test_invalid_ranges_raise_and_keep_the_db_open(db3: ImmutableDBImpl) -> None:
     pts = points((30380, 30381, 30382))
     a, b = pts[10], pts[20]
     with pytest.raises(InvalidIteratorRangeError):
@@ -290,7 +340,7 @@ def test_valid_bounds_matches_common_hs() -> None:
     )
 
 
-def test_has_next_next_and_close(db3: StreamDB) -> None:
+def test_has_next_next_and_close(db3: ImmutableDBImpl) -> None:
     pts = points((30380, 30381, 30382))
     n80 = len(entries_of(30380))
     window = pts[n80 - 2 : n80 + 2]  # two blocks either side of a chunk boundary
@@ -315,7 +365,7 @@ def test_has_next_next_and_close(db3: StreamDB) -> None:
     assert it2.next() is IteratorExhausted.ITERATOR_EXHAUSTED
 
 
-def test_exhaustion_releases_the_last_chunk_handle(db3: StreamDB) -> None:
+def test_exhaustion_releases_the_last_chunk_handle(db3: ImmutableDBImpl) -> None:
     pts = points((30380, 30381, 30382))
     it = db3.stream(POINT, StreamFromInclusive(pts[-3]), StreamToInclusive(pts[-1]))
     handle = it._state.chunk_handle  # type: ignore[union-attr]
@@ -323,7 +373,7 @@ def test_exhaustion_releases_the_last_chunk_handle(db3: StreamDB) -> None:
     assert not db3.env.has_fs.h_is_open(handle)
 
 
-def test_next_on_a_closed_db_raises(db3: StreamDB) -> None:
+def test_next_on_a_closed_db_raises(db3: ImmutableDBImpl) -> None:
     pts = points((30380, 30381, 30382))
     it = db3.stream(POINT, StreamFromInclusive(pts[0]), StreamToInclusive(pts[3]))
     db3.close_db()
@@ -335,7 +385,7 @@ def test_next_on_a_closed_db_raises(db3: StreamDB) -> None:
     it.close()
 
 
-def test_stream_after_point_and_known_point(db3: StreamDB) -> None:
+def test_stream_after_point_and_known_point(db3: ImmutableDBImpl) -> None:
     pts = points((30380, 30381, 30382))
     tip_rp = pts[-1]
     # From the tip: nothing to stream.
@@ -380,7 +430,7 @@ def test_corrupt_block_bytes_fail_the_crc_and_close_the_db(tmp_path: Path) -> No
     it.close()
 
 
-def _stream_one(db: StreamDB, component: BlockComponent, n: int) -> object:
+def _stream_one(db: ImmutableDBImpl, component: BlockComponent, n: int) -> object:
     """An iterator over the ``n``-th block of fixture chunks 0-1."""
     target = points((0, 1))[n]
     return db.stream(component, StreamFromInclusive(target), StreamToInclusive(target))
@@ -412,7 +462,7 @@ def test_bytes_after_the_header_are_trailing_data(tmp_path: Path) -> None:
     """A header slice one byte longer than the header (the secondary entry's
     header size bumped by one) is ``TrailingDataError`` with that byte.
     """
-    db = open_fixture_db(tmp_path, (0, 1))
+    copy_fixtures(tmp_path, (0, 1))
     n = 3
     victim = entries_of(1)[n]
     sec = tmp_path / "00001.secondary"
@@ -421,6 +471,8 @@ def test_bytes_after_the_header_are_trailing_data(tmp_path: Path) -> None:
     assert int.from_bytes(data[size_at : size_at + 2]) == victim.header_size
     data[size_at : size_at + 2] = (victim.header_size + 1).to_bytes(2)
     sec.write_bytes(bytes(data))
+    # Opened after the change: the current chunk's entries are cached on open.
+    db = open_dir(tmp_path)
     chunk = fixture_bytes(1, "chunk")
     extra = chunk[victim.block_offset + victim.header_offset + victim.header_size]
     it = _stream_one(db, C.GET_HEADER, len(entries_of(0)) + n)
@@ -432,12 +484,15 @@ def test_bytes_after_the_header_are_trailing_data(tmp_path: Path) -> None:
     it.close()  # type: ignore[attr-defined]
 
 
-def test_truncated_chunk_file_is_a_file_system_error_and_closes_the_db(tmp_path: Path) -> None:
+@INDEX_KINDS
+def test_truncated_chunk_file_is_a_file_system_error_and_closes_the_db(
+    tmp_path: Path, make_index: object
+) -> None:
     """An ``FsError`` while reading is wrapped as ``FileSystemError`` and
     closes the DB (``withOpenState`` runs under ``tryImmutableDB``,
     State.hs:240-243, Util.hs:111-133).
     """
-    db = open_fixture_db(tmp_path, (0, 1))
+    db = open_fixture_db(tmp_path, (0, 1), make_index=make_index)
     path = tmp_path / "00001.chunk"
     path.write_bytes(path.read_bytes()[:-10])
     it = _stream_one(db, C.GET_RAW_BLOCK, len(points((0, 1))) - 1)
@@ -450,8 +505,9 @@ def test_truncated_chunk_file_is_a_file_system_error_and_closes_the_db(tmp_path:
 
 def test_iterator_is_a_context_manager_and_releases_its_handle_when_dropped() -> None:
     fs = SimHasFS()
-    blocks = [synth_block(s, False, s) for s in range(1, 8)]
-    db = open_synth_db(fs, simple_chunk_info(3), blocks)
+    db = open_db_at(None, has_fs=fs, chunk_info=simple_chunk_info(3), codec=SynCodec())
+    for s in range(1, 8):
+        db.append_block(mk_block(s, s - 1))
 
     def open_handles() -> int:
         return sum(1 for f in fs._handles.values() if f.is_open and isinstance(f.mode, ReadMode))
@@ -482,7 +538,7 @@ def test_failed_integrity_check_is_corrupt_block_error(tmp_path: Path) -> None:
     it.close()
 
 
-def test_concurrent_next_calls_stream_each_block_once(db01: StreamDB) -> None:
+def test_concurrent_next_calls_stream_each_block_once(db01: ImmutableDBImpl) -> None:
     pts = points((0, 1))
     it = stream_all(db01, POINT)
     seen: list[tuple[int, bytes]] = []

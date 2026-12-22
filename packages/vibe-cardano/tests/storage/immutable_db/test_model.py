@@ -7,8 +7,8 @@ Haskell: ``Test.Ouroboros.Storage.ImmutableDB.StateMachine`` (``generateCmd``,
 StateMachine.hs:551-700) and ``Test.Ouroboros.Storage.ImmutableDB.Model``
 (``lookupBlock``, Model.hs:190-218; ``appendBlockModel``, Model.hs:521-540;
 ``getBlockAtOrAfterPointModel``, Model.hs:683-700; ``insertInSlot``,
-Model.hs:109-122). Streaming, ``DeleteAfter``, ``Migrate`` and corruption
-come with the modules that implement them (M7.2.2, M7.2.4). Reopen here
+Model.hs:109-122). The streaming commands are in ``test_stream_model.py``;
+``DeleteAfter``, ``Migrate`` and corruption come with M7.2.2. Reopen here
 reopens at the tip's chunk without validation (validation is M7.2.2), which
 is what validation finds for an uncorrupted DB.
 
@@ -35,7 +35,6 @@ from vibe.cardano.storage.fs.api import AllowExisting
 from vibe.cardano.storage.immutable_db import api
 from vibe.cardano.storage.immutable_db.api import (
     AppendBlockNotNewerThanTipError,
-    BlockComponent,
     EmptySlot,
     NewerThanTip,
     SeekBlockError,
@@ -47,53 +46,20 @@ from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info, slot_no_
 from vibe.cardano.storage.immutable_db.state import DbOpen
 
 from .imm_db import index_of, open_db_at
-from .synthetic_block import SynBlock, SynCodec, encode_header, is_valid, mk_block
+from .synthetic_block import (
+    ALL_COMPONENTS,
+    SynBlock,
+    SynCodec,
+    all_components,
+    block_tip,
+    is_valid,
+    mk_block,
+)
 
 EPOCH_SIZE = 5
 CHUNK_INFO = simple_chunk_info(EPOCH_SIZE)
 CACHE = CacheConfig(past_chunks_to_cache=2, expire_unused_after=10)
 CODEC = SynCodec()
-
-ALL_COMPONENTS = api.tuple_component(
-    BlockComponent.GET_VERIFIED_BLOCK,
-    BlockComponent.GET_BLOCK,
-    BlockComponent.GET_RAW_BLOCK,
-    BlockComponent.GET_HEADER,
-    BlockComponent.GET_RAW_HEADER,
-    BlockComponent.GET_HASH,
-    BlockComponent.GET_SLOT,
-    BlockComponent.GET_IS_EBB,
-    BlockComponent.GET_BLOCK_SIZE,
-    BlockComponent.GET_HEADER_SIZE,
-    BlockComponent.GET_NESTED_CTXT,
-)
-"""Haskell: ``allComponents`` (StateMachine.hs)."""
-
-
-def all_components(blk: SynBlock) -> tuple[Any, ...]:
-    """What ``ALL_COMPONENTS`` must return for ``blk``: the model's
-    ``extractBlockComponent`` (Model.hs:543-559).
-    """
-    raw = CODEC.encode_disk(blk)
-    h = blk.header
-    return (
-        blk,
-        blk,
-        raw,
-        h,
-        encode_header(h),
-        h.hash,
-        h.slot,
-        h.ebb_epoch is not None,
-        len(raw),
-        len(encode_header(h)),
-        (raw[:2], len(raw)),
-    )
-
-
-def block_tip(blk: SynBlock) -> Tip:
-    h = blk.header
-    return Tip(h.slot, h.ebb_epoch is not None, h.block_no, h.hash)
 
 
 class Clock:

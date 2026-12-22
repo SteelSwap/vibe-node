@@ -84,12 +84,14 @@ _HEADER_AND_HASH = tuple_component(BlockComponent.GET_HEADER, BlockComponent.GET
 def our_rows(db: Any) -> list[Row]:
     """Our rows: ``stream_all`` over the DB with ``GET_HEADER`` and
     ``GET_HASH``, as ``showSlotBlockNo`` does with ``processAll_ db registry
-    GetHeader``.
+    GetHeader``; block number and slot come from the decoded header's
+    ``get_header_fields()`` (``blockNo``/``blockSlot`` of ``HasHeader``).
     """
-    return [
-        (header.block_number, header.slot, h.hex())
-        for header, h in iterator_to_list(stream_all(db, _HEADER_AND_HASH))
-    ]
+    rows: list[Row] = []
+    for header, h in iterator_to_list(stream_all(db, _HEADER_AND_HASH)):
+        fields = header.get_header_fields()
+        rows.append((fields.block_no, fields.slot, h.hex()))
+    return rows
 
 
 def compare(expected: list[Row], ours: list[Row]) -> list[str]:
@@ -113,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
 
-    from .stream_db import open_dir
+    from .imm_db import open_dir
 
     expected = parse_show_slot_block_no(args.expected.read_text())
     db = open_dir(args.immutable, cardano_chunk_info(args.k))

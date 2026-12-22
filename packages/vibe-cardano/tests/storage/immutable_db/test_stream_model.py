@@ -7,9 +7,20 @@ Storage/ImmutableDB/StateMachine.hs (``Cmd``, StateMachine.hs:138-142;
 ``run``, :258-262; ``genBounds``, :694-750) and their semantics in
 ``Model.hs`` (``lookupBlock``, Model.hs:190-218; ``streamModel``, :542-618;
 ``streamAllModel``, :620-633; ``iteratorNextModel``, ``iteratorHasNextModel``,
-``iteratorCloseModel``, :635-675). Chains are generated on small EBB-capable
-chunks, so EBB/regular pairs in one slot, empty slots and empty chunks all
-occur, and are written in Haskell's on-disk layout (``stream_db.write_db``).
+``iteratorCloseModel``, :635-675). Chains of the ported ``TestBlock``
+(:mod:`.synthetic_block`) are generated on small EBB-capable chunks, so
+EBB/regular pairs in one slot, empty slots and empty chunks all occur. A
+prefix of the chain is appended to a real ``ImmutableDBImpl`` on the
+in-memory file system before the first command, and the rest by
+``AppendBlock`` commands (``appendBlockImpl``; ``appendBlockModel``,
+Model.hs:521-540) mixed with the stream commands, as ``generateCmd``
+mixes them (StateMachine.hs:551-570). So iterators stay open while blocks
+are appended to their chunk, while new chunks are started and while the
+cache moves the current chunk to the past chunks; an open iterator keeps
+the blocks it had when it was opened (``IteratorModel``, Model.hs:167).
+Only valid (newer than the tip) appends are generated here; the invalid
+ones are in ``test_model.py``. Every command reads every block component
+(``allComponents``), so decoding through the DB's codec is checked too.
 
 Responses are compared as ``postcondition`` does (StateMachine.hs:852-859),
 except that an ``EmptySlot`` is compared by its point only: the model does
@@ -26,7 +37,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 
 from vibe.cardano.consensus.block.real_point import (
@@ -55,10 +66,21 @@ from vibe.cardano.storage.immutable_db.api import (
     stream_all,
     valid_bounds,
 )
-from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info
+from vibe.cardano.storage.immutable_db.chunks import ChunkInfo, simple_chunk_info, slot_no_of_ebb
+from vibe.cardano.storage.immutable_db.impl import ImmutableDBImpl
 from vibe.cardano.testing.fakes.fs import SimHasFS
 
-from .stream_db import StreamDB, SynthBlock, components, open_synth_db, synth_block
+from .imm_db import open_db_at
+from .synthetic_block import (
+    ALL_COMPONENTS,
+    SynBlock,
+    SynCodec,
+    all_components,
+    block_tip,
+    is_valid,
+    mk_block,
+    point,
+)
 
 pytestmark = pytest.mark.property
 
@@ -71,20 +93,21 @@ PROPERTY = settings(
 )
 
 C = BlockComponent
-ALL = components(
-    C.GET_HASH,
-    C.GET_SLOT,
-    C.GET_IS_EBB,
-    C.GET_BLOCK_SIZE,
-    C.GET_HEADER_SIZE,
-    C.GET_RAW_BLOCK,
-    C.GET_RAW_HEADER,
-)
+ALL = ALL_COMPONENTS
 
 
-def all_components(b: SynthBlock) -> tuple[Any, ...]:
-    """``extractBlockComponent`` of the model (Model.hs, via ``allComponents``)."""
-    return (b.hash, b.slot, b.is_ebb, len(b.raw), b.header_size, b.raw, b.header)
+def open_synth_db(fs: SimHasFS, chunk_info: ChunkInfo, blocks: list[SynBlock]) -> ImmutableDBImpl:
+    """An empty DB on ``fs`` with ``blocks`` appended in order."""
+    db = open_db_at(
+        None, has_fs=fs, chunk_info=chunk_info, codec=SynCodec(), check_integrity=is_valid
+    )
+    for b in blocks:
+        db.append_block(b)
+    return db
+
+
+def ebb(epoch_size: int, epoch: int, block_no: int, salt: int) -> SynBlock:
+    return mk_block(epoch * epoch_size, block_no, ebb_epoch=epoch, salt=salt)
 
 
 # ---------------------------------------------------------------------------
@@ -93,7 +116,7 @@ def all_components(b: SynthBlock) -> tuple[Any, ...]:
 
 
 @st.composite
-def chains(draw: st.DrawFn) -> tuple[int, list[SynthBlock]]:
+def chains(draw: st.DrawFn) -> tuple[int, list[SynBlock]]:
     """An epoch (chunk) size and a valid chain: each block newer than the last
     by ``CompareTip``; an EBB sits at the first slot of its epoch and may be
     followed by a regular block in the same slot (``genAppendBlock``/
@@ -101,25 +124,23 @@ def chains(draw: st.DrawFn) -> tuple[int, list[SynthBlock]]:
     """
     epoch_size = draw(st.integers(2, 5))
     steps = draw(st.lists(st.tuples(st.booleans(), st.integers(0, 2 * epoch_size)), max_size=24))
-    blocks: list[SynthBlock] = []
-    block_no = 0
-    for is_ebb, gap in steps:
-        last = blocks[-1] if blocks else None
+    blocks: list[SynBlock] = []
+    for salt, (is_ebb, gap) in enumerate(steps):
+        last = blocks[-1].header if blocks else None
         if is_ebb:
             epoch = 0 if last is None else last.slot // epoch_size + 1
-            slot = epoch * epoch_size
             # EBBs share the block number of their predecessor.
-            blocks.append(synth_block(slot, True, block_no if last is None else last.block_no))
+            blocks.append(ebb(epoch_size, epoch, 0 if last is None else last.block_no, salt))
             continue
         if last is None:
             slot = gap
-        elif last.is_ebb:
+        elif last.ebb_epoch is not None:
             # Favour the regular block sharing the EBB's slot (gap 0).
             slot = last.slot + (0 if gap % 2 == 0 else gap)
         else:
             slot = last.slot + 1 + gap
         block_no = 0 if last is None else last.block_no + 1
-        blocks.append(synth_block(slot, False, block_no))
+        blocks.append(mk_block(slot, block_no, salt=salt))
     return epoch_size, blocks
 
 
@@ -130,24 +151,24 @@ def chains(draw: st.DrawFn) -> tuple[int, list[SynthBlock]]:
 
 @dataclass
 class Model:
-    blocks: list[SynthBlock]
-    iterators: dict[int, list[SynthBlock]] = field(default_factory=dict)
+    blocks: list[SynBlock]
+    iterators: dict[int, list[SynBlock]] = field(default_factory=dict)
     next_id: int = 0
 
-    def tip(self) -> SynthBlock | None:
+    def tip(self) -> SynBlock | None:
         return self.blocks[-1] if self.blocks else None
 
-    def lookup(self, pt: RealPoint) -> SynthBlock | MissingBlock:
+    def lookup(self, pt: RealPoint) -> SynBlock | MissingBlock:
         """``lookupBlock`` (Model.hs:190-218)."""
-        in_slot = [b for b in self.blocks if b.slot == pt.slot]
+        in_slot = [b for b in self.blocks if b.header.slot == pt.slot]
         for b in in_slot:
-            if b.hash == pt.hash:
+            if b.header.hash == pt.hash:
                 return b
         if in_slot:
-            return WrongHash(pt, tuple(b.hash for b in in_slot))
+            return WrongHash(pt, tuple(b.header.hash for b in in_slot))
         tip = self.tip()
-        if tip is None or pt.slot > tip.slot:
-            tip_point = ORIGIN if tip is None else real_point_to_point(tip.point)
+        if tip is None or pt.slot > tip.header.slot:
+            tip_point = ORIGIN if tip is None else real_point_to_point(point(tip))
             return NewerThanTip(pt, tip_point)
         return EmptySlot(pt, 0, (), None)
 
@@ -156,13 +177,13 @@ class Model:
         if not valid_bounds(start, end):
             raise InvalidIteratorRangeError(start, end)
         to_blk = self.lookup(end.point)
-        if not isinstance(to_blk, SynthBlock):
+        if not isinstance(to_blk, SynBlock):
             return to_blk
-        from_blk: SynthBlock | None
+        from_blk: SynBlock | None
         match start:
             case StreamFromInclusive(point=pt):
                 found = self.lookup(pt)
-                if not isinstance(found, SynthBlock):
+                if not isinstance(found, SynBlock):
                     return found
                 from_blk = found
             case StreamFromExclusive(point=p):
@@ -171,21 +192,23 @@ class Model:
                     from_blk = None
                 else:
                     found = self.lookup(rp)
-                    if not isinstance(found, SynthBlock):
+                    if not isinstance(found, SynBlock):
                         return found
                     from_blk = found
-        if from_blk is not None and CompareTip(from_blk.tip()) > CompareTip(to_blk.tip()):
+        if from_blk is not None and CompareTip(block_tip(from_blk)) > CompareTip(
+            block_tip(to_blk)
+        ):
             raise InvalidIteratorRangeError(start, end)
         blks = list(self.blocks)
         # applyLowerBound
         match start:
             case StreamFromInclusive(point=pt):
-                blks = blks[[b.point for b in blks].index(pt) :]
+                blks = blks[[point(b) for b in blks].index(pt) :]
             case StreamFromExclusive(point=p) if not isinstance(p, Origin):
                 rp = point_to_with_origin_real_point(p)
-                blks = blks[[b.point for b in blks].index(rp) + 1 :]
+                blks = blks[[point(b) for b in blks].index(rp) + 1 :]
         # applyUpperBound: takeUntil (== end)
-        cut = [b.point for b in blks].index(end.point)
+        cut = [point(b) for b in blks].index(end.point)
         it_id = self.next_id
         self.next_id += 1
         self.iterators[it_id] = blks[: cut + 1]
@@ -205,7 +228,7 @@ class Model:
     def has_next(self, it_id: int) -> RealPoint | None:
         """``iteratorHasNextModel`` (Model.hs:662-671)."""
         blks = self.iterators.get(it_id)
-        return blks[0].point if blks else None
+        return point(blks[0]) if blks else None
 
     def close(self, it_id: int) -> None:
         """``iteratorCloseModel`` (Model.hs:673-675)."""
@@ -223,19 +246,19 @@ def same_missing(a: object, b: object) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def bounds(draw: st.DrawFn, blocks: list[SynthBlock], fresh: bytes) -> tuple[StreamFrom, StreamTo]:
+def bounds(draw: st.DrawFn, blocks: list[SynBlock], fresh: bytes) -> tuple[StreamFrom, StreamTo]:
     """``genBounds`` (StateMachine.hs:738-750): likely-invalid random/existing
     bounds, or a valid range of existing blocks.
     """
-    max_slot = (blocks[-1].slot if blocks else 0) + 3
-    hashes = [b.hash for b in blocks] + [fresh]
+    max_slot = (blocks[-1].header.slot if blocks else 0) + 3
+    hashes = [b.header.hash for b in blocks] + [fresh]
 
     def random_point() -> RealPoint:
         return RealPoint(draw(st.integers(0, max_slot)), draw(st.sampled_from(hashes)))
 
     def random_or_existing() -> RealPoint:
         if blocks and draw(st.booleans()):
-            return draw(st.sampled_from(blocks)).point
+            return point(draw(st.sampled_from(blocks)))
         return random_point()
 
     def from_with(pt: RealPoint) -> StreamFrom:
@@ -247,7 +270,7 @@ def bounds(draw: st.DrawFn, blocks: list[SynthBlock], fresh: bytes) -> tuple[Str
 
     if not blocks or draw(st.integers(0, 3)) == 0:
         return from_with(random_or_existing()), StreamToInclusive(random_or_existing())
-    pts = [b.point for b in blocks]
+    pts = [point(b) for b in blocks]
     start = from_with(draw(st.sampled_from(pts)))
     lo = 0
     if isinstance(start, StreamFromInclusive):
@@ -263,23 +286,37 @@ def open_handles(fs: SimHasFS) -> int:
 
 @PROPERTY
 @given(chain=chains(), data=st.data())
-def test_streaming_matches_the_model(chain: tuple[int, list[SynthBlock]], data: Any) -> None:
-    epoch_size, blocks = chain
+def test_streaming_matches_the_model(chain: tuple[int, list[SynBlock]], data: Any) -> None:
+    epoch_size, chain_blocks = chain
+    initial = data.draw(st.integers(0, len(chain_blocks)))
+    pending = list(chain_blocks[initial:])
     fs = SimHasFS()
-    db: StreamDB = open_synth_db(fs, simple_chunk_info(epoch_size), blocks)
-    model = Model(list(blocks))
+    db = open_synth_db(fs, simple_chunk_info(epoch_size), chain_blocks[:initial])
+    model = Model(list(chain_blocks[:initial]))
+    blocks = model.blocks
     real_its: dict[int, Any] = {}
     fresh = b"\xee" * 32
 
-    for _ in range(data.draw(st.integers(1, 30))):
+    for _ in range(data.draw(st.integers(1, 40))):
         open_ids = sorted(real_its)
         cmd = data.draw(
             st.sampled_from(
-                ["stream", "stream_all"]
+                ["stream", "stream", "stream_all"]
+                + (["append", "append", "append"] if pending else [])
                 + (["next", "next", "has_next", "close"] if open_ids else [])
             )
         )
-        if cmd == "stream":
+        if cmd == "append":
+            blk = pending.pop(0)
+            if any(it.has_next() is not None for it in real_its.values()):
+                new_chunk = not blocks or blk.header.slot // epoch_size > (
+                    blocks[-1].header.slot // epoch_size
+                )
+                event(f"append with an open iterator (new chunk: {new_chunk})")
+            db.append_block(blk)
+            blocks.append(blk)
+            assert db.get_tip() == block_tip(blk)
+        elif cmd == "stream":
             start, end = bounds(data.draw, blocks, fresh)
             try:
                 expected = model.stream(start, end)
@@ -318,6 +355,7 @@ def test_streaming_matches_the_model(chain: tuple[int, list[SynthBlock]], data: 
     for it in real_its.values():
         it.close()
     assert open_handles(fs) == 0
+    db.close_db()
 
 
 def test_ebb_and_regular_block_in_one_slot() -> None:
@@ -326,36 +364,36 @@ def test_ebb_and_regular_block_in_one_slot() -> None:
     """
     ci = simple_chunk_info(3)
     blocks = [
-        synth_block(0, True, 0),
-        synth_block(0, False, 0),
-        synth_block(2, False, 1),
-        synth_block(3, True, 1),
-        synth_block(3, False, 2),
+        ebb(3, 0, 0, 0),
+        mk_block(0, 0, salt=1),
+        mk_block(2, 1, salt=2),
+        ebb(3, 1, 1, 3),
+        mk_block(3, 2, salt=4),
     ]
+    assert slot_no_of_ebb(ci, 1) == 3
     db = open_synth_db(SimHasFS(), ci, blocks)
-    ebb, reg = blocks[3], blocks[4]
+    e, reg = point(blocks[3]), point(blocks[4])
     with pytest.raises(InvalidIteratorRangeError):
-        db.stream(ALL, StreamFromInclusive(reg.point), StreamToInclusive(ebb.point))
-    it = db.stream(C.GET_IS_EBB, StreamFromInclusive(ebb.point), StreamToInclusive(reg.point))
+        db.stream(ALL, StreamFromInclusive(reg), StreamToInclusive(e))
+    it = db.stream(C.GET_IS_EBB, StreamFromInclusive(e), StreamToInclusive(reg))
     assert iterator_to_list(it) == [True, False]  # type: ignore[arg-type]
-    it = db.stream(
-        C.GET_HASH,
-        StreamFromExclusive(real_point_to_point(ebb.point)),
-        StreamToInclusive(reg.point),
-    )
+    it = db.stream(C.GET_HASH, StreamFromExclusive(real_point_to_point(e)), StreamToInclusive(reg))
     assert iterator_to_list(it) == [reg.hash]  # type: ignore[arg-type]
     # A wrong hash in a slot with both: both hashes, the EBB's first.
     pt = RealPoint(3, b"\x00" * 32)
-    assert db.stream(ALL, StreamFromInclusive(pt), StreamToInclusive(reg.point)) == WrongHash(
-        pt, (ebb.hash, reg.hash)
+    assert db.stream(ALL, StreamFromInclusive(pt), StreamToInclusive(reg)) == WrongHash(
+        pt, (e.hash, reg.hash)
     )
     assert iterator_to_list(stream_all(db, C.GET_SLOT)) == [0, 0, 2, 3, 3]
+    db.close_db()
 
 
 def test_streaming_skips_empty_chunks() -> None:
     ci = simple_chunk_info(2)
-    blocks = [synth_block(1, False, 0), synth_block(9, False, 1), synth_block(10, True, 1)]
+    blocks = [mk_block(1, 0, salt=0), mk_block(9, 1, salt=1), ebb(2, 5, 1, 2)]
     fs = SimHasFS()
     db = open_synth_db(fs, ci, blocks)
+    assert iterator_to_list(stream_all(db, ALL)) == [all_components(b) for b in blocks]
     assert iterator_to_list(stream_all(db, C.GET_SLOT)) == [1, 9, 10]
     assert open_handles(fs) == 0
+    db.close_db()
