@@ -33,10 +33,9 @@ Every candidate is scored on six dimensions (1–5 scale):
 | Subsystem | Verdict | Library/Approach | Rationale |
 |-----------|---------|-----------------|-----------|
 | **Serialization & Ledger Types** | USE | pycardano (uses cbor2 internally) | Cardano CBOR serialization, transaction types, address handling — all eras |
-| **Crypto (general)** | USE | pycardano (uses PyNaCl internally) | Ed25519 signing/verification, address derivation |
-| **Crypto (hashing)** | USE | cryptography | Blake2b hashing, KES primitives (not covered by pycardano) |
-| **Crypto (VRF)** | BUILD | Custom libsodium FFI | No Python library implements Cardano's ECVRF-ED25519-SHA512-Elligator2 |
-| **Crypto (KES)** | BUILD | Sum-composition over Ed25519 | Key-evolving signatures require custom tree-based implementation |
+| **Crypto (Ed25519, VRF)** | BUILD | `_sodium`: pybind11 over the libsodium commit cardano-node pins (`vendor/libsodium-iog`) | The node's verdicts are libsodium's; any other Ed25519 library can disagree at the edges |
+| **Crypto (hashing)** | USE | `hashlib` (stdlib) | Blake2b-224/256 |
+| **Crypto (KES)** | BUILD | Sum6KES port of cardano-base over `_sodium` Ed25519 | Key-evolving signatures; byte layout and seed expansion must match cardano-base |
 | **Networking** | USE | asyncio (stdlib) | Zero-dependency; sufficient for multiplexed TCP; broader ecosystem support |
 | **Plutus** | USE | uplc (OpShin) + pyaiken for conformance testing | All 87 builtins, full cost model, 811 conformance tests; contribute fixes upstream |
 | **Storage** | USE | PyArrow + DuckDB + SQLite (stdlib) | Arrow tables + dict for hot state; DuckDB for analytics; SQLite for metadata |
@@ -84,8 +83,8 @@ pycardano was designed for wallet use (construct and submit transactions). A nod
 | **Protocol state** | Epoch boundaries, stake snapshots, protocol parameters | Build in `vibe.cardano.ledger` |
 | **Per-era block types** | pycardano uses one `Transaction` class for all eras | Extend with era-specific block wrappers |
 | **Streaming deserialization** | pycardano materializes full objects | Build lazy/streaming decoder for sync performance if profiling shows need |
-| **VRF crypto** | Cardano's ECVRF not implemented in any Python library | Custom libsodium FFI (see below) |
-| **KES key evolution** | Sum-composition over Ed25519; consensus-only | Build from spec using `cryptography` primitives |
+| **VRF crypto** | Cardano's ECVRF not implemented in any Python library | `_sodium` extension over the pinned libsodium (see below) |
+| **KES key evolution** | Sum-composition over Ed25519; consensus-only | Port of cardano-base `SumKES` over `_sodium` Ed25519 |
 | **UPLC evaluation** | Script evaluation with cost accounting | Build from Plutus Core spec (see Plutus section) |
 
 #### Contributing back to pycardano
@@ -119,41 +118,60 @@ pycardano uses cbor2 internally. Key points for node use:
 - **Canonical encoding** — pycardano supports `canonical=True` via cbor2; we must verify round-trip fidelity against real mainnet blocks and fix upstream if needed
 - **Tag handling** — Cardano-specific tags (tag 24 for embedded CBOR, tag 258 for sets) are handled by pycardano's `CBORSerializable`
 
-### 2. Cryptography — What We Build Separately
+### 2. Cryptography — libsodium, through PyNaCl and one small extension
 
-pycardano covers Ed25519 signing/verification via PyNaCl. The following cryptographic components are **not covered by any Python library** and must be built:
+The Haskell node does all of its signature and VRF work through libsodium, so
+every verdict it gives (accept or reject a signature, a VRF proof) is
+libsodium's. Ed25519 libraries disagree at the edges (non-canonical `S`,
+small-order or non-canonical points, mixed-order keys), so vibe-node must give
+libsodium's verdict on every one of them. `cryptography` uses OpenSSL, whose
+Ed25519 accepts keys libsodium rejects, so it is not used anywhere.
 
-#### cryptography (Blake2b, KES primitives)
+#### Ed25519 (DSIGN, KES leaves): PyNaCl
 
-| Criterion | Score | Notes |
-|-----------|-------|-------|
-| Maintenance | 5 | v46.0.5 (Feb 2026); extremely active release cadence |
-| License | 5 | Apache-2.0 / BSD — compatible with AGPL-3.0 |
-| Python 3.14 | 5 | Published wheels for 3.14 |
-| Performance | 5 | OpenSSL-backed; native performance |
-| Coupling | 4 | Large library, but well-organized; we only need specific primitives |
-| Bus Factor | 5 | pyca team; most-downloaded crypto package in Python |
+**Verdict: USE (tech decision B4).** cardano-node 11.2.4 pins IOG's libsodium
+fork at `dbb48cce` (reports 1.0.18); PyNaCl 1.6.2 bundles upstream libsodium
+1.0.20-stable. The Ed25519 code of the two is the same: `open.c` differs only by
+a memory fence, `sign.c` only in the non-deterministic-signing branch neither
+build compiles, and the functions that decide a verdict
+(`ge25519_frombytes_negate_vartime`, `ge25519_is_canonical`,
+`ge25519_has_small_order`, `sc25519_is_canonical`,
+`ge25519_double_scalarmult_vartime`) are byte-identical. That reading is backed
+by a differential test, `tests/crypto/test_ed25519_differential.py`: all 198
+fixed-size Wycheproof `ed25519_test.json` vectors, the 12 ed25519-speccheck
+cases, 2,888 crafted edge cases (every small-order and non-canonical encoding
+as `A` and `R`, `S + kL`, mixed-order `A` and `R` for each torsion point,
+messages up to 1 MiB) and 100,000 seeded mutations. Its golden verdicts come
+from the pinned IOG build (`scripts/ed25519-golden.sh`); PyNaCl disagrees on
+none, and its key derivation and signatures are byte-identical. `pynacl` is
+pinned exactly (`==1.6.2`) and is bumped only together with that test.
+`vibe.cardano.crypto.dsign` is the only module that imports it (enforced by
+`tests/binary/test_forbidden_imports.py`).
 
-**Verdict: USE** for primitives pycardano doesn't cover:
+#### Praos VRF: `_sodium` (BUILD)
 
-- **Blake2b hashing** — used throughout Cardano for block hashes, transaction hashes, VRF inputs
-- **KES implementation** — KES uses a sum-composition scheme over Ed25519; we build the composition logic using `cryptography` for underlying Ed25519 operations
-
-#### VRF (Cardano-specific)
-
-**Verdict: BUILD.** Cardano uses ECVRF-ED25519-SHA512-Elligator2 (IETF draft-irtf-cfrg-vrf-03) via a custom fork of libsodium (`cardano-crypto-praos`). No Python library implements this. Our approach:
-
-1. Write Python FFI bindings to libsodium's `crypto_vrf_ietfdraft03_*` functions using `cffi` or `ctypes`
-2. Use IOG's [libsodium VRF fork](https://github.com/input-output-hk/libsodium) which adds the VRF API
-3. Test VRF outputs against known Haskell-node-produced VRF proofs from mainnet blocks
+**Verdict: BUILD.** The `crypto_vrf_ietfdraft03_*` VRF exists only in IOG's
+libsodium fork, so no packaged library has it. A small pybind11 extension
+(`vibe.cardano.crypto._sodium`) over `vendor/libsodium-iog`, pinned to the
+commit cardano-node 11.2.4 uses, exposes exactly the VRF functions cardano-base
+binds: `crypto_vrf_ietfdraft03_{keypair_from_seed,prove,verify,proof_to_hash}`.
+`uv sync` builds it through scikit-build-core, and it is mandatory: there is no
+pure-Python fallback. It is checked against the `vrf_ver03_*` vectors and the
+VRF proofs in 100 real preview headers (see
+[Crypto](../node-reference/cardano/crypto/index.md)).
 
 #### KES (Key-Evolving Signatures)
 
-**Verdict: BUILD.** KES is a consensus-only primitive — pycardano doesn't need it because wallets never evolve operational keys. We implement:
+**Verdict: BUILD.** KES is a consensus-only primitive (wallets never evolve
+operational keys). `vibe.cardano.crypto.kes` ports cardano-base's `SumKES` and
+`SingleKES`, with the same sign-key layout, seed expansion (BLAKE2b-256 from
+`hashlib`) and update rule, and signs and verifies its leaves through `dsign`.
+It is tested against cardano-cli keys and real preview header signatures.
 
-1. Sum-composition KES using Ed25519 primitives from `cryptography`
-2. Key evolution tree (binary tree of Ed25519 key pairs)
-3. Test against Haskell node's KES outputs from mainnet block headers
+#### `cryptography`
+
+Not a dependency of `vibe-cardano` any more. The forge loop's legacy cold-key
+signing now calls `dsign.ed25519_sign`.
 
 ---
 
@@ -396,7 +414,7 @@ See the full **[Data Architecture Evaluation](data-architecture.md)** for benchm
 graph LR
     subgraph "USE — Adopt as dependency"
         PYCARDANO["pycardano<br/>Serialization, types, Ed25519"]
-        CRYPTO["cryptography<br/>Blake2b, KES primitives"]
+        CRYPTO["_sodium<br/>pinned libsodium: Ed25519, VRF"]
         ASYNCIO["asyncio<br/>Networking"]
         PYARROW["pyarrow<br/>Hot storage + IPC"]
         DUCKDB["duckdb<br/>Analytics layer"]
@@ -408,7 +426,7 @@ graph LR
     end
 
     subgraph "BUILD — From spec"
-        VRF["VRF<br/>libsodium FFI"]
+        VRF["VRF / KES<br/>over _sodium"]
         KES["KES<br/>Sum-composition"]
         BLOCKS["Block headers<br/>Protocol state"]
         CEKACCEL["CEK accelerator<br/>Cython/Rust if needed"]
@@ -440,18 +458,18 @@ Total runtime dependencies added by this audit:
 |---------|------|---------|
 | pycardano | ~5 MB (incl. cbor2, PyNaCl) | Serialization, ledger types, Ed25519 |
 | uplc | ~2 MB (incl. pyblst, secp256k1) | UPLC evaluator, cost model, flat encoding |
-| cryptography | ~10 MB (incl. OpenSSL) | Blake2b, KES primitives |
+| PyNaCl | ~1 MB (libsodium bundled) | Ed25519 (DSIGN, KES leaves) |
 | pyarrow | ~20 MB | Arrow tables, IPC, compute |
 | duckdb | ~100 MB | Analytics over Arrow tables |
 
-**Total: ~137 MB** of additional dependencies. asyncio and sqlite3 are stdlib (zero cost). The bulk is DuckDB (~100 MB), which is an optional analytics layer — the core node runs with pycardano + uplc + cryptography + pyarrow (~37 MB total).
+**Total: ~137 MB** of additional dependencies. asyncio and sqlite3 are stdlib (zero cost). The bulk is DuckDB (~100 MB), which is an optional analytics layer — the core node runs with pycardano + uplc + pyarrow plus PyNaCl and the `_sodium` VRF extension (libsodium linked statically, well under 1 MB).
 
 ### What We Build Ourselves
 
 | Component | Spec Source | Estimated Complexity |
 |-----------|-----------|---------------------|
 | Block headers & protocol state | Cardano ledger formal specs | Medium — era-specific block wrappers on top of pycardano types |
-| VRF bindings | IETF draft-irtf-cfrg-vrf-03 + IOG libsodium fork | Medium — FFI wrapper + test against Haskell VRF outputs |
+| `_sodium` bindings | IETF draft-irtf-cfrg-vrf-03 + IOG libsodium fork; RFC 8032 | Done: pybind11 extension, tested against cardano-base vectors and preview headers |
 | KES implementation | Ouroboros Praos spec (sum composition) | Medium — tree-based key evolution using Ed25519 primitives |
 | UPLC performance layer | uplc package + Cython/Rust acceleration | Medium — CEK machine hot path compilation if profiling shows need |
 | Multiplexer | ouroboros-network-framework | Medium — segment framing, backpressure, mini-protocol dispatch |
@@ -465,7 +483,7 @@ Total runtime dependencies added by this audit:
 | pycardano performance at node-level throughput | Profile early; build streaming deserializer if pycardano's per-object allocation is a bottleneck during sync |
 | pycardano doesn't support Python 3.14 | Contribute 3.14 compatibility upstream; pycardano's dependencies (cbor2, PyNaCl) already support 3.14 |
 | Python dict memory at mainnet scale (1.4 GiB for 15M entries) | NumPy hash table fallback (0.3 GiB) available; total architecture still well under Haskell's 24 GiB |
-| VRF FFI bindings are fragile across platforms | Docker-based CI ensures consistent libsodium version; statically link if needed |
+| Native extension build across platforms | libsodium is built from the vendored submodule and linked statically by `uv sync`, so every platform runs the same commit |
 | uplc PlutusMap duplicate key bug (issue #35) causes consensus divergence | Resolved by porting `PlutusCore.Data` (m7.5.2), verified against the 1.71 `uplc` oracle; `uplc` is removed in m7.5.10 |
 | uplc cost model verified against Aiken, not Haskell | Run independent verification against `cardano-cli evaluate-script`; compare budgets on real mainnet scripts |
 | uplc pure Python CEK machine too slow for sync | Profile first; Cython compilation of hot path as Phase 2; Rust/PyO3 rewrite as Phase 3 if needed |

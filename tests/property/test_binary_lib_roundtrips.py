@@ -561,7 +561,7 @@ class TestHexTextRoundtrip:
     """Hex text encoding of CBOR payloads — used in JSON APIs and logs.
 
     In the Cardano ecosystem, CBOR-encoded data is often transmitted as
-    hex strings (e.g., in Ogmios JSON responses, transaction submission APIs).
+    hex strings (e.g., in cardano-cli JSON output, transaction submission APIs).
     This tests the hex encoding/decoding of CBOR payloads.
     """
 

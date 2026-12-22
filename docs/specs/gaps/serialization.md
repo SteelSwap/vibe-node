@@ -475,3 +475,127 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+
+## Deliberate deviations (vibe-node vs Haskell)
+
+The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
+
+## Serialization — CBOR comes from Python libraries (Elder's cbor2 fork plus a ledger-binary layer), not cborg
+
+**Spec reference:** RFC 8949 (CBOR); Haskell: cborg 0.2.10.0 wrapped by cardano-ledger-binary (`Cardano.Ledger.Binary.Decoding`, `Cardano.Ledger.Binary.Encoding`); typed-protocols codecs over cborg (`Network.TypedProtocol.Codec.CBOR`, `vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/*/Codec.hs`).
+
+**Era:** all
+
+**Spec says:** RFC 8949 allows several encodings of one value and leaves duplicate-key handling to the application.
+
+**Haskell does:** one compiled CBOR library, cborg, sits under everything: ledger decoders (through cardano-ledger-binary's version-gated combinators), Plutus `Data` and every mini-protocol codec. Its exact primitives (`decodeListLen`, `decodeWord16` and so on) decide which bytes are accepted.
+
+**Delta:** vibe-node runs CBOR in Python, in three places today: the strict, version-gated decoder of module 1.1 (`vibe.cardano.binary`, merged in #178); a second cborg-semantics reader in `plutus/core/data.py` plus an interim one in `ledger/core/_cbor.py`; and `cbor2pure` (a fork of cbor2's pure-Python codec) under the N2N and N2C message codecs. Decisions B1 and B2 consolidate this: the generic, spec-level pieces (a token-level reader with byte offsets, iterative decoding, a duplicate-key policy and reporting, well-formedness and preferred-serialization checks, and the encoder with pre-encoded splicing) move into Elder's cbor2 fork, branch `cardano/6.1.5`, written so they can go upstream. vibe-node keeps only the cardano-ledger-binary layer: version gates and named records.
+
+**Implications:** accept/reject verdicts must equal cborg's for every input, including malformed ones, and are checked against the Haskell goldens and the ledger oracle (the oracle table matched all 769 decoder rows). The network codecs must stop using `cbor2pure`'s lax semantic decoding (indefinite lengths where definite ones are required, any integer width, tag decoding), which can keep peers that Haskell drops and can emit different bytes. Duplicate cborg readers can drift apart; after the move there must be one reader. Decode speed (about 23 MB/s for the current pure-Python reader) feeds the mempool timing gate.
+
+**Status:** being replaced (B1, B2). The network codecs' `cbor2pure` and the duplicate readers were previously undocumented.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Serialization — iterative decoders and evaluators where Haskell recurses
+
+**Spec reference:** none. Haskell: cborg `decodeTerm`, plutus-core `PlutusCore.Data` (`decodeData`, `encodeData`, `Eq`, `memoryUsage`), the Flat decoders and the CEK machine (`UntypedPlutusCore.Evaluation.Machine.Cek.Internal`).
+
+**Era:** all (Plutus: Alonzo onwards)
+
+**Spec says:** nothing about evaluation strategy.
+
+**Haskell does:** these functions recurse on GHC's growable stack, so nesting depth has no practical limit.
+
+**Delta:** vibe-node implements them with explicit stacks: `binary/term.py` (`decode_term`, `skip_term`), `binary/reader.py`, `plutus/core/data.py`, the Flat decoder and the CEK machine.
+
+**Implications:** this is what makes vibe-node *match* Haskell: a Python `RecursionError` on deep, attacker-chosen input would itself be a divergence. Any recursive path left behind is a bug. With B1 and B5, the generic CBOR reader and the evaluator live in Elder's cbor2 and uplc forks; the iterative requirement goes with them.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Serialization — network messages are framed by a separate item-boundary scanner
+
+**Spec reference:** none. Haskell: typed-protocols runs cborg's incremental decoder over SDU chunks, bounded by per-state byte limits (`Ouroboros.Network.Driver.Limits`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** framing and decoding are one step: the incremental decoder either completes a message or asks for more input.
+
+**Delta:** module 7.3 plans a structural scanner (`vibe.core.protocols.cbor_framing`) that finds the end of one CBOR item without decoding it and returns "need more", followed by a separate codec decode. If the cbor2 fork's token-level reader (B1) can stream, it replaces the scanner.
+
+**Implications:** the scanner must agree with cborg on well-formedness (reserved additional-information values 28 to 30, break placement, nesting); otherwise malformed input is torn down at a different point than in Haskell. Chain validity is not affected.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Serialization — `MemoBytes` stores no hash, and `SafeHash` has no phantom index
+
+**Spec reference:** none. Haskell: cardano-ledger-core `MemoBytes {mbRawType, mbBytes, mbHash}` with a lazily memoised hash; `SafeHash i` with a phantom index.
+
+**Era:** all
+
+**Spec says:** hashes are computed over the original serialized bytes.
+
+**Haskell does:** memoises the hash next to the original bytes, and the phantom index stops one kind of hash being used as another at compile time.
+
+**Delta:** `vibe.cardano.binary.memo_bytes.MemoBytes` keeps the raw type and the original bytes and computes `safe_hash()` on each call; `SafeHash` is a `NewType` over bytes.
+
+**Implications:** bytes and hashes are identical; the cost is repeated BLAKE2b work and weaker type safety. Under B3 the types come from Elder's pycardano fork, whose original-bytes hashing must give the same result.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Serialization — `Annotator` decoding is replaced by an eager `with_slice` over a fully buffered input
+
+**Spec reference:** none. Haskell: cardano-ledger-binary `Decoding/Annotated.hs` (`withSlice`, `decodeFullAnnotator`); cborg decodes incrementally over lazy chunks.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `withSlice` returns an `Annotator` that is applied to the full input later, so the original bytes of each part are recovered after decoding.
+
+**Delta:** `Decoder.with_slice` (`binary/decoding.py`) returns the value and its bytes at once; the `Annotator` type remains only for `decode_full_annotator`. The whole message must be in memory.
+
+**Implications:** the slices and hashes are the same (goldens confirm that GenTx slices hash to Haskell's TxIds). Full buffering is already bounded by the per-state byte limits.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Serialization — maps keyed by a CBOR `Term` keep wire order, not `Ord Term` order
+
+**Spec reference:** none. Haskell: `Data.Map` ordered by the key type's derived `Ord` instance, including cborg's `Term`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** a decoded map always iterates in key order.
+
+**Delta:** `binary/decoder.py` `_map_from_list` keeps first-occurrence order for `Term` keys until `Ord Term` is ported. Every other key type iterates in ascending order, as `Data.Map` does.
+
+**Implications:** no ledger decoder uses `Term` keys today. It matters only if a future codec re-encodes or folds over such a map; that codec must port `Ord Term` first.
+
+**Status:** kept, documented here (no owning module yet).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---

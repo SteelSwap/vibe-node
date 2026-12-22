@@ -355,15 +355,14 @@ class TestForgeLoop:
 
     def test_forge_loop_respects_shutdown(self) -> None:
         """Forge loop exits when shutdown_event is set."""
+        import os
         import threading
 
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
+        from vibe.cardano.crypto.dsign import ed25519_derive_vk, gen_key_dsign
         from vibe.cardano.node.forge_loop import forge_loop
 
-        cold_sk_obj = Ed25519PrivateKey.generate()
-        cold_sk_bytes = cold_sk_obj.private_bytes_raw()
-        cold_vk_bytes = cold_sk_obj.public_key().public_bytes_raw()
+        cold_sk_bytes = gen_key_dsign(os.urandom(32))
+        cold_vk_bytes = ed25519_derive_vk(cold_sk_bytes)
         keys = PoolKeys(
             cold_vk=cold_vk_bytes,
             cold_sk=cold_sk_bytes,

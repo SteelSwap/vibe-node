@@ -55,12 +55,12 @@ def forge_loop(
     import hashlib
 
     import cbor2pure as cbor2
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     from vibe.cardano.consensus.slot_arithmetic import (
         slot_to_wall_clock,
         wall_clock_to_slot,
     )
+    from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_sign
     from vibe.cardano.crypto.kes import (
         CARDANO_KES_DEPTH,
         kes_derive_vk,
@@ -109,15 +109,13 @@ def forge_loop(
         except Exception as exc:
             logger.warning("Failed to parse opcert (%s), signing fresh", exc)
             ocert_payload = ocert_signed_payload(kes_vk, cert_count=0, kes_period_start=0)
-            cold_sk_ed = Ed25519PrivateKey.from_private_bytes(pool_keys.cold_sk)
-            cold_sig = cold_sk_ed.sign(ocert_payload)
+            cold_sig = ed25519_sign(SignKeyDSIGN(pool_keys.cold_sk), ocert_payload)
             ocert = OperationalCert(
                 kes_vk=kes_vk, cert_count=0, kes_period_start=0, cold_sig=cold_sig
             )
     elif pool_keys.cold_sk:
         ocert_payload = ocert_signed_payload(kes_vk, cert_count=0, kes_period_start=0)
-        cold_sk_ed = Ed25519PrivateKey.from_private_bytes(pool_keys.cold_sk)
-        cold_sig = cold_sk_ed.sign(ocert_payload)
+        cold_sig = ed25519_sign(SignKeyDSIGN(pool_keys.cold_sk), ocert_payload)
         ocert = OperationalCert(kes_vk=kes_vk, cert_count=0, kes_period_start=0, cold_sig=cold_sig)
     else:
         logger.error("No opcert or cold signing key — cannot forge blocks")

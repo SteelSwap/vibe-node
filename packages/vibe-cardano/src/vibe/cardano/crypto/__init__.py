@@ -10,4 +10,8 @@ importing a contract module never pulls in implementation code, rework plan
   ``Cardano.Crypto.VRF.Praos``).
 * ``ocert``: operational certificates (``Cardano.Protocol.TPraos.OCert``).
 * ``kes_serialization``: KES sign-key byte format.
+* ``text_envelope``: strict decoders for KES/VRF/cold key and opcert files.
+* ``_sodium``: the mandatory native extension behind ``vrf`` (the Praos VRF of
+  the libsodium commit cardano-node 11.2.4 pins). ``dsign`` (and through it
+  ``kes`` and ``ocert``) uses PyNaCl instead.
 """
