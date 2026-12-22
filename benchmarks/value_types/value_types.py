@@ -14,12 +14,20 @@ Types (fields as Haskell keeps them; see the report for the Haskell records):
 Candidates: ``tuple``, ``namedtuple``, ``dataclass`` (frozen, slots), ``attrs`` (frozen,
 slots), ``msgspec`` (Struct frozen, array_like), ``msgspec_nogc`` (same, gc=False),
 ``packed`` (a ``bytes`` subclass with ``__slots__ = ()`` and property accessors over the
-Haskell byte layout), ``pycardano`` (its own class where it has one), ``pydantic``
-(reference row only, if importable).
+Haskell byte layout), ``bytes`` (plain ``bytes`` over the same layout, fields read by
+module-level functions: a ``bytes`` subclass is a heap type, so CPython gives it a GC
+header and tracks every instance; plain ``bytes`` is untracked), ``pycardano`` (its own
+class where it has one), ``pydantic`` (reference row only, if importable).
 
 Every (type, candidate) runs in a fresh interpreter. Memory: RSS delta of building N
 instances from the wire bytes (no tracemalloc), then the tracemalloc delta of a second
 build. Both exclude the source bytes and the list that holds the instances.
+tracemalloc reports the bytes *requested*; pymalloc hands out blocks rounded up to 16
+bytes, so ``footprint_bytes_per_instance`` (from a tracemalloc snapshot of a 200k
+build, every allocation rounded up to 16) is the allocator's real cost. The GC columns
+count the instances' cyclic-GC-tracked objects and time one full ``gc.collect()`` with
+all N instances alive (what every full collection costs the node while they are
+resident).
 
 Run::
 
@@ -36,6 +44,7 @@ import os
 import random
 import sys
 import tempfile
+import time
 import tracemalloc
 from dataclasses import make_dataclass
 from pathlib import Path
@@ -69,6 +78,7 @@ CANDIDATES = (
     "msgspec",
     "msgspec_nogc",
     "packed",
+    "bytes",
     "pycardano",
     "pydantic",
 )
@@ -104,9 +114,9 @@ def _load_tables(db: Path, n: int, part: str) -> list[bytes]:
 
 def _account_shapes(db: Path) -> list[tuple]:
     """(balance, deposit, has_pool, drep_kind) of every account in the snapshot."""
-    import cbor2pure
+    import cbor2
 
-    state = cbor2pure.loads((latest_snapshot(db) / "state").read_bytes())
+    state = cbor2.loads((latest_snapshot(db) / "state").read_bytes())
     nes = state[1][0][-1][1][1][1]
     dstate = nes[3][1][0][2]
     shapes = []
@@ -269,7 +279,7 @@ PACKED_ACCESSORS: dict[str, dict[str, Any]] = {
 }
 
 
-# -- CBOR round trips (vibe.cardano.binary decoder, cbor2pure encoder: decision B2) --
+# -- CBOR round trips (vibe.cardano.binary decoder, cbor2 encoder: decision B2) --
 
 
 def _cbor_codec(kind: str):
@@ -280,13 +290,13 @@ def _cbor_codec(kind: str):
     """
     if kind not in ("txin", "credential", "account"):
         return None
-    import cbor2pure
+    import cbor2
 
     from vibe.cardano.binary.decoder import VersionedDecoder, decode_null_maybe
     from vibe.cardano.binary.decoding import mk_version
 
     v = mk_version(10)
-    dumps = cbor2pure.dumps
+    dumps = cbor2.dumps
 
     if kind == "txin":
 
@@ -393,6 +403,18 @@ def build_candidate(kind: str, cand: str):
             getter,
             "." + HOT_FIELD[kind],
             "bytes subclass over the Haskell byte layout",
+        )
+    elif cand == "bytes":
+        acc = PACKED_ACCESSORS[kind]
+        unparse = UNPARSE[kind]
+        hot_fn = acc[HOT_FIELD[kind]]
+        return (
+            lambda *a: unparse(a),
+            # a fresh copy, as a slice out of a larger buffer (a table file, a block) gives
+            lambda w: memoryview(w).tobytes(),
+            lambda o: tuple(f(o) for f in acc.values()),
+            ("FN(o)", hot_fn),
+            "plain bytes over the Haskell byte layout; fields by function",
         )
     elif cand == "pycardano":
         return _pycardano(kind)
@@ -533,6 +555,39 @@ def child(kind: str, cand: str, n_time: int, wire_path: Path) -> dict:
     res["traced_bytes_per_instance"] = round((t1 - t0) / n, 1)
     res["sys_getsizeof_shell"] = sys.getsizeof(out[0])
 
+    # 2b. allocator footprint: every traced block rounded up to pymalloc's 16-byte
+    # alignment (blocks over 512 B go to the system malloc, which also rounds to 16 here)
+    m_fp = min(200_000, n)
+    fp_out: list[Any] = [None] * m_fp
+    gc.collect()
+    tracemalloc.start()
+    for i in range(m_fp):
+        fp_out[i] = from_wire(wire[i])
+    snap = tracemalloc.take_snapshot()
+    tracemalloc.stop()
+    req = fp = 0
+    for t in snap.traces:
+        req += t.size
+        fp += (t.size + 15) & ~15
+    del snap, fp_out
+    res["footprint_bytes_per_instance"] = round(fp / m_fp, 1)
+    res["footprint_sample_requested_bytes_per_instance"] = round(req / m_fp, 1)
+
+    # 2c. cyclic GC: tracked objects per instance and one full collection's cost
+    del out
+    gc.collect()
+    tracked0 = len(gc.get_objects())
+    t_gc0 = time.perf_counter_ns()
+    gc.collect()
+    gc_base_ns = time.perf_counter_ns() - t_gc0
+    out = [from_wire(w) for w in wire]
+    gc.collect()
+    res["gc_tracked_per_instance"] = round((len(gc.get_objects()) - tracked0 - 1) / n, 2)
+    t_gc0 = time.perf_counter_ns()
+    gc.collect()
+    res["gc_full_collect_ms"] = round((time.perf_counter_ns() - t_gc0) / 1e6, 1)
+    res["gc_full_collect_ms_empty"] = round(gc_base_ns / 1e6, 1)
+
     # 3. timings on a subset
     m = min(n_time, n)
     sub = wire[:m]
@@ -540,8 +595,13 @@ def child(kind: str, cand: str, n_time: int, wire_path: Path) -> dict:
     res["construct_from_fields_ns"] = best_ns(lambda: [mk(*f) for f in fields], m)
     res["construct_from_wire_ns"] = best_ns(lambda: [from_wire(w) for w in sub], m)
     objs = out[:m]
-    code = compile(f"for o in objs: x = o{hot}", "<access>", "exec")
-    res["field_access_ns"] = best_ns(lambda: exec(code, {"objs": objs}), m)
+    if isinstance(hot, tuple):  # ("FN(o)", accessor function)
+        code = compile(f"for o in objs: x = {hot[0]}", "<access>", "exec")
+        env = {"objs": objs, "FN": hot[1]}
+    else:
+        code = compile(f"for o in objs: x = o{hot}", "<access>", "exec")
+        env = {"objs": objs}
+    res["field_access_ns"] = best_ns(lambda: exec(code, env), m)
     res["hot_field"] = HOT_FIELD[kind]
 
     # 4. dict keys (hash + eq): build, then look up with equal but distinct objects
@@ -574,6 +634,38 @@ def child(kind: str, cand: str, n_time: int, wire_path: Path) -> dict:
     return res
 
 
+SPREAD_KEYS = (
+    "traced_bytes_per_instance",
+    "footprint_bytes_per_instance",
+    "rss_bytes_per_instance",
+    "construct_from_wire_ns",
+    "field_access_ns",
+    "dict_lookup_ns",
+    "gc_full_collect_ms",
+)
+
+
+def _median_row(runs: list[dict]) -> dict:
+    """Median of every numeric field over the runs, with [min, max] of the key ones."""
+    import statistics
+
+    ok = [r for r in runs if "skipped" not in r and "error" not in r]
+    if not ok:
+        return runs[0]
+    row = dict(ok[0])
+    for k, v in ok[0].items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            vals = [r[k] for r in ok if isinstance(r.get(k), (int, float))]
+            row[k] = round(statistics.median(vals), 1)
+    row["runs"] = len(ok)
+    row["spread"] = {
+        k: [min(r[k] for r in ok), max(r[k] for r in ok)]
+        for k in SPREAD_KEYS
+        if all(isinstance(r.get(k), (int, float)) for r in ok)
+    }
+    return row
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--db")
@@ -581,6 +673,9 @@ def main() -> None:
     ap.add_argument("--time-n", type=int, default=200_000)
     ap.add_argument("--types", default=",".join(TYPES))
     ap.add_argument("--candidates", default=",".join(CANDIDATES))
+    ap.add_argument(
+        "--runs", type=int, default=3, help="fresh interpreters per (type, candidate); median kept"
+    )
     ap.add_argument("--child", nargs=3, metavar=("TYPE", "CANDIDATE", "WIRE_FILE"))
     a = ap.parse_args()
     if a.child:
@@ -596,7 +691,11 @@ def main() -> None:
         wire_path = Path(tmp.name) / f"{kind}.bin"
         write_wire(load_wire(kind, db, a.n), wire_path)
         for cand in a.candidates.split(","):
-            r = run_child(Path(__file__), [kind, cand, str(wire_path), "--time-n", str(a.time_n)])
+            runs = [
+                run_child(Path(__file__), [kind, cand, str(wire_path), "--time-n", str(a.time_n)])
+                for _ in range(a.runs)
+            ]
+            r = _median_row(runs)
             r.setdefault("type", kind)
             r.setdefault("candidate", cand)
             rows.append(r)
@@ -606,7 +705,10 @@ def main() -> None:
                     f"{k}={r[k]}"
                     for k in (
                         "traced_bytes_per_instance",
+                        "footprint_bytes_per_instance",
                         "rss_bytes_per_instance",
+                        "gc_tracked_per_instance",
+                        "gc_full_collect_ms",
                         "construct_from_wire_ns",
                         "field_access_ns",
                         "dict_lookup_ns",
@@ -623,6 +725,7 @@ def main() -> None:
         {
             "n": a.n,
             "time_n": a.time_n,
+            "runs": a.runs,
             "source": "a preview Haskell node db (read-only)",
             "rows": rows,
         },

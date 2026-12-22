@@ -36,7 +36,7 @@ graph TB
 | **3 Oracle-decode** | Real chain bytes plus the Haskell node's decoding of them | We decode, hash and re-serialise real blocks and transactions as Haskell does | `oracle` | `tests/conformance/<area>/` | every PR (frozen vectors, `golden`), nightly on the devnet host (fresh, `oracle`) |
 | **4 Oracle-apply** | Ledger state, validity verdicts and errors recorded from the Haskell node | Applying blocks and transactions gives the same state and the same accept/reject | `oracle` | `tests/conformance/<area>/` | every PR (frozen vectors, `golden`), nightly on the devnet host (fresh, `oracle`) |
 | **5 Devnet differential** | Two Haskell nodes on a private devnet with ours | Same tip, same block and transaction acceptance, interoperable miniprotocols | `devnet` | `tests/integration/devnet/` | pre-release, nightly |
-| **6 Soak and chaos** | The Haskell nodes over days, under faults | Tip agreement within 2160 slots for 10 days, memory at or below Haskell, recovery from power loss | `chaos` | devnet harness | release gate |
+| **6 Soak and chaos** | The Haskell nodes over days, under faults | Tip agreement within 2160 slots for 10 days, memory at or below Haskell (the container's cgroup `memory.current`, page cache included), recovery from power loss | `chaos` | devnet harness | release gate |
 
 Offline tiers come first. Goldens (m7.0.4), CDDL checks (m7.0.5) and frozen
 Haskell vectors (m7.0.10) are ordinary tests marked `golden` in the one CI job.

@@ -24,7 +24,7 @@ import statistics
 import sys
 import time
 
-import cbor2pure
+import cbor2
 from _common import write_results
 from _mempack import read_tx_out
 from _preview_db import (
@@ -59,7 +59,7 @@ ACCOUNT_CERTS = {0, 1, 2, 7, 8, 9, 10, 11, 12, 13}
 
 
 def _items(x):
-    if isinstance(x, cbor2pure.CBORTag):  # tag 258 set
+    if isinstance(x, cbor2.CBORTag):  # tag 258 set
         x = x.value
     return list(x) if x is not None else []
 
@@ -70,7 +70,7 @@ def _assets(ma) -> int:
 
 def count_block(raw: bytes, c: collections.Counter) -> int:
     """Add one block's value counts to ``c``; return its era tag."""
-    era, blk = cbor2pure.loads(raw)
+    era, blk = cbor2.loads(raw)
     c["Header"] += 1
     if era < 2:  # Byron: not on today's block path
         return era
@@ -168,7 +168,7 @@ def resident(db) -> dict:
         total += len(v)
         tags[f.tag] += 1
         sizes[min(len(v) // 32 * 32, 1024)] += 1
-    state = cbor2pure.loads((snap / "state").read_bytes())
+    state = cbor2.loads((snap / "state").read_bytes())
     # ExtLedgerState -> HFC telescope current era -> ShelleyLedgerState -> NewEpochState
     nes = state[1][0][-1][1][1][1]
     cert_state = nes[3][1][0]
