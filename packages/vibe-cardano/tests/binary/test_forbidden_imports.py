@@ -17,6 +17,12 @@ Likewise the cborg token layer ``binary/reader.py`` parses heads with
 so ``cbor2`` is allowed there and nowhere else: every other module decodes
 through ``vibe.cardano.binary``, never through cbor2's value decoder.
 
+Repo-wide, cbor2 is the cbor2 6.x fork and nothing else (m7.1.1c):
+``cbor2pure`` (the pure-Python decoder of the 5.x fork) and other CBOR
+libraries may not be imported by any vibe-node file, and the ``cbor2`` the
+environment installs must be the pinned fork, not upstream cbor2 from PyPI.
+The legacy modules reach it through ``vibe.cardano.serialization.legacy_cbor``.
+
 ``GUARDED`` lists the rebuilt modules. Each later module that rebuilds a file
 adds it here in its own PR (for example ``crypto/kes.py`` when module 1.2 lands).
 
@@ -27,6 +33,9 @@ the prefixes the m7.0.3 layout guard allows).
 from __future__ import annotations
 
 import ast
+import importlib.metadata
+import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -111,6 +120,72 @@ def test_allowed_exceptions_are_guarded_and_never_cryptography() -> None:
         assert rel in guarded, f"{rel} is in ALLOWED but not guarded"
         assert roots <= set(FORBIDDEN)
         assert "cryptography" not in roots
+
+
+# Repo-wide: CBOR libraries other than the cbor2 6.x fork. ``cbor2pure`` is the
+# pure-Python decoder of the 5.x fork (removed in m7.1.1c); ``cbor`` and
+# ``flynn`` are other PyPI CBOR packages.
+FORBIDDEN_CBOR = ("cbor2pure", "cbor", "flynn")
+# Every vibe-node Python tree (vendor/ and virtualenvs are not ours).
+REPO_TREES = ("packages", "tests", "scripts", "benchmarks", "infra", "src", "docs")
+CBOR2_FORK = "github.com/theeldermillenial/cbor2"
+CBOR2_FORK_VERSION = "6.1.5.post5"
+
+
+def _repo_python_files() -> list[Path]:
+    files = [ROOT / "conftest.py"]
+    for tree in REPO_TREES:
+        files.extend(
+            p
+            for p in sorted((ROOT / tree).rglob("*.py"))
+            if not {".venv", "build", "site", "node_modules"} & set(p.parts)
+        )
+    return files
+
+
+def test_no_other_cbor_library_anywhere() -> None:
+    violations = []
+    for path in _repo_python_files():
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for line, root in _imported_roots(tree):
+            if root in FORBIDDEN_CBOR:
+                violations.append(f"{path.relative_to(ROOT)}:{line} imports {root}")
+    assert not violations, "\n".join(violations)
+
+
+def test_cbor2_is_pinned_to_the_fork() -> None:
+    """The pyprojects pin cbor2 to the fork and uv.lock resolves one cbor2 from it."""
+    root = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    source = root["tool"]["uv"]["sources"]["cbor2"]
+    if "index" in source:  # the released wheels: an explicit flat index
+        index = {i["name"]: i for i in root["tool"]["uv"]["index"]}[source["index"]]
+        assert CBOR2_FORK in index["url"] and index.get("explicit") is True
+    else:  # temporary: a pinned commit of the fork
+        assert CBOR2_FORK in source["git"] and len(source["rev"]) == 40
+    for pkg in ("vibe-cardano", "vibe-core"):
+        deps = tomllib.loads((ROOT / "packages" / pkg / "pyproject.toml").read_text())
+        assert f"cbor2=={CBOR2_FORK_VERSION}" in deps["project"]["dependencies"], pkg
+
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    names = [p["name"] for p in lock["package"]]
+    assert "cbor2pure" not in names
+    (cbor2,) = [p for p in lock["package"] if p["name"] == "cbor2"]
+    assert cbor2["version"] == CBOR2_FORK_VERSION
+    src = cbor2["source"]
+    assert CBOR2_FORK in src.get("git", src.get("url", src.get("registry", ""))), src
+
+
+def test_installed_cbor2_is_the_fork() -> None:
+    """The cbor2 this environment imports is the fork, not upstream from PyPI."""
+    import cbor2
+
+    dist = importlib.metadata.distribution("cbor2")
+    assert dist.version == CBOR2_FORK_VERSION
+    # Fork-only API (theeldermillenial/cbor2#1).
+    assert hasattr(cbor2, "CBORTokenReader") and hasattr(cbor2, "CBORPreEncoded")
+    direct_url = dist.read_text("direct_url.json")
+    if direct_url is not None:  # a git or local build records where it came from
+        assert CBOR2_FORK in json.loads(direct_url)["url"]
 
 
 def test_guard_detects_lazy_imports() -> None:
