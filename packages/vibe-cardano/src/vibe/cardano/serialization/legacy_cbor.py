@@ -27,6 +27,10 @@ What is reproduced:
   itself (0-5, 25, 28-30, 35-37, 52, 54, 100, 256, 258, 260, 261, 1004,
   43000 and 55799), decodes as a :class:`cbor2.CBORTag`. vibe-node's own
   block storage wraps a block as ``CBORTag(era, block)`` with era tags 0-7.
+* **Tag 258 as ``CBORTag(258, [...])``, in wire order.** Plain ``cbor2pure``
+  decoded a set to a Python ``set``, but the node imports pycardano, which
+  removes that decoder, so the legacy modules always saw the tag. The replay
+  and the tx-body re-encode in ``transaction.py`` depend on it.
 * **The default tag table of 5.8.** Tags 52 and 54 (IP addresses), which
   cbor2 6 decodes and 5.8 did not, stay :class:`cbor2.CBORTag`, and the
   content of tag 55799 (self-described CBOR) is returned as decoded, not
@@ -61,11 +65,6 @@ except the first:
   bignum (``c240``) decodes to 0 in cbor2 6; 5.8 rejected it.
 * A length beyond ``sys.maxsize`` is an EOF error in cbor2 6, a ``ValueError``
   in 5.8.
-* Re-encoding a decoded tag-258 set walks a Python set. The order was already
-  process-random (``PYTHONHASHSEED``) for elements holding byte strings; for
-  elements holding maps or tags it also depends on how cbor2 hashes
-  ``frozendict`` and ``CBORTag``, which differs between 5.8 and 6. Canonical
-  encodings sort and are unaffected.
 * ``tag_hook`` and ``object_hook`` signatures: 5.8 passed the decoder first;
   cbor2 6 passes the value and the ``immutable`` flag. No vibe-node caller
   passes either hook to this module.
@@ -243,6 +242,14 @@ _CBOR2_BUILTIN_TAGS = (
 )
 # Tags cbor2 6 decodes that cbor2pure 5.8 left as CBORTag.
 _CBOR2_ONLY_TAGS = (52, 54)
+# Tag 258 (a set). cbor2pure 5.8 decoded it to a Python set, but the running
+# node never saw that: importing pycardano (0.19.2, pycardano/serialization.py)
+# pops 258 from cbor2pure's semantic_decoders, so every legacy module got
+# CBORTag(258, [...]) with the elements in wire order. The replay extractor
+# (sync/replay.py, _unwrap_cbor_set) and every re-encode of a Conway tx body
+# (serialization/transaction.py, _tx_hash) depend on that: a Python set has
+# no wire order, and its iteration order follows PYTHONHASHSEED.
+_SET_TAG = 258
 
 
 def _self_describe(value: Any, immutable: bool) -> Any:
@@ -252,7 +259,9 @@ def _self_describe(value: Any, immutable: bool) -> Any:
 
 
 _RAW_TAG_DECODERS = {t: _raw_tag(t) for t in _CBOR2_BUILTIN_TAGS}
-_DEFAULT_TAG_DECODERS = {t: _raw_tag(t) for t in _CBOR2_ONLY_TAGS} | {55799: _self_describe}
+_DEFAULT_TAG_DECODERS = {t: _raw_tag(t) for t in (*_CBOR2_ONLY_TAGS, _SET_TAG)} | {
+    55799: _self_describe
+}
 
 _DECODE_OPTIONS: dict[str, Any] = {
     # No nesting limit. cbor2 6 stops at 400 levels by default; cbor2pure had
