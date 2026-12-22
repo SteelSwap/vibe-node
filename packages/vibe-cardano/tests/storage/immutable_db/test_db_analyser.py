@@ -14,16 +14,25 @@ from pathlib import Path
 
 import pytest
 
-from .db_analyser import compare, main, our_rows, parse_show_slot_block_no, render
+from .db_analyser import (
+    compare,
+    main,
+    open_validated,
+    our_rows,
+    parse_immutable_tip,
+    parse_show_slot_block_no,
+    render,
+)
 from .haskell_db import (
     CONSECUTIVE_RUNS,
     FIXTURE_DIR,
+    PREVIEW_CHUNK_INFO,
     REPO,
     entries_of,
     fixture_bytes,
     shelley_header_fields,
 )
-from .imm_db import open_dir, open_fixture_db
+from .imm_db import open_fixture_db
 from .test_append_golden import append_run, open_for_run
 
 RECORDED_TRACE = (
@@ -70,6 +79,15 @@ def test_parse_show_slot_block_no() -> None:
     assert parse_show_slot_block_no(text) == [(4, 90, h1), (5, 93, h2)]
 
 
+def test_parse_immutable_tip() -> None:
+    h = "ab" * 32
+    out = f"Started\nImmutableDB tip: At (Block {{blockPointSlot = SlotNo 8620, blockPointHash = {h}}})\n"
+    assert parse_immutable_tip(out) == (8620, h)
+    assert parse_immutable_tip("ImmutableDB tip: Origin\n") is None
+    with pytest.raises(ValueError):
+        parse_immutable_tip("Done\n")
+
+
 def test_parser_reads_a_recorded_11_2_4_trace() -> None:
     assert parse_show_slot_block_no(RECORDED_TRACE.read_text()) == [
         (0, 7, "84d0e01270b674ee6cbf0758a150860efd7ceba132bc7bf02e20c858c3611697")
@@ -108,7 +126,7 @@ def test_our_rows_over_our_appended_copy(tmp_path: Path) -> None:
     db = open_for_run(tmp_path, run, None)
     append_run(db, run)
     db.close_db()
-    sdb = open_dir(tmp_path)
+    sdb = open_validated(tmp_path, PREVIEW_CHUNK_INFO)
     try:
         assert compare(fixture_rows(run), our_rows(sdb)) == []
     finally:
@@ -127,8 +145,8 @@ def _expected_trace() -> Path | None:
     _expected_trace() is None,
     reason=(
         "pending Haskell oracle access: db-analyser 11.2.4 (infra/haskell-oracle) is not "
-        "reachable from this machine. Record `db-analyser --db <dir with chunks 00000-00001> "
-        "--only-immutable-db --show-slot-block-no cardano --config <preview config>` and put "
+        "reachable from this machine. Record `db-analyser --db <ChainDB dir whose immutable/ holds "
+        "chunks 00000-00001> --config <preview config> --show-slot-block-no` and put "
         f"the stderr trace at tests/fixtures/haskell-db/preview/db-analyser/{EXPECTED.name} "
         f"or set {EXPECTED_ENV}"
     ),
@@ -145,7 +163,7 @@ def test_db_analyser_agrees(tmp_path: Path) -> None:
     db = open_for_run(tmp_path, run, None)
     append_run(db, run)
     db.close_db()
-    sdb = open_dir(tmp_path)
+    sdb = open_validated(tmp_path, PREVIEW_CHUNK_INFO)
     try:
         assert compare(expected, our_rows(sdb)) == []
     finally:

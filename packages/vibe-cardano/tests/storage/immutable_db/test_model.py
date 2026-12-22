@@ -1,16 +1,25 @@
 """The ImmutableDB against its model: the ``AppendBlock``,
-``GetBlockComponent``, ``GetTip``, ``GetBlockAtOrAfterPoint`` and ``Reopen``
-commands of Haskell's state-machine test, ported to a Hypothesis
-``RuleBasedStateMachine``.
+``GetBlockComponent``, ``GetTip``, ``GetBlockAtOrAfterPoint``, ``Reopen``
+and ``Corruption`` commands of Haskell's state-machine test, ported to a
+Hypothesis ``RuleBasedStateMachine``.
 
 Haskell: ``Test.Ouroboros.Storage.ImmutableDB.StateMachine`` (``generateCmd``,
-StateMachine.hs:551-700) and ``Test.Ouroboros.Storage.ImmutableDB.Model``
-(``lookupBlock``, Model.hs:190-218; ``appendBlockModel``, Model.hs:521-540;
+StateMachine.hs:551-700; ``Reopen``/``Corruption``, StateMachine.hs:269-287)
+and ``Test.Ouroboros.Storage.ImmutableDB.Model`` (``lookupBlock``,
+Model.hs:190-218; ``appendBlockModel``, Model.hs:521-540;
 ``getBlockAtOrAfterPointModel``, Model.hs:683-700; ``insertInSlot``,
-Model.hs:109-122). The streaming commands are in ``test_stream_model.py``;
-``DeleteAfter``, ``Migrate`` and corruption come with M7.2.2. Reopen here
-reopens at the tip's chunk without validation (validation is M7.2.2), which
-is what validation finds for an uncorrupted DB.
+Model.hs:109-122; ``reopenModel``, Model.hs:445-448;
+``simulateCorruptions``, Model.hs:313-437). The streaming commands are in
+``test_stream_model.py``; ``DeleteAfter`` and ``Migrate`` come with the
+modules that implement them. ``Reopen`` closes the DB and opens it with
+``open_db`` under a random validation policy; ``Corruption`` deletes, cuts or
+changes a byte of some DB files and reopens with ``VALIDATE_ALL_CHUNKS``, and
+the model rolls back to the last block before the first broken one.
+
+The blocks form a chain (each one's previous hash is the tip's hash), as
+validation checks. The integrity check accepts exactly the blocks appended
+(Haskell's ``testBlockIsValid`` recomputes the hashes of the header and the
+body, which a changed byte breaks).
 
 The chunks are 5 slots with room for an EBB and the cache keeps 2 past
 chunks, so the generated runs cross many chunks and evict and expire
@@ -30,8 +39,9 @@ from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
 from vibe.cardano.consensus.block.real_point import RealPoint
-from vibe.cardano.network.block import ORIGIN, Origin, Point
-from vibe.cardano.storage.fs.api import AllowExisting
+from vibe.cardano.network.block import GENESIS_HASH, ORIGIN, BlockHash, ChainHash, Origin, Point
+from vibe.cardano.storage.fs.api import AllowExisting, MountPoint
+from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.immutable_db import api
 from vibe.cardano.storage.immutable_db.api import (
     AppendBlockNotNewerThanTipError,
@@ -43,7 +53,9 @@ from vibe.cardano.storage.immutable_db.api import (
 )
 from vibe.cardano.storage.immutable_db.cache import CacheConfig
 from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info, slot_no_of_ebb
+from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs, open_db
 from vibe.cardano.storage.immutable_db.state import DbOpen
+from vibe.cardano.storage.immutable_db.types import ValidationPolicy
 
 from .imm_db import index_of, open_db_at
 from .synthetic_block import (
@@ -52,7 +64,6 @@ from .synthetic_block import (
     SynCodec,
     all_components,
     block_tip,
-    is_valid,
     mk_block,
 )
 
@@ -79,6 +90,8 @@ class ImmutableDBMachine(RuleBasedStateMachine):
         # Model.hs DBModel{dbmSlots}: slot -> [ebb?, block?] in order.
         self.slots: dict[int, list[SynBlock]] = {}
         self.blocks: list[SynBlock] = []
+        # The disk encodings of every block appended (the integrity check).
+        self.written: set[bytes] = set()
         self.db: Any = None
 
     @initialize()
@@ -94,7 +107,26 @@ class ImmutableDBMachine(RuleBasedStateMachine):
             tip=tip,
             existing=existing,
             cache_config=CACHE,
-            check_integrity=is_valid,
+            check_integrity=self.is_valid,
+            clock=self.clock,
+        )
+
+    def is_valid(self, blk: SynBlock) -> bool:
+        """``testBlockIsValid``: the block is one that was appended, unchanged."""
+        return CODEC.encode_disk(blk) in self.written
+
+    def _open_validated(self, policy: ValidationPolicy) -> Any:
+        """``open`` with ``immValidationPolicy = policy`` (StateMachine.hs:231-236)."""
+        return open_db(
+            ImmutableDbArgs(
+                has_fs=io_has_fs(MountPoint(str(self.dir))),
+                chunk_info=CHUNK_INFO,
+                codec_config=CODEC,
+                check_integrity=self.is_valid,
+                cache_config=CACHE,
+                validation_policy=policy,
+                spawn=None,
+            ),
             clock=self.clock,
         )
 
@@ -146,6 +178,17 @@ class ImmutableDBMachine(RuleBasedStateMachine):
         b = self.tip_block
         return 0 if b is None else b.header.block_no + 1
 
+    def next_prev_hash(self) -> ChainHash:
+        b = self.tip_block
+        return GENESIS_HASH if b is None else BlockHash(b.header.hash)
+
+    def roll_back_to(self, keep: int) -> None:
+        """Model.hs ``rollBackToTip``: keep the first ``keep`` blocks."""
+        self.blocks = self.blocks[:keep]
+        self.slots = {}
+        for b in self.blocks:
+            self.slots.setdefault(b.header.slot, []).append(b)
+
     # -- commands (StateMachine.hs:551-700) ---------------------------------
 
     def _append(self, blk: SynBlock) -> None:
@@ -153,6 +196,7 @@ class ImmutableDBMachine(RuleBasedStateMachine):
         expected_ok = self.append_model(blk)
         event("append", "accepted" if expected_ok else "refused")
         if expected_ok:
+            self.written.add(CODEC.encode_disk(blk))
             self.db.append_block(blk)
         else:
             try:
@@ -181,7 +225,15 @@ class ImmutableDBMachine(RuleBasedStateMachine):
         slot = data.draw(st.one_of(choices))
         body = data.draw(st.binary(max_size=40))
         self.salt += 1
-        self._append(mk_block(slot, self.next_block_no(), body=body, salt=self.salt))
+        self._append(
+            mk_block(
+                slot,
+                self.next_block_no(),
+                body=body,
+                salt=self.salt,
+                prev_hash=self.next_prev_hash(),
+            )
+        )
 
     @rule(data=st.data())
     def append_ebb(self, data: st.DataObject) -> None:
@@ -197,6 +249,7 @@ class ImmutableDBMachine(RuleBasedStateMachine):
                 self.next_block_no(),
                 ebb_epoch=epoch,
                 salt=self.salt,
+                prev_hash=self.next_prev_hash(),
             )
         )
 
@@ -262,9 +315,11 @@ class ImmutableDBMachine(RuleBasedStateMachine):
         found = next((b for b in in_slot if b.header.hash == target.hash), in_slot[0])
         assert got == RealPoint(found.header.slot, found.header.hash)
 
-    @rule()
-    def reopen(self) -> None:
-        """``Reopen``, at the chunk validation would find: the tip's."""
+    @rule(policy=st.sampled_from(ValidationPolicy))
+    def reopen(self, policy: ValidationPolicy) -> None:
+        """``Reopen valPol``: close, then ``open_db`` validates. The model is
+        unchanged (``reopenModel``).
+        """
         st_ = self.db.env.internal_state
         assert isinstance(st_, DbOpen)
         chunk = st_.open_state.current_chunk
@@ -277,7 +332,87 @@ class ImmutableDBMachine(RuleBasedStateMachine):
             assert len(primary_file) == 1 + 4 * (EPOCH_SIZE + 2), past
             secondary_size = (self.dir / f"{past:05d}.secondary").stat().st_size
             assert int.from_bytes(primary_file[-4:], "big") == secondary_size
-        self.db = self._open(chunk, self.model_tip(), AllowExisting.ALLOW_EXISTING)
+        self.db = self._open_validated(policy)
+        assert self.db.get_tip() == self.model_tip()
+
+    # -- Corruption (StateMachine.hs:282-287, Model.hs:313-437) --------------
+
+    def _blocks_in_chunk(self, chunk: int) -> list[int]:
+        """Indices in ``self.blocks`` of the blocks of ``chunk``, in order."""
+        return [i for i, b in enumerate(self.blocks) if b.header.slot // EPOCH_SIZE == chunk]
+
+    def _blocks_before_chunk(self, chunk: int) -> int:
+        """``rollbackToLastFilledSlotBefore``: how many blocks precede ``chunk``."""
+        return sum(1 for b in self.blocks if b.header.slot // EPOCH_SIZE < chunk)
+
+    def _keep_after(self, file_name: str, corruption: tuple[str, int]) -> int:
+        """``findCorruptionRollBackPoint``: how many blocks survive one
+        corruption (``len(self.blocks)`` for ``DontRollBack``).
+        """
+        number, ext = file_name.split(".")
+        chunk = int(number)
+        if ext != "chunk":
+            return len(self.blocks)  # index files are always recoverable
+        kind, n = corruption
+        if kind == "delete":
+            return self._blocks_before_chunk(chunk)
+        in_chunk = self._blocks_in_chunk(chunk)
+        if not in_chunk:
+            return len(self.blocks)
+        sizes = [len(CODEC.encode_disk(self.blocks[i])) for i in in_chunk]
+        total = sum(sizes)
+        valid_bytes = (0 if n >= total else total - n) if kind == "drop" else n % total
+        keep = self._blocks_before_chunk(chunk)
+        offset = 0
+        for i, size in zip(in_chunk, sizes, strict=True):
+            if offset + size > valid_bytes:
+                break
+            offset += size
+            keep = i + 1
+        return keep
+
+    @staticmethod
+    def _corrupt_file(path: Path, corruption: tuple[str, int]) -> None:
+        """``corruptFile`` (TestBlock.hs:924-944)."""
+        kind, n = corruption
+        if kind == "delete":
+            path.unlink()
+            return
+        data = path.read_bytes()
+        if kind == "drop":
+            path.write_bytes(data[: max(len(data) - n, 0)])
+        elif data:
+            at = n % len(data)
+            path.write_bytes(data[:at] + bytes([(data[at] + 1) % 256]) + data[at + 1 :])
+
+    @rule(data=st.data())
+    def corruption(self, data: st.DataObject) -> None:
+        """``Corruption``: close, break some files, reopen validating every
+        chunk; the tip is the last block before the earliest broken one.
+        """
+        files = sorted(p.name for p in self.dir.iterdir())
+        chosen = data.draw(st.lists(st.sampled_from(files), min_size=1, unique=True))
+        corruptions = [
+            (
+                f,
+                data.draw(
+                    st.one_of(
+                        st.just(("delete", 0)),
+                        st.tuples(st.just("drop"), st.integers(1, 1000)),
+                        st.tuples(st.just("corrupt"), st.integers(1, 1000)),
+                    )
+                ),
+            )
+            for f in chosen
+        ]
+        keep = min(self._keep_after(f, c) for f, c in corruptions)
+        event("corruption", "rolled back" if keep < len(self.blocks) else "recovered")
+        self.db.close_db()
+        for f, c in corruptions:
+            self._corrupt_file(self.dir / f, c)
+        self.roll_back_to(keep)
+        self.db = self._open_validated(ValidationPolicy.VALIDATE_ALL_CHUNKS)
+        assert self.db.get_tip() == self.model_tip()
 
     @rule()
     def expire(self) -> None:
