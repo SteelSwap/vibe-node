@@ -48,8 +48,8 @@ import itertools
 import os
 import sqlite3
 import threading
-from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -147,6 +147,9 @@ class StateStore:
         self._readers: list[sqlite3.Connection] = []  # idle scan connections
         # every scan connection, idle or leased, with the cursor of its current scan
         self._open_readers: dict[sqlite3.Connection, sqlite3.Cursor | None] = {}
+        # per scan connection: held while its scan thread steps or ends it, so a swap
+        # on another thread never closes a cursor in the middle of a step
+        self._scan_locks: dict[sqlite3.Connection, threading.RLock] = {}
         self._staging = False  # a fresh load is writing the staging file
         self._staged_rows = 0  # rows since the staging file's last commit
         self._serial = 0
@@ -291,12 +294,30 @@ class StateStore:
         db = _connect(self._path, _READER_CACHE_KIB)
         db.execute("PRAGMA query_only=1")
         self._open_readers[db] = None
+        self._scan_locks[db] = threading.RLock()
         return db
 
     def _track(self, db: sqlite3.Connection, cur: sqlite3.Cursor) -> None:
         """Record a leased reader's scan cursor (``_close_readers`` must reset it)."""
         if db in self._open_readers:
             self._open_readers[db] = cur
+
+    def _fetch(self, db: sqlite3.Connection, cur: sqlite3.Cursor, n: int) -> list[Any]:
+        """The next ``n`` rows of a leased scan, stepped under its connection's lock.
+
+        ``_close_readers`` (a fresh load's swap, on the loading thread) takes the same
+        lock before it closes the cursor, so the close never lands while this thread is
+        inside ``sqlite3_step``: CPython's cursor is not safe against that (a close from
+        another thread during the step that returns ``SQLITE_DONE`` crashes the process;
+        one during a row step is refused with "Recursive use of cursors", which left the
+        connection open and pinning the WAL). Once closed, the next fetch raises
+        ``sqlite3.ProgrammingError``: the scan fails instead of mixing in the new file.
+        """
+        lock = self._scan_locks.get(db)
+        if lock is None:
+            raise sqlite3.ProgrammingError("scan closed: a fresh load replaced the store")
+        with lock:
+            return cur.fetchmany(n)
 
     def scan(self, n: Node) -> Iterator[tuple[bytes, Any]]:
         """Every entry of version ``n`` in key order: the anchor's rows merged with its diffs.
@@ -330,7 +351,8 @@ class StateStore:
             except BaseException:
                 self._release(db)
                 raise
-        return _merge(_rows(first, cur), over, convert, self, ReaderLease(self, db), pin)
+        rows = _rows(first, lambda: self._fetch(db, cur, _FETCH))
+        return _merge(rows, over, convert, self, ReaderLease(self, db), pin)
 
     def _pin(self, table: MapTable | SetTable) -> tuple[int, str, dict[bytes, int]] | None:
         """For a table whose rows hold views of a nested set: the generations they had."""
@@ -342,16 +364,19 @@ class StateStore:
 
     def _release(self, db: sqlite3.Connection) -> None:
         try:
-            if db.in_transaction:
-                db.execute("COMMIT")
+            with self._scan_locks.get(db) or nullcontext():
+                if db.in_transaction:
+                    db.execute("COMMIT")
         except sqlite3.Error:  # closed under the scan (a fresh load swapped the file)
             with self._lock:
                 self._open_readers.pop(db, None)
+                self._scan_locks.pop(db, None)
             db.close()
             return
         with self._lock:
             if self._closed or db not in self._open_readers:
                 self._open_readers.pop(db, None)
+                self._scan_locks.pop(db, None)
                 db.close()
             else:
                 self._open_readers[db] = None
@@ -364,17 +389,21 @@ class StateStore:
         finalized (``sqlite3_close_v2``), and a pending read keeps its snapshot even
         after ``ROLLBACK``, so it would still pin the WAL: the cursor is closed first
         (which resets its statement), then the transaction ended, then the connection.
+        Each under that connection's scan lock (``_fetch``): a scan on another thread
+        finishes its current step first. The items are copied first: a lease collected
+        during the loop releases its connection, which changes the dict.
         """
-        for db, cur in self._open_readers.items():
-            try:
+        for db, cur in list(self._open_readers.items()):
+            with self._scan_locks.get(db) or nullcontext():
                 if cur is not None:
-                    cur.close()
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
-            db.close()
+                    with suppress(sqlite3.Error):
+                        cur.close()
+                with suppress(sqlite3.Error):
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                db.close()
         self._open_readers.clear()
+        self._scan_locks.clear()
         self._readers.clear()
 
     # -- loading (snapshot decode) -------------------------------------------------------
@@ -472,6 +501,9 @@ class StateStore:
             closed = True
             for suffix in _SIDE_FILES:  # empty after the checkpoint and the last close
                 Path(f"{self._path}{suffix}").unlink(missing_ok=True)
+            # the removals are durable before the rename can be: after a power loss the
+            # new file must never come back beside the old WAL (SQLite would replay it)
+            _fsync_path(self._path.parent, directory=True)
             os.replace(stage, self._path)
             _fsync_path(self._path.parent, directory=True)
         except BaseException:
@@ -731,11 +763,11 @@ class ReaderLease:
         self.release()
 
 
-def _rows(first: list[Any], cur: sqlite3.Cursor) -> Iterator[Any]:
+def _rows(first: list[Any], fetch: Callable[[], list[Any]]) -> Iterator[Any]:
     batch = first
     while batch:
         yield from batch
-        batch = cur.fetchmany(_FETCH)
+        batch = fetch()
 
 
 def _merge(

@@ -354,19 +354,29 @@ store.
   the state; on Linux the pages it wrote are dropped from the page cache at each commit
   (the keys arrive in key order, so they are not read again). Only after the whole input
   decoded, trailing bytes included: the staging file is fsynced; the old store's WAL is
-  checkpointed, every connection to it closed and its `-wal`/`-shm` files removed (a
-  leftover WAL would be replayed into the new file); the staging file is renamed over
-  the store and the directory fsynced. A crash at any point leaves the old store (and a
-  staging file, deleted when the store opens) or the new one; a decode error deletes
-  the staging file and leaves the old store untouched. Scans still open on the old file
-  fail when it is replaced (a load invalidates every older view anyway).
+  checkpointed, every connection to it closed and its `-wal`/`-shm` files removed, and
+  the directory fsynced so the removals are durable before the rename can be (a leftover
+  WAL would be replayed into the new file); the staging file is renamed over the store
+  and the directory fsynced again. A crash at any point leaves the old store (and a
+  staging file, deleted when the store opens) or the new one; a decode error or a full
+  disk deletes the staging file and leaves the old store untouched. Scans still open on
+  the old file fail when it is replaced (a load invalidates every older view anyway):
+  each scan steps its cursor under a per-connection lock, and the swap takes that lock
+  before it closes the cursor, so a scan on another thread fails at its next fetch
+  (`sqlite3.ProgrammingError`) and never sees a row of the new file. Without the lock
+  the review reproduced a CPython crash (SIGSEGV: a cursor closed from the loading
+  thread while the scan thread was inside `sqlite3_step`) and spurious "WAL busy"
+  aborts. A connection opened outside the store (another process; the node opens none)
+  kept reading the old file it had opened, whole, in the review's check; if it holds a
+  read transaction on the old WAL when the swap checkpoints it, the load is refused
+  ("WAL busy") and the old store kept.
 
 ```mermaid
 flowchart TD
     D["decoder over mmap(state file)"] -- "rows, in key order" --> S["staging file<br/>journal_mode=OFF<br/>COMMIT every 100k rows"]
     S -- "decode error / crash" --> X["staging file deleted<br/>(old store untouched)"]
     S -- "whole input decoded" --> F["fsync staging file"]
-    F --> C["old store: checkpoint WAL,<br/>close connections, remove -wal/-shm"]
+    F --> C["old store: checkpoint WAL,<br/>close connections (after each scan's step),<br/>remove -wal/-shm, fsync directory"]
     C --> R["rename staging → store<br/>fsync directory"]
     R --> O["reopen (WAL, synchronous=FULL)"]
 ```
@@ -388,11 +398,15 @@ kills it after a fresh table's `DELETE`, after 100 rows of a batched insert, aft
 label is written, just after `COMMIT` (the new version must survive) and inside a
 snapshot load. `test_sigkill_during_a_chunked_fresh_load_leaves_the_old_or_the_new_store`
 kills a fresh load (300-row chunks) mid-chunk, between two chunk commits, before the
-staging file's fsync, before and after the rename, after the directory fsync and after
-the load returned. Each checks that `PRAGMA integrity_check` passes, that no staging
+staging file's fsync, after the old WAL's removal was made durable, before and after the
+rename, after the directory fsync and after the load returned. Each checks that `PRAGMA integrity_check` passes, that no staging
 file is left and that the reopened store's bytes equal the labelled version's (the old
 one up to the rename, the new one after it). `test_decode_error_mid_file_leaves_the_old_store`
-fails a load (truncated input, a corrupt byte) after chunks were committed. `flush_ledger_state` refuses (`TypeError`) a `NewEpochState` whose large map
+fails a load (truncated input, a corrupt byte) after chunks were committed;
+`test_a_full_disk_mid_load_leaves_the_old_store` fails one with `SQLITE_FULL`.
+`test_a_swap_waits_for_a_scan_step_on_another_thread` and
+`test_scans_on_another_thread_survive_fresh_loads` (100 swaps under a scanning thread,
+in a subprocess so a crash fails the test) cover the scan lock. `flush_ledger_state` refuses (`TypeError`) a `NewEpochState` whose large map
 is held in memory (an era translation that built a `dict`, say): it would not be
 written, and the store would carry the new label over an older version's rows. Left to
 S6 (6.x): writing the

@@ -699,7 +699,8 @@ def test_sigkill_at_each_point_leaves_one_flushed_version(
 # The child flushes v0..v2, then loads v3 fresh with 300-row chunks (100-row batches)
 # and is killed at the named point. ``mid_chunk``: 150 rows into the second chunk;
 # ``between_chunks``: right after the second chunk's commit; ``before_fsync``: every
-# row committed to the staging file, not yet fsynced; ``before_rename`` / ``after_rename``
+# row committed to the staging file, not yet fsynced; ``after_unlink_fsync``: the old
+# store's -wal/-shm removed and that made durable; ``before_rename`` / ``after_rename``
 # / ``after_dir_fsync``: around the rename; ``complete``: after the load returned.
 _LOAD_CHILD = textwrap.dedent(
     """
@@ -743,7 +744,7 @@ _LOAD_CHILD = textwrap.dedent(
     new = dict(sorted(entries(1000).items(), key=lambda kv: cred_key(kv[0])))
     print("v3", digest(ConwayAccounts(new)), flush=True)
 
-    state = {"rows": 0, "commits": 0}
+    state = {"rows": 0, "commits": 0, "dir_fsyncs": 0}
 
     class Cur:
         def __init__(self, c):
@@ -785,8 +786,10 @@ _LOAD_CHILD = textwrap.dedent(
         if point == "before_fsync" and not directory:
             die()
         fsync_path(p, directory=directory)
-        if point == "after_dir_fsync" and directory:
-            die()
+        if directory:
+            state["dir_fsyncs"] += 1
+            if (point, state["dir_fsyncs"]) in {("after_unlink_fsync", 1), ("after_dir_fsync", 2)}:
+                die()
 
     def rename(a, b):
         if point == "before_rename":
@@ -813,6 +816,7 @@ _LOAD_CHILD = textwrap.dedent(
         ("mid_chunk", "v2"),
         ("between_chunks", "v2"),
         ("before_fsync", "v2"),
+        ("after_unlink_fsync", "v2"),  # the old WAL's removal made durable, no rename yet
         ("before_rename", "v2"),
         ("after_rename", "v3"),
         ("after_dir_fsync", "v3"),
@@ -1016,6 +1020,141 @@ def test_a_fresh_load_closes_scans_of_the_replaced_file(tmp_path: Path) -> None:
             list(it)
         assert not store._open_readers
         assert store.count_rows(INSTANT_STAKE, b"") == 0
+
+
+def test_a_full_disk_mid_load_leaves_the_old_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SQLITE_FULL after chunks were committed: the old store stays, the staging file goes."""
+    _small_chunks(monkeypatch)
+    rng = random.Random(22)
+    connect = store_mod._connect_staging
+
+    def small(path: Path) -> sqlite3.Connection:
+        db = connect(path)
+        db.execute("PRAGMA max_page_count=40")  # the "disk" fills a few chunks in
+        return db
+
+    monkeypatch.setattr(store_mod, "_connect_staging", small)
+    commits: list[int] = []
+    real = StateStore._commit_chunk
+    monkeypatch.setattr(StateStore, "_commit_chunk", lambda self: (commits.append(1), real(self)))
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(1)
+        store.flush([m], label=b"old")
+        entries = sorted((cred_key(_cred(rng)), CompactCoin(2)) for _ in range(5_000))
+        with pytest.raises(sqlite3.OperationalError, match="full"):
+            with store.loading(fresh=True):
+                store.load_map(INSTANT_STAKE, iter(entries))
+        assert commits  # it failed after chunks were committed to the staging file
+        assert not any(Path(f"{store._staging_path}{x}").exists() for x in ("", *_SIDE_FILES))
+        assert store.label == b"old"
+        assert store.count_rows(INSTANT_STAKE, b"") == 1
+        assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_a_swap_waits_for_a_scan_step_on_another_thread(tmp_path: Path) -> None:
+    """The swap closes a leased scan only between its steps (``StateStore._fetch``).
+
+    The test holds the scan's lock as a step in flight on another thread would: the
+    load must wait, then swap in (no "WAL busy"), and the scan's next fetch fails.
+    """
+    rng = random.Random(20)
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(INSTANT_STAKE)
+        for _ in range(10_000):
+            m[_cred(rng)] = CompactCoin(1)
+        store.flush([m], label=b"old")
+        it = iter(store.anchor_map(INSTANT_STAKE).items())
+        next(it)
+        (db,) = store._open_readers
+        lock = store._scan_locks[db]
+        errors: list[BaseException] = []
+
+        def load() -> None:
+            try:
+                with store.loading(fresh=True):
+                    store.load_map(INSTANT_STAKE, iter(()))
+                    store.set_label(b"new")
+            except BaseException as e:  # reported below
+                errors.append(e)
+
+        with lock:
+            t = threading.Thread(target=load)
+            t.start()
+            t.join(0.3)
+            assert t.is_alive()  # waiting for the step to finish
+            assert db.in_transaction  # not closed under the step
+        t.join(10)
+        assert not t.is_alive() and errors == []
+        assert store.label == b"new"
+        with pytest.raises(sqlite3.ProgrammingError):
+            list(it)
+        assert not store._open_readers and not store._scan_locks
+
+
+# Scans on another thread racing fresh loads: before the scan lock, closing a cursor
+# from the loading thread during ``sqlite3_step`` crashed CPython (SIGSEGV) or was
+# refused and left the WAL pinned (the load aborted with "WAL busy").
+_RACE_CHILD = textwrap.dedent(
+    """
+    import random, sqlite3, sys, threading, time
+    from pathlib import Path
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.state_store import StaleVersionError, StateStore
+    from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE
+
+    sys.setswitchinterval(1e-6)
+    rng = random.Random(21)
+    creds = [KeyHashObj(KeyHash(rng.randbytes(28))) for _ in range(int(sys.argv[2]))]
+    store = StateStore.open(Path(sys.argv[1]))
+    for _ in range(int(sys.argv[3])):
+        m = store.empty_map(INSTANT_STAKE)
+        for c in creds:
+            m[c] = CompactCoin(1)
+        store.flush([m], label=b"old")
+        view = store.anchor_map(INSTANT_STAKE)
+        started = threading.Event()
+        seen = []
+
+        def scan():
+            try:
+                for i, _kv in enumerate(view.items()):
+                    if i == 0:
+                        started.set()
+                    if i % 50 == 0:
+                        time.sleep(0)
+                seen.append("complete")
+            except (sqlite3.Error, StaleVersionError):
+                seen.append("failed")
+            finally:
+                started.set()
+
+        t = threading.Thread(target=scan)
+        t.start()
+        started.wait()
+        with store.loading(fresh=True):
+            store.load_map(INSTANT_STAKE, iter(()))
+            store.set_label(b"new")
+        t.join()
+        assert store.label == b"new" and seen, seen
+    print("ok")
+    """
+)
+
+
+def test_scans_on_another_thread_survive_fresh_loads(tmp_path: Path) -> None:
+    res = subprocess.run(
+        [sys.executable, "-c", _RACE_CHILD, str(tmp_path), "20000", "100"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    assert res.returncode == 0 and res.stdout.strip() == "ok", (res.returncode, res.stderr)
 
 
 def test_a_wal_pinned_outside_the_store_keeps_the_old_store(tmp_path: Path) -> None:

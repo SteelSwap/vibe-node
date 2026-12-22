@@ -14,7 +14,7 @@ as decided (A3: the computed distribution stays in memory).
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Set
+from collections.abc import Callable, Iterator, Set
 from typing import Any
 
 from vibe.cardano.ledger.core.state.state_map import StateMap
@@ -147,14 +147,15 @@ def _active_stake(store: StateStore, an: Node, sn: Node) -> Iterator[tuple[Any, 
         except BaseException:
             store._release(db)
             raise
-    return _merge_stake(_batches(first, cur), over, dirty, pools, ReaderLease(store, db))
+    rows = _batches(first, lambda: store._fetch(db, cur, 4096))
+    return _merge_stake(rows, over, dirty, pools, ReaderLease(store, db))
 
 
-def _batches(first: list[Any], cur: Any) -> Iterator[Any]:
+def _batches(first: list[Any], fetch: Callable[[], list[Any]]) -> Iterator[Any]:
     batch = first
     while batch:
         yield from batch
-        batch = cur.fetchmany(4096)
+        batch = fetch()
 
 
 def _merge_stake(

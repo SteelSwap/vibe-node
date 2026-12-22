@@ -44,7 +44,7 @@ label = "m7.4.4b (VNODE-18): snapshot load decoded from a read-only mmap into a 
 url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_state_store_load_after.json"
 
 [[evidence]]
-label = "m7.4.4b (VNODE-18): SIGKILL mid-chunk, between chunk commits, before the fsync, before/after the rename and after the directory fsync of a fresh load leaves exactly the old or the new store; a decode error after committed chunks leaves the old store"
+label = "m7.4.4b (VNODE-18): SIGKILL mid-chunk, between chunk commits, before the fsync, after the old WAL's removal was made durable, before/after the rename and after the directory fsync of a fresh load leaves exactly the old or the new store; a decode error or a full disk after committed chunks leaves the old store; scans on another thread fail cleanly at their next fetch when a load swaps the file (the review's reproduced CPython crash and spurious WAL-busy aborts are gone)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store.py"
 
 [[evidence]]
