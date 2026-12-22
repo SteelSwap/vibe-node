@@ -41,6 +41,22 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   ``DRepState`` views will read were not rewritten since the scan began; if they were,
   it raises ``StaleVersionError`` instead of yielding a newer version's set.
 
+* **Frozen table groups (M7.4.4c).** A stake snapshot (mark/set/go) or a DRep pulser
+  input is immutable once built, so it is not a diff over the anchor: it is a *group* of
+  physical tables (``g<gid>_<name>``) written once, in one transaction, and registered in
+  ``frozen_groups``. A ledger-state version refers to its groups through
+  ``snapshots.FrozenGroup`` handles; "rotating" mark → set → go is the next version
+  pointing at the same groups in other positions (the rename lives in the version's
+  mapping, not in the schema), so a rollback across an epoch boundary still finds the
+  previous mark, set and go. A flush records the anchor's groups (``meta`` ``groups``)
+  in the same transaction as its rows and retires every registered group that neither
+  the new anchor nor any live handle refers to: its registry row goes, its tables join
+  ``dead_tables``, and each flush then deletes up to ``REAP_ROWS`` of their rows (a
+  ``DROP TABLE`` reads every page of the table, seconds for millions of rows, so it is
+  spread over flushes instead of stalling one). On open, groups the anchor does not
+  refer to (built by versions a crash discarded) are retired the same way. See
+  ``snapshots``.
+
 One file per state directory (``FILE_NAME``); the store is a value passed around, not a
 global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s
 (docs/specs/gaps/ledger.md, "sqlite under the account maps").
@@ -73,6 +89,7 @@ import itertools
 import os
 import sqlite3
 import threading
+import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
@@ -86,8 +103,9 @@ from vibe.cardano.storage.fs.api import FsError, FsErrorPath, FsErrorType, FsPat
 __all__ = ["FILE_NAME", "LOAD_CHUNK_ROWS", "SCHEMA_VERSION", "ReaderLease", "StateStore"]
 
 FILE_NAME = "ledger-state-maps.sqlite"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: frozen table groups (stake snapshots, DRep pulser inputs; M7.4.4c)
 STAGING_SUFFIX = ".loading"  # a fresh load's file, renamed over the store when complete
+REAP_ROWS = 250_000  # rows of retired group tables a flush deletes (``StateStore._reap``)
 LOAD_CHUNK_ROWS = 100_000  # rows per commit of a fresh load (bounds SQLite's dirty pages)
 _LOAD_BATCH = 8192  # rows per executemany of a fresh load
 _SIDE_FILES = ("-wal", "-shm", "-journal")
@@ -124,6 +142,11 @@ def _connect_staging(path: Path) -> sqlite3.Connection:
 
 def _init_schema(db: sqlite3.Connection, path: Path) -> None:
     db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS frozen_groups"
+        " (gid INTEGER PRIMARY KEY, kind TEXT NOT NULL, tables TEXT NOT NULL)"
+    )
+    db.execute("CREATE TABLE IF NOT EXISTS dead_tables (name TEXT PRIMARY KEY) WITHOUT ROWID")
     for t in (*MAP_TABLES, *SET_TABLES):
         db.execute(t.ddl())
     r = db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
@@ -230,8 +253,27 @@ class StateStore:
         self._owners: dict[str, set[bytes]] = {}
         self._in_load = 0
         self._closed = False
+        # frozen table groups: the file they live in (bumped when a fresh load swaps the
+        # file) and the live handles, weakly, by (file generation, gid)
+        self._file_gen = 0
+        self._next_file_gen = 1
+        self._next_gid = 1
+        self._defer_release = 0
+        self._release_pending = False
+        self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
+            weakref.WeakValueDictionary()
+        )
         with self._lock:
             _init_schema(self._db, self._path)
+            # groups no version can refer to any more: built after the anchor by versions
+            # a crash (or a shutdown before their flush) discarded
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._collect_groups(set(self.anchor_groups()))
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
 
     @classmethod
     def open(cls, state_dir: Path | str) -> StateStore:
@@ -551,17 +593,21 @@ class StateStore:
         stage = self._staging_path
         _remove_db_files(stage)
         sdb = _connect_staging(stage)
-        live = self._db
+        live, live_gen = self._db, self._file_gen
         try:
             _init_schema(sdb, stage)
             sdb.execute("BEGIN")
             self._db, self._staging, self._staged_rows = sdb, True, 0
+            self._file_gen, self._next_file_gen = self._next_file_gen, self._next_file_gen + 1
             self._in_load = 1
             self._invalidate()
             yield
+            # every group this load built is part of the loaded state: the anchor's
+            gids = [r[0] for r in sdb.execute("SELECT gid FROM frozen_groups ORDER BY gid")]
+            self._set_anchor_groups(gids)
             sdb.execute("COMMIT")
         except BaseException:
-            self._db = live
+            self._db, self._file_gen = live, live_gen
             sdb.close()
             _remove_db_files(stage)
             self._invalidate()
@@ -695,6 +741,7 @@ class StateStore:
         *,
         label: bytes | None = None,
         complete_sets: bool = True,
+        groups: Iterable[int] | None = None,
     ) -> None:
         """Write the given versions to SQLite in one transaction and make them the anchors.
 
@@ -702,7 +749,10 @@ class StateStore:
         ``sets``: per relation, owner -> that owner's set in the flushed state (a view of
         this store, or any ``Set``, which replaces the owner's rows). With
         ``complete_sets`` every owner on disk that is not listed loses its rows (a
-        retired pool). ``label`` tags the new anchor.
+        retired pool). ``label`` tags the new anchor. ``groups``: the frozen table groups
+        the new anchor refers to (its stake snapshots and DRep pulser tables; ``None``
+        keeps the recorded ones). In the same transaction every registered group that
+        neither the anchor nor a live handle refers to is dropped.
 
         Design provenance: the removed V1's ``flushLedgerDB`` = ``splitForFlushing`` +
         ``bsWrite`` (see ``changelog``). V2, the pinned flavour, has no flush; a version a
@@ -730,6 +780,10 @@ class StateStore:
                         self._owners[table.name] = set(owners)
                 if label is not None:
                     self._set_label(label)
+                if groups is not None:
+                    self._set_anchor_groups(groups)
+                self._collect_groups(set(self.anchor_groups()))
+                self._reap(REAP_ROWS)
                 self._db.execute("COMMIT")
             except BaseException:
                 self._db.execute("ROLLBACK")
@@ -814,6 +868,185 @@ class StateStore:
             o = {r[0] for r in self._db.execute(f"SELECT DISTINCT owner FROM {table.name}")}
             self._owners[table.name] = o
         return o
+
+    # -- frozen table groups (stake snapshots, DRep pulser inputs) ------------------------
+
+    def anchor_groups(self) -> list[int]:
+        """The frozen groups the anchor (the last flushed version) refers to."""
+        with self._lock:
+            v = self._meta("groups")
+        return [int(x) for x in bytes(v).split()] if v else []
+
+    def _set_anchor_groups(self, gids: Iterable[int]) -> None:
+        val = " ".join(str(g) for g in sorted(set(gids))).encode()
+        self._db.execute("INSERT OR REPLACE INTO meta VALUES ('groups', ?)", (val,))
+
+    def group_ids(self) -> list[int]:
+        """Every registered group, live or not yet collected."""
+        with self._lock:
+            return [r[0] for r in self._db.execute("SELECT gid FROM frozen_groups ORDER BY gid")]
+
+    def _collect_groups(self, keep: Set[int]) -> list[int]:
+        """Retire the registered groups not in ``keep`` and without a live handle.
+
+        Runs inside the caller's write transaction. A handle is live while some version
+        (a ``NewEpochState`` the LedgerDB, a forker or a test still holds) refers to it.
+        A retired group's registry row is deleted and its tables join ``dead_tables``,
+        whose rows ``_reap`` deletes over the following flushes.
+        """
+        gen = self._file_gen
+        retired = []
+        for gid, tables in self._db.execute("SELECT gid, tables FROM frozen_groups").fetchall():
+            if gid in keep or self._groups.get((gen, gid)) is not None:
+                continue
+            self._db.executemany(
+                "INSERT OR IGNORE INTO dead_tables VALUES (?)", ((t,) for t in str(tables).split())
+            )
+            self._db.execute("DELETE FROM frozen_groups WHERE gid = ?", (gid,))
+            retired.append(gid)
+        return retired
+
+    def _reap(self, budget: int) -> int:
+        """Delete up to ``budget`` rows of retired group tables; drop the emptied tables.
+
+        Runs inside the caller's write transaction. Rows go in primary-key order (a
+        prefix of the b-tree, so its leaf pages are freed in order); a table with no
+        more than the remaining budget is dropped. Returns the rows deleted.
+        """
+        done = 0
+        for (name,) in self._db.execute("SELECT name FROM dead_tables ORDER BY name").fetchall():
+            if done >= budget:
+                break
+            exists = self._db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+            ).fetchone()
+            if exists is None:
+                self._db.execute("DELETE FROM dead_tables WHERE name = ?", (name,))
+                continue
+            info = self._db.execute(f"PRAGMA table_info({name})").fetchall()
+            pk = ", ".join(r[1] for r in sorted((r for r in info if r[5]), key=lambda r: r[5]))
+            left = budget - done
+            nth = self._db.execute(
+                f"SELECT {pk} FROM {name} ORDER BY {pk} LIMIT 1 OFFSET ?", (left,)
+            ).fetchone()
+            if nth is None:  # at most ``left`` rows remain: drop the table
+                n = int(self._db.execute(f"SELECT count(*) FROM {name}").fetchone()[0])
+                self._db.execute(f"DROP TABLE {name}")
+                self._db.execute("DELETE FROM dead_tables WHERE name = ?", (name,))
+                done += n
+                continue
+            marks = ", ".join("?" * len(nth))
+            cur = self._db.execute(f"DELETE FROM {name} WHERE ({pk}) < ({marks})", nth)
+            done += cur.rowcount
+        return done
+
+    def dead_tables(self) -> list[str]:
+        """Tables of retired groups whose rows are not all deleted yet."""
+        with self._lock:
+            return [r[0] for r in self._db.execute("SELECT name FROM dead_tables ORDER BY name")]
+
+    @contextmanager
+    def bulk_section(self) -> Iterator[None]:
+        """Defer ``_release_bulk_pages`` to the end of a run of bulk builds.
+
+        The epoch boundary builds the new mark and the DRep pulser's copies back to
+        back; the second reads the pages (accounts, instant stake) the first had cached,
+        so the WAL checkpoint and the page-cache drop happen once, at the end.
+        """
+        with self._lock:
+            self._defer_release += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._defer_release -= 1
+                if self._defer_release == 0 and self._release_pending:
+                    self._release_pending = False
+                    self._release_bulk_pages()
+
+    @contextmanager
+    def building(
+        self, kind: str, ddl: Mapping[str, str], *, release: bool = True
+    ) -> Iterator[Any]:
+        """Create one frozen group's tables and yield its handle while they are filled.
+
+        ``ddl``: table name suffix -> column definitions (``g<gid>_<suffix>``). One
+        transaction (or the enclosing load's): a failure leaves no trace of the group.
+        ``release``: afterwards, checkpoint the WAL and drop the file's cached pages
+        (``_release_bulk_pages``); a caller that reads the new rows next does it later.
+        """
+        from vibe.cardano.ledger.state_store.snapshots import FrozenGroup
+
+        with self._lock:
+            self._check_open()
+            own = self._in_load == 0
+            if own:
+                self._db.execute("BEGIN IMMEDIATE")
+            try:
+                r = self._db.execute("SELECT coalesce(max(gid), 0) + 1 FROM frozen_groups")
+                # never reuse a gid in this process (a dropped group's id stays retired)
+                gid = max(int(r.fetchone()[0]), self._next_gid)
+                self._next_gid = gid + 1
+                names = {suffix: f"g{gid}_{suffix}" for suffix in ddl}
+                for suffix, cols in ddl.items():
+                    self._db.execute(f"CREATE TABLE {names[suffix]} ({cols}) WITHOUT ROWID")
+                self._db.execute(
+                    "INSERT INTO frozen_groups VALUES (?, ?, ?)",
+                    (gid, kind, " ".join(names.values())),
+                )
+                g = FrozenGroup(self, gid, kind, self._file_gen, names)
+                yield g
+                if own:
+                    self._db.execute("COMMIT")
+            except BaseException:
+                if own:
+                    self._db.execute("ROLLBACK")
+                raise
+            self._groups[(self._file_gen, gid)] = g
+            if own and release:
+                self._release_bulk_pages()
+
+    def _release_bulk_pages(self) -> None:
+        """After a bulk transaction (a group built or dropped): checkpoint the WAL into the
+        database and truncate it, then drop the file's clean pages from the page cache.
+
+        A group's rows are written once and read rarely, and the node's memory is
+        measured as cgroup ``memory.current``, which counts the page cache (decision 1):
+        without this the pages of the WAL (as large as the transaction) and of the new
+        tables stay charged until the kernel needs them (the same reasoning as a fresh
+        load's ``_drop_cached``). The account pages the next blocks read come back on
+        demand. A reader pinning the WAL makes the checkpoint partial, never an error.
+        """
+        if self._defer_release:
+            self._release_pending = True
+            return
+        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        _drop_cached(self._path)
+
+    def open_group(self, gid: int) -> Any:
+        """A handle on registered group ``gid`` (the anchor's, after a restart)."""
+        from vibe.cardano.ledger.state_store.snapshots import FrozenGroup
+
+        with self._lock:
+            self._check_open()
+            h = self._groups.get((self._file_gen, gid))
+            if h is not None:
+                return h
+            r = self._db.execute(
+                "SELECT kind, tables FROM frozen_groups WHERE gid = ?", (gid,)
+            ).fetchone()
+            if r is None:
+                raise KeyError(f"no frozen group {gid}")
+            names = {t.split("_", 1)[1]: t for t in str(r[1]).split()}
+            h = FrozenGroup(self, gid, r[0], self._file_gen, names)
+            self._groups[(self._file_gen, gid)] = h
+            return h
+
+    def check_group(self, gen: int) -> None:
+        """Raise ``StaleVersionError`` unless a group of file generation ``gen`` is readable."""
+        self._check_open()
+        if gen != self._file_gen:
+            raise StaleVersionError("frozen group: the store file was replaced (fresh load)")
 
     # -- housekeeping --------------------------------------------------------------------
 

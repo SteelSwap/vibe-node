@@ -101,6 +101,7 @@ __all__ = [
     "decode_term",
     "decode_version",
     "decode_vmap",
+    "decode_vmap_into",
     "enforce_size",
     "match_size",
 ]
@@ -1023,6 +1024,42 @@ def decode_map_into(
             yield k, val
 
     return sink(ascending())
+
+
+def decode_vmap_into(
+    d: Decoder,
+    decode_key: Callable[[Decoder], K],
+    decode_value: Callable[[Decoder, K], V],
+    sink: Callable[[Iterator[tuple[K, V]]], int],
+) -> int:
+    """``decode_vmap`` without building the ``VMap``: the entries go to ``sink``.
+
+    ``sink`` consumes the whole iterator (wire order) and returns the number of
+    distinct keys it now holds. As ``decode_vmap``: definite or indefinite length at
+    every version, any wire order, and a duplicate key fails at every version with
+    ``fail "Final number of elements: ..."`` once the whole map is read.
+
+    Haskell: ``decodeVMap`` (Decoder.hs:872-882): ``VMap.fromMap`` of
+    ``decodeMapLikeEnforceNoDuplicates`` (:824-846, :1033-1052).
+    """
+    count = 0
+
+    def entries(n: int | None) -> Iterator[tuple[K, V]]:
+        nonlocal count
+        if n is not None:
+            for _ in range(n):
+                k = decode_key(d)
+                count += 1
+                yield k, decode_value(d, k)
+        else:
+            while not d.decode_break_or():
+                k = decode_key(d)
+                count += 1
+                yield k, decode_value(d, k)
+
+    size = sink(entries(d.decode_map_len_or_indef()))
+    _fail_size(d, size, count)
+    return size
 
 
 def decode_set_into(

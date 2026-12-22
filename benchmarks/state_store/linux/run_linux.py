@@ -24,6 +24,12 @@ What it does, all on this machine:
    (interpreter and SQLite versions only; no hardware), then removes the containers,
    the volume and the image.
 
+``--only snapshots`` (M7.4.4c, VNODE-596) runs the epoch-boundary benchmark
+(``tests/benchmark/test_bench_stake_snapshots.py``): per account count one container
+generates the components, then ``epoch`` runs cold and warm (four boundaries with the
+stake snapshots and the DRep pulser copies in the store), and ``memory`` (the
+in-RAM ``ActiveStake`` baseline) up to 2.6 M accounts; ``results/linux_stake_snapshots.json``.
+
 ``--phases load`` runs only the store loads (``--cases``, per ``--variants``). Before a
 warm load a separate container reads the snapshot through, so the load finds it cached
 and charged to another cgroup (as a snapshot the node did not just read would be);
@@ -48,6 +54,8 @@ IMAGE = "vibe-bench-linux:vnode18"
 VOLUME = "vibe-bench-vnode18"
 LIMIT = "6g"
 STATE = "tests/benchmark/test_bench_state_store.py"
+SNAPSHOTS = "tests/benchmark/test_bench_stake_snapshots.py"
+EPOCH_BLOCKS = 2160 + 500  # per epoch: the tip carries k = 2160 versions of diffs
 K, EXTRA, SYNC_EXTRA = 2160, 1000, 4100
 MEMORY_MAX_ACCOUNTS = 2_600_000
 
@@ -147,6 +155,25 @@ def state_rows(  # type: ignore[no-untyped-def]
     return rows
 
 
+def snapshot_rows(n: int, out: Path, log) -> list[dict]:  # type: ignore[no-untyped-def]
+    w = f"/data/s{n}"
+    rows: list[dict] = []
+
+    def one(tag: str, *args: str) -> None:
+        r = run(f"vibe-vnode596-{n}-{tag}", [SNAPSHOTS, "--one", *args], out, log)
+        if r is not None:
+            rows.append({"accounts": n, **r})
+
+    one("gen", "gen", w, str(n))
+    for case in ("cold", "warm"):
+        one(f"epoch-{case}", "epoch", w, case, str(EPOCH_BLOCKS))
+    one("idle", "idle", w)  # the warm run's store, reopened
+    if n <= MEMORY_MAX_ACCOUNTS:
+        one("memory", "memory", w)
+    sh("docker", "run", "--rm", "-v", f"{VOLUME}:/data", IMAGE, "rm", "-rf", w, check=False)
+    return rows
+
+
 def versions() -> dict[str, str]:
     p = sh(
         "docker",
@@ -177,7 +204,10 @@ def main() -> int:
     ap.add_argument("--cases", default="cold,warm", help="load cases (cold,warm)")
     ap.add_argument("--repo", default=str(REPO), help="source tree to mount (default: this)")
     ap.add_argument("--name", default="linux_state_store", help="results file name")
+    ap.add_argument("--tag", default="vnode18", help="image and volume suffix (parallel runs)")
     a = ap.parse_args()
+    global IMAGE, VOLUME
+    IMAGE, VOLUME = f"vibe-bench-linux:{a.tag}", f"vibe-bench-{a.tag}"
     repo = Path(a.repo).resolve()
     out = Path(a.out).resolve()
     ctx = out / "context"
@@ -216,6 +246,24 @@ def main() -> int:
                     "units": "MiB; footprint_mib = VmRSS growth over the phase's start;"
                     " proc.* and cgroup.* absolute",
                     "rows": rows,
+                },
+            )
+        if "snapshots" in only:
+            srows: list[dict] = []
+            for n in (int(x) for x in a.accounts.split(",")):
+                srows += snapshot_rows(n, out, log)
+                (out / "snapshot_rows.json").write_text(json.dumps(srows, indent=1))
+            write(
+                "linux_stake_snapshots",
+                {
+                    "benchmark": f"stake snapshots in the store ({SNAPSHOTS})",
+                    "machine": env,
+                    "measured_in": measured_in,
+                    "k": K,
+                    "blocks_per_epoch": EPOCH_BLOCKS,
+                    "units": "seconds; MiB; footprint_mib = VmRSS growth over the phase's"
+                    " start; proc.* and cgroup.* absolute",
+                    "rows": srows,
                 },
             )
         if "delegators" in only:

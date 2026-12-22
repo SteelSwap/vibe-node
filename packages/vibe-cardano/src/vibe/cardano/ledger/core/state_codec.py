@@ -833,18 +833,26 @@ def dec_snap_shot(d: D, ix: Interns) -> SnapShot:
         active = _dec_active_stake(d, ix)
         return mk_snap_shot(active, _dec_pools_snap_shot(d, ix))
     if n == 3:
-        old_stake = decode_vmap(d, lambda d: dec_credential(d, ix), dec_compact_coin, key=cred_ord)
-        old_delegs = decode_vmap(
-            d, lambda d: dec_credential(d, ix), lambda d: dec_key_hash(d, ix), key=cred_ord
-        )
-        pools = _dec_pools_snap_shot(d, ix)
-        active = {
-            cred: StakeWithDelegation(unsafe_non_zero(cc), old_delegs[cred])
-            for cred, cc in old_stake.items()
-            if cred in old_delegs
-        }
+        active, pools = dec_snap_shot_old_fields(d, ix)
         return mk_snap_shot(ActiveStake(active), pools)
     d.fail(f"Expected 2 or 3 fields for SnapShot, got {n}")
+
+
+def dec_snap_shot_old_fields(
+    d: D, ix: Interns
+) -> tuple[dict[Credential, StakeWithDelegation], dict[KeyHash, StakePoolSnapShot]]:
+    """The pre-1.23 ``[Stake, Delegations, StakePoolsSnapShot]`` fields (SnapShots.hs:353-368)."""
+    old_stake = decode_vmap(d, lambda d: dec_credential(d, ix), dec_compact_coin, key=cred_ord)
+    old_delegs = decode_vmap(
+        d, lambda d: dec_credential(d, ix), lambda d: dec_key_hash(d, ix), key=cred_ord
+    )
+    pools = _dec_pools_snap_shot(d, ix)
+    active = {
+        cred: StakeWithDelegation(unsafe_non_zero(cc), old_delegs[cred])
+        for cred, cc in old_stake.items()
+        if cred in old_delegs
+    }
+    return active, pools
 
 
 def enc_snap_shot(e: Enc, s: SnapShot) -> None:
@@ -883,17 +891,28 @@ def enc_leios_committee(e: Enc, c: LeiosCommittee) -> None:
 
 
 def dec_snap_shots(d: D, ix: Interns) -> SnapShots:
-    """``DecShareCBOR SnapShots`` (SnapShots.hs:552-563), recomputing the derived fields."""
+    """``DecShareCBOR SnapShots`` (SnapShots.hs:552-563), recomputing the derived fields.
+
+    With a store in ``ix`` (decision 1, M7.4.4c) each snapshot's active stake streams
+    into a table of the store (``state_store.snapshots.dec_snap_shot_into_store``);
+    the bytes accepted and rejected are the same.
+    """
+    if ix.store is not None:
+        from vibe.cardano.ledger.state_store.snapshots import dec_snap_shot_into_store
+
+        dec_one: Callable[[D, Interns], SnapShot] = dec_snap_shot_into_store
+    else:
+        dec_one = dec_snap_shot
 
     def mark(d: D) -> MarkSnapShot:
-        return MarkSnapShot(dec_snap_shot(d, ix), d.decode_word64(), d.decode_word16())
+        return MarkSnapShot(dec_one(d, ix), d.decode_word64(), d.decode_word16())
 
     def set_(d: D) -> SetSnapShot:
-        ss = dec_snap_shot(d, ix)
+        ss = dec_one(d, ix)
         return SetSnapShot(ss, calculate_pool_distr(ss), dec_leios_committee(d))
 
     def go(d: D) -> GoSnapShot:
-        return GoSnapShot(dec_snap_shot(d, ix))
+        return GoSnapShot(dec_one(d, ix))
 
     def body(d: D) -> SnapShots:
         m = decode_record_named(d, "MarkSnapShot", lambda _m: 3, mark)

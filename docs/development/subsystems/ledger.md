@@ -295,9 +295,9 @@ cheap versions are part of what the store has to provide.
 
 The stake distribution computed at the epoch boundary (`ActiveStake`, the mark/set/go
 `SnapShot`s, `PoolDistr`) is not a `StateMap`; today it is an ordinary in-memory value.
-Elder's decision of 2026-12-22 moves the mark/set/go snapshots into the store as tables
-(M7.4.4c, to be built); only `PoolDistr` and per-pool aggregates stay in RAM (see "Scope"
-under "The account-map store" below). The small maps (pools, VRF key hashes, retirements, genesis delegations, committee) are
+Elder's decision of 2026-12-22 moved the mark/set/go snapshots into the store as tables
+(M7.4.4c, built: "Stake snapshots and the DRep pulser in the store" below); only
+`PoolDistr` and per-pool aggregates stay in RAM. The small maps (pools, VRF key hashes, retirements, genesis delegations, committee) are
 plain mappings. Decision A3 chose the store behind the `StateMap`s: stdlib `sqlite3`
 (see "The account-map store" below). `immutables` (the C HAMT the first version of this
 module used) is gone.
@@ -348,8 +348,8 @@ Haskell's throughout.
 | What | Haskell (11.2.4 pins) | Module | State |
 |---|---|---|---|
 | Account maps and delegator sets (table below) | `caStates`, `cisCredentialStake`, `vsDReps`, `drepDelegs`, `spsDelegators`, Shelley `saStates`/`saPtrs` | M7.4.4b (this PR) | built |
-| The mark/set/go stake snapshots: tables built by SQL aggregation from the account and instant-stake tables, rotated mark → set → go by rename; only `PoolDistr` (and per-pool aggregates) stays in RAM | `SnapShot { ssActiveStake, ssTotalActiveStake, ssStakePoolsSnapShot }` and `SnapShots { ssStakeMark, ssStakeMarkPoolDistr, ssStakeSet, ssStakeGo, ssFee }` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:316-325, 529-535), in-RAM `VMap`s; `ActiveStake` (.../State/Stake.hs:146-148) | M7.4.4c | to build |
-| The DRep pulser's per-DRep delegator sets | `dpDRepState` in `DRepPulser` and `psDRepState` in `PulsingSnapshot` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/DRepPulser.hs:267, 101): each `DRepState` carries its `drepDelegs` | M7.4.4c | to build |
+| The mark/set/go stake snapshots: tables built by SQL aggregation from the account and instant-stake tables, rotated mark → set → go by remapping each version's groups; only `PoolDistr` (and per-pool aggregates) stays in RAM ("Stake snapshots and the DRep pulser in the store" below) | `SnapShot { ssActiveStake, ssTotalActiveStake, ssStakePoolsSnapShot }` and `SnapShots { ssStakeMark, ssStakeMarkPoolDistr, ssStakeSet, ssStakeGo, ssFee }` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:316-325, 529-535), in-RAM `VMap`s; `ActiveStake` (.../State/Stake.hs:146-148) | M7.4.4c (VNODE-596) | built |
+| The DRep pulser's state: the boundary's accounts, instant stake and DReps with their delegator sets (`DRPulsing`), and a completed pulser's `psDRepState` (`DRComplete`, decoded from and encoded back into the Conway gov state) | `dpAccounts`, `dpInstantStake`, `dpDRepState` in `DRepPulser` and `psDRepState` in `PulsingSnapshot` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/DRepPulser.hs:250-284, 98-104): each `DRepState` carries its `drepDelegs` | M7.4.4c (VNODE-596) | built (the pulser's stepping is m7.4.16's) |
 | The UTxO, as the LedgerDB's tables (it stays out of `NewEpochState`, A2) | `LedgerTablesHandle` (V2/LedgerSeq.hs:77-137); the InMemory backend keeps a `Data.Map` (V2/InMemory.hs:75-103), the LSM backend keeps the table on disk (ouroboros-consensus-lsm V2/LSM.hs:124, 214-238) | M7.6.3 (VNODE-528, the table-group/backend seam), M7.6.4 (VNODE-535, importing Haskell's tables file), M7.6.9 (VNODE-566, deleting the Arrow storage code) | to build |
 
 Haskell decodes mark, set and go with one shared intern table (`decShareCBOR`,
@@ -561,9 +561,9 @@ this module.
 **The epoch boundary.** `ConwayInstantStake.resolve_instant_stake` over store-backed
 maps is one SQL join over the anchor rows. Credentials changed in memory since the
 anchor are recomputed from their current values and merged in `Ord`. The resulting
-`ActiveStake` (and everything computed from it) is in RAM today. Decision 1 moves the
-mark/set/go snapshots built from it into store tables, aggregated in SQL (M7.4.4c); only
-`PoolDistr` and per-pool aggregates stay in RAM.
+`ActiveStake` it returns is in RAM. The snapshots themselves do not use it: decision 1
+put the mark/set/go snapshots into store tables, aggregated in SQL (M7.4.4c,
+`rotate_snapshots`, below); only `PoolDistr` and per-pool aggregates stay in RAM.
 
 **Crash safety (criterion 8).** WAL journal and `synchronous=FULL`. A flush is one
 transaction: after a crash the store is exactly the previous flushed version with its
@@ -800,9 +800,9 @@ The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak grow
 * *The epoch scan's peak is the result, not the store:* 434 MiB anon at 1.3 M is the
   `ActiveStake` (about 340 bytes per active credential), linear in accounts (1.6 GB at
   5.2 M). After it is freed, about 250 MiB stays with the allocator (macOS: 323 MiB).
-  The `NewEpochState` keeps three such snapshots (mark, set, go); decision 1 moves them
-  into store tables built by SQL aggregation (M7.4.4c), leaving only `PoolDistr` and
-  per-pool aggregates in RAM.
+  The `NewEpochState` keeps three such snapshots (mark, set, go); decision 1 moved them
+  into store tables built by SQL aggregation (M7.4.4c, below), leaving only `PoolDistr`
+  and per-pool aggregates in RAM.
 * *Flush cost grows with the table:* 115 → 160 → 257 ms per 100-block flush from 1.3 M
   to 5.2 M accounts (an earlier run: 108 / 160 / 215 ms; macOS 1.3 M: 165 ms), about
   1.1 to 2.6 ms per block amortised. The timed flushes write the account and
@@ -932,6 +932,185 @@ which costs 26 µs per balance-only write against 5.4 µs for an `UPDATE` of the
 columns (and about 70 µs once any index covers the row). An `UPDATE` path for keys
 known to exist (the changelog knows whether a key was in the anchor) is worth taking
 when S6 tunes the flush.
+
+### Stake snapshots and the DRep pulser in the store (VNODE-596, m7.4.4c)
+
+Decision 1 (2026-12-22) puts the mark/set/go stake snapshots and the DRep pulser's state
+in the same SQLite file as the account maps. Package: `vibe.cardano.ledger.state_store.snapshots`.
+The records keep Haskell's shape and bytes: a `SnapShot` still holds an `ActiveStake`,
+its total and its per-pool `StakePoolSnapShot`s; only the `ActiveStake`'s map is a
+read-only `FrozenMap` over a table instead of a `VMap`. `PoolDistr`, the per-pool
+snapshots and `ssTotalActiveStake` stay in RAM (3,000 pools: a few MiB).
+
+**Frozen table groups.** A snapshot never changes once taken, so it is not a diff over
+the anchor like the account maps. It is a *group* of physical tables `g<gid>_<name>`,
+written once in one transaction and registered in `frozen_groups`
+(`StateStore.building`):
+
+| Group kind | Tables | Haskell |
+|---|---|---|
+| `stake` | `active` (credential → stake, pool) and `pools` (pool id → CBOR of its `StakePoolSnapShot`) | `ssActiveStake`, `ssStakePoolsSnapShot` (`SnapShots.hs:316-327`) |
+| `drep_pulser` | `accounts`, `instant_stake`, `dreps`, `drep_delegators`: copies taken at the boundary | `dpAccounts`, `dpInstantStake`, `dpDRepState` (`DRepPulser.hs:250-284`; set by `setFreshDRepPulsingState`, `Governance.hs:462-520`) |
+| `pulsing_snapshot` | `dreps`, `drep_delegators` | `psDRepState` of a completed pulser (`DRComplete`, `DRepPulser.hs:98-104, 436-440`) |
+
+Keys are the store's: credential bytes in MemPack order, so `ORDER BY key` is Haskell's
+`Ord` and a `FrozenMap` iterates as `VMap.toAscList` does (`test_frozen_active_stake_is_in_haskell_ord`).
+
+**Rotation and rollback.** `rotate_snapshots` is `snapTransition` (`Shelley/Rules/Snap.hs:75-104`).
+It builds the new mark as a new `stake` group and returns a `SnapShots` whose set and go
+are the previous mark's and set's groups. Rotation is the new version's mark → set → go
+mapping to groups; no table is renamed or changed. `ALTER TABLE ... RENAME` would not
+work with versions: the version before the boundary must still see its own mark as its
+mark, and a rollback of up to k blocks can cross an epoch boundary. A group is retired
+only by a flush, inside the flush's own transaction, and only once the new anchor does
+not refer to it and no live handle does. Every version the LedgerDB still holds keeps
+its groups' handles alive (a weak registry, `StateStore._groups`). The anchor's group ids
+are recorded with the anchor; on open, groups the anchor does not name (built by
+versions a crash discarded) are retired. Group ids are never reused within a process.
+A retired group's registry row goes at once; its tables join `dead_tables`, and every
+flush deletes up to `REAP_ROWS` (250,000) of their rows, in key order, and drops a table
+once it is empty. A `DROP TABLE` reads every page of the table: in the first benchmark
+run (below) dropping the old go and pulser groups took 1.5 s at 1.3 M accounts and up
+to 24 s at 5.2 M, all inside one flush.
+
+```mermaid
+flowchart LR
+    subgraph versions["Versions (NewEpochState) in the LedgerDB"]
+        A["anchor<br/>epoch e-1"]
+        B["... k blocks ..."]
+        C["tip<br/>epoch e (after SNAP)"]
+    end
+    A -- mark --> G3["group 3"]
+    A -- set --> G2["group 2"]
+    A -- go --> G1["group 1"]
+    C -- mark --> G4["group 4 (new)"]
+    C -- set --> G3
+    C -- go --> G2
+    G1 -. "dropped by the flush that moves the anchor past the boundary" .-> X(("drop"))
+```
+
+**Building the mark.** `snap_shot_from_instant_stake` is `snapShotFromInstantStake`
+(`SnapShots.hs:619-631`), which is `mkSnapShot` of `resolveInstantStake`
+(`Stake.hs:220-246`) followed by `resetStakePoolsSnapShot` (`:608-617`):
+
+1. *Active stake.* One `INSERT ... SELECT` over the anchor's accounts `LEFT JOIN`
+   instant stake: delegated accounts, stake = instant stake + balance (`Word64` addition,
+   done as int64 two's complement), and balance alone when the account has no instant
+   stake and a non-zero balance. The credentials changed since the anchor are excluded
+   and recomputed in Python from the version's diffs. One join per table reads their
+   anchor values; nothing is decoded. A sum that overflows SQLite's int64 becomes a
+   `REAL`; it is detected (`typeof`) and recomputed exactly.
+2. *Committed first.* The group and its `active` table are committed, then
+   checkpointed into the database file. A crash before the flush that records the group
+   leaves an orphan, which the next open drops.
+3. *Per-pool sums.* `mkStakePoolSnapShot` (`:217-258`) sums the active stake of each
+   pool's `spsDelegators`. It does not use the pool column of the active stake: the
+   stored delegator sets can differ from the accounts' delegations, which is why
+   `pool_delegators` is a table (above). The join of `pool_delegators` with `active` is
+   split by owner range over parallel reader connections. `sqlite3` releases the GIL
+   while a statement runs, and each reader maps the file (`mmap_size`) while it runs.
+   Delegator changes since the anchor are applied as corrections from the sets' diffs.
+   Pools whose SQL sum is not exact are summed in Python.
+4. The per-pool snapshots go into the group's `pools` table, so the group is
+   self-contained. Then the WAL is checkpointed and truncated, and the file's cached pages
+   are dropped (`_release_bulk_pages`). The rows are written once and read rarely, and
+   `memory.current` counts the page cache. The epoch boundary wraps the mark and the
+   pulser's copies in `StateStore.bulk_section()`, so this happens once, after both:
+   the copies read the account pages the mark has just cached.
+
+`ssStakeMarkPoolDistr` is `calculatePoolDistr` of the new mark (`:647-667`), in RAM.
+`mkSetSnapShot` with Leios committee size 0 gives the empty committee
+(`LeiosCommittee.hs:67`). A non-zero size (Dijkstra) is m7.4.13's.
+
+**The DRep pulser's inputs are copies, not a store version.** `setFreshDRepPulsingState`
+gives the pulser the boundary's whole `Accounts`, `InstantStake` and `vsDReps`
+(`Governance.hs:503-508`). The pulser reads them for the whole epoch, long after the
+boundary version has passed the immutable anchor: an epoch is about 21,600 blocks on
+mainnet, ten times k. A reference to the store version would have two costs. With diffs
+over the anchor, it would keep an epoch of diffs in RAM. With SQLite's only cheap
+snapshot, a read transaction, it would pin the WAL for an epoch. Haskell shares the
+structure for free; here `freeze_drep_pulser_inputs` copies the rows into a
+`drep_pulser` group: the anchor's rows by `INSERT ... SELECT`, plus the version's
+in-memory diff. Its cost is measured below.
+
+**The completed pulser in the gov state.** A Conway `NewEpochState` decoded with a store
+keeps the `ConwayGovState` record (`Governance.hs:247-262, 341-358`) as bytes, except
+`psDRepState` (the per-DRep `DRepState`s with their delegator sets). That map streams
+into a `pulsing_snapshot` group (`StoredPulserGovState`). Haskell always writes the pulser
+as `DRComplete` (`DRepPulser.hs:468-472`), so a snapshot never holds `DRPulsing`. The
+record and the `DRComplete`/`PulsingSnapshot` headers are checked as Haskell checks them
+(`decodeRecordNamedT` with 7 fields, `RecD` of 2 and of 4). Encoding writes the same
+bytes back.
+
+**Decoding.** `dec_snap_shots` with a store streams each snapshot's `ssActiveStake` into
+a group (`dec_snap_shot_into_store`). The decoder is `decodeVMap`: a duplicate key fails
+at every version, after the whole map is read (`Decoder.hs:872-882`;
+`test_streamed_decode_vmap_keeps_the_verdicts`). `ssStakeMarkPoolDistr` and each set
+snapshot's `ssPoolDistr` are recomputed at decode, as Haskell recomputes them
+(`SnapShots.hs:424-459, 552-563`). The pre-1.23 three-field `SnapShot` decodes in memory
+and is then written to a group.
+
+**API for the epoch-boundary modules** (all named after their Haskell counterparts):
+
+| Module | Uses |
+|---|---|
+| 4.13 SNAP / POOLREAP | `rotate_snapshots(store, snapshots, ledger_state, epoch_no)` (`snapTransition`); `snap_shot_from_instant_stake` |
+| 4.14 reward calculation | the go snapshot's `FrozenMap` (`ordered_items()` streams in `Ord`), `ss_stake_pools_snap_shot` and `ss_total_active_stake` in RAM; `stake_pools_snap_shot(group)` |
+| 4.15 RUPD pulser | `active_stake_split_at(active, n)` and `FrozenMap.split_at(n)`: `VMap.splitAt` (`RewardUpdate.hs:300-311`); the rest stays a view |
+| 4.16 DRep pulser | `freeze_drep_pulser_inputs(store, accounts, instant_stake, dreps)` → `DRepPulserInputs` (`dp_accounts`, `dp_instant_stake`, `dp_drep_state`, whose `drep_delegs` are `FrozenSet`s) |
+| 4.23 EPOCH | the above inside `store.bulk_section()`, then `flush_ledger_state`, which records `ledger_state_groups(nes)` as the anchor's groups |
+
+**Pinned views (M7.6.3).** A group never changes once built, so a forker that pins a
+version needs only the group handles that version holds. Pinning the version's
+`NewEpochState` keeps them alive, and its reads never meet a drop. Scans run on the
+store's reader connections and see committed rows only; a group is committed before any
+version refers to it. M7.6.3's per-forker views over the account maps and the UTxO
+tables are what remain to build.
+
+**Measured** (Linux container, 6 GB cgroup limit, no swap; four epoch boundaries per run,
+each after 2,660 blocks, so the tip carries k = 2,160 versions of diffs with about
+168,000 changed credentials; `benchmarks/state_store/results/linux_stake_snapshots.json`):
+
+| | 1.3 M accounts | 2.6 M | 5.2 M (first revision) |
+|---|---|---|---|
+| SNAP: the mark built + `PoolDistr` (`rotate_snapshots`), median cold / warm | 2.92 s / 2.71 s | 4.74 s / 5.03 s | 9.71 s / 13.5 s |
+| of which the active-stake `INSERT ... SELECT` and overlay | 2.1-2.6 s | 3.6-4.1 s | 6.8-12.5 s |
+| of which the per-pool sums (parallel mapped readers) | 0.16-0.21 s | 0.38-0.56 s | 0.87-2.4 s |
+| DRep pulser copies (`freeze_drep_pulser_inputs`) | 2.3-2.7 s | 4.3-5.0 s | 7.5-21 s |
+| Whole boundary (both, plus the one WAL checkpoint and page drop) | 4.8-5.8 s | 9.1-10.3 s | about 17-30 s |
+| Peak `memory.current` during the boundary (page cache included) / peak `RssAnon` | 0.7-1.9 GB / 300 MiB | 1.2-3.3 GB / 306 MiB | 2.1-4.5 GB / 310 MiB |
+| `memory.current` right after the boundary's builds | 253-299 MiB | 253-317 MiB | (not sampled) |
+| Idle after a restart: mark, set and go reattached, `PoolDistr` in RAM (`memory.current`) | 46 MiB | 49 MiB | 51 MiB |
+| The same three snapshots as in-RAM `ActiveStake` maps (VmRSS growth) | 807 MiB | 1,575 MiB | does not fit beside the in-RAM state in 6 GB |
+| One streaming pass over a snapshot (the reward calculation's read) | 0.40 s | 0.95 s | 1.89 s |
+| Store file with three stake groups, one pulser group and retired tables not yet reaped | 1.35 GB | 2.84 GB | 4.55 GB |
+
+Reading the numbers:
+
+* *Idle memory is the win.* The three snapshots cost 807 MiB of heap at 1.3 M accounts
+  in RAM (about 262 MiB each; 1,575 MiB at 2.6 M). In the store, a restarted node holds
+  them in 46-51 MiB of `memory.current` at every scale. Most of that is the per-pool
+  snapshots and `PoolDistr`.
+* *The boundary is slower than the target.* SNAP meets the 5 s target at 1.3 M and is at
+  it at 2.6 M (4.6-5.5 s). At 5.2 M it is about twice the target. Its cost is the single
+  writer's `INSERT ... SELECT` (about 1.4 µs a row), which no reader thread can share.
+  With the DRep pulser's copies, the whole boundary takes 5-6 s at 1.3 M and 9-10 s at
+  2.6 M. Haskell's boundary is lazy and its pulsers spread the work over the epoch, so a
+  pause like this is a vibe-node cost, left as an open question for Elder Millenial.
+* *The boundary's page cache is transient but counts.* While the groups are written, the
+  WAL and the new pages are cached: `memory.current` peaks at 1.9 GB at 1.3 M and 4.5 GB
+  at 5.2 M, inside the 6 GB limit and without swapping or OOM. Anonymous memory stays near
+  300 MiB, which is the k = 2,160 versions of diffs plus the boundary's overlay. The release
+  after the builds brings `memory.current` back to about 250-320 MiB.
+* *Dropping groups.* The first revision dropped the old go and pulser groups inside one
+  flush: 1.5 s at 1.3 M and up to 24 s at 5.2 M. They are now reaped 250,000 rows per
+  flush, which raised the benchmark's 100-block flush median from about 130 ms to about
+  130-230 ms (1.3 M) while tables were being reaped. On mainnet an epoch has about 200
+  such flushes, enough to reap about 50 M rows.
+* *5.2 M.* The 5.2 M rows come from the first revision: the same aggregation, with the
+  whole-table drop and a page release after each build. Two re-runs with the final code
+  could not start: the generator, which holds the whole synthetic state in RAM, was
+  OOM-killed in the 6 GB container. Those rows are labelled in the results file.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
