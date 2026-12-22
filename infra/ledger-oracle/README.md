@@ -1,7 +1,8 @@
 # Ledger oracle (cardano-node 11.2.4 libraries)
 
 A small Haskell program that links the **exact library set of cardano-node
-11.2.4** and answers decode questions for vibe-node's conformance tests. It is
+11.2.4** and answers decode and ledger-state questions for vibe-node's
+conformance tests. It is
 a test oracle, not node code: vibe-node never runs it, and nothing in it is
 ported into the Python node. It exists so that "does Haskell accept these
 bytes, and what hash does it compute?" has an answer that comes from the
@@ -84,7 +85,13 @@ closed rather than counting it as a rejection.
 | `op` | Answer |
 |---|---|
 | `decode` | Haskell's verdict and hash for `cbor` decoded as `kind` |
-| `version` | linked package versions, compiler, supported kinds and eras |
+| `decode_primitive` | `decodeFullDecoder` of one cardano-ledger-binary primitive decoder (below) |
+| `load_snapshot` | a ledger snapshot loaded into memory: a state id (below) |
+| `tick` | that state ticked to a slot, as the mempool ticks: a new state id |
+| `apply_tx` | the mempool's verdict on a transaction; when accepted, a new state id |
+| `digests` | hashes and encodings of a state's ledger |
+| `drop_state` | free a state |
+| `version` | linked package versions, compiler, supported kinds, eras, primitive decoders and ops |
 | `ping` | `{"ok": true}` |
 | `gen-header` | not built yet: `ok: false` (planned for m7.0.10b, oracle-extras) |
 
@@ -118,18 +125,114 @@ All decoders are full decoders: trailing bytes are an error, exactly as in
 `decodeFullDecoder` (`Decoding.hs:109-127`). A Haskell exception during a
 decode becomes `ok: false` with the exception text.
 
+## Primitive decoders (`decode_primitive`)
+
+```json
+{"id": 1, "op": "decode_primitive", "decoder": "set_int", "version": 9, "cbor": "d9010282 0101"}
+{"id": 1, "ok": false, "error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"Final number of elements …\""}}
+```
+
+`decodeFullDecoder (mkVersion64 version) label <decoder> bytes`
+(cardano-ledger-binary 1.10.1.0, `Cardano/Ledger/Binary/Decoding.hs:109-127`)
+for the 35 decoders of the m7.1.1 corpus
+(`packages/vibe-cardano/tests/binary/primitive_corpus.py`): the cborg-level
+words and integers (`decodeWord*`, `decodeInt*`, `decodeInteger`,
+`decodeNatural`, `decodeDouble`, `decodeFloat`, `decodeSimple`, …), the
+version-gated containers (`decodeSet`, `decodeMap`, `decodeList`,
+`decodeNonEmptyList`, `decodeMaybe`, `decodeStrictMaybe`, `decodeEither`,
+`decodeRational`), the record helpers (`decodeRecordNamed`,
+`decodeRecordSum`, `decodeSparse`), `decodeNestedCbor`, `decodeTerm`, and a
+2-byte `FixedSizeCodec` read (cardano-binary 1.9.1.0). The table and the JSON
+forms of the values are in `src/LedgerOracle/Primitive.hs`. The answer is
+`{"ok": true, "value": …}` or `{"ok": false, "error": {"kind":
+"DeserialiseFailure" | "Leftover", "text": …}}`.
+
+`python -m vibe.tools.oracle.primitive_table` sends the whole corpus and
+writes `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`
+(`--check` compares instead); `test_decoder_oracle.py` checks the corpus and
+vibe's decoder against that frozen table offline.
+
+## Ledger-state endpoints
+
+The state the oracle holds is the node's own: an `ExtLedgerState
+(CardanoBlock StandardCrypto)` plus its UTxO table, in the consensus 5.5
+in-memory LedgerDB backend. States are numbered; every op that changes a state
+returns a new id and leaves the old one valid.
+
+| Request | Haskell code path (ouroboros-consensus 5.5.0.0 unless noted) | Answer |
+|---|---|---|
+| `{"op": "load_snapshot", "path": DIR, "config": CONFIG}` | `snapshotFromPath` (`Storage/LedgerDB/Snapshots.hs:305`) and the V2 `Mem` backend's `openStateRefFromSnapshot` (`Storage/LedgerDB/V2/InMemory.hs:231-275`), then `readAll` of the tables (`V2/LedgerSeq.hs:126`). `CONFIG` is a node `configuration.yaml`, read as `db-analyser` reads it (`Cardano.Tools.DBAnalyser.Block.Cardano.mkProtocolInfo`, unstable-cardano-tools) | `{state, era, tip_slot, tip_hash}` |
+| `{"op": "tick", "state": id, "slot": s?}` | `applyChainTick OmitLedgerEvents` to `s`, default the tip slot + 1: the mempool's `tickLedgerState` (`Mempool/Impl/Common.hs:338-358`) | `{state, slot}` |
+| `{"op": "apply_tx", "state": id, "cbor": hex, "intervene": true?}` | decode as the node does (`decodeFullAnnotator` at the era's `eraProtVerLow`, `mkShelleyTx`), then `pureTryAddTx`'s steps: `txMeasure` phase 1 on the ticked state, `applyMempoolDiffs` of the tx's keys, phase 2, `applyTx` (`Mempool/Update.hs:209-347`, `Mempool/Impl/Common.hs:383-405`). `intervene` is `Intervene` (a local client) or `DoNotIntervene` (a peer) | accepted: `{accepted: true, txid, state}`; rejected: `{accepted: false, stage, err_text, era_err_text, err_cbor, n2c_version}` |
+| `{"op": "digests", "state": id, "nes": false?}` | see below | the digests |
+
+`stage` says where a rejection came from: `decode` (the bytes are not a
+transaction of the era; `err_text` is the `DecoderError`), `txMeasurePhase1`
+(the measure check: Conway reports an oversized transaction as `MaxTxSizeUTxO`), `applyTx` (a ledger predicate failure).
+`err_text` is the `show` of the HFC `ApplyTxErr`; `era_err_text` is the
+`show` of the era's `ApplyTxError`, the text `cardano-cli transaction submit`
+prints; `err_cbor` is `encodeNodeToClient` of the `ApplyTxErr` at
+`CardanoNodeToClientVersion19` (`NodeToClientV_23`), the bytes LocalTxSubmission
+sends in `MsgRejectTx`. Accepted transactions' diffs are kept
+(`prependMempoolDiffs`), so applying to the returned state threads them like
+the mempool. The soft timeout (`MempoolTxTooSlow`) depends on wall-clock time
+and is not modelled.
+
+`digests` of the current (Shelley-based) era's `NewEpochState` with the UTxO
+stowed back into it (`stowLedgerTables`, `Shelley/Ledger/Ledger.hs:422-490`),
+each encoded with the ledger's `EncCBOR` at the era's `eraProtVerLow`:
+
+| Key | Content |
+|---|---|
+| `ext_ledger_state_sha256` | SHA-256 of the `ExtLedgerState` encoded as the snapshot `state` file is written (`encodeL (encodeDiskExtLedgerState …)`, `Snapshots.hs:401-414, 467`); null for a ticked state |
+| `utxo_sha256`, `utxo_size` | SHA-256 of the `UTxO` (a map in `TxIn` order) and its size |
+| `pparams_cbor` | the current `PParams` |
+| `pool_distr_cbor` | `nesPd`, the pool distribution leader election uses |
+| `praos_state_cbor` | the chain-dependent protocol state (`PraosState`/`TPraosState`), its `Serialise` encoding; null for a ticked state |
+| `gov_state_sha256` | SHA-256 of the era's `GovState` |
+| `nes_cbor` | only with `"nes": true`: the whole `NewEpochState` |
+
+The Python client (`load_snapshot`, `tick`, `apply_tx_detailed`, `apply_tx`,
+`digests_detailed`, `digests`, `drop_state`) bind-mounts the snapshot and
+config directories read-only into the container (`mounts=`).
+
+## Ledger-rule vectors (EVID-6)
+
+`tests/conformance/vectors/ledger/apply_tx.jsonl` holds 500 devnet
+transactions with the 11.2.4 verdict on each, agreed by the oracle and a live
+cardano-node 11.2.4; `tests/conformance/test_ledger_apply_tx_vectors.py`
+runs them offline. To regenerate:
+
+1. `infra/devnet/devnet-run --purpose "…" --duration 20m -- infra/ledger-oracle/scripts/apply_tx_devnet.sh`
+   on the devnet host. In one network-less container of the devnet-init image
+   (`scripts/apply_tx_corpus.py all`) it creates a `conway` environment,
+   forges a chain with `db-synthesizer`, stores the ledger snapshot at the
+   ImmutableDB tip `S` with `db-analyser --store-ledger`, builds the corpus
+   with `cardano-cli conway transaction build-raw`/`sign`, and submits every
+   transaction to a non-forging, peerless cardano-node opened on that
+   ImmutableDB (tip `S`, so its mempool ticks to `S + 1`).
+2. Copy `$DEVNET_LOG_DIR/<project>-applytx/` back from the host.
+3. `scripts/apply_tx_corpus.py roundtrip --out <dir>` in the devnet-init
+   image with `--security-opt seccomp=unconfined` (lsm-tree's io_uring):
+   `snapshot-converter` Mem → LSM → Mem.
+4. `python -m vibe.tools.oracle.apply_tx_vectors --run <dir>` replays the run
+   through the oracle, requires every verdict and error text to equal the
+   node's, requires the round-tripped snapshot's digests to equal the
+   original's, and freezes the vectors, the snapshot and the genesis files
+   (no keys). `--check` replays the committed fixture instead.
+
 ## Python client
 
 `packages/vibe-tools/src/vibe/tools/oracle/ledger.py`
 (`SubprocessLedgerOracle`) starts `docker run -i … serve` and implements
-`LedgerOracle.decode` from the oracle contract
-(`vibe.tools.oracle.types`). Override the image with
+`LedgerOracle.decode`, `load_snapshot`, `tick`, `apply_tx` and `digests` from
+the oracle contract (`vibe.tools.oracle.types`). Override the image with
 `VIBE_LEDGER_ORACLE_IMAGE`.
 
 ## Scope
 
-This image serves the decode endpoints of m7.0.8. The ledger-state endpoints
-(`load_snapshot`, `tick`, `apply_tx`, `digests`: m7.0.10; `apply_block`:
-m7.0.11) and the extras of m7.0.10b (`gen-header`, storage-model traces, …)
-extend this same program; a consumer module may add an endpoint here in its
-own PR.
+This image serves the decode endpoints of m7.0.8 and the `decode_primitive`
+and ledger-state endpoints of m7.0.10. `apply_block` (m7.0.11) and the extras
+of m7.0.10b (`gen-header`, storage-model traces, …) extend this same program;
+a consumer module may add an endpoint here in its own PR. Snapshots are the
+v1 in-memory format; LSM snapshots go through `snapshot-converter` first.

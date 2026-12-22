@@ -69,6 +69,8 @@ import Control.ResourceRegistry (runWithTempRegistry)
 import Control.Tracer (nullTracer)
 import Data.Aeson ((.:), (.:?), (.=))
 import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as KM
+import Data.Maybe (fromMaybe)
 import qualified Data.Aeson.Types as A
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base16 as B16
@@ -131,7 +133,7 @@ import Ouroboros.Consensus.Ledger.SupportsMempool (
   txMeasurePhase2,
  )
 import Ouroboros.Consensus.Ledger.Tables (
-  DiffMK,
+  DiffMK (..),
   EmptyMK,
   KeysMK (..),
   LedgerTables (..),
@@ -139,7 +141,8 @@ import Ouroboros.Consensus.Ledger.Tables (
   CanStowLedgerTables (stowLedgerTables),
   withLedgerTables,
  )
-import Ouroboros.Consensus.Ledger.Tables.Utils (forgetLedgerTables)
+import Ouroboros.Consensus.Ledger.Tables.Diff (Diff (..))
+import Ouroboros.Consensus.Ledger.Tables.Utils (forgetLedgerTables, ltprj)
 import Ouroboros.Consensus.Node.ProtocolInfo (ProtocolInfo (..))
 import Ouroboros.Consensus.Node.Serialisation (encodeNodeToClient)
 import Ouroboros.Consensus.Protocol.Abstract (ChainDepState)
@@ -203,7 +206,8 @@ ledgerOp env op val = do
     "load_snapshot" -> withParsed parseLoad (loadSnapshotOp env)
     "tick" -> withParsed parseTick (tickOp env)
     "apply_tx" -> withParsed parseApply (applyTxOp env)
-    "digests" -> withParsed (A.withObject "digests" (.: "state")) (digestsOp env)
+    "digests" -> withParsed parseDigests $ \(sid, wantNes) ->
+      fmap (fmap (dropNes wantNes)) (digestsOp env sid)
     "drop_state" -> withParsed (A.withObject "drop_state" (.: "state")) $ \sid -> do
       modifyIORef' (envStates env) (Map.delete sid)
       pure (Right (A.object ["ok" .= True]))
@@ -214,6 +218,18 @@ ledgerOp env op val = do
  where
   withParsed :: (A.Value -> A.Parser a) -> (a -> IO (Either Text A.Value)) -> IO (Either Text A.Value)
   withParsed p k = either (pure . Left . T.pack) k (A.parseEither p val)
+
+-- | @{"state": id, "nes": bool?}@: with @nes@ the answer also carries
+-- @nes_cbor@, the whole 'SL.NewEpochState' (UTxO stowed), so a ledger-rule
+-- vector can hold its starting state. Off by default: it is as large as the
+-- UTxO, and laziness means it is never encoded unless asked for.
+parseDigests :: A.Value -> A.Parser (Int, Bool)
+parseDigests = A.withObject "digests" $ \o -> (,) <$> o .: "state" <*> (fromMaybe False <$> o .:? "nes")
+
+dropNes :: Bool -> A.Value -> A.Value
+dropNes True v = v
+dropNes False (A.Object o) = A.Object (KM.delete "nes_cbor" o)
+dropNes False v = v
 
 parseLoad :: A.Value -> A.Parser (FilePath, FilePath)
 parseLoad = A.withObject "load_snapshot" $ \o -> (,) <$> o .: "path" <*> o .: "config"
@@ -424,7 +440,11 @@ digestsOp env sid =
             <> view
             <> pointJson (castPoint (getTip ext))
     Right (TickedSt _top _ext values slot ticked n) -> do
-      let allKeys = case values of LedgerTables (ValuesMK m) -> LedgerTables (KeysMK (Map.keysSet m))
+      -- The whole UTxO the mempool sees: the snapshot's entries and every
+      -- key the accepted transactions' diffs touch (their new outputs).
+      let LedgerTables (ValuesMK m) = values
+          LedgerTables (DiffMK (Diff d)) = ltprj ticked
+          allKeys = LedgerTables (KeysMK (Map.keysSet m <> Map.keysSet d))
           TickedHardForkLedgerState _ perEra = applyMempoolDiffs values allKeys ticked
       pure $ do
         view <-
@@ -461,6 +481,7 @@ digestNes nes =
   , "pool_distr_cbor" .= hex (enc (nes ^. SL.nesPdL))
   , "gov_state_sha256" .= hex (sha256 (enc (nes ^. SL.nesEsL . SL.epochStateGovStateL)))
   , "epoch" .= unEpochNo (SL.nesEL nes)
+  , "nes_cbor" .= hex (enc nes)
   ]
  where
   enc :: forall a. EncCBOR a => a -> BS.ByteString

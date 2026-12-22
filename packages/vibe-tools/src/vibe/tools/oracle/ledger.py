@@ -427,9 +427,16 @@ class SubprocessLedgerOracle:
         answer = self.apply_tx_detailed(state_id, tx_cbor)
         return answer.result(), answer.state_id
 
-    def digests_detailed(self, state_id: str) -> dict[str, object]:
-        """Every digest the oracle computes (see infra/ledger-oracle/README.md)."""
-        return self._checked({"op": "digests", "state": int(state_id)}, "utxo_sha256")
+    def digests_detailed(self, state_id: str, *, nes: bool = False) -> dict[str, object]:
+        """Every digest the oracle computes (see infra/ledger-oracle/README.md).
+
+        With ``nes`` the answer also holds ``nes_cbor``: the current era's whole
+        ``NewEpochState`` (UTxO included) in the ledger's own encoding.
+        """
+        payload: dict[str, object] = {"op": "digests", "state": int(state_id)}
+        if nes:
+            payload["nes"] = True
+        return self._checked(payload, "utxo_sha256")
 
     def digests(self, state_id: str) -> LedgerDigests:
         """``LedgerOracle.digests`` of an unticked state (a loaded snapshot)."""
@@ -460,9 +467,7 @@ class SubprocessLedgerOracle:
         could not answer, never a Haskell verdict.
         """
         answer = self.request(payload)
-        if not any(k in answer for k in keys) or (
-            keys == ("ok",) and not answer.get("ok")
-        ):
+        if not any(k in answer for k in keys) or (keys == ("ok",) and not answer.get("ok")):
             raise LedgerOracleError(f"oracle rejected the request: {answer.get('error_text')}")
         return answer
 
