@@ -1,32 +1,7 @@
 {
     "machine_info": {
-        "node": "redacted",
-        "processor": "arm",
-        "machine": "arm64",
-        "python_compiler": "Clang 17.0.0 (clang-1700.6.3.2)",
         "python_implementation": "CPython",
-        "python_implementation_version": "3.14.3",
-        "python_version": "3.14.3",
-        "python_build": [
-            "main",
-            "Feb  3 2026 15:32:20"
-        ],
-        "release": "25.2.0",
-        "system": "Darwin",
-        "cpu": {
-            "python_version": "3.14.3.final.0 (64 bit)",
-            "cpuinfo_version": [
-                9,
-                0,
-                0
-            ],
-            "cpuinfo_version_string": "9.0.0",
-            "arch": "ARM_8",
-            "bits": 64,
-            "count": 16,
-            "arch_string_raw": "arm64",
-            "brand_raw": "Apple M4 Max"
-        }
+        "python_version": "3.14.3"
     },
     "commit_info": {
         "id": "4955edf4f6702539716b9f031ea61f30fb2701e2",

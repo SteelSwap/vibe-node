@@ -2,11 +2,7 @@
  "benchmark": "disk_maps",
  "machine": {
   "python": "3.14.9",
-  "implementation": "CPython",
-  "os": "Darwin",
-  "arch": "arm64",
-  "cores": 16,
-  "memory_gb": 48
+  "implementation": "CPython"
  },
  "dataset": {
   "accounts": 1300000,

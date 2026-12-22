@@ -58,26 +58,10 @@ def best_ns(fn: Callable[[], Any], n_ops: int, repeat: int = 5) -> float:
 
 
 def machine() -> dict[str, Any]:
-    """Generic machine description: core count and memory only, no host names."""
-    mem = None
-    try:
-        if sys.platform == "darwin":
-            mem = int(
-                subprocess.run(
-                    ["sysctl", "-n", "hw.memsize"], capture_output=True, text=True
-                ).stdout
-            )
-        else:
-            mem = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    except Exception:  # noqa: BLE001 - informational only
-        pass
+    """Interpreter description only. No hardware or host details are recorded."""
     return {
         "python": platform.python_version(),
         "implementation": platform.python_implementation(),
-        "os": platform.system(),
-        "arch": platform.machine(),
-        "cores": os.cpu_count(),
-        "memory_gb": round(mem / 2**30) if mem else None,
     }
 
 
