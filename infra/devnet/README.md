@@ -48,9 +48,13 @@ docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet down -v
 ```
 
 To select another profile (see below), run `PROFILE=conway-experimental docker compose ...`.
-vibe-node joins as pool 3 with `--profile vibe` once its Haskell-style `run`
-command lands (m7.2.9). It reads the same `configuration.yaml`,
-`topology.json` and pool keys as the Haskell nodes.
+vibe-node joins as pool 3 with `--profile vibe`. It starts with the same
+`run` flags, `configuration.yaml`, `topology.json` and pool keys as the Haskell
+nodes (`init_env.py` makes every key file 0600, which the node checks for its
+VRF key as cardano-node does). Until m7.2.10 reads peers from `topology.json`,
+the `VIBE_PEERS` variable in the compose file lists its outbound peers.
+The `vibe-uv-standin` relay (profile `standin`) uses the same `run` flags
+without keys.
 
 ## Profiles
 
