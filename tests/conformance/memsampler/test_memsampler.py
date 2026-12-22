@@ -25,6 +25,7 @@ from __future__ import annotations
 import ast
 import json
 import statistics
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -96,10 +97,37 @@ def test_selects_cardano_node(node):
 
 
 @pytest.mark.golden
-def test_vmrss_equals_ps():
-    """vibe-node acceptance: the sampler's VmRSS equals ``ps -o rss -p <python pid>``."""
-    e = _snapshot()["nodes"]["vibe-uv-standin"]
-    row = _sampler().read("vibe-uv-standin", "vibe", e["node_pid"])
+def test_haskell_node_is_the_run_command():
+    """Only ``cardano-node run`` is the node; ``version`` and the other commands are not.
+
+    cardano-node's top-level parser (``cardano-node/app/cardano-node.hs:73-78``)
+    offers ``run`` (``nodeCLIParser``, ``Cardano/Node/Parsers.hs:53-60``),
+    ``trace-documentation``, ``version`` (``cardano-node.hs:91-109``) and the
+    config commands. Under a wrapper that first runs ``cardano-node version``
+    and then the recorded node, the node must still be selected.
+    """
+    e = _snapshot()["nodes"]["haskell-node-1"]
+    procs = scan_processes(SNAP / "proc")
+    node = procs[e["node_pid"]]
+    wrapper = memsampler.ProcInfo(pid=1, ppid=0, name="sh", argv=("/bin/sh", "-c", "x"), exe=None)
+    version = memsampler.ProcInfo(
+        pid=2, ppid=1, name="cardano-node", argv=("cardano-node", "version"), exe=None
+    )
+    tree = {1: wrapper, 2: version, node.pid: replace(node, ppid=1)}
+    assert find_node_pid(tree, 1, "haskell") == node.pid
+
+
+@pytest.mark.golden
+@pytest.mark.parametrize("node", ["vibe-uv-standin", "haskell-node-1", "haskell-node-2"])
+def test_vmrss_equals_ps(node):
+    """Acceptance: the sampler's VmRSS equals ``ps -o rss -p <pid>`` of the node process.
+
+    In haskell-node-1's recording the peak (``VmHWM`` 131,996 kB) differs from
+    the current RSS (130,276 kB = ``ps``), so sampling the peak instead of the
+    current value (EVID-9) fails here.
+    """
+    e = _snapshot()["nodes"][node]
+    row = _sampler().read(node, e["kind"], e["node_pid"])
     ps = [e["ps_rss_kb_before"], e["ps_rss_kb_after"]]
     assert min(ps) <= row.vmrss_kb <= max(ps)
     # ps and VmRSS read the same counter as Haskell's rss field: pages x page size.

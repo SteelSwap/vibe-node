@@ -8,9 +8,11 @@ for each node:
   node's real process. Never the peak (``VmHWM`` is recorded, but only for
   information): acceptance criterion 6 compares average memory.
 * ``stat_rss_bytes``: field 24 (``rss``, in pages) of ``/proc/<pid>/stat``
-  times the page size. This is exactly how the Haskell node computes the RSS it
+  times the page size. This is how the Haskell node computes the RSS it
   reports about itself: ``readResourceStatsInternal`` reads ``/proc/self/stat``
-  and sets ``rRSS = rss * 4096`` (trace-resources 0.2.4,
+  and sets ``rRSS = rss * 4096`` (a fixed 4096, marked ``TODO: this is really
+  PAGE_SIZE`` in the source, so the two agree only on a 4 KiB-page host; the
+  ``page_size`` column records which) (trace-resources 0.2.4,
   ``Cardano.Logging.Resources.Linux``, ``trace-resources/src/Cardano/Logging/
   Resources/Linux.hs:105-130`` at cardano-node commit ``ca412103``, the source
   the 11.2.4 release notes link for trace-resources 0.2.4). cardano-node 11.2.4
@@ -816,6 +818,8 @@ def _docker_stats(docker: str, nodes: Sequence[ContainerNode]) -> dict[str, str]
     usage: dict[str, str] = {}
     for line in res.stdout.splitlines():
         cid, name, mem = (line.split("\t") + ["", "", ""])[:3]
+        if not cid:
+            continue  # an empty ID would prefix-match every container
         for n in nodes:
             if (
                 n.container in (cid, name)

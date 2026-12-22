@@ -9,7 +9,7 @@ Every 10 seconds, for each node, the sampler writes one JSON line:
 | Field | Source | Notes |
 |---|---|---|
 | `vmrss_kb` | `VmRSS` in `/proc/<pid>/status` | **Current** resident set size. This is the headline number. |
-| `stat_rss_bytes` | field 24 (`rss`) of `/proc/<pid>/stat` × page size | Exactly how cardano-node computes the RSS it reports about itself (see the control below). Equal to `vmrss_kb × 1024`. |
+| `stat_rss_bytes` | field 24 (`rss`) of `/proc/<pid>/stat` × page size | How cardano-node computes the RSS it reports about itself (see the control below). Equal to `vmrss_kb × 1024`. cardano-node multiplies by a fixed 4096, not the page size, so its figure matches only on a 4 KiB-page host; `page_size` is recorded in every row. |
 | `vmhwm_kb` | `VmHWM` in `/proc/<pid>/status` | Peak RSS. Recorded for information only: the criterion is about average usage, so a peak is never the comparison. |
 | `cgroup_current_bytes` | cgroup v2 `memory.current` (v1 `memory.usage_in_bytes`) | The container's whole memory charge, page cache included. |
 | `cgroup_anon_bytes` | `anon` in v2 `memory.stat` (v1 `total_rss`) | Anonymous memory: heap, stacks, arenas. |
@@ -46,7 +46,7 @@ The images now start the node without a wrapper: `infra/devnet/Dockerfile.vibe-n
 
 ## The Haskell control
 
-cardano-node 11.2.4 reports its own RSS: `startResourceTracer` (`cardano-node/src/Cardano/Node/Tracing/Tracers/Resources.hs:19-38`) traces `readResourceStats` every second (`tcResourceFrequency`, default 1000 ms, `Cardano/Node/Tracing/API.hs:107-109`). On Linux, `readResourceStatsInternal` (trace-resources 0.2.4, `Cardano/Logging/Resources/Linux.hs:105-130`) reads `/proc/self/stat` and sets `RSS = rss × 4096`. It appears as the `Resources` trace (`"kind": "ResourceStats"`, `"RSS"` in bytes) and as the `Mem.resident` metric.
+cardano-node 11.2.4 reports its own RSS: `startResourceTracer` (`cardano-node/src/Cardano/Node/Tracing/Tracers/Resources.hs:19-38`) traces `readResourceStats` every second (`tcResourceFrequency`, default 1000 ms, `Cardano/Node/Tracing/API.hs:107-109`). On Linux, `readResourceStatsInternal` (trace-resources 0.2.4, `Cardano/Logging/Resources/Linux.hs:105-130`) reads `/proc/self/stat` and sets `RSS = rss × 4096` (a fixed 4096, marked `TODO: this is really PAGE_SIZE` at `Linux.hs:130`; the devnet host has 4 KiB pages). It appears as the `Resources` trace (`"kind": "ResourceStats"`, `"RSS"` in bytes) and as the `Mem.resident` metric.
 
 The node's default trace configuration silences `Resources` (`DefaultTraceConfig.hs:53-54`), so the devnet soak turns it on at `Info` (`RESOURCES_TRACE=1`). `memsampler report --resources NODE=LOG` pairs every sample with the node's nearest `Resources` trace (at most 0.5 s apart) and checks that the two agree within 1%. For vibe-node, the check is against `ps -o rss= -p <python pid>`, read just before and just after the sampler's own read (`memsampler snapshot`).
 
