@@ -1,5 +1,6 @@
 module = "m7.0.10"
 vnode = "VNODE-499"
+pr = 193
 state = "merged"
 closes = ["EVID-6"]
 summary = "Ledger oracle gains decode_primitive and load_snapshot/tick/apply_tx/digests on the 11.2.4 mempool path. Its verdicts on all 769 primitive-corpus rows are frozen and confirm every oracle_pending case; on 500 devnet transactions from a real 11.2.4 snapshot (218 accepted, 282 rejected across 15 failure kinds, incl. 63-byte signatures) it agrees with a live cardano-node 11.2.4 on every verdict, TxId and ApplyTxErr text; snapshot digests survive a snapshot-converter round trip. The vectors run offline; vibe's side is strict-xfail (m7.1.10, m7.1.11, m7.4.21)."
