@@ -1,7 +1,11 @@
 """Stress test: VNODE-416 Step 3 cbor2pure / asyncio race.
 
+Since m7.1.1c the decodes go through ``legacy_cbor`` (the cbor2 6.x fork,
+whose decoder keeps no module-level state); the test still guards the
+synchronous bootstrap path.
+
 The async ``iter_from`` generator yields control between blocks, and
-other tasks running on the same loop call ``cbor2pure.loads`` on
+other tasks running on the same loop call ``legacy_cbor.loads`` on
 unrelated bytes. cbor2pure carries module-level decoder state, and
 interleaved decodes corrupt that state, producing failures on blocks
 that decode cleanly in isolation.
@@ -25,8 +29,9 @@ from __future__ import annotations
 
 import asyncio
 
-import cbor2pure as cbor2
 import pytest
+
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Test fixtures — a small in-memory ImmutableDB with synthetic blocks.
@@ -39,12 +44,12 @@ def _synthetic_cbor_blob(slot: int) -> bytes:
     A 0x82 0x00 header makes ``bootstrap_praos_nonce_from_immutabledb``
     treat the block as Byron and skip cleanly at the byte-level Byron
     detection step — but the bytes are still decodable CBOR, so other
-    stress tasks calling ``cbor2.loads`` see real work. This lets us
+    stress tasks calling ``legacy_cbor.loads`` see real work. This lets us
     stress the decoder without requiring real Praos headers.
     """
     # [0, <int>] — a 2-element CBOR array, era tag 0 (Byron), payload is
-    # the slot number. cbor2.loads will return a real Python list.
-    return b"\x82\x00" + cbor2.dumps(slot)
+    # the slot number. legacy_cbor.loads will return a real Python list.
+    return b"\x82\x00" + legacy_cbor.dumps(slot)
 
 
 def _hash(seed: int) -> bytes:
@@ -67,16 +72,16 @@ async def _populate_db(db, n_blocks: int) -> None:
 
 
 async def _stress_cbor(stop_event: asyncio.Event, n_iters_target: int) -> int:
-    """Burn CPU calling cbor2.loads in a tight loop until the stop event
+    """Burn CPU calling legacy_cbor.loads in a tight loop until the stop event
     is set or we've done ``n_iters_target`` decodes. Returns the count
     of decodes that ran without raising.
     """
-    payloads = [cbor2.dumps([i, b"\xff" * 32, [1, 2, 3]]) for i in range(64)]
+    payloads = [legacy_cbor.dumps([i, b"\xff" * 32, [1, 2, 3]]) for i in range(64)]
     ok = 0
     while not stop_event.is_set() and ok < n_iters_target:
         for p in payloads:
             try:
-                cbor2.loads(p)
+                legacy_cbor.loads(p)
                 ok += 1
             except Exception:
                 # cbor2 should not raise on these payloads; if it does
@@ -96,7 +101,7 @@ async def _stress_cbor(stop_event: asyncio.Event, n_iters_target: int) -> int:
 
 async def test_bootstrap_under_concurrent_cbor_stress(tmp_path):
     """Run the ImmutableDB bootstrap concurrently with three tight
-    cbor2.loads loops on the same event loop. With iter_from_blocking
+    legacy_cbor.loads loops on the same event loop. With iter_from_blocking
     the bootstrap must:
       * Not raise.
       * Return a PraosState (epoch >= 0).

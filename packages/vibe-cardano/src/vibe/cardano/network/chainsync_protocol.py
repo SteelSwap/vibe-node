@@ -681,7 +681,7 @@ async def run_chain_sync(
         nonlocal in_flight, _recv_buf
         import io as _io
 
-        import cbor2pure as _cbor2
+        from vibe.cardano.serialization import legacy_cbor
 
         while True:
             if stop_event is not None and stop_event.is_set():
@@ -696,9 +696,9 @@ async def run_chain_sync(
 
             # Decode first CBOR message
             try:
-                dec = _cbor2.CBORDecoder(_io.BytesIO(data))
-                dec.decode()
-                consumed = dec.fp.tell()
+                stream = _io.BytesIO(data)
+                legacy_cbor.load(stream)
+                consumed = stream.tell()
                 if consumed < len(data):
                     _recv_buf = data[consumed:]
                 msg_bytes = data[:consumed]
@@ -719,9 +719,9 @@ async def run_chain_sync(
                 else:
                     data2 = await channel.recv()
                 try:
-                    dec2 = _cbor2.CBORDecoder(_io.BytesIO(data2))
-                    dec2.decode()
-                    consumed2 = dec2.fp.tell()
+                    stream2 = _io.BytesIO(data2)
+                    legacy_cbor.load(stream2)
+                    consumed2 = stream2.tell()
                     if consumed2 < len(data2):
                         _recv_buf = data2[consumed2:]
                     response2 = codec.decode(data2[:consumed2])

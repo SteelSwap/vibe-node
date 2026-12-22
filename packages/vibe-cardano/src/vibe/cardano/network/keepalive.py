@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Union
 
-import cbor2pure as cbor2
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -113,7 +113,7 @@ def encode_keep_alive(cookie: int) -> bytes:
     """
     if not (COOKIE_MIN <= cookie <= COOKIE_MAX):
         raise ValueError(f"Cookie must be uint16 (0..65535), got: {cookie}")
-    return cbor2.dumps([_MSG_KEEP_ALIVE, cookie])
+    return legacy_cbor.dumps([_MSG_KEEP_ALIVE, cookie])
 
 
 def encode_keep_alive_response(cookie: int) -> bytes:
@@ -130,7 +130,7 @@ def encode_keep_alive_response(cookie: int) -> bytes:
     """
     if not (COOKIE_MIN <= cookie <= COOKIE_MAX):
         raise ValueError(f"Cookie must be uint16 (0..65535), got: {cookie}")
-    return cbor2.dumps([_MSG_KEEP_ALIVE_RESPONSE, cookie])
+    return legacy_cbor.dumps([_MSG_KEEP_ALIVE_RESPONSE, cookie])
 
 
 def encode_done() -> bytes:
@@ -139,7 +139,7 @@ def encode_done() -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_DONE])
+    return legacy_cbor.dumps([_MSG_DONE])
 
 
 # ---------------------------------------------------------------------------
@@ -175,9 +175,11 @@ def decode_message(cbor_bytes: bytes) -> KeepAliveMessage:
     Raises:
         ValueError: If the message ID is unknown or the payload is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
-    if not isinstance(msg, list) or len(msg) < 1:
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    if type(msg) is not list or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
 
     msg_id = msg[0]

@@ -13,11 +13,15 @@ vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-c
 
 from __future__ import annotations
 
+from typing import Any
+
+from vibe.cardano.network.block import ChainHash
 from vibe.cardano.serialization.cardano_block import RECONSTRUCT_PREFIX_LEN
 from vibe.cardano.storage.cardano_disk import (
     CardanoDiskBlock,
     CardanoDiskHeader,
     CardanoNestedCtxt,
+    cbor_item_end,
     decode_cardano_disk_block,
     decode_cardano_disk_header,
 )
@@ -28,6 +32,7 @@ __all__ = [
     "CardanoDiskHeader",
     "CardanoImmutableCodec",
     "CardanoNestedCtxt",
+    "cbor_item_end",
     "decode_cardano_disk_block",
     "decode_cardano_disk_header",
 ]
@@ -67,3 +72,13 @@ class CardanoImmutableCodec:
     def decode_disk_dep(self, ctxt: object, raw_header: bytes) -> CardanoDiskHeader:
         assert isinstance(ctxt, CardanoNestedCtxt)
         return decode_cardano_disk_header(ctxt, raw_header)
+
+    def disk_block_size(self, buf: Any, offset: int) -> int:
+        """The size of the block whose disk encoding starts at ``offset`` of
+        ``buf``: one CBOR data item (:func:`cbor_item_end`).
+        """
+        return cbor_item_end(buf, offset) - offset
+
+    def block_prev_hash(self, blk: CardanoDiskBlock) -> ChainHash:
+        """Haskell: ``blockPrevHash`` (Block/Abstract.hs:153-154)."""
+        return blk.header.prev_hash

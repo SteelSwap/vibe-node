@@ -449,7 +449,10 @@ class TestProtocolRunnerCodecErrors:
         codec = PingPongCodec()
 
         ch = MockChannel()
-        ch._queue.put_nowait(b"\xff\xfe")  # Garbage.
+        # Garbage: a lone break code. cbor2pure (before m7.1.1c) returned its
+        # internal break marker for it and the codec failed ("Unknown tag");
+        # the cbor2 6.x fork rejects it while the runner frames the message.
+        ch._queue.put_nowait(b"\xff\xfe")
 
         runner = ProtocolRunner(
             role=PeerRole.Responder,
@@ -458,7 +461,7 @@ class TestProtocolRunnerCodecErrors:
             channel=ch,  # type: ignore[arg-type]
         )
 
-        with pytest.raises(CodecError, match="Unknown tag"):
+        with pytest.raises(CodecError, match="break code"):
             await runner.recv_message()
 
     @pytest.mark.asyncio
