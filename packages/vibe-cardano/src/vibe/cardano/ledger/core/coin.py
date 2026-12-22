@@ -14,7 +14,9 @@ Haskell: ``Cardano.Ledger.Coin``
   addition does **not** check for overflow, like Haskell (``Word64`` wraps).
 
 CBOR follows ``cborg`` token by token (:mod:`vibe.cardano.ledger.core._cbor`);
-``from_cbor`` is ``decodeFullDecoder`` at the given protocol version.
+``from_cbor`` is ``decodeFullDecoder`` at the given protocol version. JSON
+(``to_json``/``from_json``) is the newtype-derived aeson instance of the
+wrapped number (Coin.hs:100-101, 119, 150, 222).
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Self
 
-from vibe.cardano.ledger.core.base_types import _cbor, _full, _Reader
+from vibe.cardano.ledger.core.base_types import _aeson, _cbor, _full, _Reader
 
 __haskell_api__ = "Cardano.Ledger.Coin"
 
@@ -101,6 +103,14 @@ class Coin:
     def decode(cls, r: _Reader) -> Self:
         return cls(r.decode_word(_WORD64_MAX))
 
+    def to_json(self) -> int:
+        return self.un_coin
+
+    @classmethod
+    def from_json(cls, v: object) -> Self:
+        """``parseJSON :: Integer`` (newtype-derived, Coin.hs:100-101)."""
+        return cls(_aeson().parse_integer(v))
+
 
 @dataclass(frozen=True, order=True, slots=True)
 class DeltaCoin:
@@ -162,6 +172,14 @@ class CompactCoin:
         """``CompactCoin <$> decCBOR`` = ``decodeWord64`` (Coin.hs:193-194)."""
         return cls(r.decode_word(_WORD64_MAX))
 
+    def to_json(self) -> int:
+        return self.un_compact_coin
+
+    @classmethod
+    def from_json(cls, v: object) -> Self:
+        """``parseJSON :: Word64`` (newtype-derived, Coin.hs:150)."""
+        return cls(_aeson().parse_bounded_integral(v, 0, _WORD64_MAX, "Word64"))
+
 
 @dataclass(frozen=True, order=True, slots=True)
 class CompactDeltaCoin:
@@ -194,6 +212,14 @@ class CoinPerByte:
     @classmethod
     def decode(cls, r: _Reader) -> Self:
         return cls(CompactCoin.decode(r))
+
+    def to_json(self) -> int:
+        return self.un_coin_per_byte.to_json()
+
+    @classmethod
+    def from_json(cls, v: object) -> Self:
+        """The inner ``CompactForm Coin`` (newtype-derived, Coin.hs:222)."""
+        return cls(CompactCoin.from_json(v))
 
 
 def add_delta_coin(c: Coin, d: DeltaCoin) -> Coin:

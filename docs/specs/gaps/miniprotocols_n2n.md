@@ -79,3 +79,27 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+
+## Deliberate deviations (vibe-node vs Haskell)
+
+The entry below comes from the kept-divergence review of 2026-12-21. The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
+
+## Miniprotocols (N2N) — V16, TxSubmission inbound V2, Peras object diffusion and Leios are not offered
+
+**Spec reference:** none beyond the protocol definitions; Haskell: cardano-diffusion 1.4.1.0 `NodeToNode/Version.hs` (V14, V15 and V16, with V16 offered only when `ExperimentalProtocolsEnabled` is set), TxSubmission inbound V2, ObjectDiffusion.
+
+**Era:** all
+
+**Spec says:** nothing about which versions a node offers.
+
+**Haskell does:** offers V16 and the experimental protocols when `ExperimentalProtocolsEnabled: true`, which the 11.2.4 `testnet-template-config.json` sets.
+
+**Delta:** `network/handshake/codec.py` offers only V14 and V15. Module 7.4 decodes V16 but never offers it. There is no TxSubmission V2, ObjectDiffusion or Leios code.
+
+**Implications:** Haskell negotiates down to V15, so interoperation works. But the challenge requires every mini-protocol the Haskell node implements at claim time, and the default testnet configuration turns experimental protocols on, so the upgrade track must add whatever the target release needs.
+
+**Status:** kept by decision until the upgrade track (NEW items in the rework plan).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---

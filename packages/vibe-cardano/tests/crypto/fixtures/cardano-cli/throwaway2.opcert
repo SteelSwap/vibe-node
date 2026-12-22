@@ -1,0 +1,5 @@
+{
+    "type": "NodeOperationalCertificate",
+    "description": "",
+    "cborHex": "82845820d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5010958408b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c5820071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f"
+}

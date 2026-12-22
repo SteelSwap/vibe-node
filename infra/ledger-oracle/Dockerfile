@@ -5,9 +5,14 @@
 # and answers decode questions over JSON lines. It is a test oracle, not node
 # code. See README.md in this directory.
 #
-# Build (from the repository root; build natively, never under emulation):
+# Build (from the repository root; build natively, never under emulation).
+# The build is reproducible: the same sources give the same image ID, which
+# vibe.tools.oracle.ledger.PINNED_IMAGES records and the Python client checks
+# (README.md, "Pinned image"):
 #
-#   docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle
+#   docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+#     --output type=image,name=vibe-node/ledger-oracle:11.2.4,rewrite-timestamp=true \
+#     infra/ledger-oracle
 #
 # Stages:
 #   toolchain  GHC + cabal-install + the three C libraries the node links
@@ -24,11 +29,20 @@
 #                    node "sodium_2" (input of the root iohkNix pin)
 #   secp256k1        v0.3.2, rev acf5c55a: flake.lock node "secp256k1_2"
 #   blst             v0.3.15, rev 6d960cd0: flake.lock node "blst_2"
+#
+# What makes it reproducible: the base image is pinned by digest, every apt
+# package comes from one snapshot.debian.org timestamp (DEBIAN_SNAPSHOT), the
+# C libraries and the Haskell packages are pinned by revision / freeze file
+# and index-state, apt and ldconfig logs and caches are removed, and file
+# times are clamped to SOURCE_DATE_EPOCH (rewrite-timestamp).
 
-ARG DEBIAN=bookworm
+ARG DEBIAN_IMAGE=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+ARG DEBIAN_SNAPSHOT=20261215T000000Z
 
 ############################################################################
-FROM debian:${DEBIAN}-slim AS toolchain
+FROM ${DEBIAN_IMAGE} AS toolchain
+
+ARG DEBIAN_SNAPSHOT
 
 ARG GHC_VERSION=9.6.7
 ARG CABAL_VERSION=3.16.1.0
@@ -45,6 +59,19 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PKG_CONFIG_PATH=/usr/local/lib/pkgconfig \
     LD_LIBRARY_PATH=/usr/local/lib
 
+# Every apt package from one snapshot.debian.org timestamp.
+RUN printf '%s\n' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm bookworm-updates' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' '' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm-security' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' \
+      > /etc/apt/sources.list.d/debian.sources
 RUN apt-get update && apt-get install -y --no-install-recommends \
       autoconf automake autotools-dev build-essential ca-certificates curl git jq \
       libffi-dev libgmp-dev libncurses-dev libnuma-dev libssl-dev \
@@ -133,7 +160,22 @@ RUN cabal build exe:ledger-oracle -j4 \
     && /out/ledger-oracle --version
 
 ############################################################################
-FROM debian:${DEBIAN}-slim AS runtime
+FROM ${DEBIAN_IMAGE} AS runtime
+
+ARG DEBIAN_SNAPSHOT
+# Every apt package from one snapshot.debian.org timestamp.
+RUN printf '%s\n' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm bookworm-updates' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' '' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm-security' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' \
+      > /etc/apt/sources.list.d/debian.sources
 
 # liburing2: blockio-uring, linked through ouroboros-consensus's lsm
 # sublibrary (a dependency of unstable-cardano-tools, which reads the node
@@ -141,11 +183,12 @@ FROM debian:${DEBIAN}-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates libffi8 libgmp10 libnuma1 libsystemd0 libtinfo6 \
       liburing2 libstdc++6 zlib1g \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log \
+         /var/cache/debconf/*-old /var/lib/dpkg/*-old /var/cache/ldconfig/aux-cache
 COPY --from=build /usr/local/lib/libsodium.so* /usr/local/lib/
 COPY --from=build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
 COPY --from=build /out/ledger-oracle /usr/local/bin/ledger-oracle
-RUN ldconfig && ledger-oracle --version
+RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && ledger-oracle --version
 
 LABEL org.opencontainers.image.title="vibe-node ledger-oracle" \
       org.opencontainers.image.description="Decode and ledger-state oracle linking the cardano-node 11.2.4 ledger and consensus libraries" \

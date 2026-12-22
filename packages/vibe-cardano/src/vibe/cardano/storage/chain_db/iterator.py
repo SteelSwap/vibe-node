@@ -20,10 +20,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from vibe.cardano.consensus.block.real_point import RealPoint
+
 __haskell_api__ = "Ouroboros.Consensus.Storage.ChainDB.API"
 
 # --- Consumed contract types (see ledger_db/api.py for the convention) -------
-type RealPoint = Any  # Ouroboros.Consensus.Block.RealPoint; owner open (m7.2.0 sketch)
 type StreamFrom = Any  # Ouroboros.Consensus.Storage.Common.StreamFrom (m7.2.0)
 
 __all__ = [

@@ -10,7 +10,7 @@ On 2026-12-20 we reviewed vibe-node system by system against the Haskell node (s
 The plan has two targets:
 
 - **Repair target: cardano-node 11.2.4, Conway behaviour.** Waves 0 to E bring every system up to 11.2.4 (ouroboros-consensus 5.5.0.0, ouroboros-network 2.1.1.0, cardano-ledger-conway 1.24.0.2 plus cardano-protocol 0.2.0.3, plutus 1.71.0.0, cardano-base @c42ce806). This is verified on a Conway devnet.
-- **Claim target: the latest stable cardano-node at claim time and its `cardano-testnet` defaults** (decision D1). Getting there is the *upgrade track*, planned separately once the repair nears completion. For 11.2.4 the `cardano-testnet` default is a Dijkstra-era (protocol version 12) chain from epoch 0, so the upgrade track is real work, not a flag flip.
+- **Claim target: the latest stable cardano-node at claim time and its `cardano-testnet` defaults** (plan decision D1). Getting there is the *upgrade track*, planned separately once the repair nears completion. For 11.2.4 the `cardano-testnet` default is a Dijkstra-era (protocol version 12) chain from epoch 0, so the upgrade track is real work, not a flag flip.
 
 ### The six rules
 
@@ -450,11 +450,11 @@ Each item is deleted by exactly one module.
 | Flat pycardano validators `VC/ledger/{shelley,allegra_mary,alonzo,alonzo_types,babbage,babbage_types,conway,conway_types}.py` | 4.2-4.12 by function; files gone by 4.21 |
 | Dead strict cert path `ledger/shelley_delegation.py:202-609` | 4.10 |
 | Dead `epoch_boundary.py` parts; `consensus/rewards.py` | 4.13; 4.14 |
-| `ledger/{delegation,shelley_delegation,stake_credential}.py`, `consensus/{snap,epoch_boundary,journal}.py`, Mithril positional ledger decoders, the pycardano dependency and the pycardano and cbor2 submodules once nothing imports them (D2; 0.1 removes cbor2 earlier if it is already unused) | 4.26 |
-| `vendor/uplc`, the uplc dependency, `plutus/evaluate.py`, uplc#35 property test | 5.10 |
+| `ledger/{delegation,shelley_delegation,stake_credential}.py`, `consensus/{snap,epoch_boundary,journal}.py`, Mithril positional ledger decoders, the pycardano and cbor2 submodules once nothing imports them (D2; 0.1 removes cbor2 earlier if it is already unused). The pycardano *dependency* stays: vibe-node builds on Elder's pycardano fork (B3) | 4.26 |
+| `vendor/uplc` (replaced by Elder's uplc fork as the evaluator, B5), `plutus/evaluate.py` glue, uplc#35 property test | 5.10 |
 | `plutus/cost_model.py` (5.3 tables, 5.8 types), `plutus/context.py` (5.9a/5.9b), duplicate Plutus types in `alonzo_types.py` (5.8 shim), `PYSECP_SO` crutch in `conftest.py` (5.5b), `VIBE_NODE_ROOT` hack (5.6) | as listed |
 | `VC/security.py`, `test_cardano_type_roundtrips` | 1.1 |
-| Three Ed25519 backends collapsed to libsodium | 1.2 (1.10 drops its last caller) |
+| Three Ed25519 backends collapsed to one: PyNaCl (libsodium) for Ed25519 and KES after a differential test against Haskell; the native extension is VRF-only (B4) | 1.2 (1.10 drops its last caller) |
 | `VC/serialization/{block,transaction}.py`, `_normalize_cbor_types`, `_cbor_dumps`, `_tx_hash`, their tests and cbor benchmarks; any remaining re-encode hash path | 1.14 |
 | Invented ImmutableDB format, in-memory hash index | 2.1-2.4 |
 | The Mithril copy-and-convert import, `VIBE_MITHRIL_SNAPSHOT`, `VIBE_MITHRIL_SNAPSHOT_PATH` | 2.7 |
@@ -462,7 +462,7 @@ Each item is deleted by exactly one module.
 | `recovery.py` | 2.8 |
 | `VIBE_COLD_SKEY`/`VIBE_COLD_VKEY` (a hot node must never hold the cold signing key; Haskell never reads it) in `node/__main__.py:111`, `cli.py:111` and the preview-sync compose mount; every env var that has a Haskell CLI flag (`--database-path`, `--socket-path`, `--port`, `--host-addr`, `--topology`, `--config`, `--shelley-kes-key`, `--shelley-vrf-key`, `--shelley-operational-certificate`) is replaced by that flag; `VIBE_STRICT_SYNC` in the compose file | 2.9 (the devnet compose's copy goes with 0.6's regeneration) |
 | Peak-RSS metric | 2.11 |
-| `chaindb.py` (old), `ledger_seq.py`, `chain_follower.py`, Arrow `storage/ledger.py`, `node/ledger_updater.py`, `sync/replay.py`, `replay.checkpoint.json` + CBOR companions, `add_block_inline`, `_legacy_open_chain_db_and_ledger` seam, `_snapshot_loop`, `VCore/storage/{interfaces,memory}.py`, `run.py` boot crutches | 6.9 |
+| `chaindb.py` (old), `ledger_seq.py`, `chain_follower.py`, the lossy in-RAM Arrow `storage/ledger.py` (Arrow itself stays as the memory-mapped UTxO tables backend, A1), `node/ledger_updater.py`, `sync/replay.py`, `replay.checkpoint.json` + CBOR companions, `add_block_inline`, `_legacy_open_chain_db_and_ledger` seam, `_snapshot_loop`, `VCore/storage/{interfaces,memory}.py`, `run.py` boot crutches | 6.9 |
 | `_maybe_advance_immutable`, dead `advance_immutable`, `set_immutable_tip` empty-header entry, 2k-capped `get_blocks` | 6.7 |
 | `chain_follower.find_intersect` ORIGIN fallback and the per-connection task leak (interim) | 7.7 (file deleted by 6.9) |
 | `peer_manager.py` live paths (single chain-sync peer, shared range queue, `VIBE_STRICT_SYNC`), client halves of `chainsync_protocol.py`/`blockfetch_protocol.py`, `peer_tip_tvar` | 7.12 |
@@ -505,7 +505,7 @@ Each item is deleted by exactly one module.
 | Eras, protocols, node versions | Leios EB mempool measures and other Leios behaviour not required by the upgrade track's target release; Peras (cert/vote DBs, object diffusion, ChainDB Peras fields; only the `PerasState` placeholder and CBOR stay) |
 | Genesis mode and peer selection | Genesis/CSJ/GSM/LoE and the CaughtUp marker (RUN-19); peer-selection governor, connection manager, ledger peers, bootstrap-peer semantics, accept limits (NET-15) |
 | Protocol versions and APIs | N2N V16, TxSubmission inbound V2 (unless the upgrade track's target release needs them); cardano-rpc / gRPC (N2C-18); LSQ BlockQuery tags vibe never answered (decode only, fail closed) |
-| Ledger extras | LSM / V1 ledger tables backend, snapshot-converter; block-diffusion pipelining (tentative headers); ledger events, `evalTxExUnits`, canonical ledger state, Agda conformance |
+| Ledger extras | The `V2LSM` ledger tables backend (11.2.4 has no V1/LMDB backend), snapshot-converter; block-diffusion pipelining (tentative headers); ledger events, `evalTxExUnits`, canonical ledger state, Agda conformance |
 | Node features | Checkpoint *enforcement*, `MultipleDbPaths`, kes-agent, dmq-node |
 | Tracing | Trace-dispatcher namespace alignment (EVID-14) |
 | Tooling | Antithesis/Moog onboarding (tests stay seed-deterministic) |
@@ -578,6 +578,64 @@ Elder Millenial decided D0 to D11 on 2026-12-21.
 
 - **Q1: How is the oracle image distributed? Resolved 2026-12-21.** Elder is not concerned about CI using the oracle for now, so there is no registry push and the default stands: S0a distributes the 11.2.4 oracle/toolbox image with `docker save` / `docker load` and pins the image ID; offline oracle checks run locally and on the devnet host, and CI runs goldens, CDDL and frozen vectors only. (Without a registry, CI's offline-conformance lane cannot use the oracle unless CI builds the image itself, which is slow, or the lane runs on the devnet host.)
 - **Q2: Keep the `conway-experimental` profile?** The plan keeps it, because it verifies 3.7's handling of `ExperimentalHardForksEnabled` (a repair item), alongside `conway` and `testnet-default`. Elder may drop it to save devnet time; C3 would then run `conway` only.
+
+## Technology decisions (2026-12-22)
+
+!!! warning "Technology replacements now need Elder's explicit approval"
+    Plan v1 to v3 replaced technologies Elder had already chosen without asking him first. Examples: deleting the Arrow UTxO store, porting cbor2 and pycardano in-house instead of fixing Elder's forks, replacing the uplc evaluator, and cancelling the VNODE-17, VNODE-18 and VNODE-20 memory plans. From now on, **any replacement of a library, storage engine or runtime model needs Elder's explicit approval** before a module starts it. Each change in the technology inventory stays blocked until Elder marks it approve, reject or modify. Where these decisions conflict with an earlier row on this page, the decision here wins.
+
+The guiding rule is **prefer existing tools and Elder's forks over in-house ports.** Elder's forks are [cbor2](https://github.com/theeldermillenial/cbor2) (maintained branch `cardano/6.1.5`), [pycardano](https://github.com/theeldermillenial/pycardano) and [uplc](https://github.com/theeldermillenial/uplc). Behaviour must still match Haskell byte for byte, and memory (match or beat the Haskell node's RSS over 10 days) is pass/fail. "Forced?" is **yes** only when the current technology gives different bytes, validity or protocol behaviour than Haskell. Row IDs (A1 to D4) are the technology inventory's IDs. They are separate from the plan decisions D0 to D11 above.
+
+### A. Memory and storage
+
+| # | Thing | Before | Plan wanted | Forced? | Elder's decision |
+|---|---|---|---|---|---|
+| A1 | UTxO store | Arrow table with a lossy schema (coin only), read fully into RAM, plus a Python dict TxIn→row index | Python dict of TxIn→TxOut bytes plus per-state diff dicts; delete Arrow | No (only the lossy schema and the k-state structure are) | **Keep Arrow.** A memory-mapped Arrow file sorted by TxIn holding full TxOut bytes; a compact NumPy index instead of the dict (VNODE-19); small diff dicts for the last k states. See [Data Architecture](data-architecture.md). |
+| A2 | UTxO inside `NewEpochState` (#191) | UTxO only in Arrow | UTxO also in NES as an `immutables.Map` HAMT (~311 B/entry) | No: Haskell V2 leaves the NES UTxO field empty | **Rejected.** The UTxO stays out of NES and is read through the tables (A1). |
+| A3 | Accounts, delegation and stake maps | Python dicts in RAM | HAMT maps in an in-RAM NES; VNODE-18 parked | No | **Restore VNODE-18:** keep the NES shape and CBOR, but back the big maps (accounts, instant stake, DReps) with disk-backed storage loaded at epoch boundaries. HAMTs are fine for small maps. |
+| A4 | ImmutableDB hash index | Global in-RAM dict, one entry per block | Haskell's in-RAM LRU of 250 chunk indexes; VNODE-20 cancelled | No (the cache size is a Haskell config parameter) | **Restore VNODE-20's intent:** Haskell's index files, read through mmap, with a small cache. |
+| A5 | VolatileDB | Every volatile block's bytes in RAM, one file per block | Haskell's `blocks-N.dat` files, no block bytes in RAM; VNODE-17 cancelled | No | **Approved,** optionally with VNODE-17's small LRU on top. |
+| A6 | ImmutableDB on-disk format | Our own format; Mithril DB copied and converted | Haskell's chunk/primary/secondary format; Mithril DB opened in place | No | **Approved.** |
+| A7 | Ledger snapshot files | Arrow IPC, per-boot counter names, no chain point | Haskell's snapshot format (state file plus tables) | Reading Haskell's: yes. Writing our own: no | **Read Haskell's snapshots** for the Mithril boot; **write** the state in Haskell's format, with the UTxO tables as our Arrow file (A1). |
+| A8 | Value-object technology | Mixed | Frozen `slots` dataclasses for every Haskell record; the M6.3 benchmarks (VNODE-95 to 99, 15) parked | No | **Run the VNODE-96 to 98 benchmarks now** on the hot types (TxIn, TxOut, accounts, header entries); msgspec or packed bytes are allowed behind the same names. |
+| A9 | vibe-core generic layer (VNODE-101) | Generic storage, mux and STM protocols in vibe-core | Delete the vibe-core storage interfaces | No | **Keep vibe-core.** Haskell-shaped classes can satisfy thin generic Protocols at no runtime cost. |
+
+### B. Libraries
+
+| # | Thing | Before | Plan wanted | Forced? | Elder's decision |
+|---|---|---|---|---|---|
+| B1 | CBOR decoder (#178, merged) | cbor2pure and pycardano | Own port of cardano-ledger-binary | **Yes:** cbor2 accepts and rejects different bytes; Haskell rejects duplicates by version | **Approved, built on the cbor2 fork.** The generic, spec-level CBOR pieces go into the cbor2 fork (`cardano/6.1.5`), written so they can go upstream: a token-level reader with byte offsets, iterative (non-recursive) decoding, a duplicate-key policy and reporting, and well-formedness and preferred-serialization checks. vibe-node keeps only the cardano-ledger-binary layer: version gates and named records. |
+| B2 | CBOR encoder | `cbor2pure.dumps` | Own port of the ledger-binary encoder | No: what is forced is hashing original bytes and byte-identical output | **Approved as recommended.** The cbor2 fork does the encoding (pre-encoded splicing is added there if it is missing); the Cardano helpers in vibe-node stay thin and are checked by golden bytes. |
+| B3 | pycardano in node paths | Decoding, hashing, validators | Own ledger types | **Yes:** re-encoded hashes, wrong decoding | **Build on pycardano (Elder's fork); do not replace it.** pycardano supplies the types. vibe-node adds what pycardano lacks: ledger state storage, the rules, the Haskell-structured LedgerDB and ChainDB, and pparams storage. Fixes go into the fork: original-bytes hashing, strict decoding, Conway gaps. The merged and open type PRs (#164, #172, #189, #190, #191) are audited against pycardano. |
+| B4 | Ed25519 (#179) | Three backends: OpenSSL (`cryptography`), PyNaCl, pycardano | libsodium through our own extension | **Yes:** edge-case signature verdicts must match libsodium | **Approved with PyNaCl** for Ed25519 and KES, after a differential test against Haskell's verdicts. #179 narrows to a VRF-only extension. |
+| B5 | Plutus evaluator | Vendored `uplc` | Own port of plutus 1.71 | **Yes:** wrong results, missing PV 11 builtins | **Fork uplc and fix it there.** The work in #181, #182 and #183 moves into the fork. |
+| B6 | Native CEK | None | A C or Rust CEK only if the timing gate fails (plan decision D4) | No | **Backlog.** Plan a native CEK in Rattle (Anthropic's verified, Rust-like language, a research preview) or in Rust. Open questions: whether Rattle can build a library Python can call; Rattle targets x86-64 Linux only, so it would not build on non-x86-64 development machines; and its research-preview status. |
+| B7 | Plutus crypto bindings | python-secp256k1 over a host library, pyblst | The same bindings, pinned | No | **Approved** (pin the binding versions). |
+
+### C. Runtime model
+
+| # | Thing | Before | Plan wanted | Forced? | Elder's decision |
+|---|---|---|---|---|---|
+| C1 | Thread supervision (#177) | Unlinked daemon threads, 5 s joins | Haskell-style linked threads, through CPython async-exception injection and SIGUSR2 | Partly: a dead thread must take the node down | **Keep #177 as it is:** `ResourceRegistry` with linked threads through async-exception injection, plus `fork_linked_task`. |
+| C2 | Storage API style (#171, #174) | Async methods doing blocking I/O | Synchronous, thread-safe methods under an RWLock; the LedgerDB handles async | No | **Approved.** One style is picked for the LedgerDB handles before 6.3, so the backend is not written twice. |
+| C3 | Atomic state publication (6.6) | Home-made STM with torn reads | One immutable snapshot swapped under the chain-selection lock | **Yes:** readers must never see a torn tip or ledger | **Approved.** |
+| C4 | Rollback model | Undo journals (inverse deltas, `maxlen` 2160) | Keep k states with shared structure | No | **Approved,** with A1's design keeping memory low. |
+| C5 | Reward and DRep calculation | Computed at once at the epoch boundary | Chunked "pulsing" across the epoch, as Haskell does | No (results are identical) | **Approved** (chunked pulsing). |
+| C6 | Leader check | Decimal/float | Port of Haskell's FixedPoint `taylorExpCmp` | **Yes:** boundary cases decide leadership differently | **Approved.** |
+| C7 | Side files | JSON nonce cache, `stake_oracle.json` taken from a Haskell node, replay checkpoint | All state in the LedgerDB | **Yes:** the oracle files make vibe-node depend on a Haskell node | **Approved.** The oracle and side files were only ever a temporary testing fix. |
+
+### D. Operator surface
+
+| # | Thing | Before | Plan wanted | Forced? | Elder's decision |
+|---|---|---|---|---|---|
+| D1 | Config and CLI | `VIBE_*` env vars, `VIBE_PEERS` | `cardano-node run` flags, `config.json` and `topology.json` | No, but the evaluator will run Haskell-style configs | **Approved.** This includes the official 11.2.4 envelope config format, `bootstrapPeers` and a loud refusal of `GenesisMode`. The `VIBE_*` env vars are dropped. |
+| D2 | Container process | `uv run` wrapper as PID 1 | The venv's python directly | No | **Approved** (one process fewer; RSS is measured on the real process). |
+| D3 | Package layout | Mixed | Paths mirroring the Haskell modules | No | **Approved** (in progress). |
+| D4 | Test oracle (#168, merged) | Ogmios | The Haskell 11.2.4 tool binaries | No | **Approved.** Ogmios is no longer required: conformance runs against the Haskell node and its tools directly. |
+
+Elder approved D1 to D5 as recommended. The technology inventory has only four operator-surface rows, so there is no separate D5 row.
+
+The deviations these decisions keep are recorded in the [gap analysis](../specs/gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review) and the per-system [gap documents](../specs/gaps/index.md).
 
 ## How this plan was reviewed
 

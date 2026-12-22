@@ -33,17 +33,60 @@ former `ouroboros-consensus-cardano` and `ouroboros-consensus-protocol`
 packages no longer exist, which is why the release notes list no separate
 version for them.
 
-## Build
+## Build (reproducible)
 
 ```bash
 # from the repository root; build natively (arm64 or amd64), never emulated
-docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --output type=image,name=vibe-node/ledger-oracle:11.2.4,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/ledger-oracle:11.2.4   # compare with the pins below
 docker run --rm vibe-node/ledger-oracle:11.2.4 --version
 ```
 
-`--provenance=false` keeps the image ID stable across rebuilds of the same
-sources (a provenance attestation embeds a timestamp), so test runs can cite
-the ID. The Dockerfile has four stages: `toolchain` (GHC, cabal, the three C
+As with the toolbox image (`infra/haskell-oracle/README.md`), the containerd
+image store ends this build with `ERROR: exporter option "rewrite-timestamp"
+conflicts with "unpack"` **after** `naming to ... done`; the image is complete.
+Do not rely on the exit status: compare the image ID.
+
+The build is reproducible: the base image is pinned by digest, every apt
+package comes from one snapshot.debian.org timestamp (`DEBIAN_SNAPSHOT`), the
+C libraries are pinned by git revision and the Haskell packages by the freeze
+file and index-state, apt's and ldconfig's logs and caches are deleted in the
+layer that writes them, file times are clamped to `SOURCE_DATE_EPOCH` (the
+11.2.4 release time, as for the toolbox) by `rewrite-timestamp`, and
+`--provenance=false` leaves out the attestation (it embeds a timestamp).
+GHC 9.6.7 compiles the oracle to the same binary on every build. Two builds
+with the `build` and `runtime` stages uncached (`--no-cache-filter
+build,runtime`) gave the same image ID.
+
+### Pinned image
+
+| Arch | Image ID (containerd image store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------------|------------------------------------------|
+| arm64 | `sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573` | `sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1` |
+
+Built with Docker 28.3.2 (BuildKit 0.23.2). `vibe.tools.oracle.ledger.PINNED_IMAGES`
+holds the same values. The Python client refuses any other image
+(`require_pinned`) and then runs the image by the ID it checked, never by the
+tag: a local tag such as `vibe-node/ledger-oracle:11.2.4` can name any build
+(and can be re-pointed between the check and `docker run`), so a stale build
+cannot answer for 11.2.4. Set `VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1` only
+while developing a new endpoint: such a build answers questions, but every
+generator refuses to write its output (`require_freezable`, before
+`apply_tx_vectors --run`/`--record-image`, `primitive_table`,
+`encode_vectors` and `n2c_vectors --run` write anything). The generators
+record `oracle.image_id` in every `*.meta.json`, and an offline test checks
+each recorded ID is a pin. Changing anything under
+`infra/ledger-oracle/` changes the image ID: rebuild, add the new ID here and
+in `PINNED_IMAGES`, and re-check the frozen vectors with it
+(`apply_tx_vectors --check --record-image`, `primitive_table --check`,
+`encode_vectors --check`, `n2c_vectors --check`). There is no amd64 pin yet:
+the oracle runs on the developer machine, never on the devnet host.
+Distribute like the toolbox: rebuild, or `docker save` / `docker load` and
+compare the ID.
+
+The Dockerfile has four stages: `toolchain` (GHC, cabal, the three C
 libraries), `deps` (`cabal build --only-dependencies`, the slow layer: about 25
 minutes on a cold cache), `build` (the oracle itself, a minute) and
 `runtime` (a slim image with the binary and two shared libraries). The
@@ -91,7 +134,9 @@ closed rather than counting it as a rejection.
 | `apply_tx` | the mempool's verdict on a transaction; when accepted, a new state id |
 | `digests` | hashes and encodings of a state's ledger |
 | `drop_state` | free a state |
-| `version` | linked package versions, compiler, supported kinds, eras, primitive decoders and ops |
+| `encode` | Haskell's `serialize' version` of a value given as JSON or CBOR (below) |
+| `update_cost_models` | `updateCostModels` of two cost-model maps (below) |
+| `version` | linked package versions, compiler, supported kinds, eras, primitive decoders, encode types and ops |
 | `ping` | `{"ok": true}` |
 | `gen-header` | not built yet: `ok: false` (planned for m7.0.10b, oracle-extras) |
 
@@ -109,6 +154,8 @@ closed rather than counting it as a rejection.
 | `n2n-block` | `decodeNodeToNode` of `CardanoBlock` (`SerialiseNodeToNode.hs:118-123`: tag 24 around the disk encoding) | `blockHash` |
 | `n2n-header` | `decodeNodeToNode` of `Header (CardanoBlock …)` (`SerialiseNodeToNode.hs:125-130`) | `headerHash` |
 | `disk-block` | `decodeDisk` of `CardanoBlock` (`SerialiseDisk.hs:52-58`, what the ImmutableDB and VolatileDB parsers run) | `blockHash` |
+| `n2c-gentx` | `decodeNodeToClient` of `GenTx (CardanoBlock StandardCrypto)` at `CardanoNodeToClientVersion19` (`NodeToClientV_23`; HFC `SerialiseNodeToClient.hs:362-367`, `Cardano/Node.hs:303-316`): the decoder LocalTxSubmission runs on `MsgSubmitTx`. The bytes are `[era_index, #6.24(tx)]` (`AcrossEras.hs:128-138`, `Shelley/Ledger/Mempool.hs:280-290`) | `toRawTxIdHash . txId` |
+| `n2c-apply-tx-err` | `decodeNodeToClient` of `HardForkApplyTxErr` at `CardanoNodeToClientVersion19` (`SerialiseNodeToClient.hs:383-388`): the payload of `MsgRejectTx`. `era_index` is the error's era, -1 for a wrong-era error; `value_text` is its `show` | none |
 
 The ledger kinds take an `era` (`shelley` … `dijkstra`) and an optional
 `protocol_version` `[major, minor]`; only the major is a ledger decoder
@@ -124,6 +171,49 @@ configures the Byron codec; it changes only the slot derived for an EBB.
 All decoders are full decoders: trailing bytes are an error, exactly as in
 `decodeFullDecoder` (`Decoding.hs:109-127`). A Haskell exception during a
 decode becomes `ok: false` with the exception text.
+
+## Encoders (`encode`, `update_cost_models`)
+
+```json
+{"id": 1, "op": "encode", "type": "blocks_made", "version": 9, "value": {"<28-byte pool hash hex>": 7}}
+{"id": 1, "ok": true, "type": "blocks_made", "cbor": "a1581c…07", "json": {"…": 7}}
+{"id": 2, "op": "encode", "type": "pparams", "version": 9, "value_cbor": "981f…"}
+{"id": 3, "op": "update_cost_models", "version": 9, "old": {"0": [1, 2]}, "update": {"9": [3]}}
+```
+
+`encode` builds a value of `type` with the type's own `FromJSON` (`value`) or
+`decodeFullDecoder version` (`value_cbor`) and answers `serialize' version`
+(cardano-ledger-binary `Encoding.hs:56-57`) plus `json`, the type's `ToJSON`
+of what it encoded. It shows what the goldens and the memoised-bytes oracle
+cannot: the bytes Haskell writes for a value it constructed, including the
+switch to indefinite length above 23 entries (`encodeMap`, `encodeSet`,
+`encodeList`; `variableMapLenEncoding`/`variableListLenEncoding`,
+`Encoding/Encoder.hs:390-491`). Types (`LedgerOracle.Encode.codecs`, era types
+at Conway):
+
+| `type` | Haskell value | Encoder |
+|---|---|---|
+| `blocks_made` | `BlocksMade` (`BaseTypes.hs:917-922`) | newtype-derived `encodeMap` |
+| `pparams` | `PParams ConwayEra` | `encodeListLen 31` and the fields (`Core/PParams.hs:204-209`) |
+| `pparams_update` | `PParamsUpdate ConwayEra` | `encodeMapLen count` of the set fields (`Core/PParams.hs:250-262`): always definite |
+| `voting_procedures` | `VotingProcedures ConwayEra` (`Governance/Procedures.hs:431-435`) | nested `encodeMap` |
+| `committee_votes`, `drep_votes` | `Map (Credential HotCommitteeRole) Vote`, `Map (Credential DRepRole) Vote` (a `GovActionState`'s vote maps) | `encodeMap` |
+| `cost_models` | `CostModels` | `encCBOR . flattenCostModels` (`Plutus/CostModels.hs:548-549`) |
+
+`update_cost_models` builds both sides as the version-9+ decoder builds them
+(`mkCostModelsLenientLazy`, `CostModels.hs:511-518`), runs `updateCostModels
+old (CostModelsUpdate update)` (`CostModels.hs:469-483`: the update's valid
+models win, an unknown model is dropped once a valid model for its language
+exists) and answers `result`, `old` and `update` (`valid`, `valid_names`,
+`unknown`, `flat`) and `cbor`. A request it cannot answer (unknown type, JSON
+the type's `FromJSON` refuses, CBOR that does not decode, an unsupported
+version) is an error object.
+
+`python -m vibe.tools.oracle.encode_vectors` freezes 86 encodings into
+`packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl` (`--check`
+compares); `packages/vibe-cardano/tests/ledger/core/test_encode_oracle.py`
+checks vibe's `BlocksMade` against them offline. The PParams, governance and
+cost-model rows wait for those encoders (m7.4.2, m7.4.3).
 
 ## Primitive decoders (`decode_primitive`)
 
@@ -226,18 +316,62 @@ runs them offline. To regenerate:
    original's, and freezes the vectors, the snapshot and the genesis files
    (no keys). `--check` replays the committed fixture instead.
 
+## Raw N2C submission: the Dugite case (m7.0.10b)
+
+`cardano-cli transaction submit` decodes the transaction file before it
+connects and refuses a 63-byte vkey signature, so the seven such transactions
+of the corpus above never reached the node. `scripts/n2c_submit.py` (stdlib
+only) speaks the wire protocol itself: one N2C connection per transaction to a
+peerless, non-forging 11.2.4 node, handshake at `NodeToClientV_23`, then
+LocalTxSubmission `MsgSubmitTx` with the GenTx encoded as Haskell encodes it
+(`[0, [6, #6.24(tx)]]`; the file's docstring cites every layer). It records
+the node's answer, its trace lines, the mempool (`query tx-mempool`) and the
+tip after each step. Controls built in the same run (a valid transaction `V`,
+its flipped- and short-signature copies, `V` again) prove the frames reach
+the mempool when the GenTx decodes.
+
+1. `infra/devnet/devnet-run --purpose "…" --duration 20m -- infra/ledger-oracle/scripts/n2c_submit_devnet.sh`
+   on the devnet host.
+2. Copy `$DEVNET_LOG_DIR/<project>-n2c/` back (the script has already deleted
+   the databases and every key).
+3. `python -m vibe.tools.oracle.n2c_vectors --run <dir> --commit <shipped commit> --toolbox-id <pinned toolbox ID devnet-run printed>`
+   replays every step through the oracle (`n2c-gentx`, `apply_tx` on the
+   run's snapshot ticked to `S + 1`, `n2c-apply-tx-err` on the node's reject
+   reasons) and freezes `tests/conformance/vectors/ledger/n2c_submit.jsonl`,
+   `n2c_submit.meta.json` and `devnet-conway-n2c/` only if the node and the
+   oracle agree on every step. `--check` replays the fixture.
+
+Result of the 2026-12-22 run: for all nine 63-byte-signature frames the node
+closed the connection (`Net.Mux.Local.ExceptionExit`, `DecoderFailure
+(LocalTxSubmission …) … DeserialiseFailure … "PinnedSizedBytes 64: wrong
+length, expected 64 bytes but got 63"`), sent no `MsgRejectTx`, added nothing
+to the mempool and kept running; the oracle's `n2c-gentx` fails at the same
+place (offset + 2 for the `MsgSubmitTx` head). `V` got `MsgAcceptTx`; the
+flipped copy and `V` again got `MsgRejectTx` whose reason bytes equal the
+oracle's `err_cbor`. `tests/conformance/test_ledger_n2c_submit_vectors.py`
+checks all of it offline, and ties the bytes to Haskell: the client's own
+encoders (imported from `n2c_submit.py`) reproduce every frozen frame, the
+V23 `MsgProposeVersions`, and consensus' golden
+`CardanoNodeToClientVersion19/GenTx_Conway` byte for byte; the comparison
+gate (`n2c_vectors.agree`) passes every frozen step and flags each mutated one
+(an answer to a short signature, another codec offset, other reason bytes, a
+mempool change, an exited node).
+
 ## Python client
 
 `packages/vibe-tools/src/vibe/tools/oracle/ledger.py`
 (`SubprocessLedgerOracle`) starts `docker run -i … serve` and implements
 `LedgerOracle.decode`, `load_snapshot`, `tick`, `apply_tx` and `digests` from
-the oracle contract (`vibe.tools.oracle.types`). Override the image with
+the oracle contract (`vibe.tools.oracle.types`), plus `encode` and
+`update_cost_models`. It refuses an image that is not pinned and runs the
+checked ID (above); its `image_id` is what the vector generators record. Override the image with
 `VIBE_LEDGER_ORACLE_IMAGE`.
 
 ## Scope
 
-This image serves the decode endpoints of m7.0.8 and the `decode_primitive`
-and ledger-state endpoints of m7.0.10. `apply_block` (m7.0.11) and the extras
+This image serves the decode endpoints of m7.0.8, the `decode_primitive`
+and ledger-state endpoints of m7.0.10, and the N2C decode kinds and the
+encoders of m7.0.10b. `apply_block` (m7.0.11) and the extras
 of m7.0.10b (`gen-header`, storage-model traces, …) extend this same program;
 a consumer module may add an endpoint here in its own PR. Snapshots are the
 v1 in-memory format; LSM snapshots go through `snapshot-converter` first.

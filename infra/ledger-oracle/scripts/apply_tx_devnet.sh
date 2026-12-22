@@ -25,9 +25,15 @@ docker compose -f infra/devnet/docker-compose.yml build -q devnet-init
 
 out="$DEVNET_LOG_DIR/$PROJECT-applytx"
 mkdir -p "$out"
-# Keep what the offline replay needs (and the node log); the databases go,
-# on success or failure.
-trap 'rm -rf "$out/chain-db" "$out/obs-db" "$out/observer/db"' EXIT
+# Keep what the offline replay needs (and the node log); the databases and
+# the keys go, on success or failure (create-env keeps every key in a
+# subdirectory of env/; only its top-level genesis and configuration files stay).
+cleanup() {
+    rm -rf "$out/chain-db" "$out/obs-db" "$out/observer/db" "$out/bulk-creds.json"
+    [ -d "$out/env" ] && find "$out/env" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+    return 0
+}
+trap cleanup EXIT
 docker run --rm --name "$PROJECT-applytx" --network none \
     --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD/infra/ledger-oracle/scripts:/scripts:ro" -v "$out:/out" \

@@ -639,3 +639,68 @@ Each gap must be matched to Haskell behavior exactly.
 **Discovered during:** M7 rework, module 5.3 (versions and parameter names)
 
 ---
+
+
+## Deliberate deviations (vibe-node vs Haskell)
+
+The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). Iterative evaluation is recorded under [serialization](serialization.md#serialization-iterative-decoders-and-evaluators-where-haskell-recurses).
+
+## Plutus — the evaluator is Python (Elder's uplc fork), not compiled code
+
+**Spec reference:** Plutus Core specification (CEK machine); Haskell: plutus-core 1.71 `UntypedPlutusCore.Evaluation.Machine.Cek.Internal`, called through `evaluateScriptRestricting`.
+
+**Era:** Alonzo onwards
+
+**Spec says:** defines the CEK machine's results and costs, not its speed.
+
+**Haskell does:** runs a GHC-compiled CEK machine with native bignum and `ByteString` builtins.
+
+**Delta:** vibe-node evaluates scripts in Python. Under B5 the evaluator is Elder's uplc fork, fixed in the fork to match plutus 1.71 (the work of #181, #182 and #183 moves there). A native CEK (B6) is planned in the Backlog, in Rattle or Rust.
+
+**Implications:** results and budgets must be identical, checked against the plutus-conformance corpus. Speed is a validity question because the 11.2.4 mempool has wall-clock timeouts (see [mempool](mempool.md#mempool-python-validation-speed-under-haskells-wall-clock-mempool-timeouts)): the worst measured script took 2.6 to 3.4 times the 250 ms timing gate.
+
+**Status:** kept by decision (B5); native CEK in the Backlog (B6).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Plutus — integer builtins and budgets use CPython `int` with emulated truncation and saturation
+
+**Spec reference:** Plutus Core specification, built-in integer functions; Haskell: GHC `Integer` (GMP), `quot`/`rem` truncating and `div`/`mod` flooring; budgets in `CostingInteger` (`SatInt`, saturating `Int64`); `ExMemoryUsage` in machine words.
+
+**Era:** Alonzo onwards
+
+**Spec says:** integers are unbounded; budget arithmetic saturates.
+
+**Haskell does:** as the spec, on GMP and a saturating 64-bit type.
+
+**Delta:** Python `int` with explicit truncating `quot`/`rem` and explicit saturating budget arithmetic (modules 5.4 and 5.5a).
+
+**Implications:** exact if ported faithfully; the corpus budgets catch mistakes. CPython bigints are slower than GMP on huge operands, which adds to the timing-gate risk.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Plutus — crypto builtins go through Python bindings (python-secp256k1, pyblst), not cardano-crypto-class FFI
+
+**Spec reference:** Plutus Core specification, built-in functions `verifyEcdsaSecp256k1Signature`, `verifySchnorrSecp256k1Signature` and the BLS12-381 builtins; Haskell: `PlutusCore.Crypto.Secp256k1` and `PlutusCore.Crypto.BLS12_381.{G1,G2,Pairing}` through cardano-crypto-class FFI to libsecp256k1 v0.3.2 and blst (cardano-node pins v0.3.14 and v0.3.15).
+
+**Era:** Babbage onwards (secp256k1), Conway onwards (BLS12-381)
+
+**Spec says:** fixes the input sizes and the failure cases.
+
+**Haskell does:** checks sizes first (33-byte ECDSA key, 32-byte message, 64-byte signature, 32-byte x-only Schnorr key) and calls the C libraries.
+
+**Delta:** vibe-node calls the same C cores through Python bindings: python-secp256k1-cardano over a host libsecp256k1, and pyblst (a Rust binding to blst). Module 5.5b makes them direct dependencies, adds Haskell's size and encoding pre-checks and fails fast if a library is missing. B7 pins the binding and library versions.
+
+**Implications:** until 5.5b lands, 65-byte keys and a missing or different library can flip verdicts. After it, the remaining risk is a host library version that differs from the ones cardano-node pins; the Docker image pins them.
+
+**Status:** kept by decision (B7).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---

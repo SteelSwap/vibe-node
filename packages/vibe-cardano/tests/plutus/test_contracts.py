@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from vibe.cardano.ledger.core.plutus.cost_models import CostModel, CostModels, ExUnits
+from vibe.cardano.ledger.core.plutus.cost_models import CostModel, CostModels
 from vibe.cardano.ledger.core.plutus.evaluate import (
     Fails,
     NoCostModel,
@@ -27,6 +27,7 @@ from vibe.cardano.ledger.core.plutus.evaluate import (
     script_result_append,
     script_results_concat,
 )
+from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
 from vibe.cardano.ledger.core.plutus.language import (
     Language,
     Plutus,

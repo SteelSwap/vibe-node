@@ -1,6 +1,6 @@
 # Ledger — Critical Gap Analysis
 
-**104 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**105 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -1879,8 +1879,109 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## 105. Conway governance state: proposal order and proposal trees
+
+**Spec reference:** formal-ledger-specs, `Ledger.Conway.Specification.Gov` (`GovState`, `insertGovAction`, `addAction`; src/Ledger/Conway/Specification/Gov.lagda.md:56-57, 206-228)
+
+**Era:** conway
+
+**Spec says:** `GovState = List (GovActionID × GovActionState)`. `addAction` inserts each new proposal with `insertGovAction`, which keeps the list sorted by `govActionPriority` (stable within a priority), so the governance state is always in ratification order. A proposal's parent is checked separately against the enact state and the pending actions.
+
+**Haskell does:** `ConwayGovState` holds `Proposals` (Cardano.Ledger.Conway.Governance.Proposals:217-244): an insertion-ordered `OMap GovActionId (GovActionState era)` in **proposal order**, plus one proposal tree per purpose (`GovRelation PRoot` roots and `GovRelation PGraph` nodes). Priority order is applied only when the DRep pulser hands the actions to RATIFY (`reorderActions`, Internal.hs:549-550, a stable `sortOn actionPriority`). Only the roots and the ordered map are serialised; `mkProposals` rebuilds the trees on decode and fails if a proposal's parent is not in its tree (Proposals.hs:338-406).
+
+**Delta:** The spec stores proposals priority-sorted; Haskell stores them in proposal order and sorts at ratification. The two RATIFY inputs agree (both are a stable priority sort of proposal order), but the stored state, its serialisation and every query that lists proposals (`queryProposals`, `queryGovState`) are in proposal order. The proposal trees, and the `OMap` behaviour on a repeated id (kept first inside `ConwayGovState`, rejected by the standalone decoder), have no spec counterpart.
+
+**Implications:** We follow Haskell: `p_props` is an insertion-ordered mapping, `reorder_actions` is applied by the ratification input, and the trees are kept and rebuilt as Haskell does. Sorting the stored state as the spec does would change the ledger-state snapshot bytes and the local-state-query answers.
+
+**Our status:** Matches Haskell (m7.4.3, `vibe.cardano.ledger.eras.conway.governance.proposals`; ledger-api governance goldens round-trip byte for byte).
+
+**Discovered during:** M7.4.3 (VNODE-491)
+
+---
 
 ## Deliberate deviations (vibe-node vs Haskell)
+
+The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
+
+## Ledger — ledger state maps are Python containers and disk-backed maps, not persistent `Data.Map`s with structural sharing
+
+**Spec reference:** Shelley/Conway formal ledger specs (the ledger state as finite maps); Haskell: cardano-ledger `NewEpochState` with `Data.Map`/`Data.Set` (persistent, key-ordered), `VMap` for stake snapshots, `OMap` for proposals, `CompactForm` values and `decShareCBOR` interning across the mark, set and go snapshots.
+
+**Era:** all
+
+**Spec says:** finite maps, without a representation.
+
+**Haskell does:** keeps the whole `NewEpochState` in RAM in persistent, key-ordered structures, shared between the *k* states the LedgerDB holds.
+
+**Delta:** the state contracts (`vibe.cardano.ledger.core.state`) expose `Mapping` and `AbstractSet` interfaces. Per the 2026-12-22 decisions: the UTxO is not in NES at all (A2; it lives in the LedgerDB tables, see [storage](storage.md#storage-ledgerdb-utxo-tables-on-a-memory-mapped-arrow-file-instead-of-v2inmemorys-in-ram-datamap)); the big maps (accounts, instant stake, DReps) are disk-backed and loaded at epoch boundaries (A3, VNODE-18); small maps may be HAMTs or plain containers. The NES shape and its CBOR stay Haskell's.
+
+**Implications:** any iteration or encoding must follow Haskell's key order, never Python insertion order, or the CBOR, the pulser chunking and the reward results differ. The *k*-state memory must stay within the C2 memory gate.
+
+**Status:** kept by decision (A2, A3). Previously undocumented.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Ledger — the STS framework is Python callables over a rule handle, not a free monad
+
+**Spec reference:** the formal specs' state transition systems; Haskell: small-steps `Control.State.Transition.Extended` (the `Rule` free monad run by `applyRuleInternal`, `Embed`, `ValidationPolicy`, `AssertionPolicy`).
+
+**Era:** all
+
+**Spec says:** each rule is a relation with predicates and sub-rule calls.
+
+**Haskell does:** interprets rules written in a free monad, collecting failures and events in a fixed order.
+
+**Delta:** `vibe.cardano.ledger.small_steps` (module 4.1) runs rules as Python functions over a `Rule` handle, keeping Haskell's failure and event order.
+
+**Implications:** none if each rule is ported faithfully; the risk is in the individual rules, not in the framework.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Ledger — fixed-width integers, `Rational` and `FixedPoint` are Python `int` and `Fraction`
+
+**Spec reference:** the formal specs use unbounded naturals and rationals; Haskell: `Word8` to `Word64`, `Int64`, `CompactForm Coin`, `Rational`, `FixedPoint = Data.Fixed E34`, `Cardano.Ledger.NonIntegral`.
+
+**Era:** all
+
+**Spec says:** unbounded arithmetic.
+
+**Haskell does:** uses fixed-width types; some overflows are checked, some wrap silently (for example `fromIntegral` narrowing).
+
+**Delta:** vibe-node uses unbounded `int` with range checks where Haskell checks (`ledger/core/base_types.py`), `fractions.Fraction` for `Rational`, and an `int` scaled by 10^34 for `FixedPoint` (`ledger/non_integral.py`, verified against the non-integral golden tests).
+
+**Implications:** results are exact except where Haskell wraps silently. Those sites need explicit emulation, and an inventory of them does not exist yet.
+
+**Status:** kept by decision; the wrap-site inventory is open.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Ledger — eager evaluation where Haskell relies on lazy fields
+
+**Spec reference:** none. Haskell: lazy `NewEpochState` fields such as `PotentialPParamsUpdate` (forced by `solidifyNextEpochPParams`) and `ssStakeMarkPoolDistr`, plus the reward and DRep pulsers.
+
+**Era:** Shelley onwards
+
+**Spec says:** nothing about evaluation order.
+
+**Haskell does:** leaves some values unevaluated until they are needed, and spreads reward and DRep work over the epoch.
+
+**Delta:** vibe-node computes these values when they are needed or solidified (`ledger/core/state/governance.py`, `snapshots.py`). The pulsers are explicit, chunked state machines (modules 4.15 and 4.16; C5 approved chunked pulsing).
+
+**Implications:** the values are the same. The risk is eager code forcing something Haskell never forces (a crash on a value Haskell leaves unevaluated) or CPU spikes at the epoch boundary.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
 
 ## Ledger state — the large account maps live in SQLite, not in in-memory `Data.Map`s
 

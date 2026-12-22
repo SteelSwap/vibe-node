@@ -1,0 +1,142 @@
+{
+ "benchmark": "component_baseline",
+ "machine": {
+  "python": "3.14.9",
+  "implementation": "CPython"
+ },
+ "source": "legacy (pre-rework) components built from a preview Haskell node db",
+ "note": "local baseline; Haskell RSS comparison is for the preview soak",
+ "untraced": {
+  "rss_bytes": 1707114496,
+  "rss_growth_bytes": 1597865984,
+  "traced_bytes": 0,
+  "by_owner": {
+   "ImmutableDB index": {
+    "bytes": 954305883,
+    "objects": 17794849
+   },
+   "VolatileDB": {
+    "bytes": 5347725,
+    "objects": 15136
+   },
+   "LedgerDB (UTxO tables)": {
+    "bytes": 434886183,
+    "objects": 5623330
+   },
+   "Ledger state (accounts, pools, DReps)": {
+    "bytes": 5224384,
+    "objects": 63075
+   }
+  },
+  "by_allocation_site": {},
+  "native": {
+   "pyarrow memory pool": 513795648
+  },
+  "steps": {
+   "ImmutableDB index": {
+    "rss_delta_bytes": 985219072,
+    "traced_delta_bytes": 0,
+    "native_delta_bytes": 0,
+    "seconds": 18.15
+   },
+   "VolatileDB": {
+    "rss_delta_bytes": 7618560,
+    "traced_delta_bytes": 0,
+    "native_delta_bytes": 0,
+    "seconds": 1.05
+   },
+   "LedgerDB (UTxO tables)": {
+    "rss_delta_bytes": 1722449920,
+    "traced_delta_bytes": 0,
+    "native_delta_bytes": 513795648,
+    "seconds": 16.45
+   },
+   "Ledger state (accounts, pools, DReps)": {
+    "rss_delta_bytes": -170754048,
+    "traced_delta_bytes": 0,
+    "native_delta_bytes": 0,
+    "seconds": 1.21
+   }
+  },
+  "owned_plus_native_bytes": 1913559823,
+  "attribution_vs_rss_growth": 1.198,
+  "counts": {
+   "immutable_blocks": 3558963,
+   "volatile_blocks": 2160,
+   "utxo_entries": 2811789,
+   "accounts": 33954,
+   "pools": 520
+  },
+  "trace": false,
+  "loadavg_1m": 65.9
+ },
+ "traced": {
+  "rss_bytes": 1249574912,
+  "rss_growth_bytes": 1140801536,
+  "traced_bytes": 3307555224,
+  "by_owner": {
+   "ImmutableDB index": {
+    "bytes": 954305883,
+    "objects": 17794849
+   },
+   "VolatileDB": {
+    "bytes": 5347725,
+    "objects": 15136
+   },
+   "LedgerDB (UTxO tables)": {
+    "bytes": 434886183,
+    "objects": 5623330
+   },
+   "Ledger state (accounts, pools, DReps)": {
+    "bytes": 5224384,
+    "objects": 63075
+   }
+  },
+  "by_allocation_site": {
+   "other": 3049239562,
+   "LedgerDB (UTxO tables)": 257742613,
+   "VolatileDB": 572168,
+   "ImmutableDB index": 3707
+  },
+  "native": {
+   "pyarrow memory pool": 513795648
+  },
+  "steps": {
+   "ImmutableDB index": {
+    "rss_delta_bytes": 1870823424,
+    "traced_delta_bytes": 996322033,
+    "native_delta_bytes": 0,
+    "seconds": 56.91
+   },
+   "VolatileDB": {
+    "rss_delta_bytes": -548028416,
+    "traced_delta_bytes": 5380636,
+    "native_delta_bytes": 0,
+    "seconds": 3.33
+   },
+   "LedgerDB (UTxO tables)": {
+    "rss_delta_bytes": 1305821184,
+    "traced_delta_bytes": 446133458,
+    "native_delta_bytes": 513795648,
+    "seconds": 244.68
+   },
+   "Ledger state (accounts, pools, DReps)": {
+    "rss_delta_bytes": -473251840,
+    "traced_delta_bytes": 33339159,
+    "native_delta_bytes": 0,
+    "seconds": 23.49
+   }
+  },
+  "owned_plus_native_bytes": 1913559823,
+  "attribution_vs_rss_growth": 1.677,
+  "counts": {
+   "immutable_blocks": 3558963,
+   "volatile_blocks": 2160,
+   "utxo_entries": 2811789,
+   "accounts": 33954,
+   "pools": 520
+  },
+  "trace": true,
+  "loadavg_1m": 23.8
+ }
+}
