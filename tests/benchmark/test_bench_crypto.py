@@ -15,11 +15,14 @@ import hashlib
 import os
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-    Ed25519PrivateKey,
-    Ed25519PublicKey,
-)
 
+from vibe.cardano.crypto.dsign import (
+    SignKeyDSIGN,
+    ed25519_derive_vk,
+    ed25519_sign,
+    ed25519_verify,
+    gen_key_dsign,
+)
 from vibe.cardano.crypto.kes import (
     CARDANO_KES_DEPTH,
     KesSecretKey,
@@ -31,7 +34,6 @@ from vibe.cardano.crypto.kes import (
     kes_verify,
 )
 from vibe.cardano.crypto.vrf import (
-    HAS_VRF_NATIVE,
     vrf_keypair,
     vrf_proof_to_hash,
     vrf_prove,
@@ -44,18 +46,14 @@ from vibe.cardano.crypto.vrf import (
 
 
 @pytest.fixture(scope="session")
-def ed25519_keypair() -> tuple[Ed25519PrivateKey, bytes, bytes]:
+def ed25519_keypair() -> tuple[SignKeyDSIGN, bytes, bytes]:
     """Generate an Ed25519 keypair for benchmarking.
 
-    Returns (private_key, public_key_bytes, signature).
+    Returns (sign_key, verification_key, signature).
     """
-    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-
-    sk = Ed25519PrivateKey.generate()
-    vk_bytes = sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    sk = gen_key_dsign(os.urandom(32))
     msg = b"benchmark message for ed25519 signature verification"
-    sig = sk.sign(msg)
-    return sk, vk_bytes, sig
+    return sk, ed25519_derive_vk(sk), ed25519_sign(sk, msg)
 
 
 @pytest.fixture(scope="session")
@@ -134,29 +132,26 @@ class TestBlake2bHashing:
 
 
 class TestEd25519:
-    """Benchmark Ed25519 operations using the cryptography library.
+    """Benchmark Ed25519 operations (libsodium, through ``vibe.cardano.crypto.dsign``).
 
     Ed25519 is the base signature scheme for KES leaf nodes,
     operational certificates, and cold key delegation.
     """
 
     def test_ed25519_sign(self, benchmark) -> None:
-        sk = Ed25519PrivateKey.generate()
+        sk = gen_key_dsign(os.urandom(32))
         msg = b"benchmark ed25519 sign"
-        benchmark.pedantic(sk.sign, args=(msg,), rounds=100)
+        benchmark.pedantic(ed25519_sign, args=(sk, msg), rounds=100)
 
     def test_ed25519_verify(self, benchmark, ed25519_keypair) -> None:
         sk, vk_bytes, sig = ed25519_keypair
         msg = b"benchmark message for ed25519 signature verification"
-        vk = Ed25519PublicKey.from_public_bytes(vk_bytes)
-
-        def verify():
-            vk.verify(sig, msg)
-
-        benchmark.pedantic(verify, rounds=100)
+        result = benchmark.pedantic(ed25519_verify, args=(vk_bytes, msg, sig), rounds=100)
+        assert result
 
     def test_ed25519_keygen(self, benchmark) -> None:
-        benchmark.pedantic(Ed25519PrivateKey.generate, rounds=100)
+        seed = os.urandom(32)
+        benchmark.pedantic(gen_key_dsign, args=(seed,), rounds=100)
 
 
 # ---------------------------------------------------------------------------
@@ -230,15 +225,12 @@ class TestKES:
 class TestVRF:
     """Benchmark VRF operations (requires native extension).
 
-    VRF is used for slot leader election. If the native pybind11 extension
-    is not built, these tests are skipped.
+    VRF is used for slot leader election (libsodium's ietfdraft03 VRF).
     """
 
     @pytest.fixture(scope="class")
     def vrf_keys(self):
         """Generate VRF keypair for benchmarking."""
-        if not HAS_VRF_NATIVE:
-            pytest.skip("VRF native extension not available")
         # vrf_keypair() returns (pk, sk) — swap to (sk, pk)
         pk, sk = vrf_keypair()
         return sk, pk
@@ -267,6 +259,4 @@ class TestVRF:
         benchmark.pedantic(vrf_proof_to_hash, args=(proof,), rounds=100)
 
     def test_vrf_keypair(self, benchmark) -> None:
-        if not HAS_VRF_NATIVE:
-            pytest.skip("VRF native extension not available")
         benchmark.pedantic(vrf_keypair, rounds=100)
