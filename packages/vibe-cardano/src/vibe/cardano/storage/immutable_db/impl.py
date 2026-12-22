@@ -122,8 +122,14 @@ class ImmutableDBImpl[Blk]:
     def stream(
         self, component: BlockComponentSpec, start: StreamFrom, end: StreamTo
     ) -> Iterator[Any] | MissingBlock:
-        """Haskell: ``streamImpl`` (Impl/Iterator.hs:119-267)."""
-        raise NotImplementedError("M7.2.4 implements stream (streamImpl)")
+        """``iterator.stream_impl`` over the DB's environment.
+
+        Haskell: ``streamImpl`` (Impl/Iterator.hs:119-267).
+        """
+        raise NotImplementedError(
+            "M7.2.4 provides iterator.stream_impl (streamImpl); it is wired here "
+            "with the DB environment that open_db (M7.2.2) builds"
+        )
 
     def get_block_at_or_after_point(self, point: RealPoint) -> RealPoint | SeekBlockError:
         """Haskell: ``getBlockAtOrAfterPointImpl`` (Impl/Iterator.hs:805-818)."""

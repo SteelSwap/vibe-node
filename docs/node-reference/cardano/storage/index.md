@@ -55,7 +55,9 @@ The codecs live in `vibe.cardano.storage.immutable_db`, one module per Haskell m
 | `secondary` | `Impl.Index.Secondary` | `.secondary` entry codec, `readEntries`, `readAllEntries`, `appendEntry`, `truncateToEntry` |
 | `index` | `Impl.Index` | The `Index` record and `fileBackedIndex` (the cached index is M7.2.3) |
 | `types`, `util` | `Impl.Types`, `Impl.Util` | `BlockOrEBB`, `ValidationPolicy`, `ChunkFileError`; file names `NNNNN.chunk/.primary/.secondary` |
-| `state`, `impl` | `Impl.State`, `Impl` | `OpenState`, `ImmutableDbArgs`; the DB operations arrive in M7.2.2 (open, tip, close), M7.2.3 (append, reads) and M7.2.4 (streams) |
+| `state`, `impl` | `Impl.State`, `Impl` | `OpenState`, `ImmutableDbArgs`; the DB operations arrive in M7.2.2 (open, tip, close) and M7.2.3 (append, reads) |
+| `iterator` | `Impl.Iterator` | `streamImpl`, `getSlotInfo`, `extractBlockComponent`: streaming one chunk at a time (below) |
+| `stream` | `ImmutableDB.Stream` | `StreamAPI`, `streamAPI`, `streamAll`: the LedgerDB replay's view of the DB |
 
 Every file operation goes through the `HasFS` record. `vibe.cardano.storage.fs.io` is the real
 file system (`System.FS.IO.ioHasFS`): raw file descriptors, no user-space buffering and no
@@ -136,6 +138,84 @@ cardano-node release builds, and on in the tests, as in the ouroboros-consensus 
 With them off, an oversized `.primary` file in a chunk that validation skips gives the same
 out-of-range relative slots Haskell gives, instead of an error.
 
+### Streaming
+
+`ImmutableDB.stream(component, start, end)` opens an iterator over a range of blocks
+(`iterator.stream_impl`). `ImmutableDBImpl.stream` calls it once `open_db` (M7.2.2) provides the
+DB environment, and M7.2.2 owns that one-line hookup; until then the tests stream through a
+test-only environment built from the files. The API helpers build on it: `stream_after_point` (exclusive start, to the current tip),
+`stream_after_known_point` (raises `MissingBlockError` instead of returning the missing block),
+`stream_all` (from genesis), `iterator_to_list` and `traverse_iterator`. `stream.StreamAPI` is the
+narrow view the LedgerDB replays through after its snapshot.
+
+The bounds are `StreamFromInclusive(RealPoint)`, `StreamFromExclusive(Point or ORIGIN)` and
+`StreamToInclusive(RealPoint)`. Opening a stream checks, in Haskell's order:
+
+1. `valid_bounds`: the start is not after the end by slot, and an exclusive start is not the end
+   block itself (an EBB and the regular block after it share a slot, so equal slots are allowed);
+   otherwise `InvalidIteratorRangeError` is raised.
+2. The end bound, then the start bound, are looked up (`get_slot_info`): a slot after the tip is
+   `NewerThanTip`; a slot with nothing in it is `EmptySlot`; a filled slot with other hashes is
+   `WrongHash` (the EBB's hash first). A missing block is returned, not raised, and the DB stays
+   open.
+3. A start after the end in the DB (the regular block of a slot to the EBB of that slot, which
+   only the hashes tell apart) also raises `InvalidIteratorRangeError`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open: stream() loads the start chunk's entries<br/>(from the start entry to the end hash)
+    Open --> Open: next() reads entries[pos] with pread,<br/>pos + 1 within the chunk
+    Open --> Open: chunk used up, end chunk not reached:<br/>close its handle, skip empty chunks,<br/>load the next chunk's entries
+    Open --> Exhausted: chunk used up in the end chunk
+    Open --> Exhausted: close()
+    Exhausted --> Exhausted: next() = IteratorExhausted,<br/>has_next() = None
+```
+
+An iterator holds one open chunk file and the secondary entries of that chunk that are still to
+be streamed, never more (`IteratorState`, Haskell's `itsChunkEntries`). Index-only components
+(hash, slot, EBB flag, sizes) need no I/O; `GET_RAW_BLOCK` reads the block with one `pread` at its
+offset and checks the entry's CRC-32 (`ChecksumMismatchError`), and `GET_RAW_HEADER` reads the
+header slice (no CRC: it is only part of the block). The last block of the chunk being written
+takes its size from the open state's chunk offset, not from the file, so an append racing with the
+iterator cannot change it. Memory is one chunk's entries plus the block being read, however long
+the stream.
+
+The API is synchronous and thread-safe. The iterator state is an immutable record swapped as a
+whole, so `has_next()` reads it without a lock, as Haskell reads its `TVar` in `STM`; `next()` and
+`close()` take the iterator's lock, so concurrent `next()` calls hand out each block once. The
+caller owns the iterator: `close()` (or leaving a `with` block) releases the chunk handle, and so
+does exhaustion; an iterator dropped without being closed releases it when garbage-collected, as
+Haskell's `ResourceRegistry` would. `next()` on a closed DB raises `ClosedDBError`; an
+`UnexpectedFailure` while reading (a CRC mismatch, a decode error, bytes after the decoded item, or
+a file system error wrapped as `FileSystemError`) closes the DB, as `withOpenState` does.
+
+Until serialization module 1.7 lands, decoding goes through one marked adapter in `iterator`:
+`GET_BLOCK` checks the `[tag, block]` disk envelope and returns a `CardanoBlock` whose `block` is
+the era block's bytes, `GET_HEADER` decodes Shelley-to-Conway headers with the legacy header
+decoder, and `GET_NESTED_CTXT` returns the two prefix bytes and the block size
+(`DiskNestedCtxt`) that `reconstructNestedCtxt` takes.
+
+**How streaming is verified.** Over the Haskell-written fixture chunks (432 Alonzo blocks in
+chunks 0-1 from genesis, 460 Conway blocks in chunks 30380-30382), every streamed block is the
+exact chunk-file slice its secondary entry points at, with that entry's hash and slot, and its
+header's Blake2b-256, block number and slot agree, block numbers rising by one. Bounds across
+chunk boundaries, every missing-block case, invalid ranges, `has_next`, closing, a corrupted
+block's CRC failure, a malformed header, trailing header bytes, a truncated chunk file and
+concurrent `next()` calls are checked on the same files. A port of the
+`Stream`, `StreamAll`, `IteratorNext`, `IteratorHasNext` and `IteratorClose` commands of
+`Test.Ouroboros.Storage.ImmutableDB.StateMachine` runs against a port of its model on generated
+chains written in Haskell's layout (EBB and regular block in one slot, empty slots, empty chunks),
+and checks that every open iterator holds exactly one file handle. `tracemalloc` shows the peak
+while streaming 60 chunks (14.5 MB) stays below one chunk file (97 KB against 241 KB), and so it
+does on the fixtures (185 KB against 219 KB for chunks 0-1, whose 216 small blocks a chunk make the
+decoded index entries the largest part; 146 KB against 647 KB for chunks 30380-30382). An
+iterator that read whole chunk files would fail these bounds. The row-for-row comparison with
+`db-analyser --show-slot-block-no` (cardano-node 11.2.4) is a helper
+(`tests/storage/immutable_db/db_analyser.py`) with a test that stays skipped, and fails under
+`--require-oracles`, until a trace recorded by the oracle image is supplied.
+
+### Module reference
+
 ::: vibe.cardano.storage.immutable_db.chunks
     options:
       show_source: false
@@ -172,6 +252,16 @@ out-of-range relative slots Haskell gives, instead of an error.
       members_order: source
 
 ::: vibe.cardano.storage.immutable_db.impl
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.iterator
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.stream
     options:
       show_source: false
       members_order: source
