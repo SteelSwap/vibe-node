@@ -1,0 +1,5 @@
+module = "m7.8.0b"
+vnode = "VNODE-475"
+pr = 170
+state = "merged"
+summary = "Contracts for mempool, forge and kernel: Mempool, MempoolSnapshot, MempoolTimeoutConfig (POM defaults 1/1.5/5 s), LedgerSupportsMempool, TxLimits, BlockForging, ForgeBlockArgs, BlockContext, NodeKernel/NodeKernelArgs records and the resource registry, copied field by field from the 11.2.4 Haskell sources, without their Leios/Peras members (NEW); FakeMempool; mempool, forge and node package __init__s slimmed."

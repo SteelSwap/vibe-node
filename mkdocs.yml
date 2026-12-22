@@ -99,6 +99,7 @@ nav:
     - Package Structure: development/package-structure.md
     - Test Strategy: development/test-strategy.md
     - Test Matrix: development/test-matrix.md
+    - "Memory Measurement": development/preview-sync-benchmark.md
     - Node Subsystems:
       - Overview: development/subsystems/index.md
       - Networking: development/subsystems/networking.md

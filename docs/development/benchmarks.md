@@ -107,6 +107,14 @@ sub-microsecond.
 counts. The primary bottleneck is KES signing (~62us, 60% of empty forge time).
 CBOR encoding scales linearly with tx count but adds only ~1us per transaction.
 
+## Node Memory (criterion 6)
+
+These are micro-benchmarks of code paths. Node memory is not measured here:
+the whole-node comparison with the Haskell node (current RSS, cgroup memory
+and `docker stats` of the real node processes, sampled every 10 s over long
+soaks) uses the external sampler `vibe.tools.oracle.memsampler`. See
+[Memory Measurement](preview-sync-benchmark.md).
+
 ## Bottleneck Analysis
 
 ### Critical Path: Block Receipt to Validated

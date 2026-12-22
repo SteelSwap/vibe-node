@@ -86,23 +86,9 @@ M7 runs in parallel sessions, one per system or lane, and each module is verifie
 | Lookup latency | 0.70 us/op |
 | Parse throughput | 15,208 blocks/s |
 
-### Preview Full Sync Benchmark
+### Memory measurement (criterion 6)
 
-Infrastructure for benchmarking full preview testnet sync against the Haskell cardano-node. See [benchmark methodology](docs/development/preview-sync-benchmark.md) for details.
-
-```bash
-# Sync vibe-node against preview testnet with metrics capture
-./scripts/run-sync-benchmark.sh --interval 30
-
-# Sync Haskell node for comparison
-./scripts/run-haskell-sync-benchmark.sh --interval 30
-
-# Analyze and compare results
-python scripts/analyze-sync-results.py \
-    --vibe infra/preview-sync/results/vibe-node-metrics.json \
-    --haskell infra/preview-sync/results/haskell-node-metrics.json \
-    --output benchmarks/preview-sync/
-```
+`vibe.tools.oracle.memsampler` samples the current RSS, the cgroup memory and `docker stats` of the real node processes (the python process for vibe-node, never a `uv` wrapper; `cardano-node` for Haskell) every 10 s, on the devnet and on the preview deployment, and summarises mean/p50/p95/max per node. Methodology and results: [Memory Measurement](docs/development/preview-sync-benchmark.md).
 
 ## Quick Start
 
