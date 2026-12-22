@@ -795,6 +795,9 @@ class PParamsUpdate:
         key that is not a Conway update tag fails (``invalidField``), each
         value is that parameter's ``decCBOR``. No key is required, so ``{}``
         decodes to the empty update (which ``ppuWellFormed`` then rejects).
+        From version 12 Haskell switches to ``decodeSparseKeyed``
+        (Decoding/Decoder.hs:1219-1278), which accepts and rejects the same
+        inputs; Conway decodes at 9-11 only (``ProtVerHigh ConwayEra = 11``).
         """
         n = r.decode_map_len_or_indef()
         seen: set[int] = set()

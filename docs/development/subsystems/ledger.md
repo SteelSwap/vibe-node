@@ -84,7 +84,10 @@ The module also carries the `THKD` parameter groups (`PPGroups`, `DRepGroup`,
 `conwayApplyPPUpdates` and `ppuWellFormed` (non-zero sizes and deposits; `coinsPerUTxOByte`
 only outside the PV 9 bootstrap phase; non-empty; `nOpt /= 0` from PV 11). `ExUnits`,
 `OrdExUnits` and `Prices` live in `core.plutus.ex_units`, and `EpochInterval` in
-`core.base_types`. The decoded `queryCurrentPParams`/`queryFuturePParams` goldens re-encode
+`core.base_types`. Below protocol version 12, `ExUnits` and `Prices` decode with the `RecD`
+coder, which checks the list length before reading the fields, so an indefinite-length
+encoding is rejected (the 11.2.4 ledger oracle agrees); records decoded with
+`decodeRecordNamed`, such as the voting thresholds, accept it. The decoded `queryCurrentPParams`/`queryFuturePParams` goldens re-encode
 byte for byte at PV 9-11, and their JSON matches Haskell's golden text exactly.
 
 ```mermaid

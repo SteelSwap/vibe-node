@@ -63,17 +63,38 @@ def _full(data: bytes, version: int, decode: Callable[[_Reader], Any]) -> Any:
     return out
 
 
-def _decode_record(r: _Reader, name: str, arity: int, body: Callable[[], Any]) -> Any:
-    """``decodeRecordNamed name (const arity)``: definite length ``arity`` or indefinite + break.
+#: ``natVersion @12``: from here ``ExUnits``/``Prices`` decode with
+#: ``decodeRecordNamed``; below it with the ``RecD`` coder (ExUnits.hs:208-243).
+_RECORD_NAMED_VERSION = 12
 
-    Both ``decode (RecD … <! … <! …)`` (pre-v12) and ``decodeRecordNamed`` (v12)
-    reduce to this (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:482;
-    Decoding/Decoder.hs:644-698).
+
+def _decode_record(r: _Reader, name: str, arity: int, body: Callable[[], Any]) -> Any:
+    """The version-gated record decoder of ``ExUnits`` and ``Prices``.
+
+    From version 12, ``decodeRecordNamed name (const arity)``: a definite
+    length ``arity``, or an indefinite list closed by a break after the fields
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:644-698).
+
+    Below version 12, ``decode (RecD c <! … <! …)``. ``decodeCount (RecD cn) n
+    = decodeRecordNamed "RecD" (const n) (pure (n, cn))``
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:482)
+    runs the list-length check around ``pure``, *before* the fields are read:
+    a definite length must equal ``arity``, and an indefinite list must be
+    followed at once by a break ("Excess terms in array"). So a non-empty
+    record in indefinite-length encoding is rejected. The 11.2.4 ledger oracle
+    agrees: a Conway tx whose ``ParameterChange`` carries an indefinite-length
+    ``maxTxExUnits`` or ``executionUnitPrices`` fails at protocol versions 9
+    and 11 with ``"An error occured while decoding RecD. Error: Excess terms
+    in array"``.
     """
+    if r.version >= _RECORD_NAMED_VERSION:
+        n = r.decode_list_len_or_indef()
+        out = body()
+        r.end_list_like(name, n, arity)
+        return out
     n = r.decode_list_len_or_indef()
-    out = body()
-    r.end_list_like(name, n, arity)
-    return out
+    r.end_list_like("RecD", n, arity)
+    return body()
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,19 +148,22 @@ class ExUnits:
     def from_json(cls, v: object) -> Self:
         """``parseJSON`` (ExUnits.hs:120-130): ``memory``/``exUnitsMem``, ``steps``/``exUnitsSteps``.
 
-        Each is a ``Natural`` that must also fit in a ``Word64``.
+        Each is ``checkWord64Bounds =<< (o .: primary <|> o .: alt)``: the
+        ``Natural`` parse picks the key, and the ``Word64`` bound is checked
+        after the alternative, so an out-of-bounds ``memory`` fails even when
+        ``exUnitsMem`` is present and valid.
         """
         a = _aeson()
         o = a.with_object("exUnits", v)
 
         def field(primary: str, alt: str) -> int:
-            def parse(key: str) -> int:
-                n = a.parse_natural(a.required(o, key))
-                if n > _WORD64_MAX:
-                    raise a.JsonParseError(f"Unit out of bounds for Word64: {n}")
-                return n
-
-            return a.alternative(lambda: parse(primary), lambda: parse(alt))
+            n = a.alternative(
+                lambda: a.parse_natural(a.required(o, primary)),
+                lambda: a.parse_natural(a.required(o, alt)),
+            )
+            if n > _WORD64_MAX:
+                raise a.JsonParseError(f"Unit out of bounds for Word64: {n}")
+            return n
 
         return cls(field("memory", "exUnitsMem"), field("steps", "exUnitsSteps"))
 

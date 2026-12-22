@@ -30,13 +30,24 @@ from typing import Any
 import pytest
 
 from vibe.cardano.ledger.core import _aeson
-from vibe.cardano.ledger.core._cbor import CborDecodeError, Reader, enc_list_len
+from vibe.cardano.ledger.core._cbor import (
+    CborDecodeError,
+    Reader,
+    enc_list_len,
+    enc_map_len,
+    enc_uint,
+)
 from vibe.cardano.ledger.core.base_types import EpochInterval, ProtVer, UnitInterval
 from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
+from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
 from vibe.cardano.ledger.eras.conway.pparams import (
     ERA_PPARAMS,
+    PP_GROUPS,
     ConwayPParams,
+    DRepGroup,
     PParamsUpdate,
+    PPGroups,
+    StakePoolGroup,
     pp_u_well_formed,
 )
 
@@ -170,6 +181,45 @@ def test_ppu_decode_rejects_duplicate_and_invalid_keys(hex_bytes: str):
         PParamsUpdate.from_cbor(bytes.fromhex(hex_bytes), 11)
 
 
+#: Frozen 11.2.4 ledger-oracle verdicts (infra/ledger-oracle, ``decode`` kind
+#: ``tx``, era ``conway``) on the golden ``tx.cbor`` with one field of its
+#: ``ParameterChange`` PPU re-encoded as an indefinite-length array. Below
+#: version 12 ``ExUnits`` and ``Prices`` decode with the ``RecD`` coder, whose
+#: length check runs before the fields (Coders.hs:482, ExUnits.hs:208-243);
+#: ``DRepVotingThresholds`` uses ``decodeRecordNamed`` (PParams.hs:519-533).
+_RECD_EXCESS = "An error occured while decoding RecD.\nError: Excess terms in array"
+_INDEF_FIELD_ORACLE = {
+    # tag: (Haskell accepts at PV 9 and 11, oracle DeserialiseFailure text)
+    19: (False, _RECD_EXCESS),  # executionUnitPrices: Prices
+    20: (False, _RECD_EXCESS),  # maxTxExecutionUnits: ExUnits
+    26: (True, ""),  # dRepVotingThresholds
+}
+
+
+@pytest.mark.parametrize("tag", sorted(_INDEF_FIELD_ORACLE))
+def test_ppu_indefinite_record_fields_match_oracle(tag: int):
+    data = _require(CONWAY_GOLDEN / "tx.cbor")
+    start, end = _tx_parameter_change_ppu(data)
+    ppu = PParamsUpdate.from_cbor(data[start:end], 9)
+    entries = []
+    for p in ERA_PPARAMS:
+        if p.tag is None:
+            continue
+        enc = p.codec.enc(getattr(ppu, p.attr))
+        if p.tag == tag:
+            assert enc[0] in (0x82, 0x8A)  # a definite 2- or 10-element array
+            enc = b"\x9f" + enc[1:] + b"\xff"
+        entries.append(enc_uint(p.tag) + enc)
+    mutated = enc_map_len(len(entries)) + b"".join(entries)
+    accepts, _error = _INDEF_FIELD_ORACLE[tag]
+    for v in CONWAY_VERSIONS:
+        if accepts:
+            assert PParamsUpdate.from_cbor(mutated, v) == ppu
+        else:
+            with pytest.raises(CborDecodeError):
+                PParamsUpdate.from_cbor(mutated, v)
+
+
 # -- JSON ---------------------------------------------------------------------
 
 
@@ -220,6 +270,20 @@ def test_unit_interval_json_rejections(text: str):
         UnitInterval.from_json(_aeson.loads(text))
 
 
+def test_ex_units_json_word64_bound_checked_after_alternative():
+    """``checkWord64Bounds =<< (o .: "memory" <|> o .: "exUnitsMem")`` (ExUnits.hs:120-130).
+
+    ``memory`` parses as a ``Natural``, so the alternative stops there and the
+    ``Word64`` bound then fails; ``exUnitsMem`` is never consulted.
+    """
+    text = '{"memory": 18446744073709551616, "exUnitsMem": 1, "steps": 2}'
+    with pytest.raises(_aeson.JsonParseError, match="Unit out of bounds for Word64"):
+        ExUnits.from_json(_aeson.loads(text))
+    # A ``memory`` that is not a ``Natural`` falls through to ``exUnitsMem``.
+    ok = ExUnits.from_json(_aeson.loads('{"memory": -1, "exUnitsMem": 1, "exUnitsSteps": 2}'))
+    assert ok == ExUnits(1, 2)
+
+
 # -- ppuWellFormed --------------------------------------------------------------
 
 _PV10 = ProtVer(10, 0)
@@ -245,6 +309,34 @@ def test_ppu_well_formed_malformed_proposals(case: str):
     ppu = PParamsUpdate(**_MALFORMED[case])
     for major in CONWAY_VERSIONS:
         assert not pp_u_well_formed(ProtVer(major, 0), ppu)
+
+
+def test_pp_groups_match_haskell_record():
+    """Field order and ``THKD ('PPGroups d s)`` group of every field, read from the Haskell record.
+
+    ``data ConwayPParams f era`` (vendor PParams.hs:644-711); ``modifiedPPGroups``
+    (PParams.hs:174-182, 1234-1257) collects these groups, which pick the DRep
+    and SPO thresholds a ``ParameterChange`` is ratified against.
+    """
+    src = _require(
+        REPO / "vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/PParams.hs"
+    ).decode()
+    record = src[src.index("data ConwayPParams f era") : src.index("deriving (Generic)")]
+    fields_re = re.compile(
+        r"(cpp\w+)\s*::\s*!\((?:THKD \('PPGroups '(\w+) '(\w+)\)|HKDNoUpdate) f"
+    )
+    haskell = [
+        (re.sub(r"[A-Z]", lambda m: "_" + m.group().lower(), name), d, s)
+        for name, d, s in fields_re.findall(record)
+    ]
+    assert [a for a, _, _ in haskell] == [f.attr for f in ERA_PPARAMS]
+    assert [a for a, _, _ in haskell] == list(ConwayPParams.__dataclass_fields__)
+    for attr, d, s in haskell:
+        group = PP_GROUPS.get(attr)
+        if d:
+            assert group == PPGroups(DRepGroup[d], StakePoolGroup[s]), attr
+        else:  # cppProtocolVersion: HKDNoUpdate, no group
+            assert group is None, attr
 
 
 def test_ppu_well_formed_version_gates():
