@@ -4,8 +4,9 @@ Contract module (M7 rework plan §2.2, S4a row; §2.3 conflict 11). This is the
 single definition of ``ProtVer``, ``Network``, ``Nonce``, the bounded rational
 family (``UnitInterval``, ``PositiveUnitInterval``, ``PositiveInterval``,
 ``NonNegativeInterval``), ``ActiveSlotCoeff``, ``Url``/``DnsName``/``Port``,
-``TxIx``/``CertIx``, ``NonZero``, ``BlocksMade``, ``Mismatch`` and
-``Globals``. Every other package imports them from here; nobody keeps a copy.
+``EpochInterval``, ``TxIx``/``CertIx``, ``NonZero``, ``BlocksMade``,
+``Mismatch`` and ``Globals``. Every other package imports them from here;
+nobody keeps a copy.
 
 Haskell: ``Cardano.Ledger.BaseTypes``
 (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs),
@@ -23,6 +24,10 @@ Representation choices (Haskell → Python):
 * ``StrictMaybe a`` → ``a | None``.
 * ``Text`` → ``str``; byte-length limits are on the UTF-8 encoding, as
   ``Data.Text.Foreign.lengthWord8``.
+
+JSON: the types with Haskell ``ToJSON``/``FromJSON`` instances carry
+``to_json()`` and ``from_json(value)`` with aeson's semantics
+(:mod:`vibe.cardano.ledger.core._aeson`; numbers are exact ``Decimal``s).
 
 CBOR: every type here carries ``to_cbor()`` (``EncCBOR``) and
 ``from_cbor(data, version)`` (``DecCBOR`` run by ``decodeFullDecoder`` at the
@@ -63,6 +68,7 @@ __all__ = [
     "BoundedRatio",
     "CertIx",
     "DnsName",
+    "EpochInterval",
     "Globals",
     "Mismatch",
     "Network",
@@ -78,6 +84,7 @@ __all__ = [
     "TxIx",
     "UnitInterval",
     "Url",
+    "add_epoch_interval",
     "compute_randomness_stabilisation_window",
     "compute_stability_window",
     "decode_prot_ver",
@@ -126,6 +133,13 @@ def _full(data: bytes, version: int, decode: Callable[[_Reader], T]) -> T:
 
 def _decode_error(msg: str) -> Exception:
     return _cbor().CborDecodeError(msg)
+
+
+def _aeson():  # type: ignore[no-untyped-def]
+    # JSON helpers (aeson/scientific semantics), imported lazily like _cbor.
+    from vibe.cardano.ledger.core import _aeson
+
+    return _aeson
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +192,28 @@ class ProtVer:
             raise _decode_error(f"Unsupported protocol version {major}")
         minor = r.decode_word(_WORD32_MAX)
         r.end_list_like("CBORGroup", n, 2)
+        return cls(major, minor)
+
+    def to_json(self) -> dict[str, int]:
+        """``toJSON``: ``object ["major", "minor"]`` (BaseTypes.hs:225-230)."""
+        return {"major": self.major, "minor": self.minor}
+
+    @classmethod
+    def from_json(cls, v: object) -> Self:
+        """``parseJSON`` (BaseTypes.hs:232-237): ``major`` via ``mkVersion32``, ``minor`` a ``Word32``.
+
+        ``mkVersion32`` fails outside ``[MinVersion, MaxVersion]``
+        (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Version.hs:111-123).
+        """
+        a = _aeson()
+        o = a.with_object("ProtVer", v)
+        major = a.parse_bounded_integral(a.required(o, "major"), 0, _WORD32_MAX, "Word32")
+        if not MIN_VERSION <= major <= MAX_VERSION:
+            raise a.JsonParseError(
+                f"Unsupported version value: {major}. "
+                f"Expected value in bounds: [{MIN_VERSION}, {MAX_VERSION}]"
+            )
+        minor = a.parse_bounded_integral(a.required(o, "minor"), 0, _WORD32_MAX, "Word32")
         return cls(major, minor)
 
 
@@ -396,6 +432,50 @@ class BoundedRatio:
             raise _decode_error(f"BoundedRatio: {n} % {d} out of bounds")
         return bounded
 
+    def to_json(self) -> object:
+        """``toJSON`` (BaseTypes.hs:430-436): a number when the decimal expansion ends early, else a ratio.
+
+        ``fromRationalRepetendLimited maxDecimalsWord64`` (19): a terminating
+        expansion within the limit is the JSON number (an exact ``Decimal``,
+        printed as aeson prints the ``Scientific``); anything else is the
+        ``Rational`` object ``{"denominator", "numerator"}``.
+        """
+        a = _aeson()
+        s = a.from_rational_repetend_limited(_MAX_DECIMALS_WORD64, self._value)
+        return a.rational_to_json(self._value) if s is None else s
+
+    @classmethod
+    def from_json(cls, v: object) -> Self:
+        """``parseJSON`` (BaseTypes.hs:438-465): a ``Rational`` object or a bounded ``Scientific``.
+
+        A number is normalised; a negative one fails, more than 19 decimal
+        places fail ("too precise"), an exponent above 19 fails ("too big");
+        then ``boundRational`` must succeed ("outside of bounds").
+        """
+        a = _aeson()
+        if isinstance(v, dict):
+            r = a.rational_from_json(v)
+        else:
+            coeff, exp10 = a.scientific(v)
+            if coeff < 0:
+                raise a.JsonParseError(f"Value is negative: {v}")
+            if exp10 <= 0:
+                if exp10 < -_MAX_DECIMALS_WORD64:
+                    raise a.JsonParseError(f"Value is too precise: {v}")
+                r = Fraction(coeff, 10**-exp10)
+            else:
+                if exp10 > _MAX_DECIMALS_WORD64:
+                    raise a.JsonParseError(f"Value is too big: {v}")
+                r = Fraction(coeff * 10**exp10)
+        bounded = cls.bound_rational(r)
+        if bounded is None:
+            raise a.JsonParseError(f"Value is outside of bounds: {r}")
+        return bounded
+
+
+#: ``maxDecimalsWord64`` (BaseTypes.hs:209-210): the most decimal places a
+#: ``BoundedRatio`` JSON number may carry.
+_MAX_DECIMALS_WORD64 = 19
 
 #: ``positiveIntervalEpsilon`` = 1 % 10^19 (BaseTypes.hs:509-510).
 _POSITIVE_INTERVAL_EPSILON = Fraction(1, 10**19)
@@ -634,6 +714,60 @@ class Port:
 
 
 # ---------------------------------------------------------------------------
+# EpochInterval
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, order=True, slots=True)
+class EpochInterval:
+    """``newtype EpochInterval = EpochInterval {unEpochInterval :: Word32}``.
+
+    A number of epochs (a positive change to an ``EpochNo``). Defined in
+    cardano-slotting and re-exported by ``Cardano.Ledger.BaseTypes``
+    (BaseTypes.hs:147, 152); rework plan §11.1 places it here.
+
+    Haskell: Cardano.Slotting.Slot.EpochInterval
+    (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Slot.hs:128-133).
+    CBOR: the ``Word32`` (``ToCBOR``/``FromCBOR`` newtype-derived; ledger
+    ``EncCBOR``/``DecCBOR`` via them,
+    vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/EncCBOR.hs:451,
+    Decoding/DecCBOR.hs:679). JSON: the ``Word32`` number.
+    """
+
+    un_epoch_interval: int
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.un_epoch_interval <= _WORD32_MAX:
+            raise ValueError(f"EpochInterval {self.un_epoch_interval} is not a Word32")
+
+    def to_cbor(self) -> bytes:
+        """``encodeWord32``."""
+        return _cbor().enc_uint(self.un_epoch_interval)
+
+    @classmethod
+    def from_cbor(cls, data: bytes, version: int) -> Self:
+        return _full(data, version, cls.decode)
+
+    @classmethod
+    def decode(cls, r: _Reader) -> Self:
+        """``decodeWord32``."""
+        return cls(r.decode_word(_WORD32_MAX))
+
+    def to_json(self) -> int:
+        return self.un_epoch_interval
+
+    @classmethod
+    def from_json(cls, v: object) -> Self:
+        """``parseJSON :: Word32`` (``parseBoundedIntegral``)."""
+        return cls(_aeson().parse_bounded_integral(v, 0, _WORD32_MAX, "Word32"))
+
+
+def add_epoch_interval(epoch_no: int, interval: EpochInterval) -> int:
+    """``addEpochInterval (EpochNo n) (EpochInterval m) = EpochNo (n + m)`` (Slot.hs:140-141)."""
+    return epoch_no + interval.un_epoch_interval
+
+
+# ---------------------------------------------------------------------------
 # TxIx, CertIx
 # ---------------------------------------------------------------------------
 
@@ -746,6 +880,20 @@ class NonZero(Generic[T]):
     def from_cbor(cls, data: bytes, version: int, dec: Callable[[_Reader], T]) -> NonZero[T]:
         """``decCBOR`` over the whole input, the inner value decoded by ``dec``."""
         return _full(data, version, lambda r: cls.decode(r, dec))
+
+    @classmethod
+    def from_json(cls, v: object, parse: Callable[[object], T]) -> NonZero[T]:
+        """``parseJSON v >>= nonZeroM`` (NonZero.hs:108-109, 126-129).
+
+        ``parse`` is the inner type's ``parseJSON``. A zero fails with Haskell's
+        ``"Encountered zero while trying to construct a NonZero value"``. This is
+        the path ``sgSecurityParam`` (``NonZero Word64``) takes when a Shelley
+        genesis is read (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:312, 502).
+        """
+        x = parse(v)
+        if _is_zero(x):
+            raise _aeson().JsonParseError(_NON_ZERO_FAIL)
+        return unsafe_non_zero(x)
 
     @classmethod
     def decode(cls, r: _Reader, dec: Callable[[_Reader], T]) -> NonZero[T]:

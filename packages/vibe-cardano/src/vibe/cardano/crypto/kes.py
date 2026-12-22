@@ -32,87 +32,53 @@ mirroring ``Cardano.Crypto.KES.Class``
 (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs) for
 ``Sum6KES Ed25519DSIGN Blake2b_256``
 (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Sum.hs:104). It
-imports only the standard library at import time; the Ed25519 leaf backend is
-loaded lazily inside the helpers. Module m7.1.2 (dsign-libsodium) moves the leaf
-onto ``vibe.cardano.crypto.dsign`` (libsodium) and removes the hard-coded
-mainnet constants.
+imports only the standard library at import time. The leaf (``SingleKES``) signs
+and verifies through ``vibe.cardano.crypto.dsign``, i.e. the pinned libsodium,
+imported on first use.
+
+Key layout mirrors Haskell exactly: a ``SumKES`` sign key is ``(sk, r_1, vk_0,
+vk_1)`` (Sum.hs:139-145), holding only the *active* half plus the seed of the
+right half (zeroed once the right half is in use), never the whole tree. That
+makes ``rawSerialiseSignKeyKES`` a field-by-field concatenation (Sum.hs:278-288)
+and keeps a depth-6 key at 7 nodes instead of 127.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 from dataclasses import dataclass
 
 __haskell_api__ = "Cardano.Crypto.KES.Class"
 
 # ---------------------------------------------------------------------------
-# Constants
+# Constants (type-level in Haskell: they are fixed by Sum6KES, not by genesis)
 # ---------------------------------------------------------------------------
 
 ED25519_VK_SIZE = 32
-"""Size of an Ed25519 verification key in bytes."""
+"""``VerKeySizeKES`` at every level: an Ed25519 key at the leaf, a Blake2b-256 hash above."""
 
 ED25519_SIG_SIZE = 64
-"""Size of an Ed25519 signature in bytes."""
+"""Size of an Ed25519 signature (the ``SingleKES`` signature) in bytes."""
 
 HASH_SIZE = 32
-"""Blake2b-256 digest size used for KES VK hashing."""
+"""Blake2b-256 digest size used for KES VK hashing and seed expansion."""
 
-# Cardano mainnet uses depth 6 (Sum6KES = 2^6 = 64 periods)
+SEED_SIZE = 32
+"""``SeedSizeKES`` at every level (= ``SeedSizeDSIGN Ed25519DSIGN``)."""
+
 CARDANO_KES_DEPTH = 6
-"""KES tree depth on Cardano mainnet."""
+"""Tree depth of ``Sum6KES`` (``KES StandardCrypto``): 2^6 = 64 periods.
 
-MAX_KES_EVOLUTIONS = 62
-"""MaxKESEvo protocol parameter on Cardano mainnet.
-Although depth-6 supports 64 periods, the protocol limits to 62."""
+The number of evolutions a node may actually use is the genesis parameter
+``maxKESEvolutions``; callers pass it explicitly (it is not a constant here)."""
+
+_ZERO_SEED = bytes(SEED_SIZE)
 
 
 # ---------------------------------------------------------------------------
-# Low-level Ed25519 helpers (using `cryptography` library, imported lazily so
-# that this contract module imports only the standard library; m7.1.2 swaps
-# them for vibe.cardano.crypto.dsign)
+# Helpers
 # ---------------------------------------------------------------------------
-
-
-def _ed25519_sign(sk, msg: bytes) -> bytes:
-    """Sign a message with an Ed25519 private key."""
-    return sk.sign(msg)
-
-
-def _ed25519_verify(vk_bytes: bytes, sig: bytes, msg: bytes) -> bool:
-    """Verify an Ed25519 signature. Returns True if valid."""
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-    try:
-        vk = Ed25519PublicKey.from_public_bytes(vk_bytes)
-        vk.verify(sig, msg)
-        return True
-    except Exception:
-        return False
-
-
-def _ed25519_vk_bytes(sk) -> bytes:
-    """Extract the 32-byte public key from an Ed25519 private key."""
-    from cryptography.hazmat.primitives.serialization import (
-        Encoding,
-        PublicFormat,
-    )
-
-    return sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-
-
-def _ed25519_generate():
-    """Generate a fresh Ed25519 private key."""
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-    return Ed25519PrivateKey.generate()
-
-
-def _ed25519_from_seed(seed: bytes):
-    """Build an Ed25519 private key from a 32-byte seed."""
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-    return Ed25519PrivateKey.from_private_bytes(seed)
 
 
 def _blake2b_256(data: bytes) -> bytes:
@@ -120,9 +86,15 @@ def _blake2b_256(data: bytes) -> bytes:
     return hashlib.blake2b(data, digest_size=HASH_SIZE).digest()
 
 
-# ---------------------------------------------------------------------------
-# KES Verification Key
-# ---------------------------------------------------------------------------
+def _expand_seed(seed: bytes) -> tuple[bytes, bytes]:
+    """Split a seed into the seeds of the two halves.
+
+    Haskell: ``Cardano.Crypto.Libsodium.Hash.expandHashWith``
+    (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/Libsodium/Hash.hs:43-66):
+    ``r_0 = H(0x01 || seed)``, ``r_1 = H(0x02 || seed)``, H = Blake2b-256. The domain
+    byte is a prefix, not a Blake2b personalization (VNODE-417).
+    """
+    return _blake2b_256(b"\x01" + seed), _blake2b_256(b"\x02" + seed)
 
 
 def kes_vk_hash(left_vk: bytes, right_vk: bytes) -> bytes:
@@ -145,203 +117,88 @@ def kes_vk_hash(left_vk: bytes, right_vk: bytes) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# KES Secret Key (tree structure for signing)
+# KES sign key
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class KesSecretKey:
-    """A KES secret key — a binary tree of Ed25519 key pairs.
+    """A KES sign key, laid out as Haskell's ``SignKeyKES``.
 
-    For depth 0 (leaf): holds a single Ed25519 private key.
-    For depth d > 0: holds left and right subtrees plus cached VKs.
+    * depth 0 (``SignKeySingleKES``, Single.hs): ``seed`` is the 32-byte Ed25519
+      seed (the serialised ``SignKeyDSIGN Ed25519DSIGN``).
+    * depth d > 0 (``SignKeySumKES sk r_1 vk_0 vk_1``, Sum.hs:139-145): ``sk`` is the
+      sign key of the half currently in use (depth d-1), ``r1`` the seed of the right
+      half (all zero once the right half is in use), ``vk0``/``vk1`` the verification
+      keys of the two halves.
 
-    This structure is used for **signing** and **key evolution**.
-    For verification, only the root VK (32 bytes) is needed.
+    Haskell keeps sign keys in mlocked memory; Python cannot, so a key evolved past
+    a period simply drops its reference to the old leaf seed.
     """
 
     depth: int
-    """Tree depth. 0 = leaf (Ed25519), >0 = internal node."""
-
-    # Leaf fields (depth == 0)
-    ed25519_sk: object | None = None
-    """Ed25519 private key object (only for leaf nodes). Today a
-    ``cryptography`` ``Ed25519PrivateKey``; m7.1.2 makes it a libsodium seed."""
-
-    ed25519_vk: bytes | None = None
-    """Ed25519 public key bytes (only for leaf nodes, 32 bytes)."""
-
-    # Internal node fields (depth > 0)
-    left: KesSecretKey | None = None
-    """Left subtree (periods [0, 2^(d-1)))."""
-
-    right: KesSecretKey | None = None
-    """Right subtree (periods [2^(d-1), 2^d))."""
-
-    left_vk: bytes | None = None
-    """Cached VK of the left subtree (32 bytes)."""
-
-    right_vk: bytes | None = None
-    """Cached VK of the right subtree (32 bytes)."""
-
-    _zeroed: bool = False
-    """True if this key has been securely erased."""
-
-
-def kes_keygen(depth: int) -> KesSecretKey:
-    """Generate a fresh KES key pair with the given tree depth.
-
-    Supports 2^depth time periods.
-
-    Haskell ref: ``Cardano.Crypto.KES.Class.genKeyKES``
-        (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:307-328); ``SumKES`` ``genKeyKESWith`` (Sum.hs:247-256).
-
-    Args:
-        depth: Tree depth (0 = single Ed25519 key, 6 = Cardano mainnet).
-
-    Returns:
-        A fresh ``KesSecretKey``.
-    """
-    if depth == 0:
-        sk = _ed25519_generate()
-        vk = _ed25519_vk_bytes(sk)
-        return KesSecretKey(depth=0, ed25519_sk=sk, ed25519_vk=vk)
-
-    left = kes_keygen(depth - 1)
-    right = kes_keygen(depth - 1)
-    left_vk = kes_derive_vk(left)
-    right_vk = kes_derive_vk(right)
-    return KesSecretKey(
-        depth=depth,
-        left=left,
-        right=right,
-        left_vk=left_vk,
-        right_vk=right_vk,
-    )
+    seed: bytes | None = None
+    sk: KesSecretKey | None = None
+    r1: bytes | None = None
+    vk0: bytes | None = None
+    vk1: bytes | None = None
 
 
 def kes_keygen_from_seed(seed: bytes, depth: int) -> KesSecretKey:
-    """Generate a deterministic KES key tree from a 32-byte seed.
+    """Generate the KES sign key of a 32-byte seed.
 
-    At depth 0: the seed is used directly as the Ed25519 private key.
-    At depth d: child seeds are derived via Haskell-compatible expandSeed —
-    ``left_seed = Blake2b-256(0x01 || seed)`` and
-    ``right_seed = Blake2b-256(0x02 || seed)``. The domain byte is a
-    one-byte prefix on the seed, NOT a Blake2b personalization parameter
-    (VNODE-417 — using personalization produced internally-consistent but
-    Haskell-incompatible subtrees and rejected every signature whose path
-    descended through a reconstructed sibling).
-
-    Haskell ref: ``SumKES`` ``genKeyKESWith`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Sum.hs:247-256) built on
-        ``Cardano.Crypto.Libsodium.Hash.expandHashWith``
-        (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/Libsodium/Hash.hs:43-66).
-
-    Args:
-        seed: 32-byte seed.
-        depth: Tree depth (0 = single Ed25519 key, 6 = Cardano mainnet).
-
-    Returns:
-        A deterministic ``KesSecretKey``.
+    Haskell ref: ``genKeyKESWith`` — ``SingleKES`` is ``genKeyDSIGN`` of the seed
+    (Single.hs:134-135); ``SumKES`` (Sum.hs:247-256) expands the seed into ``(r_0, r_1)``,
+    generates both halves to get ``vk_0``/``vk_1``, then keeps only ``sk_0`` and ``r_1``.
 
     Raises:
         ValueError: If seed is not 32 bytes.
     """
-    if len(seed) != 32:
-        raise ValueError(f"KES seed must be 32 bytes, got {len(seed)}")
-
+    if len(seed) != SEED_SIZE:
+        raise ValueError(f"KES seed must be {SEED_SIZE} bytes, got {len(seed)}")
+    seed = bytes(seed)
     if depth == 0:
-        sk = _ed25519_from_seed(seed)
-        vk = _ed25519_vk_bytes(sk)
-        return KesSecretKey(depth=0, ed25519_sk=sk, ed25519_vk=vk)
+        return KesSecretKey(depth=0, seed=seed)
+    r0, r1 = _expand_seed(seed)
+    sk0 = kes_keygen_from_seed(r0, depth - 1)
+    vk1 = kes_derive_vk(kes_keygen_from_seed(r1, depth - 1))
+    return KesSecretKey(depth=depth, sk=sk0, r1=r1, vk0=kes_derive_vk(sk0), vk1=vk1)
 
-    # Derive left and right child seeds via Haskell-compatible expandSeed:
-    # Cardano.Crypto.Libsodium.Hash.expandHashWith prepends 0x01 (left) or
-    # 0x02 (right) to the seed then hashes with the configured digest
-    # (Blake2b-256 for SumKES on mainnet). VNODE-417.
-    left_seed = hashlib.blake2b(b"\x01" + seed, digest_size=HASH_SIZE).digest()
-    right_seed = hashlib.blake2b(b"\x02" + seed, digest_size=HASH_SIZE).digest()
 
-    left = kes_keygen_from_seed(left_seed, depth - 1)
-    right = kes_keygen_from_seed(right_seed, depth - 1)
-    left_vk = kes_derive_vk(left)
-    right_vk = kes_derive_vk(right)
-    return KesSecretKey(
-        depth=depth,
-        left=left,
-        right=right,
-        left_vk=left_vk,
-        right_vk=right_vk,
-    )
+def kes_keygen(depth: int) -> KesSecretKey:
+    """Generate a fresh KES sign key from a random 32-byte seed.
+
+    Haskell ref: ``Cardano.Crypto.KES.Class.genKeyKES`` (Class.hs:242-250) takes the seed
+    from the caller; cardano-cli draws it from the system CSPRNG, as ``os.urandom`` does.
+    """
+    return kes_keygen_from_seed(os.urandom(SEED_SIZE), depth)
 
 
 def kes_derive_vk(sk: KesSecretKey) -> bytes:
-    """Derive the 32-byte verification key from a KES secret key.
+    """Derive the 32-byte verification key from a KES sign key.
 
-    For a leaf (depth 0): returns the Ed25519 public key (32 bytes).
-    For an internal node: returns ``Blake2b-256(vk_left || vk_right)``.
-
-    Haskell ref: ``Cardano.Crypto.KES.Class.deriveVerKeyKES`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:217);
-        ``SumKES`` instance (Sum.hs:210-211), ``SingleKES`` instance (Single.hs:117).
-
-    Args:
-        sk: A KES secret key.
-
-    Returns:
-        32-byte verification key.
+    Haskell ref: ``Cardano.Crypto.KES.Class.deriveVerKeyKES`` (Class.hs:217);
+        ``SingleKES``: ``deriveVerKeyDSIGN`` (Single.hs:117-118);
+        ``SumKES``: ``hashPairOfVKeys (vk_0, vk_1)`` (Sum.hs:210-211).
     """
     if sk.depth == 0:
-        assert sk.ed25519_vk is not None
-        return sk.ed25519_vk
+        if sk.seed is None:
+            raise ValueError("KES leaf key has been forgotten")
+        from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_derive_vk
 
-    assert sk.left_vk is not None and sk.right_vk is not None
-    return kes_vk_hash(sk.left_vk, sk.right_vk)
+        return ed25519_derive_vk(SignKeyDSIGN(sk.seed))
+    assert sk.vk0 is not None and sk.vk1 is not None
+    return kes_vk_hash(sk.vk0, sk.vk1)
 
 
 # ---------------------------------------------------------------------------
 # KES Signature Format
 # ---------------------------------------------------------------------------
 
-# The KES signature for SumKES is recursive:
-#
-# For depth 0 (SingleKES / Ed25519):
-#   sig = ed25519_signature (64 bytes)
-#
-# For depth d (SumKES):
-#   sig = inner_sig || vk_other || leaf_indicator
-#   where:
-#     - inner_sig is the signature from the child subtree (depth d-1)
-#     - vk_other is the VK of the sibling subtree (32 bytes)
-#     - leaf_indicator: if period < half, we went left and vk_other = right_vk
-#                       if period >= half, we went right and vk_other = left_vk
-#
-# The Haskell serialization for SumKES d:
-#   SigSumKES = SigKES (d-1) || VerKeyKES (d-1) || VerKeyKES (d-1)
-# Wait — actually the Haskell format stores BOTH child VKs in the signature.
-#
-# From cardano-crypto-class SumKES:
-#   data SigKES (SumKES h d) =
-#       SigSumKES !(SigKES d) !(VerKeyKES d) !(VerKeyKES d)
-#
-# So the signature includes: child_sig, left_vk, right_vk (of the child level).
-# This allows the verifier to reconstruct the full path.
-#
-# Size calculation for Sum6KES:
-#   sig_size(0) = 64 (Ed25519 sig)
-#   sig_size(d) = sig_size(d-1) + 2 * vk_size(d-1)
-#   vk_size(0) = 32 (Ed25519 public key)
-#   vk_size(d) = 32 (Blake2b-256 hash for d > 0)
-#   BUT: for depth 0, vk_size = 32 (Ed25519 raw key)
-#        for depth > 0, vk_size = 32 (Blake2b-256 hash)
-#   So vk_size is always 32.
-#
-#   sig_size(0) = 64
-#   sig_size(1) = 64 + 2*32 = 128
-#   sig_size(2) = 128 + 2*32 = 192
-#   sig_size(d) = 64 + d * 64 = 64 * (d + 1)
-#
-#   For d=6: sig_size = 64 * 7 = 448 bytes
-#
-# This matches: the Haskell SizeSignKES (SumKES h d) = SizeSignKES d + 2 * SizeVerKeyKES d
+# A SumKES signature is ``SigSumKES sigma vk_0 vk_1`` (Sum.hs:163-169), serialised as
+# ``rawEncode sigma || vk_0 || vk_1`` (Sum.hs:331-336): the child signature first, then
+# the verification keys of *both* halves of that level. With 32-byte keys at every
+# level the size is 64 + 64 * depth, i.e. 448 bytes for Sum6KES.
 
 
 def kes_sig_size(depth: int) -> int:
@@ -368,58 +225,52 @@ def kes_sig_size(depth: int) -> int:
 
 
 def kes_sign(sk: KesSecretKey, period: int, msg: bytes) -> bytes:
-    """Sign a message at a given KES time period.
+    """Sign ``msg`` at KES ``period``.
 
-    Navigates the binary tree to find the leaf for the given period,
-    signs with the Ed25519 key at that leaf, and constructs the full
-    signature including sibling VKs at each level.
+    The signature is ``sigma || vk_0 || vk_1`` at each level (``SigSumKES``,
+    Sum.hs:163-170), with the Ed25519 leaf signature innermost.
 
-    Haskell ref: ``Cardano.Crypto.KES.Class.signKES`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:223-231);
-        ``SumKES`` instance (Sum.hs:213-221), ``SingleKES`` instance (Single.hs:124-126).
-
-    Args:
-        sk: KES secret key.
-        period: Time period (0-indexed, must be < 2^depth).
-        msg: Message to sign.
-
-    Returns:
-        KES signature bytes.
+    Haskell ref: ``Cardano.Crypto.KES.Class.signKES`` (Class.hs:223-231);
+        ``SumKES`` (Sum.hs:213-221), ``SingleKES`` (Single.hs:124-126).
+        Haskell signs with a key already evolved to ``period`` (``updateKES``,
+        Sum.hs:223-241). A key that is still behind ``period`` is evolved forward
+        here on the fly: where the period lies in a right half whose key is not
+        generated yet, the half is generated from ``r_1`` exactly as
+        ``updateKESWith`` does at the boundary, so the result equals
+        ``signKES t (updateKES^k sk)``. A key that has moved past ``period`` has
+        erased that leaf (forward security). Haskell's ``SingleKES`` asserts
+        ``t == 0`` and its ``SumKES`` would emit a signature that does not verify;
+        here that is a ``ValueError``.
 
     Raises:
-        ValueError: If period is out of range or key has been erased.
+        ValueError: If ``period`` is out of range, or the key has evolved past it.
     """
-    total_periods = 1 << sk.depth
-
-    if period < 0 or period >= total_periods:
-        raise ValueError(f"KES period {period} out of range [0, {total_periods})")
-
-    if sk._zeroed:
-        raise ValueError("Cannot sign with a zeroed KES key")
-
-    return _kes_sign_recursive(sk, period, msg)
+    if period < 0 or period >= (1 << sk.depth):
+        raise ValueError(f"KES period {period} out of range [0, {1 << sk.depth})")
+    return _sign(sk, period, msg)
 
 
-def _kes_sign_recursive(sk: KesSecretKey, period: int, msg: bytes) -> bytes:
-    """Recursive KES signing implementation."""
+def _sign(sk: KesSecretKey, t: int, msg: bytes) -> bytes:
     if sk.depth == 0:
-        # Leaf: sign with Ed25519
-        assert sk.ed25519_sk is not None, "Leaf key has been erased"
-        return _ed25519_sign(sk.ed25519_sk, msg)
+        if t != 0 or sk.seed is None:
+            raise ValueError("KES key has evolved past the requested period")
+        from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_sign
 
+        return ed25519_sign(SignKeyDSIGN(sk.seed), msg)
     half = 1 << (sk.depth - 1)
-
-    if period < half:
-        # Go left
-        assert sk.left is not None, "Left subtree has been erased"
-        child_sig = _kes_sign_recursive(sk.left, period, msg)
-        # Signature = child_sig || left_vk || right_vk
-        return child_sig + sk.left_vk + sk.right_vk
+    assert sk.sk is not None and sk.vk0 is not None and sk.vk1 is not None
+    # r_1 is zeroed exactly when the right half is the one in use (Sum.hs:232-233).
+    right_active = sk.r1 == _ZERO_SEED
+    if t < half:
+        if right_active:
+            raise ValueError("KES key has evolved past the requested period")
+        sigma = _sign(sk.sk, t, msg)
+    elif right_active:
+        sigma = _sign(sk.sk, t - half, msg)
     else:
-        # Go right
-        assert sk.right is not None, "Right subtree has been erased"
-        child_sig = _kes_sign_recursive(sk.right, period - half, msg)
-        # Signature = child_sig || left_vk || right_vk
-        return child_sig + sk.left_vk + sk.right_vk
+        # Still in the left half: generate the right half from r_1 (Sum.hs:236-238).
+        sigma = _sign(kes_keygen_from_seed(sk.r1, sk.depth - 1), t - half, msg)
+    return sigma + sk.vk0 + sk.vk1
 
 
 # ---------------------------------------------------------------------------
@@ -428,73 +279,47 @@ def _kes_sign_recursive(sk: KesSecretKey, period: int, msg: bytes) -> bytes:
 
 
 def kes_verify(vk: bytes, depth: int, period: int, sig: bytes, msg: bytes) -> bool:
-    """Verify a KES signature.
+    """Verify a KES signature, exactly as ``verifyKES`` does.
 
-    Reconstructs the verification key from the signature's embedded sibling
-    VKs, verifies the Ed25519 signature at the leaf, and checks that the
-    reconstructed root VK matches the expected VK.
+    Haskell ref: ``Cardano.Crypto.KES.Class.verifyKES`` (Class.hs:181-189) and
+        ``verifySignedKES`` (Class.hs:576-584); ``SumKES`` (Sum.hs:190-196),
+        ``SingleKES`` (Single.hs:104-106).
 
-    Haskell ref: ``Cardano.Crypto.KES.Class.verifyKES`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:181-189) and
-        ``verifySignedKES`` (Class.hs:576-584); ``SumKES`` instance (Sum.hs:190-196),
-        ``SingleKES`` instance (Single.hs:104-106).
-
-    Args:
-        vk: Expected 32-byte KES verification key (root of the tree).
-        depth: KES tree depth.
-        period: Time period the signature claims.
-        sig: KES signature bytes.
-        msg: Signed message.
+    At each level the embedded ``(vk_0, vk_1)`` must hash to the expected key; the
+    walk goes left for ``t < T`` and right with ``t - T`` otherwise, and the leaf
+    is ``verifyDSIGN`` (libsodium). Like Haskell, a period beyond ``2^depth`` is
+    not rejected here: it walks the right spine (``SingleKES`` only *asserts*
+    ``t == 0``). Praos rejects such periods before verifying (``KESAfterEnd``,
+    because ``maxKESEvo <= 2^depth``).
 
     Returns:
-        True if the signature is valid.
+        ``True`` iff Haskell's ``verifyKES`` returns ``Right ()``. A signature or key of
+        the wrong size is ``False`` (``rawDeserialise*KES`` gives ``Nothing``).
     """
-    total_periods = 1 << depth
-    expected_size = kes_sig_size(depth)
-
-    if period < 0 or period >= total_periods:
+    if period < 0:
         return False
-
-    if len(sig) != expected_size:
+    if len(sig) != kes_sig_size(depth) or len(vk) != ED25519_VK_SIZE:
         return False
+    from vibe.cardano.crypto.dsign import SigDSIGN, VerKeyDSIGN, ed25519_verify
 
-    if len(vk) != ED25519_VK_SIZE:
-        return False
-
-    return _kes_verify_recursive(vk, depth, period, sig, msg)
-
-
-def _kes_verify_recursive(vk: bytes, depth: int, period: int, sig: bytes, msg: bytes) -> bool:
-    """Recursive KES verification implementation.
-
-    At each level, we extract the child signature, left_vk, and right_vk
-    from the serialized signature. We reconstruct the parent VK from the
-    child VKs and check it matches the expected VK. Then we recurse into
-    the appropriate child.
-    """
-    if depth == 0:
-        # Leaf: verify Ed25519 signature directly
-        # sig is 64 bytes (Ed25519 signature)
-        # vk is the Ed25519 public key
-        return _ed25519_verify(vk, sig, msg)
-
-    # Extract components from the signature:
-    # sig = child_sig || left_vk || right_vk
-    child_sig_size = kes_sig_size(depth - 1)
-    child_sig = sig[:child_sig_size]
-    left_vk = sig[child_sig_size : child_sig_size + ED25519_VK_SIZE]
-    right_vk = sig[child_sig_size + ED25519_VK_SIZE : child_sig_size + 2 * ED25519_VK_SIZE]
-
-    # Reconstruct the parent VK and check it matches
-    reconstructed_vk = kes_vk_hash(left_vk, right_vk)
-    if reconstructed_vk != vk:
-        return False
-
-    # Recurse into the appropriate child
-    half = 1 << (depth - 1)
-    if period < half:
-        return _kes_verify_recursive(left_vk, depth - 1, period, child_sig, msg)
-    else:
-        return _kes_verify_recursive(right_vk, depth - 1, period - half, child_sig, msg)
+    vk = bytes(vk)
+    sig = bytes(sig)
+    t = period
+    end = len(sig)
+    for d in range(depth, 0, -1):
+        child_end = end - 2 * ED25519_VK_SIZE
+        vk0 = sig[child_end : child_end + ED25519_VK_SIZE]
+        vk1 = sig[child_end + ED25519_VK_SIZE : end]
+        if kes_vk_hash(vk0, vk1) != vk:
+            return False
+        half = 1 << (d - 1)
+        if t < half:
+            vk = vk0
+        else:
+            vk = vk1
+            t -= half
+        end = child_end
+    return ed25519_verify(VerKeyDSIGN(vk), msg, SigDSIGN(sig[:end]))
 
 
 # ---------------------------------------------------------------------------
@@ -503,73 +328,37 @@ def _kes_verify_recursive(vk: bytes, depth: int, period: int, sig: bytes, msg: b
 
 
 def kes_update(sk: KesSecretKey, current_period: int) -> KesSecretKey | None:
-    """Evolve a KES key to the next period.
+    """Evolve a KES key from ``current_period`` to ``current_period + 1``.
 
-    The current period's leaf key is securely erased (zeroed), providing
-    forward security. Returns None if all periods are exhausted.
+    Returns ``None`` once the key is exhausted.
 
-    Haskell ref: ``Cardano.Crypto.KES.Class.updateKES`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:329-337);
-        ``SumKES`` ``updateKESWith`` (Sum.hs:223-241), ``SingleKES`` (Single.hs:128).
-
-    Args:
-        sk: Current KES secret key.
-        current_period: The period that was just used (0-indexed).
-
-    Returns:
-        Updated KES secret key for ``current_period + 1``, or None if
-        all periods are exhausted.
+    Haskell ref: ``Cardano.Crypto.KES.Class.updateKES`` (Class.hs:233-241);
+        ``SumKES`` ``updateKESWith`` (Sum.hs:223-241), ``SingleKES`` (Single.hs:128):
+        inside a half the active key evolves; at the boundary the right half is
+        generated from ``r_1`` and ``r_1`` is zeroed.
     """
-    total_periods = 1 << sk.depth
-    next_period = current_period + 1
-
-    if next_period >= total_periods:
-        return None
-
-    return _kes_update_recursive(sk, current_period)
+    if current_period < 0:
+        raise ValueError(f"KES period {current_period} must be >= 0")
+    return _update(sk, current_period)
 
 
-def _kes_update_recursive(sk: KesSecretKey, current_period: int) -> KesSecretKey | None:
-    """Recursive KES key update."""
+def _update(sk: KesSecretKey, t: int) -> KesSecretKey | None:
     if sk.depth == 0:
-        # Leaf: erase the key — it's been used
-        return KesSecretKey(
-            depth=0,
-            ed25519_sk=None,
-            ed25519_vk=sk.ed25519_vk,
-            _zeroed=True,
-        )
-
+        return None
     half = 1 << (sk.depth - 1)
-
-    if current_period < half - 1:
-        # Still in the left half, not at the boundary — update left subtree
-        new_left = _kes_update_recursive(sk.left, current_period)
-        return KesSecretKey(
-            depth=sk.depth,
-            left=new_left,
-            right=sk.right,
-            left_vk=sk.left_vk,
-            right_vk=sk.right_vk,
-        )
-    elif current_period == half - 1:
-        # At the boundary: erase the entire left subtree, switch to right
-        return KesSecretKey(
-            depth=sk.depth,
-            left=None,  # left subtree erased
-            right=sk.right,
-            left_vk=sk.left_vk,
-            right_vk=sk.right_vk,
-        )
-    else:
-        # In the right half — update right subtree
-        new_right = _kes_update_recursive(sk.right, current_period - half)
-        return KesSecretKey(
-            depth=sk.depth,
-            left=sk.left,  # already erased or None
-            right=new_right,
-            left_vk=sk.left_vk,
-            right_vk=sk.right_vk,
-        )
+    assert sk.sk is not None and sk.r1 is not None
+    if t + 1 < half:
+        child = _update(sk.sk, t)
+        if child is None:
+            return None
+        return KesSecretKey(depth=sk.depth, sk=child, r1=sk.r1, vk0=sk.vk0, vk1=sk.vk1)
+    if t + 1 == half:
+        child = kes_keygen_from_seed(sk.r1, sk.depth - 1)
+        return KesSecretKey(depth=sk.depth, sk=child, r1=_ZERO_SEED, vk0=sk.vk0, vk1=sk.vk1)
+    child = _update(sk.sk, t - half)
+    if child is None:
+        return None
+    return KesSecretKey(depth=sk.depth, sk=child, r1=sk.r1, vk0=sk.vk0, vk1=sk.vk1)
 
 
 # ---------------------------------------------------------------------------
@@ -596,7 +385,7 @@ def kes_verify_block_signature(
         kes_period: The relative KES period ``t = kesPeriod(slot) - c_0``.
         kes_sig: The KES signature from the block header.
         header_body_cbor: The serialized block header body (the signed message).
-        depth: KES tree depth (default: 6 for Cardano mainnet).
+        depth: KES tree depth (6: ``Sum6KES``, fixed by the protocol's crypto).
 
     Returns:
         True if the signature is valid.

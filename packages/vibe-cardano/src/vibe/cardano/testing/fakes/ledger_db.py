@@ -21,6 +21,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.storage.ledger_db.api import (
     Delete,
     Diff,
@@ -189,7 +190,7 @@ class FakeLedgerDB[L]:
     ) -> ValidateResult:
         raise NotImplementedError("FakeLedgerDB does not validate blocks (plan 6.3/6.6)")
 
-    def get_prev_applied(self) -> AbstractSet[Any]:
+    def get_prev_applied(self) -> AbstractSet[RealPoint]:
         return frozenset()
 
     async def garbage_collect(self, slot: int) -> None:

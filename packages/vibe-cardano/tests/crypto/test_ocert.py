@@ -15,22 +15,22 @@ Spec references:
 
 from __future__ import annotations
 
+import os
 import struct
+from dataclasses import dataclass
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-    Ed25519PrivateKey,
-)
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_derive_vk, ed25519_sign
 from vibe.cardano.crypto.kes import (
+    KesSecretKey,
     kes_derive_vk,
     kes_keygen,
     kes_sign,
+    kes_update,
 )
 from vibe.cardano.crypto.ocert import (
-    SLOTS_PER_KES_PERIOD,
     OCertFailure,
     OperationalCert,
     ocert_signed_payload,
@@ -44,15 +44,37 @@ from vibe.cardano.crypto.ocert import (
 # ---------------------------------------------------------------------------
 
 
-def _make_cold_keypair() -> tuple[Ed25519PrivateKey, bytes]:
-    """Generate a cold key pair, returning (private_key, public_key_bytes)."""
-    sk = Ed25519PrivateKey.generate()
-    vk = sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-    return sk, vk
+# Mainnet/preview Shelley genesis ``slotsPerKESPeriod`` (a genesis value, passed explicitly).
+SLOTS_PER_KES_PERIOD = 129600
+
+
+@dataclass(frozen=True)
+class _ColdKey:
+    """A test cold key: a 32-byte Ed25519 seed signing through dsign (libsodium)."""
+
+    seed: bytes
+
+    def sign(self, msg: bytes) -> bytes:
+        return ed25519_sign(SignKeyDSIGN(self.seed), msg)
+
+
+def _make_cold_keypair() -> tuple[_ColdKey, bytes]:
+    """Generate a cold key pair, returning (sign key, verification key bytes)."""
+    seed = os.urandom(32)
+    return _ColdKey(seed), ed25519_derive_vk(SignKeyDSIGN(seed))
+
+
+def _kes_sign_at(kes_sk: KesSecretKey, period: int, msg: bytes) -> bytes:
+    """Evolve a fresh KES key to ``period`` and sign there (as the forging node does)."""
+    for p in range(period):
+        evolved = kes_update(kes_sk, p)
+        assert evolved is not None
+        kes_sk = evolved
+    return kes_sign(kes_sk, period, msg)
 
 
 def _make_ocert(
-    cold_sk: Ed25519PrivateKey,
+    cold_sk: _ColdKey,
     kes_vk: bytes,
     cert_count: int = 0,
     kes_period_start: int = 0,
@@ -82,7 +104,7 @@ def _make_full_test_data(
 
     msg = b"test block header body"
     relative_period = current_kes_period - kes_period_start
-    kes_sig = kes_sign(kes_sk, relative_period, msg)
+    kes_sig = _kes_sign_at(kes_sk, relative_period, msg)
 
     return {
         "cold_sk": cold_sk,
@@ -365,7 +387,7 @@ class TestValidateOcert:
 
         msg = b"nonzero period block"
         relative_period = current_kes_period - kes_period_start
-        kes_sig = kes_sign(kes_sk, relative_period, msg)
+        kes_sig = _kes_sign_at(kes_sk, relative_period, msg)
 
         errors = validate_ocert(
             ocert=ocert,
@@ -389,20 +411,29 @@ class TestSlotToKesPeriod:
     """Test the slot-to-KES-period conversion."""
 
     def test_zero(self) -> None:
-        assert slot_to_kes_period(0) == 0
+        assert slot_to_kes_period(0, slots_per_kes_period=SLOTS_PER_KES_PERIOD) == 0
 
     def test_within_first_period(self) -> None:
-        assert slot_to_kes_period(SLOTS_PER_KES_PERIOD - 1) == 0
+        assert (
+            slot_to_kes_period(SLOTS_PER_KES_PERIOD - 1, slots_per_kes_period=SLOTS_PER_KES_PERIOD)
+            == 0
+        )
 
     def test_second_period(self) -> None:
-        assert slot_to_kes_period(SLOTS_PER_KES_PERIOD) == 1
+        assert (
+            slot_to_kes_period(SLOTS_PER_KES_PERIOD, slots_per_kes_period=SLOTS_PER_KES_PERIOD)
+            == 1
+        )
 
     def test_custom_slots_per_period(self) -> None:
         assert slot_to_kes_period(100, slots_per_kes_period=50) == 2
 
     def test_large_slot(self) -> None:
         """Slot 10 million / 129600 = 77."""
-        assert slot_to_kes_period(10_000_000) == 10_000_000 // SLOTS_PER_KES_PERIOD
+        assert (
+            slot_to_kes_period(10_000_000, slots_per_kes_period=SLOTS_PER_KES_PERIOD)
+            == 10_000_000 // SLOTS_PER_KES_PERIOD
+        )
 
 
 # ---------------------------------------------------------------------------

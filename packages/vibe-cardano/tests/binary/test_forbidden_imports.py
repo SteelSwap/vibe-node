@@ -2,9 +2,16 @@
 
 The rework replaces the cbor2/cbor2pure/pycardano decode path with the strict
 cardano-ledger-binary port in ``vibe.cardano.binary`` (SER-5), and the
-PyNaCl/cryptography crypto path with ports of cardano-crypto-class. Once a
-module has been rebuilt, it must not drift back: any import of those
-libraries, at module level or lazily inside a function, fails this guard.
+scattered PyNaCl/cryptography/pycardano crypto paths with ports of
+cardano-crypto-class. Once a module has been rebuilt, it must not drift back:
+any import of those libraries, at module level or lazily inside a function,
+fails this guard.
+
+``ALLOWED`` is the one exception list: Ed25519 is libsodium through PyNaCl
+(tech decision B4, checked by ``tests/crypto/test_ed25519_differential.py``),
+so ``nacl`` is allowed in ``crypto/dsign.py`` and nowhere else. Every other
+module signs and verifies through ``dsign``. ``cryptography`` (OpenSSL
+Ed25519, whose verdicts differ from libsodium's) stays forbidden everywhere.
 
 ``GUARDED`` lists the rebuilt modules. Each later module that rebuilds a file
 adds it here in its own PR (for example ``crypto/kes.py`` when module 1.2 lands).
@@ -40,7 +47,17 @@ GUARDED = (
     "serialization/cardano_block.py",
     "serialization/gentx.py",
     "crypto/dsign.py",
+    "crypto/kes.py",
+    "crypto/kes_serialization.py",
+    "crypto/ocert.py",
+    "crypto/vrf.py",
+    "crypto/text_envelope.py",
 )
+
+# Per-file exceptions to FORBIDDEN (path relative to vibe/cardano -> roots).
+ALLOWED: dict[str, frozenset[str]] = {
+    "crypto/dsign.py": frozenset({"nacl"}),
+}
 
 
 def _guarded_files() -> list[Path]:
@@ -76,10 +93,19 @@ def test_rebuilt_modules_do_not_import_legacy_libraries() -> None:
     violations = []
     for path in _guarded_files():
         tree = ast.parse(path.read_text(), filename=str(path))
+        allowed = ALLOWED.get(path.relative_to(VC).as_posix(), frozenset())
         for line, root in _imported_roots(tree):
-            if root in FORBIDDEN:
+            if root in FORBIDDEN and root not in allowed:
                 violations.append(f"{path.relative_to(ROOT)}:{line} imports {root}")
     assert not violations, "\n".join(violations)
+
+
+def test_allowed_exceptions_are_guarded_and_never_cryptography() -> None:
+    guarded = {p.relative_to(VC).as_posix() for p in _guarded_files()}
+    for rel, roots in ALLOWED.items():
+        assert rel in guarded, f"{rel} is in ALLOWED but not guarded"
+        assert roots <= set(FORBIDDEN)
+        assert "cryptography" not in roots
 
 
 def test_guard_detects_lazy_imports() -> None:

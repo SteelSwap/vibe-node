@@ -1,0 +1,14 @@
+module = "m7.4.2"
+vnode = "VNODE-453"
+pr = 189
+state = "merged"
+closes = []
+summary = "Typed Conway protocol parameters: ConwayPParams and PParamsUpdate ported from Cardano.Ledger.Conway.PParams with one eraPParams table driving CBOR (31-array, sparse tag map) and JSON (aeson pairs, exact Scientific spelling); PP groups, voting thresholds, emptyConwayPParams, conwayApplyPPUpdates and ppuWellFormed with its PV 9 and PV 11 gates; raw lenient CostModels codec; ExUnits/OrdExUnits/Prices in core.plutus.ex_units and EpochInterval in core.base_types. The query pparams goldens re-encode byte for byte at PV 9-11 and their JSON matches Haskell's text exactly; the golden tx's ParameterChange update round-trips byte for byte."
+
+[[evidence]]
+label = "Conway pparams goldens, GovSpec malformed-proposal cases and ppuWellFormed gates"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/test_conway_pparams.py"
+
+[[evidence]]
+label = "k = 0 rejection (Globals and the securityParam NonZero JSON path)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/core/test_globals.py"
