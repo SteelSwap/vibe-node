@@ -616,8 +616,9 @@ class StateStore:
             # The new store is in place but the rename may not be durable, so after a
             # power loss the old file can come back. An ``FsError``, as any fs-api
             # operation would raise: the node maps it to DatabaseCorruption (or DiskFull
-            # / InsufficientPermissions, ``Exit.hs:141-145``) and writes no clean marker,
-            # and the next start checks the store's label against its snapshot.
+            # / InsufficientPermissions, ``Exit.hs:141-145``). The clean marker is only
+            # withheld for DatabaseCorruption (``Recovery.hs:66-74``), so the label is
+            # checked against the snapshot on every open, not only an unclean one.
             raise _fs_error(e, self._path) from e
         except BaseException:
             if not renamed:

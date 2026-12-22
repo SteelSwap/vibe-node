@@ -424,8 +424,12 @@ there raises `FsError` (the fs-api type; `FsErrorType` from the errno as
 `ioToFsErrorType` maps it, the store's directory as mount point and its file name as
 path), chained from the `OSError`. The node's exit mapping (`to_exit_reason`, #205)
 turns it into DatabaseCorruption, or DiskFull / InsufficientPermissions for
-`FsDeviceFull` / `FsInsufficientPermissions` (`Exit.hs:141-145`), so no clean marker is
-written. `test_a_failed_directory_fsync_after_the_rename_raises_fs_error` and
+`FsDeviceFull` / `FsInsufficientPermissions` (`Exit.hs:141-145`). Only
+DatabaseCorruption withholds the clean-shutdown marker (`exceptionRequiresRecovery`,
+`Recovery.hs:66-74`); after DiskFull or InsufficientPermissions the marker is written,
+so the store's label check must run on every open, not only after an unclean
+shutdown (as Haskell's LedgerDB always picks its snapshot with `tryNewestFirst`,
+below). `test_a_failed_directory_fsync_after_the_rename_raises_fs_error` and
 `test_a_failed_directory_fsync_before_the_rename_keeps_the_old_store` pin both sides.
 
 **A label mismatch on reopen is repaired, never refused.** After that failure, or after
