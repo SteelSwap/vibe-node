@@ -59,7 +59,6 @@ from vibe.cardano.consensus.rewards import (
 )
 from vibe.cardano.ledger.shelley import (
     ShelleyProtocolParams,
-    ShelleyUTxO,
     validate_shelley_utxo,
     validate_shelley_witnesses,
 )
@@ -524,7 +523,9 @@ class TestShelleyWitnessGaps:
         # Create a valid enterprise address first to build a UTxO
         sk, vk = _make_key_pair(0)
         addr = _make_address(vk)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(addr, 10_000_000)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 10_000_000)
+        }
 
         tx_body = TransactionBody(
             inputs=[txin],
@@ -551,7 +552,9 @@ class TestShelleyWitnessGaps:
         addr = _make_address(vk)
         tx_id = _make_tx_id(1)
         txin = TransactionInput(tx_id, 0)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(addr, 10_000_000)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 10_000_000)
+        }
 
         tx_body = TransactionBody(
             inputs=[txin],
@@ -580,7 +583,9 @@ class TestShelleyWitnessGaps:
         addr0 = _make_address(vk0)
         tx_id = _make_tx_id(2)
         txin = TransactionInput(tx_id, 0)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(addr0, 10_000_000)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr0, 10_000_000)
+        }
 
         tx_body = TransactionBody(
             inputs=[txin],
@@ -697,7 +702,9 @@ class TestShelleyWitnessGaps:
         addr = _make_address(vk)
         tx_id = _make_tx_id(99)
         txin = TransactionInput(tx_id, 0)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(addr, 10_000_000)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 10_000_000)
+        }
 
         # Epoch boundary at slot 432000 (shelley epoch length)
         # TTL is in the next epoch

@@ -25,6 +25,34 @@ When a transaction arrives, the ledger runs it through a gauntlet of checks:
 
 The ledger also handles staking operations (delegation, pool registration), governance actions (votes, proposals), and protocol parameter updates — each with their own set of rules.
 
+## The Ledger State
+
+Everything the rules need to judge the next block lives in one structure, the
+**ledger state** (Haskell calls it `NewEpochState`). It holds:
+
+- the **UTxO**: every unspent output, keyed by the transaction and index that created
+  it. Each output is stored in the compact binary form the Haskell node uses (MemPack),
+  so its address, value, datum and reference script survive exactly;
+- the **deposits, fees and donations** collected so far, and the treasury and reserves;
+- the **certificate state**: registered stake accounts with their rewards and
+  delegations, stake pools, DReps and the constitutional committee's hot keys;
+- the **instant stake**: how much ADA each staking credential controls right now,
+  updated as outputs are created and spent;
+- three **stake snapshots** (mark, set, go) that decide who may produce blocks and who
+  earns rewards in the coming epochs, plus the per-pool distribution consensus reads;
+- the **governance state** and the **reward update** being computed for the epoch.
+
+The UTxO is by far the biggest part (millions of entries), so, as in the Haskell node,
+it is not kept inside the in-memory ledger state. The state's UTxO field stays empty and
+the outputs live in a separate **UTxO table** that the rules read only the entries they
+need from. When the state is written out, the table is streamed back into the UTxO field,
+so a ledger snapshot on disk is byte for byte what the Haskell node writes.
+
+The other large parts (stake accounts, instant stake, DReps) sit behind one storage
+interface so they can move to disk later; which disk store to use is still being
+decided. The node keeps the last 2,160 versions of the state so it can roll back a fork;
+keeping those versions cheap is the job of the UTxO table and of that future store.
+
 ## How It Connects
 
 - The ledger validates transactions arriving from the [**mempool**](mempool.md) and blocks arriving from [**consensus**](consensus.md).

@@ -1,0 +1,120 @@
+"""Conway voting state: ``Cardano.Ledger.Conway.State.VState`` and ``DRepState``.
+
+``DRepState`` is defined in Haskell's ``Cardano.Ledger.DRep``. The rework places it in
+``ledger/core/drep.py`` (m7.1.0b, not merged yet); it is defined here until then and
+moves there without changing shape.
+
+Haskell: vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/VState.hs
+(``VState`` :56-107); ``DRepState``
+(vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/DRep.hs:166-200).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Set
+from dataclasses import dataclass
+
+from vibe.cardano.binary.decoder import (
+    VersionedDecoder,
+    decode_map,
+    decode_record_named,
+    decode_set,
+    decode_strict_maybe,
+)
+from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.ledger.core.coin import CompactCoin
+from vibe.cardano.ledger.core.credential import Credential
+from vibe.cardano.ledger.core.state.cert_state import CommitteeState
+from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
+from vibe.cardano.ledger.core.state_codec import (
+    Interns,
+    cred_ord,
+    dec_anchor,
+    dec_committee_state,
+    dec_compact_coin,
+    dec_credential,
+    enc_anchor,
+    enc_committee_state,
+    enc_compact_coin,
+    enc_credential,
+)
+from vibe.cardano.ledger.eras.conway.governance.procedures import Anchor
+
+__all__ = ["DRepState", "VState", "dec_drep_state", "dec_vstate", "enc_drep_state", "enc_vstate"]
+
+
+@dataclass(frozen=True, slots=True)
+class DRepState:
+    """A registered DRep: expiry epoch, anchor, deposit and the stake credentials delegating.
+
+    Haskell: ``DRepState`` (DRep.hs:166-172, codec :180-200).
+    """
+
+    drep_expiry: int
+    drep_anchor: Anchor | None
+    drep_deposit: CompactCoin
+    drep_delegs: Set[Credential]
+
+
+@dataclass(frozen=True, slots=True)
+class VState:
+    """DReps, the committee hot-key state and the dormant-epoch counter.
+
+    ``vs_dreps`` (each DRep with the set of credentials delegating to it) is a
+    ``StateMap``, the interface of decision A3's disk-backed store (VNODE-18); any
+    ``Mapping`` given is wrapped in an ``InMemoryStateMap``.
+
+    Haskell: ``VState`` (VState.hs:56-71, codec :82-107).
+    """
+
+    vs_dreps: StateMap[Credential, DRepState]
+    vs_committee_state: CommitteeState
+    vs_num_dormant_epochs: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "vs_dreps", as_state_map(self.vs_dreps, cred_ord))
+
+
+def dec_drep_state(d: VersionedDecoder, ix: Interns | None = None) -> DRepState:
+    """``DecShareCBOR DRepState``: ``RecD DRepState`` of 4 fields (DRep.hs:183-191)."""
+
+    def body(d: VersionedDecoder) -> DRepState:
+        return DRepState(
+            d.decode_word64(),
+            decode_strict_maybe(d, dec_anchor),
+            dec_compact_coin(d),
+            decode_set(d, lambda d: dec_credential(d, ix), key=cred_ord),
+        )
+
+    return decode_record_named(d, "DRepState", lambda _s: 4, body)
+
+
+def enc_drep_state(e: Enc, s: DRepState) -> None:
+    """``EncCBOR DRepState`` (DRep.hs:193-200)."""
+    e.list_len(4)
+    e.word(s.drep_expiry)
+    e.strict_maybe(s.drep_anchor, enc_anchor)
+    enc_compact_coin(e, s.drep_deposit)
+    e.set_(s.drep_delegs, enc_credential, key=cred_ord)
+
+
+def dec_vstate(d: VersionedDecoder, ix: Interns) -> VState:
+    """``DecShareCBOR VState`` (VState.hs:91-96)."""
+
+    def body(d: VersionedDecoder) -> VState:
+        dreps = decode_map(
+            d, lambda d: dec_credential(d, ix), lambda d: dec_drep_state(d, ix), key=cred_ord
+        )
+        return VState(
+            InMemoryStateMap(cred_ord, dreps), dec_committee_state(d, ix), d.decode_word64()
+        )
+
+    return decode_record_named(d, "VState", lambda _s: 3, body)
+
+
+def enc_vstate(e: Enc, v: VState) -> None:
+    """``EncCBOR VState`` (VState.hs:101-107)."""
+    e.list_len(3)
+    e.map_(v.vs_dreps, enc_credential, enc_drep_state, key=cred_ord)
+    enc_committee_state(e, v.vs_committee_state)
+    e.word(v.vs_num_dormant_epochs)

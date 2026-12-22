@@ -57,7 +57,6 @@ from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 
 from vibe.cardano.ledger.shelley import (
     ShelleyProtocolParams,
-    ShelleyUTxO,
     validate_shelley_utxo,
     validate_shelley_witnesses,
 )
@@ -185,7 +184,7 @@ class TestBootstrapAddressWitness:
         tx_id = _make_tx_id(100)
         txin = TransactionInput(tx_id, 0)
         txout = TransactionOutput(addr, 5_000_000)
-        utxo_set: ShelleyUTxO = {txin: txout}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
 
         tx_body = TransactionBody(
             inputs=[txin],
@@ -216,7 +215,7 @@ class TestBootstrapAddressWitness:
         tx_id = _make_tx_id(101)
         txin = TransactionInput(tx_id, 0)
         txout = TransactionOutput(addr, 5_000_000)
-        utxo_set: ShelleyUTxO = {txin: txout}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
 
         tx_body = TransactionBody(
             inputs=[txin],
@@ -255,7 +254,7 @@ class TestMissingScriptWitnesses:
         tx_id = _make_tx_id(200)
         txin = TransactionInput(tx_id, 0)
         txout = TransactionOutput(script_addr, 5_000_000)
-        utxo_set: ShelleyUTxO = {txin: txout}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
 
         sk, vk = _make_key_pair(seed=1)
         dest_addr = _make_address(vk)
@@ -302,7 +301,7 @@ class TestExtraneousScriptWitnesses:
         tx_id = _make_tx_id(300)
         txin = TransactionInput(tx_id, 0)
         txout = TransactionOutput(addr, 5_000_000)
-        utxo_set: ShelleyUTxO = {txin: txout}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
 
         tx_body = TransactionBody(
             inputs=[txin],
@@ -349,7 +348,9 @@ class TestEpochBoundaryCrossing:
         addr = _make_address(vk, network=Network.TESTNET)
         tx_id = _make_tx_id(400)
         txin = TransactionInput(tx_id, 0)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(addr, 5_000_000)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 5_000_000)
+        }
 
         # TTL is 100 slots into epoch 2 (epoch boundary at slot 432000)
         ttl = self.EPOCH_LENGTH + 100
@@ -373,7 +374,9 @@ class TestEpochBoundaryCrossing:
         addr = _make_address(vk, network=Network.TESTNET)
         tx_id = _make_tx_id(401)
         txin = TransactionInput(tx_id, 0)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(addr, 5_000_000)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 5_000_000)
+        }
 
         ttl = self.EPOCH_LENGTH + 100
         tx_body = TransactionBody(
@@ -768,7 +771,9 @@ class TestOutputAddressNetworkId:
         input_addr = _make_address(vk, network=Network.TESTNET)
         tx_id = _make_tx_id(500)
         txin = TransactionInput(tx_id, 0)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(input_addr, 5_000_000)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(input_addr, 5_000_000)
+        }
 
         # Output address is on MAINNET -- wrong for our testnet params
         output_addr = _make_address(vk, network=Network.MAINNET)
@@ -791,7 +796,9 @@ class TestOutputAddressNetworkId:
         addr = _make_address(vk, network=Network.TESTNET)
         tx_id = _make_tx_id(501)
         txin = TransactionInput(tx_id, 0)
-        utxo_set: ShelleyUTxO = {txin: TransactionOutput(addr, 5_000_000)}
+        utxo_set: dict[TransactionInput, TransactionOutput] = {
+            txin: TransactionOutput(addr, 5_000_000)
+        }
 
         tx_body = TransactionBody(
             inputs=[txin],

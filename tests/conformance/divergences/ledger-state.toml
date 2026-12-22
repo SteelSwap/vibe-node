@@ -14,6 +14,12 @@
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py::test_utxo_state_accepts_cbor_tx_out"
+finding = "CDB-16"
+owner_branch = "m7.1.8-value-txout"
+note = "UTxOState entries in CBOR TxOut form (pre-MemPack snapshots) need m7.1.8's BabbageTxOut decoder"
+
 # m7.4.3: the typed governance-state golden round trips need leaf decoders that are
 # still stubs (credentials m7.1.4, proposal procedures m7.1.9, protocol parameters
 # m7.4.2). The same goldens pass today with those leaves opaque
@@ -36,4 +42,3 @@ test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_st
 finding = "EPOCH-01"
 owner_branch = "m7.1.4-ledger-core-types"
 note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1.4); ConwayPParams decodes since #189"
-

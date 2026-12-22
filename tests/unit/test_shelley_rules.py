@@ -44,7 +44,6 @@ from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 from vibe.cardano.ledger.shelley import (
     SHELLEY_MAINNET_PARAMS,
     ShelleyProtocolParams,
-    ShelleyUTxO,
     ShelleyValidationError,
     _output_lovelace,
     apply_shelley_block,
@@ -112,7 +111,12 @@ def make_simple_utxo(
     value: int = 10_000_000,
     vk: PaymentVerificationKey | None = None,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput, PaymentSigningKey, PaymentVerificationKey]:
+) -> tuple[
+    dict[TransactionInput, TransactionOutput],
+    TransactionInput,
+    PaymentSigningKey,
+    PaymentVerificationKey,
+]:
     """Create a simple UTxO set with one entry.
 
     Returns (utxo_set, txin, signing_key, verification_key).
@@ -126,12 +130,12 @@ def make_simple_utxo(
     tx_id = make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin, sk, vk
 
 
 def make_valid_tx(
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     txin: TransactionInput,
     sk: PaymentSigningKey,
     vk: PaymentVerificationKey,

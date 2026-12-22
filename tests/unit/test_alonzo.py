@@ -61,7 +61,6 @@ from vibe.cardano.ledger.alonzo_types import (
     RedeemerTag,
     compute_script_integrity_hash,
 )
-from vibe.cardano.ledger.shelley import ShelleyUTxO
 
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
@@ -130,14 +129,19 @@ def make_simple_utxo(
     index: int = 0,
     value: int | Value = 10_000_000,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput, PaymentSigningKey, PaymentVerificationKey]:
+) -> tuple[
+    dict[TransactionInput, TransactionOutput],
+    TransactionInput,
+    PaymentSigningKey,
+    PaymentVerificationKey,
+]:
     """Create a simple UTxO set with one entry."""
     sk, vk = make_key_pair(seed)
     addr = make_address(vk)
     tx_id = make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin, sk, vk
 
 
@@ -146,14 +150,14 @@ def make_collateral_utxo(
     index: int = 0,
     value: int | Value = 5_000_000,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput]:
+) -> tuple[dict[TransactionInput, TransactionOutput], TransactionInput]:
     """Create a collateral UTxO entry (ADA-only)."""
     sk, vk = make_key_pair(seed)
     addr = make_address(vk)
     tx_id = make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin
 
 
@@ -182,7 +186,7 @@ class TestCollateralContainsNonADA:
         policy_id = make_policy_id(1)
         ma = MultiAsset({policy_id: Asset({AssetName(b"token"): 100})})
         txout = TransactionOutput(addr, Value(coin=5_000_000, multi_asset=ma))
-        utxo: ShelleyUTxO = {txin: txout}
+        utxo: dict[TransactionInput, TransactionOutput] = {txin: txout}
 
         errors = _collateral_contains_non_ada([txin], utxo)
         assert len(errors) == 1
@@ -215,7 +219,10 @@ class TestCollateralContainsNonADA:
         ma = MultiAsset({policy_id: Asset({AssetName(b"nft"): 1})})
         bad_txout = TransactionOutput(addr, Value(coin=5_000_000, multi_asset=ma))
 
-        utxo: ShelleyUTxO = {good_txin: good_txout, bad_txin: bad_txout}
+        utxo: dict[TransactionInput, TransactionOutput] = {
+            good_txin: good_txout,
+            bad_txin: bad_txout,
+        }
         errors = _collateral_contains_non_ada([good_txin, bad_txin], utxo)
         assert len(errors) == 1
         assert "CollateralContainsNonADA" in errors[0]
@@ -264,7 +271,7 @@ class TestInsufficientCollateral:
 
         txin1 = TransactionInput(make_tx_id(400), 0)
         txin2 = TransactionInput(make_tx_id(401), 0)
-        utxo: ShelleyUTxO = {
+        utxo: dict[TransactionInput, TransactionOutput] = {
             txin1: TransactionOutput(addr, 100),
             txin2: TransactionOutput(addr, 100),
         }

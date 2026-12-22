@@ -70,7 +70,6 @@ from vibe.cardano.ledger.alonzo_types import (
     RedeemerTag,
     compute_script_integrity_hash,
 )
-from vibe.cardano.ledger.shelley import ShelleyUTxO
 
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
@@ -159,14 +158,19 @@ def make_simple_utxo(
     index: int = 0,
     value: int | Value = 10_000_000,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput, PaymentSigningKey, PaymentVerificationKey]:
+) -> tuple[
+    dict[TransactionInput, TransactionOutput],
+    TransactionInput,
+    PaymentSigningKey,
+    PaymentVerificationKey,
+]:
     """Create a simple UTxO set with one entry."""
     sk, vk = make_key_pair(seed)
     addr = make_address(vk)
     tx_id = make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin, sk, vk
 
 
@@ -175,14 +179,14 @@ def make_collateral_utxo(
     index: int = 0,
     value: int | Value = 5_000_000,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput, PaymentSigningKey]:
+) -> tuple[dict[TransactionInput, TransactionOutput], TransactionInput, PaymentSigningKey]:
     """Create a collateral UTxO entry (ADA-only) with its signing key."""
     sk, vk = make_key_pair(seed)
     addr = make_address(vk)
     tx_id = make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin, sk
 
 
@@ -1219,14 +1223,18 @@ class TestAlonzoEdgeCases:
         sk, vk = make_key_pair(seed=30)
         addr = make_address(vk)
         coll_txin = TransactionInput(make_tx_id(800), 0)
-        utxo: ShelleyUTxO = {coll_txin: TransactionOutput(addr, 4500)}
+        utxo: dict[TransactionInput, TransactionOutput] = {
+            coll_txin: TransactionOutput(addr, 4500)
+        }
 
         # Exactly sufficient
         errors = _insufficient_collateral([coll_txin], utxo, script_fees, 150)
         assert errors == []
 
         # One lovelace short
-        utxo_short: ShelleyUTxO = {coll_txin: TransactionOutput(addr, 4499)}
+        utxo_short: dict[TransactionInput, TransactionOutput] = {
+            coll_txin: TransactionOutput(addr, 4499)
+        }
         errors_short = _insufficient_collateral([coll_txin], utxo_short, script_fees, 150)
         assert len(errors_short) == 1
         assert "InsufficientCollateral" in errors_short[0]

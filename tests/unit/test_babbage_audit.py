@@ -54,7 +54,7 @@ from vibe.cardano.ledger.babbage_types import (
     BabbageProtocolParams,
     ReferenceScript,
 )
-from vibe.cardano.ledger.shelley import ShelleyUTxO, shelley_min_fee
+from vibe.cardano.ledger.shelley import shelley_min_fee
 
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
@@ -115,14 +115,19 @@ def make_simple_utxo(
     index: int = 0,
     value: int | Value = 10_000_000,
     seed: int = 0,
-) -> tuple[ShelleyUTxO, TransactionInput, PaymentSigningKey, PaymentVerificationKey]:
+) -> tuple[
+    dict[TransactionInput, TransactionOutput],
+    TransactionInput,
+    PaymentSigningKey,
+    PaymentVerificationKey,
+]:
     """Create a simple UTxO set with one entry."""
     sk, vk = make_key_pair(seed)
     addr = make_address(vk)
     tx_id = make_tx_id(tx_id_seed)
     txin = TransactionInput(tx_id, index)
     txout = TransactionOutput(addr, value)
-    utxo_set: ShelleyUTxO = {txin: txout}
+    utxo_set: dict[TransactionInput, TransactionOutput] = {txin: txout}
     return utxo_set, txin, sk, vk
 
 
@@ -597,7 +602,7 @@ class TestNoDoubleSpendProperty:
 
         # Create unique inputs
         inputs = [TransactionInput(make_tx_id(i), 0) for i in range(n_inputs)]
-        utxo: ShelleyUTxO = {}
+        utxo: dict[TransactionInput, TransactionOutput] = {}
         total_ada = 0
         for txin in inputs:
             utxo[txin] = TransactionOutput(addr, 10_000_000)
@@ -663,7 +668,7 @@ class TestConsumedInputsEliminated:
 
         txin1 = TransactionInput(make_tx_id(0), 0)
         txin2 = TransactionInput(make_tx_id(1), 0)
-        utxo: ShelleyUTxO = {
+        utxo: dict[TransactionInput, TransactionOutput] = {
             txin1: TransactionOutput(addr, 5_000_000),
             txin2: TransactionOutput(addr, 5_000_000),
         }
@@ -689,7 +694,7 @@ class TestConsumedInputsEliminated:
 
         txin1 = TransactionInput(make_tx_id(0), 0)
         txin2 = TransactionInput(make_tx_id(1), 0)
-        utxo: ShelleyUTxO = {
+        utxo: dict[TransactionInput, TransactionOutput] = {
             txin1: TransactionOutput(addr, 5_000_000),
             txin2: TransactionOutput(addr, 5_000_000),
         }

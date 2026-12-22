@@ -29,8 +29,6 @@ from ipaddress import IPv4Address, IPv6Address
 
 __haskell_api__ = "Cardano.Ledger.State.StakePool"
 
-_OWNER = "m7.4.4-ledger-state"
-
 
 @dataclass(frozen=True, slots=True)
 class BlsKey:
@@ -169,7 +167,19 @@ def mk_stake_pool_state(
     Haskell: Cardano.Ledger.State.StakePool.mkStakePoolState
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/StakePool.hs:290-305).
     """
-    raise NotImplementedError(_OWNER)
+    return StakePoolState(
+        sps_vrf=spp.spp_vrf,
+        sps_bls_key=None if spp.spp_bls_key is None else BlsKeyState(spp.spp_bls_key, epoch_no),
+        sps_pledge=spp.spp_pledge,
+        sps_cost=spp.spp_cost,
+        sps_margin=spp.spp_margin,
+        sps_account_id=spp.spp_account_address.account_id,
+        sps_owners=spp.spp_owners,
+        sps_relays=spp.spp_relays,
+        sps_metadata=spp.spp_metadata,
+        sps_deposit=deposit,
+        sps_delegators=delegators,
+    )
 
 
 def stake_pool_state_to_stake_pool_params(
@@ -180,4 +190,17 @@ def stake_pool_state_to_stake_pool_params(
     Haskell: Cardano.Ledger.State.StakePool.stakePoolStateToStakePoolParams
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/StakePool.hs:310-328).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.address import AccountAddress
+
+    return StakePoolParams(
+        spp_id=pool_id,
+        spp_vrf=sps.sps_vrf,
+        spp_bls_key=None if sps.sps_bls_key is None else sps.sps_bls_key.bks_key,
+        spp_pledge=sps.sps_pledge,
+        spp_cost=sps.sps_cost,
+        spp_margin=sps.sps_margin,
+        spp_account_address=AccountAddress(int(network_id), sps.sps_account_id),
+        spp_owners=sps.sps_owners,
+        spp_relays=sps.sps_relays,
+        spp_metadata=sps.sps_metadata,
+    )
