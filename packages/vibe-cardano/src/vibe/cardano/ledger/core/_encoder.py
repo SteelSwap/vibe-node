@@ -28,6 +28,8 @@ from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
 from typing import Any, TypeVar
 
+from vibe.cardano.ledger.core.state.state_map import StateMap
+
 __all__ = ["Enc", "LENGTH_THRESHOLD"]
 
 K = TypeVar("K")
@@ -149,20 +151,45 @@ class Enc:
         enc_value: Callable[[Enc, V], None],
         key: Callable[[K], Any] | None = None,
     ) -> None:
-        """``encodeMap`` / ``encodeVMap``: entries in ascending Haskell ``Ord`` (``key``)."""
+        """``encodeMap`` / ``encodeVMap``: entries in ascending Haskell ``Ord`` (``key``).
+
+        A ``StateMap`` whose ``key_order`` is ``key`` is scanned with its own
+        ``ordered_items`` (a store streams it) instead of being sorted here.
+        """
+        if isinstance(m, StateMap) and key is not None and m.key_order is key:
+            self.map_ascending(len(m), m.ordered_items(), enc_key, enc_value)
+            return
         items = sorted(
             m.items(), key=(lambda kv: kv[0]) if key is None else (lambda kv: key(kv[0]))
         )
+        self.map_ascending(len(items), items, enc_key, enc_value)
+
+    def map_ascending(
+        self,
+        n: int,
+        items: Iterable[tuple[K, V]],
+        enc_key: Callable[[Enc, K], None],
+        enc_value: Callable[[Enc, V], None],
+    ) -> None:
+        """``encodeMap`` of ``n`` entries that ``items`` yields already in ascending ``Ord``.
+
+        Streams ``items`` (a ledger table is never collected into a list); fails if
+        it yields a different number of entries than ``n``.
+        """
 
         def body() -> None:
+            count = 0
             for k, v in items:
                 enc_key(self, k)
                 enc_value(self, v)
+                count += 1
+            if count != n:
+                raise ValueError(f"map_ascending: header says {n} entries, got {count}")
 
         if self.version >= 2:
-            self._var_len(5, len(items), body)
+            self._var_len(5, n, body)
         else:
-            self.map_len(len(items))
+            self.map_len(n)
             body()
 
     def set_(

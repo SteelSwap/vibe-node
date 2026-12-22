@@ -1,9 +1,9 @@
 """Conway accounts: ``Cardano.Ledger.Conway.State.Account``.
 
 ``ConwayAccounts`` maps each registered staking credential to its balance, deposit,
-pool delegation and DRep delegation. The map is an ``immutables.Map`` (a HAMT), so
-LedgerDB's k = 2160 retained states share structure (docs/development/subsystems/ledger.md,
-"Persistent maps").
+pool delegation and DRep delegation (the account side of every delegation). The map
+is a ``StateMap`` (``ledger.core.state.state_map``), the interface the disk-backed
+account store of decision A3 (VNODE-18) will implement; in memory it is a ``dict``.
 
 Haskell: vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/Account.hs
 (``ConwayAccountState`` :92-146, ``ConwayAccounts`` :158-172).
@@ -14,13 +14,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-import immutables
-
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_null_maybe, decode_record_named
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import Credential
 from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
     cred_ord,
@@ -57,9 +56,16 @@ class ConwayAccounts:
     """``newtype ConwayAccounts = ConwayAccounts {caStates :: Map Credential ConwayAccountState}``.
 
     Haskell: Account.hs:158-172; ``EraAccounts ConwayEra`` (:174-195).
+
+    Any ``Mapping`` given is wrapped in an ``InMemoryStateMap``. The pure updates
+    below return a new record and leave this one alone; in memory that copies the
+    map, so a block's or an epoch boundary's changes go through one ``apply_delta``.
     """
 
-    ca_states: Mapping[Credential, ConwayAccountState]
+    ca_states: StateMap[Credential, ConwayAccountState]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "ca_states", as_state_map(self.ca_states, cred_ord))
 
     @property
     def accounts_map(self) -> Mapping[Credential, ConwayAccountState]:
@@ -68,21 +74,22 @@ class ConwayAccounts:
 
     def add_account_state(self, cred: Credential, state: ConwayAccountState) -> ConwayAccounts:  # type: ignore[override]
         """``addAccountState``: insert (or replace) without a registration check."""
-        return ConwayAccounts(_as_hamt(self.ca_states).set(cred, state))
+        return self.with_delta({cred: state})
 
     def unregister_account(
         self, cred: Credential
     ) -> tuple[ConwayAccountState | None, ConwayAccounts]:
         """``unregisterAccount``: remove the account, returning its state if it existed."""
-        m = _as_hamt(self.ca_states)
-        state = m.get(cred)
+        state = self.ca_states.get(cred)
         if state is None:
             return None, self
-        return state, ConwayAccounts(m.delete(cred))
+        return state, self.with_delta({cred: None})
 
-
-def _as_hamt(m: Mapping[Credential, ConwayAccountState]) -> immutables.Map:
-    return m if isinstance(m, immutables.Map) else immutables.Map(m)
+    def with_delta(self, delta: Mapping[Credential, ConwayAccountState | None]) -> ConwayAccounts:
+        """A new record with ``delta`` applied (``None`` unregisters); this one is unchanged."""
+        m = self.ca_states.copy()
+        m.apply_delta(delta)
+        return ConwayAccounts(InMemoryStateMap(cred_ord, m))
 
 
 def _dec_account_state(d: VersionedDecoder, ix: Interns) -> ConwayAccountState:
@@ -114,7 +121,7 @@ def dec_conway_accounts(d: VersionedDecoder, ix: Interns) -> ConwayAccounts:
     m = decode_map(
         d, lambda d: dec_credential(d, ix), lambda d: _dec_account_state(d, ix), key=cred_ord
     )
-    return ConwayAccounts(immutables.Map(m))
+    return ConwayAccounts(InMemoryStateMap(cred_ord, m))
 
 
 def enc_conway_accounts(e: Enc, a: ConwayAccounts) -> None:

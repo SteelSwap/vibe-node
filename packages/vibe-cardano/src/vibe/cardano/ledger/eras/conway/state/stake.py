@@ -2,7 +2,8 @@
 
 The stake of every staking credential that some base address in the UTxO points to,
 kept up to date as outputs are created and spent. Pointer addresses carry no stake
-from Conway on.
+from Conway on. The map is a ``StateMap`` (``ledger.core.state.state_map``), the
+interface of decision A3's disk-backed store (VNODE-18); in memory it is a ``dict``.
 
 Haskell: vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/Stake.hs
 (``ConwayInstantStake`` :45-63, ``applyUTxOConwayInstantStake`` :94-117,
@@ -15,8 +16,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-import immutables
-
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_map
 from vibe.cardano.binary.decoding import TokenType
 from vibe.cardano.ledger.core._encoder import Enc
@@ -24,6 +23,7 @@ from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import Credential
 from vibe.cardano.ledger.core.state.stake import ActiveStake, StakeWithDelegation
+from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
@@ -43,10 +43,16 @@ _WORD64 = 2**64
 class ConwayInstantStake:
     """``newtype ConwayInstantStake = ConwayInstantStake {cisCredentialStake :: Map ...}``.
 
-    Invariant: no entry is zero (Stake.hs:116-118).
+    Invariant: no entry is zero (Stake.hs:116-118). Any ``Mapping`` given is wrapped
+    in an ``InMemoryStateMap``.
     """
 
-    cis_credential_stake: Mapping[Credential, CompactCoin]
+    cis_credential_stake: StateMap[Credential, CompactCoin]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "cis_credential_stake", as_state_map(self.cis_credential_stake, cred_ord)
+        )
 
     @property
     def instant_stake_credentials(self) -> Mapping[Credential, CompactCoin]:
@@ -67,24 +73,31 @@ class ConwayInstantStake:
         return self._apply(utxo, lambda old, new: (old - new) % _WORD64)
 
     def _apply(self, utxo: UTxO, f: Callable[[int, int], int]) -> ConwayInstantStake:
-        """``applyUTxOConwayInstantStake`` (Stake.hs:94-117)."""
-        m = self.cis_credential_stake
-        hamt = m if isinstance(m, immutables.Map) else immutables.Map(m)
-        with hamt.mutate() as mm:
-            for out in utxo.un_utxo.values():
-                cred = out.staking_credential()
-                if cred is None:
-                    continue
-                new = out.coin()
-                old = mm.get(cred)
-                final = new if old is None else f(old.un_compact_coin, new)
-                if final == 0:
-                    if old is not None:
-                        del mm[cred]
-                else:
-                    mm[cred] = CompactCoin(final)
-            hamt = mm.finish()
-        return ConwayInstantStake(hamt)
+        """``applyUTxOConwayInstantStake`` (Stake.hs:94-117): one delta, applied to a copy."""
+        m = self.cis_credential_stake.copy()
+        m.apply_delta(self.instant_stake_delta(utxo, f))
+        return ConwayInstantStake(m)
+
+    def instant_stake_delta(
+        self, utxo: UTxO, f: Callable[[int, int], int]
+    ) -> dict[Credential, CompactCoin | None]:
+        """The changes ``applyUTxOConwayInstantStake`` makes, as one ``StateMap`` delta.
+
+        The fold of Stake.hs:94-117 over ``utxo``'s outputs: each output's coin is
+        combined with the credential's current stake by ``f`` (``keepOrDeleteCompact``),
+        a zero result deleting the entry (``None``).
+        """
+        current = self.cis_credential_stake
+        delta: dict[Credential, CompactCoin | None] = {}
+        for out in utxo.un_utxo.values():
+            cred = out.staking_credential()
+            if cred is None:
+                continue
+            new = out.coin()
+            old = delta[cred] if cred in delta else current.get(cred)
+            final = new if old is None else f(old.un_compact_coin, new)
+            delta[cred] = None if final == 0 else CompactCoin(final)
+        return delta
 
     def resolve_instant_stake(self, accounts: object) -> ActiveStake:
         """``resolveActiveInstantStakeCredentials`` (core Stake.hs:225-255).
@@ -122,7 +135,7 @@ def dec_conway_instant_stake(d: VersionedDecoder, ix: Interns) -> ConwayInstantS
 
         return ConwayInstantStake(dec_shelley_instant_stake(d, ix).sis_credential_stake)
     m = decode_map(d, lambda d: dec_credential(d, ix), dec_compact_coin, key=cred_ord)
-    return ConwayInstantStake(immutables.Map(m))
+    return ConwayInstantStake(InMemoryStateMap(cred_ord, m))
 
 
 def enc_conway_instant_stake(e: Enc, s: ConwayInstantStake) -> None:

@@ -1,7 +1,8 @@
 """Shelley-era ledger-state types: accounts with pointers, instant stake with pointer stake.
 
 Shelley to Babbage keep a pointer for every registered account and count stake behind
-pointer addresses; Conway dropped both. These types decode the pre-Conway ledger
+pointer addresses; Conway dropped both. The four credential/pointer maps are
+``StateMap``s (``ledger.core.state.state_map``), as the Conway ones are. These types decode the pre-Conway ledger
 states (the Shelley consensus golden, and the instant stake of a Babbage state that
 Conway reads back).
 
@@ -11,10 +12,7 @@ Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Stat
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-
-import immutables
 
 from vibe.cardano.binary.decoder import (
     VersionedDecoder,
@@ -27,6 +25,7 @@ from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import Credential, Ptr
 from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.state.cert_state import DState, Obligations, PState
+from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
     cred_ord,
@@ -66,11 +65,15 @@ class ShelleyAccountState:
 class ShelleyAccounts:
     """``[states, ptrs]``: accounts and the pointer index (Account.hs:96-124)."""
 
-    sa_states: Mapping[Credential, ShelleyAccountState]
-    sa_ptrs: Mapping[Ptr, Credential]
+    sa_states: StateMap[Credential, ShelleyAccountState]
+    sa_ptrs: StateMap[Ptr, Credential]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "sa_states", as_state_map(self.sa_states, cred_ord))
+        object.__setattr__(self, "sa_ptrs", as_state_map(self.sa_ptrs, ptr_ord))
 
     @property
-    def accounts_map(self) -> Mapping[Credential, ShelleyAccountState]:
+    def accounts_map(self) -> StateMap[Credential, ShelleyAccountState]:
         return self.sa_states
 
 
@@ -78,8 +81,14 @@ class ShelleyAccounts:
 class ShelleyInstantStake:
     """``[credential stake, pointer stake]`` (Stake.hs:57-78)."""
 
-    sis_credential_stake: Mapping[Credential, CompactCoin]
-    sis_ptr_stake: Mapping[Ptr, CompactCoin]
+    sis_credential_stake: StateMap[Credential, CompactCoin]
+    sis_ptr_stake: StateMap[Ptr, CompactCoin]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "sis_credential_stake", as_state_map(self.sis_credential_stake, cred_ord)
+        )
+        object.__setattr__(self, "sis_ptr_stake", as_state_map(self.sis_ptr_stake, ptr_ord))
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +145,7 @@ def dec_shelley_accounts(d: VersionedDecoder, ix: Interns) -> ShelleyAccounts:
             d, lambda d: dec_credential(d, ix), lambda d: _dec_account_state(d, ix), key=cred_ord
         )
         ptrs = decode_map(d, dec_ptr, lambda d: dec_credential(d, ix), key=ptr_ord)
-        return ShelleyAccounts(immutables.Map(states), immutables.Map(ptrs))
+        return ShelleyAccounts(InMemoryStateMap(cred_ord, states), InMemoryStateMap(ptr_ord, ptrs))
 
     return decode_record_named(d, "ShelleyAccounts", lambda _a: 2, body)
 
@@ -153,7 +162,9 @@ def dec_shelley_instant_stake(d: VersionedDecoder, ix: Interns) -> ShelleyInstan
     def body(d: VersionedDecoder) -> ShelleyInstantStake:
         creds = decode_map(d, lambda d: dec_credential(d, ix), dec_compact_coin, key=cred_ord)
         ptrs = decode_map(d, dec_ptr, dec_compact_coin, key=ptr_ord)
-        return ShelleyInstantStake(immutables.Map(creds), immutables.Map(ptrs))
+        return ShelleyInstantStake(
+            InMemoryStateMap(cred_ord, creds), InMemoryStateMap(ptr_ord, ptrs)
+        )
 
     return decode_record_named(d, "ShelleyInstantStake", lambda _s: 2, body)
 

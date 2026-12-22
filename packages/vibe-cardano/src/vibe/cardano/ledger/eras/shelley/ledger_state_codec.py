@@ -11,6 +11,13 @@ An era is described by an ``EraCodec``: the protocol version the state is encode
 (``toEraCBOR``/``fromEraCBOR``: ``eraProtVerLow``, 9 for Conway and 2 for Shelley),
 the ``TxOut`` MemPack instance, and the era's cert-state and instant-stake codecs.
 
+The UTxO (``utxosUtxo``) is the LedgerDB table, not part of the in-memory state
+(decision A2; ``consensus.ledger.tables``). Decoding is Haskell's ``DecCBOR``: it
+returns the UTxO the bytes hold (a golden's, or the empty map of a V2 snapshot's
+state file), which ``unstow_ledger_tables`` then moves out. Encoding with ``tables``
+writes the table into the ``utxosUtxo`` field while streaming, as
+``stowLedgerTables`` followed by ``toCBOR`` would, without building a stowed state.
+
 Two fields are carried as one undecoded, well-formed CBOR term until their owners'
 types land (re-encoding writes the same bytes back):
 
@@ -26,11 +33,9 @@ Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Ledg
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
-
-import immutables
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoder import (
     VersionedDecoder,
@@ -73,6 +78,9 @@ from vibe.cardano.ledger.eras.shelley.ledger_state import (
 )
 from vibe.cardano.ledger.eras.shelley.pool_rank import dec_non_myopic, enc_non_myopic
 
+if TYPE_CHECKING:
+    from vibe.cardano.consensus.ledger.tables import UTxOTables
+
 __all__ = [
     "ALLEGRA",
     "ALONZO",
@@ -86,6 +94,7 @@ __all__ = [
     "encode_new_epoch_state",
     "dec_utxo_mempack",
     "enc_utxo_mempack",
+    "enc_utxo_tables_mempack",
 ]
 
 D = VersionedDecoder
@@ -219,8 +228,7 @@ def _dec_tx_out(d: D, era: TxOutEra) -> CompactTxOut:
 
 def dec_utxo_mempack(d: D, era: TxOutEra) -> UTxO:
     """``DecShareCBOR (UTxO era)``: ``decodeMap`` of ``TxIn`` to ``TxOut`` (UTxO.hs:120-128)."""
-    m = decode_map(d, _dec_tx_in, lambda d: _dec_tx_out(d, era), key=_tx_in_ord)
-    return UTxO(immutables.Map(m))
+    return UTxO(decode_map(d, _dec_tx_in, lambda d: _dec_tx_out(d, era), key=_tx_in_ord))
 
 
 def enc_utxo_mempack(e: Enc, utxo: UTxO) -> None:
@@ -230,6 +238,21 @@ def enc_utxo_mempack(e: Enc, utxo: UTxO) -> None:
         lambda e, k: e.bytes_(pack_tx_in(k)),
         lambda e, v: e.bytes_(v.mempack()),
         key=_tx_in_ord,
+    )
+
+
+def enc_utxo_tables_mempack(e: Enc, tables: UTxOTables) -> None:
+    """``enc_utxo_mempack`` of the stowed table, streamed in ``TxIn`` order.
+
+    Haskell: ``toCBOR . stowLedgerTables`` (Ledger.hs:428-442, then Types.hs:256-259).
+    """
+    from vibe.cardano.consensus.ledger.tables import iter_tables
+
+    e.map_ascending(
+        tables.tables_size,
+        iter_tables(tables),
+        lambda e, k: e.bytes_(pack_tx_in(k)),
+        lambda e, v: e.bytes_(v.mempack()),
     )
 
 
@@ -253,10 +276,15 @@ def _dec_utxo_state(d: D, ix: Interns, era: EraCodec) -> UTxOState:
     return decode_record_named(d, "UTxOState", lambda _s: 6, body)
 
 
-def _enc_utxo_state(e: Enc, s: UTxOState, era: EraCodec) -> None:
-    """``EncCBOR UTxOState`` (Types.hs:248-261)."""
+def _enc_utxo_state(e: Enc, s: UTxOState, era: EraCodec, tables: UTxOTables | None) -> None:
+    """``EncCBOR UTxOState`` (Types.hs:248-261); the UTxO from ``tables`` when given."""
     e.list_len(6)
-    enc_utxo_mempack(e, s.utxos_utxo)
+    if tables is None:
+        enc_utxo_mempack(e, s.utxos_utxo)
+    elif s.utxos_utxo.un_utxo:
+        raise ValueError("encode with tables: the state's own UTxO must be empty (unstowed)")
+    else:
+        enc_utxo_tables_mempack(e, tables)
     enc_coin(e, s.utxos_deposited)
     enc_coin(e, s.utxos_fees)
     _enc_gov_state(e, s.utxos_gov_state)
@@ -281,10 +309,10 @@ def _dec_ledger_state(d: D, ix: Interns, era: EraCodec) -> LedgerState:
     return decode_record_named(d, "LedgerState", lambda _s: 2, body)
 
 
-def _enc_ledger_state(e: Enc, s: LedgerState, era: EraCodec) -> None:
+def _enc_ledger_state(e: Enc, s: LedgerState, era: EraCodec, tables: UTxOTables | None) -> None:
     e.list_len(2)
     era.enc_cert_state(e, s.ls_cert_state)
-    _enc_utxo_state(e, s.ls_utxo_state, era)
+    _enc_utxo_state(e, s.ls_utxo_state, era, tables)
 
 
 def _dec_epoch_state(d: D, ix: Interns, era: EraCodec) -> EpochState:
@@ -299,11 +327,11 @@ def _dec_epoch_state(d: D, ix: Interns, era: EraCodec) -> EpochState:
     return decode_record_named(d, "EpochState", lambda _s: 4, body)
 
 
-def _enc_epoch_state(e: Enc, s: EpochState, era: EraCodec) -> None:
+def _enc_epoch_state(e: Enc, s: EpochState, era: EraCodec, tables: UTxOTables | None) -> None:
     """``EncCBOR EpochState`` (Types.hs:128-143)."""
     e.list_len(4)
     enc_chain_account_state(e, s.es_chain_account_state)
-    _enc_ledger_state(e, s.es_l_state, era)
+    _enc_ledger_state(e, s.es_l_state, era, tables)
     enc_snap_shots(e, s.es_snapshots)
     enc_non_myopic(e, s.es_non_myopic)
 
@@ -333,13 +361,19 @@ def dec_new_epoch_state(d: D, era: EraCodec) -> NewEpochState:
     return decode_record_named(d, "NewEpochState", lambda _s: 7, body)
 
 
-def enc_new_epoch_state(e: Enc, nes: NewEpochState, era: EraCodec) -> None:
-    """``EncCBOR NewEpochState`` (Types.hs:388-405)."""
+def enc_new_epoch_state(
+    e: Enc, nes: NewEpochState, era: EraCodec, tables: UTxOTables | None = None
+) -> None:
+    """``EncCBOR NewEpochState`` (Types.hs:388-405).
+
+    With ``tables`` the ``utxosUtxo`` field is the table (the state's own must be
+    empty): the bytes of the stowed state, without building it.
+    """
     e.list_len(7)
     e.word(nes.nes_el)
     enc_blocks_made(e, nes.nes_bprev)
     enc_blocks_made(e, nes.nes_bcur)
-    _enc_epoch_state(e, nes.nes_es, era)
+    _enc_epoch_state(e, nes.nes_es, era, tables)
     e.strict_maybe(nes.nes_ru, enc_undecoded)
     enc_pool_distr(e, nes.nes_pd)
     if era.stashed_avvm == "null":
@@ -353,12 +387,15 @@ def decode_new_epoch_state(data: bytes, era: EraCodec = CONWAY) -> NewEpochState
     return decode_full(era.version, "NewEpochState", lambda d: dec_new_epoch_state(d, era), data)
 
 
-def encode_new_epoch_state(nes: NewEpochState, era: EraCodec = CONWAY) -> bytes:
-    """``toEraCBOR``: the ``NewEpochState`` at the era's lowest protocol version."""
+def encode_new_epoch_state(
+    nes: NewEpochState, era: EraCodec = CONWAY, tables: UTxOTables | None = None
+) -> bytes:
+    """``toEraCBOR``: the ``NewEpochState`` at the era's lowest protocol version.
+
+    Pass the LedgerDB ``tables`` to write the stowed state (goldens, stowed
+    snapshots); without them the state's own (normally empty) UTxO is written, which
+    is the ``EmptyMK`` state a V2 snapshot's ``state`` file holds.
+    """
     e = Enc(era.version)
-    enc_new_epoch_state(e, nes, era)
+    enc_new_epoch_state(e, nes, era, tables)
     return e.result()
-
-
-def utxo_map(utxo: UTxO) -> Mapping[TxIn, CompactTxOut]:
-    return utxo.un_utxo

@@ -3,7 +3,7 @@ vnode = "VNODE-501"
 pr = 191
 state = "merged"
 closes = ["LTX-4", "EPOCH-11"]
-summary = "Ledger state: NewEpochState with a full-output UTxO (TxIn to MemPack CompactTxOut, mkTxOut constructor choice) and Haskell-shaped accounts, instant stake, cert/voting/pool state, snapshots (ledger-core 1.23 mark/set/go with Leios committee), PoolDistr and NonMyopic, all with Haskell CBOR for Shelley through Conway. The consensus LedgerState/ExtLedgerState goldens and seven ledger-api query goldens round-trip byte for byte. Large maps are immutables.Map (HAMT): k = 2160 versions of a 1M-entry UTxO cost 158 MiB instead of about 86 GB of dict copies. Gov state and the reward pulser stay undecoded terms until m7.4.3 and m7.4.15."
+summary = "Ledger state: NewEpochState and Haskell-shaped accounts, instant stake, cert/voting/pool state, snapshots (ledger-core 1.23 mark/set/go with Leios committee), PoolDistr and NonMyopic, all with Haskell CBOR for Shelley through Conway; in-state TxOut is MemPack CompactTxOut with mkTxOut's constructor choice. As in Haskell's LedgerDB V2 the in-memory state holds an empty UTxO: the UTxO is a table (UTxOTables: read, read_range, tables_size; S6's Arrow store implements it) that encoding streams back into the field, so every consensus LedgerState/ExtLedgerState golden round-trips byte for byte both directly and from the table, as do seven ledger-api query goldens. Accounts, instant stake and DReps sit behind a StateMap interface (MutableMapping + ordered scan + batch delta) with an in-memory default; the disk store (VNODE-18) awaits Elder's decision. The immutables dependency is gone. Gov state and the reward pulser stay undecoded terms until m7.4.3 and m7.4.15."
 
 [[evidence]]
 label = "Consensus and ledger-api goldens round-trip (NewEpochState, query results, MemPack TxOut)"
@@ -18,5 +18,9 @@ label = "Haskell InstantStakeIncludesRewards property, transcribed"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_instant_stake.py"
 
 [[evidence]]
-label = "Persistent-map memory benchmark at k = 2160"
-url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/benchmark/test_bench_ledger_state_maps.py"
+label = "Memory of a synthetic mainnet-scale state (1.3M accounts), component by component"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/benchmark/test_bench_ledger_state_rss.py"
+
+[[evidence]]
+label = "StateMap and UTxO-table encodings equal the Haskell Map and stowed-state bytes"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_maps.py"

@@ -11,10 +11,8 @@ Haskell: vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Set
+from collections.abc import Set
 from dataclasses import dataclass
-
-import immutables
 
 from vibe.cardano.binary.decoder import (
     VersionedDecoder,
@@ -27,6 +25,7 @@ from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import Credential
 from vibe.cardano.ledger.core.state.cert_state import CommitteeState
+from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
     cred_ord,
@@ -61,12 +60,19 @@ class DRepState:
 class VState:
     """DReps, the committee hot-key state and the dormant-epoch counter.
 
+    ``vs_dreps`` (each DRep with the set of credentials delegating to it) is a
+    ``StateMap``, the interface of decision A3's disk-backed store (VNODE-18); any
+    ``Mapping`` given is wrapped in an ``InMemoryStateMap``.
+
     Haskell: ``VState`` (VState.hs:56-71, codec :82-107).
     """
 
-    vs_dreps: Mapping[Credential, DRepState]
+    vs_dreps: StateMap[Credential, DRepState]
     vs_committee_state: CommitteeState
     vs_num_dormant_epochs: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "vs_dreps", as_state_map(self.vs_dreps, cred_ord))
 
 
 def dec_drep_state(d: VersionedDecoder, ix: Interns | None = None) -> DRepState:
@@ -99,7 +105,9 @@ def dec_vstate(d: VersionedDecoder, ix: Interns) -> VState:
         dreps = decode_map(
             d, lambda d: dec_credential(d, ix), lambda d: dec_drep_state(d, ix), key=cred_ord
         )
-        return VState(immutables.Map(dreps), dec_committee_state(d, ix), d.decode_word64())
+        return VState(
+            InMemoryStateMap(cred_ord, dreps), dec_committee_state(d, ix), d.decode_word64()
+        )
 
     return decode_record_named(d, "VState", lambda _s: 3, body)
 

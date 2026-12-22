@@ -14,7 +14,9 @@ pins, written by the Haskell encoders:
   (vendor/cardano-ledger/libs/cardano-ledger-api/test/Test/Cardano/Ledger/Api/State/QuerySpec.hs:92-140).
 
 Each test decodes with our decoder and re-encodes with our encoder; the result must
-equal the Haskell bytes. The consensus envelope around the ``NewEpochState`` (the HFC
+equal the Haskell bytes. The ``NewEpochState`` goldens are re-encoded the way vibe holds
+the state (decision A2): the UTxO is unstowed into a table, the state keeps an empty
+UTxO, and the encoder streams the table back into the ``utxosUtxo`` field. The consensus envelope around the ``NewEpochState`` (the HFC
 telescope, ``encodeVersion``, the tip and transition fields, ``ExtLedgerState``) is
 m7.3.14's: these tests step over it structurally and splice the re-encoded state back.
 """
@@ -29,6 +31,11 @@ import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, decode_list
 from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
+from vibe.cardano.consensus.ledger.tables import (
+    InMemoryUTxOTables,
+    stow_ledger_tables,
+    unstow_ledger_tables,
+)
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
@@ -139,9 +146,20 @@ def test_new_epoch_state_round_trip(
 ) -> None:
     data = (CONSENSUS / name).read_bytes()
     s, e = locate(data)
-    nes = nes_codec.decode_new_epoch_state(data[s:e], era)
-    rebuilt = data[:s] + nes_codec.encode_new_epoch_state(nes, era) + data[e:]
+    stowed = nes_codec.decode_new_epoch_state(data[s:e], era)
+    assert data[:s] + nes_codec.encode_new_epoch_state(stowed, era) + data[e:] == data
+    # A2: the in-memory state holds no UTxO; encoding streams it from the table.
+    nes, tables = unstow_ledger_tables(stowed)
+    assert len(nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo) == 0
+    assert tables.tables_size == len(stowed.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo)
+    rebuilt = data[:s] + nes_codec.encode_new_epoch_state(nes, era, tables) + data[e:]
     assert rebuilt == data
+    assert stow_ledger_tables(nes, tables) == stowed
+    # Without the table the UTxO field is the empty map (a V2 snapshot's state file).
+    empty = nes_codec.decode_new_epoch_state(nes_codec.encode_new_epoch_state(nes, era), era)
+    assert empty == nes
+    with pytest.raises(ValueError, match="unstowed"):
+        nes_codec.encode_new_epoch_state(stowed, era, tables)
 
 
 def _conway_nes():  # type: ignore[no-untyped-def]
@@ -154,6 +172,8 @@ def test_conway_new_epoch_state_fields() -> None:
     """The decoded values are ``exampleNewEpochState``'s (Examples.hs:214-260)."""
     raw, nes = _conway_nes()
     assert encode_new_epoch_state(nes) == raw  # the contract entry points
+    unstowed, tables = unstow_ledger_tables(nes)
+    assert encode_new_epoch_state(unstowed, tables) == raw
     assert nes.nes_el == 0
     assert dict(nes.nes_bprev.un_blocks_made) == {
         bytes.fromhex("e0a714319812c3f773ba04ec5d6b3ffcd5aad85006805b047b082541"): 10
@@ -413,3 +433,25 @@ def test_utxo_state_accepts_cbor_tx_out() -> None:
     assert raw.count(mem_pack_entry) == 1
     variant = raw.replace(mem_pack_entry, cbor_out)
     assert encode_new_epoch_state(decode_new_epoch_state(variant)) == raw
+
+
+def test_utxo_tables_range_reads() -> None:
+    """``read``/``read_range``/``tables_size`` as the InMemory backend answers them.
+
+    ``readRange`` returns up to n entries strictly after the given key, in ``Ord``
+    order, and the last key read (InMemory.hs:121-128).
+    """
+    _, nes = _conway_nes()
+    [(txin, out)] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.items()
+    entries = {txin: out}
+    for i in (3, 1, 2):
+        entries[type(txin)(bytes([i]) * 32, i)] = out  # type: ignore[arg-type]
+    tables = InMemoryUTxOTables(entries)
+    order = sorted(entries)
+    assert tables.tables_size == 4
+    assert tables.read([order[2], type(txin)(b"\x09" * 32, 0)]) == {order[2]: out}  # type: ignore[arg-type]
+    page, last = tables.read_range(None, 3)
+    assert list(page) == order[:3] and last == order[2]
+    page, last = tables.read_range(last, 3)
+    assert list(page) == order[3:] and last == order[3]
+    assert tables.read_range(last, 3) == ({}, None)

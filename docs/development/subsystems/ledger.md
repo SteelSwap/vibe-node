@@ -89,9 +89,9 @@ classDiagram
     DState --> ConwayAccounts : ds_accounts
     VState --> DRepState : vs_dreps
     PState --> StakePoolState : ps_stake_pools
-    UTxOState --> UTxO : utxos_utxo
+    UTxOState --> UTxO : utxos_utxo (EMPTY_UTXO in memory)
     UTxOState --> ConwayInstantStake : utxos_instant_stake
-    UTxO --> CompactTxOut : TxIn to output
+    UTxOTables --> CompactTxOut : TxIn to output (LedgerDB table)
     SnapShots --> MarkSnapShot
     SnapShots --> SetSnapShot
     SnapShots --> GoSnapShot
@@ -117,6 +117,8 @@ classDiagram
 | Shelley-to-Babbage accounts (with pointers), instant stake, cert state | `ledger.eras.shelley.state` | `Cardano.Ledger.Shelley.State.*` |
 | `NonMyopic`, `Likelihood` (types and CBOR) | `ledger.eras.shelley.pool_rank` | `Cardano.Ledger.Shelley.PoolRank` |
 | `NewEpochState` … `UTxOState` CBOR, per era | `ledger.eras.shelley.ledger_state_codec` | `Cardano.Ledger.Shelley.LedgerState.Types` |
+| UTxO table interface, `stow`/`unstow` | `consensus.ledger.tables` | `LedgerTablesHandle` `read`/`readRange`/`tablesSize`; `CanStowLedgerTables` and its Shelley instance |
+| `StateMap` interface for the large maps | `ledger.core.state.state_map` | `Data.Map.Strict.Map` (the representation) |
 | In-state `TxOut` (MemPack), `mk_tx_out` | `ledger.core.tx_out`, `ledger.core.mempack` | `BabbageTxOut`/`AlonzoTxOut`/`ShelleyTxOut` `MemPack`, `mkTxOut`; `Data.MemPack` |
 | Query results built from these types | `ledger.api.query_codec` | `Cardano.Ledger.Api.State.Query` |
 
@@ -150,28 +152,86 @@ unpacks and re-packs to the same bytes and is rebuilt byte for byte by `mk_tx_ou
 One vector per shape is frozen in `packages/vibe-cardano/tests/ledger/golden/tx_out_mempack_preview.json`.
 `test_instant_stake.py` transcribes Haskell's `InstantStakeIncludesRewards` property.
 
-### Persistent maps (decision R3)
+### Where the state lives (decisions A2 and A3)
 
-LedgerDB keeps the last k = 2160 ledger states. Haskell shares everything a block does
-not touch because its `Map`s are persistent. A Python `dict` copied per block cannot do
-that, so the large maps (UTxO, accounts, instant stake, DReps) are `immutables.Map`, a
-C hash array mapped trie (MagicStack's `immutables`, MIT/Apache-2.0). A block's changes
-go through one `mutate()` context and produce a new version that shares all untouched
-nodes with the old one. The package has no CPython 3.14 wheel yet; it builds from the
-sdist with the system C compiler (`uv sync` does this).
+**The UTxO is a table, not part of the state (A2).** Haskell's LedgerDB V2 keeps, for
+each retained state, the ledger state with *empty* tables plus a handle on the tables
+(`StateRef`, vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:140-164).
+For Shelley-based eras the table is the UTxO: `unstowLedgerTables` sets `utxosUtxo` to
+`mempty` and moves the map into the table, `stowLedgerTables` puts it back
+(vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:424-456,
+via `slUtxoL` :494-501). vibe does the same:
 
-Benchmark (`tests/benchmark/test_bench_ledger_state_maps.py`, run directly; preprod
-scale: 1,000,000 UTxO entries as `TxIn` → MemPack `CompactTxOut`, 40 spends and 40
-creations per block, k = 2160 retained versions; memory from `tracemalloc`):
+- the in-memory `NewEpochState` carries `EMPTY_UTXO`;
+- `UTxOTables` (`consensus.ledger.tables`) is the narrow read interface: `read` (a batch of
+  point lookups by `TxIn`), `read_range` (entries after a key, in `TxIn` order) and
+  `tables_size`, which are `LedgerTablesHandle`'s `read`/`readRange`/`tablesSize`
+  without the era argument (LedgerSeq.hs:107-136). S6's memory-mapped Arrow store (A1)
+  implements it; `InMemoryUTxOTables` is the only implementation here, for tests;
+- decoding is Haskell's `DecCBOR`: whatever UTxO the bytes hold comes back in the state
+  (a golden's single entry; the empty map of a V2 snapshot's `state` file), and
+  `unstow_ledger_tables` moves it into a table;
+- `encode_new_epoch_state(nes, era, tables)` streams the table into the `utxosUtxo` field
+  in `TxIn` order (`Enc.map_ascending`, header from `tables_size`), giving the bytes of
+  the stowed state without building it. Without `tables` it writes the state's own,
+  empty, UTxO: the `EmptyMK` state a V2 snapshot stores.
 
-| | per block | k = 2160 versions |
-|---|---|---|
-| `immutables.Map` | 4.1 ms, about 73 KiB new nodes and outputs | **158 MiB** above the 58 MiB base map |
-| `dict` copied per block | 42.7 ms, 40 MiB per copy | 86,424 MiB (extrapolated from 3 copies) |
+Every consensus disk golden is checked both ways: decoded and re-encoded directly, and
+unstowed, re-encoded from the table, byte for byte (`test_ledger_state_golden.py`;
+`test_state_maps.py` checks tables of 0 to 80 entries, across the 23-entry switch to
+indefinite-length maps).
 
-One UTxO entry costs about 311 bytes: the `TxIn` (113), the `CompactTxOut` and its
-bytes (140) and the trie (58). The RSS gate against the Haskell node (k = 2160,
-InMemory backend) is checked during the C2 soak (rework plan §5).
+**The large credential maps sit behind `StateMap` (A3 preparation).** The accounts
+(`ConwayAccounts.ca_states`, whose entries carry each account's pool and DRep
+delegation; Shelley's `sa_states` and pointer map `sa_ptrs`), the instant stake (`cis_credential_stake`; Shelley's two maps) and
+the DReps (`VState.vs_dreps`, each with its delegator set) are `StateMap`s
+(`ledger.core.state.state_map`): a `collections.abc.MutableMapping` plus `ordered_items`
+(a scan in Haskell `Ord`, used by the encoder and the epoch boundary), `apply_delta`
+(one batch of inserts and deletes) and `copy`. Records wrap any `Mapping` they are given
+in the in-memory default, `InMemoryStateMap` (a `dict` that knows its key order). The
+record classes, their field names and their CBOR do not change when a store is dropped
+in. Haskell-style pure updates (`add_account_state`, `unregister_account`,
+`add_instant_stake`) return a new record; in memory that copies the map, so batches go
+through one delta (`ConwayAccounts.with_delta`, `ConwayInstantStake.instant_stake_delta`,
+and `add_to_balance_accounts` builds one delta for all rewards). The stake distribution
+computed at the epoch boundary (`ActiveStake`, the mark/set/go `SnapShot`s, `PoolDistr`)
+is not a `StateMap`: it stays an ordinary in-memory value. The small maps (pools, VRF key
+hashes, retirements, genesis delegations, committee) are plain mappings.
+
+Which disk store backs the `StateMap`s (VNODE-18) is Elder's decision, pending a
+benchmark; nothing here chooses one. `immutables` (the C HAMT the first version of this
+module used) is gone: the in-memory default does not share structure between versions,
+so keeping k = 2160 versions is the job of the UTxO table (diffs for the last k states,
+A1) and of the chosen store.
+
+**Memory.** `tests/benchmark/test_bench_ledger_state_rss.py`, run directly, builds each
+component of a synthetic mainnet-scale Conway state in a fresh process through the
+node's record classes and reports the growth of the process footprint (macOS
+`phys_footprint`, which counts compressed pages; `VmRSS` on Linux). The state: 1.3 M
+registered credentials (10 % scripts, shared objects as the decoder interns them), 3,000
+pools, 1,000 DReps, 95 % of accounts delegated to a pool and 60 % to a DRep, 1.2 M
+instant-stake entries. Before = commit 7105d80 (`immutables.Map`, UTxO inside the state);
+after = this change.
+
+| Component | Entries | Before | After |
+|---|---|---|---|
+| Accounts (`ConwayAccounts`) | 1,300,000 | 259.1 MiB | 257.0 MiB |
+| Instant stake | 1,200,000 | 184.5 MiB | 188.2 MiB |
+| DReps with delegator sets | 1,000 (780 k delegators) | 45.5 MiB | 45.4 MiB |
+| Pool delegator sets (`sps_delegators`, unchanged) | 3,000 (1.235 M delegators) | 96.4 MiB | 94.6 MiB |
+| UTxO inside `NewEpochState` | 2,000,000 | 652.8 MiB | 0 |
+| UTxO inside `NewEpochState` | 4,000,000 | 1,257.4 MiB | 0 |
+
+The UTxO cost about 317 bytes per entry inside the state (the slope from 2 M to 4 M);
+at mainnet's size (on the order of 10 M entries) that is about 3 GiB that no longer sits
+in the in-memory state. It moves to S6's memory-mapped table, whose cost S6 measures.
+For reference, the same 2 M entries in the test-only `InMemoryUTxOTables` (a `dict`) take
+710.6 MiB. For one version, a `dict` and the HAMT cost the same (the first four rows):
+dropping `immutables` neither saves nor costs resident memory. The `StateMap`s
+(accounts, instant stake, DReps: about 490 MiB here) and the shared credential objects
+(about 145 MiB) are what the A3 store can take out of RAM. The pools' delegator sets
+(95 MiB) live inside the pool map, which A3 counts as small; whether they move too is
+an open question for the store decision.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

@@ -42,11 +42,16 @@ Everything the rules need to judge the next block lives in one structure, the
   earns rewards in the coming epochs, plus the per-pool distribution consensus reads;
 - the **governance state** and the **reward update** being computed for the epoch.
 
-The node keeps the last 2,160 versions of this state so it can roll back a fork. The
-versions share every part a block did not change, so keeping 2,160 of them costs a few
-hundred megabytes rather than thousands of copies. The same structure is what a ledger
-snapshot on disk contains, and vibe-node writes it byte for byte the way the Haskell
-node does.
+The UTxO is by far the biggest part (millions of entries), so, as in the Haskell node,
+it is not kept inside the in-memory ledger state. The state's UTxO field stays empty and
+the outputs live in a separate **UTxO table** that the rules read only the entries they
+need from. When the state is written out, the table is streamed back into the UTxO field,
+so a ledger snapshot on disk is byte for byte what the Haskell node writes.
+
+The other large parts (stake accounts, instant stake, DReps) sit behind one storage
+interface so they can move to disk later; which disk store to use is still being
+decided. The node keeps the last 2,160 versions of the state so it can roll back a fork;
+keeping those versions cheap is the job of the UTxO table and of that future store.
 
 ## How It Connects
 

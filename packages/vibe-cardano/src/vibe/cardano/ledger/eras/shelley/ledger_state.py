@@ -10,9 +10,12 @@ The field order of every record is the Haskell constructor order. The CBOR field
 order is the same except for ``LedgerState``, which encodes the cert state first
 (Types.hs:506-509); m7.4.4/m7.4.19 own the codecs.
 
-The maps inside these records may be any immutable ``Mapping``. m7.4.4 chooses the
-persistent structure (rework brief ledger-rules §9 R3), because LedgerDB keeps
-k = 2160 states and no rule may copy a whole map per block.
+The in-memory ``NewEpochState`` holds no UTxO: ``utxos_utxo`` is ``EMPTY_UTXO`` and the
+UTxO is the LedgerDB table (decision A2, as Haskell's LedgerDB V2 holds
+``l blk EmptyMK`` plus a tables handle; ``consensus.ledger.tables``). The large
+credential-keyed maps (accounts, instant stake, DReps) are ``StateMap``s, the
+interface a disk-backed store will implement (decision A3, VNODE-18;
+``ledger.core.state.state_map``); the small maps are plain mappings.
 
 Haskell: Cardano.Ledger.Shelley.LedgerState.Types, re-exported by
 Cardano.Ledger.Shelley.LedgerState
@@ -24,6 +27,7 @@ Forward references (not on ``main`` yet; named in annotations only, never import
 ``PulsingRewUpdate`` (m7.4.15, ``Cardano.Ledger.Shelley.LedgerState.PulsingReward``);
 ``ConwayInstantStake`` (m7.4.4, ``ledger.eras.conway.state.stake``);
 ``ConwayCertState`` (m7.4.4, ``ledger.eras.conway.state.cert_state``).
+``UTxOTables`` (m7.4.4, ``consensus.ledger.tables``; not a contract module).
 """
 
 # ruff: noqa: F821
@@ -115,8 +119,11 @@ class NewEpochState:
     stashed_avvm_addresses: None
 
 
-def encode_new_epoch_state(nes: NewEpochState) -> bytes:
+def encode_new_epoch_state(nes: NewEpochState, tables: UTxOTables | None = None) -> bytes:
     """``EncCBOR (NewEpochState era)`` for Conway (the inner ledger state of a snapshot).
+
+    With the LedgerDB ``tables``, the UTxO field is written from them (the stowed
+    state's bytes); without, the state's own UTxO, empty in memory.
 
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types, ``EncCBOR (NewEpochState era)``
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:388-405).
@@ -126,7 +133,7 @@ def encode_new_epoch_state(nes: NewEpochState) -> bytes:
         encode_new_epoch_state as impl,
     )
 
-    return impl(nes, CONWAY)
+    return impl(nes, CONWAY, tables)
 
 
 def decode_new_epoch_state(data: bytes) -> NewEpochState:
@@ -134,6 +141,9 @@ def decode_new_epoch_state(data: bytes) -> NewEpochState:
 
     Plan §2.3 #14: m7.6.4 owns the snapshot container, m7.3.14 the HFC telescope and
     ``ExtLedgerState`` envelope; this decodes only the ``NewEpochState`` inside.
+
+    The result holds whatever UTxO the bytes hold (Haskell's ``DecCBOR``); call
+    ``consensus.ledger.tables.unstow_ledger_tables`` to move it into a table.
 
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types, ``DecCBOR (NewEpochState era)``
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:407-425).

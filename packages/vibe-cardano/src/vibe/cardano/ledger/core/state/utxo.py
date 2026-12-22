@@ -1,9 +1,10 @@
 """The UTxO map: contract for ``Cardano.Ledger.State.UTxO``.
 
-In the ledger state the UTxO is held in its in-memory compact form (plan §2.3 #19:
-m7.4.4 owns the compact/MemPack ``TxOut`` at ``ledger.core.tx_out``, converted from
-m7.1.8's wire ``BabbageTxOut``). Rules see only the restricted UTxO a transaction or
-block needs, as in Haskell's UTxO-HD.
+The in-state ``TxOut`` is the compact/MemPack form (plan §2.3 #19: m7.4.4 owns it at
+``ledger.core.tx_out``, converted from m7.1.8's wire ``BabbageTxOut``). As in Haskell's
+UTxO-HD (LedgerDB V2), the ``NewEpochState`` held in memory carries ``EMPTY_UTXO``;
+the UTxO itself is the LedgerDB table (``consensus.ledger.tables``), and rules see only
+the restricted UTxO a transaction or block needs.
 
 Haskell: Cardano.Ledger.State.UTxO
 (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/UTxO.hs).
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 __haskell_api__ = "Cardano.Ledger.State.UTxO"
 
@@ -37,6 +39,14 @@ class UTxO:
     """
 
     un_utxo: Mapping[TxIn, TxOut]
+
+
+EMPTY_UTXO = UTxO(MappingProxyType({}))
+"""``mempty``: the UTxO field of an unstowed (``EmptyMK``) ``NewEpochState``.
+
+Haskell: ``unstowLedgerTables`` sets ``utxosUtxo`` to ``mempty``
+(vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:443-456).
+"""
 
 
 def sum_coin_utxo(utxo: UTxO) -> Coin:

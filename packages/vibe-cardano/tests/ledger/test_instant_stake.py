@@ -14,7 +14,6 @@ that is what this checks for ``ConwayInstantStake``.
 
 from __future__ import annotations
 
-import immutables
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -49,12 +48,10 @@ def test_instant_stake_includes_rewards(balances: list[int], coins: list[int]) -
     mary = ScriptHashObj(ScriptHash(_h(5)))
     delegations = {tom: pool1, john: pool2, ann: pool2, ron: pool1, mary: pool2}
     accounts = ConwayAccounts(
-        immutables.Map(
-            {
-                c: ConwayAccountState(CompactCoin(0), CompactCoin(2), p, None)
-                for c, p in delegations.items()
-            }
-        )
+        {
+            c: ConwayAccountState(CompactCoin(0), CompactCoin(2), p, None)
+            for c, p in delegations.items()
+        }
     )
     tom_b, john_b, ann_b, ron_b, mary_b = balances
     accounts = add_to_balance_accounts(
@@ -76,7 +73,9 @@ def test_instant_stake_includes_rewards(balances: list[int], coins: list[int]) -
     utxo = UTxO(
         {TxIn(bytes([i]) * 32, 0): mk_tx_out(a, c) for i, (a, c) in enumerate(outs)}  # type: ignore[arg-type]
     )
-    stake = ConwayInstantStake(immutables.Map()).add_instant_stake(utxo)
+    empty = ConwayInstantStake({})
+    stake = empty.add_instant_stake(utxo)
+    assert dict(empty.instant_stake_credentials) == {}  # the pure update left it alone
     active = stake.resolve_instant_stake(accounts)
     computed = {
         c: s.swd_stake.un_non_zero.un_compact_coin for c, s in active.un_active_stake.items()

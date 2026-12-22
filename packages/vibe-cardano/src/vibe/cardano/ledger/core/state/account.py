@@ -71,6 +71,15 @@ class Accounts(Protocol):
         """Remove an account; returns its state if it was registered (``unregisterAccount``)."""
         ...
 
+    def with_delta(self, delta: Mapping[Credential, AccountState | None]) -> Accounts:
+        """Apply a batch of account changes at once (``None`` removes); vibe-only.
+
+        Haskell updates ``accountsMapL`` with one ``Map`` operation per batch (for
+        example ``Map.merge`` in ``addToBalanceAccounts``); this is that batch on a
+        ``StateMap`` (``ledger.core.state.state_map``), so a store sees one write.
+        """
+        ...
+
 
 def lookup_account_state(cred: Credential, accounts: Accounts) -> AccountState | None:
     """The account registered for ``cred``, if any.
@@ -149,12 +158,12 @@ def add_to_balance_accounts(
 
     from vibe.cardano.ledger.core.coin import CompactCoin
 
-    out = accounts
     current = accounts.accounts_map
+    delta = {}
     for cred, extra in add_balance_map.items():
         state = current.get(cred)
         if state is None:
             continue
         total = (state.balance.un_compact_coin + extra.un_compact_coin) % 2**64
-        out = out.add_account_state(cred, dataclasses.replace(state, balance=CompactCoin(total)))
-    return out
+        delta[cred] = dataclasses.replace(state, balance=CompactCoin(total))
+    return accounts.with_delta(delta)
