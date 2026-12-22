@@ -301,6 +301,40 @@ def test_query_ratify_state_values(stand_ins: None) -> None:
     assert full.rs_delayed is True
 
 
+@pytest.mark.parametrize("version", CONWAY_VERSIONS)
+def test_drep_map_golden_roundtrip(version: int) -> None:
+    """``PulsingSnapshot.psDRepDistr``'s ``Map DRep`` codec against ``queryDRepStakeDistr``.
+
+    ``queryDRepStakeDistrExamples :: [Map DRep Coin]`` (Examples.hs:360-369) holds all
+    four ``DRep`` constructors; ``CompactForm Coin`` encodes as the equal ``Coin``
+    (Coin.hs:190-194). The keys must come back in ``Ord DRep`` order (DRep.hs:67-72).
+    """
+    from vibe.cardano.binary.decoder import decode_map
+    from vibe.cardano.ledger.eras.conway.tx_cert import (
+        DRepAlwaysAbstain,
+        DRepAlwaysNoConfidence,
+        DRepKeyHash,
+        DRepScriptHash,
+    )
+
+    def dec(d: Decoder) -> Any:
+        return decode_map(d, _wire.dec_drep, _wire.dec_compact_coin, _wire.drep_key)
+
+    def enc(m: Any) -> bytes:
+        return _wire.enc_map(m, _wire.enc_drep, _wire.enc_compact_coin, _wire.drep_key)
+
+    raw = _examples(_require(LEDGER_API_GOLDEN / "queryDRepStakeDistr.cbor"))
+    empty, full = (_roundtrip(r, version, dec, enc) for r in raw)
+    assert empty == {}
+    assert [type(k) for k in full] == [
+        DRepKeyHash,
+        DRepScriptHash,
+        DRepAlwaysAbstain,
+        DRepAlwaysNoConfidence,
+    ]
+    assert [c.un_compact_coin for c in full.values()] == [1_000_000_000, 0, 50, 100]
+
+
 def _indefinite(raw: bytes) -> bytes:
     """The same data item with its outer list (fewer than 24 entries) made indefinite."""
     assert 0x80 <= raw[0] <= 0x97, "expected a short definite list"

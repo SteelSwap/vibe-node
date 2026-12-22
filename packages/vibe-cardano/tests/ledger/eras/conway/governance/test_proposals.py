@@ -22,6 +22,7 @@ Hypothesis runs derandomized (fixed seed), so every run sees the same cases.
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import random
 from collections.abc import Sequence
@@ -57,6 +58,8 @@ from vibe.cardano.ledger.eras.conway.governance.proposals import (
     GovActionState,
     GovRelation,
     Proposals,
+    _omap_snoc_replace,
+    _snoc_all,
     empty_proposals,
     from_prev_gov_action_ids,
     proposals_actions_map,
@@ -362,6 +365,50 @@ def test_enacting_and_expiring_conflicting_proposals_does_not_lead_to_removal_du
     assert enacted == {g.gas_id: g for g in to_enact}
     assert proposals_size(ps2) == len(to_retain)
     assert all(proposals_lookup_id(g, ps2) is not None for g in to_retain)
+
+
+# ---------------------------------------------------------------------------
+# OMap order (describe "OMap.Strict",
+# vendor/cardano-ledger/libs/cardano-data/test/Test/Cardano/Data/OMap/StrictSpec.hs)
+# ---------------------------------------------------------------------------
+
+
+@SETTINGS
+@given(st.randoms(use_true_random=False))
+def test_snoc_duplicate_is_a_no_op_and_snoc_prime_adjusts_in_place(r: random.Random) -> None:
+    """OMap "when snoc-ing: adding a duplicate results in a no-op" (StrictSpec.hs:50-58) and
+    "snoc' - (||>)" (StrictSpec.hs:114-120: a member is ``adjust (const i)``, which keeps
+    the key's position, Data/OMap/Strict.hs:313-314 doctest).
+
+    ``|>`` is the fold of ``ConwayGovState``'s proposals decoder (Proposals.hs:404), so
+    a repeated id keeps the first action in its place; ``||>`` is ``proposalsAddAction``'s
+    (Proposals.hs:312), so re-adding an id replaces it in place.
+    """
+    gass = [_gas(r, InfoAction()) for _ in range(r.randint(2, 8))]
+    i = r.randrange(len(gass))
+    dup = dataclasses.replace(gass[i], gas_proposed_in=gass[i].gas_proposed_in + 1)
+    kept = _snoc_all([*gass, dup])
+    assert list(kept.items()) == [(g.gas_id, g) for g in gass]
+    replaced = _omap_snoc_replace(kept, dup)
+    assert list(replaced) == [g.gas_id for g in gass]
+    assert replaced[dup.gas_id] is dup
+
+
+@SETTINGS
+@given(st.randoms(use_true_random=False))
+def test_adding_a_vote_keeps_proposal_order(r: random.Random) -> None:
+    """``proposalsAddVote`` is ``OMap.adjust`` with the key unchanged (Proposals.hs:416-417),
+    which replaces the value in place: "adjust" (StrictSpec.hs:100-105) and its doctest
+    ``adjust adjustingFn 1 m`` (Data/OMap/Strict.hs:313-314). The order is the
+    ratification order, so a vote must never move an action.
+    """
+    ps = _gen_proposals(r, 2, 30)
+    ids = proposals_ids(ps)
+    gai = ids[r.randrange(len(ids))]
+    cred = KeyHashObj(KeyHash(r.randbytes(28)))
+    ps2 = proposals_add_vote(DRepVoter(cred), Vote.VOTE_YES, gai, ps)
+    assert proposals_ids(ps2) == ids
+    assert proposals_lookup_id(gai, ps2).gas_drep_votes[cred] == Vote.VOTE_YES  # type: ignore[union-attr]
 
 
 # ---------------------------------------------------------------------------

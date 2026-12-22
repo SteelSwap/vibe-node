@@ -12,11 +12,12 @@ Rule for each leaf:
 * if the owner's contract **declares** the codec (``decode_credential``,
   ``decode_proposal_procedure``, ``serialise_account_address``,
   ``ConwayPParams.from_cbor``/``to_cbor``, ``PParamsUpdate.to_cbor``,
-  ``UnitInterval``/``ProtVer``/``Url``/``Coin`` codecs), it is called, even while it
+  ``UnitInterval``/``ProtVer``/``Coin`` codecs), it is called, even while it
   is still a stub;
 * otherwise (no contract names it: the *encoders* of the wire types, and the
   decoders of ``KeyHash``, ``ScriptHash``, ``SafeHash``, ``GovActionId``, ``Vote``,
-  ``Anchor``, ``Constitution`` and ``DRep``) it is ported here from the Haskell
+  ``Anchor`` (with its ``Url`` bound read on the node ``Decoder``, whose text
+  decoding is version-gated), ``Constitution`` and ``DRep``) it is ported here from the Haskell
   instance cited on each function, and is replaced by the owner's codec when one is
   published (m7.1.4 credentials and hashes, m7.1.0b ``DRep``, m7.1.9 procedure types).
 
