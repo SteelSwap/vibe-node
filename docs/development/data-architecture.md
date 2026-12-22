@@ -1,5 +1,9 @@
 # Data Architecture
 
+!!! info "Measured follow-up (December 2026)"
+    The value-type and disk-map measurements behind the M7 storage decisions (A1, A3,
+    A8) are in [Value-Type Benchmarks (A8)](benchmarks/value-types.md).
+
 This document evaluates storage engine candidates for the vibe-node against Cardano's real-world data access patterns. The goal: pick the storage layer that lets us **match or beat the Haskell node's memory footprint** while hitting the latency targets required for mainnet sync and block production.
 
 ## Access Pattern Requirements

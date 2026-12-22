@@ -128,6 +128,11 @@ target-version = ["py314"]
 exclude = "vendor/|.venv/|build/"
 
 [dependency-groups]
+benchmark = [
+    "attrs>=25.4.0",
+    "immutables>=0.21",
+    "msgspec>=0.23.0",
+]
 dev = [
     "black>=26.3.1",
     "bump-my-version>=1.2.7",
