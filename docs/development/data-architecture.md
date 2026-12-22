@@ -83,7 +83,24 @@ graph TB
 | **VolatileDB** | `blocks-N.dat` files; block bytes are not kept in RAM | Haskell's files and layout; no block bytes in RAM, optionally a small LRU (VNODE-17) | A5 |
 | **State publication** | STM transactions | One immutable value swapped under one lock; the ChainDB swaps the chain and the ledger together under the chain-selection lock | C3 |
 
-The account half of the store is PR #200 (`vibe.cardano.ledger.state_store`). The UTxO group is a follow-up that implements the V2 backend seam (`TableBase`, `TableBackend` in `v2/backend.py`) on top of it, so one sqlite file, one commit and one generation label cover every table. Until it lands, the V2 core runs over the in-memory reference backend in tests only.
+The account half of the store is PR #200 (`vibe.cardano.ledger.state_store`). The UTxO group is a follow-up that implements the V2 backend seam (`TableBase`, `PinnedBase`, `TableBackend` in `v2/backend.py`) on top of it, so one sqlite file, one commit and one generation label cover every table. Until it lands, the V2 core runs over the in-memory reference backend in tests only. The seam fixes two rules, and a conformance kit (`vibe.cardano.testing.table_backend_kit`) checks them for any store:
+
+- **One commit, one label.** The compactor's commit is #200's `StateStore.flush` extended with the UTxO overlay: one `BEGIN IMMEDIATE` transaction (WAL, `synchronous=FULL`) writes the UTxO overlay, the anchor state's account maps, the stake-snapshot groups the anchor names and the label. It is given the anchor's whole `StateRef`, because the account maps and the groups live in the anchor's state. The backend may fold only every N blocks: a fold never changes an answer.
+- **Pin by pre-images.** A state held after a newer commit (an LSQ acquire, a forker) reads its old version through pre-images kept in RAM: the old values of the rows each later commit changed. Every commit collects them, pinned or not, and keeps its own until it is recorded as the newest version, so a pin taken during a commit is served. Reads run in short read transactions that read the label first, so no reader holds the WAL open and its growth stays bounded under the cgroup `memory.current` measure. #200's account-map views move to the same rule in the sqlite follow-up (today their `scan` holds one read transaction for the whole generator).
+
+```mermaid
+sequenceDiagram
+    participant R as Pinned reader (LSQ)
+    participant S as Store (RAM: pins, pre-images)
+    participant DB as sqlite (WAL)
+    Note over R,S: pin(g): a counter, no transaction
+    S->>DB: commit g+1: BEGIN IMMEDIATE, UTxO + accounts + groups + label, COMMIT
+    Note over S: pre-images of g+1 = old values of the rows it changed
+    R->>DB: short read: label (= g+1) and rows, in one transaction
+    R->>S: apply pre-images of generations g+1 .. label
+    Note over R: answer = version g, exactly
+    R->>S: close pin: pre-images no older pin needs are dropped
+```
 
 **DuckDB is not used.** Nothing in the node needs it; local-state queries are answered the way the Haskell node answers them.
 

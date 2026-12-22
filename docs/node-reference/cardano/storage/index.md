@@ -269,9 +269,27 @@ flowchart LR
 - **The backend seam.** `backend.py` names Haskell's `Backend` class methods
   (`mk_resources`, `release_resources`,
   `create_and_populate_state_ref_from_genesis`,
-  `open_state_ref_from_snapshot`) and the store interface (`TableBase`,
-  `TableBackend`) that the sqlite UTxO group of the single ledger store
-  implements in a follow-up to the account store of PR #200.
+  `open_state_ref_from_snapshot`), the vibe-only `compact_to(anchor)` (given
+  the anchor's whole `StateRef`; a backend may defer it) and the store
+  interface (`TableBase`, `PinnedBase`, `TableBackend`) that the sqlite UTxO
+  group of the single ledger store implements in a follow-up to the account
+  store of PR #200. One commit writes the UTxO overlay, the anchor's account
+  maps, its stake-snapshot groups and the label in one transaction; a pinned
+  base is kept readable by pre-images in RAM, never by a held read
+  transaction.
+- **The seam's conformance kit.** `reference_store.py` is an in-memory store
+  over a transaction-recording fake database, and
+  `vibe.cardano.testing.table_backend_kit` checks any store against the
+  seam: a crash after each write of a commit leaves exactly the old or the
+  new labelled version, two commits on one base have one winner, pinned
+  reads are unchanged by later and concurrent commits and by a pin taken
+  inside a commit, and no read transaction outlives one call. Broken stores
+  (a two-transaction commit, a read-transaction pin, a pin without
+  pre-images, pre-images collected only when a pin is open, a close that
+  drops a commit's in-flight pre-images, a base check outside the write
+  transaction) fail it. Its account-row checks read through `TableBase`, so
+  they model the rule #200's map views must follow; a skipped check waits
+  for the real views.
 
 ::: vibe.cardano.storage.ledger_db.v2.impl
     options:
@@ -299,6 +317,11 @@ flowchart LR
       members_order: source
 
 ::: vibe.cardano.storage.ledger_db.v2.backend
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.v2.reference_store
     options:
       show_source: false
       members_order: source

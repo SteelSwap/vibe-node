@@ -296,7 +296,9 @@ class V2LedgerDB[L, Blk, Hdr]:
         """Forget previously-applied points and states older than ``slot``.
 
         The prune is swapped in under the L1 write lock and its handles closed
-        after it; then the backend folds the overlays up to the new anchor.
+        after it; then the backend is given the new anchor's ``StateRef``
+        (state and tables) to fold up to, which it may defer
+        (:meth:`~vibe.cardano.storage.ledger_db.v2.backend.Resources.compact_to`).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implGarbageCollect`` (V2.hs:348-355).
         """
@@ -306,7 +308,7 @@ class V2LedgerDB[L, Blk, Hdr]:
         with ordered(LockLevel.L1_OPEN_HANDLES, env.open_handles_lock.write()):
             close = env.seq.modify(lambda s: prune(LedgerDbPruneBeforeSlot(slot), s))
         close()
-        env.resources.compact_to(env.seq.value.anchor_handle().tables)
+        env.resources.compact_to(env.seq.value.anchor_handle())
 
     def try_take_snapshot(self) -> None:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implTryTakeSnapshot`` (V2.hs:365-441)."""
@@ -345,7 +347,7 @@ class V2TestInternals[L, Blk]:
     def _prune_ledger_seq(self, env: LedgerDBEnv[L]) -> None:
         close = env.seq.modify(prune_to_imm_tip_only)
         close()
-        env.resources.compact_to(env.seq.value.anchor_handle().tables)
+        env.resources.compact_to(env.seq.value.anchor_handle())
 
     def _push_and_commit(self, frk: Any, state: L, diffs: Diff) -> None:
         frk.forker_push(state, diffs)
@@ -448,7 +450,7 @@ class V2InitDB[L, Blk]:
     def init_reapply_block(self, cfg: LedgerDbCfg, blk: Blk, db: LedgerSeq[L]) -> LedgerSeq[L]:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.reapplyThenPush`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:235-245)."""
         new = reapply_then_push(cfg, blk, db)
-        self._resources.compact_to(new.anchor_handle().tables)
+        self._resources.compact_to(new.anchor_handle())
         return new
 
     def current_tip(self, db: LedgerSeq[L]) -> Any:

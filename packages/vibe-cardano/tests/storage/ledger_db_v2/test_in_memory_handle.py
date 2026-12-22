@@ -18,7 +18,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from vibe.cardano.storage.ledger_db.api import Insert
+from vibe.cardano.storage.ledger_db.api import Insert, StateRef
 from vibe.cardano.storage.ledger_db.diff import DELETE, apply_diff
 from vibe.cardano.storage.ledger_db.v2.backend import (
     HandleAlreadyClosed,
@@ -73,7 +73,7 @@ def test_version_tree_matches_full_maps(genesis, script):
         elif op == "dup":
             handles.append((h.duplicate(), m))
         elif op == "compact":
-            res.compact_to(h)
+            res.compact_to(StateRef("st", h))
         elif op == "close" and len(open_) > 1:
             h.close()
         for hh, mm in handles:
@@ -134,7 +134,7 @@ def test_held_handle_survives_compaction_past_it():
     cur = old
     for i in range(2, 30):
         cur = cur.duplicate_with_diffs(None, None, {i: Insert(str(i)), i - 1: DELETE})
-    res.compact_to(cur)
+    res.compact_to(StateRef(None, cur))
     assert old.read(None, [1, 2]) == {1: "a"}
     assert old.tables_size == 1
     assert cur.read(None, [29, 1]) == {29: "29"}
@@ -171,7 +171,7 @@ def test_unclosed_unreferenced_handle_pins_nothing():
     try:
         for h in (chain[0], chain[1], chain[3], chain[4]):
             h.close()
-        res.compact_to(chain[5])
+        res.compact_to(StateRef(None, chain[5]))
         del forgotten
         chain[2] = None
         assert version() is None

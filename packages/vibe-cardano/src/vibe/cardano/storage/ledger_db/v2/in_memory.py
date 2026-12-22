@@ -479,18 +479,20 @@ class InMemoryResources:
             "ledger snapshots: plan module 6.4 (m7.6.4-ledgerdb-snapshots-replay)"
         )
 
-    def compact_to(self, anchor: LedgerTablesHandle[Any]) -> None:
-        """Move the base of ``anchor``'s table to ``anchor``'s version (rerooting).
+    def compact_to(self, anchor: StateRef[Any]) -> None:
+        """Move the base of the anchor's table to the anchor's version (rerooting), eagerly.
 
-        Every version keeps its tables; only where the full dict lives
-        changes. A closed ``anchor`` is ignored.
+        Only ``anchor.tables`` is used: this backend has no account maps or
+        label to commit. Every version keeps its tables; only where the full
+        dict lives changes. A closed anchor handle is ignored.
 
-        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Backend`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:36-37), no counterpart method.
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Backend`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:36-86), no counterpart method.
         """
-        if not isinstance(anchor, InMemoryHandle):
+        handle = anchor.tables
+        if not isinstance(handle, InMemoryHandle):
             return
-        tables = anchor._tables
+        tables = handle._tables
         with ordered(LockLevel.L3_LEAF, tables.lock):
-            v = anchor._version
+            v = handle._version
             if v is not None and tables.root is not v:
                 tables.reroot(v)
