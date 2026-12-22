@@ -27,6 +27,7 @@ library
   hs-source-dirs: src
   exposed-modules:
     LedgerOracle.Decode
+    LedgerOracle.Encode
     LedgerOracle.Ledger
     LedgerOracle.Primitive
     LedgerOracle.Rpc

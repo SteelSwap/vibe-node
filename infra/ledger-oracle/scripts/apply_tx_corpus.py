@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import contextlib
 import json
 import os
 import random
@@ -485,13 +486,36 @@ def corpus(out: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def submit(out: Path) -> None:
+@contextlib.contextmanager
+def observer(out: Path, trace_options: dict | None = None):
+    """A non-forging, peerless ``cardano-node`` opened on ``obs-db``.
+
+    Its tip stays at the snapshot slot ``S`` and its mempool ticks to ``S + 1``
+    (Ouroboros.Consensus.Mempool.Impl.Common.tickLedgerState). Yields
+    ``(node, cli_env, tip, log_path)`` once ``query tip`` reports ``S``;
+    ``trace_options`` are merged into the configuration's
+    ``HermodTracing.TraceOptions`` (namespace -> options).
+    """
     meta = json.loads((out / "chain.json").read_text())
     env = out / "env"
     config = env / "configuration.yaml"
     work = out / "observer"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
+    if trace_options:
+        cfg = json.loads(config.read_text())
+        cfg["Configuration"]["HermodTracing"]["TraceOptions"].update(trace_options)
+        for key in (
+            "AlonzoGenesisFile",
+            "ByronGenesisFile",
+            "ConwayGenesisFile",
+            "ShelleyGenesisFile",
+        ):
+            cfg["Configuration"]["Protocol"][key] = str(
+                env / cfg["Configuration"]["Protocol"][key]
+            )
+        config = work / "configuration.yaml"
+        config.write_text(json.dumps(cfg, indent=2))
     db = work / "db"
     shutil.copytree(out / "obs-db", db)
     topo = work / "topology.json"
@@ -505,7 +529,8 @@ def submit(out: Path) -> None:
     if time.time() < ready_at:
         time.sleep(ready_at - time.time())
 
-    log = (work / "node.log").open("w")
+    log_path = work / "node.log"
+    log = log_path.open("w")
     node = subprocess.Popen(
         [
             "cardano-node",
@@ -539,8 +564,21 @@ def submit(out: Path) -> None:
             time.sleep(1)
         if not tip or tip.get("slot") != meta["tip_slot"]:
             raise RuntimeError(f"observer tip {tip} is not the snapshot slot {meta['tip_slot']}")
+        yield node, cli_env, tip, log_path
+    finally:
+        node.send_signal(signal.SIGINT)
+        try:
+            node.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            node.kill()
+        log.close()
+
+
+def submit(out: Path) -> None:
+    """Send every corpus transaction with ``cardano-cli conway transaction submit``."""
+    with observer(out) as (_node, cli_env, tip, _log):
         results = []
-        tmp = work / "tx.json"
+        tmp = out / "observer" / "tx.json"
         for row in (json.loads(x) for x in (out / "txs.jsonl").read_text().splitlines()):
             tmp.write_text(
                 json.dumps({"type": "Tx ConwayEra", "description": "", "cborHex": row["cbor"]})
@@ -565,13 +603,6 @@ def submit(out: Path) -> None:
             json.dumps({"before": tip, "after": after}, indent=2) + "\n"
         )
         print(f"submitted {len(results)}; tip before {tip['slot']}, after {after['slot']}")
-    finally:
-        node.send_signal(signal.SIGINT)
-        try:
-            node.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            node.kill()
-        log.close()
 
 
 def main() -> int:

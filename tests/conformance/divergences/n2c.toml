@@ -13,3 +13,13 @@
 # note = "header hash recomputed from re-encoding"
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+# Raw N2C MsgSubmitTx run (m7.0.10b): a live cardano-node 11.2.4 closed the
+# connection on every 63-byte-signature GenTx and accepted/rejected the
+# controls (tests/conformance/vectors/ledger/n2c_submit.jsonl).
+
+[[divergence]]
+test_id = "tests/conformance/test_ledger_n2c_submit_vectors.py::test_vibe_n2c_codec_reads_the_frames_like_haskell"
+finding = "N2C-SUBMIT-CODEC"
+owner_branch = "m7.8.10-local-txsubmission"
+note = "vibe's MsgSubmitTx codec expects a flat [0, era, bytes] and rejects Haskell's [0, [era_index, #6.24(tx)]] (LocalTxSubmission/Codec.hs:112-115, AcrossEras.hs:128-138, Shelley/Ledger/Mempool.hs:280-290); once the frame decodes, a GenTx that does not decode (1.13 gentx-codecs) must still be a codec error, never MsgRejectTx"
