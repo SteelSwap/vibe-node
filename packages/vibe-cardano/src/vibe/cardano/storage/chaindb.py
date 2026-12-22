@@ -378,6 +378,7 @@ class ChainDB:
         blocks.reverse()
         return blocks
 
+    # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
     def _header_vrf_output(self, block_hash: bytes) -> bytes:
         """The VRF output of a stored block, from its header on disk
         (:func:`header_vrf_output`); ``b""`` if the block is not stored or has
@@ -797,6 +798,7 @@ class ChainDB:
             # VRF tiebreaker: lower VRF output wins (Haskell comparePraos).
             # Use the candidate's VRF from its stored header.
             cand_info = self.volatile_db.get_block_info()(candidate_hash)
+            # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
             cand_vrf = (self._header_vrf_output(candidate_hash) if cand_info else b"") or new_vrf
             if cand_vrf and old_tip.vrf_output:
                 if cand_vrf < old_tip.vrf_output:
@@ -824,6 +826,7 @@ class ChainDB:
             raise KeyError(candidate_hash)
         # Always use the VRF output from the stored header so tiebreak works
         # even when the tip was set via DFS (not the current block).
+        # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
         candidate_vrf = self._header_vrf_output(candidate_hash) or (
             new_vrf if candidate_hash == block_hash else b""
         )
@@ -1396,6 +1399,7 @@ class ChainDB:
                 if bi.block_no > best_bn:
                     best_bn = bi.block_no
                     best_hash = bi.hash
+                # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
                 elif bi.block_no == best_bn and vrf_of(bi.hash) and vrf_of(best_hash):
                     # VRF tiebreak: lower VRF output wins (Haskell comparePraos)
                     if vrf_of(bi.hash) < vrf_of(best_hash):
