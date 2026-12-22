@@ -6,51 +6,36 @@ Mirrors ``Ouroboros.Consensus.Storage.ImmutableDB.Impl.Index``
 Ouroboros/Consensus/Storage/ImmutableDB/Impl/Index.hs, pin
 ``release-ouroboros-consensus-5.5.0.0``, cited as ``Index.hs``).
 
-:func:`file_backed_index` goes straight to the files. The cached index
-(``cachedIndex``, Index.hs:181-217, over ``Impl/Index/Cache.hs``) arrives
-with M7.2.3; :class:`CacheConfig` is defined here because Index.hs re-exports
-it and :class:`~.impl.ImmutableDbArgs` needs it.
+:func:`file_backed_index` goes straight to the files; :func:`cached_index`
+keeps the current chunk's indices and a small LRU of past chunks (memory-mapped
+index files) in front of them, see :mod:`.cache`. :class:`CacheConfig` is
+defined in :mod:`.cache` and re-exported here, as Index.hs:17 re-exports it.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from typing import Protocol
 
 from vibe.cardano.storage.fs.api import AllowExisting, Handle, HasFS
 from vibe.cardano.storage.immutable_db import primary, secondary
 from vibe.cardano.storage.immutable_db.api import SecondaryOffset
+from vibe.cardano.storage.immutable_db.cache import CacheConfig, CacheEnv, new_env
 from vibe.cardano.storage.immutable_db.chunks import ChunkInfo, ChunkNo, RelativeSlot
 from vibe.cardano.storage.immutable_db.secondary import BlockSize, Entry
-from vibe.cardano.storage.immutable_db.types import WithBlockSize
+from vibe.cardano.storage.immutable_db.types import TraceCacheEvent, WithBlockSize
 
 __all__ = [
     "CacheConfig",
+    "CacheEnv",
     "FileBackedIndex",
     "Index",
+    "cached_index",
     "file_backed_index",
     "read_entry",
     "read_offset",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class CacheConfig:
-    """How many past chunks' indices the cached index keeps, and for how long.
-
-    ``expire_unused_after`` is in seconds (Haskell ``DiffTime``). Haskell's
-    defaults are in ``defaultArgs`` (Impl.hs:167-193): 250 past chunks
-    (roughly 250 MB) and 5 minutes.
-
-    Haskell: ``CacheConfig{pastChunksToCache, expireUnusedAfter}``
-    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/
-    Ouroboros/Consensus/Storage/ImmutableDB/Impl/Index/Cache.hs:104-113),
-    re-exported by Index.hs:17.
-    """
-
-    past_chunks_to_cache: int
-    expire_unused_after: float
 
 
 class Index[H](Protocol):
@@ -204,3 +189,26 @@ class FileBackedIndex[H]:
 def file_backed_index[H](has_fs: HasFS[H], chunk_info: ChunkInfo) -> FileBackedIndex[H]:
     """Haskell: ``fileBackedIndex`` (Index.hs:151-175)."""
     return FileBackedIndex(has_fs, chunk_info)
+
+
+def cached_index[H](
+    has_fs: HasFS[H],
+    tracer: Callable[[TraceCacheEvent], None] | None,
+    cache_config: CacheConfig,
+    chunk_info: ChunkInfo,
+    chunk: ChunkNo,
+    *,
+    spawn: Callable[[Callable[[], None]], object] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> CacheEnv[H]:
+    """The :class:`Index` that caches the current chunk ``chunk`` and up to
+    ``cache_config.past_chunks_to_cache`` past chunks.
+
+    Haskell forks the expiry thread in its ``ResourceRegistry``; here
+    ``spawn`` is called with :meth:`~.cache.CacheEnv.expire_unused_chunks`
+    (now and after each restart). Without ``spawn`` the caller runs that loop
+    itself, or nothing expires (the LRU bound still holds).
+
+    Haskell: ``cachedIndex`` (Index.hs:181-217) over ``Cache.newEnv``.
+    """
+    return new_env(has_fs, tracer, cache_config, chunk_info, chunk, spawn=spawn, clock=clock)

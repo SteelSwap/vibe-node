@@ -8,9 +8,12 @@ and the records it holds from ``Cardano.Node.Types``,
 vendor/cardano-node/cardano-node/src/Cardano/Node/ unless stated.
 
 M7.2.9 implements :func:`make_node_configuration` (CLI flags as in
-``Cardano.Node.Parsers``, ``config.json`` as in ``parseNodeConfigurationFP``,
-defaults as in ``defaultPartialNodeConfiguration``, resolution as in
-``makeNodeConfiguration``). There is no environment-variable configuration.
+``Cardano.Node.Parsers``, ``config.json`` as in ``parseNodeConfigurationFP``
+or, for the envelope format, as in ``CardanoConfigResolve``, defaults as in
+``defaultPartialNodeConfiguration``, resolution as in
+``makeNodeConfiguration``) in :mod:`vibe.cardano.node.parsers`,
+:mod:`vibe.cardano.node.pom` and :mod:`vibe.cardano.node.cardano_config`.
+There is no environment-variable configuration.
 
 Genesis files appear here only as paths and expected hashes, as in Haskell:
 reading them, checking their hashes and building the protocol parameters is
@@ -67,7 +70,10 @@ __all__ = [
 ]
 
 # Owned by the LedgerDB contract (m7.6.1, Ouroboros.Consensus.Storage.LedgerDB
-# .Snapshots / .Args); opaque here until it merges.
+# .Snapshots / .Args); opaque here until it merges. Until then the resolved
+# values are a dict {interval, offset, rate_limit, delay_range,
+# num_of_disk_snapshots} (interval "DefaultSnapshotInterval" or a slot count)
+# and "DefaultQueryBatchSize" or a requested batch size.
 type SnapshotPolicyArgs = object
 type QueryBatchSize = object
 
@@ -178,7 +184,17 @@ def has_protocol_file(files: ProtocolFilepaths) -> bool:
 
     Haskell: ``hasProtocolFile`` (Types.hs:190-204).
     """
-    raise NotImplementedError("M7.2.9 implements has_protocol_file")
+    return any(
+        f is not None
+        for f in (
+            files.byron_cert_file,
+            files.byron_key_file,
+            files.shelley_kes_source,
+            files.shelley_vrf_file,
+            files.shelley_cert_file,
+            files.shelley_bulk_creds_file,
+        )
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -472,5 +488,16 @@ def make_node_configuration(cli_args: Sequence[str]) -> NodeConfiguration:
     ``defaultPartialNodeConfiguration`` (POM.hs:764-846) and resolve with
     ``makeNodeConfiguration`` (POM.hs:854-1049). Raises ``ValueError`` with
     Haskell's message where ``makeNodeConfiguration`` returns ``Left``.
+
+    ``cli_args`` is the command line after the program name (``run`` first; it
+    may be left out). A ``config.json`` in the cardano-config envelope format
+    (a top-level ``Configuration`` key, as the official 11.2.x files are) is
+    resolved the way ``buildFromCardanoConfig`` does it
+    (Configuration/CardanoConfigResolve.hs:113-222), which reads the genesis
+    files and checks their hashes while parsing; a mismatch raises the
+    genesis reader's ``GenesisHashMismatch``. Implementation:
+    :func:`vibe.cardano.node.cardano_config.build_node_configuration`.
     """
-    raise NotImplementedError("M7.2.9 implements make_node_configuration")
+    from vibe.cardano.node.cardano_config import build_node_configuration
+
+    return build_node_configuration(cli_args)

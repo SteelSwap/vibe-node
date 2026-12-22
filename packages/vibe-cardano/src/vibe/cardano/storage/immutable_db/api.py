@@ -37,21 +37,22 @@ from collections.abc import Callable
 from collections.abc import Iterator as PyIterator
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from vibe.cardano.consensus.block.real_point import (
     RealPoint,
     point_to_with_origin_real_point,
     real_point_to_point,
 )
-from vibe.cardano.network.anchored_fragment import AnchorOrGenesis
-from vibe.cardano.network.block import ORIGIN, Origin, Point, PointOrOrigin, SlotNo
+from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, Anchor, AnchorOrGenesis
+from vibe.cardano.network.block import ORIGIN, HasHeader, Origin, Point, PointOrOrigin, SlotNo
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.ImmutableDB.API"
 
 __all__ = [
     "AppendBlockNotNewerThanTipError",
     "ApiMisuse",
+    "BinaryBlockInfo",
     "BlockComponent",
     "BlockComponentSpec",
     "ChecksumMismatchError",
@@ -61,7 +62,9 @@ __all__ = [
     "EmptySlot",
     "FileSystemError",
     "GetApply",
+    "GetHeader",
     "GetPure",
+    "HeaderWithEBB",
     "ImmutableDB",
     "ImmutableDBError",
     "InvalidFileError",
@@ -102,6 +105,7 @@ __all__ = [
     "tip_to_point",
     "tip_to_real_point",
     "traverse_iterator",
+    "tuple_component",
     "valid_bounds",
     "with_db",
 ]
@@ -159,6 +163,63 @@ class GetApply:
 
 
 type BlockComponentSpec = BlockComponent | GetPure | GetApply
+
+
+def tuple_component(*components: BlockComponentSpec) -> BlockComponentSpec:
+    """Several components read in one lookup, returned as a tuple in order:
+    Haskell's applicative composition ``(,,) <$> a <*> b <*> c``, that is
+    ``GetApply`` over ``GetPure`` of a curried tuple constructor.
+    """
+
+    def curried(n: int, acc: tuple[Any, ...]) -> Any:
+        if n == 0:
+            return acc
+        return lambda x: curried(n - 1, (*acc, x))
+
+    spec: BlockComponentSpec = GetPure(curried(len(components), ()))
+    for c in components:
+        spec = GetApply(spec, c)
+    return spec
+
+
+@dataclass(frozen=True, slots=True)
+class BinaryBlockInfo:
+    """Where the header sits in a block's disk encoding: the bytes
+    ``[header_offset, header_offset + header_size)`` are the header. Both are
+    ``Word16``.
+
+    Haskell: ``Ouroboros.Consensus.Storage.Common.BinaryBlockInfo``
+    (Common.hs:76-90).
+    """
+
+    header_offset: int
+    header_size: int
+
+
+@runtime_checkable
+class HeaderWithEBB(HasHeader, Protocol):
+    """A header :func:`header_to_tip` can read: its header fields, and the
+    epoch if it is an epoch boundary block.
+
+    Haskell: ``HasHeader (Header blk)`` and the ``headerIsEBB`` method of
+    ``GetHeader blk`` (vendor/ouroboros-consensus/ouroboros-consensus/src/
+    ouroboros-consensus/Ouroboros/Consensus/Block/Abstract.hs:162-176).
+    """
+
+    def header_is_ebb(self) -> int | None:
+        """The EBB's epoch, or ``None`` for a regular block (``headerIsEBB``)."""
+        ...
+
+
+@runtime_checkable
+class GetHeader[Hdr](Protocol):
+    """A block with a header: the ``getHeader`` method of ``GetHeader blk``
+    (Block/Abstract.hs:162-163).
+    """
+
+    def get_header(self) -> Hdr:
+        """``getHeader``."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,27 +332,39 @@ class CompareTip:
 
 def tip_to_real_point(tip: Tip) -> RealPoint:
     """Haskell: ``tipToRealPoint`` (API.hs:289-290)."""
-    raise NotImplementedError("M7.2.3 implements tip_to_real_point")
+    return RealPoint(tip.slot_no, tip.hash)
 
 
 def tip_to_point(tip: Tip | Origin) -> PointOrOrigin:
     """``ORIGIN`` maps to the genesis point. Haskell: ``tipToPoint`` (API.hs:292-295)."""
-    raise NotImplementedError("M7.2.3 implements tip_to_point")
+    if isinstance(tip, Origin):
+        return ORIGIN
+    return real_point_to_point(tip_to_real_point(tip))
 
 
 def tip_to_anchor(tip: Tip | Origin) -> AnchorOrGenesis:
     """``ORIGIN`` maps to ``AnchorGenesis``. Haskell: ``tipToAnchor`` (API.hs:297-302)."""
-    raise NotImplementedError("M7.2.3 implements tip_to_anchor")
+    if isinstance(tip, Origin):
+        return ANCHOR_GENESIS
+    return Anchor(slot=tip.slot_no, hash=tip.hash, block_no=tip.block_no)
 
 
-def header_to_tip(header: object) -> Tip:
-    """Haskell: ``headerToTip`` (API.hs:304-311)."""
-    raise NotImplementedError("M7.2.3 implements header_to_tip")
+def header_to_tip(header: HeaderWithEBB) -> Tip:
+    """Haskell: ``headerToTip`` (API.hs:304-311), ``headerToIsEBB``
+    (Block/Abstract.hs:175-176).
+    """
+    f = header.get_header_fields()
+    return Tip(
+        slot_no=f.slot,
+        is_ebb=header.header_is_ebb() is not None,
+        block_no=f.block_no,
+        hash=f.hash,
+    )
 
 
-def block_to_tip(block: object) -> Tip:
-    """Haskell: ``blockToTip`` (API.hs:313-314)."""
-    raise NotImplementedError("M7.2.3 implements block_to_tip")
+def block_to_tip(block: GetHeader[HeaderWithEBB]) -> Tip:
+    """``headerToTip . getHeader``. Haskell: ``blockToTip`` (API.hs:313-314)."""
+    return header_to_tip(block.get_header())
 
 
 class SeekBlockError(enum.Enum):
@@ -636,10 +709,13 @@ class ImmutableDB[Blk](Protocol):
 def with_db[Blk](open_db: Callable[[], ImmutableDB[Blk]]) -> PyIterator[ImmutableDB[Blk]]:
     """Open with ``open_db``, yield the DB, close it on exit (also on error).
 
-    Haskell: ``withDB`` (API.hs:518-525).
+    Haskell: ``withDB`` (API.hs:518-525), a ``bracket``.
     """
-    raise NotImplementedError("M7.2.3 implements with_db")
-    yield  # pragma: no cover
+    db = open_db()
+    try:
+        yield db
+    finally:
+        db.close_db()
 
 
 def get_known_block_component[Blk](
@@ -649,7 +725,10 @@ def get_known_block_component[Blk](
 
     Haskell: ``getKnownBlockComponent`` (API.hs:527-536).
     """
-    raise NotImplementedError("M7.2.3 implements get_known_block_component")
+    result = db.get_block_component(component, point)
+    if isinstance(result, EmptySlot | WrongHash | NewerThanTip):
+        raise MissingBlockError(result)
+    return result
 
 
 def stream_after_point[Blk](
@@ -703,13 +782,18 @@ def stream_all[Blk](db: ImmutableDB[Blk], component: BlockComponentSpec) -> Iter
 
 
 def has_block[Blk](db: ImmutableDB[Blk], point: RealPoint) -> bool:
-    """Haskell: ``hasBlock`` (API.hs:600-605)."""
-    raise NotImplementedError("M7.2.3 implements has_block")
+    """Whether the block at ``point`` is in the DB: a lookup of ``pure ()``
+    that does not open the chunk file's contents.
+
+    Haskell: ``hasBlock`` (API.hs:600-605).
+    """
+    result = db.get_block_component(GetPure(None), point)
+    return not isinstance(result, EmptySlot | WrongHash | NewerThanTip)
 
 
 def get_tip_point[Blk](db: ImmutableDB[Blk]) -> PointOrOrigin:
     """Haskell: ``getTipPoint`` (API.hs:607-610)."""
-    raise NotImplementedError("M7.2.3 implements get_tip_point")
+    return tip_to_point(db.get_tip())
 
 
 def get_tip_anchor[Blk](db: ImmutableDB[Blk]) -> AnchorOrGenesis:
@@ -717,9 +801,10 @@ def get_tip_anchor[Blk](db: ImmutableDB[Blk]) -> AnchorOrGenesis:
 
     Haskell: ``getTipAnchor`` (API.hs:612-615).
     """
-    raise NotImplementedError("M7.2.3 implements get_tip_anchor")
+    return tip_to_anchor(db.get_tip())
 
 
 def get_tip_slot[Blk](db: ImmutableDB[Blk]) -> SlotNo | Origin:
     """The tip's slot, or ``ORIGIN``. Haskell: ``getTipSlot`` (API.hs:617-620)."""
-    raise NotImplementedError("M7.2.3 implements get_tip_slot")
+    tip = db.get_tip()
+    return tip if isinstance(tip, Origin) else tip.slot_no

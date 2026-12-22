@@ -4,13 +4,11 @@
 # docs/reference/preview-deployment.md.
 #
 # What this changes vs. the base file:
-#   1. Block forging DISABLED. vibe/cardano/node/__main__.py builds PoolKeys only
-#      when `if vrf_key and cold_skey:` (both VIBE_VRF_KEY and VIBE_COLD_SKEY truthy).
-#      An empty string is falsy, so pool_keys stays None, NodeConfig.is_block_producer
-#      is False, and run.py never starts forge_loop() (main thread just waits on
-#      shutdown). Startup logs "producer=False"; `./run.sh forge-check` greps for it. All six key vars
-#      are blanked for clarity; compose cannot unset a var in an override, but empty
-#      is treated exactly like unset by the code.
+#   1. Block forging DISABLED. The command is the base file's `run` command
+#      without the --shelley-* key flags, so read_leader_credentials returns no
+#      credentials, NodeConfig.is_block_producer is False, and run.py never starts
+#      forge_loop(). Startup logs "producer=False"; `./run.sh forge-check` greps
+#      for it.
 #   2. The ./keys:/keys:ro bind mount is REMOVED (volumes list replaced via !override),
 #      so no key material can be visible inside the container even by accident.
 #   3. VIBE_PEERS: ONLY the local Haskell preview relay on this host (host port 3002).
@@ -39,13 +37,19 @@ services:
       VIBE_PEERS: "host.docker.internal:3002"
       VIBE_STRICT_SYNC: "false"
       PYTHONPATH: /opt/vibe-shim
-      # SYNC-ONLY: empty == unset for __main__.py:112 (`if vrf_key and cold_skey`)
-      VIBE_VRF_KEY: ""
-      VIBE_VRF_VKEY: ""
-      VIBE_KES_KEY: ""
-      VIBE_OPCERT: ""
-      VIBE_COLD_SKEY: ""
-      VIBE_COLD_VKEY: ""
+    # SYNC-ONLY: the base command without the --shelley-* key flags.
+    command: !override
+      - run
+      - --config
+      - /genesis/config-praos.json
+      - --topology
+      - /genesis/topology.json
+      - --database-path
+      - /data
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Replace the base volumes list: identical minus ./keys:/keys:ro
