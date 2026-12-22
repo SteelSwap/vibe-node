@@ -76,13 +76,13 @@ class TestStakeDistribution:
 
 
 class TestParseGenesisStake:
-    """Test the CLI's _parse_genesis_stake helper."""
+    """Test the entry point's initial_pool_stakes helper."""
 
     def _parse(self, sg: dict) -> dict[bytes, int]:
         """Import and call the parser."""
-        from vibe_node.cli import _parse_genesis_stake
+        from vibe.cardano.node.__main__ import initial_pool_stakes
 
-        return _parse_genesis_stake(sg)
+        return initial_pool_stakes(sg)
 
     def test_devnet_genesis_structure(self) -> None:
         """Full devnet-style genesis with initialFunds + stake delegations."""

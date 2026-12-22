@@ -98,7 +98,91 @@ Outbound N2N peer connections with automatic reconnect and exponential backoff.
 
 ### Configuration
 
-Node configuration — network magic, peers, pool keys, genesis parameters.
+How the node is started and configured: `python -m vibe.cardano.node run` takes
+the `cardano-node run` flags, `--config` names a `config.json` in either of the
+two dialects cardano-node 11.2.4 reads, and every genesis and checkpoints file
+is hash-checked before the node opens a socket. User-facing reference:
+[CLI Reference](../../../reference/cli-reference.md#running-the-node-run).
+
+```mermaid
+flowchart TD
+    argv["run --config … --topology … --shelley-* …"] --> parse["parsers.parse_run_command<br/>(Parsers.hs nodeRunParser)"]
+    parse --> load["cardano_config.load_configuration_file"]
+    load --> classify{"top-level<br/>Configuration key?"}
+    classify -- no --> legacy["pom.parse_partial<br/>defaults ⊕ file ⊕ CLI<br/>(POM.hs)"]
+    classify -- yes --> envelope["cardano_config._build_from_envelope<br/>role defaults ⊕ file, CLI wins<br/>genesis hashes checked here<br/>(cardano-config + CardanoConfigAdapter)"]
+    legacy --> make["pom.make_node_configuration<br/>(makeNodeConfiguration)"]
+    envelope --> make
+    make --> nc["NodeConfiguration"]
+    nc --> vrf["__main__.check_vrf_file_permissions<br/>(checkVRFFilePermissions)"]
+    vrf --> refuse["__main__.check_supported<br/>(GenesisMode, LSM, gRPC … refused)"]
+    refuse --> read["protocol.cardano.read_genesis_files<br/>Byron · Byron creds · Shelley · Alonzo · Conway · Dijkstra<br/>Shelley leader creds · checkpoints<br/>(mkSomeConsensusProtocolCardano)"]
+    read --> rt["__main__.runtime_config → NodeConfig<br/>magic and system start from Byron genesis<br/>initial nonce = Shelley genesis hash"]
+    rt --> run["run.run_node"]
+```
+
+`make_node_configuration` raises `ValueError` with Haskell's message where
+`makeNodeConfiguration` returns `Left` (for example "Mempool timeouts must be
+either all set or all unset"). The genesis readers raise `GenesisHashMismatch`;
+`read_genesis_files` wraps every error in `CardanoProtocolInstantiationError`
+with the Haskell constructor name, as `mkSomeConsensusProtocolCardano` does.
+The Byron genesis is parsed with a port of canonical-json's own grammar, not
+Python's `json`, because the two accept different files and render them to
+different bytes (and so different hashes).
+
+#### Command line
+
+::: vibe.cardano.node.parsers
+    options:
+      show_source: false
+      members_order: source
+
+#### Legacy `config.json` (POM)
+
+::: vibe.cardano.node.pom
+    options:
+      show_source: false
+      members_order: source
+
+#### Envelope `config.json` (cardano-config)
+
+::: vibe.cardano.node.cardano_config
+    options:
+      show_source: false
+      members_order: source
+
+#### Byron genesis and credentials
+
+::: vibe.cardano.node.protocol.byron
+    options:
+      show_source: false
+      members_order: source
+
+#### Checkpoints
+
+::: vibe.cardano.node.protocol.checkpoints
+    options:
+      show_source: false
+      members_order: source
+
+#### Reading the protocol files
+
+::: vibe.cardano.node.protocol.cardano
+    options:
+      show_source: false
+      members_order: source
+
+#### Entry point
+
+::: vibe.cardano.node.__main__
+    options:
+      show_source: false
+      members_order: source
+
+#### Runtime configuration
+
+The runtime record `run_node` takes, built from the resolved configuration and
+the checked genesis files.
 
 ::: vibe.cardano.node.config
     options:

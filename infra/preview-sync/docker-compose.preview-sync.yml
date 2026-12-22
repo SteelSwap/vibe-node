@@ -13,23 +13,37 @@
 
 services:
   # ─── Genesis Config Fetch ───────────────────────────────────────
-  # Downloads Preview genesis files from IOG's config server.
+  # Downloads the official preview configuration, topology, checkpoints and
+  # genesis files from IOG's config server: the files a Haskell node runs with.
+  # The official config.json is ConsensusMode GenesisMode, which vibe-node does
+  # not implement and refuses; config-praos.json is the same file with
+  # ConsensusMode set to PraosMode and the GenesisMode-only
+  # LowLevelGenesisOptions removed, in either dialect (the envelope keeps them
+  # under Configuration.Consensus). Nothing else changes, so every genesis and
+  # checkpoints hash in it still applies.
   genesis-init:
     image: alpine:latest
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        if [ -f /genesis/shelley-genesis.json ]; then
-          echo "=== Genesis config already present ==="
+        set -e
+        if [ -f /genesis/config-praos.json ]; then
+          echo "=== Preview config already present ==="
           exit 0
         fi
-        apk add --no-cache wget
+        apk add --no-cache wget jq
         BASE_URL="https://book.play.dev.cardano.org/environments/preview"
-        for FILE in config.json byron-genesis.json shelley-genesis.json alonzo-genesis.json conway-genesis.json; do
+        for FILE in config.json topology.json checkpoints.json byron-genesis.json shelley-genesis.json alonzo-genesis.json conway-genesis.json; do
           echo "Downloading $$FILE..."
           wget -q -O "/genesis/$$FILE" "$$BASE_URL/$$FILE"
         done
-        echo "=== Preview genesis config ready ==="
+        jq 'if has("Configuration")
+            then .Configuration.Consensus.ConsensusMode = "PraosMode"
+                 | del(.Configuration.Consensus.LowLevelGenesisOptions)
+            else .ConsensusMode = "PraosMode" | del(.LowLevelGenesisOptions)
+            end' /genesis/config.json > /genesis/config-praos.json.tmp
+        mv /genesis/config-praos.json.tmp /genesis/config-praos.json
+        echo "=== Preview config ready ==="
         ls -la /genesis/
     volumes:
       - preview-genesis:/genesis
@@ -39,11 +53,29 @@ services:
     build:
       context: ../..
       dockerfile: infra/preview-sync/Dockerfile.preview-sync
+    # `cardano-node run` flags (docs/reference/cli-reference.md). The
+    # configuration, topology and genesis files come from genesis-init.
+    command:
+      - run
+      - --config
+      - /genesis/config-praos.json
+      - --topology
+      - /genesis/topology.json
+      - --database-path
+      - /data
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
+      - --shelley-kes-key
+      - /keys/kes.skey
+      - --shelley-vrf-key
+      - /keys/vrf.skey
+      - --shelley-operational-certificate
+      - /keys/opcert.cert
     environment:
-      VIBE_NETWORK_MAGIC: "2"
+      # Outbound peers until vibe-node reads --topology (M7.2.10).
       VIBE_PEERS: "preview-node.play.dev.cardano.org:3001,52.215.17.31:3001,18.117.34.199:3001,52.211.202.88:3001,99.80.240.19:3001,3.134.226.73:3001,18.185.163.167:3001,13.58.19.0:3001,3.74.40.92:3001"
-      VIBE_DATA_DIR: "/data"
-      VIBE_GENESIS_DIR: "/genesis"
       # VNODE-416 Phase 2B: bootstrap_praos_nonce_from_immutabledb is
       # deterministic (Step 3 cbor2pure race fix) and era-aware (VNODE-420).
       # bootstrap_stake_distribution + bootstrap_delegation_state still read
@@ -62,13 +94,6 @@ services:
       # until the candidate-not-refreshing bug is rooted out.
       VIBE_USE_LEGACY_PRAOS_ORACLE: "true"
       VIBE_STRICT_SYNC: "true"
-      # Block production keys
-      VIBE_VRF_KEY: "/keys/vrf.skey"
-      VIBE_VRF_VKEY: "/keys/vrf.vkey"
-      VIBE_KES_KEY: "/keys/kes.skey"
-      VIBE_OPCERT: "/keys/opcert.cert"
-      VIBE_COLD_SKEY: "/keys/cold.skey"
-      VIBE_COLD_VKEY: "/keys/cold.vkey"
     volumes:
       - vibe-preview-data:/data
       - mithril-snapshot:/mithril:ro
