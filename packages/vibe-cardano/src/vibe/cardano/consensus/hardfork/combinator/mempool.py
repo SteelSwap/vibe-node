@@ -29,13 +29,13 @@ from typing import Any
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hardfork.combinator.ledger import TickedHardForkLedgerState
 from vibe.cardano.consensus.hardfork.combinator.state import HardForkLedgerConfig
+from vibe.cardano.consensus.ledger.query import MismatchEraInfo
 from vibe.cardano.serialization.gentx import GenTx
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Mempool"
 
 # --- Consumed contract types -------------------------------------------------
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
-type MismatchEraInfo = Any  # vibe.cardano.consensus.ledger.query.MismatchEraInfo (m7.8.0a)
 type ValidatedGenTx = Any  # Validated (GenTx blk) (m7.8.0b supports_mempool)
 type WhetherToIntervene = Any  # vibe.cardano.consensus.ledger.supports_mempool (m7.8.0b)
 

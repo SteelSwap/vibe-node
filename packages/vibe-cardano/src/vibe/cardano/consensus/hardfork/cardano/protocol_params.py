@@ -37,12 +37,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.ledger.core.base_types import Nonce, ProtVer
+from vibe.cardano.node.configuration import (
+    NodeProtocolConfigurationCardano as NodeProtocolConfiguration,
+)
 
 __haskell_api__ = "Ouroboros.Consensus.Cardano.Node"
 
 # --- Consumed contract types -------------------------------------------------
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
-type NodeProtocolConfiguration = Any  # vibe.cardano.node.configuration (m7.2.0)
 type ByronGenesisConfig = Any  # Byron Genesis.Config (genesis loading, m7.3.7)
 type TransitionConfig = Any  # Cardano.Ledger TransitionConfig LatestKnownEra (m7.4.x)
 type CheckpointsMap = Any  # block number -> header hash (m7.3.7)

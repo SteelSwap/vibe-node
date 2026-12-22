@@ -34,13 +34,13 @@ from vibe.cardano.consensus.hardfork.combinator.state import (
 )
 from vibe.cardano.consensus.hardfork.history.summary import Summary
 from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents, LedgerResult
+from vibe.cardano.consensus.ledger.query import MismatchEraInfo
 from vibe.cardano.serialization.cardano_block import CardanoBlock
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Ledger"
 
 # --- Consumed contract types -------------------------------------------------
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
-type MismatchEraInfo = Any  # vibe.cardano.consensus.ledger.query.MismatchEraInfo (m7.8.0a)
 type TickedShelleyLedgerState = Any  # vibe.cardano.consensus.shelley.ledger (m7.3.12)
 
 __all__ = [

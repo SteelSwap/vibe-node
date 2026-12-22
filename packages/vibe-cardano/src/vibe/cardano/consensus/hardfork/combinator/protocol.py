@@ -32,15 +32,11 @@ from vibe.cardano.consensus.hardfork.combinator.state import (
 )
 from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
 from vibe.cardano.consensus.hardfork.history.summary import Shape
+from vibe.cardano.consensus.ledger.query import MismatchEraInfo
+from vibe.cardano.consensus.protocol.praos import HeaderView as ValidateView
+from vibe.cardano.consensus.protocol.praos import PraosLedgerView, TickedPraosState
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Protocol"
-
-# --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type MismatchEraInfo = Any  # vibe.cardano.consensus.ledger.query.MismatchEraInfo (m7.8.0a)
-type PraosLedgerView = Any  # vibe.cardano.consensus.protocol.praos (m7.3.0a)
-type TickedPraosState = Any  # vibe.cardano.consensus.protocol.praos (m7.3.0a)
-type ValidateView = Any  # Praos HeaderView of a Cardano header (m7.3.0a)
 
 __all__ = [
     "HardForkConsensusConfig",

@@ -33,12 +33,9 @@ from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
 )
 from vibe.cardano.consensus.ledger.extended import ExtLedgerState, TopLevelConfig
 from vibe.cardano.ledger.eras.shelley.ledger_state import NewEpochState
+from vibe.cardano.storage.fs.api import HasFS
 
 __haskell_api__ = "Ouroboros.Consensus.Cardano.Node"
-
-# --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type HasFS = Any  # vibe.cardano.storage.fs.api.HasFS (m7.2.0)
 
 __all__ = [
     "ProtocolInfo",

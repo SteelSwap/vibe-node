@@ -34,12 +34,12 @@ from typing import Any
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_of_index
 from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
 from vibe.cardano.consensus.hardfork.history.summary import Bound, Shape, Summary
+from vibe.cardano.consensus.protocol.praos import PraosState
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.State"
 
 # --- Consumed contract types -------------------------------------------------
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
-type PraosState = Any  # vibe.cardano.consensus.protocol.praos.PraosState (m7.3.0a)
 type ShelleyLedgerState = Any  # vibe.cardano.consensus.shelley.ledger (m7.3.12)
 
 __all__ = [
