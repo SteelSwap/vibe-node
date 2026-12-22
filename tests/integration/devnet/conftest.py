@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from vibe.cardano.network.handshake import (
+from vibe.cardano.network.handshake.codec import (
     build_version_table,
     decode_handshake_response,
     encode_propose_versions,
