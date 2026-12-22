@@ -83,23 +83,27 @@ graph TB
 | **VolatileDB** | `blocks-N.dat` files; block bytes are not kept in RAM | Haskell's files and layout; no block bytes in RAM, optionally a small LRU (VNODE-17) | A5 |
 | **State publication** | STM transactions | One immutable value swapped under one lock; the ChainDB swaps the chain and the ledger together under the chain-selection lock | C3 |
 
-The account half of the store is PR #200 (`vibe.cardano.ledger.state_store`). The UTxO group is a follow-up that implements the V2 backend seam (`TableBase`, `PinnedBase`, `TableBackend` in `v2/backend.py`) on top of it, so one sqlite file, one commit and one generation label cover every table. Until it lands, the V2 core runs over the in-memory reference backend in tests only. The seam fixes two rules, and a conformance kit (`vibe.cardano.testing.table_backend_kit`) checks them for any store:
+The account half of the store is PR #200 (`vibe.cardano.ledger.state_store`). The UTxO group is a follow-up that implements the V2 backend seam (`TableBase`, `PinnedBase`, `TableBackend`, `PinRegistry` in `v2/backend.py`) on top of it, so one sqlite file, one commit and one generation label cover every table. Until it lands, the V2 core runs over the in-memory reference backend in tests only. The seam fixes these rules, and a conformance kit (`vibe.cardano.testing.table_backend_kit`) checks them for any store and any pin registry, over any table group (the node's store, and the account-map and delegator-set group that VNODE-597 runs it over):
 
-- **One commit, one label.** The compactor's commit is #200's `StateStore.flush` extended with the UTxO overlay: one `BEGIN IMMEDIATE` transaction (WAL, `synchronous=FULL`) writes the UTxO overlay, the anchor state's account maps, the stake-snapshot groups the anchor names and the label. It is given the anchor's whole `StateRef`, because the account maps and the groups live in the anchor's state. The backend may fold only every N blocks: a fold never changes an answer.
-- **Pin by pre-images.** A state held after a newer commit (an LSQ acquire, a forker) reads its old version through pre-images kept in RAM: the old values of the rows each later commit changed. Every commit collects them, pinned or not, and keeps its own until it is recorded as the newest version, so a pin taken during a commit is served. Reads run in short read transactions that read the label first, so no reader holds the WAL open and its growth stays bounded under the cgroup `memory.current` measure. #200's account-map views move to the same rule in the sqlite follow-up (today their `scan` holds one read transaction for the whole generator).
+- **One commit, one label.** The compactor's commit is #200's `StateStore.flush` extended with the UTxO overlay: one `BEGIN IMMEDIATE` transaction (WAL, `synchronous=FULL`) writes the UTxO overlay, the anchor state's account maps, the stake-snapshot groups the anchor names and the label. It is given the anchor's whole `StateRef`, because the account maps and the groups live in the anchor's state. The backend may fold only every N blocks, and may skip a fold while the store is busy (`try_commit` does not wait for the store lock, which M7.4.4c's epoch-boundary SNAP holds for seconds) and catch up on the next call. A fold never changes an answer: the `LedgerSeq` still prunes to *k* in memory exactly as V2 does, and a crash after skipped folds recovers to the last committed label.
+- **Pin by pre-images, through one registry.** A state held after a newer commit (an LSQ acquire, a forker) reads its old version through pre-images kept in RAM: the old values of the rows each later commit changed. They live in one `PinRegistry`, the shape of f6's shared pin module (VNODE-597): `capture(new_gen, table, rows)` inside each commit, `pin(gen)`, `pre_images(pin_gen, seen_gen, table, keys)`, `merge_range(...)` and `release(pin)`. The UTxO, the account maps and the delegator sets all use it, and the sqlite UTxO backend implements no pre-image code of its own. Set rows use composite `owner || member` keys whose owner part is fixed-length or length-prefixed.
+- **Every commit captures; no pin waits.** Each commit hands the registry the old rows of the keys it touches, whether or not anything is pinned, and the registry never drops the newest captured generation until a newer one is captured. So a pin the store admits while a commit on its base is in flight still finds that commit's pre-images, with no commit-begin or commit-end signal. `pin`, `release` and every read take only the registry's own lock: none waits for a commit's fsync or for the store lock, which M7.4.4c's epoch-boundary SNAP holds for seconds. Keeping nothing unless an older generation is pinned (conditional capture) would lose those pre-images; the kit reproduces it with such a registry and with one that drops the newest generation once its last pin closes.
+- **No read transaction outlives one call.** Each `TableBase` read is one short read transaction per batch that reads the label *C* with its rows; the registry then corrects the rows for `seen_gen = C`, so a commit landing in between changes nothing. No reader holds the WAL open, so its growth stays bounded under the cgroup `memory.current` measure. #200's `StateStore.scan()` holds one read transaction across its generator, and every full iteration of a #200 map view goes through it today (snapshot state encoding, whole-state LSQ answers), so the sqlite follow-up pages it by key the same way. The stated exception left is the epoch-boundary active-stake pass: bounded, internal, once per boundary.
 
 ```mermaid
 sequenceDiagram
-    participant R as Pinned reader (LSQ)
-    participant S as Store (RAM: pins, pre-images)
+    participant K as Compactor
+    participant S as PinRegistry (RAM)
     participant DB as sqlite (WAL)
-    Note over R,S: pin(g): a counter, no transaction
-    S->>DB: commit g+1: BEGIN IMMEDIATE, UTxO + accounts + groups + label, COMMIT
-    Note over S: pre-images of g+1 = old values of the rows it changed
-    R->>DB: short read: label (= g+1) and rows, in one transaction
-    R->>S: apply pre-images of generations g+1 .. label
+    participant R as Reader of version g (LSQ)
+    K->>S: pin(g): a counter under the registry's own lock; never waits for a commit or SNAP
+    K->>DB: commit g+1 under the store lock: BEGIN IMMEDIATE, UTxO + accounts + groups + label
+    K->>S: capture(g+1, table, old rows of the touched keys), pinned or not, before COMMIT
+    K->>DB: COMMIT, then record g+1 as the newest and release the store lock
+    R->>DB: short read: label C = g+1 and the rows, in one transaction
+    R->>S: pre_images(g, seen_gen=C) or merge_range(...): the oldest pre-image wins
     Note over R: answer = version g, exactly
-    R->>S: close pin: pre-images no older pin needs are dropped
+    K->>S: release(pin) once nothing reads g: pre-images no older pin needs are dropped, except the newest commit's
 ```
 
 **DuckDB is not used.** Nothing in the node needs it; local-state queries are answered the way the Haskell node answers them.

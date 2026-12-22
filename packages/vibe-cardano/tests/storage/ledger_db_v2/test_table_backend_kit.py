@@ -1,18 +1,27 @@
-"""The store-seam conformance kit, run against every ``TableBackend`` we have.
+"""The store-seam conformance kit, run against every ``TableBackend`` and ``PinRegistry`` we have.
 
-The kit (``vibe.cardano.testing.table_backend_kit``) checks the seam's three
-rules: one commit is one transaction with one label, a pinned base answers
-as committed (pin by pre-images), and no read transaction outlives one call.
-It runs against the in-memory reference store; the sqlite backend joins the
-parametrisation when it lands (follow-up to PR #200).
+The kit (``vibe.cardano.testing.table_backend_kit``) checks the seam's rules:
+one commit is one transaction with one label, a pinned base answers as
+committed (pin by pre-images through a ``PinRegistry`` that captures every
+commit, never makes a pin wait, and keeps the newest commit's pre-images
+while it may be in flight), reads do not
+tear when a commit lands between their row read and their pre-image lookup,
+no ``TableBase`` read transaction outlives one call, and a fold skipped while
+the store is busy changes nothing. Every check runs over two table groups:
+the node's store (UTxO, accounts, pool delegators) and the account-map and
+delegator-set group VNODE-597 runs with f6's shared registry. The sqlite
+backend joins the parametrisation when it lands (follow-up to PR #200).
 
-Each rule is also run against a deliberately broken store, to show the kit
-catches the failure it exists for: the two-transaction commit that f6's seam
-review of PR #209 warned about, a pin that holds a read transaction (a WAL
-pin), a pin that keeps no pre-images, a commit that collects pre-images only
-if a pin is open when it begins, a last-pin close that drops the pre-images
-of the commit in flight, and a base check made outside the write
-transaction.
+Each rule is also run against a deliberately broken store or registry, to
+show the kit catches the failure it exists for: the two-transaction commit
+that f6's seam review of PR #209 warned about, a pin that holds a read
+transaction (a WAL pin), a registry that captures nothing, a registry that
+loses a commit in flight (conditional capture with a pin that does not
+serialise, and unconditional capture with no in-flight drop rule), a base
+check made
+outside the write transaction, a registry that ignores ``seen_gen``, one
+where the newest pre-image wins, a ``try_commit`` that ignores a busy store,
+and a set-key encoding that concatenates variable-length owners raw.
 
 Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Backend``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:36-86),
@@ -28,21 +37,42 @@ from typing import Any
 import pytest
 
 from vibe.cardano.network.block import ORIGIN
-from vibe.cardano.storage.ledger_db.api import StateRef, ValidateSuccessful
-from vibe.cardano.storage.ledger_db.v2.backend import BaseSupersededError, GenLabel
+from vibe.cardano.storage.ledger_db.api import (
+    NoPreviousQuery,
+    PreviousQueryWasUpTo,
+    SpecificPoint,
+    StateRef,
+    ValidateSuccessful,
+)
+from vibe.cardano.storage.ledger_db.v2.backend import ABSENT, BaseSupersededError, GenLabel
 from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryResources
-from vibe.cardano.storage.ledger_db.v2.reference_store import ReferenceTableStore
+from vibe.cardano.storage.ledger_db.v2.reference_store import (
+    ReferencePinRegistry,
+    ReferenceTableStore,
+    TxnDB,
+)
 from vibe.cardano.testing.ledger_db_test_block import gen_blocks
 from vibe.cardano.testing.ledger_db_v2 import open_ledger_db
 from vibe.cardano.testing.table_backend_kit import (
+    ACCOUNT_TABLES,
+    LEDGER_TABLES,
     ReferenceHarness,
     check_no_read_txn_outlives_call,
     check_one_commit_per_base,
     check_one_label_atomicity,
+    check_owner_encoding,
     check_pin_during_commit,
     check_pinned_reads_concurrent,
     check_pinned_reads_unaffected,
+    check_reads_do_not_tear,
+    check_registry_contract,
+    check_registry_keeps_in_flight_capture,
+    check_registry_prefix_collision,
+    check_registry_seen_gen_stable,
+    check_skipped_folds_change_no_answer,
+    check_skipped_folds_then_crash,
     run_kit,
+    run_registry_kit,
 )
 
 HARNESSES = [
@@ -56,37 +86,76 @@ HARNESSES = [
         ),
     ),
 ]
+GROUPS = [
+    pytest.param(LEDGER_TABLES, id="ledger"),
+    pytest.param(ACCOUNT_TABLES, id="account-maps"),
+]
+REGISTRIES = [
+    pytest.param(ReferencePinRegistry, id="reference"),
+    pytest.param(
+        None,
+        id="vnode-597",
+        marks=pytest.mark.skip(
+            reason="f6's shared pin module (VNODE-597) is not in this branch; it joins this "
+            "parametrisation with its factory and runs the registry kit unchanged"
+        ),
+    ),
+]
 
 
+@pytest.mark.parametrize("group", GROUPS)
 @pytest.mark.parametrize("make", HARNESSES)
-def test_one_commit_one_label(make):
-    points = check_one_label_atomicity(make())
-    assert points >= 5  # four parts plus COMMIT, so at least five crash points
+def test_one_commit_one_label(make, group):
+    points = check_one_label_atomicity(make(), group)
+    assert points >= 5  # several tables, groups, row counts, the label and COMMIT
 
 
+@pytest.mark.parametrize("group", GROUPS)
 @pytest.mark.parametrize("make", HARNESSES)
-def test_pinned_reads_unaffected_by_later_commits(make):
-    check_pinned_reads_unaffected(make())
+def test_pinned_reads_unaffected_by_later_commits(make, group):
+    check_pinned_reads_unaffected(make(), group)
 
 
+@pytest.mark.parametrize("group", GROUPS)
 @pytest.mark.parametrize("make", HARNESSES)
-def test_pinned_reads_unaffected_by_concurrent_commits(make):
-    check_pinned_reads_concurrent(make())
+def test_pinned_reads_unaffected_by_concurrent_commits(make, group):
+    check_pinned_reads_concurrent(make(), group)
 
 
+@pytest.mark.parametrize("group", GROUPS)
 @pytest.mark.parametrize("make", HARNESSES)
-def test_no_read_transaction_outlives_one_call(make):
-    check_no_read_txn_outlives_call(make())
+def test_no_read_transaction_outlives_one_call(make, group):
+    check_no_read_txn_outlives_call(make(), group)
 
 
+@pytest.mark.parametrize("group", GROUPS)
 @pytest.mark.parametrize("make", HARNESSES)
-def test_one_commit_per_base(make):
-    check_one_commit_per_base(make())
+def test_one_commit_per_base(make, group):
+    check_one_commit_per_base(make(), group)
 
 
+@pytest.mark.parametrize("group", GROUPS)
 @pytest.mark.parametrize("make", HARNESSES)
-def test_pin_taken_during_a_commit(make):
-    check_pin_during_commit(make())
+def test_pin_attempted_during_a_commit_reads_the_base(make, group):
+    check_pin_during_commit(make(), group)
+
+
+@pytest.mark.parametrize("group", GROUPS)
+@pytest.mark.parametrize("make", HARNESSES)
+def test_reads_do_not_tear_when_a_commit_lands_mid_read(make, group):
+    check_reads_do_not_tear(make(), group)
+
+
+@pytest.mark.parametrize("group", GROUPS)
+@pytest.mark.parametrize("make", HARNESSES)
+def test_skipped_folds_then_crash_recover_the_last_label_and_replay(make, group):
+    assert check_skipped_folds_then_crash(make(), group) >= 5
+
+
+@pytest.mark.parametrize("group", GROUPS)
+@pytest.mark.parametrize("make", HARNESSES)
+def test_skipped_folds_change_no_answer(make, group):
+    check_skipped_folds_change_no_answer(make(), group)
 
 
 @pytest.mark.parametrize("make", HARNESSES)
@@ -94,11 +163,76 @@ def test_whole_kit(make):
     run_kit(make())
 
 
-# --- the kit catches the bugs it is for --------------------------------------------
+@pytest.mark.parametrize("group", GROUPS)
+@pytest.mark.parametrize("make_registry", REGISTRIES)
+def test_registry_kit(make_registry, group):
+    run_registry_kit(make_registry, group)
+
+
+# --- broken registries ------------------------------------------------------------------
+
+
+class _NoCaptureRegistry(ReferencePinRegistry):
+    """Keeps no pre-images: a pinned read sees later commits."""
+
+    def capture(self, new_gen, table, rows) -> None:
+        pass
+
+
+class _ConditionalCaptureRegistry(ReferencePinRegistry):
+    """f6's spec taken literally: keeps nothing unless an older generation is pinned; ``pin`` does not serialise."""
+
+    def capture(self, new_gen, table, rows) -> None:
+        with self._lock:
+            needed = any(g < new_gen for g in self._pins)
+        if needed:
+            super().capture(new_gen, table, rows)
+
+
+class _NoInFlightRuleRegistry(ReferencePinRegistry):
+    """Captures every commit, but drops the newest captured generation like any other once no older pin is open."""
+
+    def _gc_locked(self) -> None:
+        oldest = min(self._pins) if self._pins else None
+        for j in [j for j in self._pre if oldest is None or j <= oldest]:
+            self._drop_gen_locked(j)
+
+
+class _IgnoresSeenGenRegistry(ReferencePinRegistry):
+    """Applies every captured generation newer than the pin, whatever label the reader saw."""
+
+    def pre_images(self, pin_gen, seen_gen, table, keys):
+        return super().pre_images(pin_gen, 1 << 62, table, keys)
+
+    def merge_range(self, pin_gen, seen_gen, table, start_excl, end_or_prefix, rows):
+        return super().merge_range(pin_gen, 1 << 62, table, start_excl, end_or_prefix, rows)
+
+
+class _NewestWinsRegistry(ReferencePinRegistry):
+    """Applies the newest pre-image in (pin, seen] instead of the oldest."""
+
+    def _value_at_locked(self, table, k, pin_gen, seen_gen):
+        c = self._chain.get(table, {}).get(k)
+        if c is None:
+            return super()._value_at_locked(table, k, pin_gen, seen_gen)
+        newer = [g for g in c if pin_gen < g <= seen_gen]
+        if not newer:
+            return super()._value_at_locked(table, k, pin_gen, seen_gen)
+        return self._pre[newer[-1]][(table, k)]
+
+
+def _with_registry(cls):
+    def make(db, parts, **kw):
+        return ReferenceTableStore(db, parts, make_registry=cls, **kw)
+
+    return make
+
+
+# --- broken stores ----------------------------------------------------------------------
 
 
 class _TwoTransactionStore(ReferenceTableStore):
-    """The mismatch of f6's review: the UTxO overlay and the flush (maps, label) commit separately."""
+    """The mismatch of f6's review: the overlay and the flush (state rows, label) commit separately."""
 
     def commit(self, base, anchor, overlay_sorted, label):
         rows: collections.Counter[str] = collections.Counter(base.rows)
@@ -116,48 +250,31 @@ class _TwoTransactionStore(ReferenceTableStore):
         return type(base)(self, label, rows)
 
 
-class _HeldReadPinStore(ReferenceTableStore):
+class _HeldReadRegistry(ReferencePinRegistry):
     """A pin that is a held read transaction (the design f6's review rules out)."""
 
-    def pin(self, base):
-        p = super().pin(base)
+    db: TxnDB
+
+    def pin(self, gen):
+        h = super().pin(gen)
         with self.db._count_lock:
-            self.db._open_reads += 1  # BEGIN on a dedicated connection, held until close
-        return p
+            self.db._open_reads += 1  # BEGIN on a dedicated connection, held until release
+        return h
 
-    def _unpin_locked(self, gen_no):
-        with self.db._count_lock:
-            self.db._open_reads -= 1
-        super()._unpin_locked(gen_no)
-
-
-class _NoPreimageStore(ReferenceTableStore):
-    """A pin that keeps no pre-images: a pinned read sees later commits."""
-
-    def _add_pre_locked(self, g, pre) -> None:
-        pass
+    def release(self, pin) -> None:
+        if not pin.released:
+            with self.db._count_lock:
+                self.db._open_reads -= 1
+        super().release(pin)
 
 
-class _PreimagesOnlyIfPinnedStore(ReferenceTableStore):
-    """Collects pre-images only if a pin is open when the commit begins (the race of finding 2)."""
+def _held_read_store(db, parts, **kw):
+    def make_registry():
+        reg = _HeldReadRegistry()
+        reg.db = db
+        return reg
 
-    def commit(self, base, anchor, overlay_sorted, label):
-        with self._lock:
-            self._skip = not self._pins
-        return super().commit(base, anchor, overlay_sorted, label)
-
-    def _add_pre_locked(self, g, pre) -> None:
-        if not getattr(self, "_skip", False):
-            super()._add_pre_locked(g, pre)
-
-
-class _DropsInflightStore(ReferenceTableStore):
-    """A last-pin close drops every pre-image, the commit in flight's included (the race of finding 1)."""
-
-    def _drop_unneeded_pre_locked(self) -> None:
-        oldest = min(self._pins) if self._pins else None
-        for j in [j for j in self._pre if oldest is None or j <= oldest]:
-            self._drop_gen_locked(j)
+    return ReferenceTableStore(db, parts, make_registry=make_registry, **kw)
 
 
 class _CheckOutsideTxnStore(ReferenceTableStore):
@@ -182,24 +299,77 @@ class _CheckOutsideTxnStore(ReferenceTableStore):
         return type(base)(self, label, rows)
 
 
+class _NoTryLockStore(ReferenceTableStore):
+    """A ``try_commit`` that does not look at the store lock: it folds while the store is busy."""
+
+    def try_commit(self, base, anchor, overlay_sorted, label):
+        real, self.lock = self.lock, threading.RLock()
+        try:
+            return self._commit(base, anchor, overlay_sorted, label, blocking=True)
+        finally:
+            self.lock = real
+
+
 def test_kit_catches_two_transaction_commit():
     with pytest.raises(AssertionError, match="mixed store"):
         check_one_label_atomicity(ReferenceHarness(make_store=_TwoTransactionStore))
 
 
 def test_kit_catches_a_read_transaction_pin():
+    with pytest.raises(AssertionError, match="outlived"):
+        check_no_read_txn_outlives_call(ReferenceHarness(make_store=_held_read_store))
+
+
+def test_kit_catches_a_registry_that_captures_nothing():
+    h = ReferenceHarness(make_store=_with_registry(_NoCaptureRegistry))
+    with pytest.raises(AssertionError, match="changed"):
+        check_pinned_reads_unaffected(h)
     with pytest.raises(AssertionError):
-        check_no_read_txn_outlives_call(ReferenceHarness(make_store=_HeldReadPinStore))
+        check_pinned_reads_concurrent(h)
+    with pytest.raises(AssertionError):
+        check_registry_contract(_NoCaptureRegistry)
 
 
-def test_kit_catches_preimages_collected_only_when_pinned():
+@pytest.mark.parametrize(
+    "registry",
+    [
+        pytest.param(_ConditionalCaptureRegistry, id="conditional-capture-unserialised-pin"),
+        pytest.param(_NoInFlightRuleRegistry, id="unconditional-no-in-flight-rule"),
+    ],
+)
+def test_kit_catches_a_registry_that_loses_a_commit_in_flight(registry):
+    """The reconciliation's proof: either loses the pre-images a pin taken mid-commit needs."""
     with pytest.raises(AssertionError, match="changed"):
-        check_pin_during_commit(ReferenceHarness(make_store=_PreimagesOnlyIfPinnedStore))
+        check_pin_during_commit(ReferenceHarness(make_store=_with_registry(registry)))
+    with pytest.raises(AssertionError, match="in flight"):
+        check_registry_keeps_in_flight_capture(registry)
 
 
-def test_kit_catches_a_close_that_drops_inflight_preimages():
-    with pytest.raises(AssertionError, match="changed"):
-        check_pin_during_commit(ReferenceHarness(make_store=_DropsInflightStore))
+def test_pin_never_waits_for_a_busy_store():
+    """SNAP holds the store lock for seconds: a pin returns at once and the compactor's ``try_commit`` skips."""
+    db = TxnDB()
+    st = ReferenceTableStore(db)
+    base = st.create_and_populate_from_genesis(None, [("u", b"k", b"v0")], GenLabel(0, b"", 0))
+    h = ReferenceHarness()
+    done = threading.Event()
+    got: dict[str, Any] = {}
+
+    def compactor() -> None:  # §3.5's order: pin g, then try_commit g+1
+        got["pin"] = st.pin(base)
+        got["new"] = st.try_commit(
+            base, StateRef(None, None), [("u", b"k", b"v1")], GenLabel(1, b"", 1)
+        )
+        done.set()
+
+    with h.hold_busy(st):
+        t = threading.Thread(target=compactor, name="compactor")
+        t.start()
+        finished = done.wait(5.0)  # while the store is still busy
+    t.join()
+    assert finished, "pin or try_commit waited for the busy store"
+    assert got["new"] is None
+    assert got["pin"].get_many("u", [b"k"]) == {b"k": b"v0"}
+    got["pin"].close()
 
 
 def test_kit_catches_a_base_check_outside_the_transaction():
@@ -212,14 +382,43 @@ def test_kit_catches_a_base_check_outside_the_transaction():
         check_one_commit_per_base(ReferenceHarness(make_store=make))
 
 
-def test_kit_catches_a_pin_without_preimages():
-    with pytest.raises(AssertionError, match="changed"):
-        check_pinned_reads_unaffected(ReferenceHarness(make_store=_NoPreimageStore))
-    with pytest.raises(AssertionError):
-        check_pinned_reads_concurrent(ReferenceHarness(make_store=_NoPreimageStore))
+def test_kit_catches_a_registry_that_ignores_seen_gen():
+    with pytest.raises(AssertionError, match="ignores seen_gen"):
+        check_registry_seen_gen_stable(_IgnoresSeenGenRegistry)
 
 
-# --- the LedgerDB passes the anchor's whole StateRef ---------------------------------
+def test_ignoring_seen_gen_still_gives_exact_answers():
+    """Evidence for the report: with exact pre-images, a later generation's are the values at ``seen_gen``.
+
+    The oldest pre-image in (pin, ∞) of a key not changed in (pin, C] is its
+    value at C, which is the row the reader already holds; so the end-to-end
+    answer cannot tear, and ``seen_gen`` is the contract that keeps the
+    registry's own answer a function of (pin, C, keys) (checked above).
+    """
+    check_reads_do_not_tear(ReferenceHarness(make_store=_with_registry(_IgnoresSeenGenRegistry)))
+
+
+def test_kit_catches_newest_pre_image_winning():
+    with pytest.raises(AssertionError, match="oldest pre-image must win|range at the pin"):
+        check_registry_contract(_NewestWinsRegistry)
+
+
+def test_kit_catches_a_try_commit_that_ignores_a_busy_store():
+    with pytest.raises(AssertionError, match="while the store was busy"):
+        check_skipped_folds_then_crash(ReferenceHarness(make_store=_NoTryLockStore))
+    with pytest.raises(AssertionError, match="while the store was busy"):
+        check_skipped_folds_change_no_answer(ReferenceHarness(make_store=_NoTryLockStore))
+
+
+def test_raw_concatenated_set_keys_collide():
+    """The caller requirement on set keys: raw ``owner || member`` with variable-length owners fails."""
+    a, b = b"\x01\x01\x01", b"\x01\x01\x01\x01"
+    with pytest.raises(AssertionError, match="collide"):
+        check_owner_encoding(lambda o: o, [a, b])
+    check_registry_prefix_collision(ReferencePinRegistry)
+
+
+# --- the LedgerDB above the seam -----------------------------------------------------------
 
 
 def test_gen_label_round_trips():
@@ -249,10 +448,63 @@ def test_compact_to_gets_the_anchor_state_ref(monkeypatch):
     assert seen[0] is anchor and seen[0].tables is not None
 
 
+def _volatile_answers(db, chain) -> dict[Any, dict[Any, Any]]:
+    out: dict[Any, dict[Any, Any]] = {}
+    for b in chain:
+        frk = db.ldb.open_forker_at_target(SpecificPoint(b.point()))
+        if not hasattr(frk, "forker_range_read_tables"):
+            continue  # older than the volatile anchor
+        try:
+            got, prev = {}, NoPreviousQuery()
+            while True:
+                batch, last = frk.forker_range_read_tables(prev)
+                got.update(batch)
+                if last is None:
+                    break
+                prev = PreviousQueryWasUpTo(last)
+            out[b.point()] = got
+        finally:
+            frk.forker_close()
+    return out
+
+
+def test_skipped_compactions_are_invisible_above_the_seam(monkeypatch):
+    """The LedgerDB above the seam: ``compact_to`` returning without a fold on two of every three calls changes no forker answer and no pruned seq.
+
+    The in-memory backend's ``compact_to`` only reroots, so this shows that
+    nothing above the seam depends on a fold having happened (the LedgerSeq
+    prunes to *k* in memory regardless). The store-level evidence that a
+    skipped fold changes no answer is the kit's
+    ``check_skipped_folds_change_no_answer``.
+    """
+    chain = gen_blocks(14, ORIGIN)
+
+    def run() -> tuple[dict[Any, Any], int]:
+        db = open_ledger_db(3, chain[:4])
+        for i in range(4, len(chain), 2):
+            assert isinstance(db.validate(0, chain[i : i + 2]), ValidateSuccessful)
+            db.ldb.garbage_collect(db.ldb.get_immutable_tip().last_applied_point.slot)
+        return _volatile_answers(db, chain), len(db.ldb._get_env().seq.value.refs)
+
+    eager = run()
+    calls = {"n": 0}
+    orig = InMemoryResources.compact_to
+
+    def skipping(self, anchor):
+        calls["n"] += 1
+        if calls["n"] % 3:
+            return None  # the fold is skipped; the next call catches up
+        return orig(self, anchor)
+
+    monkeypatch.setattr(InMemoryResources, "compact_to", skipping)
+    skipped = run()
+    assert calls["n"] >= 6
+    assert skipped == eager
+    assert len(eager[0]) >= 4
+
+
 def test_pinned_range_read_fetches_only_its_batch():
     """A pinned range read costs its batch plus the pre-images inside its key range, not all of them."""
-    from vibe.cardano.storage.ledger_db.v2.reference_store import TxnDB
-
     db = TxnDB()
     st = ReferenceTableStore(db, batch_rows=10)
     keys = [i.to_bytes(4, "big") for i in range(2000)]
@@ -268,30 +520,52 @@ def test_pinned_range_read_fetches_only_its_batch():
     mark = len(db.reads)
     batches = list(pin.iter_all("u"))
     assert [kv for b in batches for kv in b] == [(k, b"old") for k in keys]
-    assert (
-        sum(r.rows_fetched for r in db.reads[mark:]) == 2000
-    )  # each row once, not n + m per batch
+    assert len(db.reads) - mark == 201  # one short read transaction per batch, plus the empty end
+    assert sum(r.rows_fetched for r in db.reads[mark:]) == 2000  # each row once
     pin.close()
-    assert st.retained_preimages == 0
+    # the newest commit's pre-images stay (its in-flight protection) until the next capture
+    assert st.retained_preimages == st.newest_preimages == 2000
+    st.commit(
+        st.committed(), StateRef(None, None), [("u", keys[0], b"newer")], GenLabel(2, b"", 2)
+    )
+    assert st.retained_preimages == st.newest_preimages == 1
+
+
+def test_capture_is_unconditional_and_keeps_only_the_newest_without_pins():
+    """With no pin, the reference registry keeps exactly the newest commit's rows; ``ABSENT`` marks inserts."""
+    reg = ReferencePinRegistry()
+    reg.capture(1, "t", {b"k": ABSENT})
+    assert reg.retained_rows == reg.newest_rows == 1
+    p = reg.pin(1)
+    reg.capture(2, "t", {b"k": ABSENT, b"j": b"old"})
+    # a second capture of a key in one commit: the first wins
+    reg.capture(2, "t", {b"j": b"newer"})
+    assert reg.retained_rows == 2  # generation 1's rows went: no pin older than 1
+    assert reg.pre_images(1, 2, "t", [b"k", b"j", b"x"]) == {b"k": ABSENT, b"j": b"old"}
+    assert reg.pre_images(1, 1, "t", [b"k", b"j"]) == {}
+    reg.release(p)
+    assert reg.retained_rows == reg.newest_rows == 2
+    reg.capture(3, "t", {b"z": b"z0"})
+    assert reg.retained_rows == reg.newest_rows == 1
 
 
 # --- the account-map views the node reads through ------------------------------------
 
 
 @pytest.mark.skip(
-    reason="needs PR #200's StateStore and its SqliteStateMap/SqliteStateSet views (not in this "
-    "branch) reworked by the sqlite follow-up: a map view on a superseded generation must read "
-    "the current rows plus that generation's pre-images, then its lineage diff, and scan must "
-    "use one short read transaction per batch instead of one held across the generator"
+    reason="needs PR #200's StateStore and its SqliteStateMap/SqliteStateSet views (merged on "
+    "main, not in this branch) moved onto the shared PinRegistry by the sqlite follow-up: a map "
+    "view on a superseded generation must read the current rows plus that generation's "
+    "pre-images, then its lineage diff; scan pages by key the same way"
 )
 def test_account_map_views_read_a_pinned_generation():
-    """The kit's ``accounts`` checks read through ``TableBase``; the node reads through #200's views.
+    """The kit's account-map and delegator-set checks read through ``TableBase``; the node reads through #200's views.
 
     When the sqlite backend lands, this drives real views: take a
     ``SqliteStateMap`` (and a DRep delegator ``SqliteStateSet``) of the
     anchor state, pin its generation, commit two later versions that
     overwrite, insert and delete account rows, then check that the view's
     point reads (``read_value``, ``existing_keys``) and its ``scan`` answer
-    as before the commits, that no ``StaleVersionError`` is raised, and
-    that no read transaction stays open between two batches of the scan.
+    as before the commits, that ``scan`` holds no read transaction across a
+    batch, and that no ``StaleVersionError`` is raised.
     """

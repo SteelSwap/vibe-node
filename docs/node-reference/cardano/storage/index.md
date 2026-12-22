@@ -270,26 +270,58 @@ flowchart LR
   (`mk_resources`, `release_resources`,
   `create_and_populate_state_ref_from_genesis`,
   `open_state_ref_from_snapshot`), the vibe-only `compact_to(anchor)` (given
-  the anchor's whole `StateRef`; a backend may defer it) and the store
-  interface (`TableBase`, `PinnedBase`, `TableBackend`) that the sqlite UTxO
-  group of the single ledger store implements in a follow-up to the account
-  store of PR #200. One commit writes the UTxO overlay, the anchor's account
-  maps, its stake-snapshot groups and the label in one transaction; a pinned
-  base is kept readable by pre-images in RAM, never by a held read
-  transaction.
+  the anchor's whole `StateRef`; a backend may defer a fold, or skip it while
+  the store is busy and catch up on the next call, which is invisible above
+  the seam because the `LedgerSeq` still prunes to *k* in memory) and the
+  store interface (`TableBase`, `PinnedBase`, `TableBackend`, `PinRegistry`)
+  that the sqlite UTxO group of the single ledger store implements in a
+  follow-up to the account store of PR #200. One commit writes the UTxO
+  overlay, the anchor's account maps, its stake-snapshot groups and the
+  label in one transaction; a pinned base is kept readable by pre-images in
+  RAM, never by a held read transaction.
+- **The pin registry.** `PinRegistry` is the shape of f6's shared pin module
+  (VNODE-597), used by every table and by the sqlite UTxO backend, which has
+  no pre-image code of its own: `capture(new_gen, table, rows)` inside each
+  commit, `pin(gen)`, `pre_images(pin_gen, seen_gen, table, keys)` (a missing
+  key is unchanged, `ABSENT` was inserted since the pin, bytes are the value
+  at the pin; the oldest pre-image wins), `merge_range(...)` over a key
+  window or one set owner's `Prefix`, and `release(pin)`. Set rows are
+  `owner || member` keys with a fixed-length or length-prefixed owner. Every
+  commit captures, pinned or not, and the registry keeps the newest captured
+  generation until a newer one is captured, so a pin admitted while a commit
+  is in flight is served; `pin`, `release` and the reads never wait for a
+  commit or for the store lock (which M7.4.4c's SNAP holds for seconds).
+  Readers read the label *C* inside their short read transaction and pass
+  `seen_gen = C`. The one-call rule covers `TableBase` reads; #200's
+  `StateStore.scan()`, through which every full iteration of a map view
+  runs today, is paged the same way by the sqlite follow-up, leaving the
+  epoch-boundary active-stake pass as the stated exception (bounded,
+  internal, once per boundary).
 - **The seam's conformance kit.** `reference_store.py` is an in-memory store
-  over a transaction-recording fake database, and
-  `vibe.cardano.testing.table_backend_kit` checks any store against the
-  seam: a crash after each write of a commit leaves exactly the old or the
-  new labelled version, two commits on one base have one winner, pinned
-  reads are unchanged by later and concurrent commits and by a pin taken
-  inside a commit, and no read transaction outlives one call. Broken stores
-  (a two-transaction commit, a read-transaction pin, a pin without
-  pre-images, pre-images collected only when a pin is open, a close that
-  drops a commit's in-flight pre-images, a base check outside the write
-  transaction) fail it. Its account-row checks read through `TableBase`, so
-  they model the rule #200's map views must follow; a skipped check waits
-  for the real views.
+  over a transaction-recording fake database plus the reference
+  `PinRegistry`, and `vibe.cardano.testing.table_backend_kit` checks any
+  store and any registry against the seam, generic over table groups (a
+  group names its tables, plain maps or composite-key sets, and which ones
+  the overlay carries), so VNODE-597 runs it unchanged over the account-map
+  and delegator-set tables. For stores: a crash after each write of a commit
+  leaves exactly the old or the new labelled version, two commits on one
+  base have one winner, pinned reads are unchanged by later and concurrent
+  commits, a pin taken inside a commit (from another thread or the
+  committing one) reads the base as committed, a commit landing
+  between a read's row fetch and its pre-image lookup changes no answer, no
+  read transaction outlives one call, and skipped folds change no answer and,
+  after a crash on the catch-up, recover to the last label and replay to the
+  anchor. For registries: the three outcomes per key, the oldest
+  pre-image winning, answers stable under later commits, a commit in flight
+  keeping its pre-images for a late pin, and a set-owner prefix collision.
+  Broken stores and registries (a
+  two-transaction commit, a read-transaction pin, a registry that captures
+  nothing, conditional capture, a registry that drops a commit in flight, a
+  base check outside the write transaction, a registry that
+  ignores `seen_gen`, newest-wins pre-images, a `try_commit` that ignores a
+  busy store, raw-concatenated set keys) fail it. Its account-row checks read
+  through `TableBase`, so they model the rule #200's map views must follow;
+  a skipped check waits for the real views.
 
 ::: vibe.cardano.storage.ledger_db.v2.impl
     options:

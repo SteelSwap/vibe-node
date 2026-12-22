@@ -45,18 +45,26 @@ claiming a version only half the store has.
 **Pinning by pre-images.** A base that a held state still reads after a
 newer commit is pinned (:meth:`TableBackend.pin`) by keeping, in RAM, the old
 values of the rows each later commit changed; it is never a held sqlite read
-transaction (see :meth:`TableBackend.pin`). The reusable conformance kit
-:mod:`vibe.cardano.testing.table_backend_kit` checks both rules for any
-backend.
+transaction (see :meth:`TableBackend.pin`). The pre-image bookkeeping is one
+:class:`PinRegistry`, the shape of f6's shared pin module (VNODE-597): the
+store calls it inside each commit, and its readers call it after each short
+read transaction. The sqlite UTxO backend (the follow-up to PR #200) uses
+that shared registry, as #200's account maps and delegator sets do, and
+implements none of its own; the in-memory reference registry
+(:class:`~vibe.cardano.storage.ledger_db.v2.reference_store.ReferencePinRegistry`)
+is the model the shared one is checked against. The reusable conformance kit
+:mod:`vibe.cardano.testing.table_backend_kit` checks these rules for any
+backend and any registry, over any table group.
 """
 
 from __future__ import annotations
 
+import enum
 import struct
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.storage.ledger_db.api import (
@@ -66,13 +74,19 @@ from vibe.cardano.storage.ledger_db.api import (
 )
 
 __all__ = [
+    "ABSENT",
+    "Absent",
     "BackendArgs",
     "BaseSupersededError",
     "GenLabel",
     "HandleAlreadyClosed",
     "HandleClosedError",
     "LedgerDBV2Trace",
+    "PinHandle",
+    "PinRegistry",
     "PinnedBase",
+    "PreImage",
+    "Prefix",
     "Resources",
     "TableBackend",
     "TableBase",
@@ -202,11 +216,20 @@ class Resources[L](Protocol):
         in the same transaction as the UTxO fold (:meth:`TableBackend.commit`).
 
         A backend **may defer** folding (fold only every N blocks, or once
-        the overlay passes a size): a fold never changes an answer, so
-        skipping one is always correct, and the next call folds to the then
-        anchor. The in-memory reference backend folds eagerly. A backend
-        whose handles are complete values (Haskell's InMemory ``Data.Map``)
-        would do nothing here.
+        the overlay passes a size), and it **may skip** a fold when the store
+        is busy: :meth:`TableBackend.try_commit` takes the store lock
+        without waiting, so a fold that would queue behind another holder
+        (4.4c's epoch-boundary SNAP holds that lock for seconds) returns at
+        once, and the next call folds to the then anchor, folding the
+        skipped overlays with it. A fold never changes an answer, so either
+        is invisible above the seam: the LedgerSeq still prunes to *k* in
+        memory exactly as V2 does (``LedgerSeq.prune``,
+        vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:275-299),
+        and the handles above the anchor keep their overlays until a fold
+        lands. A crash after skipped folds recovers to the last committed
+        label, as after any crash. The in-memory reference backend folds
+        eagerly. A backend whose handles are complete values (Haskell's
+        InMemory ``Data.Map``) would do nothing here.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Backend`` (Backend.hs:36-86), no counterpart method.
         """
@@ -289,10 +312,35 @@ class TableBase(Protocol):
     one call per batch. Keys are 34-byte TxIns (TxId then big-endian TxIx),
     whose byte order is ``Ord TxIn``; values are MemPack TxOut bytes.
 
-    Every read runs in short read transactions on the store's *current*
-    version, each of them ending before the call returns (``iter_all``: before
-    each batch is yielded); no read transaction is held between calls. A read
-    of a superseded base that is not pinned raises :class:`BaseSupersededError`.
+    **No read transaction outlives one call.** Each of :meth:`get_many`,
+    :meth:`range_after` and :meth:`iter_all` runs in short read transactions
+    on the store's *current* version, each ending before the call returns
+    (``iter_all`` pages by key, ``key > last``, one short transaction per
+    batch, and none is open across a ``yield``). A transaction reads the
+    label *C* first; the rows it read are then corrected to this version
+    with the registry's pre-images for ``seen_gen = C``
+    (:meth:`PinRegistry.pre_images`, :meth:`PinRegistry.merge_range`). A
+    read of a superseded base that is not pinned raises
+    :class:`BaseSupersededError`.
+
+    The rule is the seam's, for these three reads. PR #200's
+    ``StateStore.scan()`` (``vibe.cardano.ledger.state_store.store``,
+    ``store.py:394-427`` as merged in 7c3a710d) holds one read transaction
+    across its generator, and every full iteration of a #200 map or set view
+    goes through it (``ordered_items``, ``ordered``, ``__iter__``, ``keys``,
+    ``values``: ``views.py:27-35``, ``:97-112``, ``:215-221``), including
+    the ledger CBOR encoder's ``StateMap`` path (``ledger/core/_encoder.py:147-160``),
+    so a snapshot's state encoding (minutes) and a whole-state LSQ answer
+    each hold one read transaction for their whole pass today. The sqlite
+    follow-up therefore makes ``scan`` page by key as :meth:`iter_all` does
+    (one short read transaction per batch, ``key > last``, the registry's
+    pre-images merged in). The stated exception that remains is the
+    epoch-boundary active-stake pass (#200's ``_active_stake``,
+    ``state_store/ledger.py:106-152``, one ``BEGIN`` held across its
+    generator): bounded (one pass over the account tables), internal (no
+    N2C client can hold it open between calls) and run once per epoch
+    boundary, so it keeps the WAL from being checkpointed for that one pass
+    only.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.LedgerTablesHandle`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:88-137), the backing half.
     """
@@ -349,6 +397,212 @@ class PinnedBase(TableBase, Protocol):
         ...
 
 
+# --- The pin registry (f6's shared pin module, VNODE-597) --------------------------
+
+
+class Absent(enum.Enum):
+    """vibe-only: the type of :data:`ABSENT`.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implDuplicateWithDiffs`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:131-152), a key the older ``Data.Map`` does not hold.
+    """
+
+    ABSENT = "ABSENT"
+
+
+ABSENT = Absent.ABSENT
+"""A pre-image meaning "this key did not exist at the pinned generation": the
+row was inserted since, so a pinned read hides it."""
+
+type PreImage = bytes | Literal[Absent.ABSENT]
+"""A key's value at the pinned generation: its bytes, or :data:`ABSENT`. A set
+row's pre-image is ``b""`` (present) or :data:`ABSENT`."""
+
+
+@dataclass(frozen=True, slots=True)
+class Prefix:
+    """vibe-only: the key range "every key that starts with ``prefix``" (one set owner's rows).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implReadRange`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:121-129), the range form it bounds.
+    """
+
+    prefix: bytes
+
+
+class PinHandle(Protocol):
+    """vibe-only: one pin on one generation, returned by :meth:`PinRegistry.pin`.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.duplicate`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:103-106), the guarantee it provides.
+    """
+
+    @property
+    def gen(self) -> int:
+        """The pinned generation number (``GenLabel.gen_no``).
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.duplicate`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:103-106), no counterpart field.
+        """
+        ...
+
+
+class PinRegistry(Protocol):
+    """vibe-only: the pre-images that keep pinned generations readable (f6's shared pin module, VNODE-597).
+
+    One registry serves the whole store, under its one label: the UTxO,
+    PR #200's account maps and delegator sets, all through the same five
+    methods, each data method naming its ``table``. A pin covers every table
+    (there is one label), so :meth:`pin` and :meth:`release` take none. The
+    sqlite UTxO backend uses this shared registry and implements none of its
+    own.
+
+    **What is pinned.** Only committed store versions that a held state may
+    still read after a newer commit. Never M7.4.4c's frozen stake-snapshot
+    and DRep-pulser groups (their rows never change, and the store's weak
+    registry of live group handles keeps a named group from being retired),
+    and never a version newer than the LedgerSeq anchor (those live in the
+    in-memory diff layers above the store, which serve them).
+
+    **Keys.** A map row's key is its table key. A set row's key is the
+    composite ``owner || member`` and its value is ``b""``. **Requirement on
+    callers:** the owner part must be fixed-length per table (#200's
+    owners are 28-byte pool ids and 29-byte credentials) or
+    length-prefixed, so that no owner's prefix is a prefix of another
+    owner's keys. Raw concatenation of variable-length parts would make two
+    different (owner, member) rows one key, and a :class:`Prefix` range of
+    one owner would take in another's rows; the conformance kit checks an
+    encoding for this (a prefix-collision case).
+
+    **Pre-images.** ``pre_images`` and ``merge_range`` answer, for a pin on
+    generation *p* and a reader that saw label *C* (``seen_gen``), the
+    commits *p*+1 .. *C* combined, the **oldest** pre-image of a key
+    winning (it is the value at *p*). A key missing from the answer is
+    unchanged in (*p*, *C*]; :data:`ABSENT` means it was inserted since *p*
+    (hide it); bytes are its value at *p*. The answer depends on
+    (*p*, *C*, keys) only, never on commits after *C*: a reader reads *C*
+    inside its short read transaction, together with the rows, and passes
+    ``seen_gen=C``, so a commit landing between its row read and its
+    pre-image lookup changes nothing.
+
+    **Capture is unconditional, and pins never wait (the reconciliation).**
+    f6's spec lets :meth:`capture` keep nothing unless a generation older
+    than ``new_gen`` is pinned. That loses pre-images when the store admits
+    a pin while the commit is in flight (the race the review of the f6 fold
+    reproduced): with no older pin when the commit captured, or with the
+    last one closing between its capture and its bookkeeping, a pin on the
+    base the store still records as newest reads the new rows with nothing
+    to undo them. So (decided 2026-12-22):
+
+    * :meth:`capture` keeps every commit's old rows, pinned or not;
+    * :meth:`pin`, :meth:`release` and the read methods take only the
+      registry's own leaf lock. None waits for a commit's fsync, nor for the
+      store lock (#200's ``StateStore._lock``), which 4.4c's epoch-boundary
+      SNAP holds for 2.4-12 s; so a forker's or an LSQ acquire's pin never
+      stalls behind SNAP, and the compactor's pin-then-``try_commit``
+      really skips at once;
+    * **the in-flight drop rule:** the registry never drops the newest
+      captured generation until a newer one is captured. Commits are
+      serialised, so that is the only generation that can be in flight;
+      once a newer one is captured, the older one's commit has recorded
+      its label (the next commit starts only after that bookkeeping), and
+      the store admits a pin on an older base only if that base already
+      holds a pin, which keeps the pre-images it needs. This needs no
+      commit-begin or commit-end signal beyond the five methods. With no
+      pin open the registry holds at most that one commit's rows.
+
+    A registry that wants conditional capture instead must make :meth:`pin`
+    serialise with the commit through a **dedicated commit lock**, held only
+    from before ``BEGIN IMMEDIATE`` through the post-``COMMIT``
+    bookkeeping, never the store-wide lock: lock order store lock, then
+    commit lock; ``try_commit`` try-locks the store lock first; :meth:`pin`
+    takes only the commit lock; and the commit lock is not re-entrant (a pin
+    taken on the committing thread would pass a re-entrant one). The
+    conformance kit's in-flight checks are written for unconditional
+    capture, so such a registry needs its own kit extension and goes back to
+    Elder first.
+
+    **Cost.** RAM for the rows changed since the oldest open pin, which is
+    what a held Haskell InMemory handle costs: its closure keeps its own
+    ``Data.Map`` alive, and each newer map, built by ``applyDiff``, shares
+    the old one's untouched nodes but not the changed ones.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.newInMemoryLedgerTablesHandle`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:90-103; ``close`` :94, ``implDuplicateWithDiffs`` :131-152), the cost model; ``LedgerSeq.duplicate`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:103-106), the guarantee.
+    """
+
+    def capture(self, new_gen: int, table: str, rows: Mapping[bytes, PreImage]) -> None:
+        """Record the old rows of the keys commit ``new_gen`` touches in ``table``, inside its transaction.
+
+        Called by the commit after ``BEGIN IMMEDIATE`` and before
+        ``COMMIT``, with the old value of every key it overwrites, deletes
+        or inserts (:data:`ABSENT` for an insert), read before the commit
+        writes it (``SELECT``, ``DELETE … RETURNING``; a UTxO insert is a
+        fresh key, so its old row is :data:`ABSENT` without a read). A key
+        captured twice for one ``new_gen`` keeps the first value. Kept
+        whether or not anything is pinned (see the class docstring). Rows
+        captured by a commit that then rolls back stay until a newer
+        capture or the pins release them; they equal the values of the
+        newest committed version, so they change no answer.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implDuplicateWithDiffs`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:131-152), the old ``Data.Map`` it leaves intact.
+        """
+        ...
+
+    def pin(self, gen: int) -> PinHandle:
+        """Pin generation ``gen``: a counter; never waits for a commit or for the store lock.
+
+        The store counts the pin here first and then checks that ``gen`` is
+        the newest recorded label or already pinned, so a commit whose
+        bookkeeping lands in between makes the pin lose the race (refused),
+        never read wrongly.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.duplicate`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:103-106).
+        """
+        ...
+
+    def pre_images(
+        self, pin_gen: int, seen_gen: int, table: str, keys: Iterable[bytes]
+    ) -> dict[bytes, PreImage]:
+        """The values at ``pin_gen`` of those ``keys`` that commits ``pin_gen``+1 .. ``seen_gen`` changed.
+
+        Missing key: unchanged; :data:`ABSENT`: inserted since the pin;
+        bytes: the value at the pin (the oldest pre-image wins).
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implRead`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:110-119), the answer it reproduces.
+        """
+        ...
+
+    def merge_range(
+        self,
+        pin_gen: int,
+        seen_gen: int,
+        table: str,
+        start_excl: bytes | None,
+        end_or_prefix: bytes | Prefix | None,
+        rows: Sequence[tuple[bytes, bytes]],
+    ) -> list[tuple[bytes, bytes]]:
+        """``rows`` (the current rows of one key range, in key order) as they were at ``pin_gen``.
+
+        The range is the keys after ``start_excl`` (``None``: from the
+        first key) and up to ``end_or_prefix``: a key, inclusive (the last
+        key a ``LIMIT`` batch fetched), a :class:`Prefix` (every key of one
+        set owner), or ``None`` (the end of the table). Rows deleted since
+        the pin are re-inserted, rows inserted since are hidden, rows
+        overwritten get their old value; the result is in key order. The
+        cost is the rows plus the pre-image keys inside the range.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implReadRange`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:121-129), the answer it reproduces.
+        """
+        ...
+
+    def release(self, pin: PinHandle) -> None:
+        """Release ``pin`` (idempotent); drop every pre-image no older open pin needs.
+
+        Never waits for a commit. A generation *j*'s pre-images serve only
+        pins on generations older than *j*, so they go once none is open,
+        except the newest captured generation's (the in-flight drop rule).
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.close`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:89-90).
+        """
+        ...
+
+
 class TableBackend(Protocol):
     """vibe-only: the store operations the layered handles and the compactor use.
 
@@ -363,26 +617,33 @@ class TableBackend(Protocol):
     store's lock (``check_same_thread=False``), so the compactor may run on
     any thread.
 
+    **One registry for every table.** Its pre-images are one
+    :class:`PinRegistry` (f6's shared module, VNODE-597): the commit calls
+    :meth:`PinRegistry.capture` for the UTxO rows,
+    the account rows and the delegator-set rows it rewrites, and every read
+    corrects its rows through the same registry. The sqlite UTxO backend
+    implements no pre-image machinery of its own.
+
     **The account maps read through the same pins.** The node does not read
     its account maps through :class:`TableBase`: it reads them through #200's
     ``SqliteStateMap`` and ``SqliteStateSet`` views, whose point reads run on
     the writer connection (``StateStore.read_value``, ``existing_keys``;
-    origin/m7.4.4b-sqlite-statemap ``state_store/store.py:305-346``) and
-    whose ``scan`` holds one ``BEGIN`` read transaction for the whole
-    generator (``store.py:394-427``, released by its ``ReaderLease``). The
-    sqlite follow-up reworks both into this seam's read rule before anything
-    on the live path reads a store version: a view whose lineage was
-    anchored at generation *g* reads the current rows in a short pooled read
-    transaction that reads the label *L*, applies the pre-images of the
-    generations in (*g*, *L*] (the same per-generation log the UTxO uses,
-    covering the account rows and the delegator-set rows every commit
-    rewrites), and then its lineage diff on top; ``scan`` becomes one short
-    read transaction per batch, continuing at ``key > last``, and the nested
-    DRep delegator sets are read at *g* the same way instead of being
-    checked by ``_pin``. #200's ``StaleVersionError`` then cannot be raised
+    ``state_store/store.py:305-346`` as merged in 7c3a710d) and whose ``scan``
+    holds one ``BEGIN`` read transaction for the whole generator
+    (``store.py:394-427``, released by its ``ReaderLease``). The sqlite
+    follow-up moves the point reads onto this seam's read rule before
+    anything on the live path reads a store version: a view whose lineage
+    was anchored at generation *g* reads the current rows in a short pooled
+    read transaction that reads the label *C*, corrects them with the
+    registry's pre-images for (*g*, *C*], and then applies its lineage diff
+    on top; the nested DRep delegator sets are read at *g* the same way
+    instead of being checked by ``_pin``; ``scan`` becomes one short read
+    transaction per batch, with the same correction, so only the
+    epoch-boundary active-stake pass keeps one read transaction (the
+    stated exception, see :class:`TableBase`). #200's ``StaleVersionError`` then cannot be raised
     to a caller. Until that rework lands it still can, and the conformance
-    kit's ``accounts`` checks, which read through :class:`TableBase`, are a
-    model of the rule, not a test of the views.
+    kit's account-map and delegator-set checks, which read through
+    :class:`TableBase`, are a model of the rule, not a test of the views.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Backend`` (Backend.hs:36-86), the store behind it.
     """
@@ -444,10 +705,34 @@ class TableBackend(Protocol):
         and writes nothing. The LedgerDB has one compactor, but the store does
         not rely on it.
 
-        The commit records the pre-images of every row it overwrites or
-        deletes **unconditionally**, whether or not a pin is open when it
-        begins: :meth:`pin` accepts ``base`` while it is the newest, so a pin
-        may be taken while the transaction runs (:meth:`pin`).
+        The commit holds the store lock from before ``BEGIN IMMEDIATE``
+        until it has recorded the new label as the newest (its
+        post-``COMMIT`` bookkeeping), and inside the transaction it hands
+        the old rows of every key it writes, per table, to
+        :meth:`PinRegistry.capture`, which keeps them whether or not a pin
+        is open. :meth:`pin` does not take the store lock: a pin admitted on
+        the base while the commit is in flight is served by those
+        pre-images (the registry's in-flight drop rule).
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Backend`` (Backend.hs:36-86), no counterpart method.
+        """
+        ...
+
+    def try_commit(
+        self,
+        base: TableBase,
+        anchor: StateRef[Any],
+        overlay_sorted: Iterable[tuple[str, bytes, bytes | None]],
+        label: GenLabel,
+    ) -> TableBase | None:
+        """:meth:`commit`, or ``None`` at once, writing nothing, if the store lock is busy.
+
+        The fold :meth:`Resources.compact_to` may skip: it takes the store
+        lock without waiting (#200's ``StateStore._lock``, held by a commit
+        and by 4.4c's epoch-boundary SNAP for seconds), and a busy store
+        means the fold is skipped and caught up on the next call, with the
+        skipped overlays folded in. A skipped fold changes no answer and no
+        durable state: a crash after it recovers to the last committed label.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Backend`` (Backend.hs:36-86), no counterpart method.
         """
@@ -464,37 +749,32 @@ class TableBackend(Protocol):
         busy handler for that reader, up to the busy timeout, holding the
         writer. Instead:
 
-        * every commit records in RAM, keyed by its new generation, the old
-          value (or absence) of every key it overwrote or deleted, whether
-          or not a pin is open (:meth:`commit`); they are in place before
-          ``COMMIT`` makes its label visible;
-        * the pre-images of generation *j* are dropped once no open pin is on
-          a generation older than *j* (in particular when the last pin of the
-          generation they were recorded for closes), **except while *j* is in
-          flight**: from before its ``BEGIN IMMEDIATE`` until the store has
-          recorded *j* as its newest label under the lock :meth:`pin` takes,
-          a close never drops *j*'s pre-images, and the drop decision for
-          them is made under that lock once *j* is the newest. Without this,
-          the last pin closing between ``COMMIT`` and that update would drop
-          them while :meth:`pin` (which still sees the old newest label)
-          accepts a new pin on the base, which would then read *j*'s values;
-        * :meth:`pin` accepts a base that is the newest label as recorded
-          under that lock, or that already has an open pin; anything else
-          raises :class:`BaseSupersededError`;
+        * the pre-images live in the store's :class:`PinRegistry`: every
+          commit captures, inside its transaction and before ``COMMIT``
+          makes its label visible, the old value (or :data:`ABSENT`) of
+          every key it writes, pinned or not, and the registry keeps them
+          while a generation older than the commit's is pinned, and the
+          newest commit's until a newer one is captured;
+        * :meth:`pin` is a counter in the registry and never waits for a
+          commit or for the store lock (which 4.4c's SNAP holds for
+          seconds). It then accepts a base that is the newest recorded
+          label, or that already has an open pin; anything else raises
+          :class:`BaseSupersededError`. A pin accepted while a commit on
+          the base is in flight is served by that commit's pre-images,
+          which the registry keeps because they are the newest captured;
         * a pinned read runs in short pooled read transactions on the current
-          version, reads the label in the same transaction, and for each key
-          applies the pre-image of the oldest generation newer than the pin
-          and not newer than that label. The store keeps, per key, the
-          ascending generations that hold a pre-image of it, so a point read
-          is one bisect per key, never a pass over every pre-image held;
-        * ``range_after`` and ``iter_all`` merge those pre-images into the
-          current rows the way #200's ``_merge`` merges a diff into the
-          anchor rows, from a sorted per-table index of the pre-image keys: a
-          batch fetches ``LIMIT n`` current rows, merges only the pre-image
-          keys up to the last row fetched (bisected in the index), and
-          fetches again from that key if hidden rows left fewer than *n*. A
-          batch costs its rows plus the pre-image keys inside its key range,
-          so a scan of a pinned generation reads each row once;
+          version, reads the label *C* in the same transaction as its rows,
+          and then corrects them with :meth:`PinRegistry.pre_images` (point
+          reads) or :meth:`PinRegistry.merge_range` (``range_after`` and
+          ``iter_all``) for ``seen_gen = C``: the oldest pre-image in (pin,
+          *C*] wins. The reference registry keeps, per key, the ascending
+          generations that hold a pre-image of it, and per table a sorted
+          index of those keys, so a point read is one bisect per key and a
+          range batch costs its rows plus the pre-image keys inside its key
+          range (a batch fetches ``LIMIT n`` current rows, merges the
+          pre-image keys up to the last row fetched, and fetches again from
+          that key if hidden rows left fewer than *n*), never a pass over
+          every pre-image held;
         * frozen stake-snapshot and DRep-pulser groups never change, so they
           need no pin; the store's weak registry of live group handles keeps
           a named group from being retired.
