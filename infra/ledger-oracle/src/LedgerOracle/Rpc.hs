@@ -27,6 +27,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
 import LedgerOracle.Decode
+import LedgerOracle.Encode
 import LedgerOracle.Ledger
 import LedgerOracle.Primitive
 import LedgerOracle.Version
@@ -84,6 +85,8 @@ respond rid val = case A.parseEither parseOp val of
       errorObject
         rid
         "gen-header is not built into this image yet (planned for module m7.0.10b, oracle-extras)"
+    "encode" -> either (errorObject rid) (withId rid) (encodeOp val)
+    "update_cost_models" -> either (errorObject rid) (withId rid) (updateCostModelsOp val)
     "decode_primitive" -> case A.parseEither parsePrimitive val of
       Left err -> errorObject rid (T.pack err)
       Right req -> either (errorObject rid) (withId rid) (decodePrimitive req)
@@ -140,6 +143,7 @@ resultJson r =
     , "decoder_version" .= resDecoderVersion r
     , "era_index" .= resEraIndex r
     , "extra" .= A.object [AK.fromText k .= hex v | (k, v) <- resExtra r]
+    , "value_text" .= resText r
     ]
 
 versionJson :: A.Value
@@ -152,7 +156,8 @@ versionJson =
     , "kinds" .= map kindName allKinds
     , "eras" .= eraNames
     , "primitive_decoders" .= primitiveDecoderNames
-    , "ops" .= (["ping", "version", "decode", "decode_primitive"] <> ledgerOps)
+    , "encode_types" .= encodeTypeNames
+    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "update_cost_models"] <> ledgerOps)
     ]
 
 errorObject :: A.Value -> Text -> A.Value

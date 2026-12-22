@@ -30,6 +30,8 @@ Usage (needs the oracle image, see infra/ledger-oracle/README.md)::
 
     python -m vibe.tools.oracle.apply_tx_vectors --run DIR     # compare and freeze
     python -m vibe.tools.oracle.apply_tx_vectors --check       # replay the fixture, compare
+    python -m vibe.tools.oracle.apply_tx_vectors --check --record-image
+        # and, when it agrees, record this (pinned) image's ID in the meta
 """
 
 from __future__ import annotations
@@ -122,9 +124,11 @@ def replay(run: Path, image: str) -> tuple[dict, list[tuple[dict, ApplyTxAnswer]
             answers.append((tx, a))
         final = oracle.digests_detailed(ticked)
         version = oracle.version()
+        image_id = oracle.image_id
     meta = {
         "chain": chain,
-        "oracle": {"image": image, "target": version.get("target")},
+        # The pinned image's ID, never a tag (a tag can name any build).
+        "oracle": {"image_id": image_id, "target": version.get("target")},
         "snapshot_digests": _strip(digests),
         "snapshot_roundtrip_digests": _strip(rt_digests) if rt_digests else None,
         "mempool_digests": _strip(final),
@@ -182,6 +186,11 @@ def main(argv: list[str] | None = None) -> int:
         "--check", action="store_true", help="replay the committed fixture and compare"
     )
     p.add_argument("--image", default=DEFAULT_IMAGE)
+    p.add_argument(
+        "--record-image",
+        action="store_true",
+        help="with --check: when every vector agrees, record the image ID in the meta",
+    )
     args = p.parse_args(argv)
 
     run = args.run if args.run else FIXTURE
@@ -201,6 +210,12 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"{len(fresh)} vectors replayed; {len(bad)} differ" + (f": {bad[:20]}" if bad else "")
         )
+        if not bad and args.record_image:
+            old_meta["oracle"] = meta["oracle"]
+            (VECTORS / "apply_tx.meta.json").write_text(
+                json.dumps(old_meta, indent=2, sort_keys=True) + "\n"
+            )
+            print(f"recorded oracle image {meta['oracle']['image_id']}")
         return 1 if bad else 0
 
     submitted = {r["n"]: r for r in read_jsonl(run / "submit.jsonl")}

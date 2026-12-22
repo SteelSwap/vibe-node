@@ -290,9 +290,15 @@ the ledger types and the hard-fork-combinator disk and node-to-node codecs of
 | Live node | cardano-node 11.2.4 on the devnet | the devnet | no (`oracle`, `devnet`) |
 
 ```bash
-docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle   # ~30 min cold
+# reproducible build (~30 min cold); the image ID must be a pin in infra/ledger-oracle/README.md
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --output type=image,name=vibe-node/ledger-oracle:11.2.4,rewrite-timestamp=true infra/ledger-oracle
 uv run pytest tests/conformance/test_ledger_oracle_decode.py -q -p no:cacheprovider
 ```
+
+The image is pinned like the toolbox: `vibe.tools.oracle.ledger.PINNED_IMAGES`
+holds the reproducible build's image IDs, the client refuses any other image,
+and every frozen `*.meta.json` records the ID that produced it.
 
 From Python, `vibe.tools.oracle.ledger.SubprocessLedgerOracle` runs the image
 and implements `LedgerOracle.decode`. An answer with `ok: false` is Haskell
@@ -306,8 +312,14 @@ equal `cardano-cli 11.2.4`) is
 `tests/conformance/test_ledger_oracle_decode.py`. Since m7.0.10 the oracle
 also loads real ledger snapshots and applies transactions on the mempool's
 path (`load_snapshot`, `tick`, `apply_tx`, `digests`) and runs single
-cardano-ledger-binary decoders (`decode_primitive`); `oracle`-marked checks
-of those are `tests/conformance/test_ledger_oracle_state.py`. The wire protocol and the
+cardano-ledger-binary decoders (`decode_primitive`). Since m7.0.10b it also
+decodes what LocalTxSubmission carries (`n2c-gentx`, the `MsgSubmitTx`
+GenTx at `NodeToClientV_23`; `n2c-apply-tx-err`, the `MsgRejectTx` reason)
+and re-encodes values (`encode`: Haskell's `serialize' version` of
+`BlocksMade`, `PParams`, `PParamsUpdate`, vote maps, `VotingProcedures`,
+`CostModels`; `update_cost_models`: `updateCostModels` precedence).
+`oracle`-marked checks of those are
+`tests/conformance/test_ledger_oracle_state.py`. The wire protocol and the
 pins are documented in `infra/ledger-oracle/README.md`.
 
 ### Frozen oracle output: the decoder corpus and ledger-rule vectors
@@ -319,6 +331,8 @@ repository as `golden` vectors, each with the command that regenerates it:
 |---|---|---|---|
 | `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on all 769 (case, version) rows of the m7.1.1 primitive corpus | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
+| `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the Dugite case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
+| `packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl` + meta: 86 Haskell encodings around the 23-entry threshold (`BlocksMade` at versions 1/2/9/10, `PParams`, `PParamsUpdate`, committee and DRep vote maps, `VotingProcedures`, `CostModels`, `updateCostModels` cases) | `encode`, `update_cost_models` | `packages/vibe-cardano/tests/ledger/core/test_encode_oracle.py` (`BlocksMade`; the rest wait for m7.4.2 and m7.4.3) | `python -m vibe.tools.oracle.encode_vectors` (`--check` to compare) |
 
 The ledger-rule vectors follow the formal spec's shape: environment (the
 snapshot, the slot), state (the ticked `NewEpochState` in

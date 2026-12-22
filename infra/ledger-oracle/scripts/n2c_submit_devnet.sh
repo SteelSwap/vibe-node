@@ -22,10 +22,16 @@ docker compose -f infra/devnet/docker-compose.yml build -q devnet-init
 out="$DEVNET_LOG_DIR/$PROJECT-n2c"
 mkdir -p "$out"
 # Keep what the offline replay needs (and the node log); the databases and
-# every key go, on success or failure.
-trap 'rm -rf "$out/chain-db" "$out/obs-db" "$out/observer/db" "$out/tmp" \
-    "$out/bulk-creds.json" "$out/env/pools-keys" "$out/env/utxo-keys" \
-    "$out/env/delegate-keys" "$out/env/genesis-keys"' EXIT
+# every key go, on success or failure: create-env keeps all keys in
+# subdirectories of env/ (pools-keys, utxo-keys, drep-keys, stake-delegators,
+# node-data, ...), and only its top-level files (genesis, configuration) stay.
+cleanup() {
+    rm -rf "$out/chain-db" "$out/obs-db" "$out/observer/db" "$out/observer/node.socket" \
+        "$out/tmp" "$out/bulk-creds.json"
+    [ -d "$out/env" ] && find "$out/env" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+    return 0
+}
+trap cleanup EXIT
 docker run --rm --name "$PROJECT-n2c" --network none \
     --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD/infra/ledger-oracle/scripts:/scripts:ro" -v "$out:/out" \

@@ -1,11 +1,14 @@
-"""The ledger oracle's m7.0.10 endpoints, replayed against their frozen output.
+"""The ledger oracle's m7.0.10 and m7.0.10b endpoints, replayed against their frozen output.
 
 ``decode_primitive`` must still give the frozen verdicts on the m7.1.1
-primitive corpus, and ``load_snapshot``/``tick``/``apply_tx``/``digests``
+primitive corpus, ``load_snapshot``/``tick``/``apply_tx``/``digests``
 must still reproduce the ledger-rule vectors from the committed 11.2.4
-snapshot (both frozen files were agreed with Haskell when they were written;
-see infra/ledger-oracle/README.md). Needs the oracle image, so ``oracle``:
-never in CI, skipped without the image (failing under ``--require-oracles``).
+snapshot, ``encode``/``update_cost_models`` the frozen encodings, and the
+``n2c-gentx``/``n2c-apply-tx-err`` decoders the raw-N2C run's outcomes (every
+frozen file was agreed with Haskell when it was written; see
+infra/ledger-oracle/README.md). The local image must be a pinned build
+(``PINNED_IMAGES``). Needs the oracle image, so ``oracle``: never in CI,
+skipped without the image (failing under ``--require-oracles``).
 """
 
 from __future__ import annotations
@@ -15,12 +18,14 @@ from collections.abc import Iterator
 
 import pytest
 
-from vibe.tools.oracle import apply_tx_vectors, primitive_table
+from vibe.tools.oracle import apply_tx_vectors, encode_vectors, n2c_vectors, primitive_table
 from vibe.tools.oracle.ledger import (
     DEFAULT_IMAGE,
     LedgerOracleError,
     SubprocessLedgerOracle,
     image_available,
+    image_id,
+    is_pinned,
 )
 
 pytestmark = pytest.mark.oracle
@@ -34,6 +39,8 @@ def oracle() -> Iterator[SubprocessLedgerOracle]:
         pytest.skip(
             f"ledger oracle image {DEFAULT_IMAGE} is not built (infra/ledger-oracle/README.md)"
         )
+    if not is_pinned(image_id(DEFAULT_IMAGE)):
+        pytest.skip(f"{DEFAULT_IMAGE} is not a pinned build (see test_image_is_pinned)")
     with SubprocessLedgerOracle(mounts=[str(FIXTURE.resolve())]) as o:
         if "apply_tx" not in o.version().get("ops", []):  # type: ignore[operator]
             pytest.skip(
@@ -69,3 +76,41 @@ def test_ledger_ops_fail_closed(oracle: SubprocessLedgerOracle) -> None:
     oracle.drop_state(state)
     with pytest.raises(LedgerOracleError):
         oracle.digests_detailed(state)
+
+
+def test_image_is_pinned() -> None:
+    """The local image is one of ``PINNED_IMAGES`` (README, "Pinned image")."""
+    if not image_available(DEFAULT_IMAGE):
+        pytest.skip(f"ledger oracle image {DEFAULT_IMAGE} is not built")
+    assert is_pinned(image_id(DEFAULT_IMAGE)), (
+        f"{DEFAULT_IMAGE} is {image_id(DEFAULT_IMAGE)}: rebuild it reproducibly "
+        "(infra/ledger-oracle/README.md, 'Pinned image')"
+    )
+
+
+def test_client_refuses_an_unpinned_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default command never runs an image whose ID is not pinned."""
+    monkeypatch.delenv("VIBE_LEDGER_ORACLE_ALLOW_UNPINNED", raising=False)
+    monkeypatch.setattr("vibe.tools.oracle.ledger.image_id", lambda _image: "sha256:" + "0" * 64)
+    with pytest.raises(LedgerOracleError, match="not a pinned build"):
+        SubprocessLedgerOracle()
+
+
+def test_encode_reproduces_the_frozen_vectors(oracle: SubprocessLedgerOracle) -> None:
+    assert encode_vectors.main(["--check", "--image", DEFAULT_IMAGE]) == 0
+
+
+def test_n2c_decoders_reproduce_the_frozen_run(oracle: SubprocessLedgerOracle) -> None:
+    assert n2c_vectors.main(["--check", "--image", DEFAULT_IMAGE]) == 0
+
+
+def test_encode_fails_closed(oracle: SubprocessLedgerOracle) -> None:
+    """Requests the encoder cannot answer raise; they never yield bytes."""
+    with pytest.raises(LedgerOracleError):
+        oracle.encode("no_such_type", 9, value={})
+    with pytest.raises(LedgerOracleError):
+        oracle.encode("blocks_made", 9, value={"not-a-hash": 1})
+    with pytest.raises(LedgerOracleError):
+        oracle.encode("blocks_made", 9, value_cbor=bytes.fromhex("a1"))
+    with pytest.raises(LedgerOracleError):
+        oracle.encode("blocks_made", 10_000, value={})
