@@ -1,0 +1,21 @@
+module = "m7.1.3"
+vnode = "VNODE-483"
+state = "verified"
+closes = []
+summary = "MemoBytes and the encoding half of cardano-ledger-binary. binary/memo_bytes.py (Cardano.Ledger.MemoBytes, Cardano.Ledger.Hashes) keeps the exact bytes a value was decoded from (decode_memoized over with_slice, copied, never a view) and hashes them; binary/encoder.py (Encoding, Encoding.Encoder, cborg Write) writes cborg's bytes on the cbor2 fork's CBOREncoder; binary/coders.py and group.py port Cardano.Ledger.Binary.Coders and Group. The ledger oracle gains an encode_primitive endpoint and Coders decoders (new pinned image; every earlier frozen vector re-checked identical). vibe writes Haskell's bytes for 501 of 502 encoder rows (the one strict xfail is a Term chunking gap), gives Haskell's verdict, offset and error text on all 63 Coders decoder rows, re-encodes the 468 Haskell CBOR goldens byte for byte, and hashes 15 non-canonical Conway transactions and bodies to the TxIds Haskell computes over the same bytes."
+
+[[evidence]]
+label = "encoder vs the 11.2.4 oracle's serialize': 502 rows (int widths, bignums, floats, tags, version-gated lists/sets/maps, StrictMaybe, Coders encoders)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/test_encoder_oracle.py"
+
+[[evidence]]
+label = "Coders decoders vs the oracle: verdict, failure offset and error text on 63 rows (ledger-binary Vintage/Coders.hs types)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/test_coders_oracle.py"
+
+[[evidence]]
+label = "MemoBytes: hashes over original bytes equal the oracle's TxIds for 15 non-canonical Conway txs and bodies, and the GenTxId goldens"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/test_memo_bytes.py"
+
+[[evidence]]
+label = "frozen oracle table (580 rows) and its pinned image ID"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/golden/coders.oracle.jsonl"

@@ -550,7 +550,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** memoises the hash next to the original bytes, and the phantom index stops one kind of hash being used as another at compile time.
 
-**Delta:** `vibe.cardano.binary.memo_bytes.MemoBytes` keeps the raw type and the original bytes and computes `safe_hash()` on each call; `SafeHash` is a `NewType` over bytes.
+**Delta:** `vibe.cardano.binary.memo_bytes.MemoBytes` keeps the raw type and the original bytes and computes `safe_hash()` on each call; `SafeHash` is a `NewType` over bytes. Module 1.3 filled the contract: the bytes are always a `bytes` copy (as `mkMemoBytesForce` copies into a `ShortByteString`), `Eq` compares bytes and value and `Ord` bytes first, as Haskell's instances do, and the hashes of 15 non-canonically written Conway transactions and bodies equal the `TxId`s the 11.2.4 ledger oracle computes over the same bytes.
 
 **Implications:** bytes and hashes are identical; the cost is repeated BLAKE2b work and weaker type safety. Under B3 the types come from Elder's pycardano fork, whose original-bytes hashing must give the same result.
 
@@ -599,3 +599,61 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ---
+
+## Serialization — `Term` keeps an indefinite-length string as one chunk
+
+**Spec reference:** RFC 8949 §3.2.3 (indefinite-length strings); Haskell: cborg `Codec.CBOR.Term` (`TBytesI`, `TStringI` hold lazy strings; `encodeTerm` writes each chunk), cborg 0.2.10.0.
+
+**Era:** all
+
+**Spec says:** an indefinite-length string is a sequence of definite chunks; the chunking carries no meaning.
+
+**Haskell does:** `decodeTerm` builds `TBytesI`/`TStringI` from the chunks as a lazy string, which keeps the chunk boundaries (empty chunks dropped), and `encodeTerm` writes the same chunks back. `decodeTerm` then `encodeTerm` of `5f 41 01 41 02 ff` gives back `5f 41 01 41 02 ff`.
+
+**Delta:** `vibe.cardano.binary.term` concatenates the chunks, and `encoder.encode_term` writes one chunk: `5f 42 01 02 ff`. The m7.1.3 encoder table has the case as a strict xfail (`term-8-5f41014102ff`).
+
+**Implications:** none for the ledger: no ledger hash is taken over a re-encoded `Term`, and `MemoBytes` keeps the original bytes in any case. A codec that re-encodes a generic `Term` and must match Haskell's bytes needs the chunk list kept.
+
+**Status:** open; owned by the binary decoder (module 1.1, `binary/term.py`).
+
+**Discovered during:** M7.1.3 (memobytes-coders), encoder oracle table
+
+---
+
+## Serialization — Coders apply constructors to all fields at once, and the `Annotator` coders are not ported
+
+**Spec reference:** none. Haskell: cardano-ledger-binary `Cardano.Ledger.Binary.Decoding.Coders` and `Encoding.Coders` (`Decode`/`Encode` GADTs, `<!`, `!>`, `Ann`, `ApplyAnn`, `fieldA`, `fieldAA`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the coders are typed GADTs: a constructor is curried and each `<!`/`!>` applies one field, and the `Annotator` variants thread the full input to decoders that need original bytes.
+
+**Delta:** `vibe.cardano.binary.coders` has one class per constructor and Python operators for the application (`<<` for `<!`, `>>` for `!>`, `ApplyErr` for `<?`). The constructor is called once with every field, and the field count comes from the same chain, so the length rules (`hsize`, `gsize`, `decodeCount`, `encodeCountPrefix`) are the Haskell ones. There are no `Annotator` coders, since `with_slice` gives a decoder the original bytes directly (see the `Annotator` entry above). The type names in `invalidKey` errors (`(Int,Three) not a valid key:`) come from Haskell's `typeRep`, so a vibe coder passes the name to `Invalid` itself. `field`, `ofield` and `invalidField` are untyped: `ofield` stores the plain value where Haskell wraps it in `SJust`.
+
+**Implications:** verdicts, failure offsets and the `DecoderErrorCustom` and size-mismatch texts equal Haskell's on the Coders decoder table (61 cases, 63 rows) (`golden/coders.oracle.jsonl`). The Coders encoders give Haskell's bytes for the ledger-binary test types.
+
+**Status:** kept by decision (Python has no GADTs).
+
+**Discovered during:** M7.1.3 (memobytes-coders)
+
+---
+
+## Serialization — the float encoders take a Python `float` (a double)
+
+**Spec reference:** RFC 8949 §3.3; Haskell: cardano-ledger-binary `encodeFloat16 :: Float -> Encoding`, `encodeFloat :: Float -> Encoding` (cborg `halfMP`, `floatMP`, `Numeric.Half.toHalf`).
+
+**Era:** all
+
+**Spec says:** nothing about the source width.
+
+**Haskell does:** the half-float and single-float encoders take a `Float`; a `Double` reaches them through `realToFrac` (GHC's `double2Float`), which rounds once to single precision and gives ±Infinity beyond its range.
+
+**Delta:** `Encoder.encode_float16` and `Encoder.encode_float` take a double and round it straight to the target width (`struct.pack`), turning an overflow into ±Infinity as `double2Float` does. For a value that is already a `Float`, the bytes are Haskell's (checked for 14 values at each width, NaN and the signed zeros included). A double that is not a `Float` rounds once in vibe and twice (to `Float`, then to half) in Haskell, so in rare cases the half-float can differ by one unit in the last place.
+
+**Implications:** no ledger type encodes a float. Plutus `Data` and the ledger have no floats; only generic `Term` re-encoding writes them, and it keeps the width it read.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.1.3 (memobytes-coders), encoder oracle table

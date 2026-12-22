@@ -1,0 +1,580 @@
+{"cbor": "00", "encoder": "integer", "id": "integer-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "integer", "id": "integer-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "integer", "id": "integer-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "integer", "id": "integer-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "integer", "id": "integer-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "190100", "encoder": "integer", "id": "integer-256", "op": "encode_primitive", "value": 256, "version": 9}
+{"cbor": "19ffff", "encoder": "integer", "id": "integer-65535", "op": "encode_primitive", "value": 65535, "version": 9}
+{"cbor": "1a00010000", "encoder": "integer", "id": "integer-65536", "op": "encode_primitive", "value": 65536, "version": 9}
+{"cbor": "1affffffff", "encoder": "integer", "id": "integer-4294967295", "op": "encode_primitive", "value": 4294967295, "version": 9}
+{"cbor": "1b0000000100000000", "encoder": "integer", "id": "integer-4294967296", "op": "encode_primitive", "value": 4294967296, "version": 9}
+{"cbor": "1b7fffffffffffffff", "encoder": "integer", "id": "integer-9223372036854775807", "op": "encode_primitive", "value": 9223372036854775807, "version": 9}
+{"cbor": "1b8000000000000000", "encoder": "integer", "id": "integer-9223372036854775808", "op": "encode_primitive", "value": 9223372036854775808, "version": 9}
+{"cbor": "1bffffffffffffffff", "encoder": "integer", "id": "integer-18446744073709551615", "op": "encode_primitive", "value": 18446744073709551615, "version": 9}
+{"cbor": "c249010000000000000000", "encoder": "integer", "id": "integer-18446744073709551616", "op": "encode_primitive", "value": 18446744073709551616, "version": 9}
+{"cbor": "c24d10000000000000000000000000", "encoder": "integer", "id": "integer-1267650600228229401496703205376", "op": "encode_primitive", "value": 1267650600228229401496703205376, "version": 9}
+{"cbor": "20", "encoder": "integer", "id": "integer--1", "op": "encode_primitive", "value": -1, "version": 9}
+{"cbor": "37", "encoder": "integer", "id": "integer--24", "op": "encode_primitive", "value": -24, "version": 9}
+{"cbor": "3818", "encoder": "integer", "id": "integer--25", "op": "encode_primitive", "value": -25, "version": 9}
+{"cbor": "38ff", "encoder": "integer", "id": "integer--256", "op": "encode_primitive", "value": -256, "version": 9}
+{"cbor": "390100", "encoder": "integer", "id": "integer--257", "op": "encode_primitive", "value": -257, "version": 9}
+{"cbor": "39ffff", "encoder": "integer", "id": "integer--65536", "op": "encode_primitive", "value": -65536, "version": 9}
+{"cbor": "3a00010000", "encoder": "integer", "id": "integer--65537", "op": "encode_primitive", "value": -65537, "version": 9}
+{"cbor": "3affffffff", "encoder": "integer", "id": "integer--4294967296", "op": "encode_primitive", "value": -4294967296, "version": 9}
+{"cbor": "3b0000000100000000", "encoder": "integer", "id": "integer--4294967297", "op": "encode_primitive", "value": -4294967297, "version": 9}
+{"cbor": "3b7fffffffffffffff", "encoder": "integer", "id": "integer--9223372036854775808", "op": "encode_primitive", "value": -9223372036854775808, "version": 9}
+{"cbor": "3bffffffffffffffff", "encoder": "integer", "id": "integer--18446744073709551616", "op": "encode_primitive", "value": -18446744073709551616, "version": 9}
+{"cbor": "c349010000000000000000", "encoder": "integer", "id": "integer--18446744073709551617", "op": "encode_primitive", "value": -18446744073709551617, "version": 9}
+{"cbor": "c34d0fffffffffffffffffffffffff", "encoder": "integer", "id": "integer--1267650600228229401496703205376", "op": "encode_primitive", "value": -1267650600228229401496703205376, "version": 9}
+{"cbor": "00", "encoder": "natural", "id": "natural-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "1818", "encoder": "natural", "id": "natural-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "1bffffffffffffffff", "encoder": "natural", "id": "natural-18446744073709551615", "op": "encode_primitive", "value": 18446744073709551615, "version": 9}
+{"cbor": "c249010000000000000000", "encoder": "natural", "id": "natural-18446744073709551616", "op": "encode_primitive", "value": 18446744073709551616, "version": 9}
+{"cbor": "c249400000000000000000", "encoder": "natural", "id": "natural-1180591620717411303424", "op": "encode_primitive", "value": 1180591620717411303424, "version": 9}
+{"cbor": "00", "encoder": "word", "id": "word-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "word", "id": "word-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "word", "id": "word-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "word", "id": "word-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "word", "id": "word-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "190100", "encoder": "word", "id": "word-256", "op": "encode_primitive", "value": 256, "version": 9}
+{"cbor": "19ffff", "encoder": "word", "id": "word-65535", "op": "encode_primitive", "value": 65535, "version": 9}
+{"cbor": "1a00010000", "encoder": "word", "id": "word-65536", "op": "encode_primitive", "value": 65536, "version": 9}
+{"cbor": "1affffffff", "encoder": "word", "id": "word-4294967295", "op": "encode_primitive", "value": 4294967295, "version": 9}
+{"cbor": "1b0000000100000000", "encoder": "word", "id": "word-4294967296", "op": "encode_primitive", "value": 4294967296, "version": 9}
+{"cbor": "1b7fffffffffffffff", "encoder": "word", "id": "word-9223372036854775807", "op": "encode_primitive", "value": 9223372036854775807, "version": 9}
+{"cbor": "1b8000000000000000", "encoder": "word", "id": "word-9223372036854775808", "op": "encode_primitive", "value": 9223372036854775808, "version": 9}
+{"cbor": "1bffffffffffffffff", "encoder": "word", "id": "word-18446744073709551615", "op": "encode_primitive", "value": 18446744073709551615, "version": 9}
+{"cbor": "00", "encoder": "word8", "id": "word8-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "word8", "id": "word8-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "word8", "id": "word8-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "word8", "id": "word8-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "word8", "id": "word8-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "00", "encoder": "word16", "id": "word16-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "word16", "id": "word16-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "word16", "id": "word16-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "word16", "id": "word16-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "word16", "id": "word16-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "190100", "encoder": "word16", "id": "word16-256", "op": "encode_primitive", "value": 256, "version": 9}
+{"cbor": "19ffff", "encoder": "word16", "id": "word16-65535", "op": "encode_primitive", "value": 65535, "version": 9}
+{"cbor": "00", "encoder": "word32", "id": "word32-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "word32", "id": "word32-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "word32", "id": "word32-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "word32", "id": "word32-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "word32", "id": "word32-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "190100", "encoder": "word32", "id": "word32-256", "op": "encode_primitive", "value": 256, "version": 9}
+{"cbor": "19ffff", "encoder": "word32", "id": "word32-65535", "op": "encode_primitive", "value": 65535, "version": 9}
+{"cbor": "1a00010000", "encoder": "word32", "id": "word32-65536", "op": "encode_primitive", "value": 65536, "version": 9}
+{"cbor": "1affffffff", "encoder": "word32", "id": "word32-4294967295", "op": "encode_primitive", "value": 4294967295, "version": 9}
+{"cbor": "00", "encoder": "word64", "id": "word64-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "word64", "id": "word64-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "word64", "id": "word64-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "word64", "id": "word64-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "word64", "id": "word64-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "190100", "encoder": "word64", "id": "word64-256", "op": "encode_primitive", "value": 256, "version": 9}
+{"cbor": "19ffff", "encoder": "word64", "id": "word64-65535", "op": "encode_primitive", "value": 65535, "version": 9}
+{"cbor": "1a00010000", "encoder": "word64", "id": "word64-65536", "op": "encode_primitive", "value": 65536, "version": 9}
+{"cbor": "1affffffff", "encoder": "word64", "id": "word64-4294967295", "op": "encode_primitive", "value": 4294967295, "version": 9}
+{"cbor": "1b0000000100000000", "encoder": "word64", "id": "word64-4294967296", "op": "encode_primitive", "value": 4294967296, "version": 9}
+{"cbor": "1b7fffffffffffffff", "encoder": "word64", "id": "word64-9223372036854775807", "op": "encode_primitive", "value": 9223372036854775807, "version": 9}
+{"cbor": "1b8000000000000000", "encoder": "word64", "id": "word64-9223372036854775808", "op": "encode_primitive", "value": 9223372036854775808, "version": 9}
+{"cbor": "1bffffffffffffffff", "encoder": "word64", "id": "word64-18446744073709551615", "op": "encode_primitive", "value": 18446744073709551615, "version": 9}
+{"cbor": "3b7fffffffffffffff", "encoder": "int", "id": "int--9223372036854775808", "op": "encode_primitive", "value": -9223372036854775808, "version": 9}
+{"cbor": "3b0000000100000000", "encoder": "int", "id": "int--4294967297", "op": "encode_primitive", "value": -4294967297, "version": 9}
+{"cbor": "3affffffff", "encoder": "int", "id": "int--4294967296", "op": "encode_primitive", "value": -4294967296, "version": 9}
+{"cbor": "3a00010000", "encoder": "int", "id": "int--65537", "op": "encode_primitive", "value": -65537, "version": 9}
+{"cbor": "39ffff", "encoder": "int", "id": "int--65536", "op": "encode_primitive", "value": -65536, "version": 9}
+{"cbor": "390100", "encoder": "int", "id": "int--257", "op": "encode_primitive", "value": -257, "version": 9}
+{"cbor": "38ff", "encoder": "int", "id": "int--256", "op": "encode_primitive", "value": -256, "version": 9}
+{"cbor": "3818", "encoder": "int", "id": "int--25", "op": "encode_primitive", "value": -25, "version": 9}
+{"cbor": "37", "encoder": "int", "id": "int--24", "op": "encode_primitive", "value": -24, "version": 9}
+{"cbor": "20", "encoder": "int", "id": "int--1", "op": "encode_primitive", "value": -1, "version": 9}
+{"cbor": "00", "encoder": "int", "id": "int-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "int", "id": "int-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "int", "id": "int-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "int", "id": "int-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "int", "id": "int-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "190100", "encoder": "int", "id": "int-256", "op": "encode_primitive", "value": 256, "version": 9}
+{"cbor": "19ffff", "encoder": "int", "id": "int-65535", "op": "encode_primitive", "value": 65535, "version": 9}
+{"cbor": "1a00010000", "encoder": "int", "id": "int-65536", "op": "encode_primitive", "value": 65536, "version": 9}
+{"cbor": "1affffffff", "encoder": "int", "id": "int-4294967295", "op": "encode_primitive", "value": 4294967295, "version": 9}
+{"cbor": "1b0000000100000000", "encoder": "int", "id": "int-4294967296", "op": "encode_primitive", "value": 4294967296, "version": 9}
+{"cbor": "1b7fffffffffffffff", "encoder": "int", "id": "int-9223372036854775807", "op": "encode_primitive", "value": 9223372036854775807, "version": 9}
+{"cbor": "387f", "encoder": "int8", "id": "int8--128", "op": "encode_primitive", "value": -128, "version": 9}
+{"cbor": "3818", "encoder": "int8", "id": "int8--25", "op": "encode_primitive", "value": -25, "version": 9}
+{"cbor": "37", "encoder": "int8", "id": "int8--24", "op": "encode_primitive", "value": -24, "version": 9}
+{"cbor": "20", "encoder": "int8", "id": "int8--1", "op": "encode_primitive", "value": -1, "version": 9}
+{"cbor": "00", "encoder": "int8", "id": "int8-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "int8", "id": "int8-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "int8", "id": "int8-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "int8", "id": "int8-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "187f", "encoder": "int8", "id": "int8-127", "op": "encode_primitive", "value": 127, "version": 9}
+{"cbor": "397fff", "encoder": "int16", "id": "int16--32768", "op": "encode_primitive", "value": -32768, "version": 9}
+{"cbor": "390100", "encoder": "int16", "id": "int16--257", "op": "encode_primitive", "value": -257, "version": 9}
+{"cbor": "38ff", "encoder": "int16", "id": "int16--256", "op": "encode_primitive", "value": -256, "version": 9}
+{"cbor": "3818", "encoder": "int16", "id": "int16--25", "op": "encode_primitive", "value": -25, "version": 9}
+{"cbor": "37", "encoder": "int16", "id": "int16--24", "op": "encode_primitive", "value": -24, "version": 9}
+{"cbor": "20", "encoder": "int16", "id": "int16--1", "op": "encode_primitive", "value": -1, "version": 9}
+{"cbor": "00", "encoder": "int16", "id": "int16-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "int16", "id": "int16-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "int16", "id": "int16-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "int16", "id": "int16-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "int16", "id": "int16-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "190100", "encoder": "int16", "id": "int16-256", "op": "encode_primitive", "value": 256, "version": 9}
+{"cbor": "197fff", "encoder": "int16", "id": "int16-32767", "op": "encode_primitive", "value": 32767, "version": 9}
+{"cbor": "3a7fffffff", "encoder": "int32", "id": "int32--2147483648", "op": "encode_primitive", "value": -2147483648, "version": 9}
+{"cbor": "3a00010000", "encoder": "int32", "id": "int32--65537", "op": "encode_primitive", "value": -65537, "version": 9}
+{"cbor": "39ffff", "encoder": "int32", "id": "int32--65536", "op": "encode_primitive", "value": -65536, "version": 9}
+{"cbor": "390100", "encoder": "int32", "id": "int32--257", "op": "encode_primitive", "value": -257, "version": 9}
+{"cbor": "38ff", "encoder": "int32", "id": "int32--256", "op": "encode_primitive", "value": -256, "version": 9}
+{"cbor": "3818", "encoder": "int32", "id": "int32--25", "op": "encode_primitive", "value": -25, "version": 9}
+{"cbor": "37", "encoder": "int32", "id": "int32--24", "op": "encode_primitive", "value": -24, "version": 9}
+{"cbor": "20", "encoder": "int32", "id": "int32--1", "op": "encode_primitive", "value": -1, "version": 9}
+{"cbor": "00", "encoder": "int32", "id": "int32-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "int32", "id": "int32-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "int32", "id": "int32-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "int32", "id": "int32-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "int32", "id": "int32-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "190100", "encoder": "int32", "id": "int32-256", "op": "encode_primitive", "value": 256, "version": 9}
+{"cbor": "19ffff", "encoder": "int32", "id": "int32-65535", "op": "encode_primitive", "value": 65535, "version": 9}
+{"cbor": "1a00010000", "encoder": "int32", "id": "int32-65536", "op": "encode_primitive", "value": 65536, "version": 9}
+{"cbor": "1a7fffffff", "encoder": "int32", "id": "int32-2147483647", "op": "encode_primitive", "value": 2147483647, "version": 9}
+{"cbor": "3b7fffffffffffffff", "encoder": "int64", "id": "int64--9223372036854775808", "op": "encode_primitive", "value": -9223372036854775808, "version": 9}
+{"cbor": "3b0000000100000000", "encoder": "int64", "id": "int64--4294967297", "op": "encode_primitive", "value": -4294967297, "version": 9}
+{"cbor": "3affffffff", "encoder": "int64", "id": "int64--4294967296", "op": "encode_primitive", "value": -4294967296, "version": 9}
+{"cbor": "3a00010000", "encoder": "int64", "id": "int64--65537", "op": "encode_primitive", "value": -65537, "version": 9}
+{"cbor": "39ffff", "encoder": "int64", "id": "int64--65536", "op": "encode_primitive", "value": -65536, "version": 9}
+{"cbor": "390100", "encoder": "int64", "id": "int64--257", "op": "encode_primitive", "value": -257, "version": 9}
+{"cbor": "38ff", "encoder": "int64", "id": "int64--256", "op": "encode_primitive", "value": -256, "version": 9}
+{"cbor": "3818", "encoder": "int64", "id": "int64--25", "op": "encode_primitive", "value": -25, "version": 9}
+{"cbor": "37", "encoder": "int64", "id": "int64--24", "op": "encode_primitive", "value": -24, "version": 9}
+{"cbor": "20", "encoder": "int64", "id": "int64--1", "op": "encode_primitive", "value": -1, "version": 9}
+{"cbor": "00", "encoder": "int64", "id": "int64-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "int64", "id": "int64-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "17", "encoder": "int64", "id": "int64-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "1818", "encoder": "int64", "id": "int64-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "18ff", "encoder": "int64", "id": "int64-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "190100", "encoder": "int64", "id": "int64-256", "op": "encode_primitive", "value": 256, "version": 9}
+{"cbor": "19ffff", "encoder": "int64", "id": "int64-65535", "op": "encode_primitive", "value": 65535, "version": 9}
+{"cbor": "1a00010000", "encoder": "int64", "id": "int64-65536", "op": "encode_primitive", "value": 65536, "version": 9}
+{"cbor": "1affffffff", "encoder": "int64", "id": "int64-4294967295", "op": "encode_primitive", "value": 4294967295, "version": 9}
+{"cbor": "1b0000000100000000", "encoder": "int64", "id": "int64-4294967296", "op": "encode_primitive", "value": 4294967296, "version": 9}
+{"cbor": "1b7fffffffffffffff", "encoder": "int64", "id": "int64-9223372036854775807", "op": "encode_primitive", "value": 9223372036854775807, "version": 9}
+{"cbor": "40", "encoder": "bytes", "id": "bytes-0", "op": "encode_primitive", "value": "", "version": 9}
+{"cbor": "41ab", "encoder": "bytes", "id": "bytes-1", "op": "encode_primitive", "value": "ab", "version": 9}
+{"cbor": "57ababababababababababababababababababababababab", "encoder": "bytes", "id": "bytes-23", "op": "encode_primitive", "value": "ababababababababababababababababababababababab", "version": 9}
+{"cbor": "5818abababababababababababababababababababababababab", "encoder": "bytes", "id": "bytes-24", "op": "encode_primitive", "value": "abababababababababababababababababababababababab", "version": 9}
+{"cbor": "58ffababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab", "encoder": "bytes", "id": "bytes-255", "op": "encode_primitive", "value": "ababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab", "version": 9}
+{"cbor": "590100abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab", "encoder": "bytes", "id": "bytes-256", "op": "encode_primitive", "value": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab", "version": 9}
+{"cbor": "60", "encoder": "string", "id": "string-0", "op": "encode_primitive", "value": "", "version": 9}
+{"cbor": "6161", "encoder": "string", "id": "string-1", "op": "encode_primitive", "value": "a", "version": 9}
+{"cbor": "6668c3a96c6c6f", "encoder": "string", "id": "string-6", "op": "encode_primitive", "value": "h\u00e9llo", "version": 9}
+{"cbor": "777878787878787878787878787878787878787878787878", "encoder": "string", "id": "string-23", "op": "encode_primitive", "value": "xxxxxxxxxxxxxxxxxxxxxxx", "version": 9}
+{"cbor": "7818787878787878787878787878787878787878787878787878", "encoder": "string", "id": "string-24", "op": "encode_primitive", "value": "xxxxxxxxxxxxxxxxxxxxxxxx", "version": 9}
+{"cbor": "79012ce29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883e29883", "encoder": "string", "id": "string-300", "op": "encode_primitive", "value": "\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603\u2603", "version": 9}
+{"cbor": "f5", "encoder": "bool", "id": "bool-true", "op": "encode_primitive", "value": true, "version": 9}
+{"cbor": "f4", "encoder": "bool", "id": "bool-false", "op": "encode_primitive", "value": false, "version": 9}
+{"cbor": "f6", "encoder": "null", "id": "null", "op": "encode_primitive", "value": null, "version": 9}
+{"cbor": "f7", "encoder": "undef", "id": "undef", "op": "encode_primitive", "value": null, "version": 9}
+{"cbor": "e0", "encoder": "simple", "id": "simple-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "f3", "encoder": "simple", "id": "simple-19", "op": "encode_primitive", "value": 19, "version": 9}
+{"cbor": "f7", "encoder": "simple", "id": "simple-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "f818", "encoder": "simple", "id": "simple-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "f820", "encoder": "simple", "id": "simple-32", "op": "encode_primitive", "value": 32, "version": 9}
+{"cbor": "f8ff", "encoder": "simple", "id": "simple-255", "op": "encode_primitive", "value": 255, "version": 9}
+{"cbor": "f90000", "encoder": "half", "id": "half-0", "op": "encode_primitive", "value": 0.0, "version": 9}
+{"cbor": "f98000", "encoder": "half", "id": "half-1", "op": "encode_primitive", "value": "-0", "version": 9}
+{"cbor": "f93c00", "encoder": "half", "id": "half-2", "op": "encode_primitive", "value": 1.0, "version": 9}
+{"cbor": "f9c100", "encoder": "half", "id": "half-3", "op": "encode_primitive", "value": -2.5, "version": 9}
+{"cbor": "f93c66", "encoder": "half", "id": "half-4", "op": "encode_primitive", "value": 1.1, "version": 9}
+{"cbor": "f97bff", "encoder": "half", "id": "half-5", "op": "encode_primitive", "value": 65504.0, "version": 9}
+{"cbor": "f97c00", "encoder": "half", "id": "half-6", "op": "encode_primitive", "value": 65520.0, "version": 9}
+{"cbor": "f90000", "encoder": "half", "id": "half-7", "op": "encode_primitive", "value": 1e-08, "version": 9}
+{"cbor": "f90001", "encoder": "half", "id": "half-8", "op": "encode_primitive", "value": 5.960464477539063e-08, "version": 9}
+{"cbor": "f97c00", "encoder": "half", "id": "half-9", "op": "encode_primitive", "value": 3.4028234663852886e+38, "version": 9}
+{"cbor": "f97c00", "encoder": "half", "id": "half-10", "op": "encode_primitive", "value": 1e+308, "version": 9}
+{"cbor": "f97e00", "encoder": "half", "id": "half-11", "op": "encode_primitive", "value": "nan", "version": 9}
+{"cbor": "f97c00", "encoder": "half", "id": "half-12", "op": "encode_primitive", "value": "inf", "version": 9}
+{"cbor": "f9fc00", "encoder": "half", "id": "half-13", "op": "encode_primitive", "value": "-inf", "version": 9}
+{"cbor": "fa00000000", "encoder": "float", "id": "float-0", "op": "encode_primitive", "value": 0.0, "version": 9}
+{"cbor": "fa80000000", "encoder": "float", "id": "float-1", "op": "encode_primitive", "value": "-0", "version": 9}
+{"cbor": "fa3f800000", "encoder": "float", "id": "float-2", "op": "encode_primitive", "value": 1.0, "version": 9}
+{"cbor": "fac0200000", "encoder": "float", "id": "float-3", "op": "encode_primitive", "value": -2.5, "version": 9}
+{"cbor": "fa3f8ccccd", "encoder": "float", "id": "float-4", "op": "encode_primitive", "value": 1.1, "version": 9}
+{"cbor": "fa477fe000", "encoder": "float", "id": "float-5", "op": "encode_primitive", "value": 65504.0, "version": 9}
+{"cbor": "fa477ff000", "encoder": "float", "id": "float-6", "op": "encode_primitive", "value": 65520.0, "version": 9}
+{"cbor": "fa322bcc77", "encoder": "float", "id": "float-7", "op": "encode_primitive", "value": 1e-08, "version": 9}
+{"cbor": "fa33800000", "encoder": "float", "id": "float-8", "op": "encode_primitive", "value": 5.960464477539063e-08, "version": 9}
+{"cbor": "fa7f7fffff", "encoder": "float", "id": "float-9", "op": "encode_primitive", "value": 3.4028234663852886e+38, "version": 9}
+{"cbor": "fa7f800000", "encoder": "float", "id": "float-10", "op": "encode_primitive", "value": 1e+308, "version": 9}
+{"cbor": "f97e00", "encoder": "float", "id": "float-11", "op": "encode_primitive", "value": "nan", "version": 9}
+{"cbor": "fa7f800000", "encoder": "float", "id": "float-12", "op": "encode_primitive", "value": "inf", "version": 9}
+{"cbor": "faff800000", "encoder": "float", "id": "float-13", "op": "encode_primitive", "value": "-inf", "version": 9}
+{"cbor": "fb0000000000000000", "encoder": "double", "id": "double-0", "op": "encode_primitive", "value": 0.0, "version": 9}
+{"cbor": "fb8000000000000000", "encoder": "double", "id": "double-1", "op": "encode_primitive", "value": "-0", "version": 9}
+{"cbor": "fb3ff0000000000000", "encoder": "double", "id": "double-2", "op": "encode_primitive", "value": 1.0, "version": 9}
+{"cbor": "fbc004000000000000", "encoder": "double", "id": "double-3", "op": "encode_primitive", "value": -2.5, "version": 9}
+{"cbor": "fb3ff199999999999a", "encoder": "double", "id": "double-4", "op": "encode_primitive", "value": 1.1, "version": 9}
+{"cbor": "fb40effc0000000000", "encoder": "double", "id": "double-5", "op": "encode_primitive", "value": 65504.0, "version": 9}
+{"cbor": "fb40effe0000000000", "encoder": "double", "id": "double-6", "op": "encode_primitive", "value": 65520.0, "version": 9}
+{"cbor": "fb3e45798ee2308c3a", "encoder": "double", "id": "double-7", "op": "encode_primitive", "value": 1e-08, "version": 9}
+{"cbor": "fb3e70000000000000", "encoder": "double", "id": "double-8", "op": "encode_primitive", "value": 5.960464477539063e-08, "version": 9}
+{"cbor": "fb47efffffe0000000", "encoder": "double", "id": "double-9", "op": "encode_primitive", "value": 3.4028234663852886e+38, "version": 9}
+{"cbor": "fb7fe1ccf385ebc8a0", "encoder": "double", "id": "double-10", "op": "encode_primitive", "value": 1e+308, "version": 9}
+{"cbor": "f97e00", "encoder": "double", "id": "double-11", "op": "encode_primitive", "value": "nan", "version": 9}
+{"cbor": "fb7ff0000000000000", "encoder": "double", "id": "double-12", "op": "encode_primitive", "value": "inf", "version": 9}
+{"cbor": "fbfff0000000000000", "encoder": "double", "id": "double-13", "op": "encode_primitive", "value": "-inf", "version": 9}
+{"cbor": "c001", "encoder": "tag", "id": "tag-0", "op": "encode_primitive", "value": [0, 1], "version": 9}
+{"cbor": "d701", "encoder": "tag", "id": "tag-23", "op": "encode_primitive", "value": [23, 1], "version": 9}
+{"cbor": "d81801", "encoder": "tag", "id": "tag-24", "op": "encode_primitive", "value": [24, 1], "version": 9}
+{"cbor": "d8ff01", "encoder": "tag", "id": "tag-255", "op": "encode_primitive", "value": [255, 1], "version": 9}
+{"cbor": "d9010001", "encoder": "tag", "id": "tag-256", "op": "encode_primitive", "value": [256, 1], "version": 9}
+{"cbor": "da0001000001", "encoder": "tag", "id": "tag-65536", "op": "encode_primitive", "value": [65536, 1], "version": 9}
+{"cbor": "db000000010000000001", "encoder": "tag", "id": "tag-4294967296", "op": "encode_primitive", "value": [4294967296, 1], "version": 9}
+{"cbor": "dbffffffffffffffff01", "encoder": "tag", "id": "tag-18446744073709551615", "op": "encode_primitive", "value": [18446744073709551615, 1], "version": 9}
+{"cbor": "80", "encoder": "list_len", "id": "list_len-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "a0", "encoder": "map_len", "id": "map_len-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "97", "encoder": "list_len", "id": "list_len-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "b7", "encoder": "map_len", "id": "map_len-23", "op": "encode_primitive", "value": 23, "version": 9}
+{"cbor": "9818", "encoder": "list_len", "id": "list_len-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "b818", "encoder": "map_len", "id": "map_len-24", "op": "encode_primitive", "value": 24, "version": 9}
+{"cbor": "9b0000000100000000", "encoder": "list_len", "id": "list_len-4294967296", "op": "encode_primitive", "value": 4294967296, "version": 9}
+{"cbor": "bb0000000100000000", "encoder": "map_len", "id": "map_len-4294967296", "op": "encode_primitive", "value": 4294967296, "version": 9}
+{"cbor": "8201a10203", "encoder": "pre_encoded", "id": "pre_encoded", "op": "encode_primitive", "value": "8201a10203", "version": 9}
+{"cbor": "00", "encoder": "term", "id": "term-0-00", "op": "encode_primitive", "value": "00", "version": 2}
+{"cbor": "00", "encoder": "term", "id": "term-0-00", "op": "encode_primitive", "value": "00", "version": 9}
+{"cbor": "17", "encoder": "term", "id": "term-1-1817", "op": "encode_primitive", "value": "1817", "version": 2}
+{"cbor": "17", "encoder": "term", "id": "term-1-1817", "op": "encode_primitive", "value": "1817", "version": 9}
+{"cbor": "01", "encoder": "term", "id": "term-2-190001", "op": "encode_primitive", "value": "190001", "version": 2}
+{"cbor": "01", "encoder": "term", "id": "term-2-190001", "op": "encode_primitive", "value": "190001", "version": 9}
+{"cbor": "3bffffffffffffffff", "encoder": "term", "id": "term-3-3bffffffffff", "op": "encode_primitive", "value": "3bffffffffffffffff", "version": 2}
+{"cbor": "3bffffffffffffffff", "encoder": "term", "id": "term-3-3bffffffffff", "op": "encode_primitive", "value": "3bffffffffffffffff", "version": 9}
+{"cbor": "c249010000000000000000", "encoder": "term", "id": "term-4-c24901000000", "op": "encode_primitive", "value": "c249010000000000000000", "version": 2}
+{"cbor": "c249010000000000000000", "encoder": "term", "id": "term-4-c24901000000", "op": "encode_primitive", "value": "c249010000000000000000", "version": 9}
+{"cbor": "00", "encoder": "term", "id": "term-5-c24100", "op": "encode_primitive", "value": "c24100", "version": 2}
+{"cbor": "00", "encoder": "term", "id": "term-5-c24100", "op": "encode_primitive", "value": "c24100", "version": 9}
+{"cbor": "20", "encoder": "term", "id": "term-6-c34100", "op": "encode_primitive", "value": "c34100", "version": 2}
+{"cbor": "20", "encoder": "term", "id": "term-6-c34100", "op": "encode_primitive", "value": "c34100", "version": 9}
+{"cbor": "5f4101ff", "encoder": "term", "id": "term-7-5f4101ff", "op": "encode_primitive", "value": "5f4101ff", "version": 2}
+{"cbor": "5f4101ff", "encoder": "term", "id": "term-7-5f4101ff", "op": "encode_primitive", "value": "5f4101ff", "version": 9}
+{"cbor": "5f41014102ff", "encoder": "term", "id": "term-8-5f41014102ff", "op": "encode_primitive", "value": "5f41014102ff", "version": 2}
+{"cbor": "5f41014102ff", "encoder": "term", "id": "term-8-5f41014102ff", "op": "encode_primitive", "value": "5f41014102ff", "version": 9}
+{"cbor": "7f6161ff", "encoder": "term", "id": "term-9-7f6161ff", "op": "encode_primitive", "value": "7f6161ff", "version": 2}
+{"cbor": "7f6161ff", "encoder": "term", "id": "term-9-7f6161ff", "op": "encode_primitive", "value": "7f6161ff", "version": 9}
+{"cbor": "9f01ff", "encoder": "term", "id": "term-10-9f01ff", "op": "encode_primitive", "value": "9f01ff", "version": 2}
+{"cbor": "9f01ff", "encoder": "term", "id": "term-10-9f01ff", "op": "encode_primitive", "value": "9f01ff", "version": 9}
+{"cbor": "bf0102ff", "encoder": "term", "id": "term-11-bf0102ff", "op": "encode_primitive", "value": "bf0102ff", "version": 2}
+{"cbor": "bf0102ff", "encoder": "term", "id": "term-11-bf0102ff", "op": "encode_primitive", "value": "bf0102ff", "version": 9}
+{"cbor": "a201020304", "encoder": "term", "id": "term-12-a201020304", "op": "encode_primitive", "value": "a201020304", "version": 2}
+{"cbor": "a201020304", "encoder": "term", "id": "term-12-a201020304", "op": "encode_primitive", "value": "a201020304", "version": 9}
+{"cbor": "d81e820103", "encoder": "term", "id": "term-13-d81e820103", "op": "encode_primitive", "value": "d81e820103", "version": 2}
+{"cbor": "d81e820103", "encoder": "term", "id": "term-13-d81e820103", "op": "encode_primitive", "value": "d81e820103", "version": 9}
+{"cbor": "f90000", "encoder": "term", "id": "term-14-f90000", "op": "encode_primitive", "value": "f90000", "version": 2}
+{"cbor": "f90000", "encoder": "term", "id": "term-14-f90000", "op": "encode_primitive", "value": "f90000", "version": 9}
+{"cbor": "fa3f800000", "encoder": "term", "id": "term-15-fa3f800000", "op": "encode_primitive", "value": "fa3f800000", "version": 2}
+{"cbor": "fa3f800000", "encoder": "term", "id": "term-15-fa3f800000", "op": "encode_primitive", "value": "fa3f800000", "version": 9}
+{"cbor": "fb3ff0000000000000", "encoder": "term", "id": "term-16-fb3ff0000000", "op": "encode_primitive", "value": "fb3ff0000000000000", "version": 2}
+{"cbor": "fb3ff0000000000000", "encoder": "term", "id": "term-16-fb3ff0000000", "op": "encode_primitive", "value": "fb3ff0000000000000", "version": 9}
+{"cbor": "f97e00", "encoder": "term", "id": "term-17-f97e00", "op": "encode_primitive", "value": "f97e00", "version": 2}
+{"cbor": "f97e00", "encoder": "term", "id": "term-17-f97e00", "op": "encode_primitive", "value": "f97e00", "version": 9}
+{"cbor": "f4", "encoder": "term", "id": "term-18-f4", "op": "encode_primitive", "value": "f4", "version": 2}
+{"cbor": "f4", "encoder": "term", "id": "term-18-f4", "op": "encode_primitive", "value": "f4", "version": 9}
+{"cbor": "f6", "encoder": "term", "id": "term-19-f6", "op": "encode_primitive", "value": "f6", "version": 2}
+{"cbor": "f6", "encoder": "term", "id": "term-19-f6", "op": "encode_primitive", "value": "f6", "version": 9}
+{"cbor": "f7", "encoder": "term", "id": "term-20-f7", "op": "encode_primitive", "value": "f7", "version": 2}
+{"cbor": "f7", "encoder": "term", "id": "term-20-f7", "op": "encode_primitive", "value": "f7", "version": 9}
+{"cbor": "f0", "encoder": "term", "id": "term-21-f0", "op": "encode_primitive", "value": "f0", "version": 2}
+{"cbor": "f0", "encoder": "term", "id": "term-21-f0", "op": "encode_primitive", "value": "f0", "version": 9}
+{"cbor": "f820", "encoder": "term", "id": "term-22-f820", "op": "encode_primitive", "value": "f820", "version": 2}
+{"cbor": "f820", "encoder": "term", "id": "term-22-f820", "op": "encode_primitive", "value": "f820", "version": 9}
+{"cbor": "83010203", "encoder": "term", "id": "term-23-83010203", "op": "encode_primitive", "value": "83010203", "version": 2}
+{"cbor": "83010203", "encoder": "term", "id": "term-23-83010203", "op": "encode_primitive", "value": "83010203", "version": 9}
+{"cbor": "9f9f01ff8202039fffff", "encoder": "term", "id": "term-24-9f9f01ff8202", "op": "encode_primitive", "value": "9f9f01ff8202039fffff", "version": 2}
+{"cbor": "9f9f01ff8202039fffff", "encoder": "term", "id": "term-24-9f9f01ff8202", "op": "encode_primitive", "value": "9f9f01ff8202039fffff", "version": 9}
+{"cbor": "9fff", "encoder": "list", "id": "list-empty", "op": "encode_primitive", "value": [], "version": 1}
+{"cbor": "80", "encoder": "list", "id": "list-empty", "op": "encode_primitive", "value": [], "version": 2}
+{"cbor": "80", "encoder": "list", "id": "list-empty", "op": "encode_primitive", "value": [], "version": 8}
+{"cbor": "80", "encoder": "list", "id": "list-empty", "op": "encode_primitive", "value": [], "version": 9}
+{"cbor": "80", "encoder": "list", "id": "list-empty", "op": "encode_primitive", "value": [], "version": 12}
+{"cbor": "80", "encoder": "seq", "id": "seq-empty", "op": "encode_primitive", "value": [], "version": 1}
+{"cbor": "80", "encoder": "seq", "id": "seq-empty", "op": "encode_primitive", "value": [], "version": 2}
+{"cbor": "80", "encoder": "seq", "id": "seq-empty", "op": "encode_primitive", "value": [], "version": 8}
+{"cbor": "80", "encoder": "seq", "id": "seq-empty", "op": "encode_primitive", "value": [], "version": 9}
+{"cbor": "80", "encoder": "seq", "id": "seq-empty", "op": "encode_primitive", "value": [], "version": 12}
+{"cbor": "d9010280", "encoder": "set", "id": "set-empty", "op": "encode_primitive", "value": [], "version": 1}
+{"cbor": "80", "encoder": "set", "id": "set-empty", "op": "encode_primitive", "value": [], "version": 2}
+{"cbor": "80", "encoder": "set", "id": "set-empty", "op": "encode_primitive", "value": [], "version": 8}
+{"cbor": "d9010280", "encoder": "set", "id": "set-empty", "op": "encode_primitive", "value": [], "version": 9}
+{"cbor": "80", "encoder": "foldable_encoder", "id": "foldable_encoder-empty", "op": "encode_primitive", "value": [], "version": 9}
+{"cbor": "80", "encoder": "def_len_list", "id": "def_len_list-empty", "op": "encode_primitive", "value": [], "version": 9}
+{"cbor": "9fff", "encoder": "indef_len_list", "id": "indef_len_list-empty", "op": "encode_primitive", "value": [], "version": 9}
+{"cbor": "9f010203ff", "encoder": "list", "id": "list-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 1}
+{"cbor": "83010203", "encoder": "list", "id": "list-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 2}
+{"cbor": "83010203", "encoder": "list", "id": "list-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 8}
+{"cbor": "83010203", "encoder": "list", "id": "list-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 9}
+{"cbor": "83010203", "encoder": "list", "id": "list-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 12}
+{"cbor": "83010203", "encoder": "seq", "id": "seq-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 1}
+{"cbor": "83010203", "encoder": "seq", "id": "seq-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 2}
+{"cbor": "83010203", "encoder": "seq", "id": "seq-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 8}
+{"cbor": "83010203", "encoder": "seq", "id": "seq-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 9}
+{"cbor": "83010203", "encoder": "seq", "id": "seq-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 12}
+{"cbor": "d9010283010203", "encoder": "set", "id": "set-three", "op": "encode_primitive", "value": [3, 2, 1], "version": 1}
+{"cbor": "83010203", "encoder": "set", "id": "set-three", "op": "encode_primitive", "value": [3, 2, 1], "version": 2}
+{"cbor": "83010203", "encoder": "set", "id": "set-three", "op": "encode_primitive", "value": [3, 2, 1], "version": 8}
+{"cbor": "d9010283010203", "encoder": "set", "id": "set-three", "op": "encode_primitive", "value": [3, 2, 1], "version": 9}
+{"cbor": "83010203", "encoder": "foldable_encoder", "id": "foldable_encoder-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 9}
+{"cbor": "83010203", "encoder": "def_len_list", "id": "def_len_list-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 9}
+{"cbor": "9f010203ff", "encoder": "indef_len_list", "id": "indef_len_list-three", "op": "encode_primitive", "value": [1, 2, 3], "version": 9}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f10111213141516ff", "encoder": "list", "id": "list-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 1}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "list", "id": "list-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 2}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "list", "id": "list-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 8}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "list", "id": "list-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 9}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "list", "id": "list-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 12}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "seq", "id": "seq-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 1}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "seq", "id": "seq-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 2}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "seq", "id": "seq-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 8}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "seq", "id": "seq-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 9}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "seq", "id": "seq-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 12}
+{"cbor": "d9010297000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "set", "id": "set-23", "op": "encode_primitive", "value": [22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], "version": 1}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "set", "id": "set-23", "op": "encode_primitive", "value": [22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], "version": 2}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "set", "id": "set-23", "op": "encode_primitive", "value": [22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], "version": 8}
+{"cbor": "d9010297000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "set", "id": "set-23", "op": "encode_primitive", "value": [22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], "version": 9}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "foldable_encoder", "id": "foldable_encoder-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 9}
+{"cbor": "97000102030405060708090a0b0c0d0e0f10111213141516", "encoder": "def_len_list", "id": "def_len_list-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 9}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f10111213141516ff", "encoder": "indef_len_list", "id": "indef_len_list-23", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "version": 9}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "list", "id": "list-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 1}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "list", "id": "list-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 2}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "list", "id": "list-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 8}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "list", "id": "list-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 9}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "list", "id": "list-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 12}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "seq", "id": "seq-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 1}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "seq", "id": "seq-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 2}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "seq", "id": "seq-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 8}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "seq", "id": "seq-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 9}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "seq", "id": "seq-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 12}
+{"cbor": "d901029818000102030405060708090a0b0c0d0e0f1011121314151617", "encoder": "set", "id": "set-24", "op": "encode_primitive", "value": [23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], "version": 1}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "set", "id": "set-24", "op": "encode_primitive", "value": [23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], "version": 2}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "set", "id": "set-24", "op": "encode_primitive", "value": [23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], "version": 8}
+{"cbor": "d901029f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "set", "id": "set-24", "op": "encode_primitive", "value": [23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], "version": 9}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "foldable_encoder", "id": "foldable_encoder-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 9}
+{"cbor": "9818000102030405060708090a0b0c0d0e0f1011121314151617", "encoder": "def_len_list", "id": "def_len_list-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 9}
+{"cbor": "9f000102030405060708090a0b0c0d0e0f1011121314151617ff", "encoder": "indef_len_list", "id": "indef_len_list-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 9}
+{"cbor": "d9010284c3493fffffffffffffffff2000c249400000000000000000", "encoder": "set", "id": "set-negative-bignum", "op": "encode_primitive", "value": [1180591620717411303424, -1, 0, -1180591620717411303424], "version": 1}
+{"cbor": "84c3493fffffffffffffffff2000c249400000000000000000", "encoder": "set", "id": "set-negative-bignum", "op": "encode_primitive", "value": [1180591620717411303424, -1, 0, -1180591620717411303424], "version": 2}
+{"cbor": "84c3493fffffffffffffffff2000c249400000000000000000", "encoder": "set", "id": "set-negative-bignum", "op": "encode_primitive", "value": [1180591620717411303424, -1, 0, -1180591620717411303424], "version": 8}
+{"cbor": "d9010284c3493fffffffffffffffff2000c249400000000000000000", "encoder": "set", "id": "set-negative-bignum", "op": "encode_primitive", "value": [1180591620717411303424, -1, 0, -1180591620717411303424], "version": 9}
+{"cbor": "9f9f01ff9fff9f0203ffff", "encoder": "nested_list", "id": "nested_list", "op": "encode_primitive", "value": [[1], [], [2, 3]], "version": 1}
+{"cbor": "83810180820203", "encoder": "nested_list", "id": "nested_list", "op": "encode_primitive", "value": [[1], [], [2, 3]], "version": 2}
+{"cbor": "83810180820203", "encoder": "nested_list", "id": "nested_list", "op": "encode_primitive", "value": [[1], [], [2, 3]], "version": 8}
+{"cbor": "83810180820203", "encoder": "nested_list", "id": "nested_list", "op": "encode_primitive", "value": [[1], [], [2, 3]], "version": 9}
+{"cbor": "83810180820203", "encoder": "nested_list", "id": "nested_list", "op": "encode_primitive", "value": [[1], [], [2, 3]], "version": 12}
+{"cbor": "a0", "encoder": "map", "id": "map-empty", "op": "encode_primitive", "value": [], "version": 1}
+{"cbor": "a0", "encoder": "map", "id": "map-empty", "op": "encode_primitive", "value": [], "version": 2}
+{"cbor": "a0", "encoder": "map", "id": "map-empty", "op": "encode_primitive", "value": [], "version": 8}
+{"cbor": "a0", "encoder": "map", "id": "map-empty", "op": "encode_primitive", "value": [], "version": 9}
+{"cbor": "a0", "encoder": "map", "id": "map-empty", "op": "encode_primitive", "value": [], "version": 12}
+{"cbor": "a201020201", "encoder": "map", "id": "map-two", "op": "encode_primitive", "value": [[2, 1], [1, 2]], "version": 1}
+{"cbor": "a201020201", "encoder": "map", "id": "map-two", "op": "encode_primitive", "value": [[2, 1], [1, 2]], "version": 2}
+{"cbor": "a201020201", "encoder": "map", "id": "map-two", "op": "encode_primitive", "value": [[2, 1], [1, 2]], "version": 8}
+{"cbor": "a201020201", "encoder": "map", "id": "map-two", "op": "encode_primitive", "value": [[2, 1], [1, 2]], "version": 9}
+{"cbor": "a201020201", "encoder": "map", "id": "map-two", "op": "encode_primitive", "value": [[2, 1], [1, 2]], "version": 12}
+{"cbor": "a3c3493fffffffffffffffff0120000500", "encoder": "map", "id": "map-negative", "op": "encode_primitive", "value": [[-1, 0], [5, 0], [-1180591620717411303424, 1]], "version": 1}
+{"cbor": "a3c3493fffffffffffffffff0120000500", "encoder": "map", "id": "map-negative", "op": "encode_primitive", "value": [[-1, 0], [5, 0], [-1180591620717411303424, 1]], "version": 2}
+{"cbor": "a3c3493fffffffffffffffff0120000500", "encoder": "map", "id": "map-negative", "op": "encode_primitive", "value": [[-1, 0], [5, 0], [-1180591620717411303424, 1]], "version": 8}
+{"cbor": "a3c3493fffffffffffffffff0120000500", "encoder": "map", "id": "map-negative", "op": "encode_primitive", "value": [[-1, 0], [5, 0], [-1180591620717411303424, 1]], "version": 9}
+{"cbor": "a3c3493fffffffffffffffff0120000500", "encoder": "map", "id": "map-negative", "op": "encode_primitive", "value": [[-1, 0], [5, 0], [-1180591620717411303424, 1]], "version": 12}
+{"cbor": "b700000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f1010111112121313141415151616", "encoder": "map", "id": "map-23", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22]], "version": 1}
+{"cbor": "b700000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f1010111112121313141415151616", "encoder": "map", "id": "map-23", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22]], "version": 2}
+{"cbor": "b700000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f1010111112121313141415151616", "encoder": "map", "id": "map-23", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22]], "version": 8}
+{"cbor": "b700000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f1010111112121313141415151616", "encoder": "map", "id": "map-23", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22]], "version": 9}
+{"cbor": "b700000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f1010111112121313141415151616", "encoder": "map", "id": "map-23", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22]], "version": 12}
+{"cbor": "b81800000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f10101111121213131414151516161717", "encoder": "map", "id": "map-24", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22], [23, 23]], "version": 1}
+{"cbor": "bf00000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f10101111121213131414151516161717ff", "encoder": "map", "id": "map-24", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22], [23, 23]], "version": 2}
+{"cbor": "bf00000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f10101111121213131414151516161717ff", "encoder": "map", "id": "map-24", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22], [23, 23]], "version": 8}
+{"cbor": "bf00000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f10101111121213131414151516161717ff", "encoder": "map", "id": "map-24", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22], [23, 23]], "version": 9}
+{"cbor": "bf00000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f10101111121213131414151516161717ff", "encoder": "map", "id": "map-24", "op": "encode_primitive", "value": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 13], [14, 14], [15, 15], [16, 16], [17, 17], [18, 18], [19, 19], [20, 20], [21, 21], [22, 22], [23, 23]], "version": 12}
+{"cbor": "a200d901028001d90102820203", "encoder": "map_of_sets", "id": "map_of_sets", "op": "encode_primitive", "value": [[1, [3, 2]], [0, []]], "version": 1}
+{"cbor": "a2008001820203", "encoder": "map_of_sets", "id": "map_of_sets", "op": "encode_primitive", "value": [[1, [3, 2]], [0, []]], "version": 2}
+{"cbor": "a2008001820203", "encoder": "map_of_sets", "id": "map_of_sets", "op": "encode_primitive", "value": [[1, [3, 2]], [0, []]], "version": 8}
+{"cbor": "a200d901028001d90102820203", "encoder": "map_of_sets", "id": "map_of_sets", "op": "encode_primitive", "value": [[1, [3, 2]], [0, []]], "version": 9}
+{"cbor": "a200050207", "encoder": "foldable_map_encoder", "id": "foldable_map_encoder-some", "op": "encode_primitive", "value": [5, null, 7], "version": 1}
+{"cbor": "a200050207", "encoder": "foldable_map_encoder", "id": "foldable_map_encoder-some", "op": "encode_primitive", "value": [5, null, 7], "version": 2}
+{"cbor": "a200050207", "encoder": "foldable_map_encoder", "id": "foldable_map_encoder-some", "op": "encode_primitive", "value": [5, null, 7], "version": 8}
+{"cbor": "a200050207", "encoder": "foldable_map_encoder", "id": "foldable_map_encoder-some", "op": "encode_primitive", "value": [5, null, 7], "version": 9}
+{"cbor": "a200050207", "encoder": "foldable_map_encoder", "id": "foldable_map_encoder-some", "op": "encode_primitive", "value": [5, null, 7], "version": 12}
+{"cbor": "a0", "encoder": "foldable_map_encoder", "id": "foldable_map_encoder-none", "op": "encode_primitive", "value": [null, null], "version": 9}
+{"cbor": "bf00000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f10101111121213131414151516161717ff", "encoder": "foldable_map_encoder", "id": "foldable_map_encoder-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 1}
+{"cbor": "bf00000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f10101111121213131414151516161717ff", "encoder": "foldable_map_encoder", "id": "foldable_map_encoder-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 2}
+{"cbor": "bf00000101020203030404050506060707080809090a0a0b0b0c0c0d0d0e0e0f0f10101111121213131414151516161717ff", "encoder": "foldable_map_encoder", "id": "foldable_map_encoder-24", "op": "encode_primitive", "value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "version": 9}
+{"cbor": "80", "encoder": "maybe", "id": "maybe-nothing", "op": "encode_primitive", "value": null, "version": 9}
+{"cbor": "8105", "encoder": "maybe", "id": "maybe-just", "op": "encode_primitive", "value": 5, "version": 9}
+{"cbor": "81c249010000000000000000", "encoder": "maybe", "id": "maybe-just-big", "op": "encode_primitive", "value": 18446744073709551616, "version": 9}
+{"cbor": "80", "encoder": "strict_maybe", "id": "strict_maybe-nothing", "op": "encode_primitive", "value": null, "version": 9}
+{"cbor": "8105", "encoder": "strict_maybe", "id": "strict_maybe-just", "op": "encode_primitive", "value": 5, "version": 9}
+{"cbor": "81c249010000000000000000", "encoder": "strict_maybe", "id": "strict_maybe-just-big", "op": "encode_primitive", "value": 18446744073709551616, "version": 9}
+{"cbor": "f6", "encoder": "null_maybe", "id": "null_maybe-nothing", "op": "encode_primitive", "value": null, "version": 9}
+{"cbor": "05", "encoder": "null_maybe", "id": "null_maybe-just", "op": "encode_primitive", "value": 5, "version": 9}
+{"cbor": "c249010000000000000000", "encoder": "null_maybe", "id": "null_maybe-just-big", "op": "encode_primitive", "value": 18446744073709551616, "version": 9}
+{"cbor": "f6", "encoder": "null_strict_maybe", "id": "null_strict_maybe-nothing", "op": "encode_primitive", "value": null, "version": 9}
+{"cbor": "05", "encoder": "null_strict_maybe", "id": "null_strict_maybe-just", "op": "encode_primitive", "value": 5, "version": 9}
+{"cbor": "c249010000000000000000", "encoder": "null_strict_maybe", "id": "null_strict_maybe-just-big", "op": "encode_primitive", "value": 18446744073709551616, "version": 9}
+{"cbor": "820120", "encoder": "tuple", "id": "tuple", "op": "encode_primitive", "value": [1, -1], "version": 9}
+{"cbor": "820103", "encoder": "rational", "id": "rational-1-3", "op": "encode_primitive", "value": [1, 3], "version": 2}
+{"cbor": "820103", "encoder": "rational", "id": "rational-1-3", "op": "encode_primitive", "value": [1, 3], "version": 8}
+{"cbor": "d81e820103", "encoder": "rational", "id": "rational-1-3", "op": "encode_primitive", "value": [1, 3], "version": 9}
+{"cbor": "820103", "encoder": "ratio_no_tag", "id": "ratio_no_tag-1-3", "op": "encode_primitive", "value": [1, 3], "version": 2}
+{"cbor": "820103", "encoder": "ratio_no_tag", "id": "ratio_no_tag-1-3", "op": "encode_primitive", "value": [1, 3], "version": 8}
+{"cbor": "820103", "encoder": "ratio_no_tag", "id": "ratio_no_tag-1-3", "op": "encode_primitive", "value": [1, 3], "version": 9}
+{"cbor": "d81e820103", "encoder": "ratio_with_tag", "id": "ratio_with_tag-1-3", "op": "encode_primitive", "value": [1, 3], "version": 2}
+{"cbor": "d81e820103", "encoder": "ratio_with_tag", "id": "ratio_with_tag-1-3", "op": "encode_primitive", "value": [1, 3], "version": 8}
+{"cbor": "d81e820103", "encoder": "ratio_with_tag", "id": "ratio_with_tag-1-3", "op": "encode_primitive", "value": [1, 3], "version": 9}
+{"cbor": "822002", "encoder": "rational", "id": "rational--1-2", "op": "encode_primitive", "value": [-1, 2], "version": 2}
+{"cbor": "822002", "encoder": "rational", "id": "rational--1-2", "op": "encode_primitive", "value": [-1, 2], "version": 8}
+{"cbor": "d81e822002", "encoder": "rational", "id": "rational--1-2", "op": "encode_primitive", "value": [-1, 2], "version": 9}
+{"cbor": "822002", "encoder": "ratio_no_tag", "id": "ratio_no_tag--1-2", "op": "encode_primitive", "value": [-1, 2], "version": 2}
+{"cbor": "822002", "encoder": "ratio_no_tag", "id": "ratio_no_tag--1-2", "op": "encode_primitive", "value": [-1, 2], "version": 8}
+{"cbor": "822002", "encoder": "ratio_no_tag", "id": "ratio_no_tag--1-2", "op": "encode_primitive", "value": [-1, 2], "version": 9}
+{"cbor": "d81e822002", "encoder": "ratio_with_tag", "id": "ratio_with_tag--1-2", "op": "encode_primitive", "value": [-1, 2], "version": 2}
+{"cbor": "d81e822002", "encoder": "ratio_with_tag", "id": "ratio_with_tag--1-2", "op": "encode_primitive", "value": [-1, 2], "version": 8}
+{"cbor": "d81e822002", "encoder": "ratio_with_tag", "id": "ratio_with_tag--1-2", "op": "encode_primitive", "value": [-1, 2], "version": 9}
+{"cbor": "820001", "encoder": "rational", "id": "rational-0-1", "op": "encode_primitive", "value": [0, 1], "version": 2}
+{"cbor": "820001", "encoder": "rational", "id": "rational-0-1", "op": "encode_primitive", "value": [0, 1], "version": 8}
+{"cbor": "d81e820001", "encoder": "rational", "id": "rational-0-1", "op": "encode_primitive", "value": [0, 1], "version": 9}
+{"cbor": "820001", "encoder": "ratio_no_tag", "id": "ratio_no_tag-0-1", "op": "encode_primitive", "value": [0, 1], "version": 2}
+{"cbor": "820001", "encoder": "ratio_no_tag", "id": "ratio_no_tag-0-1", "op": "encode_primitive", "value": [0, 1], "version": 8}
+{"cbor": "820001", "encoder": "ratio_no_tag", "id": "ratio_no_tag-0-1", "op": "encode_primitive", "value": [0, 1], "version": 9}
+{"cbor": "d81e820001", "encoder": "ratio_with_tag", "id": "ratio_with_tag-0-1", "op": "encode_primitive", "value": [0, 1], "version": 2}
+{"cbor": "d81e820001", "encoder": "ratio_with_tag", "id": "ratio_with_tag-0-1", "op": "encode_primitive", "value": [0, 1], "version": 8}
+{"cbor": "d81e820001", "encoder": "ratio_with_tag", "id": "ratio_with_tag-0-1", "op": "encode_primitive", "value": [0, 1], "version": 9}
+{"cbor": "82c24940000000000000000003", "encoder": "rational", "id": "rational-1180591620717411303424-3", "op": "encode_primitive", "value": [1180591620717411303424, 3], "version": 2}
+{"cbor": "82c24940000000000000000003", "encoder": "rational", "id": "rational-1180591620717411303424-3", "op": "encode_primitive", "value": [1180591620717411303424, 3], "version": 8}
+{"cbor": "d81e82c24940000000000000000003", "encoder": "rational", "id": "rational-1180591620717411303424-3", "op": "encode_primitive", "value": [1180591620717411303424, 3], "version": 9}
+{"cbor": "82c24940000000000000000003", "encoder": "ratio_no_tag", "id": "ratio_no_tag-1180591620717411303424-3", "op": "encode_primitive", "value": [1180591620717411303424, 3], "version": 2}
+{"cbor": "82c24940000000000000000003", "encoder": "ratio_no_tag", "id": "ratio_no_tag-1180591620717411303424-3", "op": "encode_primitive", "value": [1180591620717411303424, 3], "version": 8}
+{"cbor": "82c24940000000000000000003", "encoder": "ratio_no_tag", "id": "ratio_no_tag-1180591620717411303424-3", "op": "encode_primitive", "value": [1180591620717411303424, 3], "version": 9}
+{"cbor": "d81e82c24940000000000000000003", "encoder": "ratio_with_tag", "id": "ratio_with_tag-1180591620717411303424-3", "op": "encode_primitive", "value": [1180591620717411303424, 3], "version": 2}
+{"cbor": "d81e82c24940000000000000000003", "encoder": "ratio_with_tag", "id": "ratio_with_tag-1180591620717411303424-3", "op": "encode_primitive", "value": [1180591620717411303424, 3], "version": 8}
+{"cbor": "d81e82c24940000000000000000003", "encoder": "ratio_with_tag", "id": "ratio_with_tag-1180591620717411303424-3", "op": "encode_primitive", "value": [1180591620717411303424, 3], "version": 9}
+{"cbor": "820302", "encoder": "rational", "id": "rational-6-4", "op": "encode_primitive", "value": [6, 4], "version": 2}
+{"cbor": "820302", "encoder": "rational", "id": "rational-6-4", "op": "encode_primitive", "value": [6, 4], "version": 8}
+{"cbor": "d81e820302", "encoder": "rational", "id": "rational-6-4", "op": "encode_primitive", "value": [6, 4], "version": 9}
+{"cbor": "820302", "encoder": "ratio_no_tag", "id": "ratio_no_tag-6-4", "op": "encode_primitive", "value": [6, 4], "version": 2}
+{"cbor": "820302", "encoder": "ratio_no_tag", "id": "ratio_no_tag-6-4", "op": "encode_primitive", "value": [6, 4], "version": 8}
+{"cbor": "820302", "encoder": "ratio_no_tag", "id": "ratio_no_tag-6-4", "op": "encode_primitive", "value": [6, 4], "version": 9}
+{"cbor": "d81e820302", "encoder": "ratio_with_tag", "id": "ratio_with_tag-6-4", "op": "encode_primitive", "value": [6, 4], "version": 2}
+{"cbor": "d81e820302", "encoder": "ratio_with_tag", "id": "ratio_with_tag-6-4", "op": "encode_primitive", "value": [6, 4], "version": 8}
+{"cbor": "d81e820302", "encoder": "ratio_with_tag", "id": "ratio_with_tag-6-4", "op": "encode_primitive", "value": [6, 4], "version": 9}
+{"cbor": "00", "encoder": "version", "id": "version-0", "op": "encode_primitive", "value": 0, "version": 9}
+{"cbor": "01", "encoder": "version", "id": "version-1", "op": "encode_primitive", "value": 1, "version": 9}
+{"cbor": "09", "encoder": "version", "id": "version-9", "op": "encode_primitive", "value": 9, "version": 9}
+{"cbor": "0c", "encoder": "version", "id": "version-12", "op": "encode_primitive", "value": 12, "version": 9}
+{"cbor": "0d", "encoder": "version", "id": "version-13", "op": "encode_primitive", "value": 13, "version": 9}
+{"cbor": "4400000000", "encoder": "ipv4", "id": "ipv4-0.0.0.0", "op": "encode_primitive", "value": "0.0.0.0", "version": 9}
+{"cbor": "4401020304", "encoder": "ipv4", "id": "ipv4-1.2.3.4", "op": "encode_primitive", "value": "1.2.3.4", "version": 9}
+{"cbor": "44ffffffff", "encoder": "ipv4", "id": "ipv4-255.255.255.255", "op": "encode_primitive", "value": "255.255.255.255", "version": 9}
+{"cbor": "5000000000000000000000000000000000", "encoder": "ipv6", "id": "ipv6-::", "op": "encode_primitive", "value": "::", "version": 9}
+{"cbor": "5000000000000000000000000001000000", "encoder": "ipv6", "id": "ipv6-::1", "op": "encode_primitive", "value": "::1", "version": 9}
+{"cbor": "50b80d0120000000000000000001000000", "encoder": "ipv6", "id": "ipv6-2001:db8::1", "op": "encode_primitive", "value": "2001:db8::1", "version": 9}
+{"cbor": "50000080fe000000000200010004000300", "encoder": "ipv6", "id": "ipv6-fe80::1:2:3:4", "op": "encode_primitive", "value": "fe80::1:2:3:4", "version": 9}
+{"cbor": "50ffffffffffffffffffffffffffffffff", "encoder": "ipv6", "id": "ipv6-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "op": "encode_primitive", "value": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "version": 9}
+{"cbor": "d8184105", "encoder": "nested_cbor", "id": "nested_cbor-5", "op": "encode_primitive", "value": 5, "version": 9}
+{"cbor": "d8184120", "encoder": "nested_cbor", "id": "nested_cbor--1", "op": "encode_primitive", "value": -1, "version": 9}
+{"cbor": "d8184bc249010000000000000000", "encoder": "nested_cbor", "id": "nested_cbor-18446744073709551616", "op": "encode_primitive", "value": 18446744073709551616, "version": 9}
+{"cbor": "8201f5", "encoder": "coders_two", "id": "coders_two", "op": "encode_primitive", "value": [1, true], "version": 9}
+{"cbor": "840102f403", "encoder": "coders_test", "id": "coders_test", "op": "encode_primitive", "value": [1, [2, false], 3], "version": 9}
+{"cbor": "820005", "encoder": "coders_three", "id": "coders_three-in", "op": "encode_primitive", "value": {"In": 5}, "version": 9}
+{"cbor": "8301f5c3493fffffffffffffffff", "encoder": "coders_three", "id": "coders_three-n", "op": "encode_primitive", "value": {"N": [true, -1180591620717411303424]}, "version": 9}
+{"cbor": "830201f4", "encoder": "coders_three", "id": "coders_three-f", "op": "encode_primitive", "value": {"F": [1, false]}, "version": 9}
+{"cbor": "890102f50304f405f506", "encoder": "coders_bigger", "id": "coders_bigger", "op": "encode_primitive", "value": [[1, [2, true], 3], [4, false], [5, true, 6]], "version": 9}
+{"cbor": "a10001", "encoder": "coders_g", "id": "coders_g-min", "op": "encode_primitive", "value": [1, null, null], "version": 9}
+{"cbor": "a30001018202030205", "encoder": "coders_g", "id": "coders_g-all", "op": "encode_primitive", "value": [1, [2, 3], 5], "version": 9}
+{"cbor": "a200000180", "encoder": "coders_g", "id": "coders_g-empty-list", "op": "encode_primitive", "value": [0, [], null], "version": 9}
+{"cbor": "828301f40306", "encoder": "coders_wrap", "id": "coders_wrap", "op": "encode_primitive", "value": [{"N": [false, 3]}, 6], "version": 9}
+{"cbor": "83010203", "encoder": "coders_p3", "id": "coders_p3", "op": "encode_primitive", "value": [[1, 2], 3], "version": 9}
+{"cbor": "820102", "encoder": "coders_group", "id": "coders_group", "op": "encode_primitive", "value": [1, 2], "version": 9}
+{"cbor": "d81e8201f5", "encoder": "coders_tagged", "id": "coders_tagged", "op": "encode_primitive", "value": [1, true], "version": 9}
+{"cbor": "82006161", "encoder": "coders_m_virtual", "id": "coders_m_virtual-0", "op": "encode_primitive", "value": [0, [], "a"], "version": 9}
+{"cbor": "a1026161", "encoder": "coders_m_sparse", "id": "coders_m_sparse-0", "op": "encode_primitive", "value": [0, [], "a"], "version": 9}
+{"cbor": "830181f56162", "encoder": "coders_m_virtual", "id": "coders_m_virtual-1", "op": "encode_primitive", "value": [0, [true], "b"], "version": 9}
+{"cbor": "a20181f5026162", "encoder": "coders_m_sparse", "id": "coders_m_sparse-1", "op": "encode_primitive", "value": [0, [true], "b"], "version": 9}
+{"cbor": "8302056163", "encoder": "coders_m_virtual", "id": "coders_m_virtual-2", "op": "encode_primitive", "value": [5, [], "c"], "version": 9}
+{"cbor": "a20005026163", "encoder": "coders_m_sparse", "id": "coders_m_sparse-2", "op": "encode_primitive", "value": [5, [], "c"], "version": 9}
+{"cbor": "84030582f5f46164", "encoder": "coders_m_virtual", "id": "coders_m_virtual-3", "op": "encode_primitive", "value": [5, [true, false], "d"], "version": 9}
+{"cbor": "a300050182f5f4026164", "encoder": "coders_m_sparse", "id": "coders_m_sparse-3", "op": "encode_primitive", "value": [5, [true, false], "d"], "version": 9}
+{"cbor": "8201f5", "decoder": "coders_two", "id": "two-ok", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, true]}, "version": 2}
+{"cbor": "8201f5", "decoder": "coders_two", "id": "two-ok", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, true]}, "version": 9}
+{"cbor": "9f01f5ff", "decoder": "coders_two", "id": "two-indef", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"An error occured while decoding RecD.\\nError: Excess terms in array\""}, "ok": false}, "version": 9}
+{"cbor": "8301f5f5", "decoder": "coders_two", "id": "two-long", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 3, but found 2.\""}, "ok": false}, "version": 9}
+{"cbor": "8101", "decoder": "coders_two", "id": "two-short", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 1, but found 2.\""}, "ok": false}, "version": 9}
+{"cbor": "820101", "decoder": "coders_two", "id": "two-not-bool", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"expected bool\""}, "ok": false}, "version": 9}
+{"cbor": "8201f500", "decoder": "coders_two", "id": "two-leftover", "op": "decode_primitive", "verdict": {"error": {"kind": "Leftover", "text": "leftover 1 bytes: \"00\""}, "ok": false}, "version": 9}
+{"cbor": "840102f403", "decoder": "coders_test", "id": "test-inlined", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, [2, false], 3]}, "version": 9}
+{"cbor": "83018202f403", "decoder": "coders_test", "id": "test-nested-list", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 3, but found 4.\""}, "ok": false}, "version": 9}
+{"cbor": "820005", "decoder": "coders_three", "id": "three-in", "op": "decode_primitive", "verdict": {"ok": true, "value": {"In": 5}}, "version": 9}
+{"cbor": "9f0005ff", "decoder": "coders_three", "id": "three-in-indef", "op": "decode_primitive", "verdict": {"ok": true, "value": {"In": 5}}, "version": 9}
+{"cbor": "8301f520", "decoder": "coders_three", "id": "three-n", "op": "decode_primitive", "verdict": {"ok": true, "value": {"N": [true, -1]}}, "version": 9}
+{"cbor": "830201f4", "decoder": "coders_three", "id": "three-f", "op": "decode_primitive", "verdict": {"ok": true, "value": {"F": [1, false]}}, "version": 9}
+{"cbor": "820900", "decoder": "coders_three", "id": "three-invalid", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"An error occured while decoding (Int,Three) not a valid key:.\\nError: 9\""}, "ok": false}, "version": 9}
+{"cbor": "8200", "decoder": "coders_three", "id": "three-short", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"end of input\""}, "ok": false}, "version": 9}
+{"cbor": "83000506", "decoder": "coders_three", "id": "three-long", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Sum Three.\\nExpected 2, but found 3.\""}, "ok": false}, "version": 9}
+{"cbor": "80", "decoder": "coders_three", "id": "three-empty", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"end of input\""}, "ok": false}, "version": 9}
+{"cbor": "9f000506ff", "decoder": "coders_three", "id": "three-indef-long", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding Three.\\nError: Excess terms in array\""}, "ok": false}, "version": 9}
+{"cbor": "890102f50304f405f506", "decoder": "coders_bigger", "id": "bigger", "op": "decode_primitive", "verdict": {"ok": true, "value": [[1, [2, true], 3], [4, false], [5, true, 6]]}, "version": 9}
+{"cbor": "8901f503f504f405f506", "decoder": "coders_bigger", "id": "bigger-wrong", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"expected int\""}, "ok": false}, "version": 9}
+{"cbor": "82006161", "decoder": "coders_m_virtual", "id": "m-virtual-0", "op": "decode_primitive", "verdict": {"ok": true, "value": [0, [], "a"]}, "version": 9}
+{"cbor": "830181f56161", "decoder": "coders_m_virtual", "id": "m-virtual-1", "op": "decode_primitive", "verdict": {"ok": true, "value": [0, [true], "a"]}, "version": 9}
+{"cbor": "8302056161", "decoder": "coders_m_virtual", "id": "m-virtual-2", "op": "decode_primitive", "verdict": {"ok": true, "value": [5, [], "a"]}, "version": 9}
+{"cbor": "84030581f56161", "decoder": "coders_m_virtual", "id": "m-virtual-3", "op": "decode_primitive", "verdict": {"ok": true, "value": [5, [true], "a"]}, "version": 9}
+{"cbor": "82046161", "decoder": "coders_m_virtual", "id": "m-virtual-4", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"An error occured while decoding (Int,M) not a valid key:.\\nError: 4\""}, "ok": false}, "version": 9}
+{"cbor": "8300006161", "decoder": "coders_m_virtual", "id": "m-virtual-0-long", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"expected string\""}, "ok": false}, "version": 9}
+{"cbor": "a1026161", "decoder": "coders_m_sparse", "id": "m-sparse-min", "op": "decode_primitive", "verdict": {"ok": true, "value": [0, [], "a"]}, "version": 9}
+{"cbor": "a0", "decoder": "coders_m_sparse", "id": "m-sparse-empty", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"An error occured while decoding value of type M.\\nError: field Stringpart with key 2, not decoded.\""}, "ok": false}, "version": 9}
+{"cbor": "a300050181f5026161", "decoder": "coders_m_sparse", "id": "m-sparse-all", "op": "decode_primitive", "verdict": {"ok": true, "value": [5, [true], "a"]}, "version": 9}
+{"cbor": "a30261610181f50005", "decoder": "coders_m_sparse", "id": "m-sparse-unordered", "op": "decode_primitive", "verdict": {"ok": true, "value": [5, [true], "a"]}, "version": 9}
+{"cbor": "bf0261610005ff", "decoder": "coders_m_sparse", "id": "m-sparse-indef", "op": "decode_primitive", "verdict": {"ok": true, "value": [5, [], "a"]}, "version": 9}
+{"cbor": "a2026161026162", "decoder": "coders_m_sparse", "id": "m-sparse-duplicate", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"An error occured while decoding Duplicate key:.\\nError: 2 while decoding type M\""}, "ok": false}, "version": 9}
+{"cbor": "a300010001026161", "decoder": "coders_m_sparse", "id": "m-sparse-duplicate-optional", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"An error occured while decoding Duplicate key:.\\nError: 0 while decoding type M\""}, "ok": false}, "version": 9}
+{"cbor": "a2026161036161", "decoder": "coders_m_sparse", "id": "m-sparse-invalid", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"An error occured while decoding (Int,Void) not a valid key:.\\nError: 3\""}, "ok": false}, "version": 9}
+{"cbor": "a20000026161", "decoder": "coders_m_sparse", "id": "m-sparse-explicit-zero", "op": "decode_primitive", "verdict": {"ok": true, "value": [0, [], "a"]}, "version": 9}
+{"cbor": "a1206161", "decoder": "coders_m_sparse", "id": "m-sparse-key-not-word", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"expected word\""}, "ok": false}, "version": 9}
+{"cbor": "bf0005ff", "decoder": "coders_m_sparse", "id": "m-sparse-indef-missing", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"An error occured while decoding value of type M.\\nError: field Stringpart with key 2, not decoded.\""}, "ok": false}, "version": 9}
+{"cbor": "a10001", "decoder": "coders_g", "id": "g-min", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, null, null]}, "version": 9}
+{"cbor": "a200010180", "decoder": "coders_g", "id": "g-empty-list", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 5 \"empty list\""}, "ok": false}, "version": 9}
+{"cbor": "a2000101820203", "decoder": "coders_g", "id": "g-list", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, [2, 3], null]}, "version": 9}
+{"cbor": "a30001018107021903e8", "decoder": "coders_g", "id": "g-all", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, [7], 1000]}, "version": 9}
+{"cbor": "a10101", "decoder": "coders_g", "id": "g-missing-required", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"expected list len or indef\""}, "ok": false}, "version": 9}
+{"cbor": "a200010400", "decoder": "coders_g", "id": "g-invalid", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 4 \"An error occured while decoding (Int,Void) not a valid key:.\\nError: 4\""}, "ok": false}, "version": 9}
+{"cbor": "a0", "decoder": "coders_g", "id": "g-empty", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"An error occured while decoding value of type G.\\nError: field first with key 0, not decoded.\""}, "ok": false}, "version": 9}
+{"cbor": "a20001019f07ff", "decoder": "coders_g", "id": "g-indef-list", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, [7], null]}, "version": 2}
+{"cbor": "a20001019f07ff", "decoder": "coders_g", "id": "g-indef-list", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, [7], null]}, "version": 9}
+{"cbor": "8282000506", "decoder": "coders_wrap", "id": "wrap", "op": "decode_primitive", "verdict": {"ok": true, "value": [{"In": 5}, 6]}, "version": 9}
+{"cbor": "829f0005ff06", "decoder": "coders_wrap", "id": "wrap-indef-sum", "op": "decode_primitive", "verdict": {"ok": true, "value": [{"In": 5}, 6]}, "version": 9}
+{"cbor": "83000506", "decoder": "coders_wrap", "id": "wrap-inlined-sum", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 3, but found 2.\""}, "ok": false}, "version": 9}
+{"cbor": "83010203", "decoder": "coders_p3", "id": "p3", "op": "decode_primitive", "verdict": {"ok": true, "value": [[1, 2], 3]}, "version": 9}
+{"cbor": "8282010203", "decoder": "coders_p3", "id": "p3-nested", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 2, but found 3.\""}, "ok": false}, "version": 9}
+{"cbor": "820102", "decoder": "coders_group", "id": "group", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, 2]}, "version": 9}
+{"cbor": "9f0102ff", "decoder": "coders_group", "id": "group-indef", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, 2]}, "version": 9}
+{"cbor": "83010203", "decoder": "coders_group", "id": "group-long", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"Size mismatch when decoding Record CBORGroup.\\nExpected 3, but found 2.\""}, "ok": false}, "version": 9}
+{"cbor": "9f010203ff", "decoder": "coders_group", "id": "group-indef-long", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 3 \"An error occured while decoding CBORGroup.\\nError: Excess terms in array\""}, "ok": false}, "version": 9}
+{"cbor": "d81e8201f5", "decoder": "coders_tagged", "id": "tagged", "op": "decode_primitive", "verdict": {"ok": true, "value": [1, true]}, "version": 9}
+{"cbor": "8201f5", "decoder": "coders_tagged", "id": "tagged-untagged", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 0 \"Expected tag\""}, "ok": false}, "version": 9}
+{"cbor": "d81f8201f5", "decoder": "coders_tagged", "id": "tagged-wrong-tag", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"Expecteg tag 30 but got tag 31\""}, "ok": false}, "version": 9}
+{"cbor": "8105", "decoder": "coders_non_negative", "id": "non-negative", "op": "decode_primitive", "verdict": {"ok": true, "value": 5}, "version": 9}
+{"cbor": "8120", "decoder": "coders_non_negative", "id": "non-negative-refused", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 2 \"An error occured while decoding decoding error:.\\nError: negative\""}, "ok": false}, "version": 9}
+{"cbor": "9f05ff", "decoder": "coders_non_negative", "id": "non-negative-indef", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"An error occured while decoding RecD.\\nError: Excess terms in array\""}, "ok": false}, "version": 9}
+{"cbor": "8105", "decoder": "coders_succ", "id": "succ", "op": "decode_primitive", "verdict": {"ok": true, "value": 6}, "version": 9}
+{"cbor": "80", "decoder": "coders_succ", "id": "succ-empty", "op": "decode_primitive", "verdict": {"error": {"kind": "DeserialiseFailure", "text": "DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 0, but found 1.\""}, "ok": false}, "version": 9}
+{"cbor": "a300d901028001800200", "era": "conway", "error": null, "hash": "3da9a3b38dce0e87ca4a88f3328caac7a970cf9ac40424cde2b675768d11f11b", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "txbody-canonical", "kind": "txbody", "ok": true, "op": "decode"}
+{"cbor": "84a300d901028001800200a0f5f6", "era": "conway", "error": null, "hash": "3da9a3b38dce0e87ca4a88f3328caac7a970cf9ac40424cde2b675768d11f11b", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "tx-canonical", "kind": "tx", "ok": true, "op": "decode"}
+{"cbor": "b9000300d901028001800200", "era": "conway", "error": null, "hash": "6557f13bd46aea7cd1b7be659743c4555943f7fc953b8deec7439751343791bb", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "txbody-wide-map-head", "kind": "txbody", "ok": true, "op": "decode"}
+{"cbor": "84b9000300d901028001800200a0f5f6", "era": "conway", "error": null, "hash": "6557f13bd46aea7cd1b7be659743c4555943f7fc953b8deec7439751343791bb", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "tx-wide-map-head", "kind": "tx", "ok": true, "op": "decode"}
+{"cbor": "bf00d901028001800200ff", "era": "conway", "error": null, "hash": "2cd3c808014329631b48dad512242d3fe6f3df825732167e68a64550abf1f3f9", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "txbody-indef-map", "kind": "txbody", "ok": true, "op": "decode"}
+{"cbor": "84bf00d901028001800200ffa0f5f6", "era": "conway", "error": null, "hash": "2cd3c808014329631b48dad512242d3fe6f3df825732167e68a64550abf1f3f9", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "tx-indef-map", "kind": "tx", "ok": true, "op": "decode"}
+{"cbor": "a300d90102800180021800", "era": "conway", "error": null, "hash": "332e82d1c8c3acbc8cd8fb1f138ca567a1595bf0aa24ab4ac7f1a50da07fca79", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "txbody-wide-fee", "kind": "txbody", "ok": true, "op": "decode"}
+{"cbor": "84a300d90102800180021800a0f5f6", "era": "conway", "error": null, "hash": "332e82d1c8c3acbc8cd8fb1f138ca567a1595bf0aa24ab4ac7f1a50da07fca79", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "tx-wide-fee", "kind": "tx", "ok": true, "op": "decode"}
+{"cbor": "a300d90102980001800200", "era": "conway", "error": null, "hash": "8b19d6d56b58bd7869d81873e5bea493396f5e4db9b6d3413758fcbace53063b", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "txbody-wide-set-head", "kind": "txbody", "ok": true, "op": "decode"}
+{"cbor": "84a300d90102980001800200a0f5f6", "era": "conway", "error": null, "hash": "8b19d6d56b58bd7869d81873e5bea493396f5e4db9b6d3413758fcbace53063b", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "tx-wide-set-head", "kind": "tx", "ok": true, "op": "decode"}
+{"cbor": "a3008001800200", "era": "conway", "error": null, "hash": "36fdff68dfe3660f1ceea60f018a0fd7a83da13def229108794c397a879b0436", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "txbody-untagged-set", "kind": "txbody", "ok": true, "op": "decode"}
+{"cbor": "84a3008001800200a0f5f6", "era": "conway", "error": null, "hash": "36fdff68dfe3660f1ceea60f018a0fd7a83da13def229108794c397a879b0436", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "tx-untagged-set", "kind": "tx", "ok": true, "op": "decode"}
+{"cbor": "a30200018000d9010280", "era": "conway", "error": null, "hash": "ca8fcbede2fa1c0c1b1e8316fb1c65f230beafcf7ffee28a69b54bd834e67ec6", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "txbody-reordered", "kind": "txbody", "ok": true, "op": "decode"}
+{"cbor": "84a30200018000d9010280a0f5f6", "era": "conway", "error": null, "hash": "ca8fcbede2fa1c0c1b1e8316fb1c65f230beafcf7ffee28a69b54bd834e67ec6", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "tx-reordered", "kind": "tx", "ok": true, "op": "decode"}
+{"cbor": "84a300d901028001800200bffff5f6", "era": "conway", "error": null, "hash": "3da9a3b38dce0e87ca4a88f3328caac7a970cf9ac40424cde2b675768d11f11b", "hash_kind": "txid (blake2b-256 of the original tx body bytes)", "id": "tx-indef-wits", "kind": "tx", "ok": true, "op": "decode"}

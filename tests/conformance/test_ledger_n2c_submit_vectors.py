@@ -284,6 +284,7 @@ def test_meta_records_the_run() -> None:
         VECTORS / "n2c_submit.meta.json",
         VECTORS / "apply_tx.meta.json",
         REPO / "packages/vibe-cardano/tests/ledger/golden/encode.oracle.meta.json",
+        REPO / "packages/vibe-cardano/tests/binary/golden/coders.oracle.meta.json",
     ],
     ids=lambda p: p.name,
 )

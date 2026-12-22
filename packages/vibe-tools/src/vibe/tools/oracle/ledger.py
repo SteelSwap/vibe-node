@@ -91,8 +91,15 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573",
         config_digest="sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:a09fff8135003e2a2b1cfd3481cd43e43e2a0ad66dffe59f63c9c8542cca79ee",
+        config_digest="sha256:4259c4c89a21c5c6d1dfc95919ad36fb5425d4a1761fa715e29c4d8852ae342b",
+    ),
 )
-"""Reproducible builds of ``infra/ledger-oracle`` (m7.0.10b), as for the toolbox.
+"""Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
+m7.1.3 (adds ``encode_primitive`` and the Coders decoders; every earlier answer
+unchanged, re-checked with it).
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
 ``config_digest`` under the classic store. The README's "Pinned image" table
@@ -469,6 +476,21 @@ class SubprocessLedgerOracle:
             payload["value"] = value
         a = self._checked(payload, "cbor")
         return EncodeAnswer(cbor=bytes.fromhex(str(a["cbor"])), json=a.get("json"))
+
+    def encode_primitive(self, encoder: str, version: int, value: object) -> bytes:
+        """Haskell's ``serialize' version`` of one cardano-ledger-binary encoder.
+
+        ``encoder`` is one of ``encode_primitives`` in :meth:`version`
+        (``LedgerOracle.Coders.encoders``; module m7.1.3): a primitive
+        (``encodeWord8``, ``encodeFloat16``, ``encodeSet``...) or a Coders
+        encoder of the ledger-binary test types; ``value`` is its JSON form.
+        A value the encoder cannot take raises :class:`LedgerOracleError`.
+        """
+        a = self._checked(
+            {"op": "encode_primitive", "encoder": encoder, "version": version, "value": value},
+            "cbor",
+        )
+        return bytes.fromhex(str(a["cbor"]))
 
     def update_cost_models(
         self,

@@ -18,6 +18,27 @@ Here's something that surprises people: on Cardano, the exact bytes of a seriali
 
 This means serialization isn't just "nice to have." It's a consensus-critical component. Get one byte wrong and the chain breaks. Every node must produce bit-identical encoding for the same data, following the exact same CBOR conventions defined in the Cardano specification.
 
+## Why We Keep the Original Bytes
+
+CBOR lets the same value be written in more than one way. The number 23 can be one byte (`17`) or two (`18 17`); a list can announce its length up front or end with a "break" marker; map entries can come in any order. The Haskell node accepts all of these when it decodes a transaction, and then hashes **the bytes it received**, never a fresh re-encoding. A transaction's ID is the hash of its body exactly as the submitter wrote it.
+
+So vibe-node does the same. When a transaction body, a witness set, a script or a block header is decoded, the decoder keeps the exact slice of bytes it read next to the decoded value. This pairing is called `MemoBytes`, after the Haskell type it copies (`Cardano.Ledger.MemoBytes`). Every hash is taken over the kept bytes, and when the value is sent on, the kept bytes are written back unchanged.
+
+```mermaid
+flowchart LR
+    wire["bytes from a peer<br/>(maybe non-canonical)"] --> dec["decoder<br/>with_slice"]
+    dec --> memo["MemoBytes<br/>value + original bytes"]
+    memo --> hash["TxId / script hash<br/>= blake2b-256(original bytes)"]
+    memo --> out["re-send: the same bytes<br/>(encodePreEncoded)"]
+    build["value vibe builds<br/>(forging, tests)"] --> enc["encoder<br/>(cborg's canonical bytes)"]
+    enc --> memo2["MemoBytes<br/>value + those bytes"]
+    memo2 --> hash
+```
+
+If vibe-node re-encoded instead, two differently written copies of one transaction would get the same ID in vibe-node and different IDs in the Haskell node, and the nodes would disagree about which transaction a block contains.
+
+When vibe-node creates a value itself (a block it forges, for example) there are no received bytes, so it writes them with its encoder. The encoder writes exactly the bytes the Haskell node's CBOR library (cborg) writes: the shortest integer heads, the same choice between fixed and open-ended lengths at each protocol version, the same float widths. Both rules are checked against the Haskell node: the encoder against 502 encodings produced by the Haskell libraries and the 468 CBOR golden files shipped with them, and the hashes against transaction IDs the Haskell ledger computes over deliberately non-canonical transactions.
+
 ## How It Connects
 
 - Every message in the [**miniprotocols**](miniprotocols.md) is serialized to CBOR before being sent over [**networking**](networking.md) connections.

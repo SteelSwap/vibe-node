@@ -1,0 +1,8 @@
+{
+  "oracle": {
+    "image_id": "sha256:a09fff8135003e2a2b1cfd3481cd43e43e2a0ad66dffe59f63c9c8542cca79ee",
+    "target": "cardano-node 11.2.4"
+  },
+  "regenerate": "python -m vibe.tools.oracle.coders_table",
+  "rows": 580
+}
