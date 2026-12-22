@@ -174,7 +174,13 @@ via `slUtxoL` :494-501). vibe does the same:
 - `encode_new_epoch_state(nes, era, tables)` streams the table into the `utxosUtxo` field
   in `TxIn` order (`Enc.map_ascending`, header from `tables_size`), giving the bytes of
   the stowed state without building it. Without `tables` it writes the state's own,
-  empty, UTxO: the `EmptyMK` state a V2 snapshot stores.
+  empty, UTxO: the `EmptyMK` state a V2 snapshot stores;
+- the table must hand its entries over in Haskell's `Ord TxIn` (transaction id, then the
+  index as a number), and `iter_tables` fails on the first key out of order. Haskell's
+  `readRange` lets a backend's storage order differ (LedgerSeq.hs:116-120) because it
+  rebuilds a `Map`; vibe streams straight into the bytes. The trap for S6: the MemPack
+  key stores the index little-endian, so a table sorted by packed key bytes puts index
+  256 before index 1.
 
 Every consensus disk golden is checked both ways: decoded and re-encoded directly, and
 unstowed, re-encoded from the table, byte for byte (`test_ledger_state_golden.py`;
@@ -191,9 +197,21 @@ the DReps (`VState.vs_dreps`, each with its delegator set) are `StateMap`s
 in the in-memory default, `InMemoryStateMap` (a `dict` that knows its key order). The
 record classes, their field names and their CBOR do not change when a store is dropped
 in. Haskell-style pure updates (`add_account_state`, `unregister_account`,
-`add_instant_stake`) return a new record; in memory that copies the map, so batches go
-through one delta (`ConwayAccounts.with_delta`, `ConwayInstantStake.instant_stake_delta`,
-and `add_to_balance_accounts` builds one delta for all rewards). The stake distribution
+`add_instant_stake`) return a new record: one `copy` of the map (the store's next
+version) and one `apply_delta`, so batches go through one delta
+(`ConwayAccounts.with_delta`, `ConwayInstantStake.instant_stake_delta`, and
+`add_to_balance_accounts` builds one delta for all rewards). In memory a `copy` of the
+1.3 M-account map takes about 5 ms on the benchmark machine, where the HAMT's update was
+O(log n): fine for tests and goldens, too slow for per-transaction rule updates, so
+cheap versions are part of what the store has to provide.
+
+The interface was checked against a throwaway `sqlite3`-backed `StateMap` (kept outside
+the repository and deleted; an interface test, not a store choice): with every
+`StateMap` the decoders build replaced by it, the ledger, ledger-property and unit
+suites, every consensus golden included, pass unchanged. Two things a real store will
+want that the interface leaves to it: the decoders still build each map as a `dict`
+before handing it over (a store would take a stream of entries), and `copy` must be
+cheap. The stake distribution
 computed at the epoch boundary (`ActiveStake`, the mark/set/go `SnapShot`s, `PoolDistr`)
 is not a `StateMap`: it stays an ordinary in-memory value. The small maps (pools, VRF key
 hashes, retirements, genesis delegations, committee) are plain mappings.

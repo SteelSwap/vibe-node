@@ -86,10 +86,14 @@ class ConwayAccounts:
         return state, self.with_delta({cred: None})
 
     def with_delta(self, delta: Mapping[Credential, ConwayAccountState | None]) -> ConwayAccounts:
-        """A new record with ``delta`` applied (``None`` unregisters); this one is unchanged."""
+        """A new record with ``delta`` applied (``None`` unregisters); this one is unchanged.
+
+        One ``copy`` of the map, then the delta: the copy is the store's next version,
+        and stays whatever ``StateMap`` the store returns (it is not pulled into memory).
+        """
         m = self.ca_states.copy()
         m.apply_delta(delta)
-        return ConwayAccounts(InMemoryStateMap(cred_ord, m))
+        return ConwayAccounts(m)
 
 
 def _dec_account_state(d: VersionedDecoder, ix: Interns) -> ConwayAccountState:

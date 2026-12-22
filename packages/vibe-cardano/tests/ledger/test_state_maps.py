@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import random
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -28,7 +29,7 @@ from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap
 from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.ledger.core.state_codec import cred_ord, enc_compact_coin, enc_credential
 from vibe.cardano.ledger.core.tx_in import TxIn
-from vibe.cardano.ledger.core.tx_out import mk_tx_out
+from vibe.cardano.ledger.core.tx_out import mk_tx_out, pack_tx_in
 from vibe.cardano.ledger.eras.conway.state import (
     ConwayAccounts,
     ConwayAccountState,
@@ -108,3 +109,79 @@ def test_new_epoch_state_with_tables_is_stowed_bytes(n: int, chunk: int, seed: i
     assert stowed.nes_es.es_l_state.ls_utxo_state.utxos_utxo == UTxO(utxo)
     expected = nes_codec.encode_new_epoch_state(stowed, nes_codec.CONWAY)
     assert nes_codec.encode_new_epoch_state(nes, nes_codec.CONWAY, tables) == expected
+
+
+class _CountingMap(InMemoryStateMap):  # type: ignore[type-arg]
+    """A stand-in store: counts versions and keeps its own type across ``copy``."""
+
+    __slots__ = ()
+    copies = 0
+
+    def copy(self) -> _CountingMap:
+        _CountingMap.copies += 1
+        return _CountingMap(self.key_order, self)
+
+
+def test_pure_updates_copy_once_and_keep_the_store() -> None:
+    """``with_delta`` takes one version from the store and does not pull it into a ``dict``."""
+    rng = random.Random(13)
+    c1, c2 = _cred(rng), _cred(rng)
+    st0 = ConwayAccountState(CompactCoin(0), CompactCoin(2), None, None)
+    accounts = ConwayAccounts(_CountingMap(cred_ord, {c1: st0}))
+    _CountingMap.copies = 0
+    added = accounts.add_account_state(c2, st0)
+    _, removed = added.unregister_account(c1)
+    assert _CountingMap.copies == 2
+    assert type(added.ca_states) is _CountingMap and type(removed.ca_states) is _CountingMap
+    assert set(removed.accounts_map) == {c2}
+    stake = ConwayInstantStake(_CountingMap(cred_ord, {}))
+    _CountingMap.copies = 0
+    assert type(stake.add_instant_stake(UTxO({})).cis_credential_stake) is _CountingMap
+    assert _CountingMap.copies == 1
+
+
+def test_map_uses_the_scan_only_for_its_own_order() -> None:
+    """A ``StateMap`` kept in another order is still encoded in the requested ``Ord``."""
+    rng = random.Random(17)
+    plain = {_cred(rng): CompactCoin(i + 1) for i in range(30)}
+
+    def reverse(c):  # type: ignore[no-untyped-def]
+        tag, h = cred_ord(c)
+        return (-tag, bytes(255 - b for b in h))
+
+    a, b = Enc(9), Enc(9)
+    a.map_(plain, enc_credential, enc_compact_coin, key=cred_ord)
+    b.map_(InMemoryStateMap(reverse, plain), enc_credential, enc_compact_coin, key=cred_ord)
+    assert a.result() == b.result()
+
+
+def test_map_ascending_checks_the_count() -> None:
+    rng = random.Random(19)
+    c = _cred(rng)
+    with pytest.raises(ValueError, match="header says 2 entries, got 1"):
+        Enc(9).map_ascending(2, iter([(c, CompactCoin(1))]), enc_credential, enc_compact_coin)
+
+
+class _PackedOrderTables(InMemoryUTxOTables):
+    """A backend that sorts by MemPack key bytes (``Word16`` index little-endian)."""
+
+    def read_range(self, start, count):  # type: ignore[no-untyped-def, override]
+        keys = sorted(self._m, key=pack_tx_in)
+        i = 0 if start is None else keys.index(start) + 1
+        chunk = keys[i : i + count]
+        return {k: self._m[k] for k in chunk}, (chunk[-1] if chunk else None)
+
+
+def test_tables_must_stream_in_ord_order() -> None:
+    """Index 256 packs as ``00 01`` and sorts before index 1 (``01 00``) by bytes: rejected."""
+    data = (CONSENSUS / "cardano/disk/LedgerState_Conway").read_bytes()
+    s, e = _nes_in_hfc(data)
+    nes, golden = unstow_ledger_tables(
+        nes_codec.decode_new_epoch_state(data[s:e], nes_codec.CONWAY)
+    )
+    [out] = golden.read_range(None, 1)[0].values()
+    tx_id = b"\x07" * 32
+    utxo = {TxIn(tx_id, 1): out, TxIn(tx_id, 256): out}  # type: ignore[arg-type]
+    assert nes_codec.encode_new_epoch_state(nes, nes_codec.CONWAY, InMemoryUTxOTables(utxo))
+    with pytest.raises(ValueError, match="out of TxIn order"):
+        nes_codec.encode_new_epoch_state(nes, nes_codec.CONWAY, _PackedOrderTables(utxo))

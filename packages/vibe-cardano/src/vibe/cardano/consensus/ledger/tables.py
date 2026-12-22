@@ -68,7 +68,8 @@ class UTxOTables(Protocol):
         """Up to ``count`` entries with keys strictly after ``start`` (from the first if ``None``).
 
         The mapping iterates in ascending ``TxIn`` order (Haskell ``Ord``: transaction
-        id, then index); the second value is the last key returned, ``None`` when
+        id, then index, compared as numbers, not as MemPack bytes; ``iter_tables``
+        checks it); the second value is the last key returned, ``None`` when
         nothing was left (``readRange``, LedgerSeq.hs:110-125; the InMemory backend's
         ``Map.split`` then ``Map.take``, InMemory.hs:121-128).
         """
@@ -121,13 +122,26 @@ class InMemoryUTxOTables:
 def iter_tables(
     tables: UTxOTables, chunk: int = RANGE_CHUNK
 ) -> Iterator[tuple[TxIn, CompactTxOut]]:
-    """Every entry in ascending ``TxIn`` order, ``chunk`` entries per ``read_range``."""
+    """Every entry in ascending ``TxIn`` order, ``chunk`` entries per ``read_range``.
+
+    Fails if the table yields a key that is not strictly after the previous one.
+    Haskell's ``readRange`` lets a backend's storage order differ from ``Ord``
+    (LedgerSeq.hs:116-120) because the result is a ``Map``; the encoder here streams
+    the entries straight into ``utxosUtxo``, so the order must be ``Ord`` itself. The
+    trap: the MemPack key (``pack_tx_in``) stores the index little-endian, so sorting
+    packed keys by bytes misorders indices from 256 on.
+    """
     start: TxIn | None = None
+    prev: TxIn | None = None
     while True:
         values, last = tables.read_range(start, chunk)
         if last is None:
             return
-        yield from values.items()
+        for k, v in values.items():
+            if prev is not None and not prev < k:
+                raise ValueError(f"UTxO table out of TxIn order: {k!r} after {prev!r}")
+            prev = k
+            yield k, v
         start = last
 
 
