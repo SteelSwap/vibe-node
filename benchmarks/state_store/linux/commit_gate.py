@@ -419,6 +419,7 @@ def phase_gate(
             share: list[float] = []
             wal_after: list[float] = []
             cur_after: list[float] = []
+            raw: list[list[Any]] = []  # per flush: mode, seconds, fdatasync, WAL MiB, refills
             reaping = 0
             load0 = os.getloadavg()[0]
             t_run = time.perf_counter()
@@ -451,6 +452,9 @@ def phase_gate(
                     share.append((t2 - t1) / (t2 - t0))
                 w = bp.snap(wal)
                 wal_after.append(w.get("wal", 0.0))
+                raw.append(
+                    [mode, round(t1 - t0, 4), round(t2 - t1, 4), w.get("wal", 0.0), len(refills)]
+                )
                 cur_after.append(w.get("memory.current", 0.0))
             store._db.execute("PRAGMA synchronous=FULL")
             per_block_utxo = int(2 * prof["txs"])
@@ -470,6 +474,7 @@ def phase_gate(
                     "wal_mib_after": _stats(wal_after),
                     "memory_current_mib_after": _stats(cur_after),
                     "during_flushes": smp.result(),
+                    "per_flush": raw,
                     "run_seconds": round(time.perf_counter() - t_run, 1),
                     "loadavg_1m_start": round(load0, 2),
                     "loadavg_1m_end": round(os.getloadavg()[0], 2),
