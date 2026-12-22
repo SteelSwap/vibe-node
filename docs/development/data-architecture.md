@@ -27,9 +27,9 @@ data LedgerDbSelectorFlag =
 backend  <- o .:? "Backend" .!= "V2InMemory"
 ```
 
-**There is no LMDB backend in 11.2.4.** The older UTxO-HD `V1LMDB` backing store existed in cardano-node 10.x, but it was removed: ouroboros-consensus 5.5.0.0 (the version 11.2.4 builds against) keeps only `Storage/LedgerDB/{API,Args,Forker,Snapshots,TraceEvent,V2}` and `V2/{Backend,Forker,InMemory,LedgerSeq}`, plus the LSM backend in its own sub-library (`ouroboros-consensus-lsm`, `V2/LSM.hs`). Earlier versions of this page said that "Arrow replaces LMDB" and compared vibe-node with "Haskell (LMDB)". Both claims were wrong for the node the evaluator runs, and both are corrected below.
+**There is no LMDB backend in 11.2.4.** The older UTxO-HD `V1LMDB` backing store existed in cardano-node 10.x, but it was removed: ouroboros-consensus 5.5.0.0 (the version 11.2.4 builds against) keeps only `Storage/LedgerDB/{API,Args,Forker,Snapshots,TraceEvent,V2}` and `V2/{Backend,Forker,InMemory,LedgerSeq}`, plus the LSM backend in the package's public `lsm` sub-library (`src/ouroboros-consensus-lsm/.../V2/LSM.hs`). Earlier versions of this page said that "Arrow replaces LMDB" and compared vibe-node with "Haskell (LMDB)". Both claims were wrong for the node the evaluator runs, and both are corrected below.
 
-In `V2InMemory`, the LedgerDB is a `LedgerSeq`: one `StateRef` per block over the last *k* = 2160 blocks, anchored at the immutable tip. Each `StateRef` pairs an `ExtLedgerState` with a `LedgerTablesHandle` (`V2/LedgerSeq.hs:76-138`: `duplicate`, `duplicateWithDiffs`, `read`, `readRange`, `takeHandleSnapshot`). The in-memory handle holds a complete persistent `Data.Map TxIn TxOut` (`V2/InMemory.hs:75-100`; compact `TxOut`s, structurally shared between states); the LSM handle (`V2/LSM.hs:214-232`) keeps the table on disk and duplicates it as an `lsm-tree` table. Snapshots are written as `<slot>/state`, `<slot>/tables` and `<slot>/meta` (`V2/InMemory.hs`, `implTakeSnapshot`). **In `V2InMemory` everything is resident**, so the memory of a Haskell `V2InMemory` node's container is the number vibe-node must match or beat (the C2 memory gate in the rework plan).
+In `V2InMemory`, the LedgerDB is a `LedgerSeq`: one `StateRef` per block over the last *k* = 2160 blocks, anchored at the immutable tip. Each `StateRef` pairs an `ExtLedgerState` with a `LedgerTablesHandle` (`V2/LedgerSeq.hs:76-138`: `duplicate`, `duplicateWithDiffs`, `read`, `readRange`, `takeHandleSnapshot`). The in-memory handle holds a complete persistent `Data.Map TxIn TxOut` (`V2/InMemory.hs:75-102`; compact `TxOut`s, structurally shared between states); the LSM handle (`V2/LSM.hs:214-237`) keeps the table on disk and duplicates it as an `lsm-tree` table. Snapshots are written as `<slot>/state`, `<slot>/tables` and `<slot>/meta` (`V2/InMemory.hs`, `implTakeSnapshot`). **In `V2InMemory` everything is resident**, so the memory of a Haskell `V2InMemory` node's container is the number vibe-node must match or beat (the C2 memory gate in the rework plan).
 
 ## Why sqlite
 
@@ -60,7 +60,7 @@ graph TB
 
     subgraph "vibe-node"
         VSeq["LedgerSeq<br/>k StateRefs, anchored at the immutable tip"]
-        VBase["sqlite store (one file)<br/>UTxO table keyed by TxIn, full TxOut bytes;<br/>accounts, instant stake, delegations, DReps;<br/>mark/set/go stake tables; pulser delegator sets"]
+        VBase["stdlib sqlite3 store<br/>UTxO table keyed by TxIn, full TxOut bytes;<br/>accounts, instant stake, delegations, DReps;<br/>mark/set/go stake tables; pulser delegator sets"]
         VDiff["Small diff dicts<br/>one per state, last k states<br/>(each forker pins its version, as V2 duplicates a handle)"]
         VPD["In RAM: PoolDistr and per-pool aggregates"]
         VSnap["Snapshot: state in Haskell's format<br/>+ its own copy of the tables"]

@@ -1,8 +1,8 @@
 # UTxO Store Benchmarks (A1)
 
 **Decision:** sqlite chosen by Elder Millenial on 2026-12-22. The UTxO tables move to
-stdlib `sqlite3`, the same store as the account maps (VNODE-18), and the mark/set/go
-stake snapshots and the DRep pulser's delegator sets join it; see A1 and A3 in the
+stdlib `sqlite3`, the same store technology as the account maps (VNODE-18), and the
+mark/set/go stake snapshots and the DRep pulser's delegator sets join the account store; see A1 and A3 in the
 [rework plan](../rework-plan.md#technology-decisions-2026-12-22) and
 [Data Architecture](../data-architecture.md). This page is the benchmark record behind
 that decision.
