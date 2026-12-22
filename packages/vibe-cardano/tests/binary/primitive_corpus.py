@@ -530,6 +530,97 @@ CASES: list[Case] = [
     Case("term-reserved-tag", "term", ALL, "dc", FAIL, f"{CBORG}: TypeInvalid"),
     Case("term-indef-chunk-mismatch", "term", ALL, "5f6161ff", FAIL, f"{CBORG}: chunks same type"),
     Case("term-leftover", "term", ALL, "8101ff", LEFTOVER, "Decoding.hs:120-126"),
+    # --- failure offsets (m7.1.1c fix): the golden table keeps cborg's text,
+    # ``DeserialiseFailure <offset> "<message>"``, and ``test_decoder_oracle``
+    # compares it. A definite string cut short in its payload fails at the
+    # offset after its head (tryConsumeBytes/tryConsumeString); a head cut
+    # short fails at the token's start, before the type check; range and
+    # length failures are at the token's start.
+    Case(
+        "term-bytes-payload-short", "term", ALL, "4261", FAIL, f"{CBORG}: end of input after head"
+    ),
+    Case(
+        "term-bytes-payload-short-wide",
+        "term",
+        ALL,
+        "5a0000000561",
+        FAIL,
+        f"{CBORG}: end of input after a 5-byte head",
+    ),
+    Case(
+        "term-string-payload-short",
+        "term",
+        ALL,
+        "dbf83047ae8a53fcf643db",
+        FAIL,
+        f"{CBORG}: tag 64-bit, then text cut short (fails at 10)",
+    ),
+    Case("term-string-payload-short-24", "term", ALL, "7861", FAIL, f"{CBORG}: end of input at 2"),
+    Case("term-string-head-short", "term", ALL, "7a0000", FAIL, f"{CBORG}: end of input at 0"),
+    Case("term-chunk-payload-short", "term", ALL, "5f4201", FAIL, f"{CBORG}: chunk cut short"),
+    Case("term-text-chunk-short", "term", ALL, "7f6261", FAIL, f"{CBORG}: chunk cut short"),
+    Case("term-bignum-payload-short", "term", ALL, "c34201", FAIL, f"{CBORG}: bignum bytes short"),
+    Case("term-bignum-head-short", "term", ALL, "c21b", FAIL, f"{CBORG}: end of input at 1"),
+    Case("term-bignum-not-bytes", "term", ALL, "c2f6", FAIL, f"{CBORG}: expected integer at 0"),
+    Case(
+        "term-bignum-len-too-big",
+        "term",
+        ALL,
+        "c25b8000000000000000",
+        FAIL,
+        f"{CBORG}: length beyond Int, expected integer at 0",
+    ),
+    Case(
+        "term-bytes-len-too-big",
+        "term",
+        ALL,
+        "5b8000000000000000",
+        FAIL,
+        f"{CBORG}: length beyond Int, expected bytes at 0",
+    ),
+    Case(
+        "term-list-len-too-big",
+        "term",
+        ALL,
+        "9b8000000000000000",
+        FAIL,
+        f"{CBORG}: expected list len at 0",
+    ),
+    Case("term-bad-utf8-chunk", "term", ALL, "7f62c328ff", FAIL, f"{CBORG}: invalid UTF8 at 1"),
+    Case(
+        "term-nested-indef-chunk",
+        "term",
+        ALL,
+        "5f5f4101ffff",
+        FAIL,
+        f"{CBORG}: decodeTerm chunks are definite at every version",
+    ),
+    Case(
+        "term-nested-indef-text-chunk",
+        "term",
+        ALL,
+        "7f7f6161ffff",
+        FAIL,
+        f"{CBORG}: decodeTerm chunks are definite at every version",
+    ),
+    Case("term-chunk-head-short", "term", ALL, "5ff8", FAIL, f"{CBORG}: end of input at 1"),
+    Case("bytes-payload-short", "bytes", ALL, "4201", FAIL, f"{CBORG}: end of input at 1"),
+    Case("string-payload-short", "string", ALL, "6261", FAIL, f"{CBORG}: end of input at 1"),
+    Case(
+        "string-len-too-big",
+        "string",
+        ALL,
+        "7b8000000000000000",
+        FAIL,
+        f"{CBORG}: expected string at 0",
+    ),
+    Case("word-head-short-wrong-type", "word", ALL, "3a00", FAIL, f"{CBORG}: end of input at 0"),
+    Case("int-head-short-wrong-type", "int", ALL, "5b00", FAIL, f"{CBORG}: end of input at 0"),
+    Case("integer-head-short", "integer", ALL, "fb", FAIL, f"{CBORG}: end of input at 0"),
+    Case("integer-bignum-not-bytes", "integer", ALL, "c201", FAIL, f"{CBORG}: at the tag (0)"),
+    Case("tag-head-short-wrong-type", "tag", ALL, "1b00", FAIL, f"{CBORG}: end of input at 0"),
+    Case("list-len-too-big", "list_len", ALL, "9b8000000000000000", FAIL, f"{CBORG}: at 0"),
+    Case("simple-head-short", "simple", ALL, "f8", FAIL, f"{CBORG}: end of input at 0"),
 ]
 
 

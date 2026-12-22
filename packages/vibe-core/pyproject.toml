@@ -3,7 +3,11 @@ name = "vibe-core"
 version = "0.1.0"
 description = "Protocol-agnostic node abstractions"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    # The protocol runner frames messages with the cbor2 6.x fork; the source
+    # is pinned in the root pyproject.toml.
+    "cbor2==6.1.5.post5",
+]
 
 [build-system]
 requires = ["hatchling"]

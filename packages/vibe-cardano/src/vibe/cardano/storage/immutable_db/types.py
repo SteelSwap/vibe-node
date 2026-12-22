@@ -5,9 +5,9 @@ Mirrors ``Ouroboros.Consensus.Storage.ImmutableDB.Impl.Types``
 Ouroboros/Consensus/Storage/ImmutableDB/Impl/Types.hs, pin
 ``release-ouroboros-consensus-5.5.0.0``, cited as ``Types.hs``).
 
-The index cache's trace events (``TraceCacheEvent``, Types.hs:144-156) are
-here; ``TraceEvent`` and ``TraceChunkValidation`` (Types.hs:112-142) arrive
-with validation (M7.2.2), the module that emits them.
+The trace events are here too: the DB's (``TraceEvent``, Types.hs:112-129),
+validation's (``TraceChunkValidation``, Types.hs:131-142) and the index
+cache's (``TraceCacheEvent``, Types.hs:144-156).
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass
 
-from vibe.cardano.network.block import ChainHash, PointOrOrigin
+from vibe.cardano.network.block import ChainHash, Origin, PointOrOrigin
 
 __all__ = [
     "EBB",
@@ -24,15 +24,36 @@ __all__ = [
     "ChunkErrCorrupt",
     "ChunkErrHashMismatch",
     "ChunkErrRead",
+    "ChunkFileDoesntFit",
     "ChunkFileError",
+    "ChunkValidationEvent",
+    "DBAlreadyClosed",
+    "DBClosed",
+    "DeletingAfter",
     "EpochNo",
+    "InvalidChunkFile",
+    "InvalidPrimaryIndex",
+    "InvalidSecondaryIndex",
+    "Migrating",
+    "MissingChunkFile",
+    "MissingPrimaryIndex",
+    "MissingSecondaryIndex",
+    "NoValidLastLocation",
+    "RewritePrimaryIndex",
+    "RewriteSecondaryIndex",
+    "StartedValidatingChunk",
     "TraceCacheEvent",
+    "TraceChunkValidation",
     "TraceCurrentChunkHit",
     "TracePastChunkEvict",
     "TracePastChunkHit",
     "TracePastChunkMiss",
     "TracePastChunksExpired",
+    "TraceEvent",
+    "ValidatedChunk",
+    "ValidatedLastLocation",
     "ValidationPolicy",
+    "WithCacheEvent",
     "WithBlockSize",
     "is_block_or_ebb",
 ]
@@ -205,3 +226,197 @@ type TraceCacheEvent = (
     | TracePastChunksExpired
 )
 """Haskell: ``data TraceCacheEvent`` (Types.hs:144-156)."""
+
+
+# ---------------------------------------------------------------------------
+# Tracing validation (Types.hs:131-142)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class StartedValidatingChunk:
+    """Validation of ``chunk`` started; ``validate_to`` is the most recent
+    chunk on disk. Haskell: ``StartedValidatingChunk ChunkNo validateTo`` (Types.hs:132).
+    """
+
+    chunk: int
+    validate_to: int
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedChunk:
+    """``chunk`` is validated; ``validate_to`` is the most recent chunk on disk.
+
+    Haskell: ``ValidatedChunk ChunkNo validateTo`` (Types.hs:133).
+    """
+
+    chunk: int
+    validate_to: int
+
+
+@dataclass(frozen=True, slots=True)
+class MissingChunkFile:
+    """Haskell: ``MissingChunkFile ChunkNo`` (Types.hs:134)."""
+
+    chunk: int
+
+
+@dataclass(frozen=True, slots=True)
+class InvalidChunkFile:
+    """Parsing the chunk file stopped at ``error``; the file is truncated
+    there. Haskell: ``InvalidChunkFile ChunkNo (ChunkFileError blk)`` (Types.hs:135).
+    """
+
+    chunk: int
+    error: ChunkFileError
+
+
+@dataclass(frozen=True, slots=True)
+class MissingPrimaryIndex:
+    """Haskell: ``MissingPrimaryIndex ChunkNo`` (Types.hs:136)."""
+
+    chunk: int
+
+
+@dataclass(frozen=True, slots=True)
+class MissingSecondaryIndex:
+    """Haskell: ``MissingSecondaryIndex ChunkNo`` (Types.hs:137)."""
+
+    chunk: int
+
+
+@dataclass(frozen=True, slots=True)
+class InvalidPrimaryIndex:
+    """Haskell: ``InvalidPrimaryIndex ChunkNo`` (Types.hs:138)."""
+
+    chunk: int
+
+
+@dataclass(frozen=True, slots=True)
+class InvalidSecondaryIndex:
+    """Haskell: ``InvalidSecondaryIndex ChunkNo`` (Types.hs:139)."""
+
+    chunk: int
+
+
+@dataclass(frozen=True, slots=True)
+class RewritePrimaryIndex:
+    """Haskell: ``RewritePrimaryIndex ChunkNo`` (Types.hs:140)."""
+
+    chunk: int
+
+
+@dataclass(frozen=True, slots=True)
+class RewriteSecondaryIndex:
+    """Haskell: ``RewriteSecondaryIndex ChunkNo`` (Types.hs:141)."""
+
+    chunk: int
+
+
+type TraceChunkValidation = (
+    StartedValidatingChunk
+    | ValidatedChunk
+    | MissingChunkFile
+    | InvalidChunkFile
+    | MissingPrimaryIndex
+    | MissingSecondaryIndex
+    | InvalidPrimaryIndex
+    | InvalidSecondaryIndex
+    | RewritePrimaryIndex
+    | RewriteSecondaryIndex
+)
+"""Haskell: ``data TraceChunkValidation blk validateTo`` (Types.hs:131-142),
+with ``validateTo = ChunkNo`` as in ``ChunkValidationEvent``."""
+
+
+# ---------------------------------------------------------------------------
+# Tracing the DB (Types.hs:112-129)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class NoValidLastLocation:
+    """Validation found no valid block: the DB opens empty.
+
+    Haskell: ``NoValidLastLocation`` (Types.hs:113).
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedLastLocation:
+    """Validation found ``tip`` in ``chunk``. Haskell: ``ValidatedLastLocation
+    ChunkNo (Tip blk)`` (Types.hs:114); ``tip`` is an :class:`~.api.Tip`.
+    """
+
+    chunk: int
+    tip: object
+
+
+@dataclass(frozen=True, slots=True)
+class ChunkValidationEvent:
+    """Haskell: ``ChunkValidationEvent (TraceChunkValidation blk ChunkNo)`` (Types.hs:115-116)."""
+
+    event: TraceChunkValidation
+
+
+@dataclass(frozen=True, slots=True)
+class ChunkFileDoesntFit:
+    """The first block of a chunk does not point back to the last block of the
+    chunk before it: ``expected`` is that block's hash, ``actual`` the first
+    block's previous hash.
+
+    Haskell: ``ChunkFileDoesntFit (ChainHash blk) (ChainHash blk)`` (Types.hs:117-119).
+    """
+
+    expected: ChainHash
+    actual: ChainHash
+
+
+@dataclass(frozen=True, slots=True)
+class Migrating:
+    """Haskell: ``Migrating Text`` (Types.hs:120-121)."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeletingAfter:
+    """Haskell: ``DeletingAfter (WithOrigin (Tip blk))`` (Types.hs:122-123)."""
+
+    tip: object | Origin
+
+
+@dataclass(frozen=True, slots=True)
+class DBAlreadyClosed:
+    """Haskell: ``DBAlreadyClosed`` (Types.hs:124-125)."""
+
+
+@dataclass(frozen=True, slots=True)
+class DBClosed:
+    """Haskell: ``DBClosed`` (Types.hs:126)."""
+
+
+@dataclass(frozen=True, slots=True)
+class WithCacheEvent:
+    """An index cache event, as the DB traces it.
+
+    Haskell: the ``TraceEvent`` constructor ``TraceCacheEvent !TraceCacheEvent``
+    (Types.hs:127-128), renamed here because :data:`TraceCacheEvent` names the
+    cache events' own type.
+    """
+
+    event: TraceCacheEvent
+
+
+type TraceEvent = (
+    NoValidLastLocation
+    | ValidatedLastLocation
+    | ChunkValidationEvent
+    | ChunkFileDoesntFit
+    | Migrating
+    | DeletingAfter
+    | DBAlreadyClosed
+    | DBClosed
+    | WithCacheEvent
+)
+"""Haskell: ``data TraceEvent blk`` (Types.hs:112-129)."""

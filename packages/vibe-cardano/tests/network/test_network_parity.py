@@ -351,11 +351,11 @@ class TestHandshakeRefuseReasons:
         We test RefuseReasonRefused which exercises the tag=2 path that works.
         """
         # Build CBOR manually to bypass the encode_refuse bug
-        import cbor2pure as cbor2
+        from vibe.cardano.serialization import legacy_cbor
 
         # Wire format: [2, [2, versionNumber, message]]
         reason_term = [2, 14, "not today"]
-        encoded = cbor2.dumps([2, reason_term])
+        encoded = legacy_cbor.dumps([2, reason_term])
         decoded = decode_handshake_response(encoded)
         assert isinstance(decoded, MsgRefuse)
         assert isinstance(decoded.reason, RefuseReasonRefused)

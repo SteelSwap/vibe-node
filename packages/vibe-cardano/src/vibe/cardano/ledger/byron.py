@@ -25,9 +25,10 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import ClassVar
 
-import cbor2pure as cbor2
-from cbor2pure import CBORTag
 from pycardano.address import Address
+
+from vibe.cardano.serialization import legacy_cbor
+from vibe.cardano.serialization.legacy_cbor import CBORTag
 
 # ---------------------------------------------------------------------------
 # Lovelace
@@ -73,12 +74,12 @@ class ByronTxId:
 
     def to_cbor(self) -> bytes:
         """CBOR-encode the TxId (just the raw 32-byte hash)."""
-        return cbor2.dumps(self.digest)
+        return legacy_cbor.dumps(self.digest)
 
     @classmethod
     def from_cbor(cls, data: bytes) -> ByronTxId:
         """Decode a CBOR-encoded TxId."""
-        digest = cbor2.loads(data)
+        digest = legacy_cbor.loads(data)
         if not isinstance(digest, bytes):
             raise ValueError(f"Expected bytes for TxId, got {type(digest)}")
         return cls(digest)
@@ -120,16 +121,16 @@ class ByronTxIn:
         Format: ``[0, #6.24(bytes .cbor [txid_bytes, index])]``
         """
         # Inner payload: CBOR-encode [tx_id_digest, index]
-        inner = cbor2.dumps([self.tx_id.digest, self.index])
+        inner = legacy_cbor.dumps([self.tx_id.digest, self.index])
         # Wrap in tag 24 (CBOR-in-CBOR)
         tagged = CBORTag(24, inner)
         # Outer array: [0, tagged]
-        return cbor2.dumps([0, tagged])
+        return legacy_cbor.dumps([0, tagged])
 
     @classmethod
     def from_cbor(cls, data: bytes) -> ByronTxIn:
         """Decode a CBOR-encoded Byron TxIn."""
-        outer = cbor2.loads(data)
+        outer = legacy_cbor.loads(data)
         return cls._from_primitive(outer)
 
     @classmethod
@@ -147,7 +148,7 @@ class ByronTxIn:
             raise ValueError(f"Expected CBOR tag 24, got {tagged!r}")
 
         # Decode the inner CBOR-in-CBOR payload
-        inner = cbor2.loads(tagged.value)
+        inner = legacy_cbor.loads(tagged.value)
         if not isinstance(inner, list) or len(inner) != 2:
             raise ValueError(f"Expected [txid, index] in tag 24, got {inner!r}")
 
@@ -194,12 +195,12 @@ class ByronTxOut:
         ``bytes(address)`` produces the correct Byron wire format).
         """
         addr_bytes = bytes(self.address)
-        return cbor2.dumps([addr_bytes, self.value])
+        return legacy_cbor.dumps([addr_bytes, self.value])
 
     @classmethod
     def from_cbor(cls, data: bytes) -> ByronTxOut:
         """Decode a CBOR-encoded Byron TxOut."""
-        decoded = cbor2.loads(data)
+        decoded = legacy_cbor.loads(data)
         return cls._from_primitive(decoded)
 
     @classmethod
@@ -265,12 +266,12 @@ class ByronTx:
         """Encode to CBOR: ``[[*TxIn], [*TxOut], attributes]``."""
         inputs_prim = [self._txin_to_primitive(txin) for txin in self.inputs]
         outputs_prim = [self._txout_to_primitive(txout) for txout in self.outputs]
-        return cbor2.dumps([inputs_prim, outputs_prim, self.attributes])
+        return legacy_cbor.dumps([inputs_prim, outputs_prim, self.attributes])
 
     @classmethod
     def from_cbor(cls, data: bytes) -> ByronTx:
         """Decode a CBOR-encoded Byron Tx."""
-        decoded = cbor2.loads(data)
+        decoded = legacy_cbor.loads(data)
         return cls._from_primitive(decoded)
 
     @classmethod
@@ -291,7 +292,7 @@ class ByronTx:
     @staticmethod
     def _txin_to_primitive(txin: ByronTxIn) -> list:
         """Convert a TxIn to its CBOR primitive representation."""
-        inner = cbor2.dumps([txin.tx_id.digest, txin.index])
+        inner = legacy_cbor.dumps([txin.tx_id.digest, txin.index])
         return [0, CBORTag(24, inner)]
 
     @staticmethod
@@ -329,13 +330,13 @@ class ByronVKWitness:
 
     def to_cbor(self) -> bytes:
         """Encode to CBOR: ``[0, #6.24([vk, sig])]``."""
-        inner = cbor2.dumps([self.verification_key, self.signature])
-        return cbor2.dumps([self.VK_TAG, CBORTag(24, inner)])
+        inner = legacy_cbor.dumps([self.verification_key, self.signature])
+        return legacy_cbor.dumps([self.VK_TAG, CBORTag(24, inner)])
 
     @classmethod
     def _from_tagged_inner(cls, inner_bytes: bytes) -> ByronVKWitness:
         """Decode from the tag-24 inner payload."""
-        inner = cbor2.loads(inner_bytes)
+        inner = legacy_cbor.loads(inner_bytes)
         if not isinstance(inner, list) or len(inner) != 2:
             raise ValueError(f"Expected [vk, sig] in VKWitness, got {inner!r}")
         return cls(verification_key=inner[0], signature=inner[1])
@@ -362,13 +363,13 @@ class ByronRedeemWitness:
 
     def to_cbor(self) -> bytes:
         """Encode to CBOR: ``[2, #6.24([key, sig])]``."""
-        inner = cbor2.dumps([self.redeem_key, self.redeem_signature])
-        return cbor2.dumps([self.REDEEM_TAG, CBORTag(24, inner)])
+        inner = legacy_cbor.dumps([self.redeem_key, self.redeem_signature])
+        return legacy_cbor.dumps([self.REDEEM_TAG, CBORTag(24, inner)])
 
     @classmethod
     def _from_tagged_inner(cls, inner_bytes: bytes) -> ByronRedeemWitness:
         """Decode from the tag-24 inner payload."""
-        inner = cbor2.loads(inner_bytes)
+        inner = legacy_cbor.loads(inner_bytes)
         if not isinstance(inner, list) or len(inner) != 2:
             raise ValueError(f"Expected [key, sig] in RedeemWitness, got {inner!r}")
         return cls(redeem_key=inner[0], redeem_signature=inner[1])
@@ -383,7 +384,7 @@ ByronTxInWitness = ByronVKWitness | ByronRedeemWitness
 
 def witness_from_cbor(data: bytes) -> ByronTxInWitness:
     """Decode a single CBOR-encoded Byron witness."""
-    decoded = cbor2.loads(data)
+    decoded = legacy_cbor.loads(data)
     return _witness_from_primitive(decoded)
 
 
@@ -438,14 +439,14 @@ class ByronTxAux:
 
     def to_cbor(self) -> bytes:
         """Encode to CBOR: ``[tx_primitive, [witness_primitives...]]``."""
-        tx_prim = cbor2.loads(self.tx.to_cbor())
-        wit_prims = [cbor2.loads(w.to_cbor()) for w in self.witnesses]
-        return cbor2.dumps([tx_prim, wit_prims])
+        tx_prim = legacy_cbor.loads(self.tx.to_cbor())
+        wit_prims = [legacy_cbor.loads(w.to_cbor()) for w in self.witnesses]
+        return legacy_cbor.dumps([tx_prim, wit_prims])
 
     @classmethod
     def from_cbor(cls, data: bytes) -> ByronTxAux:
         """Decode a CBOR-encoded Byron TxAux."""
-        decoded = cbor2.loads(data)
+        decoded = legacy_cbor.loads(data)
         return cls._from_primitive(decoded)
 
     @classmethod

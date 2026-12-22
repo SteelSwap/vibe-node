@@ -102,3 +102,67 @@ def test_vibe_matches_oracle(case: Case) -> None:
         want = _expectation(row["verdict"])
         got = _vibe(case, row["version"])
         assert _same(got, want), f"v{row['version']}: vibe {got!r}, Haskell {want!r}"
+
+
+# cborg primitives: their failures are cborg's own ``DeserialiseFailure``
+# (offset and message). The other decoders fail with cardano-ledger-binary's
+# messages, which vibe words differently (pre-existing, tracked by m7.1.1), so
+# only their offset is compared.
+CBORG_DECODERS = frozenset(
+    {
+        "word",
+        "word8",
+        "word16",
+        "word32",
+        "word64",
+        "word_canonical",
+        "int",
+        "int8",
+        "integer",
+        "double",
+        "float",
+        "bool",
+        "null",
+        "simple",
+        "bytes",
+        "string",
+        "list_len",
+        "list_len_or_indef",
+        "map_len_or_indef",
+        "tag",
+        "term",
+    }
+)
+FAILURE_ROWS = [
+    r
+    for r in ROWS
+    if not r["verdict"]["ok"] and r["verdict"]["error"]["kind"] == "DeserialiseFailure"
+]
+
+
+def _failure_text(row: dict) -> str:
+    """Render the failure in the oracle's ``show`` form: ``DeserialiseFailure <offset> "<message>"``."""
+    case = next(c for c in CASES if c.id == row["id"])
+    try:
+        decode_full_decoder(Version(row["version"]), case.id, DECODERS[case.decoder], case.data)
+    except DecoderErrorDeserialiseFailure as e:
+        return f"DeserialiseFailure {e.offset} {json.dumps(e.message)}"
+    return "no failure"
+
+
+@pytest.mark.parametrize(
+    "row", FAILURE_ROWS, ids=[f"{r['id']}-v{r['version']}" for r in FAILURE_ROWS]
+)
+def test_failure_offset_and_message_match_oracle(row: dict) -> None:
+    """The failure's byte offset (and, for cborg primitives, its message) is Haskell's.
+
+    m7.1.1c fix: cbor2 reports every failure at the token's start in its own
+    words; the reader maps them back to cborg's (a string cut short in its
+    payload fails after its head, ``end of input``, ``invalid UTF8``).
+    """
+    want = row["verdict"]["error"]["text"]
+    got = _failure_text(row)
+    if row["decoder"] in CBORG_DECODERS:
+        assert got == want
+    else:
+        assert got.split(" ", 2)[:2] == want.split(" ", 2)[:2], f"vibe {got}, Haskell {want}"

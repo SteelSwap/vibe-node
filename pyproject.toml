@@ -28,8 +28,28 @@ members = ["packages/*"]
 vibe-core = { workspace = true }
 vibe-cardano = { workspace = true }
 vibe-tools = { workspace = true }
-cbor2pure = { git = "https://github.com/theeldermillenial/cbor2", branch = "fix/cbor2pure-indefinite-roundtrip" }
+# The cbor2 6.x fork (Rust core), release 6.1.5.post5: theeldermillenial/cbor2#1
+# (token reader, strict decoding options, pre-encoded data), #2 (wheel builds) and
+# #3 (iterative encoder). Installed from the release's prebuilt wheels through the
+# explicit flat index below, so no Rust toolchain is needed. The pycardano and uplc
+# forks name the same index URL; uv refuses two different cbor2 sources in one
+# resolution, so a new fork release bumps all three together.
+cbor2 = { index = "cbor2-fork" }
+# pycardano fork on cbor2 6 (theeldermillenial/pycardano#12, stacked on #11).
+# TEMPORARY git pin until those PRs are merged and released.
+pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "2b507cbac6740c20589abac85c10a60020887dce" }
+# uplc fork on cbor2 6 (theeldermillenial/uplc#12, stacked on #11): the
+# vendor/uplc submodule, pinned at that PR's head.
 uplc = { path = "vendor/uplc", editable = true }
+
+# Explicit: only cbor2 comes from here. Without explicit = true uv would also look
+# at PyPI for cbor2 and could pick upstream cbor2 (6.3.0), which lacks the fork's
+# token reader and strict options.
+[[tool.uv.index]]
+name = "cbor2-fork"
+url = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5"
+format = "flat"
+explicit = true
 
 [tool.bumpversion]
 current_version = "0.5.0"
@@ -136,7 +156,6 @@ benchmark = [
 dev = [
     "black>=26.3.1",
     "bump-my-version>=1.2.7",
-    "cbor2pure>=5.8.0",
     "hypothesis>=6.130.0",
     "lancedb>=0.30.0",
     "mkdocs-material>=9.7.5",

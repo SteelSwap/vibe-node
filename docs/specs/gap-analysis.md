@@ -52,7 +52,7 @@ These gaps cause our forged blocks to be structurally wrong. They work on devnet
 **Status:** MISSING
 **Our code:** `serialization/block.py` — re-encodes via `cbor2.dumps()` then hashes
 **Haskell:** Preserves original bytes via `MemoBytes`/`Annotator` pattern
-**Impact:** CBOR has multiple valid encodings. Re-serialization changes bytes, changing hashes. Works now because cbor2pure happens to produce compatible output for our simple blocks.
+**Impact:** CBOR has multiple valid encodings. Re-serialization changes bytes, changing hashes. Works only while the generic codec (now `legacy_cbor` on the cbor2 6.x fork, formerly cbor2pure) happens to produce the same bytes for our simple blocks.
 
 ### Forged block body not segregated
 **Status:** PARTIAL
