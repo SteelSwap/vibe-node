@@ -86,6 +86,76 @@ def test_selects_python_child_not_uv_wrapper():
         find_node_pid(procs, e["root_pid"], "haskell")
 
 
+def _fake_proc(root: Path, procs: dict[int, tuple[int, str, list[str]]]) -> Path:
+    """A minimal ``/proc``: ``stat``, ``status`` and ``cmdline`` per process."""
+    for pid, (ppid, name, argv) in procs.items():
+        d = root / str(pid)
+        d.mkdir(parents=True)
+        rest = " ".join(["0"] * 49)
+        (d / "stat").write_text(f"{pid} ({name}) S {ppid} {rest}\n")
+        (d / "status").write_text(f"Name:\t{name}\nPPid:\t{ppid}\n")
+        (d / "cmdline").write_bytes(b"".join(a.encode() + b"\0" for a in argv))
+    return root
+
+
+RUN_ARGS = [
+    "run",
+    "--config",
+    "/env/configuration.yaml",
+    "--topology",
+    "/env/node-data/node3/topology.json",
+    "--database-path",
+    "/data/db",
+]
+
+
+def test_selects_the_run_command_line_of_the_devnet_services(tmp_path):
+    """The devnet start-up since m7.2.9 (infra/devnet/docker-compose.yml).
+
+    ``vibe-uv-standin``: the ``uv run`` wrapper's python child, now with the
+    ``run`` flags. ``vibe-node``: the venv's python as the container's main
+    process, with the flags and pool keys of the Haskell nodes.
+    """
+    proc = _fake_proc(
+        tmp_path / "proc",
+        {
+            10: (
+                0,
+                "uv",
+                [
+                    "uv",
+                    "run",
+                    "--frozen",
+                    "--no-sync",
+                    "python",
+                    "-m",
+                    "vibe.cardano.node",
+                    *RUN_ARGS,
+                ],
+            ),
+            11: (10, "python", ["/app/.venv/bin/python", "-m", "vibe.cardano.node", *RUN_ARGS]),
+            20: (
+                0,
+                "python",
+                [
+                    "/app/.venv/bin/python",
+                    "-m",
+                    "vibe.cardano.node",
+                    *RUN_ARGS,
+                    "--shelley-vrf-key",
+                    "/env/pools-keys/pool3/vrf.skey",
+                ],
+            ),
+        },
+    )
+    procs = scan_processes(proc)
+    assert procs[11].argv[3] == "run"
+    assert find_node_pid(procs, 10, "vibe") == 11
+    assert find_node_pid(procs, 20, "vibe") == 20
+    with pytest.raises(MemSamplerError):
+        find_node_pid(procs, 10, "haskell")
+
+
 @pytest.mark.golden
 @pytest.mark.parametrize("node", ["haskell-node-1", "haskell-node-2"])
 def test_selects_cardano_node(node):

@@ -569,21 +569,61 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ## Storage — ChainDB and LedgerDB publish state through one immutable snapshot swap, not STM
 
-**Spec reference:** none. Haskell: `Ouroboros.Consensus.Storage.ChainDB.API` (`getCurrentChain`, `getTipPoint` are `STM`), `Ouroboros.Consensus.Storage.LedgerDB.API` (`forkerCommit :: STM m (m ())`), `ChainSel` (`switchTo`), and the `RAWLock` around the ImmutableDB and VolatileDB open state.
+**Spec reference:** none. Haskell: `Ouroboros.Consensus.Storage.ChainDB.API` (`getCurrentChain`, `getTipPoint` are `STM`), `Ouroboros.Consensus.Storage.LedgerDB.API` (`forkerCommit :: STM m (m ())`), `ChainSel` (`switchTo`), the `StrictSVar` around the ImmutableDB open state and the `RAWLock` around the VolatileDB's.
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** chain selection publishes the current chain, the LedgerDB tip, the invalid-block set and the follower updates in one STM transaction, so no reader can see half of a switch. ImmutableDB and VolatileDB guard their state with a `RAWLock` (many readers plus one appender at once; a writer is exclusive).
+**Haskell does:** chain selection publishes the current chain, the LedgerDB tip, the invalid-block set and the follower updates in one STM transaction, so no reader can see half of a switch. The VolatileDB guards its state with a `RAWLock` (many readers plus one appender at once; a writer is exclusive). The ImmutableDB keeps its state in a `StrictSVar` (`ImmutableDB/Impl/State.hs:56`): `modifyOpenState` takes it exclusively for appends and closing, and `withOpenState` reads the last state put without waiting.
 
-**Delta:** the vibe-node contracts (`vibe.cardano.storage.chain_db.api`, `vibe.cardano.storage.ledger_db.api`, module 6.1) turn the `STM` reads into synchronous snapshot methods and the `m` actions into coroutines; `forkerCommit` becomes a synchronous commit plus a cleanup coroutine. Chain selection builds one immutable selection object (chain, ledger tip, invalid set) and publishes it by swapping one reference under the chain-selection lock. The pre-M7 databases use `vibe.core.rwlock.RWLock`, which has no append mode, so readers wait during appends. The Haskell-format VolatileDB (`vibe.cardano.storage.volatile_db.state`) has a read-append-write lock with Haskell's append mode instead (see the VolatileDB state entry below).
+**Delta:** the vibe-node contracts (`vibe.cardano.storage.chain_db.api`, `vibe.cardano.storage.ledger_db.api`, module 6.1) turn the `STM` reads into synchronous snapshot methods and the `m` actions into coroutines; `forkerCommit` becomes a synchronous commit plus a cleanup coroutine. Chain selection builds one immutable selection object (chain, ledger tip, invalid set) and publishes it by swapping one reference under the chain-selection lock. The pre-M7 databases use `vibe.core.rwlock.RWLock`, which has no append mode, so readers wait during appends. The Haskell-format ImmutableDB (`vibe.cardano.storage.immutable_db.state`) mirrors the `StrictSVar` instead: appends hold a lock, readers take the last state put without the lock and never wait. The Haskell-format VolatileDB (`vibe.cardano.storage.volatile_db.state`) has a read-append-write lock with Haskell's append mode instead (see the VolatileDB state entry below).
 
 **Implications:** results match Haskell as long as every reader takes the published object once and never combines separately read pieces of state. That is the C3 rule, and it is what replaces the home-made STM (see the [runtime entry](../gap-analysis.md#runtime-the-home-made-stm-vibecorestm-is-not-ghc-stm-and-is-being-replaced)). The RWLock only adds latency. One style is chosen for the LedgerDB handles before module 6.3 (C2).
 
 **Status:** kept by decision (C2, C3). Previously undocumented for the ChainDB and LedgerDB.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Storage — ImmutableDB index cache maps past chunks and keeps 16 of them, not 250 decoded ones
+
+**Spec reference:** none (storage is an implementation concern). Haskell: ouroboros-consensus 5.5.0.0 `Ouroboros/Consensus/Storage/ImmutableDB/Impl/Index/Cache.hs` (`CacheConfig`, `PastChunkInfo`, `getChunkInfo`, `evictIfNecessary`, `expireUnusedChunks`, lines 104-161, 281-316, 442-506, 614-672) and `Ouroboros/Consensus/Storage/ImmutableDB/Impl.hs:168-193` (`defaultArgs`: `pastChunksToCache = 250`, `expireUnusedAfter = 5 * 60`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the cached index keeps the current chunk's primary offsets and secondary entries in memory, and up to `pastChunksToCache` past chunks, each decoded in full onto the heap (a `PrimaryIndex` and a `Vector (WithBlockSize Entry)`), in an LRU (`IntPSQ` by last use). A miss reads and parses both index files. The background thread `expireUnusedChunks` drops past chunks unused for `expireUnusedAfter`. The default of 250 past chunks is documented as "roughly 250 MB of RAM".
+
+**Delta:** vibe-node keeps the `CacheConfig` shape, the current-chunk cache, the LRU with Haskell's eviction order and trace events, `openChunk` caching the previous chunk as the most recent past chunk, and the expiry loop (the caller runs it in a thread; `close` stops it, `restart` requires that). But a past chunk is its two index files `mmap`ped read-only (`trackfd=False`, so no descriptor is held), decoded entry by entry on each lookup. The default is `CacheConfig(past_chunks_to_cache=16, expire_unused_after=300)`. The mappings are closed when a chunk is evicted, expired or the cache is closed, because a mapping must not outlive a truncation of its file. Off the real file system (the in-memory `HasFS` of the tests) a past chunk is held as bytes.
+
+**Implications:** this is the technology decision A4 (criterion 6, memory). A miss costs two `open`/`mmap` calls instead of a parse, so a small cache only has to cover the chunks read at the same time (the chunk before the tip for peers in sync, one chunk per peer streaming old blocks). Heap use per cached chunk is a few hundred bytes, and the mapped index pages are bounded by 16 chunks' files: about 2.3 MB for Shelley-era mainnet chunks, at most about 21 MB for full Byron chunks. Reading one block from each of 1,000 chunks leaves about 6 KB on the Python heap, and 5,000 seeded random lookups mixing hits and evictions about 9 KB (`tests/storage/immutable_db/test_cache_bound.py`). Observable behaviour (which blocks are found, the errors, the files) is unchanged; a `.secondary` file ending in a partial entry still raises `InvalidFileError` when its chunk is loaded. Reading a mapped page past the end of a truncated file raises `SIGBUS`, where Haskell's decoded copies can at worst be stale. Closing the index first, as Haskell's truncating paths (validation, `deleteAfter`, both M7.2.2) already do, is necessary but not enough on its own, because readers do not take the DB lock (`withOpenState`) and can be loading a chunk while it is truncated. So `close` also bumps a generation counter and waits for the loads in flight, which then drop their mappings instead of caching them, and until `restart` a miss reads the index files into bytes and caches nothing. Once `close` returns no index file is mapped, and the only trace difference is that misses in that window emit no eviction events.
+
+**Status:** kept by decision (A4).
+
+**Discovered during:** M7.2.3 (VNODE-454), ImmutableDB append and index cache
+
+---
+
+## Storage — ImmutableDB block codec is a temporary adapter until the Cardano codecs land
+
+**Spec reference:** CDDL of each era's block; Haskell: ouroboros-consensus-cardano 5.5.0.0 `Ouroboros/Consensus/Cardano/Node.hs:159-248` (`encodeDiskHfcBlock`, `decodeDiskHfcBlock`, `reconstructHfcPrefixLen`, `reconstructHfcNestedCtxt`, `getHfcBinaryBlockInfo`).
+
+**Era:** Byron
+
+**Spec says:** a Cardano block on disk is `[era tag, era block]`; the header is the era block's first item.
+
+**Haskell does:** decodes the whole block with the era's decoder and finds the header from it, for every era including Byron (whose header hash covers the `[tag, header]` envelope).
+
+**Delta:** until the serialization module M7.1.7 implements `decode_disk_block` and `binary_block_info`, the ImmutableDB uses `vibe.cardano.storage.immutable_db.cardano_codec`: it reads the envelope and the header with the token-level CBOR reader, keeps the block bytes as they are, and reads only the header's block number, slot and previous hash. The other header-body fields, the KES signature and the block body items are skipped as well-formed CBOR terms, not decoded. Well-formed Shelley-based blocks (tags 2-8) work; Byron blocks (tags 0 and 1) raise `NotImplementedError`. Parse errors therefore differ from Haskell's: a block whose bytes are valid CBOR with the right envelope and the first three header fields, but which the era decoder would reject, decodes here, where Haskell's `decodeDisk` raises a `ParseError` (`Impl/Iterator.hs:736-757`).
+
+**Implications:** appending and reading Shelley-based blocks gives Haskell's files byte for byte (checked on the preview fixtures). The parse-error difference is only observable for a block that was appended with malformed bytes, which chain selection never does (blocks reach the ImmutableDB after validation), and the stored CRC still catches corruption on disk. A Byron chain (mainnet before Shelley) cannot be appended or decoded until M7.1.7 replaces the adapter; raw-bytes components (`GET_RAW_BLOCK`, `GET_RAW_HEADER`, `GET_HASH`, ...) do not decode and work for any era.
+
+**Status:** temporary; removed by M7.1.7.
+
+**Discovered during:** M7.2.3 (VNODE-454), ImmutableDB append and index cache
 
 ---
 
