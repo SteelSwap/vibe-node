@@ -40,6 +40,12 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   the writer). A scan of the DReps checks, row by row, that the delegator rows its
   ``DRepState`` views will read were not rewritten since the scan began; if they were,
   it raises ``StaleVersionError`` instead of yielding a newer version's set.
+  ``scan`` is store-internal: its read transaction is bounded by one computation (an
+  epoch boundary's pass, a snapshot write). No local-state-query caller uses it today
+  (the LSQ server encodes a whole answer before sending it, ``local_statequery.py``
+  ``encode_result``), so it is exempt from #209's rule that no read transaction outlives
+  one call. VNODE-597 (pinned, paged reads for the account maps and sets) supersedes
+  this exemption.
 
 * **Frozen table groups (M7.4.4c).** A stake snapshot (mark/set/go) or a DRep pulser
   input is immutable once built, so it is not a diff over the anchor: it is a *group* of
@@ -451,6 +457,14 @@ class StateStore:
 
         The diffs and the read snapshot are taken together under the lock, so a flush
         committed while the scan runs does not change what it yields.
+
+        Store-internal. The scan holds one read transaction on its own connection until
+        it is exhausted or dropped, and that transaction is bounded by one computation
+        (an epoch boundary's pass over a map, a snapshot write). No local-state-query
+        caller uses it today: the LSQ server encodes a whole answer before sending it
+        (``local_statequery.py`` ``encode_result``). It is therefore exempt from #209's
+        rule that no read transaction outlives one call. VNODE-597 (pinned, paged reads
+        for the account maps and sets) supersedes this exemption.
         """
         lin = n.lineage
         table = lin.table
