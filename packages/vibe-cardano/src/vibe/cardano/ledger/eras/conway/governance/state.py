@@ -1,10 +1,10 @@
 """Conway governance state: contract for ``Cardano.Ledger.Conway.Governance``.
 
 Holds ``ConwayGovState`` (Conway's ``GovState era``), the ``Committee`` state record
-and ``DefaultVote``. The procedure wire types (``GovAction``, ``ProposalProcedure``,
-``VotingProcedures``, ``Voter``, ``GovActionId``, ``Anchor``, ``Constitution``,
-``GovPurposeId``) are m7.1.9's, in ``ledger.eras.conway.governance.procedures``
-(plan §2.3 #17).
+and ``DefaultVote``, with their CBOR. The procedure wire types (``GovAction``,
+``ProposalProcedure``, ``VotingProcedures``, ``Voter``, ``GovActionId``, ``Anchor``,
+``Constitution``, ``GovPurposeId``) are m7.1.9's, in
+``ledger.eras.conway.governance.procedures`` (plan §2.3 #17).
 
 Haskell: Cardano.Ledger.Conway.Governance
 (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs), and
@@ -12,13 +12,11 @@ Haskell: Cardano.Ledger.Conway.Governance
 (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/Procedures.hs),
 which ``Cardano.Ledger.Conway.Governance`` re-exports.
 
-Forward references (not on ``main`` yet; named in annotations only, never imported):
-``ConwayPParams`` (m7.4.0a ``ledger.eras.conway.pparams``); ``UnitInterval`` (m7.4.0a
-``ledger.core.base_types``); ``Credential`` (m7.1.0 ``ledger.core.credential``);
-``KeyHash`` (m7.1.0 ``ledger.core.keys``); ``Constitution`` (m7.1.0
-``ledger.eras.conway.governance.procedures``); ``DRepPulsingState`` (m7.4.16,
-``ledger.eras.conway.governance.drep_pulser``); ``ConwayAccounts`` (m7.4.4,
-``ledger.eras.conway.state.account``).
+Forward references (named in annotations only, never imported): ``ConwayPParams``
+(``ledger.eras.conway.pparams``, codec m7.4.2); ``UnitInterval``
+(``ledger.core.base_types``); ``DRepPulsingState`` (the implementation module
+``ledger.eras.conway.governance.drep_pulser``; the pulser is m7.4.16's);
+``ConwayAccounts`` (m7.4.4, ``ledger.eras.conway.state.account``).
 """
 
 # ruff: noqa: F821
@@ -28,18 +26,44 @@ from __future__ import annotations
 import enum
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from vibe.cardano.ledger.core.state.governance import FuturePParams
-from vibe.cardano.ledger.eras.conway.governance.proposals import Proposals
+from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.ledger.core.coin import Coin
+from vibe.cardano.ledger.core.credential import Credential
+from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.state.governance import (
+    FuturePParams,
+    decode_future_pparams,
+    encode_future_pparams,
+)
+from vibe.cardano.ledger.eras.conway.governance.enact import EnactState
+from vibe.cardano.ledger.eras.conway.governance.procedures import Constitution
+from vibe.cardano.ledger.eras.conway.governance.proposals import (
+    Proposals,
+    decode_proposals_share,
+    encode_proposals,
+    to_prev_gov_action_ids,
+)
 
 if TYPE_CHECKING:
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolState
-    from vibe.cardano.ledger.eras.conway.governance.enact import EnactState, RatifyState
+    from vibe.cardano.ledger.eras.conway.governance.enact import RatifyState
 
 __haskell_api__ = "Cardano.Ledger.Conway.Governance"
 
-_OWNER = "m7.4.3-conway-gov-types"
+
+def _w() -> Any:
+    # Lazy: a contract module imports only contracts at import time.
+    from vibe.cardano.ledger.eras.conway.governance import _wire
+
+    return _wire
+
+
+def _bd() -> Any:
+    from vibe.cardano.binary import decoder
+
+    return decoder
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,12 +122,20 @@ def get_ratify_state(gov_state: ConwayGovState) -> RatifyState:
 
 
 def mk_enact_state(gov_state: ConwayGovState) -> EnactState:
-    """The enact state seeded from the governance state.
+    """The enact state seeded from the governance state (zero treasury, no withdrawals).
 
     Haskell: Cardano.Ledger.Conway.Governance.mkEnactState
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:329-339).
     """
-    raise NotImplementedError(_OWNER)
+    return EnactState(
+        ens_committee=gov_state.cgs_committee,
+        ens_constitution=gov_state.cgs_constitution,
+        ens_cur_pparams=gov_state.cgs_cur_pparams,
+        ens_prev_pparams=gov_state.cgs_prev_pparams,
+        ens_treasury=Coin(0),
+        ens_withdrawals={},
+        ens_prev_gov_action_ids=to_prev_gov_action_ids(gov_state.cgs_proposals.p_roots),
+    )
 
 
 def default_stake_pool_vote(
@@ -117,3 +149,87 @@ def default_stake_pool_vote(
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:564-581).
     """
     raise NotImplementedError("m7.4.17-ratify-enact")
+
+
+# ---------------------------------------------------------------------------
+# CBOR
+# ---------------------------------------------------------------------------
+
+
+def encode_committee(c: Committee) -> bytes:
+    """``EncCBOR (Committee era)``: ``[members, threshold]`` (Procedures.hs:648-654).
+
+    Members are a ``Map`` in ascending credential order (script hashes first).
+    """
+    w = _w()
+    return (
+        b"\x82"
+        + w.enc_map(c.committee_members, w.enc_credential, w.enc_word, w.credential_key)
+        + w.enc_unit_interval(c.committee_threshold)
+    )
+
+
+def decode_committee(d: Decoder) -> Committee:
+    """``DecCBOR (Committee era)``: a 2-element record of ``decodeMap`` and ``UnitInterval``.
+
+    Haskell: Procedures.hs:636-646.
+    """
+    w = _w()
+    bd = _bd()
+
+    def body(d: Decoder) -> Committee:
+        members = bd.decode_map(d, w.dec_credential, w.dec_epoch_no, w.credential_key)
+        return Committee(members, w.dec_unit_interval(d))
+
+    return bd.decode_record_named(d, "Committee", lambda _: 2, body)
+
+
+def encode_conway_gov_state(gs: ConwayGovState) -> bytes:
+    """``EncCBOR (ConwayGovState era)``: ``Rec`` of the 7 fields (Governance.hs:358-368).
+
+    The DRep pulsing state is written in its completed form (``DRComplete``).
+    """
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
+        encode_drep_pulsing_state,
+    )
+
+    w = _w()
+    return (
+        b"\x87"
+        + encode_proposals(gs.cgs_proposals)
+        + w.enc_strict_maybe(gs.cgs_committee, encode_committee)
+        + w.enc_constitution(gs.cgs_constitution)
+        + w.enc_pparams(gs.cgs_cur_pparams)
+        + w.enc_pparams(gs.cgs_prev_pparams)
+        + encode_future_pparams(gs.cgs_future_pparams, w.enc_pparams)
+        + encode_drep_pulsing_state(gs.cgs_drep_pulsing_state)
+    )
+
+
+def decode_conway_gov_state(d: Decoder) -> ConwayGovState:
+    """``DecCBOR (ConwayGovState era)`` = ``decNoShareCBOR``.
+
+    ``decodeRecordNamedT "ConwayGovState" (const 7)``; the proposals use their share
+    decoder (a repeated action id is dropped, not rejected), the DRep pulsing state is
+    read as ``DRComplete``.
+
+    Haskell: Governance.hs:341-356.
+    """
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
+        decode_drep_pulsing_state,
+    )
+
+    w = _w()
+    bd = _bd()
+
+    def body(d: Decoder) -> ConwayGovState:
+        proposals = decode_proposals_share(d)
+        committee = bd.decode_strict_maybe(d, decode_committee)
+        constitution = w.dec_constitution(d)
+        cur = w.dec_pparams(d)
+        prev = w.dec_pparams(d)
+        future = decode_future_pparams(d, w.dec_pparams)
+        pulsing = decode_drep_pulsing_state(d)
+        return ConwayGovState(proposals, committee, constitution, cur, prev, future, pulsing)
+
+    return bd.decode_record_named(d, "ConwayGovState", lambda _: 7, body)

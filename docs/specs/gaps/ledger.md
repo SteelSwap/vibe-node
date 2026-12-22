@@ -1,6 +1,6 @@
 # Ledger — Critical Gap Analysis
 
-**104 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**105 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -1879,3 +1879,22 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## 105. Conway governance state: proposal order and proposal trees
+
+**Spec reference:** formal-ledger-specs, `Ledger.Conway.Specification.Gov` (`GovState`, `insertGovAction`, `addAction`; src/Ledger/Conway/Specification/Gov.lagda.md:56-57, 206-228)
+
+**Era:** conway
+
+**Spec says:** `GovState = List (GovActionID × GovActionState)`. `addAction` inserts each new proposal with `insertGovAction`, which keeps the list sorted by `govActionPriority` (stable within a priority), so the governance state is always in ratification order. A proposal's parent is checked separately against the enact state and the pending actions.
+
+**Haskell does:** `ConwayGovState` holds `Proposals` (Cardano.Ledger.Conway.Governance.Proposals:217-244): an insertion-ordered `OMap GovActionId (GovActionState era)` in **proposal order**, plus one proposal tree per purpose (`GovRelation PRoot` roots and `GovRelation PGraph` nodes). Priority order is applied only when the DRep pulser hands the actions to RATIFY (`reorderActions`, Internal.hs:549-550, a stable `sortOn actionPriority`). Only the roots and the ordered map are serialised; `mkProposals` rebuilds the trees on decode and fails if a proposal's parent is not in its tree (Proposals.hs:338-406).
+
+**Delta:** The spec stores proposals priority-sorted; Haskell stores them in proposal order and sorts at ratification. The two RATIFY inputs agree (both are a stable priority sort of proposal order), but the stored state, its serialisation and every query that lists proposals (`queryProposals`, `queryGovState`) are in proposal order. The proposal trees, and the `OMap` behaviour on a repeated id (kept first inside `ConwayGovState`, rejected by the standalone decoder), have no spec counterpart.
+
+**Implications:** We follow Haskell: `p_props` is an insertion-ordered mapping, `reorder_actions` is applied by the ratification input, and the trees are kept and rebuilt as Haskell does. Sorting the stored state as the spec does would change the ledger-state snapshot bytes and the local-state-query answers.
+
+**Our status:** Matches Haskell (m7.4.3, `vibe.cardano.ledger.eras.conway.governance.proposals`; ledger-api governance goldens round-trip byte for byte).
+
+**Discovered during:** M7.4.3 (VNODE-491)
+
+---
