@@ -42,7 +42,7 @@ The sampler runs on the Docker host, outside the containers. For each node it ta
 
 If two processes match, the topmost one is the node; two unrelated matches are an error rather than a guess. The PID is resolved again at every sample, so a restarted node is followed.
 
-The images now start the node without a wrapper: `infra/devnet/Dockerfile.vibe-node` (m7.0.6) and `infra/preview-sync/Dockerfile.preview-sync` (m7.0.13) exec the venv's python directly. The sampler does not rely on that: the devnet proof below runs vibe-node under `uv run` on purpose.
+The images now start the node without a wrapper: `infra/devnet/Dockerfile.vibe-node` (m7.0.6) and `infra/preview-sync/Dockerfile.preview-sync` (m7.0.13) exec the venv's python directly, as `python -m vibe.cardano.node run …` with the `cardano-node run` flags (m7.2.9). The preview-sync container gets `--config`, `--topology` and the genesis files from its `genesis-init` service, which downloads the official preview files and writes `config-praos.json` with `jq`: the official `config.json` with `ConsensusMode` set to `PraosMode` and the Genesis-only `LowLevelGenesisOptions` removed (vibe-node refuses Genesis mode). The key flags are dropped by the sync-only override; when they are used, the VRF key in `./keys` must not be readable by "other" (mode `0600`), or the node refuses to start, as cardano-node does. The sampler does not rely on any of that: the devnet proof below runs vibe-node under `uv run` on purpose. Since m7.2.9 the node reads no configuration from the environment, so the `vibe-uv-standin` service must pass a `run` command line too before the next stand-in run.
 
 ## The Haskell control
 
