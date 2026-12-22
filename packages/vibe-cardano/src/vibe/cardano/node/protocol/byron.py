@@ -22,7 +22,8 @@ most 15 decimal digits, with no sign on zero, no fraction and no exponent;
 duplicate object keys are kept (sorted stably, all rendered); and anything
 after the first value is ignored (the parser has no ``eof``).
 
-M7.3.7 owns the typed Byron ``GenesisData`` decoder (``fromJSON``, the
+Moves to M7.3.7: the canonical-JSON hash check here, with the typed
+genesis parsers (plan §2.3 #10). M7.3.7 owns the typed Byron ``GenesisData`` decoder (``fromJSON``, the
 ``GenesisDataSchemaError`` case). Until then the decoded genesis is plain
 Python data and only the two fields the node needs now are decoded:
 :func:`network_magic_and_system_start`.

@@ -6,6 +6,8 @@ cited as ``Checkpoints.hs``). Only the reading is here: enforcing the
 checkpoints during chain selection (``CheckpointsMap`` in the header
 validation of ouroboros-consensus) is out of scope for the node-config module
 and is not done (gap: checkpoint enforcement, docs/specs/gap-analysis.md).
+
+Moves to M7.3.7: the hash check, with the genesis hash checks (plan §2.3 #10).
 """
 
 from __future__ import annotations
