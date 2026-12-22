@@ -12,10 +12,24 @@ anchor (``changelog``): it is a *group* of physical tables ``g<gid>_<name>`` wri
 once, in one transaction, and registered in ``frozen_groups`` (``StateStore.building``).
 
 * ``stake``: ``active`` (credential -> stake, pool: ``ssActiveStake``) and ``pools``
-  (pool id -> CBOR of its ``StakePoolSnapShot``, so the group is self-contained; the
-  record holds the same map in RAM).
+  (pool key hash -> CBOR of its ``StakePoolSnapShot``; the record holds the same map
+  in RAM).
 * ``drep_pulser``: the copies ``setFreshDRepPulsingState`` takes at the epoch boundary
   (``dpAccounts``, ``dpInstantStake``, ``dpDRepState`` with each DRep's delegators).
+  The accounts copy keeps only what the pulser reads: balance, pool and DRep delegation
+  (``DRepPulserAccount``); the deposit is never read.
+
+**Pool ids** (Elder's decision of 2026-12-22 on the boundary cost). The pool column of
+``active`` and of the pulser's ``accounts`` holds a small integer from the store-wide
+``pool_ids`` dictionary instead of the 28-byte key hash (36% fewer bytes per ``active``
+row). The epoch boundary gives the registered pools and the pools its diffs name an id
+before it copies, inside the build's transaction; a pool the dictionary lacks (an anchor
+delegation to an unregistered pool) keeps its hash, so the column is exact either way.
+Reading back (``StateStore.pool_name``) gives one ``KeyHash`` object per pool. The
+dictionary only grows and is never renumbered, so a group (and the anchor's groups after
+a restart) can always resolve its ids; a rolled-back build's ids vanish with its rows.
+Keys are unchanged (credentials, and pool key hashes in ``pools``), so every map still
+streams in Haskell's ``Ord`` and every byte is Haskell's.
 * ``pulsing_snapshot``: ``psDRepState`` of a completed pulser (``DRComplete``), with
   each DRep's delegator set.
 
@@ -76,6 +90,7 @@ Haskell (pins: cardano-ledger 8af7a3a9):
 
 from __future__ import annotations
 
+import itertools
 import os
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Set
@@ -129,6 +144,8 @@ from vibe.cardano.ledger.state_store.rows import (
     INSTANT_STAKE,
     POOL_DELEGATORS,
     MapTable,
+    _blob_drep,
+    _drep_blob,
     cred_key,
     key_cred,
     to_i64,
@@ -141,8 +158,10 @@ if TYPE_CHECKING:
     from vibe.cardano.binary.decoder import VersionedDecoder
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolState
     from vibe.cardano.ledger.core.state_codec import Interns
+    from vibe.cardano.ledger.eras.conway.tx_cert import DRep
 
 __all__ = [
+    "DRepPulserAccount",
     "DRepPulserInputs",
     "FrozenGroup",
     "FrozenMap",
@@ -162,6 +181,7 @@ __all__ = [
 _U64 = 1 << 64
 _FETCH = 4096
 _IN_CHUNK = 500
+_POOL_BATCH = 8192  # rows per pool-id assignment of a streamed insert (``_insert_pooled``)
 _PARALLEL = min(8, os.cpu_count() or 1)  # reader threads of a boundary aggregation
 _MMAP_BYTES = 1 << 40  # capped by SQLite's compile-time SQLITE_MAX_MMAP_SIZE (2 GiB default)
 
@@ -189,9 +209,19 @@ class FrozenGroup:
         return f"FrozenGroup({self.kind}, gid={self.gid})"
 
 
+_POOL_ID = "coalesce((SELECT id FROM pool_ids WHERE pool = ?{n}), ?{n})"
+"""A pool hash parameter as the pool column stores it: its ``pool_ids`` id, else the hash."""
+
+
 @dataclass(frozen=True, slots=True)
 class GroupTable:
-    """One keyed table of a group: ``key BLOB PRIMARY KEY`` plus the value's columns."""
+    """One keyed table of a group: ``key BLOB PRIMARY KEY`` plus the value's columns.
+
+    ``pool``: the index in ``to_row``'s tuple of the pool column (a pool's ``pool_ids`` id,
+    or its 28-byte hash when the dictionary lacks it; ``StateStore.pool_name`` reads it
+    back), or ``None``. ``copy``: the column expressions over a source row ``t`` (and
+    ``p``, its pool's ``pool_ids`` row) that copy a store table into this one.
+    """
 
     suffix: str
     columns: tuple[str, ...]
@@ -200,12 +230,24 @@ class GroupTable:
     blob_key: Callable[[bytes], Any]
     to_row: Callable[[Any], tuple[Any, ...]]
     from_row: Callable[[FrozenGroup, bytes, tuple[Any, ...]], Any]
+    pool: int | None = None
+    copy: str = ""
 
     def ddl(self) -> str:
         return "key BLOB PRIMARY KEY" + "".join(f", {c}" for c in self.columns)
 
     def names(self) -> str:
         return ", ".join(c.split()[0] for c in self.columns)
+
+    def insert_sql(self, table: str, verb: str = "INSERT") -> str:
+        """``verb INTO table VALUES (...)`` for ``(key bytes, *to_row(v))`` parameters."""
+        marks = [f"?{i + 2}" for i in range(len(self.columns))]
+        if self.pool is not None:
+            marks[self.pool] = _POOL_ID.format(n=self.pool + 2)
+        return f"{verb} INTO {table} VALUES (?1, {', '.join(marks)})"
+
+    def copy_join(self) -> str:
+        return " LEFT JOIN pool_ids p ON p.pool = t.pool" if self.pool is not None else ""
 
 
 _SET_DDL = "owner BLOB NOT NULL, member BLOB NOT NULL, PRIMARY KEY (owner, member)"
@@ -215,18 +257,19 @@ def _swd_row(s: StakeWithDelegation) -> tuple[Any, ...]:
     return (to_i64(s.swd_stake.un_non_zero.un_compact_coin), bytes(s.swd_delegation))
 
 
-def _swd_value(_g: FrozenGroup, _k: bytes, r: tuple[Any, ...]) -> StakeWithDelegation:
-    return StakeWithDelegation(unsafe_non_zero(CompactCoin(to_u64(r[0]))), KeyHash(r[1]))
+def _swd_value(g: FrozenGroup, _k: bytes, r: tuple[Any, ...]) -> StakeWithDelegation:
+    return StakeWithDelegation(unsafe_non_zero(CompactCoin(to_u64(r[0]))), g.store.pool_name(r[1]))
 
 
 ACTIVE = GroupTable(
     "active",
-    ("stake INTEGER NOT NULL", "pool BLOB NOT NULL"),
+    ("stake INTEGER NOT NULL", "pool NOT NULL"),  # pool: a pool_ids id, or the hash
     cred_ord,
     cred_key,
     key_cred,
     _swd_row,
     _swd_value,
+    pool=1,
 )
 """``ssActiveStake``: ``VMap VB VS (Credential Staking) StakeWithDelegation`` (Stake.hs:146-148)."""
 
@@ -251,14 +294,51 @@ def _drep_value(g: FrozenGroup, k: bytes, r: tuple[Any, ...]) -> Any:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class DRepPulserAccount:
+    """What the DRep pulser reads of one ``dpAccounts`` entry (a Conway ``AccountState``).
+
+    ``computeDRepDistr`` reads ``balanceAccountStateL``, ``stakePoolDelegationAccountStateL``
+    and ``dRepDelegationAccountStateL`` (DRepPulser.hs:200-242); ``defaultStakePoolVote``,
+    through ``reAccounts``, the DRep delegation (Governance.hs:564-581); ``done`` and
+    ``pulseM`` the size and key order (DRepPulser.hs:293-300). Nothing reads the deposit,
+    and a pulser is never encoded (``DRPulsing`` is written as ``DRComplete`` of
+    ``finishDRepPulser``, DRepPulser.hs:468-472), so the boundary copy leaves it out. The
+    field names are ``ConwayAccountState``'s.
+    """
+
+    balance: CompactCoin
+    stake_pool_delegation: KeyHash | None
+    drep_delegation: DRep | None
+
+
+def _pulser_account_row(s: Any) -> tuple[Any, ...]:
+    pool = s.stake_pool_delegation
+    return (
+        to_i64(s.balance.un_compact_coin),
+        None if pool is None else bytes(pool),
+        _drep_blob(s.drep_delegation),
+    )
+
+
+def _pulser_account_value(g: FrozenGroup, _k: bytes, r: tuple[Any, ...]) -> DRepPulserAccount:
+    return DRepPulserAccount(
+        CompactCoin(to_u64(r[0])),
+        None if r[1] is None else g.store.pool_name(r[1]),
+        _blob_drep(r[2]),
+    )
+
+
 P_ACCOUNTS = GroupTable(
     "accounts",
-    ACCOUNTS.columns,
+    ("balance INTEGER NOT NULL", "pool", "drep BLOB"),  # pool: a pool_ids id, the hash or NULL
     cred_ord,
     cred_key,
     key_cred,
-    ACCOUNTS.to_row,
-    _from_map_table(ACCOUNTS),
+    _pulser_account_row,
+    _pulser_account_value,
+    pool=1,
+    copy="t.balance, coalesce(p.id, t.pool), t.drep",
 )
 P_INSTANT_STAKE = GroupTable(
     "instant_stake",
@@ -268,9 +348,17 @@ P_INSTANT_STAKE = GroupTable(
     key_cred,
     INSTANT_STAKE.to_row,
     _from_map_table(INSTANT_STAKE),
+    copy="t.coin",
 )
 P_DREPS = GroupTable(
-    "dreps", DREPS.columns, cred_ord, cred_key, key_cred, DREPS.to_row, _drep_value
+    "dreps",
+    DREPS.columns,
+    cred_ord,
+    cred_key,
+    key_cred,
+    DREPS.to_row,
+    _drep_value,
+    copy="t.expiry, t.anchor_url, t.anchor_hash, t.deposit",
 )
 
 PULSER_DDL = {
@@ -523,6 +611,13 @@ def _read_parallel(store: StateStore, queries: list[tuple[str, tuple[Any, ...]]]
     of queueing on ``pread``: on the 1.3 M-account benchmark the per-pool join takes
     0.71 s on one mapped reader and 0.18 s on four (unmapped, 1.5-1.8 s however many).
     The readers see the last committed state: the caller commits what they read first.
+
+    Approved by Elder Millenial on 2026-12-22 as store-internal SQLite configuration (no
+    new technology), bounded: at most ``_PARALLEL`` readers, each mapped and holding one
+    read transaction for one statement of one epoch-boundary aggregation, then unmapped
+    and released. The pages a mapped reader touches are the page cache's (file pages,
+    counted by ``memory.current`` mapped or not), not anonymous memory; the boundary
+    probe reports the anon peak and ``memory.current`` with them on.
     """
     with store._lock:
         store._check_open()
@@ -562,7 +657,9 @@ def _mapped_reads(store: StateStore) -> Iterator[None]:
     cache holds them either way; cgroup ``memory.current`` counts them either way, as
     file pages); about 2-3x faster on the 1.3 M-account benchmark. Unmapped again
     afterwards, so the node's idle ``RssFile`` is unchanged. Under the store's lock, as
-    every statement on its connection.
+    every statement on its connection. Approved with the parallel readers
+    (``_read_parallel``) by Elder Millenial on 2026-12-22: store-internal and bounded by
+    the build it wraps.
     """
     with store._lock:
         db = store._db
@@ -588,30 +685,51 @@ def _insert(store: StateStore, sql: str, rows: Iterable[tuple[Any, ...]]) -> Non
     store._insert_rows(sql, rows)
 
 
+def _insert_pooled(
+    store: StateStore, spec: GroupTable, sql: str, rows: Iterable[tuple[Any, ...]]
+) -> None:
+    """Insert ``(key, *to_row)`` rows of a table with a pool column, batch by batch.
+
+    Each batch's new pools get their ``pool_ids`` first, in the same transaction, so the
+    batch stores ids (``_POOL_ID``) instead of hashes. For streams of unknown pools (a
+    snapshot being decoded); the epoch boundary assigns its ids up front.
+    """
+    assert spec.pool is not None
+    at = spec.pool + 1
+    seen: set[bytes] = set()
+    for batch in itertools.batched(rows, _POOL_BATCH):
+        new = {r[at] for r in batch if r[at] is not None} - seen
+        if new:
+            store.assign_pool_ids(sorted(new))
+            seen |= new
+        _insert(store, sql, batch)
+
+
 # -- mark: snapShotFromInstantStake ----------------------------------------------------
 
 
 def _fill_active_stake(
-    store: StateStore, g: FrozenGroup, instant_stake: Any, accounts: Any
+    store: StateStore, g: FrozenGroup, instant_stake: Any, accounts: Any, pools: Iterable[Any]
 ) -> None:
     """``resolveInstantStake`` into the group's ``active`` table (Stake.hs:220-246).
 
     Store-backed Conway accounts and instant stake: one ``INSERT ... SELECT`` over the
     anchor rows (the epoch scan, in SQL), the credentials changed since the anchor
     recomputed from the version's values. Anything else: the record's own
-    ``resolve_instant_stake``, inserted row by row.
+    ``resolve_instant_stake``, inserted row by row. ``pools`` (the registered pools)
+    and the pools the changed credentials name get their ``pool_ids`` first, so the
+    rows store ids; a delegation to a pool outside the dictionary keeps the hash.
     """
     name = g.tables["active"]
     db = store._db
     acc = getattr(accounts, "accounts_map", None)
     ist = getattr(instant_stake, "instant_stake_credentials", None)
+    sql = ACTIVE.insert_sql(name)
     if not (_store_map(acc, ACCOUNTS, store) and _store_map(ist, INSTANT_STAKE, store)):
         active = instant_stake.resolve_instant_stake(accounts).un_active_stake
-        _insert(
-            store,
-            f"INSERT INTO {name} VALUES (?, ?, ?)",
-            ((cred_key(c), *_swd_row(s)) for c, s in active.items()),
-        )
+        rows = sorted((cred_key(c), *_swd_row(s)) for c, s in active.items())
+        store.assign_pool_ids(sorted({bytes(p) for p in pools} | {r[2] for r in rows}))
+        _insert(store, sql, rows)
         return
     alin, slin = acc.node.lineage, ist.node.lineage
     acum = alin.cumulative(acc.node)
@@ -649,26 +767,29 @@ def _fill_active_stake(
         else:
             continue
         over.append((kb, to_i64(total), pool))
+    store.assign_pool_ids(sorted({bytes(p) for p in pools} | {r[2] for r in over}))
     if not alin.fresh:
         excl = f" AND a.key NOT IN (SELECT key FROM {tmp})" if tmp else ""
+        pid = "coalesce(p.id, a.pool) FROM"  # the pool's id, else its hash
+        join = " LEFT JOIN pool_ids p ON p.pool = a.pool"
         if slin.fresh:  # no instant stake rows on disk
-            sql = (
-                f"INSERT INTO {name} SELECT a.key, a.balance, a.pool FROM {ACCOUNTS.name} a"
+            copy = (
+                f"INSERT INTO {name} SELECT a.key, a.balance, {pid} {ACCOUNTS.name} a{join}"
                 f" WHERE a.pool IS NOT NULL AND a.balance != 0{excl}"
             )
         else:
             # Word64 sums: the columns hold two's-complement int64s, so the int64 sum is
             # the Word64 sum mod 2^64 unless SQLite overflows (it then makes a REAL,
             # which _total_active_stake detects and _repair_overflows recomputes)
-            sql = (
+            copy = (
                 f"INSERT INTO {name} SELECT a.key,"
-                " CASE WHEN s.coin IS NULL THEN a.balance ELSE s.coin + a.balance END, a.pool"
-                f" FROM {ACCOUNTS.name} a LEFT JOIN {INSTANT_STAKE.name} s ON s.key = a.key"
+                f" CASE WHEN s.coin IS NULL THEN a.balance ELSE s.coin + a.balance END, {pid}"
+                f" {ACCOUNTS.name} a LEFT JOIN {INSTANT_STAKE.name} s ON s.key = a.key{join}"
                 f" WHERE a.pool IS NOT NULL AND (s.coin IS NOT NULL OR a.balance != 0){excl}"
             )
-        db.execute(sql)
+        db.execute(copy)
     if over:
-        db.executemany(f"INSERT INTO {name} VALUES (?, ?, ?)", over)
+        db.executemany(sql, over)
 
 
 def _repair_overflows(
@@ -863,7 +984,7 @@ def snap_shot_from_instant_stake(
         #    readers of step 2 see only committed rows. A crash before the flush that
         #    records the group leaves an orphan, which the next open drops.
         with _mapped_reads(store), store.building("stake", STAKE_DDL, release=False) as g:
-            _fill_active_stake(store, g, instant_stake, accounts)
+            _fill_active_stake(store, g, instant_stake, accounts, pstate.ps_stake_pools)
             total, n, ok = _total_active_stake(store, g)
             if not ok:
                 _repair_overflows(store, g, instant_stake, accounts)
@@ -895,10 +1016,11 @@ def _materialize_snap_shot(
 ) -> SnapShot:
     """An in-memory snapshot's rows written into a new ``stake`` group."""
     with store.building("stake", STAKE_DDL) as g:
-        _insert(
+        _insert_pooled(
             store,
-            f"INSERT OR REPLACE INTO {g.tables['active']} VALUES (?, ?, ?)",
-            ((cred_key(c), *_swd_row(s)) for c, s in active.items()),
+            ACTIVE,
+            ACTIVE.insert_sql(g.tables["active"], "INSERT OR REPLACE"),
+            sorted((cred_key(c), *_swd_row(s)) for c, s in active.items()),
         )
         total, n, _ok = _total_active_stake(store, g)
         store.set_group_totals(g.gid, total, n)
@@ -961,10 +1083,10 @@ def dec_snap_shot_into_store(d: VersionedDecoder, ix: Interns) -> SnapShot:
     if n == 2:
         with _joined(store, d), store.building("stake", STAKE_DDL) as g:
             name = g.tables["active"]
-            sql = f"INSERT OR REPLACE INTO {name} VALUES (?, ?, ?)"
+            sql = ACTIVE.insert_sql(name, "INSERT OR REPLACE")
 
             def sink(it: Iterator[tuple[bytes, StakeWithDelegation]]) -> int:
-                _insert(store, sql, ((kb, *_swd_row(s)) for kb, s in it))
+                _insert_pooled(store, ACTIVE, sql, ((kb, *_swd_row(s)) for kb, s in it))
                 return int(store._db.execute(f"SELECT count(*) FROM {name}").fetchone()[0])
 
             size = decode_vmap_into(
@@ -1067,30 +1189,37 @@ class DRepPulserInputs:
 def _copy_map(
     store: StateStore, g: FrozenGroup, spec: GroupTable, table: MapTable, m: Mapping[Any, Any]
 ) -> tuple[int, set[bytes]]:
-    """Copy version ``m`` of a store map (anchor rows by SQL, its diff from memory).
+    """Copy version ``m`` of a store map: its anchor rows by one ``INSERT ... SELECT`` of
+    the columns ``spec`` keeps, then its diff from memory, in key order.
 
     Returns the row count and the keys the diff changed (their values came from memory).
+    A table with a pool column first gives the diff's pools their ``pool_ids`` (the
+    registered pools have theirs from the boundary's mark).
     """
     name = g.tables[spec.suffix]
     db = store._db
-    cols = spec.names()
+    sql = spec.insert_sql(name)
     if not _store_map(m, table, store):
-        _insert(
-            store,
-            f"INSERT INTO {name} VALUES (?{', ?' * len(spec.columns)})",
-            ((spec.key_blob(k), *spec.to_row(v)) for k, v in m.items()),
-        )
-        return len(m), set()
+        rows = sorted((spec.key_blob(k), *spec.to_row(v)) for k, v in m.items())
+        if spec.pool is not None:
+            store.assign_pool_ids(sorted({r[spec.pool + 1] for r in rows} - {None}))
+        _insert(store, sql, rows)
+        return len(rows), set()
     lin = m.node.lineage  # type: ignore[attr-defined]
     cum = lin.cumulative(m.node)  # type: ignore[attr-defined]
+    over = [(kb, *spec.to_row(v)) for kb, v in sorted(cum.items()) if v is not DELETED]
+    if spec.pool is not None:
+        store.assign_pool_ids(sorted({r[spec.pool + 1] for r in over} - {None}))
+    n = 0
     if not lin.fresh:
-        excl = f" WHERE key NOT IN (SELECT key FROM {_dirty_table(db, cum)})" if cum else ""
-        db.execute(f"INSERT INTO {name} SELECT key, {cols} FROM {table.name}{excl}")
-    db.executemany(
-        f"INSERT INTO {name} VALUES (?{', ?' * len(spec.columns)})",
-        ((kb, *spec.to_row(v)) for kb, v in cum.items() if v is not DELETED),
-    )
-    return int(db.execute(f"SELECT count(*) FROM {name}").fetchone()[0]), set(cum)
+        excl = f" WHERE t.key NOT IN (SELECT key FROM {_dirty_table(db, cum)})" if cum else ""
+        n = db.execute(
+            f"INSERT INTO {name} SELECT t.key, {spec.copy} FROM {table.name} t"
+            f"{spec.copy_join()}{excl}"
+        ).rowcount
+    if over:
+        n += db.executemany(sql, over).rowcount
+    return n, set(cum)
 
 
 def freeze_drep_pulser_inputs(
@@ -1120,12 +1249,12 @@ def freeze_drep_pulser_inputs(
             db.execute(f"INSERT INTO {dl} SELECT owner, member FROM {DREP_DELEGATORS.name}{excl}")
             changed = [k for k in sorted(dirty) if (v := dreps.get(key_cred(k))) is not None]
         else:
-            changed = [cred_key(k) for k in dreps]
+            changed = sorted(cred_key(k) for k in dreps)
         for kb in changed:
             v = dreps[key_cred(kb)]
             db.executemany(
                 f"INSERT OR IGNORE INTO {dl} VALUES (?, ?)",
-                ((kb, cred_key(c)) for c in v.drep_delegs),
+                sorted((kb, cred_key(c)) for c in v.drep_delegs),
             )
     return DRepPulserInputs(
         FrozenMap(g, P_ACCOUNTS, na), FrozenMap(g, P_INSTANT_STAKE, ni), FrozenMap(g, P_DREPS, nd)

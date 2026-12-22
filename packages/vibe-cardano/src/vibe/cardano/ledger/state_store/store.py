@@ -40,12 +40,18 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   the writer). A scan of the DReps checks, row by row, that the delegator rows its
   ``DRepState`` views will read were not rewritten since the scan began; if they were,
   it raises ``StaleVersionError`` instead of yielding a newer version's set.
-  ``scan`` is store-internal: its read transaction is bounded by one computation (an
-  epoch boundary's pass, a snapshot write). No local-state-query caller uses it today
-  (the LSQ server encodes a whole answer before sending it, ``local_statequery.py``
-  ``encode_result``), so it is exempt from #209's rule that no read transaction outlives
-  one call. VNODE-597 (pinned, paged reads for the account maps and sets) supersedes
-  this exemption.
+  ``scan`` holds ONE read transaction for the whole scan, until it is exhausted or
+  dropped. That is not exempt from #209's rule that no read transaction outlives one
+  call: every full iteration of a map or set view goes through it (``views``:
+  ``ordered_items``, ``ordered`` and the iterators built on them), and so does the
+  ledger CBOR encoder (``Enc.map_`` and the set encoder, ``core/_encoder.py``, stream a
+  ``StateMap``/``StateSet`` in ``Ord`` through those methods). VNODE-597 (pinned, paged
+  reads: one short read transaction per batch, with pre-images) converts them. The
+  frozen groups' streams (``snapshots._scan``) also hold one transaction per stream;
+  their tables never change, so they can page by key. Only two readers keep one
+  transaction by design, each bounded by one epoch-boundary computation: the
+  active-stake pass (``ledger._active_stake``) and the SNAP aggregation's parallel
+  readers (``snapshots._read_parallel``).
 
 * **Frozen table groups (M7.4.4c).** A stake snapshot (mark/set/go) or a DRep pulser
   input is immutable once built, so it is not a diff over the anchor: it is a *group* of
@@ -101,6 +107,7 @@ from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.state_store.changelog import DELETED, Lineage, Node, StaleVersionError
 from vibe.cardano.ledger.state_store.rows import MAP_TABLES, SET_TABLES, MapTable, SetTable
 from vibe.cardano.ledger.state_store.views import SqliteStateMap, SqliteStateSet
@@ -109,7 +116,9 @@ from vibe.cardano.storage.fs.api import FsError, FsErrorPath, FsErrorType, FsPat
 __all__ = ["FILE_NAME", "LOAD_CHUNK_ROWS", "SCHEMA_VERSION", "ReaderLease", "StateStore"]
 
 FILE_NAME = "ledger-state-maps.sqlite"
-SCHEMA_VERSION = 2  # 2: frozen table groups (stake snapshots, DRep pulser inputs; M7.4.4c)
+# 2: frozen table groups (stake snapshots, DRep pulser inputs; M7.4.4c); 3: the ``pool_ids``
+# dictionary, whose ids the groups' pool columns hold
+SCHEMA_VERSION = 3
 STAGING_SUFFIX = ".loading"  # a fresh load's file, renamed over the store when complete
 REAP_ROWS = 250_000  # rows of retired group tables a flush deletes (``StateStore._reap``)
 LOAD_CHUNK_ROWS = 100_000  # rows per commit of a fresh load (bounds SQLite's dirty pages)
@@ -165,6 +174,11 @@ def _init_schema(db: sqlite3.Connection, path: Path) -> None:
         " tables TEXT NOT NULL, total TEXT, size INTEGER)"  # a stake group's sum and row count
     )
     db.execute("CREATE TABLE IF NOT EXISTS dead_tables (name TEXT PRIMARY KEY) WITHOUT ROWID")
+    # pool key hash -> a small id for the frozen groups' pool columns; append-only, never
+    # renumbered, so every group can always resolve the ids it holds
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS pool_ids (id INTEGER PRIMARY KEY, pool BLOB NOT NULL UNIQUE)"
+    )
     for t in (*MAP_TABLES, *SET_TABLES):
         db.execute(t.ddl())
     r = db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
@@ -247,8 +261,12 @@ def _drop_cached(path: Path) -> None:
 class StateStore:
     """The SQLite anchor of the large ledger-state maps, plus the bookkeeping of their versions."""
 
-    def __init__(self, path: Path | str) -> None:
+    def __init__(self, path: Path | str, *, release_bulk_pages: bool = True) -> None:
         self._path = Path(path)
+        # store-internal: drop the file's cached pages after a bulk build (the boundary's
+        # release, ``_release_bulk_pages``); off, the WAL is still checkpointed and
+        # truncated. On by default; the off case exists to measure the drop against.
+        self._drop_bulk_pages = release_bulk_pages
         self._staging_path = Path(f"{self._path}{STAGING_SUFFIX}")
         _remove_db_files(self._staging_path)  # a fresh load a crash interrupted
         self._db = _connect(self._path, _PAGE_CACHE_KIB)
@@ -283,6 +301,11 @@ class StateStore:
         self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
             weakref.WeakValueDictionary()
         )
+        # ``pool_ids`` read back (id -> the pool's ``KeyHash``, one object per pool), for
+        # the file generation in ``_pool_names_gen``; cleared by every rollback, so an id
+        # a rolled-back transaction assigned is never read back as that pool
+        self._pool_names: dict[int, Any] = {}
+        self._pool_names_gen = -1
         with self._lock:
             _init_schema(self._db, self._path)
             # groups no version can refer to any more: built after the anchor by versions
@@ -296,11 +319,11 @@ class StateStore:
             self._db.execute("COMMIT")
 
     @classmethod
-    def open(cls, state_dir: Path | str) -> StateStore:
+    def open(cls, state_dir: Path | str, *, release_bulk_pages: bool = True) -> StateStore:
         """The store of a state directory (created if missing)."""
         d = Path(state_dir)
         d.mkdir(parents=True, exist_ok=True)
-        return cls(d / FILE_NAME)
+        return cls(d / FILE_NAME, release_bulk_pages=release_bulk_pages)
 
     @property
     def path(self) -> Path:
@@ -459,13 +482,17 @@ class StateStore:
         The diffs and the read snapshot are taken together under the lock, so a flush
         committed while the scan runs does not change what it yields.
 
-        Store-internal. The scan holds one read transaction on its own connection until
-        it is exhausted or dropped, and that transaction is bounded by one computation
-        (an epoch boundary's pass over a map, a snapshot write). No local-state-query
-        caller uses it today: the LSQ server encodes a whole answer before sending it
-        (``local_statequery.py`` ``encode_result``). It is therefore exempt from #209's
-        rule that no read transaction outlives one call. VNODE-597 (pinned, paged reads
-        for the account maps and sets) supersedes this exemption.
+        Store-internal. Today one scan holds one read transaction on its own connection
+        until it is exhausted or dropped. It is NOT exempt from #209's rule that no read
+        transaction outlives one call: every full iteration of a ``SqliteStateMap`` or
+        ``SqliteStateSet`` comes here (``views``: ``ordered_items``, ``ordered``, and
+        ``__iter__``/``keys``/``items``/``values`` on top of them), including the ledger
+        CBOR encoder's (``Enc.map_`` and the set encoder in ``core/_encoder.py`` stream a
+        store view through ``ordered_items``/``ordered``). VNODE-597 (pinned, paged reads:
+        one short read transaction per batch, with pre-images) converts this method.
+        Only the epoch-boundary active-stake pass (``ledger._active_stake``, which has its
+        own reader) and SNAP's bounded aggregation readers (``snapshots._read_parallel``)
+        keep one transaction by design.
         """
         lin = n.lineage
         table = lin.table
@@ -608,6 +635,7 @@ class StateStore:
             yield
         except BaseException:
             self._db.execute("ROLLBACK")
+            self._pool_names.clear()
             self._invalidate()
             raise
         else:
@@ -636,6 +664,7 @@ class StateStore:
             sdb.execute("COMMIT")
         except BaseException:
             self._db, self._file_gen = live, live_gen
+            self._pool_names.clear()
             sdb.close()
             _remove_db_files(stage)
             self._invalidate()
@@ -816,6 +845,7 @@ class StateStore:
             except BaseException:
                 self._db.execute("ROLLBACK")
                 self._owners.clear()
+                self._pool_names.clear()
                 raise
             # the commit is durable: move the anchors before any housekeeping can raise,
             # or a version older than the new anchor would read its rows through stale
@@ -1044,6 +1074,7 @@ class StateStore:
             except BaseException:
                 if own:
                     self._db.execute("ROLLBACK")
+                    self._pool_names.clear()
                 raise
             self._groups[(self._file_gen, gid)] = g
             if own and release:
@@ -1070,7 +1101,8 @@ class StateStore:
             self._release_pending = True
             return
         done = self._checkpoint_nowait()
-        _drop_cached(self._path)
+        if self._drop_bulk_pages:
+            _drop_cached(self._path)
         self._release_retry = not done
         if done:
             self._checkpoint_retry = False
@@ -1117,6 +1149,34 @@ class StateStore:
         if r is None or r[0] is None:
             raise KeyError(f"frozen group {gid} has no recorded totals")
         return int(r[0]), int(r[1])
+
+    # -- the pool-id dictionary of the frozen groups' pool columns -----------------------
+
+    def assign_pool_ids(self, pools: Iterable[bytes]) -> None:
+        """Give each pool of ``pools`` (28-byte key hashes) an id in ``pool_ids``, if it has none.
+
+        Inside the caller's write transaction (a group's build or a load): the ids commit
+        with the rows that use them, and a rollback discards both. A group's pool column
+        holds ``coalesce(id, hash)``: a pool the dictionary lacks keeps its hash, so the
+        column is always exact (``pool_name``).
+        """
+        self._db.executemany(
+            "INSERT OR IGNORE INTO pool_ids (pool) VALUES (?)", ((bytes(p),) for p in pools)
+        )
+
+    def pool_name(self, v: int | bytes) -> Any:
+        """The pool ``KeyHash`` a group's pool column holds (an id, or the hash itself)."""
+        if not isinstance(v, int):
+            return KeyHash(v)
+        names = self._pool_names
+        if self._pool_names_gen != self._file_gen or v not in names:
+            with self._lock:
+                self._check_open()
+                rows = self._db.execute("SELECT id, pool FROM pool_ids").fetchall()
+                old = names if self._pool_names_gen == self._file_gen else {}
+                names = {i: old.get(i) or KeyHash(p) for i, p in rows}
+                self._pool_names, self._pool_names_gen = names, self._file_gen
+        return names[v]
 
     def check_group(self, gen: int) -> None:
         """Raise ``StaleVersionError`` unless a group of file generation ``gen`` is readable."""
