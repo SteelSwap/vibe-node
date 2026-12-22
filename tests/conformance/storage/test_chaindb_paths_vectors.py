@@ -2,8 +2,8 @@
 
 Plan module 0.10b exports Haskell's own storage-test models as JSONL
 (``vibe.tools.oracle.storage_traces``; ``infra/ledger-oracle/README.md``,
-"Storage-model traces"): ``is_reachable``, ``compute_path`` and
-``maximal_candidates`` under ``tests/conformance/vectors/storage/chaindb-paths/``.
+"Storage-model traces"): ``is_reachable``, ``is_reachable_extra``,
+``compute_path`` and ``maximal_candidates`` under ``tests/conformance/vectors/storage/chaindb-paths/``.
 
 These tests need no Docker and run in the default selection. They check only
 that the files are what their meta says (counts, seeds, hashes, coverage,
@@ -38,6 +38,7 @@ from vibe.tools.oracle.storage_traces import (
     is_pinned,
     load,
     meta_for,
+    predecessor_walk,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -275,6 +276,40 @@ def test_is_reachable_cases() -> None:
                 assert hdrs[-1]["hash"] == c["fork_tip"]["hash"], "P is the suffix's last point"
 
 
+def test_is_reachable_extra_cases() -> None:
+    """The isReachable inputs Haskell's own Arbitrary never makes (blocks missing, deep forks)."""
+    spec = _spec("is_reachable_extra")
+    cases = load(_files(spec)[0])
+    for i, c in enumerate(cases):
+        _keys(c, {"seed", "size", "current_chain", "fork_tip", "block_info", "is_reachable"})
+        _seed_size(spec, i, c)
+        _fragment(c["current_chain"])
+        _real_point(c["fork_tip"])
+        infos = _block_info(c["block_info"])
+        _chain_diff(c["is_reachable"])
+        walk = predecessor_walk(infos, c["fork_tip"]["hash"])
+        if walk is None:
+            # Paths.hs:420-422: P not in the VolatileDB is unreachable.
+            assert c["is_reachable"] is None, i
+            continue
+        blocks, stop = walk
+        chain = c["current_chain"]
+        on_chain = {h["hash"] for h in chain["headers"]}
+        if chain["anchor"] != "genesis":
+            on_chain.add(chain["anchor"]["hash"])
+        if not on_chain & ({b["hash"] for b in blocks} | {stop}) and not (
+            stop == "genesis" and chain["anchor"] == "genesis"
+        ):
+            # A ChainDiff is anchored at a block of the chain (or its anchor):
+            # without one on P's predecessor walk there is none.
+            assert c["is_reachable"] is None, i
+        d = c["is_reachable"]
+        if d is not None:
+            assert d["rollback"] <= len(chain["headers"]), i
+            if d["suffix"]["headers"]:
+                assert d["suffix"]["headers"][-1]["hash"] == c["fork_tip"]["hash"], i
+
+
 def test_compute_path_cases() -> None:
     spec = _spec("compute_path")
     cases = load(_files(spec)[0])
@@ -357,6 +392,25 @@ def test_corner_cases_are_covered() -> None:
     ):
         assert r[key] > 0, key
     assert r["max_rollback"] >= 50 and r["max_current_chain"] >= 90
+    x = cov["is_reachable_extra"]
+    # The isReachable branches (Paths.hs:445-482) Haskell's own Arbitrary
+    # never reaches: P not stored; the walk stops at the missing anchor or
+    # chain block (StoppedAt, both outcomes); it passes below the anchor (a
+    # fork deeper than the fragment); it reaches genesis, the chain does not.
+    for key in (
+        "reachable",
+        "unreachable",
+        "fork_tip_not_stored",
+        "stops_at_anchor",
+        "stops_at_anchor_reachable",
+        "stops_at_chain_header",
+        "stops_at_chain_header_reachable",
+        "stops_below_chain_unreachable",
+        "passes_below_anchor_unreachable",
+        "reaches_genesis_anchor_not_genesis_unreachable",
+        "reaches_genesis_anchor_block_zero_unreachable",
+    ):
+        assert x[key] > 0, key
     p = cov["compute_path"]
     assert set(p["result"]) == {
         "Nothing",
@@ -367,6 +421,18 @@ def test_corner_cases_are_covered() -> None:
     assert set(p["from"]) == {"inclusive", "exclusive_origin", "exclusive_block"}
     assert p["empty_point_list"] > 0
     m = cov["maximal_candidates"]
-    for key in ("b_origin", "size_limit_zero", "no_candidates", "one_candidate"):
+    # Impl/Paths.hs:85-99: the size limit trims after the walk, so trimmed
+    # candidates can repeat (Haskell keeps the duplicates), and the order is
+    # the depth-first walk over ascending successor sets, not by length.
+    for key in (
+        "b_origin",
+        "size_limit_zero",
+        "size_limit_trims",
+        "duplicate_candidates",
+        "equal_length_candidates",
+        "not_sorted_by_length",
+        "no_candidates",
+        "one_candidate",
+    ):
         assert m[key] > 0, key
     assert m["several_candidates"] > 0 and m["max_candidates"] >= 3

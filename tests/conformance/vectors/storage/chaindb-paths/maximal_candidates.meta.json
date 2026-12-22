@@ -3,12 +3,16 @@
   "coverage": {
     "b_origin": 29,
     "cases": 200,
+    "duplicate_candidates": 4,
+    "equal_length_candidates": 8,
     "max_candidate_length": 105,
     "max_candidates": 4,
     "no_candidates": 51,
+    "not_sorted_by_length": 8,
     "one_candidate": 124,
     "several_candidates": 25,
     "size_limit_set": 38,
+    "size_limit_trims": 21,
     "size_limit_zero": 4
   },
   "exporter": {
@@ -23,7 +27,7 @@
     "dockerfile": "infra/ledger-oracle/Dockerfile (--target storage-traces)",
     "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
     "image": "vibe-node/storage-traces:11.2.4",
-    "image_id": "sha256:8d18aea6e4e075ad68c754b426e4ef31554d96cd2626e701297144f74ee78a56",
+    "image_id": "sha256:452a1fbc6f121832e19889b4fdeccbb45d37731aa3185edd078de0c6ebb49e3b",
     "packages": {
       "QuickCheck": "2.18.0.0",
       "aeson": "2.2.5.1",

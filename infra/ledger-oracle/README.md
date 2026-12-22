@@ -395,7 +395,8 @@ Design:
   tests, fixed replay seed) through the module's tasty tree. Nothing in this
   repository re-implements `isReachable`, `computePath` or
   `maximalCandidates`. `app/Main.hs` only picks the inputs of the two
-  functions that have no Haskell generator and writes JSON.
+  functions that have no Haskell generator, adds the `isReachable` inputs
+  that Haskell's own generator never makes (below), and writes JSON.
 
 ```bash
 # from the repository root; reuses the oracle's toolchain/deps layers (a few minutes warm)
@@ -414,7 +415,7 @@ with `--no-cache-filter storage-traces-build,storage-traces` gave the same ID.
 
 | Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
 |------|-----------------------------------------------|------------------------------------------|
-| arm64 | `sha256:8d18aea6e4e075ad68c754b426e4ef31554d96cd2626e701297144f74ee78a56` | `sha256:d6bf5e137cc21eacde25f63bc6adac71a075732d34217b7baa8addfb4e88c1a8` |
+| arm64 | `sha256:452a1fbc6f121832e19889b4fdeccbb45d37731aa3185edd078de0c6ebb49e3b` | `sha256:8a46510d2fc62e89933d6482f8717dc4319a187771594e2a9987b3f0ab6e8d2d` |
 
 `vibe.tools.oracle.storage_traces.PINNED_IMAGES` holds the same values. The
 generator runs the image by its checked ID, with `--network none`, and
@@ -432,6 +433,7 @@ The vectors, in `tests/conformance/vectors/storage/chaindb-paths/`:
 | File | Cases | Seeds | What Haskell computed |
 |---|---|---|---|
 | `is_reachable.jsonl` | 300 | 545000000 + i | `ReachableSetup` exactly as its `Arbitrary` instance makes it (current chain, fork tip, the `LookupBlockInfo` map, the expected `ChainDiff`), and `isReachable`'s answer; `prop_isReachable` holds on all 300 |
+| `is_reachable_extra.jsonl` | 150 | 545050000 + i | `isReachable` on what `ReachableSetup` never makes, built from Haskell's generators: blocks missing from the `LookupBlockInfo` map (P itself in some cases), a connected fork without its intersection block, and forks of a chain from genesis that branch off below the current chain's anchor or start at genesis themselves. Haskell's generator stores every block and never forks below the anchor, so without this file four branches of `isReachable` (Impl/Paths.hs:445-482: `StoppedAt` matching the anchor or a chain block, a walk older than the anchor, `StoppedAtGenesis` with a chain not anchored at genesis) would have no case |
 | `compute_path.jsonl` | 300 | 545100000 + i | a block-info map (a `ReachableSetup`'s, or a chain from genesis with a fork, from `genChainHelper` / `generateFork`; a quarter of the blocks removed in a third of the cases), `StreamFrom` / `StreamTo`, and `computePath`'s `Maybe Path` |
 | `maximal_candidates.jsonl` | 200 | 545200000 + i | a chain and 0–4 forks (`generateChain`, `generateFork`; some blocks removed in a quarter of the cases), the successor index, `B`, an optional size limit, and `maximalCandidates`' list in Haskell's order |
 
@@ -440,8 +442,9 @@ the freeze file, the ouroboros-consensus commit, the module hashes, the
 seeds, the case count, the file's SHA-256, a coverage summary and the JSON
 form. The coverage summary counts reachable and unreachable cases, chains
 and forks anchored at genesis, full rollbacks, forks shorter than the
-rollback, EBB fork tips, every `Path` constructor, size limit 0 and several
-candidates. The JSON form, lossless for the storage `TestBlock`:
+rollback, EBB fork tips, the extra `isReachable` situations above, every
+`Path` constructor, size limit 0, trimmed and duplicate candidates, and
+candidates not in length order. The JSON form, lossless for the storage `TestBlock`:
 
 - **hash**: the `TestHeaderHash` `Int` that hashable computes for the
   header, as a JSON integer. Its `Ord` is signed `Int` order, which fixes

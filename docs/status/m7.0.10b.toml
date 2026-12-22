@@ -26,7 +26,7 @@ label = "raw N2C client"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/scripts/n2c_submit.py"
 
 [[evidence]]
-label = "Haskell storage-model traces, pass 1: ChainDB Paths (isReachable 300, computePath 300, maximalCandidates 200 cases) from ouroboros-consensus 5.5.0.0's own storage-test generators, pinned storage-traces image"
+label = "Haskell storage-model traces, pass 1: ChainDB Paths (isReachable 300 + 150 extra, computePath 300, maximalCandidates 200 cases) from ouroboros-consensus 5.5.0.0's own storage-test generators, pinned storage-traces image"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/storage/chaindb-paths"
 
 [[evidence]]

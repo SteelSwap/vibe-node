@@ -24,7 +24,8 @@
 --   @Test.Ouroboros.Storage.TestBlock@.
 --
 -- This file only picks the inputs of computePath and maximalCandidates
--- (Haskell has no generator for them) and writes JSON. Every case is
+-- (Haskell has no generator for them), the extra isReachable inputs Haskell's
+-- own generator never makes, and writes JSON. Every case is
 -- @unGen gen (mkQCGen seed) size@, so a (seed, size) pair gives the same
 -- case on every run.
 module Main (main) where
@@ -47,6 +48,7 @@ import Ouroboros.Consensus.Block
   , IsEBB (..)
   , Point
   , RealPoint (..)
+  , headerRealPoint
   , pattern BlockPoint
   , pattern GenesisPoint
   )
@@ -297,6 +299,71 @@ isReachableCase seed size =
     unGen arbitrary (mkQCGen seed) size
   result = isReachable (flip Map.lookup blockInfo) currentChain forkTip
 
+-- | (a') isReachable on the inputs Haskell's own 'ReachableSetup' never
+-- makes, so that every branch of 'isReachable' (Impl/Paths.hs:445-482) has
+-- cases: the generator always stores the whole fork and current chain, and
+-- its forks never branch off below the chain's anchor. A third each:
+--
+-- * a 'ReachableSetup' with some blocks missing from the VolatileDB (P
+--   itself in some cases), P sometimes another stored block;
+-- * a connected 'ReachableSetup' without its intersection block, so the
+--   reverse path stops ('StoppedAt') at the anchor or at a chain block;
+-- * a chain from genesis ('genChainHelper'), the current chain its newest
+--   part (as 'generateChain' cuts it; in a quarter of the cases all but the
+--   first block, so the anchor has block number 0), and a fork of the whole
+--   chain ('generateFork'), which can branch off below the anchor, or, in a
+--   quarter of the cases, a fork of the empty chain (a chain of its own from
+--   genesis); every block stored, some removed in a quarter of the cases.
+genReachableExtra ::
+  Gen (AnchoredFragment (Header TestBlock), RealPoint TestBlock, BlockInfoMap)
+genReachableExtra = frequency [(1, gcSetup), (1, dropIntersection), (1, deepFork)]
+ where
+  gcSetup = do
+    ReachableSetup{currentChain, forkTip, blockInfo} <- arbitrary
+    infos <- dropSome 3 blockInfo
+    tip <-
+      frequency
+        [(4, pure forkTip), (1, elementsOr (pure forkTip) (map biRealPoint (Map.elems blockInfo)))]
+    pure (currentChain, tip, infos)
+
+  dropIntersection = do
+    (s, intersection) <-
+      (arbitrary :: Gen (ReachableSetup TestBlock))
+        `suchThatMap` \s -> (\(ChainDiff _ suffix) -> (s, AF.anchor suffix)) <$> fork s
+    let ReachableSetup{currentChain, forkTip, blockInfo} = s
+        infos = case intersection of
+          AF.AnchorGenesis -> blockInfo
+          AF.Anchor _ h _ -> Map.delete h blockInfo
+    pure (currentChain, forkTip, infos)
+
+  deepFork = sized $ \size -> do
+    full <- genChainHelper (pure currentChainBody) size Origin
+    takeNewestN <- frequency [(3, choose (0, size)), (1, pure (max 0 (size - 1)))]
+    (_, forkHdrs) <-
+      frequency
+        [(3, generateFork (full, Nothing)), (1, generateFork (AF.Empty AF.AnchorGenesis, Nothing))]
+    let chain = AF.anchorNewest (fromIntegral takeNewestN) full
+        infos0 = headersToBlockInfo (AF.toOldestFirst full) <> headersToBlockInfo forkHdrs
+        stored = map biRealPoint (Map.elems infos0)
+    infos <- frequency [(3, pure infos0), (1, dropSome 4 infos0)]
+    tip <- case reverse forkHdrs of
+      newest : _ ->
+        frequency [(4, pure (headerRealPoint newest)), (1, elementsOr (pure (headerRealPoint newest)) stored)]
+      [] -> elementsOr (RealPoint (SlotNo 0) <$> freshHash infos0) stored
+    pure (chain, tip, infos)
+
+isReachableExtraCase :: Int -> Int -> A.Value
+isReachableExtraCase seed size =
+  A.object $
+    caseHead seed size
+      <> [ "current_chain" .= fragmentJ chain
+         , "fork_tip" .= realPointJ tip
+         , "block_info" .= blockInfoMapJ infos
+         , "is_reachable" .= chainDiffJ (isReachable (flip Map.lookup infos) chain tip)
+         ]
+ where
+  (chain, tip, infos) = unGen genReachableExtra (mkQCGen seed) size
+
 -- | (b) computePath over the block info of a 'ReachableSetup' (Haskell's
 -- generator) or, in a quarter of the cases, of a chain from genesis and a
 -- fork of it; some blocks removed in a third of the cases; bounds drawn
@@ -402,7 +469,7 @@ usage = do
     unlines
       [ "usage: storage-traces --version"
       , "       storage-traces version --json"
-      , "       storage-traces paths (is-reachable|compute-path|maximal-candidates) SEED COUNT SIZES"
+      , "       storage-traces paths (is-reachable|is-reachable-extra|compute-path|maximal-candidates) SEED COUNT SIZES"
       , "       storage-traces tasty [TASTY-ARGS]   -- Haskell's own Paths test tree"
       ]
   exitWith (ExitFailure 64)
@@ -424,6 +491,7 @@ main = do
     ["paths", kind, s, c, z] -> do
       mk <- case kind of
         "is-reachable" -> pure isReachableCase
+        "is-reachable-extra" -> pure isReachableExtraCase
         "compute-path" -> pure computePathCase
         "maximal-candidates" -> pure maximalCandidatesCase
         _ -> usage

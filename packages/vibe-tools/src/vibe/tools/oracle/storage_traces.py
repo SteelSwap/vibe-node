@@ -8,13 +8,17 @@ answer, not against Python ports of them. The ``storage-traces`` image
 ``Test.Ouroboros.Storage.ChainDB.Paths`` (storage-test) against
 ``unstable-consensus-testlib`` and the library's
 ``Ouroboros.Consensus.Storage.ChainDB.Impl.Paths``, and prints one JSON case
-per line. This module runs it with fixed seeds, writes the three files under
+per line. This module runs it with fixed seeds, writes the four files under
 ``tests/conformance/vectors/storage/chaindb-paths/`` with a ``.meta.json``
 each, and summarises their coverage.
 
 * ``is_reachable``: ``ReachableSetup`` exactly as Haskell's ``Arbitrary``
   instance makes it (Paths.hs test, ``instance Arbitrary (ReachableSetup
   TestBlock)``), the ``fork`` it expects and what ``isReachable`` returns;
+* ``is_reachable_extra``: ``isReachable`` on the inputs that generator never
+  makes (blocks missing from the VolatileDB, forks below the chain's anchor
+  or from genesis), built from Haskell's generators, so that every branch of
+  ``isReachable`` has cases;
 * ``compute_path``: a VolatileDB block-info map (a ``ReachableSetup``'s, or a
   chain from genesis and a fork of it; some blocks removed in a third of the
   cases), ``StreamFrom`` /
@@ -59,6 +63,7 @@ __all__ = [
     "coverage",
     "is_pinned",
     "meta_for",
+    "predecessor_walk",
 ]
 
 REPO = Path(__file__).resolve().parents[6]
@@ -69,8 +74,8 @@ ALLOW_UNPINNED_ENV = "VIBE_STORAGE_TRACES_ALLOW_UNPINNED"
 PINNED_IMAGES: tuple[ImagePin, ...] = (
     ImagePin(
         arch="arm64",
-        manifest_digest="sha256:8d18aea6e4e075ad68c754b426e4ef31554d96cd2626e701297144f74ee78a56",
-        config_digest="sha256:d6bf5e137cc21eacde25f63bc6adac71a075732d34217b7baa8addfb4e88c1a8",
+        manifest_digest="sha256:452a1fbc6f121832e19889b4fdeccbb45d37731aa3185edd078de0c6ebb49e3b",
+        config_digest="sha256:8a46510d2fc62e89933d6482f8717dc4319a187771594e2a9987b3f0ab6e8d2d",
     ),
 )
 """Reproducible builds of ``infra/ledger-oracle --target storage-traces``.
@@ -119,6 +124,24 @@ SPECS: tuple[Spec, ...] = (
         generator=(
             f"instance Arbitrary (ReachableSetup TestBlock) ({PATHS_TEST}:258-290); "
             f"the property is prop_isReachable ({PATHS_TEST}:42-46)"
+        ),
+    ),
+    Spec(
+        name="is_reachable_extra",
+        kind="is-reachable-extra",
+        seed0=545_050_000,
+        count=150,
+        sizes=100,
+        function=f"isReachable ({PATHS_LIB}:393-482)",
+        generator=(
+            "storage-traces genReachableExtra (infra/ledger-oracle/storage-traces/app/Main.hs), "
+            "the isReachable inputs Haskell's ReachableSetup Arbitrary never makes, a third each: "
+            f"a ReachableSetup ({PATHS_TEST}:258-290) with a third of its blocks removed and P "
+            "sometimes another stored block; a connected ReachableSetup without its intersection "
+            f"block; a chain from genesis (genChainHelper, {PATHS_TEST}:108-149), its newest part "
+            "as the current chain (all but the first block in a quarter of the cases) and a "
+            "generateFork of the whole chain (of the empty chain in a quarter of the cases), a "
+            "quarter of the blocks removed in a quarter of the cases"
         ),
     ),
     Spec(
@@ -201,6 +224,14 @@ FIELDS = {
         "expected": "chain_diff: the setup's fork, what prop_isReachable expects",
         "is_reachable": "chain_diff: isReachable (flip Map.lookup blockInfo) currentChain forkTip",
         "property_holds": "bool: is_reachable == expected (prop_isReachable)",
+    },
+    "is_reachable_extra": {
+        "seed": "int",
+        "size": "int",
+        "current_chain": "fragment",
+        "fork_tip": "real_point",
+        "block_info": "[block_info]: the LookupBlockInfo map",
+        "is_reachable": "chain_diff: isReachable (flip Map.lookup blockInfo) currentChain forkTip",
     },
     "compute_path": {
         "seed": "int",
@@ -291,6 +322,82 @@ def _cov_is_reachable(cases: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def predecessor_walk(
+    infos: dict[int, dict[str, Any]], tip: int
+) -> tuple[list[dict[str, Any]], Any] | None:
+    """The stored blocks from ``tip`` back through ``prev``, newest first, and where it stops.
+
+    The stop is ``"genesis"`` or the hash of the first predecessor not in
+    ``infos``: the shape of ``computeReversePath`` (Impl/Paths.hs:311-345),
+    without its block-number prediction. ``None`` when ``tip`` is not stored.
+    Only used to classify cases; nothing here computes ``isReachable``.
+    """
+    if tip not in infos:
+        return None
+    blocks = [infos[tip]]
+    while (prev := blocks[-1]["prev"]) != "genesis" and prev in infos:
+        blocks.append(infos[prev])
+    return blocks, prev
+
+
+def _cov_is_reachable_extra(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    cov = Counter(
+        {
+            k: 0
+            for k in (
+                "fork_tip_not_stored",
+                "stops_at_anchor",
+                "stops_at_anchor_reachable",
+                "stops_at_chain_header",
+                "stops_at_chain_header_reachable",
+                "stops_below_chain_unreachable",
+                "passes_below_anchor_unreachable",
+                "reaches_genesis_anchor_not_genesis_unreachable",
+                "reaches_genesis_anchor_block_zero_unreachable",
+            )
+        }
+    )
+    for c in cases:
+        reach = c["is_reachable"] is not None
+        walk = predecessor_walk({b["hash"]: b for b in c["block_info"]}, c["fork_tip"]["hash"])
+        if walk is None:
+            cov["fork_tip_not_stored"] += 1
+            continue
+        blocks, stop = walk
+        chain = c["current_chain"]
+        anchor = chain["anchor"]
+        headers = {h["hash"] for h in chain["headers"]}
+        walked = {b["hash"] for b in blocks}
+        if anchor != "genesis" and stop == anchor["hash"]:
+            cov["stops_at_anchor"] += 1
+            cov["stops_at_anchor_reachable"] += reach
+        elif stop in headers:
+            cov["stops_at_chain_header"] += 1
+            cov["stops_at_chain_header_reachable"] += reach
+        elif stop != "genesis" and not reach:
+            cov["stops_below_chain_unreachable"] += 1
+        if (
+            anchor != "genesis"
+            and not reach
+            and not walked & (headers | {anchor["hash"]})
+            and any(b["block_no"] < anchor["block_no"] for b in blocks)
+        ):
+            cov["passes_below_anchor_unreachable"] += 1
+        if stop == "genesis" and anchor != "genesis" and not reach:
+            cov["reaches_genesis_anchor_not_genesis_unreachable"] += 1
+            # Impl/Paths.hs:463-469: the walk is never older than the anchor,
+            # so isReachable gets to StoppedAtGenesis with a chain that is not
+            # anchored at genesis.
+            cov["reaches_genesis_anchor_block_zero_unreachable"] += anchor["block_no"] == 0
+    reachable = sum(c["is_reachable"] is not None for c in cases)
+    return {
+        "cases": len(cases),
+        "reachable": reachable,
+        "unreachable": len(cases) - reachable,
+        **dict(sorted(cov.items())),
+    }
+
+
 def _cov_compute_path(cases: list[dict[str, Any]]) -> dict[str, Any]:
     tags = Counter("Nothing" if c["result"] is None else c["result"]["tag"] for c in cases)
 
@@ -310,6 +417,11 @@ def _cov_compute_path(cases: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _length_orders(result: list[list[int]]) -> tuple[list[int], list[int]]:
+    n = [len(x) for x in result]
+    return sorted(n), sorted(n, reverse=True)
+
+
 def _cov_maximal_candidates(cases: list[dict[str, Any]]) -> dict[str, Any]:
     n = [len(c["result"]) for c in cases]
     return {
@@ -317,6 +429,19 @@ def _cov_maximal_candidates(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "b_origin": sum(c["b"] == "origin" for c in cases),
         "size_limit_set": sum(c["size_limit"] is not None for c in cases),
         "size_limit_zero": sum(c["size_limit"] == 0 for c in cases),
+        "size_limit_trims": sum(
+            c["size_limit"] is not None and any(len(x) == c["size_limit"] for x in c["result"])
+            for c in cases
+        ),
+        "duplicate_candidates": sum(
+            len({tuple(x) for x in c["result"]}) < len(c["result"]) for c in cases
+        ),
+        "equal_length_candidates": sum(
+            len({len(x) for x in c["result"]}) < len(c["result"]) for c in cases
+        ),
+        "not_sorted_by_length": sum(
+            [len(x) for x in c["result"]] not in _length_orders(c["result"]) for c in cases
+        ),
         "no_candidates": sum(k == 0 for k in n),
         "one_candidate": sum(k == 1 for k in n),
         "several_candidates": sum(k > 1 for k in n),
@@ -327,6 +452,7 @@ def _cov_maximal_candidates(cases: list[dict[str, Any]]) -> dict[str, Any]:
 
 _COVERAGE = {
     "is_reachable": _cov_is_reachable,
+    "is_reachable_extra": _cov_is_reachable_extra,
     "compute_path": _cov_compute_path,
     "maximal_candidates": _cov_maximal_candidates,
 }

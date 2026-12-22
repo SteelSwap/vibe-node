@@ -377,6 +377,7 @@ flowchart LR
 | Vectors | What Haskell computed | Checked offline by | Replayed against vibe by |
 |---|---|---|---|
 | `chaindb-paths/is_reachable.jsonl` (300 cases) | `ReachableSetup` exactly as its `Arbitrary` instance makes it, and `isReachable`'s `ChainDiff` (`prop_isReachable` holds on every case) | `tests/conformance/storage/test_chaindb_paths_vectors.py` | module 6.2 (PR #214) |
+| `chaindb-paths/is_reachable_extra.jsonl` (150 cases) | `isReachable` on the inputs `ReachableSetup` never makes (blocks missing from the VolatileDB, forks below the chain's anchor or from genesis), built from Haskell's generators, so that every branch of `isReachable` has cases | same | module 6.2 |
 | `chaindb-paths/compute_path.jsonl` (300 cases) | `computePath` over a VolatileDB block-info map and stream bounds: `Nothing` or the `Path` constructor and its points | same | module 6.2 |
 | `chaindb-paths/maximal_candidates.jsonl` (200 cases) | `maximalCandidates` over a chain with up to four forks, in Haskell's order, with and without a size limit | same | module 6.2 |
 
