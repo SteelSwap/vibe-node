@@ -43,7 +43,7 @@ vibe-node makes one outbound connection, to the relay, and the relay connects ba
 
 ## Ground rules
 
-- **No key material.** The override blanks all six `VIBE_*KEY` / `VIBE_OPCERT` / `VIBE_COLD_*` variables and drops the `./keys` mount. Startup must log `producer=False`; `./run.sh forge-check` checks this.
+- **No key material.** The override replaces the base `run` command with one that has no `--shelley-*` key flags and drops the `./keys` mount. Startup must log `producer=False`; `./run.sh forge-check` checks this.
 - **Never `down -v`.** The three `preview-sync_*` volumes (about 45 GB) are expensive to rebuild. `run.sh down` deliberately omits `-v`.
 - **Preview only.** This deployment is for preview; there is no vibe-node mainnet deployment.
 
@@ -51,8 +51,8 @@ vibe-node makes one outbound connection, to the relay, and the relay connects ba
 
 | File | Purpose |
 |---|---|
-| `infra/preview-deploy/run.sh` | `config\|build\|up\|logs\|ps\|down\|forge-check\|memsample` wrapper for the `preview-sync` project; `memsample` runs the memory sampler on the host (see below). `VIBE_REPO` selects the checkout providing `infra/preview-sync/`; it defaults to the checkout containing the script. |
-| `infra/preview-deploy/docker-compose.sync-only.override.yml` | Sync-only override: blanks the keys, removes the key mount, restricts `VIBE_PEERS` to the local relay, adds `host.docker.internal`, sets `VIBE_STRICT_SYNC=false`, mounts the recursion-limit shim, sets the vibe-node memory cap (16g). |
+| `infra/preview-deploy/run.sh` | `config\|build\|up\|logs\|ps\|down\|forge-check\|migrate-db-marker\|memsample` wrapper for the `preview-sync` project; `up` runs `migrate-db-marker` first (see below), `memsample` runs the memory sampler on the host (see below). `VIBE_REPO` selects the checkout providing `infra/preview-sync/`; it defaults to the checkout containing the script. |
+| `infra/preview-deploy/docker-compose.sync-only.override.yml` | Sync-only override: drops the key flags from the `run` command, removes the key mount, restricts `VIBE_PEERS` to the local relay, adds `host.docker.internal`, sets `VIBE_STRICT_SYNC=false`, mounts the recursion-limit shim, sets the vibe-node memory cap (16g). |
 | `infra/preview-deploy/shim/sitecustomize.py` | **Workaround**, mounted at `/opt/vibe-shim` and put on `PYTHONPATH`: raises Python's recursion limit to 100,000 so deeply nested blocks decode (see Known issues). Logs `vibe deployment shim: recursion limit 100000` at startup. |
 | `infra/preview-deploy/haskell-preview/docker-compose.yml` | The Haskell relay (`preview-haskell` project, `mem_limit` 12g, `restart: unless-stopped`). The DB directory is `${PREVIEW_DATA_DIR:-$HOME/cardano-data/preview}/db`. |
 | `infra/preview-deploy/haskell-preview/mithril-bootstrap.sh` | One-time Mithril v2 `cardano-db` download, with ancillary files, into the relay's DB directory. Refuses to overwrite an existing DB. |
@@ -75,9 +75,13 @@ infra/preview-deploy/xfer.sh preview-sync_preview-genesis <ssh-host>
 
 # 3. vibe-node, sync-only
 infra/preview-deploy/run.sh build
-infra/preview-deploy/run.sh up
+infra/preview-deploy/run.sh up            # writes /data/protocolMagicId first if it is missing
 infra/preview-deploy/run.sh forge-check   # expect producer=False
 ```
+
+### Database marker
+
+vibe-node checks its database directory as the Haskell node does: a directory without a `protocolMagicId` file must be empty, or the node stops with `Missing "/data/protocolMagicId" but the folder was not empty` (`NoDbMarkerAndNotEmpty`, see [the run shell](../node-reference/cardano/node/index.md#database-root-files)). With `restart: unless-stopped` that would be a restart loop. The `vibe-preview-data` volume was created before the check and holds a database without the file, so `run.sh up` first runs `run.sh migrate-db-marker`: a one-off container on the same volume writes `2`, the preview magic, to `/data/protocolMagicId` only if the file is absent. An existing marker is never changed, so a volume from another network is still refused.
 
 ## Watching it
 
@@ -106,4 +110,4 @@ These are open defects in the node, seen on this deployment. They are being fixe
 
 ## Memory baseline (criterion 6)
 
-The first data point, taken 2026-12-21 at ~01:05Z: Haskell relay RSS **3.76 GiB** (at tip, about 5 hours up) and vibe-node RSS **2.75 GiB**. These are **not comparable yet**: vibe-node was stalled, far from tip, and validates almost nothing. That data point predates the m7.0.13 sampler. From now on memory is measured with `run.sh memsample`: the host-side `vibe.tools.oracle.memsampler` samples the current RSS, the cgroup memory and `docker stats` of the vibe-node python process and of the relay's `cardano-node` every 10 s into `infra/preview-sync/results/memsamples.jsonl` (methodology: [Memory Measurement](../development/preview-sync-benchmark.md)). The `metrics-capture` sidecar, which sampled the `uv run` wrapper instead of the node, is gone. The running vibe-node container still has the old `uv run` entrypoint until its next rebuild; the sampler picks the python child either way.
+The first data point, taken 2026-12-21 at ~01:05Z: Haskell relay RSS **3.76 GiB** (at tip, about 5 hours up) and vibe-node RSS **2.75 GiB**. These are **not comparable yet**: vibe-node was stalled, far from tip, and validates almost nothing. That data point predates the m7.0.13 sampler. From now on memory is measured with `run.sh memsample`: the host-side `vibe.tools.oracle.memsampler` samples the current RSS, the cgroup memory and `docker stats` of the vibe-node python process and of the relay's `cardano-node` every 10 s into `infra/preview-sync/results/memsamples.jsonl` (methodology: [Memory Measurement](../development/preview-sync-benchmark.md)). Criterion 6 is judged on each container's cgroup `memory.current`, page cache included (decided 2026-12-22); the 2.75 GiB and 3.76 GiB above are RSS, a breakdown. The `metrics-capture` sidecar, which sampled the `uv run` wrapper instead of the node, is gone. The running vibe-node container still has the old `uv run` entrypoint until its next rebuild; the sampler picks the python child either way.

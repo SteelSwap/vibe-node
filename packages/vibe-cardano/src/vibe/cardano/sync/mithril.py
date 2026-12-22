@@ -43,12 +43,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import cbor2pure as cbor2
 import pyarrow as pa
 from pycardano.certificate import PoolParams
 
 from vibe.cardano.consensus.praos_state import NEUTRAL, PraosState, _combine
 from vibe.cardano.crypto.vrf import vrf_nonce_value
+from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import UTXO_SCHEMA, LedgerDB
 
@@ -283,14 +283,14 @@ def _extract_slot_and_hash(cbor_bytes: bytes) -> tuple[int, bytes]:
     Returns:
         (slot_number, 32-byte block hash)
     """
-    decoded = cbor2.loads(cbor_bytes)
+    decoded = legacy_cbor.loads(cbor_bytes)
 
     # Handle CBOR tag 24 wrapping (wire format) — shouldn't appear in
     # ImmutableDB but handle defensively.
     if hasattr(decoded, "tag") and decoded.tag == 24:
         inner = decoded.value
         if isinstance(inner, bytes):
-            decoded = cbor2.loads(inner)
+            decoded = legacy_cbor.loads(inner)
         else:
             decoded = inner
 
@@ -322,7 +322,7 @@ def _extract_slot_and_hash(cbor_bytes: bytes) -> tuple[int, bytes]:
         except (IndexError, TypeError, KeyError) as exc:
             raise ValueError(f"Failed to parse Byron block header: {exc}") from exc
 
-        header_cbor = cbor2.dumps(block_body[0])
+        header_cbor = legacy_cbor.dumps(block_body[0])
         block_hash = hashlib.blake2b(header_cbor, digest_size=32).digest()
         return slot, block_hash
 
@@ -343,7 +343,7 @@ def _extract_slot_and_hash(cbor_bytes: bytes) -> tuple[int, bytes]:
 
     slot = header_body[1]
 
-    header_cbor = cbor2.dumps(header)
+    header_cbor = legacy_cbor.dumps(header)
     block_hash = hashlib.blake2b(header_cbor, digest_size=32).digest()
 
     return slot, block_hash
@@ -469,7 +469,7 @@ def _decode_ledger_snapshot(
         # The Haskell ledger state is deeply nested CBOR. The UTxO set
         # is buried several layers deep. We attempt a shallow decode to
         # extract what we can.
-        state = cbor2.loads(raw)
+        state = legacy_cbor.loads(raw)
         return _utxo_table_from_ledger_state(state)
     except Exception as exc:
         logger.warning(
@@ -895,7 +895,7 @@ async def bootstrap_praos_nonce_from_immutabledb(
 
     Async because ``ImmutableDB.iter_from()`` is an async generator.
     Must be awaited from within an already-running asyncio loop (e.g.,
-    inside ``_async_init`` in run.py). The Haskell-archive-format
+    inside ``_legacy_async_init`` in run.py). The Haskell-archive-format
     ``bootstrap_praos_nonce`` is sync and remains a sync function.
     """
     from vibe.cardano.consensus.praos_state import (
@@ -1202,7 +1202,7 @@ def _extract_nonce_fields(
             recognised Shelley-era or Praos-era header layout, or if
             the VRF output is not exactly 64 bytes.
     """
-    header = cbor2.loads(header_cbor)
+    header = legacy_cbor.loads(header_cbor)
 
     if not isinstance(header, list) or len(header) < 2:
         raise _NonceFieldExtractError(f"slot {slot}: header is not a 2+-element list")
@@ -1314,7 +1314,7 @@ def bootstrap_protocol_params(
 
     try:
         raw = state_file.read_bytes()
-        decoded = cbor2.loads(raw)
+        decoded = legacy_cbor.loads(raw)
 
         # Navigate to cgsCurPParams in the Conway NewEpochState.
         # Path: root[1][0][6][1][1][1][3][1][1][3][3]
@@ -1413,7 +1413,7 @@ def bootstrap_delegation_state(
 
     try:
         raw = state_file.read_bytes()
-        decoded = cbor2.loads(raw)
+        decoded = legacy_cbor.loads(raw)
 
         nes = decoded[1][0][6][1][1][1]
         es = nes[3]
@@ -1562,7 +1562,7 @@ def bootstrap_stake_distribution(
 
     try:
         raw = state_file.read_bytes()
-        decoded = cbor2.loads(raw)
+        decoded = legacy_cbor.loads(raw)
 
         # NewEpochState at decoded[1][0][6][1][1][1]
         nes = decoded[1][0][6][1][1][1]

@@ -7,7 +7,9 @@ Chain storage — the ChainDB architecture with VolatileDB, ImmutableDB, and Led
 ```
 ChainDB
 ├── VolatileDB     — recent blocks (last k), in-memory with on-disk backing
-├── ImmutableDB    — finalized blocks, epoch-based Arrow IPC files
+│                    (the Haskell-format volatile_db package replaces it in M7.2.6)
+├── ImmutableDB    — finalized blocks, per-epoch chunk files with own-format indexes
+│                    (the Haskell-format immutable_db package replaces them in M7.2.7)
 ├── LedgerDB       — UTxO state, periodic snapshots
 ├── Chain Fragment — last k blocks of the selected chain (in-memory)
 └── Followers      — per-client chain-sync state machines
@@ -34,6 +36,611 @@ The M7 storage contracts: the Haskell records as typed Python protocols. Impleme
 ### File-system contract
 
 ::: vibe.cardano.storage.fs.api
+    options:
+      show_source: false
+      members_order: source
+
+## ImmutableDB format and chunk geometry
+
+The `immutable_db` package keeps Haskell's on-disk format byte for byte (technology decision
+A6), so a Mithril-restored `db/immutable/` opens in place and either node can read what the
+other wrote. The node switches to it from `vibe.cardano.storage.immutable` (below) in the
+cutover module M7.2.7.
+The codecs live in `vibe.cardano.storage.immutable_db`, one module per Haskell module of
+`Ouroboros.Consensus.Storage.ImmutableDB` (ouroboros-consensus 5.5.0.0):
+
+| Module | Haskell | What it does |
+|---|---|---|
+| `chunks` | `Chunks.Internal`, `Chunks.Layout` | Slot ↔ (chunk, relative slot), EBB slots, Cardano chunk size |
+| `primary` | `Impl.Index.Primary` | `.primary` codec and queries (`filledSlots`, `nextFilledSlot`, `truncateToSlot`, `unfinalise`, `backfill`, ...) |
+| `secondary` | `Impl.Index.Secondary` | `.secondary` entry codec, `readEntries`, `readAllEntries`, `appendEntry`, `truncateToEntry` |
+| `index` | `Impl.Index` | The `Index` record, `fileBackedIndex` and `cachedIndex` |
+| `cache` | `Impl.Index.Cache` | The index cache: current chunk in memory, past chunks `mmap`ped in an LRU with expiry |
+| `types`, `util` | `Impl.Types`, `Impl.Util` | `BlockOrEBB`, `ValidationPolicy`, `ChunkFileError`, the DB, validation and cache trace events; file names `NNNNN.chunk/.primary/.secondary` |
+| `state` | `Impl.State` | `OpenState`, the DB environment, `modifyOpenState`/`withOpenState` |
+| `parser` | `Impl.Parser` | `parseChunkFile`: the blocks of a chunk file, checked against their CRCs or integrity, as secondary entries |
+| `validation` | `Impl.Validation` | `validateAndReopen`: validate the chunks on open, truncate at the first invalid block, rebuild index files |
+| `impl` | `Impl`, `Impl.Iterator` | `openDB`, `appendBlock`, `getBlockComponent`, `stream` (`streamImpl` over the DB environment), `getBlockAtOrAfterPoint`, `getTip`, `closeDB` |
+| `iterator` | `Impl.Iterator` | `streamImpl`, streaming one chunk at a time (below); `getSlotInfo` and `extractBlockComponent`, the one point lookup and block reader that `getBlockComponent` and the iterators share, decoding through the DB's codec |
+| `stream` | `ImmutableDB.Stream` | `StreamAPI`, `streamAPI`, `streamAll`: the LedgerDB replay's view of the DB |
+| `cardano_codec` | `Ouroboros.Consensus.Cardano.Node` | Temporary block adapter until the serialization module M7.1.7 lands (see below) |
+
+Every file operation goes through the `HasFS` record. `vibe.cardano.storage.fs.io` is the real
+file system (`System.FS.IO.ioHasFS`): raw file descriptors, no user-space buffering and no
+`fsync`, as in Haskell. The read-only index functions also take any bytes-like buffer
+(`*_in` variants), so index files can be read through `mmap` (decision A4).
+
+### Chunk geometry
+
+A Cardano node uses one chunk size for the whole chain: **10·k slots**, with one extra slot for
+an epoch boundary block (EBB). The hard-fork combinator takes the chunk info of the first era,
+Byron, whose epoch is `kEpochSlots k = 10·k`; Shelley fixes the same 10·k so a Shelley-only net
+has the same layout. Preview (k = 432) has 4320-slot chunks; mainnet (k = 2160) has 21600-slot
+chunks, one per Byron epoch.
+
+Relative slot 0 of every chunk is reserved for an EBB. The regular block of slot `s` goes to
+chunk `s div 10k`, relative slot `s mod 10k + 1`. An EBB of epoch `e` goes to relative slot 0
+of chunk `e` and shares its slot with the chunk's first regular slot, which it precedes.
+
+### Files of one chunk
+
+```mermaid
+flowchart LR
+    subgraph P["NNNNN.primary"]
+        direction TB
+        PV["version byte = 1"]
+        P0["offset[0] = 0"]
+        P1["offset[1] (end of slot 0)"]
+        PN["... offset[i+1] (end of slot i) ..."]
+        PV --- P0 --- P1 --- PN
+    end
+    subgraph S["NNNNN.secondary (56 bytes per block)"]
+        direction TB
+        E0["entry 0: block_offset u64 · header_offset u16 · header_size u16 ·<br/>CRC-32 u32 · header_hash 32 B · slot or epoch u64"]
+        E1["entry 1"]
+        EN["..."]
+        E0 --- E1 --- EN
+    end
+    subgraph C["NNNNN.chunk"]
+        direction TB
+        B0["block 0: [era tag, [header, body ...]]"]
+        B1["block 1"]
+        BN["..."]
+        B0 --- B1 --- BN
+    end
+    PN -- "slot i filled iff offset[i] ≠ offset[i+1];<br/>offset[i] is its entry's position" --> E1
+    E1 -- "block_offset; size = next entry's<br/>block_offset (or file size) − this one" --> B1
+    E1 -. "header = block[header_offset : + header_size]<br/>hash = Blake2b-256(header)" .-> B1
+```
+
+* **Primary index**: a version byte (1), then one big-endian `Word32` per relative slot plus one.
+  Slot `i` is filled when `offset[i] ≠ offset[i+1]`, and its secondary entry starts at
+  `offset[i]`. A finished chunk is padded to the end ("finalised"), so a 10·k chunk always has
+  10·k + 2 offsets (17 289 bytes on preview).
+* **Secondary index**: one 56-byte big-endian entry per block, in slot order. Block sizes are
+  not stored; they come from the next entry's offset, or the chunk file's size for the last one.
+  The last field is the slot, or the epoch for an EBB (only a chunk's first entry can be one).
+* **Chunk file**: the blocks' disk encodings, back to back: `[era tag, block]`. For every
+  Shelley-based era the header starts at offset 3 (the 2-byte `[tag,` envelope plus the
+  block's own list head) and the header hash is Blake2b-256 of that slice. Byron also slices
+  from offset 3, but its hash covers `[tag, header]`, so the envelope is put back first.
+* **CRC**: CRC-32 of the whole block (fs-api's `computeCRC`, the same function as Python's
+  `zlib.crc32`).
+
+### Appending and reading blocks
+
+`ImmutableDBImpl.append_block` is Haskell's `appendBlockImpl`. The block must be newer than the
+tip (`CompareTip`: by slot, an EBB before the regular block of its slot); otherwise it raises
+`AppendBlockNotNewerThanTipError` and the DB stays open. If the block's chunk is past the open
+one, `start_new_chunk` finalises the open chunk (pads its primary index to the end), closes its
+handles and creates the next chunk's three files, once per chunk crossed. Then the block's
+bytes go to the chunk file (with their CRC-32), a 56-byte entry to the secondary index, and to
+the primary index the offsets of the slots it skipped (`backfill`) plus its own. The write
+handles stay open in the state between appends; nothing is re-read.
+
+```mermaid
+sequenceDiagram
+    participant C as caller
+    participant DB as ImmutableDBImpl
+    participant I as cache (CacheEnv)
+    participant F as files
+    C->>DB: append_block(blk)
+    DB->>DB: CompareTip(blk) > tip? else AppendBlockNotNewerThanTipError
+    loop each chunk crossed
+        DB->>I: append_offsets(backfill to end of chunk)
+        DB->>F: close handles, create next NNNNN.chunk/.primary/.secondary
+        DB->>I: open_primary_index: previous chunk becomes a past chunk
+    end
+    DB->>F: block bytes (CRC-32)
+    DB->>I: append_entry (56 bytes) and append_offsets (backfill + own)
+    DB->>DB: put state: offsets and tip moved
+```
+
+`get_block_component(component, point)` finds a block by **point** (slot and hash) only, as
+Haskell does: the primary index says whether the slot holds an EBB, a regular block or both, the
+secondary entries give the hashes, and the result is the block or a `MissingBlock`
+(`EmptySlot`, `WrongHash`, `NewerThanTip`). There is no hash index. Components can be
+combined (`tuple_component`, Haskell's applicative `BlockComponent`); reading the whole block
+checks its CRC, and `GET_VERIFIED_BLOCK` also checks its integrity.
+`get_block_at_or_after_point` walks forward slot by slot from a point to the first block.
+The lookup and the component read are `iterator.get_slot_info` and
+`iterator.extract_block_component`, the same functions the iterators use, as in Haskell where
+both live in `Impl.Iterator`.
+
+Concurrency follows Haskell's `StrictSVar`: appends hold the DB lock; readers do not wait for
+it and read the last state put. An append closes the DB on any exception except an
+`ApiMisuse` error (`modifyOpenState`). A read closes it only on an `UnexpectedFailure` (a
+checksum mismatch, a parse error, a file-system error, a corrupt block); other errors leave
+it open (`withOpenState`).
+
+### The index cache and its memory bound
+
+Every index read and write goes through the cache (`cachedIndex`, `Impl.Index.Cache`). The
+**current** chunk's offsets and entries are kept in memory and grow with each append. **Past**
+chunks live in an LRU keyed by last use, as Haskell's `IntPSQ`: a miss loads the chunk outside
+the lock, adds it, and evicts the least recently used one when there are too many; moving to a
+new chunk makes the previous one the most recently used past chunk (peers in sync still read
+it). `expire_unused_chunks` is the background loop the caller runs in a thread; every
+`expire_unused_after` seconds it drops the past chunks not used for that long. `close` stops it
+and `restart` reloads the current chunk.
+
+Haskell decodes each past chunk's indices onto the heap and caches 250 of them (about 250 MB).
+Here a past chunk's `.primary` and `.secondary` files are `mmap`ped read-only instead
+(technology decision A4): a cached chunk costs a few hundred bytes of heap plus whichever index
+pages the OS keeps, and a miss costs two `open`/`mmap` calls, not a parse. The default cache is
+therefore small, **16 past chunks** with Haskell's 5-minute expiry: at most 16 chunks' index
+files are mapped (about 2.3 MB on Shelley-era mainnet, at most about 21 MB for full Byron
+chunks). The mapping holds no file descriptor (`trackfd=False`). The deviation is recorded in
+the [storage gap analysis](../../../specs/gaps/storage.md).
+
+A mapped page read past the end of a truncated file kills the process with `SIGBUS`, and
+readers never take the DB lock, so `close` does more than Haskell's: it waits for the misses
+still loading outside the cache lock (they drop their mappings instead of caching them), and
+until `restart` a miss reads the index files into bytes and caches nothing. Once `close`
+returns, no index file is mapped, so validation and `deleteAfter` can truncate safely.
+
+### Opening and validation
+
+`open_db(args)` is Haskell's `openDB`: it creates the directory if needed, validates the files
+as `args.validation_policy` says (`validateAndReopen`), opens the cached index and the write
+handles on the tip's chunk, and starts the cache's expiry loop with `args.spawn` (a daemon
+thread by default; `None` leaves the loop to the caller). Once M7.2.7 switches the node to
+this ImmutableDB, it opens with `VALIDATE_MOST_RECENT_CHUNK`, and with `VALIDATE_ALL_CHUNKS`
+after an unclean shutdown (`ChainDbArgs.ensure_validate_all`, Haskell's `maybeValidateAll` in
+`Ouroboros/Consensus/Node.hs:516-522`); until then the node runs the legacy
+`storage/immutable.py`, which only logs the policy. Validation repairs the
+directory in place, exactly as Haskell does, so that what is on disk after a crash at any
+point of an append is the same for both nodes.
+
+```mermaid
+flowchart TD
+    O["open_db"] --> M["migrate: rename NNNNN.epoch to NNNNN.chunk"]
+    M --> L{"any .chunk file?"}
+    L -- no --> E["remove left-over index files;<br/>tip = Origin, create empty chunk 0"]
+    L -- yes --> P{"validation policy"}
+    P -- VALIDATE_ALL_CHUNKS --> A["validate chunks 0, 1, 2, ... in order;<br/>stop at a missing chunk, a truncated chunk<br/>or one whose first block doesn't follow"]
+    A --> AC["remove every later chunk;<br/>unfinalise the last valid chunk's primary"]
+    P -- VALIDATE_MOST_RECENT_CHUNK --> R["validate the last chunk on disk;<br/>if it has no valid block, the one before, ..."]
+    R --> RC["remove the chunks after it"]
+    AC --> V["tip = last valid block;<br/>open the cache and the tip chunk's handles"]
+    RC --> V
+```
+
+`validate_chunk` is Haskell's `validateChunk`. It reads the secondary index (if it is there and
+parses) for the CRC of each block, then `parse_chunk_file` (`parseChunkFile`) reads the blocks
+one by one: a block whose CRC matches its entry is valid; without a matching entry the
+injected `check_integrity` decides. The first block that does not decode, fails its check or
+does not point back to the block before it (`ChunkErrRead`, `ChunkErrCorrupt`,
+`ChunkErrHashMismatch`) ends the chunk: the `.chunk` file is truncated there. The secondary
+index is rewritten from the valid blocks if it differs, and the primary index is rebuilt from
+their slots (`reconstructPrimaryIndex`): finalised for a full chunk, not finalised for the most
+recent one. So the last chunk's `.primary` loses its padding on every open, as in Haskell;
+the next append or `start_new_chunk` pads it again.
+
+The integrity check is the ledger's (`verifyBlockIntegrity`: body hash, KES signature) and
+belongs to M7.3.8. Until then the default, `integrity_unavailable`, rejects every block. Blocks
+written with their secondary entry pass on their CRC and are kept; a block whose entry is
+missing or wrong (a crash between the chunk write and the index writes) is dropped, where
+Haskell would check it and keep it (see the gap analysis), and `GET_VERIFIED_BLOCK` raises
+`CorruptBlockError`.
+
+The chunk file is read through `mmap` on the real file system and the mapping is closed
+before the file is truncated. Each block is framed by its CBOR item (`disk_block_size`), then
+decoded; a block that is cut short or ill-formed is a read error at its first byte, which is
+where Haskell's incremental decoder reports it, so the truncation offsets are Haskell's.
+
+Every step emits Haskell's trace events (`StartedValidatingChunk`, `InvalidChunkFile`,
+`MissingPrimaryIndex`, `RewriteSecondaryIndex`, `ChunkFileDoesntFit`,
+`ValidatedLastLocation`, `DBClosed`, ...) to `args.tracer`, and the cache's events wrapped in
+`WithCacheEvent`.
+
+### Block decoding until M7.1.7
+
+The ImmutableDB is generic over its block codec (`ImmutableDbCodec`, Haskell's
+`ImmutableDbSerialiseConstraints`). The Cardano codec belongs to the serialization module
+M7.1.7; until it lands, `cardano_codec` wraps `vibe.cardano.storage.cardano_disk`, a temporary
+adapter shared with the VolatileDB. It reads the disk encoding `[tag, era_block]` with the
+token-level CBOR reader, keeps the block bytes as they are, and finds the header's extent and
+its block number, slot and previous hash. It handles every well-formed Shelley-based block;
+behind a Byron tag, a list of other than 3 items fails to decode as the Byron decoder does,
+and a 3-item list raises `NotImplementedError`, also when validation meets one. The rest of the
+header and the body are skipped as CBOR terms, not decoded, so a block the era decoder would
+reject is not reported as a `ParseError` until M7.1.7 (see the gap analysis).
+
+### How it is verified
+
+The tests in `packages/vibe-cardano/tests/storage/immutable_db/` use chunk triples written by
+Haskell (`tests/fixtures/haskell-db/preview/immutable`: preview Mithril snapshot chunks 0-1 and
+preview chain chunks written by cardano-node 11.2.4): every primary and secondary file
+re-encodes byte for byte, rebuilding the primary index by appending offsets reproduces it, every
+one of the 892 blocks matches its CRC and header hash, and the header slices chain by slot and
+prev-hash. Haskell's golden disk blocks (`golden/cardano/disk/Block_*`) confirm the header
+offset for every era and Byron's hash envelope. Preview has no EBBs, so EBB geometry is
+checked on generated data, together with the ported `Primary.hs` and `Chunks.hs` properties.
+
+Appending is checked the same way. Every fixture block is decoded by the adapter (which finds
+the header offset and size itself) and appended to an empty DB, or to a DB whose tip is the
+block before chunk 30380; the `.chunk`, `.primary` and `.secondary` files that come out have the
+same SHA-256 as Haskell's, with the backfilled empty slots and the chunk transitions. Point
+lookups of all 892 blocks return Haskell's bytes, header, hash, slot and sizes, both from
+Haskell's files and from ours, and the `MissingBlock` cases come back as results. Haskell's
+state-machine test (`Test.Ouroboros.Storage.ImmutableDB.StateMachine` and its `Model`) is ported
+as a Hypothesis state machine for appends (EBBs included), lookups, `getBlockAtOrAfterPoint`, the
+tip, reopening with either validation policy, and Haskell's `Corruption` command (delete a
+file, drop bytes from its end or flip a byte, then reopen with `VALIDATE_ALL_CHUNKS` and
+check the tip against the model), on 5-slot chunks with a 2-chunk cache. The cache bound is measured: reading
+one block from each of 1,000 chunks with the default cache leaves about 6 KB on the Python heap,
+the same as reading 50, and 5,000 seeded random lookups mixing hot-chunk hits with evicting
+misses leave about 9 KB, with at most 16 past chunks cached and no extra file descriptors. The `db-analyser --show-slot-block-no` comparison is ready
+(`tests/storage/immutable_db/db_analyser.py`) and runs once its output is checked in.
+
+Validation is checked on a crash-cut corpus built from the same Haskell-written chunks
+(`tests/storage/immutable_db/validation_corpus.py`, `test_validation_corpus.py`): for every one
+of the 892 blocks, the chunk file cut at the block's start, cut inside it, a changed byte in
+its KES signature (a CRC mismatch), and the three crash points of its append (block written
+but no index entries, secondary entry but no primary offset, half the block written); for
+every chunk, each index file deleted, cut by one byte or one entry, or corrupted, and the
+chunk file deleted; and stray later chunks (index files only, an empty chunk, a garbage
+chunk). That is 10,731 broken copies, opened with both policies for run 00000-00001 and with
+`VALIDATE_MOST_RECENT_CHUNK` for run 30380-30382 (whose chunk 0 is absent). Each copy must
+give the tip and exactly the files Haskell's `validateAndReopen` gives (a model of it written
+from `Validation.hs`), byte for byte; opening it again must change nothing; and appending the
+lost blocks again must reproduce Haskell's original files byte for byte. Where Haskell would
+call its integrity check, the cases run with an oracle check that accepts exactly the
+fixture's blocks, and again with the fail-closed default. Opening run 00000-00001 (432 blocks) takes about
+20 ms with `VALIDATE_ALL_CHUNKS` and 9 ms with `VALIDATE_MOST_RECENT_CHUNK`. The same corpus
+is ready to run through db-analyser 11.2.4, which opens a broken copy with Haskell's own
+validation (`test_db_analyser_repairs_as_we_do`); it needs the oracle image and is skipped
+without it. db-analyser's integrity check is `const True`, not the node's
+(`Cardano/Tools/DBAnalyser/Run.hs:195-201`), so it keeps a block whose CRC does not match; the
+test opens our copy with the same accept-all check.
+
+The chunk assertions of `Chunks.Internal` (`assertSameChunk`, `assertWithinBounds`,
+`assertChunkCanContainEBB`) follow Haskell's `asserts` cabal flag: off by default, as in
+cardano-node release builds, and on in the tests, as in the ouroboros-consensus test builds.
+With them off, an oversized `.primary` file in a chunk that validation skips gives the same
+out-of-range relative slots Haskell gives, instead of an error.
+
+### Streaming
+
+`ImmutableDB.stream(component, start, end)` opens an iterator over a range of blocks:
+`ImmutableDBImpl.stream` is `iterator.stream_impl` over the DB environment (Haskell's
+`stream_ = streamImpl dbEnv`). Opening the stream and every `next()` run under the same
+`with_open_state` as the other reads: they read the last state put without taking the DB lock,
+raise `ClosedDBError` on a closed DB, and close the DB on an `UnexpectedFailure`. The API
+helpers build on it: `stream_after_point` (exclusive start, to the current tip),
+`stream_after_known_point` (raises `MissingBlockError` instead of returning the missing block),
+`stream_all` (from genesis), `iterator_to_list` and `traverse_iterator`. `stream.StreamAPI` is the
+narrow view the LedgerDB replays through after its snapshot.
+
+The bounds are `StreamFromInclusive(RealPoint)`, `StreamFromExclusive(Point or ORIGIN)` and
+`StreamToInclusive(RealPoint)`. Opening a stream checks, in Haskell's order:
+
+1. `valid_bounds`: the start is not after the end by slot, and an exclusive start is not the end
+   block itself (an EBB and the regular block after it share a slot, so equal slots are allowed);
+   otherwise `InvalidIteratorRangeError` is raised.
+2. The end bound, then the start bound, are looked up (`get_slot_info`): a slot after the tip is
+   `NewerThanTip`; a slot with nothing in it is `EmptySlot`; a filled slot with other hashes is
+   `WrongHash` (the EBB's hash first). A missing block is returned, not raised, and the DB stays
+   open.
+3. A start after the end in the DB (the regular block of a slot to the EBB of that slot, which
+   only the hashes tell apart) also raises `InvalidIteratorRangeError`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open: stream() loads the start chunk's entries<br/>(from the start entry to the end hash)
+    Open --> Open: next() reads entries[pos] with pread,<br/>pos + 1 within the chunk
+    Open --> Open: chunk used up, end chunk not reached:<br/>close its handle, skip empty chunks,<br/>load the next chunk's entries
+    Open --> Exhausted: chunk used up in the end chunk
+    Open --> Exhausted: close()
+    Exhausted --> Exhausted: next() = IteratorExhausted,<br/>has_next() = None
+```
+
+An iterator holds one open chunk file and the secondary entries of that chunk that are still to
+be streamed, never more (`IteratorState`, Haskell's `itsChunkEntries`). Index-only components
+(hash, slot, EBB flag, sizes) need no I/O; `GET_RAW_BLOCK` reads the block with one `pread` at its
+offset and checks the entry's CRC-32 (`ChecksumMismatchError`), and `GET_RAW_HEADER` reads the
+header slice (no CRC: it is only part of the block). The last block of the chunk being written
+takes its size from the open state's chunk offset, not from the file, so an append racing with the
+iterator cannot change it. Memory is one chunk's entries plus the block being read, however long
+the stream.
+
+The API is synchronous and thread-safe. The iterator state is an immutable record swapped as a
+whole, so `has_next()` reads it without a lock, as Haskell reads its `TVar` in `STM`; `next()` and
+`close()` take the iterator's lock, so concurrent `next()` calls hand out each block once. The
+caller owns the iterator: `close()` (or leaving a `with` block) releases the chunk handle, and so
+does exhaustion; an iterator dropped without being closed releases it when garbage-collected, as
+Haskell's `ResourceRegistry` would. `next()` on a closed DB raises `ClosedDBError`; an
+`UnexpectedFailure` while reading (a CRC mismatch, a decode error, bytes after the decoded item, or
+a file system error wrapped as `FileSystemError`) closes the DB, as `withOpenState` does.
+
+Decoding goes through the DB's codec, as `extractBlockComponent` decodes through its
+`CodecConfig`: `GET_NESTED_CTXT` reads the codec's `reconstruct_prefix_len` leading bytes and
+returns `reconstruct_nested_ctxt` of them and the block size, `GET_BLOCK` is `decode_disk` of the
+block and `GET_HEADER` is `decode_disk_dep` of the header slice under that context. With the
+Cardano codec (the `cardano_codec` adapter until M7.1.7, above) these are `CardanoNestedCtxt`,
+`CardanoDiskBlock` and `CardanoDiskHeader`. A decode failure is `ParseError`, bytes after the
+decoded item `TrailingDataError`.
+
+**How streaming is verified.** Every stream test streams a real `ImmutableDBImpl`. Until
+`open_db` (M7.2.2) lands, the tests open a copy of the Haskell-written fixture chunks in place
+the way validation of an intact DB leaves it (at the tip's chunk with `AllowExisting`, the tip
+read from the last secondary entry). Over those chunks (432 Alonzo blocks in chunks 0-1 from
+genesis, 460 Conway blocks in chunks 30380-30382), every streamed block is the exact chunk-file
+slice its secondary entry points at, with that entry's hash and slot, and its decoded header's
+raw bytes, Blake2b-256, block number and slot agree, block numbers rising by one. Bounds across
+chunk boundaries, every missing-block case, invalid ranges, `has_next`, closing, a corrupted
+block's CRC failure, a malformed header, trailing header bytes, a truncated chunk file and
+concurrent `next()` calls are checked on the same files. Streaming from genesis, a truncated
+current chunk, and bytes past the current chunk's offset (an append in flight, which must not be
+streamed: the last block of the current chunk is sized by the state's `currentChunkOffset`, not
+the file size) are also checked over the uncached file-backed index, whose
+`read_all_entries` uses the chunk file size it is passed. A port of the
+`Stream`, `StreamAll`, `IteratorNext`, `IteratorHasNext` and `IteratorClose` commands of
+`Test.Ouroboros.Storage.ImmutableDB.StateMachine` runs against a port of its model on generated
+chains of the ported `TestBlock` on a real DB (EBB and regular block in one slot, empty slots,
+empty chunks), with `AppendBlock` commands mixed in as `generateCmd` mixes them, so iterators stay
+open while blocks are appended to their chunk and new chunks are started; it reads every block
+component and checks that every open iterator holds exactly one file handle. `tracemalloc` shows the peak while streaming 60 chunks (14.5 MB) stays
+below one chunk file (49 KB against 242 KB), and so it does on the fixtures (178 KB against
+219 KB for chunks 0-1, whose 216 small blocks a chunk make the decoded index entries the largest
+part; 135 KB against 647 KB for chunks 30380-30382). The index cache's copy of the current
+chunk's offsets, built once by the first lookup in that chunk, belongs to the open DB and is
+built before measuring. An iterator that read whole chunk files would fail these bounds. The row-for-row comparison with
+`db-analyser --show-slot-block-no` (cardano-node 11.2.4) is a helper
+(`tests/storage/immutable_db/db_analyser.py`) with a test that stays skipped, and fails under
+`--require-oracles`, until a trace recorded by the oracle image is supplied.
+
+### Module reference
+
+::: vibe.cardano.storage.immutable_db.chunks
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.primary
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.secondary
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.index
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.cache
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.types
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.util
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.state
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.parser
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.validation
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.impl
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.iterator
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.stream
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.cardano_codec
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.cardano_disk
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.fs.io
+    options:
+      show_source: false
+      members_order: source
+
+## VolatileDB format, garbage collection and memory
+
+The `volatile_db` package keeps Haskell's on-disk format byte for byte and keeps no block bytes
+in RAM (technology decision A5). The node switches to it from `vibe.cardano.storage.volatile`
+(below) in the cutover module M7.2.6. One module per Haskell module of
+`Ouroboros.Consensus.Storage.VolatileDB` (ouroboros-consensus 5.5.0.0):
+
+| Module | Haskell | What it does |
+|---|---|---|
+| `api` | `API` | The record, `BlockInfo` (7 fields), errors, `withDB`, `getIsMember`, `getPredecessor`, `getKnownBlockComponent` |
+| `impl` | `Impl` | `VolatileDbArgs`/`defaultArgs` (1000 blocks per file, `NoValidation`), `openDB`, `putBlock`, `getBlockComponent`, `garbageCollect`, the getters |
+| `parser` | `Impl.Parser`, `Util.CBOR.withStreamIncrementalOffsets` | `parseBlockFile`: decode block after block, stop at the first failure |
+| `state` | `Impl.State` | `OpenState`, the read-append-write lock, close-on-error, `mkOpenState` (rebuild and truncate on open) |
+| `file_info`, `index` | `Impl.FileInfo`, `Impl.Index` | Per-file highest slot and hashes; `canGC`, `isFull` |
+| `types`, `util` | `Impl.Types`, `Impl.Util` | `BlockValidationPolicy`, `ParseError`, `TraceEvent`, `InternalBlockInfo`; `blocks-N.dat` names |
+| `cardano_codec` | `Cardano.Node` (`SerialiseHFC`) | Temporary adapter over the existing CBOR reader until M7.1.7 |
+
+### Files
+
+A VolatileDB directory holds `blocks-0.dat`, `blocks-1.dat`, ... Each file is the plain
+concatenation of up to 1000 blocks in their disk encoding (`[era tag, era block]`), in the order
+they were put: no header, no index, no checksum. File numbers order numerically and say nothing
+about the blocks inside; other names are ignored (and traced as `InvalidFileNames`).
+
+```mermaid
+flowchart LR
+    subgraph RAM["RAM: the index only"]
+        REV["rev_map<br/>hash → file, offset, size,<br/>BlockInfo, nested ctxt"]
+        SUCC["succ_map<br/>prev hash → successor hashes"]
+        FI["current_map<br/>file id → max slot, hashes"]
+    end
+    subgraph DISK["volatile/"]
+        F0["blocks-0.dat"]
+        F1["blocks-1.dat"]
+        F2["blocks-2.dat<br/>(current file)"]
+    end
+    PUT["put_block"] -- "one write, then index" --> F2
+    PUT --> REV
+    READ["get_block_component"] -- "lookup" --> REV
+    READ -- "read at offset" --> F1
+    GC["garbage_collect(slot)"] -- "delete whole files<br/>max slot < slot" --> F0
+```
+
+* **`put_block`** appends the block's bytes to the current file with one unbuffered write and
+  returns after it: no write buffer, no writer thread, no `fsync` (Haskell's `hPutAll` does not
+  sync either). Then it records the block in the index. A block whose hash is already stored is
+  not written again (`BlockAlreadyHere`). After the 1000th block of a file the next file is
+  created at once, empty.
+* **`get_block_component`** looks the hash up in the index and reads the bytes it needs (the
+  block, or only the header) from the file at the stored offset.
+* **`garbage_collect(slot)`** deletes every file whose highest slot is **less than** `slot`
+  (never equal: an EBB shares its successor's slot), except the current file, then drops those
+  blocks from the index and recomputes `get_max_slot_no` from the files left.
+* **`open_db`** parses every file in file-id order. A block that does not decode (a torn last
+  block after a crash, trailing garbage), that fails the integrity check under `ValidateAll`, or
+  that repeats a hash already seen truncates its file at that block (`Truncate`). It then appends
+  to the highest file if that is not full, otherwise to a new file after it.
+
+No operation modifies a file in place. There is no `fsync`, as in Haskell, so a power loss loses
+at most the blocks the operating system had not yet flushed; the next open truncates any partial
+or garbage tail (a torn block, zero bytes) at the end of the last good block.
+
+Readers run alongside the appender; garbage collection and closing take the lock exclusively, so
+a file is never deleted under a reader. The getters (`get_block_info`, `filter_by_predecessor`,
+`get_max_slot_no`) wait while a collection runs and see the index before or after it, never part
+of it, as Haskell's `RAWLock.read` retries while a writer holds the lock. An exception while appending or collecting, and a
+corrupt block found by a read, close the DB; later calls raise `ClosedDBError` with that
+exception as the cause, and a reopen rebuilds the index from the files.
+
+### Memory
+
+Per stored block the index holds an `InternalBlockInfo` (file, offset, size), the seven-field
+`BlockInfo`, the hash, the predecessor, the nested context and its entries in the per-file hash
+set and the successor sets: about 870 bytes of Python heap. With 10,000 stored blocks of about
+4.9 KB (48.6 MB on disk) the heap holds about 8.7 MB, after the puts and after a reopen, and the
+peak while parsing stays within the same bound (`test_memory.py`). Mainnet's VolatileDB holds a
+few thousand blocks, so a few MB.
+
+### How it is verified
+
+The tests in `packages/vibe-cardano/tests/storage/volatile_db/` use a `blocks-6.dat` written by
+a cardano-node 11.2.4 preview relay (`tests/fixtures/haskell-db/preview/volatile`, 774 Conway
+blocks with forks):
+
+* opening it indexes every block with the hash, slot, block number, previous hash, header
+  offset and size, block offset and size of an independent decode (a separate CBOR scanner and
+  `cbor2`), truncates nothing and leaves the file unchanged;
+* putting the same blocks, in file order, into an empty DB writes a `blocks-0.dat` identical to
+  the fixture (SHA-256), and with 1, 100, 387 or 774 blocks per file the same bytes split at
+  every file boundary;
+* a crash-cut corpus over the fixture (every block boundary, 1 byte into, halfway through and
+  1 byte short of every block, an undecodable byte at every block, a Byron era tag on a Conway
+  block, a flipped signature byte under both policies, duplicates within and across files,
+  trailing garbage) truncates exactly where Haskell's parser rules put the cut;
+* garbage collection over the fixture split 100 blocks per file removes exactly the files whose
+  highest slot is below the GC slot, never the current one, for every boundary slot.
+
+The byte-identical re-put checks framing, file numbering and splitting; it cannot catch an
+encoder bug, because the adapter writes back the bytes it read (see the adapter entry in the
+[storage gaps](../../../specs/gaps/storage.md)).
+
+Three checks against cardano-node 11.2.4 are written as tests over the oracle image; they need a
+Linux host and have not run yet:
+
+* the node opens a `volatile/` that vibe-node wrote, next to an empty `immutable/`, and
+  truncates nothing (this checks that the node parses and keeps the file, not that it selects
+  the blocks);
+* next to the `immutable/` and `ledger/` of the preview database the fixture came from, named by
+  `VIBE_VOLDB_ORACLE_PREVIEW_DB`, `cardano-cli query tip` reports the highest of our blocks
+  (that copy has not been made yet);
+* the corruption differential: both nodes open the same damaged files and leave the same bytes.
+
+::: vibe.cardano.storage.volatile_db.impl
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.state
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.parser
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.types
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.file_info
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.index
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.util
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.cardano_codec
     options:
       show_source: false
       members_order: source
@@ -103,7 +710,7 @@ Per-client chain-sync state machine — tracks read position, detects fork switc
 
 ### Volatile DB
 
-In-memory block storage for recent (non-finalized) blocks. Keyed by block hash with predecessor index for chain traversal.
+The VolatileDB module the node runs, `vibe.cardano.storage.volatile`: every recent block's bytes in memory, keyed by block hash with a predecessor index, written to one file per block by a background thread. The cutover module M7.2.6 replaces it with the Haskell-format `volatile_db` package above.
 
 ::: vibe.cardano.storage.volatile
     options:
@@ -112,7 +719,7 @@ In-memory block storage for recent (non-finalized) blocks. Keyed by block hash w
 
 ### Immutable DB
 
-Epoch-based archival storage using Arrow IPC format. Blocks are moved here once they're deeper than k in the chain.
+The ImmutableDB module the node runs, `vibe.cardano.storage.immutable`, uses vibe-node's own on-disk format: one chunk file per epoch, a primary index of big-endian `uint64` offsets, a hash-keyed secondary index and no CRC. Blocks are moved here once they're deeper than k in the chain. The cutover module M7.2.7 replaces it with the Haskell-format `immutable_db` package above.
 
 ::: vibe.cardano.storage.immutable
     options:

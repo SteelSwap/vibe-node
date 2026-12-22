@@ -1213,6 +1213,31 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — the live chain-sync and block-fetch message codecs accept points and tips that Haskell rejects
+
+**Spec reference:** `point = [] / [ slotno, hash ]`, `hash = bstr .size 32` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/cddl/base.cddl`). Haskell: `encodeTip`/`decodeTip` and `encodePoint`/`decodePoint` (`vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/Block.hs:302-325,408-427`) over `decodeRawHash` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/Abstract.hs:302-314`).
+
+**Era:** all
+
+**Spec says:** a point is an empty list or a two-element list of a `word64` slot and a 32-byte hash.
+
+**Haskell does:** `decodeTip (decodeRawHash p)` takes definite lists only and checks the hash size, and `decodeTip` turns a genesis point into `TipGenesis` whatever the block number. `encodeTip TipGenesis` writes block number 0.
+
+**Delta:** the message codecs in `vibe.cardano.network.chainsync` (`_decode_point`, `_decode_tip`, `_encode_tip`, which work on `cbor2`-decoded lists) and their callers `vibe.cardano.network.blockfetch.codec` and `vibe.cardano.network.local_chainsync` do not use the strict codecs of `vibe.cardano.network.block`:
+
+- `82 06 82 9f 09 58 1f <31 bytes> ff 05` decodes as `MsgIntersectNotFound(Tip(Point(9, <31 bytes>), 5))`; Haskell rejects it twice, for the indefinite list and for the 31-byte hash;
+- `82 06 82 80 07` decodes to `Tip(ORIGIN, 7)`, not `TIP_GENESIS`;
+- `encode_intersect_not_found(Tip(ORIGIN, 7))` writes `82 06 82 80 07`; Haskell writes block number 0.
+
+`vibe.cardano.network.local_statequery` has its own `Point` and point helpers with the same leniency.
+
+**Implications:** a peer that sends malformed points or tips is accepted where a Haskell node disconnects it, and a genesis tip with a non-zero block number is not equal to `TIP_GENESIS`. Valid traffic is unaffected: every point and tip a Haskell node sends decodes the same.
+
+**Status:** open. m7.7.7 (VNODE-484) switches the chain-sync and block-fetch message codecs to `read_point`/`read_tip`/`encode_point`/`encode_tip` from `vibe.cardano.network.block`, before the m7.7.8 and m7.7.9 clients are built on them. m7.8.14 (VNODE-562) deletes `local_chainsync`, and the N2C state-query modules replace the `local_statequery` copies.
+
+**Discovered during:** M7.7.1 network API types (VNODE-441), review of the codecs left in place.
+
+---
 
 ## Deliberate deviations (vibe-node vs Haskell)
 
@@ -1275,5 +1300,25 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept by decision.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Networking — `AnchoredFragment` sits on an AVL rope with chunked leaves, not a `StrictFingerTree`
+
+**Spec reference:** none. Haskell: `Ouroboros.Network.AnchoredSeq` (`ouroboros-network/api/lib/Ouroboros/Network/AnchoredSeq.hs:93-160`): a `StrictFingerTree (Measure v)` with `Measure {measureMin, measureMax, measureSize}`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** O(1) access to both ends and O(log(min(i, n-i))) splits and joins. Every operation is a finger-tree `split` or `search` driven by a predicate on the slot measure.
+
+**Delta:** `vibe.cardano.network.anchored_fragment` keeps the same three measures on a persistent AVL tree whose leaves hold up to 64 blocks and an unboxed slot column. Every split point is computed from the same monotone predicates on the same measures, so every result equals Haskell's, including the edge cases: a block at slot 2^64 - 1 is invisible to `lookupByMeasure`, non-monotone `selectPoints` offsets give what `selectOffsets` gives, and `anchorNewest` wraps a `Word64` above 2^63 as GHC's `Int` does. The costs differ: `head` and `last` are O(log n), not O(1), and `intersect` is O(log² n). One loop differs on purpose: Haskell's `intersect` binary search tests `lb + 1 == ub`, which would loop forever on a case its own precondition rules out; ours tests `lb + 1 < ub`.
+
+**Implications:** the same fragments, splits and intersections, at 21.4 to 21.5 bytes a block beyond the blocks themselves for k = 2160, whether the fragment is built at once, grown block by block, trimmed to k after every block or switched to a fork with `join` on every block (a `sys.getsizeof` walk of the tree in `packages/vibe-cardano/tests/network/test_anchored_fragment.py`; the test bound is 24). `join` carries a lone leaf down to the adjacent leaf of the other tree so that repeated fork switches do not leave part-filled leaves behind. A rollback followed by one new block allocates about 1.7 KB, because the old and new fragments share every subtree the operation does not touch.
+
+**Status:** kept, documented here. The m7.7.1 brief asks for a finger-tree-like or other persistent O(log n) structure; there is no separate decision.
+
+**Discovered during:** M7.7.1 network API types (VNODE-441)
 
 ---

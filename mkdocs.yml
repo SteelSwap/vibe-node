@@ -96,6 +96,7 @@ nav:
     - Architecture Blueprint: development/architecture-blueprint.md
     - Data Architecture: development/data-architecture.md
     - "Value-Type Benchmarks (A8)": development/benchmarks/value-types.md
+    - "UTxO Store Benchmarks (A1)": development/benchmarks/utxo-store.md
     - Library Audit: development/library-audit.md
     - Package Structure: development/package-structure.md
     - Test Strategy: development/test-strategy.md

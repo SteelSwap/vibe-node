@@ -16,6 +16,20 @@ Approaches, each keeping the last 2160 versions while blocks apply updates:
 Churn: updates per block. The measured preview rate (``hot_types.py``) is about 0.001
 pool certificates per block; higher rates bound the worst case.
 
+``pool_delegators``: the pool map as the pinned ledger keeps it. ``StakePoolState``
+carries ``spsDelegators :: Set (Credential Staking)``
+(vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/StakePool.hs:162-183;
+since cardano-ledger-core 1.19, and in the NES CBOR at :221-234), and every delegation
+change edits two of those sets (``unDelegReDelegStakePool``,
+libs/cardano-ledger-core/src/Cardano/Ledger/State/CertState.hs:290-306). ``DRepState``
+has the same ``drepDelegs`` set (libs/cardano-ledger-core/src/Cardano/Ledger/DRep.hs:166-170).
+The preview snapshot used here predates the field, so the scenario rebuilds it: 3,000
+pools holding 1.3M delegators, the per-pool sizes resampled from preview's real
+delegator counts (heavily skewed) and scaled; churn is delegation changes per block,
+each moving a delegator (picked in proportion to pool size) to another pool.
+``dict_cow`` copies the pool dict and the two changed ``frozenset``s; ``hamt`` uses an
+``immutables.Map`` for the pool map and for every delegator set.
+
 Run::
 
     uv run --group benchmark python benchmarks/value_types/small_maps.py --db <haskell db dir>
@@ -43,10 +57,11 @@ SEED = 20261222
 
 def real_pool_values(db_arg: str | None) -> list[tuple]:
     """Pool parameter records from a real ledger snapshot, as plain tuples."""
-    import cbor2pure
     from _preview_db import db_path, latest_snapshot
 
-    state = cbor2pure.loads((latest_snapshot(db_path(db_arg)) / "state").read_bytes())
+    from vibe.cardano.serialization import legacy_cbor
+
+    state = legacy_cbor.loads((latest_snapshot(db_path(db_arg)) / "state").read_bytes())
     pstate = state[1][0][-1][1][1][1][3][1][0][1]
     out = []
     for v in pstate[0].values():
@@ -92,9 +107,128 @@ def workload(kind: str, n_entries: int, churn: float, samples: list[tuple]):
     return base, updates, keys
 
 
+N_DELEGATORS = 1_300_000
+
+
+def preview_delegator_counts(db_arg: str | None) -> list[int]:
+    """Delegators per pool in the real snapshot (``ConwayAccountState`` pool field)."""
+    import collections
+
+    import cbor2
+    from _preview_db import db_path, latest_snapshot
+
+    state = cbor2.loads((latest_snapshot(db_path(db_arg)) / "state").read_bytes())
+    accounts = state[1][0][-1][1][1][1][3][1][0][2][0][0]
+    c: collections.Counter = collections.Counter()
+    for v in accounts.values():
+        if v[2]:
+            c[bytes(v[2][0])] += 1
+    return sorted(c.values())
+
+
+def delegator_workload(n_pools: int, churn: float, counts: list[int]):
+    """Pools -> delegator lists (sizes resampled from ``counts``), plus the moves."""
+    import bisect
+    import itertools
+
+    rng = random.Random(SEED)
+    raw = [rng.choice(counts) for _ in range(n_pools)]
+    scale = N_DELEGATORS / sum(raw)
+    sizes = [max(1, round(r * scale)) for r in raw]
+    pools = [rng.randbytes(28) for _ in range(n_pools)]
+    members = {
+        p: [bytes([0]) + rng.randbytes(28) for _ in range(n)]
+        for p, n in zip(pools, sizes, strict=True)
+    }
+    cum = list(itertools.accumulate(sizes))
+
+    def pick_pool() -> bytes:
+        return pools[min(bisect.bisect(cum, rng.random() * cum[-1]), n_pools - 1)]
+
+    sim = {p: list(m) for p, m in members.items()}
+    moves = []
+    for _ in range(BLOCKS):
+        n = int(churn) + (rng.random() < churn - int(churn))
+        blk = []
+        for _ in range(n):
+            src = pick_pool()
+            if not sim[src]:
+                continue
+            dst = pick_pool()
+            while dst == src:
+                dst = pick_pool()
+            lst = sim[src]
+            i = rng.randrange(len(lst))
+            cred = lst[i]
+            lst[i] = lst[-1]
+            lst.pop()
+            sim[dst].append(cred)
+            blk.append((cred, src, dst))
+        moves.append(blk)
+    weighted = sum(x * x for x in sizes) / sum(sizes)
+    return members, moves, {"max_pool": max(sizes), "size_weighted_mean": round(weighted)}
+
+
+def child_delegators(approach: str, n_pools: int, churn: float, counts_path: Path) -> dict:
+    import pickle
+
+    members, moves, info = delegator_workload(
+        n_pools, churn, pickle.loads(counts_path.read_bytes())
+    )
+    params = ("pool params",)  # shared: only the delegator sets differ between versions
+    gc.collect()
+    tracemalloc.start()
+    if approach == "dict_cow":
+        cur: Any = {p: (params, frozenset(m)) for p, m in members.items()}
+    else:
+        import immutables
+
+        cur = immutables.Map(
+            {p: (params, immutables.Map(dict.fromkeys(m))) for p, m in members.items()}
+        )
+    del members
+    gc.collect()
+    base = tracemalloc.get_traced_memory()[0]
+    states: deque = deque(maxlen=K)
+    t0 = time.perf_counter_ns()
+    for blk in moves:
+        if blk:
+            if approach == "dict_cow":
+                cur = dict(cur)
+                for cred, src, dst in blk:
+                    cur[src] = (params, cur[src][1] - {cred})
+                    cur[dst] = (params, cur[dst][1] | {cred})
+            else:
+                with cur.mutate() as m:
+                    for cred, src, dst in blk:
+                        m[src] = (params, m[src][1].delete(cred))
+                        m[dst] = (params, m[dst][1].set(cred, None))
+                    cur = m.finish()
+        states.append(cur)
+    dt = time.perf_counter_ns() - t0
+    gc.collect()
+    total = tracemalloc.get_traced_memory()[0]
+    tracemalloc.stop()
+    return {
+        "map": "pool_delegators",
+        "approach": approach,
+        "entries": n_pools,
+        "delegators": N_DELEGATORS,
+        "churn_per_block": churn,
+        **info,
+        "versions_kept": len(states),
+        "distinct_objects": len({id(s) for s in states}),
+        "traced_mb_one_version": round(base / 2**20, 1),
+        "traced_mb_for_k_states": round((total - base) / 2**20, 2),
+        "apply_us_per_block_tracemalloc_on": round(dt / BLOCKS / 1000, 2),
+    }
+
+
 def child(kind: str, approach: str, n_entries: int, churn: float, samples_path: Path) -> dict:
     import pickle
 
+    if kind == "pool_delegators":
+        return child_delegators(approach, n_entries, churn, samples_path)
     samples = pickle.loads(samples_path.read_bytes())
     base, updates, keys = workload(kind, n_entries, churn, samples)
     if approach == "hamt":
@@ -193,6 +327,16 @@ def main() -> None:
                 r = run_child(Path(__file__), [kind, approach, str(n), str(churn), str(sp)])
                 rows.append(r)
                 print(r, flush=True)
+    cp = Path(tmp.name) / "counts.pickle"
+    cp.write_bytes(pickle.dumps(preview_delegator_counts(a.db)))
+    # preview: ~0.002 stake delegations per block; the higher rates bound mainnet
+    for churn in (0.002, 0.02, 0.2):
+        for approach in ("dict_cow", "hamt"):
+            r = run_child(
+                Path(__file__), ["pool_delegators", approach, "3000", str(churn), str(cp)]
+            )
+            rows.append(r)
+            print(r, flush=True)
     path = write_results(
         "small_maps", {"k": K, "blocks": BLOCKS, "pool_value_samples": len(samples), "rows": rows}
     )

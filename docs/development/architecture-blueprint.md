@@ -459,7 +459,7 @@ gantt
 **Test gate:**
 
 - 10-day soak: tip agreement within 2160 slots, zero consensus divergence
-- Average RSS <= Haskell node average RSS over 10 days
+- Average memory <= the Haskell node's over 10 days, measured as the node container's cgroup v2 `memory.current`, page cache included (decided 2026-12-22; see [Memory Measurement](preview-sync-benchmark.md))
 - Survive 48 random power-loss events without human intervention
 - All 9 acceptance criteria passing simultaneously
 
@@ -584,21 +584,7 @@ See [Data Architecture — Mithril Snapshot Import](data-architecture.md#mithril
 
 The node must recover from power loss without human intervention (acceptance criterion #8).
 
-**Strategy:** Periodic Arrow IPC snapshots + append-only diff replay log.
-
-| Parameter | Value | Rationale |
-|-----------|-------|-----------|
-| **Snapshot interval** | Every 2,000 slots (~6.7 hours) | Matches Haskell's LedgerDB snapshot frequency |
-| **Snapshot format** | Arrow IPC with LZ4 compression | 1.8x smaller than CBOR, zero-copy reload |
-| **Diff replay log** | Append-only file, fsynced after each block | At most one block of work lost on crash |
-| **Max replay depth** | 2,160 blocks (*k* parameter) | Beyond this, re-sync from Mithril/peers |
-
-**Cold start at mainnet scale:**
-
-- Load Arrow IPC (2.4 GiB, memory-mapped): ~instant
-- Rebuild dict index (15M entries): ~1 second
-- Replay up to 2,000 blocks of diffs: ~1 second (at 0.37 ms/block)
-- **Total: ~2-3 seconds**
+**Strategy:** the Haskell node's. The `clean` marker in the database root records an orderly shutdown; without it the next start validates every ImmutableDB chunk and VolatileDB block, truncating at the first damage, then restores the newest valid ledger snapshot and replays the immutable blocks after it. `protocolMagicId` and `lock` stop a node from opening another network's database or one that another process is using.
 
 See [Data Architecture — Crash Recovery](data-architecture.md#crash-recovery) for the full recovery flow diagram.
 

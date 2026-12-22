@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # vibe-node SYNC-ONLY preview deployment (alongside the Haskell relay in haskell-preview/).
 #
-# Usage: ./run.sh {config|build|up|logs|ps|down|forge-check|memsample [ARGS...]}
+# Usage: ./run.sh {config|build|up|logs|ps|down|forge-check|migrate-db-marker|memsample [ARGS...]}
 #
 # Compose project "preview-sync" -> volumes preview-sync_vibe-preview-data,
 # preview-sync_mithril-snapshot, preview-sync_preview-genesis.
@@ -13,6 +13,12 @@
 # current RSS and cgroup memory of the vibe-node python process and of the
 # Haskell relay's cardano-node, appended to results/memsamples.jsonl.
 # Extra ARGS go to `memsampler sample` (for example --duration 259200).
+#
+# up first runs migrate-db-marker: the node refuses a non-empty database
+# directory without a protocolMagicId file, as the Haskell node does
+# (NoDbMarkerAndNotEmpty, ouroboros-consensus Node/DbMarker.hs). Volumes
+# created before the check (M7.2.8) have none, so it writes the preview magic
+# (2) once, only if the file is absent. It never changes an existing marker.
 #
 # The override lives next to this script. VIBE_REPO points at the vibe-node
 # checkout whose infra/preview-sync base file and Dockerfile are used; it
@@ -31,10 +37,16 @@ export VIBE_SHIM_DIR="$HERE/shim"
 
 dc() { docker compose -p preview-sync -f "$BASE" -f "$OVERRIDE" "$@"; }
 
+migrate_db_marker() {
+  dc run --rm --no-deps -T --entrypoint /bin/sh vibe-node -c \
+    '[ -e /data/protocolMagicId ] || { printf 2 > /data/protocolMagicId && echo "wrote /data/protocolMagicId (2)"; }'
+}
+
 case "${1:-}" in
   config)  dc config ;;
   build)   dc build ;;
-  up)      dc up -d ;;
+  up)      migrate_db_marker && dc up -d ;;
+  migrate-db-marker) migrate_db_marker ;;
   logs)    dc logs -f --tail=200 vibe-node ;;
   ps)      dc ps ;;
   down)    dc down ;;   # never pass -v: the data volumes are expensive to rebuild
@@ -48,5 +60,5 @@ case "${1:-}" in
       --node "vibe-node=vibe:$(dc ps -q vibe-node)" \
       --node "haskell-relay=haskell:${HASKELL_RELAY_CONTAINER:-preview-haskell-relay}" \
       --interval 10 --docker-stats --out "$REPO/infra/preview-sync/results/memsamples.jsonl" "$@" ;;
-  *) echo "usage: $0 {config|build|up|logs|ps|down|forge-check|memsample [ARGS...]}" >&2; exit 2 ;;
+  *) echo "usage: $0 {config|build|up|logs|ps|down|forge-check|migrate-db-marker|memsample [ARGS...]}" >&2; exit 2 ;;
 esac

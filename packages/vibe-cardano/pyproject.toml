@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Cardano-specific node implementation"
 requires-python = ">=3.14"
 dependencies = [
-    "cbor2pure>=5.8.0",
+    # The cbor2 6.x fork (Rust core), the only CBOR library; the source is
+    # pinned in the root pyproject.toml. Exact: wire bytes depend on it.
+    "cbor2==6.1.5.post5",
     "httpx>=0.28.1",
     "pyarrow>=19.0.0",
     "pycardano>=0.19.2",
@@ -12,6 +14,8 @@ dependencies = [
     # exactly: tests/crypto/test_ed25519_differential.py checks this version's
     # verdicts against the libsodium cardano-node 11.2.4 pins; bump only with it.
     "pynacl==1.6.2",
+    # config.json may be YAML (cardano-node reads it with Data.Yaml).
+    "pyyaml>=6.0",
     "rich>=14.3.3",
     "uplc>=1.3.2",
     "vibe-core",

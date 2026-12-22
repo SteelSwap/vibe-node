@@ -12,7 +12,11 @@ as ``Shelley.hs``).
   Haskell.
 * The genesis readers (:func:`read_genesis_any`,
   :func:`check_expected_genesis_hash`, :func:`genesis_hash_to_praos_nonce`)
-  are M7.3.7's (plan §2.3 #10), filled in place here.
+  belong to M7.3.7 (plan §2.3 #10). M7.2.9 filled them in with only what
+  startup needs to refuse a mismatched genesis file: the read, the
+  blake2b-256 file-byte hash check and a caller-supplied decoder. M7.3.7
+  passes its typed genesis decoders (``VC/ledger/eras/*/genesis.py``) as
+  ``decode`` and takes these functions over.
 
 Not mirrored: ``mkSomeConsensusProtocolShelley``, ``validateGenesis`` and
 their ``ShelleyProtocolInstantiationError``/``GenesisValidationError``. The
@@ -83,6 +87,11 @@ class ShelleyLeaderCredentials:
 # ---------------------------------------------------------------------------
 
 
+def _missing_flag_message(flag: str) -> str:
+    """Haskell: ``missingFlagMessage`` (Shelley.hs:376-378)."""
+    return f"To create blocks, the --{flag} must also be specified"
+
+
 class _Error(Exception):
     def __post_init__(self) -> None:
         Exception.__init__(self, *(getattr(self, f.name) for f in fields(self)))  # type: ignore[arg-type]
@@ -99,6 +108,9 @@ class CredentialsReadError(PraosLeaderCredentialsError):
     path: str
     error: OSError
 
+    def __str__(self) -> str:
+        return f"There was an error reading a credentials file: {self.path!r} Error: {self.error}"
+
 
 @dataclass(eq=False)
 class EnvelopeParseError(PraosLeaderCredentialsError):
@@ -106,6 +118,9 @@ class EnvelopeParseError(PraosLeaderCredentialsError):
 
     path: str
     message: str
+
+    def __str__(self) -> str:
+        return f"There was an error parsing a credentials envelope: {self.path!r} Error: {self.message}"
 
 
 @dataclass(eq=False)
@@ -115,19 +130,31 @@ class FileError(PraosLeaderCredentialsError):
     path: str
     message: str
 
+    def __str__(self) -> str:
+        return f"{self.path}: {self.message}"
+
 
 class OCertNotSpecified(PraosLeaderCredentialsError):
     """``--shelley-operational-certificate`` missing while other credentials
     are given (Shelley.hs:349, message at :372).
     """
 
+    def __str__(self) -> str:
+        return _missing_flag_message("shelley-operational-certificate")
+
 
 class VRFKeyNotSpecified(PraosLeaderCredentialsError):
     """``--shelley-vrf-key`` missing (Shelley.hs:350, message at :373)."""
 
+    def __str__(self) -> str:
+        return _missing_flag_message("shelley-vrf-key")
+
 
 class KESKeyNotSpecified(PraosLeaderCredentialsError):
     """``--shelley-kes-key`` missing (Shelley.hs:351, message at :374)."""
+
+    def __str__(self) -> str:
+        return _missing_flag_message("shelley-kes-key")
 
 
 @dataclass(eq=False)
@@ -136,6 +163,12 @@ class MismatchedKesKey(PraosLeaderCredentialsError):
 
     kes_file: str
     cert_file: str
+
+    def __str__(self) -> str:
+        return (
+            f"The KES key provided at: {self.kes_file!r} does not match the KES key "
+            f"specified in the operational certificate at: {self.cert_file!r}"
+        )
 
 
 class GenesisReadError(_Error):
@@ -149,6 +182,9 @@ class GenesisReadFileError(GenesisReadError):
     path: str
     error: OSError
 
+    def __str__(self) -> str:
+        return f"There was an error reading the genesis file: {self.path!r} Error: {self.error}"
+
 
 @dataclass(eq=False)
 class GenesisHashMismatch(GenesisReadError):
@@ -159,6 +195,12 @@ class GenesisHashMismatch(GenesisReadError):
     actual: bytes
     expected: bytes
 
+    def __str__(self) -> str:
+        return (
+            f"Wrong genesis file: the actual hash is {self.actual.hex()}, but the expected "
+            f"genesis hash given in the node configuration file is {self.expected.hex()}"
+        )
+
 
 @dataclass(eq=False)
 class GenesisDecodeError(GenesisReadError):
@@ -166,6 +208,9 @@ class GenesisDecodeError(GenesisReadError):
 
     path: str
     message: str
+
+    def __str__(self) -> str:
+        return f"There was an error parsing the genesis file: {self.path!r} Error: {self.message}"
 
 
 # ---------------------------------------------------------------------------
@@ -188,7 +233,11 @@ def read_leader_credentials(
     ``readLeaderCredentialsSingleton`` (:167-208), ``opCertKesKeyCheck``
     (:210-227) and ``readLeaderCredentialsBulk`` (:236-269).
     """
-    raise NotImplementedError("M7.2.9 implements read_leader_credentials")
+    if files is None:
+        return []
+    from vibe.cardano.node.protocol._credentials import read_bulk, read_singleton
+
+    return read_singleton(files) + read_bulk(files)
 
 
 def check_expected_genesis_hash(genesis_bytes: bytes, expected: bytes | None) -> bytes:
@@ -197,7 +246,12 @@ def check_expected_genesis_hash(genesis_bytes: bytes, expected: bytes | None) ->
 
     Haskell: ``checkExpectedGenesisHash`` (Shelley.hs:140-149).
     """
-    raise NotImplementedError("M7.3.7 implements check_expected_genesis_hash")
+    import hashlib
+
+    actual = hashlib.blake2b(genesis_bytes, digest_size=32).digest()
+    if expected is not None and actual != expected:
+        raise GenesisHashMismatch(actual, expected)
+    return actual
 
 
 def read_genesis_any[G](
@@ -205,15 +259,33 @@ def read_genesis_any[G](
 ) -> tuple[G, bytes]:
     """Read a genesis file, check its hash, decode it; return it and its hash.
 
+    The hash is checked before the bytes are decoded, so a tampered file is a
+    :class:`GenesisHashMismatch` even when it no longer decodes. ``decode``
+    raising ``ValueError`` becomes :class:`GenesisDecodeError` (aeson's
+    ``eitherDecodeStrict'`` failure).
+
     Haskell: ``readGenesisAny`` (Shelley.hs:118-138); ``readGenesis`` is the
-    Shelley instance (:102-106).
+    Shelley instance (:102-106). The mmap branch for files of 10 MB or more
+    (:125-133) is a memory strategy with the same bytes, so it is not mirrored.
     """
-    raise NotImplementedError("M7.3.7 implements read_genesis_any")
+    try:
+        with open(path, "rb") as f:
+            content = f.read()
+    except OSError as exc:
+        raise GenesisReadFileError(path, exc) from exc
+    genesis_hash = check_expected_genesis_hash(content, expected)
+    try:
+        genesis = decode(content)
+    except ValueError as exc:
+        raise GenesisDecodeError(path, str(exc)) from exc
+    return genesis, genesis_hash
 
 
 def genesis_hash_to_praos_nonce(genesis_hash: bytes) -> Nonce:
     """The initial Praos nonce: the Shelley genesis hash as a ``Nonce``.
 
-    Haskell: ``genesisHashToPraosNonce`` (Shelley.hs:99-100).
+    Haskell: ``genesisHashToPraosNonce`` (Shelley.hs:99-100), ``Nonce (castHash h)``.
     """
-    raise NotImplementedError("M7.3.7 implements genesis_hash_to_praos_nonce")
+    from vibe.cardano.ledger.core.base_types import Nonce as _Nonce
+
+    return _Nonce(genesis_hash)

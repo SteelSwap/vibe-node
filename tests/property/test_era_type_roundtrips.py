@@ -260,6 +260,9 @@ class TestShelleyCertificateRoundtrip:
             margin=Fraction(1, 100),
             reward_account=RewardAccountHash(bytes([0xE0]) + _make_credential(30)),
             pool_owners=[VerificationKeyHash(_make_credential(10))],
+            # relays is an array, never null (Shelley PoolParams, CDDL
+            # relays = [* relay]); the strict pycardano fork rejects null.
+            relays=[],
         )
         cert = PoolRegistration(pool_params)
         raw = cert.to_cbor()

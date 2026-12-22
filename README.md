@@ -98,21 +98,46 @@ git clone --recurse-submodules https://github.com/SteelSwap/vibe-node.git
 cd vibe-node
 
 # Install; this also compiles libsodium and the mandatory _sodium extension
-# (the Praos VRF; Ed25519 is PyNaCl). Needs a C/C++ compiler, make and autotools.
+# (the Praos VRF; Ed25519 is PyNaCl). Needs a C/C++ compiler, make and autotools,
+# and git (pycardano comes from a pinned fork commit; cbor2 installs from the
+# fork's release wheels).
 uv sync
 ./scripts/build-sodium.sh   # checks the extension loads (rebuilds if it does not)
 
 # Run the full test suite (~4,000+ tests)
 uv run pytest
 
-# Start the node (relay mode, connect to preview/preprod)
-uv run vibe-node serve --network-magic 2 --peers relays-new.cardano-testnet.iohkdev.io:3001
+# Fetch the official preview files. vibe-node runs Praos mode only, so make a copy
+# of config.json with ConsensusMode PraosMode (every genesis hash still applies).
+mkdir -p preview && for f in config.json topology.json checkpoints.json byron-genesis.json \
+    shelley-genesis.json alonzo-genesis.json conway-genesis.json; do
+  curl -sSfo "preview/$f" "https://book.play.dev.cardano.org/environments/preview/$f"; done
+sed 's/"ConsensusMode": *"GenesisMode"/"ConsensusMode": "PraosMode"/' preview/config.json > preview/config-praos.json
+
+# Start the node: the `cardano-node run` command line, with the official config.json,
+# topology.json and genesis files (docs/reference/cli-reference.md). Outbound peers
+# come from VIBE_PEERS until --topology is read.
+VIBE_PEERS=preview-node.play.dev.cardano.org:3001 \
+  .venv/bin/python -m vibe.cardano.node run --config preview/config-praos.json \
+  --topology preview/topology.json --database-path preview/db --socket-path preview/node.socket
 
 # Start the private devnet (2 Haskell 11.2.4 nodes; see infra/devnet/README.md)
 docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
   --output type=image,name=vibe-node/haskell-oracle:11.2.4,rewrite-timestamp=true infra/haskell-oracle
 docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
 ```
+
+### Key dependencies
+
+| Dependency | Source | Used for |
+|---|---|---|
+| cbor2 6.x | [Elder's fork](https://github.com/theeldermillenial/cbor2) (`cardano/6.1.5`, Rust core), pinned `==6.1.5.post5` from its [release wheels](https://github.com/theeldermillenial/cbor2/releases/tag/6.1.5.post5), the only CBOR library | the cborg token layer of `vibe.cardano.binary`, and `legacy_cbor` for modules not yet rebuilt |
+| pycardano | [Elder's fork](https://github.com/theeldermillenial/pycardano), pinned commit | legacy transaction and address types (being replaced by the M7 rework) |
+| uplc | [Elder's fork](https://github.com/theeldermillenial/uplc), `vendor/uplc` submodule | Plutus 1.71 evaluation |
+| PyNaCl, libsodium-iog | PyPI; `vendor/libsodium-iog` submodule | Ed25519; Praos VRF (`_sodium` extension) |
+| PyArrow | PyPI | storage engine underneath ImmutableDB, VolatileDB and LedgerDB |
+
+`cbor2pure` and the PyPI `cbor2` are forbidden; [dependency audit](docs/reference/dependency-audit.md) has the details and the pins.
 
 ## Architecture
 
@@ -143,7 +168,7 @@ vibe-node monorepo (uv workspace)
 | **Storage** | ChainDB (ImmutableDB + VolatileDB + LedgerDB), Arrow IPC snapshots |
 | **Mempool** | Transaction validation, capacity management, block selection |
 | **Block Forge** | VRF proof, KES-signed header, operational certificate |
-| **Node Main** | `vibe-node serve` CLI with full genesis config, key loading, graceful shutdown |
+| **Node Main** | `run` with the `cardano-node run` flags and `config.json` (both 11.2.4 dialects), hash-checked genesis files, leader credentials from `--shelley-*`, graceful shutdown |
 
 ## Documentation
 

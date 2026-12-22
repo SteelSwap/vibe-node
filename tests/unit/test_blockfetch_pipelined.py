@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import cbor2pure as cbor2
 import pytest
 
 from vibe.cardano.network.blockfetch.codec import (
@@ -14,6 +13,7 @@ from vibe.cardano.network.blockfetch.codec import (
     encode_start_batch,
 )
 from vibe.cardano.network.chainsync import Point
+from vibe.cardano.serialization import legacy_cbor
 
 HASH_A = b"\xaa" * 32
 HASH_B = b"\xbb" * 32
@@ -103,7 +103,7 @@ class TestPipelinedSender:
 
         # Verify: sender sent MsgRequestRange
         assert len(channel.sent) >= 1
-        decoded = cbor2.loads(channel.sent[0])
+        decoded = legacy_cbor.loads(channel.sent[0])
         assert decoded[0] == MSG_REQUEST_RANGE
 
         # Verify: processor received the block (wrapped in Tag 24)

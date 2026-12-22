@@ -45,10 +45,9 @@ import statistics
 import sys
 import time
 
-import cbor2pure as cbor2
-
 from vibe.cardano.plutus.cost_model import ExUnits, PlutusVersion
 from vibe.cardano.plutus.evaluate import evaluate_script, pycardano_to_uplc_data
+from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.testing.plutus_oracle import PlutusOracle
 
 GATE_MS = 250.0
@@ -157,7 +156,7 @@ def main() -> int:
             # Witness-set form: a CBOR bytestring holding the CBOR bytestring
             # of the flat program (PlutusBinary is the inner one), which is
             # what evaluate_script/deserialize_script take today.
-            script = cbor2.dumps(cbor2.dumps(flat))
+            script = legacy_cbor.dumps(legacy_cbor.dumps(flat))
             times, res = [], None
             for _ in range(args.reps):
                 t0 = time.perf_counter()

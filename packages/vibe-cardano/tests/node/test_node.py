@@ -1,13 +1,13 @@
 """Tests for vibe.cardano.node -- node main loop orchestration.
 
 Tests cover:
-- NodeConfig construction and from_dict deserialization
-- PoolKeys dataclass
+- NodeConfig construction
+- PoolKeys dataclass (decoded credentials, no cold signing key)
 - SlotClock timing (with short slot_length for fast tests)
 - PeerManager connect/disconnect/reconnect
 - N2N and N2C miniprotocol bundle registration
 - Forge loop structure (mock leadership check)
-- Graceful shutdown via signal / event
+- run_node entering the run shell
 """
 
 from __future__ import annotations
@@ -50,18 +50,39 @@ def fast_slot_config() -> SlotConfig:
     )
 
 
+def _make_pool_keys() -> PoolKeys:
+    """Real decoded credentials: a KES key and an opcert signed by a test cold key.
+
+    Only the test signs a certificate; the node never does.
+    """
+    import os
+
+    from vibe.cardano.crypto.dsign import (
+        SignKeyDSIGN,
+        ed25519_derive_vk,
+        ed25519_sign,
+        gen_key_dsign,
+    )
+    from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen
+    from vibe.cardano.crypto.ocert import OperationalCert, ocert_signed_payload
+
+    cold_sk = gen_key_dsign(os.urandom(32))
+    kes_sk = kes_keygen(CARDANO_KES_DEPTH)
+    kes_vk = kes_derive_vk(kes_sk)
+    cold_sig = ed25519_sign(SignKeyDSIGN(cold_sk), ocert_signed_payload(kes_vk, 0, 0))
+    return PoolKeys(
+        cold_vk=ed25519_derive_vk(cold_sk),
+        kes_sk=kes_sk,
+        ocert=OperationalCert(kes_vk=kes_vk, cert_count=0, kes_period_start=0, cold_sig=cold_sig),
+        vrf_sk=b"\x05" * 64,
+        vrf_vk=b"\x05" * 32,
+    )
+
+
 @pytest.fixture
 def sample_pool_keys() -> PoolKeys:
-    """Minimal PoolKeys for testing."""
-    return PoolKeys(
-        cold_vk=b"\x01" * 32,
-        cold_sk=b"\x02" * 64,
-        kes_sk=b"\x03" * 64,
-        kes_vk=b"\x04" * 32,
-        vrf_sk=b"\x05" * 64,
-        vrf_vk=b"\x06" * 32,
-        ocert=b"\x07" * 100,
-    )
+    """PoolKeys for testing."""
+    return _make_pool_keys()
 
 
 @pytest.fixture
@@ -105,15 +126,10 @@ class TestNodeConfig:
     """Tests for NodeConfig and PoolKeys data structures."""
 
     def test_pool_keys_construction(self, sample_pool_keys: PoolKeys) -> None:
-        """PoolKeys stores all key material."""
+        """PoolKeys holds decoded credentials and no cold signing key."""
         assert len(sample_pool_keys.cold_vk) == 32
         assert len(sample_pool_keys.vrf_sk) == 64
-        assert sample_pool_keys.cold_sk is not None
-
-    def test_pool_keys_optional_cold_sk(self) -> None:
-        """cold_sk defaults to empty bytes (pre-generated OCert case)."""
-        keys = PoolKeys(cold_vk=b"\x00" * 32)
-        assert keys.cold_sk == b""
+        assert not hasattr(sample_pool_keys, "cold_sk")
 
     def test_config_is_block_producer(self, sample_config: NodeConfig) -> None:
         """Node with pool_keys is a block producer."""
@@ -122,50 +138,6 @@ class TestNodeConfig:
     def test_config_is_relay(self, relay_config: NodeConfig) -> None:
         """Node without pool_keys is a relay."""
         assert relay_config.is_block_producer is False
-
-    def test_config_from_dict(self) -> None:
-        """NodeConfig.from_dict handles nested pool_keys and peers."""
-        d = {
-            "network_magic": 764824073,
-            "slot_length": 1.0,
-            "epoch_length": 432000,
-            "security_param": 2160,
-            "active_slot_coeff": 0.05,
-            "host": "0.0.0.0",
-            "port": 3001,
-            "socket_path": "/tmp/node.sock",
-            "pool_keys": {
-                "cold_vk": b"\x01" * 32,
-                "vrf_sk": b"\x02" * 64,
-                "vrf_vk": b"\x03" * 32,
-            },
-            "peers": [
-                {"host": "10.0.0.1", "port": 3001},
-                {"host": "10.0.0.2", "port": 3001},
-            ],
-        }
-        config = NodeConfig.from_dict(d)
-        assert config.network_magic == 764824073
-        assert config.is_block_producer is True
-        assert len(config.peers) == 2
-        assert config.peers[0].host == "10.0.0.1"
-        assert config.socket_path == "/tmp/node.sock"
-
-    def test_config_from_dict_relay(self) -> None:
-        """from_dict without pool_keys produces a relay config."""
-        d = {"network_magic": 2}
-        config = NodeConfig.from_dict(d)
-        assert config.is_block_producer is False
-        assert config.pool_keys is None
-
-    def test_config_from_dict_iso_system_start(self) -> None:
-        """from_dict parses ISO format system_start string."""
-        d = {
-            "network_magic": 2,
-            "system_start": "2017-09-23T21:44:51+00:00",
-        }
-        config = NodeConfig.from_dict(d)
-        assert config.system_start.year == 2017
 
     def test_peer_address_str(self) -> None:
         """PeerAddress.__str__ returns host:port."""
@@ -355,20 +327,11 @@ class TestForgeLoop:
 
     def test_forge_loop_respects_shutdown(self) -> None:
         """Forge loop exits when shutdown_event is set."""
-        import os
         import threading
 
-        from vibe.cardano.crypto.dsign import ed25519_derive_vk, gen_key_dsign
         from vibe.cardano.node.forge_loop import forge_loop
 
-        cold_sk_bytes = gen_key_dsign(os.urandom(32))
-        cold_vk_bytes = ed25519_derive_vk(cold_sk_bytes)
-        keys = PoolKeys(
-            cold_vk=cold_vk_bytes,
-            cold_sk=cold_sk_bytes,
-            vrf_sk=b"\x05" * 64,
-            vrf_vk=b"\x06" * 32,
-        )
+        keys = _make_pool_keys()
         config = NodeConfig(
             network_magic=2,
             pool_keys=keys,
@@ -383,29 +346,66 @@ class TestForgeLoop:
         )
         shutdown = threading.Event()
         block_received = threading.Event()
+        from types import SimpleNamespace
+
+        kernel = SimpleNamespace(
+            epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
+            stake_distribution={},
+            stake_tvar=SimpleNamespace(value={}),
+        )
 
         # Set shutdown immediately — forge loop should exit promptly.
         shutdown.set()
-        forge_loop(config, slot_config, shutdown, block_received)
+        forge_loop(config, slot_config, shutdown, block_received, node_kernel=kernel)
         # If we get here, the forge loop exited cleanly.
 
+    def test_forge_loop_refuses_without_kernel(self) -> None:
+        """No kernel, no epoch nonce: the loop refuses instead of inventing one."""
+        import threading
+
+        from vibe.cardano.node.forge_loop import forge_loop
+
+        config = NodeConfig(network_magic=2, pool_keys=_make_pool_keys())
+        slot_config = SlotConfig(
+            system_start=datetime.now(UTC), slot_length=0.01, epoch_length=100
+        )
+        with pytest.raises(ValueError, match="node kernel"):
+            forge_loop(config, slot_config, threading.Event(), threading.Event())
+
 
 # ---------------------------------------------------------------------------
-# Graceful shutdown tests
+# Run shell
 # ---------------------------------------------------------------------------
 
 
-class TestGracefulShutdown:
-    """Tests for the shutdown mechanism."""
+class TestRunNode:
+    """``run_node`` is the shell around the legacy open (the shell itself runs
+    in a subprocess in ``test_run_shell.py``).
+    """
 
-    @pytest.mark.skip(
-        reason="run_node is now sync and registers signal handlers — requires main thread, not testable as unit test"
-    )
-    def test_run_node_shutdown_via_event(self) -> None:
-        """run_node exits cleanly when the shutdown event is triggered.
+    def test_run_node_enters_the_shell(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+        import threading
 
-        run_node is now a sync function that registers signal handlers on the
-        main thread and spawns OS threads. Cannot be unit-tested from a pytest
-        thread. Tested manually via devnet integration.
-        """
-        pass
+        from vibe.cardano.node import run
+        from vibe.cardano.serialization import legacy_cbor
+
+        calls: list[tuple] = []
+
+        def fake_shell(db_path, magic, chain_db_args, open_chain_db):
+            # run_node sized the thread stacks before the shell starts any thread.
+            calls.append((db_path, magic, chain_db_args, threading.stack_size()))
+            raise SystemExit(0)
+
+        monkeypatch.setattr(run, "run_shell", fake_shell)
+        config = NodeConfig(network_magic=2, db_path=tmp_path / "db")
+        # run_node sets the process-wide thread stack size; restore it so later
+        # tests in this worker see the default.
+        previous = threading.stack_size()
+        try:
+            with pytest.raises(SystemExit):
+                run.run_node(config)
+        finally:
+            threading.stack_size(previous)
+        assert calls == [
+            (tmp_path / "db", 2, run.ChainDbArgs(), legacy_cbor.NODE_THREAD_STACK_SIZE)
+        ]

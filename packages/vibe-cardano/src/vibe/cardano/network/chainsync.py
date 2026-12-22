@@ -33,11 +33,13 @@ from __future__ import annotations
 import dataclasses
 from typing import Union
 
-import cbor2pure as cbor2
-
-# Point, Tip and Origin are defined once in the m7.7.0 contract module
-# vibe.cardano.network.block; re-exported here for existing importers until
-# m7.7.1 moves them to the final path.
+# Point, Tip and Origin live in vibe.cardano.network.block, with their
+# cborg-exact codecs (encode_point/read_point/encode_tip/read_tip). They are
+# re-exported here so existing importers (local_chainsync, blockfetch.codec,
+# n2c) keep working until their owners switch. The term-level helpers below
+# (_encode_point .. _decode_tip) work on legacy_cbor-decoded lists for this
+# codec's legacy_cbor framing; they are replaced when the chain-sync codec
+# moves to the strict reader.
 from vibe.cardano.network.block import (
     ORIGIN,
     Origin,
@@ -45,6 +47,7 @@ from vibe.cardano.network.block import (
     PointOrOrigin,
     Tip,
 )
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Message ID constants — index 0 of the CBOR array
@@ -245,7 +248,7 @@ def encode_request_next() -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_REQUEST_NEXT])
+    return legacy_cbor.dumps([MSG_REQUEST_NEXT])
 
 
 def encode_find_intersect(points: list[PointOrOrigin]) -> bytes:
@@ -259,7 +262,7 @@ def encode_find_intersect(points: list[PointOrOrigin]) -> bytes:
     Returns CBOR bytes ready for the multiplexer.
     """
     encoded_points = [_encode_point(p) for p in points]
-    return cbor2.dumps([MSG_FIND_INTERSECT, encoded_points])
+    return legacy_cbor.dumps([MSG_FIND_INTERSECT, encoded_points])
 
 
 def encode_done() -> bytes:
@@ -267,7 +270,7 @@ def encode_done() -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_DONE])
+    return legacy_cbor.dumps([MSG_DONE])
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +280,7 @@ def encode_done() -> bytes:
 
 def encode_await_reply() -> bytes:
     """Encode MsgAwaitReply: ``[1]``."""
-    return cbor2.dumps([MSG_AWAIT_REPLY])
+    return legacy_cbor.dumps([MSG_AWAIT_REPLY])
 
 
 def encode_roll_forward(header: bytes, tip: Tip) -> bytes:
@@ -285,22 +288,22 @@ def encode_roll_forward(header: bytes, tip: Tip) -> bytes:
 
     The header is passed through as raw CBOR-tagged bytes.
     """
-    return cbor2.dumps([MSG_ROLL_FORWARD, header, _encode_tip(tip)])
+    return legacy_cbor.dumps([MSG_ROLL_FORWARD, header, _encode_tip(tip)])
 
 
 def encode_roll_backward(point: PointOrOrigin, tip: Tip) -> bytes:
     """Encode MsgRollBackward: ``[3, point, tip]``."""
-    return cbor2.dumps([MSG_ROLL_BACKWARD, _encode_point(point), _encode_tip(tip)])
+    return legacy_cbor.dumps([MSG_ROLL_BACKWARD, _encode_point(point), _encode_tip(tip)])
 
 
 def encode_intersect_found(point: PointOrOrigin, tip: Tip) -> bytes:
     """Encode MsgIntersectFound: ``[5, point, tip]``."""
-    return cbor2.dumps([MSG_INTERSECT_FOUND, _encode_point(point), _encode_tip(tip)])
+    return legacy_cbor.dumps([MSG_INTERSECT_FOUND, _encode_point(point), _encode_tip(tip)])
 
 
 def encode_intersect_not_found(tip: Tip) -> bytes:
     """Encode MsgIntersectNotFound: ``[6, tip]``."""
-    return cbor2.dumps([MSG_INTERSECT_NOT_FOUND, _encode_tip(tip)])
+    return legacy_cbor.dumps([MSG_INTERSECT_NOT_FOUND, _encode_tip(tip)])
 
 
 # ---------------------------------------------------------------------------
@@ -327,9 +330,11 @@ def decode_server_message(cbor_bytes: bytes) -> ServerMessage:
     ValueError
         If the message ID is unknown or the payload structure is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
-    if not isinstance(msg, list) or len(msg) < 1:
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    if type(msg) is not list or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
 
     msg_id = msg[0]
@@ -394,9 +399,11 @@ def decode_client_message(cbor_bytes: bytes) -> ClientMessage:
     ValueError
         If the message ID is unknown or the payload structure is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
-    if not isinstance(msg, list) or len(msg) < 1:
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    if type(msg) is not list or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
 
     msg_id = msg[0]
