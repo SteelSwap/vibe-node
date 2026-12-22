@@ -15,8 +15,10 @@ dependencies = [
 ]
 
 # The _sodium extension (libsodium from vendor/libsodium-iog, the cardano-node
-# 11.2.4 pin) is mandatory, so the package is built by CMake through
-# scikit-build-core: `uv sync` compiles it, and there is no install without it.
+# 11.2.4 pin) is mandatory for crypto, so the package is built by CMake through
+# scikit-build-core: `uv sync` compiles it. Without the libsodium submodule the
+# build warns and skips _sodium (fine for the docs job); crypto calls then raise
+# ImportError. scripts/build-sodium.sh fails unless _sodium imports.
 [build-system]
 requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
 build-backend = "scikit_build_core.build"

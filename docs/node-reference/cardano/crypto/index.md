@@ -29,6 +29,7 @@ flowchart LR
     KES -->|leaf sign/verify| DS
     OC -->|cold signature| DS
     TE --> KES & OC
+    TE -->|cborHex| BIN["vibe.cardano.binary<br/>(cborg decoder)"]
     DS --> SO
     VRF --> SO
     SO --> LS
@@ -39,7 +40,16 @@ importing a crypto function without it raises an `ImportError` that says how to
 build it. `uv sync` builds it: the `vibe-cardano` build backend is
 scikit-build-core, which compiles libsodium from the submodule and links it
 statically into `_sodium`. `./scripts/build-sodium.sh` checks that it loads and
-rebuilds it if it does not (`FORCE=1` rebuilds anyway).
+rebuilds it if it does not (`FORCE=1` rebuilds anyway). If the
+`vendor/libsodium-iog` submodule is not checked out (the docs job), the build
+warns and installs the package without `_sodium`; crypto calls then raise that
+`ImportError`.
+
+`text_envelope` reads the `cborHex` of key and opcert files with the shared
+decoder of `vibe.cardano.binary`, as cardano-api reads them with
+cardano-binary's `decodeFull'`. The opcert's inner `OCert` goes through
+`decode_record_named` (`CBORGroup`, `decodeRecordNamed "CBORGroup"`), so an
+indefinite-length `OCert` list is accepted exactly as Haskell accepts it.
 
 | Haskell (cardano-base) | libsodium | vibe |
 |---|---|---|
@@ -60,6 +70,7 @@ rebuilds it if it does not (`FORCE=1` rebuilds anyway).
 | KES sign key layout (608 bytes), derived vk, signing at all 64 periods | a `cardano-cli node key-gen-KES` key | `test_kes_haskell_compat.py` |
 | opcert, cold vkey, VRF and KES key files; `key-hash-VRF` | files written (the KES key: re-read) by cardano-cli 11.2.4 | `test_text_envelope.py`, `test_vrf_vectors.py` |
 | text-envelope edge cases (missing `description`, whitespace in `cborHex`, non-minimal and chunked byte strings, indefinite-length opcert lists) | verdicts of cardano-cli 11.2.4 on the same bytes | `test_text_envelope.py` |
+| text-envelope payloads decode as cardano-binary `decodeFull'` does (non-canonical heads accepted, leftover bytes rejected) | the shared `vibe.cardano.binary` decoder (cborg rules) | `test_text_envelope.py` |
 | OCert cold signature, KES signature and VRF output of 100 real preview headers | blocks a Haskell node adopted | `test_preview_headers.py` |
 
 All of these are `golden` tests in `packages/vibe-cardano/tests/crypto/` and run

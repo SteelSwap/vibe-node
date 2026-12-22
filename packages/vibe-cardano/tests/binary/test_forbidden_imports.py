@@ -40,6 +40,11 @@ GUARDED = (
     "serialization/cardano_block.py",
     "serialization/gentx.py",
     "crypto/dsign.py",
+    "crypto/kes.py",
+    "crypto/kes_serialization.py",
+    "crypto/ocert.py",
+    "crypto/vrf.py",
+    "crypto/text_envelope.py",
 )
 
 

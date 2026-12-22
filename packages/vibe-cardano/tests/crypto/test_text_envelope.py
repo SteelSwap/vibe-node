@@ -271,3 +271,85 @@ def test_opcert_list_forms_match_cardano_cli(shape: str, haskell_accepts: bool) 
     else:
         assert haskell_accepts
         assert cert == decode_operational_certificate(_env("throwaway.opcert"))
+
+
+# The payloads go through the shared decoder (vibe.cardano.binary), which has cborg's
+# acceptance rules: heads of any width are accepted (cborg's decodeWord64,
+# decodeListLenOf and decodeBytes are not the *Canonical variants), and leftover
+# bytes after the value are DecoderErrorLeftover (decodeFull').
+
+
+def _non_canonical_opcert_hex() -> str:
+    """The cardano-cli opcert with every head widened: list lengths, ints, byte strings."""
+    fields, cold = _opcert_parts()
+    vk_hot, rest = fields[:68], fields[68:]
+    assert vk_hot[:4] == "5820" and rest[:4] == "0007" and rest[4:8] == "5840"
+    sigma = rest[8:]
+    return (
+        "9802"  # list(2), one-byte length head
+        + "9a00000004"  # list(4), four-byte length head
+        + "590020"
+        + vk_hot[4:]
+        + "1b0000000000000000"  # n = 0, eight-byte head
+        + "190007"  # c_0 = 7, two-byte head
+        + "590040"
+        + sigma
+        + "5a00000020"
+        + cold[4:]
+    )
+
+
+def test_non_canonical_heads_decode_as_the_shared_decoder_does() -> None:
+    from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW, decode_full_decoder
+
+    cbor_hex = _non_canonical_opcert_hex()
+    cert = decode_operational_certificate(_with_cbor("throwaway.opcert", cbor_hex))
+    assert cert == decode_operational_certificate(_env("throwaway.opcert"))
+
+    def fields(d):  # noqa: ANN001, ANN202
+        d.decode_list_len_of(2)
+        assert d.decode_list_len_or_indef() == 4
+        return (
+            d.decode_bytes(),
+            d.decode_word64(),
+            d.decode_word(),
+            d.decode_bytes(),
+            d.decode_bytes(),
+        )
+
+    raw = decode_full_decoder(ERA_PROT_VER_LOW["Shelley"], "t", fields, bytes.fromhex(cbor_hex))
+    assert raw == (
+        cert.ocert.kes_vk,
+        cert.ocert.cert_count,
+        cert.ocert.kes_period_start,
+        cert.ocert.cold_sig,
+        cert.cold_vk,
+    )
+
+
+@pytest.mark.parametrize(
+    ("decoder", "name"),
+    [
+        (decode_operational_certificate, "throwaway.opcert"),
+        (decode_stake_pool_verification_key, "cold.vkey"),
+        (decode_kes_verification_key, "throwaway.kes.vkey"),
+        (decode_kes_signing_key, "throwaway.kes.skey"),
+        (decode_vrf_verification_key, "throwaway.vrf.vkey"),
+    ],
+)
+def test_trailing_bytes_are_leftover_as_in_the_shared_decoder(decoder, name: str) -> None:  # noqa: ANN001
+    """``decodeFull'`` rejects leftover input with ``DecoderErrorLeftover``, even after
+    a value that decoded completely; a non-canonical value followed by junk too.
+    """
+    from vibe.cardano.binary.decoding import DecoderErrorLeftover
+
+    for cbor_hex in (_cbor_hex(name) + "00", _cbor_hex(name) + "f6ff"):
+        with pytest.raises(TextEnvelopeDecodeError) as info:
+            decoder(_with_cbor(name, cbor_hex))
+        assert isinstance(info.value.__cause__, DecoderErrorLeftover)
+        assert info.value.__cause__.leftover == bytes.fromhex(cbor_hex[len(_cbor_hex(name)) :])
+    with pytest.raises(TextEnvelopeDecodeError) as info:
+        decode_operational_certificate(
+            _with_cbor("throwaway.opcert", _non_canonical_opcert_hex() + "00")
+        )
+    assert isinstance(info.value.__cause__, DecoderErrorLeftover)

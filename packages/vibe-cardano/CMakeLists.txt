@@ -6,8 +6,12 @@
 #   2. the _sodium pybind11 module (Ed25519 DSIGN + Praos VRF) linked against it.
 #
 # scikit-build-core runs this from `uv sync` (packages/vibe-cardano/pyproject.toml
-# sets it as the build backend), so there is no separate build step: an install
-# without the extension cannot happen. scripts/build-sodium.sh forces a rebuild.
+# sets it as the build backend), so there is no separate build step. If the
+# vendor/libsodium-iog submodule is not checked out (the docs job, for example),
+# the build warns and installs the package WITHOUT _sodium (see below); every
+# crypto call then raises ImportError. scripts/build-sodium.sh forces a rebuild
+# and fails unless _sodium imports, so CI and the Docker images cannot ship
+# without it.
 #
 # Prerequisites: a C/C++17 compiler and make (libsodium's `configure` is
 # committed in the submodule, so autotools are not needed). pybind11 and cmake

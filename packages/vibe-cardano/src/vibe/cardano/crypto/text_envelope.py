@@ -27,18 +27,41 @@ Reading the files from disk, the ``--shelley-*`` flags and ``opCertKesKeyCheck``
 are the node runtime's (``VC/node/protocol/shelley.py``, rework module 2.9); this
 module only decodes bytes.
 
-The CBOR here is fixed-shape (definite byte strings of a fixed size, definite
-lists of a fixed length, unsigned integers; the one indefinite form Haskell
-accepts is the ``OCert`` list), read by a small strict reader. The
-version-indexed decoder of ``vibe.cardano.binary`` (rework module 1.1) replaces it
-when it lands.
+The ``cborHex`` payloads are decoded with the shared cborg-semantics decoder of
+``vibe.cardano.binary`` (``decode_full_decoder``), as cardano-api's
+``deserialiseFromCBOR`` decodes them with ``decodeFull'`` (cardano-binary
+``Cardano.Binary.Deserialize``, Deserialize.hs:61-65): any width of length or
+integer head is accepted (cborg is not canonical), byte strings must be
+definite, and leftover bytes are ``DecoderErrorLeftover``. Every
+``DecoderError`` is re-raised as ``TextEnvelopeDecodeError`` (its ``__cause__``).
+
+The decoder version is ``_DECODE_VERSION`` (Shelley's ``eraProtVerLow``, 2).
+The key payloads are plain cardano-binary decoders, which ignore the version;
+the ``OCert`` is a ledger-binary ``DecCBOR`` that cardano-api runs through a
+plain-decoder bridge (cardano-api is not vendored). The only version gate the
+decoders below can reach is ``decodeBytes`` (indefinite byte strings from
+version 12, Decoder.hs:358-363). For the key files cardano-cli 11.2.4 rejects
+a chunked byte string (tests/crypto/test_text_envelope.py), which is the
+below-12 behaviour. For the byte strings inside the ``OCert`` it depends on the
+version cardano-api's bridge passes; it is below 12 here, as in the decoder
+this module replaced, and no cardano-cli verdict is recorded for that case yet.
 """
 
 from __future__ import annotations
 
 import binascii
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TypeVar
+
+from vibe.cardano.binary.decoder import decode_record_named
+from vibe.cardano.binary.decoding import (
+    ERA_PROT_VER_LOW,
+    Decoder,
+    DecoderError,
+    decode_full_decoder,
+)
 
 from .kes import CARDANO_KES_DEPTH, KesSecretKey
 from .kes_serialization import deserialize_kes_sk, kes_sk_serialized_size
@@ -51,6 +74,10 @@ VRF_SIGNING_KEY_TYPE = "VrfSigningKey_PraosVRF"
 VRF_VERIFICATION_KEY_TYPE = "VrfVerificationKey_PraosVRF"
 STAKE_POOL_VERIFICATION_KEY_TYPE = "StakePoolVerificationKey_ed25519"
 OPERATIONAL_CERTIFICATE_TYPE = "NodeOperationalCertificate"
+
+_DECODE_VERSION = ERA_PROT_VER_LOW["Shelley"]
+
+_A = TypeVar("_A")
 
 
 class TextEnvelopeError(ValueError):
@@ -117,150 +144,112 @@ def parse_text_envelope(data: str | bytes) -> TextEnvelope:
     return TextEnvelope(type=env_type, description=description, cbor=cbor)
 
 
-def _expect(env: TextEnvelope, expected: str) -> _Reader:
+def _decode(env: TextEnvelope, expected: str, label: str, decoder: Callable[[Decoder], _A]) -> _A:
+    """Check the envelope type, then decode all of ``cborHex`` with ``decoder``.
+
+    Haskell: cardano-api ``deserialiseFromTextEnvelope`` (``TextEnvelopeTypeError``
+    on a wrong type, else ``deserialiseFromCBOR`` = cardano-binary ``decodeFull'``,
+    whose failures are ``TextEnvelopeDecodeError``).
+    """
     if env.type != expected:
         raise TextEnvelopeTypeError(f"expected text envelope type {expected!r}, got {env.type!r}")
-    return _Reader(env.cbor)
+    try:
+        return decode_full_decoder(_DECODE_VERSION, label, decoder, env.cbor)
+    except DecoderError as exc:
+        raise TextEnvelopeDecodeError(f"{expected}: {exc}") from exc
+
+
+def _fixed_sized(size: int) -> Callable[[Decoder], bytes]:
+    """cardano-binary ``decodeFixedSized`` (``decodeBytes >>= rawDecodeFixedSized``).
+
+    Haskell: vendor/cardano-base/cardano-binary/src/Cardano/Binary/FixedSizeCodec.hs:51-52;
+    the key ``FromCBOR`` instances (``decodeVerKeyDSIGN``, ``decodeSignKeyDSIGN``,
+    cardano-crypto-class DSIGN/Class.hs:297-305, and their KES/VRF analogues) are
+    all ``decodeFixedSized``.
+    """
+
+    def decode(d: Decoder) -> bytes:
+        return d.decode_fixed_sized(size)
+
+    return decode
 
 
 def decode_kes_signing_key(env: TextEnvelope) -> KesSecretKey:
     """A ``KesSigningKey_ed25519_kes_2^6`` envelope: the Sum6KES sign key."""
-    r = _expect(env, KES_SIGNING_KEY_TYPE)
-    raw = r.bytes_of(kes_sk_serialized_size(CARDANO_KES_DEPTH))
-    r.end()
+    raw = _decode(
+        env,
+        KES_SIGNING_KEY_TYPE,
+        "SignKeyKES",
+        _fixed_sized(kes_sk_serialized_size(CARDANO_KES_DEPTH)),
+    )
     return deserialize_kes_sk(raw, CARDANO_KES_DEPTH)
 
 
 def decode_kes_verification_key(env: TextEnvelope) -> bytes:
     """A ``KesVerificationKey_ed25519_kes_2^6`` envelope: the 32-byte KES key."""
-    r = _expect(env, KES_VERIFICATION_KEY_TYPE)
-    vk = r.bytes_of(32)
-    r.end()
-    return vk
+    return _decode(env, KES_VERIFICATION_KEY_TYPE, "VerKeyKES", _fixed_sized(32))
 
 
 def decode_vrf_signing_key(env: TextEnvelope) -> bytes:
     """A ``VrfSigningKey_PraosVRF`` envelope: the 64-byte VRF sign key (seed || vk)."""
-    r = _expect(env, VRF_SIGNING_KEY_TYPE)
-    sk = r.bytes_of(VRF_SK_SIZE)
-    r.end()
-    return sk
+    return _decode(env, VRF_SIGNING_KEY_TYPE, "SignKeyVRF", _fixed_sized(VRF_SK_SIZE))
 
 
 def decode_vrf_verification_key(env: TextEnvelope) -> bytes:
     """A ``VrfVerificationKey_PraosVRF`` envelope: the 32-byte VRF key."""
-    r = _expect(env, VRF_VERIFICATION_KEY_TYPE)
-    vk = r.bytes_of(VRF_PK_SIZE)
-    r.end()
-    return vk
+    return _decode(env, VRF_VERIFICATION_KEY_TYPE, "VerKeyVRF", _fixed_sized(VRF_PK_SIZE))
 
 
 def decode_stake_pool_verification_key(env: TextEnvelope) -> bytes:
     """A ``StakePoolVerificationKey_ed25519`` envelope: the 32-byte cold key."""
-    r = _expect(env, STAKE_POOL_VERIFICATION_KEY_TYPE)
-    vk = r.bytes_of(32)
-    r.end()
-    return vk
+    return _decode(env, STAKE_POOL_VERIFICATION_KEY_TYPE, "VerKeyDSIGN", _fixed_sized(32))
+
+
+def _decode_ocert_fields(d: Decoder) -> OperationalCert:
+    """``decodeOCertFields`` (cardano-protocol OCert.hs:122-128).
+
+    ``vk_hot`` and ``sigma`` are ``decodeFixedSized`` (32, 64 bytes), ``n`` is
+    ``decCBOR @Word64`` and ``c_0`` is ``KESPeriod <$> decCBOR @Word``.
+    """
+    kes_vk = d.decode_fixed_sized(32)
+    counter = d.decode_word64()
+    kes_period = d.decode_word()
+    sigma = d.decode_fixed_sized(64)
+    return OperationalCert(
+        kes_vk=kes_vk, cert_count=counter, kes_period_start=kes_period, cold_sig=sigma
+    )
+
+
+def _decode_ocert_group(d: Decoder) -> OperationalCert:
+    """``DecCBOR (CBORGroup (OCert c))`` = ``groupRecord``.
+
+    Haskell: ``decodeRecordNamed "CBORGroup" (listLenInt . asProxy) decCBORGroup``
+    (cardano-ledger-binary Group.hs:27-35); ``listLen _ = 4`` (OCert.hs:110-112).
+    """
+    return decode_record_named(d, "CBORGroup", lambda _ocert: 4, _decode_ocert_fields)
+
+
+def _decode_operational_certificate(d: Decoder) -> OperationalCertificate:
+    d.decode_list_len_of(2)
+    ocert = _decode_ocert_group(d)
+    cold_vk = d.decode_fixed_sized(32)
+    return OperationalCertificate(ocert=ocert, cold_vk=cold_vk)
 
 
 def decode_operational_certificate(env: TextEnvelope) -> OperationalCertificate:
     """A ``NodeOperationalCertificate`` envelope: ``[[vk_hot, n, c_0, sigma], vk_cold]``.
 
-    The inner list is the ``OCert`` CBOR group (``encodeOCertFields``/``decodeOCertFields``,
-    OCert.hs:115-128): ``vk_hot`` and ``sigma`` are fixed-size byte strings (32, 64),
-    ``n`` a Word64 and ``c_0`` a ``KESPeriod`` (Word). The outer list is
-    ``decodeListLenOf 2`` (definite only), but the ``OCert`` is decoded through
-    ``CBORGroup`` = ``decodeRecordNamed`` (``decodeListLikeT``,
-    cardano-ledger-binary Decoding/Decoder.hs:644-658), which also accepts an
-    indefinite-length list holding exactly the four fields and then a break.
-    cardano-cli 11.2.4 accepts that form and rejects an extra element ("Excess
-    terms in array"); so does this decoder.
+    The outer list is a pair, ``decodeListLenOf 2`` (definite only). The inner
+    list is the ``OCert`` CBOR group, decoded through ``CBORGroup`` =
+    ``decodeRecordNamed`` (``decodeListLikeT``, cardano-ledger-binary
+    Decoding/Decoder.hs:644-698): a definite list whose length must be 4, or an
+    indefinite list holding exactly the four fields and then a break.
+    cardano-cli 11.2.4 accepts that indefinite form and rejects an extra element
+    ("Excess terms in array"); so does this decoder.
     """
-    r = _expect(env, OPERATIONAL_CERTIFICATE_TYPE)
-    r.list_of(2)
-    indefinite = r.list_of_or_indef(4)
-    kes_vk = r.bytes_of(32)
-    counter = r.uint()
-    kes_period = r.uint()
-    sigma = r.bytes_of(64)
-    if indefinite:
-        r.break_()
-    cold_vk = r.bytes_of(32)
-    r.end()
-    return OperationalCertificate(
-        ocert=OperationalCert(
-            kes_vk=kes_vk, cert_count=counter, kes_period_start=kes_period, cold_sig=sigma
-        ),
-        cold_vk=cold_vk,
+    return _decode(
+        env,
+        OPERATIONAL_CERTIFICATE_TYPE,
+        "OperationalCertificate",
+        _decode_operational_certificate,
     )
-
-
-class _Reader:
-    """Definite-length CBOR heads (unsigned ints, byte strings, arrays), plus the
-    indefinite-length array that ``decodeRecordNamed`` accepts for the ``OCert``.
-    """
-
-    __slots__ = ("_buf", "_pos")
-
-    def __init__(self, buf: bytes) -> None:
-        self._buf = buf
-        self._pos = 0
-
-    def _head(self, major: int) -> int:
-        buf, pos = self._buf, self._pos
-        if pos >= len(buf):
-            raise TextEnvelopeDecodeError("unexpected end of CBOR input")
-        initial = buf[pos]
-        if initial >> 5 != major:
-            raise TextEnvelopeDecodeError(
-                f"expected CBOR major type {major} at offset {pos}, got {initial >> 5}"
-            )
-        info = initial & 0x1F
-        if info < 24:
-            self._pos = pos + 1
-            return info
-        if info > 27:
-            # 28-30 reserved; 31 is an indefinite length, which these decoders refuse.
-            raise TextEnvelopeDecodeError(f"unsupported CBOR additional info {info} at {pos}")
-        n = 1 << (info - 24)
-        if pos + 1 + n > len(buf):
-            raise TextEnvelopeDecodeError("unexpected end of CBOR input")
-        self._pos = pos + 1 + n
-        return int.from_bytes(buf[pos + 1 : pos + 1 + n], "big")
-
-    def uint(self) -> int:
-        return self._head(0)
-
-    def list_of(self, length: int) -> None:
-        got = self._head(4)
-        if got != length:
-            raise TextEnvelopeDecodeError(f"expected a list of {length}, got {got}")
-
-    def list_of_or_indef(self, length: int) -> bool:
-        """A definite list of ``length`` (``False``) or an indefinite list (``True``)."""
-        if self._pos < len(self._buf) and self._buf[self._pos] == 0x9F:
-            self._pos += 1
-            return True
-        self.list_of(length)
-        return False
-
-    def break_(self) -> None:
-        if self._pos >= len(self._buf) or self._buf[self._pos] != 0xFF:
-            raise TextEnvelopeDecodeError(f"excess terms in array at offset {self._pos}")
-        self._pos += 1
-
-    def bytes_of(self, size: int) -> bytes:
-        got = self._head(2)
-        if got != size:
-            raise TextEnvelopeDecodeError(f"expected {size} bytes, got {got}")
-        start = self._pos
-        if start + size > len(self._buf):
-            raise TextEnvelopeDecodeError("unexpected end of CBOR input")
-        self._pos = start + size
-        return self._buf[start : start + size]
-
-    def end(self) -> None:
-        if self._pos != len(self._buf):
-            raise TextEnvelopeDecodeError(
-                f"{len(self._buf) - self._pos} trailing bytes after the CBOR value"
-            )
