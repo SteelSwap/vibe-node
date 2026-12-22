@@ -15,7 +15,19 @@ cgroup limit and no swap:
 * ``idle`` reopens the warm run's store in a fresh container from a fresh copy of the
   database file (``cold``: the copy's pages dropped by the container that made it;
   ``warm``: left cached, charged to that container) and reattaches the anchor's
-  snapshots, and reports ``memory.current`` with nothing dropped by the probe.
+  snapshots, and reports ``memory.current`` with nothing dropped by the probe;
+* after each boundary and its flush, the next 100 blocks (the start of the next epoch;
+  no flush falls in them) are timed and sampled: ``memory.current`` and the store
+  file's resident pages after every 10 blocks, the store's point reads counted, and
+  the bytes the process read from storage (``/proc/self/io`` ``read_bytes``: page-cache
+  misses, read-ahead included);
+* the sizes of the last boundary's tables (``dbstat``: rows and bytes of the mark's
+  ``active`` and of each DRep pulser table) and of the store file.
+
+``--variant NAME:TREE:RELEASE[:IDLE]`` (repeatable) runs several source trees (for
+example a ``git archive`` of the commit before a change, with this probe copied in)
+and the store's ``release_bulk_pages`` switch side by side, interleaved per account
+count and case, so that a busy machine slows every variant alike.
 
 The workload (the synthetic accounts, instant stake, 3,000 pools and 1,000 DReps, and the
 blocks between boundaries) is the stake-snapshot benchmark's. The generator holds the
@@ -147,7 +159,57 @@ def _drop(path: Path) -> None:
         os.close(fd)
 
 
-def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[str, Any]:
+POST_BLOCKS = 100  # blocks measured after each boundary
+
+
+def _read_bytes() -> int:
+    with open("/proc/self/io") as f:
+        for line in f:
+            k, _, v = line.partition(":")
+            if k == "read_bytes":
+                return int(v)
+    return 0
+
+
+def _count_point_reads() -> dict[str, int]:
+    """Count the store's point reads (the anchor lookups a block's rules make)."""
+    from vibe.cardano.ledger.state_store import store as st
+
+    n = {"reads": 0}
+    for name in ("read_value", "has_key", "has_member", "existing_keys", "existing_members"):
+        f = getattr(st.StateStore, name)
+
+        def counted(self: Any, *a: Any, _f: Any = f, **k: Any) -> Any:
+            n["reads"] += 1
+            return _f(self, *a, **k)
+
+        setattr(st.StateStore, name, counted)
+    return n
+
+
+def _table_sizes(store: Any, tables: dict[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for label, t in tables.items():
+        try:
+            pages = store._db.execute(
+                "SELECT sum(pgsize), count(*) FROM dbstat WHERE name = ?", (t,)
+            ).fetchone()
+            rows = store._db.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+        except Exception as e:  # noqa: BLE001 - a missing dbstat is reported, not fatal
+            out[label] = {"error": str(e)}
+            continue
+        b = int(pages[0] or 0)
+        out[label] = {
+            "rows": int(rows),
+            "mib": round(b / MIB, 1),
+            "bytes_per_row": round(b / rows, 1) if rows else None,
+        }
+    return out
+
+
+def phase_boundary(
+    work: Path, case: str, n_blocks: int, epochs: int, release: bool = True
+) -> dict[str, Any]:
     sys.path.insert(0, str(REPO / "tests/benchmark"))
     import random
 
@@ -175,8 +237,10 @@ def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[st
 
     d = work / f"probe-{case}"
     shutil.rmtree(d, ignore_errors=True)
+    reads = _count_point_reads()
     t0 = time.perf_counter()
-    store = StateStore.open(d)
+    # the switch only when it is off: a tree from before it existed runs the default
+    store = StateStore.open(d) if release else StateStore.open(d, release_bulk_pages=False)
     src = work / "components.cbor"
     with mapped(src) as raw, release_behind(src, raw) as rel:
         with store.loading(fresh=True, consumed=rel.advance):
@@ -206,9 +270,10 @@ def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[st
     del acc, ist, ps, ss
     pulser = None
     rows: list[dict[str, Any]] = []
+    done_after = 0  # blocks of this epoch already run right after the last boundary
     for epoch in range(1, epochs + 1):
         flush_ms: list[float] = []
-        for i in range(n_blocks):
+        for i in range(done_after, n_blocks):
             a, s, p, sn = chain[-1]
             chain.append((*b._block(rng, keys, pools, (a, s, p)), sn))
             if len(chain) > b.K + b.FLUSH_EVERY:
@@ -275,6 +340,35 @@ def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[st
             t_flush = time.perf_counter() - t0
         time.sleep(1.0)
         settled = snap(wal)
+        settled["db_resident"] = _resident_mib(db) or 0.0
+        # the next blocks: what the dropped (or kept) page cache costs them
+        trail = []
+        r0, n0, tb = _read_bytes(), reads["reads"], time.perf_counter()
+        for i in range(POST_BLOCKS):
+            a, s, p, sn = chain[-1]
+            chain.append((*b._block(rng, keys, pools, (a, s, p)), sn))
+            if (i + 1) % 10 == 0:
+                trail.append(
+                    {
+                        "blocks": i + 1,
+                        "seconds": round(time.perf_counter() - tb, 3),
+                        "memory.current": snap().get("memory.current"),
+                        "anon": snap().get("anon"),
+                        "db_resident": _resident_mib(db) or 0.0,
+                        "storage_read_mib": round((_read_bytes() - r0) / MIB, 2),
+                        "point_reads": reads["reads"] - n0,
+                    }
+                )
+        done_after = POST_BLOCKS
+        sizes = _table_sizes(
+            store,
+            {
+                "mark_active": new.ss_stake_mark.ms_snap_shot.ss_active_stake.un_active_stake.group.tables[
+                    "active"
+                ],
+                **{f"pulser_{k}": v for k, v in pulser.group.tables.items()},
+            },
+        )
         rows.append(
             {
                 "epoch": epoch,
@@ -302,6 +396,9 @@ def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[st
                 "flush_peak": fsmp.peak,
                 "settled_1s_after_flush": settled,
                 "anon_growth_mib": round(smp.peak.get("RssAnon", 0) - before.get("RssAnon", 0), 1),
+                "next_blocks": trail,
+                "table_sizes": sizes,
+                "db_file_mib_after_flush": round(db.stat().st_size / MIB, 1),
                 "loadavg_1m_start": round(load0, 2),
                 "loadavg_1m_end": round(os.getloadavg()[0], 2),
             }
@@ -315,6 +412,7 @@ def phase_boundary(work: Path, case: str, n_blocks: int, epochs: int) -> dict[st
     out = {
         "phase": "boundary",
         "case": case,
+        "release_bulk_pages": release,
         "accounts": n_acc,
         "blocks_per_epoch": n_blocks,
         "load_seconds": round(t_load, 1),
@@ -472,23 +570,36 @@ def _sh(*cmd: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, check=check, capture_output=True, text=True)
 
 
+def _variants(a: argparse.Namespace) -> list[tuple[str, Path, bool, bool]]:
+    """``NAME:TREE:RELEASE[:IDLE]`` -> (name, tree, release_bulk_pages, run the idle phases)."""
+    if not a.variant:
+        return [("tree", Path(a.repo).resolve(), True, True)]
+    out = []
+    for v in a.variant:
+        name, tree, release, *idle = v.split(":")
+        out.append((name, Path(tree).resolve(), release == "1", (idle or ["1"])[0] == "1"))
+    return out
+
+
 def main_run(a: argparse.Namespace) -> int:
     image, volume = f"vibe-probe-linux:{a.tag}", f"vibe-probe-{a.tag}"
     out = Path(a.out).resolve()
     ctx = out / "context"
     ctx.mkdir(parents=True, exist_ok=True)
     comps = Path(a.components).resolve()
-    repo = Path(a.repo).resolve()  # e.g. a ``git archive`` of the commit measured
+    variants = _variants(a)
     log = open(out / "probe.log", "a")  # noqa: SIM115
     _sh("docker", "build", "-q", "-t", image, "-f", str(HERE / "Dockerfile"), str(ctx))
     _sh("docker", "volume", "create", volume)
     base = ["docker", "run", "--rm", "-e", "PYTHONPYCACHEPREFIX=/tmp/pycache"]
-    mounts = ["-v", f"{volume}:/data", "-v", f"{repo}:/repo:ro"]
     limited = [f"--memory={LIMIT}", f"--memory-swap={LIMIT}"]
     me = "/repo/benchmarks/state_store/linux/boundary_probe.py"
 
-    def one(name: str, *args: str, extra: tuple[str, ...] = ()) -> dict[str, Any] | None:
-        cmd = [*base, "--name", name, *limited, *mounts, *extra, image, "python", me, *args]
+    def mounts(tree: Path) -> list[str]:
+        return ["-v", f"{volume}:/data", "-v", f"{tree}:/repo:ro"]
+
+    def one(name: str, tree: Path, *args: str) -> dict[str, Any] | None:
+        cmd = [*base, "--name", name, *limited, *mounts(tree), image, "python", me, *args]
         t0 = time.time()
         p = subprocess.run(cmd, capture_output=True, text=True)
         log.write(f"== {name} exit {p.returncode} {time.time() - t0:.0f}s\n{p.stderr[-6000:]}\n")
@@ -515,12 +626,13 @@ def main_run(a: argparse.Namespace) -> int:
         ).stdout
     )
     rows: list[dict[str, Any]] = []
+    tree0 = variants[0][1]
     try:
         for n in (int(x) for x in a.accounts.split(",")):
             w = f"/data/s{n}"
             _sh(
                 *base,
-                *mounts,
+                *mounts(tree0),
                 "-v",
                 f"{comps / f's{n}'}:/src:ro",
                 image,
@@ -531,39 +643,74 @@ def main_run(a: argparse.Namespace) -> int:
             phases = set(a.phases.split(","))
             if "walpin" in phases:  # SQLite's default (no limit) vs the store's limit
                 for limit in ("-1", str(64 << 20)):
-                    r = one(f"vibe-probe-{n}-walpin{limit}", "walpin", w, limit)
+                    r = one(f"vibe-probe-{n}-walpin{limit}", tree0, "walpin", w, limit)
                     if r is not None:
                         rows.append({"accounts_requested": n, **r})
             if "boundary" not in phases:
                 _sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", w, check=False)
                 continue
-            for case in ("cold", "warm"):
-                r = one(
-                    f"vibe-probe-{n}-{case}", "boundary", w, case, str(a.blocks), str(a.epochs)
-                )
-                if r is not None:
-                    rows.append({"accounts_requested": n, **r})
-            for case in ("cold", "warm"):  # a fresh copy, made (and cached or not) elsewhere
-                _sh(
-                    *base,
-                    *mounts,
-                    image,
-                    "python",
-                    me,
-                    "copy",
-                    f"{w}/probe-warm",
-                    f"{w}/idle-{case}",
-                    "1" if case == "cold" else "0",
-                )
-                r = one(
-                    f"vibe-probe-{n}-idle-{case}",
-                    "idle",
-                    f"{w}/idle-{case}",
-                    f"{w}/probe-warm-groups.json",
-                    case,
-                )
-                if r is not None:
-                    rows.append({"accounts_requested": n, **r})
+            for case in ("cold", "warm"):  # interleaved: every variant at this load
+                for name, tree, release, idle_v in variants:
+                    vw = f"{w}/{name}"
+                    _sh(
+                        *base,
+                        *mounts(tree),
+                        image,
+                        "sh",
+                        "-c",
+                        f"mkdir -p {vw} && ln -sf {w}/components.cbor {vw}/components.cbor",
+                    )
+                    r = one(
+                        f"vibe-probe-{n}-{name}-{case}",
+                        tree,
+                        "boundary",
+                        vw,
+                        case,
+                        str(a.blocks),
+                        str(a.epochs),
+                        "1" if release else "0",
+                    )
+                    if r is not None:
+                        rows.append({"accounts_requested": n, "variant": name, **r})
+                    if case == "warm" and not idle_v:  # only the idle phases read it
+                        _sh(*base, *mounts(tree), image, "rm", "-rf", f"{vw}/probe-warm")
+            for name, tree, _release, idle in variants:
+                if not idle:
+                    continue
+                vw = f"{w}/{name}"
+                for case in ("cold", "warm"):  # a fresh copy, made (and cached or not) elsewhere
+                    _sh(
+                        *base,
+                        *mounts(tree),
+                        image,
+                        "python",
+                        me,
+                        "copy",
+                        f"{vw}/probe-warm",
+                        f"{vw}/idle-{case}",
+                        "1" if case == "cold" else "0",
+                    )
+                    r = one(
+                        f"vibe-probe-{n}-{name}-idle-{case}",
+                        tree,
+                        "idle",
+                        f"{vw}/idle-{case}",
+                        f"{vw}/probe-warm-groups.json",
+                        case,
+                    )
+                    if r is not None:
+                        rows.append({"accounts_requested": n, "variant": name, **r})
+                    _sh(
+                        *base,
+                        "-v",
+                        f"{volume}:/data",
+                        image,
+                        "rm",
+                        "-rf",
+                        f"{vw}/idle-{case}",
+                        check=False,
+                    )
+                _sh(*base, *mounts(tree), image, "rm", "-rf", f"{vw}/probe-warm")
             _sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", w, check=False)
             (out / "probe_rows.json").write_text(json.dumps(rows, indent=1))
         RESULTS.mkdir(parents=True, exist_ok=True)
@@ -574,6 +721,10 @@ def main_run(a: argparse.Namespace) -> int:
                     "machine": env,
                     "measured_in": f"Linux container, {LIMIT[:-1]} GB cgroup limit (no swap), Docker volume",
                     "units": "seconds; MiB (absolute readings)",
+                    "variants": [
+                        {"name": v[0], "release_bulk_pages": v[2], "idle_phases": v[3]}
+                        for v in variants
+                    ],
                     "rows": rows,
                 },
                 indent=1,
@@ -599,11 +750,17 @@ def main() -> int:
     r.add_argument("--repo", default=str(REPO), help="source tree to mount (default: this)")
     r.add_argument("--phases", default="boundary", help="boundary, walpin (comma-separated)")
     r.add_argument("--name", default="linux_boundary_probe", help="results file name")
+    r.add_argument(
+        "--variant",
+        action="append",
+        help="NAME:TREE:RELEASE[:IDLE] (repeatable); default: --repo, release on, idle on",
+    )
     bnd = sub.add_parser("boundary")
     bnd.add_argument("work")
     bnd.add_argument("case", choices=("cold", "warm"))
     bnd.add_argument("blocks", type=int)
     bnd.add_argument("epochs", type=int)
+    bnd.add_argument("release", nargs="?", default="1", help="release_bulk_pages: 1 or 0")
     idle = sub.add_parser("idle")
     idle.add_argument("store")
     idle.add_argument("groups")
@@ -619,7 +776,7 @@ def main() -> int:
     if a.cmd == "run":
         return main_run(a)
     if a.cmd == "boundary":
-        row = phase_boundary(Path(a.work), a.case, a.blocks, a.epochs)
+        row = phase_boundary(Path(a.work), a.case, a.blocks, a.epochs, a.release == "1")
     elif a.cmd == "idle":
         row = phase_idle(Path(a.store), Path(a.groups), a.case)
     elif a.cmd == "walpin":
