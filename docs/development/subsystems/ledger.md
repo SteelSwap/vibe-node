@@ -1191,6 +1191,117 @@ four boundaries per run, cold and warm; `benchmarks/state_store/results/linux_bo
   groups' pages and WAL written; at most 376 MiB of it is dirty at once, anon stays near
   300 MiB, and no run swapped or was OOM-killed.
 
+**Follow-up: `checkpoint()` without a reader wait** (open question 12 of the review).
+`StateStore.checkpoint()` (and so the end of a non-fresh load) still ran its `TRUNCATE`
+checkpoint through the 5 s busy handler while holding the store lock: a scan open across
+it stalled every point read and flush for 5.4 s (the failing test). It now uses the
+release's no-wait checkpoint, returns whether the checkpoint completed, and a partial
+one is redone after each later flush until it completes
+(`test_checkpoint_with_a_reader_open_never_waits_and_is_redone_after_a_flush`).
+`scan()` is store-internal and exempt from #209's rule that no read transaction outlives
+one call; VNODE-597's pinned, paged reads supersede that exemption.
+
+**Follow-up: the durable-commit latency gate.** Decision 1 puts the UTxO in this file as
+`utxo (k BLOB PRIMARY KEY, v BLOB) WITHOUT ROWID` (34-byte `TxIn` keys, MemPack `TxOut`
+values). S6's backend, behind #209's seam, will commit its overlay inside
+`StateStore.flush`'s one `BEGIN IMMEDIATE`, together with the account maps, the label and
+the group retirement and reaping, and may fold every N blocks. Before that backend is
+built, `benchmarks/state_store/linux/commit_gate.py` measures that one
+`synchronous=FULL` commit. The setup:
+
+* *Store.* The stores are loaded from the benchmark's synthetic components at 1.3 M, 2.6 M
+  and 5.2 M accounts. A synthetic `utxo` table is added at mainnet's ratio: 11 M, 22 M and
+  44 M rows. Keys are uniform random, values are 60-200 bytes. The files are 2.3, 4.7 and
+  9.4 GB; at 5.2 M the file is larger than the 6 GB cgroup.
+* *What one flush writes.* The account churn of N blocks goes through the real path
+  (store-backed `conway_accounts` and `instant_stake` versions and the changed pools'
+  delegator sets). A `StateStore` subclass writes the UTxO overlay in key order inside
+  the same transaction: 2 x tx-count `TxIn`s deleted and as many inserted per block.
+* *Block profiles.*
+    * `mainnet`: 30 transactions per block, the densest mainnet epoch's average. Epoch
+      525 had 624,145 transactions in about 21,000 blocks; the average over epochs
+      523-622 is about 9.6 a block (cardano.org/insights/transactions). The account
+      churn is the stake-snapshot benchmark's: 100 instant-stake changes, 10 withdrawals
+      and one delegation in ten blocks.
+    * `full`: a block at the 90,112-byte body limit, filled with about 300 small
+      transactions. That is 600 + 600 UTxO changes, 600 instant-stake changes, 40
+      withdrawals and one delegation per block.
+* *Cases.* `cold` is a fresh container with a fresh copy whose pages are dropped,
+  dropped again before each N. `warm` reads the account tables through, makes 100,000
+  spaced point reads into `utxo` and runs a few unmeasured flushes first. In `reap-*` a
+  4.4c reap is pending in every measured flush: a real DRep-pulser group is built and
+  retired whenever the dead tables run out, so each flush also deletes 250,000 retired
+  rows. `reap-cold` drops the file's pages at each such build, as the boundary does.
+* *fsync share.* Every other flush runs under `synchronous=OFF` followed by an explicit
+  `fdatasync` of the WAL and the database, timed apart. That flush's total equals the
+  `FULL` flush's within a few percent.
+* Python 3.14.11 (CPython), SQLite 3.46.1, Linux container, 6 GB cgroup, no swap. Results
+  are in `benchmarks/state_store/results/linux_commit_gate.json`, with load average per
+  row.
+
+At 5.2 M accounts and 44 M UTxO rows, the time of one `synchronous=FULL` flush:
+
+| Profile, N blocks per fold | cold p50 / p99 / max | warm p50 / p99 / max | reap pending, cold p50 / p99 / max | reap pending, warm p50 / p99 / max | fsync share (p50) | WAL after (max) | peak `memory.current` |
+|---|---|---|---|---|---|---|---|
+| mainnet, N = 1 | 0.04 / 0.08 / 0.08 s | 0.04 / 0.10 / 0.10 s | 0.29 / 1.85 / 2.40 s | 0.11 / 0.64 / 0.64 s | 1-18% | 5-25 MiB | 0.6-2.8 GB |
+| mainnet, N = 10 | 0.34 / 0.75 / 0.93 s | 0.41 / 0.74 / 1.15 s | 0.68 / 1.82 / 1.91 s | 0.41 / 0.66 / 1.09 s | 14-22% | 9-34 MiB | 1.7-3.1 GB |
+| mainnet, N = 100 | 4.2 / 7.9 / 7.9 s | 4.0 / 7.0 / 7.0 s | 3.3 / 6.4 / 6.4 s | 3.8 / 23.3 / 23.3 s | 29-35% | 91-115 MiB | 3.5-3.6 GB |
+| full, N = 1 | 0.34 / 0.52 / 0.59 s | 0.26 / 0.33 / 0.39 s | 0.58 / 1.24 / 1.34 s | 0.42 / 0.84 / 0.95 s | 14-24% | 8-32 MiB | 1.4-3.1 GB |
+| full, N = 10 | 3.2 / 5.4 / 5.4 s | 3.0 / 3.9 / 3.9 s | 3.3 / 5.9 / 5.9 s | 3.2 / 4.0 / 4.0 s | 29-39% | 74-99 MiB | 3.3-3.7 GB |
+| full, N = 100 | 37 / 86 / 86 s | 28 / 44 / 44 s | 26 / 37 / 37 s | 27 / 28 / 28 s | 22-27% | 684-708 MiB | 3.3-3.8 GB |
+
+The mainnet profile, p99 (max) of the `FULL` flush at every scale (each cell is the worse
+of `cold` and `warm`, or of the two reap cases):
+
+| N | 1.3 M / 11 M UTxO | 2.6 M / 22 M | 5.2 M / 44 M |
+|---|---|---|---|
+| 1, no reap / reap pending | 0.22 (0.35) / 0.43 (0.49) s | 0.14 (0.19) / 0.60 (0.81) s | 0.10 (0.10) / 1.85 (2.40) s |
+| 10, no reap / reap pending | 0.44 (0.54) / 0.80 (1.03) s | 0.75 (1.48) / 1.34 (1.51) s | 0.75 (1.15) / 1.82 (1.91) s |
+| 100, no reap / reap pending | 2.9 (2.9) / 4.0 (4.0) s | 5.6 (5.6) / 5.4 (5.4) s | 7.9 (7.9) / 23.3 (23.3) s |
+
+Samples per cell: 150 / 75 / 30 `FULL` flushes for the mainnet profile and 60 / 20 / 6
+for the full profile (N = 1 / 10 / 100). Anon stays at 106-278 MiB, and no run swapped
+or was OOM-killed.
+
+* *Gate.* The commit must stay well under the 20 s mainnet block interval (taken as
+  p99 at most 2 s, a tenth of it, and max under 20 s). It also must not hold the store
+  lock longer than a 4.4c boundary does (18.5-24.5 s whole, 9.6-12.2 s SNAP alone at
+  5.2 M).
+    * At 5.2 M the gate **passes for N = 1 and N = 10** with mainnet-like blocks:
+      p99 at most 1.85 s and max at most 2.4 s in every case, reap included.
+    * With full blocks it passes for **N = 1 only**: p99 at most 1.24 s, max 1.34 s.
+    * It fails for N = 100. The p99 is 6.4-7.9 s with mainnet blocks, one flush took
+      23.3 s with a reap pending, and full blocks take 26-86 s.
+    * A re-run of N = 100 recorded every flush
+      (`linux_commit_gate_n100_rerun.json`). It ran at a higher load average (4-12, recorded
+      per row), so its times are not comparable with the table. The spikes, 18-24 s for
+      `FULL` flushes and up to 135 s for `OFF` ones, came with and without a reap and
+      away from the pulser builds. They are not fsync, which `OFF` skips. A 100-block
+      flush is I/O-bound and fragile under contention; ten-block flushes stayed under
+      1.9 s in every case of the main run.
+    * Against a 1 s slot, mainnet-like N = 1 and N = 10 pass without a reap (p99 at most
+      0.75 s). With a reap pending they reach 1.8 s.
+    * The two-file fallback (the UTxO in an `ATTACH`ed file) was not needed and was not
+      measured.
+* *Folding does not amortize at 5.2 M.* A flush costs about 150-185 µs per changed key
+  whatever N is: random b-tree leaves of a file larger than the cgroup, read and
+  rewritten. A mainnet-like block costs 35-42 ms of commit and a full block 260-370 ms.
+  fsync is 1-39% of it, so `synchronous=NORMAL` would not rescue a large N. At 1.3 M,
+  where most of the file stays cached, N = 100 does amortize (8.8 ms a block). The fold
+  should therefore be bounded by size: about 2,500 changed keys (ten mainnet-like blocks,
+  or one full block) keeps every measured case at p99 of at most 1.9 s.
+* *Reap.* A pending reap adds about 0.25 s to every flush (250,000 rows deleted). Its
+  spikes, up to 2.4 s, come from the checkpoints of its WAL.
+* *Memory.* `memory.current` grows with the fold, from 0.6 GB at N = 1 cold to 3.6 GB at
+  N = 100. That growth is the page cache of the leaves touched plus the WAL. The WAL
+  after a 100-full-block flush is 684-708 MiB, above `journal_size_limit` until the next
+  reset.
+* *Open for S6 and Elder.*
+    * Catch-up throughput: at 35-40 ms of commit per mainnet-like block at 5.2 M, a
+      replay or a sync that commits every block durably would be capped near 25-30
+      blocks a second by this commit alone.
+    * The boundary's whole-file page drop now also drops the UTxO's cached pages.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

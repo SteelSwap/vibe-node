@@ -76,3 +76,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "m7.4.4c (VNODE-596) review probe (Linux, 6 GB cgroup, own memory.current/memory.stat/memory.peak sampler): whole boundary 4.7-5.3 / 8.7-10.0 / 18.5-24.5 s at 1.3M/2.6M/5.2M accounts (SNAP 2.4-2.8 / 4.4-5.5 / 9.6-12.2 s; the 5 s target is missed at 2.6M and 5.2M); peak memory.current 1.2-1.9 / 2.0-3.4 / 3.4-3.6 GB with anon at most 310 MiB; 254-319 MiB after the release; idle after a restart 33/36/37 MiB with nothing dropped"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_boundary_probe.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) durable-commit latency gate (Linux, 6 GB cgroup): one synchronous=FULL flush writing N blocks of account churn plus the UTxO overlay (2 x tx-count TxIns deleted and inserted) in the same transaction, on a store with 1.3M/2.6M/5.2M accounts and 11M/22M/44M UTxO rows; at 5.2M with 30-tx mainnet-like blocks p99 0.08-1.85 s (N = 1) and 0.66-1.82 s (N = 10) cold, warm and with a 4.4c reap pending, 6.4-7.9 s and one 23 s outlier at N = 100; full 300-tx blocks p99 0.33-1.24 s at N = 1, 3.9-5.9 s at N = 10; about 150-185 us per changed key at 5.2M whatever N, fsync 1-39% of it: the gate passes for N <= 10 (mainnet-like) and N = 1 (full blocks), so S6 should fold by size (about 2,500 changed keys)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_commit_gate.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) follow-up: StateStore.checkpoint() no longer busy-waits for a reader under the store lock (5.38 s before); a partial checkpoint returns False and is redone after each later flush until it completes"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store.py"
