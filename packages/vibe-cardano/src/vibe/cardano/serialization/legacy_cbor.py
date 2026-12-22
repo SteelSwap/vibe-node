@@ -44,9 +44,15 @@ What is reproduced:
 * **No nesting limit on decode.** cbor2 6 stops at 400 levels unless told
   otherwise; ``cbor2pure`` was bounded only by Python's recursion limit
   (about 500 levels at the default limit, about 50,000 under the deployment's
-  ``sys.setrecursionlimit(100_000)`` shim). Encoding is recursive in both:
-  cbor2 6 encodes about 16,000 levels, ``cbor2pure`` about 200 at the default
-  limit and about 20,000 under the shim.
+  ``sys.setrecursionlimit(100_000)`` shim).
+* **Deep encoding.** Encoding is recursive in both. ``cbor2pure`` was bounded by
+  the recursion limit (about 200 levels at the default, about 20,000 under the
+  shim, on any thread). cbor2 6 recurses on the C stack instead: about 8,000 to
+  10,000 levels on an 8 MB stack (the Linux default for the main thread and for
+  new threads), about 16,000 on 16 MB. Preview carries metadata 16,053 levels
+  deep, so the node starts its threads with a 64 MiB stack
+  (``configure_thread_stack_size``) and ``dumps`` retries an overflow on a
+  256 MiB thread; see the comment above ``NODE_THREAD_STACK_SIZE``.
 * **``memoryview`` is refused by ``dumps``.** 5.8 had no encoder for it;
   cbor2 6 would encode it as an array of integers.
 
@@ -76,6 +82,7 @@ and this module) is described in ``docs/reference/dependency-audit.md``.
 from __future__ import annotations
 
 import sys
+import threading
 from collections.abc import Callable
 from typing import IO, Any
 
@@ -374,8 +381,7 @@ _ENCODERS: dict[type, Callable[[cbor2.CBOREncoder, Any], None]] = {
 }
 
 
-def dumps(obj: Any, *, canonical: bool = False) -> bytes:
-    """Encode ``obj``, writing the ``Indefinite*`` types back indefinite."""
+def _dumps(obj: Any, canonical: bool) -> bytes:
     try:
         return cbor2.dumps(obj, canonical=canonical, encoders=_ENCODERS)
     except CBOREncodeTypeError, CBOREncodeValueError:
@@ -393,3 +399,72 @@ def dumps(obj: Any, *, canonical: bool = False) -> bytes:
             # CBOREncodeTypeError (a TypeError).
             raise CBOREncodeTypeError(str(exc)) from exc
         raise CBOREncodeValueError(str(exc)) from exc
+
+
+# cbor2 6's encoder (Rust) recurses on the C stack, about 0.8 to 1.1 KB per nesting
+# level (maps cost more than arrays), and CPython 3.14 raises RecursionError ("Stack
+# overflow") near the end of the thread's stack: about 8,000 to 10,000 levels on an
+# 8 MB stack, the Linux default for the main thread and for new threads, and about
+# 16,000 on 16 MB. Preview carries tx metadata 16,053 levels deep; cbor2pure (pure
+# Python) encoded it under the deployment's recursion limit.
+#
+# NODE_THREAD_STACK_SIZE is the stack the node gives its threads
+# (configure_thread_stack_size, called by node/run.py before any thread starts):
+# enough for about 60,000 levels, four times the deepest valid item (a transaction
+# is at most 16,384 bytes, so nothing in it nests deeper). DEEP_ENCODE_STACK_SIZE is
+# for the retry in dumps, used when a thread with a smaller stack (the main thread,
+# or one not started by the node) overflows: a block body is at most 90,112 bytes,
+# so no decoded item nests deeper than that. Both stacks are reserved, not
+# committed: only the pages a deep encode touches use memory.
+#
+# The retry is a fallback, not a guarantee. When cbor2 6 overflows inside an
+# isinstance check on its way down (the abc check for Mapping it makes for a list
+# or a tag), it reports the RecursionError as unraisable ("Exception ignored")
+# and keeps recursing; it usually fails cleanly a little deeper, but a chain of
+# bare tags can reach CPython's hard limit, which aborts the process. Hence the
+# large node thread stacks, which keep every valid item far from the limit.
+NODE_THREAD_STACK_SIZE = 64 * 1024 * 1024
+DEEP_ENCODE_STACK_SIZE = 256 * 1024 * 1024
+_deep_stack_lock = threading.Lock()
+
+
+def configure_thread_stack_size() -> None:
+    """Give threads started from now on a :data:`NODE_THREAD_STACK_SIZE` stack."""
+    threading.stack_size(NODE_THREAD_STACK_SIZE)
+
+
+def _dumps_on_deep_stack(obj: Any, canonical: bool) -> bytes:
+    result: list[bytes] = []
+    error: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            result.append(_dumps(obj, canonical))
+        except BaseException as exc:  # re-raised in the caller's thread
+            error.append(exc)
+
+    # threading.stack_size is process-wide; hold it only while starting the thread.
+    with _deep_stack_lock:
+        previous = threading.stack_size(DEEP_ENCODE_STACK_SIZE)
+        try:
+            worker = threading.Thread(target=run, name="legacy-cbor-deep-encode")
+            worker.start()
+        finally:
+            threading.stack_size(previous)
+    worker.join()
+    if error:
+        raise error[0]
+    return result[0]
+
+
+def dumps(obj: Any, *, canonical: bool = False) -> bytes:
+    """Encode ``obj``, writing the ``Indefinite*`` types back indefinite.
+
+    An item nested too deeply for the calling thread's C stack is encoded again on
+    a thread with a :data:`DEEP_ENCODE_STACK_SIZE` stack, so the depth ``dumps``
+    accepts does not depend on which thread calls it.
+    """
+    try:
+        return _dumps(obj, canonical)
+    except RecursionError:
+        return _dumps_on_deep_stack(obj, canonical)
