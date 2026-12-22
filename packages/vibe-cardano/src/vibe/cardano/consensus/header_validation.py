@@ -423,6 +423,15 @@ class HeaderWithTime[H]:
     hwt_header: H
     hwt_slot_relative_time: RelativeTime
 
+    def get_header_fields(self):
+        """The wrapped header's fields, so a ``HeaderWithTime`` can sit in an ``AnchoredFragment``.
+
+        Haskell: ``instance HasHeader (HeaderWithTime blk)``, ``getHeaderFields
+        = castHeaderFields . getHeaderFields . hwtHeader`` (HV:627-638).
+        ``castHeaderFields`` only changes the phantom block type.
+        """
+        return self.hwt_header.get_header_fields()  # type: ignore[attr-defined]
+
 
 def mk_header_with_time[H](cfg: LedgerConfig, ledger_state: object, hdr: H) -> HeaderWithTime[H]:
     """The header with ``slotToWallclock`` of its slot, from the ledger's ``hardForkSummary``.
