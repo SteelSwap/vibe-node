@@ -577,7 +577,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** chain selection publishes the current chain, the LedgerDB tip, the invalid-block set and the follower updates in one STM transaction, so no reader can see half of a switch. The VolatileDB guards its state with a `RAWLock` (many readers plus one appender at once; a writer is exclusive). The ImmutableDB keeps its state in a `StrictSVar` (`ImmutableDB/Impl/State.hs:56`): `modifyOpenState` takes it exclusively for appends and closing, and `withOpenState` reads the last state put without waiting.
 
-**Delta:** the vibe-node contracts (`vibe.cardano.storage.chain_db.api`, `vibe.cardano.storage.ledger_db.api`, module 6.1) turn the `STM` reads into synchronous snapshot methods and the `m` actions into coroutines; `forkerCommit` becomes a synchronous commit plus a cleanup coroutine. Chain selection builds one immutable selection object (chain, ledger tip, invalid set) and publishes it by swapping one reference under the chain-selection lock. The pre-M7 databases use `vibe.core.rwlock.RWLock`, which has no append mode, so readers wait during appends. The Haskell-format ImmutableDB (`vibe.cardano.storage.immutable_db.state`) mirrors the `StrictSVar` instead: appends hold a lock, readers take the last state put without the lock and never wait.
+**Delta:** the vibe-node contracts (`vibe.cardano.storage.chain_db.api`, `vibe.cardano.storage.ledger_db.api`, module 6.1) turn the `STM` reads into synchronous snapshot methods and the `m` actions into coroutines; `forkerCommit` becomes a synchronous commit plus a cleanup coroutine. Chain selection builds one immutable selection object (chain, ledger tip, invalid set) and publishes it by swapping one reference under the chain-selection lock. The pre-M7 databases use `vibe.core.rwlock.RWLock`, which has no append mode, so readers wait during appends. The Haskell-format ImmutableDB (`vibe.cardano.storage.immutable_db.state`) mirrors the `StrictSVar` instead: appends hold a lock, readers take the last state put without the lock and never wait. The Haskell-format VolatileDB (`vibe.cardano.storage.volatile_db.state`) has a read-append-write lock with Haskell's append mode instead (see the VolatileDB state entry below).
 
 **Implications:** results match Haskell as long as every reader takes the published object once and never combines separately read pieces of state. That is the C3 rule, and it is what replaces the home-made STM (see the [runtime entry](../gap-analysis.md#runtime-the-home-made-stm-vibecorestm-is-not-ghc-stm-and-is-being-replaced)). The RWLock only adds latency. One style is chosen for the LedgerDB handles before module 6.3 (C2).
 
@@ -617,7 +617,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** decodes the whole block with the era's decoder and finds the header from it, for every era including Byron (whose header hash covers the `[tag, header]` envelope).
 
-**Delta:** until the serialization module M7.1.7 implements `decode_disk_block` and `binary_block_info`, the ImmutableDB uses `vibe.cardano.storage.immutable_db.cardano_codec`: it reads the envelope and the header with the token-level CBOR reader, keeps the block bytes as they are, and reads only the header's block number, slot and previous hash. The other header-body fields, the KES signature and the block body items are skipped as well-formed CBOR terms, not decoded. Well-formed Shelley-based blocks (tags 2-8) work; Byron blocks (tags 0 and 1) raise `NotImplementedError`. Parse errors therefore differ from Haskell's: a block whose bytes are valid CBOR with the right envelope and the first three header fields, but which the era decoder would reject, decodes here, where Haskell's `decodeDisk` raises a `ParseError` (`Impl/Iterator.hs:736-757`).
+**Delta:** until the serialization module M7.1.7 implements `decode_disk_block` and `binary_block_info`, the ImmutableDB and the VolatileDB share the adapter `vibe.cardano.storage.cardano_disk` (wrapped by each database's `cardano_codec`): it reads the envelope and the header with the token-level CBOR reader, keeps the block bytes as they are, and reads only the header's block number, slot and previous hash. The other header-body fields, the KES signature and the block body items are skipped as well-formed CBOR terms, not decoded. Well-formed Shelley-based blocks (tags 2-8) work. Behind a Byron tag (0 or 1) a list of other than 3 items fails to decode, as the Byron decoder's `enforceSize` does; a 3-item list raises `NotImplementedError`. Parse errors therefore differ from Haskell's: a block whose bytes are valid CBOR with the right envelope and the first three header fields, but which the era decoder would reject, decodes here, where Haskell's `decodeDisk` raises a `ParseError` (`Impl/Iterator.hs:736-757`).
 
 **Implications:** appending and reading Shelley-based blocks gives Haskell's files byte for byte (checked on the preview fixtures). The parse-error difference is only observable for a block that was appended with malformed bytes, which chain selection never does (blocks reach the ImmutableDB after validation), and the stored CRC still catches corruption on disk. A Byron chain (mainnet before Shelley) cannot be appended or decoded until M7.1.7 replaces the adapter; raw-bytes components (`GET_RAW_BLOCK`, `GET_RAW_HEADER`, `GET_HASH`, ...) do not decode and work for any era.
 
@@ -678,3 +678,63 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Implications:** none observable in a clean run. A power cut between Haskell's marker write and its close leaves `clean` on an unclosed database; vibe-node never does. The order matters for vibe-node because the legacy VolatileDB buffers block writes until `close()`; writes are synchronous in Haskell.
 **Discovered during:** M7.2.8 node checked DB (VNODE-493)
 **Status:** kept, documented here.
+
+---
+
+## Storage — VolatileDB state: a read-append-write lock and copy-on-write maps instead of a persistent value
+
+**Spec reference:** none. Haskell: ouroboros-consensus 5.5.0.0 `Ouroboros/Consensus/Storage/VolatileDB/Impl/State.hs:73-301` (`VolatileDBEnv`, `OpenState`, `modifyOpenState`, `withOpenState`), `Impl.hs:605-616` (`getterSTM`); `Control.RAWLock` (package `rawlock`, not vendored; its in-tree predecessor `Ouroboros/Consensus/Util/MonadSTM/RAWLock.hs` is in the vendored ouroboros-consensus history at the parent of commit `9913ef54b`, "Use hackage `rawlock`": `read` at lines 213-224, the state transitions at 387-483).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the open state is an immutable value (`Map`s and `Set`s) inside a `RAWLock`: readers run concurrently with one appender, a writer is exclusive. An append builds a new state value and puts it back when it ends; the `STM` getters `getBlockInfo`, `filterByPredecessor` and `getMaxSlotNo` read the value with `RAWLock.read`, which retries while a writer (garbage collection) holds the lock, and return a function over the value they read. The lock is writer-biased: once a writer waits, new readers and appenders wait behind it. An exception while appending or writing, or an `UnexpectedFailure` while reading, poisons the lock, so every later access throws `ClosedDBError` carrying it.
+
+**Delta:** `vibe.cardano.storage.volatile_db.state` keeps the same structure (the three indices, the write handle and offset, `DbClosed` carrying the poisoning exception) and a `RAWLock` with the read, append and write modes over a `threading.Condition`, writer-biased as in Haskell. The reverse and successor maps are `dict`s updated in place under a mutex; a getter marks them shared and the next update copies them first (copy-on-write), so a returned function never sees a later state. Garbage collection holds the mutex for its whole body (the file removals, the index updates and the `MaxSlotNo` recompute), so a getter that arrives during it waits, as Haskell's `RAWLock.read` retries. The per-file `FileInfo` hash set is updated in place, because only the appender and the writer read it.
+
+**Implications:** none observable: a getter sees the state before or after a garbage collection, never part of one (`test_gc.py::test_getters_never_see_a_collection_half_done`), a file is never removed under a reader, and the close-on-error behaviour and its `ClosedDBError` causes are Haskell's (`test_units.py`). A block becomes visible to the getters once its bytes are written, a moment before its append releases the lock (Haskell publishes it on release); no caller can tell the two apart, because the bytes are already readable. Python's per-block index cost (about 870 bytes) is higher than GHC's, and still far below the block bytes the pre-M7 store keeps (`test_memory.py`).
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.2.5 (VNODE-464), VolatileDB port
+
+---
+
+## Storage — VolatileDB block codec is a temporary adapter until the Cardano codecs land
+
+**Spec reference:** CDDL of each era's block; Haskell: ouroboros-consensus-cardano 5.5.0.0 `Ouroboros/Consensus/Cardano/Node.hs:159-248` (`encodeDiskHfcBlock`, `decodeDiskHfcBlock`, `getHfcBinaryBlockInfo`), ouroboros-consensus 5.5.0.0 `Ouroboros/Consensus/Storage/VolatileDB/Impl/Parser.hs:48-107` and `Ouroboros/Consensus/Util/CBOR.hs:245-308`.
+
+**Era:** all (Byron: not supported)
+
+**Spec says:** a Cardano block on disk is `[era tag, era block]`; the header is the era block's first item.
+
+**Haskell does:** `parseBlockFile` runs the full era decoder (`decodeDisk`) incrementally over the file and truncates at the first block it fails on; reads decode with the same decoder.
+
+**Delta:** until the serialization module M7.1.7 implements `decode_disk_block` and `binary_block_info`, the VolatileDB uses the disk-block adapter `vibe.cardano.storage.cardano_disk` it shares with the ImmutableDB, wrapped by `vibe.cardano.storage.volatile_db.cardano_codec`. The parser finds each block's extent with the CBOR token reader (cborg's acceptance rules), then the adapter reads the envelope and the header's block number, slot and previous hash; the other header fields, the KES signature and the body are skipped as well-formed CBOR terms, not decoded. Behind a Byron tag (0 or 1) the adapter applies the Byron decoder's first check, a list of exactly 3 items (`enforceSize "BoundaryBlock" 3` and `enforceSize "Block" 3`, cardano-ledger `eras/byron/ledger/impl/src/Cardano/Chain/Block/Block.hs:486` and `:329`): any other item fails to decode and truncates, as in Haskell; a 3-item list, which may be a real Byron block, raises `NotImplementedError`, which stops the open instead of truncating. Writing re-emits the block's original bytes (`encode_disk` returns them), and the header offset is the measured position of the header in those bytes, where Haskell's `getHfcBinaryBlockInfo` gives the constant 3 for every Shelley-based block (`shelleyBinaryBlockInfo`'s offset 1 plus the 2-byte envelope).
+
+**Implications:** blocks that Haskell's decoder accepts are parsed, indexed and re-written byte for byte (checked on the Haskell-written preview file), and every torn, ill-formed or non-block item truncates where Haskell truncates, a Byron tag on a Shelley-based block included (`test_crash_cut.py`). The byte-identical re-put checks framing, file numbering and splitting, not an encoder, since the bytes written are the bytes read; a golden over blocks built independently of the fixture follows with M7.1.7. The measured header offset equals Haskell's 3 for every minimally framed block (all 774 in the fixture) and could differ only for a block whose envelope or list head uses a longer CBOR length encoding than needed. A Byron VolatileDB (mainnet before the Shelley hard fork) cannot be opened until M7.1.7. A block whose bytes are well-formed CBOR with the right envelope and header prefix, but which the era decoder would reject, is kept on open here where Haskell truncates its file at it. Only damage on disk can produce such a block (blocks are put after their header was validated), and the integrity check before the copy to the ImmutableDB still rejects it.
+
+**Status:** temporary; removed by M7.1.7.
+
+**Discovered during:** M7.2.5 (VNODE-464), VolatileDB port
+
+---
+
+## Storage — VolatileDB `ValidateAll` fails closed until the block integrity check lands
+
+**Spec reference:** none. Haskell: `nodeCheckIntegrity` (ouroboros-consensus 5.5.0.0 `Ouroboros/Consensus/HardFork/Combinator/Node/InitStorage.hs:32-41`; `ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Common.hs:113-114`), `verifyBlockIntegrity` (`.../Shelley/Ledger/Integrity.hs:14-22`), used by `parseBlockFile` under `ValidateAll` (`VolatileDB/Impl/Parser.hs:90-107`) and by `GetVerifiedBlock` (`VolatileDB/Impl.hs:308-314`).
+
+**Era:** Shelley and later
+
+**Spec says:** nothing.
+
+**Haskell does:** under `ValidateAll` (the policy after an unclean shutdown) every block's KES signature and body hash are checked while opening, and a failing block truncates its file (`BlockCorruptedErr`).
+
+**Delta:** `verify_block_integrity` belongs to consensus module M7.3.8 and is still a stub. `cardano_codec.cardano_check_integrity` raises `NotImplementedError` instead of accepting blocks it cannot check, so opening with `ValidateAll` or reading `GET_VERIFIED_BLOCK` stops with that error. The parser's `ValidateAll` path itself is ported and tested with a test integrity predicate.
+
+**Implications:** the VolatileDB is not yet wired into the node (that is M7.2.6), so nothing runs `ValidateAll` on it today. Failing closed means a missing check can never silently keep a corrupt block.
+
+**Status:** temporary; removed by M7.3.8.
+
+**Discovered during:** M7.2.5 (VNODE-464), VolatileDB port
