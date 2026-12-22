@@ -1,6 +1,6 @@
 module = "m7.4.3"
 vnode = "VNODE-491"
-pr = 0
+pr = 190
 state = "merged"
 closes = []
 summary = "Conway governance state: GovActionState, Proposals (OMap plus the four proposal trees, mkProposals and the add/vote/remove/enact operations), EnactState, RatifyState, Committee, FuturePParams and the DRep pulser's completed form, with their CBOR. The cardano-ledger-api queryProposals/queryGovState/queryRatifyState/queryConstitution/queryConstitutionHash goldens and the consensus LedgerState_Conway governance state round-trip byte for byte (credential, procedure and PParams leaves by stand-ins until m7.1.4, m7.1.9 and m7.4.2 land; the fully typed round trips are strict-xfail). Haskell's Proposals and GovActionReorderSpec properties are ported."
