@@ -31,3 +31,7 @@
 [submodule "vendor/cardano-ledger-protocol"]
 	path = vendor/cardano-ledger-protocol
 	url = https://github.com/IntersectMBO/cardano-ledger.git
+[submodule "vendor/cardano-base-leios"]
+	path = vendor/cardano-base-leios
+	url = https://github.com/IntersectMBO/cardano-base.git
+	shallow = true

@@ -22,7 +22,8 @@ Per-module file format (all keys except ``module`` and ``state`` optional)::
 
     module = "m7.0.0"          # must exist in registry.toml
     vnode = "VNODE-512"        # Plane work item
-    pr = 151                   # GitHub PR number
+    pr = 151                   # GitHub PR number, or a list when a module
+                               # lands in several PRs: pr = [184, 190]
     state = "merged"           # merged | verified (Haskell verification done)
     closes = ["EVID-17"]       # review finding IDs this module closed
     summary = "one line"
@@ -80,7 +81,7 @@ class Status:
     module: str
     state: str
     vnode: str | None = None
-    pr: int | None = None
+    prs: tuple[int, ...] = ()
     closes: tuple[str, ...] = ()
     summary: str | None = None
     evidence: tuple[tuple[str, str], ...] = field(default_factory=tuple)
@@ -154,9 +155,10 @@ def load(status_dir: Path = STATUS_DIR) -> Report:
         bad = [f for f in closes if f not in known_findings]
         if bad:
             raise StatusError(f"{path.name}: closes unknown finding IDs {bad}")
-        pr = data.get("pr")
-        if pr is not None and not isinstance(pr, int):
-            raise StatusError(f"{path.name}: pr must be an integer")
+        pr = data.get("pr", [])
+        prs = tuple(pr) if isinstance(pr, list) else (pr,)
+        if not all(isinstance(n, int) and not isinstance(n, bool) for n in prs):
+            raise StatusError(f"{path.name}: pr must be an integer or a list of integers")
         evidence = []
         for ev in data.get("evidence", []):
             if not {"label", "url"} <= set(ev):
@@ -166,7 +168,7 @@ def load(status_dir: Path = STATUS_DIR) -> Report:
             module=mid,
             state=state,
             vnode=data.get("vnode"),
-            pr=pr,
+            prs=prs,
             closes=closes,
             summary=data.get("summary"),
             evidence=tuple(evidence),
@@ -227,7 +229,7 @@ def render_modules(report: Report) -> str:
         name = f"`{m.id}-{m.slug}`"
         if m.kind == "retired":
             name = f"~~{name}~~"
-        pr = f"[#{st.pr}]({REPO_URL}/pull/{st.pr})" if st and st.pr else ""
+        pr = ", ".join(f"[#{n}]({REPO_URL}/pull/{n})" for n in st.prs) if st else ""
         vnode = st.vnode if st and st.vnode else ""
         if st:
             findings = ", ".join(m.findings) if m.findings else ""

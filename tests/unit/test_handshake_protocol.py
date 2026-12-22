@@ -24,7 +24,7 @@ import asyncio
 import cbor2
 import pytest
 
-from vibe.cardano.network.handshake import (
+from vibe.cardano.network.handshake.codec import (
     HANDSHAKE_TIMEOUT_S,
     MAINNET_NETWORK_MAGIC,
     N2N_V14,
@@ -609,7 +609,7 @@ class TestHandshakeMuxSegment:
         The handshake is always miniprotocol 0. The segment header must
         reflect this so the demux routes it correctly.
         """
-        from vibe.cardano.network.handshake import (
+        from vibe.cardano.network.handshake.codec import (
             HANDSHAKE_PROTOCOL_ID,
             encode_propose_versions,
         )
@@ -650,7 +650,7 @@ class TestHandshakeMuxSegment:
         header carry the mode bit (bit 15) and protocol ID (bits 14-0).
         For handshake (protocol 0) from the initiator, both bytes must be 0x00.
         """
-        from vibe.cardano.network.handshake import (
+        from vibe.cardano.network.handshake.codec import (
             HANDSHAKE_PROTOCOL_ID,
             encode_propose_versions,
         )
@@ -694,7 +694,7 @@ class TestHandshakeMuxSegment:
         3. The protocol is a 2-message exchange (propose -> accept/refuse)
            meaning it completes before any sustained traffic
         """
-        from vibe.cardano.network.handshake import HANDSHAKE_PROTOCOL_ID
+        from vibe.cardano.network.handshake.codec import HANDSHAKE_PROTOCOL_ID
 
         # Handshake is always protocol 0 — the lowest numbered protocol
         assert HANDSHAKE_PROTOCOL_ID == 0
@@ -886,7 +886,7 @@ async def _run_simultaneous_handshake(
         """Client that sends proposal, then reads the other side's proposal
         and responds as if it were the server (negotiate_version).
         """
-        from vibe.cardano.network.handshake import (
+        from vibe.cardano.network.handshake.codec import (
             _decode_version_data,
             encode_propose_versions,
         )
@@ -1109,7 +1109,7 @@ class TestQueryVersionMode:
         This matches the Haskell test which sets query=True via setQuery
         on the client versions before running the handshake.
         """
-        from vibe.cardano.network.handshake import _decode_version_data
+        from vibe.cardano.network.handshake.codec import _decode_version_data
 
         # Build a response that accepts with query=True
         response_bytes = cbor2.dumps(
@@ -1677,7 +1677,7 @@ class TestHandshakeStreamTransport:
         Each side sends MsgProposeVersions, reads the other's proposal,
         and negotiates as server.  Both must converge on V15.
         """
-        from vibe.cardano.network.handshake import (
+        from vibe.cardano.network.handshake.codec import (
             _decode_version_data,
             encode_propose_versions,
         )
@@ -1738,7 +1738,7 @@ class TestHandshakeStreamTransport:
 
         Side A has {V14, V15}, side B has {V14}.  Both negotiate V14.
         """
-        from vibe.cardano.network.handshake import (
+        from vibe.cardano.network.handshake.codec import (
             _decode_version_data,
             encode_propose_versions,
         )
@@ -1786,7 +1786,7 @@ class TestHandshakeStreamTransport:
 
         Side A has {V14}, side B has {V15}.  No common version.
         """
-        from vibe.cardano.network.handshake import (
+        from vibe.cardano.network.handshake.codec import (
             _decode_version_data,
             encode_propose_versions,
         )

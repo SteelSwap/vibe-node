@@ -21,7 +21,7 @@ from __future__ import annotations
 import cbor2
 import pytest
 
-from vibe.cardano.network.handshake import (
+from vibe.cardano.network.handshake.codec import (
     HANDSHAKE_PROTOCOL_ID,
     HANDSHAKE_TIMEOUT_S,
     MAINNET_NETWORK_MAGIC,

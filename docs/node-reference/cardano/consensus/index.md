@@ -4,6 +4,57 @@ Ouroboros Praos consensus primitives — epoch nonce evolution, slot arithmetic,
 
 The `vibe.cardano.consensus` package `__init__` re-exports nothing: import each symbol from the module that defines it, as Haskell code imports from the defining `Ouroboros.Consensus.*` module. This keeps the consensus contract modules importable without dragging in implementation code (contract-layering guard, `tests/contracts/test_api_layering.py`). Chain order has one home, `comparePraos` (`Ouroboros.Consensus.Protocol.Praos.Common`), which the rework ports in M7.3.5.
 
+## Contracts (m7.3.0a)
+
+The Praos and header-validation contracts: Haskell records and functions at
+their final paths, with stubs until their plan modules land. The module map is
+in [Consensus subsystem](../../../development/subsystems/consensus.md#contracts).
+
+::: vibe.cardano.consensus.protocol.abstract
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.protocol.praos_common
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.protocol.praos
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.protocol.leader
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.protocol.hotkey
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.header_validation
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.shelley.block
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.shelley.integrity
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.forecast
+    options:
+      show_source: false
+      members_order: source
+
 ## Hard fork and time contracts (M7.3.0b)
 
 The hard fork combinator (HFC), the era index, the extended ledger state and the blockchain clock have contract modules at their final paths. A contract holds the types, the error constructors and the function signatures that every other system codes against; the function bodies land in the S3b implementation modules named in each stub (`m7.3.2` … `m7.3.17`). Contract modules import only the standard library and other contracts.
