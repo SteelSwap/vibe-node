@@ -2,11 +2,7 @@
  "benchmark": "hot_types",
  "machine": {
   "python": "3.14.9",
-  "implementation": "CPython",
-  "os": "Darwin",
-  "arch": "arm64",
-  "cores": 16,
-  "memory_gb": 48
+  "implementation": "CPython"
  },
  "source": "a preview Haskell node db (read-only); newest blocks first",
  "block_scan": {

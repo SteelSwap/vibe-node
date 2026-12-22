@@ -388,8 +388,8 @@ rank candidates but vary by up to 2x between runs.
 
 ## Caveats
 
-* **Shared machine.** The benchmark machine (16 cores, 48 GB) was shared with other
-  work: load averages of 10-80 and swapping during the runs. Each result row records
+* **Loaded machine.** The benchmark machine was under heavy, variable load during the
+  runs (load averages of 10-80, with swapping). Each result row records
   the load average. tracemalloc sizes and object counts are exact and unaffected;
   timings are best-of-five and good for ranking candidates, not as absolute numbers;
   RSS figures can read low when the system compresses or swaps pages.

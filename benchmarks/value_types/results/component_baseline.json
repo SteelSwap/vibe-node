@@ -2,11 +2,7 @@
  "benchmark": "component_baseline",
  "machine": {
   "python": "3.14.9",
-  "implementation": "CPython",
-  "os": "Darwin",
-  "arch": "arm64",
-  "cores": 16,
-  "memory_gb": 48
+  "implementation": "CPython"
  },
  "source": "legacy (pre-rework) components built from a preview Haskell node db",
  "note": "local baseline; Haskell RSS comparison is for the preview soak",
