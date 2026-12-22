@@ -421,3 +421,51 @@ def test_any_surviving_reference_keeps_a_group_and_nothing_else_does(
 
 def _boom(*_a: Any, **_k: Any) -> Any:
     raise RuntimeError("boom")
+
+
+# -- the WAL after a boundary that a reader overlapped ----------------------------------------
+
+
+def test_a_reader_across_a_bulk_build_does_not_leave_the_wal_at_the_builds_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scan open during the boundary makes its TRUNCATE checkpoint partial.
+
+    The WAL then holds the whole build (about 0.9 GB for the DRep pulser's copies at 5.2 M
+    accounts); without a size limit SQLite reuses the file from its start but never
+    shrinks it, so it stays that large on disk, with its pages charged to the page cache,
+    until the next boundary. With ``journal_size_limit`` the first reset of the WAL after
+    the reader ends truncates it.
+    """
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
+    from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
+
+    limit = 256 * 1024
+    monkeypatch.setattr(store_mod, "JOURNAL_SIZE_LIMIT", limit)
+    rng = random.Random(7)
+
+    def active(n: int) -> dict[Any, StakeWithDelegation]:
+        return {
+            KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
+                unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(rng.randbytes(28))
+            )
+            for _ in range(n)
+        }
+
+    with StateStore.open(tmp_path) as store:
+        wal = Path(f"{store.path}-wal")
+        small = _materialize_snap_shot(store, active(50), {})
+        rows = small.ss_active_stake.un_active_stake.ordered_rows()
+        first = next(rows)  # a reader's read transaction pins the WAL
+        with store.bulk_section():
+            big = _materialize_snap_shot(store, active(80_000), {})
+        assert wal.stat().st_size > 4 * limit  # the checkpoint could not truncate
+        assert [first, *rows][-1] is not None  # the reader ends
+        for i in range(3):
+            store.flush([], label=f"after-{i}".encode())
+        assert wal.stat().st_size <= limit
+        assert len(big.ss_active_stake.un_active_stake) == 80_000
