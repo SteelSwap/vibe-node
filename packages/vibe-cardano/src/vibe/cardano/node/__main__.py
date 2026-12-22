@@ -1,167 +1,342 @@
-"""Allow running vibe-node via ``python -m vibe.cardano.node``.
+"""``python -m vibe.cardano.node run [flags]``: the node's one entry point.
 
-Reads configuration from environment variables (same as ``vibe-node serve``).
-This is the Docker entrypoint for the devnet container.
+The command line is ``cardano-node run``'s, flag for flag
+(:mod:`vibe.cardano.node.parsers`); ``--config`` names a ``config.json`` in
+either dialect cardano-node 11.2.4 reads, ``--topology`` a ``topology.json``.
+Startup follows ``Cardano.Node.Run.runNode``
+(vendor/cardano-node/cardano-node/src/Cardano/Node/Run.hs): resolve the
+configuration (``buildNodeConfiguration``), then instantiate the protocol from
+the genesis files, the leader credentials and the checkpoints file
+(``mkSomeConsensusProtocolCardano``, Protocol/Cardano.hs:63-153). Any error
+there stops the node, with exit status 1, before it opens a socket.
+
+A setting vibe-node cannot honour yet is refused here, loudly, rather than
+silently ignored (:func:`check_supported`). Configuration is not read from
+environment variables; the few variables still read belong to other modules
+and are listed in docs/reference/cli-reference.md.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-from datetime import UTC, datetime
+import platform
+import stat
+import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from vibe.cardano.node.config import NodeConfig, PeerAddress, PoolKeys
+from vibe.cardano.node.configuration import (
+    V2LSM,
+    ConsensusMode,
+    DiffusionMode,
+    MultipleDbPaths,
+    NodeConfiguration,
+    NoShutdown,
+)
+
+__all__ = [
+    "UnsupportedConfiguration",
+    "VRFPrivateKeyFilePermissionError",
+    "check_supported",
+    "check_vrf_file_permissions",
+    "initial_pool_stakes",
+    "main",
+    "runtime_config",
+]
+
+logger = logging.getLogger("vibe.cardano.node")
 
 
-def _read_key_bytes(path: str) -> bytes:
-    """Read raw key bytes from a cardano-cli JSON key file."""
-    with open(path) as f:
-        data = json.load(f)
-    cbor_hex = data["cborHex"]
-    return bytes.fromhex(cbor_hex[4:])
+class UnsupportedConfiguration(Exception):  # noqa: N818 - a refusal, not a fault
+    """A valid ``cardano-node`` setting that vibe-node cannot honour (yet)."""
 
 
-def main() -> None:
-    from vibe.cardano.node.logging_config import configure_logging
+def check_supported(nc: NodeConfiguration) -> None:
+    """Refuse the settings vibe-node has no implementation for.
 
-    configure_logging(level=logging.INFO)
-    logger = logging.getLogger("vibe.cardano.node")
+    Each is valid for cardano-node 11.2.4. Running as though it were absent
+    would make the node behave differently from what the operator asked for,
+    so the node stops instead. Gap entry: "Node configuration: Haskell settings
+    vibe-node refuses at startup" (docs/specs/gap-analysis.md), which also lists
+    the settings that are parsed but not yet acted on.
+    """
+    refusals: list[str] = []
+    if nc.consensus_mode is ConsensusMode.GENESIS_MODE:
+        refusals.append(
+            "ConsensusMode is GenesisMode, which vibe-node does not implement (no Genesis "
+            'State Machine, LoE, GDD or LoP). Set "ConsensusMode": "PraosMode" in the '
+            "configuration file (in the envelope format: under Configuration.Consensus)."
+        )
+    if nc.protocol_config.hard_fork.experimental_hard_forks_enabled:
+        refusals.append(
+            "ExperimentalHardForksEnabled is true, but vibe-node has no Dijkstra era; "
+            "set it to false."
+        )
+    if isinstance(nc.database_file, MultipleDbPaths):
+        refusals.append(
+            "separate immutable and volatile database paths are not supported; give one "
+            "--database-path."
+        )
+    if isinstance(nc.ledger_db_config.selector_flag, V2LSM):
+        refusals.append("the V2LSM LedgerDB backend is not supported; use V2InMemory.")
+    if nc.validate_db:
+        refusals.append("--validate-db is not supported.")
+    if nc.diffusion_mode is DiffusionMode.INITIATOR_ONLY_DIFFUSION_MODE:
+        refusals.append("DiffusionMode InitiatorOnly is not supported; use InitiatorAndResponder.")
+    if nc.shutdown_config.ipc is not None:
+        refusals.append("--shutdown-ipc is not supported.")
+    if not isinstance(nc.shutdown_config.on_sync_limit, NoShutdown | None):
+        refusals.append(
+            "--shutdown-on-slot-synced / --shutdown-on-block-synced are not supported."
+        )
+    if nc.trace_forward_socket is not None:
+        refusals.append("trace forwarding (--tracer-socket-*) is not supported.")
+    rpc = nc.rpc_config if isinstance(nc.rpc_config, dict) else {}
+    if rpc.get("enabled"):
+        refusals.append("the gRPC server (--grpc-enable, EnableRpc, EnableGrpc) is not supported.")
+    if refusals:
+        raise UnsupportedConfiguration(
+            "vibe-node cannot run this configuration:\n" + "\n".join(f"  - {r}" for r in refusals)
+        )
 
-    host = os.environ.get("VIBE_HOST", "0.0.0.0")
-    port = int(os.environ.get("VIBE_NODE_PORT", "3001"))
-    network_magic = int(os.environ.get("VIBE_NETWORK_MAGIC", "764824073"))
-    genesis_dir = os.environ.get("VIBE_GENESIS_DIR")
-    db_path = os.environ.get("VIBE_DATA_DIR", "./db")
-    socket_path = os.environ.get("VIBE_SOCKET_PATH")
-    peers_str = os.environ.get("VIBE_PEERS", "")
-    # VNODE-416 nonce-drift fix: wire VIBE_MITHRIL_SNAPSHOT_PATH through
-    # to NodeConfig so run.py can fire bootstrap_praos_nonce. Previously
-    # this env var was read by docker compose but never threaded into
-    # NodeConfig, leaving config.mithril_snapshot_path=None and the
-    # entire Mithril bootstrap branch skipped at every startup.
-    mithril_snapshot_path = os.environ.get("VIBE_MITHRIL_SNAPSHOT_PATH")
 
-    # Genesis parameters
-    system_start = datetime(2017, 9, 23, 21, 44, 51, tzinfo=UTC)
-    slot_length = 1.0
-    epoch_length = 432000
-    security_param = 2160
-    active_slot_coeff = 0.05
-    slots_per_kes_period = 129600
-    protocol_params = None
-    genesis_hash = b""
-    initial_pool_stakes: dict[bytes, int] = {}
+class VRFPrivateKeyFilePermissionError(Exception):
+    """Haskell: ``OtherPermissionsExist`` (Types.hs:544-567): the VRF signing
+    key file is accessible to "other" users.
+    """
 
-    if genesis_dir:
-        genesis_path = Path(genesis_dir) / "shelley-genesis.json"
-        if genesis_path.exists():
-            with open(genesis_path) as f:
-                sg = json.load(f)
-            system_start = datetime.fromisoformat(sg["systemStart"])
-            if system_start.tzinfo is None:
-                system_start = system_start.replace(tzinfo=UTC)
-            slot_length = sg.get("slotLength", slot_length)
-            epoch_length = sg.get("epochLength", epoch_length)
-            security_param = sg.get("securityParam", security_param)
-            active_slot_coeff = sg.get("activeSlotsCoeff", active_slot_coeff)
-            slots_per_kes_period = sg.get("slotsPerKESPeriod", 129600)
-            protocol_params = sg.get("protocolParams", None)
-            genesis_bytes = genesis_path.read_bytes()  # Hash raw file bytes, not re-encoded JSON
-            import hashlib
+    def __init__(self, path: str) -> None:
+        super().__init__(path)
+        self.path = path
 
-            genesis_hash = hashlib.blake2b(genesis_bytes, digest_size=32).digest()
-            # Parse initial stake distribution
-            initial_pool_stakes: dict[bytes, int] = {}
-            staking = sg.get("staking", {})
-            pools_data = staking.get("pools", {})
-            stake_delegations = staking.get("stake", {})
-            initial_funds = sg.get("initialFunds", {})
-            if initial_funds and stake_delegations:
-                staker_to_pool: dict[str, bytes] = {}
-                for sk_hex, pid_hex in stake_delegations.items():
-                    staker_to_pool[sk_hex.lower()] = bytes.fromhex(pid_hex)
-                for addr_hex, lovelace in initial_funds.items():
-                    if len(addr_hex) >= 114:
-                        sc = addr_hex[-56:].lower()
-                        pid = staker_to_pool.get(sc)
-                        if pid is not None:
-                            initial_pool_stakes[pid] = initial_pool_stakes.get(pid, 0) + lovelace
-            if not initial_pool_stakes and pools_data:
-                for pid_hex, pinfo in pools_data.items():
-                    initial_pool_stakes[bytes.fromhex(pid_hex)] = pinfo.get("pledge", 0)
+    def __str__(self) -> str:
+        return (
+            f'VRF private key file at: {self.path} has "other" file permissions. '
+            'Please remove all "other" file permissions.'
+        )
 
-    # Parse peers
-    peer_list: list[PeerAddress] = []
-    for p in peers_str.split(","):
+
+def check_vrf_file_permissions(path: str) -> None:
+    """``checkVRFFilePermissions`` (Run.hs:880-901, the UNIX branch).
+
+    Any "other" permission bit on the ``--shelley-vrf-key`` file refuses the
+    start (:class:`VRFPrivateKeyFilePermissionError`); a "group" bit only
+    prints a warning, on stdout as ``runNode``'s ``earlyTracer`` does
+    (Run.hs:192). A missing file is the ``getFileStatus`` I/O error.
+    """
+    mode = os.stat(path).st_mode
+    if mode & stat.S_IRWXO:
+        raise VRFPrivateKeyFilePermissionError(path)
+    if mode & stat.S_IRWXG:
+        print(
+            f'WARNING: VRF private key file at: {path} has "group" file permissions. '
+            'Please remove all "group" file permissions.',
+            flush=True,
+        )
+
+
+def initial_pool_stakes(sg: dict[str, Any]) -> dict[bytes, int]:
+    """The initial stake per pool from a Shelley genesis's ``staking`` section.
+
+    Sums ``initialFunds`` through the ``staking.stake`` delegations (a base
+    address carries its staking credential in its last 28 bytes) and falls
+    back to the pools' pledges when no funds are delegated. Haskell builds the
+    distribution from ``sgStaking`` when it registers the genesis staking
+    (cardano-ledger ``Cardano.Ledger.Shelley.Transition``).
+    """
+    staking = sg.get("staking") or {}
+    pools_data = staking.get("pools") or {}
+    stake_delegations = staking.get("stake") or {}
+    initial_funds = sg.get("initialFunds") or {}
+
+    pool_stakes: dict[bytes, int] = {}
+    if initial_funds and stake_delegations:
+        staker_to_pool = {
+            staker_hex.lower(): bytes.fromhex(pool_hex)
+            for staker_hex, pool_hex in stake_delegations.items()
+        }
+        for addr_hex, lovelace in initial_funds.items():
+            if len(addr_hex) >= 114:
+                pool_id = staker_to_pool.get(addr_hex[-56:].lower())
+                if pool_id is not None:
+                    pool_stakes[pool_id] = pool_stakes.get(pool_id, 0) + lovelace
+    if not pool_stakes and pools_data:
+        for pool_hex, pool_info in pools_data.items():
+            pool_stakes[bytes.fromhex(pool_hex)] = pool_info.get("pledge", 0)
+    return pool_stakes
+
+
+def _peers_from_env() -> list[PeerAddress]:
+    """``VIBE_PEERS`` (``host:port,...``): the outbound peers until the
+    topology module (M7.2.10) reads ``--topology``.
+    """
+    peers: list[PeerAddress] = []
+    for p in os.environ.get("VIBE_PEERS", "").split(","):
         p = p.strip()
         if not p:
             continue
         if ":" in p:
             h, pt = p.rsplit(":", 1)
-            peer_list.append(PeerAddress(host=h, port=int(pt)))
+            peers.append(PeerAddress(host=h, port=int(pt)))
         else:
-            peer_list.append(PeerAddress(host=p, port=3001))
+            peers.append(PeerAddress(host=p, port=3001))
+    return peers
 
-    # Pool keys (optional — need VRF sk + cold sk for block production)
+
+def runtime_config(nc: NodeConfiguration, files: Any) -> NodeConfig:
+    """Build the runtime :class:`NodeConfig` from the resolved configuration and
+    the checked protocol files (a ``CardanoGenesisFiles``).
+
+    The network magic and the system start are the Byron genesis's, as the
+    hard-fork combinator's ``getNetworkMagic``/``getSystemStart`` give them
+    (:func:`vibe.cardano.node.protocol.byron.network_magic_and_system_start`);
+    the Praos parameters are the Shelley genesis's.
+    """
+    from vibe.cardano.node.protocol.byron import network_magic_and_system_start
+    from vibe.cardano.node.protocol.shelley import GenesisDecodeError
+
+    network_magic, system_start = network_magic_and_system_start(files.byron)
+    sg = files.shelley
+    path = nc.protocol_config.shelley.genesis_file
+    try:
+        slot_length = float(sg["slotLength"])
+        epoch_length = int(sg["epochLength"])
+        security_param = int(sg["securityParam"])
+        active_slot_coeff = float(sg["activeSlotsCoeff"])
+        slots_per_kes_period = int(sg["slotsPerKESPeriod"])
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise GenesisDecodeError(path, f"missing or malformed field: {exc}") from exc
+
     pool_keys: PoolKeys | None = None
-    vrf_key = os.environ.get("VIBE_VRF_KEY")
-    cold_skey = os.environ.get("VIBE_COLD_SKEY")
-    if vrf_key and cold_skey:
-        cold_vkey = os.environ.get("VIBE_COLD_VKEY")
-        vrf_vkey = os.environ.get("VIBE_VRF_VKEY")
-        kes_key = os.environ.get("VIBE_KES_KEY")
-        opcert_path = os.environ.get("VIBE_OPCERT")
-        from vibe.cardano.serialization import legacy_cbor
-
-        kes_sk_bytes = b""
-        if kes_key:
-            raw = _read_key_bytes(kes_key)
-            # KES skey is CBOR-wrapped: the cborHex after stripping prefix gives
-            # another CBOR layer containing the raw bytes
-            try:
-                kes_sk_bytes = legacy_cbor.loads(
-                    bytes.fromhex(json.load(open(kes_key))["cborHex"])
-                )
-                if not isinstance(kes_sk_bytes, bytes):
-                    kes_sk_bytes = raw
-            except Exception:
-                kes_sk_bytes = raw
-        ocert_bytes = b""
-        if opcert_path:
-            try:
-                ocert_bytes = bytes.fromhex(json.load(open(opcert_path))["cborHex"])
-            except Exception:
-                ocert_bytes = Path(opcert_path).read_bytes()
-        pool_keys = PoolKeys(
-            cold_vk=_read_key_bytes(cold_vkey) if cold_vkey else b"",
-            cold_sk=_read_key_bytes(cold_skey),
-            vrf_sk=_read_key_bytes(vrf_key),
-            vrf_vk=_read_key_bytes(vrf_vkey) if vrf_vkey else b"",
-            kes_sk=kes_sk_bytes,
-            ocert=ocert_bytes,
+    credentials = files.shelley_leader_credentials
+    if len(credentials) > 1:
+        raise UnsupportedConfiguration(
+            f"{len(credentials)} sets of leader credentials were given; vibe-node forges "
+            "with at most one."
+        )
+    if credentials and not nc.start_as_non_producing_node:
+        pool_keys = PoolKeys.from_leader_credentials(credentials[0])
+    elif credentials:
+        # Run.hs:247: StartAsNonProducingNode keeps the credentials, disables forging.
+        logger.info("StartAsNonProducingNode: leader credentials read, forging disabled")
+    if files.byron_credentials is not None:
+        logger.warning(
+            "Byron delegation certificate and signing key read but unused: vibe-node "
+            "does not forge Byron blocks"
+        )
+    if nc.protocol_config.checkpoints.checkpoints_file is not None:
+        logger.info(
+            "Checkpoints file read and hash-checked (%d checkpoints); vibe-node does not "
+            "enforce checkpoints",
+            len(files.checkpoints),
         )
 
-    config = NodeConfig(
+    sock = nc.socket_config
+    mithril = os.environ.get("VIBE_MITHRIL_SNAPSHOT_PATH")
+    return NodeConfig(
         network_magic=network_magic,
         slot_length=slot_length,
         epoch_length=epoch_length,
         security_param=security_param,
         active_slot_coeff=active_slot_coeff,
         system_start=system_start,
-        host=host,
-        port=port,
-        socket_path=socket_path,
+        host=sock.node_ipv4_addr or sock.node_ipv6_addr or "0.0.0.0",
+        port=sock.node_port_number or 0,
+        socket_path=sock.socket_path,
         pool_keys=pool_keys,
-        peers=peer_list,
-        db_path=Path(db_path),
-        genesis_hash=genesis_hash,
-        protocol_params=protocol_params,
+        peers=_peers_from_env(),
+        db_path=Path(nc.database_file.path),
+        shelley_genesis_hash=files.shelley_hash,
+        protocol_params=sg.get("protocolParams"),
         slots_per_kes_period=slots_per_kes_period,
-        initial_pool_stakes=initial_pool_stakes,
-        mithril_snapshot_path=Path(mithril_snapshot_path) if mithril_snapshot_path else None,
+        initial_pool_stakes=initial_pool_stakes(sg),
+        mithril_snapshot_path=Path(mithril) if mithril else None,
     )
+
+
+def version_text() -> str:
+    """``runVersionCommand`` (cardano-node app/cardano-node.hs:111-120), first
+    line: name, version, ``os-arch``, ``compiler-version``. The ``git rev``
+    line is left out: an installed package does not know its commit.
+    """
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        ver = version("vibe-cardano")
+    except PackageNotFoundError:
+        ver = "unknown"
+    impl = sys.implementation.name
+    py = ".".join(str(p) for p in sys.version_info[:3])
+    return f"vibe-node {ver} - {sys.platform}-{platform.machine()} - {impl}-{py}"
+
+
+def _describe(exc: BaseException) -> str:
+    kind, detail = getattr(exc, "kind", None), getattr(exc, "detail", None)
+    if kind is not None and detail is not None:
+        return f"{kind}: {detail}"
+    return str(exc)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Parse ``run [flags]``, resolve and check everything, then run the node.
+
+    Returns the exit status: 0 for ``--help`` and for ``version`` /
+    ``--version`` (cardano-node.hs ``parseVersionCmd``, :91-109), 1 for a
+    command-line, configuration, genesis or credential error
+    (optparse-applicative and ``runNode`` both exit 1).
+    """
+    # SIGTERM ends the node with status 0 from here on, configuration reading
+    # included: cardano-node's runNode installs its handler first (Run.hs:188).
+    from vibe.cardano.node.run import install_sig_term_handler
+
+    install_sig_term_handler()
+
+    from vibe.cardano.node.cardano_config import build_node_configuration
+    from vibe.cardano.node.logging_config import configure_logging
+    from vibe.cardano.node.parsers import (
+        USAGE,
+        CliHelpRequested,
+        CliParseError,
+        parse_run_command,
+    )
+    from vibe.cardano.node.protocol.cardano import read_genesis_files
+
+    configure_logging(level=logging.INFO)
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args in (["version"], ["--version"]):
+        print(version_text())
+        return 0
+    try:
+        run_args = parse_run_command(args)  # ``run`` is required, as in Haskell
+        if run_args.mempool_capacity_override is not None or (
+            run_args.no_mempool_capacity_override
+        ):  # cardano-node.hs:54, 63-71 (warnIfSet), before runNode
+            print(
+                "WARNING: Option --mempool-capacity-override was set via CLI flags. This CLI "
+                "flag will be removed in upcoming node releases. Please, set this "
+                "configuration option in the configuration file instead with key "
+                "MempoolCapacityBytesOverride.",
+                file=sys.stderr,
+            )
+        nc = build_node_configuration(args)
+        # runNode (Run.hs:208-209): the VRF key's permissions, before anything is read.
+        if nc.protocol_files.shelley_vrf_file is not None:
+            check_vrf_file_permissions(nc.protocol_files.shelley_vrf_file)
+        check_supported(nc)
+        files = read_genesis_files(nc.protocol_config, nc.protocol_files)
+        config = runtime_config(nc, files)
+    except CliHelpRequested:
+        print(USAGE)
+        return 0
+    except CliParseError as exc:
+        print(f"{exc}\n\n{USAGE}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # every startup failure is fatal, as in runNode
+        print(_describe(exc), file=sys.stderr)
+        return 1
 
     logger.info(
         "vibe-node starting (magic=%d, %s:%d, %d peers, producer=%s)",
@@ -183,7 +358,8 @@ def main() -> None:
     from vibe.cardano.node.run import run_node
 
     run_node(config)  # Sync — handles its own asyncio for init, then threads
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

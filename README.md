@@ -107,8 +107,19 @@ uv sync
 # Run the full test suite (~4,000+ tests)
 uv run pytest
 
-# Start the node (relay mode, connect to preview/preprod)
-uv run vibe-node serve --network-magic 2 --peers relays-new.cardano-testnet.iohkdev.io:3001
+# Fetch the official preview files. vibe-node runs Praos mode only, so make a copy
+# of config.json with ConsensusMode PraosMode (every genesis hash still applies).
+mkdir -p preview && for f in config.json topology.json checkpoints.json byron-genesis.json \
+    shelley-genesis.json alonzo-genesis.json conway-genesis.json; do
+  curl -sSfo "preview/$f" "https://book.play.dev.cardano.org/environments/preview/$f"; done
+sed 's/"ConsensusMode": *"GenesisMode"/"ConsensusMode": "PraosMode"/' preview/config.json > preview/config-praos.json
+
+# Start the node: the `cardano-node run` command line, with the official config.json,
+# topology.json and genesis files (docs/reference/cli-reference.md). Outbound peers
+# come from VIBE_PEERS until --topology is read.
+VIBE_PEERS=preview-node.play.dev.cardano.org:3001 \
+  .venv/bin/python -m vibe.cardano.node run --config preview/config-praos.json \
+  --topology preview/topology.json --database-path preview/db --socket-path preview/node.socket
 
 # Start the private devnet (2 Haskell 11.2.4 nodes; see infra/devnet/README.md)
 docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
@@ -157,7 +168,7 @@ vibe-node monorepo (uv workspace)
 | **Storage** | ChainDB (ImmutableDB + VolatileDB + LedgerDB), Arrow IPC snapshots |
 | **Mempool** | Transaction validation, capacity management, block selection |
 | **Block Forge** | VRF proof, KES-signed header, operational certificate |
-| **Node Main** | `vibe-node serve` CLI with full genesis config, key loading, graceful shutdown |
+| **Node Main** | `run` with the `cardano-node run` flags and `config.json` (both 11.2.4 dialects), hash-checked genesis files, leader credentials from `--shelley-*`, graceful shutdown |
 
 ## Documentation
 

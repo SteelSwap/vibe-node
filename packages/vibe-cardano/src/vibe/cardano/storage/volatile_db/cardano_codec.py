@@ -1,0 +1,104 @@
+"""The VolatileDB's codec of Cardano blocks (``VolatileDbCodec``) and its
+``volCheckIntegrity``, over the temporary disk-block adapter
+:mod:`vibe.cardano.storage.cardano_disk` it shares with the ImmutableDB. Both
+give way to ``CardanoBlock`` when M7.1.7 (cardano-envelope-codecs) lands.
+
+Haskell counterparts (``N`` =
+vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs):
+``encodeDiskHfcBlock`` (N:159-180), ``decodeDiskHfcBlock`` (N:181-207),
+``reconstructHfcPrefixLen`` and ``reconstructHfcNestedCtxt`` (N:209-222),
+``getHfcBinaryBlockInfo`` (N:224-248), and for one era ``shelleyBinaryBlockInfo``
+(vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:329-338).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from vibe.cardano.network.block import ChainHash
+from vibe.cardano.storage.cardano_disk import (
+    CardanoDiskBlock,
+    CardanoDiskHeader,
+    CardanoNestedCtxt,
+    decode_cardano_disk_block,
+    decode_cardano_disk_header,
+)
+
+__all__ = [
+    "CardanoDiskBlock",
+    "CardanoDiskHeader",
+    "CardanoNestedCtxt",
+    "CardanoVolatileCodec",
+    "cardano_check_integrity",
+    "decode_cardano_disk_block",
+    "decode_cardano_disk_header",
+]
+
+
+def cardano_check_integrity(slots_per_kes_period: int) -> Callable[[CardanoDiskBlock], bool]:
+    """The Cardano ``volCheckIntegrity``: ``nodeCheckIntegrity``, which for a
+    Shelley-based block is ``verifyBlockIntegrity`` (the header's KES
+    signature and the body hash).
+
+    Fails closed until consensus M7.3.8 implements
+    :func:`vibe.cardano.consensus.shelley.integrity.verify_block_integrity`:
+    the predicate raises ``NotImplementedError`` instead of passing a block
+    it cannot check, so opening with ``ValidateAll`` or reading
+    ``GET_VERIFIED_BLOCK`` stops with that error.
+
+    Haskell: ``nodeCheckIntegrity`` of the HFC block, which dispatches to
+    the era
+    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Node/InitStorage.hs:32-41);
+    for a Shelley-based era ``verifyBlockIntegrity
+    (shelleyStorageConfigSlotsPerKESPeriod cfg)``
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Common.hs:113-114,
+    .../Shelley/Ledger/Integrity.hs:14-22).
+    """
+
+    def check(blk: CardanoDiskBlock) -> bool:
+        raise NotImplementedError(
+            "ValidateAll needs verify_block_integrity (consensus M7.3.8, "
+            f"slots_per_kes_period={slots_per_kes_period}) for block {blk.header.hash.hex()}"
+        )
+
+    return check
+
+
+class CardanoVolatileCodec:
+    """The :class:`~.types.VolatileDbCodec` of Cardano blocks, over the
+    adapter above.
+    """
+
+    def encode_disk(self, blk: CardanoDiskBlock) -> bytes:
+        """The original bytes (``encodeDiskHfcBlock``, N:159-180, re-emits them)."""
+        return blk.raw
+
+    def decode_disk(self, raw: bytes) -> CardanoDiskBlock:
+        return decode_cardano_disk_block(raw)
+
+    def decode_disk_dep(self, ctxt: object, raw_header: bytes) -> CardanoDiskHeader:
+        assert isinstance(ctxt, CardanoNestedCtxt)
+        return decode_cardano_disk_header(ctxt, raw_header)
+
+    def get_nested_ctxt(self, blk: CardanoDiskBlock) -> CardanoNestedCtxt:
+        """The era from the disk tag, and the block size (N:211-222)."""
+        return CardanoNestedCtxt(blk.header.disk_tag, len(blk.raw))
+
+    def get_binary_block_info(self, blk: CardanoDiskBlock) -> tuple[int, int]:
+        """Haskell: ``getHfcBinaryBlockInfo`` (N:224-248)."""
+        return blk.header_offset, len(blk.header.raw)
+
+    def block_hash(self, blk: CardanoDiskBlock) -> bytes:
+        return blk.header.hash
+
+    def block_slot(self, blk: CardanoDiskBlock) -> int:
+        return blk.header.slot
+
+    def block_no(self, blk: CardanoDiskBlock) -> int:
+        return blk.header.block_no
+
+    def block_prev_hash(self, blk: CardanoDiskBlock) -> ChainHash:
+        return blk.header.prev_hash
+
+    def block_to_is_ebb(self, blk: CardanoDiskBlock) -> bool:
+        return blk.header.header_is_ebb() is not None

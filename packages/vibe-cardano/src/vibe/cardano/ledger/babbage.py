@@ -65,7 +65,6 @@ from vibe.cardano.ledger.babbage_types import (
     ReferenceScript,
 )
 from vibe.cardano.ledger.shelley import (
-    ShelleyUTxO,
     _output_lovelace,
     shelley_min_fee,
 )
@@ -162,7 +161,7 @@ def estimate_output_size(txout: TransactionOutput) -> int:
 
 def _reference_inputs_not_in_utxo(
     reference_inputs: list[TransactionInput],
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
 ) -> list[str]:
     """Check that all reference inputs exist in the UTxO set.
 
@@ -198,7 +197,7 @@ def _reference_inputs_not_in_utxo(
 
 def _validate_collateral_return(
     collateral_inputs: list[TransactionInput],
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     collateral_return: TransactionOutput | None,
     total_collateral: int | None,
 ) -> list[str]:
@@ -265,7 +264,7 @@ def _validate_collateral_return(
 
 def resolve_reference_scripts(
     reference_inputs: list[TransactionInput],
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     output_extensions: dict[TransactionInput, BabbageOutputExtension] | None = None,
 ) -> dict[bytes, ReferenceScript]:
     """Resolve reference scripts from reference input UTxOs.
@@ -350,7 +349,7 @@ def _validate_inline_datums(
 
 def _validate_reference_script_size(
     reference_inputs: list[TransactionInput],
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     output_extensions: dict[int, BabbageOutputExtension] | None,
     max_ref_script_size: int = 204800,
 ) -> list[str]:
@@ -408,7 +407,7 @@ def _validate_reference_script_size(
 
 def validate_babbage_utxo(
     tx_body: TransactionBody,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: BabbageProtocolParams,
     current_slot: int,
     tx_size: int,
@@ -596,7 +595,7 @@ def validate_babbage_utxo(
 def validate_babbage_witnesses(
     tx_body: TransactionBody,
     witness_set: TransactionWitnessSet,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     redeemers: list[Redeemer] | None = None,
     datums: list[bytes] | None = None,
     script_integrity_hash: bytes | None = None,
@@ -655,7 +654,7 @@ def validate_babbage_witnesses(
 def validate_babbage_tx(
     tx_body: TransactionBody,
     witness_set: TransactionWitnessSet,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: BabbageProtocolParams,
     current_slot: int,
     tx_size: int,

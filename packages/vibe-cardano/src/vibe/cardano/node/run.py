@@ -1,37 +1,65 @@
-"""Node main loop -- three-thread orchestration for the vibe Cardano node.
+"""The node run shell: ``cardano-node run`` down to the node's threads.
 
-Three OS threads:
-    Thread 1 (main): Forge loop — slot-by-slot leadership + block forging
-    Thread 2 (daemon): Receive — peer connections, chain-sync/block-fetch clients
-    Thread 3 (daemon): Serve — inbound connections, chain-sync/block-fetch servers
+The shell follows ``Ouroboros.Consensus.Node`` (cited as ``Node.hs``,
+vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/
+ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs) and cardano-node's
+top level (vendor/cardano-node/cardano-node/src/Cardano/Node/Run.hs and
+Handlers/TopLevel.hs, cited as ``Run.hs`` and ``TopLevel.hs``)::
 
-Shared state (ChainDB, NodeKernel) uses STM TVars for consistency.
-The forge thread wakes on slot boundaries OR block arrival (threading.Event).
+    run_node(config)                                    Run.hs runNode
+      run_shell(db_path, magic, ChainDbArgs(), open)   Node.hs runWith
+        install_sig_term_handler()                      TopLevel.hs installSigTermHandler
+        std_with_checked_db(db_path, magic, body)       Node.hs:825-848 stdWithCheckedDB
+          check_db_marker -> with_lock_db -> run_with_checked_db
+          body(last_shutdown_was_clean, continue_with_clean_chain_db):
+            args.ensure_validate_all() if unclean       Node.hs:516-522 maybeValidateAll
+            open(args) -> chain_db, start_threads       Node.hs:531-545 openChainDB
+            continue_with_clean_chain_db(chain_db,      Node.hs:547 continueWithCleanChainDB
+              threads until an exception)                Node.hs:483 withRegistry
 
-Haskell references:
-    - Ouroboros.Consensus.Node (run, NodeKernel)
-    - The Haskell node uses per-concern OS threads with STM coordination.
-    - Our 3-thread model consolidates per-peer threads into two asyncio
-      event loops. See docs/superpowers/specs/2026-03-24-threading-design.md.
+The node's long-running threads (receive, serve, forge) are linked threads of
+a :mod:`vibe.core.resource_registry` registry owned by the main thread, which
+only waits. An exception in any of them is re-raised in the main thread as
+``ExceptionInLinkedThread``, so the process exits with status 1, as
+``forkLinkedThread`` threads end a Haskell node. ``SIGTERM`` raises
+``SystemExit(0)`` and ``SIGINT`` ``KeyboardInterrupt`` in the main thread.
+Either way the shell stops the threads, closes the ChainDB, and then
+``run_with_checked_db`` writes the ``clean`` marker unless the exception
+means database corruption. From the moment the main thread leaves its wait,
+signals and failures of stopping threads cannot replace that first
+exception, as GHC's masking ensures in Haskell (``_ShutdownMask``).
+
+Each section below has one owner in the M7 rework (plan §3, ``VC/node/run.py``
+row); ``_legacy_open_chain_db_and_ledger`` is the seam other modules replace.
 """
 
 from __future__ import annotations
 
 import asyncio
+import enum
 import logging
 import signal
 import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, NoReturn
 
 from vibe.cardano.consensus.slot_arithmetic import (
     SlotConfig,
     slot_to_wall_clock,
     wall_clock_to_slot,
 )
+from vibe.cardano.storage.fs.api import MountPoint
+from vibe.core.resource_registry import ResourceRegistry, with_registry
 from vibe.core.rwlock import RWLock
 
 from .config import NodeConfig
+from .db_lock import with_lock_db
+from .db_marker import check_db_marker
+from .db_root_fs import DbRootFS
 from .forge_loop import forge_loop
 from .inbound_server import (
     run_n2c_server as _run_n2c_server,
@@ -40,303 +68,134 @@ from .inbound_server import (
     run_n2n_server as _run_n2n_server,
 )
 from .peer_manager import PeerManager
+from .recovery import LastShutDownWasClean, run_with_checked_db
 
-__all__ = ["PeerManager", "SlotClock", "run_node"]
+__all__ = [
+    "BlockValidationPolicy",
+    "ChainDbArgs",
+    "NodeThreads",
+    "PeerManager",
+    "SlotClock",
+    "ValidationPolicy",
+    "install_sig_term_handler",
+    "run_node",
+    "run_shell",
+    "std_with_checked_db",
+]
 
 logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# SlotClock (still used by receive/serve threads for slot queries)
+# ChainDB arguments: the validation policies an unclean shutdown switches on
 # ---------------------------------------------------------------------------
 
 
-class SlotClock:
-    """Slot clock for wall-clock to slot conversion.
+class ValidationPolicy(enum.Enum):
+    """Which ImmutableDB chunks are validated when the DB opens.
 
-    The forge thread uses its own slot timing via threading.Event.
-    This class is retained for the receive/serve threads' slot queries.
+    Haskell: ``Ouroboros.Consensus.Storage.ImmutableDB.Impl.Types.ValidationPolicy``
+    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/
+    Ouroboros/Consensus/Storage/ImmutableDB/Impl/Types.hs:66-85). Moves to
+    ``vibe.cardano.storage.immutable_db.types`` with the ImmutableDB port.
     """
 
-    __slots__ = ("_config", "_stopped")
+    VALIDATE_MOST_RECENT_CHUNK = "ValidateMostRecentChunk"
+    VALIDATE_ALL_CHUNKS = "ValidateAllChunks"
 
-    def __init__(self, config: SlotConfig) -> None:
-        self._config = config
-        self._stopped = False
 
-    @property
-    def slot_config(self) -> SlotConfig:
-        return self._config
+class BlockValidationPolicy(enum.Enum):
+    """Whether the VolatileDB checks every block it parses when it opens.
 
-    def current_slot(self) -> int:
-        now = datetime.now(UTC)
-        return wall_clock_to_slot(now, self._config)
+    Haskell: ``Ouroboros.Consensus.Storage.VolatileDB.Impl.Types.BlockValidationPolicy``
+    (.../Storage/VolatileDB/Impl/Types.hs:63-66). Moves to the VolatileDB
+    port's types module.
+    """
 
-    async def wait_for_slot(self, target_slot: int) -> int:
-        target_time = slot_to_wall_clock(target_slot, self._config)
-        now = datetime.now(UTC)
-        delay = (target_time - now).total_seconds()
-        if delay > 0 and not self._stopped:
-            await asyncio.sleep(delay)
-        return target_slot
+    NO_VALIDATION = "NoValidation"
+    VALIDATE_ALL = "ValidateAll"
 
-    async def wait_for_next_slot(self) -> int:
-        current = self.current_slot()
-        return await self.wait_for_slot(current + 1)
 
-    def stop(self) -> None:
-        self._stopped = True
+@dataclass(frozen=True, slots=True)
+class ChainDbArgs:
+    """The ChainDB arguments the run shell sets: the two validation policies.
+
+    Defaults are Haskell's: ``immValidationPolicy = ValidateMostRecentChunk``
+    (.../Storage/ImmutableDB/Impl.hs:178) and ``volValidationPolicy =
+    NoValidation`` (.../Storage/VolatileDB/Impl.hs:188). The ChainDB port
+    (M7.6.9) replaces this with its full ``ChainDbArgs``; the ImmutableDB and
+    VolatileDB ports honour the policies when they open.
+
+    Haskell: ``ChainDbArgs`` (.../Storage/ChainDB/Impl/Args.hs), the
+    ``cdbImmDbArgs``/``cdbVolDbArgs`` policy fields.
+    """
+
+    imm_validation_policy: ValidationPolicy = ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK
+    vol_validation_policy: BlockValidationPolicy = BlockValidationPolicy.NO_VALIDATION
+
+    def ensure_validate_all(self) -> ChainDbArgs:
+        """Validate every chunk and every volatile block.
+
+        Haskell: ``ensureValidateAll`` (.../Storage/ChainDB/Impl/Args.hs:162-175).
+        """
+        return replace(
+            self,
+            imm_validation_policy=ValidationPolicy.VALIDATE_ALL_CHUNKS,
+            vol_validation_policy=BlockValidationPolicy.VALIDATE_ALL,
+        )
 
 
 # ---------------------------------------------------------------------------
-# Periodic ledger snapshots
+# Legacy ChainDB and ledger open: one seam, replaced piece by piece
 # ---------------------------------------------------------------------------
 
 
-async def _snapshot_loop(
-    ledger_db: Any,
-    slot_clock: Any,
-    interval_slots: int,
-    shutdown_event: asyncio.Event,
-) -> None:
-    """Periodically snapshot the ledger for crash recovery."""
-    interval_secs = interval_slots * getattr(
-        getattr(slot_clock, "slot_config", None), "slot_length", 1.0
+def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbArgs) -> dict:
+    """Open the legacy ChainDB, ledger, nonce and stake state; return the components.
+
+    This is the pre-rework start-up, moved here unchanged so that each owner
+    replaces its own part instead of editing the shell. It has no Haskell
+    counterpart as a unit; Haskell's ``openChainDB`` (Node.hs:850-894) plus
+    ``initNodeKernel`` replace it. Which module deletes what:
+
+    * storage construction (``ImmutableDB``/``VolatileDB``/``ChainDB``,
+      ``initial_chain_selection``) and the Mithril import and legacy chunk
+      layout branches: the ImmutableDB and VolatileDB cutovers (M7.2.7,
+      M7.2.6), then the ChainDB cutover (M7.6.9) with ``ChainDB.open_db``;
+      the VolatileDB's own background writer thread goes with M7.2.6;
+    * the Praos nonce cache, the ``VIBE_USE_LEGACY_PRAOS_ORACLE`` oracle and
+      the Mithril nonce bootstrap and volatile replay (RUN-14): the
+      ChainDB/LedgerDB system (M7.3.3 deletes the oracle branch, M7.3.14 the
+      nonce bootstrap, M7.6.9 the rest);
+    * the Arrow ledger snapshot restore, the Mithril stake, delegation and
+      protocol-parameter seeding and the ``replay_cred_stakes`` pass: the
+      LedgerDB and ledger systems (M7.6.x, M7.3.16);
+    * the ``Mempool``/``LedgerTxValidator`` construction: the mempool system
+      (M7.8.7, M7.8.9);
+    * ``NodeKernel`` construction: M7.8.18.
+
+    ``chain_db_args`` carries the validation policies. The legacy stores do
+    not validate on open, so they are only logged here; the ImmutableDB and
+    VolatileDB ports read them from their arguments.
+    """
+    logger.info(
+        "ChainDB arguments: ImmutableDB %s, VolatileDB %s",
+        chain_db_args.imm_validation_policy.value,
+        chain_db_args.vol_validation_policy.value,
     )
-    last_slot = 0
-    while not shutdown_event.is_set():
-        try:
-            await asyncio.sleep(interval_secs)
-        except asyncio.CancelledError:
-            return
-        if shutdown_event.is_set():
-            return
-        current = (
-            slot_clock.current_slot() if callable(getattr(slot_clock, "current_slot", None)) else 0
-        )
-        if current - last_slot >= interval_slots:
-            try:
-                await ledger_db.snapshot()
-                last_slot = current
-                utxo_count = getattr(ledger_db, "utxo_count", 0)
-                logger.info("Ledger snapshot at slot %d (%d UTxOs)", current, utxo_count)
-            except Exception as exc:
-                logger.warning("Snapshot failed: %s", exc)
+    components = asyncio.run(_legacy_async_init(config))
+    _legacy_replay_cred_stakes(
+        config, components["chain_db"], components["node_kernel"], components["ledger_db"]
+    )
+    components["chain_db_args"] = chain_db_args
+    return components
 
 
-# ---------------------------------------------------------------------------
-# Thread 2: RECEIVE — block reception from peers
-# ---------------------------------------------------------------------------
-
-
-def _run_receive_thread(
-    config: NodeConfig,
-    chain_db: Any,
-    node_kernel: Any,
-    block_received_event: threading.Event,
-    shutdown_event: threading.Event,
-    slot_clock: Any,
-    ledger_db: Any,
-    peer_tip_tvar: Any = None,
-) -> None:
-    """Thread 2: block reception (peer_manager + outbound connections).
-
-    Creates its own asyncio event loop. Runs peer_manager which
-    connects to Haskell peers, runs chain-sync clients, and
-    block-fetch clients. Sets block_received_event when a new
-    block is adopted.
-    """
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-
-    # Phase 2B: expose this loop on node_kernel so the forge thread
-    # can ``loop.call_soon_threadsafe`` post-adoption apply onto the
-    # same asyncio loop where peer-block apply already runs. This
-    # preserves the single-writer invariant and chain-order journal
-    # appends.
-    node_kernel._receive_loop = loop
-
-    async def _main() -> None:
-        # Asyncio shutdown event for this thread's tasks
-        async_shutdown = asyncio.Event()
-
-        # Watch the threading.Event and bridge to asyncio
-        async def _watch_shutdown():
-            while not shutdown_event.is_set():
-                await asyncio.sleep(0.1)
-            async_shutdown.set()
-
-        asyncio.create_task(_watch_shutdown(), name="shutdown-watcher")
-
-        peer_manager = PeerManager(
-            config,
-            chain_db=chain_db,
-            node_kernel=node_kernel,
-            block_received_event=block_received_event,
-        )
-        if peer_tip_tvar is not None:
-            peer_manager.peer_tip_block_no_tvar = peer_tip_tvar
-
-        # Build intersection points from loaded chain fragment.
-        # Haskell ref: chainSyncClient → findIntersection → mkOffsets → AF.selectPoints
-        # Uses Fibonacci-spaced offsets: [0, 1, 2, 3, 5, 8, 13, 21, ... min(k, len)]
-        from vibe.cardano.network.chainsync import Point
-
-        fragment, _frag_idx = chain_db.fragment_tvar.value
-        if fragment:
-            k = config.security_param
-            max_offset = len(fragment)
-
-            # Fibonacci-spaced offsets from tip (offset 0 = tip)
-            def _fib_offsets(k_val: int, max_off: int) -> list[int]:
-                limit = min(k_val, max_off)
-                offsets = [0]
-                a, b = 1, 2
-                while a < limit:
-                    offsets.append(a)
-                    a, b = b, a + b
-                if limit not in offsets:
-                    offsets.append(limit)
-                return offsets
-
-            offsets = _fib_offsets(k, max_offset)
-            points = []
-            for off in offsets:
-                idx = max_offset - 1 - off
-                if 0 <= idx < len(fragment):
-                    entry = fragment[idx]
-                    points.append(Point(slot=entry.slot, hash=entry.block_hash))
-
-            if points:
-                peer_manager.set_known_points(points)
-                logger.info(
-                    "Resuming chain-sync from %d known points (tip: slot %d, block #%d)",
-                    len(points),
-                    fragment[-1].slot,
-                    fragment[-1].block_number,
-                )
-
-        for peer_addr in config.peers:
-            peer_manager.add_peer(peer_addr)
-
-        await peer_manager.start()
-
-        # Snapshot loop runs on receive thread (needs slot_clock)
-        snapshot_interval = getattr(config, "snapshot_interval_slots", 2000)
-        asyncio.create_task(
-            _snapshot_loop(ledger_db, slot_clock, snapshot_interval, async_shutdown),
-            name="snapshot-loop",
-        )
-
-        # Wait for shutdown
-        await async_shutdown.wait()
-        await peer_manager.stop()
-
-    try:
-        loop.run_until_complete(_main())
-    except Exception as exc:
-        logger.error("Receive thread error: %s", exc, exc_info=True)
-    finally:
-        loop.close()
-        logger.info("Receive thread stopped")
-
-
-# ---------------------------------------------------------------------------
-# Thread 3: SERVE — block serving to peers
-# ---------------------------------------------------------------------------
-
-
-def _run_serve_thread(
-    config: NodeConfig,
-    chain_db: Any,
-    node_kernel: Any,
-    mempool: Any,
-    shutdown_event: threading.Event,
-) -> None:
-    """Thread 3: block serving (inbound N2N + N2C servers).
-
-    Creates its own asyncio event loop. Runs the TCP listener for
-    inbound peer connections and the Unix socket for local clients.
-    """
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-
-    async def _main() -> None:
-        async_shutdown = asyncio.Event()
-
-        async def _watch_shutdown():
-            while not shutdown_event.is_set():
-                await asyncio.sleep(0.1)
-            async_shutdown.set()
-
-        asyncio.create_task(_watch_shutdown(), name="shutdown-watcher")
-
-        tasks: list[asyncio.Task[None]] = []
-
-        # N2N TCP server
-        tasks.append(
-            asyncio.create_task(
-                _run_n2n_server(
-                    config.host,
-                    config.port,
-                    config.network_magic,
-                    node_kernel,
-                    mempool,
-                    async_shutdown,
-                    chain_db=chain_db,
-                ),
-                name="n2n-server",
-            )
-        )
-
-        # N2C Unix socket server (if configured)
-        if config.socket_path is not None:
-            tasks.append(
-                asyncio.create_task(
-                    _run_n2c_server(
-                        config.socket_path,
-                        config.network_magic,
-                        chain_db,
-                        getattr(chain_db, "ledger_db", None),
-                        mempool,
-                        async_shutdown,
-                    ),
-                    name="n2c-server",
-                )
-            )
-
-        # Wait for shutdown
-        await async_shutdown.wait()
-
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError, Exception:
-                    pass
-
-    try:
-        loop.run_until_complete(_main())
-    except Exception as exc:
-        logger.error("Serve thread error: %s", exc, exc_info=True)
-    finally:
-        loop.close()
-        logger.info("Serve thread stopped")
-
-
-# ---------------------------------------------------------------------------
-# Main entry point
-# ---------------------------------------------------------------------------
-
-
-async def _async_init(config: NodeConfig) -> dict:
+async def _legacy_async_init(config: NodeConfig) -> dict:
     """Async initialisation: storage, Mithril import, ledger restore.
 
     Returns a dict of initialised components for the threading phase.
     """
-    import hashlib
-
     from vibe.cardano.storage.chaindb import ChainDB
     from vibe.cardano.storage.immutable import ImmutableDB
     from vibe.cardano.storage.ledger import LedgerDB
@@ -426,13 +285,8 @@ async def _async_init(config: NodeConfig) -> dict:
                 bootstrap_praos_nonce_from_immutabledb,
             )
 
-            _nonce_seed = (
-                config.genesis_hash
-                or hashlib.blake2b(
-                    config.network_magic.to_bytes(4, "big"),
-                    digest_size=32,
-                ).digest()
-            )
+            # genesisHashToPraosNonce (Protocol/Shelley.hs:99-100)
+            _nonce_seed = config.shelley_genesis_hash
             # Prefer walking OUR ImmutableDB (chunks/, primary/, secondary/
             # subdirs with .dat/.idx extensions, written by
             # import_mithril_snapshot). Fall back to the Haskell archive
@@ -515,10 +369,9 @@ async def _async_init(config: NodeConfig) -> dict:
 
     # --- NodeKernel ---
     node_kernel = NodeKernel(chain_db=chain_db, lock=kernel_lock)
-    nonce_seed = (
-        config.genesis_hash
-        or hashlib.blake2b(config.network_magic.to_bytes(4, "big"), digest_size=32).digest()
-    )
+    # The initial nonce is the Shelley genesis hash: genesisHashToPraosNonce
+    # (Protocol/Shelley.hs:99-100). praos_state refuses anything but 32 bytes.
+    nonce_seed = config.shelley_genesis_hash
     chain_db.init_praos_state(
         nonce_seed,
         config.epoch_length,
@@ -867,64 +720,10 @@ async def _async_init(config: NodeConfig) -> dict:
     }
 
 
-def _preimport_modules() -> None:
-    """Force-import all modules used by worker threads.
-
-    Python's import lock causes deadlocks when multiple threads
-    try to import the same module simultaneously at startup.
-    Pre-importing resolves all lazy imports on the main thread.
-    """
-    import vibe.cardano.crypto.kes  # noqa: F401
-    import vibe.cardano.crypto.vrf  # noqa: F401
-    import vibe.cardano.forge.block  # noqa: F401
-    import vibe.cardano.forge.leader  # noqa: F401
-    import vibe.cardano.network.blockfetch.codec  # noqa: F401
-    import vibe.cardano.network.blockfetch_protocol  # noqa: F401
-    import vibe.cardano.network.chainsync  # noqa: F401
-    import vibe.cardano.network.chainsync_protocol  # noqa: F401
-    import vibe.cardano.network.handshake_protocol  # noqa: F401
-    import vibe.cardano.network.keepalive_protocol  # noqa: F401
-    import vibe.cardano.serialization.block  # noqa: F401
-    import vibe.core.multiplexer  # noqa: F401
-
-    try:
-        import vibe.core.protocols.runner  # noqa: F401
-    except ImportError:
-        pass
-    import vibe.cardano.serialization.legacy_cbor  # noqa: F401
-    import vibe.core.stm  # noqa: F401
-
-
-def run_node(config: NodeConfig) -> None:
-    """Top-level node entry point — init storage, spawn 3 threads.
-
-    Runs async init (Mithril, ledger restore) first, then splits
-    into 3 OS threads for forge, receive, and serve.
-
-    Called from __main__.py as: run_node(config)  (NOT asyncio.run)
-    """
-    # Every thread the node starts (receive, serve, chain selection, the storage
-    # and ledger writers, asyncio's executors) gets a stack deep enough for
-    # legacy_cbor.dumps, whose cbor2 6 encoder recurses on the C stack: the 8 MB
-    # Linux default fails at about 7,000 to 8,000 levels on arm64, and preview carries
-    # metadata 16,053 levels deep. Set before any thread starts.
-    from vibe.cardano.serialization import legacy_cbor
-
-    legacy_cbor.configure_thread_stack_size()
-
-    # Phase 0: Pre-import all modules to avoid import deadlocks
-    _preimport_modules()
-
-    # Phase 1: Async init (storage, Mithril, snapshots)
-    components = asyncio.run(_async_init(config))
-
-    chain_db = components["chain_db"]
-    node_kernel = components["node_kernel"]
-    mempool = components["mempool"]
-    slot_config = components["slot_config"]
-    slot_clock = components["slot_clock"]
-    ledger_db = components["ledger_db"]
-
+def _legacy_replay_cred_stakes(
+    config: NodeConfig, chain_db: Any, node_kernel: Any, ledger_db: Any
+) -> None:
+    """The VNODE-416 ``cred_stakes`` replay, unchanged; part of the legacy seam."""
     # Phase 1.5 (VNODE-416 Phase 2B): foreground Tier 1 cred_stakes
     # replay. MUST complete before chain_db's selection runner or any
     # peer/forge thread starts -- those become additional writers and
@@ -996,23 +795,614 @@ def run_node(config: NodeConfig) -> None:
             "subsequent boot.",
         )
 
-    # Phase 2: Threading
+
+# ---------------------------------------------------------------------------
+# SlotClock (still used by receive/serve threads for slot queries)
+# ---------------------------------------------------------------------------
+
+
+class SlotClock:
+    """Slot clock for wall-clock to slot conversion.
+
+    The forge thread uses its own slot timing via threading.Event.
+    This class is retained for the receive/serve threads' slot queries.
+    """
+
+    __slots__ = ("_config", "_stopped")
+
+    def __init__(self, config: SlotConfig) -> None:
+        self._config = config
+        self._stopped = False
+
+    @property
+    def slot_config(self) -> SlotConfig:
+        return self._config
+
+    def current_slot(self) -> int:
+        now = datetime.now(UTC)
+        return wall_clock_to_slot(now, self._config)
+
+    async def wait_for_slot(self, target_slot: int) -> int:
+        target_time = slot_to_wall_clock(target_slot, self._config)
+        now = datetime.now(UTC)
+        delay = (target_time - now).total_seconds()
+        if delay > 0 and not self._stopped:
+            await asyncio.sleep(delay)
+        return target_slot
+
+    async def wait_for_next_slot(self) -> int:
+        current = self.current_slot()
+        return await self.wait_for_slot(current + 1)
+
+    def stop(self) -> None:
+        self._stopped = True
+
+
+# ---------------------------------------------------------------------------
+# Periodic ledger snapshots
+# ---------------------------------------------------------------------------
+
+
+async def _snapshot_loop(
+    ledger_db: Any,
+    slot_clock: Any,
+    interval_slots: int,
+    shutdown_event: asyncio.Event,
+) -> None:
+    """Periodically snapshot the ledger for crash recovery."""
+    interval_secs = interval_slots * getattr(
+        getattr(slot_clock, "slot_config", None), "slot_length", 1.0
+    )
+    last_slot = 0
+    while not shutdown_event.is_set():
+        try:
+            await asyncio.sleep(interval_secs)
+        except asyncio.CancelledError:
+            return
+        if shutdown_event.is_set():
+            return
+        current = (
+            slot_clock.current_slot() if callable(getattr(slot_clock, "current_slot", None)) else 0
+        )
+        if current - last_slot >= interval_slots:
+            try:
+                await ledger_db.snapshot()
+                last_slot = current
+                utxo_count = getattr(ledger_db, "utxo_count", 0)
+                logger.info("Ledger snapshot at slot %d (%d UTxOs)", current, utxo_count)
+            except Exception as exc:
+                logger.warning("Snapshot failed: %s", exc)
+
+
+# ---------------------------------------------------------------------------
+# Thread 2: RECEIVE — block reception from peers
+# ---------------------------------------------------------------------------
+
+
+def _run_receive_thread(
+    config: NodeConfig,
+    chain_db: Any,
+    node_kernel: Any,
+    block_received_event: threading.Event,
+    shutdown_event: threading.Event,
+    slot_clock: Any,
+    ledger_db: Any,
+    peer_tip_tvar: Any = None,
+) -> None:
+    """Thread 2: block reception (peer_manager + outbound connections).
+
+    Creates its own asyncio event loop. Runs peer_manager which
+    connects to Haskell peers, runs chain-sync clients, and
+    block-fetch clients. Sets block_received_event when a new
+    block is adopted.
+    """
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
+    # Phase 2B: expose this loop on node_kernel so the forge thread
+    # can ``loop.call_soon_threadsafe`` post-adoption apply onto the
+    # same asyncio loop where peer-block apply already runs. This
+    # preserves the single-writer invariant and chain-order journal
+    # appends.
+    node_kernel._receive_loop = loop
+
+    async def _main() -> None:
+        # Asyncio shutdown event for this thread's tasks
+        async_shutdown = asyncio.Event()
+
+        # Watch the threading.Event and bridge to asyncio
+        async def _watch_shutdown():
+            while not shutdown_event.is_set():
+                await asyncio.sleep(0.1)
+            async_shutdown.set()
+
+        asyncio.create_task(_watch_shutdown(), name="shutdown-watcher")
+
+        peer_manager = PeerManager(
+            config,
+            chain_db=chain_db,
+            node_kernel=node_kernel,
+            block_received_event=block_received_event,
+        )
+        if peer_tip_tvar is not None:
+            peer_manager.peer_tip_block_no_tvar = peer_tip_tvar
+
+        # Build intersection points from loaded chain fragment.
+        # Haskell ref: chainSyncClient → findIntersection → mkOffsets → AF.selectPoints
+        # Uses Fibonacci-spaced offsets: [0, 1, 2, 3, 5, 8, 13, 21, ... min(k, len)]
+        from vibe.cardano.network.chainsync import Point
+
+        fragment, _frag_idx = chain_db.fragment_tvar.value
+        if fragment:
+            k = config.security_param
+            max_offset = len(fragment)
+
+            # Fibonacci-spaced offsets from tip (offset 0 = tip)
+            def _fib_offsets(k_val: int, max_off: int) -> list[int]:
+                limit = min(k_val, max_off)
+                offsets = [0]
+                a, b = 1, 2
+                while a < limit:
+                    offsets.append(a)
+                    a, b = b, a + b
+                if limit not in offsets:
+                    offsets.append(limit)
+                return offsets
+
+            offsets = _fib_offsets(k, max_offset)
+            points = []
+            for off in offsets:
+                idx = max_offset - 1 - off
+                if 0 <= idx < len(fragment):
+                    entry = fragment[idx]
+                    points.append(Point(slot=entry.slot, hash=entry.block_hash))
+
+            if points:
+                peer_manager.set_known_points(points)
+                logger.info(
+                    "Resuming chain-sync from %d known points (tip: slot %d, block #%d)",
+                    len(points),
+                    fragment[-1].slot,
+                    fragment[-1].block_number,
+                )
+
+        for peer_addr in config.peers:
+            peer_manager.add_peer(peer_addr)
+
+        await peer_manager.start()
+
+        # Snapshot loop runs on receive thread (needs slot_clock)
+        snapshot_interval = getattr(config, "snapshot_interval_slots", 2000)
+        asyncio.create_task(
+            _snapshot_loop(ledger_db, slot_clock, snapshot_interval, async_shutdown),
+            name="snapshot-loop",
+        )
+
+        # Wait for shutdown
+        await async_shutdown.wait()
+        await peer_manager.stop()
+
+    try:
+        loop.run_until_complete(_main())
+    except Exception as exc:
+        # A linked thread: the registry re-raises this in the main thread
+        # and the node exits (forkLinkedThread).
+        logger.error("Receive thread error: %s", exc, exc_info=True)
+        raise
+    finally:
+        loop.close()
+        logger.info("Receive thread stopped")
+
+
+# ---------------------------------------------------------------------------
+# Thread 3: SERVE — block serving to peers
+# ---------------------------------------------------------------------------
+
+
+def _run_serve_thread(
+    config: NodeConfig,
+    chain_db: Any,
+    node_kernel: Any,
+    mempool: Any,
+    shutdown_event: threading.Event,
+) -> None:
+    """Thread 3: block serving (inbound N2N + N2C servers).
+
+    Creates its own asyncio event loop. Runs the TCP listener for
+    inbound peer connections and the Unix socket for local clients.
+    """
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
+    async def _main() -> None:
+        async_shutdown = asyncio.Event()
+
+        async def _watch_shutdown():
+            while not shutdown_event.is_set():
+                await asyncio.sleep(0.1)
+            async_shutdown.set()
+
+        asyncio.create_task(_watch_shutdown(), name="shutdown-watcher")
+
+        tasks: list[asyncio.Task[None]] = []
+
+        # N2N TCP server
+        tasks.append(
+            asyncio.create_task(
+                _run_n2n_server(
+                    config.host,
+                    config.port,
+                    config.network_magic,
+                    node_kernel,
+                    mempool,
+                    async_shutdown,
+                    chain_db=chain_db,
+                ),
+                name="n2n-server",
+            )
+        )
+
+        # N2C Unix socket server (if configured)
+        if config.socket_path is not None:
+            tasks.append(
+                asyncio.create_task(
+                    _run_n2c_server(
+                        config.socket_path,
+                        config.network_magic,
+                        chain_db,
+                        getattr(chain_db, "ledger_db", None),
+                        mempool,
+                        async_shutdown,
+                    ),
+                    name="n2c-server",
+                )
+            )
+
+        # Wait for shutdown
+        await async_shutdown.wait()
+
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError, Exception:
+                    pass
+
+    try:
+        loop.run_until_complete(_main())
+    except Exception as exc:
+        # A linked thread, as above.
+        logger.error("Serve thread error: %s", exc, exc_info=True)
+        raise
+    finally:
+        loop.close()
+        logger.info("Serve thread stopped")
+
+
+def _preimport_modules() -> None:
+    """Force-import all modules used by worker threads.
+
+    Python's import lock causes deadlocks when multiple threads
+    try to import the same module simultaneously at startup.
+    Pre-importing resolves all lazy imports on the main thread.
+    """
+    import vibe.cardano.crypto.kes  # noqa: F401
+    import vibe.cardano.crypto.vrf  # noqa: F401
+    import vibe.cardano.forge.block  # noqa: F401
+    import vibe.cardano.forge.leader  # noqa: F401
+    import vibe.cardano.network.blockfetch.codec  # noqa: F401
+    import vibe.cardano.network.blockfetch_protocol  # noqa: F401
+    import vibe.cardano.network.chainsync  # noqa: F401
+    import vibe.cardano.network.chainsync_protocol  # noqa: F401
+    import vibe.cardano.network.handshake_protocol  # noqa: F401
+    import vibe.cardano.network.keepalive_protocol  # noqa: F401
+    import vibe.cardano.serialization.block  # noqa: F401
+    import vibe.core.multiplexer  # noqa: F401
+
+    try:
+        import vibe.core.protocols.runner  # noqa: F401
+    except ImportError:
+        pass
+    import vibe.cardano.serialization.legacy_cbor  # noqa: F401
+    import vibe.core.stm  # noqa: F401
+
+
+# ---------------------------------------------------------------------------
+# Run shell
+# ---------------------------------------------------------------------------
+
+_ORDERLY_STOP_GRACE_S = 1.0
+"""Seconds the shell waits for threads to stop on the shutdown event before
+the registry cancels them (vibe-only: Haskell threads only get cancelled; the
+registry's own cancel wait is ``THREAD_CANCEL_GRACE_S``)."""
+
+
+class _ShutdownMask:
+    """Python's stand-in for GHC's masking of the node's exit path.
+
+    In GHC the exception that ends the node propagates through ``catch``
+    handlers (``bracket`` releases, ``onExceptionIf`` in Recovery.hs:157-160,
+    the top-level ``catches`` in TopLevel.hs:135-160), and every handler runs
+    with asynchronous exceptions masked. The ``throwTo`` of a later ``SIGTERM``
+    or ``SIGINT`` (TopLevel.hs:101-105, GHC's ``install_interrupt_handler``)
+    therefore waits and is never delivered: the first exception decides the
+    clean marker and the exit status, and the ChainDB close finishes.
+
+    CPython cannot mask, and its signal handlers run in the main thread
+    whichever thread the kernel picked, so ``pthread_sigmask`` on the main
+    thread would not hold them back. Instead the handlers check this flag:
+    once set, a signal is logged and dropped, and its handler is reset to the
+    default action, so a second one kills the process (``CatchOnce`` for
+    ``SIGTERM``; GHC's RTS also ends the process on a second ``^C``). The flag
+    is set by the handlers themselves before they raise, and by the shell as
+    soon as the main thread leaves its wait, and it stays set until exit.
+    """
+
+    def __init__(self) -> None:
+        self.masked = False
+
+
+_SHUTDOWN_MASK = _ShutdownMask()
+
+
+def install_sig_term_handler() -> None:
+    """Make ``SIGTERM`` raise ``SystemExit(0)`` in the main thread, once.
+
+    cardano-node's handler throws ``ExitSuccess`` to the main thread (during
+    start-up an internal exception that its top level also turns into
+    ``ExitSuccess``) and is installed ``CatchOnce``: a second ``SIGTERM``
+    gets the default action and kills the process. ``ExitSuccess`` is not a
+    corruption, so the clean marker is written. While the node is already
+    ending the signal is dropped (:class:`_ShutdownMask`).
+
+    Haskell: ``installSigTermHandler``/``throwSigTerm``
+    (TopLevel.hs:100-121), installed at Run.hs:188 and Run.hs:462.
+    """
+
+    def handler(signum: int, frame: object) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        if _SHUTDOWN_MASK.masked:
+            logger.warning("Received SIGTERM while the node is already ending: ignored")
+            return
+        _SHUTDOWN_MASK.masked = True
+        logger.info("Received SIGTERM: shutting down")
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, handler)
+
+
+def _install_sig_int_handler() -> None:
+    """``SIGINT`` raises ``KeyboardInterrupt`` (GHC's ``UserInterrupt``), unless masked.
+
+    The same as Python's default handler except while the node is ending
+    (:class:`_ShutdownMask`). Haskell: GHC's ``install_interrupt_handler``
+    (``GHC.TopHandler``), which throws ``UserInterrupt`` to the main thread.
+    """
+
+    def handler(signum: int, frame: object) -> None:
+        if _SHUTDOWN_MASK.masked:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            logger.warning("Received SIGINT while the node is already ending: ignored")
+            return
+        _SHUTDOWN_MASK.masked = True
+        signal.default_int_handler(signum, frame)
+
+    signal.signal(signal.SIGINT, handler)
+
+
+def std_with_checked_db[A](
+    db_path: Path | str,
+    network_magic: int,
+    body: Callable[[LastShutDownWasClean, Callable[[Any, Callable[[], A]], A]], A],
+) -> A:
+    """Check the marker, take the lock, then run ``body`` under the clean marker.
+
+    The marker is checked first, before ``lock`` is created, because a
+    directory with no marker must be empty. ``db_path`` is the database root
+    (Haskell passes ``immutableDbPath``, the root when all DBs share one path).
+
+    Haskell: ``stdWithCheckedDB`` (Node.hs:822-848).
+    """
+    mount_point = MountPoint(str(db_path))
+    has_fs = DbRootFS(mount_point)
+    error = check_db_marker(has_fs, mount_point, network_magic)
+    if error is not None:
+        raise error
+    with with_lock_db(mount_point):
+        return run_with_checked_db(has_fs, body)
+
+
+@dataclass
+class NodeThreads:
+    """What ``start_threads`` gets: the registry and the shutdown event.
+
+    ``fork_linked_thread`` forks on the registry (``forkLinkedThread``) and
+    remembers when the thread ends, so that the shell can wait for threads
+    that stop on ``shutdown`` before the registry cancels the rest.
+
+    Once ``shutdown`` is set the node is already ending, and a thread that
+    fails while it stops is logged instead of linked: in Haskell the threads
+    are only cancelled at that point, and the link ignores their
+    ``AsyncCancelled``, so the exception that ended the node decides the
+    exit status and the clean marker.
+    """
+
+    registry: ResourceRegistry
+    shutdown: threading.Event = field(default_factory=threading.Event)
+    _stopped: list[threading.Event] = field(default_factory=list)
+
+    def fork_linked_thread(self, label: str, body: Callable[[], object]) -> None:
+        stopped = threading.Event()
+
+        def run() -> object:
+            try:
+                return body()
+            except Exception as exc:
+                if not self.shutdown.is_set():
+                    raise
+                logger.warning(
+                    "Thread %r failed while stopping (not linked: the node is already ending): %r",
+                    label,
+                    exc,
+                )
+                return None
+            finally:
+                stopped.set()
+
+        self.registry.fork_linked_thread(label, run)
+        self._stopped.append(stopped)
+
+    def stop(self, grace: float) -> None:
+        """Set ``shutdown`` and wait up to ``grace`` seconds for the threads to end."""
+        self.shutdown.set()
+        deadline = time.monotonic() + grace
+        for stopped in self._stopped:
+            stopped.wait(max(0.0, deadline - time.monotonic()))
+
+
+_FOREVER = threading.Event()
+
+
+def _close_chain_db(chain_db: Any) -> None:
+    """Stop ChainSel and close the ChainDB; log an error instead of raising it.
+
+    The exception that ended the node still decides the clean marker: Haskell
+    decides it before the ChainDB is closed (``createMarkerOnCleanShutdown``
+    runs inside ``withRegistry``, Node.hs:483, 547), so a close error cannot
+    change it there either.
+    """
+    for step in (chain_db.stop_chain_sel_runner, chain_db.close):
+        try:
+            step()
+        except Exception:
+            logger.exception("ChainDB %s failed while the node was ending", step.__name__)
+
+
+def _run_threads_until_exception(
+    chain_db: Any, start_threads: Callable[[NodeThreads], None]
+) -> NoReturn:
+    """Run the node's threads until an exception ends the node; close the ChainDB.
+
+    The main thread owns the registry and blocks; it leaves only by an
+    exception (a signal, or a linked thread's failure). From then on signals
+    are masked (:class:`_ShutdownMask`). The threads are stopped and
+    cancelled, and the ChainDB is closed, before that first exception reaches
+    ``run_with_checked_db``, so the clean marker is written only after the
+    close (Haskell writes it first and closes the ChainDB when the registry
+    closes; the legacy VolatileDB buffers writes until ``close``). An error
+    while stopping or closing is logged and the first exception is raised.
+
+    Haskell: ``withRegistry`` around the node in ``runWith`` (Node.hs:483) and
+    ``llrnRunDataDiffusion``, which runs until an exception.
+    """
+    first: BaseException | None = None
+    try:
+        with with_registry() as registry:
+            threads = NodeThreads(registry)
+            try:
+                start_threads(threads)
+                while True:
+                    _FOREVER.wait()
+            except BaseException as exc:
+                _SHUTDOWN_MASK.masked = True
+                first = exc
+                threads.stop(_ORDERLY_STOP_GRACE_S)
+                raise
+    except BaseException as exc:
+        _SHUTDOWN_MASK.masked = True
+        if first is None:
+            first = exc
+        elif exc is not first:
+            logger.error(
+                "Ignoring %r raised while stopping the node threads; the node ends with %r",
+                exc,
+                first,
+            )
+    _close_chain_db(chain_db)
+    assert first is not None  # the wait above never returns
+    raise first
+
+
+def run_shell[DB](
+    db_path: Path | str,
+    network_magic: int,
+    chain_db_args: ChainDbArgs,
+    open_chain_db: Callable[[ChainDbArgs], tuple[DB, Callable[[NodeThreads], None]]],
+) -> NoReturn:
+    """Run a node: checked DB, ChainDB opened with the right policies, threads.
+
+    ``open_chain_db`` opens the ChainDB (validating everything when the last
+    shutdown was unclean) and returns it with the function that starts the
+    node's threads. Never returns: the node ends with an exception.
+
+    Haskell: ``runWith`` (Node.hs:467-547) inside ``stdWithCheckedDB``; the
+    ``SIGTERM`` handler is installed again here, as cardano-node does before
+    it starts the node (``SigTermDuringRuntime``, Run.hs:462).
+    """
+    install_sig_term_handler()
+    _install_sig_int_handler()
+
+    def body(
+        last_shutdown_was_clean: LastShutDownWasClean,
+        continue_with_clean_chain_db: Callable[[DB, Callable[[], NoReturn]], NoReturn],
+    ) -> NoReturn:
+        # maybeValidateAll (Node.hs:516-522)
+        args = (
+            chain_db_args if last_shutdown_was_clean.value else chain_db_args.ensure_validate_all()
+        )
+        chain_db, start_threads = open_chain_db(args)
+        return continue_with_clean_chain_db(
+            chain_db, lambda: _run_threads_until_exception(chain_db, start_threads)
+        )
+
+    std_with_checked_db(db_path, network_magic, body)
+    raise AssertionError("the node ended without an exception")  # pragma: no cover
+
+
+def _open_node(
+    config: NodeConfig, chain_db_args: ChainDbArgs
+) -> tuple[Any, Callable[[NodeThreads], None]]:
+    components = _legacy_open_chain_db_and_ledger(config, chain_db_args)
+
+    def start_threads(threads: NodeThreads) -> None:
+        _start_node_threads(config, components, threads)
+
+    return components["chain_db"], start_threads
+
+
+def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThreads) -> None:
+    """Fork the node's threads as linked threads of the registry.
+
+    Haskell forks them with ``forkLinkedThread`` in ``initNodeKernel``
+    (vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/
+    ouroboros-consensus-diffusion/Ouroboros/Consensus/NodeKernel.hs:229-570)
+    and the diffusion layer.
+    """
+    chain_db = components["chain_db"]
+    node_kernel = components["node_kernel"]
+    mempool = components["mempool"]
+    slot_config = components["slot_config"]
+    slot_clock = components["slot_clock"]
+    ledger_db = components["ledger_db"]
     block_received = threading.Event()
-    shutdown = threading.Event()
+    shutdown = threads.shutdown
 
     # Shared TVar: best known peer tip block number.
-    # Written by peer_manager (Thread 2), read by forge_loop (Thread 1).
+    # Written by peer_manager (receive thread), read by forge_loop.
     from vibe.core.stm import TVar
 
     peer_tip_tvar = TVar(0)
 
-    # Start chain selection runner (Thread 4) — must be running before
-    # any thread calls add_block or add_block_async.
+    # ChainSel: Haskell's addBlockRunner is a linked thread of the ChainDB's
+    # registry (Storage/ChainDB/Impl/Background.hs). The ChainDB cutover
+    # (M7.6.9) forks it on threads.registry; until then the legacy ChainDB
+    # starts its own thread here. It must run before anything adds a block.
     chain_db.start_chain_sel_runner()
 
-    receive_thread = threading.Thread(
-        target=_run_receive_thread,
-        args=(
+    threads.fork_linked_thread(
+        "vibe-receive",
+        lambda: _run_receive_thread(
             config,
             chain_db,
             node_kernel,
@@ -1022,48 +1412,62 @@ def run_node(config: NodeConfig) -> None:
             ledger_db,
             peer_tip_tvar,
         ),
-        daemon=True,
-        name="vibe-receive",
     )
-
-    serve_thread = threading.Thread(
-        target=_run_serve_thread,
-        args=(config, chain_db, node_kernel, mempool, shutdown),
-        daemon=True,
-        name="vibe-serve",
+    threads.fork_linked_thread(
+        "vibe-serve",
+        lambda: _run_serve_thread(config, chain_db, node_kernel, mempool, shutdown),
     )
-
-    def _handle_signal(signum, frame):
-        logger.info("Received signal %s — shutting down", signum)
-        shutdown.set()
-
-    signal.signal(signal.SIGINT, _handle_signal)
-    signal.signal(signal.SIGTERM, _handle_signal)
-
-    receive_thread.start()
-    serve_thread.start()
-    logger.info("Node started — 4 threads (forge, receive, serve, chainsel)")
-
-    # Thread 1: FORGE (main thread — no asyncio loop)
+    # Mempool sync: Haskell forks forkSyncStateOnTipPointChange as a linked
+    # watcher when the mempool opens (Ouroboros/Consensus/Mempool/Init.hs:54-86).
+    # The legacy mempool has no sync thread; the mempool port (M7.8.7) forks
+    # it here with fork_linked_watcher(threads.registry, ...).
     if config.is_block_producer:
-        forge_loop(
-            config=config,
-            slot_config=slot_config,
-            shutdown_event=shutdown,
-            block_received_event=block_received,
-            chain_db=chain_db,
-            node_kernel=node_kernel,
-            mempool=mempool,
-            peer_tip_tvar=peer_tip_tvar,
+        threads.fork_linked_thread(
+            "vibe-forge",
+            lambda: forge_loop(
+                config=config,
+                slot_config=slot_config,
+                shutdown_event=shutdown,
+                block_received_event=block_received,
+                chain_db=chain_db,
+                node_kernel=node_kernel,
+                mempool=mempool,
+                peer_tip_tvar=peer_tip_tvar,
+            ),
         )
-    else:
-        shutdown.wait()
+    logger.info(
+        "Node started: receive, serve%s and chainsel threads",
+        ", forge" if config.is_block_producer else "",
+    )
 
-    # Graceful shutdown
-    logger.info("Shutting down...")
-    shutdown.set()
-    receive_thread.join(timeout=5)
-    serve_thread.join(timeout=5)
-    chain_db.stop_chain_sel_runner()
-    chain_db.close()
-    logger.info("Node stopped")
+
+def run_node(config: NodeConfig) -> NoReturn:
+    """Top-level node entry point (``python -m vibe.cardano.node``).
+
+    Ends only by an exception: ``SystemExit(0)`` after ``SIGTERM``,
+    ``KeyboardInterrupt`` after ``SIGINT``, ``ExceptionInLinkedThread``
+    (exit status 1) when a node thread crashes, or the start-up error
+    (``DbMarkerError``, ``DbLocked``, ...).
+
+    Haskell: ``Cardano.Node.Run.runNode`` (Run.hs:184-) down to
+    ``Ouroboros.Consensus.Node.run``. Like ``runNode`` (Run.hs:188), the
+    ``SIGTERM`` handler is installed first; ``__main__`` installs it before
+    it reads the configuration, which ``runNode`` does after this point.
+    """
+    install_sig_term_handler()
+    # Every thread the node starts (receive, serve, chain selection, the storage
+    # and ledger writers, asyncio's executors) gets a stack deep enough for
+    # legacy_cbor.dumps, whose cbor2 6 encoder recurses on the C stack: the 8 MB
+    # Linux default fails at about 7,000 to 8,000 levels on arm64, and preview carries
+    # metadata 16,053 levels deep. Set before any thread starts.
+    from vibe.cardano.serialization import legacy_cbor
+
+    legacy_cbor.configure_thread_stack_size()
+    # Pre-import all modules to avoid import deadlocks in the threads.
+    _preimport_modules()
+    run_shell(
+        config.db_path,
+        config.network_magic,
+        ChainDbArgs(),
+        lambda chain_db_args: _open_node(config, chain_db_args),
+    )

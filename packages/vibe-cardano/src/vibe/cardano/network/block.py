@@ -22,17 +22,32 @@ Haskell                         Python
 ``Tip b``                       ``Tip(point, block_number)`` (see :class:`Tip`)
 ``ChainUpdate block a``         :data:`ChainUpdate` = ``AddBlock | RollBack``
 ``MaxSlotNo``                   ``MaxSlotNo(slot | None)``
+``ChainRange point``            ``ChainRange(lower, upper)``
 ==============================  ============================================
 
-Pure accessors over these value types (the Haskell pattern matches) are
-implemented here. The CBOR codecs are stubs that m7.7.1 fills in, verified
-against the Haskell CDDL and goldens.
+Pure accessors over these value types (the Haskell pattern matches) and the
+CBOR codecs (m7.7.1) are implemented here. Each codec has two forms: a
+``read_*`` function that reads one value from an open
+:class:`~vibe.cardano.binary.decoding.Decoder` (the Haskell ``Decoder s a``,
+for use inside a message codec) and a ``decode_*`` function that decodes a
+whole byte string. Encoders return the bytes of one value, which a message
+codec concatenates. The codecs reproduce cborg's acceptance rules; the tests
+check them structurally against pinned CDDL rules and against the Haskell
+goldens.
 """
 
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from typing import Generic, Protocol, TypeVar, runtime_checkable
+
+from vibe.cardano.binary.decoding import (
+    Decoder,
+    DecoderErrorDeserialiseFailure,
+    DecoderErrorLeftover,
+    TokenType,
+)
 
 __haskell_api__ = "Ouroboros.Network.Block"
 
@@ -40,7 +55,9 @@ __all__ = [
     "AddBlock",
     "BlockHash",
     "BlockNo",
+    "CARDANO_HASH_SIZE",
     "ChainHash",
+    "ChainRange",
     "ChainUpdate",
     "GENESIS_HASH",
     "GENESIS_POINT",
@@ -67,6 +84,7 @@ __all__ = [
     "decode_point",
     "decode_tip",
     "encode_chain_hash",
+    "encode_header_hash",
     "encode_point",
     "encode_tip",
     "get_tip_block_no",
@@ -77,6 +95,10 @@ __all__ = [
     "max_slot_no_to_maybe",
     "point_hash",
     "point_slot",
+    "read_chain_hash",
+    "read_header_hash",
+    "read_point",
+    "read_tip",
     "tip_from_header",
 ]
 
@@ -491,8 +513,105 @@ def max_slot_no_from_with_origin(slot: WithOrigin[SlotNo]) -> MaxSlotNo:
 
 
 # ---------------------------------------------------------------------------
-# Serialisation (stubs; m7.7.1 implements them against the CDDL and goldens)
+# ChainRange
 # ---------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True, slots=True, order=True)
+class ChainRange(Generic[A]):
+    """A range of blocks given by its lower and upper point, both inclusive.
+
+    The block-fetch request type (``MsgRequestRange`` carries one) and the
+    unit of a ``FetchRequest``. Ordering is the derived one: lower, then upper.
+
+    Haskell: ``data ChainRange point = ChainRange !point !point``
+    (vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/BlockFetch/Type.hs:25-28).
+
+    Attributes:
+        lower: the oldest point of the range.
+        upper: the newest point of the range.
+    """
+
+    lower: A
+    upper: A
+
+
+# ---------------------------------------------------------------------------
+# Serialisation
+# ---------------------------------------------------------------------------
+#
+# Haskell's codecs are parametrised by the header-hash codec. Every Cardano
+# node-to-node and node-to-client codec instantiates it with
+# ``encodeRawHash`` / ``decodeRawHash`` (Node/Serialisation.hs:200-206 and
+# Network/NodeToClient.hs:205-208 in vendor/ouroboros-consensus):
+#
+# * ``encodeRawHash`` is ``Serialise.encode . toShortRawHash``: a definite
+#   CBOR byte string of the raw hash
+#   (ouroboros-consensus Ouroboros/Consensus/Block/Abstract.hs:302-305);
+# * ``decodeRawHash`` reads a ``ShortByteString`` with ``Serialise.decode``
+#   (cborg ``decodeByteArray``: definite only) and fails with
+#   ``decodeRawHash: hash has unexpected size`` unless its length is
+#   ``hashSize`` (Abstract.hs:307-314), 32 bytes for ``CardanoBlock``
+#   (HardFork/Combinator/Block.hs:175-181: every era shares the size of the
+#   first era's Byron hash, a Blake2b-256 digest).
+#
+# ``SlotNo`` and ``BlockNo`` are ``Word64`` newtypes with derived ``Serialise``:
+# ``encodeWord64`` writes the shortest form, ``decodeWord64`` accepts any
+# argument width. List headers go through ``decodeListLen``/``decodeListLenOf``,
+# which accept definite lengths only.
+
+#: ``hashSize (Proxy @(CardanoBlock c))``: the raw header hash is 32 bytes.
+CARDANO_HASH_SIZE = 32
+
+_MAX_WORD64 = (1 << 64) - 1
+
+
+def _head(major: int, n: int) -> bytes:
+    """The shortest CBOR head for major type ``major`` and argument ``n`` (cborg's encoder)."""
+    if n < 24:
+        return bytes((major << 5 | n,))
+    if n <= 0xFF:
+        return bytes((major << 5 | 24, n))
+    if n <= 0xFFFF:
+        return bytes((major << 5 | 25,)) + n.to_bytes(2, "big")
+    if n <= 0xFFFFFFFF:
+        return bytes((major << 5 | 26,)) + n.to_bytes(4, "big")
+    return bytes((major << 5 | 27,)) + n.to_bytes(8, "big")
+
+
+def _encode_word64(n: int, what: str) -> bytes:
+    """``encodeWord64`` (``Serialise SlotNo``/``Serialise BlockNo``)."""
+    if not 0 <= n <= _MAX_WORD64:
+        raise ValueError(f"{what} {n} is outside the Word64 range")
+    return _head(0, n)
+
+
+def encode_header_hash(h: HeaderHash) -> bytes:
+    """A raw header hash as a definite CBOR byte string.
+
+    Haskell: ``encodeRawHash`` (ouroboros-consensus
+    Ouroboros/Consensus/Block/Abstract.hs:302-305).
+    """
+    return _head(2, len(h)) + bytes(h)
+
+
+def read_header_hash(d: Decoder, hash_size: int | None = CARDANO_HASH_SIZE) -> HeaderHash:
+    """Read a raw header hash: a definite byte string of exactly ``hash_size`` bytes.
+
+    ``hash_size=None`` skips the size check (the plain ``Serialise
+    ShortByteString`` decoder, for hash types without a fixed size).
+
+    Haskell: ``decodeRawHash`` (ouroboros-consensus
+    Ouroboros/Consensus/Block/Abstract.hs:307-314).
+    """
+    # ``Serialise ShortByteString`` uses cborg's ``decodeByteArray``, which
+    # takes definite strings only whatever the ledger version of ``d``.
+    if d.peek_token_type() is TokenType.BYTES_INDEF:
+        d.fail("expected bytes")
+    raw = d.decode_bytes()
+    if hash_size is not None and len(raw) != hash_size:
+        d.fail("decodeRawHash: hash has unexpected size")
+    return raw
 
 
 def encode_chain_hash(chain_hash: ChainHash) -> bytes:
@@ -500,15 +619,30 @@ def encode_chain_hash(chain_hash: ChainHash) -> bytes:
 
     Haskell: ``Ouroboros.Network.Block.encodeChainHash`` (Block.hs:392-397).
     """
-    raise NotImplementedError("m7.7.1 implements encode_chain_hash")
+    if isinstance(chain_hash, GenesisHash):
+        return b"\x80"
+    return b"\x81" + encode_header_hash(chain_hash.hash)
 
 
-def decode_chain_hash(data: bytes) -> ChainHash:
+def read_chain_hash(d: Decoder, hash_size: int | None = CARDANO_HASH_SIZE) -> ChainHash:
+    """Read a :data:`ChainHash` from ``d``.
+
+    Haskell: ``Ouroboros.Network.Block.decodeChainHash`` (Block.hs:399-406).
+    """
+    tag = d.decode_list_len()
+    if tag == 0:
+        return GENESIS_HASH
+    if tag == 1:
+        return BlockHash(read_header_hash(d, hash_size))
+    d.fail("decodeChainHash: invalid tag")
+
+
+def decode_chain_hash(data: bytes, *, hash_size: int | None = CARDANO_HASH_SIZE) -> ChainHash:
     """Inverse of :func:`encode_chain_hash`; any other list length fails.
 
     Haskell: ``Ouroboros.Network.Block.decodeChainHash`` (Block.hs:399-406).
     """
-    raise NotImplementedError("m7.7.1 implements decode_chain_hash")
+    return _decode_full("ChainHash", lambda d: read_chain_hash(d, hash_size), data)
 
 
 def encode_point(point: PointOrOrigin) -> bytes:
@@ -516,28 +650,84 @@ def encode_point(point: PointOrOrigin) -> bytes:
 
     Haskell: ``Ouroboros.Network.Block.encodePoint`` (Block.hs:408-415).
     """
-    raise NotImplementedError("m7.7.1 implements encode_point")
+    if isinstance(point, Origin):
+        return b"\x80"
+    return b"\x82" + _encode_word64(point.slot, "slot") + encode_header_hash(point.hash)
 
 
-def decode_point(data: bytes) -> PointOrOrigin:
+def read_point(d: Decoder, hash_size: int | None = CARDANO_HASH_SIZE) -> PointOrOrigin:
+    """Read a point from ``d``: ``[]`` is genesis, ``[slot, hash]`` a block point.
+
+    Haskell: ``Ouroboros.Network.Block.decodePoint`` (Block.hs:417-427).
+    """
+    tag = d.decode_list_len()
+    if tag == 0:
+        return ORIGIN
+    if tag == 2:
+        slot = d.decode_word64()
+        return Point(slot=slot, hash=read_header_hash(d, hash_size))
+    d.fail("decodePoint: invalid tag")
+
+
+def decode_point(data: bytes, *, hash_size: int | None = CARDANO_HASH_SIZE) -> PointOrOrigin:
     """Inverse of :func:`encode_point`; any other list length fails.
 
     Haskell: ``Ouroboros.Network.Block.decodePoint`` (Block.hs:417-427).
     """
-    raise NotImplementedError("m7.7.1 implements decode_point")
+    return _decode_full("Point", lambda d: read_point(d, hash_size), data)
 
 
 def encode_tip(tip: Tip) -> bytes:
     """CBOR: ``[point, blockNo]``, block number ``0`` for ``TipGenesis``.
 
-    Haskell: ``Ouroboros.Network.Block.encodeTip`` (Block.hs:302-314).
+    Haskell: ``Ouroboros.Network.Block.encodeTip`` (Block.hs:302-314): the
+    block number is ``fromWithOrigin (BlockNo 0) (getTipBlockNo tip)``, so a
+    genesis tip always carries ``0`` whatever :attr:`Tip.block_number` holds.
     """
-    raise NotImplementedError("m7.7.1 implements encode_tip")
+    block_number = 0 if isinstance(tip.point, Origin) else tip.block_number
+    return b"\x82" + encode_point(tip.point) + _encode_word64(block_number, "block number")
 
 
-def decode_tip(data: bytes) -> Tip:
+def read_tip(d: Decoder, hash_size: int | None = CARDANO_HASH_SIZE) -> Tip:
+    """Read a tip from ``d``; a genesis point gives :data:`TIP_GENESIS`.
+
+    The block number of a genesis tip is decoded (it must be a ``Word64``)
+    and then dropped, as Haskell does.
+
+    Haskell: ``Ouroboros.Network.Block.decodeTip`` (Block.hs:316-325).
+    """
+    d.decode_list_len_of(2)
+    point = read_point(d, hash_size)
+    block_number = d.decode_word64()
+    if isinstance(point, Origin):
+        return TIP_GENESIS
+    return Tip(point=point, block_number=block_number)
+
+
+def decode_tip(data: bytes, *, hash_size: int | None = CARDANO_HASH_SIZE) -> Tip:
     """Inverse of :func:`encode_tip`; a genesis point gives :data:`TIP_GENESIS`.
 
     Haskell: ``Ouroboros.Network.Block.decodeTip`` (Block.hs:316-325).
     """
-    raise NotImplementedError("m7.7.1 implements decode_tip")
+    return _decode_full("Tip", lambda d: read_tip(d, hash_size), data)
+
+
+def _decode_full[T](label: str, reader: Callable[[Decoder], T], data: bytes) -> T:
+    """Decode all of ``data`` with a plain (unversioned) cborg reader.
+
+    A token-level failure raises ``DecoderErrorDeserialiseFailure``; unconsumed
+    input raises ``DecoderErrorLeftover`` (``deserialiseFromBytes`` returning
+    trailing bytes, as the codecs' callers treat it).
+    """
+    # The reader is an implementation module, so the contract imports it lazily
+    # (tests/contracts/test_api_layering.py).
+    from vibe.cardano.binary.reader import CborReader
+
+    d = CborReader(data)
+    try:
+        value = reader(d)  # type: ignore[arg-type]
+    except DecoderErrorDeserialiseFailure as e:
+        raise DecoderErrorDeserialiseFailure(label, e.offset, e.message) from e
+    if not d.at_end():
+        raise DecoderErrorLeftover(label, bytes(data[d.offset() :]))
+    return value

@@ -2,8 +2,8 @@
 
 These tests cover fault tolerance scenarios for the storage subsystem:
 disk errors during operations, duplicate block handling with different
-file origins, concurrent writer simulation, snapshot deletion during
-recovery, LedgerDB mid-batch failures, and ImmutableDB index mismatches.
+file origins, concurrent writer simulation, LedgerDB mid-batch failures,
+and ImmutableDB index mismatches.
 
 Spec references:
     - Ouroboros.Consensus.Storage.VolatileDB.Impl
@@ -20,10 +20,6 @@ from pathlib import Path
 from typing import Any
 
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.recovery import (
-    recover,
-    write_snapshot,
-)
 from vibe.cardano.storage.volatile import BlockInfo, VolatileDB
 
 # ---------------------------------------------------------------------------
@@ -308,63 +304,7 @@ class TestConcurrentWriterSimulation:
 
 
 # ---------------------------------------------------------------------------
-# 6. Crash recovery: snapshot deletion during recovery
-# ---------------------------------------------------------------------------
-
-
-class TestSnapshotDeletionDuringRecovery:
-    """Crash recovery: snapshot deletion during recovery.
-
-    If the latest snapshot is deleted/corrupted, recovery should fall
-    back to an older snapshot.
-
-    Test spec: test_skip_corrupted_snapshot_fallback_to_genesis
-    """
-
-    def test_latest_snapshot_deleted_falls_back(self, tmp_path: Path) -> None:
-        """When the latest snapshot is missing, recover from the older one."""
-        # Create snapshot at slot 100
-        db1 = LedgerDB(k=10)
-        _populate_ledger(db1, 3)
-        write_snapshot(db1, tmp_path, slot=100)
-
-        # Create snapshot at slot 500
-        db2 = LedgerDB(k=10)
-        _populate_ledger(db2, 5)
-        write_snapshot(db2, tmp_path, slot=500)
-
-        # Delete the latest snapshot (slot 500)
-        latest_arrow = tmp_path / "snapshot-500.arrow"
-        latest_meta = tmp_path / "snapshot-500.meta"
-        if latest_arrow.exists():
-            latest_arrow.unlink()
-        if latest_meta.exists():
-            latest_meta.unlink()
-
-        # Recovery should fall back to slot 100
-        new_db = LedgerDB(k=10)
-        slot = recover(tmp_path, new_db)
-        assert slot == 100
-        assert new_db.utxo_count == 3
-
-    def test_all_snapshots_deleted_returns_genesis(self, tmp_path: Path) -> None:
-        """When all snapshots are deleted, recovery returns -1 (genesis)."""
-        db = LedgerDB(k=10)
-        _populate_ledger(db, 3)
-        write_snapshot(db, tmp_path, slot=100)
-
-        # Delete everything
-        for f in tmp_path.iterdir():
-            f.unlink()
-
-        new_db = LedgerDB(k=10)
-        slot = recover(tmp_path, new_db)
-        assert slot == -1
-        assert new_db.utxo_count == 0
-
-
-# ---------------------------------------------------------------------------
-# 7. LedgerDB: apply block fails mid-batch
+# 6. LedgerDB: apply block fails mid-batch
 # ---------------------------------------------------------------------------
 
 
@@ -443,7 +383,7 @@ class TestLedgerDBApplyBlockMidBatchFailure:
 
 
 # ---------------------------------------------------------------------------
-# 8. ImmutableDB: primary vs secondary index mismatch
+# 7. ImmutableDB: primary vs secondary index mismatch
 # ---------------------------------------------------------------------------
 
 

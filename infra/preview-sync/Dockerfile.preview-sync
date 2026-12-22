@@ -65,13 +65,14 @@ COPY --from=builder /app /app
 # Verify the _sodium (VRF) extension and PyNaCl (Ed25519, KES) load in the runtime image
 RUN /app/.venv/bin/python -c "from vibe.cardano.crypto import _sodium; import nacl.bindings; print('_sodium OK, libsodium', _sodium.SODIUM_VERSION)"
 
-# Preview network config
-ENV VIBE_NETWORK_MAGIC=2
+# Outbound peers until vibe-node reads --topology (M7.2.10). Everything else
+# comes from the `run` flags the compose file passes.
 ENV VIBE_PEERS="preview-node.play.dev.cardano.org:3001"
-ENV VIBE_DATA_DIR="/data"
 
 # Auto-detect libsecp256k1, then exec the venv's python directly: the node is
 # the container's main process, with no `uv run` wrapper (LIVE-7), so the
-# memory sampler and `docker stats` see the node itself.
-ENTRYPOINT ["/bin/sh", "-c", "export PYSECP_SO=$(find /usr/lib -name 'libsecp256k1.so*' -type f 2>/dev/null | head -1); exec /app/.venv/bin/python -m vibe.cardano.node"]
+# memory sampler and `docker stats` see the node itself. The container's
+# command (`run --config ... --topology ...`) is passed through as "$@".
+ENTRYPOINT ["/bin/sh", "-c", "export PYSECP_SO=$(find /usr/lib -name 'libsecp256k1.so*' -type f 2>/dev/null | head -1); exec /app/.venv/bin/python -m vibe.cardano.node \"$@\"", "vibe-node"]
+CMD ["run", "--help"]
 EXPOSE 3001

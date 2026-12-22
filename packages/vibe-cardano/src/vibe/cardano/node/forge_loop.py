@@ -58,77 +58,29 @@ def forge_loop(
         slot_to_wall_clock,
         wall_clock_to_slot,
     )
-    from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_sign
-    from vibe.cardano.crypto.kes import (
-        CARDANO_KES_DEPTH,
-        kes_derive_vk,
-        kes_keygen,
-        kes_update,
-    )
-    from vibe.cardano.crypto.ocert import (
-        OperationalCert,
-        ocert_signed_payload,
-        slot_to_kes_period,
-    )
+    from vibe.cardano.crypto.kes import kes_derive_vk, kes_update
+    from vibe.cardano.crypto.ocert import slot_to_kes_period
     from vibe.cardano.forge.block import forge_block
     from vibe.cardano.forge.leader import check_leadership
     from vibe.cardano.serialization import legacy_cbor
 
     pool_keys = config.pool_keys
 
-    # --- Initialise forge credentials (same as before) ---
-    if pool_keys.kes_sk:
-        from vibe.cardano.crypto.kes_serialization import deserialize_kes_sk
+    # The credentials were read and checked at startup by
+    # read_leader_credentials (Protocol/Shelley.hs:157-269); nothing is
+    # generated or signed here.
+    kes_sk = pool_keys.kes_sk
+    kes_vk = kes_derive_vk(kes_sk)
+    ocert = pool_keys.ocert
 
-        try:
-            kes_sk = deserialize_kes_sk(pool_keys.kes_sk, CARDANO_KES_DEPTH)
-            kes_vk = kes_derive_vk(kes_sk)
-            logger.info("KES key loaded (%d bytes)", len(pool_keys.kes_sk))
-        except Exception as exc:
-            logger.warning("Failed to deserialize KES key (%s), generating fresh", exc)
-            kes_sk = kes_keygen(CARDANO_KES_DEPTH)
-            kes_vk = kes_derive_vk(kes_sk)
-    else:
-        kes_sk = kes_keygen(CARDANO_KES_DEPTH)
-        kes_vk = kes_derive_vk(kes_sk)
-
-    if pool_keys.ocert:
-        from vibe.cardano.serialization import legacy_cbor
-
-        try:
-            ocert_data = legacy_cbor.loads(pool_keys.ocert)
-            inner = ocert_data[0] if isinstance(ocert_data, list) else ocert_data
-            ocert = OperationalCert(
-                kes_vk=bytes(inner[0]),
-                cert_count=inner[1],
-                kes_period_start=inner[2],
-                cold_sig=bytes(inner[3]),
-            )
-            logger.info("Operational certificate loaded (cert_count=%d)", ocert.cert_count)
-        except Exception as exc:
-            logger.warning("Failed to parse opcert (%s), signing fresh", exc)
-            ocert_payload = ocert_signed_payload(kes_vk, cert_count=0, kes_period_start=0)
-            cold_sig = ed25519_sign(SignKeyDSIGN(pool_keys.cold_sk), ocert_payload)
-            ocert = OperationalCert(
-                kes_vk=kes_vk, cert_count=0, kes_period_start=0, cold_sig=cold_sig
-            )
-    elif pool_keys.cold_sk:
-        ocert_payload = ocert_signed_payload(kes_vk, cert_count=0, kes_period_start=0)
-        cold_sig = ed25519_sign(SignKeyDSIGN(pool_keys.cold_sk), ocert_payload)
-        ocert = OperationalCert(kes_vk=kes_vk, cert_count=0, kes_period_start=0, cold_sig=cold_sig)
-    else:
-        logger.error("No opcert or cold signing key — cannot forge blocks")
-        return
-
-    # Initial nonce + stake from kernel
-    epoch_nonce = (
-        node_kernel.epoch_nonce.value
-        if node_kernel is not None
-        else hashlib.blake2b(config.network_magic.to_bytes(4, "big"), digest_size=32).digest()
-    )
+    # The epoch nonce comes only from the kernel's chain-dependent state; there
+    # is no stand-in value to forge with.
+    if node_kernel is None:
+        raise ValueError("forge_loop needs the node kernel: it holds the epoch nonce")
+    epoch_nonce = node_kernel.epoch_nonce.value
 
     pool_id = hashlib.blake2b(pool_keys.cold_vk, digest_size=28).digest()
-    if node_kernel is not None and node_kernel.stake_distribution:
+    if node_kernel.stake_distribution:
         pool_stake = node_kernel.stake_distribution.get(pool_id, 0)
         total_stake = sum(node_kernel.stake_distribution.values())
         relative_stake = pool_stake / total_stake if total_stake > 0 else 0.0
@@ -332,7 +284,7 @@ def forge_loop(
                         epoch_nonce = ps.candidate_nonce
                     else:
                         epoch_nonce = ps.epoch_nonce
-        stake_snap = node_kernel.stake_tvar.value if node_kernel is not None else {}
+        stake_snap = node_kernel.stake_tvar.value
         if stake_snap:
             entry = stake_snap.get(pool_id)
             if entry is None:

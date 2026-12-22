@@ -60,12 +60,6 @@ from vibe.cardano.ledger.alonzo_types import (
     RedeemerTag,
     compute_script_integrity_hash,
 )
-from vibe.cardano.ledger.babbage_types import (
-    BabbageOutputExtension,
-    DatumOption,
-    DatumOptionTag,
-    ReferenceScript,
-)
 from vibe.cardano.ledger.conway_types import (
     Anchor,
     DRep,
@@ -181,30 +175,6 @@ class TestShelleyTxBodyRoundtrip:
         decoded = TransactionBody.from_cbor(raw)
         assert decoded.fee == fee
         assert decoded.ttl == ttl
-
-
-class TestShelleyTxOutRoundtrip:
-    """Shelley TxOut (address + lovelace) round-trips."""
-
-    def test_txout_lovelace_only(self) -> None:
-        """Pure lovelace output round-trips."""
-        txout = TransactionOutput(_make_address(42), 10_000_000)
-        raw = txout.to_cbor()
-        decoded = TransactionOutput.from_cbor(raw)
-        assert decoded.amount == 10_000_000
-        assert decoded.to_cbor() == raw
-
-    @given(value=st.integers(min_value=1_000_000, max_value=45_000_000_000_000_000))
-    @settings(max_examples=20)
-    def test_txout_lovelace_property(self, value: int) -> None:
-        """TxOut lovelace value survives round-trip for arbitrary amounts."""
-        txout = TransactionOutput(_make_address(0), value)
-        raw = txout.to_cbor()
-        decoded = TransactionOutput.from_cbor(raw)
-        decoded_amount = decoded.amount
-        if isinstance(decoded_amount, Value):
-            decoded_amount = decoded_amount.coin
-        assert decoded_amount == value
 
 
 class TestShelleyProtocolParamsRoundtrip:
@@ -705,122 +675,9 @@ class TestScriptIntegrityHashRoundtrip:
         assert len(h1) == 32
 
 
-class TestAlonzoDatumHashInOutputRoundtrip:
-    """Alonzo output with datum_hash round-trips."""
-
-    def test_output_with_datum_hash(self) -> None:
-        """TransactionOutput with datum_hash field round-trips."""
-        datum_hash = _make_hash32(99)
-        from pycardano.hash import DatumHash
-
-        txout = TransactionOutput(
-            _make_address(0),
-            5_000_000,
-            datum_hash=DatumHash(datum_hash),
-        )
-        raw = txout.to_cbor()
-        decoded = TransactionOutput.from_cbor(raw)
-        assert decoded.to_cbor() == raw
-        assert decoded.datum_hash is not None
-
-
 # ---------------------------------------------------------------------------
 # Babbage-era round-trip tests
 # ---------------------------------------------------------------------------
-
-
-class TestDatumOptionRoundtrip:
-    """Babbage DatumOption round-trips through CBOR."""
-
-    def test_hash_variant_roundtrip(self) -> None:
-        """DatumOption with hash tag round-trips."""
-        datum_hash = _make_hash32(10)
-        opt = DatumOption(tag=DatumOptionTag.HASH, data=datum_hash)
-        encoded = cbor2.dumps([opt.tag.value, opt.data])
-        decoded = cbor2.loads(encoded)
-        reconstructed = DatumOption(tag=DatumOptionTag(decoded[0]), data=decoded[1])
-        assert reconstructed == opt
-        assert reconstructed.tag == DatumOptionTag.HASH
-        assert len(reconstructed.data) == 32
-
-    def test_inline_variant_roundtrip(self) -> None:
-        """DatumOption with inline datum round-trips."""
-        inline_datum = cbor2.dumps({"constructor": 0, "fields": [42, b"hello"]})
-        opt = DatumOption(tag=DatumOptionTag.INLINE, data=inline_datum)
-        encoded = cbor2.dumps([opt.tag.value, opt.data])
-        decoded = cbor2.loads(encoded)
-        reconstructed = DatumOption(tag=DatumOptionTag(decoded[0]), data=decoded[1])
-        assert reconstructed == opt
-        assert reconstructed.tag == DatumOptionTag.INLINE
-        # Verify the inline datum content survived
-        assert cbor2.loads(reconstructed.data) == cbor2.loads(inline_datum)
-
-    @given(datum_data=st.binary(min_size=1, max_size=256))
-    @settings(max_examples=15)
-    def test_inline_datum_property(self, datum_data: bytes) -> None:
-        """Inline datum with arbitrary bytes round-trips."""
-        opt = DatumOption(tag=DatumOptionTag.INLINE, data=datum_data)
-        encoded = cbor2.dumps([opt.tag.value, opt.data])
-        decoded = cbor2.loads(encoded)
-        reconstructed = DatumOption(tag=DatumOptionTag(decoded[0]), data=decoded[1])
-        assert reconstructed == opt
-
-
-class TestReferenceScriptRoundtrip:
-    """Babbage ReferenceScript round-trips through CBOR."""
-
-    def test_reference_script_roundtrip(self) -> None:
-        """ReferenceScript with script bytes and hash round-trips."""
-        script_bytes = b"\x82\x01\x82\x00\x80"  # example CBOR-encoded native script
-        script_hash = hashlib.blake2b(script_bytes, digest_size=28).digest()
-        ref = ReferenceScript(script_bytes=script_bytes, script_hash=script_hash)
-        encoded = cbor2.dumps([ref.script_bytes, ref.script_hash])
-        decoded = cbor2.loads(encoded)
-        reconstructed = ReferenceScript(script_bytes=decoded[0], script_hash=decoded[1])
-        assert reconstructed == ref
-
-
-class TestBabbageOutputExtensionRoundtrip:
-    """Babbage output extensions (datum_option + reference_script) round-trip."""
-
-    def test_full_extension_roundtrip(self) -> None:
-        """Extension with both datum and reference script round-trips."""
-        datum = DatumOption(tag=DatumOptionTag.INLINE, data=cbor2.dumps(42))
-        script_bytes = b"\x82\x01\x82\x00\x80"
-        ref_script = ReferenceScript(
-            script_bytes=script_bytes,
-            script_hash=hashlib.blake2b(script_bytes, digest_size=28).digest(),
-        )
-        ext = BabbageOutputExtension(datum_option=datum, reference_script=ref_script)
-        # Encode the extension components
-        encoded = cbor2.dumps(
-            {
-                "datum": [datum.tag.value, datum.data] if datum else None,
-                "script": (
-                    [ref_script.script_bytes, ref_script.script_hash] if ref_script else None
-                ),
-            }
-        )
-        decoded = cbor2.loads(encoded)
-        d = decoded["datum"]
-        s = decoded["script"]
-        reconstructed = BabbageOutputExtension(
-            datum_option=DatumOption(tag=DatumOptionTag(d[0]), data=d[1]) if d else None,
-            reference_script=ReferenceScript(script_bytes=s[0], script_hash=s[1]) if s else None,
-        )
-        assert reconstructed.datum_option == ext.datum_option
-        assert reconstructed.reference_script == ext.reference_script
-
-
-class TestBabbageCollateralReturnRoundtrip:
-    """Babbage collateral return output round-trips."""
-
-    def test_collateral_return_output_roundtrip(self) -> None:
-        """Collateral return output round-trips through pycardano CBOR."""
-        collateral_return = TransactionOutput(_make_address(99), 3_000_000)
-        raw = collateral_return.to_cbor()
-        decoded = TransactionOutput.from_cbor(raw)
-        assert decoded.to_cbor() == raw
 
 
 # ---------------------------------------------------------------------------

@@ -14,6 +14,8 @@ dependencies = [
     # exactly: tests/crypto/test_ed25519_differential.py checks this version's
     # verdicts against the libsodium cardano-node 11.2.4 pins; bump only with it.
     "pynacl==1.6.2",
+    # config.json may be YAML (cardano-node reads it with Data.Yaml).
+    "pyyaml>=6.0",
     "rich>=14.3.3",
     "uplc>=1.3.2",
     "vibe-core",

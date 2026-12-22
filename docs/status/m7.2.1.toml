@@ -1,0 +1,10 @@
+module = "m7.2.1"
+vnode = "VNODE-444"
+pr = 202
+state = "merged"
+closes = ["STOR-IV-16"]
+summary = "ImmutableDB on-disk format in Haskell's layout: chunk geometry (10·k slots from the first era, EBB at relative slot 0), primary and secondary index codecs and file functions, the file-backed Index, the OpenState and impl skeletons for 2.2-2.4, and the fs-api IO HasFS. Every primary and secondary file of five Haskell-written preview chunks decodes and re-encodes byte-identical; CRC-32 and the blake2b-256 header hash match all 892 entries."
+
+[[evidence]]
+label = "Fixture tests over 5 Haskell-written preview chunk triples (892 blocks): byte-identical index round trips, CRC and header-hash checks"
+url = "https://github.com/SteelSwap/vibe-node/pull/202"
