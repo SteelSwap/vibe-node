@@ -24,7 +24,7 @@ The port of `cardano-ledger-binary`'s decoder: the `Decoder` contract, the `Deco
 
 ### CBOR token reader
 
-`CborReader`, the cborg-compatible token layer the versioned decoder is built on. Heads are parsed by `cbor2.CBORTokenReader` from Elder's cbor2 6.x fork (Rust core); the cborg rules that differ from RFC 8949 (the `TokenType` table, one-byte bignum tags, `0xf8` below 32, expected-type checks) stay in this module.
+`CborReader`, the cborg-compatible token layer the versioned decoder is built on. Heads are parsed by `cbor2.CBORTokenReader` from Elder's cbor2 6.x fork (Rust core); the cborg rules that differ from RFC 8949 (the `TokenType` table, one-byte bignum tags, `0xf8` below 32, expected-type checks, and cborg's failure offsets and messages) stay in this module.
 
 ::: vibe.cardano.binary.reader
     options:

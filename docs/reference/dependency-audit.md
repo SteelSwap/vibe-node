@@ -60,7 +60,11 @@ allowed to import `cbor2` (`ALLOWED` in
 `packages/vibe-cardano/tests/binary/test_forbidden_imports.py`). The cborg
 acceptance rules stay in vibe-node: the expected-type check, the `TokenType`
 table, one-byte bignum tags, and `0xf8` followed by a byte below 32, which
-cborg accepts and RFC 8949 (and therefore cbor2) rejects.
+cborg accepts and RFC 8949 (and therefore cbor2) rejects. So do cborg's
+failure offsets and messages: cbor2 reports every error at the token's start
+in its own words, while cborg fails after the head when a definite string's
+payload is cut short, and says `end of input`, `expected bytes` or `invalid
+UTF8`. `CborReader.read_token` maps one to the other.
 
 **Install.** Until the fork publishes wheels, `pyproject.toml` takes cbor2
 from git at a pinned commit and builds it with Rust. setuptools-scm derives
