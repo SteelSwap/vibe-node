@@ -35,23 +35,17 @@ COPY vendor/libsodium-iog/ vendor/libsodium-iog/
 COPY vendor/uplc/ vendor/uplc/
 COPY conftest.py ./
 
-# Install all Python dependencies (including psutil for metrics capture)
-RUN uv sync --frozen --no-dev 2>/dev/null || uv sync --no-dev || true
+# Install the workspace NON-editable. vibe-cardano's build backend is
+# scikit-build-core, which compiles vendor/libsodium-iog and the mandatory
+# _sodium extension; an editable (redirect-mode) install would point imports
+# at packages/vibe-cardano/build, which is deleted below. Non-editable puts the
+# extension in .venv site-packages, which the runtime stage copies.
+RUN uv sync --frozen --no-dev --no-editable
 RUN uv pip install psutil
 
-# Build VRF native extension (IOG libsodium fork + pybind11)
-RUN cd packages/vibe-cardano && \
-    uv pip install pybind11 cmake && \
-    PYBIND11_DIR=$(uv run python -c "import pybind11; print(pybind11.get_cmake_dir())") && \
-    PYTHON_EXE=$(uv run python -c "import sys; print(sys.executable)") && \
-    cmake -B build -DCMAKE_BUILD_TYPE=Release \
-        -Dpybind11_DIR="$PYBIND11_DIR" \
-        -DPYTHON_EXECUTABLE="$PYTHON_EXE" && \
-    cmake --build build -j$(nproc) && \
-    CRYPTO_DIR=$(uv run python -c "import vibe.cardano.crypto; import os; print(os.path.dirname(vibe.cardano.crypto.__file__))") && \
-    cp build/_vrf_native*.so "$CRYPTO_DIR/" && \
-    uv run python -c "from vibe.cardano.crypto.vrf import HAS_VRF_NATIVE; assert HAS_VRF_NATIVE" && \
-    rm -rf build packages/vibe-cardano/build vendor/libsodium-iog
+# The extension must load; fail the build if it does not.
+RUN .venv/bin/python -c "from vibe.cardano.crypto import _sodium; print('_sodium OK, libsodium', _sodium.SODIUM_VERSION)" && \
+    rm -rf packages/vibe-cardano/build vendor/libsodium-iog
 
 # ── Stage 2: Slim runtime (copy venv from builder) ───────────────────
 FROM python:3.14-slim
@@ -70,11 +64,17 @@ WORKDIR /app
 # Copy the entire app + installed venv from builder
 COPY --from=builder /app /app
 
+# The venv holds non-editable installs; `uv run` must not re-sync it (that
+# would rebuild vibe-cardano editable, and this stage has no compiler).
+# A bare `python` is the venv interpreter too.
+ENV UV_NO_SYNC=1
+ENV PATH="/app/.venv/bin:${PATH}"
+
 # Copy metrics capture script into the image
 COPY scripts/capture-metrics.py /app/scripts/capture-metrics.py
 
-# Verify VRF works in the runtime image
-RUN uv run python -c "from vibe.cardano.crypto.vrf import HAS_VRF_NATIVE; assert HAS_VRF_NATIVE; print('VRF native OK')"
+# Verify the _sodium extension (Ed25519, KES, VRF) loads in the runtime image
+RUN uv run python -c "from vibe.cardano.crypto import _sodium; print('_sodium OK, libsodium', _sodium.SODIUM_VERSION)"
 
 # Preview network config
 ENV VIBE_NETWORK_MAGIC=2

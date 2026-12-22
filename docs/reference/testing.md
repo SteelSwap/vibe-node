@@ -97,9 +97,11 @@ about **5 minutes**: if the suite outgrows it, speed tests up or delete them,
 never add a job. Nothing that needs a running Haskell node (oracle runs,
 devnets, differentials, soaks) runs in CI; those run on the devnet host.
 
-The job builds the VRF extension with `scripts/build-vrf.sh`. The script does
-nothing if a working build is already present, pins CMake to the project
-interpreter and its pybind11, and fails unless `HAS_VRF_NATIVE` is true.
+The job builds the mandatory `_sodium` extension (Ed25519, KES and VRF over the
+libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for
+`scripts/build-sodium.sh`. `uv sync` already compiles it; the script does
+nothing if a working build is present and fails unless
+`vibe.cardano.crypto._sodium` imports.
 
 To run one system locally, pass its test paths (CONVENTIONS §7 has the table),
 for example `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.
