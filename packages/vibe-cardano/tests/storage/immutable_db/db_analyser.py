@@ -11,8 +11,11 @@ Cardano/Tools/DBAnalyser/). A Cardano header hash shows as lowercase hex
 The oracle run happens where a Haskell node's tools are installed, on a copy
 of a DB this code wrote (the reverse oracle: Haskell reads our files)::
 
-    db-analyser --db <dir> --only-immutable-db --show-slot-block-no \\
-        cardano --config <preview config.json> > show-slot-block-no.txt
+    db-analyser --db <dir> --config <preview config.json> \\
+        --show-slot-block-no > show-slot-block-no.txt
+
+(``<dir>`` is a ChainDB directory, the ImmutableDB in ``<dir>/immutable``;
+the 11.2.4 db-analyser always reads the ImmutableDB, Parsers.hs:93-106).
 
 and the output file is compared here with what our DB returns for the same
 blocks. Run it by hand as::
@@ -111,38 +114,72 @@ def compare(expected: list[Row], ours: list[Row]) -> list[str]:
     return problems
 
 
-def open_read_only(db_dir: Path, chunk_info: ChunkInfo, points: list[RealPoint]) -> Any:
-    """``db_dir`` open at its last chunk with its last block as the tip, as
-    validation would leave it (opening is M7.2.2). The tip's block number is
-    only reported, never used by the lookups, so it is read from the last
-    block's header through the Cardano adapter.
+def open_validated(db_dir: Path, chunk_info: ChunkInfo) -> ImmutableDBImpl[Any, Any]:
+    """``db_dir`` opened as the node opens it (``VALIDATE_MOST_RECENT_CHUNK``),
+    on the Cardano adapter. Opening unfinalises the last chunk's primary
+    index, as Haskell's does, so open a copy.
     """
-    from vibe.cardano.storage.fs.api import AllowExisting
-    from vibe.cardano.storage.immutable_db.api import Tip
-    from vibe.cardano.storage.immutable_db.cardano_codec import decode_cardano_disk_block
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
+    from vibe.cardano.storage.immutable_db.cardano_codec import CardanoImmutableCodec
+    from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs, open_db
 
-    from .imm_db import open_db_at
+    return open_db(
+        ImmutableDbArgs(
+            has_fs=io_has_fs(MountPoint(str(db_dir))),
+            chunk_info=chunk_info,
+            codec_config=CardanoImmutableCodec(),
+            spawn=None,
+        )
+    )
 
-    last_chunk = max(int(p.stem) for p in db_dir.glob("*.secondary"))
-    data = (db_dir / f"{last_chunk:05d}.chunk").read_bytes()
-    entries = secondary.read_all_entries_in(
-        (db_dir / f"{last_chunk:05d}.secondary").read_bytes(),
-        0,
-        last_chunk,
-        lambda _e: False,
-        len(data),
-        False,
+
+# ---------------------------------------------------------------------------
+# Running db-analyser (needs the Haskell oracle image)
+# ---------------------------------------------------------------------------
+
+_TIP = re.compile(r"ImmutableDB tip: (.*)")
+_SLOT = re.compile(r"SlotNo (?:\{unSlotNo = )?(\d+)")
+
+
+def parse_immutable_tip(stdout: str) -> tuple[int, str] | None:
+    """The ``ImmutableDB tip: <show Point>`` line db-analyser prints after
+    its analysis (Run.hs:263-264): ``(slot, hash hex)``, or ``None`` for
+    ``Origin``. Raises ``ValueError`` without the line.
+    """
+    m = _TIP.search(stdout)
+    if m is None:
+        raise ValueError("no 'ImmutableDB tip:' line in the db-analyser output")
+    point = m.group(1)
+    slot, h = _SLOT.search(point), _HEX.search(point)
+    if slot is None or h is None:
+        if "Origin" in point:
+            return None
+        raise ValueError(f"cannot read the point {point!r}")
+    return int(slot.group(1)), h.group(0)
+
+
+def db_analyser_open(
+    toolbox: Any, db_root: Path, config: Path, validate_all: bool
+) -> tuple[tuple[int, str] | None, list[Row]]:
+    """Run ``db-analyser --show-slot-block-no`` on the ChainDB directory
+    ``db_root`` (its ImmutableDB in ``db_root/immutable``), which opens and
+    repairs the ImmutableDB in place with Haskell's ``validateAndReopen``:
+    ``--db-validation validate-all-blocks`` is ``ValidateAllChunks``,
+    ``minimum-block-validation`` is ``ValidateMostRecentChunk``
+    (``maybeValidateAll``, defined at Run.hs:295-299 and applied at
+    Run.hs:223; Parsers.hs:107-122). Unlike the node, db-analyser's integrity
+    check is ``const True`` (Run.hs:195-201, which becomes
+    ``immCheckIntegrity`` at ChainDB/Impl/Args.hs:211), so it keeps every
+    block whose CRC does not match its secondary entry. Returns the tip
+    and the rows streamed. ``toolbox`` is a
+    :class:`vibe.tools.oracle.toolbox.DockerOracleToolbox`.
+    """
+    validation = "validate-all-blocks" if validate_all else "minimum-block-validation"
+    out = toolbox.db_analyser(
+        str(db_root), str(config), "--show-slot-block-no", "--db-validation", validation
     )
-    last_entry = entries[-1].without_block_size
-    block_no = decode_cardano_disk_block(data[last_entry.block_offset :]).header.block_no
-    last = points[-1]
-    return open_db_at(
-        db_dir,
-        chunk_info=chunk_info,
-        chunk=last_chunk,
-        tip=Tip(last.slot, False, block_no, last.hash),
-        existing=AllowExisting.ALLOW_EXISTING,
-    )
+    return parse_immutable_tip(out.stdout), parse_show_slot_block_no(out.stdout + out.trace)
 
 
 def main(argv: list[str]) -> int:  # pragma: no cover - manual oracle run
@@ -151,7 +188,7 @@ def main(argv: list[str]) -> int:  # pragma: no cover - manual oracle run
     expected_file, db_dir = Path(argv[0]), Path(argv[1])
     points = points_in(db_dir, PREVIEW_CHUNK_INFO)
     expected = parse_show_slot_block_no(expected_file.read_text())
-    db = open_read_only(db_dir, PREVIEW_CHUNK_INFO, points)
+    db = open_validated(db_dir, PREVIEW_CHUNK_INFO)
     try:
         problems = compare(expected, our_rows(db, points))
     finally:

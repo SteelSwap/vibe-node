@@ -9,7 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from .db_analyser import compare, open_read_only, our_rows, parse_show_slot_block_no, points_in
+from .db_analyser import (
+    compare,
+    open_validated,
+    our_rows,
+    parse_immutable_tip,
+    parse_show_slot_block_no,
+    points_in,
+)
 from .haskell_db import (
     CONSECUTIVE_RUNS,
     FIXTURE_DIR,
@@ -57,6 +64,15 @@ def test_parse_show_slot_block_no() -> None:
     assert parse_show_slot_block_no(text) == [(4, 90, h1), (5, 93, h2)]
 
 
+def test_parse_immutable_tip() -> None:
+    h = "ab" * 32
+    out = f"Started\nImmutableDB tip: At (Block {{blockPointSlot = SlotNo 8620, blockPointHash = {h}}})\n"
+    assert parse_immutable_tip(out) == (8620, h)
+    assert parse_immutable_tip("ImmutableDB tip: Origin\n") is None
+    with pytest.raises(ValueError):
+        parse_immutable_tip("Done\n")
+
+
 @pytest.mark.golden
 def test_our_rows_match_the_fixture_headers(tmp_path: Path) -> None:
     """Our side of the comparison, over our appended copy of every fixture
@@ -69,7 +85,7 @@ def test_our_rows_match_the_fixture_headers(tmp_path: Path) -> None:
         append_run(db, run)
         db.close_db()
         points = [p for p in points_in(d, PREVIEW_CHUNK_INFO) if p.slot // 4320 in run]
-        db = open_read_only(d, PREVIEW_CHUNK_INFO, points)
+        db = open_validated(d, PREVIEW_CHUNK_INFO)
         ours += our_rows(db, points)
         db.close_db()
     assert compare(fixture_rows(), ours) == []
@@ -89,8 +105,8 @@ def test_db_analyser_agrees(tmp_path: Path) -> None:
         pytest.skip(
             "db-analyser oracle output not checked in: the Haskell tools are not "
             f"reachable from this machine. Produce {EXPECTED.name} with "
-            "`db-analyser --db <dir with chunks 00000-00001> --only-immutable-db "
-            "--show-slot-block-no cardano --config <preview config>` and put it in "
+            "`db-analyser --db <dir with immutable/ holding chunks 00000-00001> "
+            "--config <preview config> --show-slot-block-no` and put it in "
             "tests/fixtures/haskell-db/preview/db-analyser/"
         )
     expected = parse_show_slot_block_no(EXPECTED.read_text())
@@ -100,7 +116,7 @@ def test_db_analyser_agrees(tmp_path: Path) -> None:
     append_run(db, CONSECUTIVE_RUNS[0])
     db.close_db()
     points = points_in(d, PREVIEW_CHUNK_INFO)
-    db = open_read_only(d, PREVIEW_CHUNK_INFO, points)
+    db = open_validated(d, PREVIEW_CHUNK_INFO)
     try:
         ours = our_rows(db, points)
     finally:

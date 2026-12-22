@@ -110,7 +110,7 @@ def test_mk_open_state_closes_handles_on_failure() -> None:
     assert bytes(fs.files[("00000.primary",)]) == b"\x01" + bytes(4)
 
 
-def test_unimplemented_operations_name_their_module(tmp_path) -> None:
+def test_unimplemented_operations_name_their_module_and_arg_defaults(tmp_path) -> None:
     fs = io_has_fs(MountPoint(str(tmp_path)))
     idx = file_backed_index(fs, PREVIEW_CHUNK_INFO)
     ost = state.mk_open_state(fs, idx, 0, ORIGIN, AllowExisting.MUST_BE_NEW)
@@ -130,11 +130,10 @@ def test_unimplemented_operations_name_their_module(tmp_path) -> None:
     args = impl.ImmutableDbArgs(
         has_fs=SimHasFS(),
         chunk_info=PREVIEW_CHUNK_INFO,
-        check_integrity=lambda _b: False,
         codec_config=None,
     )
     assert args.cache_config == CacheConfig(16, 300)
     assert args.validation_policy is ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK
     assert args.tracer is None
-    with pytest.raises(NotImplementedError, match="M7.2.2"):
-        impl.open_db(args)
+    assert args.check_integrity is impl.integrity_unavailable
+    assert args.spawn is impl.spawn_daemon_thread

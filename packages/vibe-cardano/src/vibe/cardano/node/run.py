@@ -53,6 +53,7 @@ from vibe.cardano.consensus.slot_arithmetic import (
     wall_clock_to_slot,
 )
 from vibe.cardano.storage.fs.api import MountPoint
+from vibe.cardano.storage.immutable_db.types import ValidationPolicy
 from vibe.core.resource_registry import ResourceRegistry, with_registry
 from vibe.core.rwlock import RWLock
 
@@ -89,19 +90,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # ChainDB arguments: the validation policies an unclean shutdown switches on
 # ---------------------------------------------------------------------------
-
-
-class ValidationPolicy(enum.Enum):
-    """Which ImmutableDB chunks are validated when the DB opens.
-
-    Haskell: ``Ouroboros.Consensus.Storage.ImmutableDB.Impl.Types.ValidationPolicy``
-    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/
-    Ouroboros/Consensus/Storage/ImmutableDB/Impl/Types.hs:66-85). Moves to
-    ``vibe.cardano.storage.immutable_db.types`` with the ImmutableDB port.
-    """
-
-    VALIDATE_MOST_RECENT_CHUNK = "ValidateMostRecentChunk"
-    VALIDATE_ALL_CHUNKS = "ValidateAllChunks"
 
 
 class BlockValidationPolicy(enum.Enum):

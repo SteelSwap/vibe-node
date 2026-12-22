@@ -1,0 +1,5 @@
+module = "m7.2.2"
+vnode = "VNODE-449"
+state = "merged"
+closes = ["STOR-IV-2", "RUN-4"]
+summary = "ImmutableDB validate on open: openDB/validateAndReopen ported from Impl.Validation and Impl.Parser (ValidateAllChunks and ValidateMostRecentChunk, chunk truncation at the first invalid block, secondary and primary index rebuild, later chunks removed, .epoch migration, Haskell's trace events); ValidateAllChunks after an unclean shutdown takes effect once M7.2.7 switches the node to this ImmutableDB. 10,731 crash-cut copies of five Haskell-written preview chunks (every block cut, cut mid-block, corrupted or crashed mid-append; every index file deleted, cut or corrupted; stray later chunks) each open to Haskell's tip and files byte for byte, reopen unchanged, and re-append to Haskell's original files. The block integrity check is fail-closed until M7.3.8; the db-analyser run on the same copies waits for the oracle image."

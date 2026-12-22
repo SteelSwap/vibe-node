@@ -55,9 +55,11 @@ The codecs live in `vibe.cardano.storage.immutable_db`, one module per Haskell m
 | `secondary` | `Impl.Index.Secondary` | `.secondary` entry codec, `readEntries`, `readAllEntries`, `appendEntry`, `truncateToEntry` |
 | `index` | `Impl.Index` | The `Index` record, `fileBackedIndex` and `cachedIndex` |
 | `cache` | `Impl.Index.Cache` | The index cache: current chunk in memory, past chunks `mmap`ped in an LRU with expiry |
-| `types`, `util` | `Impl.Types`, `Impl.Util` | `BlockOrEBB`, `ValidationPolicy`, `ChunkFileError`, cache trace events; file names `NNNNN.chunk/.primary/.secondary` |
+| `types`, `util` | `Impl.Types`, `Impl.Util` | `BlockOrEBB`, `ValidationPolicy`, `ChunkFileError`, the DB, validation and cache trace events; file names `NNNNN.chunk/.primary/.secondary` |
 | `state` | `Impl.State` | `OpenState`, the DB environment, `modifyOpenState`/`withOpenState` |
-| `impl` | `Impl`, `Impl.Iterator` | `appendBlock`, `getBlockComponent`, `getBlockAtOrAfterPoint`, `getTip`, `closeDB`; opening and validation arrive in M7.2.2, streams in M7.2.4 |
+| `parser` | `Impl.Parser` | `parseChunkFile`: the blocks of a chunk file, checked against their CRCs or integrity, as secondary entries |
+| `validation` | `Impl.Validation` | `validateAndReopen`: validate the chunks on open, truncate at the first invalid block, rebuild index files |
+| `impl` | `Impl`, `Impl.Iterator` | `openDB`, `appendBlock`, `getBlockComponent`, `getBlockAtOrAfterPoint`, `getTip`, `closeDB`; streams arrive in M7.2.4 |
 | `cardano_codec` | `Ouroboros.Consensus.Cardano.Node` | Temporary block adapter until the serialization module M7.1.7 lands (see below) |
 
 Every file operation goes through the `HasFS` record. `vibe.cardano.storage.fs.io` is the real
@@ -191,6 +193,61 @@ still loading outside the cache lock (they drop their mappings instead of cachin
 until `restart` a miss reads the index files into bytes and caches nothing. Once `close`
 returns, no index file is mapped, so validation and `deleteAfter` can truncate safely.
 
+### Opening and validation
+
+`open_db(args)` is Haskell's `openDB`: it creates the directory if needed, validates the files
+as `args.validation_policy` says (`validateAndReopen`), opens the cached index and the write
+handles on the tip's chunk, and starts the cache's expiry loop with `args.spawn` (a daemon
+thread by default; `None` leaves the loop to the caller). Once M7.2.7 switches the node to
+this ImmutableDB, it opens with `VALIDATE_MOST_RECENT_CHUNK`, and with `VALIDATE_ALL_CHUNKS`
+after an unclean shutdown (`ChainDbArgs.ensure_validate_all`, Haskell's `maybeValidateAll` in
+`Ouroboros/Consensus/Node.hs:516-522`); until then the node runs the legacy
+`storage/immutable.py`, which only logs the policy. Validation repairs the
+directory in place, exactly as Haskell does, so that what is on disk after a crash at any
+point of an append is the same for both nodes.
+
+```mermaid
+flowchart TD
+    O["open_db"] --> M["migrate: rename NNNNN.epoch to NNNNN.chunk"]
+    M --> L{"any .chunk file?"}
+    L -- no --> E["remove left-over index files;<br/>tip = Origin, create empty chunk 0"]
+    L -- yes --> P{"validation policy"}
+    P -- VALIDATE_ALL_CHUNKS --> A["validate chunks 0, 1, 2, ... in order;<br/>stop at a missing chunk, a truncated chunk<br/>or one whose first block doesn't follow"]
+    A --> AC["remove every later chunk;<br/>unfinalise the last valid chunk's primary"]
+    P -- VALIDATE_MOST_RECENT_CHUNK --> R["validate the last chunk on disk;<br/>if it has no valid block, the one before, ..."]
+    R --> RC["remove the chunks after it"]
+    AC --> V["tip = last valid block;<br/>open the cache and the tip chunk's handles"]
+    RC --> V
+```
+
+`validate_chunk` is Haskell's `validateChunk`. It reads the secondary index (if it is there and
+parses) for the CRC of each block, then `parse_chunk_file` (`parseChunkFile`) reads the blocks
+one by one: a block whose CRC matches its entry is valid; without a matching entry the
+injected `check_integrity` decides. The first block that does not decode, fails its check or
+does not point back to the block before it (`ChunkErrRead`, `ChunkErrCorrupt`,
+`ChunkErrHashMismatch`) ends the chunk: the `.chunk` file is truncated there. The secondary
+index is rewritten from the valid blocks if it differs, and the primary index is rebuilt from
+their slots (`reconstructPrimaryIndex`): finalised for a full chunk, not finalised for the most
+recent one. So the last chunk's `.primary` loses its padding on every open, as in Haskell;
+the next append or `start_new_chunk` pads it again.
+
+The integrity check is the ledger's (`verifyBlockIntegrity`: body hash, KES signature) and
+belongs to M7.3.8. Until then the default, `integrity_unavailable`, rejects every block. Blocks
+written with their secondary entry pass on their CRC and are kept; a block whose entry is
+missing or wrong (a crash between the chunk write and the index writes) is dropped, where
+Haskell would check it and keep it (see the gap analysis), and `GET_VERIFIED_BLOCK` raises
+`CorruptBlockError`.
+
+The chunk file is read through `mmap` on the real file system and the mapping is closed
+before the file is truncated. Each block is framed by its CBOR item (`disk_block_size`), then
+decoded; a block that is cut short or ill-formed is a read error at its first byte, which is
+where Haskell's incremental decoder reports it, so the truncation offsets are Haskell's.
+
+Every step emits Haskell's trace events (`StartedValidatingChunk`, `InvalidChunkFile`,
+`MissingPrimaryIndex`, `RewriteSecondaryIndex`, `ChunkFileDoesntFit`,
+`ValidatedLastLocation`, `DBClosed`, ...) to `args.tracer`, and the cache's events wrapped in
+`WithCacheEvent`.
+
 ### Block decoding until M7.1.7
 
 The ImmutableDB is generic over its block codec (`ImmutableDbCodec`, Haskell's
@@ -198,7 +255,8 @@ The ImmutableDB is generic over its block codec (`ImmutableDbCodec`, Haskell's
 M7.1.7; until it lands, `cardano_codec` is a temporary adapter that reads the disk encoding
 `[tag, era_block]` with the token-level CBOR reader, keeps the block bytes as they are, and
 finds the header's extent and its block number, slot and previous hash. It handles every
-well-formed Shelley-based block; Byron blocks raise `NotImplementedError`. The rest of the
+well-formed Shelley-based block; Byron blocks raise `NotImplementedError`, also when
+validation meets one. The rest of the
 header and the body are skipped as CBOR terms, not decoded, so a block the era decoder would
 reject is not reported as a `ParseError` until M7.1.7 (see the gap analysis).
 
@@ -221,11 +279,34 @@ lookups of all 892 blocks return Haskell's bytes, header, hash, slot and sizes, 
 Haskell's files and from ours, and the `MissingBlock` cases come back as results. Haskell's
 state-machine test (`Test.Ouroboros.Storage.ImmutableDB.StateMachine` and its `Model`) is ported
 as a Hypothesis state machine for appends (EBBs included), lookups, `getBlockAtOrAfterPoint`, the
-tip and reopening, on 5-slot chunks with a 2-chunk cache. The cache bound is measured: reading
+tip, reopening with either validation policy, and Haskell's `Corruption` command (delete a
+file, drop bytes from its end or flip a byte, then reopen with `VALIDATE_ALL_CHUNKS` and
+check the tip against the model), on 5-slot chunks with a 2-chunk cache. The cache bound is measured: reading
 one block from each of 1,000 chunks with the default cache leaves about 6 KB on the Python heap,
 the same as reading 50, and 5,000 seeded random lookups mixing hot-chunk hits with evicting
 misses leave about 9 KB, with at most 16 past chunks cached and no extra file descriptors. The `db-analyser --show-slot-block-no` comparison is ready
 (`tests/storage/immutable_db/db_analyser.py`) and runs once its output is checked in.
+
+Validation is checked on a crash-cut corpus built from the same Haskell-written chunks
+(`tests/storage/immutable_db/validation_corpus.py`, `test_validation_corpus.py`): for every one
+of the 892 blocks, the chunk file cut at the block's start, cut inside it, a changed byte in
+its KES signature (a CRC mismatch), and the three crash points of its append (block written
+but no index entries, secondary entry but no primary offset, half the block written); for
+every chunk, each index file deleted, cut by one byte or one entry, or corrupted, and the
+chunk file deleted; and stray later chunks (index files only, an empty chunk, a garbage
+chunk). That is 10,731 broken copies, opened with both policies for run 00000-00001 and with
+`VALIDATE_MOST_RECENT_CHUNK` for run 30380-30382 (whose chunk 0 is absent). Each copy must
+give the tip and exactly the files Haskell's `validateAndReopen` gives (a model of it written
+from `Validation.hs`), byte for byte; opening it again must change nothing; and appending the
+lost blocks again must reproduce Haskell's original files byte for byte. Where Haskell would
+call its integrity check, the cases run with an oracle check that accepts exactly the
+fixture's blocks, and again with the fail-closed default. Opening run 00000-00001 (432 blocks) takes about
+20 ms with `VALIDATE_ALL_CHUNKS` and 9 ms with `VALIDATE_MOST_RECENT_CHUNK`. The same corpus
+is ready to run through db-analyser 11.2.4, which opens a broken copy with Haskell's own
+validation (`test_db_analyser_repairs_as_we_do`); it needs the oracle image and is skipped
+without it. db-analyser's integrity check is `const True`, not the node's
+(`Cardano/Tools/DBAnalyser/Run.hs:195-201`), so it keeps a block whose CRC does not match; the
+test opens our copy with the same accept-all check.
 
 The chunk assertions of `Chunks.Internal` (`assertSameChunk`, `assertWithinBounds`,
 `assertChunkCanContainEBB`) follow Haskell's `asserts` cabal flag: off by default, as in
@@ -269,6 +350,16 @@ out-of-range relative slots Haskell gives, instead of an error.
       members_order: source
 
 ::: vibe.cardano.storage.immutable_db.state
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.parser
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.immutable_db.validation
     options:
       show_source: false
       members_order: source
