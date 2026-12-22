@@ -21,6 +21,7 @@ dropped in favour of Python tracebacks; ``MutableByteArray`` buffers are
 from __future__ import annotations
 
 import enum
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -75,7 +76,7 @@ def fs_path_from_list(names: list[str] | tuple[str, ...]) -> FsPath:
 
     Haskell: ``System.FS.API.Types.fsPathFromList`` (Types.hs:143-144).
     """
-    raise NotImplementedError("M7.2.1 implements fs_path_from_list")
+    return FsPath(tuple(names))
 
 
 def mk_fs_path(names: list[str] | tuple[str, ...]) -> FsPath:
@@ -83,7 +84,7 @@ def mk_fs_path(names: list[str] | tuple[str, ...]) -> FsPath:
 
     Haskell: ``System.FS.API.Types.mkFsPath`` (Types.hs:153-154).
     """
-    raise NotImplementedError("M7.2.1 implements mk_fs_path")
+    return fs_path_from_list(names)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +102,7 @@ def fs_to_file_path(mount_point: MountPoint, path: FsPath) -> str:
 
     Haskell: ``System.FS.API.Types.fsToFilePath`` (Types.hs:217-219).
     """
-    raise NotImplementedError("M7.2.1 implements fs_to_file_path")
+    return os.path.join(mount_point.path, *path.fs_path_to_list)
 
 
 @dataclass(frozen=True, slots=True)

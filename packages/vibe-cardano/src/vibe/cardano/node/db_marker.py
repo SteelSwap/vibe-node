@@ -3,15 +3,29 @@
 Mirrors ``Ouroboros.Consensus.Node.DbMarker``
 (vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/
 ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/DbMarker.hs, cited as
-``DbMarker.hs``). Signatures from the M7.2.0 contract; M7.2.8 implements them
-and checks the marker bytes against a file written by the Haskell node.
+``DbMarker.hs``). The marker is the file ``protocolMagicId`` in the database
+root holding the network magic in decimal ASCII, with no newline: ``2`` for
+preview, ``764824073`` for mainnet. A Haskell node and vibe-node write the same
+bytes, so either can open a directory the other created.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
-from vibe.cardano.storage.fs.api import HasFS, MountPoint
+from vibe.cardano.storage.fs.api import (
+    AllowExisting,
+    AppendMode,
+    FsPath,
+    Handle,
+    HasFS,
+    MountPoint,
+    ReadMode,
+    fs_path_from_list,
+    fs_to_file_path,
+    mk_fs_path,
+)
 
 __all__ = [
     "DB_MARKER_FILE",
@@ -34,7 +48,13 @@ class DbMarkerError(Exception):
 
 @dataclass(eq=False)
 class NetworkMagicMismatch(DbMarkerError):
-    """The marker holds another network's magic (DbMarker.hs:120-126)."""
+    """The marker holds another network's magic (DbMarker.hs:120-126).
+
+    The message is Haskell's ``displayException`` (DbMarker.hs:143-149), where
+    ``show`` of a ``NetworkMagic`` is ``NetworkMagic 2`` (``Show`` via
+    ``Quiet``, vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/
+    Network/Magic.hs:16-18).
+    """
 
     path: str
     actual: int
@@ -43,7 +63,8 @@ class NetworkMagicMismatch(DbMarkerError):
     def __post_init__(self) -> None:
         DbMarkerError.__init__(
             self,
-            f'Wrong NetworkMagic in "{self.path}": {self.actual}, but expected: {self.expected}',
+            f'Wrong NetworkMagic in "{self.path}": NetworkMagic {self.actual}, '
+            f"but expected: NetworkMagic {self.expected}",
         )
 
 
@@ -72,16 +93,103 @@ def check_db_marker[H](
 ) -> DbMarkerError | None:
     """Check (or create, in an empty directory) the marker; ``None`` if it is fine.
 
+    * marker present: its magic must equal ``network_magic``, else
+      :class:`NetworkMagicMismatch`; unreadable or unparsable contents give
+      :class:`CorruptDbMarker`;
+    * no marker: the root is created if missing (not its parents); if it is
+      then empty the marker is written (``AppendMode MustBeNew``), otherwise
+      :class:`NoDbMarkerAndNotEmpty`.
+
+    File-system errors propagate as ``FsError``, as in Haskell.
+
     Haskell: ``checkDbMarker`` (DbMarker.hs:65-110), which returns ``Either``.
     """
-    raise NotImplementedError("M7.2.8 implements check_db_marker")
+    root = mk_fs_path([])
+    p_file = fs_path_from_list([DB_MARKER_FILE])
+    full_path = fs_to_file_path(mount_point, p_file)
+    if has_fs.does_file_exist(p_file):
+        actual = _read_network_magic_file(has_fs, p_file, full_path)
+        if isinstance(actual, DbMarkerError):
+            return actual
+        if actual != network_magic:
+            return NetworkMagicMismatch(full_path, actual, network_magic)
+        return None
+    has_fs.create_directory_if_missing(False, root)
+    if has_fs.list_directory(root):
+        return NoDbMarkerAndNotEmpty(full_path)
+    # createNetworkMagicFile (DbMarker.hs:104-110)
+    h = has_fs.h_open(p_file, AppendMode(AllowExisting.MUST_BE_NEW))
+    try:
+        _put_all(has_fs, h, db_marker_contents(network_magic))
+    finally:
+        has_fs.h_close(h)
+    return None
+
+
+def _read_network_magic_file[H](
+    has_fs: HasFS[H], p_file: FsPath, full_path: str
+) -> int | DbMarkerError:
+    """``readNetworkMagicFile`` (DbMarker.hs:98-102): ``withFile`` + ``hGetAll``."""
+    h = has_fs.h_open(p_file, ReadMode())
+    try:
+        parts: list[bytes] = []
+        while chunk := has_fs.h_get_some(h, 64 * 1024):  # hGetAll's bufferSize
+            parts.append(chunk)
+    finally:
+        has_fs.h_close(h)
+    return db_marker_parse(full_path, b"".join(parts))
+
+
+def _put_all[H](has_fs: HasFS[H], h: Handle[H], data: bytes) -> None:
+    """``hPutAll``: loop over ``hPutSome`` until every byte is written."""
+    view = memoryview(data)
+    while view:
+        view = view[has_fs.h_put_some(h, bytes(view)) :]
 
 
 def db_marker_contents(network_magic: int) -> bytes:
-    """The magic as decimal ASCII. Haskell: ``dbMarkerContents`` (DbMarker.hs:171-173)."""
-    raise NotImplementedError("M7.2.8 implements db_marker_contents")
+    """The magic as decimal ASCII, no newline (``BS.Char8.pack (show nm)``).
+
+    The magic is a ``Word32``; anything outside ``0 .. 2**32-1`` is refused
+    here rather than written.
+
+    Haskell: ``dbMarkerContents`` (DbMarker.hs:171-173).
+    """
+    if not 0 <= network_magic < 2**32:
+        raise ValueError(f"network magic {network_magic} is not a Word32")
+    return str(network_magic).encode("ascii")
+
+
+# Haskell ``isSpace`` on the Latin-1 characters ``BS.Char8.unpack`` yields:
+# ' ', '\t' .. '\r' and '\xa0' (GHC.Unicode.isSpace).
+_HS_SPACE = " \t\n\r\f\v\xa0"
+_HS_INTEGER = re.compile(r"0[xX][0-9a-fA-F]+|0[oO][0-7]+|[0-9]+")
 
 
 def db_marker_parse(path: str, contents: bytes) -> int | DbMarkerError:
-    """Inverse of :func:`db_marker_contents`. Haskell: ``dbMarkerParse`` (DbMarker.hs:178-186)."""
-    raise NotImplementedError("M7.2.8 implements db_marker_parse")
+    """Inverse of :func:`db_marker_contents`, accepting what Haskell's parser accepts.
+
+    Haskell parses with ``readMaybe (BS.Char8.unpack bs) :: Maybe Word32``
+    (DbMarker.hs:178-186). Ported from GHC's ``Read`` for ``Word32`` (via
+    ``Int``, ``GHC.Read.readNumber`` and ``Text.Read.Lex``): surrounding
+    white space and parentheses are allowed, as is a ``-`` sign; the number
+    is decimal, ``0x`` hex or ``0o`` octal with no fraction or exponent; the
+    value wraps modulo ``2**32``. Everything else, including an empty file,
+    is :class:`CorruptDbMarker`.
+    """
+    text = contents.decode("latin-1").strip(_HS_SPACE)
+    depth = 0
+    while text.startswith("("):
+        text = text[1:].lstrip(_HS_SPACE)
+        depth += 1
+    for _ in range(depth):
+        if not text.endswith(")"):
+            return CorruptDbMarker(path)
+        text = text[:-1].rstrip(_HS_SPACE)
+    negative = text.startswith("-")
+    if negative:
+        text = text[1:].lstrip(_HS_SPACE)
+    if not _HS_INTEGER.fullmatch(text):
+        return CorruptDbMarker(path)
+    value = int(text, 0) if text[1:2] in ("x", "X", "o", "O") else int(text)
+    return (-value if negative else value) % 2**32
