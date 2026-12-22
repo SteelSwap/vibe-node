@@ -561,14 +561,16 @@ def _mapped_reads(store: StateStore) -> Iterator[None]:
     cache each miss is a ``pread``. Mapped, the same pages are read in place (the page
     cache holds them either way; cgroup ``memory.current`` counts them either way, as
     file pages); about 2-3x faster on the 1.3 M-account benchmark. Unmapped again
-    afterwards, so the node's idle ``RssFile`` is unchanged.
+    afterwards, so the node's idle ``RssFile`` is unchanged. Under the store's lock, as
+    every statement on its connection.
     """
-    db = store._db
-    db.execute(f"PRAGMA mmap_size={_MMAP_BYTES}")
-    try:
-        yield
-    finally:
-        db.execute("PRAGMA mmap_size=0")
+    with store._lock:
+        db = store._db
+        db.execute(f"PRAGMA mmap_size={_MMAP_BYTES}")
+        try:
+            yield
+        finally:
+            db.execute("PRAGMA mmap_size=0")
 
 
 def _lookup_stakes(db: sqlite3.Connection, table: str, kbs: list[bytes]) -> dict[bytes, int]:
@@ -852,24 +854,28 @@ def snap_shot_from_instant_stake(
     is in RAM (and copied into the group's ``pools`` table).
     """
     accounts = dstate.ds_accounts
-    # 1. the active stake, committed with the group's registry row: the parallel readers
-    #    of step 2 see only committed rows. A crash before the flush that records the
-    #    group leaves an orphan, which the next open drops.
-    with _mapped_reads(store), store.building("stake", STAKE_DDL, release=False) as g:
-        _fill_active_stake(store, g, instant_stake, accounts)
-        total, n, ok = _total_active_stake(store, g)
-        if not ok:
-            _repair_overflows(store, g, instant_stake, accounts)
+    # The store's lock is held throughout. Step 2 reads the anchor's delegator rows (SQL
+    # sums) and corrects them with the sets' diffs over the anchor; a flush on another
+    # thread (the LedgerDB's) that moved the anchor in between would mix two anchors
+    # (test_stake_snapshot_adversarial.py). The parallel readers take no store lock.
+    with store._lock:
+        # 1. the active stake, committed with the group's registry row: the parallel
+        #    readers of step 2 see only committed rows. A crash before the flush that
+        #    records the group leaves an orphan, which the next open drops.
+        with _mapped_reads(store), store.building("stake", STAKE_DDL, release=False) as g:
+            _fill_active_stake(store, g, instant_stake, accounts)
             total, n, ok = _total_active_stake(store, g)
-    try:
-        # 2. the rows into the database file (a mapped reader maps the file, not the
-        #    WAL), then the per-pool sums on parallel readers
-        with store._lock:
+            if not ok:
+                _repair_overflows(store, g, instant_stake, accounts)
+                total, n, ok = _total_active_stake(store, g)
+            store.set_group_totals(g.gid, total, n)
+        try:
+            # 2. the rows into the database file (a mapped reader maps the file, not the
+            #    WAL), then the per-pool sums on parallel readers
             store._db.execute("PRAGMA wal_checkpoint(PASSIVE)")
-        nz = _coin_non_zero(total)
-        pools = _reset_stake_pools_snap_shot(store, g, pstate.ps_stake_pools, nz)
-        # 3. the per-pool snapshots, so that the group is self-contained
-        with store._lock:
+            nz = _coin_non_zero(total)
+            pools = _reset_stake_pools_snap_shot(store, g, pstate.ps_stake_pools, nz)
+            # 3. the per-pool snapshots, so that the group is self-contained
             store._db.execute("BEGIN IMMEDIATE")
             try:
                 _write_pools(store, g, pools)
@@ -877,8 +883,7 @@ def snap_shot_from_instant_stake(
                 store._db.execute("ROLLBACK")
                 raise
             store._db.execute("COMMIT")
-    finally:
-        with store._lock:
+        finally:
             store._release_bulk_pages()
     return SnapShot(ActiveStake(FrozenMap(g, ACTIVE, n)), nz, pools)
 
@@ -896,15 +901,20 @@ def _materialize_snap_shot(
             ((cred_key(c), *_swd_row(s)) for c, s in active.items()),
         )
         total, n, _ok = _total_active_stake(store, g)
+        store.set_group_totals(g.gid, total, n)
         _write_pools(store, g, pools)
     return SnapShot(ActiveStake(FrozenMap(g, ACTIVE, n)), _coin_non_zero(total), pools)
 
 
 def stored_snap_shot(g: FrozenGroup) -> SnapShot:
-    """The ``SnapShot`` a ``stake`` group holds (reattaching the anchor's after a restart)."""
+    """The ``SnapShot`` a ``stake`` group holds (reattaching the anchor's after a restart).
+
+    ``ssTotalActiveStake`` and the size come from the registry (``set_group_totals``,
+    written with the table): no row of ``active`` is read until a consumer streams it.
+    """
     with g.store._lock:
         g.check()
-        total, n, _ok = _total_active_stake(g.store, g)
+        total, n = g.store.group_totals(g.gid)
     return SnapShot(
         ActiveStake(FrozenMap(g, ACTIVE, n)), _coin_non_zero(total), stake_pools_snap_shot(g)
     )
@@ -962,6 +972,7 @@ def dec_snap_shot_into_store(d: VersionedDecoder, ix: Interns) -> SnapShot:
             )
             pools = _dec_pools_snap_shot(d, ix)
             total, _n, _ok = _total_active_stake(store, g)
+            store.set_group_totals(g.gid, total, size)
             _write_pools(store, g, pools)
         return SnapShot(ActiveStake(FrozenMap(g, ACTIVE, size)), _coin_non_zero(total), pools)
     if n == 3:

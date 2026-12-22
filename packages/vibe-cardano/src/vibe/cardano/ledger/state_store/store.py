@@ -143,8 +143,8 @@ def _connect_staging(path: Path) -> sqlite3.Connection:
 def _init_schema(db: sqlite3.Connection, path: Path) -> None:
     db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID")
     db.execute(
-        "CREATE TABLE IF NOT EXISTS frozen_groups"
-        " (gid INTEGER PRIMARY KEY, kind TEXT NOT NULL, tables TEXT NOT NULL)"
+        "CREATE TABLE IF NOT EXISTS frozen_groups (gid INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
+        " tables TEXT NOT NULL, total TEXT, size INTEGER)"  # a stake group's sum and row count
     )
     db.execute("CREATE TABLE IF NOT EXISTS dead_tables (name TEXT PRIMARY KEY) WITHOUT ROWID")
     for t in (*MAP_TABLES, *SET_TABLES):
@@ -999,7 +999,7 @@ class StateStore:
                 for suffix, cols in ddl.items():
                     self._db.execute(f"CREATE TABLE {names[suffix]} ({cols}) WITHOUT ROWID")
                 self._db.execute(
-                    "INSERT INTO frozen_groups VALUES (?, ?, ?)",
+                    "INSERT INTO frozen_groups VALUES (?, ?, ?, NULL, NULL)",
                     (gid, kind, " ".join(names.values())),
                 )
                 g = FrozenGroup(self, gid, kind, self._file_gen, names)
@@ -1049,6 +1049,30 @@ class StateStore:
             h = FrozenGroup(self, gid, r[0], self._file_gen, names)
             self._groups[(self._file_gen, gid)] = h
             return h
+
+    def set_group_totals(self, gid: int, total: int, size: int) -> None:
+        """Record a group's ``Integer`` sum and row count, in the transaction that built it.
+
+        A restart then reattaches the anchor's stake snapshots without scanning their
+        tables (``snapshots.stored_snap_shot``): a scan would read every page and leave it
+        in the page cache, which cgroup ``memory.current`` counts (decision 1).
+        """
+        with self._lock:
+            self._db.execute(
+                "UPDATE frozen_groups SET total = ?, size = ? WHERE gid = ?",
+                (str(total), size, gid),
+            )
+
+    def group_totals(self, gid: int) -> tuple[int, int]:
+        """The sum and row count ``set_group_totals`` recorded for group ``gid``."""
+        with self._lock:
+            self._check_open()
+            r = self._db.execute(
+                "SELECT total, size FROM frozen_groups WHERE gid = ?", (gid,)
+            ).fetchone()
+        if r is None or r[0] is None:
+            raise KeyError(f"frozen group {gid} has no recorded totals")
+        return int(r[0]), int(r[1])
 
     def check_group(self, gen: int) -> None:
         """Raise ``StaleVersionError`` unless a group of file generation ``gen`` is readable."""
