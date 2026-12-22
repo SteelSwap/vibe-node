@@ -52,9 +52,11 @@ What is reproduced:
   ``sys.setrecursionlimit(100_000)`` shim).
 * **Deep encoding.** Encoding is recursive in both. ``cbor2pure`` was bounded by
   the recursion limit (about 200 levels at the default, about 20,000 under the
-  shim, on any thread). cbor2 6 recurses on the C stack instead: about 8,000 to
-  10,000 levels on an 8 MB stack (the Linux default for the main thread and for
-  new threads), about 16,000 on 16 MB. Preview carries metadata 16,053 levels
+  shim, on any thread). cbor2 6 recurses on the C stack instead: on an 8 MB
+  stack (the Linux default for the main thread and for new threads) about 7,000
+  to 8,000 levels in the Linux arm64 build measured and 8,000 to 10,000 on macOS
+  arm64, about twice that on 16 MB; the x86_64 CI build fits 16,053 in 8 MB, so
+  the limit depends on the build's frame sizes. Preview carries metadata 16,053 levels
   deep, so the node starts its threads with a 64 MiB stack
   (``configure_thread_stack_size``) and ``dumps`` retries an overflow on a
   256 MiB thread; see the comment above ``NODE_THREAD_STACK_SIZE``.
@@ -427,11 +429,13 @@ def _dumps(obj: Any, canonical: bool) -> bytes:
 
 
 # cbor2 6's encoder (Rust) recurses on the C stack, about 0.8 to 1.1 KB per nesting
-# level (maps cost more than arrays), and CPython 3.14 raises RecursionError ("Stack
-# overflow") near the end of the thread's stack: about 8,000 to 10,000 levels on an
-# 8 MB stack, the Linux default for the main thread and for new threads, and about
-# 16,000 on 16 MB. Preview carries tx metadata 16,053 levels deep; cbor2pure (pure
-# Python) encoded it under the deployment's recursion limit.
+# level in the arm64 builds measured (maps cost more than arrays; frame sizes depend
+# on the build), and CPython 3.14 raises RecursionError ("Stack overflow") near the
+# end of the thread's stack. On an 8 MB stack, the Linux default for the main thread
+# and for new threads, that is about 7,200 (maps) to 8,000 (arrays) levels on Linux
+# arm64 and 8,000 to 10,000 on macOS arm64; 64 MB holds about 59,000 to 64,000.
+# Preview carries tx metadata 16,053 levels deep; cbor2pure (pure Python) encoded it
+# under the deployment's recursion limit.
 #
 # NODE_THREAD_STACK_SIZE is the stack the node gives its threads
 # (configure_thread_stack_size, called by node/run.py before any thread starts):

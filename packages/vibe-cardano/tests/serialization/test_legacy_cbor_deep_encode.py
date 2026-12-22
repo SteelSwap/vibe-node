@@ -2,23 +2,27 @@
 
 cbor2 6's encoder (Rust) recurses on the C stack, and CPython 3.14 raises
 ``RecursionError`` ("Stack overflow (used 8172 kB)") near the end of the thread's
-stack: about 8,000 to 10,000 levels on 8 MB, the Linux default for the main thread
-and for new threads. Preview carries tx metadata 16,053 levels deep, which ``main``'s
+stack: on 8 MB, the Linux default for the main thread and for new threads, about
+7,000 to 10,000 levels in the arm64 builds measured (the x86_64 CI build happens to
+fit 16,053). Preview carries tx metadata 16,053 levels deep, which ``main``'s
 pure-Python cbor2pure encoded under the deployment shim's recursion limit, so
 re-encoding it (``ledger/alonzo.py`` ``_validate_metadata_hash``, the
 ``serialization/transaction.py`` tx-hash fallbacks) must not fail. Two layers:
 
 * the node starts its threads with ``NODE_THREAD_STACK_SIZE`` (``run_node`` calls
   ``configure_thread_stack_size``), so they encode it on the first attempt;
-* any other thread (an 8 MB one here) overflows, and ``dumps`` retries on a thread
-  with a ``DEEP_ENCODE_STACK_SIZE`` stack. cbor2 6 reports some of the overflows on
-  the way as unraisable ("Exception ignored"), hence the ``unraisable`` fixture on
-  those tests; see ``legacy_cbor``'s comment on the stack sizes.
+* on any other thread (an 8 MB one here) an overflow is retried on a thread with a
+  ``DEEP_ENCODE_STACK_SIZE`` stack. Where a thread's stack runs out depends on the
+  build, so the retry is also checked by forcing it, and a block-sized (90,112
+  level) item is encoded from an 8 MB thread in a subprocess. cbor2 6 reports some
+  overflows on the way as unraisable ("Exception ignored"), hence the
+  ``unraisable`` fixture; see ``legacy_cbor``'s comment on the stack sizes.
 """
 
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -77,14 +81,50 @@ def unraisable(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 UNRAISABLE = pytest.mark.usefixtures("unraisable")
 
 
-@UNRAISABLE
-def test_cbor2_alone_overflows_an_8mb_stack() -> None:
-    # The baseline this module works around: the plain encoder fails well before 16,053.
-    import cbor2
+def test_an_overflow_is_retried_on_a_deep_stack_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Where the caller's stack runs out depends on the platform's frame sizes, so
+    # the retry itself is checked by forcing the first attempt to overflow.
+    real = legacy_cbor._dumps
+    threads: list[str] = []
 
-    value, _ = _nested_metadata(PREVIEW_DEPTH)
-    with pytest.raises(RecursionError):
-        _on_thread(lambda: cbor2.dumps(value))
+    def overflow_once(obj: Any, canonical: bool) -> bytes:
+        threads.append(threading.current_thread().name)
+        if len(threads) == 1:
+            raise RecursionError("Stack overflow (simulated)")
+        return real(obj, canonical)
+
+    monkeypatch.setattr(legacy_cbor, "_dumps", overflow_once)
+    assert legacy_cbor.dumps([1, [2]]) == bytes.fromhex("82018102")
+    assert threads == [threading.current_thread().name, "legacy-cbor-deep-encode"]
+    assert threading.stack_size() == 0  # the process-wide setting is restored
+
+
+_BLOCK_DEPTH_PROBE = r"""
+import sys, threading
+from vibe.cardano.serialization import legacy_cbor
+sys.unraisablehook = lambda u: None  # cbor2 6 reports overflows on the way down
+depth = 90_112  # a block body is at most 90,112 bytes
+value = 0
+for level in range(depth):
+    value = {1: value} if level % 2 else [value]
+want = b"".join(b"\xa1\x01" if level % 2 else b"\x81" for level in reversed(range(depth))) + b"\x00"
+out = []
+threading.stack_size(8 * 1024 * 1024)
+t = threading.Thread(target=lambda: out.append(legacy_cbor.dumps(value)))
+t.start()
+t.join()
+print("ok" if out == [want] else "wrong")
+"""
+
+
+def test_block_sized_nesting_encodes_from_an_8mb_thread() -> None:
+    # The deepest item a block body can hold. In a subprocess: if cbor2 6 ever
+    # aborted the interpreter on the way down, the test fails instead of the run.
+    out = subprocess.run(
+        [sys.executable, "-c", _BLOCK_DEPTH_PROBE], capture_output=True, text=True, timeout=120
+    )
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip() == "ok"
 
 
 @UNRAISABLE

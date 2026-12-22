@@ -906,7 +906,7 @@ def run_node(config: NodeConfig) -> None:
     # Every thread the node starts (receive, serve, chain selection, the storage
     # and ledger writers, asyncio's executors) gets a stack deep enough for
     # legacy_cbor.dumps, whose cbor2 6 encoder recurses on the C stack: the 8 MB
-    # Linux default fails at about 8,000 to 10,000 levels, and preview carries
+    # Linux default fails at about 7,000 to 8,000 levels on arm64, and preview carries
     # metadata 16,053 levels deep. Set before any thread starts.
     from vibe.cardano.serialization import legacy_cbor
 
