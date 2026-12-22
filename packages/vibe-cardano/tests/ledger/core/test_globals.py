@@ -8,9 +8,11 @@ from fractions import Fraction
 
 import pytest
 
+from vibe.cardano.ledger.core import _aeson
 from vibe.cardano.ledger.core.base_types import (
     ActiveSlotCoeff,
     Network,
+    NonZero,
     PositiveUnitInterval,
     mk_active_slot_coeff,
     mk_shelley_globals,
@@ -50,6 +52,32 @@ def test_mk_shelley_globals_field_mapping():
     # computeStabilityWindow / computeRandomnessStabilisationWindow = ceiling (3k/f), (4k/f)
     # (Shelley/StabilityWindow.hs:14-34).
     assert (glob.stability_window, glob.randomness_stabilisation_window) == (25920, 34560)
+
+
+def test_mk_shelley_globals_refuses_zero_security_param():
+    """``securityParameter :: NonZero Word64`` (BaseTypes.hs:780): no ``Globals`` has k = 0."""
+    asc = mk_active_slot_coeff(PositiveUnitInterval.bound_rational(Fraction(1, 20)))
+    g = _Genesis(datetime(2022, 10, 25, tzinfo=UTC), Network.TESTNET, asc, 0, 62, 129600, 5, 1)
+    with pytest.raises(ValueError, match="NonZero"):
+        mk_shelley_globals(g, epoch_info=None)
+
+
+def test_security_param_json_rejects_zero():
+    """``obj .: "securityParam"`` parses a ``NonZero Word64`` (Genesis.hs:312, 502).
+
+    ``parseJSON v >>= nonZeroM`` fails on 0 with Haskell's own message
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes/NonZero.hs:108-109, 126-129).
+    """
+
+    def word64(v: object) -> int:
+        return _aeson.parse_bounded_integral(v, 0, 2**64 - 1, "Word64")
+
+    genesis = _aeson.loads('{"securityParam": 0}')
+    with pytest.raises(
+        _aeson.JsonParseError, match="Encountered zero while trying to construct a NonZero value"
+    ):
+        NonZero.from_json(genesis["securityParam"], word64)
+    assert NonZero.from_json(_aeson.loads("2160"), word64).un_non_zero == 2160
 
 
 @pytest.mark.oracle

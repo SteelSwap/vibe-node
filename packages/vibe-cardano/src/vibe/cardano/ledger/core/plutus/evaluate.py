@@ -30,7 +30,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from vibe.cardano.ledger.core.plutus.cost_models import CostModel, ExUnits
+from vibe.cardano.ledger.core.plutus.cost_models import CostModel
+from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
 from vibe.cardano.ledger.core.plutus.language import Language, PlutusArgs, PlutusRunnable
 
 __haskell_api__ = "Cardano.Ledger.Plutus.Evaluate"

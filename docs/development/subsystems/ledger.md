@@ -64,6 +64,39 @@ classDiagram
     }
 ```
 
+## Protocol parameters (Conway)
+
+`vibe.cardano.ledger.eras.conway.pparams` (module m7.4.2) is the single Conway
+protocol-parameter type, ported from `Cardano.Ledger.Conway.PParams`. Haskell's
+higher-kinded `ConwayPParams f era` becomes two classes: `ConwayPParams` (`f = Identity`,
+all 31 fields) and `PParamsUpdate` (`f = StrictMaybe`, 30 optional fields, no
+`protocolVersion`). One table, `ERA_PPARAMS`, ports `eraPParams` and drives every codec:
+
+| Codec | Shape | Haskell |
+|---|---|---|
+| `PParams` CBOR | 31-element array in `eraPParams` order | `Core/PParams.hs:204-219` |
+| `PParamsUpdate` CBOR | map from update tag (0-11, 16-33) to value, ascending; duplicate or unknown keys fail | `Core/PParams.hs:250-300` |
+| JSON | `ppName` keys in `eraPParams` order (`pairs`); nested objects sorted; numbers spelled as aeson spells a `Scientific` | `Core/PParams.hs:191-202, 313-323, 763-773` |
+| `costModels` | raw `Map Word8 [Int64]`, lenient from PV 9; evaluation contexts are S5's (m7.5.8) | `Plutus/CostModels.hs:383-389, 548-564` |
+
+The module also carries the `THKD` parameter groups (`PPGroups`, `DRepGroup`,
+`StakePoolGroup`, `modified_pp_groups`), the voting-threshold records, `emptyConwayPParams`,
+`conwayApplyPPUpdates` and `ppuWellFormed` (non-zero sizes and deposits; `coinsPerUTxOByte`
+only outside the PV 9 bootstrap phase; non-empty; `nOpt /= 0` from PV 11). `ExUnits`,
+`OrdExUnits` and `Prices` live in `core.plutus.ex_units`, and `EpochInterval` in
+`core.base_types`. The decoded `queryCurrentPParams`/`queryFuturePParams` goldens re-encode
+byte for byte at PV 9-11, and their JSON matches Haskell's golden text exactly.
+
+```mermaid
+flowchart LR
+    T[ERA_PPARAMS<br/>eraPParams] --> C[CBOR array / tag map]
+    T --> J[JSON pairs]
+    T --> G[PP_GROUPS<br/>THKD groups]
+    U[PParamsUpdate] -->|apply_pp_update| P[ConwayPParams]
+    U -->|pp_u_well_formed pv| W{GOV: MalformedProposal?}
+    U -->|modified_pp_groups| R[ratification thresholds]
+```
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
