@@ -983,8 +983,16 @@ class StateStore:
             if own:
                 self._db.execute("BEGIN IMMEDIATE")
             try:
-                r = self._db.execute("SELECT coalesce(max(gid), 0) + 1 FROM frozen_groups")
-                # never reuse a gid in this process (a dropped group's id stays retired)
+                # never reuse the id of a group whose tables may still exist: registered
+                # groups and retired ones not yet reaped (``dead_tables``: after a restart
+                # the open retires the groups of versions it discarded, and the replay
+                # rebuilds them before flushes have reaped the old tables); in this
+                # process, never reuse an id at all (a dropped group's id stays retired)
+                r = self._db.execute(
+                    "SELECT coalesce(max(m), 0) + 1 FROM (SELECT max(gid) AS m FROM frozen_groups"
+                    " UNION ALL SELECT max(CAST(substr(name, 2, instr(name, '_') - 2) AS INTEGER))"
+                    " FROM dead_tables)"
+                )
                 gid = max(int(r.fetchone()[0]), self._next_gid)
                 self._next_gid = gid + 1
                 names = {suffix: f"g{gid}_{suffix}" for suffix in ddl}
