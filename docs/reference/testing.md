@@ -275,8 +275,9 @@ uv run pytest tests/conformance/toolbox -m oracle
 
 The ledger oracle (below) implements the `LedgerOracle` contract: strict
 decode now, `applyTx`, `applyBlock` and digests in later conformance modules.
-The CDDL validator implements `CddlValidator`. Ogmios is not used: it compared
-the Haskell node with itself through JSON.
+The CDDL validator implements `CddlValidator`. Conformance runs against the
+Haskell 11.2.4 node and its own tools directly; Ogmios is not used (it compared
+the Haskell node with itself through JSON).
 
 ## Ledger oracle (Haskell 11.2.4 libraries)
 

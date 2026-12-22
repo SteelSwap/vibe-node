@@ -521,3 +521,88 @@ Each gap must be matched to Haskell behavior exactly.
 **Delta:** the Python contracts (`vibe.cardano.storage.{immutable_db,volatile_db,fs}.api`) keep every record field, type and constructor in Haskell order, but: `STM` getters are synchronous methods returning a consistent snapshot (`get_block_info()` and `filter_by_predecessor()` return a function over that snapshot, as the Haskell `STM (a -> b)` does); iterators are closed by their owner (no `ResourceRegistry` argument); `PrettyCallStack` fields are dropped; `Either e a` is returned as `a | e`. `WithOrigin`, `Point`, `ChainHash`, `MaxSlotNo` and the fragment `Anchor` are the network contract's types, and `RealPoint` is an alias of the network `Point` (the `BlockPoint` case), so `realPointToPoint` is the identity. fs-api `HasFS` is mirrored from fs-api 0.4.0.0 (the version cardano-node 11.2.4 builds against), frozen as a golden excerpt because fs-api is not vendored.
 **Implications:** observable behaviour is unchanged: which blocks are returned, which lookups miss, which misuses raise and the on-disk files are the Haskell ones. Implementations must take the snapshot atomically under the database lock so a snapshot never mixes two states, which is what the `STM` read guarantees in Haskell. The contract test (`tests/conformance/storage/test_storage_runtime_contracts.py`) fails if a future Haskell pin adds or reorders a field or constructor.
 **Discovered during:** M7.2.0 (VNODE-440), storage and runtime contracts
+
+
+## Deliberate deviations (vibe-node vs Haskell)
+
+The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The entry above, on the API shape of the storage contracts, is also a deliberate deviation.
+
+## Storage — LedgerDB UTxO tables on a memory-mapped Arrow file instead of V2InMemory's in-RAM `Data.Map`
+
+**Spec reference:** none (storage is an implementation concern). Haskell: cardano-node 11.2.4 `cardano-node/src/Cardano/Node/Configuration/LedgerDB.hs:39-41` (`data LedgerDbSelectorFlag = V2InMemory | V2LSM ...`), `cardano-node/src/Cardano/Node/Configuration/POM.hs:543` (`o .:? "Backend" .!= "V2InMemory"`); ouroboros-consensus 5.5.0.0 `Ouroboros.Consensus.Storage.LedgerDB.V2.{LedgerSeq,InMemory}`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the default backend is `V2InMemory`. The LedgerDB is a `LedgerSeq` of `StateRef`s over the last *k* blocks, anchored at the immutable tip. Each `StateRef` owns a `LedgerTablesHandle` with a complete persistent `Data.Map TxIn TxOut` (compact `TxOut`s, structurally shared), and `implDuplicateWithDiffs` derives the next table by applying a diff. Everything is resident in RAM. `V2LSM` (an on-disk `lsm-tree`) is opt-in. **There is no LMDB backend in 11.2.4:** the V1 LMDB backing store is gone from ouroboros-consensus 5.5.0.0. Snapshots are `<slot>/state`, `<slot>/tables` and `<slot>/meta`.
+
+**Delta:** vibe-node keeps the `LedgerSeq` structure (k states, anchored at the immutable tip, each a base plus differences), but the base UTxO table is a **memory-mapped Arrow file** sorted by TxIn and holding full `TxOut` bytes. A compact NumPy index replaces a Python dict (VNODE-19), and small diff dicts hold the last *k* states. Rollback drops states (no undo journals). The UTxO is not copied into `NewEpochState`, as in Haskell V2. Snapshots write the state in Haskell's format and the UTxO tables as our Arrow file; Haskell's snapshots are read for the Mithril boot. vibe-node has no LSM backend.
+
+**Implications:** this is a criterion-6 decision. Haskell keeps the whole UTxO resident; a Python dict of `TxOut` bytes would cost about 200 to 250 bytes per entry, all resident, and lose on RSS. Memory-mapping keeps only the hot set in RAM. Observable behaviour (lookups, rollbacks, snapshot points, LSQ answers) must be identical, and the C2 memory gate measures the result against a Haskell `V2InMemory` node. Residual items: (1) `Backend: V2LSM` in `config.json` must be refused loudly, not run silently in memory; (2) a `db/` written by an LSM node cannot be opened; (3) the stored `TxOut` byte format (original CBOR or a compact form) is settled in module 6.3, and LSQ must still return the bytes Haskell returns. On `main` today, `storage/ledger.py` is still the pre-M7 store (lossy coin-only schema, read fully into RAM, `ledgerdb-snapshot-N.arrow` snapshots); modules 6.3, 6.4 and 6.9 replace it. See [Data Architecture](../../development/data-architecture.md).
+
+**Status:** kept by decision (A1, A2, A7, C4). Earlier docs claimed "Arrow replaces LMDB"; that claim is withdrawn.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Storage — ChainDB and LedgerDB publish state through one immutable snapshot swap, not STM
+
+**Spec reference:** none. Haskell: `Ouroboros.Consensus.Storage.ChainDB.API` (`getCurrentChain`, `getTipPoint` are `STM`), `Ouroboros.Consensus.Storage.LedgerDB.API` (`forkerCommit :: STM m (m ())`), `ChainSel` (`switchTo`), and the `RAWLock` around the ImmutableDB and VolatileDB open state.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** chain selection publishes the current chain, the LedgerDB tip, the invalid-block set and the follower updates in one STM transaction, so no reader can see half of a switch. ImmutableDB and VolatileDB guard their state with a `RAWLock` (many readers plus one appender at once; a writer is exclusive).
+
+**Delta:** the vibe-node contracts (`vibe.cardano.storage.chain_db.api`, `vibe.cardano.storage.ledger_db.api`, module 6.1) turn the `STM` reads into synchronous snapshot methods and the `m` actions into coroutines; `forkerCommit` becomes a synchronous commit plus a cleanup coroutine. Chain selection builds one immutable selection object (chain, ledger tip, invalid set) and publishes it by swapping one reference under the chain-selection lock. The databases use `vibe.core.rwlock.RWLock`, which has no append mode, so readers wait during appends.
+
+**Implications:** results match Haskell as long as every reader takes the published object once and never combines separately read pieces of state. That is the C3 rule, and it is what replaces the home-made STM (see the [runtime entry](../gap-analysis.md#runtime-the-home-made-stm-vibecorestm-is-not-ghc-stm-and-is-being-replaced)). The RWLock only adds latency. One style is chosen for the LedgerDB handles before module 6.3 (C2).
+
+**Status:** kept by decision (C2, C3). Previously undocumented for the ChainDB and LedgerDB.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Storage — Haskell's database tools are not ported
+
+**Spec reference:** none. Haskell: the `db-analyser`, `db-truncater`, `db-synthesizer` and `snapshot-converter` executables of ouroboros-consensus-cardano, shipped with cardano-node 11.2.4.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** ships four standalone database tools next to the node.
+
+**Delta:** vibe-node has no equivalents. The Haskell binaries are used as test oracles instead (for example `db-analyser --store-ledger` in the ledger differential).
+
+**Implications:** none for node behaviour, since these are separate programs. Once the ImmutableDB, VolatileDB and snapshot formats are Haskell's (A6, A7), the Haskell tools work on a vibe-node database, apart from the Arrow UTxO tables.
+
+**Status:** kept by decision (NEW item in the rework plan).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Storage — ledger snapshot encoding v2 (cardano-node 11.3) is refused
+
+**Spec reference:** none. Haskell: ouroboros-consensus 5.5.0.0 `Ouroboros/Consensus/Storage/LedgerDB/Snapshots.hs` (encoding v1, written by 11.2.4); cardano-node 11.3 introduces encoding v2.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** 11.2.4 reads and writes snapshot encoding v1. 11.3 writes v2.
+
+**Delta:** the snapshot reader (module 6.4) reads v1 only and fails loudly on v2.
+
+**Implications:** a Mithril snapshot taken by an 11.3 or later node cannot be restored; vibe-node would have to replay. The upgrade track must add v2 before the claim if the claim targets 11.3 or later.
+
+**Status:** kept by decision until the upgrade track.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
