@@ -121,6 +121,34 @@ services:
       VIBE_DEVNET_N2N: haskell-node-1:3001
       VIBE_DEVNET_MAGIC: ${DEVNET_MAGIC:-42}
 
+  # The LIVE-7 shape, for scripts/memsoak.sh only: vibe-node started the way the
+  # old images started it, `uv run python -m vibe.cardano.node`, so the
+  # container's main process is the uv wrapper and the node is its python
+  # child. It uses the legacy environment-variable configuration and follows
+  # haskell-node-1 as a relay (no keys). It proves that the memory sampler
+  # (vibe.tools.oracle.memsampler) measures the python child, until vibe-node
+  # joins as pool 3 (m7.2.9); then memsoak.sh samples the vibe-node service.
+  vibe-uv-standin:
+    profiles: [standin]
+    build:
+      context: ../..
+      dockerfile: infra/devnet/Dockerfile.vibe-node
+      target: devnet-tests
+    image: vibe-devnet-tests:local
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    entrypoint: ["uv", "run", "--frozen", "--no-sync", "python", "-m", "vibe.cardano.node"]
+    environment:
+      VIBE_PEERS: haskell-node-1:3001
+      VIBE_NETWORK_MAGIC: ${DEVNET_MAGIC:-42}
+      VIBE_GENESIS_DIR: /env
+      VIBE_DATA_DIR: /data/db
+    volumes:
+      - env:/env:ro
+      - node3:/data
+
   # One-shot helpers (python3 + the toolbox binaries) on the devnet network.
   probe:
     profiles: [probe]

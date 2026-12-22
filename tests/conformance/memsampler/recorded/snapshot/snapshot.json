@@ -1,0 +1,175 @@
+{
+  "nodes": {
+    "haskell-node-1": {
+      "kind": "haskell",
+      "node_pid": 3272367,
+      "processes": [
+        {
+          "argv": [
+            "cardano-node",
+            "run",
+            "--config",
+            "/env/configuration.yaml",
+            "--topology",
+            "/env/node-data/node1/topology.json",
+            "--database-path",
+            "/data/db",
+            "--socket-path",
+            "/data/node.socket",
+            "--host-addr",
+            "0.0.0.0",
+            "--port",
+            "3001",
+            "--shelley-kes-key",
+            "/env/pools-keys/pool1/kes.skey",
+            "--shelley-vrf-key",
+            "/env/pools-keys/pool1/vrf.skey",
+            "--shelley-operational-certificate",
+            "/env/pools-keys/pool1/opcert.cert",
+            "--byron-delegation-certificate",
+            "/env/pools-keys/pool1/byron-delegation.cert",
+            "--byron-signing-key",
+            "/env/pools-keys/pool1/byron-delegate.key"
+          ],
+          "name": "cardano-node",
+          "pid": 3272367,
+          "ppid": 3272327
+        }
+      ],
+      "ps_rss_kb_after": 130276,
+      "ps_rss_kb_before": 130276,
+      "root_pid": 3272367,
+      "row": {
+        "cgroup_anon_bytes": 66793472,
+        "cgroup_current_bytes": 74489856,
+        "cgroup_file_bytes": 4816896,
+        "cgroup_inactive_file_bytes": 4804608,
+        "cgroup_path": "/system.slice/docker-ddc1d016e637679a365889b4f3b9e204286f3c7cb3e61d7356095da8e16ea505.scope",
+        "cgroup_version": 2,
+        "docker_mem_bytes": 69685248,
+        "docker_stats_mem": null,
+        "error": null,
+        "kind": "haskell",
+        "node": "haskell-node-1",
+        "page_size": 4096,
+        "pid": 3272367,
+        "stat_rss_bytes": 133402624,
+        "ts": 1797900818.9064732,
+        "vmhwm_kb": 131996,
+        "vmrss_kb": 130276
+      }
+    },
+    "haskell-node-2": {
+      "kind": "haskell",
+      "node_pid": 3272366,
+      "processes": [
+        {
+          "argv": [
+            "cardano-node",
+            "run",
+            "--config",
+            "/env/configuration.yaml",
+            "--topology",
+            "/env/node-data/node2/topology.json",
+            "--database-path",
+            "/data/db",
+            "--socket-path",
+            "/data/node.socket",
+            "--host-addr",
+            "0.0.0.0",
+            "--port",
+            "3001",
+            "--shelley-kes-key",
+            "/env/pools-keys/pool2/kes.skey",
+            "--shelley-vrf-key",
+            "/env/pools-keys/pool2/vrf.skey",
+            "--shelley-operational-certificate",
+            "/env/pools-keys/pool2/opcert.cert",
+            "--byron-delegation-certificate",
+            "/env/pools-keys/pool2/byron-delegation.cert",
+            "--byron-signing-key",
+            "/env/pools-keys/pool2/byron-delegate.key"
+          ],
+          "name": "cardano-node",
+          "pid": 3272366,
+          "ppid": 3272318
+        }
+      ],
+      "ps_rss_kb_after": 123336,
+      "ps_rss_kb_before": 123336,
+      "root_pid": 3272366,
+      "row": {
+        "cgroup_anon_bytes": 59830272,
+        "cgroup_current_bytes": 67489792,
+        "cgroup_file_bytes": 4820992,
+        "cgroup_inactive_file_bytes": 4820992,
+        "cgroup_path": "/system.slice/docker-7d95a5776eb2becf9c9e506e830eb892eb9bdad536c92316330a5b41fa089c95.scope",
+        "cgroup_version": 2,
+        "docker_mem_bytes": 62668800,
+        "docker_stats_mem": null,
+        "error": null,
+        "kind": "haskell",
+        "node": "haskell-node-2",
+        "page_size": 4096,
+        "pid": 3272366,
+        "stat_rss_bytes": 126296064,
+        "ts": 1797900818.9625766,
+        "vmhwm_kb": 123336,
+        "vmrss_kb": 123336
+      }
+    },
+    "vibe-uv-standin": {
+      "kind": "vibe",
+      "node_pid": 3282323,
+      "processes": [
+        {
+          "argv": [
+            "uv",
+            "run",
+            "--frozen",
+            "--no-sync",
+            "python",
+            "-m",
+            "vibe.cardano.node"
+          ],
+          "name": "uv",
+          "pid": 3282229,
+          "ppid": 3282206
+        },
+        {
+          "argv": [
+            "/app/.venv/bin/python",
+            "-m",
+            "vibe.cardano.node"
+          ],
+          "name": "python",
+          "pid": 3282323,
+          "ppid": 3282229
+        }
+      ],
+      "ps_rss_kb_after": 133032,
+      "ps_rss_kb_before": 133032,
+      "root_pid": 3282229,
+      "row": {
+        "cgroup_anon_bytes": 90943488,
+        "cgroup_current_bytes": 116428800,
+        "cgroup_file_bytes": 17375232,
+        "cgroup_inactive_file_bytes": 17371136,
+        "cgroup_path": "/system.slice/docker-f783f6654ade0effd255a7a5fd0c4274ae55d9986f709827f648a9e75604d7a3.scope",
+        "cgroup_version": 2,
+        "docker_mem_bytes": 99057664,
+        "docker_stats_mem": null,
+        "error": null,
+        "kind": "vibe",
+        "node": "vibe-uv-standin",
+        "page_size": 4096,
+        "pid": 3282323,
+        "stat_rss_bytes": 136224768,
+        "ts": 1797900819.00368,
+        "vmhwm_kb": 133032,
+        "vmrss_kb": 133032
+      }
+    }
+  },
+  "page_size": 4096
+}

@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # vibe-node SYNC-ONLY preview deployment (alongside the Haskell relay in haskell-preview/).
 #
-# Usage: ./run.sh {config|build|up|logs|ps|down|forge-check}
+# Usage: ./run.sh {config|build|up|logs|ps|down|forge-check|memsample [ARGS...]}
 #
 # Compose project "preview-sync" -> volumes preview-sync_vibe-preview-data,
 # preview-sync_mithril-snapshot, preview-sync_preview-genesis.
 # Relative paths (./results) resolve against the base file's directory
-# (infra/preview-sync/), so metrics land in <repo>/infra/preview-sync/results.
+# (infra/preview-sync/), so results land in <repo>/infra/preview-sync/results.
+#
+# memsample runs the m7.0.13 memory sampler on this host, in the foreground
+# (vibe.tools.oracle.memsampler; host python3 >= 3.10): every 10 s, the
+# current RSS and cgroup memory of the vibe-node python process and of the
+# Haskell relay's cardano-node, appended to results/memsamples.jsonl.
+# Extra ARGS go to `memsampler sample` (for example --duration 259200).
 #
 # The override lives next to this script. VIBE_REPO points at the vibe-node
 # checkout whose infra/preview-sync base file and Dockerfile are used; it
@@ -35,5 +41,12 @@ case "${1:-}" in
   forge-check)
     # Expect "producer=False" in the startup line.
     dc logs vibe-node 2>&1 | grep -m2 -E "producer=" || echo "no startup line yet" ;;
-  *) echo "usage: $0 {config|build|up|logs|ps|down|forge-check}" >&2; exit 2 ;;
+  memsample)
+    shift
+    mkdir -p "$REPO/infra/preview-sync/results"
+    PYTHONPATH="$REPO/packages/vibe-tools/src" exec python3 -m vibe.tools.oracle.memsampler sample \
+      --node "vibe-node=vibe:$(dc ps -q vibe-node)" \
+      --node "haskell-relay=haskell:${HASKELL_RELAY_CONTAINER:-preview-haskell-relay}" \
+      --interval 10 --docker-stats --out "$REPO/infra/preview-sync/results/memsamples.jsonl" "$@" ;;
+  *) echo "usage: $0 {config|build|up|logs|ps|down|forge-check|memsample [ARGS...]}" >&2; exit 2 ;;
 esac

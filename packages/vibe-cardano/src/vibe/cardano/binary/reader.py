@@ -30,9 +30,9 @@ cited from that release's ``src/Codec/CBOR/Read.hs``: the token-type table
 non-canonical ``ConsumeInteger`` never checks ``isBigIntRepCanonical``,
 Read.hs:1030-1037), ``tryConsumeBytes`` (definite only, Read.hs:1853-1885),
 ``tryConsumeDouble`` (Read.hs:2412-2418) and ``tryConsumeSimple``
-(``0xf8`` takes any byte, Read.hs:2429-2458). The 11.2.4 decode oracle is
-still to confirm the rows that depend on these (the ``oracle_pending``
-corpus rows in ``tests/binary/primitive_corpus.py``).
+(``0xf8`` takes any byte, Read.hs:2429-2458). The 11.2.4 ledger oracle
+confirmed the corpus rows that depend on these (m7.0.10,
+``tests/binary/golden/primitive_decoders.oracle.jsonl``).
 """
 
 from __future__ import annotations

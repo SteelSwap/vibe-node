@@ -27,6 +27,8 @@ library
   hs-source-dirs: src
   exposed-modules:
     LedgerOracle.Decode
+    LedgerOracle.Ledger
+    LedgerOracle.Primitive
     LedgerOracle.Rpc
     LedgerOracle.Version
 
@@ -59,13 +61,22 @@ library
     cardano-strict-containers,
     cborg,
     containers,
+    contra-tracer,
+    fs-api,
     microlens,
-    ouroboros-consensus:{ouroboros-consensus, protocol, cardano},
+    mtl,
+    filepath,
+    resource-registry,
+    ouroboros-consensus:{ouroboros-consensus, protocol, cardano, unstable-cardano-tools},
     ouroboros-network:api,
     plutus-core,
     plutus-ledger-api,
+    serialise,
     sop-core,
+    sop-extras,
+    strict-sop-core,
     text,
+    transformers,
 
 executable ledger-oracle
   import: warnings

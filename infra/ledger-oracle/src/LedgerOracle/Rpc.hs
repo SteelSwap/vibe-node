@@ -27,12 +27,15 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
 import LedgerOracle.Decode
+import LedgerOracle.Ledger
+import LedgerOracle.Primitive
 import LedgerOracle.Version
 import System.IO
 
 -- | Serve requests from stdin until end of input.
 serve :: IO ()
 serve = do
+  env <- newLedgerEnv
   hSetBinaryMode stdin True
   hSetBinaryMode stdout True
   hSetBuffering stdout LineBuffering
@@ -41,7 +44,7 @@ serve = do
         unless eof $ do
           line <- BS.hGetLine stdin
           unless (BS.null (BS8.strip line)) $ do
-            out <- handleLine line
+            out <- handleLine env line
             BSL8.hPutStrLn stdout out
             hFlush stdout
           loop
@@ -49,15 +52,23 @@ serve = do
 
 -- | Answer one request line. Never throws: a Haskell exception while decoding
 -- (for example an 'error' inside a decoder) becomes an error response.
-handleLine :: BS.ByteString -> IO BSL.ByteString
-handleLine line =
+handleLine :: LedgerEnv -> BS.ByteString -> IO BSL.ByteString
+handleLine env line =
   case A.eitherDecodeStrict line of
     Left err -> pure (A.encode (errorObject A.Null ("bad request: " <> T.pack err)))
     Right val -> do
       let rid = case val of
             A.Object o -> maybe A.Null id (A.parseMaybe (.: "id") o)
             _ -> A.Null
-      r <- try (let bs = A.encode (respond rid val) in evaluate (BSL.length bs) >> pure bs)
+      r <- try $ do
+        answer <- case A.parseMaybe parseOp val of
+          Just op | op `elem` ledgerOps -> do
+            res <- ledgerOp env op val
+            pure (either (errorObject rid) (withId rid) res)
+          _ -> pure (respond rid val)
+        let bs = A.encode answer
+        _ <- evaluate (BSL.length bs)
+        pure bs
       pure $ case r of
         Right bs -> bs
         Left (e :: SomeException) ->
@@ -73,14 +84,18 @@ respond rid val = case A.parseEither parseOp val of
       errorObject
         rid
         "gen-header is not built into this image yet (planned for module m7.0.10b, oracle-extras)"
+    "decode_primitive" -> case A.parseEither parsePrimitive val of
+      Left err -> errorObject rid (T.pack err)
+      Right req -> either (errorObject rid) (withId rid) (decodePrimitive req)
     "decode" -> case A.parseEither parseDecode val of
       Left err -> errorObject rid (T.pack err)
       Right req -> case decode req of
         Left err -> errorObject rid err
         Right res -> withId rid (resultJson res)
     other -> errorObject rid ("unknown op: " <> other)
- where
-  parseOp = A.withObject "request" $ \o -> maybe "decode" id <$> o .:? "op"
+
+parseOp :: A.Value -> A.Parser Text
+parseOp = A.withObject "request" $ \o -> maybe "decode" id <$> o .:? "op"
 
 parseDecode :: A.Value -> A.Parser DecodeRequest
 parseDecode = A.withObject "decode request" $ \o -> do
@@ -105,6 +120,15 @@ parseDecode = A.withObject "decode request" $ \o -> do
       , reqCbor = cbor
       }
 
+parsePrimitive :: A.Value -> A.Parser PrimitiveRequest
+parsePrimitive = A.withObject "decode_primitive request" $ \o -> do
+  decoder <- o .: "decoder"
+  version <- o .: "version"
+  label <- maybe "decode_primitive" id <$> o .:? "label"
+  cborHex <- o .: "cbor"
+  cbor <- either (fail . ("cbor is not hex: " <>)) pure (B16.decode (TE.encodeUtf8 (T.strip cborHex)))
+  pure PrimitiveRequest{primDecoder = decoder, primVersion = version, primLabel = label, primCbor = cbor}
+
 resultJson :: DecodeResult -> A.Value
 resultJson r =
   A.object
@@ -127,6 +151,8 @@ versionJson =
     , "packages" .= A.object [AK.fromString k .= v | (k, v) <- linkedVersions]
     , "kinds" .= map kindName allKinds
     , "eras" .= eraNames
+    , "primitive_decoders" .= primitiveDecoderNames
+    , "ops" .= (["ping", "version", "decode", "decode_primitive"] <> ledgerOps)
     ]
 
 errorObject :: A.Value -> Text -> A.Value
