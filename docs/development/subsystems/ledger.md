@@ -338,9 +338,11 @@ stdlib `sqlite3`, behind the `StateMap`/`StateSet` interfaces, with the last k v
 as in-memory diffs. Package: `vibe.cardano.ledger.state_store`.
 
 **Scope: the node's single store.** A second decision the same day (decision 1, on the
-evidence of PR #201's UTxO-store benchmark) made this SQLite store the **one** store
-technology for every large ledger table. This PR builds the account maps; the later
-modules below extend the same store. The ledger-state records and every CBOR byte stay
+evidence of PR #201's UTxO-store benchmark) made this the node's **one** SQLite
+store: the UTxO, the account maps, the stake snapshots and the DRep pulser sets live in one
+sqlite database under `<db>/ledger/`, covered by one version label (decided 2026-12-22).
+Table layout and the UTxO table group's schema are M7.6.3's. This PR builds the account
+maps; the later modules below extend the same store. The ledger-state records and every CBOR byte stay
 Haskell's throughout.
 
 | What | Haskell (11.2.4 pins) | Module | State |
