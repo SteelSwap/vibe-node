@@ -9,13 +9,6 @@
 
 tests/integration/.gitkeep
 tests/integration/__init__.py
-tests/integration/conftest.py
-tests/integration/test_blockfetch_live.py
-tests/integration/test_cbor_roundtrip.py
-tests/integration/test_chainsync_live.py
-tests/integration/test_devnet.py
-tests/integration/test_genesis_validation.py
-tests/integration/test_handshake_live.py
 tests/integration/test_replay_synthetic.py
 tests/perf/bench_replay.py
 tests/property/.gitkeep

@@ -1,4 +1,5 @@
 module = "m7.0.1"
 vnode = "VNODE-437"
+pr = [157, 187]
 state = "merged"
 summary = "Vendored Haskell sources pinned to the cardano-node 11.2.4 package set (vendor/pins.toml, checked by tests/conformance/test_vendor_pins.py); new cardano-base, cardano-ledger-protocol and shallow cardano-base-leios (cardano-crypto-leios 0.3.0.0) checkouts; vendor/cbor2 removed."

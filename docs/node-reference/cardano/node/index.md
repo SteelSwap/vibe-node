@@ -60,6 +60,15 @@ The P2P topology file (`Cardano.Node.Configuration.TopologyP2P`).
 
 ## Modules
 
+### Node Kernel API (contract)
+
+The `NodeKernel` and `NodeKernelArgs` records copied field by field from `Ouroboros.Consensus.NodeKernel`, with `initNodeKernel` and the TxSubmission mempool reader/writer. M7.8.18 rewrites `vibe.cardano.node.kernel` as this record.
+
+::: vibe.cardano.node.kernel_api
+    options:
+      show_source: false
+      members_order: source
+
 ### Forge Loop
 
 Slot-by-slot leader check and block forging. Runs as a sync OS thread, wakes on slot boundaries or block arrival.
