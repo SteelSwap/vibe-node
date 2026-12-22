@@ -966,7 +966,11 @@ only by a flush, inside the flush's own transaction, and only once the new ancho
 not refer to it and no live handle does. Every version the LedgerDB still holds keeps
 its groups' handles alive (a weak registry, `StateStore._groups`). The anchor's group ids
 are recorded with the anchor; on open, groups the anchor does not name (built by
-versions a crash discarded) are retired. Group ids are never reused within a process.
+versions a crash discarded) are retired. Group ids are never reused within a process,
+and never reuse the id of a group whose tables wait in `dead_tables`: a restart within
+k blocks after an epoch boundary retires the boundary's new mark, and the replay
+rebuilds it before flushes have reaped the old tables (found by the M7.4.4c fidelity
+review, `test_stake_snapshot_fidelity.py`).
 A retired group's registry row goes at once; its tables join `dead_tables`, and every
 flush deletes up to `REAP_ROWS` (250,000) of their rows, in key order, and drops a table
 once it is empty. A `DROP TABLE` reads every page of the table: in the first benchmark
@@ -999,7 +1003,12 @@ flowchart LR
    stake and a non-zero balance. The credentials changed since the anchor are excluded
    and recomputed in Python from the version's diffs. One join per table reads their
    anchor values; nothing is decoded. A sum that overflows SQLite's int64 becomes a
-   `REAL`; it is detected (`typeof`) and recomputed exactly.
+   `REAL`; it is detected (`typeof`) and recomputed exactly. This is Conway's
+   `resolveConwayInstantStake`. Shelley to Babbage resolve in memory with
+   `ShelleyInstantStake.resolve_instant_stake` (`resolveShelleyInstantStake`,
+   Shelley `Stake.hs:147-172`). That path adds each pointer's stake to the registered,
+   delegated credential its pointer names; their accounts live in `shelley_accounts`,
+   which the SQL does not read.
 2. *Committed first.* The group and its `active` table are committed, then
    checkpointed into the database file. A crash before the flush that records the group
    leaves an orphan, which the next open drops.

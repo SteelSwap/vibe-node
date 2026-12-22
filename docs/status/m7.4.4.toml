@@ -64,3 +64,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "m7.4.4c (VNODE-596): Linux epoch-boundary benchmark (6 GB cgroup): idle mark/set/go in 46/49/51 MiB memory.current at 1.3M/2.6M/5.2M accounts vs 807/1,575 MiB heap for in-RAM ActiveStake; SNAP 2.7-2.9 s / 4.7-5.0 s / about 9.7 s, pulser copies 2.3-2.7 / 4.3-5.0 / 7.5-21 s (the 5 s target is met for SNAP at 2.6M only)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_stake_snapshots.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) adversarial fidelity review: a group rebuilt after a restart never reuses a retired, unreaped group's tables; psDRepState's DRepState and (below version 12) Anchor decode as RecD (indefinite arrays rejected, Coders.hs:482); pre-Conway SNAP resolves the pointer stake (resolveShelleyInstantStake); rollback across two epoch boundaries and a fork that re-crosses them"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_stake_snapshot_fidelity.py"
