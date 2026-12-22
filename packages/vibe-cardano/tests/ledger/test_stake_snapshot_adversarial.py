@@ -469,3 +469,56 @@ def test_a_reader_across_a_bulk_build_does_not_leave_the_wal_at_the_builds_size(
             store.flush([], label=f"after-{i}".encode())
         assert wal.stat().st_size <= limit
         assert len(big.ss_active_stake.un_active_stake) == 80_000
+
+
+def test_a_reader_across_the_release_neither_blocks_it_nor_keeps_its_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The boundary's release with a scan open: it must not wait, and it must be redone.
+
+    The ``TRUNCATE`` checkpoint waits for readers through the connection's busy handler
+    (5 s by default) while the store's lock is held; it then checkpoints only part of the
+    WAL, so the page drop that follows misses the pages the later checkpoint writes into
+    the file (1.3 GB at 5.2 M accounts, measured with ``boundary_probe.py walpin``). The
+    release is retried after the next flush once the reader has gone.
+    """
+    import time
+
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
+    from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
+
+    rng = random.Random(8)
+
+    def active(n: int) -> dict[Any, StakeWithDelegation]:
+        return {
+            KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
+                unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(rng.randbytes(28))
+            )
+            for _ in range(n)
+        }
+
+    with StateStore.open(tmp_path) as store:
+        wal = Path(f"{store.path}-wal")
+        small = _materialize_snap_shot(store, active(50), {})
+        rows = small.ss_active_stake.un_active_stake.ordered_rows()
+        first = next(rows)  # a reader's read transaction pins the WAL
+        drops: list[Path] = []
+        monkeypatch.setattr(store_mod, "_drop_cached", drops.append)
+        big_rows = active(20_000)
+        with store.bulk_section():
+            _materialize_snap_shot(store, big_rows, {})
+            t0 = time.perf_counter()
+        released = time.perf_counter() - t0
+        assert released < 1.0, released  # the release did not wait for the reader
+        assert wal.stat().st_size > 0  # the checkpoint was partial
+        n_drops = len(drops)
+        assert [first, *rows][-1] is not None  # the reader ends
+        store.flush([], label=b"after")
+        assert wal.stat().st_size == 0  # the release, retried, truncated the WAL
+        assert len(drops) > n_drops  # and dropped the pages the late checkpoint wrote
+        store.flush([], label=b"again")
+        assert len(drops) == n_drops + 1  # once
