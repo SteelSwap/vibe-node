@@ -89,6 +89,7 @@ __all__ = [
     "decode_null_strict_maybe",
     "decode_rational",
     "decode_rational_with_tag",
+    "decode_rec_d",
     "decode_record_named",
     "decode_record_sum",
     "decode_seq",
@@ -489,6 +490,22 @@ def decode_record_named(
         match_size(f"Record {name}", n, record_size(result))
 
     return decode_list_like(d, name, decoder, check)
+
+
+def decode_rec_d(d: Decoder, n: int, body: Callable[[Decoder], A]) -> A:
+    """``decode (RecD cn <! f1 <! ... <! fn)``: an ``n``-field record, definite length only.
+
+    Haskell: ``decodeCount (RecD cn) n = decodeRecordNamed "RecD" (const n) (pure (n,
+    cn))`` (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/
+    Decoding/Coders.hs:482): the length is checked around a decoder that reads no field,
+    so a definite length must equal ``n`` ("Record RecD") and an indefinite-length array
+    fails with "Excess terms in array" (its first field is not a break). Unlike
+    ``decode_record_named``, which accepts an indefinite array. The fields follow.
+    """
+    decode_list_like(
+        d, "RecD", lambda _: None, lambda _, length: match_size("Record RecD", length, n)
+    )
+    return body(d)
 
 
 def decode_record_sum(

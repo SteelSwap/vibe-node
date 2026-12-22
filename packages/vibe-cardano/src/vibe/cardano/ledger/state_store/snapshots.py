@@ -88,7 +88,7 @@ from typing import TYPE_CHECKING, Any
 from vibe.cardano.binary.decoder import (
     decode_list_like,
     decode_map_into,
-    decode_record_named,
+    decode_rec_d,
     decode_set_into,
     decode_strict_maybe,
     decode_vmap_into,
@@ -1202,7 +1202,7 @@ def _dec_drep_state_into_group(d: VersionedDecoder, store: StateStore, g: Frozen
                 to_i64(deposit.un_compact_coin),
             )
 
-        return decode_record_named(d, "DRepState", lambda _s: 4, body)
+        return decode_rec_d(d, 4, body)  # RecD DRepState (DRep.hs:183-191)
 
     def sink(it: Iterator[tuple[bytes, tuple[Any, ...]]]) -> int:
         _insert(

@@ -35,6 +35,7 @@ from vibe.cardano.binary.decoder import (
     decode_map_by_key,
     decode_null_strict_maybe,
     decode_rational,
+    decode_rec_d,
     decode_record_named,
     decode_record_sum,
     decode_seq,
@@ -355,13 +356,18 @@ def enc_drep(e: Enc, x: DRep) -> None:
 
 
 def dec_anchor(d: D) -> Anchor:
-    """``DecCBOR Anchor``: ``RecD Anchor <! From <! From`` (BaseTypes.hs:1000-1011)."""
+    """``DecCBOR Anchor`` (BaseTypes.hs:1003-1011): from version 12 ``decodeRecordNamed
+    "Anchor" (const 2)``; below it ``RecD Anchor <! From <! From``, which rejects an
+    indefinite-length array (``decode_rec_d``).
+    """
 
     def body(d: D) -> Anchor:
         url = dec_url(d)
         return Anchor(url.text, d.decode_fixed_sized(_HASH32))  # type: ignore[arg-type]
 
-    return decode_record_named(d, "Anchor", lambda _a: 2, body)
+    if d.version >= 12:
+        return decode_record_named(d, "Anchor", lambda _a: 2, body)
+    return decode_rec_d(d, 2, body)
 
 
 def enc_anchor(e: Enc, a: Anchor) -> None:
