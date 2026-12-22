@@ -33,7 +33,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Union
 
-import cbor2pure as cbor2
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Message ID constants -- index 0 of the CBOR array
@@ -166,7 +166,7 @@ def encode_init() -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_INIT])
+    return legacy_cbor.dumps([MSG_INIT])
 
 
 def encode_reply_tx_ids(txids: list[tuple[bytes, int]]) -> bytes:
@@ -191,7 +191,7 @@ def encode_reply_tx_ids(txids: list[tuple[bytes, int]]) -> bytes:
     # workaround or just encode definite -- the Haskell decoder accepts
     # definite-length lists too. Let's match Haskell exactly with
     # indefinite-length encoding.
-    inner = cbor2.CBORTag(
+    inner = legacy_cbor.CBORTag(
         tag=0xFFFF,  # placeholder, we'll do manual encoding
         value=inner_items,
     )
@@ -199,7 +199,7 @@ def encode_reply_tx_ids(txids: list[tuple[bytes, int]]) -> bytes:
     # The Haskell decoder uses decodeListLenIndef which accepts both
     # definite and indefinite length. We'll use definite-length encoding
     # which is fully interoperable.
-    return cbor2.dumps([MSG_REPLY_TX_IDS, inner_items])
+    return legacy_cbor.dumps([MSG_REPLY_TX_IDS, inner_items])
 
 
 def encode_reply_txs(txs: list[bytes]) -> bytes:
@@ -212,7 +212,7 @@ def encode_reply_txs(txs: list[bytes]) -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_REPLY_TXS, txs])
+    return legacy_cbor.dumps([MSG_REPLY_TXS, txs])
 
 
 def encode_done() -> bytes:
@@ -220,7 +220,7 @@ def encode_done() -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_DONE])
+    return legacy_cbor.dumps([MSG_DONE])
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +242,7 @@ def encode_request_tx_ids(blocking: bool, ack_count: int, req_count: int) -> byt
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_REQUEST_TX_IDS, blocking, ack_count, req_count])
+    return legacy_cbor.dumps([MSG_REQUEST_TX_IDS, blocking, ack_count, req_count])
 
 
 def encode_request_txs(txids: list[bytes]) -> bytes:
@@ -255,7 +255,7 @@ def encode_request_txs(txids: list[bytes]) -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_REQUEST_TXS, txids])
+    return legacy_cbor.dumps([MSG_REQUEST_TXS, txids])
 
 
 # ---------------------------------------------------------------------------
@@ -283,7 +283,7 @@ def decode_server_message(cbor_bytes: bytes) -> ServerMessage:
     ValueError
         If the message ID is unknown or the payload structure is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
     if not isinstance(msg, list) or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
@@ -335,7 +335,7 @@ def decode_client_message(cbor_bytes: bytes) -> ClientMessage:
     ValueError
         If the message ID is unknown or the payload structure is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
     if not isinstance(msg, list) or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")

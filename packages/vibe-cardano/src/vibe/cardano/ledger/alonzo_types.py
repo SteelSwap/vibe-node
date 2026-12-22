@@ -394,7 +394,7 @@ def _serialize_cost_models_for_integrity(
     Returns:
         CBOR-encoded cost model data for hashing.
     """
-    import cbor2pure as cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
     # Build a map: language_tag -> [cost_params_sorted_by_key]
     result: dict[int, list[int]] = {}
@@ -403,7 +403,7 @@ def _serialize_cost_models_for_integrity(
             cm = cost_models[lang]
             # Parameters sorted by key name, values in that order
             result[lang.value] = [cm[k] for k in sorted(cm)]
-    return cbor2.dumps(result)
+    return legacy_cbor.dumps(result)
 
 
 def compute_script_integrity_hash(
@@ -432,7 +432,7 @@ def compute_script_integrity_hash(
     Returns:
         32-byte Blake2b-256 hash.
     """
-    import cbor2pure as cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
     # Encode redeemers as a CBOR array of [tag, index, data, [mem, steps]]
     redeemer_entries = []
@@ -441,15 +441,15 @@ def compute_script_integrity_hash(
             [
                 r.tag.value,
                 r.index,
-                cbor2.loads(r.data) if r.data else None,
+                legacy_cbor.loads(r.data) if r.data else None,
                 [r.ex_units.mem, r.ex_units.steps],
             ]
         )
-    redeemers_cbor = cbor2.dumps(redeemer_entries)
+    redeemers_cbor = legacy_cbor.dumps(redeemer_entries)
 
     # Encode datums as a CBOR array
-    datum_values = [cbor2.loads(d) for d in datums]
-    datums_cbor = cbor2.dumps(datum_values)
+    datum_values = [legacy_cbor.loads(d) for d in datums]
+    datums_cbor = legacy_cbor.dumps(datum_values)
 
     # Encode language views (cost models for used languages)
     lang_views_cbor = _serialize_cost_models_for_integrity(cost_models, languages_used)

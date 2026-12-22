@@ -33,7 +33,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Union
 
-import cbor2pure as cbor2
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Message ID constants -- index 0 of the CBOR array
@@ -145,7 +145,7 @@ def encode_submit_tx(era_id: int, tx_bytes: bytes) -> bytes:
     bytes
         CBOR-encoded message ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_SUBMIT_TX, era_id, tx_bytes])
+    return legacy_cbor.dumps([MSG_SUBMIT_TX, era_id, tx_bytes])
 
 
 def encode_accept_tx() -> bytes:
@@ -156,7 +156,7 @@ def encode_accept_tx() -> bytes:
     bytes
         CBOR-encoded message ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_ACCEPT_TX])
+    return legacy_cbor.dumps([MSG_ACCEPT_TX])
 
 
 def encode_reject_tx(reason: bytes) -> bytes:
@@ -175,8 +175,8 @@ def encode_reject_tx(reason: bytes) -> bytes:
     # The reason is embedded as a CBOR-encoded blob inside the outer array.
     # We decode it first so it becomes a nested CBOR value in the array,
     # matching the Haskell wire format where the reason is inline CBOR.
-    reason_value = cbor2.loads(reason)
-    return cbor2.dumps([MSG_REJECT_TX, reason_value])
+    reason_value = legacy_cbor.loads(reason)
+    return legacy_cbor.dumps([MSG_REJECT_TX, reason_value])
 
 
 def encode_done() -> bytes:
@@ -187,7 +187,7 @@ def encode_done() -> bytes:
     bytes
         CBOR-encoded message ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_DONE])
+    return legacy_cbor.dumps([MSG_DONE])
 
 
 # ---------------------------------------------------------------------------
@@ -213,7 +213,7 @@ def decode_message(cbor_bytes: bytes) -> LocalTxSubmissionMessage:
     ValueError
         If the message ID is unknown or the payload structure is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
     if not isinstance(msg, list) or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
@@ -242,7 +242,7 @@ def decode_message(cbor_bytes: bytes) -> LocalTxSubmissionMessage:
         if len(msg) != 2:
             raise ValueError(f"MsgRejectTx: expected 2 elements, got {len(msg)}")
         # Re-encode the reason value back to CBOR bytes for storage.
-        reason = cbor2.dumps(msg[1])
+        reason = legacy_cbor.dumps(msg[1])
         return MsgRejectTx(reason=reason)
 
     elif msg_id == MSG_DONE:

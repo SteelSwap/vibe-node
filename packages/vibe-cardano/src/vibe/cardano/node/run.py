@@ -712,14 +712,13 @@ async def _async_init(config: NodeConfig) -> dict:
                     continue
                 try:
                     # Extract VRF output from block using the existing decoder
-                    import cbor2pure as _cbor2
-
+                    from vibe.cardano.serialization import legacy_cbor
                     from vibe.cardano.serialization.block import (
                         Era,
                         decode_block_header_raw,
                     )
 
-                    outer = _cbor2.loads(block_cbor)
+                    outer = legacy_cbor.loads(block_cbor)
                     era_tag = outer[0]
                     block_data = outer[1].value if hasattr(outer[1], "value") else outer[1]
                     try:
@@ -733,13 +732,13 @@ async def _async_init(config: NodeConfig) -> dict:
                     except NotImplementedError, ValueError, Exception:
                         # Fallback: manual CBOR extraction
                         block_inner = (
-                            _cbor2.loads(block_data)
+                            legacy_cbor.loads(block_data)
                             if isinstance(block_data, bytes)
                             else block_data
                         )
                         header_data = block_inner[0]
                         if isinstance(header_data, bytes):
-                            header_data = _cbor2.loads(header_data)
+                            header_data = legacy_cbor.loads(header_data)
                         header_body = (
                             header_data[0]
                             if isinstance(header_data, (list, tuple))
@@ -892,10 +891,7 @@ def _preimport_modules() -> None:
         import vibe.core.protocols.runner  # noqa: F401
     except ImportError:
         pass
-    try:
-        import cbor2pure  # noqa: F401
-    except ImportError:
-        pass
+    import vibe.cardano.serialization.legacy_cbor  # noqa: F401
     import vibe.core.stm  # noqa: F401
 
 

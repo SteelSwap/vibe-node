@@ -113,7 +113,7 @@ def main() -> None:
         vrf_vkey = os.environ.get("VIBE_VRF_VKEY")
         kes_key = os.environ.get("VIBE_KES_KEY")
         opcert_path = os.environ.get("VIBE_OPCERT")
-        import cbor2pure as _cbor2
+        from vibe.cardano.serialization import legacy_cbor
 
         kes_sk_bytes = b""
         if kes_key:
@@ -121,7 +121,9 @@ def main() -> None:
             # KES skey is CBOR-wrapped: the cborHex after stripping prefix gives
             # another CBOR layer containing the raw bytes
             try:
-                kes_sk_bytes = _cbor2.loads(bytes.fromhex(json.load(open(kes_key))["cborHex"]))
+                kes_sk_bytes = legacy_cbor.loads(
+                    bytes.fromhex(json.load(open(kes_key))["cborHex"])
+                )
                 if not isinstance(kes_sk_bytes, bytes):
                     kes_sk_bytes = raw
             except Exception:

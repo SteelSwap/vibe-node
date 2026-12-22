@@ -69,13 +69,14 @@ STK_LEN = 29 + 8
 
 def synthesise(db_arg: str | None, path: Path, n_accounts: int) -> dict:
     """Write the sorted account and instant-stake records; return the shape summary."""
-    import cbor2pure
     from _mempack import read_tx_out
     from _preview_db import db_path, iter_tables, latest_snapshot
 
+    from vibe.cardano.serialization import legacy_cbor
+
     db = db_path(db_arg)
     snap = latest_snapshot(db)
-    state = cbor2pure.loads((snap / "state").read_bytes())
+    state = legacy_cbor.loads((snap / "state").read_bytes())
     dstate = state[1][0][-1][1][1][1][3][1][0][2]
     shapes = []
     for _cred, v in dstate[0][0].items():

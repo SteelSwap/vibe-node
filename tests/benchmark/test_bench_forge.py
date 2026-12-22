@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import hashlib
 
-import cbor2pure as cbor2
 import pytest
 
 from vibe.cardano.crypto.kes import (
@@ -26,6 +25,7 @@ from vibe.cardano.crypto.kes import (
 from vibe.cardano.crypto.ocert import OperationalCert
 from vibe.cardano.forge.block import forge_block
 from vibe.cardano.forge.leader import LeaderProof
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -99,7 +99,7 @@ def sample_txs() -> list[bytes]:
             2: 200_000,  # fee
         }
         tx = [tx_body, {}, True, None]  # [body, witnesses, is_valid, aux]
-        txs.append(cbor2.dumps(tx))
+        txs.append(legacy_cbor.dumps(tx))
     return txs
 
 
@@ -113,7 +113,7 @@ class TestForgeComponents:
 
     def test_body_hash(self, benchmark) -> None:
         """Blake2b-256 of block body CBOR (~4KB)."""
-        body = cbor2.dumps([[], [], None, []])
+        body = legacy_cbor.dumps([[], [], None, []])
         benchmark.pedantic(
             hashlib.blake2b,
             args=(body,),
@@ -135,7 +135,7 @@ class TestForgeComponents:
             [ocert.kes_vk, ocert.cert_count, ocert.kes_period_start, ocert.cold_sig],
             [10, 0],  # protocol_version
         ]
-        benchmark.pedantic(cbor2.dumps, args=(header_body,), rounds=100)
+        benchmark.pedantic(legacy_cbor.dumps, args=(header_body,), rounds=100)
 
     def test_kes_sign_header(self, benchmark, kes_key) -> None:
         """KES sign the header body (the hot path in forge)."""
@@ -152,7 +152,7 @@ class TestForgeComponents:
         body_parts = [sample_txs, [], None, []]
         full_block = [header] + body_parts
 
-        benchmark.pedantic(cbor2.dumps, args=(full_block,), rounds=100)
+        benchmark.pedantic(legacy_cbor.dumps, args=(full_block,), rounds=100)
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +244,7 @@ class TestForgeEndToEnd:
                 1: [{0: _random_bytes(32, seed=2000 + i), 1: 2_000_000}],
                 2: 200_000,
             }
-            txs.append(cbor2.dumps([tx_body, {}, True, None]))
+            txs.append(legacy_cbor.dumps([tx_body, {}, True, None]))
 
         result = benchmark.pedantic(
             forge_block,

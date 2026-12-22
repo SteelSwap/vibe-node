@@ -683,8 +683,6 @@ async def run_block_fetch_pipelined(
     """
     import io as _io
 
-    import cbor2pure as _cbor2
-
     from vibe.cardano.network.blockfetch.codec import (
         MSG_BATCH_DONE,
         MSG_BLOCK,
@@ -693,6 +691,7 @@ async def run_block_fetch_pipelined(
         encode_client_done,
         encode_request_range,
     )
+    from vibe.cardano.serialization import legacy_cbor
 
     _external_queue = block_queue is not None
     if block_queue is None:
@@ -759,8 +758,7 @@ async def run_block_fetch_pipelined(
             while len(buf) > 0:
                 try:
                     stream = _io.BytesIO(bytes(buf))
-                    dec = _cbor2.CBORDecoder(stream)
-                    msg = dec.decode()
+                    msg = legacy_cbor.load(stream)
                     consumed = stream.tell()
                 except Exception:
                     # Incomplete CBOR — need more data
@@ -805,10 +803,10 @@ async def run_block_fetch_pipelined(
                             _s = _io.BytesIO(msg_bytes)
                             _hdr = msg_bytes[0] & 0x1F
                             _s.seek(1 if _hdr < 24 else 2)
-                            _cbor2.CBORDecoder(_s).decode()  # skip msg_id
+                            legacy_cbor.load(_s)  # skip msg_id
                             block_cbor = msg_bytes[_s.tell() : consumed]
                         except Exception:
-                            block_cbor = _cbor2.dumps(block_data)
+                            block_cbor = legacy_cbor.dumps(block_data)
                     await block_queue.put(block_cbor)
                 elif msg_id == MSG_START_BATCH:
                     pass  # Expected — batch is starting

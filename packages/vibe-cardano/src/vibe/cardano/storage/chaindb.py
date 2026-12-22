@@ -336,9 +336,9 @@ class ChainDB:
                 # Byron blocks — fall back to inline extraction
                 import hashlib
 
-                import cbor2pure as cbor2
+                from vibe.cardano.serialization import legacy_cbor
 
-                decoded = cbor2.loads(cbor_bytes)
+                decoded = legacy_cbor.loads(cbor_bytes)
                 if hasattr(decoded, "tag"):
                     block_body = decoded.value
                 elif isinstance(decoded, list) and len(decoded) >= 2:
@@ -352,7 +352,7 @@ class ChainDB:
                 prev_hash = hdr_body[2] if isinstance(hdr_body, list) else b"\x00" * 32
                 if not isinstance(prev_hash, bytes):
                     prev_hash = b"\x00" * 32
-                hdr_cbor = cbor2.dumps(hdr_arr)
+                hdr_cbor = legacy_cbor.dumps(hdr_arr)
                 block_hash = hashlib.blake2b(hdr_cbor, digest_size=32).digest()
                 return BlockInfo(
                     block_hash=block_hash,
@@ -1380,9 +1380,9 @@ class ChainDB:
         Haskell ref: getBlockHeader extracts the header from a SerializedBlock.
         """
         try:
-            import cbor2pure as cbor2
+            from vibe.cardano.serialization import legacy_cbor
 
-            decoded = cbor2.loads(block_cbor)
+            decoded = legacy_cbor.loads(block_cbor)
             if hasattr(decoded, "tag"):
                 era_tag = decoded.tag
                 block_body = decoded.value
@@ -1393,10 +1393,10 @@ class ChainDB:
                 era_tag = 0
                 block_body = decoded
             hdr_arr = block_body[0] if isinstance(block_body, list) else block_body
-            hdr_cbor = cbor2.dumps(hdr_arr)
+            hdr_cbor = legacy_cbor.dumps(hdr_arr)
             return [
                 max(0, era_tag - 1) if era_tag >= 2 else 0,
-                cbor2.CBORTag(24, hdr_cbor),
+                legacy_cbor.CBORTag(24, hdr_cbor),
             ]
         except Exception:
             return None

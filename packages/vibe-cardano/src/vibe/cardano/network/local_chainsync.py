@@ -37,8 +37,6 @@ from __future__ import annotations
 import dataclasses
 from typing import Union
 
-import cbor2pure as cbor2
-
 from vibe.cardano.network.chainsync import (
     CHAIN_SYNC_N2C_ID,
     # Message ID constants — same for N2N and N2C
@@ -69,6 +67,7 @@ from vibe.cardano.network.chainsync import (
     encode_request_next,
     encode_roll_backward,
 )
+from vibe.cardano.serialization import legacy_cbor
 
 __all__ = [
     "N2CMsgRollForward",
@@ -152,7 +151,7 @@ def encode_n2c_roll_forward(block: bytes, tip: Tip) -> bytes:
     Wire format is identical to N2N — the difference is semantic:
     the second element is a full block rather than a header.
     """
-    return cbor2.dumps([MSG_ROLL_FORWARD, block, _encode_tip(tip)])
+    return legacy_cbor.dumps([MSG_ROLL_FORWARD, block, _encode_tip(tip)])
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +182,7 @@ def decode_n2c_server_message(cbor_bytes: bytes) -> N2CServerMessage:
     ValueError
         If the message ID is unknown or the payload structure is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
     if not isinstance(msg, list) or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")

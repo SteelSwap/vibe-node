@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Union
 
-import cbor2pure as cbor2
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -225,7 +225,7 @@ def encode_share_request(amount: int) -> bytes:
     """
     if not (AMOUNT_MIN <= amount <= AMOUNT_MAX):
         raise ValueError(f"Amount must be word8 (0..255), got: {amount}")
-    return cbor2.dumps([_MSG_SHARE_REQUEST, amount])
+    return legacy_cbor.dumps([_MSG_SHARE_REQUEST, amount])
 
 
 def encode_share_peers(peers: Sequence[PeerAddress]) -> bytes:
@@ -237,7 +237,7 @@ def encode_share_peers(peers: Sequence[PeerAddress]) -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_SHARE_PEERS, [encode_peer_address(p) for p in peers]])
+    return legacy_cbor.dumps([_MSG_SHARE_PEERS, [encode_peer_address(p) for p in peers]])
 
 
 def encode_done() -> bytes:
@@ -246,7 +246,7 @@ def encode_done() -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_DONE])
+    return legacy_cbor.dumps([_MSG_DONE])
 
 
 # ---------------------------------------------------------------------------
@@ -269,7 +269,7 @@ def decode_message(cbor_bytes: bytes) -> PeerSharingMessage:
     Raises:
         ValueError: If the message ID is unknown or the payload is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
     # Normalize indefinite-length CBOR sequences to plain list.
     if not isinstance(msg, list):

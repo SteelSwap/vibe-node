@@ -383,9 +383,9 @@ async def run_handshake_server(
         raise HandshakeTimeoutError(f"Handshake server timed out after {timeout}s") from None
 
     # Decode the proposal
-    import cbor2pure as cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
-    proposal = cbor2.loads(propose_bytes)
+    proposal = legacy_cbor.loads(propose_bytes)
     # proposal = [0, {version: version_data, ...}]
     if not isinstance(proposal, list) or len(proposal) < 2 or proposal[0] != 0:
         raise HandshakeError(f"Invalid MsgProposeVersions: {proposal!r}")
@@ -474,7 +474,7 @@ async def run_handshake_server_n2c(
         HandshakeTimeoutError: If the handshake exceeds the timeout.
         HandshakeError: For unexpected protocol errors.
     """
-    import cbor2pure as cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
     # Build our N2C version table
     server_versions = build_n2c_version_table(network_magic)
@@ -487,7 +487,7 @@ async def run_handshake_server_n2c(
         raise HandshakeTimeoutError(f"N2C handshake server timed out after {timeout}s") from None
 
     # Decode the proposal
-    proposal = cbor2.loads(propose_bytes)
+    proposal = legacy_cbor.loads(propose_bytes)
     # proposal = [0, {version: version_data, ...}]
     if not isinstance(proposal, list) or len(proposal) < 2 or proposal[0] != 0:
         raise HandshakeError(f"Invalid MsgProposeVersions (N2C): {proposal!r}")

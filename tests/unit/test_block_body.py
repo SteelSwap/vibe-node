@@ -174,42 +174,42 @@ def _make_block_cbor(
 class TestRawTagDecoding:
     """Verify raw_tags=True correctly extracts CBOR era tags.
 
-    Uses cbor2pure (our fork with raw_tags support), not cbor2.
+    Uses legacy_cbor, which keeps cbor2pure's raw_tags on the cbor2 6.x fork.
     """
 
     def test_tag_0_raw(self):
-        import cbor2pure
+        from vibe.cardano.serialization import legacy_cbor
 
         payload = [1, 2, 3]
-        tagged = cbor2pure.dumps(cbor2pure.CBORTag(0, payload))
-        decoded = cbor2pure.loads(tagged, raw_tags=True)
+        tagged = legacy_cbor.dumps(legacy_cbor.CBORTag(0, payload))
+        decoded = legacy_cbor.loads(tagged, raw_tags=True)
         assert decoded.tag == 0
         assert decoded.value == payload
 
     def test_tag_7_raw(self):
-        import cbor2pure
+        from vibe.cardano.serialization import legacy_cbor
 
         payload = "hello"
-        tagged = cbor2pure.dumps(cbor2pure.CBORTag(7, payload))
-        decoded = cbor2pure.loads(tagged, raw_tags=True)
+        tagged = legacy_cbor.dumps(legacy_cbor.CBORTag(7, payload))
+        decoded = legacy_cbor.loads(tagged, raw_tags=True)
         assert decoded.tag == 7
         assert decoded.value == payload
 
     def test_tag_30_raw(self):
-        import cbor2pure
+        from vibe.cardano.serialization import legacy_cbor
 
         payload = 42
-        tagged = cbor2pure.dumps(cbor2pure.CBORTag(30, payload))
-        decoded = cbor2pure.loads(tagged, raw_tags=True)
+        tagged = legacy_cbor.dumps(legacy_cbor.CBORTag(30, payload))
+        decoded = legacy_cbor.loads(tagged, raw_tags=True)
         assert decoded.tag == 30
         assert decoded.value == payload
 
     def test_non_tag_returns_plain_value(self):
         """Non-tagged data returns plain value, not CBORTag."""
-        import cbor2pure
+        from vibe.cardano.serialization import legacy_cbor
 
-        decoded = cbor2pure.loads(b"\x01", raw_tags=True)
-        assert not isinstance(decoded, cbor2pure.CBORTag)
+        decoded = legacy_cbor.loads(b"\x01", raw_tags=True)
+        assert not isinstance(decoded, legacy_cbor.CBORTag)
         assert decoded == 1
 
 

@@ -1017,7 +1017,7 @@ def _validate_metadata_hash(
     """
     import hashlib as _hashlib
 
-    import cbor2pure as _cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
     errors: list[str] = []
 
@@ -1036,7 +1036,7 @@ def _validate_metadata_hash(
         )
     elif body_hash is not None and aux_data is not None:
         # Both present — verify the hash matches
-        aux_cbor = _cbor2.dumps(aux_data)
+        aux_cbor = legacy_cbor.dumps(aux_data)
         computed = _hashlib.blake2b(aux_cbor, digest_size=32).digest()
         body_hash_bytes = bytes(body_hash) if not isinstance(body_hash, bytes) else body_hash
         if computed != body_hash_bytes:

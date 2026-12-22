@@ -36,7 +36,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Union
 
-import cbor2pure as cbor2
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Message ID constants -- index 0 of the CBOR array
@@ -258,27 +258,27 @@ LocalTxMonitorMessage = Union[
 
 def encode_acquire() -> bytes:
     """Encode MsgAcquire: ``[0]``."""
-    return cbor2.dumps([MSG_ACQUIRE])
+    return legacy_cbor.dumps([MSG_ACQUIRE])
 
 
 def encode_acquired(slot: int) -> bytes:
     """Encode MsgAcquired: ``[1, slot]``."""
-    return cbor2.dumps([MSG_ACQUIRED, slot])
+    return legacy_cbor.dumps([MSG_ACQUIRED, slot])
 
 
 def encode_await_acquire() -> bytes:
     """Encode MsgAwaitAcquire: ``[2]``."""
-    return cbor2.dumps([MSG_AWAIT_ACQUIRE])
+    return legacy_cbor.dumps([MSG_AWAIT_ACQUIRE])
 
 
 def encode_release() -> bytes:
     """Encode MsgRelease: ``[3]``."""
-    return cbor2.dumps([MSG_RELEASE])
+    return legacy_cbor.dumps([MSG_RELEASE])
 
 
 def encode_next_tx() -> bytes:
     """Encode MsgNextTx: ``[4]``."""
-    return cbor2.dumps([MSG_NEXT_TX])
+    return legacy_cbor.dumps([MSG_NEXT_TX])
 
 
 def encode_reply_next_tx(tx: tuple[int, bytes] | None) -> bytes:
@@ -293,34 +293,34 @@ def encode_reply_next_tx(tx: tuple[int, bytes] | None) -> bytes:
         The transaction (era_id, tx_bytes) or None.
     """
     if tx is None:
-        return cbor2.dumps([MSG_REPLY_NEXT_TX, []])
+        return legacy_cbor.dumps([MSG_REPLY_NEXT_TX, []])
     era_id, tx_bytes = tx
-    return cbor2.dumps([MSG_REPLY_NEXT_TX, [era_id, tx_bytes]])
+    return legacy_cbor.dumps([MSG_REPLY_NEXT_TX, [era_id, tx_bytes]])
 
 
 def encode_has_tx(tx_id: bytes) -> bytes:
     """Encode MsgHasTx: ``[6, tx_id]``."""
-    return cbor2.dumps([MSG_HAS_TX, tx_id])
+    return legacy_cbor.dumps([MSG_HAS_TX, tx_id])
 
 
 def encode_reply_has_tx(has_tx: bool) -> bytes:
     """Encode MsgReplyHasTx: ``[7, bool]``."""
-    return cbor2.dumps([MSG_REPLY_HAS_TX, has_tx])
+    return legacy_cbor.dumps([MSG_REPLY_HAS_TX, has_tx])
 
 
 def encode_get_sizes() -> bytes:
     """Encode MsgGetSizes: ``[8]``."""
-    return cbor2.dumps([MSG_GET_SIZES])
+    return legacy_cbor.dumps([MSG_GET_SIZES])
 
 
 def encode_reply_get_sizes(num_txs: int, total_size: int, num_bytes: int) -> bytes:
     """Encode MsgReplyGetSizes: ``[9, num_txs, total_size, num_bytes]``."""
-    return cbor2.dumps([MSG_REPLY_GET_SIZES, num_txs, total_size, num_bytes])
+    return legacy_cbor.dumps([MSG_REPLY_GET_SIZES, num_txs, total_size, num_bytes])
 
 
 def encode_done() -> bytes:
     """Encode MsgDone: ``[10]``."""
-    return cbor2.dumps([MSG_DONE])
+    return legacy_cbor.dumps([MSG_DONE])
 
 
 # ---------------------------------------------------------------------------
@@ -346,7 +346,7 @@ def decode_message(cbor_bytes: bytes) -> LocalTxMonitorMessage:
     ValueError
         If the message ID is unknown or the payload structure is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
     if not isinstance(msg, list) or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")

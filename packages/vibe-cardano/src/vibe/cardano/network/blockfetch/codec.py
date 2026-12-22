@@ -27,13 +27,12 @@ from __future__ import annotations
 import dataclasses
 from typing import Union
 
-import cbor2pure as cbor2
-
 from vibe.cardano.network.chainsync import (
     PointOrOrigin,
     _decode_point,
     _encode_point,
 )
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Message ID constants -- index 0 of the CBOR array
@@ -132,7 +131,9 @@ def encode_request_range(point_from: PointOrOrigin, point_to: PointOrOrigin) -> 
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_REQUEST_RANGE, _encode_point(point_from), _encode_point(point_to)])
+    return legacy_cbor.dumps(
+        [MSG_REQUEST_RANGE, _encode_point(point_from), _encode_point(point_to)]
+    )
 
 
 def encode_client_done() -> bytes:
@@ -140,7 +141,7 @@ def encode_client_done() -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return cbor2.dumps([MSG_CLIENT_DONE])
+    return legacy_cbor.dumps([MSG_CLIENT_DONE])
 
 
 # ---------------------------------------------------------------------------
@@ -150,12 +151,12 @@ def encode_client_done() -> bytes:
 
 def encode_start_batch() -> bytes:
     """Encode MsgStartBatch: ``[2]``."""
-    return cbor2.dumps([MSG_START_BATCH])
+    return legacy_cbor.dumps([MSG_START_BATCH])
 
 
 def encode_no_blocks() -> bytes:
     """Encode MsgNoBlocks: ``[3]``."""
-    return cbor2.dumps([MSG_NO_BLOCKS])
+    return legacy_cbor.dumps([MSG_NO_BLOCKS])
 
 
 def encode_block(block_cbor: bytes) -> bytes:
@@ -183,7 +184,7 @@ def encode_block(block_cbor: bytes) -> bytes:
 
 def encode_batch_done() -> bytes:
     """Encode MsgBatchDone: ``[5]``."""
-    return cbor2.dumps([MSG_BATCH_DONE])
+    return legacy_cbor.dumps([MSG_BATCH_DONE])
 
 
 # ---------------------------------------------------------------------------
@@ -209,7 +210,7 @@ def decode_server_message(cbor_bytes: bytes) -> ServerMessage:
     ValueError
         If the message ID is unknown or the payload structure is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
     if not isinstance(msg, list) or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
@@ -244,7 +245,7 @@ def decode_server_message(cbor_bytes: bytes) -> ServerMessage:
             block_cbor = bytes(block_data)
         else:
             # Block body was decoded into a Python object (e.g. CBORTag).
-            # Instead of re-encoding with cbor2.dumps (which mangles
+            # Instead of re-encoding with legacy_cbor.dumps (which mangles
             # indefinite-length CBOR and breaks hash computation), slice
             # the original wire bytes to preserve the exact encoding.
             # Haskell ref: BlockFetchSerialised — raw bytes, no re-encode.
@@ -259,14 +260,13 @@ def decode_server_message(cbor_bytes: bytes) -> ServerMessage:
                 fp.seek(2)
             else:
                 # Indefinite or large — fall back to re-encode
-                block_cbor = cbor2.dumps(block_data)
+                block_cbor = legacy_cbor.dumps(block_data)
                 return MsgBlock(block_cbor=block_cbor)
             # Skip element [0] (msg_id) by decoding it
-            dec = cbor2.CBORDecoder(fp)
-            dec.decode()
+            legacy_cbor.load(fp)
             block_start = fp.tell()
             # Skip element [1] (block body) to find its extent
-            dec.decode()
+            legacy_cbor.load(fp)
             block_end = fp.tell()
             block_cbor = cbor_bytes[block_start:block_end]
         return MsgBlock(block_cbor=block_cbor)
@@ -298,7 +298,7 @@ def decode_client_message(cbor_bytes: bytes) -> ClientMessage:
     ValueError
         If the message ID is unknown or the payload structure is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
     if not isinstance(msg, list) or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
