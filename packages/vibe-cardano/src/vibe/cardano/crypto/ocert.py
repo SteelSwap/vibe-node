@@ -17,10 +17,15 @@ Spec references:
     * Shelley delegation design spec, Section "Operational Key Certificates"
 
 Haskell references:
-    * ``OCert`` in ``Cardano.Protocol.TPraos.OCert``
+    * ``OCert``, ``OCertSignable`` in ``Cardano.Protocol.TPraos.OCert``
+      (vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/TPraos/OCert.hs)
     * ``ocertTransition`` in ``Cardano.Ledger.Shelley.Rules.OCert``
     * Predicate failures: KESBeforeStart, KESAfterEnd, CounterTooSmall,
       InvalidSignature, InvalideKesSignature, NoCounterForKeyHash
+
+The cold-key signature is verified by ``vibe.cardano.crypto.dsign`` (the pinned
+libsodium), as Haskell's ``verifySignedDSIGN`` does. ``maxKESEvo`` and
+``slotsPerKESPeriod`` are genesis parameters: callers always pass them.
 """
 
 from __future__ import annotations
@@ -29,25 +34,17 @@ import struct
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
+from .dsign import (
+    ED25519_SIG_SIZE,
+    ED25519_VER_KEY_SIZE,
+    SigDSIGN,
+    VerKeyDSIGN,
+    ed25519_verify,
+)
 from .kes import (
     CARDANO_KES_DEPTH,
     kes_verify_block_signature,
 )
-
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
-MAX_KES_EVOLUTIONS = 62
-"""MaxKESEvo protocol parameter on Cardano mainnet.
-Operational certificates are valid for this many KES periods."""
-
-SLOTS_PER_KES_PERIOD = 129600
-"""SlotsPerKESPeriod on Cardano mainnet (= 36 hours = 1.5 days).
-129600 slots * 1 second/slot = 36 hours."""
-
 
 # ---------------------------------------------------------------------------
 # OCert Data Structure
@@ -128,47 +125,20 @@ class OCertError:
 
 
 def ocert_signed_payload(kes_vk: bytes, cert_count: int, kes_period_start: int) -> bytes:
-    """Construct the payload that the cold key signs in an OCert.
+    """The bytes the cold key signs in an OCert: ``vk_hot || word64BE n || word64BE c_0``.
 
-    The cold key signature ``tau`` covers:
-        ``serialize(vk_hot || n || c_0)``
-
-    In the Haskell implementation, the OCert signing payload is the
-    CBOR encoding of ``(kes_vk, cert_count, kes_period_start)``.
-    Specifically, it is the concatenation of:
-        * kes_vk (32 bytes, raw)
-        * cert_count (8 bytes, big-endian uint64)
-        * kes_period_start (8 bytes, big-endian uint64)
-
-    Haskell ref: ``ocertSigPayload`` — the signed data is the CBOR
-    serialization of the OCert fields (without the signature itself).
-    Actually in practice, Cardano serializes this as raw bytes:
-    ``vk_hot <> serialize n <> serialize c_0`` where serialize uses
-    big-endian 8-byte encoding for the integers.
-
-    NOTE: The exact serialization must match what the Haskell node uses.
-    The Haskell node CBOR-encodes the OCert body as a 3-element CBOR
-    array. We provide both raw and CBOR variants; the CBOR variant
-    matches the on-chain format.
+    Haskell ref: ``SignableRepresentation (OCertSignable c)``
+        (Cardano.Protocol.TPraos.OCert, OCert.hs:141-150): ``rawEncodeFixedSized vk``
+        followed by ``word64BE counter`` and ``word64BE period``. Raw bytes, not CBOR.
 
     Args:
         kes_vk: 32-byte KES verification key.
-        cert_count: Certificate counter.
-        kes_period_start: KES period start.
+        cert_count: Certificate counter ``n`` (Word64).
+        kes_period_start: KES period start ``c_0`` (Word64).
 
     Returns:
-        The bytes that the cold key signs.
+        The 48 bytes that the cold key signs.
     """
-    # The Haskell node uses CBOR encoding for the OCert signing payload.
-    # Specifically: encode as CBOR array [kes_vk_bytes, cert_count, kes_period]
-    # Using cbor2 would add a dependency — we hand-encode the simple CBOR.
-    #
-    # Actually, looking at the Haskell source more carefully:
-    # The signed payload is the raw concatenation of:
-    #   kes_vk (32 bytes) || cert_count (8 bytes BE) || kes_period (8 bytes BE)
-    #
-    # This matches how cardano-crypto-class serializes the OCert body for
-    # signing purposes (rawSerialiseSignedDSIGN).
     return kes_vk + struct.pack(">QQ", cert_count, kes_period_start)
 
 
@@ -188,6 +158,11 @@ def verify_ocert_cold_sig(
     Spec ref: Shelley formal spec, OCERT rule, predicate:
         ``V_{vk_cold}{serialised{(vk_hot, n, c_0)}}_{tau}``
 
+    Haskell ref: ``DSIGN.verifySignedDSIGN () vkcold (ocertToSignable oc) tau`` in
+        ``Ouroboros.Consensus.Protocol.Praos.doValidateKESSignature`` (Praos.hs:626-645), i.e. libsodium's
+        ``crypto_sign_ed25519_verify_detached``. A key or signature of the wrong size
+        cannot be decoded in Haskell; here it is ``False``.
+
     Args:
         cold_vk: 32-byte Ed25519 cold verification key.
         ocert: The operational certificate.
@@ -195,13 +170,10 @@ def verify_ocert_cold_sig(
     Returns:
         True if the cold signature is valid.
     """
-    payload = ocert_signed_payload(ocert.kes_vk, ocert.cert_count, ocert.kes_period_start)
-    try:
-        vk = Ed25519PublicKey.from_public_bytes(cold_vk)
-        vk.verify(ocert.cold_sig, payload)
-        return True
-    except Exception:
+    if len(cold_vk) != ED25519_VER_KEY_SIZE or len(ocert.cold_sig) != ED25519_SIG_SIZE:
         return False
+    payload = ocert_signed_payload(ocert.kes_vk, ocert.cert_count, ocert.kes_period_start)
+    return ed25519_verify(VerKeyDSIGN(cold_vk), payload, SigDSIGN(ocert.cold_sig))
 
 
 # ---------------------------------------------------------------------------
@@ -217,7 +189,7 @@ def validate_ocert(
     header_body_cbor: bytes,
     kes_sig: bytes,
     *,
-    max_kes_evo: int = MAX_KES_EVOLUTIONS,
+    max_kes_evo: int,
     kes_depth: int = CARDANO_KES_DEPTH,
 ) -> list[OCertError]:
     """Validate the full OCERT transition rule.
@@ -239,7 +211,7 @@ def validate_ocert(
             or None if the pool has no entry (NoCounterForKeyHash).
         header_body_cbor: Serialized block header body (signed by KES).
         kes_sig: The KES signature from the block header.
-        max_kes_evo: MaxKESEvo protocol parameter.
+        max_kes_evo: ``maxKESEvolutions`` from the Shelley genesis (no default).
         kes_depth: KES tree depth.
 
     Returns:
@@ -320,7 +292,7 @@ def validate_ocert(
 # ---------------------------------------------------------------------------
 
 
-def slot_to_kes_period(slot: int, *, slots_per_kes_period: int = SLOTS_PER_KES_PERIOD) -> int:
+def slot_to_kes_period(slot: int, *, slots_per_kes_period: int) -> int:
     """Convert a slot number to a KES period.
 
     ``kesPeriod(s) = s / SlotsPerKESPeriod`` (integer division)
@@ -330,7 +302,7 @@ def slot_to_kes_period(slot: int, *, slots_per_kes_period: int = SLOTS_PER_KES_P
 
     Args:
         slot: Slot number.
-        slots_per_kes_period: SlotsPerKESPeriod protocol constant.
+        slots_per_kes_period: ``slotsPerKESPeriod`` from the Shelley genesis (no default).
 
     Returns:
         KES period number.

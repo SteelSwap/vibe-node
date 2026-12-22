@@ -59,7 +59,7 @@
   <rect x="235" y="212" width="200" height="55" rx="10" fill="url(#sfStep3)" filter="url(#sfShadow)"/>
   <text x="295" y="237" text-anchor="middle" fill="white" font-size="20" font-weight="800">3</text>
   <text x="365" y="234" text-anchor="middle" fill="white" font-size="12" font-weight="700">Test vs Haskell</text>
-  <text x="365" y="252" text-anchor="middle" fill="#ffd0c0" font-size="9">Ogmios + cardano-node</text>
+  <text x="365" y="252" text-anchor="middle" fill="#ffd0c0" font-size="9">cardano-node 11.2.4 + tools</text>
 
   <!-- Diamond -->
   <polygon points="335,278 378,303 335,328 292,303" fill="#25262b" stroke="#373a40" stroke-width="1.5"/>
@@ -95,7 +95,7 @@
 
   <rect x="20" y="222" width="190" height="60" rx="8" fill="#25262b" stroke="#373a40" stroke-width="1"/>
   <text x="115" y="244" text-anchor="middle" fill="url(#sfSSGrad)" font-size="10" font-weight="700">Docker Stack</text>
-  <text x="115" y="260" text-anchor="middle" fill="#909296" font-size="8">cardano-node + Ogmios</text>
+  <text x="115" y="260" text-anchor="middle" fill="#909296" font-size="8">cardano-node 11.2.4 + oracle tools</text>
   <text x="115" y="272" text-anchor="middle" fill="#909296" font-size="8">Live conformance testing</text>
 
   <path d="M 213 245 L 232 242" stroke="#373a40" stroke-width="1" stroke-dasharray="4,2"/>

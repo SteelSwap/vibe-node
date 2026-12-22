@@ -5,30 +5,47 @@ description = "Cardano-specific node implementation"
 requires-python = ">=3.14"
 dependencies = [
     "cbor2pure>=5.8.0",
-    "cryptography>=44.0.0",
     "httpx>=0.28.1",
     "pyarrow>=19.0.0",
     "pycardano>=0.19.2",
+    # Ed25519 (DSIGN, KES leaves) goes through PyNaCl's bundled libsodium. Pinned
+    # exactly: tests/crypto/test_ed25519_differential.py checks this version's
+    # verdicts against the libsodium cardano-node 11.2.4 pins; bump only with it.
+    "pynacl==1.6.2",
     "rich>=14.3.3",
     "uplc>=1.3.2",
     "vibe-core",
 ]
 
+# The _sodium extension (the Praos VRF from vendor/libsodium-iog, the libsodium
+# cardano-node 11.2.4 pins) is compiled by CMake through scikit-build-core, so
+# `uv sync` builds it whenever it builds this package. Without the libsodium
+# submodule, CMakeLists.txt skips _sodium (fine for the docs workflow) and VRF
+# calls raise ImportError; `uv sync` does not show the CMake warning.
+# scripts/build-sodium.sh rebuilds only when _sodium fails to import (or with
+# FORCE=1), and fails if it still does not import afterwards.
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
+build-backend = "scikit_build_core.build"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/vibe"]
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.18"
+cmake.build-type = "Release"
+build-dir = "build/{wheel_tag}"
+wheel.packages = ["src/vibe"]
+editable.mode = "redirect"
+
+[tool.uv]
+# Rebuild the editable install when the native sources change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "src/vibe/cardano/crypto/_sodium.cpp" },
+]
 
 [dependency-groups]
 dev = [
     "pytest-benchmark>=5.2.3",
 ]
 
-# ---------------------------------------------------------------------------
-# Native VRF extension (built separately via scripts/build-vrf.sh or CI)
-# ---------------------------------------------------------------------------
-# The _vrf_native pybind11 extension wraps the IOG libsodium fork for
-# ECVRF-ED25519-SHA512-Elligator2. Built via CMake in CI (see tests.yml)
-# or locally via ./scripts/build-vrf.sh. Not part of the wheel build.

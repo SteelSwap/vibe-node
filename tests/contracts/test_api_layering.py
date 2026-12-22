@@ -154,6 +154,7 @@ CONTRACTS: list[Planned] = [
         "ledger/eras/shelley/api/forecast.py",
         "ledger/api/state_query.py",
     ),
+    *_p("m7.4.2-conway-pparams", "ledger/core/plutus/ex_units.py"),
     *_p(
         "m7.5.0-contracts-oracle-sidecar",
         "plutus/core/data.py",

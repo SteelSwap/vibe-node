@@ -1,0 +1,48 @@
+{
+  "chain": {
+    "chain_slots": 1500,
+    "snapshot": "1358_db-analyser",
+    "tip_hash": "d80364054328084bc7216280c2e51d2bb74e59d9dc940afeba2d5723e1498d29",
+    "tip_slot": 1358
+  },
+  "comparison": {
+    "disagreements": 0,
+    "outcomes": {
+      "MsgAcceptTx": 1,
+      "MsgRejectTx": 2,
+      "connection_closed": 9
+    },
+    "steps": 12
+  },
+  "devnet": {
+    "commit": "a09d991e986525c8bc697ae5a92bbd70e2d01e31",
+    "script": "infra/ledger-oracle/scripts/n2c_submit_devnet.sh",
+    "toolbox_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+  },
+  "node_tip": {
+    "after": {
+      "block": 64,
+      "epoch": 2,
+      "era": "Conway",
+      "hash": "d80364054328084bc7216280c2e51d2bb74e59d9dc940afeba2d5723e1498d29",
+      "slot": 1358,
+      "slotInEpoch": 358,
+      "slotsToEpochEnd": 142,
+      "syncProgress": "100.00"
+    },
+    "before": {
+      "block": 64,
+      "epoch": 2,
+      "era": "Conway",
+      "hash": "d80364054328084bc7216280c2e51d2bb74e59d9dc940afeba2d5723e1498d29",
+      "slot": 1358,
+      "slotInEpoch": 358,
+      "slotsToEpochEnd": 142,
+      "syncProgress": "100.00"
+    }
+  },
+  "oracle": {
+    "image_id": "sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573",
+    "target": "cardano-node 11.2.4"
+  }
+}

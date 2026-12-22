@@ -27,6 +27,14 @@
 --   vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:320-327);
 --   the requested protocol version is ignored for them.
 --
+-- * Node-to-client kinds (@n2c-gentx@, @n2c-apply-tx-err@, m7.0.10b) run
+--   'decodeNodeToClient' at 'CardanoNodeToClientVersion19', the only version
+--   cardano-node 11.2.4 negotiates (@NodeToClientV_23@;
+--   vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:303-316):
+--   the decoders LocalTxSubmission runs on @MsgSubmitTx@ and a client runs on
+--   @MsgRejectTx@ (HFC
+--   vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Serialisation/SerialiseNodeToClient.hs:362-388).
+--
 -- Haskell counterparts (paths under vendor/, cardano-node 11.2.4 pins):
 --
 -- * cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding.hs:109-127
@@ -106,6 +114,7 @@ import Data.Word (Word64)
 import Ouroboros.Consensus.Block (blockHash, headerHash)
 import Ouroboros.Consensus.Byron.Ledger (CodecConfig (ByronCodecConfig))
 import Ouroboros.Consensus.Cardano.Block (
+  CardanoApplyTxErr,
   CardanoBlock,
   CardanoGenTx,
   CardanoHeader,
@@ -119,9 +128,14 @@ import Ouroboros.Consensus.Cardano.Block (
   pattern GenTxMary,
   pattern GenTxShelley,
  )
-import Ouroboros.Consensus.Cardano.Node (pattern CardanoNodeToNodeVersion2)
+import Ouroboros.Consensus.Cardano.Node (
+  pattern CardanoNodeToClientVersion19,
+  pattern CardanoNodeToNodeVersion2,
+ )
 import Ouroboros.Consensus.HardFork.Combinator (
+  HardForkApplyTxErr (HardForkApplyTxErrFromEra, HardForkApplyTxErrWrongEra),
   HardForkBlock (HardForkBlock),
+  OneEraApplyTxErr (..),
   Header (HardForkHeader),
   OneEraBlock (..),
   OneEraHash (..),
@@ -132,7 +146,7 @@ import Ouroboros.Consensus.HardFork.Combinator.Abstract.SingleEraBlock (
   eraIndexToInt,
  )
 import Ouroboros.Consensus.Ledger.SupportsMempool (ConvertRawTxId (toRawTxIdHash), txId)
-import Ouroboros.Consensus.Node.Serialisation (decodeNodeToNode)
+import Ouroboros.Consensus.Node.Serialisation (decodeNodeToClient, decodeNodeToNode)
 import Ouroboros.Consensus.Shelley.Ledger (CodecConfig (ShelleyCodecConfig))
 import Ouroboros.Consensus.Shelley.Ledger.SupportsProtocol ()
 import Ouroboros.Consensus.Storage.Serialisation (decodeDisk)
@@ -149,6 +163,8 @@ data Kind
   | KN2NBlock
   | KN2NHeader
   | KDiskBlock
+  | KN2CGenTx
+  | KN2CApplyTxErr
   deriving (Eq, Show, Enum, Bounded)
 
 kindName :: Kind -> Text
@@ -163,6 +179,8 @@ kindName = \case
   KN2NBlock -> "n2n-block"
   KN2NHeader -> "n2n-header"
   KDiskBlock -> "disk-block"
+  KN2CGenTx -> "n2c-gentx"
+  KN2CApplyTxErr -> "n2c-apply-tx-err"
 
 allKinds :: [Kind]
 allKinds = [minBound .. maxBound]
@@ -202,10 +220,13 @@ data DecodeResult = DecodeResult
   -- 0 = Byron .. 7 = Dijkstra)
   , resExtra :: ![(Text, BS.ByteString)]
   -- ^ additional named hashes, e.g. Dijkstra's @hashTx@
+  , resText :: !(Maybe Text)
+  -- ^ the 'show' of the decoded value, for kinds whose value is the answer
+  -- (@n2c-apply-tx-err@)
   }
 
 failed :: Text -> DecodeResult
-failed e = DecodeResult False Nothing Nothing Nothing (Just e) Nothing Nothing []
+failed e = DecodeResult False Nothing Nothing Nothing (Just e) Nothing Nothing [] Nothing
 
 -- | Supported era names. Byron has no ledger-kind decoder here (plan: Byron
 -- is DEFER-LOW); Byron blocks and txs are still decoded by the consensus
@@ -264,7 +285,7 @@ lookupEra = \case
 -- @resOk = False@ is Haskell rejecting the bytes.
 decode :: DecodeRequest -> Either Text DecodeResult
 decode req
-  | reqKind req `elem` [KGenTx, KN2NBlock, KN2NHeader, KDiskBlock] = Right (decodeConsensus req)
+  | reqKind req `elem` [KGenTx, KN2NBlock, KN2NHeader, KDiskBlock, KN2CGenTx, KN2CApplyTxErr] = Right (decodeConsensus req)
   | otherwise = case reqEra req of
       Nothing -> Left "era is required for ledger kinds"
       Just eraName -> lookupEra eraName >>= \someEra -> decodeLedger someEra req
@@ -337,7 +358,7 @@ decodeLedger (SomeEra (proto :: HeaderProtocol) (mHashTx :: Maybe (Tx TopTx era 
       Left err -> failed (T.pack (show err))
       Right x ->
         let (h, hk, re, extra) = k x
-         in DecodeResult True (Just h) (Just hk) (Just re) Nothing Nothing Nothing extra
+         in DecodeResult True (Just h) (Just hk) (Just re) Nothing Nothing Nothing extra Nothing
 
 txIdBytes :: TxId -> BS.ByteString
 txIdBytes = Hash.hashToBytes . extractHash . unTxId
@@ -393,6 +414,17 @@ decodeConsensus req = case reqKind req of
       Right (gtx :: CardanoGenTx StandardCrypto) ->
         let (idx, raw) = genTxIdRaw gtx
          in ok (SBS.fromShort raw) "GenTxId (txid)" idx
+  KN2CGenTx ->
+    case fullPlain (decodeNodeToClient ccfg CardanoNodeToClientVersion19) of
+      Left e -> failed e
+      Right (gtx :: CardanoGenTx StandardCrypto) ->
+        let (idx, raw) = genTxIdRaw gtx
+         in ok (SBS.fromShort raw) "GenTxId (txid)" idx
+  KN2CApplyTxErr ->
+    case fullPlain (decodeNodeToClient ccfg CardanoNodeToClientVersion19) of
+      Left e -> failed e
+      Right (err :: CardanoApplyTxErr StandardCrypto) ->
+        DecodeResult True Nothing Nothing Nothing Nothing Nothing (Just (applyTxErrEra err)) [] (Just (T.pack (show err)))
   _ -> failed "not a consensus kind"
  where
   ccfg = codecConfig (reqByronEpochSlots req)
@@ -410,7 +442,7 @@ decodeConsensus req = case reqKind req of
     let HardForkBlock (OneEraBlock ns) = blk
      in ok (oneEraHash (blockHash blk)) "block header hash" (eraIndexToInt (eraIndexFromNS ns))
 
-  ok h hk idx = DecodeResult True (Just h) (Just hk) Nothing Nothing Nothing (Just idx) []
+  ok h hk idx = DecodeResult True (Just h) (Just hk) Nothing Nothing Nothing (Just idx) [] Nothing
 
   oneEraHash :: OneEraHash xs -> BS.ByteString
   oneEraHash = SBS.fromShort . getOneEraHash
@@ -428,3 +460,11 @@ genTxIdRaw = \case
   GenTxBabbage g -> (5, toRawTxIdHash (txId g))
   GenTxConway g -> (6, toRawTxIdHash (txId g))
   GenTxDijkstra g -> (7, toRawTxIdHash (txId g))
+
+-- | The era of an N2C 'ApplyTxErr': the era index of the error, or -1 for a
+-- wrong-era rejection ('HardForkApplyTxErrWrongEra',
+-- ouroboros-consensus HardFork/Combinator/Mempool.hs).
+applyTxErrEra :: CardanoApplyTxErr StandardCrypto -> Int
+applyTxErrEra = \case
+  HardForkApplyTxErrFromEra (OneEraApplyTxErr ns) -> eraIndexToInt (eraIndexFromNS ns)
+  HardForkApplyTxErrWrongEra _ -> -1

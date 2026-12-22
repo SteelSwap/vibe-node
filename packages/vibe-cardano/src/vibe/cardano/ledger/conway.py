@@ -964,60 +964,6 @@ def expire_proposals(
 
 
 # ---------------------------------------------------------------------------
-# Governance action reordering
-# ---------------------------------------------------------------------------
-
-
-# Priority map for governance action types during enactment ordering.
-# Lower number = higher priority = processed first.
-#
-# Spec ref: Conway formal spec, Figure 7, ``actionPriority`` function.
-# Haskell ref: ``actionPriority`` in ``Cardano.Ledger.Conway.Rules.Gov``
-#
-# The ordering ensures that actions affecting the governance structure
-# (hard forks, parameter changes) are processed before actions that
-# depend on that structure (treasury withdrawals, info actions).
-GOV_ACTION_PRIORITY: dict[GovActionType, int] = {
-    GovActionType.NO_CONFIDENCE: 0,
-    GovActionType.UPDATE_COMMITTEE: 1,
-    GovActionType.NEW_CONSTITUTION: 2,
-    GovActionType.HARD_FORK_INITIATION: 3,
-    GovActionType.PARAMETER_CHANGE: 4,
-    GovActionType.TREASURY_WITHDRAWALS: 5,
-    GovActionType.INFO_ACTION: 6,
-}
-
-
-def reorder_gov_actions(
-    proposals: list[ProposalProcedure],
-) -> list[ProposalProcedure]:
-    """Reorder governance proposals by enactment priority.
-
-    The Conway spec requires that governance actions are processed in a
-    deterministic priority order during enactment, not in the order they
-    appear in the transaction. This ensures that structural changes
-    (NoConfidence, UpdateCommittee) take effect before dependent actions.
-
-    The sort is **stable**: proposals of the same action type maintain
-    their original (deposit) order.
-
-    Spec ref: Conway formal spec, Figure 7, ``reorderActions``.
-    Haskell ref: ``reorderActions`` in ``Cardano.Ledger.Conway.Rules.Gov``
-
-    Args:
-        proposals: List of proposals in transaction/deposit order.
-
-    Returns:
-        New list of proposals sorted by enactment priority, stable within
-        the same priority level.
-    """
-    return sorted(
-        proposals,
-        key=lambda p: GOV_ACTION_PRIORITY.get(p.gov_action.action_type, 99),
-    )
-
-
-# ---------------------------------------------------------------------------
 # Reference script size validation (Conway-era)
 # ---------------------------------------------------------------------------
 

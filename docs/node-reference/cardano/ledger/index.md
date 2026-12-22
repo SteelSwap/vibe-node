@@ -10,7 +10,8 @@ The pages below start with the **contract modules**: the Haskell-named types
 and entry points other systems code against. The base types, `Coin` and their
 CBOR codecs (byte-exact against vendored Haskell goldens) and the STS
 interpreter (ported clause by clause; its failure order is confirmed by the
-`ApplyTxError` goldens in m7.4.21) are implemented in m7.4.1. Entry points
+`ApplyTxError` goldens in m7.4.21) are implemented in m7.4.1; the Conway
+protocol parameters, their CBOR/JSON codecs and `ppuWellFormed` in m7.4.2. Entry points
 that still raise `NotImplementedError` are filled in by the ledger module
 named in their docstring. None of them is wired into the running node yet;
 ledger validation goes live only at checkpoint C2 (see the
@@ -31,7 +32,7 @@ flowchart LR
 ### Base types
 
 `Nonce`, `ProtVer`, `Network`, the bounded rationals (`UnitInterval`, …),
-`ActiveSlotCoeff`, `Url`/`DnsName`/`Port`, `TxIx`/`CertIx`, `NonZero`,
+`ActiveSlotCoeff`, `Url`/`DnsName`/`Port`, `EpochInterval`, `TxIx`/`CertIx`, `NonZero`,
 `BlocksMade`, `Mismatch` and `Globals`, each defined once.
 
 ::: vibe.cardano.ledger.core.base_types
@@ -55,7 +56,36 @@ flowchart LR
 
 ### Conway protocol parameters
 
+`ConwayPParams`, `PParamsUpdate`, the voting thresholds and parameter groups,
+`apply_pp_update` and `pp_u_well_formed`; one `ERA_PPARAMS` table (`eraPParams`)
+drives the CBOR and JSON codecs.
+
 ::: vibe.cardano.ledger.eras.conway.pparams
+    options:
+      show_source: false
+      members_order: source
+
+### Conway governance state
+
+`ConwayGovState` and what it holds: the active proposals (`Proposals`, an
+insertion-ordered map of `GovActionState` plus one proposal tree per purpose),
+`EnactState`, `RatifyState`, `Committee`, `FuturePParams` (in
+`vibe.cardano.ledger.core.state.governance`) and the DRep pulser's completed form. Every record round-trips the cardano-ledger-api query goldens and
+the consensus `LedgerState_Conway` disk golden byte for byte (m7.4.3); the
+`Proposals` tree operations carry the properties of Haskell's `Proposals` and
+`GovActionReorderSpec` test suites.
+
+::: vibe.cardano.ledger.eras.conway.governance.state
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.ledger.eras.conway.governance.proposals
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.ledger.eras.conway.governance.enact
     options:
       show_source: false
       members_order: source

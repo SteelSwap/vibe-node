@@ -1,13 +1,11 @@
-"""Tests for Conway governance action reordering and ledger spec gaps.
+"""Tests for Conway ledger spec gaps.
 
 Tests cover:
-    - Governance action reordering by enactment priority
     - TxRefScriptsSizeTooBig validation
     - Withdrawal delegation checks (Conway-specific)
     - ApplyTx integration for full Conway transaction processing
 
 Spec references:
-    - Conway ledger formal spec, Figure 7 (reorderActions / actionPriority)
     - Conway ledger formal spec, UTXO rule (TxRefScriptsSizeTooBig)
     - Conway ledger formal spec, UTXOW rule (withdrawal delegation check)
     - Conway ledger formal spec, GOV transition rule
@@ -25,7 +23,6 @@ from vibe.cardano.ledger.conway import (
     ConwayTx,
     ConwayValidationError,
     apply_conway_tx,
-    reorder_gov_actions,
     validate_tx_ref_scripts_size,
     validate_withdrawal_delegation,
 )
@@ -107,109 +104,6 @@ def make_proposal(
         gov_action=GovAction(action_type=action_type),
         anchor=make_anchor(seed),
     )
-
-
-# ---------------------------------------------------------------------------
-# Governance action reordering tests
-# ---------------------------------------------------------------------------
-
-
-class TestReorderGovActions:
-    """Tests for governance action reordering by enactment priority.
-
-    Spec ref: Conway formal spec, Figure 7, ``reorderActions``.
-    Haskell ref: ``reorderActions`` in ``Cardano.Ledger.Conway.Rules.Gov``
-    """
-
-    def test_reorder_preserves_length(self):
-        """Reordering N proposals must produce exactly N proposals."""
-        proposals = [
-            make_proposal(seed=i, action_type=at)
-            for i, at in enumerate(
-                [
-                    GovActionType.TREASURY_WITHDRAWALS,
-                    GovActionType.HARD_FORK_INITIATION,
-                    GovActionType.INFO_ACTION,
-                    GovActionType.NO_CONFIDENCE,
-                    GovActionType.PARAMETER_CHANGE,
-                ]
-            )
-        ]
-        reordered = reorder_gov_actions(proposals)
-        assert len(reordered) == len(proposals)
-
-    def test_sorts_by_priority(self):
-        """Proposals must be sorted by actionPriority — NoConfidence first,
-        InfoAction last, following the spec's enactment ordering.
-
-        Spec ref: Conway formal spec, Figure 7.
-        Haskell ref: ``actionPriority`` assigns NoConfidence=0,
-            UpdateCommittee=1, NewConstitution=2, HardForkInitiation=3,
-            ParameterChange=4, TreasuryWithdrawals=5, InfoAction=6.
-        """
-        proposals = [
-            make_proposal(seed=0, action_type=GovActionType.INFO_ACTION),
-            make_proposal(seed=1, action_type=GovActionType.HARD_FORK_INITIATION),
-            make_proposal(seed=2, action_type=GovActionType.NO_CONFIDENCE),
-            make_proposal(seed=3, action_type=GovActionType.PARAMETER_CHANGE),
-            make_proposal(seed=4, action_type=GovActionType.TREASURY_WITHDRAWALS),
-            make_proposal(seed=5, action_type=GovActionType.UPDATE_COMMITTEE),
-            make_proposal(seed=6, action_type=GovActionType.NEW_CONSTITUTION),
-        ]
-
-        reordered = reorder_gov_actions(proposals)
-        result_types = [p.gov_action.action_type for p in reordered]
-
-        expected_order = [
-            GovActionType.NO_CONFIDENCE,
-            GovActionType.UPDATE_COMMITTEE,
-            GovActionType.NEW_CONSTITUTION,
-            GovActionType.HARD_FORK_INITIATION,
-            GovActionType.PARAMETER_CHANGE,
-            GovActionType.TREASURY_WITHDRAWALS,
-            GovActionType.INFO_ACTION,
-        ]
-        assert result_types == expected_order
-
-    def test_stable_sort_same_priority(self):
-        """Two proposals of the same type must maintain their original
-        (deposit/transaction) order — the sort must be stable.
-
-        Spec ref: Conway formal spec, ``reorderActions`` uses stable sort.
-        Haskell ref: ``sortBy`` in Haskell is stable.
-        """
-        # Three ParameterChange proposals — should keep their original order
-        p0 = make_proposal(seed=10, action_type=GovActionType.PARAMETER_CHANGE)
-        p1 = make_proposal(seed=20, action_type=GovActionType.PARAMETER_CHANGE)
-        p2 = make_proposal(seed=30, action_type=GovActionType.PARAMETER_CHANGE)
-
-        reordered = reorder_gov_actions([p0, p1, p2])
-        assert reordered == [p0, p1, p2]
-
-    def test_mixed_priorities_interleave(self):
-        """Mixed action types should be correctly interleaved by priority,
-        with same-priority items preserving their relative order.
-
-        This tests the full reordering semantics with duplicates.
-        """
-        # Two NoConfidence, one HardFork, two InfoActions
-        nc_a = make_proposal(seed=0, action_type=GovActionType.NO_CONFIDENCE)
-        info_a = make_proposal(seed=1, action_type=GovActionType.INFO_ACTION)
-        hf = make_proposal(seed=2, action_type=GovActionType.HARD_FORK_INITIATION)
-        nc_b = make_proposal(seed=3, action_type=GovActionType.NO_CONFIDENCE)
-        info_b = make_proposal(seed=4, action_type=GovActionType.INFO_ACTION)
-
-        reordered = reorder_gov_actions([nc_a, info_a, hf, nc_b, info_b])
-
-        # NoConfidence (priority 0) first, then HardFork (3), then InfoAction (6)
-        # Within same priority, original order preserved
-        expected = [nc_a, nc_b, hf, info_a, info_b]
-        assert reordered == expected
-
-
-# ---------------------------------------------------------------------------
-# TxRefScriptsSizeTooBig tests
-# ---------------------------------------------------------------------------
 
 
 class TestTxRefScriptsSizeTooBig:

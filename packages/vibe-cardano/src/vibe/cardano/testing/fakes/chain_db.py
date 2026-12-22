@@ -12,7 +12,11 @@ block is fetched (``get_is_fetched``), known invalid (``get_is_valid`` gives
 
 The network value types (``Point``, ``AnchoredFragment``, ``ChainUpdate``)
 are not merged yet (m7.7.0), so the consumer passes their constructors in a
-:class:`FakeChainCodec`. A ``BlockComponent`` is any callable applied to the
+:class:`FakeChainCodec`. Members whose Haskell argument is a ``RealPoint``
+(``get_block_component``, ``get_is_valid``) take a
+:class:`~vibe.cardano.consensus.block.real_point.RealPoint` and match it
+against each block's ``blockRealPoint``, built from the codec's ``slot_of``
+and ``hash_of``. A ``BlockComponent`` is any callable applied to the
 block. Members the fake does not model raise ``NotImplementedError``:
 ``get_current_chain_with_time``, ``stream``, ``get_chain_sel_starvation`` and
 ``wait_for_immutable_block``.
@@ -28,6 +32,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.storage.chain_db.api import (
     AddBlockResult,
     ChainType,
@@ -141,6 +146,7 @@ class FakeChainDB[Blk, Hdr]:
         self.accept = accept
         self.invalid: dict[bytes, str] = {}
         self._invalid_points: set[Hashable] = set()
+        self._invalid_real_points: set[RealPoint] = set()
         self._invalid_slots: list[int] = []
         self._fingerprint = 0
         self._open = True
@@ -149,6 +155,10 @@ class FakeChainDB[Blk, Hdr]:
     async def _wait_for_change(self) -> None:
         self._changed.clear()
         await self._changed.wait()
+
+    def _real_point(self, blk: Blk) -> RealPoint:
+        """``blockRealPoint`` (Ouroboros/Consensus/Block/RealPoint.hs:105-108) via the codec."""
+        return RealPoint(self.codec.slot_of(blk), self.codec.hash_of(blk))
 
     def _ledger(self) -> Any:
         if self.ledger_db is None:
@@ -162,6 +172,7 @@ class FakeChainDB[Blk, Hdr]:
         else:
             self.invalid[self.codec.hash_of(blk)] = "rejected by FakeChainDB.accept"
             self._invalid_points.add(self.codec.point_of(blk))
+            self._invalid_real_points.add(self._real_point(blk))
             self._invalid_slots.append(self.codec.slot_of(blk))
             self._fingerprint += 1
             await punish.enact(Invalidity.BlockItself)
@@ -224,9 +235,9 @@ class FakeChainDB[Blk, Hdr]:
     def get_tip_point(self) -> Hashable:
         return self.codec.point_of(self.blocks[-1]) if self.blocks else self.codec.genesis_point
 
-    async def get_block_component(self, component: Callable[[Blk], Any], point: Hashable) -> Any:
+    async def get_block_component(self, component: Callable[[Blk], Any], point: RealPoint) -> Any:
         for b in self.blocks:
-            if self.codec.point_of(b) == point:
+            if self._real_point(b) == point:
                 return component(b)
         return None
 
@@ -234,9 +245,9 @@ class FakeChainDB[Blk, Hdr]:
         fetched = {self.codec.point_of(b) for b in self.blocks} | self._invalid_points
         return fetched.__contains__
 
-    def get_is_valid(self) -> Callable[[Hashable], bool | None]:
-        valid = {self.codec.point_of(b) for b in self.blocks[-self.k :]} if self.k else set()
-        invalid = set(self._invalid_points)
+    def get_is_valid(self) -> Callable[[RealPoint], bool | None]:
+        valid = {self._real_point(b) for b in self.blocks[-self.k :]} if self.k else set()
+        invalid = set(self._invalid_real_points)
         return lambda p: True if p in valid else (False if p in invalid else None)
 
     def get_max_slot_no(self) -> int | None:
@@ -261,7 +272,7 @@ class FakeChainDB[Blk, Hdr]:
     async def get_statistics(self) -> Statistics:
         return await get_tip_statistics(self._ledger())
 
-    async def wait_for_immutable_block(self, point: Any) -> Any:
+    async def wait_for_immutable_block(self, point: RealPoint) -> Any:
         raise NotImplementedError("FakeChainDB has no ImmutableDB")
 
     async def close_db(self) -> None:

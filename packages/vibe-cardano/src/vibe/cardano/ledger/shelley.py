@@ -37,7 +37,6 @@ import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from nacl.signing import VerifyKey
 from pycardano import (
     Transaction,
     TransactionBody,
@@ -46,6 +45,8 @@ from pycardano import (
 )
 from pycardano.key import VerificationKey
 from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
+
+from vibe.cardano.crypto.dsign import DSIGNSizeError, SigDSIGN, VerKeyDSIGN, ed25519_verify
 
 if TYPE_CHECKING:
     pass
@@ -363,7 +364,9 @@ def _verify_vkey_signature(
     signature: bytes,
     tx_body_hash: bytes,
 ) -> bool:
-    """Verify an Ed25519 signature using PyNaCl.
+    """Verify an Ed25519 signature through the pinned libsodium (``dsign.ed25519_verify``).
+
+    Haskell ref: ``verifySignedDSIGN`` (``Cardano.Crypto.DSIGN.Ed25519.verifyDSIGN``).
 
     Args:
         vkey_payload: 32-byte Ed25519 verification key.
@@ -371,13 +374,12 @@ def _verify_vkey_signature(
         tx_body_hash: 32-byte hash of the transaction body (the signed message).
 
     Returns:
-        True if signature is valid, False otherwise.
+        True if signature is valid, False otherwise (including wrong sizes, which
+        Haskell rejects when decoding the witness).
     """
     try:
-        verify_key = VerifyKey(vkey_payload)
-        verify_key.verify(tx_body_hash, signature)
-        return True
-    except Exception:
+        return ed25519_verify(VerKeyDSIGN(vkey_payload), tx_body_hash, SigDSIGN(signature))
+    except DSIGNSizeError:
         return False
 
 

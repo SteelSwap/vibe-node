@@ -7,7 +7,14 @@ on stdin/stdout; this module runs it (by default with ``docker run -i``) and
 implements the ``LedgerOracle`` contract (:mod:`vibe.tools.oracle.types`,
 module m7.0.2): decode (m7.0.8), the ledger-binary primitive decoders and the
 ledger-state endpoints ``load_snapshot``/``tick``/``apply_tx``/``digests``
-(m7.0.10). ``apply_block`` arrives with m7.0.11.
+(m7.0.10), and the encoders ``encode``/``update_cost_models`` (m7.0.10b).
+``apply_block`` arrives with m7.0.11.
+
+The image is pinned by image ID, like the toolbox (:data:`PINNED_IMAGES`,
+``infra/ledger-oracle/README.md`` "Pinned image"): the client refuses an image
+whose ID is not pinned, so a stale local tag cannot answer for 11.2.4. Set
+``VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1`` only while developing a new endpoint;
+vectors are frozen with a pinned image and record its ID.
 
 What a decode answer means (Haskell counterparts, paths under ``vendor/``):
 
@@ -16,11 +23,13 @@ What a decode answer means (Haskell counterparts, paths under ``vendor/``):
   (cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding.hs:171-179)
   at the requested protocol version, or at the era's ``eraProtVerLow`` when
   none is given;
-* consensus kinds (``gentx``, ``n2n-block``, ``n2n-header``, ``disk-block``)
-  run the hard-fork-combinator codecs of ``CardanoBlock``
+* consensus kinds (``gentx``, ``n2n-block``, ``n2n-header``, ``disk-block``,
+  ``n2c-gentx``, ``n2c-apply-tx-err``) run the hard-fork-combinator codecs of
+  ``CardanoBlock``
   (ouroboros-consensus/.../HardFork/Combinator/Serialisation/SerialiseDisk.hs:52-58,
-  SerialiseNodeToNode.hs:118-159), which always decode at ``eraProtVerLow`` of
-  the era in the HFC tag;
+  SerialiseNodeToNode.hs:118-159, SerialiseNodeToClient.hs:362-385 at
+  ``CardanoNodeToClientVersion19``), which always decode at ``eraProtVerLow``
+  of the era in the HFC tag;
 * ``hash`` is computed by the Haskell libraries from the memoised original
   bytes (``MemoBytes``, cardano-ledger-core MemoBytes/Internal.hs:176-222): the
   tx id for ``tx``/``txbody``/``gentx``, the auxiliary data hash for
@@ -48,11 +57,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
+from vibe.tools.oracle.toolbox import ImagePin
 from vibe.tools.oracle.types import ApplyTxResult, DecodeResult, Era, LedgerDigests
 
 __all__ = [
+    "ALLOW_UNPINNED_ENV",
     "DEFAULT_IMAGE",
+    "IMAGE_ENV",
+    "PINNED_IMAGES",
     "ApplyTxAnswer",
+    "EncodeAnswer",
     "DecodeKind",
     "LedgerDecodeAnswer",
     "LedgerOracleError",
@@ -60,10 +74,30 @@ __all__ = [
     "SubprocessLedgerOracle",
     "default_command",
     "image_available",
+    "image_id",
+    "is_pinned",
+    "require_freezable",
+    "require_pinned",
 ]
 
-DEFAULT_IMAGE = os.environ.get("VIBE_LEDGER_ORACLE_IMAGE", "vibe-node/ledger-oracle:11.2.4")
+IMAGE_ENV = "VIBE_LEDGER_ORACLE_IMAGE"
+ALLOW_UNPINNED_ENV = "VIBE_LEDGER_ORACLE_ALLOW_UNPINNED"
+DEFAULT_IMAGE = os.environ.get(IMAGE_ENV, "vibe-node/ledger-oracle:11.2.4")
 """Docker image built from ``infra/ledger-oracle/Dockerfile``."""
+
+PINNED_IMAGES: tuple[ImagePin, ...] = (
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573",
+        config_digest="sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1",
+    ),
+)
+"""Reproducible builds of ``infra/ledger-oracle`` (m7.0.10b), as for the toolbox.
+
+``manifest_digest`` is the image ID under Docker's containerd image store,
+``config_digest`` under the classic store. The README's "Pinned image" table
+records the same IDs and the build command.
+"""
 
 DecodeKind = Literal[
     "tx",
@@ -76,6 +110,8 @@ DecodeKind = Literal[
     "n2n-block",
     "n2n-header",
     "disk-block",
+    "n2c-gentx",
+    "n2c-apply-tx-err",
 ]
 """Wire names of the decode kinds (``LedgerOracle.Decode.Kind`` in the oracle)."""
 
@@ -105,6 +141,20 @@ class LedgerDecodeAnswer:
     decoder_version: int | None
     era_index: int | None
     extra: Mapping[str, bytes] = field(default_factory=dict)
+    value_text: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EncodeAnswer:
+    """The oracle's answer to one ``encode`` request.
+
+    ``cbor`` is ``serialize' version value`` (cardano-ledger-binary
+    Encoding.hs:56-57); ``json`` is the type's ``ToJSON`` of the value Haskell
+    built from the request, so the caller can see what it encoded.
+    """
+
+    cbor: bytes
+    json: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +220,60 @@ def default_command(image: str = DEFAULT_IMAGE, mounts: Sequence[str] = ()) -> l
     return ["docker", "run", "--rm", "-i", "--network", "none", *volumes, image, "serve"]
 
 
+def image_id(image: str = DEFAULT_IMAGE) -> str | None:
+    """The local image ID of ``image``, or None when docker or the image is missing."""
+    if shutil.which("docker") is None:
+        return None
+    proc = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", image],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.strip() or None if proc.returncode == 0 else None
+
+
+def is_pinned(iid: str | None) -> bool:
+    """True if ``iid`` is one of :data:`PINNED_IMAGES` (either store's ID)."""
+    return iid is not None and any(
+        iid in (p.manifest_digest, p.config_digest) for p in PINNED_IMAGES
+    )
+
+
+def require_pinned(image: str = DEFAULT_IMAGE) -> str:
+    """Return ``image``'s ID; raise :class:`LedgerOracleError` unless it is pinned.
+
+    ``VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1`` lets an unpinned build answer (for
+    developing a new endpoint); such answers must not be frozen.
+    """
+    iid = image_id(image)
+    if iid is None:
+        raise LedgerOracleError(f"ledger oracle image {image} is not built")
+    if not is_pinned(iid) and os.environ.get(ALLOW_UNPINNED_ENV) != "1":
+        raise LedgerOracleError(
+            f"ledger oracle image {image} is {iid}, which is not a pinned build "
+            "(infra/ledger-oracle/README.md, 'Pinned image'); rebuild it reproducibly "
+            f"or set {ALLOW_UNPINNED_ENV}=1 while developing an endpoint"
+        )
+    return iid
+
+
+def require_freezable(iid: str | None) -> str:
+    """Return ``iid``; raise :class:`LedgerOracleError` unless it is a pinned build.
+
+    Every writer of frozen oracle output calls this before writing, so
+    ``VIBE_LEDGER_ORACLE_ALLOW_UNPINNED`` can answer questions while an
+    endpoint is developed but can never produce a golden vector.
+    """
+    if not is_pinned(iid):
+        raise LedgerOracleError(
+            f"oracle image {iid} is not a pinned build; nothing is frozen "
+            "(infra/ledger-oracle/README.md, 'Pinned image')"
+        )
+    assert iid is not None
+    return iid
+
+
 def image_available(image: str = DEFAULT_IMAGE) -> bool:
     """Return True when docker is installed and ``image`` exists locally."""
     if shutil.which("docker") is None:
@@ -204,8 +308,18 @@ class SubprocessLedgerOracle:
 
         ``mounts`` are host directories the oracle may read (snapshots,
         node configuration and genesis files); see :func:`default_command`.
+        With the default command the image must be pinned
+        (:func:`require_pinned`) and is run by that ID, never by the tag;
+        :attr:`image_id` is the ID, for the meta of frozen vectors. An explicit ``command`` is run as given
+        (``image_id`` None).
         """
-        self._command = list(command) if command is not None else default_command(image, mounts)
+        self.image_id: str | None = None
+        if command is None:
+            self.image_id = require_pinned(image)
+            # Run the ID that was checked, not the tag: a tag re-pointed
+            # between the check and ``docker run`` must not answer.
+            command = default_command(self.image_id, mounts)
+        self._command = list(command)
         self._proc = subprocess.Popen(
             self._command,
             stdin=subprocess.PIPE,
@@ -314,6 +428,7 @@ class SubprocessLedgerOracle:
             decoder_version=answer.get("decoder_version"),  # type: ignore[arg-type]
             era_index=answer.get("era_index"),  # type: ignore[arg-type]
             extra={str(k): bytes.fromhex(str(v)) for k, v in extra.items()},
+            value_text=answer.get("value_text"),  # type: ignore[arg-type]
         )
 
     def decode(
@@ -331,6 +446,52 @@ class SubprocessLedgerOracle:
             protocol_version=protocol_version,
         )
         return DecodeResult(ok=answer.ok, hash=answer.hash, error=answer.error)
+
+    def encode(
+        self,
+        type_: str,
+        version: int,
+        *,
+        value: object = None,
+        value_cbor: bytes | None = None,
+    ) -> EncodeAnswer:
+        """Haskell's ``serialize' version`` of a value of ``type_``.
+
+        The value is given as JSON (``value``, read with the type's
+        ``FromJSON``) or as CBOR (``value_cbor``, read with ``decCBOR`` at
+        ``version`` first). The types are ``encode_types`` in :meth:`version`
+        (``LedgerOracle.Encode.codecs``).
+        """
+        payload: dict[str, object] = {"op": "encode", "type": type_, "version": version}
+        if value_cbor is not None:
+            payload["value_cbor"] = value_cbor.hex()
+        else:
+            payload["value"] = value
+        a = self._checked(payload, "cbor")
+        return EncodeAnswer(cbor=bytes.fromhex(str(a["cbor"])), json=a.get("json"))
+
+    def update_cost_models(
+        self,
+        old: Mapping[int, Sequence[int]],
+        update: Mapping[int, Sequence[int]],
+        version: int,
+    ) -> dict[str, object]:
+        """``updateCostModels old (CostModelsUpdate update)`` (CostModels.hs:469-484).
+
+        Both sides are language-number -> parameter maps, built as the
+        version-9+ decoder builds them (``mkCostModelsLenientLazy``). The
+        answer has ``result``/``old``/``update`` (``valid``, ``valid_names``,
+        ``unknown``, ``flat``) and ``cbor`` (``serialize' version`` of the result).
+        """
+        return self._checked(
+            {
+                "op": "update_cost_models",
+                "version": version,
+                "old": {str(k): list(v) for k, v in old.items()},
+                "update": {str(k): list(v) for k, v in update.items()},
+            },
+            "result",
+        )
 
     def gen_header(self, **_: object) -> bytes:
         """``gen-header`` endpoint: not built yet (m7.0.10b, oracle-extras)."""

@@ -27,7 +27,7 @@ def test_oracle_skip():
     pytest.skip("no oracle")
 
 @pytest.mark.conformance
-@pytest.mark.skipif(True, reason="no ogmios")
+@pytest.mark.skipif(True, reason="no node")
 def test_conformance_skipif():
     pass
 
@@ -112,7 +112,7 @@ def test_require_oracles_fails_skipped_oracle_tests(pytester, registry) -> None:
     result = _run(pytester, "--require-oracles")
     result.assert_outcomes(passed=1, failed=2, errors=1, skipped=1)
     result.stdout.fnmatch_lines(["*oracle test was skipped, so its oracle is missing*no oracle*"])
-    result.stdout.fnmatch_lines(["*conformance test was skipped*oracle is missing*no ogmios*"])
+    result.stdout.fnmatch_lines(["*conformance test was skipped*oracle is missing*no node*"])
 
 
 def test_without_flag_oracle_skips_stay_skipped(pytester, registry) -> None:

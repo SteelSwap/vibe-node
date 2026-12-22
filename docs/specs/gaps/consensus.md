@@ -1321,3 +1321,47 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+
+## Deliberate deviations (vibe-node vs Haskell)
+
+The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
+
+## Consensus — Praos mode only: no Genesis mode, GSM, Peras behaviour, block-diffusion pipelining or checkpoint enforcement
+
+**Spec reference:** Ouroboros Genesis paper; Haskell: ouroboros-consensus 5.5.0.0 Genesis components (ChainSync Jumping, Limit on Patience, the Genesis Density Disconnector, Limit on Eagerness), the GSM (`NodeKernel.hs:331-333`, `forkLinkedThread "NodeKernel.GSM"`, with `gsm/CaughtUpMarker` and `LedgerStateJudgement`), Peras cert and vote databases (`ChainDB/API.hs`, `ChainSel.hs`), `cdbTentativeHeader` pipelining (`ChainDB/Impl.hs`) and `CheckpointsMap`. `Cardano/Network/ConsensusMode.hs:29` makes `PraosMode` the default.
+
+**Era:** all
+
+**Spec says:** Genesis chain selection is a separate rule set for syncing nodes.
+
+**Haskell does:** runs the GSM in every mode, and Genesis components when `ConsensusMode: GenesisMode`. The official mainnet configuration sets `GenesisMode`; the `cardano-testnet` template keeps `PraosMode`. Peras weights are empty in 11.2.4.
+
+**Delta:** vibe-node implements Praos mode only. There is no GSM, no `LedgerStateJudgement`, no `gsm/` directory, no LoE, no tentative headers and no checkpoint enforcement. Only the `PerasState` placeholder of `ExtLedgerState` and its CBOR exist.
+
+**Implications:** steady-state Praos chain selection, which is what a Praos-mode devnet tests, is unchanged. Catch-up behaviour next to Genesis-mode peers differs (LoE, GDD/LoP disconnections). Per D1, a configuration that asks for `GenesisMode` is **refused loudly**, never silently run as Praos. Recheck if a release flips a default before the claim.
+
+**Status:** kept by decision (NEW items in the rework plan); loud refusal required by D1.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Consensus — slot and wall-clock arithmetic uses floats instead of fixed-point time
+
+**Spec reference:** none. Haskell: `SlotLength` and `RelativeTime` are `NominalDiffTime` (picosecond fixed point); `Ouroboros.Consensus.BlockchainTime.WallClock` and `HardFork.History.Qry` convert exactly; before system start the slot is `CurrentSlotUnknown` and the node waits.
+
+**Era:** all
+
+**Spec says:** slots have a fixed length per era.
+
+**Haskell does:** exact fixed-point conversion between wall-clock time and slots.
+
+**Delta:** `consensus/slot_arithmetic.py` and `consensus/hfc.py` hold the slot length as a `float`; `wall_clock_to_slot` returns `int(delta.total_seconds() / slot_length)` and clamps pre-start times to slot 0. With a 0.2 s devnet slot, 0.6 / 0.2 = 2.9999999999999996 gives slot 2 instead of 3.
+
+**Implications:** off-by-one slots at exact sub-slot boundaries on fractional-slot devnets, which can misplace a forge or a future-block check by one slot. Mainnet's 1 s slots are exact. Module 3.17 reroutes conversions through the HFC summary and deletes `slot_arithmetic.py`; it should use exact (fixed-point or `Fraction`) time.
+
+**Status:** kept, documented here. Flagged for module 3.17 to switch to exact time; no decision yet.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
