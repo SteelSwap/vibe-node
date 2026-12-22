@@ -345,7 +345,7 @@ def _pool_distr_bytes() -> bytes:
 @pytest.mark.parametrize("record", ["BlsKeyState", "PoolDistr"])
 @pytest.mark.parametrize("indef", [False, True])
 def test_recd_records_reject_an_indefinite_array(record: str, indef: bool) -> None:
-    """``BlsKeyState`` (``spssBlsKey`` in every ``StakePoolSnapShot``; StakePool.hs:550-555)
+    """``BlsKeyState`` (``spssBlsKey`` in every ``StakePoolSnapShot``; StakePool.hs:551-556)
     and ``PoolDistr`` (``nesPd``; PoolDistr.hs:151-156) are ``RecD``: an indefinite-length
     array fails with "Excess terms in array" (Coders.hs:482); a definite one decodes.
     """

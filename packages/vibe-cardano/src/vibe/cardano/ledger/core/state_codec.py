@@ -459,12 +459,12 @@ def enc_bls_key(e: Enc, k: BlsKey) -> None:
 
 
 def dec_bls_key_state(d: D) -> BlsKeyState:
-    """``RecD BlsKeyState <! From <! From`` (StakePool.hs:544-558)."""
+    """``RecD BlsKeyState <! From <! From`` (StakePool.hs:551-556): definite length only."""
 
     def body(d: D) -> BlsKeyState:
         return BlsKeyState(dec_bls_key(d), d.decode_word64())
 
-    return decode_record_named(d, "BlsKeyState", lambda _b: 2, body)
+    return decode_rec_d(d, 2, body)
 
 
 def enc_bls_key_state(e: Enc, k: BlsKeyState) -> None:
@@ -708,13 +708,13 @@ def enc_individual_pool_stake(e: Enc, s: IndividualPoolStake) -> None:
 
 
 def dec_pool_distr(d: D, ix: Interns | None = None) -> PoolDistr:
-    """``RecD PoolDistr <! From <! From``."""
+    """``RecD PoolDistr <! From <! From`` (PoolDistr.hs:151-156): definite length only."""
 
     def body(d: D) -> PoolDistr:
         m = decode_map(d, lambda d: dec_key_hash(d, ix), dec_individual_pool_stake)
         return PoolDistr(m, dec_non_zero_coin(d))
 
-    return decode_record_named(d, "PoolDistr", lambda _p: 2, body)
+    return decode_rec_d(d, 2, body)
 
 
 def enc_pool_distr(e: Enc, p: PoolDistr) -> None:
