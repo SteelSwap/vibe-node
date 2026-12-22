@@ -42,8 +42,13 @@ Endpoints:
 ``GET /specs`` and ``GET /spec/<id>``
     The catalogue, and one resolved spec text.
 ``POST /validate`` ``{"spec", "rule"?, "cbor_hex", "overrides"?}``
-    ``{"valid": bool, "tool", "rule", "stdout", "stderr"}``. ``valid`` is the
-    tool's exit status, as in Main.hs ``unpackResult`` and CDDL.hs.
+    ``{"valid": bool, "verdict", "tool", "rule", "stdout", "stderr"}``.
+    ``valid`` is the tool's exit status, as in Main.hs ``unpackResult`` and
+    CDDL.hs. Both tools also exit non-zero when they cannot run the check at
+    all, so ``verdict`` says which failure it was (``_verdict``): ``valid``,
+    ``invalid`` (the schema check failed), or ``malformed`` (the input is not
+    one well-formed CBOR item). A check the tool could not run (unknown rule,
+    spec it cannot parse, crash) is HTTP 422, never a verdict.
 ``POST /generate`` ``{"spec", "rule"?, "n", "seed", "overrides"?}``
     ``{"instances": [{"diag", "cbor_hex"}...]}`` from Ruby ``cddl generate``
     with Ruby's PRNG seeded by ``srand(seed)``, each line through
@@ -422,6 +427,50 @@ def _cbor(body: dict) -> bytes:
         raise BadRequest(f"cbor_hex missing or not hex: {exc}") from None
 
 
+class ToolError(Exception):
+    """The tool could not run the check (HTTP 422): not a verdict on the input."""
+
+
+# cuddle 1.8.0.0 reports a CBOR decoding failure of the input on stderr after
+# "CBOR validation failed:"; any other stderr report there (RuleDoesNotExist,
+# a spec parse error) means the check did not run.
+_CUDDLE_MALFORMED = re.compile(r"^(DecodingFailed|LeftoverBytes)\b", re.MULTILINE)
+
+
+def _verdict(tool: str, data: bytes, proc: subprocess.CompletedProcess) -> str:
+    """``valid``, ``invalid`` or ``malformed``; raises ``ToolError`` otherwise.
+
+    Both tools exit 1 for a schema failure and for a check they could not run,
+    so the exit status alone cannot tell "vibe's bytes are wrong" from "the
+    rule does not exist". The markers are the tools' own: Ruby cddl 0.12.9
+    prints ``CDDL validation failure (`` (lib/cddl.rb:837) and falls back to
+    JSON when CBOR decoding fails (bin/cddl ``validate``), so a JSON parse
+    error means the input was not one CBOR item; cuddle prints ``Validation
+    successful`` / ``Validation failed`` on stdout for a check it ran.
+    """
+    out = proc.stdout.decode(errors="replace")
+    err = proc.stderr.decode(errors="replace")
+    if not data:
+        return "malformed"
+    if tool == "cddl":
+        if proc.returncode == 0:
+            return "valid"
+        if "CDDL validation failure (" in err:
+            return "invalid"
+        if "JSON::ParserError" in err:
+            return "malformed"
+    else:
+        if proc.returncode == 0 and "Validation successful" in out:
+            return "valid"
+        if proc.returncode != 0 and re.search(r"^Validation failed$", out, re.MULTILINE):
+            return "invalid"
+        if proc.returncode != 0 and _CUDDLE_MALFORMED.search(err):
+            return "malformed"
+    raise ToolError(
+        f"{tool} could not run the check (exit {proc.returncode}): {(err or out).strip()[-2000:]}"
+    )
+
+
 def validate(body: dict) -> dict:
     """Validate one CBOR item against a spec rule with the spec's tool."""
     spec, rule, text = _spec_and_rule(body)
@@ -435,8 +484,10 @@ def validate(body: dict) -> dict:
             cf = Path(d) / "testcase.cbor"
             cf.write_bytes(data)
             proc = _run(["cuddle", "validate-cbor", rule, str(cf), str(sp), "-f", "binary"])
+    verdict = _verdict(spec.tool, data, proc)
     return {
-        "valid": proc.returncode == 0,
+        "valid": proc.returncode == 0 and verdict == "valid",
+        "verdict": verdict,
         "tool": spec.tool,
         "spec": spec.id,
         "rule": rule,
@@ -564,6 +615,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, fn(*args))
         except BadRequest as exc:
             self._send(400, {"error": str(exc)})
+        except ToolError as exc:
+            self._send(422, {"error": str(exc)})
         except subprocess.TimeoutExpired as exc:
             self._send(504, {"error": f"timeout: {exc}"})
         except Exception as exc:  # noqa: BLE001 - report, never crash the server

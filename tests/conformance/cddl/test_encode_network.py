@@ -153,6 +153,20 @@ CASES: dict[str, tuple[str, str, Callable[[], bytes]]] = {
             handshake.MsgRefuse(handshake.RefuseReasonVersionMismatch(sorted(N2C_TABLE)))
         ),
     ),
+    "handshake-n2c/refuse-decode-error": (
+        HS_N2C,
+        "msgRefuse",
+        lambda: handshake.encode_refuse(
+            handshake.MsgRefuse(handshake.RefuseReasonHandshakeDecodeError(N2C_VERSION, "bad"))
+        ),
+    ),
+    "handshake-n2c/refuse-refused": (
+        HS_N2C,
+        "msgRefuse",
+        lambda: handshake.encode_refuse(
+            handshake.MsgRefuse(handshake.RefuseReasonRefused(N2C_VERSION, "no"))
+        ),
+    ),
     "handshake-n2c/query-reply": (HS_N2C, "msgQueryReply", missing("N2C MsgQueryReply")),
     # Chain-sync (N2N and N2C share chain-sync.cddl), Main.hs:180-181
     "chain-sync/request-next": (CS, "msgRequestNext", chainsync.encode_request_next),

@@ -58,9 +58,16 @@ class CddlOracleError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class Validation:
-    """One ``/validate`` answer."""
+    """One ``/validate`` answer.
+
+    ``verdict`` is ``valid``, ``invalid`` (the schema check failed) or
+    ``malformed`` (not one well-formed CBOR item). A check the tool could not
+    run (unknown rule, unparsable spec) is not a verdict: :meth:`CddlOracle.check`
+    raises :class:`CddlOracleError` for it.
+    """
 
     valid: bool
+    verdict: str
     tool: str
     spec: str
     rule: str | None
@@ -158,10 +165,12 @@ class CddlOracle:
         if overrides:
             body["overrides"] = overrides
         d = self._post("/validate", body)
-        return Validation(d["valid"], d["tool"], d["spec"], d["rule"], d["stdout"], d["stderr"])
+        return Validation(
+            d["valid"], d["verdict"], d["tool"], d["spec"], d["rule"], d["stdout"], d["stderr"]
+        )
 
     def validate(self, spec: str, rule: str, cbor: bytes) -> tuple[bool, str]:
-        """``CddlValidator.validate``: (ok, message)."""
+        """``CddlValidator.validate``: (ok, message); raises if the check could not run."""
         v = self.check(spec, cbor, rule or None)
         return v.valid, v.message
 

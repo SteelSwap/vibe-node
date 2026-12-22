@@ -16,7 +16,7 @@ docker compose -f infra/cddl/compose.yml down
 | `cddlc` | 0.4.2 | `vendor/ouroboros-network/nix/cddlc/Gemfile.lock` | resolving `;# include` / `;# import` (`Main.hs:265-271`, consensus `GenCDDLs.hs:130-149`) |
 | `cuddle` | 1.8.0.0 (GHC 9.14.1, index-state 2026-06-18T04:19:00Z, `allow-newer: cborg:base`) | `vendor/ouroboros-consensus/nix/tools.nix:5-10, 33-37` | `consensus/*` and `ledger/*` validate, as `Test.Util.Serialisation.CDDL` (`CDDL.hs:46-64`) |
 
-All paths are under `vendor/` at the cardano-node 11.2.4 pins (`vendor/pins.toml`).
+All paths are under `vendor/` at the cardano-node 11.2.4 pins (`vendor/pins.toml`). These are the nix (Hydra) pins of the Haskell CDDL tests; the GitHub Actions jobs use other versions (ouroboros-network's nightly: `cddl` 0.8.27 on Ruby 2.7; ouroboros-consensus CI: unpinned `cddlc` on Ruby 3.4).
 
 - **Pinned bytes.** Base images by digest; apt packages by one `snapshot.debian.org` timestamp; every gem by the SHA-256 of the nix gemset (`gems/*.sha256`, checked by `gems/install.rb` before `gem install --local`); cuddle by Hackage index-state.
 - **Specs are read in place** from the repository's `vendor/` (mounted read-only at `/vendor`), so a submodule bump changes what is validated without a rebuild. `GET /health` reports the tool versions and the client (`vibe.tools.oracle.cddl.CddlOracle.check_tools`) refuses a sidecar with other versions.
@@ -33,7 +33,7 @@ All paths are under `vendor/` at the cardano-node 11.2.4 pins (`vendor/pins.toml
 | GET | `/health` | | status, tool versions, whether `vendor/` is mounted |
 | GET | `/specs` | | the spec catalogue (tool, default rule, path, fix-ups) |
 | GET | `/spec/<id>` | | the resolved spec text the tool reads |
-| POST | `/validate` | `{"spec", "rule"?, "cbor_hex", "overrides"?}` | `{"valid", "tool", "spec", "rule", "stdout", "stderr"}` |
+| POST | `/validate` | `{"spec", "rule"?, "cbor_hex", "overrides"?}` | `{"valid", "verdict", "tool", "spec", "rule", "stdout", "stderr"}`; `verdict` is `valid`, `invalid` (schema failure) or `malformed` (not one CBOR item); HTTP 422 when the tool could not run the check (unknown rule, unparsable spec) |
 | POST | `/generate` | `{"spec", "rule"?, "n", "seed", "overrides"?}` | `{"instances": [{"diag", "cbor_hex"}, ...]}` |
 | GET | `/vectors/peer-sharing` | | the Haskell-encoded `MsgSharePeers` vectors |
 

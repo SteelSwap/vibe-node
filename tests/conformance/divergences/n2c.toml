@@ -46,6 +46,18 @@ owner_branch = "m7.8.1-n2c-handshake-v23"
 note = "vibe offers N2C versions 16-20 without bit 15; cardano-node 11.2.4 speaks only V23 = 32791 (handshake-node-to-client.cddl versionNumber)"
 
 [[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/refuse-decode-error]"
+finding = "N2C-M1"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonHandshakeDecodeError; Haskell encodes [2, [1, versionNumber, tstr]] with the N2C versionNumber (handshake-node-to-client.cddl, Handshake/Codec.hs encodeRefuseReason)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/refuse-refused]"
+finding = "N2C-M1"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonRefused; Haskell encodes [2, [2, versionNumber, tstr]] with the N2C versionNumber (handshake-node-to-client.cddl, Handshake/Codec.hs encodeRefuseReason)"
+
+[[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/query-reply]"
 finding = "N2C-14"
 owner_branch = "m7.8.1-n2c-handshake-v23"

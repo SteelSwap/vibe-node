@@ -11,7 +11,11 @@ way (Haskell has no CDDL test for those; a failure there is a Haskell-side
 CDDL gap, not a vibe divergence).
 
 Control 2: a known-bad mutation of each of those inputs fails validation, so
-the validator is not accepting everything.
+the validator is not accepting everything. It must fail with the tool's
+schema verdict (``invalid``): a tool that could not run the check (an unknown
+rule, a spec it cannot parse) raises ``CddlOracleError`` instead, and input
+that is not one well-formed CBOR item is ``malformed``, so neither can pass
+control 2 or read as a vibe divergence by accident.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ from cddl_helpers import (
     mutate,
 )
 
-from vibe.tools.oracle.cddl import CddlOracle
+from vibe.tools.oracle.cddl import CddlOracle, CddlOracleError
 
 pytestmark = pytest.mark.oracle
 
@@ -71,6 +75,7 @@ def test_mutated_golden_fails(cddl: CddlOracle, spec: str, rule: str, path: Path
     """Control 2: a known-bad mutation of the golden is rejected."""
     v = cddl.check(spec, mutate(path.read_bytes()), rule)
     assert not v.valid, f"mutated {path.name} was accepted by {spec}:{rule}"
+    assert v.verdict == "invalid", f"mutated {path.name}: {v.verdict}, not a schema failure"
 
 
 @pytest.mark.parametrize("path", CHUNKS, ids=lambda p: p.name)
@@ -103,6 +108,7 @@ def test_mutated_chunk_fails(cddl: CddlOracle, path: Path) -> None:
     bad = mutate(items[0]) + b"".join(items[1:])
     v = cddl.check("consensus/disk-chunk", as_bstr(bad), "chunkFile")
     assert not v.valid, f"mutated {path.name} was accepted"
+    assert v.verdict == "invalid", f"mutated {path.name}: {v.verdict}, not a schema failure"
 
 
 def test_haskell_peer_sharing_vectors_validate(cddl: CddlOracle) -> None:
@@ -120,6 +126,7 @@ def test_haskell_peer_sharing_vectors_validate(cddl: CddlOracle) -> None:
         assert v.valid, f"{vec['name']}: {v.message}"
         v = cddl.check("network/peer-sharing-v14", mutate(data))
         assert not v.valid, f"mutated {vec['name']} was accepted"
+        assert v.verdict == "invalid", f"mutated {vec['name']}: {v.verdict}, not a schema failure"
 
 
 EXT_STATES = [p for _, p in goldens(DISK_GOLDEN, {"ExtLedgerState": ("", "")})]
@@ -141,3 +148,43 @@ def test_haskell_state_file_validates(cddl: CddlOracle, path: Path) -> None:
         "consensus/disk-state-file", b"\x82\x02" + path.read_bytes(), "ledgerStateSnapshot"
     )
     assert not v.valid, "a version-2 state file was accepted"
+    assert v.verdict == "invalid", f"version-2 state file: {v.verdict}, not a schema failure"
+
+
+# ---------------------------------------------------------------------------
+# The verdict is the tool's schema check, not a tool failure
+# ---------------------------------------------------------------------------
+
+#: One accepted input per tool: (spec, rule, bytes).
+TOOL_CASES = {
+    "cuddle": ("consensus/ntn-txid", "txId", N2N_GOLDEN / "GenTxId_Conway"),
+    "cddl": ("network/keep-alive", "msgDone", bytes.fromhex("8102")),
+}
+
+
+def _tool_case(tool: str) -> tuple[str, str, bytes]:
+    spec, rule, data = TOOL_CASES[tool]
+    return spec, rule, data.read_bytes() if isinstance(data, Path) else data
+
+
+@pytest.mark.parametrize("tool", TOOL_CASES)
+def test_unknown_rule_is_a_tool_error(cddl: CddlOracle, tool: str) -> None:
+    """A rule the spec does not define raises; it is never an ``invalid`` verdict.
+
+    Both tools exit non-zero for it (cuddle ``RuleDoesNotExist``, Ruby cddl
+    ``Unknown type``), the same status as a schema failure; read as a verdict,
+    a mistyped rule would pass control 2 and hide behind a registered xfail.
+    """
+    spec, rule, data = _tool_case(tool)
+    assert cddl.check(spec, data, rule).verdict == "valid"
+    with pytest.raises(CddlOracleError, match="vibeNoSuchRule"):
+        cddl.check(spec, data, "vibeNoSuchRule")
+
+
+@pytest.mark.parametrize("tool", TOOL_CASES)
+def test_not_one_cbor_item_is_malformed(cddl: CddlOracle, tool: str) -> None:
+    """Trailing bytes after a valid item are rejected as ``malformed``, not as a schema failure."""
+    spec, rule, data = _tool_case(tool)
+    v = cddl.check(spec, data + b"\x00", rule)
+    assert not v.valid
+    assert v.verdict == "malformed", v.message

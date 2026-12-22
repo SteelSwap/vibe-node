@@ -298,7 +298,7 @@ graph LR
 
 | File | What it checks | Haskell counterpart |
 |---|---|---|
-| `test_controls.py` | **Control 1:** every Haskell golden (`CardanoNodeToNodeVersion2/{Block,Header,GenTx,GenTxId}_*`, `disk/*`, the ledger `tx.cbor` of Shelley to Conway), the Haskell-written preview chunks, snapshot `state` files built from the `ExtLedgerState` goldens, and the Haskell-encoded peer-sharing vectors validate. **Control 2:** a known-bad mutation of each (first integer turned into a text string) does not. | `goldenTestCBOR` + `cddlTestCase` (consensus `Golden.hs`, `CDDL.hs:29-64`) |
+| `test_controls.py` | **Control 1:** every Haskell golden (`CardanoNodeToNodeVersion2/{Block,Header,GenTx,GenTxId}_*`, `disk/*`, the ledger `tx.cbor` of Shelley to Conway), the Haskell-written preview chunks, snapshot `state` files built from the `ExtLedgerState` goldens, and the Haskell-encoded peer-sharing vectors validate. **Control 2:** a known-bad mutation of each (first integer turned into a text string) does not, and fails with the schema verdict `invalid`. A check the tool could not run (unknown rule, unparsable spec) raises instead of counting as a rejection, and input that is not one CBOR item is `malformed`; tests pin both. | `goldenTestCBOR` + `cddlTestCase` (consensus `Golden.hs`, `CDDL.hs:29-64`) |
 | `test_encode_network.py` | Each vibe-encoded N2N and N2C message validates against **its own message rule** (`msgAcquired`, not the protocol union, so a message under another message's tag fails). `point` and `tip` get their Cardano encodings. | the `encoding` group of `protocols-cddl` (`Main.hs:166-204`) |
 | `test_decode_network.py` | 100 instances per spec from `cddl generate` with a fixed seed (in the test id) decode with some vibe decoder of the protocol, after Haskell's `handshakeFix` / `indefiniteListFix`. | the `decoding` group (`Main.hs:205-237`, `validateDecoder`) |
 | `test_encode_ledger.py` | vibe's re-encoding of the node-to-node goldens satisfies the consensus N2N CDDLs; vibe's Conway tx satisfies `conway.cddl`; chunk files **written by vibe's ImmutableDB** are `chunkFile`s; vibe's `ExtLedgerState` and snapshot `state` file satisfy the disk CDDLs. | consensus N2N CDDL hooks (`Golden.hs:311-349`); none for disk |
@@ -330,6 +330,14 @@ codec lands. Points to know when reading results:
   string longer than 64 bytes (written as 64-byte chunks) cannot satisfy
   `bounded_bytes` (conway.cddl:350-360 says so). The chunk tests assert that the
   blocks cuddle rejects are exactly those blocks.
+- **Which pins.** The versions are those of the nix (Hydra) build of the
+  Haskell CDDL tests. The GitHub Actions jobs differ: ouroboros-network's
+  nightly installs `cddl` 0.8.27 on Ruby 2.7 (`.github/workflows/nightly.yml`)
+  and ouroboros-consensus's CI an unpinned `cddlc` on Ruby 3.4
+  (`.github/workflows/ci.yml`). The lane follows nix.
+- **Verdicts.** Both tools exit 1 for a schema failure and for a check they
+  could not run, so the sidecar reads their own output to tell them apart
+  (`valid` / `invalid` / `malformed`, or HTTP 422 for a tool error).
 - **Out of scope:** object-diffusion (Peras), N2N V16 version data and the
   Dijkstra ledger golden; the Haskell N2N handshake spec still generates V16
   proposals, which the decode lane counts against vibe's handshake decoder.
