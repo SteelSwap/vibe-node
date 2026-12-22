@@ -895,7 +895,7 @@ async def bootstrap_praos_nonce_from_immutabledb(
 
     Async because ``ImmutableDB.iter_from()`` is an async generator.
     Must be awaited from within an already-running asyncio loop (e.g.,
-    inside ``_async_init`` in run.py). The Haskell-archive-format
+    inside ``_legacy_async_init`` in run.py). The Haskell-archive-format
     ``bootstrap_praos_nonce`` is sync and remains a sync function.
     """
     from vibe.cardano.consensus.praos_state import (
