@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.storage.chain_db.follower import ChainType, Follower
 from vibe.cardano.storage.chain_db.iterator import Iterator, UnknownRange
 from vibe.cardano.storage.ledger_db.api import GetForkerError, ReadOnlyForker, Statistics, Target
@@ -51,7 +52,6 @@ type MaxSlotNo = Any  # vibe.cardano.network.block.MaxSlotNo (m7.7.0)
 type AnchoredFragment[H] = Any  # vibe.cardano.network.anchored_fragment (m7.7.0)
 type WithFingerprint[A] = Any  # vibe.cardano.network.blockfetch.consensus_interface (m7.7.0)
 type ChainSelStarvation = Any  # vibe.cardano.network.blockfetch.consensus_interface (m7.7.0)
-type RealPoint = Any  # Ouroboros.Consensus.Block.RealPoint; owner open (m7.2.0 sketch)
 type BlockComponent[B] = Any  # Ouroboros.Consensus.Storage.Common (m7.2.0)
 type StreamFrom = Any  # Ouroboros.Consensus.Storage.Common (m7.2.0)
 type StreamTo = Any  # Ouroboros.Consensus.Storage.Common (m7.2.0)

@@ -12,8 +12,9 @@ getter returns a function over a consistent snapshot; ``Maybe b`` is
 ``b | None``.
 
 ``ChainHash`` and ``MaxSlotNo`` come from the network contract
-(``vibe.cardano.network.block``, plan §2.3 #6). ``RealPoint`` and
-``BlockComponent`` come from the ImmutableDB contract, as both DBs share
+(``vibe.cardano.network.block``, plan §2.3 #6) and ``RealPoint`` from
+:mod:`vibe.cardano.consensus.block.real_point`. ``BlockComponent`` comes from
+the ImmutableDB contract, as both DBs share
 ``Ouroboros.Consensus.Storage.Common``.
 """
 
@@ -24,8 +25,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from typing import Any, Protocol
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.network.block import ChainHash, MaxSlotNo
-from vibe.cardano.storage.immutable_db.api import BlockComponentSpec, RealPoint
+from vibe.cardano.storage.immutable_db.api import BlockComponentSpec
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.VolatileDB.API"
 

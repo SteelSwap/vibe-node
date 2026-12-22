@@ -25,11 +25,9 @@ Points and anchors come from the network contract (plan §2.3 #6):
 Haskell ``Point blk`` is :data:`~vibe.cardano.network.block.PointOrOrigin` and
 ``AnchoredFragment.Anchor blk`` is
 :data:`~vibe.cardano.network.anchored_fragment.AnchorOrGenesis`. Haskell
-``RealPoint blk`` (``Ouroboros.Consensus.Block.RealPoint``: a slot and a hash,
-never genesis) has exactly the fields of the network ``BlockPoint`` case, so
-:data:`RealPoint` here is an alias of :class:`~vibe.cardano.network.block.Point`
-and ``realPointToPoint`` is the identity. It is the single ``RealPoint`` name
-for the storage, ChainDB and LedgerDB contracts.
+``RealPoint blk`` (a slot and a hash, never genesis) is
+:class:`~vibe.cardano.consensus.block.real_point.RealPoint`, a type of its own;
+``realPointToPoint`` and ``pointToWithOriginRealPoint`` convert between the two.
 """
 
 from __future__ import annotations
@@ -41,8 +39,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from typing import Any, Protocol
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.network.anchored_fragment import AnchorOrGenesis
-from vibe.cardano.network.block import Origin, Point, PointOrOrigin, SlotNo
+from vibe.cardano.network.block import Origin, PointOrOrigin, SlotNo
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.ImmutableDB.API"
 
@@ -72,7 +71,6 @@ __all__ = [
     "NewerThanTip",
     "OpenDBError",
     "ParseError",
-    "RealPoint",
     "SecondaryOffset",
     "SeekBlockError",
     "StreamFrom",
@@ -103,11 +101,6 @@ __all__ = [
     "valid_bounds",
     "with_db",
 ]
-
-type RealPoint = Point
-"""Haskell ``Ouroboros.Consensus.Block.RealPoint`` (a slot and a header hash,
-never genesis): the network ``BlockPoint`` case (see the module docstring).
-"""
 
 type SecondaryOffset = int
 """An offset in a secondary index file, a ``Word32``.
