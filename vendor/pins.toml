@@ -59,7 +59,15 @@ path = "vendor/cardano-base"
 repo = "https://github.com/IntersectMBO/cardano-base.git"
 commit = "c42ce806b7be04108982de6b9cedbbd70caab6c2"
 packages = { "cardano-crypto-class/cardano-crypto-class.cabal" = "2.6.0.1", "cardano-crypto-praos/cardano-crypto-praos.cabal" = "2.2.4.0" }
-note = "The commit the 11.2.4 release notes link for cardano-crypto-class 2.6.0.1 (no tag)."
+note = "The commit the 11.2.4 release notes link for cardano-crypto-class 2.6.0.1 (no tag). cardano-crypto-leios here is 0.2.0.0, NOT the 0.3.0.0 the node uses: read it from vendor/cardano-base-leios."
+
+[[pin]]
+path = "vendor/cardano-base-leios"
+repo = "https://github.com/IntersectMBO/cardano-base.git"
+tag = "cardano-crypto-leios-0.3.0.0"
+commit = "242f1ebde40b137ac024d8b68265e2935e0eba14"
+packages = { "cardano-crypto-leios/cardano-crypto-leios.cabal" = "0.3.0.0" }
+note = "Second, shallow checkout of cardano-base. cardano-ledger-core 1.23.0.0 needs cardano-crypto-leios ^>=0.3 (Cardano.Ledger.State.LeiosCommittee re-exports its LeiosCommittee and LeiosSeat), and the two release-note commits disagree: c42ce806 has crypto-leios 0.2.0.0, 242f1ebd has crypto-class 2.6.0.0. Read only cardano-crypto-leios from here."
 
 [[pin]]
 path = "vendor/plutus"

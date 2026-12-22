@@ -94,7 +94,7 @@ These apply to every session:
 - **WIP limit.** At most 3 open PRs per session. A session at the limit works on its next module locally but does not open a PR.
 - **Every PR** carries: CI green; an automated code-review pass; the PR-template **Haskell-evidence checklist** (the Haskell module/function and 11.2.4 line range for each ported piece; the verification artifact, such as golden names, oracle run IDs, devnet logs or trace files; the cleanup items done; the docs pages updated; the commit format of CLAUDE.md).
 - **Merge priority.** PRs labelled `critical-path` and `cutover` go first. Elder merges in two daily windows. Non-cutover PRs may be merged on green evidence after reading the summary; cutover PRs need their `m7.int.*` rehearsal.
-- **Tracking.** M7 is tracked in the Plane project VNODE (D9): one Plane module per session or lane, one work item per plan module. Each module PR adds one status file, `docs/status/m7.<sys>.<k>.toml`, and the tables on this page are generated from those files.
+- **Tracking.** M7 is tracked in the Plane project VNODE (D9): one Plane module per session or lane, one work item per plan module. Each module has one status file, `docs/status/m7.<sys>.<k>.toml`: its first PR adds it, and later PRs of the same module update it (`pr = [first, second]`). The tables on this page are generated from those files.
 - **Starter prompts.** Each session gets a starter prompt derived from this plan.
 
 ## Devnet host and lock rules

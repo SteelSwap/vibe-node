@@ -1,0 +1,283 @@
+"""The Shelley-based block in consensus: contract for ``Ouroboros.Consensus.Shelley.Ledger.Block``.
+
+Contract module (M7 rework plan §2.2, S3a row; plan module 3.0a). It holds the
+consensus wrappers around a ledger block and header, and the Praos instances
+that read them:
+
+* ``ShelleyBlock`` / ``ShelleyHeader`` with their cached hash, ``getHeader``,
+  ``blockMatchesHeader``, the ``HasHeader`` fields and ``headerPrevHash``
+  (``Ouroboros.Consensus.Shelley.Ledger.Block``);
+* ``validateView``, ``tiebreakerView`` and ``projectChainOrderConfig``
+  (``Ouroboros.Consensus.Shelley.Ledger.Protocol``) and ``selectView``
+  (``Ouroboros.Consensus.Block.SupportsProtocol``);
+* the Praos header accessors (``protocolHeaderView``, ``pTieBreakVRFValue``)
+  and the Praos ``envelopeChecks``
+  (``Ouroboros.Consensus.Shelley.Protocol.Praos``), with ``EnvelopeError``
+  (``Ouroboros.Consensus.Shelley.Protocol.EnvelopeChecks``).
+
+Haskell sources (ouroboros-consensus-cardano, cardano-node 11.2.4):
+
+* ``B`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs;
+* ``LP`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Protocol.hs;
+* ``LC`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs;
+* ``LL`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs;
+* ``PP`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/Praos.hs;
+* ``EC`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/EnvelopeChecks.hs;
+* ``SP`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/SupportsProtocol.hs.
+
+Python representation: only the Praos protocol header is modelled (TPraos
+headers, Shelley to Alonzo, are DEFER-LOW; plan module 3.18). ``era`` is not a
+type parameter: the raw block is the era's ledger block value.
+
+Forward references (contracts not on this PR's base; named in annotations only,
+never imported until the branch is rebased onto them): ``Header`` (the Praos protocol header, m7.1.0
+``protocol.praos.header``); ``ChainHash`` (m7.7.0 ``network.block``);
+``ChainChecksPParams`` (m7.4.0a ``ledger.eras.shelley.api.validation``).
+
+Filled in by plan modules 3.5 (``m7.3.5-praos-chain-order``: views) and 3.8
+(``m7.3.8-header-envelope``: block/header wrappers, envelope checks and
+``blockMatchesHeader``; rework plan §2.3 #9 gives 3.8 ``block_matches_header``,
+which storage 2.2/2.7 wait on).
+"""
+
+# ruff: noqa: F821
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from vibe.cardano.consensus.protocol.abstract import SelectView
+from vibe.cardano.consensus.protocol.praos import HeaderView, PraosConfig, PraosLedgerView
+from vibe.cardano.consensus.protocol.praos_common import (
+    PraosTiebreakerView,
+    VRFTiebreakerFlavor,
+)
+
+__haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Block"
+
+_VIEWS = "m7.3.5-praos-chain-order"
+_ENVELOPE = "m7.3.8-header-envelope"
+
+__all__ = [
+    "BlockSizeTooLarge",
+    "EnvelopeError",
+    "EnvelopeHeaderView",
+    "HeaderSizeTooLarge",
+    "ObsoleteNode",
+    "ShelleyBlock",
+    "ShelleyHeader",
+    "block_matches_header",
+    "envelope_check",
+    "envelope_checks",
+    "get_header",
+    "header_block_no",
+    "header_hash",
+    "header_prev_hash",
+    "header_slot",
+    "mk_shelley_block",
+    "mk_shelley_header",
+    "p_tie_break_vrf_value",
+    "protocol_header_view",
+    "select_view",
+    "shelley_vrf_tiebreaker_flavor",
+    "tiebreaker_view",
+    "validate_view",
+]
+
+
+# ---------------------------------------------------------------------------
+# Block and header
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ShelleyBlock:
+    """A ledger block with its header hash cached.
+
+    Haskell: ``data ShelleyBlock proto era`` (B:158-161).
+
+    Attributes:
+        shelley_block_raw: ``shelleyBlockRaw``: the ledger block (``SL.Block``),
+            header and body.
+        shelley_block_header_hash: ``shelleyBlockHeaderHash``: Blake2b-256 of the
+            header's original bytes.
+    """
+
+    shelley_block_raw: object
+    shelley_block_header_hash: bytes
+
+
+def mk_shelley_block(raw: object) -> ShelleyBlock:
+    """Haskell: ``mkShelleyBlock`` (B:172-180)."""
+    raise NotImplementedError(_ENVELOPE)
+
+
+@dataclass(frozen=True, slots=True)
+class ShelleyHeader:
+    """A protocol header with its hash cached (``Header (ShelleyBlock proto era)``).
+
+    Haskell: ``data instance Header (ShelleyBlock proto era) = ShelleyHeader`` (B:197-200).
+
+    Attributes:
+        shelley_header_raw: ``shelleyHeaderRaw``: the Praos protocol header.
+        shelley_header_hash: ``shelleyHeaderHash``.
+    """
+
+    shelley_header_raw: Header
+    shelley_header_hash: bytes
+
+
+def mk_shelley_header(raw: Header) -> ShelleyHeader:
+    """Haskell: ``mkShelleyHeader`` (B:228-236)."""
+    raise NotImplementedError(_ENVELOPE)
+
+
+def get_header(block: ShelleyBlock) -> ShelleyHeader:
+    """Haskell: ``getHeader`` of ``instance GetHeader (ShelleyBlock proto era)`` (B:211-216)."""
+    raise NotImplementedError(_ENVELOPE)
+
+
+def block_matches_header(hdr: ShelleyHeader, block: ShelleyBlock) -> bool:
+    """``SL.hashBlockBody body == pHeaderBodyHash header``.
+
+    Haskell: ``blockMatchesHeader`` of ``instance GetHeader (ShelleyBlock proto era)``
+    (B:218-223); class method at
+    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/Abstract.hs:162-169.
+    """
+    raise NotImplementedError(_ENVELOPE)
+
+
+def header_hash(hdr: ShelleyHeader) -> bytes:
+    """Haskell: ``headerFieldHash`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247)."""
+    raise NotImplementedError(_ENVELOPE)
+
+
+def header_slot(hdr: ShelleyHeader) -> int:
+    """Haskell: ``headerFieldSlot`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247)."""
+    raise NotImplementedError(_ENVELOPE)
+
+
+def header_block_no(hdr: ShelleyHeader) -> int:
+    """Haskell: ``headerFieldBlockNo`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247)."""
+    raise NotImplementedError(_ENVELOPE)
+
+
+def header_prev_hash(hdr: ShelleyHeader) -> ChainHash:
+    """Haskell: ``headerPrevHash`` of ``instance GetPrevHash (ShelleyBlock proto era)`` (B:249-253)."""
+    raise NotImplementedError(_ENVELOPE)
+
+
+# ---------------------------------------------------------------------------
+# Praos views of the header
+# ---------------------------------------------------------------------------
+
+
+def protocol_header_view(raw: Header) -> HeaderView:
+    """Haskell: ``protocolHeaderView`` of ``instance ProtocolHeaderSupportsProtocol (Praos c)`` (PP:123-133)."""
+    raise NotImplementedError(_VIEWS)
+
+
+def p_tie_break_vrf_value(raw: Header) -> bytes:
+    """The unified VRF output of the header (``certifiedOutput . hbVrfRes``).
+
+    Haskell: ``pTieBreakVRFValue`` (PP:137-142).
+    """
+    raise NotImplementedError(_VIEWS)
+
+
+def validate_view(hdr: ShelleyHeader) -> HeaderView:
+    """Haskell: ``validateView`` of ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:29-30)."""
+    raise NotImplementedError(_VIEWS)
+
+
+def tiebreaker_view(hdr: ShelleyHeader) -> PraosTiebreakerView:
+    """Slot, issuer, opcert issue number and tiebreak VRF of the header.
+
+    Haskell: ``tiebreakerView`` of ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:32-41).
+    """
+    raise NotImplementedError(_VIEWS)
+
+
+def select_view(hdr: ShelleyHeader) -> SelectView[PraosTiebreakerView]:
+    """``SelectView (blockNo hdr) (tiebreakerView hdr)``.
+
+    Haskell: ``selectView`` (SP:53-62).
+    """
+    raise NotImplementedError(_VIEWS)
+
+
+def shelley_vrf_tiebreaker_flavor(is_before_conway: bool) -> VRFTiebreakerFlavor:
+    """``UnrestrictedVRFTiebreaker`` before Conway, ``RestrictedVRFTiebreaker 5`` from Conway.
+
+    Haskell: ``projectChainOrderConfig = shelleyVRFTiebreakerFlavor`` (LP:43);
+    ``shelleyVRFTiebreakerFlavor`` (LC:86-93).
+    """
+    raise NotImplementedError(_VIEWS)
+
+
+# ---------------------------------------------------------------------------
+# Envelope checks
+# ---------------------------------------------------------------------------
+
+
+class EnvelopeError(Exception):
+    """A Praos envelope failure (``OtherHeaderEnvelopeError`` of a Shelley block).
+
+    Haskell: ``data EnvelopeError`` (EC:19-63). One subclass per constructor.
+    """
+
+
+@dataclass(eq=True)
+class ObsoleteNode(EnvelopeError):
+    """The **ledger's** major protocol version exceeds ``MaxMajorProtVer``.
+
+    Haskell: constructor ``ObsoleteNode Version Version`` (EC:20-60).
+    """
+
+    ledger_major_version: int
+    max_major_prot_ver: int
+
+
+@dataclass(eq=True)
+class HeaderSizeTooLarge(EnvelopeError):
+    """Haskell: constructor ``HeaderSizeTooLarge Int Word16`` (EC:61)."""
+
+    header_size: int
+    max_header_size: int
+
+
+@dataclass(eq=True)
+class BlockSizeTooLarge(EnvelopeError):
+    """The body size declared in the header exceeds ``maxBlockBodySize``.
+
+    Haskell: constructor ``BlockSizeTooLarge Word32 Word32`` (EC:62).
+    """
+
+    body_size: int
+    max_body_size: int
+
+
+@dataclass(frozen=True, slots=True)
+class EnvelopeHeaderView:
+    """Haskell: ``data EnvelopeHeaderView`` (EC:67-72)."""
+
+    ehv_prot_ver: int
+    ehv_header_size: int
+    ehv_body_size: int
+
+
+def envelope_check(max_pv: int, ccd: ChainChecksPParams, view: EnvelopeHeaderView) -> None:
+    """Protocol version, then header size, then body size; raises :class:`EnvelopeError`.
+
+    Haskell: ``envelopeCheck`` (EC:77-91).
+    """
+    raise NotImplementedError(_ENVELOPE)
+
+
+def envelope_checks(cfg: PraosConfig, ledger_view: PraosLedgerView, raw: Header) -> None:
+    """``envelopeCheck`` with the ledger view's protocol-version major and size limits.
+
+    Haskell: ``envelopeChecks`` of ``instance ProtocolHeaderSupportsEnvelope (Praos c)``
+    (PP:58-75); wired as ``additionalEnvelopeChecks`` (LL:747-752).
+    """
+    raise NotImplementedError(_ENVELOPE)

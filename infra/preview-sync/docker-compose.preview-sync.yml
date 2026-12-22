@@ -52,7 +52,6 @@ services:
       # currently ON and re-enables that oracle (a known workaround).
       VIBE_MITHRIL_SNAPSHOT_PATH: "/mithril/db"
       VIBE_ERROR_LOG: "/results/errors.log"
-      VIBE_PERMISSIVE_VALIDATION: "true"
       # ROLLED BACK 2026-06-05: live flip exposed a chain-sync evolution bug —
       # candidate_nonce freezes after epoch 1255→1256 transition, never refreshes
       # across subsequent 63 epoch boundaries. Bootstrap anchor is correct
