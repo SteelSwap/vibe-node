@@ -94,9 +94,10 @@ def test_an_overflow_is_retried_on_a_deep_stack_thread(monkeypatch: pytest.Monke
         return real(obj, canonical)
 
     monkeypatch.setattr(legacy_cbor, "_dumps", overflow_once)
+    previous = threading.stack_size()
     assert legacy_cbor.dumps([1, [2]]) == bytes.fromhex("82018102")
     assert threads == [threading.current_thread().name, "legacy-cbor-deep-encode"]
-    assert threading.stack_size() == 0  # the process-wide setting is restored
+    assert threading.stack_size() == previous  # the process-wide setting is restored
 
 
 _BLOCK_DEPTH_PROBE = r"""
