@@ -708,6 +708,24 @@ callables.
 | `ReversePath` :274-307, `computeReversePath` :311-362 | `StoppedAtGenesis`, `StoppedAt`, `ReversePathSnoc`, `compute_reverse_path` |
 | `isReachable` :393-482 | `is_reachable` |
 
+These functions are checked against Haskell's own answers.
+`tests/conformance/storage/test_chaindb_paths_replay.py` replays every case of the m7.0.10b
+vectors (`tests/conformance/vectors/storage/chaindb-paths/`). Haskell's `ReachableSetup`
+generator and the exporter's generators built from Haskell's storage-test helpers
+(`genChainHelper`, `generateChain`, `generateFork`) made those cases, and ouroboros-consensus
+5.5.0.0's `Impl/Paths.hs` computed every answer ([Testing](../../../reference/testing.md#haskell-storage-model-traces-m7010b)).
+
+| Vectors | Cases | Function | vibe agrees |
+|---|---|---|---|
+| `is_reachable.jsonl` | 300 | `isReachable` on `ReachableSetup` (`prop_isReachable`) | 300 / 300 |
+| `is_reachable_extra.jsonl` | 150 | `isReachable` on inputs `ReachableSetup` never makes | 150 / 150 |
+| `compute_path.jsonl` | 300 | `computePath` | 300 / 300 |
+| `maximal_candidates.jsonl` | 200 | `maximalCandidates`, with and without a size limit | 200 / 200 |
+
+The self-modelled tests in `packages/vibe-cardano/tests/storage/chain_db/` remain: a
+Hypothesis port of `prop_isReachable` and the ChainDB reference model's `chains` and
+`getFragmentBetween`, which also cover `extend_with_successors`.
+
 ::: vibe.cardano.storage.chain_db.paths
     options:
       show_source: false

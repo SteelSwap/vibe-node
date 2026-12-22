@@ -396,6 +396,12 @@ Docker. It checks only that the files load and agree with their metas, and
 that Haskell's answers are consistent with their inputs. It never claims
 agreement with vibe. The replay is the consumer module's test.
 
+The `chaindb-paths` replay is `tests/conformance/storage/test_chaindb_paths_replay.py`
+(module 6.2, VNODE-520). It also runs in default CI without Docker. It runs vibe's
+`is_reachable`, `compute_path` and `maximal_candidates` on all 950 cases and compares each
+result with Haskell's in the same JSON form. It also checks each file's case count, so a
+truncated file fails. vibe agrees on every case.
+
 Regenerate:
 
 ```bash
