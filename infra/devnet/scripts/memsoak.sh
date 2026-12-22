@@ -12,7 +12,8 @@
 #                      Haskell-style stat RSS, cgroup, docker stats)
 #   snapshot-start/    /proc + cgroup files of every process of every node
 #   snapshot-end/      container, plus `ps -o rss=` around the sampler's read
-#   <node>.log         the Haskell nodes' stdout (their Resources traces)
+#   <node>.resources.log  the Haskell nodes' own Resources traces (from stdout)
+#   vibe-*.log         the last 2000 lines of the vibe-node log
 #   report.json        mean/p50/p95/max per node and metric, the Haskell
 #                      Resources check (within 1%) and the ps check
 #
@@ -82,10 +83,17 @@ sleep 60  # let the nodes start before the first snapshot
 "${MS[@]}" sample "${nodes[@]}" --interval "$INTERVAL" --duration "$SOAK_SECONDS" --docker-stats --out "$OUT/samples.jsonl"
 "${MS[@]}" snapshot "${nodes[@]}" --out "$OUT/snapshot-end" || echo "memsoak: end snapshot reported an error"
 
+# Keep only what the report needs: the Haskell nodes' Resources traces (a
+# 48-hour run of full node logs would be gigabytes) and the end of vibe's log.
 resources=()
 for s in "${services[@]}"; do
-    docker logs "$("${C[@]}" ps -aq "$s")" >"$OUT/$s.log" 2>&1 || true
-    case "$s" in haskell*) resources+=(--resources "$s=$OUT/$s.log") ;; esac
+    cid="$("${C[@]}" ps -aq "$s")"
+    case "$s" in
+        haskell*)
+            docker logs "$cid" 2>&1 | grep '"ResourceStats"' >"$OUT/$s.resources.log" || true
+            resources+=(--resources "$s=$OUT/$s.resources.log") ;;
+        *) docker logs --tail 2000 "$cid" >"$OUT/$s.log" 2>&1 || true ;;
+    esac
 done
 "${C[@]}" ps -a >"$OUT/compose-ps.txt"
 

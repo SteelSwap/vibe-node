@@ -59,7 +59,7 @@ infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
     -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
 ```
 
-The results land in `$VIBE_DEVNET_DIR/logs/<project>.mem/` on the devnet host: `samples.jsonl`, the `snapshot-start/` and `snapshot-end/` recordings of every node's `/proc` and cgroup files, the Haskell nodes' logs and `report.json`. Runs longer than 2 hours (the 48-hour dry run, the 10-day soak) are announced to Elder first, as the devnet lock rules require.
+The results land in `$VIBE_DEVNET_DIR/logs/<project>.mem/` on the devnet host: `samples.jsonl`, the `snapshot-start/` and `snapshot-end/` recordings of every node's `/proc` and cgroup files, the Haskell nodes' `Resources` traces and `report.json`. Runs longer than 2 hours (the 48-hour dry run, the 10-day soak) are announced to Elder first, as the devnet lock rules require.
 
 On the preview deployment, on its host, next to the running nodes (no restart needed):
 
