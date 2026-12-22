@@ -65,6 +65,31 @@ drives the CBOR and JSON codecs.
       show_source: false
       members_order: source
 
+### Conway governance state
+
+`ConwayGovState` and what it holds: the active proposals (`Proposals`, an
+insertion-ordered map of `GovActionState` plus one proposal tree per purpose),
+`EnactState`, `RatifyState`, `Committee`, `FuturePParams` (in
+`vibe.cardano.ledger.core.state.governance`) and the DRep pulser's completed form. Every record round-trips the cardano-ledger-api query goldens and
+the consensus `LedgerState_Conway` disk golden byte for byte (m7.4.3); the
+`Proposals` tree operations carry the properties of Haskell's `Proposals` and
+`GovActionReorderSpec` test suites.
+
+::: vibe.cardano.ledger.eras.conway.governance.state
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.ledger.eras.conway.governance.proposals
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.ledger.eras.conway.governance.enact
+    options:
+      show_source: false
+      members_order: source
+
 ### Mempool API
 
 ::: vibe.cardano.ledger.api.mempool

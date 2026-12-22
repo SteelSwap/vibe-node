@@ -13,3 +13,27 @@
 # note = "header hash recomputed from re-encoding"
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+# m7.4.3: the typed governance-state golden round trips need leaf decoders that are
+# still stubs (credentials m7.1.4, proposal procedures m7.1.9, protocol parameters
+# m7.4.2). The same goldens pass today with those leaves opaque
+# (test_golden_structure_roundtrip). Whichever owner lands last sees the XPASS.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py::test_golden_roundtrip[queryProposals]"
+finding = "EPOCH-01"
+owner_branch = "m7.1.9-certs-governance"
+note = "GovActionState holds ProposalProcedure (decode_proposal_procedure stub, m7.1.9; PParamsUpdate m7.4.2) and credential vote keys (decode_credential stub, m7.1.4)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py::test_golden_roundtrip[queryRatifyState]"
+finding = "EPOCH-01"
+owner_branch = "m7.1.4-ledger-core-types"
+note = "EnactState holds credentials (decode_credential stub, m7.1.4) and enacted ProposalProcedures (m7.1.9); ConwayPParams decodes since #189"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py::test_golden_roundtrip[queryGovState]"
+finding = "EPOCH-01"
+owner_branch = "m7.1.4-ledger-core-types"
+note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1.4); ConwayPParams decodes since #189"
+
