@@ -1009,7 +1009,9 @@ flowchart LR
    Shelley `Stake.hs:147-172`). That path adds each pointer's stake to the registered,
    delegated credential its pointer names; their accounts live in `shelley_accounts`,
    which the SQL does not read.
-2. *Committed first.* The group and its `active` table are committed, then
+2. *Committed first.* The group and its `active` table are committed, with the
+   snapshot's total (`sumAllActiveStake`, an `Integer`) and row count in its
+   `frozen_groups` row, then
    checkpointed into the database file. A crash before the flush that records the group
    leaves an orphan, which the next open drops.
 3. *Per-pool sums.* `mkStakePoolSnapShot` (`:217-258`) sums the active stake of each
@@ -1089,7 +1091,7 @@ each after 2,660 blocks, so the tip carries k = 2,160 versions of diffs with abo
 | Whole boundary (both, plus the one WAL checkpoint and page drop) | 4.8-5.8 s | 9.1-10.3 s | about 17-30 s |
 | Peak `memory.current` during the boundary (page cache included) / peak `RssAnon` | 0.7-1.9 GB / 300 MiB | 1.2-3.3 GB / 306 MiB | 2.1-4.5 GB / 310 MiB |
 | `memory.current` right after the boundary's builds | 253-299 MiB | 253-317 MiB | (not sampled) |
-| Idle after a restart: mark, set and go reattached, `PoolDistr` in RAM (`memory.current`) | 46 MiB | 49 MiB | 51 MiB |
+| Idle after a restart: mark, set and go reattached, `PoolDistr` in RAM (`memory.current`, nothing dropped; review probe, below) | 33 MiB | 36 MiB | 37 MiB |
 | The same three snapshots as in-RAM `ActiveStake` maps (VmRSS growth) | 807 MiB | 1,575 MiB | does not fit beside the in-RAM state in 6 GB |
 | One streaming pass over a snapshot (the reward calculation's read) | 0.40 s | 0.95 s | 1.89 s |
 | Store file with three stake groups, one pulser group and retired tables not yet reaped | 1.35 GB | 2.84 GB | 4.55 GB |
@@ -1098,8 +1100,11 @@ Reading the numbers:
 
 * *Idle memory is the win.* The three snapshots cost 807 MiB of heap at 1.3 M accounts
   in RAM (about 262 MiB each; 1,575 MiB at 2.6 M). In the store, a restarted node holds
-  them in 46-51 MiB of `memory.current` at every scale. Most of that is the per-pool
-  snapshots and `PoolDistr`.
+  them in 33-37 MiB of `memory.current` at every scale, most of it the per-pool
+  snapshots and `PoolDistr`. (The first revision reported 46-51 MiB, but only after the
+  benchmark itself dropped the file from the page cache: reattaching scanned every
+  `active` table and left 273 MiB at 1.3 M and 528 MiB at 2.6 M cached. The memory/crash
+  review below removed the scan.)
 * *The boundary is slower than the target.* SNAP meets the 5 s target at 1.3 M and is at
   it at 2.6 M (4.6-5.5 s). At 5.2 M it is about twice the target. Its cost is the single
   writer's `INSERT ... SELECT` (about 1.4 µs a row), which no reader thread can share.
@@ -1120,6 +1125,71 @@ Reading the numbers:
   whole-table drop and a page release after each build. Two re-runs with the final code
   could not start: the generator, which holds the whole synthetic state in RAM, was
   OOM-killed in the 6 GB container. Those rows are labelled in the results file.
+  The review probe below measured 5.2 M with the final code: the generator runs outside
+  the limit (it is a test harness), every measured phase inside it.
+
+**Memory and crash review** (adversarial, after the fidelity review;
+`packages/vibe-cardano/tests/ledger/test_stake_snapshot_adversarial.py`, failing tests
+first). Four defects, each fixed in its own commit:
+
+| Finding | Effect | Fix |
+|---|---|---|
+| SNAP released the store lock between the mark's `INSERT ... SELECT` and the per-pool sums, and the sums' statements on the main connection ran without it | A flush on another thread (the LedgerDB's) in between moved the anchor: the SQL sums came from the old anchor's `pool_delegators` rows and the diff corrections from the new one, so `spssStake` / `spssNumDelegators` and two epochs later `PoolDistr` were wrong (reproduced) | `snap_shot_from_instant_stake` holds the lock from the mark's build to the `pools` commit; the parallel readers take no store lock, so a concurrent flush waits for SNAP |
+| `stored_snap_shot` (a restart reattaching the anchor's snapshots) scanned each `active` table for the total and the size | 273 MiB (1.3 M) and 528 MiB (2.6 M) of page cache left charged to `memory.current` after a restart; the published idle figure was taken after the benchmark dropped the cache itself | `frozen_groups` records each stake group's total (as text: an `Integer`, `Stake.hs:157-160`) and size in the transaction that builds it; reattaching reads no row (0.15 s at every scale) |
+| A reader open across the boundary makes its `TRUNCATE` checkpoint partial; SQLite reuses the WAL from its start but never shrinks it | The WAL file stays at the builds' size (1.3 GB at 5.2 M with a scan open), its pages cached, until the next boundary | `PRAGMA journal_size_limit` (64 MiB) on every store connection: the first WAL reset after the reader ends truncates it |
+| With a reader open, the release's checkpoint waited for it through the connection's busy handler (5 s, under the store's lock), and its page drop came before the checkpoint that later wrote the pinned frames into the file | The boundary stalled 5 s; three flushes after the reader ended `memory.current` was still 1.97 GB at 5.2 M with the WAL limit, 3.25 GB without | The release's checkpoint runs without the busy handler and the release is redone after each flush until a checkpoint completes: 67-72 MiB three flushes later at 1.3 M and 5.2 M (`linux_boundary_probe_walpin.json`) |
+
+Checked and found sound (tests kept as regression guards): a SIGKILL at every phase (the
+mark's build; after its commit, before the `pools` table; inside the `pools`
+transaction; inside the DRep pulser's copy; between the release's checkpoint and its
+page drop; mid-reap inside the retiring flush; mid-reap in a later flush; while a fresh
+snapshot load streams a mark or `psDRepState`; after the flush) leaves one anchor with
+exactly its groups, a later build gets fresh table names, every retired table is reaped,
+and no staging file is left. A scan that has started keeps its rows while its group is
+retired, deleted and dropped under it (its read transaction is a WAL snapshot). A held
+`DRepState` delegator set, the rest of a `split_at` or a running `ordered_items` keeps
+its group registered; a rotation whose version was discarded and a build that failed
+after its `active` commit are retired by the next flush. Anonymous memory grows by 15-73
+MiB during a boundary at every scale: no table is loaded into Python.
+
+Independent numbers (`benchmarks/state_store/linux/boundary_probe.py`: own clock, a
+5 ms sampler of cgroup v2 `memory.current` / `memory.stat` and `/proc/self/status`, and
+`memory.peak` before and after each boundary; same synthetic state and blocks as above;
+four boundaries per run, cold and warm; `benchmarks/state_store/results/linux_boundary_probe.json`):
+
+| | 1.3 M accounts | 2.6 M | 5.2 M |
+|---|---|---|---|
+| Whole boundary (SNAP + `PoolDistr` + pulser copies + release) | 4.7-5.3 s | 8.7-10.0 s | 18.5-24.5 s |
+| of which SNAP (`rotate_snapshots`) | 2.4-2.8 s | 4.4-5.5 s | 9.6-12.2 s |
+| of which the DRep pulser's copies | 2.2-2.6 s | 4.2-4.8 s | 8.5-12.1 s |
+| Peak `memory.current` during the boundary (sampled max, equal to `memory.peak`; warm includes the probe's read-through of the file) | 1,160-1,904 MiB | 2,026-3,406 MiB | 3,409-3,606 MiB |
+| of which peak anon / `file_dirty` / WAL file | 300 / 258 / 232 MiB | 301 / 376 / 457 MiB | 310 / 375 / 921 MiB |
+| `memory.current` right after the release | 254-303 MiB | 256-319 MiB | 257-313 MiB |
+| Idle after a restart (fresh copy of the store file, cold, nothing dropped) | 33 MiB | 36 MiB | 37 MiB |
+| One streaming pass over go, then idle | +95 MiB | +180 MiB | +368 MiB |
+| 100-block flush median, no retired tables / while reaping | 119-120 / 200-219 ms | 176-180 / 256-279 ms | 243-258 / 331-392 ms |
+
+* *The 5 s target is missed at 2.6 M and 5.2 M,* by about 2x and 4-5x, for the whole
+  boundary; SNAP alone is at the target at 2.6 M. The cost is single-writer row
+  copying, about 2 µs a row, three copies of the account-sized tables per boundary
+  (the mark's active stake, the pulser's accounts and its instant stake) plus the
+  DRep delegators. With the lock now held through SNAP, every store read on the main
+  connection waits for the boundary too (scans on reader connections do not).
+* *Page cache after the boundary's consumers.* A pass over the go snapshot (the
+  reward calculation, 4.14 / 4.15) leaves its table cached: +368 MiB at 5.2 M. The DRep
+  pulser's pass over its copies (4.16) will do the same for about 0.9 GB. The boundary's
+  release drops the whole file, so these accumulate for at most one epoch; dropping a
+  group's own pages after its pass needs their file offsets (SQLite's `dbstat`), and is
+  left for those modules.
+* *Between boundaries.* With nothing dropped, `memory.current` at the end of a
+  benchmark epoch (2,660 blocks of flushes and reaps, the k versions of diffs held:
+  210-290 MiB of anon) was 500-690 / 625-830 / 760-980 MiB at 1.3 M / 2.6 M / 5.2 M
+  accounts; 1,320 MiB after the first 5.2 M epoch, which follows the load and the
+  benchmark's own scan of the accounts (`linux_boundary_probe_rerun.json`, whose times
+  are not used).
+* *Peak memory is page cache.* The boundary peak is the source tables read and the
+  groups' pages and WAL written; at most 376 MiB of it is dirty at once, anon stays near
+  300 MiB, and no run swapped or was OOM-killed.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

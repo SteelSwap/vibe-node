@@ -62,9 +62,17 @@ label = "m7.4.4c (VNODE-596): stake snapshots and the DRep pulser state as store
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_stake_snapshot_tables.py"
 
 [[evidence]]
-label = "m7.4.4c (VNODE-596): Linux epoch-boundary benchmark (6 GB cgroup): idle mark/set/go in 46/49/51 MiB memory.current at 1.3M/2.6M/5.2M accounts vs 807/1,575 MiB heap for in-RAM ActiveStake; SNAP 2.7-2.9 s / 4.7-5.0 s / about 9.7 s, pulser copies 2.3-2.7 / 4.3-5.0 / 7.5-21 s (the 5 s target is met for SNAP at 2.6M only)"
+label = "m7.4.4c (VNODE-596): Linux epoch-boundary benchmark (6 GB cgroup): mark/set/go in the store vs 807/1,575 MiB heap for in-RAM ActiveStake at 1.3M/2.6M accounts (its idle 46/49/51 MiB was taken after the benchmark dropped the page cache; see the review probe below); SNAP 2.7-2.9 s / 4.7-5.0 s / about 9.7 s, pulser copies 2.3-2.7 / 4.3-5.0 / 7.5-21 s (the 5 s target is met for SNAP at 2.6M only)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_stake_snapshots.json"
 
 [[evidence]]
 label = "m7.4.4c (VNODE-596) adversarial fidelity review: a group rebuilt after a restart never reuses a retired, unreaped group's tables; psDRepState's DRepState and (below version 12) Anchor decode as RecD (indefinite arrays rejected, Coders.hs:482); pre-Conway SNAP resolves the pointer stake (resolveShelleyInstantStake); rollback across two epoch boundaries and a fork that re-crosses them"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_stake_snapshot_fidelity.py"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) memory/crash review: SNAP holds the store lock throughout (a flush on another thread between the per-pool SQL sums and their diff corrections gave wrong per-pool stake, reproduced); stake groups record total and size, so a restart reads no snapshot row; journal_size_limit, and a bulk release that never waits for a reader (it stalled 5 s) and is redone after flushes, so a scan across the boundary no longer leaves the WAL and the late checkpoint's pages behind (5.2M accounts, three flushes after the scan: memory.current 1.97 GB -> 72 MiB); SIGKILL at every phase of rotation, pulser copy, release, reap and fresh load leaves one anchor with exactly its groups; a started scan survives its group's drop; surviving references keep groups, discarded and failed builds are retired"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_stake_snapshot_adversarial.py"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) review probe (Linux, 6 GB cgroup, own memory.current/memory.stat/memory.peak sampler): whole boundary 4.7-5.3 / 8.7-10.0 / 18.5-24.5 s at 1.3M/2.6M/5.2M accounts (SNAP 2.4-2.8 / 4.4-5.5 / 9.6-12.2 s; the 5 s target is missed at 2.6M and 5.2M); peak memory.current 1.2-1.9 / 2.0-3.4 / 3.4-3.6 GB with anon at most 310 MiB; 254-319 MiB after the release; idle after a restart 33/36/37 MiB with nothing dropped"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_boundary_probe.json"
