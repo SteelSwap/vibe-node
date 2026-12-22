@@ -1,0 +1,17 @@
+module = "m7.3.3"
+vnode = "VNODE-541"
+pr = 216
+state = "verified"
+summary = "PraosState with Haskell's eight fields and CBOR, tick_chain_dep_state and reupdate_chain_dep_state with the per-era randomness stabilisation window (Babbage 3k/f, Conway and Dijkstra 4k/f), is_new_epoch, the nonce and counter views, and hash_key. Library only: the live node keeps its old nonce state until the post-C2 wiring module."
+
+[[evidence]]
+label = "PraosState in the vendored ChainDepState/ExtLedgerState goldens (Babbage, Conway, Dijkstra) and two devnet db-analyser 11.2.4 snapshots: byte-identical decode and re-encode"
+url = "https://github.com/SteelSwap/vibe-node/pull/216"
+
+[[evidence]]
+label = "44 mutated PraosState encodings: accept/reject verdicts and re-encodings frozen from the pinned 11.2.4 ledger oracle"
+url = "https://github.com/SteelSwap/vibe-node/pull/216"
+
+[[evidence]]
+label = "Preview nonce evolution over original headers reproduces Haskell PraosState bytes: frozen candidate, epoch boundary, Babbage 3k/f and Conway 4k/f window cut-offs"
+url = "https://github.com/SteelSwap/vibe-node/pull/216"
