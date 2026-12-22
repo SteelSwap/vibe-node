@@ -317,3 +317,47 @@ def test_rollback_across_two_epoch_boundaries_and_a_fork_that_recrosses_them(
         flush_ledger_state(store, nes2, b"v2")
         assert nes_codec.encode_new_epoch_state(nes2, CONWAY)  # encodes from the tables
         assert _enc_all(nes2.nes_es.es_snapshots) == want2
+
+
+# -- other RecD records on the snapshot / NES path ---------------------------------------------
+
+
+def _bls_key_state_bytes() -> bytes:
+    import pyblst
+
+    from vibe.cardano.ledger.core.state_codec import BlsKey, BlsKeyState, enc_bls_key_state
+
+    vk = pyblst.BlstP2Element().hash_to_group(b"vk", b"vibe-test").compress()
+    pop = pyblst.BlstP1Element().hash_to_group(b"pop", b"vibe-test").compress()
+    e = Enc(9)
+    enc_bls_key_state(e, BlsKeyState(BlsKey(vk, pop), 12))
+    return e.result()
+
+
+def _pool_distr_bytes() -> bytes:
+    from vibe.cardano.ledger.core.state_codec import PoolDistr, enc_pool_distr
+
+    e = Enc(9)
+    enc_pool_distr(e, PoolDistr({}, unsafe_non_zero(Coin(7))))
+    return e.result()
+
+
+@pytest.mark.parametrize("record", ["BlsKeyState", "PoolDistr"])
+@pytest.mark.parametrize("indef", [False, True])
+def test_recd_records_reject_an_indefinite_array(record: str, indef: bool) -> None:
+    """``BlsKeyState`` (``spssBlsKey`` in every ``StakePoolSnapShot``; StakePool.hs:550-555)
+    and ``PoolDistr`` (``nesPd``; PoolDistr.hs:151-156) are ``RecD``: an indefinite-length
+    array fails with "Excess terms in array" (Coders.hs:482); a definite one decodes.
+    """
+    from vibe.cardano.ledger.core.state_codec import dec_bls_key_state, dec_pool_distr
+
+    data, dec = (
+        (_bls_key_state_bytes(), dec_bls_key_state)
+        if record == "BlsKeyState"
+        else (_pool_distr_bytes(), dec_pool_distr)
+    )
+    if not indef:
+        dec(VersionedDecoder(data, 9))
+        return
+    with pytest.raises(DecoderError, match="Excess terms in array"):
+        dec(VersionedDecoder(_indefinite(data, 2), 9))
