@@ -22,7 +22,8 @@ dependencies = [
 # `uv sync` builds it whenever it builds this package. Without the libsodium
 # submodule, CMakeLists.txt skips _sodium (fine for the docs workflow) and VRF
 # calls raise ImportError; `uv sync` does not show the CMake warning.
-# scripts/build-sodium.sh rebuilds and fails unless _sodium imports.
+# scripts/build-sodium.sh rebuilds only when _sodium fails to import (or with
+# FORCE=1), and fails if it still does not import afterwards.
 [build-system]
 requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
 build-backend = "scikit_build_core.build"
