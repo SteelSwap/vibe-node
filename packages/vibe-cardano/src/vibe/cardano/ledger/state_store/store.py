@@ -152,6 +152,10 @@ class StateStore:
         self._scan_locks: dict[sqlite3.Connection, threading.RLock] = {}
         self._staging = False  # a fresh load is writing the staging file
         self._staged_rows = 0  # rows since the staging file's last commit
+        # a fresh load's input progress: where the decoder is (set by the streaming
+        # decoders, ``load``) and who is told after each staged batch (``loading``)
+        self._position: Callable[[], int] | None = None
+        self._consumed: Callable[[int], None] | None = None
         self._serial = 0
         self._epoch = 0
         self._gens: dict[tuple[str, bytes], int] = {}
@@ -409,7 +413,13 @@ class StateStore:
     # -- loading (snapshot decode) -------------------------------------------------------
 
     @contextmanager
-    def loading(self, *, fresh: bool) -> Iterator[None]:
+    def loading(
+        self,
+        *,
+        fresh: bool,
+        position: Callable[[], int] | None = None,
+        consumed: Callable[[int], None] | None = None,
+    ) -> Iterator[None]:
         """A snapshot load, atomic: it replaces the store only if the block completes.
 
         ``fresh``: the whole state is loaded into an empty store, written to the staging
@@ -417,34 +427,55 @@ class StateStore:
         Otherwise (one table or one owner's set replaced in place) it is one transaction
         on the store. Nested ``loading`` blocks join the outer load. Any failure leaves
         the store as it was; every view made before the load is invalidated either way.
+
+        Input progress (a fresh load only): ``position`` (the decoder's ``offset``, given
+        by the streaming decoders for their block) is read after every batch written to
+        the staging file and passed to ``consumed`` (given by whoever owns the input,
+        ``load.release_behind``: it drops the snapshot's pages the decoder has passed).
+        Both hold for their block only.
         """
         with self._lock:
             self._check_open()
-            if self._in_load:
-                self._in_load += 1
-                try:
-                    yield
-                finally:
-                    self._in_load -= 1
-                return
-            if fresh:
-                with self._staged_load():
-                    yield
-                return
-            self._db.execute("BEGIN IMMEDIATE")
-            self._in_load = 1
-            self._invalidate()
+            joined = self._in_load > 0
+            saved = self._position, self._consumed
+            if position is not None:
+                self._position = position
+            if consumed is not None:
+                self._consumed = consumed
             try:
-                yield
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                self._invalidate()
-                raise
-            else:
-                self._db.execute("COMMIT")
+                if joined:
+                    self._in_load += 1
+                    try:
+                        yield
+                    finally:
+                        self._in_load -= 1
+                elif fresh:
+                    with self._staged_load():
+                        yield
+                else:
+                    with self._in_place_load():
+                        yield
             finally:
-                self._in_load = 0
-        self.checkpoint()
+                self._position, self._consumed = saved
+        if not joined and not fresh:
+            self.checkpoint()
+
+    @contextmanager
+    def _in_place_load(self) -> Iterator[None]:
+        """One table or one owner's set replaced in one transaction on the store."""
+        self._db.execute("BEGIN IMMEDIATE")
+        self._in_load = 1
+        self._invalidate()
+        try:
+            yield
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            self._invalidate()
+            raise
+        else:
+            self._db.execute("COMMIT")
+        finally:
+            self._in_load = 0
 
     @contextmanager
     def _staged_load(self) -> Iterator[None]:
@@ -559,6 +590,8 @@ class StateStore:
             self._staged_rows += len(batch)
             if self._staged_rows >= LOAD_CHUNK_ROWS:
                 self._commit_chunk()
+            if self._consumed is not None and self._position is not None:
+                self._consumed(self._position())  # the input is consumed up to here
         return total
 
     def _commit_chunk(self) -> None:

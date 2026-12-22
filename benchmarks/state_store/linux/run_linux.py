@@ -24,7 +24,9 @@ What it does, all on this machine:
    (interpreter and SQLite versions only; no hardware), then removes the containers,
    the volume and the image.
 
-``--phases load`` runs only the store loads (cold and warm, per ``--variants``);
+``--phases load`` runs only the store loads (``--cases``, per ``--variants``). Before a
+warm load a separate container reads the snapshot through, so the load finds it cached
+and charged to another cgroup (as a snapshot the node did not just read would be);
 ``--repo DIR`` mounts another source tree (e.g. ``git archive`` of an earlier commit,
 for a before/after comparison) and ``--name`` picks the results file.
 """
@@ -91,7 +93,13 @@ def run(  # type: ignore[no-untyped-def]
 
 
 def state_rows(  # type: ignore[no-untyped-def]
-    n: int, out: Path, log, phases: set[str], variants: list[str], repo: Path
+    n: int,
+    out: Path,
+    log,
+    phases: set[str],
+    variants: list[str],
+    repo: Path,
+    cases: tuple[str, ...] = ("cold", "warm"),
 ) -> list[dict]:
     w = f"/data/n{n}"
     rows: list[dict] = []
@@ -107,7 +115,19 @@ def state_rows(  # type: ignore[no-untyped-def]
     if phases == {"load"}:
         for variant in variants:
             extra = () if variant == "default" else (variant,)
-            for case in ("cold", "warm"):
+            for case in cases:
+                if case == "warm":  # cache the snapshot, charged to another container
+                    sh(
+                        "docker",
+                        "run",
+                        "--rm",
+                        "-v",
+                        f"{VOLUME}:/data",
+                        IMAGE,
+                        "sh",
+                        "-c",
+                        f"cat {w}/components.cbor > /dev/null",
+                    )
                 one(f"load-store-{case}-{variant}", "load", w, "store", case, *extra)
         sh("docker", "run", "--rm", "-v", f"{VOLUME}:/data", IMAGE, "rm", "-rf", w, check=False)
         return rows
@@ -154,6 +174,7 @@ def main() -> int:
     ap.add_argument("--keep", action="store_true", help="keep the volume and image")
     ap.add_argument("--phases", default="load,scan,blocks", help="'load' alone: store loads")
     ap.add_argument("--variants", default="default", help="load variants (default,nodrop)")
+    ap.add_argument("--cases", default="cold,warm", help="load cases (cold,warm)")
     ap.add_argument("--repo", default=str(REPO), help="source tree to mount (default: this)")
     ap.add_argument("--name", default="linux_state_store", help="results file name")
     a = ap.parse_args()
@@ -175,7 +196,13 @@ def main() -> int:
             rows: list[dict] = []
             for n in (int(x) for x in a.accounts.split(",")):
                 rows += state_rows(
-                    n, out, log, set(a.phases.split(",")), a.variants.split(","), repo
+                    n,
+                    out,
+                    log,
+                    set(a.phases.split(",")),
+                    a.variants.split(","),
+                    repo,
+                    tuple(a.cases.split(",")),
                 )
                 (out / "state_rows.json").write_text(json.dumps(rows, indent=1))
             write(

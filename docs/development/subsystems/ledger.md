@@ -347,6 +347,22 @@ store.
   `int` and slicing it a new `bytes`, exactly as `bytes` does, so every decoded value is
   independent of the map. The file's pages are file-backed and reclaimable
   (`RssFile`), not a copy on the heap (`RssAnon`).
+* *The input's pages are dropped behind the decoder.* `load_new_epoch_state` wraps the
+  load in `release_behind(path, data)`: after every batch the staging file takes, the
+  store reads the decoder's offset (the streaming decoders pass `d.offset` to their
+  `loading` block) and, each time it has moved 8 MiB, the pages before it are dropped:
+  `madvise(MADV_DONTNEED)` on that range of the mapping, then
+  `posix_fadvise(POSIX_FADV_DONTNEED)` on the file; the rest of the file goes when the
+  load ends or fails. Both calls are needed (measured below): `fadvise` skips pages a
+  process still maps, which is every page the decoder touched, and `madvise` only
+  unmaps them (`RssFile` falls, the page cache and the cgroup's `file` do not). The
+  dropped bytes are never read again: the reader only moves forward, and the one
+  backward read, `with_slice`, wraps an undecoded term (gov state, reward update,
+  stashed AVVM addresses) inside which no store load, and so no drop, runs
+  (`test_input_pages_are_released_behind_the_decoder` asserts it at every drop). A
+  re-read would still be correct, only slower: the file is read-only. A no-op where
+  `posix_fadvise` does not exist (macOS). `binary/` is untouched: the offset is read
+  through the reader's existing `offset()`.
 * *The load is staged and swapped in whole (criterion 8).* A fresh load writes a
   staging file next to the store (`ledger-state-maps.sqlite.loading`) with no journal
   (`journal_mode=OFF`, `synchronous=OFF`: nothing reads it, and a failure discards it)
@@ -536,12 +552,44 @@ cached, to show what dropping them does).
   halves the peak cache; the remaining staging pages at the peak are the ones not yet
   written back. The price: the store starts uncached after a load, so the first reads
   are cold reads (block application 0.70 ms cold against 0.42 ms warm at 1.3 M, below).
-* *What remains is the snapshot file's own pages* (cold: 221 / 441 / 880 MiB at the
+* *What remained was the snapshot file's own pages* (cold: 221 / 441 / 880 MiB at the
   peak and after), clean `inactive_file` that the kernel reclaims under pressure but
-  that `memory.current` counts. Dropping them behind the decoder (`madvise` plus
-  `posix_fadvise(DONTNEED)` up to the decoder's offset at each chunk commit) would
-  flatten that too; it is not done here, pending which reading the 10-day comparison
-  uses.
+  that `memory.current` counts. They are now dropped behind the decoder (next table).
+
+**Snapshot load: the snapshot's pages dropped behind the decoder.** Same container,
+limit and generated inputs; each row a fresh container. "Before" is the `input-off`
+variant (the same code with nothing dropped, as the table above); `input-fadvise` and
+`input-madvise` make one of the two calls only. *Cold*: the loading container reads the
+file and is charged for it. *Warm*: a separate container read the file through just
+before, so it is cached and charged to another cgroup. The snapshot's residency is
+`mincore` every 100 ms. Raw: `benchmarks/state_store/results/linux_state_store_load_release.json`.
+
+| Load, MiB (nothing dropped → both calls) | 1.3 M accounts | 2.6 M | 5.2 M |
+|---|---|---|---|
+| Peak `memory.current`, cold | 279 → **167** | 520 → **291** | 991 → **547** |
+| Peak cache (cgroup `file`), cold | 238 → **127** | 479 → **250** | 947 → **504** |
+| … the snapshot file's pages at their peak, cold | 220 → **9** | 439 → **9** | 880 → **9** |
+| Peak `RssFile` | 232 → 20 | 452 → 21 | 892 → 20 |
+| After load, cold: `memory.current` | 262 → **42** | 484 → **43** | 925 → **53** |
+| After load: the snapshot file cached (cold and warm) | 220 → 0 | 440 → 0 | 880 → 0 |
+| One call only, cold peak `memory.current`: `fadvise` / `madvise` | 279 / 279 | 513 / 513 | 985 / 990 |
+| Peak `memory.current`, warm | 165 → 173 | 288 → 289 | 534 → 553 |
+| Time, cold | 14.5 → 14.9 s | 29.6 → 29.6 s | 60.5 → 60.9 s |
+| Minor page faults, cold | 8,550 → 8,410 | 12,243 → 12,009 | 19,262 → 19,026 |
+
+* *Cold, the case a restart from a snapshot is:* the peak falls by the snapshot's size
+  less 8 MiB, and after the load nothing of it stays charged (262 / 484 / 925 → 42 /
+  43 / 53 MiB). What is left of the cache peak is the staging file's own written pages
+  (118 / 241 / 495 MiB: the cache peak less the snapshot's 9), which a chunk commit drops
+  only once they are written back.
+* *One call is not enough* (verified, not assumed): `fadvise` alone and `madvise` alone
+  leave the cgroup's `file` and `memory.current` where they were; `madvise` alone only
+  moves `RssFile`.
+* *Warm:* the pages belong to another cgroup, so `memory.current` is the same within
+  4 % either way; the drop still empties them from the page cache after the load.
+* *No re-read and no time cost:* time within noise; minor faults slightly fewer, never
+  more (a dropped range read again would fault back in); major faults 0 or 1 in every
+  row.
 
 The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak growth
 1,105 MiB (1.3 M) and 2,168 MiB (2.6 M), peak anon 1,340 and 2,624 MiB; idle 754 and

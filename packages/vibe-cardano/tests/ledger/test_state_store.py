@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import itertools
 import json
 import mmap
 import os
@@ -57,7 +58,13 @@ from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.state_store import FILE_NAME, StaleVersionError, StateStore
 from vibe.cardano.ledger.state_store import store as store_mod
 from vibe.cardano.ledger.state_store.ledger import flush_ledger_state
-from vibe.cardano.ledger.state_store.load import load_new_epoch_state, mapped
+from vibe.cardano.ledger.state_store.load import (
+    RELEASE_MODES,
+    InputRelease,
+    load_new_epoch_state,
+    mapped,
+    release_behind,
+)
 from vibe.cardano.ledger.state_store.rows import (
     ACCOUNTS,
     DREP_DELEGATORS,
@@ -934,14 +941,14 @@ def test_mapped_snapshot_decodes_as_the_bytes_do(
     era: nes_codec.EraCodec,
     locate: Callable[[bytes], tuple[int, int]],
 ) -> None:
-    """A snapshot file decoded from an ``mmap`` in small chunks: the goldens' bytes."""
+    """A snapshot file from an ``mmap``, small chunks, pages dropped behind: golden bytes."""
     _small_chunks(monkeypatch)
     data = (CONSENSUS / name).read_bytes()
     s, e = locate(data)
     f = tmp_path / "state"
     f.write_bytes(data[s:e])
     with StateStore.open(tmp_path / "db") as store:
-        nes = load_new_epoch_state(f, era, store)
+        nes = load_new_epoch_state(f, era, store, step=mmap.PAGESIZE)
         assert nes_codec.encode_new_epoch_state(nes, era) == data[s:e]
         assert nes == nes_codec.decode_new_epoch_state(data[s:e], era)
 
@@ -955,7 +962,7 @@ def test_mapped_devnet_state_matches_the_in_memory_decode(
     f = tmp_path / "state"
     f.write_bytes(raw)
     with StateStore.open(tmp_path / "db") as store:
-        nes = load_new_epoch_state(f, CONWAY, store)
+        nes = load_new_epoch_state(f, CONWAY, store, step=mmap.PAGESIZE)
         assert nes_codec.encode_new_epoch_state(nes, CONWAY) == raw
         assert nes == nes_codec.decode_new_epoch_state(raw, CONWAY)
     with mapped(f) as m:
@@ -963,6 +970,110 @@ def test_mapped_devnet_state_matches_the_in_memory_decode(
         d = VersionedDecoder(m, 9)
         assert d._data is m  # read in place, not copied
         assert type(d.with_slice(lambda d: d.decode_list_len())[1]) is bytes
+
+
+# -- the snapshot's pages are dropped behind the decoder ------------------------------------
+
+
+def _big_devnet_state(n: int) -> bytes:
+    """The devnet state with ``n`` more accounts: many pages, gov state and all."""
+    nes = nes_codec.decode_new_epoch_state(_devnet_state(), CONWAY)
+    acc, ist, ps, vs = _parts(nes)
+    rng = random.Random(23)
+    acc = acc.with_delta({_cred(rng): _acct(rng) for _ in range(n)})
+    return nes_codec.encode_new_epoch_state(_with_parts(nes, acc, ist, ps, vs), CONWAY)
+
+
+def _spy_releases(monkeypatch: pytest.MonkeyPatch) -> tuple[list[tuple[int, int]], list[int]]:
+    """Record every dropped range; each drop asserts no ``with_slice`` is open before it.
+
+    A ``with_slice`` re-reads ``[start, offset)`` when its term ends: if one were open
+    across a drop, the range dropped would be read again.
+    """
+    ranges: list[tuple[int, int]] = []
+    open_slices: list[int] = []
+    real_drop, real_slice = InputRelease._drop_pages, VersionedDecoder.with_slice
+
+    def drop(self: InputRelease, start: int, end: int) -> None:
+        assert all(s >= end for s in open_slices), (open_slices, start, end)
+        ranges.append((start, end))
+        real_drop(self, start, end)
+
+    def with_slice(self: VersionedDecoder, f: Any) -> Any:
+        open_slices.append(self.offset())
+        try:
+            return real_slice(self, f)
+        finally:
+            open_slices.pop()
+
+    monkeypatch.setattr(InputRelease, "_drop_pages", drop)
+    monkeypatch.setattr(VersionedDecoder, "with_slice", with_slice)
+    return ranges, open_slices
+
+
+@_needs_devnet
+def test_input_pages_are_released_behind_the_decoder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Contiguous, increasing, page-aligned drops while decoding; never a re-read range."""
+    _small_chunks(monkeypatch)
+    raw = _big_devnet_state(3000)
+    page = mmap.PAGESIZE
+    assert len(raw) > 8 * page
+    f = tmp_path / "state"
+    f.write_bytes(raw)
+    ranges, open_slices = _spy_releases(monkeypatch)
+    with StateStore.open(tmp_path / "db") as store:
+        nes = load_new_epoch_state(f, CONWAY, store, step=page)
+        assert nes_codec.encode_new_epoch_state(nes, CONWAY) == raw
+        assert nes == nes_codec.decode_new_epoch_state(raw, CONWAY)
+    assert not open_slices
+    assert len(ranges) >= 4  # dropped while decoding, not only at the end
+    assert ranges[0][0] == 0 and ranges[-1][1] == len(raw)
+    for (s0, e0), (s1, _e1) in itertools.pairwise(ranges):
+        assert e0 == s1  # contiguous, so increasing
+    for s0, e0 in ranges:
+        assert s0 < e0 and s0 % page == 0
+    for _s0, e0 in ranges[:-1]:
+        assert e0 % page == 0  # only the last ends unaligned, at the file's end
+
+
+@_needs_devnet
+def test_a_failed_load_still_releases_the_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _small_chunks(monkeypatch)
+    raw = _big_devnet_state(3000)
+    f = tmp_path / "state"
+    f.write_bytes(raw[: len(raw) * 3 // 4])
+    ranges, _ = _spy_releases(monkeypatch)
+    with StateStore.open(tmp_path / "db") as store:
+        store.set_label(b"old")
+        with pytest.raises(DecoderError):
+            load_new_epoch_state(f, CONWAY, store, step=mmap.PAGESIZE)
+        assert store.label == b"old"
+    assert ranges and ranges[-1][1] == f.stat().st_size
+
+
+def test_input_release_bookkeeping(tmp_path: Path) -> None:
+    page = mmap.PAGESIZE
+    f = tmp_path / "in"
+    f.write_bytes(os.urandom(10 * page + 7))
+    for mode in RELEASE_MODES:
+        with mapped(f) as m:
+            assert isinstance(m, mmap.mmap)
+            with release_behind(f, m, mode=mode, step=2 * page) as rel:
+                for off in (1, page + 5, 2 * page + 1, 3 * page, 4 * page + 9, 3 * page):
+                    rel.advance(off)  # syscalls on Linux, a no-op on macOS
+                assert rel._done == 4 * page
+                assert m[: 10 * page + 7] == f.read_bytes()  # dropped pages read back
+            assert rel._done == 10 * page + 7 and rel._fd is None
+    with pytest.raises(ValueError, match="mode"):
+        InputRelease(f, b"", mode="pageout")
+    with pytest.raises(ValueError, match="step"):
+        InputRelease(f, b"", step=page + 1)
+    with release_behind(f, b"") as rel:  # an empty file maps to b"": nothing to drop
+        rel.advance(0)
 
 
 @pytest.mark.parametrize("version", [1, 2, 9])

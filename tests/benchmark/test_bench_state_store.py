@@ -8,8 +8,10 @@ DRep delegator sets, ``PState`` with the pool delegator sets) are encoded once w
 node's encoders, then each phase runs in a fresh interpreter:
 
 * ``load``: decode the components from a read-only ``mmap`` of the file, in memory
-  (``dict``/``frozenset``) or streamed into the store as a fresh (staged) load; peak and
-  final footprint growth, wall time, disk size, the largest WAL/staging/journal files;
+  (``dict``/``frozenset``) or streamed into the store as a fresh (staged) load, the
+  file's pages dropped behind the decoder (``load.release_behind``); peak and final
+  footprint growth, wall time, disk size, the largest WAL/staging/journal files, the
+  snapshot file's peak page-cache residency and the page faults taken;
 * ``scan``: open what ``load`` left (store) or decode it again (memory), then
   ``resolve_instant_stake`` (the epoch-boundary active stake); idle footprint, peak
   footprint during the scan, wall time;
@@ -50,6 +52,7 @@ import gc
 import json
 import os
 import random
+import resource
 import shutil
 import statistics
 import struct
@@ -157,7 +160,7 @@ def page_cache_mib(path: Path) -> float | None:
             vec = ctypes.create_string_buffer((size + pg - 1) // pg)
             if libc.mincore(ctypes.c_void_p(addr), size, vec) != 0:
                 return None
-            return _mib(sum(b & 1 for b in vec.raw) * pg)
+            return _mib((len(vec.raw) - vec.raw.count(0)) * pg)  # bit 0: resident
         finally:
             libc.munmap(ctypes.c_void_p(addr), size)
     finally:
@@ -189,10 +192,14 @@ class Peak:
 
     _TRACK = ("proc.RssAnon", "proc.RssFile", "cgroup.current", "cgroup.anon", "cgroup.file")
 
-    def __init__(self, watch: dict[str, Path] | None = None) -> None:
+    def __init__(
+        self, watch: dict[str, Path] | None = None, cached: dict[str, Path] | None = None
+    ) -> None:
         self.peak = footprint()
         self.peaks: dict[str, float] = {}
         self._watch = watch or {}  # files whose largest size is recorded (the WALs)
+        self._cached = cached or {}  # files whose largest page-cache residency is recorded
+        self._ticks = 0
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._run, daemon=True)
         self._take()
@@ -205,6 +212,12 @@ class Peak:
             except OSError:
                 size = 0.0
             self.peaks[name] = max(self.peaks.get(name, 0.0), size)
+        self._ticks += 1
+        if self._ticks % 20 == 1:  # mincore of a large file: every 100 ms, not every 5
+            for name, f in self._cached.items():
+                mib = page_cache_mib(f)
+                if mib is not None:
+                    self.peaks[name] = max(self.peaks.get(name, 0.0), mib)
         if _LINUX:
             m = linux_mem()
             for k in self._TRACK:
@@ -442,16 +455,21 @@ def phase_load(
 ) -> dict[str, object]:
     """Decode the components file: mapped (``state_store.load.mapped``), not read.
 
-    The store load is a fresh load (staging file, chunked commits, atomic rename).
-    ``variant``: ``default``, or ``nodrop`` (the staging file's written pages are not
-    dropped from the page cache, to measure what that drop does).
+    The store load is a fresh load (staging file, chunked commits, atomic rename), the
+    snapshot's pages dropped behind the decoder (``load.release_behind``).
+    ``variant``: ``default`` (both drops); ``nodrop`` (the staging file's written pages
+    are not dropped from the page cache); ``input-off``, ``input-fadvise``,
+    ``input-madvise`` (the snapshot's pages: not dropped, or with one call only).
     """
     from vibe.cardano.ledger.state_store import StateStore
     from vibe.cardano.ledger.state_store import store as store_mod
-    from vibe.cardano.ledger.state_store.load import mapped
+    from vibe.cardano.ledger.state_store.load import mapped, release_behind
 
+    release = "both"
     if variant == "nodrop":
         store_mod._drop_cached = lambda _path: None
+    elif variant.startswith("input-"):
+        release = variant.removeprefix("input-")
     elif variant != "default":
         raise ValueError(f"variant {variant!r}")
     src = work / "components.cbor"
@@ -483,15 +501,21 @@ def phase_load(
             "staging_wal_mib": Path(f"{stage}-wal"),
             "staging_journal_mib": Path(f"{stage}-journal"),
         }
+    ru0 = resource.getrusage(resource.RUSAGE_SELF)
     t0 = time.perf_counter()
-    with Peak(watch) as pk, mapped(src) as raw:
+    with (
+        Peak(watch, {"snapshot_page_cache_mib": src}) as pk,
+        mapped(src) as raw,
+        release_behind(src, raw, mode=release) as rel,
+    ):
         if store is not None:
-            with store.loading(fresh=True):
+            with store.loading(fresh=True, consumed=rel.advance):
                 parts = _decode(raw, store)
             store.flush([], label=b"loaded")
         else:
             parts = _decode(raw, None)
     dt = time.perf_counter() - t0
+    ru1 = resource.getrusage(resource.RUSAGE_SELF)
     gc.collect()
     samples.append(sample("after load", base, work / "store" if mode == "store" else None))
     if _LINUX:
@@ -500,7 +524,10 @@ def phase_load(
         "phase": f"load_{mode}",
         "case": case,
         "variant": variant,
+        "input_release": release,
         "seconds": round(dt, 1),
+        "major_faults": ru1.ru_majflt - ru0.ru_majflt,
+        "minor_faults": ru1.ru_minflt - ru0.ru_minflt,
         "peak_mib": _mib(pk.peak - base),
         "after_mib": _mib(footprint() - base),
         "peak": pk.row(base),
