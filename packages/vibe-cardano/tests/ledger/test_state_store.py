@@ -1845,3 +1845,43 @@ def test_checkpoint_with_a_reader_open_never_waits_and_is_redone_after_a_flush(
         store.flush([m])
         assert wal.stat().st_size == 0  # redone after the flush: the WAL is truncated
         assert store.checkpoint() is True
+
+
+@pytest.mark.parametrize("pending", ["checkpoint", "release"])
+def test_a_housekeeping_error_after_the_commit_still_advances_the_anchor(
+    tmp_path: Path, pending: str
+) -> None:
+    """A flush's commit is durable before its WAL housekeeping runs.
+
+    A redone checkpoint (``_checkpoint_retry``) or bulk release (``_release_retry``) runs
+    after ``COMMIT``. If it raises (an I/O error, a full disk while checkpointing), the
+    error goes up, but the anchor must already have moved: otherwise a version older
+    than the committed one reads the new rows through its stale diffs and yields a value
+    it never had, silently, instead of raising ``StaleVersionError``.
+    """
+    rng = random.Random(29)
+    with StateStore.open(tmp_path) as store:
+        a, b = _cred(rng), _cred(rng)
+        m = store.empty_map(INSTANT_STAKE)
+        m[a] = CompactCoin(1)
+        store.flush([m])
+        older = m.copy()
+        older[a] = CompactCoin(2)  # a version between the anchor and the flushed one
+        newer = older.copy()
+        newer[b] = CompactCoin(3)  # ``b`` only ever exists in ``newer``
+        if pending == "checkpoint":
+            store._checkpoint_retry = True
+        else:
+            store._release_retry = True
+
+        def fail() -> bool:
+            raise sqlite3.OperationalError("disk I/O error")
+
+        store._checkpoint_nowait = fail  # type: ignore[method-assign]
+        with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+            store.flush([newer])
+        del store._checkpoint_nowait
+        assert store.read_value(INSTANT_STAKE, INSTANT_STAKE.key_blob(b)) == CompactCoin(3)
+        with pytest.raises(StaleVersionError):
+            older.get(b)  # older than the committed anchor: unreadable, never ``newer``'s row
+        assert newer[b] == CompactCoin(3)
