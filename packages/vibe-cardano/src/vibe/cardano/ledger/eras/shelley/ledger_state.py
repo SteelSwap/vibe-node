@@ -13,9 +13,10 @@ order is the same except for ``LedgerState``, which encodes the cert state first
 The in-memory ``NewEpochState`` holds no UTxO: ``utxos_utxo`` is ``EMPTY_UTXO`` and the
 UTxO is the LedgerDB table (decision A2, as Haskell's LedgerDB V2 holds
 ``l blk EmptyMK`` plus a tables handle; ``consensus.ledger.tables``). The large
-credential-keyed maps (accounts, instant stake, DReps) are ``StateMap``s, the
-interface a disk-backed store will implement (decision A3, VNODE-18;
-``ledger.core.state.state_map``); the small maps are plain mappings.
+credential-keyed maps (accounts, instant stake, DReps) are ``StateMap``s
+(``ledger.core.state.state_map``), in memory or in the SQLite store of decision A3
+(VNODE-18, ``ledger.state_store``), which also holds the pools' and DReps' delegator
+sets; the small maps are plain mappings.
 
 Haskell: Cardano.Ledger.Shelley.LedgerState.Types, re-exported by
 Cardano.Ledger.Shelley.LedgerState

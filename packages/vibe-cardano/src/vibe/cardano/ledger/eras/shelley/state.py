@@ -31,6 +31,7 @@ from vibe.cardano.ledger.core.state_codec import (
     cred_ord,
     dec_compact_coin,
     dec_credential,
+    dec_credential_key,
     dec_dstate,
     dec_key_hash,
     dec_pstate,
@@ -141,6 +142,26 @@ def dec_shelley_accounts(d: VersionedDecoder, ix: Interns) -> ShelleyAccounts:
     """``DecShareCBOR ShelleyAccounts`` (Account.hs:112-124)."""
 
     def body(d: VersionedDecoder) -> ShelleyAccounts:
+        if ix.store is not None:
+            from vibe.cardano.ledger.state_store.load import dec_map_into_store
+            from vibe.cardano.ledger.state_store.rows import PTRS, SHELLEY_ACCOUNTS, ptr_key
+
+            return ShelleyAccounts(
+                dec_map_into_store(
+                    d,
+                    ix.store,
+                    SHELLEY_ACCOUNTS,
+                    dec_credential_key,
+                    lambda d, _k: _dec_account_state(d, ix),
+                ),
+                dec_map_into_store(
+                    d,
+                    ix.store,
+                    PTRS,
+                    lambda d: ptr_key(dec_ptr(d)),
+                    lambda d, _k: dec_credential(d),
+                ),
+            )
         states = decode_map(
             d, lambda d: dec_credential(d, ix), lambda d: _dec_account_state(d, ix), key=cred_ord
         )
@@ -160,6 +181,26 @@ def dec_shelley_instant_stake(d: VersionedDecoder, ix: Interns) -> ShelleyInstan
     """``DecShareCBOR ShelleyInstantStake`` (Stake.hs:72-78)."""
 
     def body(d: VersionedDecoder) -> ShelleyInstantStake:
+        if ix.store is not None:
+            from vibe.cardano.ledger.state_store.load import dec_map_into_store
+            from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE, PTR_STAKE, ptr_key
+
+            return ShelleyInstantStake(
+                dec_map_into_store(
+                    d,
+                    ix.store,
+                    INSTANT_STAKE,
+                    dec_credential_key,
+                    lambda d, _k: dec_compact_coin(d),
+                ),
+                dec_map_into_store(
+                    d,
+                    ix.store,
+                    PTR_STAKE,
+                    lambda d: ptr_key(dec_ptr(d)),
+                    lambda d, _k: dec_compact_coin(d),
+                ),
+            )
         creds = decode_map(d, lambda d: dec_credential(d, ix), dec_compact_coin, key=cred_ord)
         ptrs = decode_map(d, dec_ptr, dec_compact_coin, key=ptr_ord)
         return ShelleyInstantStake(

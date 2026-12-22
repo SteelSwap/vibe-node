@@ -48,10 +48,14 @@ the outputs live in a separate **UTxO table** that the rules read only the entri
 need from. When the state is written out, the table is streamed back into the UTxO field,
 so a ledger snapshot on disk is byte for byte what the Haskell node writes.
 
-The other large parts (stake accounts, instant stake, DReps) sit behind one storage
-interface so they can move to disk later; which disk store to use is still being
-decided. The node keeps the last 2,160 versions of the state so it can roll back a fork;
-keeping those versions cheap is the job of the UTxO table and of that future store.
+The other large parts are the stake accounts, the instant stake, the DReps and the
+lists of who delegates to each pool and each DRep. They live on disk in a small SQLite
+database, not in RAM. The node keeps the last 2,160 versions of the state so it can roll
+back a fork. For those versions it holds only the changes in memory, and it writes them
+to the database once they can no longer be rolled back. At mainnet scale this keeps
+about 1 GiB out of RAM, and the epoch-boundary stake calculation takes under a second
+longer. The ledger state itself keeps exactly the Haskell node's shape and bytes. Only
+where its big maps are stored differs.
 
 ## How It Connects
 

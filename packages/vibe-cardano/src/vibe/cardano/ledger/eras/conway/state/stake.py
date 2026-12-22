@@ -22,6 +22,7 @@ from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import Credential
+from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.state.stake import ActiveStake, StakeWithDelegation
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state.utxo import UTxO
@@ -30,6 +31,7 @@ from vibe.cardano.ledger.core.state_codec import (
     cred_ord,
     dec_compact_coin,
     dec_credential,
+    dec_credential_key,
     enc_compact_coin,
     enc_credential,
 )
@@ -107,8 +109,18 @@ class ConwayInstantStake:
         way only when it delegates to a pool.
         """
         acct_map = accounts.accounts_map  # type: ignore[attr-defined]
-        out: dict[Credential, StakeWithDelegation] = {}
         stake = self.cis_credential_stake
+        from vibe.cardano.ledger.state_store.ledger import active_stake
+
+        scanned = active_stake(acct_map, stake)
+        if scanned is not None:  # the VNODE-18 store: one SQL scan, already in Ord
+            return ActiveStake(
+                {
+                    cred: StakeWithDelegation(unsafe_non_zero(CompactCoin(total)), KeyHash(pool))
+                    for cred, total, pool in scanned
+                }
+            )
+        out: dict[Credential, StakeWithDelegation] = {}
         for cred, state in acct_map.items():
             pool = state.stake_pool_delegation
             if pool is None:
@@ -134,6 +146,15 @@ def dec_conway_instant_stake(d: VersionedDecoder, ix: Interns) -> ConwayInstantS
         from vibe.cardano.ledger.eras.shelley.state import dec_shelley_instant_stake
 
         return ConwayInstantStake(dec_shelley_instant_stake(d, ix).sis_credential_stake)
+    if ix.store is not None:
+        from vibe.cardano.ledger.state_store.load import dec_map_into_store
+        from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE
+
+        return ConwayInstantStake(
+            dec_map_into_store(
+                d, ix.store, INSTANT_STAKE, dec_credential_key, lambda d, _k: dec_compact_coin(d)
+            )
+        )
     m = decode_map(d, lambda d: dec_credential(d, ix), dec_compact_coin, key=cred_ord)
     return ConwayInstantStake(InMemoryStateMap(cred_ord, m))
 

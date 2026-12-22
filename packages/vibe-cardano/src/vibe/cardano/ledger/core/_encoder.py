@@ -28,7 +28,7 @@ from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
 from typing import Any, TypeVar
 
-from vibe.cardano.ledger.core.state.state_map import StateMap
+from vibe.cardano.ledger.core.state.state_map import StateMap, StateSet
 
 __all__ = ["Enc", "LENGTH_THRESHOLD"]
 
@@ -198,19 +198,32 @@ class Enc:
         enc_elem: Callable[[Enc, A], None],
         key: Callable[[A], Any] | None = None,
     ) -> None:
-        """``encodeSet``: ascending Haskell ``Ord``; tag 258 from version 9 and below 2."""
-        items = sorted(s, key=key)  # type: ignore[arg-type]
+        """``encodeSet``: ascending Haskell ``Ord``; tag 258 from version 9 and below 2.
+
+        A ``StateSet`` whose ``key_order`` is ``key`` is scanned with its own
+        ``ordered`` (a store streams it) instead of being sorted here.
+        """
+        if isinstance(s, StateSet) and key is not None and s.key_order is key:
+            n = len(s)
+            items: Iterable[A] = s.ordered()
+        else:
+            items = sorted(s, key=key)  # type: ignore[arg-type]
+            n = len(items)  # type: ignore[arg-type]
 
         def body() -> None:
+            count = 0
             for x in items:
                 enc_elem(self, x)
+                count += 1
+            if count != n:
+                raise ValueError(f"set_: header says {n} elements, got {count}")
 
         if self.version >= 9 or self.version < 2:
             self.tag(_SET_TAG)
         if self.version >= 2:
-            self._var_len(4, len(items), body)
+            self._var_len(4, n, body)
         else:
-            self.list_len(len(items))
+            self.list_len(n)
             body()
 
     def seq(self, xs: Iterable[A], enc_elem: Callable[[Enc, A], None]) -> None:

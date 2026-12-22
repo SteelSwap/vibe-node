@@ -1,0 +1,513 @@
+{
+ "benchmark": "delegator_sets",
+ "python": "3.14.11",
+ "implementation": "CPython",
+ "sqlite": "3.46.1",
+ "dataset": {
+  "accounts": 1300000,
+  "instant_stake": 1200000,
+  "pools": 3000,
+  "pool_delegators": 1235000,
+  "pool_sizes_top5": [
+   44775,
+   40830,
+   36886,
+   32941,
+   28996
+  ],
+  "pool_size_median": 45.0,
+  "dreps": 1000,
+  "drep_delegators": 754000,
+  "drep_sizes_top5": [
+   16630,
+   8079,
+   4850,
+   4145,
+   3464
+  ],
+  "drep_size_median": 693.0,
+  "skew_source": "Haskell node preview ledger snapshot (state file), slot 89766608",
+  "generate_s": 2.3
+ },
+ "schemes": {
+  "tables": {
+   "build": {
+    "build_s": 5.11,
+    "disk_mib": 316.8,
+    "objects_mib": {
+     "conway_accounts": 124.0,
+     "pool_delegators": 86.2,
+     "instant_stake": 53.9,
+     "drep_delegators": 52.7,
+     "dreps": 0.1,
+     "sqlite_schema": 0.0
+    }
+   },
+   "set_reads": {
+    "plans": {
+     "pool": [
+      "SEARCH pool_delegators USING PRIMARY KEY (owner=?)"
+     ],
+     "pool_count": [
+      "SEARCH pool_delegators USING PRIMARY KEY (owner=?)"
+     ],
+     "drep": [
+      "SEARCH drep_delegators USING PRIMARY KEY (owner=?)"
+     ],
+     "drep_count": [
+      "SEARCH drep_delegators USING PRIMARY KEY (owner=?)"
+     ]
+    },
+    "pool": {
+     "sets": 3000,
+     "members": 1235000,
+     "largest": 44775,
+     "us_per_set_mean": 76.8,
+     "us_per_set_median": 12.7,
+     "ms_largest_set": 7.34,
+     "ns_per_member": 186.5,
+     "us_per_count_mean": 14.6
+    },
+    "drep": {
+     "sets": 1000,
+     "members": 754000,
+     "largest": 16630,
+     "us_per_set_mean": 131.9,
+     "us_per_set_median": 120.4,
+     "ms_largest_set": 2.59,
+     "ns_per_member": 174.9,
+     "us_per_count_mean": 23.5
+    }
+   },
+   "ordered_read": {
+    "cold": {
+     "pools_read_s": 0.31,
+     "pools_read_encode_s": 0.838,
+     "pools_rows": 1235000,
+     "pools_bytes_match": true,
+     "dreps_read_s": 0.188,
+     "dreps_read_encode_s": 0.509,
+     "dreps_rows": 754000,
+     "dreps_bytes_match": true,
+     "plans": {
+      "pools": [
+       "SCAN pool_delegators"
+      ],
+      "dreps": [
+       "SCAN drep_delegators"
+      ]
+     }
+    },
+    "warm": {
+     "pools_read_s": 0.303,
+     "pools_read_encode_s": 0.846,
+     "pools_rows": 1235000,
+     "pools_bytes_match": true,
+     "dreps_read_s": 0.18,
+     "dreps_read_encode_s": 0.527,
+     "dreps_rows": 754000,
+     "dreps_bytes_match": true
+    }
+   },
+   "stake_distribution": {
+    "as_in_ledger_py": {
+     "plan": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "cold_s": 0.802,
+     "warm_s": 0.772,
+     "rows": 1235000,
+     "checksum": "b46bb52ae7d66302",
+     "key_ordered": true
+    }
+   },
+   "writes": {
+    "replace": {
+     "delegation_changes_per_flush": 1000,
+     "ms_per_flush_delegations_median": 94.6,
+     "us_per_delegation_change": 94.6,
+     "balance_writes_per_flush": 1000,
+     "ms_per_flush_balances_median": 26.3,
+     "us_per_balance_write": 26.3,
+     "epoch_reward_write": {
+      "accounts": 1235742,
+      "seconds": 1.39
+     }
+    },
+    "update": {
+     "delegation_changes_per_flush": 1000,
+     "ms_per_flush_delegations_median": 113.5,
+     "us_per_delegation_change": 113.5,
+     "balance_writes_per_flush": 1000,
+     "ms_per_flush_balances_median": 5.4,
+     "us_per_balance_write": 5.4,
+     "epoch_reward_write": {
+      "accounts": 1235742,
+      "seconds": 1.32
+     }
+    }
+   },
+   "process_after": {
+    "VmHWM": 970.8,
+    "RssAnon": 521.0,
+    "RssFile": 11.6
+   }
+  },
+  "index": {
+   "build": {
+    "build_s": 5.06,
+    "disk_mib": 315.2,
+    "objects_mib": {
+     "conway_accounts": 124.0,
+     "conway_accounts_pool": 84.6,
+     "instant_stake": 53.9,
+     "conway_accounts_drep": 52.6,
+     "dreps": 0.1,
+     "sqlite_schema": 0.0
+    }
+   },
+   "set_reads": {
+    "plans": {
+     "pool": [
+      "SEARCH conway_accounts USING COVERING INDEX conway_accounts_pool (pool=?)"
+     ],
+     "pool_count": [
+      "SEARCH conway_accounts USING COVERING INDEX conway_accounts_pool (pool=?)"
+     ],
+     "drep": [
+      "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep=?)"
+     ],
+     "drep_count": [
+      "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep=?)"
+     ]
+    },
+    "pool": {
+     "sets": 3000,
+     "members": 1235000,
+     "largest": 44775,
+     "us_per_set_mean": 91.5,
+     "us_per_set_median": 14.0,
+     "ms_largest_set": 9.16,
+     "ns_per_member": 222.3,
+     "us_per_count_mean": 19.9
+    },
+    "drep": {
+     "sets": 1000,
+     "members": 754000,
+     "largest": 16630,
+     "us_per_set_mean": 158.1,
+     "us_per_set_median": 136.5,
+     "ms_largest_set": 2.8,
+     "ns_per_member": 209.6,
+     "us_per_count_mean": 38.7
+    }
+   },
+   "ordered_read": {
+    "cold": {
+     "pools_read_s": 0.974,
+     "pools_read_encode_s": 0.893,
+     "pools_rows": 1235000,
+     "pools_bytes_match": true,
+     "dreps_read_s": 0.579,
+     "dreps_read_encode_s": 0.503,
+     "dreps_one_index_scan_bytes_match": false,
+     "dreps_two_scans_read_s": 0.674,
+     "dreps_two_scans_read_encode_s": 0.64,
+     "dreps_two_scans_bytes_match": true,
+     "dreps_rows": 754000,
+     "dreps_bytes_match": true,
+     "plans": {
+      "pools": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_pool (pool>?)"
+      ],
+      "dreps_one_scan": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep<?)"
+      ],
+      "drep_one": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep=?)"
+      ],
+      "dreps_scripts": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep>? AND drep<?)"
+      ],
+      "dreps_keys": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep<?)"
+      ]
+     }
+    },
+    "warm": {
+     "pools_read_s": 0.955,
+     "pools_read_encode_s": 0.904,
+     "pools_rows": 1235000,
+     "pools_bytes_match": true,
+     "dreps_read_s": 0.148,
+     "dreps_read_encode_s": 0.499,
+     "dreps_one_index_scan_bytes_match": false,
+     "dreps_two_scans_read_s": 0.269,
+     "dreps_two_scans_read_encode_s": 0.601,
+     "dreps_two_scans_bytes_match": true,
+     "dreps_rows": 754000,
+     "dreps_bytes_match": true
+    }
+   },
+   "stake_distribution": {
+    "as_in_ledger_py": {
+     "plan": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "cold_s": 0.987,
+     "warm_s": 0.781,
+     "rows": 1235000,
+     "checksum": "b46bb52ae7d66302",
+     "key_ordered": true
+    },
+    "unary_plus": {
+     "plan": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "cold_s": 0.966,
+     "warm_s": 0.791,
+     "rows": 1235000,
+     "checksum": "b46bb52ae7d66302",
+     "key_ordered": true
+    },
+    "not_indexed": {
+     "plan": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "cold_s": 0.944,
+     "warm_s": 0.784,
+     "rows": 1235000,
+     "checksum": "b46bb52ae7d66302",
+     "key_ordered": true
+    },
+    "plan_after_analyze": {
+     "as_in_ledger_py": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "unary_plus": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "not_indexed": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ]
+    }
+   },
+   "writes": {
+    "replace": {
+     "delegation_changes_per_flush": 1000,
+     "ms_per_flush_delegations_median": 122.2,
+     "us_per_delegation_change": 122.2,
+     "balance_writes_per_flush": 1000,
+     "ms_per_flush_balances_median": 65.2,
+     "us_per_balance_write": 65.2,
+     "epoch_reward_write": {
+      "accounts": 1235742,
+      "seconds": 4.28
+     }
+    },
+    "update": {
+     "delegation_changes_per_flush": 1000,
+     "ms_per_flush_delegations_median": 128.4,
+     "us_per_delegation_change": 128.4,
+     "balance_writes_per_flush": 1000,
+     "ms_per_flush_balances_median": 5.4,
+     "us_per_balance_write": 5.4,
+     "epoch_reward_write": {
+      "accounts": 1235742,
+      "seconds": 1.43
+     }
+    }
+   },
+   "process_after": {
+    "VmHWM": 972.9,
+    "RssAnon": 527.8,
+    "RssFile": 11.6
+   }
+  },
+  "index_late": {
+   "build": {
+    "build_s": 3.51,
+    "disk_mib": 300.2,
+    "objects_mib": {
+     "conway_accounts": 124.0,
+     "conway_accounts_pool": 75.5,
+     "instant_stake": 53.9,
+     "conway_accounts_drep": 46.8,
+     "dreps": 0.1,
+     "sqlite_schema": 0.0
+    }
+   },
+   "set_reads": {
+    "plans": {
+     "pool": [
+      "SEARCH conway_accounts USING COVERING INDEX conway_accounts_pool (pool=?)"
+     ],
+     "pool_count": [
+      "SEARCH conway_accounts USING COVERING INDEX conway_accounts_pool (pool=?)"
+     ],
+     "drep": [
+      "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep=?)"
+     ],
+     "drep_count": [
+      "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep=?)"
+     ]
+    },
+    "pool": {
+     "sets": 3000,
+     "members": 1235000,
+     "largest": 44775,
+     "us_per_set_mean": 76.0,
+     "us_per_set_median": 12.6,
+     "ms_largest_set": 7.14,
+     "ns_per_member": 184.6,
+     "us_per_count_mean": 13.8
+    },
+    "drep": {
+     "sets": 1000,
+     "members": 754000,
+     "largest": 16630,
+     "us_per_set_mean": 132.0,
+     "us_per_set_median": 120.4,
+     "ms_largest_set": 2.71,
+     "ns_per_member": 175.0,
+     "us_per_count_mean": 24.2
+    }
+   },
+   "ordered_read": {
+    "cold": {
+     "pools_read_s": 0.314,
+     "pools_read_encode_s": 0.844,
+     "pools_rows": 1235000,
+     "pools_bytes_match": true,
+     "dreps_read_s": 0.14,
+     "dreps_read_encode_s": 0.467,
+     "dreps_one_index_scan_bytes_match": false,
+     "dreps_two_scans_read_s": 0.255,
+     "dreps_two_scans_read_encode_s": 0.591,
+     "dreps_two_scans_bytes_match": true,
+     "dreps_rows": 754000,
+     "dreps_bytes_match": true,
+     "plans": {
+      "pools": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_pool (pool>?)"
+      ],
+      "dreps_one_scan": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep<?)"
+      ],
+      "drep_one": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep=?)"
+      ],
+      "dreps_scripts": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep>? AND drep<?)"
+      ],
+      "dreps_keys": [
+       "SEARCH conway_accounts USING COVERING INDEX conway_accounts_drep (drep<?)"
+      ]
+     }
+    },
+    "warm": {
+     "pools_read_s": 0.312,
+     "pools_read_encode_s": 0.864,
+     "pools_rows": 1235000,
+     "pools_bytes_match": true,
+     "dreps_read_s": 0.141,
+     "dreps_read_encode_s": 0.493,
+     "dreps_one_index_scan_bytes_match": false,
+     "dreps_two_scans_read_s": 0.268,
+     "dreps_two_scans_read_encode_s": 0.63,
+     "dreps_two_scans_bytes_match": true,
+     "dreps_rows": 754000,
+     "dreps_bytes_match": true
+    }
+   },
+   "stake_distribution": {
+    "as_in_ledger_py": {
+     "plan": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "cold_s": 0.918,
+     "warm_s": 0.8,
+     "rows": 1235000,
+     "checksum": "b46bb52ae7d66302",
+     "key_ordered": true
+    },
+    "unary_plus": {
+     "plan": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "cold_s": 0.844,
+     "warm_s": 0.987,
+     "rows": 1235000,
+     "checksum": "b46bb52ae7d66302",
+     "key_ordered": true
+    },
+    "not_indexed": {
+     "plan": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "cold_s": 1.122,
+     "warm_s": 0.849,
+     "rows": 1235000,
+     "checksum": "b46bb52ae7d66302",
+     "key_ordered": true
+    },
+    "plan_after_analyze": {
+     "as_in_ledger_py": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "unary_plus": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ],
+     "not_indexed": [
+      "SCAN a",
+      "SEARCH s USING PRIMARY KEY (key=?) LEFT-JOIN"
+     ]
+    }
+   },
+   "writes": {
+    "replace": {
+     "delegation_changes_per_flush": 1000,
+     "ms_per_flush_delegations_median": 114.8,
+     "us_per_delegation_change": 114.8,
+     "balance_writes_per_flush": 1000,
+     "ms_per_flush_balances_median": 70.8,
+     "us_per_balance_write": 70.8,
+     "epoch_reward_write": {
+      "accounts": 1235742,
+      "seconds": 4.6
+     }
+    },
+    "update": {
+     "delegation_changes_per_flush": 1000,
+     "ms_per_flush_delegations_median": 133.5,
+     "us_per_delegation_change": 133.5,
+     "balance_writes_per_flush": 1000,
+     "ms_per_flush_balances_median": 6.2,
+     "us_per_balance_write": 6.2,
+     "epoch_reward_write": {
+      "accounts": 1235742,
+      "seconds": 1.4
+     }
+    }
+   },
+   "process_after": {
+    "VmHWM": 972.9,
+    "RssAnon": 531.4,
+    "RssFile": 11.6
+   }
+  }
+ },
+ "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume"
+}
