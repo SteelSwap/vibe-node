@@ -175,7 +175,9 @@ def mk_snap_shot(
     Haskell: Cardano.Ledger.State.SnapShots.mkSnapShot
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:589-596).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.state_codec import mk_snap_shot as impl
+
+    return impl(active_stake, stake_pools)
 
 
 def mk_set_snap_shot(mark: MarkSnapShot, max_key_age: int) -> SetSnapShot:
@@ -233,4 +235,6 @@ def calculate_pool_distr(snap_shot: SnapShot) -> PoolDistr:
     Haskell: Cardano.Ledger.State.SnapShots.calculatePoolDistr
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:647-648).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.state_codec import calculate_pool_distr as impl
+
+    return impl(snap_shot)

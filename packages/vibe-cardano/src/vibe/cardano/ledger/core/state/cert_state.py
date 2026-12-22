@@ -33,8 +33,6 @@ if TYPE_CHECKING:
 
 __haskell_api__ = "Cardano.Ledger.State.CertState"
 
-_OWNER = "m7.4.4-ledger-state"
-
 
 @dataclass(frozen=True, slots=True, order=True)
 class FutureGenDeleg:
@@ -103,7 +101,7 @@ class CommitteeHotCredential:
 
 @dataclass(frozen=True, slots=True, order=True)
 class CommitteeMemberResigned:
-    """Member resigned, with an optional anchor (CBOR ``[1, anchor / null]``).
+    """Member resigned, with an optional anchor (CBOR ``[1, [] / [anchor]]``).
 
     Haskell: Cardano.Ledger.State.CertState.CommitteeMemberResigned
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/CertState.hs:308-313).
@@ -173,7 +171,14 @@ def sum_obligation(obligations: Obligations) -> Coin:
     Haskell: Cardano.Ledger.State.CertState.sumObligation
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/CertState.hs:443-444).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.coin import Coin
+
+    return Coin(
+        obligations.obl_stake.un_coin
+        + obligations.obl_pool.un_coin
+        + obligations.obl_drep.un_coin
+        + obligations.obl_proposal.un_coin
+    )
 
 
 def authorized_hot_committee_credentials(committee_state: CommitteeState) -> Set[Credential]:
@@ -182,4 +187,8 @@ def authorized_hot_committee_credentials(committee_state: CommitteeState) -> Set
     Haskell: Cardano.Ledger.State.CertState.authorizedHotCommitteeCredentials
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/CertState.hs:341-349).
     """
-    raise NotImplementedError(_OWNER)
+    return frozenset(
+        a.hot_credential
+        for a in committee_state.cs_committee_creds.values()
+        if isinstance(a, CommitteeHotCredential)
+    )

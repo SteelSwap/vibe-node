@@ -1,0 +1,598 @@
+"""The compact, MemPack-encoded ``TxOut`` held in the ledger state's UTxO.
+
+Haskell keeps every unspent output in one of the compact constructors of
+``BabbageTxOut`` (``AlonzoTxOut`` and ``ShelleyTxOut`` for older eras), whose MemPack
+encoding is what ``UTxOState`` and the LedgerDB tables store (rework plan §2.3,
+conflict 19: m7.1.8 owns the *wire* ``BabbageTxOut``; this module owns the in-state
+form and the conversion into it, ``mk_tx_out``).
+
+``CompactTxOut`` holds exactly the MemPack bytes (the canonical re-packing of what
+was unpacked), so the per-output cost in memory is one ``bytes`` object; the fields
+are parsed on demand. ``CompactTxOut.from_mempack`` accepts and rejects what the
+era's ``unpackM`` accepts and rejects, including the decode of a native reference
+script (``MemPack (Timelock era)`` runs the CBOR decoder at the era's lowest
+protocol version).
+
+MemPack layout (tag byte first):
+
+====  ==================================  ===============================================
+tag   constructor                         fields
+====  ==================================  ===============================================
+0     ``TxOutCompact'``                   ``CompactAddr``, ``CompactForm Value``
+1     ``TxOutCompactDH'``                 address, value, ``DataHash`` (32 raw bytes)
+2     ``TxOut_AddrHash28_AdaOnly``        staking ``Credential``, ``Addr28Extra``, coin
+3     ``TxOut_AddrHash28_AdaOnly_DH32``   as 2, then ``DataHash32``
+4     ``TxOutCompactDatum``               address, value, ``BinaryData``
+5     ``TxOutCompactRefScript``           address, value, ``Datum``, ``Script``
+====  ==================================  ===============================================
+
+Shelley to Mary (``ShelleyTxOut``) have only tag 0; Shelley and Allegra values are
+``CompactForm Coin`` (tag 0 then ``VarLen``, the same bytes as an ada-only
+``CompactValue``). Alonzo (``AlonzoTxOut``) has tags 0 to 3.
+
+Haskell: ``MemPack (BabbageTxOut era)``
+(vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/TxOut.hs:163-218),
+``mkTxOut`` (TxOut.hs:436-472); ``MemPack (AlonzoTxOut era)``, ``Addr28Extra``,
+``DataHash32``, ``encodeAddress28``/``decodeAddress28``
+(vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxOut.hs:97-142,
+164-206, 260-293); ``MemPack (ShelleyTxOut era)``
+(vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxOut.hs:65-78);
+``MemPack CompactValue`` and ``to``
+(vendor/cardano-ledger/eras/mary/impl/src/Cardano/Ledger/Mary/Value.hs:458-490, 613-741);
+``MemPack (CompactForm Coin)``
+(vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Coin.hs:156-167);
+``MemPack (Credential kr)``
+(vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Credential.hs:105-120);
+``MemPack (Datum era)``
+(vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/Data.hs:278-296);
+``MemPack TxIn`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/TxIn.hs:73-80).
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Final
+
+from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
+from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.mempack import MemPackError, Packer, Unpacker, unpack_full
+from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+
+__all__ = [
+    "CompactTxOut",
+    "MemPackError",
+    "TxOutEra",
+    "compact_multi_asset_rep",
+    "mk_tx_out",
+    "pack_tx_in",
+    "unpack_tx_in",
+]
+
+_WORD64_BITS: Final = 64
+_WORD32_BITS: Final = 32
+_HASH28: Final = 28
+_HASH32: Final = 32
+
+
+class TxOutEra(enum.IntEnum):
+    """Which era's ``TxOut`` MemPack instance applies; the value is ``eraProtVerLow``.
+
+    The protocol version also drives the CBOR decode of a native script
+    (``unpackMemoBytesM (eraProtVerLow @era)``, Allegra/Scripts.hs:277-280).
+    """
+
+    SHELLEY = 2
+    ALLEGRA = 3
+    MARY = 4
+    ALONZO = 5
+    BABBAGE = 7
+    CONWAY = 9
+
+
+# Highest constructor tag each era's unpackM accepts (ShelleyTxOut: 0, AlonzoTxOut: 0-3,
+# BabbageTxOut: 0-5).
+_MAX_TAG: Final = {
+    TxOutEra.SHELLEY: 0,
+    TxOutEra.ALLEGRA: 0,
+    TxOutEra.MARY: 0,
+    TxOutEra.ALONZO: 3,
+    TxOutEra.BABBAGE: 5,
+    TxOutEra.CONWAY: 5,
+}
+
+# PlutusScript MemPack tags per era (Alonzo/Scripts.hs:679-689, Babbage/Scripts.hs:134-150,
+# Conway/Scripts.hs:184-200): language index V1=0, V2=1, V3=2.
+_PLUTUS_LANGS: Final = {TxOutEra.BABBAGE: 2, TxOutEra.CONWAY: 3}
+
+
+# ---------------------------------------------------------------------------
+# TxIn
+# ---------------------------------------------------------------------------
+
+
+def pack_tx_in(txin: TxIn) -> bytes:
+    """``packM (TxIn txId txIx)``: the 32 hash bytes then the ``Word16`` index (TxIn.hs:73-80)."""
+    return bytes(txin.tx_id) + txin.index.to_bytes(2, "little")
+
+
+def _unpack_tx_in(u: Unpacker) -> TxIn:
+    return TxIn(TxId(u.raw(_HASH32)), u.word16())  # type: ignore[arg-type]
+
+
+def unpack_tx_in(data: bytes) -> TxIn:
+    """``unpack :: TxIn``: exactly 34 bytes."""
+    return unpack_full("TxIn", _unpack_tx_in, data)
+
+
+# ---------------------------------------------------------------------------
+# Field unpackers (each checks exactly what Haskell's unpackM checks)
+# ---------------------------------------------------------------------------
+
+
+def _credential(u: Unpacker, p: Packer) -> Credential:
+    tag = u.tag()
+    h = u.raw(_HASH28)
+    if tag == 0:
+        cred: Credential = ScriptHashObj(ScriptHash(h))
+    elif tag == 1:
+        cred = KeyHashObj(KeyHash(h))
+    else:
+        raise MemPackError(f"Unrecognized Tag: {tag} while decoding Credential")
+    p.tag(tag)
+    p.raw(h)
+    return cred
+
+
+def _compact_coin_tagged(u: Unpacker, p: Packer) -> int:
+    """``MemPack (CompactForm Coin)``: tag 0 then ``VarLen Word64`` (Coin.hs:156-167)."""
+    tag = u.tag()
+    if tag != 0:
+        raise MemPackError(f"Unrecognized Tag: {tag} while decoding CompactForm Coin")
+    c = u.var_len(_WORD64_BITS, "Word64")
+    p.tag(0)
+    p.var_len(c)
+    return c
+
+
+def _compact_value(u: Unpacker, p: Packer) -> int:
+    """``MemPack CompactValue`` (Value.hs:462-490); returns the ada."""
+    tag = u.tag()
+    if tag == 0:
+        c = u.var_len(_WORD64_BITS, "Word64")
+        p.tag(0)
+        p.var_len(c)
+        return c
+    if tag == 1:
+        c = u.var_len(_WORD64_BITS, "Word64")
+        n = u.var_len(_WORD32_BITS, "Word32")
+        rep = u.short_bytes()
+        p.tag(1)
+        p.var_len(c)
+        p.var_len(n)
+        p.short_bytes(rep)
+        return c
+    raise MemPackError(f"Unrecognized Tag: {tag} while decoding CompactValue")
+
+
+def _value(u: Unpacker, p: Packer, era: TxOutEra) -> int:
+    if era < TxOutEra.MARY:
+        return _compact_coin_tagged(u, p)
+    return _compact_value(u, p)
+
+
+def _datum(u: Unpacker, p: Packer) -> None:
+    """``MemPack (Datum era)`` (Data.hs:278-296): 0 none, 1 hash, 2 inline ``BinaryData``."""
+    tag = u.tag()
+    p.tag(tag)
+    if tag == 0:
+        return
+    if tag == 1:
+        p.raw(u.raw(_HASH32))
+    elif tag == 2:
+        p.short_bytes(u.short_bytes())
+    else:
+        raise MemPackError(f"Unrecognized Tag: {tag} while decoding Datum")
+
+
+def _script(u: Unpacker, p: Packer, era: TxOutEra) -> None:
+    """``MemPack (AlonzoScript era)`` (Alonzo/Scripts.hs:518-532)."""
+    tag = u.tag()
+    p.tag(tag)
+    if tag == 0:
+        raw = u.short_bytes()
+        _validate_timelock(raw, int(era))
+        p.short_bytes(raw)
+    elif tag == 1:
+        lang = u.tag()
+        if lang >= _PLUTUS_LANGS[era]:
+            raise MemPackError(f"Unrecognized Tag: {lang} while decoding PlutusScript")
+        p.tag(lang)
+        p.short_bytes(u.short_bytes())
+    else:
+        raise MemPackError(f"Unrecognized Tag: {tag} while decoding AlonzoScript")
+
+
+def _unpack_tx_out(u: Unpacker, era: TxOutEra) -> bytes:
+    p = Packer()
+    tag = u.tag()
+    if tag > _MAX_TAG[era]:
+        raise MemPackError(f"Unrecognized Tag: {tag} while decoding TxOut")
+    p.tag(tag)
+    if tag in (2, 3):
+        _credential(u, p)
+        p.raw(u.raw(32))  # Addr28Extra: four native Word64, stored as they are
+        _compact_coin_tagged(u, p)
+        if tag == 3:
+            p.raw(u.raw(32))  # DataHash32
+        return p.result()
+    p.short_bytes(u.short_bytes())  # CompactAddr: unvalidated ShortByteString
+    _value(u, p, era)
+    if tag == 1:
+        p.raw(u.raw(_HASH32))
+    elif tag == 4:
+        p.short_bytes(u.short_bytes())  # BinaryData
+    elif tag == 5:
+        _datum(u, p)
+        _script(u, p, era)
+    return p.result()
+
+
+# ---------------------------------------------------------------------------
+# Native script check (MemPack (Timelock era) decodes the CBOR)
+# ---------------------------------------------------------------------------
+
+
+def _validate_timelock(raw: bytes, version: int) -> None:
+    """``unpackMemoBytesM (eraProtVerLow @era)``: the bytes must decode as a ``Timelock``.
+
+    Interim structural decoder of ``DecCBOR (Annotator (TimelockRaw era))``
+    (vendor/cardano-ledger/eras/allegra/impl/src/Cardano/Ledger/Allegra/Scripts.hs:246-259),
+    run by ``decodeMemoBytes`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/MemoBytes/Internal.hs:137-160)
+    with full consumption. The Timelock type and codec are m7.1.6's; this check is
+    replaced by its decoder when it lands.
+    """
+    from vibe.cardano.binary.decoder import (
+        decode_full,
+        decode_record_sum,
+        decode_seq,
+    )
+    from vibe.cardano.binary.decoding import Decoder, DecoderError
+
+    def timelock(d: Decoder) -> None:
+        def body(d: Decoder, tag: int) -> tuple[int, None]:
+            if tag == 0:
+                d.decode_fixed_sized(_HASH28)  # type: ignore[attr-defined]
+                return 2, None
+            if tag in (1, 2):
+                decode_seq(d, timelock)
+                return 2, None
+            if tag == 3:
+                d.decode_int()
+                decode_seq(d, timelock)
+                return 3, None
+            if tag in (4, 5):
+                d.decode_word64()
+                return 2, None
+            d.fail(f"Unknown tag {tag} for TimelockRaw")
+            raise AssertionError  # unreachable
+
+        decode_record_sum(d, "TimelockRaw", body)
+
+    try:
+        decode_full(version, "Timelock", timelock, raw)
+    except (DecoderError, ValueError) as e:  # decodeMemoBytes' failure is unpack's failure
+        raise MemPackError(f"Timelock: {e}") from e
+
+
+# ---------------------------------------------------------------------------
+# CompactTxOut
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class CompactTxOut:
+    """An output in its in-state compact form, held as its MemPack bytes.
+
+    Construct with ``from_mempack`` (validating) or ``mk_tx_out`` (from address,
+    value, datum and script, choosing the constructor as Haskell's ``mkTxOut``).
+    """
+
+    packed: bytes
+
+    @classmethod
+    def from_mempack(cls, data: bytes, era: TxOutEra = TxOutEra.CONWAY) -> CompactTxOut:
+        """``unpack``: decode, validate and store the canonical re-packing.
+
+        Raises ``MemPackError`` where the era's ``unpackM`` fails (unknown tag, short
+        buffer, bad ``VarLen``, undecodable native script, bytes left over).
+        """
+        return cls(unpack_full("TxOut", lambda u: _unpack_tx_out(u, era), bytes(data)))
+
+    def mempack(self) -> bytes:
+        """``pack``."""
+        return self.packed
+
+    @property
+    def tag(self) -> int:
+        """The constructor tag (table in the module docstring)."""
+        return self.packed[0]
+
+    def _addr_span(self) -> tuple[int, int]:
+        u = Unpacker(self.packed)
+        u.tag()
+        n = u.length()
+        return u.pos, u.pos + n
+
+    def compact_addr(self) -> bytes:
+        """The serialized address (``viewCompactTxOut``'s ``CompactAddr``).
+
+        For the ``AddrHash28`` forms it is rebuilt from the staking credential and
+        ``Addr28Extra`` (``decodeAddress28``, Alonzo/TxOut.hs:127-142).
+        """
+        if self.tag in (2, 3):
+            stake_tag = self.packed[1]
+            stake = self.packed[2:30]
+            extra = self.packed[30:62]
+            return _decode_address28(stake_tag, stake, extra)
+        lo, hi = self._addr_span()
+        return self.packed[lo:hi]
+
+    def coin(self) -> int:
+        """The lovelace of the output (``compactCoinTxOutL``)."""
+        u = Unpacker(self.packed)
+        tag = u.tag()
+        if tag in (2, 3):
+            u.raw(1 + _HASH28 + 32)
+            u.tag()
+            return u.var_len(_WORD64_BITS, "Word64")
+        u.short_bytes()
+        u.tag()
+        return u.var_len(_WORD64_BITS, "Word64")
+
+    def staking_credential(self) -> Credential | None:
+        """The staking credential if the address is a base address (``StakeRefBase``).
+
+        Pointer, enterprise and bootstrap addresses carry no credential stake in
+        Conway (``applyUTxOConwayInstantStake``, Conway/State/Stake.hs:99-117).
+        """
+        if self.tag in (2, 3):
+            h = self.packed[2:30]
+            return KeyHashObj(KeyHash(h)) if self.packed[1] == 1 else ScriptHashObj(ScriptHash(h))
+        lo, hi = self._addr_span()
+        if hi - lo != 1 + 2 * _HASH28:
+            return None
+        header = self.packed[lo]
+        if header >> 4 > 3:
+            return None
+        h = self.packed[lo + 1 + _HASH28 : hi]
+        return ScriptHashObj(ScriptHash(h)) if header & 0x20 else KeyHashObj(KeyHash(h))
+
+
+# ---------------------------------------------------------------------------
+# Address28 / DataHash32 (Alonzo/TxOut.hs)
+# ---------------------------------------------------------------------------
+
+
+def _encode_address28(network: int, payment_is_key: bool, payment_hash: bytes) -> bytes:
+    """``encodeAddress28`` (Alonzo/TxOut.hs:260-285), packed as four native ``Word64``."""
+    a = int.from_bytes(payment_hash[0:8], "big")
+    b = int.from_bytes(payment_hash[8:16], "big")
+    c = int.from_bytes(payment_hash[16:24], "big")
+    d32 = int.from_bytes(payment_hash[24:28], "big")
+    d = (d32 << 32) | (2 if network == 1 else 0) | (1 if payment_is_key else 0)
+    return b"".join(w.to_bytes(8, "little") for w in (a, b, c, d))
+
+
+def _decode_address28(stake_tag: int, stake: bytes, extra: bytes) -> bytes:
+    """``decodeAddress28`` (Alonzo/TxOut.hs:127-142): rebuild the base address bytes."""
+    a, b, c, d = (int.from_bytes(extra[i : i + 8], "little") for i in range(0, 32, 8))
+    network = 1 if d & 2 else 0
+    payment_is_key = bool(d & 1)
+    payment = (
+        a.to_bytes(8, "big")
+        + b.to_bytes(8, "big")
+        + c.to_bytes(8, "big")
+        + (d >> 32).to_bytes(4, "big")
+    )
+    addr_type = (0 if payment_is_key else 1) | (0 if stake_tag == 1 else 2)
+    return bytes([(addr_type << 4) | network]) + payment + stake
+
+
+def _encode_data_hash32(h: bytes) -> bytes:
+    """``encodeDataHash32`` (Alonzo/TxOut.hs:287-293): big-endian words, packed native."""
+    return b"".join(
+        int.from_bytes(h[i : i + 8], "big").to_bytes(8, "little") for i in range(0, 32, 8)
+    )
+
+
+# ---------------------------------------------------------------------------
+# CompactValue `to` (Mary/Value.hs:613-741)
+# ---------------------------------------------------------------------------
+
+
+def compact_multi_asset_rep(multi_asset: Mapping[bytes, Mapping[bytes, int]]) -> tuple[int, bytes]:
+    """``to``'s ``CompactValueMultiAsset`` payload: the asset count and the flat rep.
+
+    Region A: quantities (``Word64``), B: policy-id offsets (``Word16``), C: asset-name
+    offsets (``Word16``), all native byte order and ordered by asset name descending
+    (stable over the policy-ascending flattening); D: the distinct policy ids
+    ascending; E: the distinct asset names descending. Raises ``ValueError`` for a
+    quantity outside ``Word64`` (Haskell's ``Nothing``).
+    """
+    triples = [
+        (pid, name, q)
+        for pid in sorted(multi_asset)
+        for name, q in sorted(multi_asset[pid].items())
+    ]
+    n = len(triples)
+    abc = n * 12
+    pids = sorted({t[0] for t in triples})
+    pid_off = {pid: abc + i * _HASH28 for i, pid in enumerate(pids)}
+    names_desc = sorted({t[1] for t in triples}, reverse=True)
+    name_off: dict[bytes, int] = {}
+    off = abc + len(pids) * _HASH28
+    for name in names_desc:
+        name_off[name] = off
+        off += len(name)
+    prepared = []
+    for pid, name, q in triples:
+        if not 0 <= q < 2**64:
+            raise ValueError(f"asset quantity {q} is outside Word64")
+        prepared.append((pid_off[pid], name_off[name], q))
+    prepared.sort(key=lambda t: t[1])  # sortOn (\(_, x, _) -> x): stable
+    rep = bytearray(off)
+    for i, (po, no, q) in enumerate(prepared):
+        rep[8 * i : 8 * i + 8] = q.to_bytes(8, "little")
+        rep[8 * n + 2 * i : 8 * n + 2 * i + 2] = po.to_bytes(2, "little")
+        rep[10 * n + 2 * i : 10 * n + 2 * i + 2] = no.to_bytes(2, "little")
+    for pid in pids:
+        rep[pid_off[pid] : pid_off[pid] + _HASH28] = pid
+    for name in names_desc:
+        rep[name_off[name] : name_off[name] + len(name)] = name
+    return n, bytes(rep)
+
+
+# ---------------------------------------------------------------------------
+# mkTxOut (Babbage/TxOut.hs:436-472)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _NoDatum:
+    pass
+
+
+NO_DATUM: Final = _NoDatum()
+
+
+@dataclass(frozen=True, slots=True)
+class DatumHash:
+    """``DatumHash !DataHash``."""
+
+    data_hash: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class InlineDatum:
+    """``Datum !(BinaryData era)``: the serialized Plutus data."""
+
+    binary_data: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class NativeScript:
+    """``NativeScript`` (a ``Timelock``): its serialized bytes."""
+
+    script_bytes: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class PlutusScript:
+    """``PlutusScript``: language index (0 = V1, 1 = V2, 2 = V3) and the flat bytes."""
+
+    language: int
+    script_bytes: bytes
+
+
+def _pack_datum(p: Packer, datum: object) -> None:
+    if isinstance(datum, _NoDatum):
+        p.tag(0)
+    elif isinstance(datum, DatumHash):
+        p.tag(1)
+        p.raw(datum.data_hash)
+    elif isinstance(datum, InlineDatum):
+        p.tag(2)
+        p.short_bytes(datum.binary_data)
+    else:
+        raise TypeError(f"not a Datum: {datum!r}")
+
+
+def _pack_value(p: Packer, coin: int, multi_asset: Mapping[bytes, Mapping[bytes, int]]) -> None:
+    if not multi_asset:
+        p.tag(0)
+        p.var_len(coin)
+        return
+    n, rep = compact_multi_asset_rep(multi_asset)
+    p.tag(1)
+    p.var_len(coin)
+    p.var_len(n)
+    p.short_bytes(rep)
+
+
+def mk_tx_out(
+    addr: bytes,
+    coin: int,
+    multi_asset: Mapping[bytes, Mapping[bytes, int]] | None = None,
+    datum: object = NO_DATUM,
+    script: NativeScript | PlutusScript | None = None,
+    era: TxOutEra = TxOutEra.CONWAY,
+) -> CompactTxOut:
+    """``mkTxOut``: pick the compact constructor Haskell picks for ``era``.
+
+    ``addr`` is the serialized address (the wire ``CompactAddr``); ``multi_asset``
+    maps policy id to asset name to quantity (zero quantities already removed, as
+    ``MultiAsset`` normalizes them). From Alonzo, an ada-only output to a Shelley base
+    address (types 0 to 3) with no datum or only a datum hash, and no script, becomes
+    ``TxOut_AddrHash28_AdaOnly`` / ``..._DataHash32``; anything else keeps its
+    address bytes (Babbage/TxOut.hs:436-472, the ``AlonzoTxOut`` pattern
+    vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxOut.hs:315-333).
+    Shelley to Mary have the single constructor ``TxOutCompact`` (tag 0) whatever the
+    address (the ``ShelleyTxOut`` pattern,
+    vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxOut.hs:139-145).
+    A field the era's ``TxOut`` cannot hold raises ``ValueError``.
+    """
+    if not 0 <= coin < 2**64:
+        raise ValueError(f"coin {coin} is outside Word64")
+    ma = {pid: dict(assets) for pid, assets in (multi_asset or {}).items() if assets}
+    if era < TxOutEra.ALONZO:
+        if script is not None or not isinstance(datum, _NoDatum):
+            raise ValueError(f"a {era.name} TxOut has no datum or reference script")
+        if ma and era < TxOutEra.MARY:
+            raise ValueError(f"a {era.name} TxOut holds only ada")
+        p = Packer()
+        p.tag(0)
+        p.short_bytes(addr)
+        _pack_value(p, coin, ma)  # CompactForm Coin and ada-only CompactValue share bytes
+        return CompactTxOut(p.result())
+    if era < TxOutEra.BABBAGE and (script is not None or isinstance(datum, InlineDatum)):
+        raise ValueError("an Alonzo TxOut has no inline datum or reference script")
+    header = addr[0] if addr else 0xFF
+    is_base = len(addr) == 1 + 2 * _HASH28 and header >> 4 <= 3 and header & 0x0F <= 1
+    p = Packer()
+    if script is None and not ma and is_base and isinstance(datum, (_NoDatum, DatumHash)):
+        network = header & 0x0F
+        payment_is_key = not header & 0x10
+        stake_is_key = not header & 0x20
+        p.tag(3 if isinstance(datum, DatumHash) else 2)
+        p.tag(1 if stake_is_key else 0)
+        p.raw(addr[1 + _HASH28 :])
+        p.raw(_encode_address28(network, payment_is_key, addr[1 : 1 + _HASH28]))
+        p.tag(0)
+        p.var_len(coin)
+        if isinstance(datum, DatumHash):
+            p.raw(_encode_data_hash32(datum.data_hash))
+        return CompactTxOut(p.result())
+    if script is not None:
+        p.tag(5)
+        p.short_bytes(addr)
+        _pack_value(p, coin, ma)
+        _pack_datum(p, datum)
+        if isinstance(script, NativeScript):
+            p.tag(0)
+            p.short_bytes(script.script_bytes)
+        else:
+            p.tag(1)
+            p.tag(script.language)
+            p.short_bytes(script.script_bytes)
+        return CompactTxOut(p.result())
+    tag = {_NoDatum: 0, DatumHash: 1, InlineDatum: 4}[type(datum)]
+    p.tag(tag)
+    p.short_bytes(addr)
+    _pack_value(p, coin, ma)
+    if isinstance(datum, DatumHash):
+        p.raw(datum.data_hash)
+    elif isinstance(datum, InlineDatum):
+        p.short_bytes(datum.binary_data)
+    return CompactTxOut(p.result())

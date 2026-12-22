@@ -2,22 +2,25 @@
 
 Acceptance criterion 6 says vibe-node must **match or beat the Haskell node in average memory usage across 10 days**. This page describes how we measure that: one external sampler, `vibe.tools.oracle.memsampler` (module m7.0.13), that reads the memory of the real node processes from the outside, the same way for vibe-node and for cardano-node, on the devnet and on the preview deployment.
 
+!!! note "The measure (decided 2026-12-22)"
+    Criterion 6 is judged on the **node container's total cgroup v2 `memory.current`, page cache included** (`cgroup_current_bytes` below), averaged over the 10 days and compared with the Haskell node's container. It is the strictest of the figures Pi might use: sqlite's page cache, any `mmap_size` mapping, and the page cache of the ledger store and of the snapshot files all count. `VmRSS`, `anon` and `file` are recorded as breakdowns, to explain the number, not to replace it.
+
 ## What is measured
 
 Every 10 seconds, for each node, the sampler writes one JSON line:
 
 | Field | Source | Notes |
 |---|---|---|
-| `vmrss_kb` | `VmRSS` in `/proc/<pid>/status` | **Current** resident set size. This is the headline number. |
+| `vmrss_kb` | `VmRSS` in `/proc/<pid>/status` | **Current** resident set size of the node process. A breakdown, and the figure the node's own `Resources` trace reports. |
 | `stat_rss_bytes` | field 24 (`rss`) of `/proc/<pid>/stat` × page size | How cardano-node computes the RSS it reports about itself (see the control below). Equal to `vmrss_kb × 1024`. cardano-node multiplies by a fixed 4096, not the page size, so its figure matches only on a 4 KiB-page host; `page_size` is recorded in every row. |
 | `vmhwm_kb` | `VmHWM` in `/proc/<pid>/status` | Peak RSS. Recorded for information only: the criterion is about average usage, so a peak is never the comparison. |
-| `cgroup_current_bytes` | cgroup v2 `memory.current` (v1 `memory.usage_in_bytes`) | The container's whole memory charge, page cache included. |
+| `cgroup_current_bytes` | cgroup v2 `memory.current` (v1 `memory.usage_in_bytes`) | The container's whole memory charge, page cache included. **The criterion-6 measure.** |
 | `cgroup_anon_bytes` | `anon` in v2 `memory.stat` (v1 `total_rss`) | Anonymous memory: heap, stacks, arenas. |
 | `cgroup_file_bytes`, `cgroup_inactive_file_bytes` | `file`, `inactive_file` (v1 `total_cache`, `total_inactive_file`) | Page cache. |
 | `docker_mem_bytes` | usage minus inactive page cache | What `docker stats` shows as memory usage (the Docker CLI subtracts `inactive_file`). |
 | `docker_stats_mem` | `docker stats --no-stream` | The text `docker stats` itself prints, recorded next to the computed value as a cross-check. |
 
-Pi may compare RSS, the cgroup or `docker stats`, so all three are recorded and summarised. `memsampler report` gives the mean, p50, p95 and max of `vmrss_kb`, `cgroup_current_bytes`, `cgroup_anon_bytes` and `docker_mem_bytes` per node, over the whole file or any `--since`/`--until` window. Percentiles are nearest-rank.
+Criterion 6 is judged on `cgroup_current_bytes`. Pi may also look at RSS or `docker stats`, so all three are recorded and summarised. `memsampler report` gives the mean, p50, p95 and max of `vmrss_kb`, `cgroup_current_bytes`, `cgroup_anon_bytes` and `docker_mem_bytes` per node, over the whole file or any `--since`/`--until` window. Percentiles are nearest-rank.
 
 ## Which process: the node, never a wrapper (LIVE-7)
 
@@ -97,7 +100,7 @@ One `memsoak.sh` run on the devnet host under the devnet lock, `conway` profile:
 | haskell-node-2 | 122,759 | 123,168 | 123,336 | 62,381 | 57,862 | 59,834 |
 | vibe-uv-standin | 131,951 | 133,032 | 133,032 | 110,769 | 87,960 | 95,339 |
 
-These numbers prove the instrument, not criterion 6: a 30-minute devnet with a few hundred blocks, and vibe-node as a non-forging relay on its legacy configuration path. They also show why all three measures are recorded. A cardano-node's RSS includes about 66 MB of file-backed pages (`RssFile`, mostly the mapped executable), and the page cache for a file is charged to the cgroup that first read it. Both Haskell containers map the same image file, so their cgroup charge is about half their RSS, while vibe-node's is closer to its RSS. The comparison over the C1/C2 soaks reports all three.
+These numbers prove the instrument, not criterion 6: a 30-minute devnet with a few hundred blocks, and vibe-node as a non-forging relay on its legacy configuration path. They also show why all three measures are recorded. A cardano-node's RSS includes about 66 MB of file-backed pages (`RssFile`, mostly the mapped executable), and the page cache for a file is charged to the cgroup that first read it. Both Haskell containers map the same image file, so their cgroup charge is about half their RSS, while vibe-node's is closer to its RSS. The comparison over the C1/C2 soaks and the 10-day soak is judged on `memory.current` and reports all three. Because of the shared-image effect, a Haskell container's `memory.current` can sit well below its RSS, and that is the figure vibe-node's container is compared with.
 
 The 48-hour dry run and the 10-day soak profile with light `cardano-cli` load are still to be scheduled with Elder (long devnet holds are announced first).
 

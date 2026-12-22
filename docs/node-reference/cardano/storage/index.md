@@ -7,6 +7,7 @@ Chain storage — the ChainDB architecture with VolatileDB, ImmutableDB, and Led
 ```
 ChainDB
 ├── VolatileDB     — recent blocks (last k), in-memory with on-disk backing
+│                    (the Haskell-format volatile_db package replaces it in M7.2.6)
 ├── ImmutableDB    — finalized blocks, per-epoch chunk files with own-format indexes
 │                    (the Haskell-format immutable_db package replaces them in M7.2.7)
 ├── LedgerDB       — UTxO state, periodic snapshots
@@ -252,11 +253,12 @@ Every step emits Haskell's trace events (`StartedValidatingChunk`, `InvalidChunk
 
 The ImmutableDB is generic over its block codec (`ImmutableDbCodec`, Haskell's
 `ImmutableDbSerialiseConstraints`). The Cardano codec belongs to the serialization module
-M7.1.7; until it lands, `cardano_codec` is a temporary adapter that reads the disk encoding
-`[tag, era_block]` with the token-level CBOR reader, keeps the block bytes as they are, and
-finds the header's extent and its block number, slot and previous hash. It handles every
-well-formed Shelley-based block; Byron blocks raise `NotImplementedError`, also when
-validation meets one. The rest of the
+M7.1.7; until it lands, `cardano_codec` wraps `vibe.cardano.storage.cardano_disk`, a temporary
+adapter shared with the VolatileDB. It reads the disk encoding `[tag, era_block]` with the
+token-level CBOR reader, keeps the block bytes as they are, and finds the header's extent and
+its block number, slot and previous hash. It handles every well-formed Shelley-based block;
+behind a Byron tag, a list of other than 3 items fails to decode as the Byron decoder does,
+and a 3-item list raises `NotImplementedError`, also when validation meets one. The rest of the
 header and the body are skipped as CBOR terms, not decoded, so a block the era decoder would
 reject is not reported as a `ParseError` until M7.1.7 (see the gap analysis).
 
@@ -374,7 +376,164 @@ out-of-range relative slots Haskell gives, instead of an error.
       show_source: false
       members_order: source
 
+::: vibe.cardano.storage.cardano_disk
+    options:
+      show_source: false
+      members_order: source
+
 ::: vibe.cardano.storage.fs.io
+    options:
+      show_source: false
+      members_order: source
+
+## VolatileDB format, garbage collection and memory
+
+The `volatile_db` package keeps Haskell's on-disk format byte for byte and keeps no block bytes
+in RAM (technology decision A5). The node switches to it from `vibe.cardano.storage.volatile`
+(below) in the cutover module M7.2.6. One module per Haskell module of
+`Ouroboros.Consensus.Storage.VolatileDB` (ouroboros-consensus 5.5.0.0):
+
+| Module | Haskell | What it does |
+|---|---|---|
+| `api` | `API` | The record, `BlockInfo` (7 fields), errors, `withDB`, `getIsMember`, `getPredecessor`, `getKnownBlockComponent` |
+| `impl` | `Impl` | `VolatileDbArgs`/`defaultArgs` (1000 blocks per file, `NoValidation`), `openDB`, `putBlock`, `getBlockComponent`, `garbageCollect`, the getters |
+| `parser` | `Impl.Parser`, `Util.CBOR.withStreamIncrementalOffsets` | `parseBlockFile`: decode block after block, stop at the first failure |
+| `state` | `Impl.State` | `OpenState`, the read-append-write lock, close-on-error, `mkOpenState` (rebuild and truncate on open) |
+| `file_info`, `index` | `Impl.FileInfo`, `Impl.Index` | Per-file highest slot and hashes; `canGC`, `isFull` |
+| `types`, `util` | `Impl.Types`, `Impl.Util` | `BlockValidationPolicy`, `ParseError`, `TraceEvent`, `InternalBlockInfo`; `blocks-N.dat` names |
+| `cardano_codec` | `Cardano.Node` (`SerialiseHFC`) | Temporary adapter over the existing CBOR reader until M7.1.7 |
+
+### Files
+
+A VolatileDB directory holds `blocks-0.dat`, `blocks-1.dat`, ... Each file is the plain
+concatenation of up to 1000 blocks in their disk encoding (`[era tag, era block]`), in the order
+they were put: no header, no index, no checksum. File numbers order numerically and say nothing
+about the blocks inside; other names are ignored (and traced as `InvalidFileNames`).
+
+```mermaid
+flowchart LR
+    subgraph RAM["RAM: the index only"]
+        REV["rev_map<br/>hash → file, offset, size,<br/>BlockInfo, nested ctxt"]
+        SUCC["succ_map<br/>prev hash → successor hashes"]
+        FI["current_map<br/>file id → max slot, hashes"]
+    end
+    subgraph DISK["volatile/"]
+        F0["blocks-0.dat"]
+        F1["blocks-1.dat"]
+        F2["blocks-2.dat<br/>(current file)"]
+    end
+    PUT["put_block"] -- "one write, then index" --> F2
+    PUT --> REV
+    READ["get_block_component"] -- "lookup" --> REV
+    READ -- "read at offset" --> F1
+    GC["garbage_collect(slot)"] -- "delete whole files<br/>max slot < slot" --> F0
+```
+
+* **`put_block`** appends the block's bytes to the current file with one unbuffered write and
+  returns after it: no write buffer, no writer thread, no `fsync` (Haskell's `hPutAll` does not
+  sync either). Then it records the block in the index. A block whose hash is already stored is
+  not written again (`BlockAlreadyHere`). After the 1000th block of a file the next file is
+  created at once, empty.
+* **`get_block_component`** looks the hash up in the index and reads the bytes it needs (the
+  block, or only the header) from the file at the stored offset.
+* **`garbage_collect(slot)`** deletes every file whose highest slot is **less than** `slot`
+  (never equal: an EBB shares its successor's slot), except the current file, then drops those
+  blocks from the index and recomputes `get_max_slot_no` from the files left.
+* **`open_db`** parses every file in file-id order. A block that does not decode (a torn last
+  block after a crash, trailing garbage), that fails the integrity check under `ValidateAll`, or
+  that repeats a hash already seen truncates its file at that block (`Truncate`). It then appends
+  to the highest file if that is not full, otherwise to a new file after it.
+
+No operation modifies a file in place. There is no `fsync`, as in Haskell, so a power loss loses
+at most the blocks the operating system had not yet flushed; the next open truncates any partial
+or garbage tail (a torn block, zero bytes) at the end of the last good block.
+
+Readers run alongside the appender; garbage collection and closing take the lock exclusively, so
+a file is never deleted under a reader. The getters (`get_block_info`, `filter_by_predecessor`,
+`get_max_slot_no`) wait while a collection runs and see the index before or after it, never part
+of it, as Haskell's `RAWLock.read` retries while a writer holds the lock. An exception while appending or collecting, and a
+corrupt block found by a read, close the DB; later calls raise `ClosedDBError` with that
+exception as the cause, and a reopen rebuilds the index from the files.
+
+### Memory
+
+Per stored block the index holds an `InternalBlockInfo` (file, offset, size), the seven-field
+`BlockInfo`, the hash, the predecessor, the nested context and its entries in the per-file hash
+set and the successor sets: about 870 bytes of Python heap. With 10,000 stored blocks of about
+4.9 KB (48.6 MB on disk) the heap holds about 8.7 MB, after the puts and after a reopen, and the
+peak while parsing stays within the same bound (`test_memory.py`). Mainnet's VolatileDB holds a
+few thousand blocks, so a few MB.
+
+### How it is verified
+
+The tests in `packages/vibe-cardano/tests/storage/volatile_db/` use a `blocks-6.dat` written by
+a cardano-node 11.2.4 preview relay (`tests/fixtures/haskell-db/preview/volatile`, 774 Conway
+blocks with forks):
+
+* opening it indexes every block with the hash, slot, block number, previous hash, header
+  offset and size, block offset and size of an independent decode (a separate CBOR scanner and
+  `cbor2`), truncates nothing and leaves the file unchanged;
+* putting the same blocks, in file order, into an empty DB writes a `blocks-0.dat` identical to
+  the fixture (SHA-256), and with 1, 100, 387 or 774 blocks per file the same bytes split at
+  every file boundary;
+* a crash-cut corpus over the fixture (every block boundary, 1 byte into, halfway through and
+  1 byte short of every block, an undecodable byte at every block, a Byron era tag on a Conway
+  block, a flipped signature byte under both policies, duplicates within and across files,
+  trailing garbage) truncates exactly where Haskell's parser rules put the cut;
+* garbage collection over the fixture split 100 blocks per file removes exactly the files whose
+  highest slot is below the GC slot, never the current one, for every boundary slot.
+
+The byte-identical re-put checks framing, file numbering and splitting; it cannot catch an
+encoder bug, because the adapter writes back the bytes it read (see the adapter entry in the
+[storage gaps](../../../specs/gaps/storage.md)).
+
+Three checks against cardano-node 11.2.4 are written as tests over the oracle image; they need a
+Linux host and have not run yet:
+
+* the node opens a `volatile/` that vibe-node wrote, next to an empty `immutable/`, and
+  truncates nothing (this checks that the node parses and keeps the file, not that it selects
+  the blocks);
+* next to the `immutable/` and `ledger/` of the preview database the fixture came from, named by
+  `VIBE_VOLDB_ORACLE_PREVIEW_DB`, `cardano-cli query tip` reports the highest of our blocks
+  (that copy has not been made yet);
+* the corruption differential: both nodes open the same damaged files and leave the same bytes.
+
+::: vibe.cardano.storage.volatile_db.impl
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.state
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.parser
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.types
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.file_info
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.index
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.util
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.volatile_db.cardano_codec
     options:
       show_source: false
       members_order: source
@@ -444,7 +603,7 @@ Per-client chain-sync state machine — tracks read position, detects fork switc
 
 ### Volatile DB
 
-In-memory block storage for recent (non-finalized) blocks. Keyed by block hash with predecessor index for chain traversal.
+The VolatileDB module the node runs, `vibe.cardano.storage.volatile`: every recent block's bytes in memory, keyed by block hash with a predecessor index, written to one file per block by a background thread. The cutover module M7.2.6 replaces it with the Haskell-format `volatile_db` package above.
 
 ::: vibe.cardano.storage.volatile
     options:

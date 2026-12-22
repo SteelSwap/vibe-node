@@ -37,6 +37,7 @@ confirmed the corpus rows that depend on these (m7.0.10,
 
 from __future__ import annotations
 
+import mmap
 import struct
 from typing import NoReturn
 
@@ -106,10 +107,15 @@ class CborReader:
 
     __slots__ = ("_data", "_end", "_pos")
 
-    def __init__(self, data: bytes | bytearray | memoryview, offset: int = 0) -> None:
+    def __init__(self, data: bytes | bytearray | memoryview | mmap.mmap, offset: int = 0) -> None:
         # Slices handed out by ``with_slice`` must be independent ``bytes`` so a
-        # memoized value never pins a whole block buffer.
-        self._data: bytes = data if type(data) is bytes else bytes(data)
+        # memoized value never pins a whole block buffer. An ``mmap`` (a snapshot
+        # file, read-only) is read in place: indexing gives an ``int`` and slicing a
+        # new ``bytes``, exactly as ``bytes`` does, so nothing below changes and the
+        # file's pages stay file-backed (reclaimable) instead of a copy on the heap.
+        self._data: bytes | mmap.mmap = (
+            data if type(data) is bytes or type(data) is mmap.mmap else bytes(data)
+        )
         self._end = len(self._data)
         self._pos = offset
 

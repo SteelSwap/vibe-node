@@ -567,10 +567,26 @@ def test_spawn_starts_the_expiry_loop_and_close_stops_it(tmp_path: Path) -> None
 
 def test_byron_blocks_stop_the_open_without_touching_them(tmp_path: Path) -> None:
     """The adapter cannot decode Byron (M7.1.7), so validation raises
-    instead of truncating a chunk it cannot read.
+    instead of truncating a chunk it cannot read. A Byron block, boundary or
+    regular, is a 3-item list (``enforceSize "BoundaryBlock" 3`` and
+    ``enforceSize "Block" 3``, cardano-ledger
+    eras/byron/ledger/impl/src/Cardano/Chain/Block/Block.hs:483-486 and
+    326-329), so these may be real Byron blocks.
     """
-    chunk = b"\x82\x00\x80" + b"\x82\x01\x80"
+    chunk = b"\x82\x00\x83\x80\x80\x80" + b"\x82\x01\x83\x80\x80\x80"
     (tmp_path / "00000.chunk").write_bytes(chunk)
     with pytest.raises(NotImplementedError, match="Byron"):
         open_dir(tmp_path, ALL)
     assert (tmp_path / "00000.chunk").read_bytes() == chunk
+
+
+def test_a_byron_tag_on_a_non_byron_shape_truncates(tmp_path: Path) -> None:
+    """Behind a Byron disk tag, anything but a 3-item list fails the Byron
+    decoder's first check (``enforceSize``, as above) with a decoder error,
+    so validation treats it as a parse error and truncates there, as
+    Haskell's ``decodeDiskHfcBlock`` (Cardano/Node.hs:194-196) does: no
+    ``NotImplementedError``.
+    """
+    (tmp_path / "00000.chunk").write_bytes(b"\x82\x00\x80" + b"\x82\x01\x80")
+    open_dir(tmp_path, ALL).close_db()
+    assert (tmp_path / "00000.chunk").read_bytes() == b""

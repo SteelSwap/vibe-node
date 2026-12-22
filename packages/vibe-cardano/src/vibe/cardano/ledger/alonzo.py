@@ -62,7 +62,6 @@ from vibe.cardano.ledger.alonzo_types import (
     compute_script_integrity_hash,
 )
 from vibe.cardano.ledger.shelley import (
-    ShelleyUTxO,
     _output_lovelace,
     shelley_min_fee,
     validate_shelley_witnesses,
@@ -79,7 +78,7 @@ if TYPE_CHECKING:
 
 def _collateral_contains_non_ada(
     collateral_inputs: list[TransactionInput],
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
 ) -> list[str]:
     """Check that all collateral inputs contain only ADA (no multi-asset).
 
@@ -115,7 +114,7 @@ def _collateral_contains_non_ada(
 
 def _insufficient_collateral(
     collateral_inputs: list[TransactionInput],
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     total_script_fees: int,
     collateral_percentage: int,
 ) -> list[str]:
@@ -405,7 +404,7 @@ def alonzo_min_utxo_value(
 
 def validate_alonzo_utxo(
     tx_body: TransactionBody,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: AlonzoProtocolParams,
     current_slot: int,
     tx_size: int,
@@ -551,7 +550,7 @@ def validate_alonzo_utxo(
 
 def _validate_native_scripts(
     tx_body: TransactionBody,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     native_scripts: dict[bytes, Timelock] | None = None,
     signers: frozenset[bytes] | None = None,
     current_slot: int = 0,
@@ -608,7 +607,7 @@ def _validate_native_scripts(
 
 def _missing_redeemers(
     tx_body: TransactionBody,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     redeemers: list[Redeemer],
     script_hashes: set[bytes] | None = None,
 ) -> list[str]:
@@ -671,7 +670,7 @@ def _missing_redeemers(
 
 def _not_allowed_supplemental_datums(
     tx_body: TransactionBody,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     datums: list[bytes],
     script_hashes: set[bytes] | None = None,
 ) -> list[str]:
@@ -788,7 +787,7 @@ def _unspendable_utxo_no_datum_hash(
 
 def _missing_script_witnesses(
     tx_body: TransactionBody,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     witnessed_script_hashes: set[bytes] | None = None,
     script_hashes: set[bytes] | None = None,
 ) -> list[str]:
@@ -853,7 +852,7 @@ def _missing_script_witnesses(
 
 def _extra_redeemers(
     tx_body: TransactionBody,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     redeemers: list[Redeemer],
     script_hashes: set[bytes] | None = None,
 ) -> list[str]:
@@ -1056,7 +1055,7 @@ def _validate_metadata_hash(
 def validate_alonzo_witnesses(
     tx_body: TransactionBody,
     witness_set: TransactionWitnessSet,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     redeemers: list[Redeemer] | None = None,
     datums: list[bytes] | None = None,
     script_integrity_hash: bytes | None = None,
@@ -1205,7 +1204,7 @@ def validate_alonzo_witnesses(
 def validate_alonzo_tx(
     tx_body: TransactionBody,
     witness_set: TransactionWitnessSet,
-    utxo_set: ShelleyUTxO,
+    utxo_set: dict[TransactionInput, TransactionOutput],
     params: AlonzoProtocolParams,
     current_slot: int,
     tx_size: int,

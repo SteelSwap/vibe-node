@@ -53,10 +53,10 @@ See **[Data Architecture](../data-architecture.md)** for the design and its rati
 
 | Component | Engine | Python Package |
 |-----------|--------|---------------|
-| UTxO tables (LedgerDB) | Memory-mapped Arrow file sorted by TxIn (full `TxOut` bytes), compact NumPy index, small diff dicts for the last *k* states | `pyarrow`; `numpy` for the index (VNODE-19, not yet a dependency) |
+| UTxO tables (LedgerDB) | A sqlite table keyed by `TxIn` (tx id + index big-endian, Haskell's `Ord TxIn`) holding the full `TxOut` bytes, small diff dicts for the last *k* states; each forker pins its version, as V2 duplicates a `LedgerTablesHandle` (A1, revised 2026-12-22; modules 6.3 and 6.4, Arrow code deleted by 6.9) | stdlib `sqlite3` |
 | Volatile blocks (VolatileDB) | Haskell's `blocks-N.dat` files; no block bytes in RAM | stdlib `io` |
 | Immutable blocks (ImmutableDB) | Haskell's chunk, primary and secondary files; Mithril database opened in place; index read through `mmap` | stdlib `io` / `mmap` |
-| Ledger snapshots | Haskell's state format, with the UTxO tables as the Arrow file | `pyarrow` |
+| Ledger snapshots | Haskell's state format; each snapshot carries its own copy of the sqlite tables | stdlib `sqlite3` |
 
 ## Test Strategy
 
