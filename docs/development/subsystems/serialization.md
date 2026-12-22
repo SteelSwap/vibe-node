@@ -99,7 +99,7 @@ Module 1.1 ports the decoding half of `cardano-ledger-binary` and the cborg toke
 
 | vibe module | Haskell counterpart | What it does |
 |---|---|---|
-| `binary/reader.py` (`CborReader`) | cborg `Codec.CBOR.Decoding` primitives, as `Decoder.hs:1368-1724` lifts them | Token reader over `bytes` with byte offsets. Accepts non-canonical argument widths (only `decode_word_canonical` rejects them), range-checks `Word8`..`Int64`, rejects additional info 28-31 where a definite argument is needed, reads bignums (tags 2/3) only in `decode_integer`, rejects invalid UTF-8. |
+| `binary/reader.py` (`CborReader`) | cborg `Codec.CBOR.Decoding` primitives, as `Decoder.hs:1368-1724` lifts them | Token reader over `bytes` with byte offsets, on top of `cbor2.CBORTokenReader` (cbor2 6.x fork, Rust core; module 1.1c), which parses each head and a definite string's payload. Checks the expected token type on the initial byte first, as cborg does, and keeps by hand the forms cborg accepts but RFC 8949 does not (`0xf8` followed by a byte below 32). Accepts non-canonical argument widths (only `decode_word_canonical` rejects them), range-checks `Word8`..`Int64`, rejects additional info 28-31 where a definite argument is needed, reads bignums (tags 2/3) only in `decode_integer`, rejects invalid UTF-8. |
 | `binary/term.py` (`decode_term`) | cborg `decodeTerm` / `Codec.CBOR.Term` | Generic term decoder with cborg's constructors (`TInt`/`TInteger`, `TBytesI`, `TListI`, `TMapI`, `THalf` ...). Iterative: an explicit stack, no recursion, so the 16,053-deep metadata on preview decodes (LIVE-9). `skip_term` uses the same loop without building values. |
 | `binary/decoder.py` (`VersionedDecoder`) | `Cardano.Ledger.Binary.Decoding.Decoder` | The reader plus a protocol `Version` and the version-gated combinators. |
 | `binary/decoding.py` | `Cardano.Ledger.Binary.Decoding` | The contract: `DecoderError` constructors, `decode_full_decoder` / `decode_full_annotator`, nested CBOR (tag 24), `with_slice` (the `Annotator` original-bytes slice). |
@@ -121,6 +121,17 @@ Duplicates are found by decoded value, as Haskell's `Set`/`Map` do, so `01` and 
 
 Decode speed (CPython 3.14, seven Haskell-produced blocks from the consensus and ledger goldens, 92,855 bytes, best of five): `cbor2pure.loads` 51 MB/s, `decode_term` 23 MB/s, `skip_term` 39 MB/s. The `cbor2pure` figure is the baseline for module 1.14's regression gate (the rebuilt path may be at most 20% slower end to end); typed codecs decode straight from the reader and do not build a generic term first.
 
+Module 1.1c moved the head parsing onto the cbor2 fork's token reader. On the mainnet Alonzo block from cardano-node issue 4228 (69,661 bytes; ledger golden `hex-block-node-issue-4228.cbor`) and the eight consensus disk-block goldens, best of five runs of 100 decodes each, CPython 3.14, both readers on the same machine:
+
+| Input | Bytes | `decode_term`, pure-Python reader | `decode_term`, cbor2 token reader | `skip_term`, before | `skip_term`, after |
+|---|---|---|---|---|---|
+| Mainnet Alonzo block (issue 4228) | 69,661 | 2,322 µs (30.0 MB/s) | 1,973 µs (35.3 MB/s) | 1,354 µs | 1,031 µs |
+| `disk/Block_Conway` | 7,910 | 889 µs (8.9 MB/s) | 759 µs (10.4 MB/s) | 498 µs | 379 µs |
+| `disk/Block_Babbage` | 3,837 | 291 µs (13.2 MB/s) | 241 µs (15.9 MB/s) | 161 µs | 132 µs |
+| `disk/Block_Shelley` | 2,519 | 126 µs (20.1 MB/s) | 106 µs (23.7 MB/s) | 73 µs | 58 µs |
+
+Across all nine blocks `decode_term` takes 9 to 17% less time and `skip_term` 7 to 24% less. Per-token dispatch in Python still dominates. Peak RSS of the benchmark process went from 20.9 MiB to 22.1 MiB (the Rust extension module), and the allocations of one decoded mainnet block stayed at 402 KiB.
+
 ### Three block encodings
 
 | Where | Encoding | Haskell |
@@ -139,7 +150,8 @@ The binary decoder's tests live in `packages/vibe-cardano/tests/binary/` (marker
 - **Haskell goldens** (`test_haskell_goldens.py`, marker `golden`): all of the CBOR goldens vendored with ouroboros-consensus-cardano and cardano-ledger (about 470 files: blocks, headers, ledger states, transactions, queries, Byron payloads) decode in full, and re-encoding the decoded term the cborg way gives back the same bytes. The `with_slice` body of each Shelley-based `GenTx` golden hashes to the TxId in the matching `GenTxId` golden.
 - **Decoder corpus** (`primitive_corpus.py`): about 200 crafted inputs (about 770 input-version pairs over protocol versions 1, 2, 8, 9 and 12), with the result Haskell's `decodeFullDecoder` gives. Each verdict cites its source: a `Decoder.hs` line, a doctest, or a ledger-binary test (`Failure.hs`, `Success.hs`, `Vintage/Failure.hs`). The same table exports as JSON lines for the decode oracle; rows marked `oracle_pending` (non-canonical bignums, half-float NaN, two-byte simple values below 32) depend on cborg internals that are not vendored. Their verdicts are read from the cborg release the 11.2.4 build plan resolves (cborg-0.2.10.0, `Codec/CBOR/Read.hs`), and the decode oracle is still to confirm them.
 - **Robustness** (`test_reader_robustness.py`): 20,000-deep lists, maps and tags decode and skip (LIVE-9), and a fixed-seed Hypothesis fuzz checks that arbitrary bytes only ever raise `DecoderError`.
-- **Guard** (`packages/vibe-cardano/tests/binary/test_forbidden_imports.py`): the rebuilt modules may not import `cbor2`, `cbor2pure`, `pycardano`, `nacl` or `cryptography`, either at module level or lazily. Each module that rebuilds a file adds it to the guard's list. The one exception (`ALLOWED`) is `nacl` in `crypto/dsign.py`, the single Ed25519 entry point (tech decision B4); `cryptography` has no exception.
+- **Oracle fuzz** (`test_decode_term_oracle_fuzz.py`, `oracle` marker): byte soup, structured items with non-canonical heads and cborg-only forms, and mutations of the vendored goldens go through the 11.2.4 ledger oracle's `decodeTerm` in one batch, and `decode_term` must give the same term or the same failure. Module 1.1c ran it with 30,000 inputs (seed 20261222): 0 disagreements. With `0xf8 nn` below 32 rejected as RFC 8949 says, the same test reports 11 disagreements in 3,000, so the by-hand case in the reader is what Haskell does.
+- **Guard** (`packages/vibe-cardano/tests/binary/test_forbidden_imports.py`): the rebuilt modules may not import `cbor2`, `cbor2pure`, `pycardano`, `nacl` or `cryptography`, either at module level or lazily. Each module that rebuilds a file adds it to the guard's list. The exceptions (`ALLOWED`) are `nacl` in `crypto/dsign.py`, the single Ed25519 entry point (tech decision B4), and `cbor2` in `binary/reader.py`, the single user of the cbor2 fork's token reader (tech decision B1, module 1.1c); `cryptography` has no exception.
 
 ## Phase Assignment
 **Implementation Phase:** M7.1 (serialization + crypto system of the rework plan)

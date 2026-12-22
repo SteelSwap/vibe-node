@@ -49,6 +49,73 @@
 
 ---
 
+## cbor2 6.x fork
+
+Tech decision B1 puts the generic CBOR pieces in Elder's cbor2 fork (branch
+`cardano/6.1.5`, Rust core). Module 1.1c (VNODE-592) is the first vibe-node
+user: `vibe.cardano.binary.reader.CborReader` reads every head through
+`cbor2.CBORTokenReader` (theeldermillenial/cbor2#1: absolute start/end
+offsets, `preferred` flag, errors with an `offset`). It is the only module
+allowed to import `cbor2` (`ALLOWED` in
+`packages/vibe-cardano/tests/binary/test_forbidden_imports.py`). The cborg
+acceptance rules stay in vibe-node: the expected-type check, the `TokenType`
+table, one-byte bignum tags, and `0xf8` followed by a byte below 32, which
+cborg accepts and RFC 8949 (and therefore cbor2) rejects.
+
+**Install.** Until the fork publishes wheels, `pyproject.toml` takes cbor2
+from git at a pinned commit and builds it with Rust. setuptools-scm derives
+`6.1.5.post4.post3`, which is not a valid PEP 440 version, for a commit three
+past the `6.1.5.post4` tag, so `[tool.uv.extra-build-variables]` sets
+`SETUPTOOLS_SCM_PRETEND_VERSION` for the build. Both go away when the source
+switches to the fork's wheels (`find-links`). Docker images wait for the
+wheels and get no Rust toolchain.
+
+**Blocker: one `cbor2` per environment.** Installing cbor2 6 replaces cbor2
+5.8 for every package, and two of them do not work with it:
+
+| Package | What breaks under cbor2 6 |
+|---|---|
+| `cbor2pure` 5.8 (fork branch `fix/cbor2pure-indefinite-roundtrip`) | imports `CBORDecodeValueError` and `FrozenDict` from `cbor2` (both removed in 6), and its decoder assigns to `CBORTag.value`, which is read-only in 6 |
+| pycardano 0.19.2 (PyPI) | imports `FrozenDict` from `cbor2`, and decodes through `cbor2pure` |
+
+With the two names aliased in a local experiment, 322 tests still fail
+(against 16 on `main` in the same local setup, all of them local-environment
+checks: vendor pins, the Haskell toolbox and the oracle images), almost all on the read-only `CBORTag.value`. Module
+1.1c therefore stays a draft until pycardano comes from the fork's cbor2 6
+branch and the modules below stop importing `cbor2pure`.
+
+**`cbor2pure` importers in vibe-node** (29 source files, December 2026), by
+owning module:
+
+| File (under `packages/vibe-cardano/src/vibe/cardano/` unless noted) | Owner |
+|---|---|
+| `network/handshake/codec.py`, `network/handshake_protocol.py` | m7.7.4 handshake-n2n-bundle, m7.8.1 n2c-handshake-v23 |
+| `network/keepalive.py`, `network/peersharing.py` | m7.7.5 peersharing-keepalive |
+| `network/txsubmission/codec.py` | m7.7.6 txsubmission-inbound, m7.7.11 txsubmission-outbound |
+| `network/chainsync.py`, `network/chainsync_protocol.py` | m7.7.7 chainsync-blockfetch-servers, m7.7.8 chainsync-client |
+| `network/blockfetch/codec.py`, `network/blockfetch_protocol.py` | m7.7.7, m7.7.9 blockfetch-client |
+| `network/local_chainsync.py` | m7.8.14 local-chainsync |
+| `network/local_statequery.py` | m7.8.6 lsq-query-codecs |
+| `network/local_txsubmission.py` | m7.8.10 local-txsubmission |
+| `network/local_txmonitor.py` | m7.8.11 local-txmonitor |
+| `packages/vibe-core/src/vibe/core/protocols/runner.py` | m7.7.3 driver-limits |
+| `serialization/block.py`, `serialization/transaction.py` | m7.1.14 legacy-serialization-removal |
+| `forge/block.py` | m7.1.12 block-body-integrity-forge |
+| `node/forge_loop.py` | m7.8.15 forge |
+| `node/run.py`, `node/__main__.py`, `node/peer_manager.py` | m7.7.12 n2n-diffusion-wiring |
+| `ledger/alonzo.py`, `ledger/alonzo_types.py` | m7.4.26 ledger-legacy-removal |
+| `ledger/byron.py` | m7.4.27 byron-ledger-pbft |
+| `plutus/cost_model.py`, `plutus/evaluate.py` | m7.5.8 ledger-language-costmodels, m7.5.10 ledger-evaluate |
+| `storage/chaindb.py` | m7.6.9 chaindb-cutover |
+| `sync/mithril.py` | m7.2.7 imm-cutover-mithril-inplace |
+| `sync/replay.py` | m7.6.4 ledgerdb-snapshots-replay |
+
+Two more cborg-semantics readers outside `binary/` (`plutus/core/data.py`
+and the interim `ledger/core/_cbor.py`) should move onto `CborReader` so there
+is one reader (gap entry "CBOR comes from Python libraries").
+
+---
+
 ## pycardano Workarounds (11)
 
 ### 2.1-2.4 Transaction deserialization fallbacks
@@ -114,6 +181,7 @@ disagreements over Wycheproof, ed25519-speccheck, 2,888 crafted edge cases and
 | Dependency | Fork? | Priority Fixes | Upstream PR? |
 |-----------|-------|---------------|-------------|
 | **cbor2pure** | Yes → SteelSwap/cbor2 | Indefinite-length list API; audit edge cases | Yes |
+| **cbor2** (6.x) | Yes → theeldermillenial/cbor2 `cardano/6.1.5` | Token reader with offsets, strictness options, pre-encoded splicing (#1); prebuilt wheels | Yes (generic RFC 8949 features) |
 | **uplc** | Yes → SteelSwap/uplc | String-04 escape parsing; cost model parameter API | Yes |
 | **pycardano** | Yes → SteelSwap/pycardano | Conway field support; type stub completion; Block types (stretch) | Yes |
 | **cryptography** | No | None: dropped from `vibe-cardano` (Ed25519 is PyNaCl via `dsign`) | N/A |

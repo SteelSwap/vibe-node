@@ -494,7 +494,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** accept/reject verdicts must equal cborg's for every input, including malformed ones, and are checked against the Haskell goldens and the ledger oracle (the oracle table matched all 769 decoder rows). The network codecs must stop using `cbor2pure`'s lax semantic decoding (indefinite lengths where definite ones are required, any integer width, tag decoding), which can keep peers that Haskell drops and can emit different bytes. Duplicate cborg readers can drift apart; after the move there must be one reader. Decode speed (about 23 MB/s for the current pure-Python reader) feeds the mempool timing gate.
 
-**Status:** being replaced (B1, B2). The network codecs' `cbor2pure` and the duplicate readers were previously undocumented.
+**Status:** being replaced (B1, B2). The network codecs' `cbor2pure` and the duplicate readers were previously undocumented. Module 1.1c puts the token layer of `vibe.cardano.binary` on the fork's `CBORTokenReader` (35 MB/s on a 70 KB mainnet block, up from 30 MB/s). It cannot merge until nothing in the environment needs cbor2 5.x: `cbor2pure` 5.8 and pycardano 0.19.2 import names that cbor2 6 removed (`CBORDecodeValueError`, `FrozenDict`), and `cbor2pure` 5.8 assigns to `CBORTag.value`, which is read-only in cbor2 6. See the [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
