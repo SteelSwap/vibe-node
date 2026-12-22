@@ -1,287 +1,130 @@
-"""Tests for graceful shutdown of the vibe Cardano node.
+"""Orderly shutdown of the run shell's threads and storage.
 
-Covers:
-    - Forge loop exits promptly when shutdown_event is set
-    - Shutdown during sync completes the current operation before stopping
-    - Server sockets are cleaned up on shutdown
-    - ChainDB is not corrupted after shutdown (can be reopened with valid tip)
+Covers, in-process (the process-level signal and marker behaviour is in
+``test_run_shell.py``):
 
-These tests use mock/fake components and asyncio.Event for shutdown signaling,
-not real network connections.
+    - a linked thread's failure ends the shell's wait with
+      ``ExceptionInLinkedThread``, after the other threads saw the shutdown
+      event and stopped, and after the ChainDB was closed;
+    - a thread that ignores the shutdown event is cancelled by the registry;
+    - ``ChainDbArgs.ensure_validate_all`` sets Haskell's two policies;
+    - ``chain_db.close()`` leaves the legacy storage reopenable.
 
 Haskell reference:
-    Ouroboros.Consensus.Node.run — the main shutdown path that tears down
-    the NodeKernel, connection manager, and storage in sequence.
+    ``Ouroboros.Consensus.Node.runWith`` (Node.hs:467-547): ``withRegistry``
+    around the node; ``ChainDB.Impl.Args.ensureValidateAll`` (Args.hs:162-175).
 """
 
 from __future__ import annotations
 
-import asyncio
-from dataclasses import dataclass
+import re
+import threading
+import time
 from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+from vibe.cardano.node.run import (
+    BlockValidationPolicy,
+    ChainDbArgs,
+    NodeThreads,
+    ValidationPolicy,
+    _run_threads_until_exception,
+)
+from vibe.core.resource_registry import ExceptionInLinkedThread
 
 
-@dataclass
-class FakeSlotConfig:
-    """Minimal slot config for testing."""
+class _RecordingChainDB:
+    def __init__(self, log: list[str]) -> None:
+        self.log = log
 
-    slot_length: float = 0.01
-    epoch_length: int = 432000
-    system_start: Any = None
+    def stop_chain_sel_runner(self) -> None:
+        self.log.append("stop_chain_sel_runner")
 
-
-class FakeSlotClock:
-    """Controllable slot clock for tests."""
-
-    def __init__(self, slot_length: float = 0.01) -> None:
-        self._current_slot = 0
-        self.slot_config = FakeSlotConfig(slot_length=slot_length)
-        self._stopped = False
-
-    def current_slot(self) -> int:
-        return self._current_slot
-
-    def set_slot(self, slot: int) -> None:
-        self._current_slot = slot
-
-    async def wait_for_next_slot(self) -> int:
-        if self._stopped:
-            raise asyncio.CancelledError()
-        await asyncio.sleep(self.slot_config.slot_length)
-        self._current_slot += 1
-        return self._current_slot
-
-    async def wait_for_slot(self, target: int) -> int:
-        if self._stopped:
-            raise asyncio.CancelledError()
-        await asyncio.sleep(self.slot_config.slot_length)
-        self._current_slot = target
-        return target
-
-    def stop(self) -> None:
-        self._stopped = True
+    def close(self) -> None:
+        self.log.append("close")
 
 
-def _make_node_config(*, pool_keys: bool = False) -> MagicMock:
-    """Create a minimal mock NodeConfig for forge loop tests."""
-    config = MagicMock()
-    config.is_block_producer = pool_keys
-    config.active_slot_coeff = 0.05
-    config.epoch_length = 432000
-    config.slots_per_kes_period = 129600
-    if pool_keys:
-        config.pool_keys = MagicMock()
-        config.pool_keys.vrf_sk = b"\x05" * 64
-        config.pool_keys.vrf_vk = b"\x06" * 32
-        config.pool_keys.cold_vk = b"\x01" * 32
-        config.pool_keys.kes_sk = b"\x03" * 64
-        config.pool_keys.kes_vk = b"\x04" * 32
-        config.pool_keys.ocert = b"\x07" * 100
-        config.pool_keys.operational_cert = None
-    else:
-        config.pool_keys = None
-    return config
+def test_linked_failure_stops_threads_then_closes_chain_db() -> None:
+    log: list[str] = []
+
+    def start(threads: NodeThreads) -> None:
+        def idle() -> None:
+            threads.shutdown.wait()
+            log.append("idle stopped")
+
+        def crash() -> None:
+            time.sleep(0.05)
+            raise ValueError("boom")
+
+        threads.fork_linked_thread("idle", idle)
+        threads.fork_linked_thread("crash", crash)
+
+    started = time.monotonic()
+    with pytest.raises(ExceptionInLinkedThread) as info:
+        _run_threads_until_exception(_RecordingChainDB(log), start)
+    assert time.monotonic() - started < 2.0
+    assert info.value.label == "crash"
+    assert isinstance(info.value.exception, ValueError)
+    assert log == ["idle stopped", "stop_chain_sel_runner", "close"]
 
 
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
+def test_thread_ignoring_shutdown_is_cancelled() -> None:
+    log: list[str] = []
+    release = threading.Event()
 
+    def start(threads: NodeThreads) -> None:
+        def stubborn() -> None:
+            while not release.is_set():
+                time.sleep(0.01)
 
-@pytest.mark.asyncio
-async def test_shutdown_event_stops_forge_loop() -> None:
-    """Set shutdown_event, verify forge loop exits within 2 seconds.
+        def crash() -> None:
+            raise ValueError("boom")
 
-    The forge loop checks ``while not shutdown_event.is_set()`` at the top
-    of each iteration and again after each slot wait.  Setting the event
-    should cause the loop to exit promptly.
+        threads.fork_linked_thread("stubborn", stubborn)
+        threads.fork_linked_thread("crash", crash)
 
-    We replicate the forge loop's core pattern here rather than calling
-    ``_forge_loop`` directly, because the real function does heavy crypto
-    initialization (KES keygen, opcert parsing).  The shutdown behavior
-    we're testing is the ``while not shutdown_event.is_set()`` guard and
-    the mid-iteration check — not the initialization path.
-    """
-    shutdown_event = asyncio.Event()
-    slot_clock = FakeSlotClock(slot_length=0.01)
-    iterations = 0
-
-    async def forge_loop_pattern() -> None:
-        """Mirrors the core loop pattern from _forge_loop in run.py."""
-        nonlocal iterations
-        while not shutdown_event.is_set():
-            try:
-                await slot_clock.wait_for_next_slot()
-            except asyncio.CancelledError:
-                return
-            if shutdown_event.is_set():
-                return
-            iterations += 1
-
-    # Set shutdown before the loop even starts its first iteration
-    shutdown_event.set()
-
-    task = asyncio.create_task(forge_loop_pattern())
+    started = time.monotonic()
     try:
-        await asyncio.wait_for(task, timeout=2.0)
-    except TimeoutError:
-        task.cancel()
-        pytest.fail("Forge loop did not exit within 2 seconds after shutdown_event was set")
-
-    assert iterations == 0, "Forge loop should not have iterated with shutdown_event already set"
-
-
-@pytest.mark.asyncio
-async def test_shutdown_event_stops_forge_loop_midrun() -> None:
-    """Start forge loop running, then set shutdown_event mid-iteration.
-
-    Verifies the loop stops promptly after the event is set, rather than
-    continuing to process slots indefinitely.
-    """
-    shutdown_event = asyncio.Event()
-    slot_clock = FakeSlotClock(slot_length=0.01)
-    iterations = 0
-
-    async def forge_loop_pattern() -> None:
-        nonlocal iterations
-        while not shutdown_event.is_set():
-            try:
-                await slot_clock.wait_for_next_slot()
-            except asyncio.CancelledError:
-                return
-            if shutdown_event.is_set():
-                return
-            iterations += 1
-
-    task = asyncio.create_task(forge_loop_pattern())
-
-    # Let a few iterations run
-    await asyncio.sleep(0.05)
-    assert iterations > 0, "Forge loop should have iterated at least once"
-
-    # Now trigger shutdown
-    shutdown_event.set()
-
-    saved_iterations = iterations
-    try:
-        await asyncio.wait_for(task, timeout=2.0)
-    except TimeoutError:
-        task.cancel()
-        pytest.fail("Forge loop did not exit within 2 seconds after shutdown_event was set")
-
-    # Should have stopped within 1 extra iteration at most
-    assert iterations - saved_iterations <= 1
+        with pytest.raises(ExceptionInLinkedThread):
+            _run_threads_until_exception(_RecordingChainDB(log), start)
+    finally:
+        release.set()
+    # 1 s orderly grace, then the registry's cancel (at most 1 s more).
+    assert time.monotonic() - started < 3.0
+    assert log == ["stop_chain_sel_runner", "close"]
 
 
-@pytest.mark.asyncio
-async def test_shutdown_during_sync() -> None:
-    """Start a mock sync operation, trigger shutdown, verify it completes current block.
-
-    The node should finish processing the block it's currently working on
-    before exiting, rather than aborting mid-block. This is essential to
-    prevent ChainDB corruption.
-    """
-    shutdown_event = asyncio.Event()
-    blocks_processed: list[int] = []
-    current_block_finished = asyncio.Event()
-
-    async def mock_sync_blocks(count: int) -> None:
-        """Simulate syncing blocks one at a time."""
-        for i in range(count):
-            if shutdown_event.is_set() and i > 0:
-                # Only exit between blocks, not mid-block
-                break
-            # Simulate block processing (takes some time)
-            await asyncio.sleep(0.02)
-            blocks_processed.append(i)
-            if i == 0:
-                current_block_finished.set()
-
-    # Start the sync
-    sync_task = asyncio.create_task(mock_sync_blocks(100))
-
-    # Wait for the first block to finish, then trigger shutdown
-    await current_block_finished.wait()
-    shutdown_event.set()
-
-    # The sync should stop fairly quickly (after finishing current block)
-    try:
-        await asyncio.wait_for(sync_task, timeout=2.0)
-    except TimeoutError:
-        sync_task.cancel()
-        pytest.fail("Sync did not stop within 2 seconds after shutdown")
-
-    # At least the first block should have been fully processed
-    assert len(blocks_processed) >= 1, "No blocks were processed before shutdown"
-    # Should have stopped before processing all 100 blocks
-    assert len(blocks_processed) < 100, (
-        f"Sync processed all {len(blocks_processed)} blocks — didn't respect shutdown"
+def test_ensure_validate_all() -> None:
+    default = ChainDbArgs()
+    assert default.imm_validation_policy is ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK
+    assert default.vol_validation_policy is BlockValidationPolicy.NO_VALIDATION
+    full = default.ensure_validate_all()
+    assert full.imm_validation_policy is ValidationPolicy.VALIDATE_ALL_CHUNKS
+    assert full.vol_validation_policy is BlockValidationPolicy.VALIDATE_ALL
+    assert full.ensure_validate_all() == full
+    assert [p.value for p in ValidationPolicy] == _constructors(
+        "ImmutableDB/Impl/Types.hs", "ValidationPolicy"
+    )
+    assert [p.value for p in BlockValidationPolicy] == _constructors(
+        "VolatileDB/Impl/Types.hs", "BlockValidationPolicy"
     )
 
 
-@pytest.mark.asyncio
-async def test_socket_cleanup_on_shutdown() -> None:
-    """Create a mock server socket, trigger shutdown, verify socket is closed.
+_STORAGE = (
+    Path(__file__).resolve().parents[4]
+    / "vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus"
+    / "Ouroboros/Consensus/Storage"
+)
 
-    This tests the N2N/N2C server shutdown path: when shutdown_event is set,
-    the server should close its listening socket and await wait_closed().
-    """
-    shutdown_event = asyncio.Event()
-    server_closed = False
 
-    class MockServer:
-        """Mock asyncio.Server with close/wait_closed tracking."""
-
-        def __init__(self) -> None:
-            self.sockets = [MagicMock()]
-            self._closed = False
-
-        def close(self) -> None:
-            nonlocal server_closed
-            self._closed = True
-            server_closed = True
-
-        async def wait_closed(self) -> None:
-            pass
-
-    mock_server = MockServer()
-
-    async def run_server_loop() -> None:
-        """Mimic the N2N/N2C server pattern from run.py."""
-        server = mock_server
-        try:
-            await shutdown_event.wait()
-        except asyncio.CancelledError:
-            pass
-        finally:
-            server.close()
-            await server.wait_closed()
-
-    task = asyncio.create_task(run_server_loop(), name="test-server")
-
-    await asyncio.sleep(0.02)
-    assert not server_closed, "Server should not be closed before shutdown"
-
-    # Trigger shutdown
-    shutdown_event.set()
-    await asyncio.sleep(0.05)
-
-    # Wait for the task to finish
-    try:
-        await asyncio.wait_for(task, timeout=2.0)
-    except TimeoutError:
-        task.cancel()
-        pytest.fail("Server task did not exit after shutdown")
-
-    assert server_closed, "Server socket was not closed during shutdown"
+def _constructors(path: str, data: str) -> list[str]:
+    """The constructors of a plain enumeration ``data`` in a vendored module."""
+    src = (_STORAGE / path).read_text()
+    m = re.search(rf"^data {data}\n(.*?)^  deriving", src, re.M | re.S)
+    assert m, data
+    body = re.sub(r"--.*", "", m.group(1))
+    return re.findall(r"^\s*[=|]\s*(\w+)", body, re.M)
 
 
 @pytest.mark.asyncio

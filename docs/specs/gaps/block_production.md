@@ -554,6 +554,22 @@ if slot - tip_val.slot > 10:
 **Discovered during:** M7.8.16 thread supervisor (VNODE-582)
 **Status:** kept by decision (C1, 2026-12-22).
 
+## Kernel — node threads get 1 s to stop on the shutdown event before the registry cancels them
+
+**Spec reference:** none (runtime supervision is not in the formal specs). Haskell: `withRegistry` around the node in `runWith` (`vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs:483`); `closeRegistry` cancels every thread (resource-registry 0.4.0.0, `src/Control/ResourceRegistry.hs:648-701`; not vendored); `onExceptionIf` (`.../Ouroboros/Consensus/Node/Recovery.hs:149-160`) and cardano-node's `toplevelExceptionHandler` (`vendor/cardano-node/cardano-node/src/Cardano/Node/Handlers/TopLevel.hs:135-160`) are `catch` handlers.
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** when the node ends (signal or a linked thread's failure), leaving `withRegistry` cancels the remaining threads with asynchronous exceptions; there is no separate stop request. The exception that ended the node then propagates through `catch` handlers, which GHC runs with asynchronous exceptions masked, up to the top-level handler. A later `SIGTERM` (`throwTo ExitSuccess`, TopLevel.hs:101-105) or `SIGINT` (`UserInterrupt`) is never delivered on that path, and the link ignores a cancelled thread's `AsyncCancelled`, so the first exception decides the `clean` marker and the exit status.
+**Delta:** vibe-node's receive and serve threads run asyncio loops that end on a `threading.Event`, and an asynchronous exception reaches a loop only between callbacks. The run shell (`run.NodeThreads.stop`) therefore sets the shutdown event and waits up to 1 s (`_ORDERLY_STOP_GRACE_S`) for the linked threads to return, then leaves the registry, which cancels whatever is still running within its own 1 s limit. To keep Haskell's outcome:
+
+- a thread that raises after the shutdown event is set is logged, not linked (`NodeThreads.fork_linked_thread`);
+- from the moment the main thread leaves its wait, `SIGTERM` and `SIGINT` are logged and dropped, and their handler reset to the default action so that a second one kills the process (`run._ShutdownMask`). CPython runs signal handlers in the main thread whichever thread received the signal, so `pthread_sigmask` on the main thread cannot hold them back; the handlers check a flag instead;
+- an error from stopping ChainSel or closing the ChainDB is logged, and the first exception is raised (`run._close_chain_db`). Haskell decides the marker before the close (entry "the clean-shutdown marker is written after the ChainDB closes" in [storage](storage.md)), so a close error cannot change it there either.
+
+**Implications:** a node stops at most about 2 s after `SIGTERM` or a thread crash (measured: 0.03 s for the stub node), and peer connections are closed by their loops instead of being cut. `SIGTERM` ends with status 0 and `clean` even if a thread fails while it stops; a corruption in a linked thread ends with status 1 and no `clean` even if `SIGTERM` arrives during the ChainDB close (`test_run_shell.py`). A failure detected only while stopping, corruption included, is logged and does not change the marker, as in Haskell, where it would have surfaced only after the thread's cancel.
+**Discovered during:** M7.2.8 run-shell wiring of the linked threads (VNODE-493, VNODE-582)
+**Status:** kept, documented here.
+
 ## Kernel — a swallowed linked failure is raised again when the registry closes
 
 **Spec reference:** none (runtime supervision is not in the formal specs). Haskell: `linkTo`/`linkToOnly` and `forkRepeat` (resource-registry 0.4.0.0, `src/Control/ResourceRegistry.hs:1538-1582`; not vendored) and `withRegistry` (`:733-737`).

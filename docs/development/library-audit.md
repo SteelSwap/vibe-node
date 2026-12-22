@@ -328,7 +328,7 @@ The Haskell node uses three storage layers: ImmutableDB (append-only chain histo
 **Limitations:**
 
 - Python dict uses ~100 bytes/entry (~1.4 GiB at 15M UTxOs) — if memory is tight, a NumPy hash table (22 B/entry) can substitute with a 7x lookup speed trade-off
-- No built-in transactional crash safety — we implement crash recovery via periodic Arrow IPC snapshots + append-only diff replay log
+- No built-in transactional crash safety — crash recovery follows the Haskell node: ledger snapshots plus block replay, with full ChainDB validation after an unclean shutdown ([Data Architecture — Crash Recovery](data-architecture.md#crash-recovery))
 
 #### LMDB (py-lmdb) — Evaluated, Not Selected
 

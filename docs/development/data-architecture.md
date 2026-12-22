@@ -124,19 +124,23 @@ graph LR
 
 ## Crash Recovery
 
-The node must recover from power loss at any time without human intervention (criterion 8). Recovery follows the Haskell node: open the ChainDB, validate the ImmutableDB's last chunks, open the VolatileDB, restore the newest valid ledger snapshot and replay the immutable blocks after it to rebuild the `LedgerSeq`, then run initial chain selection.
+The node must recover from power loss at any time without human intervention (criterion 8). Recovery follows the Haskell node. The run shell (`Ouroboros.Consensus.Node.stdWithCheckedDB`, see the [node reference](../node-reference/cardano/node/index.md#run-shell)) checks the `protocolMagicId` marker, takes the `lock` and looks for the `clean` marker. Without `clean` (power loss, `kill -9`, a corruption error), the ChainDB is opened with `ValidateAllChunks` for the ImmutableDB and `ValidateAll` for the VolatileDB. Then: open the ChainDB, validate the ImmutableDB's chunks, open the VolatileDB, restore the newest valid ledger snapshot and replay the immutable blocks after it to rebuild the `LedgerSeq`, then run initial chain selection. `clean` is removed once the ChainDB is open and written back on any shutdown that is not a corruption.
 
 ```mermaid
 graph TB
-    START["Node starts"] --> IMMV["Open ImmutableDB<br/>validate the most recent chunks"]
+    START["Node starts"] --> MARK{"clean marker<br/>present?"}
+    MARK -- "Yes" --> IMMV["Open ImmutableDB<br/>validate the most recent chunk"]
+    MARK -- "No" --> IMMA["Open ImmutableDB<br/>validate every chunk"]
     IMMV --> VOL["Open VolatileDB"]
+    IMMA --> VOLA["Open VolatileDB<br/>validate every block"]
     VOL --> SNAP{"Valid ledger snapshot<br/>on disk?"}
+    VOLA --> SNAP
     SNAP -- "Yes" --> LOAD["Restore snapshot<br/>(state + Arrow UTxO tables, memory-mapped)"]
     SNAP -- "No" --> GEN["Initial ledger state<br/>(genesis / epoch-0 devnet)"]
     LOAD --> REPLAY["Replay immutable blocks<br/>after the snapshot"]
     GEN --> REPLAY
     REPLAY --> SEL["Initial chain selection<br/>over the VolatileDB"]
-    SEL --> TIP["Resume at the selected tip"]
+    SEL --> TIP["Remove clean, resume at the selected tip"]
 
     style LOAD fill:#4a9eff,color:#fff
 ```

@@ -523,6 +523,26 @@ Each gap must be matched to Haskell behavior exactly.
 **Discovered during:** M7.2.0 (VNODE-440), storage and runtime contracts
 
 
+## Storage — the legacy stores ignore the validation policies after an unclean shutdown
+
+**Spec reference:** none (storage is an implementation concern). Haskell: `maybeValidateAll` (`vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs:516-522`), `ensureValidateAll` (`.../ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Args.hs:162-175`), `ValidationPolicy` (`.../Storage/ImmutableDB/Impl/Types.hs:66-85`), `BlockValidationPolicy` (`.../Storage/VolatileDB/Impl/Types.hs:63-66`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** when the `clean` marker is missing at start-up, the ChainDB opens with `ValidateAllChunks` (every chunk and index file checked, truncated at the first invalid block) and `ValidateAll` (every VolatileDB block checked).
+**Delta:** the run shell computes the same policies (`run.ChainDbArgs.ensure_validate_all`) and hands them to `_legacy_open_chain_db_and_ledger`, but the pre-port ImmutableDB and VolatileDB (`storage/immutable.py`, `storage/volatile.py`) have no open-time validation and only log them. The ImmutableDB port (M7.2.2, M7.2.7) and VolatileDB port (M7.2.5, M7.2.6) read the policies from their arguments.
+**Implications:** until those ports land, a `kill -9` during a write can leave a torn chunk or volatile block that the next start does not detect. The marker protocol itself (`protocolMagicId`, `lock`, `clean`, `TraceLastShutdownUnclean`) already matches Haskell.
+**Discovered during:** M7.2.8 node checked DB (VNODE-493)
+
+## Storage — `ExitReason` classifies only the contract storage errors
+
+**Spec reference:** none. Haskell: `toExitReason` (`vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/Exit.hs:96-144`), `exceptionRequiresRecovery` (`.../Node/Recovery.hs:64-74`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** every file-system `IOException` reaches `toExitReason` wrapped as an `FsError` by `ioHasFS`, and every ImmutableDB, VolatileDB and ChainDB failure has its own type, so a corrupt chunk is always `DatabaseCorruption` and the `clean` marker is not written.
+**Delta:** `vibe.cardano.node.exit.to_exit_reason` is the same function over the storage contract classes (`FsError`, `ImmutableDBError`, `VolatileDBError`, `ChainDbFailure`). The pre-port stores raise plain Python exceptions (`OSError`, `ValueError`, `struct.error`), which it classifies as `Other`, as Haskell would classify an unknown exception.
+**Implications:** with the legacy stores, a crash caused by a corrupt file writes `clean`, so the next start skips the full validation that Haskell would run. That validation does not exist for the legacy stores anyway (entry above); the ports raise the contract classes.
+**Discovered during:** M7.2.8 node checked DB (VNODE-493)
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The entry above, on the API shape of the storage contracts, is also a deliberate deviation.
@@ -606,3 +626,15 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ---
+
+
+## Storage — the clean-shutdown marker is written after the ChainDB closes
+
+**Spec reference:** none. Haskell: `runWith` (`vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs:481-547`), `runWithCheckedDB` (`.../Node/Recovery.hs:93-143`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** `continueWithCleanChainDB`'s exception handler writes `clean` while the exception is still inside `withRegistry`; the ChainDB, allocated in that registry, is closed afterwards when the registry closes.
+**Delta:** vibe-node's shell (`run._run_threads_until_exception`) stops the threads and closes the ChainDB before the exception reaches the handler, so `clean` is written after the close. The handler, its condition and the marker file are Haskell's.
+**Implications:** none observable in a clean run. A power cut between Haskell's marker write and its close leaves `clean` on an unclosed database; vibe-node never does. The order matters for vibe-node because the legacy VolatileDB buffers block writes until `close()`; writes are synchronous in Haskell.
+**Discovered during:** M7.2.8 node checked DB (VNODE-493)
+**Status:** kept, documented here.
