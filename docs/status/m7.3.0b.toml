@@ -1,0 +1,9 @@
+module = "m7.3.0b"
+vnode = "VNODE-502"
+pr = 176
+state = "merged"
+summary = "HFC and time contracts at their final paths: CardanoEra and block tags (Dijkstra = UnsupportedEra), the HardFork.History types, the HardForkState telescope, HFC ledger/protocol/mempool errors with WrongEra, ExtLedgerState with the Peras placeholder and all four ExtValidationError constructors, CardanoProtocolParams, BlockchainTime and the in-future check; fixed_epoch_info and FakeClock fakes. Era index, block tags and the 3-field ExtLedgerState layout checked against the ouroboros-consensus Cardano disk goldens."
+
+[[evidence]]
+label = "ExtLedgerState_* and Block_* disk goldens (tests/consensus/test_hfc_contracts.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/consensus/test_hfc_contracts.py"

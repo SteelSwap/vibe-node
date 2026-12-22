@@ -55,6 +55,43 @@ in [Consensus subsystem](../../../development/subsystems/consensus.md#contracts)
       show_source: false
       members_order: source
 
+## Hard fork and time contracts (M7.3.0b)
+
+The hard fork combinator (HFC), the era index, the extended ledger state and the blockchain clock have contract modules at their final paths. A contract holds the types, the error constructors and the function signatures that every other system codes against; the function bodies land in the S3b implementation modules named in each stub (`m7.3.2` … `m7.3.17`). Contract modules import only the standard library and other contracts.
+
+| Module | Haskell counterpart | What the contract fixes | Implemented in |
+|--------|--------------------|-------------------------|----------------|
+| `consensus/hardfork/cardano/eras.py` | `Ouroboros.Consensus.Cardano.Block` (`CardanoEras`), disk tags in `Cardano/Node.hs` | `CardanoEra` 0 (Byron) … 6 (Conway); block tags 0 = Byron EBB, 1 = Byron, 2 … 7 = Shelley … Conway; Dijkstra (index 7, tag 8) raises `UnsupportedEra` | 3.2 |
+| `consensus/hardfork/history/` | `Ouroboros.Consensus.HardFork.History` (`EraParams`, `Summary`, `Qry`, `EpochInfo`) | `EraParams`, `SafeZone`, `Bound` (with the Peras round), `EraSummary`, `Summary`, `Qry`, `PastHorizonException`, `Interpreter`, `EpochInfo`; `fixed_epoch_info` is real | 3.4 |
+| `consensus/hardfork/combinator/state.py` | `HardFork.Combinator.State(.Types)` | `HardForkState` telescope (`Past` bounds + `Current` state; era = number of past eras), `TransitionInfo`, `HardForkLedgerConfig` | 3.12 |
+| `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13 |
+| `consensus/hardfork/combinator/protocol.py` | `HardFork.Combinator.Protocol` | `HardForkValidationErr`, `HardForkLedgerView`, `HardForkConsensusConfig`, tick / update / reupdate | 3.13 |
+| `consensus/hardfork/combinator/mempool.py` | `HardFork.Combinator.Mempool` | `HardForkApplyTxErr` (`FromEra` / `WrongEra`) | 3.13 |
+| `consensus/ledger/extended.py` | `Ouroboros.Consensus.Ledger.Extended` | `ExtLedgerState` (ledger, header and Peras state), the four `ExtValidationError` constructors, `PerasState` placeholder, `TopLevelConfig`; codec encodes a list of 3 and decodes 2 or 3 | 3.13, 3.14 |
+| `consensus/hardfork/cardano/protocol_params.py` | `Cardano.Node` (`CardanoProtocolParams`), cardano-node `Protocol/Cardano.hs` | hard fork triggers, `cardanoProtocolVersion` 11.6 (12.0 with experimental hard forks) | 3.7 |
+| `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16 |
+| `consensus/blockchain_time.py` | `Ouroboros.Consensus.BlockchainTime` | `SystemStart`, `RelativeTime`, `SlotLength`, `SystemTime`, `BlockchainTime`, `CurrentSlot` | 3.17 |
+| `consensus/in_future_check.py` | `ChainSync.Client.InFutureCheck` | `ClockSkew` (default 2 s), `FarFutureHeaderException` | 3.17 |
+
+```mermaid
+flowchart LR
+    BT[blockchain_time<br/>SystemTime, CurrentSlot] --> H[hardfork.history<br/>Summary, Qry, EpochInfo]
+    H --> S[combinator.state<br/>HardForkState telescope]
+    E[cardano.eras<br/>CardanoEra] --> S
+    S --> L[combinator.ledger<br/>tick / apply, WrongEra]
+    S --> P[combinator.protocol<br/>tick / update ChainDepState]
+    L --> X[ledger.extended<br/>ExtLedgerState]
+    P --> X
+    L --> M[combinator.mempool<br/>applyTx, WrongEra]
+    PP[cardano.protocol_params] --> N[cardano.node<br/>ProtocolInfo]
+    X --> N
+    H --> F[in_future_check<br/>ClockSkew]
+```
+
+On disk an `ExtLedgerState` is `[telescope, headerState, perasState]`. The telescope has one entry per era reached so far, so its length minus one is the `CardanoEra` index. The Peras state is always the default `82 83 01 80 80 80`, because Peras is not enabled in any Cardano era of node 11.2.4. `tests/consensus/test_hfc_contracts.py` checks these facts against the ouroboros-consensus `ExtLedgerState_*` and `Block_*` disk goldens.
+
+For consumer unit tests, `vibe.cardano.testing.fakes.hardfork` re-exports `fixed_epoch_info`, and `vibe.cardano.testing.fakes.clock` provides `FakeClock` (a settable `SystemTime`) and `FakeBlockchainTime`.
+
 ## Modules
 
 ### Nonce Evolution
