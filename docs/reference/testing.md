@@ -279,6 +279,61 @@ The CDDL validator implements `CddlValidator`. Conformance runs against the
 Haskell 11.2.4 node and its own tools directly; Ogmios is not used (it compared
 the Haskell node with itself through JSON).
 
+## CDDL lane
+
+The CDDL lane (`tests/conformance/cddl/`, module m7.0.5) checks vibe's bytes
+against the Haskell CDDL specs with the tools and versions the Haskell suites
+use. The tools run in a sidecar (`infra/cddl/`, see its README): Ruby `cddl`
+0.12.9, `cbor-diag` 0.10.2 and `cddlc` 0.4.2 for the network specs, as
+cardano-diffusion's `protocols-cddl` suite does, and `cuddle` 1.8.0.0 for the
+consensus and ledger specs, as ouroboros-consensus's `cddlTestCase` does.
+
+```mermaid
+graph LR
+    V["vibe codecs<br/>N2N, N2C, blocks,<br/>ImmutableDB"] -->|encode lane| S["CDDL sidecar<br/>cddl / cuddle"]
+    S -->|decode lane:<br/>cddl generate, seeded| V
+    H["Haskell bytes<br/>goldens, chunks,<br/>peer-sharing vectors"] -->|control 1: valid<br/>control 2: mutant invalid| S
+    S --- SP["vendor/ specs<br/>network, consensus,<br/>ledger, disk"]
+```
+
+| File | What it checks | Haskell counterpart |
+|---|---|---|
+| `test_controls.py` | **Control 1:** every Haskell golden (`CardanoNodeToNodeVersion2/{Block,Header,GenTx,GenTxId}_*`, `disk/*`, the ledger `tx.cbor` of Shelley to Conway), the Haskell-written preview chunks, snapshot `state` files built from the `ExtLedgerState` goldens, and the Haskell-encoded peer-sharing vectors validate. **Control 2:** a known-bad mutation of each (first integer turned into a text string) does not. | `goldenTestCBOR` + `cddlTestCase` (consensus `Golden.hs`, `CDDL.hs:29-64`) |
+| `test_encode_network.py` | Each vibe-encoded N2N and N2C message validates against **its own message rule** (`msgAcquired`, not the protocol union, so a message under another message's tag fails). `point` and `tip` get their Cardano encodings. | the `encoding` group of `protocols-cddl` (`Main.hs:166-204`) |
+| `test_decode_network.py` | 100 instances per spec from `cddl generate` with a fixed seed (in the test id) decode with some vibe decoder of the protocol, after Haskell's `handshakeFix` / `indefiniteListFix`. | the `decoding` group (`Main.hs:205-237`, `validateDecoder`) |
+| `test_encode_ledger.py` | vibe's re-encoding of the node-to-node goldens satisfies the consensus N2N CDDLs; vibe's Conway tx satisfies `conway.cddl`; chunk files **written by vibe's ImmutableDB** are `chunkFile`s; vibe's `ExtLedgerState` and snapshot `state` file satisfy the disk CDDLs. | consensus N2N CDDL hooks (`Golden.hs:311-349`); none for disk |
+| `test_peer_sharing.py` | LIVE-5: vibe's `MsgSharePeers` is byte-identical to the Haskell encoder's and decodes Haskell's bytes to the same addresses. The CDDL (`word32`) cannot tell byte orders apart; the Haskell vectors can. | `encodeRemoteAddress` (`PeerSharing/Codec.hs:29-42`) |
+
+Run it locally (never in CI; every test carries the `oracle` marker and skips
+when `VIBE_CDDL_ORACLE_URL` is unset):
+
+```bash
+docker compose -f infra/cddl/compose.yml up -d --build   # first build ~10 min
+export VIBE_CDDL_ORACLE_URL=http://127.0.0.1:8091
+uv run pytest tests/conformance/cddl -q -n 8 --require-oracles
+docker compose -f infra/cddl/compose.yml down
+```
+
+Where vibe has no codec yet, or its bytes fail, the case is a strict xfail in
+`tests/conformance/divergences/{network,n2c,serialization,consensus,storage}.toml`
+with the owning module; it XPASSes, and the owner deletes the entry, when the
+codec lands. Points to know when reading results:
+
+- **The disk CDDLs are not checked by any Haskell test** and four rules have
+  drifted from the encoders (`Bound` has four fields, `ShelleyLedgerState`
+  three, `PraosState`'s last slot is a generic `WithOrigin`, `ExtLedgerState`
+  carries a `PerasState`). The sidecar patches those rules to the encoders, and
+  works around a cuddle bug with a generic rule instantiated twice; see
+  [gap analysis](../specs/gap-analysis.md#entries-found-during-the-m7-rework).
+  Without the patches the Haskell goldens themselves fail control 1.
+- **Chunked Plutus bytes.** Real Conway blocks whose Plutus data holds a byte
+  string longer than 64 bytes (written as 64-byte chunks) cannot satisfy
+  `bounded_bytes` (conway.cddl:350-360 says so). The chunk tests assert that the
+  blocks cuddle rejects are exactly those blocks.
+- **Out of scope:** object-diffusion (Peras), N2N V16 version data and the
+  Dijkstra ledger golden; the Haskell N2N handshake spec still generates V16
+  proposals, which the decode lane counts against vibe's handshake decoder.
+
 ## Ledger oracle (Haskell 11.2.4 libraries)
 
 The strongest offline oracle is the **ledger oracle** in `infra/ledger-oracle/`:
