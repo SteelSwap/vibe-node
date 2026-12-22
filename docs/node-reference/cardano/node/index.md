@@ -12,6 +12,52 @@ The node runs as 3 OS threads coordinated via STM (Software Transactional Memory
 
 Shared state (tip, nonce, stake distribution, chain fragment) is accessed via STM TVars. The forge loop uses `atomically()` to read consistent snapshots and detect conflicts.
 
+## Contracts
+
+The M7 node-runtime contracts, mirroring `cardano-node` and `ouroboros-consensus-diffusion`. `make_node_configuration`, `read_topology_file` and `read_leader_credentials` are filled in by their implementing modules.
+
+### Node configuration contract
+
+Every field of `Cardano.Node.Configuration.POM.NodeConfiguration`, in Haskell order.
+
+::: vibe.cardano.node.configuration
+    options:
+      show_source: false
+      members_order: source
+
+### Topology contract
+
+The P2P topology file (`Cardano.Node.Configuration.TopologyP2P`).
+
+::: vibe.cardano.node.topology
+    options:
+      show_source: false
+      members_order: source
+
+### Leader credentials and genesis contract
+
+::: vibe.cardano.node.protocol.shelley
+    options:
+      show_source: false
+      members_order: source
+
+### Database lock, marker and clean-shutdown marker
+
+::: vibe.cardano.node.db_lock
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.node.db_marker
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.node.recovery
+    options:
+      show_source: false
+      members_order: source
+
 ## Modules
 
 ### Node Kernel API (contract)

@@ -1,0 +1,152 @@
+# syntax=docker/dockerfile:1
+#
+# Ledger oracle: a small Haskell program that links the exact cardano-node
+# 11.2.4 library set (cardano-ledger-*, cardano-protocol, ouroboros-consensus)
+# and answers decode questions over JSON lines. It is a test oracle, not node
+# code. See README.md in this directory.
+#
+# Build (from the repository root; build natively, never under emulation):
+#
+#   docker build --provenance=false -t vibe-node/ledger-oracle:11.2.4 infra/ledger-oracle
+#
+# Stages:
+#   toolchain  GHC + cabal-install + the three C libraries the node links
+#   deps       `cabal build --only-dependencies` (the slow, cached layer)
+#   build      compiles the oracle itself
+#   runtime    a slim image with the binary and its shared libraries
+#
+# Where each pin comes from (vendor/cardano-node is cardano-node 11.2.4):
+#   GHC 9.6.7        vendor/cardano-node/nix/haskell.nix:26 (compiler-nix-name
+#                    "ghc967", the compiler of the release binaries) and
+#                    .github/workflows/haskell.yml:44 (ghc-stable "9.6.7")
+#   cabal 3.16.1.0   vendor/cardano-node/.github/workflows/haskell.yml:45
+#   libsodium        IOG fork, rev dbb48cce: vendor/cardano-node/flake.lock
+#                    node "sodium_2" (input of the root iohkNix pin)
+#   secp256k1        v0.3.2, rev acf5c55a: flake.lock node "secp256k1_2"
+#   blst             v0.3.15, rev 6d960cd0: flake.lock node "blst_2"
+
+ARG DEBIAN=bookworm
+
+############################################################################
+FROM debian:${DEBIAN}-slim AS toolchain
+
+ARG GHC_VERSION=9.6.7
+ARG CABAL_VERSION=3.16.1.0
+ARG LIBSODIUM_REV=dbb48cce5429cb6585c9034f002568964f1ce567
+ARG SECP256K1_REV=acf5c55ae6a94e5ca847e07def40427547876101
+ARG BLST_REV=6d960cd05d6fe2b5bc9ba161edf0c1a131b87c4c
+ARG BLST_VERSION=0.3.15
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    CABAL_DIR=/root/.cabal \
+    PATH=/root/.ghcup/bin:/root/.cabal/bin:/root/.local/bin:${PATH} \
+    PKG_CONFIG_PATH=/usr/local/lib/pkgconfig \
+    LD_LIBRARY_PATH=/usr/local/lib
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      autoconf automake autotools-dev build-essential ca-certificates curl git jq \
+      libffi-dev libgmp-dev libncurses-dev libnuma-dev libssl-dev \
+      libsystemd-dev libtinfo-dev libtool pkg-config xz-utils \
+      zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# libsodium with the VRF extension (IOG fork), as the node links it.
+RUN git clone https://github.com/IntersectMBO/libsodium /src/libsodium \
+    && cd /src/libsodium && git checkout ${LIBSODIUM_REV} \
+    && DO_NOT_UPDATE_CONFIG_SCRIPTS=1 ./autogen.sh \
+    && cp /usr/share/misc/config.guess /usr/share/misc/config.sub build-aux/ \
+    && ./configure --prefix=/usr/local \
+    && make -j4 && make install && rm -rf /src/libsodium
+
+# secp256k1 with the Schnorr and extrakeys modules (cardano-crypto-class).
+RUN git clone https://github.com/bitcoin-core/secp256k1 /src/secp256k1 \
+    && cd /src/secp256k1 && git checkout ${SECP256K1_REV} \
+    && ./autogen.sh \
+    && ./configure --prefix=/usr/local --enable-module-schnorrsig \
+         --enable-module-extrakeys --enable-experimental \
+    && make -j4 && make install && rm -rf /src/secp256k1
+
+# blst (BLS12-381); upstream ships no pkg-config file, so write one.
+RUN git clone https://github.com/supranational/blst /src/blst \
+    && cd /src/blst && git checkout ${BLST_REV} && ./build.sh \
+    && install -m 644 libblst.a /usr/local/lib/ \
+    && install -m 644 bindings/blst.h bindings/blst_aux.h bindings/blst.hpp \
+         /usr/local/include/ \
+    && printf '%s\n' \
+         'prefix=/usr/local' 'exec_prefix=${prefix}' \
+         'libdir=${exec_prefix}/lib' 'includedir=${prefix}/include' '' \
+         'Name: libblst' 'Description: Multilingual BLS12-381 signature library' \
+         'URL: https://github.com/supranational/blst' \
+         "Version: ${BLST_VERSION}" \
+         'Cflags: -I${includedir}' 'Libs: -L${libdir} -lblst' \
+         > /usr/local/lib/pkgconfig/libblst.pc \
+    && rm -rf /src/blst && ldconfig
+
+# GHC and cabal-install through ghcup (native aarch64 or x86_64 bindists).
+RUN arch="$(uname -m)" \
+    && curl --proto '=https' --tlsv1.2 -fsSL \
+         "https://downloads.haskell.org/~ghcup/${arch}-linux-ghcup" \
+         -o /usr/local/bin/ghcup \
+    && chmod +x /usr/local/bin/ghcup \
+    && ghcup install ghc ${GHC_VERSION} --set \
+    && ghcup install cabal ${CABAL_VERSION} --set \
+    && ghcup gc --profiling-libs --share-dir --hls-no-ghc --cache --tmpdirs \
+    && ghc --version && cabal --version
+
+# liburing: blockio (an ouroboros-consensus dependency) selects its io_uring
+# backend when liburing is present, as on the node's own CI runners
+# (input-output-hk/actions base installs liburing-dev). The oracle does not
+# link it, but the solver must see it to reproduce the node's build plan.
+RUN apt-get update && apt-get install -y --no-install-recommends liburing-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+############################################################################
+FROM toolchain AS deps
+
+WORKDIR /oracle
+# Only the files that decide the build plan: editing the oracle's source
+# does not invalidate this layer.
+COPY cabal.project cabal.project.freeze ledger-oracle.cabal ./
+RUN cabal update
+# The dependency build runs against a BuildKit cache mount, so a failed or
+# interrupted build keeps every package it finished; the store is then
+# snapshotted into the image layer (same absolute path, so the package
+# database stays valid). -j4 needs about 8 GB of memory; more parallel GHCs
+# run out of memory on the ledger packages.
+RUN --mount=type=cache,id=ledger-oracle-cabal-store,target=/root/.cabal/store \
+    cabal build lib:ledger-oracle --only-dependencies -j4 \
+    && cp -a /root/.cabal/store /root/.cabal/store.snapshot
+RUN rmdir /root/.cabal/store 2>/dev/null || rm -rf /root/.cabal/store; \
+    mv /root/.cabal/store.snapshot /root/.cabal/store
+
+############################################################################
+FROM deps AS build
+
+COPY app ./app
+COPY src ./src
+RUN cabal build exe:ledger-oracle -j4 \
+    && mkdir -p /out \
+    && cp "$(cabal list-bin exe:ledger-oracle)" /out/ledger-oracle \
+    && strip /out/ledger-oracle \
+    && /out/ledger-oracle --version
+
+############################################################################
+FROM debian:${DEBIAN}-slim AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates libffi8 libgmp10 libnuma1 libsystemd0 libtinfo6 \
+      zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/lib/libsodium.so* /usr/local/lib/
+COPY --from=build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
+COPY --from=build /out/ledger-oracle /usr/local/bin/ledger-oracle
+RUN ldconfig && ledger-oracle --version
+
+LABEL org.opencontainers.image.title="vibe-node ledger-oracle" \
+      org.opencontainers.image.description="Decode oracle linking the cardano-node 11.2.4 ledger and consensus libraries" \
+      org.opencontainers.image.version="11.2.4"
+
+ENTRYPOINT ["ledger-oracle"]
+CMD ["serve"]

@@ -31,20 +31,43 @@ into the live chain, takes the asyncio executor lock around the heavy
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from pycardano.certificate import PoolParams
 
 from vibe.cardano.consensus.epoch_boundary import StakeSnapshot
-from vibe.cardano.consensus.header_validation import PoolInfo
 from vibe.cardano.ledger.shelley_delegation import DelegationState
 
 __all__ = [
+    "PoolInfo",
     "SnapShots",
     "build_pool_info_map",
     "rotate_snapshots",
     "take_mark_snapshot",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class PoolInfo:
+    """Stake distribution entry for a single pool, as published to ``stake_tvar``.
+
+    Interim type: it lived in the old ``consensus/header_validation.py`` (now the
+    ``Ouroboros.Consensus.HeaderValidation`` contract) and is replaced by the
+    ledger's ``PoolDistr``/``IndividualPoolStake`` when plan module 3.8 wires
+    header validation (rework plan §3).
+
+    Attributes:
+        vrf_vk: 32-byte VRF verification key for this pool.
+        relative_stake: Pool's relative stake as a float in [0.0, 1.0].
+        cold_vk: 32-byte cold (pool operator) verification key.
+        ocert_issue_number: Current on-chain OCert issue number for this pool.
+    """
+
+    vrf_vk: bytes
+    relative_stake: float
+    cold_vk: bytes
+    ocert_issue_number: int
 
 
 class SnapShots(NamedTuple):
@@ -194,8 +217,8 @@ def build_pool_info_map(
 
       * ``forge_loop`` -- to compute its own relative_stake AND read its
         VRF VK / cold VK / opcert counter for forge eligibility
-      * ``header_validation.validate_header`` -- to look up incoming
-        block issuers' VRF VKs (snapshot-frozen, NOT live)
+      * ``node.run`` / ``node.kernel`` -- the leader-stake source
+        (snapshot-frozen, NOT live)
 
     Both consumers therefore see the SAME 2-epoch-lagged view, which is
     the whole point of the SnapShots ring (critique correctness #1).

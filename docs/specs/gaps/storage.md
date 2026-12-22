@@ -511,3 +511,13 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+
+## Storage — API shape of the Python storage contracts
+
+**Spec reference:** none (implementation shape); Haskell `Ouroboros.Consensus.Storage.ImmutableDB.API`, `Ouroboros.Consensus.Storage.VolatileDB.API`, `System.FS.API` (fs-api 0.4.0.0)
+**Era:** all
+**Spec says:** nothing; the storage databases are an implementation concern of ouroboros-consensus.
+**Haskell does:** each database is a record of `m`-polymorphic actions; queries are `STM` transactions (`getTip`, `getBlockInfo`, `filterByPredecessor`, `getMaxSlotNo`), `stream` allocates its iterator in a `ResourceRegistry`, errors carry a `PrettyCallStack`, `MaxSlotNo` and `WithOrigin` are their own types, and fallible lookups return `Either`.
+**Delta:** the Python contracts (`vibe.cardano.storage.{immutable_db,volatile_db,fs}.api`) keep every record field, type and constructor in Haskell order, but: `STM` getters are synchronous methods returning a consistent snapshot (`get_block_info()` and `filter_by_predecessor()` return a function over that snapshot, as the Haskell `STM (a -> b)` does); iterators are closed by their owner (no `ResourceRegistry` argument); `PrettyCallStack` fields are dropped; `Either e a` is returned as `a | e`. `WithOrigin`, `Point`, `ChainHash`, `MaxSlotNo` and the fragment `Anchor` are the network contract's types, and `RealPoint` is an alias of the network `Point` (the `BlockPoint` case), so `realPointToPoint` is the identity. fs-api `HasFS` is mirrored from fs-api 0.4.0.0 (the version cardano-node 11.2.4 builds against), frozen as a golden excerpt because fs-api is not vendored.
+**Implications:** observable behaviour is unchanged: which blocks are returned, which lookups miss, which misuses raise and the on-disk files are the Haskell ones. Implementations must take the snapshot atomically under the database lock so a snapshot never mixes two states, which is what the `STM` read guarantees in Haskell. The contract test (`tests/conformance/storage/test_storage_runtime_contracts.py`) fails if a future Haskell pin adds or reorders a field or constructor.
+**Discovered during:** M7.2.0 (VNODE-440), storage and runtime contracts

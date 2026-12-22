@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from vibe.cardano.network.handshake import (
+from vibe.cardano.network.handshake.codec import (
     PREPROD_NETWORK_MAGIC,
     build_version_table,
     decode_handshake_response,

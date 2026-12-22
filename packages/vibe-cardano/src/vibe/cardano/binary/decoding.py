@@ -2,8 +2,12 @@
 
 This module is the M7 contract (rework plan §2.2, S1 row) for the strict,
 version-indexed decoder of cardano-ledger-binary. Module m7.1.1
-(binary-decoder) fills the stubs in place; every consumer imports the names
-below from this path.
+(binary-decoder) filled the stubs in place: the concrete ``Decoder``
+(``VersionedDecoder``) and the ledger-binary combinators (``decode_set``,
+``decode_map``, ``decode_record_named``, ``decode_sparse_keyed``, ...) live in
+the implementation module ``vibe.cardano.binary.decoder``, on top of the
+cborg token reader ``vibe.cardano.binary.reader``. Every consumer imports the
+names below from this path.
 
 Haskell counterparts (11.2.4 pins, ``vendor/`` paths):
 
@@ -29,7 +33,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from enum import Enum
 from types import MappingProxyType
-from typing import NewType, Protocol, TypeVar
+from typing import NewType, NoReturn, Protocol, TypeVar
 
 __haskell_api__ = "Cardano.Ledger.Binary.Decoding"
 
@@ -88,7 +92,12 @@ def mk_version(v: int) -> Version:
     Raises:
         ValueError: if ``v`` is not a supported version number.
     """
-    raise NotImplementedError("m7.1.1 binary-decoder")
+    if not MIN_VERSION <= v <= MAX_VERSION:
+        raise ValueError(
+            f"Unsupported version value: {v}. Expected value in bounds: "
+            f"[{MIN_VERSION}, {MAX_VERSION}]"
+        )
+    return Version(v)
 
 
 # ---------------------------------------------------------------------------
@@ -244,6 +253,17 @@ class Decoder(Protocol):
         """Haskell: ``peekTokenType`` (Decoder.hs:1720)."""
         ...
 
+    def peek_available(self) -> int:
+        """Bytes left in the input. Haskell: ``peekAvailable`` (Decoder.hs:1712-1713)."""
+        ...
+
+    def fail(self, message: str) -> NoReturn:
+        """Abort the decode with ``message``, like ``fail`` in a cborg decoder.
+
+        ``decode_full_decoder`` reports it as ``DecoderErrorDeserialiseFailure``.
+        """
+        ...
+
     def decode_word(self) -> int:
         """Haskell: ``decodeWord`` (Decoder.hs:1660)."""
         ...
@@ -268,8 +288,28 @@ class Decoder(Protocol):
         """Haskell: ``decodeWordCanonical`` (Decoder.hs:1696)."""
         ...
 
+    def decode_neg_word(self) -> int:
+        """Major type 1; the raw argument ``n`` of ``-1 - n``. Haskell: ``decodeNegWord`` (Decoder.hs:1515)."""
+        ...
+
     def decode_int(self) -> int:
         """Haskell: ``decodeInt`` (Decoder.hs:1419)."""
+        ...
+
+    def decode_int8(self) -> int:
+        """Haskell: ``decodeInt8`` (Decoder.hs:1447)."""
+        ...
+
+    def decode_int16(self) -> int:
+        """Haskell: ``decodeInt16`` (Decoder.hs:1423)."""
+        ...
+
+    def decode_int32(self) -> int:
+        """Haskell: ``decodeInt32`` (Decoder.hs:1431)."""
+        ...
+
+    def decode_int64(self) -> int:
+        """Haskell: ``decodeInt64`` (Decoder.hs:1439)."""
         ...
 
     def decode_integer(self) -> int:
@@ -278,6 +318,10 @@ class Decoder(Protocol):
 
     def decode_natural(self) -> int:
         """Haskell: ``decodeNatural`` (Decoder.hs:1463)."""
+        ...
+
+    def decode_float(self) -> float:
+        """Half or single precision. Haskell: ``decodeFloat`` (Decoder.hs:1407)."""
         ...
 
     def decode_double(self) -> float:
@@ -291,6 +335,10 @@ class Decoder(Protocol):
         """
         ...
 
+    def decode_bytes_indef(self) -> None:
+        """The ``0x5f`` start of an indefinite byte string. Haskell: ``decodeBytesIndef`` (Decoder.hs:1395)."""
+        ...
+
     def decode_string(self) -> str:
         """Definite-length text below version 12, either form from 12.
 
@@ -302,6 +350,14 @@ class Decoder(Protocol):
         """Haskell: ``decodeListLen`` (Decoder.hs:1475)."""
         ...
 
+    def decode_list_len_of(self, n: int) -> None:
+        """A definite array header of exactly ``n``. Haskell: ``decodeListLenOf`` (Decoder.hs:1491)."""
+        ...
+
+    def decode_list_len_indef(self) -> None:
+        """The ``0x9f`` start of an indefinite array. Haskell: ``decodeListLenIndef`` (Decoder.hs:1487)."""
+        ...
+
     def decode_list_len_or_indef(self) -> int | None:
         """``None`` for an indefinite list. Haskell: ``decodeListLenOrIndef`` (Decoder.hs:1495)."""
         ...
@@ -310,12 +366,20 @@ class Decoder(Protocol):
         """Haskell: ``decodeMapLen`` (Decoder.hs:1499)."""
         ...
 
+    def decode_map_len_indef(self) -> None:
+        """The ``0xbf`` start of an indefinite map. Haskell: ``decodeMapLenIndef`` (Decoder.hs:1507)."""
+        ...
+
     def decode_map_len_or_indef(self) -> int | None:
         """``None`` for an indefinite map. Haskell: ``decodeMapLenOrIndef`` (Decoder.hs:1511)."""
         ...
 
     def decode_break_or(self) -> bool:
         """Consume a break token if present. Haskell: ``decodeBreakOr`` (Decoder.hs:1372)."""
+        ...
+
+    def decode_string_indef(self) -> None:
+        """The ``0x7f`` start of an indefinite text string. Haskell: ``decodeStringIndef`` (Decoder.hs:1567)."""
         ...
 
     def decode_tag(self) -> int:
@@ -394,7 +458,9 @@ def decode_full_decoder(
     Haskell: ``Cardano.Ledger.Binary.Decoding.decodeFullDecoder``
     (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding.hs:109-127).
     """
-    raise NotImplementedError("m7.1.1 binary-decoder")
+    from vibe.cardano.binary.decoder import decode_full
+
+    return decode_full(version, label, decoder, data)
 
 
 def decode_full_annotator(
@@ -402,10 +468,13 @@ def decode_full_annotator(
 ) -> T:
     """Decode all of ``data``, then run the resulting annotator on ``data``.
 
+    Errors raised by the annotator itself propagate unchanged (Haskell's
+    ``runAnnotator`` returns its ``DecoderError`` as is).
+
     Haskell: ``Cardano.Ledger.Binary.Decoding.decodeFullAnnotator``
     (Decoding.hs:171-179).
     """
-    raise NotImplementedError("m7.1.1 binary-decoder")
+    return decode_full_decoder(version, label, decoder, data)(data)
 
 
 def decode_nested_cbor_bytes(d: Decoder) -> bytes:
@@ -416,7 +485,10 @@ def decode_nested_cbor_bytes(d: Decoder) -> bytes:
     Haskell: ``decodeNestedCborTag`` / ``decodeNestedCborBytes`` (Decoding.hs:213-217,
     238-239).
     """
-    raise NotImplementedError("m7.1.1 binary-decoder")
+    t = d.decode_tag()
+    if t != 24:
+        raise DecoderErrorUnknownTag("decodeNestedCborTag", t)
+    return d.decode_bytes()
 
 
 def decode_nested_cbor(d: Decoder, f: Callable[[Decoder], T]) -> T:
@@ -424,6 +496,10 @@ def decode_nested_cbor(d: Decoder, f: Callable[[Decoder], T]) -> T:
 
     The inner decode runs at the outer decoder's version.
 
+    A failure of the inner decode (including leftover inner bytes) fails the
+    outer decode (Haskell: ``either cborError pure``).
+
     Haskell: ``Cardano.Ledger.Binary.Decoding.decodeNestedCbor`` (Decoding.hs:222-226).
     """
-    raise NotImplementedError("m7.1.1 binary-decoder")
+    inner = decode_nested_cbor_bytes(d)
+    return decode_full_decoder(d.version, "decodeNestedCbor", f, inner)
