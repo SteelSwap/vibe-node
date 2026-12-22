@@ -1,31 +1,32 @@
 """The last k versions of a store-backed map as in-memory diffs over a flushed anchor.
 
-This is LedgerDB V1's ``DbChangelog`` idea, one level down: the anchor is what the
-SQLite tables hold (V1's ``changelogLastFlushedState`` plus its ``BackingStore``), and
-every newer version is a ``Node`` holding only its own diff (V1's ``DiffSeq`` elements).
-A read is the newest diff on the version's ancestry that has the key, else the anchor
-(V1's ``forwardTableKeySets``: ``applyDiffForKeys values keys (cumulativeDiff diffs)``);
-a flush writes the cumulative diff from the anchor to a chosen version into SQLite in one
-transaction and makes that version the anchor (V1's ``splitForFlushing`` +
-``bsWrite``); a rollback just drops newer versions, as their diffs are never written.
+Behaviour to match: LedgerDB **V2**, the only flavour in the pinned tree (cardano-node
+11.2.4 pins ouroboros-consensus 5.5.0.0; paths under
+``vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/``):
 
-Haskell (V1 was removed from the pinned tree after ouroboros-consensus 3.0.1.0; cited at
-``ouroboros-consensus@48e3c4c0d4^``, the parent of "Remove LedgerDB V1 implementation";
-paths under ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V1/``):
+* ``V2/LedgerSeq.hs:76-125``: ``LedgerTablesHandle`` (``close``, ``duplicate``,
+  ``duplicateWithDiffs``, ``read``, ``readRange``). Applying a block duplicates the
+  handle and pushes the block's diffs into the copy; a duplicate keeps access to all
+  the data of the original while the original may change or close.
+* ``V2.hs:601-622``: ``openStateRef`` duplicates the handle of the requested state
+  under read access to ``ldbOpenHandlesLock`` (``V2.hs:489-500``), so a forker
+  (``openNewForkerAtTarget``/``newForker``, ``V2.hs:667-724``; ``V2/Forker.hs:114-162``)
+  owns its own handle and its acquired point stays readable until it closes it.
+  Pruning takes write access to the same lock.
 
-* ``DbChangelog.hs:265-288``: ``DbChangelog`` = last flushed state + ``changelogDiffs`` +
-  the volatile states; the table under it (:230-262) is the flush/rollback picture;
-* ``DiffSeq.hs:165-218``: ``DiffSeq`` (a finger tree of per-slot diffs whose root measure
-  is the ``cumulativeDiff``, :314-318);
-* ``DbChangelog.hs:529-549``: ``forwardTableKeySets'`` refuses a read whose anchor is not
-  the changelog's (``RewindReadFwdError``): our ``StaleVersionError``;
-* ``DbChangelog.hs:610-620``: ``rollbackN`` truncates the diffs;
-* ``DbChangelog.hs:652-690``: ``splitForFlushing``; ``BackingStore/API.hs:95-115``:
-  ``bsWrite`` applies a diff to the backing store at a slot.
-
-V2 (the pinned flavour, ``V2/LedgerSeq.hs``) keeps whole in-memory states instead; we keep
-diffs because criterion 6 (memory) rules out k copies of the large maps
-(docs/specs/gaps/ledger.md).
+**PROVISIONAL shape (pending the S6 LedgerDB handle-style note).** The mechanism below
+(the anchor is what SQLite holds; every newer version is a ``Node`` holding only its own
+diff; a flush writes the cumulative diff up to a chosen version in one transaction and
+makes it the anchor; a rollback drops newer versions) is a diff-over-anchor design in
+the style of the removed LedgerDB V1 (``DbChangelog``/``DiffSeq``, cited for design
+provenance only at ``ouroboros-consensus@48e3c4c0d4^``: ``V1/DbChangelog.hs:265-288,
+529-549, 610-620, 652-690``, ``V1/DiffSeq.hs:165-218, 314-318``,
+``V1/BackingStore/API.hs:95-115``). It is kept because criterion 6 (memory) rules out
+k whole copies of the large maps (docs/specs/gaps/ledger.md). Where it differs from V2's
+observable behaviour, V2 wins: today a version below the anchor raises
+``StaleVersionError``, whereas a V2 forker's duplicated handle keeps answering. Pinning
+versions the V2 way, for the UTxO tables and these maps at the same version, is S6's
+(6.3/6.9) and will reshape this module.
 
 How a read finds "the newest diff on the ancestry" cheaply: each lineage keeps
 ``hist``, key -> the writes of that key still in memory as ``(depth, serial, value)``, in
@@ -59,7 +60,7 @@ class _Sentinel:
 
 
 DELETED: Final = _Sentinel("DELETED")
-"""A diff entry deleting the key (``Delete`` in V1's ``Diff``)."""
+"""A diff entry deleting the key (``Delete`` in the removed V1's ``Diff``)."""
 
 MISSING: Final = _Sentinel("MISSING")
 """No in-memory diff has the key: read the anchor (SQLite)."""
@@ -69,8 +70,11 @@ class StaleVersionError(RuntimeError):
     """A read or write on a version that is no longer on top of the store's anchor.
 
     The version is older than the last flush, on a fork that branched off below it, or
-    from before a reload. Haskell's analogue is ``RewindReadFwdError``
-    (DbChangelog.hs:529-549 at ouroboros-consensus@48e3c4c0d4^).
+    from before a reload. V2 has no such error: a forker owns a duplicated
+    ``LedgerTablesHandle`` and keeps reading its acquired point until it closes it
+    (V2.hs:601-622). This error is a known divergence left to S6 (6.3/6.9); the removed
+    V1's ``RewindReadFwdError`` (DbChangelog.hs:529-549 at ouroboros-consensus@48e3c4c0d4^)
+    is the provenance of the current shape.
     """
 
 
@@ -192,7 +196,7 @@ class Lineage:
             return out
 
     def cumulative(self, n: Node) -> dict[bytes, Any]:
-        """V1's ``cumulativeDiff``: every key changed from the anchor (inclusive) up to ``n``."""
+        """The removed V1's ``cumulativeDiff``: every key changed from the anchor (inclusive) up to ``n``."""
         with self.store._lock:
             self.check(n)
             out: dict[bytes, Any] = {}

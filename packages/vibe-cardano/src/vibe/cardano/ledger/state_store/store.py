@@ -8,14 +8,16 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
 * **Anchor and diffs.** SQLite holds one version, the anchor (the last flushed one).
   Every newer version is an in-memory diff (``changelog``). ``flush`` writes the
   cumulative diff up to a chosen version in ONE transaction and makes it the anchor;
-  versions older than that become unreadable (``StaleVersionError``), as in LedgerDB V1.
+  versions older than that become unreadable (``StaleVersionError``). That is the
+  removed LedgerDB V1's behaviour, not V2's (a V2 forker keeps its duplicated handle
+  readable); this shape is provisional pending S6's handle-style note.
   The LedgerDB decides what to flush (the immutable tip: a version k blocks back).
 * **Crash safety (criterion 8).** WAL journal, ``synchronous=FULL``: a flush commits
   atomically and is durable once ``flush`` returns, so the store is always exactly one
   flushed version, tagged with the caller's ``label`` (the LedgerDB's point). A crash
-  mid-flush leaves the previous version and label. Flushes are batched (V1 flushes
-  every 100 immutable blocks, ``V1/Args.hs:26-30`` at ouroboros-consensus@48e3c4c0d4^),
-  so the fsync per commit costs nothing measurable; ``NORMAL`` would make a committed
+  mid-flush leaves the previous version and label. Flushes are batched (how often
+  is S6's choice; the removed V1 flushed every 100 immutable blocks, ``V1/Args.hs:26-30``
+  at ouroboros-consensus@48e3c4c0d4^; V2 has no flush, it prunes whole states), so the fsync per commit costs nothing measurable; ``NORMAL`` would make a committed
   flush undone by power loss, and the store would then disagree with a LedgerDB
   snapshot written after it.
 * **Loading.** A ``NewEpochState`` decoded with a store streams the big maps into it
@@ -365,8 +367,9 @@ class StateStore:
         ``complete_sets`` every owner on disk that is not listed loses its rows (a
         retired pool). ``label`` tags the new anchor.
 
-        Haskell: V1 ``flushLedgerDB`` = ``splitForFlushing`` + ``bsWrite`` (see
-        ``changelog``); one LMDB/InMemory write per flush.
+        Design provenance: the removed V1's ``flushLedgerDB`` = ``splitForFlushing`` +
+        ``bsWrite`` (see ``changelog``). V2, the pinned flavour, has no flush; the
+        shape is provisional pending S6's handle-style note.
         """
         with self._lock:
             self._check_open()
@@ -561,7 +564,8 @@ def _merge(
     ``pin`` (a table with nested sets, ``StateStore._pin``): a row's value holds a view
     of its owner's nested rows as they are when the value is built. Built after a flush
     that rewrote them, that view would show a newer version than the scan's, so the
-    scan raises ``StaleVersionError`` instead (V1 ``RewindReadFwdError``).
+    scan raises ``StaleVersionError`` instead (as the removed V1's ``RewindReadFwdError``
+    did; see ``changelog`` for V2's behaviour).
     """
     try:
         from_row = None if table is None else table.from_row

@@ -269,33 +269,42 @@ holds a `StateSet` where it held a `frozenset`, and every encoder is unchanged.
 flowchart LR
     subgraph RAM["In memory"]
         NES["NewEpochState records<br/>(Haskell shape)"]
-        V1["version n-k ... n<br/>Node = own diff"]
+        VS["version n-k ... n<br/>Node = own diff"]
         H["hist: key → writes<br/>(depth, serial, value)"]
     end
     subgraph Disk["ledger-state-maps.sqlite (WAL, synchronous=FULL)"]
         A["anchor = last flushed version<br/>+ label (LedgerDB point)"]
     end
-    NES -- "StateMap / StateSet views" --> V1
-    V1 --> H
-    V1 -- "read miss" --> A
-    V1 -- "flush (one transaction):<br/>cumulative diff up to the immutable tip" --> A
+    NES -- "StateMap / StateSet views" --> VS
+    VS --> H
+    VS -- "read miss" --> A
+    VS -- "flush (one transaction):<br/>cumulative diff up to the immutable tip" --> A
 ```
 
-**Versions (LedgerDB V1's `DbChangelog`, one level down).** SQLite holds one version,
+**Versions (provisional shape, pending the S6 LedgerDB handle-style note).** SQLite holds one version,
 the anchor. Every newer version is a `Node` holding only its own diff; `copy()` (maps)
 and `with_delta()` (sets) open the next one, which is how `addAccountState`-style pure
 updates map onto the store. A read takes the newest write of the key on the version's
-ancestry, else the anchor, which is V1's `applyDiffForKeys values keys (cumulativeDiff
-diffs)`. Each lineage keeps a per-key list of in-memory writes plus a `Branch` (the
+ancestry, else the anchor, in the style of the removed V1's `applyDiffForKeys values keys
+(cumulativeDiff diffs)`. Each lineage keeps a per-key list of in-memory writes plus a `Branch` (the
 serials of one line of versions, by depth), so "is this write on my ancestry" is one
 index lookup. A key not written since the anchor, which is nearly every key, costs one
 dict miss and one SQLite point read. A rollback drops versions and their diffs. `flush`
 writes the cumulative diff from the anchor up to a chosen version in **one**
 transaction, together with a label, and makes that version the anchor. Older versions,
-and forks that branch off below it, then raise `StaleVersionError` (V1's
-`RewindReadFwdError`). The LedgerDB (S6) picks the version to flush: the immutable tip,
-k blocks back. V1 batched this every 100 blocks. V1 was removed from the pinned tree
-after ouroboros-consensus 3.0.1.0, so it is cited at `ouroboros-consensus@48e3c4c0d4^`:
+and forks that branch off below it, then raise `StaleVersionError`. The LedgerDB (S6) picks the version to flush: the immutable tip,
+k blocks back.
+
+The behaviour to match is LedgerDB **V2**, the only flavour in the pin (ouroboros-consensus
+5.5.0.0): a state's tables are a `LedgerTablesHandle` (`V2/LedgerSeq.hs:76-125`);
+applying a block duplicates the handle and pushes diffs into the copy; `openStateRef`
+duplicates a state's handle under read access to `ldbOpenHandlesLock` (`V2.hs:489-500,
+601-622`), so a forker (`V2.hs:667-724`, `V2/Forker.hs:114-162`) keeps its acquired point
+readable until it closes its handle. The diff-over-anchor shape above follows the removed
+LedgerDB V1 and is kept for criterion 6 (k whole copies of these maps do not fit); it is
+**provisional**: S6's handle-style note will design version pinning the V2 way for the
+UTxO tables and these maps at the same version, and this module will follow it. V1 is
+cited for design provenance only, at `ouroboros-consensus@48e3c4c0d4^`:
 `V1/DbChangelog.hs:265-288, 529-549, 610-620, 652-690`, `V1/DiffSeq.hs:165-218, 314-318`,
 `V1/BackingStore/API.hs:95-115`, `V1/Args.hs:26-30`.
 
@@ -354,7 +363,8 @@ version's. `flush_ledger_state` refuses (`TypeError`) a `NewEpochState` whose la
 is held in memory (an era translation that built a `dict`, say): it would not be
 written, and the store would carry the new label over an older version's rows. Left to
 S6 (6.x): writing the
-LedgerDB snapshot as the flushed state plus this store (V1's `bsCopy`). On restart S6
+LedgerDB snapshot as the flushed state plus this store (the shape S6's handle-style note
+settles). On restart S6
 must open the store, compare its `label` with the snapshot's point, and either reattach
 the anchor views or rebuild the store from the snapshot's `state` file by decoding it
 with the store. It must also replay the blocks after the anchor.
@@ -376,12 +386,11 @@ stress test.
 **Open for S6: queries on old versions.** A version below the anchor raises
 `StaleVersionError`. The ledger thread never reads one, but a local-state-query client
 that acquired a point and keeps querying it could, once a flush passes that point. In
-V1 a forker keeps working after a flush: it reads through a backing-store value handle
-(`bsvhRead`), a consistent view of the anchor it was opened on, taken while it held the
-`LedgerDBLock` read lock (`V1/Forker.hs:54-77, 113-137`, `V1/BackingStore/API.hs:159-180`
-at `ouroboros-consensus@48e3c4c0d4^`). S6 must give query forkers the same guarantee:
-hold flushes back while one is open, or give them a pinned read connection with their
-own cumulative diff.
+V2 (the pin) a forker owns a duplicated `LedgerTablesHandle`, taken in `openStateRef`
+under read access to `ldbOpenHandlesLock` (`V2.hs:489-500, 601-622`; `V2/LedgerSeq.hs:76-125`),
+so its acquired point stays readable until the forker closes it. S6 (6.3/6.9) designs
+the same guarantee for these maps and the UTxO tables together, as a pinned read view
+per forker, in its LedgerDB handle-style note.
 
 **Numbers at mainnet scale** (`tests/benchmark/test_bench_state_store.py`, run
 directly: 1.3 M accounts, 1.2 M instant-stake entries, 3,000 pools with 1.235 M
