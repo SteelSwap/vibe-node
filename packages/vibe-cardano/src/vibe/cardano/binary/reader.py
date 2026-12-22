@@ -17,8 +17,35 @@ in-memory ``bytes`` buffer with byte offsets:
 * definite and indefinite containers, tags, simple values, half/single/double
   floats; text must be valid UTF-8.
 
-The reader never recurses (LIVE-9: the preview chain carries values nested
-thousands deep that the Haskell node accepts).
+The heads themselves are parsed by ``cbor2.CBORTokenReader`` (the cbor2 6.x
+fork, Rust core, m7.1.1c): it reads one RFC 8949 head at a time, with the
+payload of a definite string, and reports absolute ``start``/``end`` offsets
+and whether the argument is in preferred (shortest) form. It keeps no
+container state, so nesting is entirely this module's business and nothing
+recurses (LIVE-9: the preview chain carries values nested thousands deep
+that the Haskell node accepts). The token reader is run with its defaults,
+``allow_indefinite=True`` and ``allow_non_preferred=True``, because cborg's
+non-canonical decoders accept both.
+
+What stays here, because it is cborg's rule rather than RFC 8949's:
+
+* the expected-type check on the initial byte, done before the token is
+  read, so a wrong token fails as cborg does (``expected word`` and so on)
+  rather than with whatever error its payload would raise;
+* the cborg ``TokenType`` table (``0xc2``/``0xc3`` peek as ``TypeInteger``);
+* bignums (a tag head plus a definite byte string, read as two tokens);
+* ``0xf8 nn`` with ``nn < 32``: cborg's ``decodeSimple`` takes any byte after
+  ``0xf8`` (Read.hs:2429-2458), RFC 8949 section 3.3 calls it not
+  well-formed and cbor2 rejects it, so that one form is read by hand;
+* half-precision floats are converted with ``struct`` from the token's
+  argument bits, which keeps a signalling NaN's payload as the pure-Python
+  reader did (cbor2's own conversion quiets it); single and double precision
+  use the token's value, which is bit-identical to ``struct``.
+
+cbor2 errors (``CBORDecodeError`` and its ``CBORDecodeEOF`` subclass, both
+with an ``offset`` attribute) become ``DecoderErrorDeserialiseFailure`` at
+that offset; every malformed input therefore still surfaces as a
+``DecoderError``.
 
 cborg is a Hackage dependency of cardano-ledger-binary and is not vendored.
 The 11.2.4 build plan resolves it to cborg-0.2.10.0 (cardano-ledger-binary
@@ -40,6 +67,8 @@ from __future__ import annotations
 import struct
 from typing import NoReturn
 
+from cbor2 import CBORDecodeError, CBORToken, CBORTokenReader
+
 from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure, TokenType
 
 __all__ = ["CborReader", "TOKEN_TYPES"]
@@ -47,9 +76,8 @@ __all__ = ["CborReader", "TOKEN_TYPES"]
 _MAX_INT = (1 << 63) - 1
 _MAX_WORD = (1 << 64) - 1
 
-_UNPACK_HALF = struct.Struct(">e").unpack_from
-_UNPACK_FLOAT = struct.Struct(">f").unpack_from
-_UNPACK_DOUBLE = struct.Struct(">d").unpack_from
+_PACK_HALF_BITS = struct.Struct(">H").pack
+_UNPACK_HALF = struct.Struct(">e").unpack
 
 
 def _token_type_table() -> tuple[TokenType, ...]:
@@ -88,7 +116,10 @@ def _token_type_table() -> tuple[TokenType, ...]:
 TOKEN_TYPES: tuple[TokenType, ...] = _token_type_table()
 """``TokenType`` of every initial byte, as cborg's ``peekTokenType`` reports it."""
 
-_ARG_WIDTH = {24: 1, 25: 2, 26: 4, 27: 8}
+
+def half_from_bits(bits: int) -> float:
+    """An IEEE 754 binary16 value from its 16 bits, as cborg's ``THalf`` holds it."""
+    return _UNPACK_HALF(_PACK_HALF_BITS(bits))[0]
 
 
 class CborReader:
@@ -100,18 +131,22 @@ class CborReader:
     type, or runs past the end of the input. There is no backtracking: like a
     cborg ``Decoder``, a failure aborts the whole decode.
 
+    The cursor is a ``cbor2.CBORTokenReader`` over the same ``bytes`` object;
+    its ``position`` is the offset of the next token.
+
     Haskell: cborg ``Codec.CBOR.Decoding`` primitives as lifted by
     ``Cardano.Ledger.Binary.Decoding.Decoder`` (Decoder.hs:1368-1724).
     """
 
-    __slots__ = ("_data", "_end", "_pos")
+    __slots__ = ("_data", "_end", "_tr")
 
     def __init__(self, data: bytes | bytearray | memoryview, offset: int = 0) -> None:
         # Slices handed out by ``with_slice`` must be independent ``bytes`` so a
         # memoized value never pins a whole block buffer.
         self._data: bytes = data if type(data) is bytes else bytes(data)
         self._end = len(self._data)
-        self._pos = offset
+        # CBORTokenReader keeps a reference to this bytes object (no copy).
+        self._tr = CBORTokenReader(self._data, min(offset, self._end))
 
     # ------------------------------------------------------------------
     # Failure and low-level helpers
@@ -122,53 +157,35 @@ class CborReader:
 
         The label is filled in by ``decode_full_decoder``.
         """
-        raise DecoderErrorDeserialiseFailure("", self._pos, message)
+        raise DecoderErrorDeserialiseFailure("", self._tr.position, message)
+
+    def _fail_at(self, offset: int, message: str) -> NoReturn:
+        raise DecoderErrorDeserialiseFailure("", offset, message)
 
     def _eof(self) -> NoReturn:
         self.fail("end of input")
 
     def _initial(self) -> int:
-        p = self._pos
+        """The initial byte of the next token, without consuming it."""
+        p = self._tr.position
         if p >= self._end:
             self._eof()
         return self._data[p]
 
-    def _arg(self, ib: int, what: str) -> int:
-        """Consume the initial byte ``ib`` (already peeked) and its argument."""
-        ai = ib & 0x1F
-        p = self._pos + 1
-        if ai < 24:
-            self._pos = p
-            return ai
-        width = _ARG_WIDTH.get(ai)
-        if width is None:
-            self.fail(f"expected {what}")
-        q = p + width
-        if q > self._end:
-            self._eof()
-        self._pos = q
-        return int.from_bytes(self._data[p:q], "big")
+    def read_token(self) -> CBORToken:
+        """Consume the next head (and a definite string's payload) as a ``CBORToken``.
 
-    def _arg_canonical(self, ib: int, what: str) -> int:
-        """``_arg`` that also rejects a wider-than-necessary argument (cborg ``*Canonical``)."""
-        ai = ib & 0x1F
-        v = self._arg(ib, what)
-        if (
-            (ai == 24 and v < 24)
-            or (ai == 25 and v <= 0xFF)
-            or (ai == 26 and v <= 0xFFFF)
-            or (ai == 27 and v <= 0xFFFFFFFF)
-        ):
-            self.fail(f"non-canonical {what}")
-        return v
-
-    def _take(self, n: int) -> bytes:
-        p = self._pos
-        q = p + n
-        if q > self._end:
-            self._eof()
-        self._pos = q
-        return self._data[p:q]
+        A cbor2 error (malformed head, reserved additional information, input
+        ending early, invalid UTF-8) becomes ``DecoderErrorDeserialiseFailure``
+        at the offset cbor2 reports. Breaks are returned as tokens: whether a
+        break is allowed where it stands is the caller's rule.
+        """
+        try:
+            return self._tr.read_token()
+        except CBORDecodeError as e:
+            raise DecoderErrorDeserialiseFailure(
+                "", getattr(e, "offset", self._tr.position), str(e)
+            ) from e
 
     # ------------------------------------------------------------------
     # Position and peeking
@@ -176,15 +193,15 @@ class CborReader:
 
     def offset(self) -> int:
         """Haskell: ``peekByteOffset`` (Decoder.hs:1716-1717)."""
-        return self._pos
+        return self._tr.position
 
     def peek_available(self) -> int:
         """Bytes left in the input. Haskell: ``peekAvailable`` (Decoder.hs:1712-1713)."""
-        return self._end - self._pos
+        return self._end - self._tr.position
 
     def at_end(self) -> bool:
         """True when the whole input has been consumed."""
-        return self._pos >= self._end
+        return self._tr.position >= self._end
 
     def peek_token_type(self) -> TokenType:
         """Haskell: ``peekTokenType`` (Decoder.hs:1720-1721); cborg ``tokenTypeTable``."""
@@ -196,13 +213,9 @@ class CborReader:
 
     def decode_word(self) -> int:
         """Major type 0, any width, up to 2^64-1. Haskell: ``decodeWord`` (Decoder.hs:1660-1661)."""
-        ib = self._initial()
-        if ib < 0x18:
-            self._pos += 1
-            return ib
-        if ib > 0x1B:
+        if self._initial() > 0x1B:
             self.fail("expected word")
-        return self._arg(ib, "word")
+        return self.read_token().argument  # type: ignore[return-value]
 
     def _bounded_word(self, limit: int, what: str) -> int:
         v = self.decode_word()
@@ -228,34 +241,30 @@ class CborReader:
 
     def decode_word_canonical(self) -> int:
         """Shortest-form major type 0 only. Haskell: ``decodeWordCanonical`` (Decoder.hs:1696-1697)."""
-        ib = self._initial()
-        if ib > 0x1B:
+        if self._initial() > 0x1B:
             self.fail("expected word")
-        return self._arg_canonical(ib, "word")
+        t = self.read_token()
+        if not t.preferred:
+            self._fail_at(t.end, "non-canonical word")
+        return t.argument  # type: ignore[return-value]
 
     def decode_neg_word(self) -> int:
         """Major type 1; returns the raw argument ``n`` of ``-1 - n``.
 
         Haskell: ``decodeNegWord`` (Decoder.hs:1515-1516).
         """
-        ib = self._initial()
-        if not 0x20 <= ib <= 0x3B:
+        if not 0x20 <= self._initial() <= 0x3B:
             self.fail("expected negative int")
-        return self._arg(ib, "negative int")
+        return self.read_token().argument  # type: ignore[return-value]
 
     def decode_int(self) -> int:
         """Major type 0 or 1 within ``[-2^63, 2^63-1]``. Haskell: ``decodeInt`` (Decoder.hs:1419-1420)."""
         ib = self._initial()
-        if ib <= 0x1B:
-            v = self._arg(ib, "int")
-            if v > _MAX_INT:
-                self.fail("expected int")
-            return v
-        if 0x20 <= ib <= 0x3B:
-            n = self._arg(ib, "int")
-            if n > _MAX_INT:
-                self.fail("expected int")
-            return -1 - n
+        if ib <= 0x1B or 0x20 <= ib <= 0x3B:
+            t = self.read_token()
+            if t.argument > _MAX_INT:  # type: ignore[operator]
+                self._fail_at(t.end, "expected int")
+            return t.value
         self.fail("expected int")
 
     def _bounded_int(self, bits: int, what: str) -> int:
@@ -294,16 +303,13 @@ class CborReader:
         Haskell: ``decodeInteger`` (Decoder.hs:1459-1460) = cborg ``decodeInteger``.
         """
         ib = self._initial()
-        if ib <= 0x1B:
-            return self._arg(ib, "integer")
-        if 0x20 <= ib <= 0x3B:
-            return -1 - self._arg(ib, "integer")
+        if ib <= 0x1B or 0x20 <= ib <= 0x3B:
+            return self.read_token().value
         if ib == 0xC2 or ib == 0xC3:
-            self._pos += 1
-            hb = self._initial()
-            if not 0x40 <= hb <= 0x5B:
+            self.read_token()
+            if not 0x40 <= self._initial() <= 0x5B:
                 self.fail("expected integer")
-            n = int.from_bytes(self._take(self._arg(hb, "integer")), "big")
+            n = int.from_bytes(self.read_token().value, "big")
             return n if ib == 0xC2 else -1 - n
         self.fail("expected integer")
 
@@ -314,22 +320,17 @@ class CborReader:
     def decode_float(self) -> float:
         """Half or single precision. Haskell: ``decodeFloat`` (Decoder.hs:1407-1408)."""
         ib = self._initial()
-        p = self._pos
         if ib == 0xF9:
-            self._take(3)
-            return _UNPACK_HALF(self._data, p + 1)[0]
+            return half_from_bits(self.read_token().argument)  # type: ignore[arg-type]
         if ib == 0xFA:
-            self._take(5)
-            return _UNPACK_FLOAT(self._data, p + 1)[0]
+            return self.read_token().value
         self.fail("expected float")
 
     def decode_double(self) -> float:
         """Half, single or double precision. Haskell: ``decodeDouble`` (Decoder.hs:1399-1400)."""
         ib = self._initial()
         if ib == 0xFB:
-            p = self._pos
-            self._take(9)
-            return _UNPACK_DOUBLE(self._data, p + 1)[0]
+            return self.read_token().value
         if ib == 0xF9 or ib == 0xFA:
             return self.decode_float()
         self.fail("expected double")
@@ -337,34 +338,41 @@ class CborReader:
     def decode_bool(self) -> bool:
         """Haskell: ``decodeBool`` (Decoder.hs:1368-1369)."""
         ib = self._initial()
-        if ib == 0xF5:
-            self._pos += 1
-            return True
-        if ib == 0xF4:
-            self._pos += 1
-            return False
+        if ib == 0xF5 or ib == 0xF4:
+            return self.read_token().value
         self.fail("expected bool")
 
     def decode_null(self) -> None:
         """Haskell: ``decodeNull`` (Decoder.hs:1531-1532)."""
         if self._initial() != 0xF6:
             self.fail("expected null")
-        self._pos += 1
+        self.read_token()
 
     def decode_simple(self) -> int:
-        """Simple value: ``0xe0``-``0xf7`` or ``0xf8 n``. Haskell: ``decodeSimple`` (Decoder.hs:1543-1544)."""
+        """Simple value: ``0xe0``-``0xf7`` or ``0xf8 n``. Haskell: ``decodeSimple`` (Decoder.hs:1543-1544).
+
+        ``0xf8`` followed by a byte below 32 is not well-formed CBOR (RFC 8949
+        section 3.3) and cbor2 rejects it, but cborg's ``tryConsumeSimple``
+        takes any byte (Read.hs:2429-2458), so that form is read here by hand.
+        """
         ib = self._initial()
         if 0xE0 <= ib <= 0xF7:
-            self._pos += 1
-            return ib - 0xE0
+            return self.read_token().argument  # type: ignore[return-value]
         if ib == 0xF8:
-            return self._take(2)[1]
+            p = self._tr.position
+            if p + 2 > self._end:
+                self._eof()
+            nn = self._data[p + 1]
+            if nn < 32:
+                self._tr.position = p + 2
+                return nn
+            return self.read_token().argument  # type: ignore[return-value]
         self.fail("expected simple")
 
     def decode_break_or(self) -> bool:
         """Consume a break (``0xff``) if it is next. Haskell: ``decodeBreakOr`` (Decoder.hs:1372-1373)."""
         if self._initial() == 0xFF:
-            self._pos += 1
+            self.read_token()
             return True
         return False
 
@@ -374,52 +382,40 @@ class CborReader:
 
     def decode_bytes(self) -> bytes:
         """A definite-length byte string. Haskell: cborg ``decodeBytes`` (``Plain.decodeBytes``)."""
-        ib = self._initial()
-        if not 0x40 <= ib <= 0x5B:
+        if not 0x40 <= self._initial() <= 0x5B:
             self.fail("expected bytes")
-        n = self._arg(ib, "bytes")
-        if n > _MAX_INT:
-            self.fail("expected bytes")
-        return self._take(n)
+        return self.read_token().value
 
     def decode_bytes_indef(self) -> None:
         """The start of an indefinite byte string (``0x5f``). Haskell: ``decodeBytesIndef`` (Decoder.hs:1395-1396)."""
         if self._initial() != 0x5F:
             self.fail("expected indefinite bytes")
-        self._pos += 1
+        self.read_token()
 
     def decode_string(self) -> str:
         """A definite-length UTF-8 text string. Haskell: cborg ``decodeString``."""
-        ib = self._initial()
-        if not 0x60 <= ib <= 0x7B:
+        if not 0x60 <= self._initial() <= 0x7B:
             self.fail("expected string")
-        n = self._arg(ib, "string")
-        if n > _MAX_INT:
-            self.fail("expected string")
-        raw = self._take(n)
-        try:
-            return raw.decode("utf-8")
-        except UnicodeDecodeError:
-            self.fail("invalid UTF-8")
+        return self.read_token().value
 
     def decode_string_indef(self) -> None:
         """The start of an indefinite text string (``0x7f``). Haskell: ``decodeStringIndef`` (Decoder.hs:1567-1568)."""
         if self._initial() != 0x7F:
             self.fail("expected indefinite string")
-        self._pos += 1
+        self.read_token()
 
     # ------------------------------------------------------------------
     # Arrays, maps and tags
     # ------------------------------------------------------------------
 
     def _len(self, lo: int, what: str) -> int:
-        ib = self._initial()
-        if not lo <= ib <= lo + 0x1B:
+        if not lo <= self._initial() <= lo + 0x1B:
             self.fail(f"expected {what}")
-        n = self._arg(ib, what)
-        if n > _MAX_INT:
-            self.fail(f"expected {what}")
-        return n
+        t = self.read_token()
+        n = t.argument
+        if n > _MAX_INT:  # type: ignore[operator]
+            self._fail_at(t.end, f"expected {what}")
+        return n  # type: ignore[return-value]
 
     def decode_list_len(self) -> int:
         """A definite array header, any width. Haskell: ``decodeListLen`` (Decoder.hs:1475-1476)."""
@@ -429,12 +425,12 @@ class CborReader:
         """The start of an indefinite array (``0x9f``). Haskell: ``decodeListLenIndef`` (Decoder.hs:1487-1488)."""
         if self._initial() != 0x9F:
             self.fail("expected indefinite list")
-        self._pos += 1
+        self.read_token()
 
     def decode_list_len_or_indef(self) -> int | None:
         """``None`` for ``0x9f``. Haskell: ``decodeListLenOrIndef`` (Decoder.hs:1495-1496)."""
         if self._initial() == 0x9F:
-            self._pos += 1
+            self.read_token()
             return None
         return self._len(0x80, "list len or indef")
 
@@ -452,21 +448,20 @@ class CborReader:
         """The start of an indefinite map (``0xbf``). Haskell: ``decodeMapLenIndef`` (Decoder.hs:1507-1508)."""
         if self._initial() != 0xBF:
             self.fail("expected indefinite map")
-        self._pos += 1
+        self.read_token()
 
     def decode_map_len_or_indef(self) -> int | None:
         """``None`` for ``0xbf``. Haskell: ``decodeMapLenOrIndef`` (Decoder.hs:1511-1512)."""
         if self._initial() == 0xBF:
-            self._pos += 1
+            self.read_token()
             return None
         return self._len(0xA0, "map len or indef")
 
     def decode_tag(self) -> int:
         """A tag header, any width (``0xc2``/``0xc3`` included). Haskell: ``decodeTag`` (Decoder.hs:1632-1633)."""
-        ib = self._initial()
-        if not 0xC0 <= ib <= 0xDB:
+        if not 0xC0 <= self._initial() <= 0xDB:
             self.fail("expected tag")
-        return self._arg(ib, "tag")
+        return self.read_token().argument  # type: ignore[return-value]
 
     def decode_tag64(self) -> int:
         """Haskell: ``decodeTag64`` (Decoder.hs:1636-1637)."""
@@ -479,7 +474,11 @@ class CborReader:
     def skip_term(self) -> None:
         """Consume one complete data item without building it, iteratively.
 
-        Accepts exactly what ``decode_term`` accepts.
+        Accepts exactly what ``decode_term`` accepts. This is deliberately not
+        ``CBORTokenReader.skip_item``: that one follows RFC 8949 (it rejects
+        ``0xf8 nn`` below 32 and takes any tag content after ``0xc2``/``0xc3``),
+        while cborg's ``decodeTerm`` reads a bignum's byte string and takes any
+        simple byte.
         """
         from vibe.cardano.binary.term import decode_term
 

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Cardano-specific node implementation"
 requires-python = ">=3.14"
 dependencies = [
+    "cbor2>=6.1.5",
     "cbor2pure>=5.8.0",
     "httpx>=0.28.1",
     "pyarrow>=19.0.0",

@@ -12,6 +12,10 @@ fails this guard.
 so ``nacl`` is allowed in ``crypto/dsign.py`` and nowhere else. Every other
 module signs and verifies through ``dsign``. ``cryptography`` (OpenSSL
 Ed25519, whose verdicts differ from libsodium's) stays forbidden everywhere.
+Likewise the cborg token layer ``binary/reader.py`` parses heads with
+``cbor2.CBORTokenReader`` from the cbor2 6.x fork (tech decision B1, m7.1.1c),
+so ``cbor2`` is allowed there and nowhere else: every other module decodes
+through ``vibe.cardano.binary``, never through cbor2's value decoder.
 
 ``GUARDED`` lists the rebuilt modules. Each later module that rebuilds a file
 adds it here in its own PR (for example ``crypto/kes.py`` when module 1.2 lands).
@@ -57,6 +61,7 @@ GUARDED = (
 # Per-file exceptions to FORBIDDEN (path relative to vibe/cardano -> roots).
 ALLOWED: dict[str, frozenset[str]] = {
     "crypto/dsign.py": frozenset({"nacl"}),
+    "binary/reader.py": frozenset({"cbor2"}),
 }
 
 

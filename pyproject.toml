@@ -29,7 +29,18 @@ vibe-core = { workspace = true }
 vibe-cardano = { workspace = true }
 vibe-tools = { workspace = true }
 cbor2pure = { git = "https://github.com/theeldermillenial/cbor2", branch = "fix/cbor2pure-indefinite-roundtrip" }
+# cbor2 6.x fork (Rust core) for the binary token reader (m7.1.1c). Temporary:
+# a pinned commit of theeldermillenial/cbor2#1 that builds from source (needs
+# a Rust toolchain). Switches to the fork's prebuilt wheels (find-links) once
+# they are published.
+cbor2 = { git = "https://github.com/theeldermillenial/cbor2", rev = "8f9f60319a664e0ea96e47f54f1a27373595ea7e" }
 uplc = { path = "vendor/uplc", editable = true }
+
+# setuptools-scm derives "6.1.5.post4.post3" (not PEP 440) for that commit, three
+# past the 6.1.5.post4 tag with version_scheme = "post-release"; pin the
+# version it builds as until the wheels replace the git source.
+[tool.uv.extra-build-variables]
+cbor2 = { SETUPTOOLS_SCM_PRETEND_VERSION = "6.1.5.post5" }
 
 [tool.bumpversion]
 current_version = "0.5.0"
