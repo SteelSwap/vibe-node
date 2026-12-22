@@ -288,6 +288,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     command-line, configuration, genesis or credential error
     (optparse-applicative and ``runNode`` both exit 1).
     """
+    # SIGTERM ends the node with status 0 from here on, configuration reading
+    # included: cardano-node's runNode installs its handler first (Run.hs:188).
+    from vibe.cardano.node.run import install_sig_term_handler
+
+    install_sig_term_handler()
+
     from vibe.cardano.node.cardano_config import build_node_configuration
     from vibe.cardano.node.logging_config import configure_logging
     from vibe.cardano.node.parsers import (

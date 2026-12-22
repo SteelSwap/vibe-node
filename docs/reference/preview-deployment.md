@@ -51,7 +51,7 @@ vibe-node makes one outbound connection, to the relay, and the relay connects ba
 
 | File | Purpose |
 |---|---|
-| `infra/preview-deploy/run.sh` | `config\|build\|up\|logs\|ps\|down\|forge-check\|memsample` wrapper for the `preview-sync` project; `memsample` runs the memory sampler on the host (see below). `VIBE_REPO` selects the checkout providing `infra/preview-sync/`; it defaults to the checkout containing the script. |
+| `infra/preview-deploy/run.sh` | `config\|build\|up\|logs\|ps\|down\|forge-check\|migrate-db-marker\|memsample` wrapper for the `preview-sync` project; `up` runs `migrate-db-marker` first (see below), `memsample` runs the memory sampler on the host (see below). `VIBE_REPO` selects the checkout providing `infra/preview-sync/`; it defaults to the checkout containing the script. |
 | `infra/preview-deploy/docker-compose.sync-only.override.yml` | Sync-only override: drops the key flags from the `run` command, removes the key mount, restricts `VIBE_PEERS` to the local relay, adds `host.docker.internal`, sets `VIBE_STRICT_SYNC=false`, mounts the recursion-limit shim, sets the vibe-node memory cap (16g). |
 | `infra/preview-deploy/shim/sitecustomize.py` | **Workaround**, mounted at `/opt/vibe-shim` and put on `PYTHONPATH`: raises Python's recursion limit to 100,000 so deeply nested blocks decode (see Known issues). Logs `vibe deployment shim: recursion limit 100000` at startup. |
 | `infra/preview-deploy/haskell-preview/docker-compose.yml` | The Haskell relay (`preview-haskell` project, `mem_limit` 12g, `restart: unless-stopped`). The DB directory is `${PREVIEW_DATA_DIR:-$HOME/cardano-data/preview}/db`. |
@@ -75,9 +75,13 @@ infra/preview-deploy/xfer.sh preview-sync_preview-genesis <ssh-host>
 
 # 3. vibe-node, sync-only
 infra/preview-deploy/run.sh build
-infra/preview-deploy/run.sh up
+infra/preview-deploy/run.sh up            # writes /data/protocolMagicId first if it is missing
 infra/preview-deploy/run.sh forge-check   # expect producer=False
 ```
+
+### Database marker
+
+vibe-node checks its database directory as the Haskell node does: a directory without a `protocolMagicId` file must be empty, or the node stops with `Missing "/data/protocolMagicId" but the folder was not empty` (`NoDbMarkerAndNotEmpty`, see [the run shell](../node-reference/cardano/node/index.md#database-root-files)). With `restart: unless-stopped` that would be a restart loop. The `vibe-preview-data` volume was created before the check and holds a database without the file, so `run.sh up` first runs `run.sh migrate-db-marker`: a one-off container on the same volume writes `2`, the preview magic, to `/data/protocolMagicId` only if the file is absent. An existing marker is never changed, so a volume from another network is still refused.
 
 ## Watching it
 
