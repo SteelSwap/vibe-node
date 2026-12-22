@@ -1,6 +1,6 @@
 module = "m7.3.0a"
 vnode = "VNODE-525"
-pr = 175
+pr = [175, 184]
 state = "merged"
 closes = []
-summary = "Praos, chain-order, leader, HotKey, header-validation, Shelley block/integrity and forecast contracts at their final paths (consensus/protocol/, consensus/header_validation.py, consensus/shelley/, consensus/forecast.py), checked field by field against the vendored 11.2.4 Haskell sources; FakeHeaderValidator for consumers; the dead old header validator removed and PoolInfo moved to consensus/snap.py."
+summary = "Praos, chain-order, leader, HotKey, header-validation, Shelley block/integrity and forecast contracts at their final paths (consensus/protocol/, consensus/header_validation.py, consensus/shelley/, consensus/forecast.py) and RealPoint (consensus/block/real_point.py, a point that is never genesis, its CBOR codec on the shared binary decoder), checked field by field against the vendored 11.2.4 Haskell sources; FakeHeaderValidator for consumers; the dead old header validator removed and PoolInfo moved to consensus/snap.py."

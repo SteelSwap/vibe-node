@@ -104,6 +104,34 @@ interpreter and its pybind11, and fails unless `HAS_VRF_NATIVE` is true.
 To run one system locally, pass its test paths (CONVENTIONS §7 has the table),
 for example `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.
 
+## Devnet lane
+
+Tests that need running Haskell nodes run on the private devnet
+(`infra/devnet/`), on the devnet host, one run at a time under the devnet lock.
+`infra/devnet/devnet-run` ships the committed tree of a git ref to the host,
+takes the lock and runs a command there:
+
+```bash
+# Acceptance smoke check: both Haskell nodes forge and agree, header PV per profile
+infra/devnet/devnet-run --purpose "smoke" --duration 25m --profile conway
+
+# tests/integration/devnet (live handshake, chain-sync, block-fetch), --require-oracles
+infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
+    -- infra/devnet/scripts/run_devnet_tests.sh
+
+# Memory soak: the m7.0.13 sampler on the real node processes (current RSS, cgroup, docker stats)
+infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
+    -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
+```
+
+The tests in `tests/integration/devnet/` get the node's address and the
+network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
+`VIBE_DEVNET_MAGIC`). Without them they skip, so in CI they skip, and under
+`--require-oracles` a skip is a failure. The profiles (`conway`,
+`conway-experimental`, `testnet-default`), the lock protocol and the claim run
+instructions are in `infra/devnet/README.md`; the memory methodology is in
+[Memory Measurement](../development/preview-sync-benchmark.md).
+
 ## No Silent Skips: `--require-oracles`
 
 If an oracle test skips, CI still reports green but nothing was checked. With
@@ -280,8 +308,35 @@ every consensus and ledger golden, its GenTxId hashes equal the goldens, its
 `--version` matches the 11.2.4 release notes, and its verdicts on 17
 Dugite-class and 1,000 seeded byte mutations of the Conway golden transaction
 equal `cardano-cli 11.2.4`) is
-`tests/conformance/test_ledger_oracle_decode.py`. The wire protocol and the
+`tests/conformance/test_ledger_oracle_decode.py`. Since m7.0.10 the oracle
+also loads real ledger snapshots and applies transactions on the mempool's
+path (`load_snapshot`, `tick`, `apply_tx`, `digests`) and runs single
+cardano-ledger-binary decoders (`decode_primitive`); `oracle`-marked checks
+of those are `tests/conformance/test_ledger_oracle_state.py`. The wire protocol and the
 pins are documented in `infra/ledger-oracle/README.md`.
+
+### Frozen oracle output: the decoder corpus and ledger-rule vectors
+
+CI never runs Docker or Haskell, so what the oracle says is frozen into the
+repository as `golden` vectors, each with the command that regenerates it:
+
+| Vectors | Produced by | Checked offline by | Regenerate |
+|---|---|---|---|
+| `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on all 769 (case, version) rows of the m7.1.1 primitive corpus | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
+| `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
+
+The ledger-rule vectors follow the formal spec's shape: environment (the
+snapshot, the slot), state (the ticked `NewEpochState` in
+`apply_tx.meta.json`, then each accepted transaction's successor), signal (the
+transaction), result (accept, or the predicate failure). The corpus mixes
+valid spends, chained spends of mempool-only outputs, and rejections for a
+low fee, unbalanced value, flipped, missing and wrong-key signatures,
+validity intervals, unknown and double-spent inputs, outputs below the
+minimum, the wrong network, oversized transactions, resubmissions, and
+63-byte signatures (the Dugite failure: Haskell fails the decode). vibe's
+side of these checks is registered as strict-xfail entries in
+`tests/conformance/divergences/ledger-tx.toml`, owned by the modules that
+implement the Conway transaction decoder and the mempool rule.
 
 ## Running Subsets
 

@@ -14,7 +14,7 @@ stdin, for example:
 
 ```bash
 docker compose -f infra/preview-sync/docker-compose.preview-sync.yml \
-  exec -T vibe-node uv run python - < infra/preview-sync/diagnostics/diagnose_live.py
+  exec -T vibe-node /app/.venv/bin/python - < infra/preview-sync/diagnostics/diagnose_live.py
 ```
 
 | Script | What it checks |

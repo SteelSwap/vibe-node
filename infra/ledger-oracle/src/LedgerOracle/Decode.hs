@@ -52,6 +52,7 @@ module LedgerOracle.Decode (
   DecodeResult (..),
   decode,
   eraNames,
+  genTxIdRaw,
 ) where
 
 import qualified Cardano.Chain.Slotting as Byron
