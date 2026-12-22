@@ -247,8 +247,10 @@ via `slUtxoL` :494-501). vibe does the same:
 - `UTxOTables` (`consensus.ledger.tables`) is the narrow read interface: `read` (a batch of
   point lookups by `TxIn`), `read_range` (entries after a key, in `TxIn` order) and
   `tables_size`, which are `LedgerTablesHandle`'s `read`/`readRange`/`tablesSize`
-  without the era argument (LedgerSeq.hs:107-136). S6's memory-mapped Arrow store (A1)
-  implements it; `InMemoryUTxOTables` is the only implementation here, for tests;
+  without the era argument (LedgerSeq.hs:107-136). The LedgerDB's UTxO tables implement
+  it: by Elder's decision of 2026-12-22 they are tables in the node's single SQLite store
+  (M7.6.3; see "The account-map store" below), not the memory-mapped Arrow file first
+  planned (A1). `InMemoryUTxOTables` is the only implementation here, for tests;
 - decoding is Haskell's `DecCBOR`: whatever UTxO the bytes hold comes back in the state
   (a golden's single entry; the empty map of a V2 snapshot's `state` file), and
   `unstow_ledger_tables` moves it into a table;
@@ -292,8 +294,10 @@ O(log n): fine for tests and goldens, too slow for per-transaction rule updates,
 cheap versions are part of what the store has to provide.
 
 The stake distribution computed at the epoch boundary (`ActiveStake`, the mark/set/go
-`SnapShot`s, `PoolDistr`) is not a `StateMap`: it stays an ordinary in-memory value. The
-small maps (pools, VRF key hashes, retirements, genesis delegations, committee) are
+`SnapShot`s, `PoolDistr`) is not a `StateMap`; today it is an ordinary in-memory value.
+Elder's decision of 2026-12-22 moves the mark/set/go snapshots into the store as tables
+(M7.4.4c, to be built); only `PoolDistr` and per-pool aggregates stay in RAM (see "Scope"
+under "The account-map store" below). The small maps (pools, VRF key hashes, retirements, genesis delegations, committee) are
 plain mappings. Decision A3 chose the store behind the `StateMap`s: stdlib `sqlite3`
 (see "The account-map store" below). `immutables` (the C HAMT the first version of this
 module used) is gone.
@@ -318,7 +322,8 @@ after = this change.
 
 The UTxO cost about 317 bytes per entry inside the state (the slope from 2 M to 4 M);
 at mainnet's size (on the order of 10 M entries) that is about 3 GiB that no longer sits
-in the in-memory state. It moves to S6's memory-mapped table, whose cost S6 measures.
+in the in-memory state. It moves to the LedgerDB's UTxO tables, which the same decision
+puts in the SQLite store (M7.6.3); S6 measures their cost.
 For reference, the same 2 M entries in the test-only `InMemoryUTxOTables` (a `dict`) take
 710.6 MiB. For one version, a `dict` and the HAMT cost the same (the first four rows):
 dropping `immutables` neither saves nor costs resident memory. The `StateMap`s
@@ -331,6 +336,26 @@ dropping `immutables` neither saves nor costs resident memory. The `StateMap`s
 Elder's decision (2026-12-22, after the A8 benchmark): the large account maps live in
 stdlib `sqlite3`, behind the `StateMap`/`StateSet` interfaces, with the last k versions
 as in-memory diffs. Package: `vibe.cardano.ledger.state_store`.
+
+**Scope: the node's single store.** A second decision the same day (decision 1, on the
+evidence of PR #201's UTxO-store benchmark) made this SQLite store the **one** store
+technology for every large ledger table. This PR builds the account maps; the later
+modules below extend the same store. The ledger-state records and every CBOR byte stay
+Haskell's throughout.
+
+| What | Haskell (11.2.4 pins) | Module | State |
+|---|---|---|---|
+| Account maps and delegator sets (table below) | `caStates`, `cisCredentialStake`, `vsDReps`, `drepDelegs`, `spsDelegators`, Shelley `saStates`/`saPtrs` | M7.4.4b (this PR) | built |
+| The mark/set/go stake snapshots: tables built by SQL aggregation from the account and instant-stake tables, rotated mark → set → go by rename; only `PoolDistr` (and per-pool aggregates) stays in RAM | `SnapShot { ssActiveStake, ssTotalActiveStake, ssStakePoolsSnapShot }` and `SnapShots { ssStakeMark, ssStakeMarkPoolDistr, ssStakeSet, ssStakeGo, ssFee }` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:316-325, 529-535), in-RAM `VMap`s; `ActiveStake` (.../State/Stake.hs:146-148) | M7.4.4c | to build |
+| The DRep pulser's per-DRep delegator sets | `dpDRepState` in `DRepPulser` and `psDRepState` in `PulsingSnapshot` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/DRepPulser.hs:267, 101): each `DRepState` carries its `drepDelegs` | M7.4.4c | to build |
+| The UTxO, as the LedgerDB's tables (it stays out of `NewEpochState`, A2) | `LedgerTablesHandle` (V2/LedgerSeq.hs:76-137); the InMemory backend keeps a `Data.Map` (V2/InMemory.hs:75-103), the LSM backend keeps the table on disk (ouroboros-consensus-lsm V2/LSM.hs:124, 214-238) | M7.6.3 (VNODE-528, the table-group/backend seam), M7.6.4 (VNODE-535, importing Haskell's tables file), M7.6.9 (VNODE-566, deleting the Arrow storage code) | to build |
+
+Haskell decodes mark, set and go with one shared intern table (`decShareCBOR`,
+SnapShots.hs:341-351, 555-563), so in its RAM the three snapshots share their credential
+and pool-id objects. That sharing is a heap property, not a byte property: as rows, each
+snapshot holds its keys as bytes, and the encoded bytes are the same. `ssStakeMarkPoolDistr`
+is not serialised and is recomputed from the mark snapshot at decode (:562); it is the
+`PoolDistr` that stays in RAM.
 
 | Haskell field | Store table | Key (byte order = Haskell `Ord`) | Columns |
 |---|---|---|---|
@@ -362,7 +387,7 @@ flowchart LR
     VS -- "flush (one transaction):<br/>cumulative diff up to the immutable tip" --> A
 ```
 
-**Versions (provisional shape, pending the S6 LedgerDB handle-style note).** SQLite holds one version,
+**Versions, as this PR builds them.** SQLite holds one version,
 the anchor. Every newer version is a `Node` holding only its own diff; `copy()` (maps)
 and `with_delta()` (sets) open the next one, which is how `addAccountState`-style pure
 updates map onto the store. A read takes the newest write of the key on the version's
@@ -381,11 +406,20 @@ The behaviour to match is LedgerDB **V2**, the only flavour in the pin (ouroboro
 applying a block duplicates the handle and pushes diffs into the copy; `openStateRef`
 duplicates a state's handle under read access to `ldbOpenHandlesLock` (`V2.hs:489-500,
 601-622`), so a forker (`V2.hs:667-724`, `V2/Forker.hs:114-162`) keeps its acquired point
-readable until it closes its handle. The diff-over-anchor shape above follows the removed
-LedgerDB V1 and is kept for criterion 6 (k whole copies of these maps do not fit); it is
-**provisional**: S6's handle-style note will design version pinning the V2 way for the
-UTxO tables and these maps at the same version, and this module will follow it. V1 is
-cited for design provenance only, at `ouroboros-consensus@48e3c4c0d4^`:
+readable until it closes its handle. **Decided (2026-12-22, decision 1):** the store's
+version handling follows this V2 handle design, for the UTxO tables and these maps at
+the same version: each forker pins its version, as V2's duplicated handle does, rather
+than reading V1-style diffs over a backing store that a flush can move past. So
+`StaleVersionError` must never become observable. M7.6.3's pinned read views (one per
+forker) are what remove it; until then nothing outside the ledger thread reads a store
+version (nothing on the live path is wired to the store yet). Snapshots carry their own
+tables, as V2's `takeHandleSnapshot` writes each snapshot's tables (V2/LedgerSeq.hs:130).
+The in-memory diffs per version can stay underneath (k whole copies of these maps do not
+fit criterion 6; diffs are how a duplicated handle stays cheap), but a version a forker
+holds must stay readable after a flush passes it. This PR's
+snapshot load, anchor and flush are the base M7.6.3 builds on. The diff-over-anchor
+mechanism follows the removed LedgerDB V1; V1 is cited for design provenance only, at
+`ouroboros-consensus@48e3c4c0d4^`:
 `V1/DbChangelog.hs:265-288, 529-549, 610-620, 652-690`, `V1/DiffSeq.hs:165-218, 314-318`,
 `V1/BackingStore/API.hs:95-115`, `V1/Args.hs:26-30`.
 
@@ -525,7 +559,9 @@ this module.
 **The epoch boundary.** `ConwayInstantStake.resolve_instant_stake` over store-backed
 maps is one SQL join over the anchor rows. Credentials changed in memory since the
 anchor are recomputed from their current values and merged in `Ord`. The resulting
-`ActiveStake` (and everything computed from it) stays in RAM, as decided.
+`ActiveStake` (and everything computed from it) is in RAM today. Decision 1 moves the
+mark/set/go snapshots built from it into store tables, aggregated in SQL (M7.4.4c); only
+`PoolDistr` and per-pool aggregates stay in RAM.
 
 **Crash safety (criterion 8).** WAL journal and `synchronous=FULL`. A flush is one
 transaction: after a crash the store is exactly the previous flushed version with its
@@ -550,9 +586,8 @@ fails a load (truncated input, a corrupt byte) after chunks were committed;
 in a subprocess so a crash fails the test) cover the scan lock. `flush_ledger_state` refuses (`TypeError`) a `NewEpochState` whose large map
 is held in memory (an era translation that built a `dict`, say): it would not be
 written, and the store would carry the new label over an older version's rows. Left to
-S6 (6.x): writing the
-LedgerDB snapshot as the flushed state plus this store (the shape S6's handle-style note
-settles). On restart S6
+S6 (M7.6.3/M7.6.4): writing each LedgerDB snapshot with its own tables, as V2 does
+(decision 1). On restart S6
 must open the store, compare its `label` with the snapshot's point, and either reattach
 the anchor views or rebuild the store from the snapshot's `state` file by decoding it
 with the store (a mismatch is repaired, never refused: see above). It must also replay the blocks after the anchor.
@@ -571,14 +606,16 @@ first two races and added `test_point_read_racing_a_flush_never_sees_a_newer_ver
 `test_drep_scan_racing_a_flush_does_not_yield_newer_delegators` and a two-thread
 stress test.
 
-**Open for S6: queries on old versions.** A version below the anchor raises
-`StaleVersionError`. The ledger thread never reads one, but a local-state-query client
-that acquired a point and keeps querying it could, once a flush passes that point. In
-V2 (the pin) a forker owns a duplicated `LedgerTablesHandle`, taken in `openStateRef`
-under read access to `ldbOpenHandlesLock` (`V2.hs:489-500, 601-622`; `V2/LedgerSeq.hs:76-125`),
-so its acquired point stays readable until the forker closes it. S6 (6.3/6.9) designs
-the same guarantee for these maps and the UTxO tables together, as a pinned read view
-per forker, in its LedgerDB handle-style note.
+**Queries on old versions (decided; built by M7.6.3).** In this PR a version below the
+anchor raises `StaleVersionError`. The ledger thread never reads one, but a
+local-state-query client that acquired a point and keeps querying it could, once a flush
+passes that point. In V2 (the pin) a forker owns a duplicated `LedgerTablesHandle`,
+taken in `openStateRef` under read access to `ldbOpenHandlesLock` (`V2.hs:489-500,
+601-622`; `V2/LedgerSeq.hs:76-125`), so its acquired point stays readable until the
+forker closes it. Decision 1 pins the store to that design, so `StaleVersionError` must
+never become observable: M7.6.3 gives these maps and the UTxO tables, at the same
+version, a pinned read view per forker, and that is what removes the error. Until then
+nothing outside the ledger thread holds a store version.
 
 **Numbers at mainnet scale, macOS** (`tests/benchmark/test_bench_state_store.py`, run
 directly: 1.3 M accounts, 1.2 M instant-stake entries, 3,000 pools with 1.235 M
@@ -624,6 +661,22 @@ never appear in `RssFile` (about 12 MiB throughout: the interpreter and librarie
 `VmSwap` was 0 in every row. Raw rows:
 `benchmarks/state_store/results/linux_state_store.json`. Figures in MiB; "anon" is the
 process's `RssAnon`, absolute; "cache" is the cgroup's `file`.
+
+**The measure for criterion 6 (decision 1, 2026-12-22).** The 10-day memory comparison
+uses the node container's total cgroup v2 `memory.current`, page cache included; the
+memory sampler already records it (`vibe.tools.oracle.memsampler`,
+`cgroup_current_bytes`), with `VmRSS`, anon and file as breakdowns. So everything the
+store keeps in memory or in the page cache counts: SQLite's page cache, per connection
+(`cache_size` in `store.py`: 16 MiB for the writer connection and for a fresh load's
+staging connection, 2 MiB for each scan reader, one reader per concurrent scan, kept for
+reuse; anonymous memory); any `PRAGMA mmap_size` (the store sets none, so it is 0; pages
+mapped from the file would be page cache and would count either way, so mapping saves
+the copy into SQLite's cache but not the pages); the snapshot input's pages while a load
+reads them (now dropped behind the decoder, below); and the staging file's dirty pages
+during a fresh load (118 / 241 / 495 MiB at the load peak at 1.3 M / 2.6 M / 5.2 M
+accounts, the remaining load-peak item). A `docker stats` reading
+(`memory.current - inactive_file`) would hide the clean file pages; it is not the
+measure.
 
 | Measure (SQLite store, cold unless noted) | 1.3 M accounts | 2.6 M | 5.2 M |
 |---|---|---|---|
@@ -739,14 +792,15 @@ The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak grow
   database. Page cache is clean `inactive_file` that the kernel reclaims under pressure
   (nothing was swapped or OOM-killed at 5.2 M in 6 GB), but it is inside
   `memory.current`; a cgroup-limit or `memory.current` reading counts it while a
-  `docker stats` reading (`current - inactive_file`) does not. Which one the 10-day
-  comparison uses decides how much the remaining snapshot pages matter.
+  `docker stats` reading (`current - inactive_file`) does not. The 10-day comparison
+  uses `memory.current` (decision 1, above), so these pages count; the snapshot's own
+  pages are now dropped behind the decoder.
 * *The epoch scan's peak is the result, not the store:* 434 MiB anon at 1.3 M is the
   `ActiveStake` (about 340 bytes per active credential), linear in accounts (1.6 GB at
   5.2 M). After it is freed, about 250 MiB stays with the allocator (macOS: 323 MiB).
-  This is the "computed stake distribution stays in RAM" part of the decision; note
-  that the `NewEpochState` keeps three such snapshots (mark, set, go), so their
-  representation is a criterion-6 item of its own (not this module's).
+  The `NewEpochState` keeps three such snapshots (mark, set, go); decision 1 moves them
+  into store tables built by SQL aggregation (M7.4.4c), leaving only `PoolDistr` and
+  per-pool aggregates in RAM.
 * *Flush cost grows with the table:* 115 → 160 → 257 ms per 100-block flush from 1.3 M
   to 5.2 M accounts (an earlier run: 108 / 160 / 215 ms; macOS 1.3 M: 165 ms), about
   1.1 to 2.6 ms per block amortised. The timed flushes write the account and
