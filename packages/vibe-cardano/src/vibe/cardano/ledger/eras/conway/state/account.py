@@ -2,8 +2,8 @@
 
 ``ConwayAccounts`` maps each registered staking credential to its balance, deposit,
 pool delegation and DRep delegation (the account side of every delegation). The map
-is a ``StateMap`` (``ledger.core.state.state_map``), the interface the disk-backed
-account store of decision A3 (VNODE-18) will implement; in memory it is a ``dict``.
+is a ``StateMap`` (``ledger.core.state.state_map``): a ``dict`` in memory, or the
+SQLite account store of decision A3 (VNODE-18, ``ledger.state_store``).
 
 Haskell: vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/Account.hs
 (``ConwayAccountState`` :92-146, ``ConwayAccounts`` :158-172).
@@ -25,6 +25,7 @@ from vibe.cardano.ledger.core.state_codec import (
     cred_ord,
     dec_compact_coin,
     dec_credential,
+    dec_credential_key,
     dec_drep,
     dec_key_hash,
     enc_compact_coin,
@@ -122,6 +123,15 @@ def dec_conway_accounts(d: VersionedDecoder, ix: Interns) -> ConwayAccounts:
     """``DecShareCBOR ConwayAccounts``: ``decodeMap`` of credential to state (Account.hs:164-172)."""
     from vibe.cardano.binary.decoder import decode_map
 
+    if ix.store is not None:
+        from vibe.cardano.ledger.state_store.load import dec_map_into_store
+        from vibe.cardano.ledger.state_store.rows import ACCOUNTS
+
+        return ConwayAccounts(
+            dec_map_into_store(
+                d, ix.store, ACCOUNTS, dec_credential_key, lambda d, _k: _dec_account_state(d, ix)
+            )
+        )
     m = decode_map(
         d, lambda d: dec_credential(d, ix), lambda d: _dec_account_state(d, ix), key=cred_ord
     )

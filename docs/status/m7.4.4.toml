@@ -3,7 +3,7 @@ vnode = "VNODE-501"
 pr = 191
 state = "merged"
 closes = ["LTX-4", "EPOCH-11"]
-summary = "Ledger state: NewEpochState and Haskell-shaped accounts, instant stake, cert/voting/pool state, snapshots (ledger-core 1.23 mark/set/go with Leios committee), PoolDistr and NonMyopic, all with Haskell CBOR for Shelley through Conway; in-state TxOut is MemPack CompactTxOut with mkTxOut's constructor choice. As in Haskell's LedgerDB V2 the in-memory state holds an empty UTxO: the UTxO is a table (UTxOTables: read, read_range, tables_size; S6's Arrow store implements it) that encoding streams back into the field, so every consensus LedgerState/ExtLedgerState golden round-trips byte for byte both directly and from the table, as do seven ledger-api query goldens; a real 11.2.4 LedgerDB V2 snapshot's state file (empty UTxO) and tables file are reproduced byte for byte. Accounts, instant stake and DReps sit behind a StateMap interface (MutableMapping + ordered scan + batch delta) with an in-memory default; the disk store (VNODE-18) awaits Elder's decision. The immutables dependency is gone. Gov state and the reward pulser stay undecoded terms until m7.4.3 and m7.4.15."
+summary = "Ledger state: NewEpochState and Haskell-shaped accounts, instant stake, cert/voting/pool state, snapshots (ledger-core 1.23 mark/set/go with Leios committee), PoolDistr and NonMyopic, all with Haskell CBOR for Shelley through Conway; in-state TxOut is MemPack CompactTxOut with mkTxOut's constructor choice. As in Haskell's LedgerDB V2 the in-memory state holds an empty UTxO: the UTxO is a table (UTxOTables: read, read_range, tables_size; S6's Arrow store implements it) that encoding streams back into the field, so every consensus LedgerState/ExtLedgerState golden round-trips byte for byte both directly and from the table, as do seven ledger-api query goldens; a real 11.2.4 LedgerDB V2 snapshot's state file (empty UTxO) and tables file are reproduced byte for byte. Accounts, instant stake and DReps sit behind a StateMap interface (MutableMapping + ordered scan + batch delta) with an in-memory default; m7.4.4b (VNODE-18) puts them, and the pools' and DReps' delegator sets, in a stdlib sqlite3 store (last k versions as in-memory diffs, atomic fsynced flushes, Haskell Ord key bytes) with byte-identical encodings. The immutables dependency is gone. Gov state and the reward pulser stay undecoded terms until m7.4.3 and m7.4.15."
 
 [[evidence]]
 label = "Consensus and ledger-api goldens round-trip (NewEpochState, query results, MemPack TxOut)"
@@ -24,3 +24,14 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/benchmark/test_ben
 [[evidence]]
 label = "StateMap and UTxO-table encodings equal the Haskell Map and stowed-state bytes"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_maps.py"
+
+# m7.4.4b (VNODE-18) is not registered as its own module in docs/status/registry.toml,
+# so its evidence is recorded here, under the module it extends.
+[[evidence]]
+label = "m7.4.4b (VNODE-18): the sqlite3 account-map store matches the in-memory reference (reads, stake distribution, encoded bytes) through random updates, rollbacks within k and flushes; restart and crash-mid-flush tests; every golden byte-identical through the store"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store.py"
+
+[[evidence]]
+label = "m7.4.4b (VNODE-18): mainnet-scale store benchmark (1.3M accounts): 20 MiB idle vs 1,266 MiB in memory, 26 MiB load peak, +0.74 s epoch scan"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/benchmark/test_bench_state_store.py"
+

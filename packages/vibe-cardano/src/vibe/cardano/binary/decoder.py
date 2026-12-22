@@ -41,7 +41,7 @@ Haskell: vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Bin
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
 from typing import Any, TypeVar
 
@@ -79,6 +79,7 @@ __all__ = [
     "decode_map",
     "decode_map_by_key",
     "decode_map_contents",
+    "decode_map_into",
     "decode_map_like_enforce_no_duplicates",
     "decode_maybe",
     "decode_non_empty_list",
@@ -91,6 +92,7 @@ __all__ = [
     "decode_record_sum",
     "decode_seq",
     "decode_set",
+    "decode_set_into",
     "decode_set_like_enforce_no_duplicates",
     "decode_set_tag",
     "decode_sparse_keyed",
@@ -940,6 +942,138 @@ def decode_vmap(
     return decode_map_like_enforce_no_duplicates(
         d, _map_len_or_indef, lambda d: (decode_key(d), decode_value(d)), key
     )
+
+
+# ---------------------------------------------------------------------------
+# Streaming forms: the same version gates, entries handed to a sink
+# ---------------------------------------------------------------------------
+
+
+def _fail_size(d: Decoder, size: int, count: int) -> None:
+    if size != count:
+        d.fail(
+            f"Final number of elements: {size} does not match the total count "
+            f"that was decoded: {count}"
+        )
+
+
+def decode_map_into(
+    d: Decoder,
+    decode_key: Callable[[Decoder], K],
+    decode_value: Callable[[Decoder, K], V],
+    sink: Callable[[Iterator[tuple[K, V]]], int],
+    key: Callable[[K], Any] | None = None,
+) -> int:
+    """``decode_map_by_key`` without building the ``Map``: the entries go to ``sink``.
+
+    ``sink`` consumes the whole iterator (wire order) and returns the number of
+    distinct keys it now holds; it must keep the LAST entry of equal keys, as
+    ``Map.fromList`` does. The version gates are ``decode_map_by_key``'s:
+
+    * ``>= 9``: a size below the decoded count (a duplicate) fails with
+      ``fail "Final number of elements: ..."`` (Decoder.hs:824-846, 1033-1052);
+    * ``2 .. 8``: duplicates collapse, last wins (Decoder.hs:811);
+    * ``< 2``: definite length, keys strictly ascending in ``key`` order, else
+      ``DecoderErrorCanonicityViolation "Map"`` (``decodeMapSkel`` :726-756).
+
+    Returns the size. This is how a disk-backed ledger table is loaded from a
+    snapshot without a full in-memory map (decision A3, VNODE-18).
+
+    Haskell: ``decodeMapByKey`` (Decoder.hs:800-821).
+    """
+    count = 0
+
+    def entries(n: int | None) -> Iterator[tuple[K, V]]:
+        nonlocal count
+        if n is not None:
+            for _ in range(n):
+                k = decode_key(d)
+                count += 1
+                yield k, decode_value(d, k)
+        else:
+            while not d.decode_break_or():
+                k = decode_key(d)
+                count += 1
+                yield k, decode_value(d, k)
+
+    v = d.version
+    if v >= _V2:
+        size = sink(entries(d.decode_map_len_or_indef()))
+        if v >= _V9:
+            _fail_size(d, size, count)
+        return size
+    n = d.decode_map_len()
+    ordering: Callable[[K], Any] = _identity if key is None else key
+
+    def ascending() -> Iterator[tuple[K, V]]:
+        prev: Any = None
+        for i, (k, val) in enumerate(entries(n)):
+            o = ordering(k)
+            if i and not o > prev:
+                raise DecoderErrorCanonicityViolation("Map")
+            prev = o
+            yield k, val
+
+    return sink(ascending())
+
+
+def decode_set_into(
+    d: Decoder,
+    decoder: Callable[[Decoder], A],
+    sink: Callable[[Iterator[A]], int],
+    key: Callable[[A], Any] | None = None,
+) -> int:
+    """``decode_set`` without building the ``Set``: the elements go to ``sink``.
+
+    ``sink`` consumes the whole iterator and returns the number of distinct
+    elements it now holds. The version gates are ``decode_set``'s:
+
+    * ``>= 9``: optional tag 258; a duplicate fails (Decoder.hs:954-965, 1057-1077);
+    * ``2 .. 8``: no tag 258; duplicates collapse (Decoder.hs:949);
+    * ``< 2``: tag 258 required, definite, strictly ascending, else
+      ``DecoderErrorCanonicityViolation "Set"`` (``decodeSetSkel`` :902-928).
+
+    Returns the size.
+
+    Haskell: ``decodeSet`` (Decoder.hs:942-952).
+    """
+    count = 0
+
+    def elems(n: int | None) -> Iterator[A]:
+        nonlocal count
+        if n is not None:
+            for _ in range(n):
+                x = decoder(d)
+                count += 1
+                yield x
+        else:
+            while not d.decode_break_or():
+                x = decoder(d)
+                count += 1
+                yield x
+
+    v = d.version
+    if v >= _V9:
+        allow_tag(d, SET_TAG)
+        size = sink(elems(d.decode_list_len_or_indef()))
+        _fail_size(d, size, count)
+        return size
+    if v >= _V2:
+        return sink(elems(d.decode_list_len_or_indef()))
+    decode_set_tag(d)
+    n = d.decode_list_len()
+    ordering: Callable[[A], Any] = _identity if key is None else key
+
+    def ascending() -> Iterator[A]:
+        prev: Any = None
+        for i, x in enumerate(elems(n)):
+            o = ordering(x)
+            if i and not o > prev:
+                raise DecoderErrorCanonicityViolation("Set")
+            prev = o
+            yield x
+
+    return sink(ascending())
 
 
 # ---------------------------------------------------------------------------

@@ -32,6 +32,7 @@ from typing import Any, TypeVar
 from vibe.cardano.binary.decoder import (
     VersionedDecoder,
     decode_map,
+    decode_map_by_key,
     decode_null_strict_maybe,
     decode_rational,
     decode_record_named,
@@ -126,13 +127,20 @@ _BLS_POP_SIZE = 48  # CompressedPointSize Curve1 (MinSig proof of possession)
 
 
 class Interns:
-    """One shared object per distinct credential / pool id seen while decoding."""
+    """One shared object per distinct credential / pool id seen while decoding.
 
-    __slots__ = ("_creds", "_hashes")
+    ``store`` (a ``vibe.cardano.ledger.state_store.StateStore``) is where the large
+    credential maps and delegator sets go: with one, the decoders stream those entries
+    into it instead of building them in memory (decision A3, VNODE-18). Their keys are
+    then not interned (the objects are not kept).
+    """
 
-    def __init__(self) -> None:
+    __slots__ = ("_creds", "_hashes", "store")
+
+    def __init__(self, store: Any = None) -> None:
         self._creds: dict[Credential, Credential] = {}
         self._hashes: dict[bytes, bytes] = {}
+        self.store = store
 
     def cred(self, c: Credential) -> Credential:
         return self._creds.setdefault(c, c)
@@ -253,6 +261,23 @@ def dec_credential(d: D, ix: Interns | None = None) -> Credential:
 
     c = decode_record_sum(d, "Credential", body)
     return ix.cred(c) if ix is not None else c
+
+
+def dec_credential_key(d: D) -> bytes:
+    """``dec_credential`` straight to the store key (``state_store.rows.cred_key``).
+
+    Same checks as ``dec_credential`` (Credential.hs:327-344); the result is the
+    ``MemPack`` bytes, tag 0 for a script hash and 1 for a key hash (Haskell ``Ord``).
+    """
+
+    def body(d: D, tag: int) -> tuple[int, bytes]:
+        if tag == 0:
+            return 2, b"\x01" + d.decode_fixed_sized(_HASH28)
+        if tag == 1:
+            return 2, b"\x00" + d.decode_fixed_sized(_HASH28)
+        d.fail(f"Unexpected tag {tag} for Credential")
+
+    return decode_record_sum(d, "Credential", body)
 
 
 def enc_credential(e: Enc, c: Credential) -> None:
@@ -533,13 +558,16 @@ def enc_relay(e: Enc, r: StakePoolRelay) -> None:
         e.text(r.dns_name.text)
 
 
-def dec_stake_pool_state(d: D, ix: Interns) -> StakePoolState:
+def dec_stake_pool_state(d: D, ix: Interns, pool_id: bytes | None = None) -> StakePoolState:
     """``DecShareCBOR StakePoolState``: an 11-field record (StakePool.hs:250-266).
 
     Every field but the delegators is a plain ``decCBOR``, so ``spsMetadata`` is the
     default ``StrictMaybe`` form ``[]`` / ``[metadata]`` (``decodeStrictMaybe``,
     vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:464-465),
     not the ``null`` form ``StakePoolParams`` uses (StakePool.hs:746).
+
+    With a store in ``ix`` and the pool's id (the ``PState`` map key), the delegators
+    stream into the store's ``pool_delegators`` rows of that pool.
     """
 
     def body(d: D) -> StakePoolState:
@@ -554,10 +582,19 @@ def dec_stake_pool_state(d: D, ix: Interns) -> StakePoolState:
             sps_relays=tuple(decode_seq(d, dec_relay)),
             sps_metadata=decode_strict_maybe(d, dec_pool_metadata),
             sps_deposit=dec_compact_coin(d),
-            sps_delegators=decode_set(d, lambda d: dec_credential(d, ix), key=cred_ord),
+            sps_delegators=_dec_delegators(d, ix, pool_id),
         )
 
     return decode_record_named(d, "StakePoolState", lambda _s: 11, body)
+
+
+def _dec_delegators(d: D, ix: Interns, pool_id: bytes | None) -> Any:
+    if ix.store is None or pool_id is None:
+        return decode_set(d, lambda d: dec_credential(d, ix), key=cred_ord)
+    from vibe.cardano.ledger.state_store.load import dec_set_into_store
+    from vibe.cardano.ledger.state_store.rows import POOL_DELEGATORS
+
+    return dec_set_into_store(d, ix.store, POOL_DELEGATORS, bytes(pool_id))
 
 
 def enc_stake_pool_state(e: Enc, s: StakePoolState) -> None:
@@ -984,7 +1021,9 @@ def dec_pstate(d: D, ix: Interns) -> PState:
             lambda d: VRFVerKeyHash(d.decode_fixed_sized(_HASH32)),
             _dec_non_zero_word64,
         )
-        pools = decode_map(d, lambda d: dec_key_hash(d, ix), lambda d: dec_stake_pool_state(d, ix))
+        pools = decode_map_by_key(
+            d, lambda d: dec_key_hash(d, ix), lambda d, k: dec_stake_pool_state(d, ix, k)
+        )
         future = decode_map(d, lambda d: dec_key_hash(d, ix), dec_stake_pool_params)
         retiring = decode_map(d, lambda d: dec_key_hash(d, ix), lambda d: d.decode_word64())
         return PState(vrfs, pools, future, retiring)

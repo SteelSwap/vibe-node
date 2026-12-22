@@ -33,6 +33,7 @@ from vibe.cardano.ledger.core.state_codec import (
     dec_committee_state,
     dec_compact_coin,
     dec_credential,
+    dec_credential_key,
     enc_anchor,
     enc_committee_state,
     enc_compact_coin,
@@ -75,15 +76,29 @@ class VState:
         object.__setattr__(self, "vs_dreps", as_state_map(self.vs_dreps, cred_ord))
 
 
-def dec_drep_state(d: VersionedDecoder, ix: Interns | None = None) -> DRepState:
-    """``DecShareCBOR DRepState``: ``RecD DRepState`` of 4 fields (DRep.hs:183-191)."""
+def dec_drep_state(
+    d: VersionedDecoder, ix: Interns | None = None, owner: bytes | None = None
+) -> DRepState:
+    """``DecShareCBOR DRepState``: ``RecD DRepState`` of 4 fields (DRep.hs:183-191).
+
+    With a store in ``ix`` and the DRep's key bytes (``owner``), the delegators stream
+    into the store's ``drep_delegators`` rows of that DRep.
+    """
+
+    def delegs(d: VersionedDecoder) -> Set[Credential]:
+        if ix is None or ix.store is None or owner is None:
+            return decode_set(d, lambda d: dec_credential(d, ix), key=cred_ord)
+        from vibe.cardano.ledger.state_store.load import dec_set_into_store
+        from vibe.cardano.ledger.state_store.rows import DREP_DELEGATORS
+
+        return dec_set_into_store(d, ix.store, DREP_DELEGATORS, owner)
 
     def body(d: VersionedDecoder) -> DRepState:
         return DRepState(
             d.decode_word64(),
             decode_strict_maybe(d, dec_anchor),
             dec_compact_coin(d),
-            decode_set(d, lambda d: dec_credential(d, ix), key=cred_ord),
+            delegs(d),
         )
 
     return decode_record_named(d, "DRepState", lambda _s: 4, body)
@@ -102,6 +117,14 @@ def dec_vstate(d: VersionedDecoder, ix: Interns) -> VState:
     """``DecShareCBOR VState`` (VState.hs:91-96)."""
 
     def body(d: VersionedDecoder) -> VState:
+        if ix.store is not None:
+            from vibe.cardano.ledger.state_store.load import dec_map_into_store
+            from vibe.cardano.ledger.state_store.rows import DREPS
+
+            m = dec_map_into_store(
+                d, ix.store, DREPS, dec_credential_key, lambda d, k: dec_drep_state(d, ix, k)
+            )
+            return VState(m, dec_committee_state(d, ix), d.decode_word64())
         dreps = decode_map(
             d, lambda d: dec_credential(d, ix), lambda d: dec_drep_state(d, ix), key=cred_ord
         )

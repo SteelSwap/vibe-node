@@ -210,22 +210,12 @@ version) and one `apply_delta`, so batches go through one delta
 O(log n): fine for tests and goldens, too slow for per-transaction rule updates, so
 cheap versions are part of what the store has to provide.
 
-The interface was checked against a throwaway `sqlite3`-backed `StateMap` (kept outside
-the repository and deleted; an interface test, not a store choice): with every
-`StateMap` the decoders build replaced by it, the ledger, ledger-property and unit
-suites, every consensus golden included, pass unchanged. Two things a real store will
-want that the interface leaves to it: the decoders still build each map as a `dict`
-before handing it over (a store would take a stream of entries), and `copy` must be
-cheap. The stake distribution
-computed at the epoch boundary (`ActiveStake`, the mark/set/go `SnapShot`s, `PoolDistr`)
-is not a `StateMap`: it stays an ordinary in-memory value. The small maps (pools, VRF key
-hashes, retirements, genesis delegations, committee) are plain mappings.
-
-Which disk store backs the `StateMap`s (VNODE-18) is Elder's decision, pending a
-benchmark; nothing here chooses one. `immutables` (the C HAMT the first version of this
-module used) is gone: the in-memory default does not share structure between versions,
-so keeping k = 2160 versions is the job of the UTxO table (diffs for the last k states,
-A1) and of the chosen store.
+The stake distribution computed at the epoch boundary (`ActiveStake`, the mark/set/go
+`SnapShot`s, `PoolDistr`) is not a `StateMap`: it stays an ordinary in-memory value. The
+small maps (pools, VRF key hashes, retirements, genesis delegations, committee) are
+plain mappings. Decision A3 chose the store behind the `StateMap`s: stdlib `sqlite3`
+(see "The account-map store" below). `immutables` (the C HAMT the first version of this
+module used) is gone.
 
 **Memory.** `tests/benchmark/test_bench_ledger_state_rss.py`, run directly, builds each
 component of a synthetic mainnet-scale Conway state in a fresh process through the
@@ -253,8 +243,142 @@ For reference, the same 2 M entries in the test-only `InMemoryUTxOTables` (a `di
 dropping `immutables` neither saves nor costs resident memory. The `StateMap`s
 (accounts, instant stake, DReps: about 490 MiB here) and the shared credential objects
 (about 145 MiB) are what the A3 store can take out of RAM. The pools' delegator sets
-(95 MiB) live inside the pool map, which A3 counts as small; whether they move too is
-an open question for the store decision.
+(95 MiB) live inside the pool map; Elder's decision moved them into the store too.
+
+### The account-map store (VNODE-18, m7.4.4b)
+
+Elder's decision (2026-12-22, after the A8 benchmark): the large account maps live in
+stdlib `sqlite3`, behind the `StateMap`/`StateSet` interfaces, with the last k versions
+as in-memory diffs. Package: `vibe.cardano.ledger.state_store`.
+
+| Haskell field | Store table | Key (byte order = Haskell `Ord`) | Columns |
+|---|---|---|---|
+| `caStates` (Conway accounts, with each account's pool and DRep delegation) | `conway_accounts` | credential | balance, deposit, pool, drep |
+| `saStates` / `saPtrs` (Shelley to Babbage) | `shelley_accounts` / `ptrs` | credential / pointer | ptr, balance, deposit, pool / credential |
+| `cisCredentialStake` (`sisCredentialStake`) / `sisPtrStake` | `instant_stake` / `ptr_stake` | credential / pointer | coin |
+| `vsDReps` | `dreps` | credential | expiry, anchor, deposit |
+| each DRep's `drepDelegs` | `drep_delegators` | (DRep, credential) | |
+| each pool's `spsDelegators` | `pool_delegators` | (pool id, credential) | |
+
+The pools themselves (about 3,000) and the protocol parameters stay plain in-memory
+records (A8: `immutables` was not justified). Nothing else changes for the ledger: the
+records keep their Haskell field names and shapes, a `StakePoolState` or `DRepState`
+holds a `StateSet` where it held a `frozenset`, and every encoder is unchanged.
+
+```mermaid
+flowchart LR
+    subgraph RAM["In memory"]
+        NES["NewEpochState records<br/>(Haskell shape)"]
+        V1["version n-k ... n<br/>Node = own diff"]
+        H["hist: key → writes<br/>(depth, serial, value)"]
+    end
+    subgraph Disk["ledger-state-maps.sqlite (WAL, synchronous=FULL)"]
+        A["anchor = last flushed version<br/>+ label (LedgerDB point)"]
+    end
+    NES -- "StateMap / StateSet views" --> V1
+    V1 --> H
+    V1 -- "read miss" --> A
+    V1 -- "flush (one transaction):<br/>cumulative diff up to the immutable tip" --> A
+```
+
+**Versions (LedgerDB V1's `DbChangelog`, one level down).** SQLite holds one version,
+the anchor. Every newer version is a `Node` holding only its own diff; `copy()` (maps)
+and `with_delta()` (sets) open the next one, which is how `addAccountState`-style pure
+updates map onto the store. A read takes the newest write of the key on the version's
+ancestry, else the anchor, which is V1's `applyDiffForKeys values keys (cumulativeDiff
+diffs)`. Each lineage keeps a per-key list of in-memory writes plus a `Branch` (the
+serials of one line of versions, by depth), so "is this write on my ancestry" is one
+index lookup. A key not written since the anchor, which is nearly every key, costs one
+dict miss and one SQLite point read. A rollback drops versions and their diffs. `flush`
+writes the cumulative diff from the anchor up to a chosen version in **one**
+transaction, together with a label, and makes that version the anchor. Older versions,
+and forks that branch off below it, then raise `StaleVersionError` (V1's
+`RewindReadFwdError`). The LedgerDB (S6) picks the version to flush: the immutable tip,
+k blocks back. V1 batched this every 100 blocks. V1 was removed from the pinned tree
+after ouroboros-consensus 3.0.1.0, so it is cited at `ouroboros-consensus@48e3c4c0d4^`:
+`V1/DbChangelog.hs:265-288, 529-549, 610-620, 652-690`, `V1/DiffSeq.hs:165-218, 314-318`,
+`V1/BackingStore/API.hs:95-115`, `V1/Args.hs:26-30`.
+
+```mermaid
+sequenceDiagram
+    participant R as Ledger rules
+    participant M as SqliteStateMap (version n)
+    participant C as Lineage (diffs)
+    participant S as StateStore (SQLite)
+    R->>M: copy() then apply_delta({cred: state | None})
+    M->>C: child(n) and lookup_many(keys)
+    C-->>M: in-memory hits / MISSING
+    M->>S: existing_keys(missing) (one IN query)
+    M->>C: write(n+1, key, value)
+    Note over R,S: k blocks later the version is immutable
+    R->>S: flush_ledger_state(store, nes, label)
+    S->>S: BEGIN IMMEDIATE, apply cumulative diff, set label, COMMIT (fsync)
+    S->>C: advance_anchor(version), drop the flushed history
+```
+
+**Haskell order in the bytes.** Keys are stored as bytes whose `memcmp` order is
+Haskell's `Ord`, so `ORDER BY key` is `Map.toAscList` and the encoders stream a table
+straight into `encodeMap`/`encodeSet`. For a credential that is its `MemPack` form: tag
+0 for `ScriptHashObj`, 1 for `KeyHashObj`, then the hash. That matches the derived
+`Ord` (Credential.hs:98-118); hashes are `PackedBytes28` of big-endian words, so they
+compare as bytes (PackedBytes/Internal.hs:91-98, 122-127). The CBOR tags run the other
+way (`[0, keyhash]`), so CBOR bytes would **not** sort correctly. This is the same trap
+as #191's `TxIn` index finding. A pointer is slot, tx index and cert index, big-endian.
+`test_key_bytes_sort_in_haskell_ord` checks both against the `Ord` sort keys.
+
+**Loading.** Decoding a `NewEpochState` with a store (`decode_new_epoch_state(data, era,
+store)`) streams the large maps and sets into it, with no full map in memory. It runs in
+one transaction that first empties the store, and commits only if the whole input
+decodes, trailing bytes included. `decode_map_into`/`decode_set_into` (binary/decoder.py)
+are `decodeMapByKey`/`decodeSet` with the same version gates, duplicate rules and
+failure messages; their sink is the store.
+
+**The epoch boundary.** `ConwayInstantStake.resolve_instant_stake` over store-backed
+maps is one SQL join over the anchor rows. Credentials changed in memory since the
+anchor are recomputed from their current values and merged in `Ord`. The resulting
+`ActiveStake` (and everything computed from it) stays in RAM, as decided.
+
+**Crash safety (criterion 8).** WAL journal and `synchronous=FULL`. A flush is one
+transaction: after a crash the store is exactly the previous flushed version with its
+label. Once `flush` returns, the flush is durable. Flushes are batched, so the fsync
+per commit is negligible. With `NORMAL`, power loss could undo a committed flush, and
+the store would then disagree with a LedgerDB snapshot written after it.
+`test_crash_mid_flush_leaves_the_previous_version` kills a writer between the rows and
+the `COMMIT`; `test_kill_during_flushes_leaves_a_flushed_version` kills a flushing
+writer at an arbitrary moment. Both check that `PRAGMA integrity_check` passes and that
+the reopened store's bytes equal the labelled version's. Left to S6 (6.x): writing the
+LedgerDB snapshot as the flushed state plus this store (V1's `bsCopy`). On restart S6
+must open the store, compare its `label` with the snapshot's point, and either reattach
+the anchor views or rebuild the store from the snapshot's `state` file by decoding it
+with the store. It must also replay the blocks after the anchor.
+
+**Threads.** SQLite access, version bookkeeping and flushes are serialised by the
+store's lock. Scans run on their own read connection inside a read transaction, so a
+flush that commits during a scan does not change what the scan yields.
+
+**Numbers at mainnet scale** (`tests/benchmark/test_bench_state_store.py`, run
+directly: 1.3 M accounts, 1.2 M instant-stake entries, 3,000 pools with 1.235 M
+delegators, 1,000 DReps with 754 k delegators; each phase in a fresh process; footprint
+growth = macOS `phys_footprint`):
+
+| Measure | In memory (`dict`/`frozenset`) | SQLite store |
+|---|---|---|
+| Snapshot load: peak footprint growth | 1,132.0 MiB | 26.0 MiB |
+| Snapshot load: footprint after | 1,048.3 MiB | 26.0 MiB |
+| Snapshot load: time | 18.9 s | 21.1 s |
+| Idle (state opened, before the epoch scan) | 1,266.2 MiB | 20.0 MiB |
+| Epoch scan (`resolve_instant_stake`, 1.235 M entries): time | 2.32 s | 3.06 s (+0.74 s) |
+| Epoch scan: peak footprint (incl. the in-RAM `ActiveStake` result) | 1,487.2 MiB | 463.8 MiB |
+| Per block (10 account + 100 instant-stake writes, reads included) | | 0.41 ms |
+| Flush of 100 blocks (about 11 k rows, one fsynced transaction) | | 165 ms (1.65 ms per block) |
+| Diffs of k = 2,160 blocks resident | | 114.6 MiB |
+| Disk (database + WAL) | | 317.8 MiB |
+
+After the scan the `ActiveStake` is freed, but the store run's footprint stays at
+322.8 MiB. `tracemalloc` shows no live Python objects: the allocator keeps the freed
+memory, and the next scan reuses it. The in-memory run does not show this, because its
+scan shares the credential objects the state already holds. The A8 benchmark's
+store-only numbers (PR #198) are of the same order.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

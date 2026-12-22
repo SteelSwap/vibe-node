@@ -336,10 +336,21 @@ def _enc_epoch_state(e: Enc, s: EpochState, era: EraCodec, tables: UTxOTables | 
     enc_non_myopic(e, s.es_non_myopic)
 
 
-def dec_new_epoch_state(d: D, era: EraCodec) -> NewEpochState:
-    """``DecCBOR NewEpochState``: ``RecD NewEpochState`` of 7 fields (Types.hs:407-425)."""
-    ix = Interns()
+def dec_new_epoch_state(d: D, era: EraCodec, store: Any = None) -> NewEpochState:
+    """``DecCBOR NewEpochState``: ``RecD NewEpochState`` of 7 fields (Types.hs:407-425).
 
+    With a ``StateStore`` (decision A3, VNODE-18) the large maps and delegator sets are
+    streamed into it, in one transaction that first empties it; the record holds the
+    store's views. The bytes accepted and rejected are the same either way.
+    """
+    ix = Interns(store)
+    if store is not None:
+        with store.loading(fresh=True):
+            return _dec_new_epoch_state(d, era, ix)
+    return _dec_new_epoch_state(d, era, ix)
+
+
+def _dec_new_epoch_state(d: D, era: EraCodec, ix: Interns) -> NewEpochState:
     def body(d: D) -> NewEpochState:
         epoch = d.decode_word64()
         bprev = dec_blocks_made(d)
@@ -382,9 +393,22 @@ def enc_new_epoch_state(
         enc_undecoded(e, nes.stashed_avvm_addresses)  # type: ignore[arg-type]
 
 
-def decode_new_epoch_state(data: bytes, era: EraCodec = CONWAY) -> NewEpochState:
-    """``decodeFull`` of a ``NewEpochState`` at the era's lowest protocol version."""
-    return decode_full(era.version, "NewEpochState", lambda d: dec_new_epoch_state(d, era), data)
+def decode_new_epoch_state(
+    data: bytes, era: EraCodec = CONWAY, store: Any = None
+) -> NewEpochState:
+    """``decodeFull`` of a ``NewEpochState`` at the era's lowest protocol version.
+
+    ``store``: load the large maps into this ``StateStore`` (see ``dec_new_epoch_state``);
+    the load commits only if the whole input decodes (trailing bytes included).
+    """
+    if store is None:
+        return decode_full(
+            era.version, "NewEpochState", lambda d: dec_new_epoch_state(d, era), data
+        )
+    with store.loading(fresh=True):
+        return decode_full(
+            era.version, "NewEpochState", lambda d: dec_new_epoch_state(d, era, store), data
+        )
 
 
 def encode_new_epoch_state(

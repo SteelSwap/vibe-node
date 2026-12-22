@@ -5,9 +5,10 @@ inside ``NewEpochState``. Four of them grow with the number of stake credentials
 (mainnet: about 1.3 million): the accounts (``ConwayAccounts``/``ShelleyAccounts``),
 the instant stake (``ConwayInstantStake``/``ShelleyInstantStake``), the DReps
 (``VState``'s ``vsDReps``, with each DRep's delegator set) and, before Conway, the
-pointer map. Elder's decision A3 (VNODE-18) puts these behind a disk-backed store;
-the store itself is not chosen yet. This module fixes the interface the store will
-implement, so it can be dropped in without changing the record classes or their CBOR:
+pointer map. Elder's decision A3 (VNODE-18) puts these in a disk-backed store
+(``vibe.cardano.ledger.state_store``, stdlib ``sqlite3``). This module is the interface
+the store implements, so it is dropped in without changing the record classes or their
+CBOR:
 
 * every ``collections.abc.MutableMapping`` operation (point reads and writes);
 * ``ordered_items``: a scan in ascending Haskell ``Ord`` of the keys, which is what
@@ -17,9 +18,16 @@ implement, so it can be dropped in without changing the record classes or their 
 * ``copy``: an independent version, for the pure Haskell-style updates
   (``addAccountState`` and friends return a new map and leave the old one alone).
 
-``InMemoryStateMap`` is the only implementation: a ``dict`` that knows its key order.
-It does not share structure between versions (``copy`` is O(n)), so it is for tests,
-goldens and a single live state; keeping k = 2160 versions is the disk store's job.
+``InMemoryStateMap`` is the in-memory implementation: a ``dict`` that knows its key
+order. It does not share structure between versions (``copy`` is O(n)), so it is for
+tests, goldens and a single live state. ``vibe.cardano.ledger.state_store`` is the
+disk-backed one (VNODE-18): stdlib ``sqlite3`` under in-memory diffs for the last k
+versions.
+
+Two delegator sets grow with the credentials too: each pool's ``spsDelegators``
+(``StakePoolState``) and each DRep's ``drepDelegs`` (``DRepState``). Their records keep
+the ``Set`` field Haskell has; the store puts a ``StateSet`` there, a ``Set`` that adds
+the scan in ``Ord`` and a pure ``with_delta``. ``set_with_delta`` updates either kind.
 The stake distribution computed at the epoch boundary (``ActiveStake``,
 ``SnapShot``, ``PoolDistr``) is not a ``StateMap``: it stays a plain in-memory value.
 
@@ -34,12 +42,12 @@ and ``sisCredentialStake``/``sisPtrStake`` (vendor/cardano-ledger/eras/shelley/i
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping, Set
 from typing import Any
 
 __haskell_api__ = "Data.Map.Strict"
 
-__all__ = ["InMemoryStateMap", "StateMap", "as_state_map"]
+__all__ = ["InMemoryStateMap", "StateMap", "StateSet", "as_state_map", "set_with_delta"]
 
 
 class StateMap[K, V](MutableMapping[K, V]):
@@ -118,3 +126,50 @@ def as_state_map[K, V](
     if isinstance(m, StateMap):
         return m
     return InMemoryStateMap(key_order, m)
+
+
+class StateSet[A](Set[A]):
+    """A large ledger-state set (a delegator set): ``Set`` plus the bulk operations a store needs.
+
+    Immutable, as Haskell's ``Data.Set.Set``: ``with_delta`` returns the next version.
+    Set algebra (``|``, ``&``, ``-``) gives a plain ``frozenset``.
+    """
+
+    __slots__ = ()
+
+    @property
+    @abstractmethod
+    def key_order(self) -> Callable[[A], Any]:
+        """The sort key giving Haskell's ``Ord`` on elements."""
+
+    @abstractmethod
+    def ordered(self) -> Iterator[A]:
+        """Every element in ascending ``key_order`` (``Set.toAscList``)."""
+
+    @abstractmethod
+    def with_delta(self, delta: Mapping[A, bool]) -> StateSet[A]:
+        """A new set with ``delta`` applied: ``True`` inserts, ``False`` deletes (``Set.insert``/``delete``)."""
+
+    @classmethod
+    def _from_iterable(cls, it: Iterable[A]) -> frozenset[A]:  # type: ignore[override]
+        return frozenset(it)
+
+    def __hash__(self) -> int:
+        return self._hash()
+
+
+def set_with_delta[A](s: Set[A], delta: Mapping[A, bool]) -> Set[A]:
+    """``s`` with ``delta`` applied (``True`` inserts, ``False`` deletes); ``s`` is unchanged.
+
+    A ``StateSet`` stays in its store (``with_delta``); any other ``Set`` becomes a
+    ``frozenset``, which is what the decoders build in memory.
+    """
+    if isinstance(s, StateSet):
+        return s.with_delta(delta)
+    out = set(s)
+    for x, present in delta.items():
+        if present:
+            out.add(x)
+        else:
+            out.discard(x)
+    return frozenset(out)
