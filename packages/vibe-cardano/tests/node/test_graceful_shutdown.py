@@ -140,14 +140,14 @@ async def test_chaindb_not_corrupted_after_shutdown(tmp_path: Path) -> None:
     from vibe.cardano.storage.chaindb import ChainDB
     from vibe.cardano.storage.immutable import ImmutableDB
     from vibe.cardano.storage.ledger import LedgerDB
-    from vibe.cardano.storage.volatile import VolatileDB
+    from vibe.cardano.testing.chain_blocks import add, open_volatile_db, synth_chain
 
     # Create real storage instances in tmp_path
     immutable_db = ImmutableDB(
         base_dir=tmp_path / "immutable",
         epoch_size=432_000,
     )
-    volatile_db = VolatileDB(db_dir=tmp_path / "volatile")
+    volatile_db = open_volatile_db(tmp_path / "volatile")
     ledger_db = LedgerDB(k=2160, snapshot_dir=tmp_path / "ledger-snapshots")
 
     chain_db = ChainDB(
@@ -159,19 +159,9 @@ async def test_chaindb_not_corrupted_after_shutdown(tmp_path: Path) -> None:
     chain_db.start_chain_sel_runner()
 
     # Add a few blocks
-    genesis_hash = b"\x00" * 32
-    prev_hash = genesis_hash
-
-    for i in range(1, 6):
-        block_hash = bytes([i]) * 32
-        chain_db.add_block(
-            slot=i * 10,
-            block_hash=block_hash,
-            predecessor_hash=prev_hash,
-            block_number=i,
-            cbor_bytes=b"\xa0" * 64,  # minimal CBOR
-        )
-        prev_hash = block_hash
+    blocks = synth_chain(5, start_slot=10, slot_step=10)
+    for b in blocks:
+        add(chain_db, b)
 
     # Verify tip before shutdown
     tip = await chain_db.get_tip()
@@ -190,7 +180,7 @@ async def test_chaindb_not_corrupted_after_shutdown(tmp_path: Path) -> None:
         base_dir=tmp_path / "immutable",
         epoch_size=432_000,
     )
-    volatile_db_2 = VolatileDB(db_dir=tmp_path / "volatile")
+    volatile_db_2 = open_volatile_db(tmp_path / "volatile")
     ledger_db_2 = LedgerDB(k=2160, snapshot_dir=tmp_path / "ledger-snapshots")
 
     chain_db_2 = ChainDB(
@@ -200,13 +190,11 @@ async def test_chaindb_not_corrupted_after_shutdown(tmp_path: Path) -> None:
         k=2160,
     )
 
-    # The volatile DB should still have the blocks (they're in-memory for
-    # the current implementation, so we verify via the reopened volatile_db).
-    # For the current in-memory VolatileDB, data won't persist across
-    # instances. What matters is that close() didn't corrupt the immutable DB.
-    # The tip will be None on a fresh ChainDB since volatile data is in-memory,
-    # but the immutable DB files should be intact.
+    # The VolatileDB wrote every block before add_block returned, so the
+    # reopened ChainDB restores the same tip from disk.
     assert not chain_db_2.is_closed, "Reopened ChainDB should not be closed"
+    assert await chain_db_2.initial_chain_selection() == 5
+    assert await chain_db_2.get_tip() == (50, blocks[-1].hash, 5)
 
     # Verify the immutable DB is still functional (not corrupted)
     # Even if there are no immutable blocks yet (k=2160 >> 5 blocks added),

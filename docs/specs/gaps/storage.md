@@ -529,8 +529,8 @@ Each gap must be matched to Haskell behavior exactly.
 **Era:** all
 **Spec says:** nothing.
 **Haskell does:** when the `clean` marker is missing at start-up, the ChainDB opens with `ValidateAllChunks` (every chunk and index file checked, truncated at the first invalid block) and `ValidateAll` (every VolatileDB block checked).
-**Delta:** the run shell computes the same policies (`run.ChainDbArgs.ensure_validate_all`) and hands them to `_legacy_open_chain_db_and_ledger`, but the pre-port ImmutableDB and VolatileDB the node still runs (`storage/immutable.py`, `storage/volatile.py`) have no open-time validation and only log them. The Haskell-format ImmutableDB (`storage/immutable_db`) validates on open as the policy says (`ImmutableDbArgs.validation_policy`, the same `ValidationPolicy` type), and the node switches to it in M7.2.7; the VolatileDB port (M7.2.5, M7.2.6) reads its policy the same way.
-**Implications:** until the node runs the ports, a `kill -9` during a write can leave a torn chunk or volatile block that the next start does not detect. The marker protocol itself (`protocolMagicId`, `lock`, `clean`, `TraceLastShutdownUnclean`) already matches Haskell.
+**Delta:** the run shell computes the same policies (`run.ChainDbArgs.ensure_validate_all`) and hands them to `_legacy_open_chain_db_and_ledger`, which only logs them. The ImmutableDB the node runs is still the pre-port `storage/immutable.py`, which has no open-time validation; the Haskell-format ImmutableDB (`storage/immutable_db`) validates on open as the policy says (`ImmutableDbArgs.validation_policy`, the same `ValidationPolicy` type), and the node switches to it in M7.2.7. The VolatileDB the node runs is the Haskell-format port (`storage/volatile_db`, opened by `node/run.py` `_open_volatile_db`), always with `NoValidation`: its `ValidateAll` check fails closed until M7.3.8 (entry below), so applying the policy would stop every start after an unclean shutdown.
+**Implications:** a `kill -9` during a chunk write can leave a torn chunk that the next start does not detect. The VolatileDB parses every file on every open under either policy, so a torn or undecodable volatile block is truncated as in Haskell; only the KES-signature and body-hash check of `ValidateAll` is missing. The marker protocol itself (`protocolMagicId`, `lock`, `clean`, `TraceLastShutdownUnclean`) already matches Haskell.
 **Discovered during:** M7.2.8 node checked DB (VNODE-493)
 
 ## Storage — `ExitReason` classifies only the contract storage errors
@@ -542,6 +542,39 @@ Each gap must be matched to Haskell behavior exactly.
 **Delta:** `vibe.cardano.node.exit.to_exit_reason` is the same function over the storage contract classes (`FsError`, `ImmutableDBError`, `VolatileDBError`, `ChainDbFailure`). The pre-port stores raise plain Python exceptions (`OSError`, `ValueError`, `struct.error`), which it classifies as `Other`, as Haskell would classify an unknown exception.
 **Implications:** with the legacy stores, a crash caused by a corrupt file writes `clean`, so the next start skips the full validation that Haskell would run. That validation does not exist for the legacy stores anyway (entry above); the ports raise the contract classes.
 **Discovered during:** M7.2.8 node checked DB (VNODE-493)
+
+## Storage — the ChainDB's VRF tiebreak value is the legacy header decoder's `vrf_output`
+
+**Spec reference:** Ouroboros Praos chain selection (lower VRF output wins a tie); Haskell: `tiebreakerView` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Protocol.hs:32-41`), `pTieBreakVRFValue` (`.../Shelley/Protocol/TPraos.hs:139`, `.../Shelley/Protocol/Praos.hs:142`), `comparePraos` (`vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168`).
+**Era:** Shelley and later
+**Spec says:** of two chains of equal length, the one whose tip has the lower VRF output is preferred.
+**Haskell does:** the tiebreaker view is a function of the header: `PraosTiebreakerView` with the slot, issuer, issue number and `pTieBreakVRFValue`, which is the leader VRF output (`bheaderL`) under TPraos (Shelley to Alonzo) and the single VRF result (`hbVrfRes`) under Praos (Babbage, Conway). `comparePraos` compares the VRF outputs, restricted by slot distance from Conway on (`shelleyVRFTiebreakerFlavor`), and breaks a tie of the same issuer and slot by issue number.
+**Delta:** `ChainDB` reads the VRF output from the block's stored header too (`chaindb.header_vrf_output` over `GetNestedCtxt` and `GetRawHeader`), so a block restored from the VolatileDB after a restart carries the same value as before it. The value is the legacy header decoder's `vrf_output`: Babbage and Conway `vrf_result[0]`, which is Haskell's; Shelley to Alonzo `nonce_vrf[0]`, where Haskell uses the leader VRF. The comparison is the raw output bytes (lower wins, equal keeps the tip), without the issuer and issue-number rule or the Conway slot restriction. A test checks the value against the old stored one on all 1,666 Alonzo and Conway fixture blocks after a reload (`tests/storage/test_chaindb_volatile_cutover.py`).
+**Implications:** on preview and mainnet today (Conway) the value is Haskell's; a tie between Shelley-to-Alonzo blocks, and the issue-number and slot-distance rules, can still pick a different tip. M7.3.5 replaces the value with `PraosTiebreakerView`, and the chain selection module M7.6.6 ports `comparePraos`.
+**Status:** temporary; removed by M7.3.5 and M7.6.6.
+**Discovered during:** M7.2.6 (VNODE-470), VolatileDB cutover
+
+## Storage — a pre-cutover `volatile/` is ignored and the Praos nonce cache is not part of the ChainDB
+
+**Spec reference:** none. Haskell: `mkOpenState` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/VolatileDB/Impl/State.hs:303-343`), `initialChainSelection` (`.../Storage/ChainDB/Impl/ChainSel.hs:130-180`), `chainSelSync` (`.../ChainSel.hs:450-457`), LedgerDB `initialize` and `replayStartingWith` (`.../Storage/LedgerDB/API.hs:532-550`, `:664-678`), `reupdateChainDepState` (`vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:505-516`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** the VolatileDB opens only `blocks-N.dat` files and traces any other name as `InvalidFileNames`; an empty VolatileDB starts the chain at the ImmutableDB tip anchor, which carries the tip's block number. The `ChainDepState` (the nonces) lives in the LedgerDB's ledger states and is rebuilt on start from a snapshot and the stored blocks, so it always matches the selected chain.
+**Delta:** a database written before M7.2.6 has one `<hash>.block` file per volatile block. The node does the same as Haskell with them: they are traced, logged once as a warning, and never read or deleted; the chain starts at the ImmutableDB tip, with the block number from the tip block's header (`node/run.py` `_restore_selected_chain`), and the newer blocks are fetched again. The nonces live in `praos_state.cache.json`, which the ChainDB writes after each adoption, after the block's `put_block` (so never ahead of the blocks on disk, unlike the buffered pre-port store), to a temporary file renamed into place. The cache names no block, so the boot matches its `lab_nonce` (the last applied block's predecessor) against the restored chain (`node/run.py` `_reconcile_praos_cache`): kept at the tip; caught up from the VolatileDB when it matches an earlier block (a kill between the write and the cache write); otherwise renamed to `.stale` so the Mithril bootstrap rebuilds the nonce from the ImmutableDB, or kept with an error when no Mithril snapshot is configured.
+**Implications:** on a pre-cutover database the cache describes the old tip, ahead of the ImmutableDB tip, and is set aside. A predecessor names a block only up to its siblings: a cache written at a sibling of a block on the restored chain (a fork that the restart, which breaks equal-length ties by slot and hash, selects differently) is taken for that block. A node with no Mithril snapshot has nothing to rebuild a mismatched cache from. All of this goes away when LedgerDB V2 (M7.6.x) keeps the nonces with the ledger states and the cache is removed.
+**Status:** temporary; removed by the LedgerDB V2 port (M7.6.x).
+**Discovered during:** M7.2.6 (VNODE-470), VolatileDB cutover
+
+## Storage — the pre-M7.6 ChainDB copies to the ImmutableDB inline and stores no Byron block
+
+**Spec reference:** none. Haskell: `copyToImmutableDB` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs:171-205`), `garbageCollectBlocks` (`.../Background.hs:453-460`), `cdbsGcDelay` (`.../ChainDB/Impl/Args.hs:76`, 60 s at `:130`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** a background thread copies the oldest blocks of the selected chain (`cdbChain`) to the ImmutableDB, then schedules the VolatileDB garbage collection `gcDelay` (60 s) later. The HFC disk codec stores Byron blocks too.
+**Delta:** since M7.2.6 `chaindb.py` copies the selected chain's oldest blocks too, where it used to take any VolatileDB block with the next block number from whichever fork (part of finding CDB-04); the copy and the garbage collection still run inline after each block's chain selection, the collection at once, with no `gcDelay`. `ChainDB` decodes each block with the Shelley-based disk adapter (`cardano_disk.decode_cardano_disk_block`), which raises `NotImplementedError` for Byron, so a Byron block cannot be added; the block-fetch path rejects Byron headers before that (`serialization/block.py` `decode_block_header_from_array`).
+**Implications:** with no `gcDelay`, a block copied and collected at once is no longer in the VolatileDB for a reader that started before the copy (Haskell keeps it for 60 s). Syncing through the Byron era needs the Byron disk codec (M7.2.13 / M7.1.7). The background copy and the delay come with the ChainDB port (M7.6.7, which owns the rest of CDB-04).
+**Status:** temporary; removed by M7.6.7 and the Byron codec.
+**Discovered during:** M7.2.6 (VNODE-470), VolatileDB cutover
 
 ## Deliberate deviations (vibe-node vs Haskell)
 
@@ -753,7 +786,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Delta:** `verify_block_integrity` belongs to consensus module M7.3.8 and is still a stub. `cardano_codec.cardano_check_integrity` raises `NotImplementedError` instead of accepting blocks it cannot check, so opening with `ValidateAll` or reading `GET_VERIFIED_BLOCK` stops with that error. The parser's `ValidateAll` path itself is ported and tested with a test integrity predicate.
 
-**Implications:** the VolatileDB is not yet wired into the node (that is M7.2.6), so nothing runs `ValidateAll` on it today. Failing closed means a missing check can never silently keep a corrupt block.
+**Implications:** the node opens its VolatileDB with `NoValidation` and logs the `ValidateAll` policy after an unclean shutdown instead of applying it (`node/run.py` `_open_volatile_db`), so the check is skipped where Haskell runs it; torn and undecodable blocks are still truncated on every open. Failing closed means a missing check can never silently keep a corrupt block.
 
 **Status:** temporary; removed by M7.3.8.
 
