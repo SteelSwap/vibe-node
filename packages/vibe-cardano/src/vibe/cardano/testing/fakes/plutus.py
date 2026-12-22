@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from vibe.cardano.ledger.core.plutus.cost_models import CostModel, ExUnits
+from vibe.cardano.ledger.core.plutus.cost_models import CostModel
 from vibe.cardano.ledger.core.plutus.evaluate import (
     CollectError,
     CollectErrors,
@@ -30,6 +30,7 @@ from vibe.cardano.ledger.core.plutus.evaluate import (
     script_pass,
     script_results_concat,
 )
+from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
 from vibe.cardano.ledger.core.plutus.language import (
     Language,
     LegacyPlutusArgs2,

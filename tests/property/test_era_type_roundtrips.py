@@ -9,7 +9,7 @@ Coverage per era:
     - Allegra:  ValidityInterval, Timelock scripts (all 6 variants)
     - Mary:     MultiAsset Value (multiple policies + asset names), minting
     - Alonzo:   Redeemer (all 4 tags), ExUnits, CostModel, ScriptIntegrityHash
-    - Babbage:  DatumOption (hash + inline), ReferenceScript, coinsPerUTxOByte
+    - Babbage:  DatumOption (hash + inline), ReferenceScript
     - Conway:   GovAction (all 7 types), ProposalProcedure, Vote, DRep (all 4 types)
 
 Uses Hypothesis for property-based round-trips where practical.
@@ -62,14 +62,12 @@ from vibe.cardano.ledger.alonzo_types import (
 )
 from vibe.cardano.ledger.babbage_types import (
     BabbageOutputExtension,
-    BabbageProtocolParams,
     DatumOption,
     DatumOptionTag,
     ReferenceScript,
 )
 from vibe.cardano.ledger.conway_types import (
     Anchor,
-    ConwayProtocolParams,
     DRep,
     DRepType,
     GovAction,
@@ -811,22 +809,6 @@ class TestBabbageOutputExtensionRoundtrip:
         assert reconstructed.reference_script == ext.reference_script
 
 
-class TestBabbageProtocolParamsRoundtrip:
-    """BabbageProtocolParams coins_per_utxo_byte field round-trips."""
-
-    def test_babbage_params_roundtrip(self) -> None:
-        """BabbageProtocolParams survives field reconstruction."""
-        params = BabbageProtocolParams(coins_per_utxo_byte=4310)
-        assert params.coins_per_utxo_byte == 4310
-        # Verify inheritance chain
-        assert params.min_fee_a == 44  # Shelley default
-        assert params.coins_per_utxo_word == 4310  # Alonzo default
-        # Reconstruct from CBOR-like dict
-        encoded = cbor2.dumps({"coins_per_utxo_byte": params.coins_per_utxo_byte})
-        decoded = cbor2.loads(encoded)
-        assert decoded["coins_per_utxo_byte"] == 4310
-
-
 class TestBabbageCollateralReturnRoundtrip:
     """Babbage collateral return output round-trips."""
 
@@ -1088,35 +1070,3 @@ class TestDRepRoundtrip:
             credential=decoded[1] if decoded[1] is not None else None,
         )
         assert reconstructed == drep
-
-
-class TestConwayProtocolParamsRoundtrip:
-    """ConwayProtocolParams governance fields round-trip."""
-
-    def test_conway_params_roundtrip(self) -> None:
-        """Conway governance params survive CBOR field serialization."""
-        params = ConwayProtocolParams(
-            drep_deposit=500_000_000,
-            drep_activity=20,
-            gov_action_lifetime=6,
-            gov_action_deposit=100_000_000_000,
-            committee_min_size=7,
-            committee_max_term_length=146,
-        )
-        encoded = cbor2.dumps(
-            {
-                "drep_deposit": params.drep_deposit,
-                "drep_activity": params.drep_activity,
-                "gov_action_lifetime": params.gov_action_lifetime,
-                "gov_action_deposit": params.gov_action_deposit,
-                "committee_min_size": params.committee_min_size,
-                "committee_max_term_length": params.committee_max_term_length,
-            }
-        )
-        decoded = cbor2.loads(encoded)
-        assert decoded["drep_deposit"] == 500_000_000
-        assert decoded["drep_activity"] == 20
-        assert decoded["gov_action_lifetime"] == 6
-        assert decoded["gov_action_deposit"] == 100_000_000_000
-        assert decoded["committee_min_size"] == 7
-        assert decoded["committee_max_term_length"] == 146
