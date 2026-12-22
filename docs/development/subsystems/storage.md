@@ -42,22 +42,21 @@ Rules the contracts follow (gaps recorded in [Storage gaps](../../specs/gaps/sto
 
 - Names are the Haskell names in snake case with the record prefix dropped (`tipSlotNo` → `slot_no`, `iteratorNext` → `next`).
 - `Either e a` results are returned as `a | e`; expected misses (`MissingBlock`, `SeekBlockError`) are values, API misuse and unexpected failures are raised, as in Haskell.
-- Points, chain hashes, anchors, `WithOrigin` and `MaxSlotNo` are the network contract's types (`vibe.cardano.network.block`, `anchored_fragment`); `RealPoint` is the network `Point` (a slot and a hash, never genesis).
+- Points, chain hashes, anchors, `WithOrigin` and `MaxSlotNo` are the network contract's types (`vibe.cardano.network.block`, `anchored_fragment`); `RealPoint` (a slot and a hash, never genesis) is `vibe.cardano.consensus.block.real_point.RealPoint`, a type of its own, converted to and from the network `Point` with `real_point_to_point` and `point_to_with_origin_real_point`.
 - `STM` getters are synchronous snapshot methods; `getIsMember`-style accessors return a function over the snapshot.
 
 The pre-M7 implementations (`chaindb`, `immutable`, `volatile`, `ledger`) stay in place until their replacement modules land. `vibe.cardano.storage` and `vibe.cardano.node` no longer re-export anything: import from the submodule.
 
 ## Library Recommendations
 
-See the full **[Data Architecture Evaluation](../data-architecture.md)** for benchmarks and rationale.
+See **[Data Architecture](../data-architecture.md)** for the design and its rationale (technology decisions A1 to A7, 2026-12-22).
 
 | Component | Engine | Python Package |
 |-----------|--------|---------------|
-| UTxO set (LedgerDB) | Arrow table + Python dict | `pyarrow` |
-| Volatile blocks (VolatileDB) | Arrow table + Python dict | `pyarrow` |
-| Immutable blocks (ImmutableDB) | Chunked flat files | stdlib `io` / `mmap` |
-| Ledger snapshots | Arrow IPC files (LZ4) | `pyarrow` |
-| Analytics (optional) | DuckDB zero-copy over Arrow | `duckdb`, `pyarrow` |
+| UTxO tables (LedgerDB) | Memory-mapped Arrow file sorted by TxIn (full `TxOut` bytes), compact NumPy index, small diff dicts for the last *k* states | `pyarrow`; `numpy` for the index (VNODE-19, not yet a dependency) |
+| Volatile blocks (VolatileDB) | Haskell's `blocks-N.dat` files; no block bytes in RAM | stdlib `io` |
+| Immutable blocks (ImmutableDB) | Haskell's chunk, primary and secondary files; Mithril database opened in place; index read through `mmap` | stdlib `io` / `mmap` |
+| Ledger snapshots | Haskell's state format, with the UTxO tables as the Arrow file | `pyarrow` |
 
 ## Test Strategy
 

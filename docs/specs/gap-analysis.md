@@ -145,7 +145,7 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 | Chain fragment (last k blocks in memory) | ADDRESSED |
 | Follower state machine (fork switch rollback) | ADDRESSED |
 | Nonce checkpoints (per-block snapshots) | ADDRESSED |
-| STM consistency (atomic tip+nonce+stake reads) | ADDRESSED |
+| STM consistency (atomic tip+nonce+stake reads) | **NOT ADDRESSED** (corrected 2026-12-21: `vibe.core.stm` allows torn reads; see [the runtime entry](#runtime-the-home-made-stm-vibecorestm-is-not-ghc-stm-and-is-being-replaced)) |
 
 ## Entries Found During the M7 Rework
 
@@ -158,6 +158,280 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Delta:** On Babbage and Conway chains Haskell rejects indefinite-length header and header-body lists that the CDDL allows; on Dijkstra it accepts them. Headers with 9 or 11 body fields, or 3 header elements, are rejected in every version.
 **Implications:** vibe-node's header decoder must reject indefinite-length header lists at decoder versions below 12 and accept them from 12, and must pick the version from the era tag (`eraProtVerLow`), not from the protocol version in the header.
 **Discovered during:** M7.0.8 (ledger oracle), verified with the oracle against the Conway example header at decoder versions 9 to 12 (`tests/conformance/test_ledger_oracle_decode.py::test_praos_header_list_length`).
+
+## Deliberate deviations found in the 2026-12-21 review
+
+On 2026-12-21 we listed every place where vibe-node is built differently from the Haskell node *on purpose*: either Elder Millenial decided it, or it was kept without being written down. Elder's [technology decisions of 2026-12-22](../development/rework-plan.md#technology-decisions-2026-12-22) then changed some of them. Each deviation is recorded once, in the per-system gap document where one exists and here otherwise. Repeated items from the review are merged.
+
+Status values:
+
+- **Kept by decision:** an approved deviation; the entry is its documentation.
+- **Kept, documented here:** it was kept without a record; this entry is the record, and there is no explicit decision yet.
+- **Being replaced:** a 2026-12-22 decision changes it; the entry says to what.
+
+| System | Entries |
+|---|---|
+| Storage | [LedgerDB UTxO tables on a memory-mapped Arrow file](gaps/storage.md#storage-ledgerdb-utxo-tables-on-a-memory-mapped-arrow-file-instead-of-v2inmemorys-in-ram-datamap); [snapshot publication instead of STM](gaps/storage.md#storage-chaindb-and-ledgerdb-publish-state-through-one-immutable-snapshot-swap-not-stm); [database tools not ported](gaps/storage.md#storage-haskells-database-tools-are-not-ported); [snapshot encoding v2 refused](gaps/storage.md#storage-ledger-snapshot-encoding-v2-cardano-node-113-is-refused); [API shape of the storage contracts](gaps/storage.md#storage-api-shape-of-the-python-storage-contracts) |
+| Serialization | [CBOR from Python libraries, not cborg](gaps/serialization.md#serialization-cbor-comes-from-python-libraries-elders-cbor2-fork-plus-a-ledger-binary-layer-not-cborg); [iterative where Haskell recurses](gaps/serialization.md#serialization-iterative-decoders-and-evaluators-where-haskell-recurses); [message framing scanner](gaps/serialization.md#serialization-network-messages-are-framed-by-a-separate-item-boundary-scanner); [`MemoBytes` without a stored hash](gaps/serialization.md#serialization-memobytes-stores-no-hash-and-safehash-has-no-phantom-index); [eager `with_slice`](gaps/serialization.md#serialization-annotator-decoding-is-replaced-by-an-eager-with_slice-over-a-fully-buffered-input); [`Term`-keyed map order](gaps/serialization.md#serialization-maps-keyed-by-a-cbor-term-keep-wire-order-not-ord-term-order) |
+| Ledger | [ledger state containers](gaps/ledger.md#ledger-ledger-state-maps-are-python-containers-and-disk-backed-maps-not-persistent-datamaps-with-structural-sharing); [STS framework](gaps/ledger.md#ledger-the-sts-framework-is-python-callables-over-a-rule-handle-not-a-free-monad); [integer and rational arithmetic](gaps/ledger.md#ledger-fixed-width-integers-rational-and-fixedpoint-are-python-int-and-fraction); [eager evaluation](gaps/ledger.md#ledger-eager-evaluation-where-haskell-relies-on-lazy-fields) |
+| Consensus | [Praos mode only](gaps/consensus.md#consensus-praos-mode-only-no-genesis-mode-gsm-peras-behaviour-block-diffusion-pipelining-or-checkpoint-enforcement); [float slot arithmetic](gaps/consensus.md#consensus-slot-and-wall-clock-arithmetic-uses-floats-instead-of-fixed-point-time) |
+| Plutus | [Python evaluator](gaps/plutus.md#plutus-the-evaluator-is-python-elders-uplc-fork-not-compiled-code); [integer builtins and budgets](gaps/plutus.md#plutus-integer-builtins-and-budgets-use-cpython-int-with-emulated-truncation-and-saturation); [crypto builtin bindings](gaps/plutus.md#plutus-crypto-builtins-go-through-python-bindings-python-secp256k1-pyblst-not-cardano-crypto-class-ffi) |
+| Mempool | [validation speed under the timeouts](gaps/mempool.md#mempool-python-validation-speed-under-haskells-wall-clock-mempool-timeouts); [`TxSeq` structure](gaps/mempool.md#mempool-txseq-is-an-ordered-structure-with-cumulative-measures-not-a-finger-tree) |
+| Networking | [static peers, no governors](gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only); [socket options](gaps/networking.md#networking-socket-setup-sets-only-tcp_nodelay); [runtime-checked typed protocols](gaps/networking.md#networking-typed-protocol-state-machines-are-enforced-at-runtime-not-by-the-type-checker); [N2N versions and protocols not offered](gaps/miniprotocols_n2n.md#miniprotocols-n2n-v16-txsubmission-inbound-v2-peras-object-diffusion-and-leios-are-not-offered) |
+| Block production and kernel | [linked asyncio tasks](gaps/block_production.md#kernel-asyncio-tasks-are-linked-like-forklinkedthread-threads); [1 s cancel limit](gaps/block_production.md#kernel-cancelling-a-thread-waits-at-most-1-s); [re-raise on close](gaps/block_production.md#kernel-a-swallowed-linked-failure-is-raised-again-when-the-registry-closes); [`SystemExit`-based cancellation, no masking](gaps/block_production.md#kernel-cancellation-exceptions-derive-from-systemexit-and-nothing-is-masked); [KES key memory, no kes-agent](gaps/block_production.md#forging-kes-secret-keys-live-in-ordinary-python-memory-with-no-kes-agent) |
+| Runtime, crypto, eras, configuration, observability, packaging | Below |
+
+### Runtime — a pure-CPython node with the GIL instead of a GHC binary
+
+**Spec reference:** none. Haskell: `cardano-node/cardano-node.cabal:194-200` (11.2.4): `-threaded`, `-with-rtsopts=-T -I0 -A16m -qg1 -qb1 -N2 --disable-delayed-os-memory-return` (on ARM: `-N1`, without `-qg1 -qb1`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** a compiled binary with unboxed and compact data (`CompactForm`, MemPack `TxOut`s, `ShortByteString`), running on two cores (`-N2`) with a GC tuned for RSS.
+
+**Delta:** vibe-node runs on CPython 3.14 with the GIL. Its threads (receive, serve, chain selection, forging) share one interpreter lock, every value is a boxed, reference-counted object, and the only first-party native code is the VRF extension. Free-threaded CPython is an option, not the plan.
+
+**Implications:** validity is unaffected if every rule is ported exactly. CPU-heavy steps (block and script validation, CBOR decoding) delay header processing and forging where Haskell runs them in parallel, risking late forges and slower catch-up. Python's per-object overhead directly threatens criterion 6; this is why the storage design keeps the UTxO on disk (A1) and why the value types are benchmarked (A8).
+
+**Status:** kept by decision (the project's Python-first rule).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Runtime — OS threads with asyncio event loops instead of GHC lightweight threads
+
+**Spec reference:** none. Haskell: io-classes over the threaded RTS; every long-lived activity is its own `forkLinkedThread` (`NodeKernel.hs`), and each connection's muxer, demuxer and mini-protocols are separate threads (network-mux `Network/Mux.hs`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** runs thousands of preemptively scheduled green threads, coordinated by STM.
+
+**Delta:** vibe-node runs the forge loop on the main OS thread, one `vibe-receive` thread with one event loop for all outbound peers, one `vibe-serve` thread with one loop for all inbound N2N and N2C connections, and a `vibe-chainsel` thread. They are bridged with `threading.Event` and `call_soon_threadsafe`; each peer's mini-protocols are cooperative asyncio tasks, linked to the resource registry (`fork_linked_task`).
+
+**Implications:** no rule changes. A CPU-heavy step on a shared loop stalls every peer on that loop, so keep-alive and chain-sync replies are late and time limits can fire. Cross-loop hand-offs have caused ordering races before (`UnexpectedBlockNo`).
+
+**Status:** kept by decision (approved threading design; C1 keeps the supervisor).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Runtime — the home-made STM (`vibe.core.stm`) is not GHC STM and is being replaced
+
+**Spec reference:** none. Haskell: GHC STM through io-classes `MonadSTM`. Commits are atomic; `retry` blocks only the calling thread until its read set changes, without a limit; `orElse` composes. `ChainSel` publishes the chain, LedgerDB tip, invalid set and followers in one transaction; the mempool's `InternalState` is a `TVar`, and `addTx` blocks in STM until there is space (`Ouroboros/Consensus/Mempool/Update.hs`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** as above: no reader ever sees half of a commit.
+
+**Delta:** `packages/vibe-core/src/vibe/core/stm.py` uses one process-wide commit lock and condition. Any commit wakes every waiting `retry`, which also polls every second; `atomically` gives up after 1000 retries; there is no `orElse`; a `retry` blocks its whole OS thread, which is a whole event loop on a network thread. `_commit` writes `TVar`s one at a time while `TVar.value` reads without the lock, so a bare reader can see a half-applied commit, and direct `TVar._write` calls bypass transactions and never wake waiters.
+
+**Implications:** a reader that combines separately read `TVar`s can pair a tip with the wrong nonce or stake; a blocking mempool `addTx` built on `retry` would fail after 1000 unrelated wake-ups where Haskell blocks for ever; a `retry` on a loop thread freezes every peer on that loop. **This corrects the earlier "Gaps Already Fixed" table, which listed STM consistency as ADDRESSED.** Per C3, chain-selection state is published as one immutable snapshot swapped under the chain-selection lock (see [storage](gaps/storage.md#storage-chaindb-and-ledgerdb-publish-state-through-one-immutable-snapshot-swap-not-stm)), so readers take one consistent object instead of several `TVar`s. Any remaining user of `vibe.core.stm` (for example the mempool and kernel contracts) must not depend on the defects above.
+
+**Status:** being replaced (C3). Previously undocumented.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Runtime — CPython's garbage collector runs with no memory policy
+
+**Spec reference:** none. Haskell: the RTS flags above; the idle GC is off and `--disable-delayed-os-memory-return` makes RSS track the live heap.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** tunes its GC for a predictable RSS.
+
+**Delta:** vibe-node does no `gc` tuning. `node/resource_limits.py` and `node/memory_tracker.py` exist but production code does not import them. Only measurement is planned (the soak-memory module, the node-resources module and the C2 memory gate).
+
+**Implications:** this bears directly on criterion 6. CPython object overhead and heap fragmentation are unmanaged until measurement shows what to tune.
+
+**Status:** kept, documented here; no decision yet.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Runtime — no `SIGHUP` or `SIGUSR1` handlers
+
+**Spec reference:** none. Haskell: `cardano-node/src/Cardano/Node/Run.hs` `installSigHUPHandler` (re-read the topology, update block forging, restart the RPC server); cardano-diffusion `Handlers.hs` `sigUSR1Handler` (dump peer state).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** reloads the topology and the forging credentials on `SIGHUP`, and logs peer state on `SIGUSR1`.
+
+**Delta:** `node/run.py` handles only `SIGINT` and `SIGTERM`. `SIGHUP`'s default action terminates vibe-node.
+
+**Implications:** operational only: no effect on validity or tip. A KES rotation needs a restart, and an operator's `SIGHUP` stops the node instead of reloading it.
+
+**Status:** kept, documented here; no decision yet.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Runtime — modules are imported on the main thread before worker threads start
+
+**Spec reference:** none. Haskell: no counterpart (GHC binaries are statically linked).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** nothing comparable.
+
+**Delta:** `node/run.py` `_preimport_modules()` imports the crypto, network, serialization and STM modules before any thread starts, to avoid CPython import-lock deadlocks. Lazy imports inside functions remain elsewhere.
+
+**Implications:** no protocol effect. A new lazy import in a worker thread can still deadlock.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Crypto — Ed25519 and KES through PyNaCl, VRF through our own libsodium extension
+
+**Spec reference:** RFC 8032 (Ed25519), draft-irtf-cfrg-vrf-03 (Praos VRF); Haskell: cardano-crypto-class and cardano-crypto-praos call libsodium through `foreign import ccall`, linked to the IOG libsodium fork cardano-node 11.2.4 pins (`input-output-hk/libsodium` `dbb48cce`).
+
+**Era:** Shelley onwards
+
+**Spec says:** RFC 8032 leaves some verification edge cases to the implementation.
+
+**Haskell does:** every Ed25519, KES and VRF verdict comes from libsodium (the IOG fork for VRF).
+
+**Delta:** the VRF runs in `crypto/_vrf_native.cpp`, a pybind11 extension with the IOG libsodium (`vendor/libsodium-iog`, whose code matches `dbb48cce`) compiled in statically. On `main`, Ed25519 still goes through three backends (`cryptography`/OpenSSL, PyNaCl and pycardano). Per B4, Ed25519 and KES use **PyNaCl** (libsodium) after a differential test against Haskell's verdicts, and #179 narrows to the VRF-only extension.
+
+**Implications:** the VRF runs the same C code as Haskell; only the binding differs. Ed25519 edge cases (non-canonical points and scalars, small-order keys) must give Haskell's verdicts; the differential test must show that PyNaCl's libsodium build agrees with the IOG build before the other backends are removed.
+
+**Status:** being replaced (B4) for Ed25519; kept by decision for VRF.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Crypto — hash functions come from `hashlib` and pycryptodome
+
+**Spec reference:** BLAKE2b (RFC 7693), SHA-256, SHA3-256, Keccak-256, RIPEMD-160; Haskell: cardano-crypto-class (BLAKE2b-224/256 and SHA-256 through libsodium; SHA3-256, Keccak-256 and RIPEMD-160 through crypton), reused by `PlutusCore.Crypto.Hash`.
+
+**Era:** all
+
+**Spec says:** standard digests.
+
+**Haskell does:** as above.
+
+**Delta:** CPython `hashlib` (`blake2b`, `sha256`, `sha3_256`) across the node, and pycryptodome for Keccak-256 and RIPEMD-160 in the Plutus builtins.
+
+**Implications:** the digests are byte-identical. The only exposure is misuse (SHA3 versus Keccak, the wrong RIPEMD call), which the Plutus conformance cases cover.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Era coverage — pre-Conway validation is deferred (genesis sync only)
+
+**Spec reference:** the Byron, Shelley, Allegra, Mary, Alonzo and Babbage formal ledger specs; the TPraos specification. Haskell: the full Cardano hard-fork combinator: Byron (PBFT, the Byron ledger, extended-Ed25519 and redeem witnesses, EBBs), TPraos for Shelley to Alonzo (`Cardano.Protocol.TPraos.Rules.Overlay`, two VRF certificates per header, the overlay schedule), every era's rules and decoders at its `eraProtVerLow`, and the Alonzo and Babbage `TxInfo` translations.
+
+**Era:** Byron to Babbage
+
+**Spec says:** each era's rules apply to its blocks.
+
+**Haskell does:** validates every historical era during a genesis sync.
+
+**Delta:** vibe-node targets Conway and starts from a Mithril snapshot or a Conway epoch-0 devnet. Byron blocks are decoded for storage only (module 2.13). Pre-Conway transaction decoders (1.15), TPraos validation (3.18), the Byron ledger and PBFT (4.27) and Alonzo/Babbage `TxInfo` (5.11) are DEFER-LOW; until then, Praos nonce handling would be applied to TPraos-era headers.
+
+**Implications:** a genesis sync of preview or preprod would not validate pre-Conway blocks as Haskell does, so criterion 1 relies on the Mithril-snapshot route, which the challenge allows. Live Conway validity is unaffected.
+
+**Status:** kept by decision (DEFER-LOW in the rework plan).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Era coverage — Dijkstra (protocol version 12), PlutusV4 and Leios BLS keys fail loudly until the upgrade track
+
+**Spec reference:** the Dijkstra-era ledger; Haskell: cardano-node 11.2.4 includes Dijkstra (`eraProtVerLow` 12), plutus 1.71 PlutusV4, batch-7 builtins and Plutus Core 1.2.0 at protocol version 12, and cardano-crypto-leios 0.3.0.0 (`mkLeiosCommittee` checks each seat's BLS12-381 proof of possession; the Dijkstra POOL rule rejects invalid ones). `cardano-testnet`'s default devnet is Dijkstra from epoch 0 (`Testnet/Defaults.hs`, `ExperimentalHardForksEnabled`, `TestDijkstraHardForkAtEpoch 0`).
+
+**Era:** Dijkstra
+
+**Spec says:** defines the Dijkstra rules.
+
+**Haskell does:** runs Dijkstra on the default `cardano-testnet` devnet.
+
+**Delta:** vibe-node decodes the version-12 gates but has no Dijkstra block, transaction, header or rule types; era tag 8 or a protocol-version-12 ledger raises `UnsupportedEra`. PlutusV4 and batch 7 exist only in the availability tables. The Leios committee and pool BLS keys are held as raw bytes for the codecs; there is no proof-of-possession check.
+
+**Implications:** no effect on the 11.2.4 Conway repair target. The default `cardano-testnet` devnet, which the claim targets (plan decision D1), cannot be joined until the upgrade track lands, so the upgrade track is mandatory before any claim.
+
+**Status:** kept by decision until the upgrade track.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Node configuration — Haskell features that are parsed but not implemented
+
+**Spec reference:** none. Haskell: cardano-node 11.2.4 `POM.hs` and `Types.hs`: `ConsensusMode` (`GenesisMode`), `CheckpointsFile` enforcement, `NodeDatabasePaths = OnePathForAllDbs | MultipleDbPaths` (the ImmutableDB on one path, the volatile, ledger and GSM data on another), `KESAgentSocketPath`, the cardano-rpc gRPC server, `LedgerDB.Backend: V2LSM` (`POM.hs:543-550`), tentative-header pipelining.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** acts on each of these settings.
+
+**Delta:** the configuration contract (`node/configuration.py`, module 2.0) parses them but leaves them uninterpreted; the node runs `PraosMode`, one database path, a KES key file and the memory-mapped Arrow LedgerDB.
+
+**Implications:** a setting that is accepted and silently ignored can make vibe-node behave differently from what the evaluator configured. D1 requires a **loud refusal** of `GenesisMode`. The same rule should apply to `V2LSM`, `MultipleDbPaths`, `KESAgentSocketPath` and checkpoint files: a clear start-up error instead of a silent downgrade.
+
+**Status:** kept by decision (NEW items in the rework plan); loud refusal of `GenesisMode` required by D1.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Node configuration — the official envelope config format
+
+**Spec reference:** none. Haskell: `cardano-node/src/Cardano/Node/Configuration/CardanoConfigResolve.hs` (`classifyConfigurationFile` chooses the legacy flat format or the envelope format `{$schema, Version, Configuration}`); the 11.2.4 `configuration/cardano/mainnet-config.json` is an envelope, while `testnet-template-config.json` is flat.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** reads both formats.
+
+**Delta:** module 2.9 was planned for the flat format only.
+
+**Implications:** the official preview, preprod and mainnet configurations would be rejected or misread, which hurts the Mithril-sync and preview criteria.
+
+**Status:** being replaced: D1 requires parsing the 11.2.4 envelope format too. Previously undocumented.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Observability — stdlib logging and a home-made metrics endpoint instead of trace-dispatcher
+
+**Spec reference:** none. Haskell: cardano-node 11.2.4 trace-dispatcher (`cardano-node/src/Cardano/Node/Tracing/`): hierarchical namespaces with per-namespace severity, detail and frequency (`TraceOptions`); EKG, a forwarder to cardano-tracer, and `PrometheusSimple` on `127.0.0.1:12798` with `cardano.node.metrics.*` names (for example `Mem.resident`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** as above.
+
+**Delta:** `node/logging_config.py` uses Python's `logging` with ad-hoc event keys and ignores `TraceOptions`. `node/metrics.py` serves `vibe_node_*` metrics on port 9100, is not started by `run.py`, and reports peak RSS (module 2.11 switches to current RSS under `Mem.resident`).
+
+**Implications:** not visible to consensus. Haskell-oriented dashboards, scrapers and tip monitors get nothing; the memory comparison uses an external sampler.
+
+**Status:** kept by decision (trace-dispatcher alignment is a NEW item in the rework plan).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Packaging — development and research tooling ships with the node
+
+**Spec reference:** none. Haskell: `cardano-node` is one executable with node commands only; development tools are separate packages.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** as above.
+
+**Delta:** the root package depends at runtime on `vibe-tools` (the research stack) and `pytest-benchmark`; `src/vibe_node/cli.py` mixes `serve` with database, ingest and research commands and auto-loads a `.env` file through an undeclared `python-dotenv`; vibe-cardano ships `httpx`, `rich` and test fakes in its runtime package.
+
+**Implications:** no consensus effect. It enlarges the image and the attack surface, and the `.env` auto-load lets a stray file change node behaviour. D1 replaces `serve` with `cardano-node run`-style flags but does not split the tooling out.
+
+**Status:** kept, documented here; no decision yet.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ## Entry Format
 

@@ -36,6 +36,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
+from vibe.cardano.consensus.block.real_point import RealPoint
+
 __haskell_api__ = "Ouroboros.Consensus.Storage.LedgerDB.API"
 
 # --- Consumed contract types -------------------------------------------------
@@ -44,7 +46,6 @@ __haskell_api__ = "Ouroboros.Consensus.Storage.LedgerDB.API"
 # typing.Any placeholders; when an owner merges, its line becomes an import
 # from the owner's module. They are not part of this module's API (__all__).
 type Point = Any  # vibe.cardano.network.block.Point (m7.7.0)
-type RealPoint = Any  # Ouroboros.Consensus.Block.RealPoint; owner open (m7.2.0 sketch)
 type HeaderStateHistory = Any  # vibe.cardano.consensus.header_validation (m7.3.0a)
 type ExtValidationError = Any  # vibe.cardano.consensus.ledger.extended (m7.3.0b)
 type LedgerState = Any  # LedgerState blk EmptyMK, HFC ledger state (m7.3.0b)

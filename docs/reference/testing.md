@@ -97,9 +97,11 @@ about **5 minutes**: if the suite outgrows it, speed tests up or delete them,
 never add a job. Nothing that needs a running Haskell node (oracle runs,
 devnets, differentials, soaks) runs in CI; those run on the devnet host.
 
-The job builds the VRF extension with `scripts/build-vrf.sh`. The script does
-nothing if a working build is already present, pins CMake to the project
-interpreter and its pybind11, and fails unless `HAS_VRF_NATIVE` is true.
+The job builds the mandatory `_sodium` extension (the Praos VRF from the
+libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for
+`scripts/build-sodium.sh`. `uv sync` already compiles it; the script does
+nothing if a working build is present and fails unless
+`vibe.cardano.crypto._sodium` imports.
 
 To run one system locally, pass its test paths (CONVENTIONS §7 has the table),
 for example `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.
@@ -273,8 +275,9 @@ uv run pytest tests/conformance/toolbox -m oracle
 
 The ledger oracle (below) implements the `LedgerOracle` contract: strict
 decode now, `applyTx`, `applyBlock` and digests in later conformance modules.
-The CDDL validator implements `CddlValidator`. Ogmios is not used: it compared
-the Haskell node with itself through JSON.
+The CDDL validator implements `CddlValidator`. Conformance runs against the
+Haskell 11.2.4 node and its own tools directly; Ogmios is not used (it compared
+the Haskell node with itself through JSON).
 
 ## Ledger oracle (Haskell 11.2.4 libraries)
 

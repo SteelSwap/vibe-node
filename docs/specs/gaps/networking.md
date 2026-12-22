@@ -1213,3 +1213,67 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+
+## Deliberate deviations (vibe-node vs Haskell)
+
+The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).
+
+## Networking — no peer-selection governor, connection manager or inbound governor: static peers only
+
+**Spec reference:** Ouroboros network specification (peer selection, connection management); Haskell: ouroboros-network 2.1.1.0 and cardano-diffusion 1.4.1.0 (`PeerSelection.Governor`, the churn governor, ledger and big-ledger peers, local and public roots with valencies, bootstrap peers and `peerSnapshotFile`, `ConnectionManager.Core`, `InboundGovernor`, `AcceptedConnectionsLimit`, `RootPeersDNS`); cardano-node `TopologyP2P.hs`.
+
+**Era:** all
+
+**Spec says:** the governor maintains known, established and active peer targets and churns them.
+
+**Haskell does:** discovers peers from the topology, the ledger and peer sharing; reuses one duplex connection per peer pair; applies idle and time-wait timeouts and accept limits (hard 512, soft 384, delay 5 s); resolves DNS names (A, AAAA and SRV) to one peer per address and re-resolves on TTL expiry. The 11.2.4 mainnet topology has empty roots and relies on `bootstrapPeers` plus ledger peers.
+
+**Delta:** vibe-node connects to a static list of peers with exponential backoff and never churns. Under D1 the list comes from `topology.json` (`localRoots`, `publicRoots` and `bootstrapPeers`) instead of `VIBE_PEERS`. Ledger peers, `useLedgerAfterSlot` and `peerSnapshotFile` are parsed but not acted on. Each peer pair uses two TCP connections (one each way); inbound connections are not limited or idled out; names are resolved by the OS once per connect, with no SRV (CIP-155) lookup. The PeerSharing client sends no requests and the server shares only advertisable addresses.
+
+**Implications:** block and transaction validity and tip selection are unaffected, and the devnet works with static roots. On public networks vibe-node never discovers or churns peers, which raises eclipse and isolation risk over 10 days; a stock Haskell topology gives few or no peers unless `bootstrapPeers` or explicit roots are set, so the run instructions must ship explicit roots. Unlimited, never-idled inbound connections expose RSS (criterion 6) to connection floods during adversarial testing.
+
+**Status:** kept by decision (NEW item NET-15 in the rework plan); D1 adds `bootstrapPeers`.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Networking — socket setup sets only `TCP_NODELAY`
+
+**Spec reference:** none. Haskell: ouroboros-network framework `Socket.hs` `configureSocket` (`ReuseAddr`, `ReusePort`, `NoDelay`, `SO_LINGER {1,0}`, `IPv6Only` on IPv6 sockets), separate IPv4 and IPv6 listeners, systemd socket activation, bearer SDU read and handshake timeouts.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** configures every socket as above and closes connections with a reset (linger 0).
+
+**Delta:** `node/inbound_server.py` and `node/peer_manager.py` set only `TCP_NODELAY`, listen on one IPv4 wildcard socket, close with a normal FIN, and the vibe-core bearer reads with no SDU timeout.
+
+**Implications:** no effect on protocol bytes or validity. It changes restart and reconnect behaviour (`TIME_WAIT`), IPv6 reachability and dead-peer detection.
+
+**Status:** kept, documented here; no decision yet.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Networking — typed-protocol state machines are enforced at runtime, not by the type checker
+
+**Spec reference:** the mini-protocol state machines in the network specification; Haskell: typed-protocols (`Network.TypedProtocol`, `Peer`, `PeerPipelined`).
+
+**Era:** all
+
+**Spec says:** each state has an agency and a set of legal messages.
+
+**Haskell does:** encodes agency and message legality in types, so illegal transitions do not compile.
+
+**Delta:** `vibe.core.protocols` (`agency`, `peer`, `runner`, `pipelining`) checks agency and state at runtime and raises `ProtocolError`.
+
+**Implications:** the wire behaviour is the same. Protocol bugs surface at runtime, so coverage must come from CDDL, golden and adversarial-peer tests.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---

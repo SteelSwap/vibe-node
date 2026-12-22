@@ -1898,3 +1898,87 @@ Each gap must be matched to Haskell behavior exactly.
 **Discovered during:** M7.4.3 (VNODE-491)
 
 ---
+
+## Deliberate deviations (vibe-node vs Haskell)
+
+The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
+
+## Ledger — ledger state maps are Python containers and disk-backed maps, not persistent `Data.Map`s with structural sharing
+
+**Spec reference:** Shelley/Conway formal ledger specs (the ledger state as finite maps); Haskell: cardano-ledger `NewEpochState` with `Data.Map`/`Data.Set` (persistent, key-ordered), `VMap` for stake snapshots, `OMap` for proposals, `CompactForm` values and `decShareCBOR` interning across the mark, set and go snapshots.
+
+**Era:** all
+
+**Spec says:** finite maps, without a representation.
+
+**Haskell does:** keeps the whole `NewEpochState` in RAM in persistent, key-ordered structures, shared between the *k* states the LedgerDB holds.
+
+**Delta:** the state contracts (`vibe.cardano.ledger.core.state`) expose `Mapping` and `AbstractSet` interfaces. Per the 2026-12-22 decisions: the UTxO is not in NES at all (A2; it lives in the LedgerDB tables, see [storage](storage.md#storage-ledgerdb-utxo-tables-on-a-memory-mapped-arrow-file-instead-of-v2inmemorys-in-ram-datamap)); the big maps (accounts, instant stake, DReps) are disk-backed and loaded at epoch boundaries (A3, VNODE-18); small maps may be HAMTs or plain containers. The NES shape and its CBOR stay Haskell's.
+
+**Implications:** any iteration or encoding must follow Haskell's key order, never Python insertion order, or the CBOR, the pulser chunking and the reward results differ. The *k*-state memory must stay within the C2 memory gate.
+
+**Status:** kept by decision (A2, A3). Previously undocumented.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Ledger — the STS framework is Python callables over a rule handle, not a free monad
+
+**Spec reference:** the formal specs' state transition systems; Haskell: small-steps `Control.State.Transition.Extended` (the `Rule` free monad run by `applyRuleInternal`, `Embed`, `ValidationPolicy`, `AssertionPolicy`).
+
+**Era:** all
+
+**Spec says:** each rule is a relation with predicates and sub-rule calls.
+
+**Haskell does:** interprets rules written in a free monad, collecting failures and events in a fixed order.
+
+**Delta:** `vibe.cardano.ledger.small_steps` (module 4.1) runs rules as Python functions over a `Rule` handle, keeping Haskell's failure and event order.
+
+**Implications:** none if each rule is ported faithfully; the risk is in the individual rules, not in the framework.
+
+**Status:** kept by decision.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Ledger — fixed-width integers, `Rational` and `FixedPoint` are Python `int` and `Fraction`
+
+**Spec reference:** the formal specs use unbounded naturals and rationals; Haskell: `Word8` to `Word64`, `Int64`, `CompactForm Coin`, `Rational`, `FixedPoint = Data.Fixed E34`, `Cardano.Ledger.NonIntegral`.
+
+**Era:** all
+
+**Spec says:** unbounded arithmetic.
+
+**Haskell does:** uses fixed-width types; some overflows are checked, some wrap silently (for example `fromIntegral` narrowing).
+
+**Delta:** vibe-node uses unbounded `int` with range checks where Haskell checks (`ledger/core/base_types.py`), `fractions.Fraction` for `Rational`, and an `int` scaled by 10^34 for `FixedPoint` (`ledger/non_integral.py`, verified against the non-integral golden tests).
+
+**Implications:** results are exact except where Haskell wraps silently. Those sites need explicit emulation, and an inventory of them does not exist yet.
+
+**Status:** kept by decision; the wrap-site inventory is open.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Ledger — eager evaluation where Haskell relies on lazy fields
+
+**Spec reference:** none. Haskell: lazy `NewEpochState` fields such as `PotentialPParamsUpdate` (forced by `solidifyNextEpochPParams`) and `ssStakeMarkPoolDistr`, plus the reward and DRep pulsers.
+
+**Era:** Shelley onwards
+
+**Spec says:** nothing about evaluation order.
+
+**Haskell does:** leaves some values unevaluated until they are needed, and spreads reward and DRep work over the epoch.
+
+**Delta:** vibe-node computes these values when they are needed or solidified (`ledger/core/state/governance.py`, `snapshots.py`). The pulsers are explicit, chunked state machines (modules 4.15 and 4.16; C5 approved chunked pulsing).
+
+**Implications:** the values are the same. The risk is eager code forcing something Haskell never forces (a crash on a value Haskell leaves unevaluated) or CPU spikes at the epoch boundary.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
