@@ -99,8 +99,8 @@ cd vibe-node
 
 # Install; this also compiles libsodium and the mandatory _sodium extension
 # (the Praos VRF; Ed25519 is PyNaCl). Needs a C/C++ compiler, make and autotools,
-# git, and a Rust toolchain (cbor2 builds from a pinned fork commit until its
-# release wheels exist).
+# and git (pycardano comes from a pinned fork commit; cbor2 installs from the
+# fork's release wheels).
 uv sync
 ./scripts/build-sodium.sh   # checks the extension loads (rebuilds if it does not)
 
@@ -131,7 +131,7 @@ docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
 
 | Dependency | Source | Used for |
 |---|---|---|
-| cbor2 6.x | [Elder's fork](https://github.com/theeldermillenial/cbor2) (`cardano/6.1.5`, Rust core), pinned `==6.1.5.post5`, the only CBOR library | the cborg token layer of `vibe.cardano.binary`, and `legacy_cbor` for modules not yet rebuilt |
+| cbor2 6.x | [Elder's fork](https://github.com/theeldermillenial/cbor2) (`cardano/6.1.5`, Rust core), pinned `==6.1.5.post5` from its [release wheels](https://github.com/theeldermillenial/cbor2/releases/tag/6.1.5.post5), the only CBOR library | the cborg token layer of `vibe.cardano.binary`, and `legacy_cbor` for modules not yet rebuilt |
 | pycardano | [Elder's fork](https://github.com/theeldermillenial/pycardano), pinned commit | legacy transaction and address types (being replaced by the M7 rework) |
 | uplc | [Elder's fork](https://github.com/theeldermillenial/uplc), `vendor/uplc` submodule | Plutus 1.71 evaluation |
 | PyNaCl, libsodium-iog | PyPI; `vendor/libsodium-iog` submodule | Ed25519; Praos VRF (`_sodium` extension) |

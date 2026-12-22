@@ -158,23 +158,19 @@ by `golden/record_legacy_cbor_baseline.py` in `main`'s environment, which also
 checks the re-encodings `main` could not do against pycardano's
 `default_encoder`. The earlier golden, recorded without pycardano, is gone.
 
-**Install.** None of the fork PRs is merged and no wheels are released, so
-three sources are temporary pins:
+**Install.** cbor2 comes from the fork's published `6.1.5.post5` release
+(tag `6.1.5.post5`, branch `cardano/6.1.5`: theeldermillenial/cbor2#1 token
+reader and strict options, #2 wheel builds, #3 iterative encoder). pycardano
+and uplc are still pinned to unmerged fork PRs:
 
 | Package | Source today | Why |
 |---|---|---|
-| `cbor2` | git, `theeldermillenial/cbor2` commit `8f9f603` | theeldermillenial/cbor2#1; its head `441f04f` adds only CI changes, and `8f9f603` is the commit the pycardano and uplc forks pin, so the lock holds one cbor2 |
-| `pycardano` | git, `theeldermillenial/pycardano` commit `ec42c89` | #12 (`cardano/conway-strict`, stacked on #11 `feat/cbor2-indefinite`): cbor2 6 backend, strict Conway decoding |
-| `uplc` | the `vendor/uplc` submodule (editable path source), now at `659ad08` | #12 (`plutus-1.71-gaps`, stacked on #11 `plutus-1.71-core`): cbor2 6, plutus 1.71 builtins, semantics variants and cost models |
+| `cbor2` | the release's prebuilt wheels, through an explicit flat index on its `expanded_assets` page | the fork's `6.1.5.post5` release; the pycardano and uplc forks name the same index, so the lock holds one cbor2 |
+| `pycardano` | git, `theeldermillenial/pycardano` commit `2b507cb` | #12 (`cardano/conway-strict`, stacked on #11 `feat/cbor2-indefinite`): cbor2 6 backend, strict Conway decoding |
+| `uplc` | the `vendor/uplc` submodule (editable path source), now at `4a3676f` | #12 (`plutus-1.71-gaps`, stacked on #11 `plutus-1.71-core`): cbor2 6, plutus 1.71 builtins, semantics variants and cost models |
 
 `cbor2` is a direct dependency of `vibe-cardano` and `vibe-core`, pinned
-`==6.1.5.post5`. Built from git, setuptools-scm derives `6.1.5.post4.post3`
-for `8f9f603` (three commits past the `6.1.5.post4` tag), which is not a valid
-PEP 440 version, so `[tool.uv.extra-build-variables]` sets
-`SETUPTOOLS_SCM_PRETEND_VERSION=6.1.5.post5` for the build; building it needs a
-Rust toolchain. pycardano's git source needs neither (poetry-core, pure
-Python). Once Elder merges the fork PRs and tags `6.1.5.post5`, the cbor2 pin
-becomes an explicit flat index on the release's assets and both workarounds go:
+`==6.1.5.post5`, with this source in the root `pyproject.toml`:
 
 ```toml
 [tool.uv.sources]
@@ -187,14 +183,31 @@ format = "flat"
 explicit = true
 ```
 
+`explicit = true` matters: without it uv also looks at PyPI for cbor2 and can
+pick upstream cbor2 6.3.0, a different library without the fork's token reader
+and strict options. The release has wheels for CPython 3.10 to 3.15 (free-threaded
+wheels for 3.14 and 3.15) on Linux (manylinux and musllinux, x86_64 and
+aarch64), macOS arm64 and Windows (win32, amd64, arm64), so installing needs no
+Rust toolchain. The earlier git
+pin of commit `8f9f603` needed one, and a `[tool.uv.extra-build-variables]`
+pretend version, because setuptools-scm derived `6.1.5.post4.post3` (not PEP
+440) for that commit; both are gone. pycardano's git source needs neither
+(poetry-core, pure Python).
+
+A GitHub `expanded_assets` page publishes no hashes, so `uv.lock` records the
+wheel and sdist URLs without sha256 values and uv does not check them. The
+release's `SHA256SUMS` lists them; the wheels checked against it by hand match.
+
+A new fork release has to be picked up in all three places at once (this
+repository, the pycardano fork and the uplc fork): uv refuses a resolution in
+which two packages name different cbor2 sources.
+
 **Docker.** `infra/devnet/Dockerfile.vibe-node` and
-`infra/preview-sync/Dockerfile.preview-sync` already install a Rust toolchain
-(rustup, added for pycardano's native dependencies) and git in their build
-stage, and run `uv sync --frozen`. So until the wheels exist they build cbor2
-from the pinned commit, with the same pretend version, and fetch pycardano from
-git. Neither image was rebuilt for this change (the devnet host is locked).
-When the flat index replaces the git pin, cbor2 installs from a wheel and the
-Rust step is needed only if another dependency still builds from source.
+`infra/preview-sync/Dockerfile.preview-sync` install a Rust toolchain (rustup,
+added for pycardano's native dependencies) and git in their build stage, and
+run `uv sync --frozen`. With the release index, cbor2 installs from a wheel;
+the Rust step is needed only if another dependency still builds from source.
+Neither image was rebuilt for this change (the devnet host is locked).
 
 **Guard.** `test_forbidden_imports.py` also checks the whole repository:
 no file imports `cbor2pure` (or the `cbor` and `flynn` packages); both

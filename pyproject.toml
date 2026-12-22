@@ -28,26 +28,28 @@ members = ["packages/*"]
 vibe-core = { workspace = true }
 vibe-cardano = { workspace = true }
 vibe-tools = { workspace = true }
-# The cbor2 6.x fork (Rust core): theeldermillenial/cbor2#1 (token reader, strict
-# decoding options, pre-encoded data). TEMPORARY git pin until the fork's
-# 6.1.5.post5 wheels are released; then this becomes
-#   cbor2 = { index = "cbor2-fork" }
-# with an explicit flat [[tool.uv.index]] on the release's expanded_assets.
-# Commit 8f9f603 is the one the pycardano and uplc forks pin too; the PR head
-# (441f04f) only adds CI changes on top of it. Building it needs Rust.
-cbor2 = { git = "https://github.com/theeldermillenial/cbor2", rev = "8f9f60319a664e0ea96e47f54f1a27373595ea7e" }
+# The cbor2 6.x fork (Rust core), release 6.1.5.post5: theeldermillenial/cbor2#1
+# (token reader, strict decoding options, pre-encoded data), #2 (wheel builds) and
+# #3 (iterative encoder). Installed from the release's prebuilt wheels through the
+# explicit flat index below, so no Rust toolchain is needed. The pycardano and uplc
+# forks name the same index URL; uv refuses two different cbor2 sources in one
+# resolution, so a new fork release bumps all three together.
+cbor2 = { index = "cbor2-fork" }
 # pycardano fork on cbor2 6 (theeldermillenial/pycardano#12, stacked on #11).
 # TEMPORARY git pin until those PRs are merged and released.
-pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "ec42c89fdc2e8a235c214adb066a6ea8409274cf" }
+pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "2b507cbac6740c20589abac85c10a60020887dce" }
 # uplc fork on cbor2 6 (theeldermillenial/uplc#12, stacked on #11): the
 # vendor/uplc submodule, pinned at that PR's head.
 uplc = { path = "vendor/uplc", editable = true }
 
-# setuptools-scm derives "6.1.5.post4.post3" (not PEP 440) for that commit, three
-# past the 6.1.5.post4 tag with version_scheme = "post-release"; pin the
-# version it builds as until the wheels replace the git source.
-[tool.uv.extra-build-variables]
-cbor2 = { SETUPTOOLS_SCM_PRETEND_VERSION = "6.1.5.post5" }
+# Explicit: only cbor2 comes from here. Without explicit = true uv would also look
+# at PyPI for cbor2 and could pick upstream cbor2 (6.3.0), which lacks the fork's
+# token reader and strict options.
+[[tool.uv.index]]
+name = "cbor2-fork"
+url = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5"
+format = "flat"
+explicit = true
 
 [tool.bumpversion]
 current_version = "0.5.0"
