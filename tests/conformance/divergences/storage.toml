@@ -13,3 +13,140 @@
 # note = "header hash recomputed from re-encoding"
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+# --- m7.0.4 golden corpus (VNODE-447): Byron blocks and headers (m7.2.13).
+# Each entry is one vendored golden file (case id in brackets); see
+# docs/development/test-matrix.md for the per-kind table. The owner deletes the
+# entries its PR turns into XPASS.
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/disk/Block_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/disk/Block Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/disk/Block_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/disk/Block Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/QueryVersion3/ByronNodeToClientVersion1/Block_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2c/Block Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/QueryVersion3/ByronNodeToClientVersion1/Block_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2c/Block Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/QueryVersion3/ByronNodeToClientVersion1/SerialisedBlock_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2c/SerialisedBlock Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/QueryVersion3/ByronNodeToClientVersion1/SerialisedBlock_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2c/SerialisedBlock Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/ByronNodeToNodeVersion2/Block_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2n/Block Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/ByronNodeToNodeVersion2/Block_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2n/Block Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/ByronNodeToNodeVersion2/Header_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2n/Header Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/ByronNodeToNodeVersion2/Header_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2n/Header Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/ByronNodeToNodeVersion2/SerialisedBlock_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2n/SerialisedBlock Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/ByronNodeToNodeVersion2/SerialisedBlock_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2n/SerialisedBlock Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/ByronNodeToNodeVersion2/SerialisedHeader_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2n/SerialisedHeader Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/ByronNodeToNodeVersion2/SerialisedHeader_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "byron/n2n/SerialisedHeader Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Byron_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "cardano/disk/Block Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Byron_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "cardano/disk/Block Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Byron_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "cardano/n2c/Block Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Byron_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "cardano/n2c/Block Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Byron_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "cardano/n2n/Block Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Byron_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "cardano/n2n/Block Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Byron_EBB]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "cardano/n2n/Header Byron_EBB: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Byron_regular]"
+finding = "SER-7"
+owner_branch = "m7.2.13-byron-block-decode"
+note = "cardano/n2n/Header Byron_regular: no vibe Byron block/header codec (serialization/cardano_block.py and storage/cardano_disk.py raise for Byron)"

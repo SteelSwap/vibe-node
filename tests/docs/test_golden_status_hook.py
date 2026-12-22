@@ -1,0 +1,66 @@
+"""Tests for the golden-corpus status docs hook (docs/hooks/golden_status.py, m7.0.4)."""
+
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+HOOK = ROOT / "docs" / "hooks" / "golden_status.py"
+
+
+def _load_hook():
+    spec = importlib.util.spec_from_file_location("golden_status", HOOK)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+hook = _load_hook()
+
+
+def _repo_copy(tmp_path: Path) -> Path:
+    """The manifest and the registry, without vendor/ (as in the docs CI)."""
+    for rel in ("tests/conformance/golden/corpus.sha256", "tests/conformance/divergences"):
+        src, dst = ROOT / rel, tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        (shutil.copytree if src.is_dir() else shutil.copy)(src, dst)
+    return tmp_path
+
+
+def test_renders_every_manifest_case(tmp_path: Path) -> None:
+    table = hook.render(_repo_copy(tmp_path))
+    total = table.splitlines()[-1]
+    assert total.startswith("| **Total** | **407** |"), total
+    assert "`cardano/disk/HeaderHash` | 8 | 8 | 0 |" in table
+
+
+def test_substitutes_only_the_marker_line(tmp_path: Path) -> None:
+    root = _repo_copy(tmp_path)
+
+    class Config:
+        config_file_path = str(root / "mkdocs.yml")
+
+    page = f"# T\n\n{hook.MARKER}\n\nafter\n"
+    out = hook.on_page_markdown(page, None, Config(), None)
+    assert hook.MARKER not in out and out.endswith("\n\nafter\n") and "| **Total** |" in out
+    assert hook.on_page_markdown("no marker", None, Config(), None) == "no marker"
+
+
+def test_stray_golden_entry_fails_the_build(tmp_path: Path) -> None:
+    root = _repo_copy(tmp_path)
+    reg = root / "tests/conformance/divergences/serialization.toml"
+    reg.write_text(
+        reg.read_text()
+        + '\n[[divergence]]\ntest_id = "tests/conformance/golden/test_codec_goldens.py::'
+        'test_golden[cardano/disk/Block_Nope]"\nfinding = "EVID-5"\n'
+        'owner_branch = "m7.0.4-golden-corpus"\nnote = "stray"\n'
+    )
+    with pytest.raises(hook.GoldenStatusError, match="Block_Nope"):
+        hook.render(root)
