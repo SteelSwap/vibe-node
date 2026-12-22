@@ -185,7 +185,12 @@ via `slUtxoL` :494-501). vibe does the same:
 Every consensus disk golden is checked both ways: decoded and re-encoded directly, and
 unstowed, re-encoded from the table, byte for byte (`test_ledger_state_golden.py`;
 `test_state_maps.py` checks tables of 0 to 80 entries, across the 23-entry switch to
-indefinite-length maps).
+indefinite-length maps). A real 11.2.4 LedgerDB V2 snapshot of the Conway devnet (the
+m7.0.10 ledger vectors) confirms the split from the Haskell side: its `state` file's
+`NewEpochState` has an empty UTxO and re-encodes byte for byte; its `tables` file
+(`valuesMKEncoder`, Tables.hs:276-282) is exactly what the streaming table encoder
+writes; and the oracle's stowed state at the next slot re-encodes byte for byte from its
+unstowed table.
 
 **The large credential maps sit behind `StateMap` (A3 preparation).** The accounts
 (`ConwayAccounts.ca_states`, whose entries carry each account's pool and DRep

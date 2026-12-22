@@ -195,6 +195,45 @@ def test_conway_new_epoch_state_fields() -> None:
     assert nes.stashed_avvm_addresses is None
 
 
+DEVNET = REPO / "tests/conformance/vectors/ledger"
+V2_SNAPSHOT = DEVNET / "devnet-conway/snapshot/1349_db-analyser"
+
+
+@pytest.mark.skipif(not V2_SNAPSHOT.is_dir(), reason="m7.0.10 ledger vectors not present")
+def test_haskell_v2_snapshot_keeps_the_utxo_in_its_tables() -> None:
+    """A2 against a real 11.2.4 LedgerDB V2 (InMemory) snapshot of the Conway devnet.
+
+    * ``state`` (``[1, ExtLedgerState]``) holds the ``EmptyMK`` state: its
+      ``NewEpochState`` has an empty UTxO and re-encodes byte for byte without tables.
+    * ``tables`` is ``valuesMKEncoder``: ``[encodeMap encodeMemPack encodeMemPack]`` at
+      Conway's ``eraProtVerLow`` (Tables.hs:276-282, Shelley Ledger.hs:372-373); the
+      streaming table encoder writes the same bytes.
+    * The oracle's ticked state at the next slot (``apply_tx.meta.json``, encoded by
+      Haskell with the UTxO stowed) has exactly those entries in ``utxosUtxo`` and
+      re-encodes byte for byte from its unstowed table.
+    """
+    state = (V2_SNAPSHOT / "state").read_bytes()
+    d = VersionedDecoder(state, 2)
+    assert (d.decode_list_len(), d.decode_word()) == (2, 1)
+    s, e = _nes_in_ext(state[d.offset() :])
+    s, e = s + d.offset(), e + d.offset()
+    empty_mk = nes_codec.decode_new_epoch_state(state[s:e], nes_codec.CONWAY)
+    assert len(empty_mk.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo) == 0
+    assert nes_codec.encode_new_epoch_state(empty_mk, nes_codec.CONWAY) == state[s:e]
+
+    meta = json.loads((DEVNET / "apply_tx.meta.json").read_text())
+    stowed_raw = bytes.fromhex(meta["mempool_start"]["nes_cbor"])
+    stowed = nes_codec.decode_new_epoch_state(stowed_raw, nes_codec.CONWAY)
+    nes, tables = unstow_ledger_tables(stowed)
+    assert tables.tables_size == 9
+    assert nes_codec.encode_new_epoch_state(nes, nes_codec.CONWAY, tables) == stowed_raw
+
+    e9 = Enc(9)
+    e9.list_len(1)
+    nes_codec.enc_utxo_tables_mempack(e9, tables)
+    assert e9.result() == (V2_SNAPSHOT / "tables").read_bytes()
+
+
 def test_tx_out_mem_pack() -> None:
     """The UTxO entry is ``(TxIn (mkDummySafeHash 1) minBound, mkBasicTxOut addr value)``.
 
