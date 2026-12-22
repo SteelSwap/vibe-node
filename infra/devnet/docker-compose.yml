@@ -152,9 +152,10 @@ services:
       - /data/db
     environment:
       VIBE_PEERS: haskell-node-1:3001
+    # Its own volume: with both profiles up it must not share pool 3's DB.
     volumes:
       - env:/env:ro
-      - node3:/data
+      - standin:/data
 
   # One-shot helpers (python3 + the toolbox binaries) on the devnet network.
   probe:
@@ -170,3 +171,4 @@ volumes:
   node1:
   node2:
   node3:
+  standin:

@@ -54,7 +54,7 @@ nodes (`init_env.py` makes every key file 0600, which the node checks for its
 VRF key as cardano-node does). Until m7.2.10 reads peers from `topology.json`,
 the `VIBE_PEERS` variable in the compose file lists its outbound peers.
 The `vibe-uv-standin` relay (profile `standin`) uses the same `run` flags
-without keys.
+without keys, on its own `standin` volume.
 
 ## Profiles
 
