@@ -1269,6 +1269,7 @@ or was OOM-killed.
   5.2 M).
     * At 5.2 M the gate **passes for N = 1 and N = 10** with mainnet-like blocks:
       p99 at most 1.85 s and max at most 2.4 s in every case, reap included.
+      The review's independent re-run on a busier machine (below) narrows that to N = 1.
     * With full blocks it passes for **N = 1 only**: p99 at most 1.24 s, max 1.34 s.
     * It fails for N = 100. The p99 is 6.4-7.9 s with mainnet blocks, one flush took
       23.3 s with a reap pending, and full blocks take 26-86 s.
@@ -1301,6 +1302,71 @@ or was OOM-killed.
       replay or a sync that commits every block durably would be capped near 25-30
       blocks a second by this commit alone.
     * The boundary's whole-file page drop now also drops the UTxO's cached pages.
+
+**Review of the follow-up: the gate re-run independently.** A second probe,
+`benchmarks/state_store/linux/commit_gate_review.py`, re-measured the gate with its own
+choices so that a shared mistake would show as a disagreement. It used its own timer,
+ran every measured flush under `synchronous=FULL` (asserted before each, with no `OFF`
+flushes interleaved) and wrote the overlay from another hook in the same transaction.
+In its `pre` cases the `TxIn`s and stake entries were read before the flush, as block
+validation reads them. The machine was busier than in the first run (load average
+recorded per row; the stores took 1.3-1.5 times as long to generate). Python 3.14.11
+(CPython), SQLite 3.46.1. Results: `benchmarks/state_store/results/linux_commit_gate_review.json`.
+
+At 5.2 M accounts and 44 M UTxO rows, mainnet-like blocks, one `FULL` flush, p50 / p95 /
+max in seconds:
+
+| N | cold | warm | warm, pre-read | reap pending, pre-read |
+|---|---|---|---|---|
+| 1 | 0.11 / 0.18 / 0.44 | 0.08 / 0.18 / 0.47 | 0.03 / 0.07 / 0.13 | 0.24 / 0.73 / 1.83 |
+| 10 | 0.83 / 1.40 / 5.39 | 0.71 / 1.81 / 5.55 | 0.41 / 0.56 / 0.67 | 3.77 / 7.35 / 7.44 |
+| 100 | 7.6 / 11.5 / 11.5 | 11.0 / 15.4 / 15.4 | 9.0 / 39.8 / 39.8 | 12.8 / 34.1 / 34.1 |
+
+Full blocks (warm, pre-read) took 0.69 / 1.91 / 3.29 s at N = 1 and 7.9 / 14.5 / 14.5 s
+at N = 10. The cases ran 100 / 30 / 8 flushes (60 / 20 / 6 with a reap; 40 / 10 for full
+blocks). At 2.6 M accounts, N = 10 reached 1.35 s cold and 2.35 s warm.
+
+* *The verdict is narrower than the first run's.* Only **N = 1 passes robustly** at 5.2 M.
+  A run of 1,500 consecutive one-block flushes had p99 0.35 s and max 2.6 s. With a reap
+  pending, p99 was 1.73 s.
+    * N = 10 stays under 20 s and under a boundary's lock hold, but three of its four cases
+      had a flush of 5.4-7.4 s. That is above the 2 s p99 the gate set, so N = 10 passes
+      only on a quiet machine.
+    * N = 100 fails. One flush took 39.8 s, longer than a 4.4c boundary holds the lock.
+    * Full blocks at N = 1 reach 3.3 s.
+    * The first run's 2,500-changed-key fold leaves no margin under contention. About
+      250 (one mainnet-like block) is the size that held in every case.
+* *The fsync is real.* Under `strace -f -e fsync,fdatasync` a cold 2.6 M run of 51 commits
+  made 86 `fdatasync`s of the WAL and 18 of the database file. That is at least one WAL
+  sync per commit, plus a WAL and a database sync per auto-checkpoint. A 4 KiB
+  `fdatasync` on the container's volume took 0.34 ms at p50 and 3.3 ms at p99. A disk
+  without power-loss protection can be slower, which would raise the fsync share.
+* *The WAL stays bounded.* Over the 1,500 flushes it never passed 4.7 MiB; a 100-block
+  fold left 86-111 MiB. Anon stayed at 104-127 MiB. `memory.current` rose only with page
+  cache (inactive file pages), and closing the store and dropping its pages brought it back
+  to within 8-17 MiB of the baseline. That difference is the probe's own anon.
+* *A boundary release that a reader made partial lands on the next flush.* A scan open
+  across the DRep pulser build left `_release_retry` set. The next one-block flush then
+  checkpointed a 929 MiB WAL and dropped the file's pages, which took 3.9-5.7 s instead of
+  about 0.05 s. That is under a boundary's own lock hold, but it is a tip flush, and S6's
+  flush scheduling should expect it.
+* *Defect found and fixed: the anchor moves before the post-commit housekeeping.* The
+  redone checkpoint (new in this follow-up) and the redone bulk release ran after `COMMIT`
+  but before `flush` advanced the anchors. If either raised (an I/O error, a full disk
+  while checkpointing), the rows were durable but the lineage still named the old anchor,
+  so a version older than the committed one read the new rows through its stale diffs: a
+  value it never had, with no `StaleVersionError`. The fix moves the anchors before the
+  housekeeping
+  (`test_a_housekeeping_error_after_the_commit_still_advances_the_anchor`). The
+  `checkpoint()` change itself takes no new lock, and the retry flag is cleared only by a
+  checkpoint that completes (after a later flush, once the reader has gone). WAL growth
+  while a scan stays open remains VNODE-597's.
+* `test_every_committing_connection_is_wal_and_synchronous_full` checks WAL,
+  `synchronous=FULL` and `journal_size_limit` on the writer, including the one a fresh load
+  opens, and that reader connections are `query_only`.
+* *The harness needed the cbor2 fork.* After main's #197 the node's packages import cbor2,
+  so the image of `benchmarks/state_store/linux/Dockerfile` now installs the fork's
+  6.1.5.post5 wheel, the one the lock file pins.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

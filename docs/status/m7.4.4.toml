@@ -84,3 +84,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/r
 [[evidence]]
 label = "m7.4.4c (VNODE-596) follow-up: StateStore.checkpoint() no longer busy-waits for a reader under the store lock (5.38 s before); a partial checkpoint returns False and is redone after each later flush until it completes"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store.py"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) follow-up review: the commit gate re-run independently (own timer, every flush synchronous=FULL, strace shows at least one WAL fdatasync per commit) on a busier machine: at 5.2M accounts / 44M UTxO, N = 1 mainnet-like p99 0.08-0.36 s (1.73 s with a reap pending; 1,500 consecutive flushes p99 0.35 s, WAL at most 4.7 MiB, memory.current back to within 8-17 MiB of baseline after the page drop), N = 10 max 5.4-7.4 s in three of four cases, N = 100 up to 39.8 s: only N = 1 passes robustly; a flush after a boundary release a reader made partial takes 3.9-5.7 s (929 MiB WAL checkpoint)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_commit_gate_review.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) follow-up review: a post-commit housekeeping error (the redone checkpoint or bulk release) no longer leaves the lineage at the old anchor, where an older version silently read the committed rows; the writer, including the one a fresh load opens, is checked for WAL, synchronous=FULL and journal_size_limit"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store.py"
