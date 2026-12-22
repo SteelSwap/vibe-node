@@ -15,7 +15,7 @@ Enforced by **ruff** (lint, isort, format, docstrings). Configuration in `pyproj
 Ordered by ruff isort (rule `I`):
 
 1. Standard library (`import os`, `from datetime import datetime`)
-2. Third-party (`import cbor2pure as cbor2`, `from cryptography...`)
+2. Third-party (`import cbor2`, `from nacl...`)
 3. Local (`from vibe.cardano.consensus...`, `from vibe.core...`)
 
 Blank line between each group. Enforced automatically.
@@ -93,13 +93,11 @@ Mutable dataclasses only when mutation is required (e.g., `_PeerConnection` trac
 
 ## CBOR
 
-Always use the pure Python binding:
+Elder's cbor2 6.x fork (Rust core, pinned in the root `pyproject.toml`) is the only CBOR library. `cbor2pure` and the PyPI `cbor2` are forbidden; `packages/vibe-cardano/tests/binary/test_forbidden_imports.py` fails on either.
 
-```python
-import cbor2pure as cbor2
-```
-
-Never `import cbor2` directly — the C bindings have known bugs with indefinite-length encoding and tag handling.
+- Ledger and protocol decoders: `vibe.cardano.binary` (`decode_full_decoder`, `VersionedDecoder`), the port of cardano-ledger-binary. Modules it guards may not import `cbor2` at all; only `binary/reader.py` does.
+- Legacy modules not yet rebuilt: `from vibe.cardano.serialization import legacy_cbor`, which keeps the old `cbor2pure` behaviour (`legacy_cbor.loads`, `legacy_cbor.load`, `legacy_cbor.dumps`).
+- Hash the bytes you received, never a re-encoding of the decoded value.
 
 ## Logging
 

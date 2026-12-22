@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Benchmark CBOR serialization round-trips for hot-path data structures.
 
-M6.3 Work Item 6.3: Measure CBOR encode + decode performance using cbor2pure,
-the same library used by the node for all CBOR serialization.
+M6.3 Work Item 6.3: Measure CBOR encode + decode performance using legacy_cbor
+(the cbor2 6.x fork), the value-level CBOR the legacy node modules use.
 
 Benchmark: 100K round-trips of a BlockHeader-like dataclass (11 fields).
 Also verifies memory at scale (1M instances via tracemalloc).
@@ -15,9 +15,8 @@ import sys
 import time
 import tracemalloc
 from dataclasses import dataclass
-from typing import Optional
 
-import cbor2pure as cbor2
+from vibe.cardano.serialization import legacy_cbor
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,13 +25,13 @@ class BlockHeaderLike:
 
     slot: int
     block_number: int
-    prev_hash: Optional[bytes]
+    prev_hash: bytes | None
     issuer_vkey: bytes
     block_body_hash: bytes
     block_body_size: int
     era: int
     header_cbor: bytes
-    vrf_output: Optional[bytes]
+    vrf_output: bytes | None
     proto_major: int
     proto_minor: int
 
@@ -95,18 +94,18 @@ def bench_cbor_roundtrip(n: int = N_ROUNDTRIPS) -> dict:
 
     # Warmup
     for _ in range(WARMUP):
-        encoded = cbor2.dumps(cbor_list)
-        decoded = cbor2.loads(encoded)
+        encoded = legacy_cbor.dumps(cbor_list)
+        decoded = legacy_cbor.loads(encoded)
         _ = BlockHeaderLike.from_cbor_list(decoded)
 
     # Pre-encode once to measure encode and decode separately
-    sample_encoded = cbor2.dumps(cbor_list)
+    sample_encoded = legacy_cbor.dumps(cbor_list)
 
     # --- Encode benchmark ---
     gc.disable()
     t0 = time.perf_counter_ns()
     for _ in range(n):
-        cbor2.dumps(cbor_list)
+        legacy_cbor.dumps(cbor_list)
     encode_ns = time.perf_counter_ns() - t0
     gc.enable()
 
@@ -114,7 +113,7 @@ def bench_cbor_roundtrip(n: int = N_ROUNDTRIPS) -> dict:
     gc.disable()
     t0 = time.perf_counter_ns()
     for _ in range(n):
-        cbor2.loads(sample_encoded)
+        legacy_cbor.loads(sample_encoded)
     decode_ns = time.perf_counter_ns() - t0
     gc.enable()
 
@@ -122,8 +121,8 @@ def bench_cbor_roundtrip(n: int = N_ROUNDTRIPS) -> dict:
     gc.disable()
     t0 = time.perf_counter_ns()
     for _ in range(n):
-        encoded = cbor2.dumps(cbor_list)
-        decoded = cbor2.loads(encoded)
+        encoded = legacy_cbor.dumps(cbor_list)
+        decoded = legacy_cbor.loads(encoded)
         BlockHeaderLike.from_cbor_list(decoded)
     roundtrip_ns = time.perf_counter_ns() - t0
     gc.enable()
@@ -183,7 +182,7 @@ def bench_memory_at_scale(n: int = 1_000_000) -> dict:
 def run_all():
     """Run serialization benchmarks and print results."""
     print("=" * 72)
-    print("M6.3 Serialization Benchmark — CBOR Round-Trip (cbor2pure)")
+    print("M6.3 Serialization Benchmark — CBOR Round-Trip (legacy_cbor)")
     print(f"Python {sys.version}")
     print("=" * 72)
 
@@ -191,16 +190,16 @@ def run_all():
     print(f"\n--- CBOR Round-Trip ({N_ROUNDTRIPS:,} iterations) ---")
     r = bench_cbor_roundtrip()
     print(f"  CBOR payload size:      {r['cbor_size_bytes']} bytes")
-    print(f"  Encode:  {r['encode_total_s']:.3f}s total, "
-          f"{r['encode_per_ns']:.0f} ns/op")
-    print(f"  Decode:  {r['decode_total_s']:.3f}s total, "
-          f"{r['decode_per_ns']:.0f} ns/op")
-    print(f"  Round-trip (encode+decode+reconstruct): "
-          f"{r['roundtrip_total_s']:.3f}s total, "
-          f"{r['roundtrip_per_ns']:.0f} ns/op")
+    print(f"  Encode:  {r['encode_total_s']:.3f}s total, {r['encode_per_ns']:.0f} ns/op")
+    print(f"  Decode:  {r['decode_total_s']:.3f}s total, {r['decode_per_ns']:.0f} ns/op")
+    print(
+        f"  Round-trip (encode+decode+reconstruct): "
+        f"{r['roundtrip_total_s']:.3f}s total, "
+        f"{r['roundtrip_per_ns']:.0f} ns/op"
+    )
 
     # --- Memory at 1M scale ---
-    print(f"\n--- Memory at Scale (1M instances, tracemalloc) ---")
+    print("\n--- Memory at Scale (1M instances, tracemalloc) ---")
     m = bench_memory_at_scale()
     print(f"  Total allocated:   {m['total_bytes'] / 1e6:.1f} MB")
     print(f"  Per instance:      {m['per_instance_bytes']:.0f} bytes")

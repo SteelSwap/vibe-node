@@ -33,7 +33,6 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-import cbor2pure as _cbor2
 import pytest
 
 from vibe.cardano.consensus.hardfork.cardano.eras import (
@@ -42,6 +41,7 @@ from vibe.cardano.consensus.hardfork.cardano.eras import (
     CardanoEra,
     block_tag_of_era,
 )
+from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.serialization.block import (
     ProtocolVersion,
     block_hash,
@@ -51,15 +51,15 @@ from vibe.cardano.serialization.block import (
 
 # These were removed from block.py in M6.1 (replaced by raw_tags=True).
 # Provide local equivalents for tests that still need them.
-_loads = _cbor2.loads
-_dumps = _cbor2.dumps
+_loads = legacy_cbor.loads
+_dumps = legacy_cbor.dumps
 
 
 def _strip_tag(cbor_bytes: bytes) -> tuple[int, bytes]:
     """Local helper replacing the removed block.py function."""
-    decoded = _cbor2.loads(cbor_bytes, raw_tags=True)
-    if isinstance(decoded, _cbor2.CBORTag):
-        return decoded.tag, _cbor2.dumps(decoded.value)
+    decoded = legacy_cbor.loads(cbor_bytes, raw_tags=True)
+    if isinstance(decoded, legacy_cbor.CBORTag):
+        return decoded.tag, legacy_cbor.dumps(decoded.value)
     raise ValueError(f"Expected CBOR tag, got {type(decoded).__name__}")
 
 

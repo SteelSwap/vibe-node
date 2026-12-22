@@ -73,7 +73,7 @@ This is a challenge requirement — 90% of commits must include the model name a
 
 ## Dependencies
 
-- Use `cbor2pure` (pure Python), never `cbor2` directly (buggy C bindings)
+- CBOR: Elder's cbor2 6.x fork is the only CBOR library (pinned in `pyproject.toml`; `cbor2pure` and PyPI `cbor2` are forbidden, and `packages/vibe-cardano/tests/binary/test_forbidden_imports.py` checks it). New ledger and protocol decoders go through `vibe.cardano.binary`; the legacy modules use `vibe.cardano.serialization.legacy_cbor`
 - Minimize new dependencies — every dep is attack surface
 - Never commit keys, credentials, or signing keys
 - Forked deps live in `vendor/` as git submodules

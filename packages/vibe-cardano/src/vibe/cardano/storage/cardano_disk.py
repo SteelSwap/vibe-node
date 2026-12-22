@@ -6,7 +6,8 @@ implemented. Each database's codec (``immutable_db.cardano_codec``,
 ``volatile_db.cardano_codec``) wraps it.
 
 Everything that touches block bytes goes through :func:`decode_cardano_disk_block`
-(and :func:`decode_cardano_disk_header`, its header-only half). It reads the
+(and :func:`decode_cardano_disk_header`, its header-only half;
+:func:`cbor_item_end` finds where a block ends in a file). It reads the
 disk encoding ``[tag, era_block]`` with the existing token-level CBOR reader
 (:class:`~vibe.cardano.binary.decoder.VersionedDecoder`) at the era's
 ``eraProtVerLow``, keeps the block's original bytes, finds the header's extent
@@ -30,11 +31,13 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.binary.decoder import decode_full, enforce_size
 from vibe.cardano.binary.decoding import (
     ERA_PROT_VER_LOW,
     Decoder,
+    DecoderErrorDeserialiseFailure,
     DecoderErrorUnknownTag,
     TokenType,
 )
@@ -50,6 +53,7 @@ __all__ = [
     "CardanoDiskBlock",
     "CardanoDiskHeader",
     "CardanoNestedCtxt",
+    "cbor_item_end",
     "decode_cardano_disk_block",
     "decode_cardano_disk_header",
 ]
@@ -228,3 +232,93 @@ def decode_cardano_disk_header(ctxt: CardanoNestedCtxt, raw_header: bytes) -> Ca
         lambda d: _decode_header(d, ctxt.disk_tag, raw_header),
         raw_header,
     )
+
+
+def _ill_formed(offset: int, message: str) -> DecoderErrorDeserialiseFailure:
+    return DecoderErrorDeserialiseFailure("CardanoBlock", offset, message)
+
+
+def cbor_item_end(buf: bytes | bytearray | memoryview | Any, offset: int) -> int:
+    """The offset just past the well-formed CBOR data item that starts at
+    ``offset`` of ``buf`` (anything indexable by position and slice, such as
+    ``bytes`` or an ``mmap``). Raises ``DecoderErrorDeserialiseFailure`` if
+    the item is cut short by the end of ``buf`` ("end of input") or is not
+    well-formed (RFC 8949 §3: reserved additional information 28-30, an
+    indefinite length on a major type that has none, a break outside an
+    indefinite-length item or right after a tag, a chunk of an
+    indefinite-length string that is not a definite string of the same major
+    type, or a one-byte simple value below 32).
+
+    No values are built: the walk only reads the item heads, iteratively, so
+    a deeply nested block cannot exhaust the Python stack.
+
+    Haskell: the extent cborg's incremental decoder consumes for one block
+    (``CBOR.R.deserialiseIncremental`` returning ``Done`` with the consumed
+    size, ``withStreamIncrementalOffsets``,
+    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/CBOR.hs:276-306).
+    The era decoder then runs on exactly those bytes
+    (:func:`decode_cardano_disk_block`). Haskell decodes the structure in the
+    same pass, so a malformed block fails there; here it fails in either of
+    the two steps, and in both cases at the offset where the block starts,
+    which is all validation uses.
+    """
+    end = len(buf)
+    pos = offset
+    # The enclosing containers: (items left or -1 if indefinite, the major
+    # type of an indefinite-length string or -1).
+    stack: list[tuple[int, int]] = []
+    left, string_major = 1, -1
+    after_tag = False
+    while True:
+        if left == 0:
+            if not stack:
+                return pos
+            left, string_major = stack.pop()
+            continue
+        if pos >= end:
+            raise _ill_formed(pos, "end of input")
+        ib = buf[pos]
+        pos += 1
+        if ib == 0xFF:
+            if left != -1 or after_tag:
+                raise _ill_formed(pos - 1, "unexpected break")
+            left, string_major = stack.pop()
+            continue
+        major, ai = ib >> 5, ib & 0x1F
+        if string_major >= 0 and (major != string_major or ai == 31):
+            raise _ill_formed(pos - 1, "invalid chunk in an indefinite-length string")
+        if ai < 24:
+            arg = ai
+        elif ai < 28:
+            n = 1 << (ai - 24)
+            if pos + n > end:
+                raise _ill_formed(pos, "end of input")
+            arg = int.from_bytes(buf[pos : pos + n])
+            pos += n
+        elif ai == 31:
+            if major not in (2, 3, 4, 5):
+                raise _ill_formed(pos - 1, "indefinite length not allowed")
+            if left > 0:
+                left -= 1
+            after_tag = False
+            stack.append((left, string_major))
+            left, string_major = -1, (major if major in (2, 3) else -1)
+            continue
+        else:
+            raise _ill_formed(pos - 1, f"reserved additional information {ai}")
+        if major == 6:
+            # A tag: the tagged item follows and fills the same slot.
+            after_tag = True
+            continue
+        after_tag = False
+        if left > 0:
+            left -= 1
+        if major in (2, 3):
+            if pos + arg > end:
+                raise _ill_formed(pos, "end of input")
+            pos += arg
+        elif major in (4, 5) and arg:
+            stack.append((left, string_major))
+            left, string_major = (arg if major == 4 else 2 * arg), -1
+        elif major == 7 and ai == 24 and arg < 32:
+            raise _ill_formed(pos - 2, f"invalid simple value {arg}")

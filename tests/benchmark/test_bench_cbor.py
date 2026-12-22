@@ -9,26 +9,25 @@ Run: uv run pytest tests/benchmark/test_bench_cbor.py -v --benchmark-only
 
 from __future__ import annotations
 
-import cbor2pure as cbor2
-
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.serialization.block import decode_block_header
 
 # ---------------------------------------------------------------------------
-# Benchmark: raw CBOR decode (cbor2.loads — no semantic interpretation)
+# Benchmark: raw CBOR decode (legacy_cbor.loads — no semantic interpretation)
 # ---------------------------------------------------------------------------
 
 
 class TestRawCBORDecode:
-    """Benchmark raw cbor2.loads across all eras.
+    """Benchmark raw legacy_cbor.loads across all eras.
 
-    This measures the cbor2pure deserialization overhead independent
+    This measures the legacy_cbor (cbor2 6.x fork) deserialization overhead independent
     of our block header parsing logic.
     """
 
     def test_raw_decode_byron_main(self, benchmark, byron_block_cbor: bytes) -> None:
         benchmark.pedantic(
-            cbor2.loads,
+            legacy_cbor.loads,
             args=(byron_block_cbor,),
             kwargs={"raw_tags": True},
             rounds=100,
@@ -36,7 +35,7 @@ class TestRawCBORDecode:
 
     def test_raw_decode_byron_ebb(self, benchmark, byron_ebb_cbor: bytes) -> None:
         benchmark.pedantic(
-            cbor2.loads,
+            legacy_cbor.loads,
             args=(byron_ebb_cbor,),
             kwargs={"raw_tags": True},
             rounds=100,
@@ -44,7 +43,7 @@ class TestRawCBORDecode:
 
     def test_raw_decode_shelley(self, benchmark, shelley_block_cbor: bytes) -> None:
         benchmark.pedantic(
-            cbor2.loads,
+            legacy_cbor.loads,
             args=(shelley_block_cbor,),
             kwargs={"raw_tags": True},
             rounds=100,
@@ -52,7 +51,7 @@ class TestRawCBORDecode:
 
     def test_raw_decode_allegra(self, benchmark, allegra_block_cbor: bytes) -> None:
         benchmark.pedantic(
-            cbor2.loads,
+            legacy_cbor.loads,
             args=(allegra_block_cbor,),
             kwargs={"raw_tags": True},
             rounds=100,
@@ -60,7 +59,7 @@ class TestRawCBORDecode:
 
     def test_raw_decode_mary(self, benchmark, mary_block_cbor: bytes) -> None:
         benchmark.pedantic(
-            cbor2.loads,
+            legacy_cbor.loads,
             args=(mary_block_cbor,),
             kwargs={"raw_tags": True},
             rounds=100,
@@ -68,7 +67,7 @@ class TestRawCBORDecode:
 
     def test_raw_decode_alonzo(self, benchmark, alonzo_block_cbor: bytes) -> None:
         benchmark.pedantic(
-            cbor2.loads,
+            legacy_cbor.loads,
             args=(alonzo_block_cbor,),
             kwargs={"raw_tags": True},
             rounds=100,
@@ -76,7 +75,7 @@ class TestRawCBORDecode:
 
     def test_raw_decode_babbage(self, benchmark, babbage_block_cbor: bytes) -> None:
         benchmark.pedantic(
-            cbor2.loads,
+            legacy_cbor.loads,
             args=(babbage_block_cbor,),
             kwargs={"raw_tags": True},
             rounds=100,
@@ -84,7 +83,7 @@ class TestRawCBORDecode:
 
     def test_raw_decode_conway(self, benchmark, conway_block_cbor: bytes) -> None:
         benchmark.pedantic(
-            cbor2.loads,
+            legacy_cbor.loads,
             args=(conway_block_cbor,),
             kwargs={"raw_tags": True},
             rounds=100,
@@ -168,8 +167,8 @@ class TestCBORRoundTrip:
         """Decode then re-encode a Shelley block."""
 
         def roundtrip(data: bytes) -> bytes:
-            decoded = cbor2.loads(data, raw_tags=True)
-            return cbor2.dumps(decoded)
+            decoded = legacy_cbor.loads(data, raw_tags=True)
+            return legacy_cbor.dumps(decoded)
 
         result = benchmark.pedantic(roundtrip, args=(shelley_block_cbor,), rounds=100)
         assert isinstance(result, bytes)
@@ -178,8 +177,8 @@ class TestCBORRoundTrip:
         """Decode then re-encode a Conway block."""
 
         def roundtrip(data: bytes) -> bytes:
-            decoded = cbor2.loads(data, raw_tags=True)
-            return cbor2.dumps(decoded)
+            decoded = legacy_cbor.loads(data, raw_tags=True)
+            return legacy_cbor.dumps(decoded)
 
         result = benchmark.pedantic(roundtrip, args=(conway_block_cbor,), rounds=100)
         assert isinstance(result, bytes)

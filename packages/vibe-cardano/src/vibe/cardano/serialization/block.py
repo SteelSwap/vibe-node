@@ -22,12 +22,11 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
-import cbor2pure as cbor2
-
 from vibe.cardano.consensus.hardfork.cardano.eras import (
     CardanoEra,
     era_of_block_tag,
 )
+from vibe.cardano.serialization import legacy_cbor
 
 # Eras that use the legacy two-VRF-cert header format (nonce_vrf + leader_vrf)
 _TWO_VRF_ERAS = frozenset(
@@ -294,10 +293,10 @@ def _decode_tagged_block(cbor_bytes: bytes) -> tuple[CardanoEra, object]:
     Uses raw_tags=True so CBOR tags 0-7 are returned as CBORTag objects
     instead of being interpreted as semantic types (datetime, bignum, etc.).
     """
-    decoded = cbor2.loads(cbor_bytes, raw_tags=True)
+    decoded = legacy_cbor.loads(cbor_bytes, raw_tags=True)
 
     # Format 1: CBORTag(era, value) — our tagged storage format
-    if isinstance(decoded, cbor2.CBORTag):
+    if isinstance(decoded, legacy_cbor.CBORTag):
         era, _is_ebb = era_of_block_tag(decoded.tag)
         return era, decoded.value
 
@@ -356,7 +355,7 @@ def decode_block_header(cbor_bytes: bytes) -> BlockHeader:
 
     # Re-encode the header to get its canonical CBOR bytes for hashing.
     # This is what the Haskell node does: hash of the serialized header.
-    header_cbor = cbor2.dumps(header_array)
+    header_cbor = legacy_cbor.dumps(header_array)
 
     header_body = header_array[0]
     # header_array[1] = body_signature (KES signature, preserved in header_cbor)
@@ -416,11 +415,11 @@ def decode_block_header_from_array(
         # Re-encode header for hash computation.
         # Try direct encode first (fast path), normalize only on failure.
         try:
-            header_cbor = cbor2.dumps(header_array)
+            header_cbor = legacy_cbor.dumps(header_array)
         except Exception:
             from vibe.cardano.serialization.transaction import _normalize_cbor_types
 
-            header_cbor = cbor2.dumps(_normalize_cbor_types(header_array))
+            header_cbor = legacy_cbor.dumps(_normalize_cbor_types(header_array))
 
     header_body = header_array[0]
     if not hasattr(header_body, "__getitem__"):
@@ -458,7 +457,7 @@ def decode_block_header_raw(header_cbor: bytes, era: CardanoEra) -> BlockHeader:
     if era == CardanoEra.BYRON:
         raise NotImplementedError("Byron header decoding not yet supported")
 
-    header_array = cbor2.loads(header_cbor)
+    header_array = legacy_cbor.loads(header_cbor)
 
     if not isinstance(header_array, list) or len(header_array) != 2:
         raise ValueError(

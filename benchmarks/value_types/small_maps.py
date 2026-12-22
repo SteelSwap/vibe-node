@@ -57,10 +57,11 @@ SEED = 20261222
 
 def real_pool_values(db_arg: str | None) -> list[tuple]:
     """Pool parameter records from a real ledger snapshot, as plain tuples."""
-    import cbor2
     from _preview_db import db_path, latest_snapshot
 
-    state = cbor2.loads((latest_snapshot(db_path(db_arg)) / "state").read_bytes())
+    from vibe.cardano.serialization import legacy_cbor
+
+    state = legacy_cbor.loads((latest_snapshot(db_path(db_arg)) / "state").read_bytes())
     pstate = state[1][0][-1][1][1][1][3][1][0][1]
     out = []
     for v in pstate[0].values():

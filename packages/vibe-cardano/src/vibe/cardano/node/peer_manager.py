@@ -468,9 +468,8 @@ class PeerManager:
         # ALL peers run block-fetch, sharing range_queue and block_queue.
         # A single processor task stores blocks from the shared block_queue.
 
-        import cbor2pure as cbor2
-
         from vibe.cardano.network.chainsync import Point
+        from vibe.cardano.serialization import legacy_cbor
 
         shared_range_queue, shared_block_queue = self._ensure_shared_queues()
         chain_db = self._chain_db
@@ -516,7 +515,7 @@ class PeerManager:
                         except NotImplementedError, ValueError, UnsupportedEra:
                             # Byron and Dijkstra headers (no decoder here)
                             # take the structural path, as before m7.3.2.
-                            inner = cbor2.loads(header_bytes)
+                            inner = legacy_cbor.loads(header_bytes)
                             hdr_body = inner[0]
                             slot = hdr_body[1] if isinstance(hdr_body, list) else 0
                             blk_hash = compute_block_hash(header_bytes)
@@ -994,7 +993,7 @@ class PeerManager:
         decode cost. Cert tracking is skipped during bulk sync (>1000 blocks behind
         tip) since we can't forge until synced anyway.
         """
-        import cbor2pure as cbor2
+        from vibe.cardano.serialization import legacy_cbor
 
         try:
             from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
@@ -1005,13 +1004,13 @@ class PeerManager:
             # or a CBORTag(era, block_body) self-tagged variant. Unwrap so
             # we can pass the inner tagged bytes through to storage.
             raw_wire = block_cbor
-            decoded = cbor2.loads(block_cbor)
+            decoded = legacy_cbor.loads(block_cbor)
 
             if hasattr(decoded, "tag") and decoded.tag == 24:
                 inner = decoded.value
                 if isinstance(inner, bytes):
                     raw_wire = inner
-                    decoded = cbor2.loads(inner)
+                    decoded = legacy_cbor.loads(inner)
                 else:
                     decoded = inner
 
@@ -1035,7 +1034,7 @@ class PeerManager:
             hdr_cbor = hdr.header_cbor
 
             if chain_db is not None:
-                header_cbor_wrapped = [int(era), cbor2.CBORTag(24, hdr_cbor)]
+                header_cbor_wrapped = [int(era), legacy_cbor.CBORTag(24, hdr_cbor)]
                 hdr_vrf_out = getattr(hdr, "vrf_output", None)
                 result = await chain_db.add_block_async(
                     slot=slot,
@@ -1064,7 +1063,7 @@ class PeerManager:
                 # ``hdr`` via ``block_body[0]`` for opcert extraction.
                 inline_body_arr = None
                 try:
-                    decoded2 = cbor2.loads(raw_block)
+                    decoded2 = legacy_cbor.loads(raw_block)
                     if isinstance(decoded2, list) and len(decoded2) >= 2:
                         inline_body_arr = decoded2[1] if isinstance(decoded2[0], int) else decoded2
                     elif hasattr(decoded2, "tag"):
@@ -1147,9 +1146,8 @@ class PeerManager:
         Single processor for all peers — blocks arrive in any order,
         ChainDB handles out-of-order chain selection.
         """
-        import cbor2pure as cbor2
-
         from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
+        from vibe.cardano.serialization import legacy_cbor
         from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import (
             decode_block_body_from_array,
@@ -1167,13 +1165,13 @@ class PeerManager:
 
             try:
                 raw_wire = block_cbor
-                decoded = cbor2.loads(block_cbor)
+                decoded = legacy_cbor.loads(block_cbor)
 
                 if hasattr(decoded, "tag") and decoded.tag == 24:
                     inner = decoded.value
                     if isinstance(inner, bytes):
                         raw_wire = inner
-                        decoded = cbor2.loads(inner)
+                        decoded = legacy_cbor.loads(inner)
                     else:
                         decoded = inner
 
@@ -1225,7 +1223,7 @@ class PeerManager:
                 # Phase 2A Delta-D ordering).
                 result = None
                 if chain_db is not None:
-                    header_cbor_wrapped = [int(era), cbor2.CBORTag(24, hdr_cbor)]
+                    header_cbor_wrapped = [int(era), legacy_cbor.CBORTag(24, hdr_cbor)]
                     hdr_vrf_out = getattr(hdr, "vrf_output", None)
                     result = await chain_db.add_block_async(
                         slot=slot,
