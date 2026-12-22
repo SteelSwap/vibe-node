@@ -355,6 +355,59 @@ side of these checks is registered as strict-xfail entries in
 `tests/conformance/divergences/ledger-tx.toml`, owned by the modules that
 implement the Conway transaction decoder and the mempool rule.
 
+### Haskell storage-model traces (m7.0.10b)
+
+The ChainDB and LedgerDB are not verified against Python ports of Haskell's
+test models. A Python port of a model only shows that our code agrees with our
+reading of Haskell. Instead, the `storage-traces` image runs **Haskell's own**
+storage-test generators and storage functions with fixed seeds, and freezes
+every case with Haskell's answer. It is built from
+`infra/ledger-oracle/Dockerfile` with `--target storage-traces`, on the
+oracle's frozen 11.2.4 build plan. vibe must reproduce each answer exactly.
+
+```mermaid
+flowchart LR
+  T["ouroboros-consensus 5.5.0.0<br/>storage-test Paths.hs<br/>(generators, unchanged)"] --> X["storage-traces<br/>(GHC 9.6.7, 11.2.4 freeze)"]
+  L["Impl/Paths.hs<br/>isReachable, computePath,<br/>maximalCandidates"] --> X
+  X -->|"fixed seeds, JSONL"| V["tests/conformance/vectors/<br/>storage/chaindb-paths/"]
+  V --> C["loader test (CI):<br/>well-formed, self-consistent"]
+  V --> R["replay against vibe's<br/>storage/chain_db/paths.py<br/>(module 6.2, PR #214)"]
+```
+
+| Vectors | What Haskell computed | Checked offline by | Replayed against vibe by |
+|---|---|---|---|
+| `chaindb-paths/is_reachable.jsonl` (300 cases) | `ReachableSetup` exactly as its `Arbitrary` instance makes it, and `isReachable`'s `ChainDiff` (`prop_isReachable` holds on every case) | `tests/conformance/storage/test_chaindb_paths_vectors.py` | module 6.2 (PR #214) |
+| `chaindb-paths/is_reachable_extra.jsonl` (150 cases) | `isReachable` on the inputs `ReachableSetup` never makes (blocks missing from the VolatileDB, forks below the chain's anchor or from genesis), built from Haskell's generators, so that every branch of `isReachable` has cases | same | module 6.2 |
+| `chaindb-paths/compute_path.jsonl` (300 cases) | `computePath` over a VolatileDB block-info map and stream bounds: `Nothing` or the `Path` constructor and its points | same | module 6.2 |
+| `chaindb-paths/maximal_candidates.jsonl` (200 cases) | `maximalCandidates` over a chain with up to four forks, in Haskell's order, with and without a size limit | same | module 6.2 |
+
+Each file has a `.meta.json`. It records:
+
+- the exporter image ID;
+- GHC and the linked versions;
+- the seeds;
+- the file's SHA-256;
+- a coverage summary;
+- the JSON form.
+
+`infra/ledger-oracle/README.md`, "Storage-model traces", documents the
+design, the pin and the JSON form. The loader test runs in default CI without
+Docker. It checks only that the files load and agree with their metas, and
+that Haskell's answers are consistent with their inputs. It never claims
+agreement with vibe. The replay is the consumer module's test.
+
+Regenerate:
+
+```bash
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 --target storage-traces \
+  --output type=image,name=vibe-node/storage-traces:11.2.4,rewrite-timestamp=true infra/ledger-oracle
+python -m vibe.tools.oracle.storage_traces          # writes the files (pinned image only)
+python -m vibe.tools.oracle.storage_traces --check  # byte-for-byte comparison
+```
+
+Pass 2 adds the LedgerDB V2 state-machine traces for the V2 LedgerDB
+replayer. They will live in `tests/conformance/vectors/storage/ledgerdb-v2/`.
+
 ## Running Subsets
 
 ```bash
