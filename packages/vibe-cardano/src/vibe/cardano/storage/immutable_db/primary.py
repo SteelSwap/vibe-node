@@ -77,11 +77,13 @@ __all__ = [
     "append_offsets",
     "backfill",
     "backfill_chunk",
+    "check_in",
     "contains_slot",
     "decode",
     "encode",
     "filled_slots",
     "first_filled_slot",
+    "first_filled_slot_in",
     "get_last_slot",
     "is_filled_slot",
     "last_filled_slot",
@@ -185,21 +187,58 @@ def decode(chunk: ChunkNo, buf: Buffer) -> PrimaryIndex:
     Haskell: the ``get`` of ``load`` (Primary.hs:311-323) run by ``runGet``
     (Util.hs:135-154).
     """
-    path = fs_path_primary_index_file(chunk)
     offsets = array.array("I")
     with byte_view(buf) as view:
-        if len(view) < _VERSION_SIZE:
-            raise InvalidFileError(path, "not enough bytes")
-        version = view[0]
-        if version != CURRENT_VERSION_NUMBER:
-            raise InvalidFileError(path, f"unknown version number: {version}")
-        if (len(view) - _VERSION_SIZE) % SECONDARY_OFFSET_SIZE:
-            raise InvalidFileError(path, "not enough bytes")
+        _check_file(chunk, view)
         with view[_VERSION_SIZE:] as body:
             offsets.frombytes(body)
     if _NEEDS_BYTESWAP:
         offsets.byteswap()
     return PrimaryIndex(chunk, offsets)
+
+
+def _check_file(chunk: ChunkNo, view: memoryview) -> None:
+    """The failures of ``load``'s parser on a whole file: no version byte, an
+    unknown version, or a partial offset at the end (Primary.hs:311-323).
+    """
+    path = fs_path_primary_index_file(chunk)
+    if len(view) < _VERSION_SIZE:
+        raise InvalidFileError(path, "not enough bytes")
+    version = view[0]
+    if version != CURRENT_VERSION_NUMBER:
+        raise InvalidFileError(path, f"unknown version number: {version}")
+    if (len(view) - _VERSION_SIZE) % SECONDARY_OFFSET_SIZE:
+        raise InvalidFileError(path, "not enough bytes")
+
+
+def check_in(buf: Buffer, chunk: ChunkNo) -> None:
+    """Raise the :class:`InvalidFileError` that :func:`decode` would raise on
+    ``buf``, without building the index: for an index read in place (an
+    ``mmap`` in the index cache).
+
+    Haskell: the checks of ``load``'s parser (Primary.hs:311-323).
+    """
+    with byte_view(buf) as view:
+        _check_file(chunk, view)
+
+
+def first_filled_slot_in(
+    buf: Buffer, chunk_info: ChunkInfo, chunk: ChunkNo
+) -> RelativeSlot | None:
+    """:func:`first_filled_slot` over a buffer holding a whole (valid) primary
+    index file: the first non-zero offset after offset 0. Unlike
+    :func:`read_first_filled_slot_in` it never fails, as the pure function.
+
+    Haskell: ``firstFilledSlot`` (Primary.hs:539-563) on the loaded index.
+    """
+    found: int | None = None
+    with byte_view(buf) as view:
+        nb_offsets = (len(view) - _VERSION_SIZE) // SECONDARY_OFFSET_SIZE
+        for i in range(1, nb_offsets):
+            if _OFFSET.unpack_from(view, _VERSION_SIZE + i * SECONDARY_OFFSET_SIZE)[0] != 0:
+                found = i
+                break
+    return None if found is None else nth_block_or_ebb(chunk_info, chunk, found - 1)
 
 
 def encode(index: PrimaryIndex) -> bytes:

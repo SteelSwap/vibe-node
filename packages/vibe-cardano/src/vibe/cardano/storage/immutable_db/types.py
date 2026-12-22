@@ -5,9 +5,9 @@ Mirrors ``Ouroboros.Consensus.Storage.ImmutableDB.Impl.Types``
 Ouroboros/Consensus/Storage/ImmutableDB/Impl/Types.hs, pin
 ``release-ouroboros-consensus-5.5.0.0``, cited as ``Types.hs``).
 
-The tracing types (``TraceEvent``, ``TraceChunkValidation``,
-``TraceCacheEvent``, Types.hs:112-156) arrive with the modules that emit
-them: validation (M7.2.2) and the index cache (M7.2.3).
+The index cache's trace events (``TraceCacheEvent``, Types.hs:144-156) are
+here; ``TraceEvent`` and ``TraceChunkValidation`` (Types.hs:112-142) arrive
+with validation (M7.2.2), the module that emits them.
 """
 
 from __future__ import annotations
@@ -26,6 +26,12 @@ __all__ = [
     "ChunkErrRead",
     "ChunkFileError",
     "EpochNo",
+    "TraceCacheEvent",
+    "TraceCurrentChunkHit",
+    "TracePastChunkEvict",
+    "TracePastChunkHit",
+    "TracePastChunkMiss",
+    "TracePastChunksExpired",
     "ValidationPolicy",
     "WithBlockSize",
     "is_block_or_ebb",
@@ -133,3 +139,69 @@ class ChunkErrCorrupt:
 
 type ChunkFileError = ChunkErrRead | ChunkErrHashMismatch | ChunkErrCorrupt
 """Why parsing a chunk file stopped. Haskell: ``ChunkFileError`` (Types.hs:93-106)."""
+
+
+# ---------------------------------------------------------------------------
+# Tracing the index cache (Types.hs:144-156)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class TraceCurrentChunkHit:
+    """A lookup in the current chunk, which is always cached.
+
+    ``nb_past_chunks`` is the number of past chunks in the cache, as in every
+    constructor. Haskell: ``TraceCurrentChunkHit ChunkNo Word32`` (Types.hs:147).
+    """
+
+    chunk: int
+    nb_past_chunks: int
+
+
+@dataclass(frozen=True, slots=True)
+class TracePastChunkHit:
+    """A lookup in a cached past chunk. Haskell: ``TracePastChunkHit`` (Types.hs:148)."""
+
+    chunk: int
+    nb_past_chunks: int
+
+
+@dataclass(frozen=True, slots=True)
+class TracePastChunkMiss:
+    """A lookup in a past chunk that is not cached; its index files are
+    loaded. Haskell: ``TracePastChunkMiss`` (Types.hs:149).
+    """
+
+    chunk: int
+    nb_past_chunks: int
+
+
+@dataclass(frozen=True, slots=True)
+class TracePastChunkEvict:
+    """The least recently used past chunk was evicted because the cache was
+    full. Haskell: ``TracePastChunkEvict`` (Types.hs:150-152).
+    """
+
+    chunk: int
+    nb_past_chunks: int
+
+
+@dataclass(frozen=True, slots=True)
+class TracePastChunksExpired:
+    """Past chunks unused for ``expire_unused_after`` were dropped.
+
+    Haskell: ``TracePastChunksExpired [ChunkNo] Word32`` (Types.hs:153-155).
+    """
+
+    chunks: tuple[int, ...]
+    nb_past_chunks: int
+
+
+type TraceCacheEvent = (
+    TraceCurrentChunkHit
+    | TracePastChunkHit
+    | TracePastChunkMiss
+    | TracePastChunkEvict
+    | TracePastChunksExpired
+)
+"""Haskell: ``data TraceCacheEvent`` (Types.hs:144-156)."""

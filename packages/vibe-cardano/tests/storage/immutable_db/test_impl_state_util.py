@@ -1,8 +1,9 @@
-"""File naming, the open-state record and the implementation skeleton.
+"""File naming, the open-state record and the parts of the implementation
+still to come.
 
 ``mk_open_state`` is checked on a copy of Haskell's files (the write offsets
-are the file sizes, as ``mkOpenState`` takes them); the skeleton's methods
-must say which module implements them.
+are the file sizes, as ``mkOpenState`` takes them); the operations other
+modules implement must say which.
 """
 
 from __future__ import annotations
@@ -109,29 +110,30 @@ def test_mk_open_state_closes_handles_on_failure() -> None:
     assert bytes(fs.files[("00000.primary",)]) == b"\x01" + bytes(4)
 
 
-def test_skeleton_names_the_implementing_module() -> None:
-    db = impl.ImmutableDBImpl()
-    pt = RealPoint(0, b"\x00" * 32)
-    calls = {
-        "M7.2.2": [db.close_db, db.get_tip],
-        "M7.2.3": [
-            lambda: db.get_block_component(None, pt),  # type: ignore[arg-type]
-            lambda: db.append_block(object()),
-            lambda: db.get_block_at_or_after_point(pt),
-        ],
-        "M7.2.4": [lambda: db.stream(None, None, None)],  # type: ignore[arg-type]
-    }
-    for module, fns in calls.items():
-        for fn in fns:
-            with pytest.raises(NotImplementedError, match=module):
-                fn()
+def test_unimplemented_operations_name_their_module(tmp_path) -> None:
+    fs = io_has_fs(MountPoint(str(tmp_path)))
+    idx = file_backed_index(fs, PREVIEW_CHUNK_INFO)
+    ost = state.mk_open_state(fs, idx, 0, ORIGIN, AllowExisting.MUST_BE_NEW)
+    env = state.ImmutableDBEnv(
+        has_fs=fs,
+        internal_state=state.DbOpen(ost),
+        check_integrity=lambda _b: True,
+        chunk_info=PREVIEW_CHUNK_INFO,
+        tracer=None,
+        cache_config=impl.DEFAULT_CACHE_CONFIG,
+        codec_config=None,
+    )
+    db = impl.ImmutableDBImpl(env)
+    with pytest.raises(NotImplementedError, match="M7.2.4"):
+        db.stream(None, None, None)  # type: ignore[arg-type]
+    db.close_db()
     args = impl.ImmutableDbArgs(
         has_fs=SimHasFS(),
         chunk_info=PREVIEW_CHUNK_INFO,
         check_integrity=lambda _b: False,
         codec_config=None,
     )
-    assert args.cache_config == CacheConfig(250, 300)
+    assert args.cache_config == CacheConfig(16, 300)
     assert args.validation_policy is ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK
     assert args.tracer is None
     with pytest.raises(NotImplementedError, match="M7.2.2"):

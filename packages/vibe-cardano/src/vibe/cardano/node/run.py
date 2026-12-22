@@ -196,8 +196,6 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
 
     Returns a dict of initialised components for the threading phase.
     """
-    import hashlib
-
     from vibe.cardano.storage.chaindb import ChainDB
     from vibe.cardano.storage.immutable import ImmutableDB
     from vibe.cardano.storage.ledger import LedgerDB
@@ -287,13 +285,8 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
                 bootstrap_praos_nonce_from_immutabledb,
             )
 
-            _nonce_seed = (
-                config.genesis_hash
-                or hashlib.blake2b(
-                    config.network_magic.to_bytes(4, "big"),
-                    digest_size=32,
-                ).digest()
-            )
+            # genesisHashToPraosNonce (Protocol/Shelley.hs:99-100)
+            _nonce_seed = config.shelley_genesis_hash
             # Prefer walking OUR ImmutableDB (chunks/, primary/, secondary/
             # subdirs with .dat/.idx extensions, written by
             # import_mithril_snapshot). Fall back to the Haskell archive
@@ -376,10 +369,9 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
 
     # --- NodeKernel ---
     node_kernel = NodeKernel(chain_db=chain_db, lock=kernel_lock)
-    nonce_seed = (
-        config.genesis_hash
-        or hashlib.blake2b(config.network_magic.to_bytes(4, "big"), digest_size=32).digest()
-    )
+    # The initial nonce is the Shelley genesis hash: genesisHashToPraosNonce
+    # (Protocol/Shelley.hs:99-100). praos_state refuses anything but 32 bytes.
+    nonce_seed = config.shelley_genesis_hash
     chain_db.init_praos_state(
         nonce_seed,
         config.epoch_length,
