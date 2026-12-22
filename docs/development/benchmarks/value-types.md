@@ -478,7 +478,7 @@ breakdown inside it); this local run has no Haskell process beside it.
 ```mermaid
 flowchart LR
   subgraph disk["On disk, read through a bounded cache"]
-    UTXO["UTxO tables (A1, decided)<br/>sqlite3, like the account maps<br/>key = tx id + index big-endian, value = MemPack TxOut"]
+    UTXO["UTxO tables (A1, decided)<br/>sqlite3, the one ledger store<br/>key = tx id + index big-endian, value = MemPack TxOut"]
     ACC["Accounts, instant stake, delegations, DReps,<br/>pools' delegator sets (A3, decided)<br/>sqlite3 rows keyed by packed Credential"]
     IDX["ImmutableDB index (A4)<br/>Haskell index files, 56-byte entries"]
   end

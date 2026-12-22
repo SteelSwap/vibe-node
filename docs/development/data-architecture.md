@@ -60,7 +60,7 @@ graph TB
 
     subgraph "vibe-node"
         VSeq["LedgerSeq<br/>k StateRefs, anchored at the immutable tip"]
-        VBase["stdlib sqlite3 store<br/>UTxO table keyed by TxIn, full TxOut bytes;<br/>accounts, instant stake, delegations, DReps;<br/>mark/set/go stake tables; pulser delegator sets"]
+        VBase["one sqlite database (db/ledger/), one version label<br/>UTxO table keyed by TxIn, full TxOut bytes;<br/>accounts, instant stake, delegations, DReps;<br/>mark/set/go stake tables; pulser delegator sets"]
         VDiff["Small diff dicts<br/>one per state, last k states<br/>(each forker pins its version, as V2 duplicates a handle)"]
         VPD["In RAM: PoolDistr and per-pool aggregates"]
         VSnap["Snapshot: state in Haskell's format<br/>+ its own copy of the tables"]
