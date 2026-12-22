@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build-sodium.sh — build (or check) the mandatory _sodium native extension.
+# build-sodium.sh — build (or check) the mandatory _sodium (Praos VRF) extension.
 #
 # `uv sync` already builds it: vibe-cardano's build backend is scikit-build-core,
 # which compiles vendor/libsodium-iog (the libsodium commit cardano-node 11.2.4
@@ -12,8 +12,8 @@
 #   ./scripts/build-sodium.sh            # no-op if a working build is present
 #   FORCE=1 ./scripts/build-sodium.sh    # rebuild anyway
 #
-# Prerequisites: a C/C++17 compiler and make. pybind11 and cmake are fetched as
-# build requirements.
+# Prerequisites: a C/C++17 compiler and make. pybind11 is a build requirement;
+# scikit-build-core installs cmake into the build environment if none is on PATH.
 
 set -euo pipefail
 

@@ -37,6 +37,21 @@ def _parse(path: Path) -> dict[str, bytes]:
     }
 
 
+def test_extension_is_the_pinned_libsodium_vrf_only() -> None:
+    """``_sodium`` links vendor/libsodium-iog (1.0.18) and binds only the Praos VRF."""
+    from vibe.cardano.crypto import _sodium
+
+    assert _sodium.SODIUM_VERSION == "1.0.18"
+    public = {name for name in dir(_sodium) if not name.startswith("_")}
+    assert {n for n in public if not n.isupper()} == {
+        "vrf_keypair",
+        "vrf_keypair_from_seed",
+        "vrf_prove",
+        "vrf_verify",
+        "vrf_proof_to_hash",
+    }
+
+
 def test_all_vectors_present() -> None:
     assert len(_VECTORS) == 7
 

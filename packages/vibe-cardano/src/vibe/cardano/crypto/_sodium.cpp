@@ -1,19 +1,13 @@
 /**
- * _sodium — pybind11 bindings to the libsodium that cardano-node 11.2.4 links.
+ * _sodium — pybind11 bindings to the Praos VRF of the libsodium cardano-node
+ * 11.2.4 links.
  *
  * The library is built from vendor/libsodium-iog, pinned to the commit
  * cardano-node 11.2.4 pins (input-output-hk/libsodium @ dbb48cce, from
- * cardano-node's flake.lock). This is the only Ed25519 and VRF backend in
- * vibe-node, so every signature verdict is the verdict Haskell gets.
- *
- * Ed25519 (Cardano.Crypto.DSIGN.Ed25519, cardano-crypto-class):
- *   - genKeyDSIGN          -> crypto_sign_ed25519_seed_keypair  (Ed25519.hs:215-224)
- *   - deriveVerKeyDSIGN    -> crypto_sign_ed25519_sk_to_pk      (Ed25519.hs:171-177)
- *   - signDSIGN            -> crypto_sign_ed25519_detached      (Ed25519.hs:185-196)
- *   - verifyDSIGN          -> crypto_sign_ed25519_verify_detached (Ed25519.hs:198-210)
- *   The library is built without ED25519_COMPAT, so verification rejects a
- *   non-canonical S (S >= L), a small-order R and a non-canonical or
- *   small-order public key (src/libsodium/crypto_sign/ed25519/ref10/open.c).
+ * cardano-node's flake.lock). Only the VRF is bound here: it exists only in
+ * IOG's fork, so no packaged library provides it. Ed25519 (DSIGN and the KES
+ * leaves) goes through PyNaCl's bundled upstream libsodium instead; see
+ * vibe/cardano/crypto/dsign.py and tests/crypto/test_ed25519_differential.py.
  *
  * VRF (Cardano.Crypto.VRF.Praos, cardano-crypto-praos): the IOG fork's
  * ECVRF-ED25519-SHA512-Elligator2 (draft-irtf-cfrg-vrf-03), bound through the
@@ -33,11 +27,6 @@ namespace {
 // ---------------------------------------------------------------------------
 // Sizes (from the pinned libsodium headers)
 // ---------------------------------------------------------------------------
-
-constexpr size_t ED25519_SEED_SIZE = crypto_sign_ed25519_SEEDBYTES;       // 32
-constexpr size_t ED25519_PK_SIZE = crypto_sign_ed25519_PUBLICKEYBYTES;    // 32
-constexpr size_t ED25519_SK_SIZE = crypto_sign_ed25519_SECRETKEYBYTES;    // 64
-constexpr size_t ED25519_SIG_SIZE = crypto_sign_ed25519_BYTES;            // 64
 
 constexpr size_t VRF_PROOF_SIZE = crypto_vrf_ietfdraft03_BYTES;           // 80
 constexpr size_t VRF_OUTPUT_SIZE = crypto_vrf_ietfdraft03_OUTPUTBYTES;    // 64
@@ -59,67 +48,6 @@ void require_size(std::string_view value, size_t expected, const char* what) {
             std::string(what) + " must be " + std::to_string(expected) + " bytes, got " +
             std::to_string(value.size()));
     }
-}
-
-// Expand a 32-byte seed into libsodium's 64-byte secret key (seed || pk),
-// as Haskell's genKeyDSIGN does for every Ed25519 sign key it holds.
-struct Ed25519SecretKey {
-    unsigned char pk[ED25519_PK_SIZE];
-    unsigned char sk[ED25519_SK_SIZE];
-
-    explicit Ed25519SecretKey(std::string_view seed) {
-        require_size(seed, ED25519_SEED_SIZE, "Ed25519 seed");
-        if (crypto_sign_ed25519_seed_keypair(pk, sk, uc(seed)) != 0) {
-            throw std::runtime_error("crypto_sign_ed25519_seed_keypair failed");
-        }
-    }
-    ~Ed25519SecretKey() {
-        sodium_memzero(sk, sizeof sk);
-    }
-    Ed25519SecretKey(const Ed25519SecretKey&) = delete;
-    Ed25519SecretKey& operator=(const Ed25519SecretKey&) = delete;
-};
-
-// ---------------------------------------------------------------------------
-// Ed25519 (Cardano.Crypto.DSIGN.Ed25519)
-// ---------------------------------------------------------------------------
-
-py::bytes ed25519_derive_vk(py::bytes seed) {
-    Ed25519SecretKey key(seed);
-    unsigned char vk[ED25519_PK_SIZE];
-    if (crypto_sign_ed25519_sk_to_pk(vk, key.sk) != 0) {
-        throw std::runtime_error("crypto_sign_ed25519_sk_to_pk failed");
-    }
-    return to_bytes(vk, sizeof vk);
-}
-
-py::bytes ed25519_sign(py::bytes seed, py::bytes msg) {
-    Ed25519SecretKey key(seed);
-    std::string_view m = msg;
-    unsigned char sig[ED25519_SIG_SIZE];
-    int rc;
-    {
-        py::gil_scoped_release release;
-        rc = crypto_sign_ed25519_detached(sig, nullptr, uc(m), m.size(), key.sk);
-    }
-    if (rc != 0) {
-        throw std::runtime_error("crypto_sign_ed25519_detached failed");
-    }
-    return to_bytes(sig, sizeof sig);
-}
-
-bool ed25519_verify(py::bytes vk, py::bytes msg, py::bytes sig) {
-    std::string_view v = vk;
-    std::string_view m = msg;
-    std::string_view s = sig;
-    require_size(v, ED25519_PK_SIZE, "Ed25519 verification key");
-    require_size(s, ED25519_SIG_SIZE, "Ed25519 signature");
-    int rc;
-    {
-        py::gil_scoped_release release;
-        rc = crypto_sign_ed25519_verify_detached(uc(s), uc(m), m.size(), uc(v));
-    }
-    return rc == 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -192,7 +120,7 @@ py::object vrf_proof_to_hash(py::bytes proof) {
 }  // namespace
 
 PYBIND11_MODULE(_sodium, m) {
-    m.doc() = "Ed25519 DSIGN and Praos VRF from the libsodium cardano-node 11.2.4 pins.";
+    m.doc() = "Praos VRF (ietfdraft03) from the libsodium cardano-node 11.2.4 pins.";
 
     // sodium_init is idempotent and thread-safe; a failure is an import error
     // (the extension is mandatory, so the node cannot start without it).
@@ -200,22 +128,12 @@ PYBIND11_MODULE(_sodium, m) {
         throw py::import_error("sodium_init() failed");
     }
 
-    m.attr("ED25519_SEED_SIZE") = ED25519_SEED_SIZE;
-    m.attr("ED25519_PK_SIZE") = ED25519_PK_SIZE;
-    m.attr("ED25519_SIG_SIZE") = ED25519_SIG_SIZE;
     m.attr("VRF_PROOF_SIZE") = VRF_PROOF_SIZE;
     m.attr("VRF_OUTPUT_SIZE") = VRF_OUTPUT_SIZE;
     m.attr("VRF_PK_SIZE") = VRF_PK_SIZE;
     m.attr("VRF_SK_SIZE") = VRF_SK_SIZE;
     m.attr("VRF_SEED_SIZE") = VRF_SEED_SIZE;
     m.attr("SODIUM_VERSION") = sodium_version_string();
-
-    m.def("ed25519_derive_vk", &ed25519_derive_vk, py::arg("seed"),
-          "Verification key of a 32-byte seed (seed_keypair, then sk_to_pk).");
-    m.def("ed25519_sign", &ed25519_sign, py::arg("seed"), py::arg("msg"),
-          "64-byte detached signature (crypto_sign_ed25519_detached).");
-    m.def("ed25519_verify", &ed25519_verify, py::arg("vk"), py::arg("msg"), py::arg("sig"),
-          "crypto_sign_ed25519_verify_detached(sig, msg, vk) == 0.");
 
     m.def("vrf_keypair_from_seed", &vrf_keypair_from_seed, py::arg("seed"),
           "(pk 32, sk 64) from a 32-byte seed (crypto_vrf_ietfdraft03_keypair_from_seed).");

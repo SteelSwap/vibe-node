@@ -118,44 +118,60 @@ pycardano uses cbor2 internally. Key points for node use:
 - **Canonical encoding** — pycardano supports `canonical=True` via cbor2; we must verify round-trip fidelity against real mainnet blocks and fix upstream if needed
 - **Tag handling** — Cardano-specific tags (tag 24 for embedded CBOR, tag 258 for sets) are handled by pycardano's `CBORSerializable`
 
-### 2. Cryptography — What We Build Separately
+### 2. Cryptography — libsodium, through PyNaCl and one small extension
 
 The Haskell node does all of its signature and VRF work through libsodium, so
 every verdict it gives (accept or reject a signature, a VRF proof) is
 libsodium's. Ed25519 libraries disagree at the edges (non-canonical `S`,
-small-order or non-canonical points, mixed-order keys). Using any library other
-than the libsodium commit cardano-node pins would make each of those edges a
-possible validity disagreement. PyNaCl bundles a different libsodium release,
-and `cryptography` uses OpenSSL.
+small-order or non-canonical points, mixed-order keys), so vibe-node must give
+libsodium's verdict on every one of them. `cryptography` uses OpenSSL, whose
+Ed25519 accepts keys libsodium rejects, so it is not used anywhere.
 
-#### `_sodium` (Ed25519 and VRF)
+#### Ed25519 (DSIGN, KES leaves): PyNaCl
 
-**Verdict: BUILD.** A small pybind11 extension (`vibe.cardano.crypto._sodium`)
-over `vendor/libsodium-iog`, pinned to the commit cardano-node 11.2.4 uses. It
-exposes exactly the functions cardano-base binds:
-`crypto_sign_ed25519_{seed_keypair,detached,verify_detached}` and
-`crypto_vrf_ietfdraft03_{keypair_from_seed,prove,verify,proof_to_hash}`.
+**Verdict: USE (tech decision B4).** cardano-node 11.2.4 pins IOG's libsodium
+fork at `dbb48cce` (reports 1.0.18); PyNaCl 1.6.2 bundles upstream libsodium
+1.0.20-stable. The Ed25519 code of the two is the same: `open.c` differs only by
+a memory fence, `sign.c` only in the non-deterministic-signing branch neither
+build compiles, and the functions that decide a verdict
+(`ge25519_frombytes_negate_vartime`, `ge25519_is_canonical`,
+`ge25519_has_small_order`, `sc25519_is_canonical`,
+`ge25519_double_scalarmult_vartime`) are byte-identical. That reading is backed
+by a differential test, `tests/crypto/test_ed25519_differential.py`: all 198
+fixed-size Wycheproof `ed25519_test.json` vectors, the 12 ed25519-speccheck
+cases, 2,888 crafted edge cases (every small-order and non-canonical encoding
+as `A` and `R`, `S + kL`, mixed-order `A` and `R` for each torsion point,
+messages up to 1 MiB) and 100,000 seeded mutations. Its golden verdicts come
+from the pinned IOG build (`scripts/ed25519-golden.sh`); PyNaCl disagrees on
+none, and its key derivation and signatures are byte-identical. `pynacl` is
+pinned exactly (`==1.6.2`) and is bumped only together with that test.
+`vibe.cardano.crypto.dsign` is the only module that imports it (enforced by
+`tests/binary/test_forbidden_imports.py`).
+
+#### Praos VRF: `_sodium` (BUILD)
+
+**Verdict: BUILD.** The `crypto_vrf_ietfdraft03_*` VRF exists only in IOG's
+libsodium fork, so no packaged library has it. A small pybind11 extension
+(`vibe.cardano.crypto._sodium`) over `vendor/libsodium-iog`, pinned to the
+commit cardano-node 11.2.4 uses, exposes exactly the VRF functions cardano-base
+binds: `crypto_vrf_ietfdraft03_{keypair_from_seed,prove,verify,proof_to_hash}`.
 `uv sync` builds it through scikit-build-core, and it is mandatory: there is no
-pure-Python fallback. It is checked against RFC 8032, cardano-base's
-DSIGN regression, the `vrf_ver03_*` vectors, Ed25519 edge-case verdicts recorded
-from the pinned libsodium, and the signatures in 100 real preview headers (see
+pure-Python fallback. It is checked against the `vrf_ver03_*` vectors and the
+VRF proofs in 100 real preview headers (see
 [Crypto](../node-reference/cardano/crypto/index.md)).
 
 #### KES (Key-Evolving Signatures)
 
 **Verdict: BUILD.** KES is a consensus-only primitive (wallets never evolve
 operational keys). `vibe.cardano.crypto.kes` ports cardano-base's `SumKES` and
-`SingleKES`, with the same sign-key layout, seed expansion and update rule, and
-uses `_sodium` Ed25519 at the leaves. It is tested against cardano-cli keys and
-real preview header signatures.
+`SingleKES`, with the same sign-key layout, seed expansion (BLAKE2b-256 from
+`hashlib`) and update rule, and signs and verifies its leaves through `dsign`.
+It is tested against cardano-cli keys and real preview header signatures.
 
-#### Remaining uses of `cryptography` and PyNaCl
+#### `cryptography`
 
-- `cryptography` stays in `vibe-cardano`'s dependencies only because the forge
-  loop still imports it. That import goes with the forge rework (m7.8.15), and
-  the dependency goes with it.
-- PyNaCl remains a transitive dependency of pycardano (wallet-side key
-  handling). No validation path calls it.
+Not a dependency of `vibe-cardano` any more. The forge loop's legacy cold-key
+signing now calls `dsign.ed25519_sign`.
 
 ---
 
@@ -442,11 +458,11 @@ Total runtime dependencies added by this audit:
 |---------|------|---------|
 | pycardano | ~5 MB (incl. cbor2, PyNaCl) | Serialization, ledger types, Ed25519 |
 | uplc | ~2 MB (incl. pyblst, secp256k1) | UPLC evaluator, cost model, flat encoding |
-| cryptography | ~10 MB (incl. OpenSSL) | Only the forge loop's legacy import; removed with m7.8.15 |
+| PyNaCl | ~1 MB (libsodium bundled) | Ed25519 (DSIGN, KES leaves) |
 | pyarrow | ~20 MB | Arrow tables, IPC, compute |
 | duckdb | ~100 MB | Analytics over Arrow tables |
 
-**Total: ~137 MB** of additional dependencies. asyncio and sqlite3 are stdlib (zero cost). The bulk is DuckDB (~100 MB), which is an optional analytics layer — the core node runs with pycardano + uplc + pyarrow plus the `_sodium` extension (libsodium linked statically, well under 1 MB).
+**Total: ~137 MB** of additional dependencies. asyncio and sqlite3 are stdlib (zero cost). The bulk is DuckDB (~100 MB), which is an optional analytics layer — the core node runs with pycardano + uplc + pyarrow plus PyNaCl and the `_sodium` VRF extension (libsodium linked statically, well under 1 MB).
 
 ### What We Build Ourselves
 

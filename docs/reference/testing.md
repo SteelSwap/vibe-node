@@ -97,7 +97,7 @@ about **5 minutes**: if the suite outgrows it, speed tests up or delete them,
 never add a job. Nothing that needs a running Haskell node (oracle runs,
 devnets, differentials, soaks) runs in CI; those run on the devnet host.
 
-The job builds the mandatory `_sodium` extension (Ed25519, KES and VRF over the
+The job builds the mandatory `_sodium` extension (the Praos VRF from the
 libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for
 `scripts/build-sodium.sh`. `uv sync` already compiles it; the script does
 nothing if a working build is present and fails unless

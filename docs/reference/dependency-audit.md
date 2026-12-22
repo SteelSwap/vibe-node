@@ -6,7 +6,7 @@
 
 ## Summary
 
-27 dependency workarounds were found across the codebase. pycardano has the most (11), followed by cbor2pure (5), cross-dependency structural patterns (5), uplc (3), and cryptography/PyNaCl (3). The three cryptography/PyNaCl workarounds are resolved: Ed25519 verification no longer goes through either library.
+27 dependency workarounds were found across the codebase. pycardano has the most (11), followed by cbor2pure (5), cross-dependency structural patterns (5), uplc (3), and cryptography/PyNaCl (3). The three cryptography/PyNaCl workarounds are resolved: Ed25519 goes through one module, `crypto/dsign.py`, on PyNaCl's libsodium, checked against the libsodium cardano-node pins.
 
 | Dependency | Workarounds | Severity | Primary Issue |
 |-----------|-------------|----------|---------------|
@@ -14,7 +14,7 @@
 | **cbor2pure** | 5 | Medium | Semantic tag conflict workaround (now partially redundant); no indefinite-length list API |
 | **Cross-dependency** | 5 | Medium | Block format variability; CBOR re-encoding roundtrips |
 | **uplc** | 3 | Low | Missing cost model injection API; CBOR roundtrip for data conversion |
-| **cryptography/PyNaCl** | 3 (resolved) | — | Verification moved to the pinned libsodium (`_sodium`) |
+| **cryptography/PyNaCl** | 3 (resolved) | — | All Ed25519 through `dsign` (PyNaCl, differential-tested against the pinned libsodium); `cryptography` dropped |
 
 ---
 
@@ -99,10 +99,13 @@
 The KES leaf, the OCert cold signature and the Shelley VKey-witness check
 (`crypto/kes.py`, `crypto/ocert.py`, `ledger/shelley.py`) used to verify Ed25519
 through `cryptography` or PyNaCl and to catch `except Exception` around it. All
-three now call `vibe.cardano.crypto.dsign.ed25519_verify`, which calls
-`crypto_sign_ed25519_verify_detached` of the libsodium commit cardano-node pins
-and returns a boolean. There is nothing left to catch: a wrong key or
-signature size is a `DSIGNSizeError` raised before libsodium is called.
+three now call `vibe.cardano.crypto.dsign.ed25519_verify`, which returns a
+boolean. There is nothing left to catch: a wrong key or signature size is a
+`DSIGNSizeError` raised before libsodium is called. `dsign` is the only module
+that imports PyNaCl; `tests/crypto/test_ed25519_differential.py` checks its
+verdicts against those of the libsodium commit cardano-node pins (zero
+disagreements over Wycheproof, ed25519-speccheck, 2,888 crafted edge cases and
+100,000 seeded mutations). `cryptography` is no longer a dependency.
 
 ---
 
@@ -113,7 +116,7 @@ signature size is a `DSIGNSizeError` raised before libsodium is called.
 | **cbor2pure** | Yes → SteelSwap/cbor2 | Indefinite-length list API; audit edge cases | Yes |
 | **uplc** | Yes → SteelSwap/uplc | String-04 escape parsing; cost model parameter API | Yes |
 | **pycardano** | Yes → SteelSwap/pycardano | Conway field support; type stub completion; Block types (stretch) | Yes |
-| **cryptography** | No | None: no validation path uses it; the dependency is dropped with m7.8.15 | N/A |
+| **cryptography** | No | None: dropped from `vibe-cardano` (Ed25519 is PyNaCl via `dsign`) | N/A |
 
 ## Fork Maintenance Strategy
 

@@ -9,6 +9,8 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+# scikit-build-core's local build tree (host CMake cache; the image builds its own)
+packages/*/build/
 site/
 data/
 snapshots/

@@ -1,21 +1,25 @@
-# CMakeLists.txt — the mandatory _sodium extension of vibe-cardano.
+# CMakeLists.txt — the _sodium (Praos VRF) extension of vibe-cardano.
 #
 # Builds:
 #   1. libsodium from vendor/libsodium-iog (static), pinned to the commit
 #      cardano-node 11.2.4 pins (input-output-hk/libsodium @ dbb48cce);
-#   2. the _sodium pybind11 module (Ed25519 DSIGN + Praos VRF) linked against it.
+#   2. the _sodium pybind11 module (the crypto_vrf_ietfdraft03_* VRF only)
+#      linked against it. Ed25519 is not here: dsign.py uses PyNaCl.
 #
-# scikit-build-core runs this from `uv sync` (packages/vibe-cardano/pyproject.toml
-# sets it as the build backend), so there is no separate build step. If the
-# vendor/libsodium-iog submodule is not checked out (the docs job, for example),
-# the build warns and installs the package WITHOUT _sodium (see below); every
-# crypto call then raises ImportError. scripts/build-sodium.sh forces a rebuild
-# and fails unless _sodium imports, so CI and the Docker images cannot ship
-# without it.
+# scikit-build-core is vibe-cardano's build backend (pyproject.toml), so
+# `uv sync` runs this file whenever it builds the package; there is no separate
+# build step. If vendor/libsodium-iog is not checked out (the docs workflow only
+# initialises vendor/uplc), configuration stops early and the package installs
+# WITHOUT _sodium. The CMake warning is not shown by `uv sync` unless it runs
+# verbosely, so the visible symptom is the ImportError that every VRF call
+# raises. scripts/build-sodium.sh checks that _sodium imports and, if it does
+# not (or FORCE=1), reinstalls vibe-cardano to rebuild it, then exits non-zero
+# unless it imports; the tests workflow and the Docker images run that check.
 #
 # Prerequisites: a C/C++17 compiler and make (libsodium's `configure` is
-# committed in the submodule, so autotools are not needed). pybind11 and cmake
-# come from the build requirements.
+# committed in the submodule, so autotools are not needed). pybind11 is a build
+# requirement; scikit-build-core uses a system cmake >= 3.18 if one is on PATH
+# and otherwise installs cmake from PyPI into the build environment.
 
 cmake_minimum_required(VERSION 3.18)
 project(vibe_cardano_sodium LANGUAGES C CXX)
@@ -30,13 +34,13 @@ set(LIBSODIUM_SRC "${REPO_ROOT}/vendor/libsodium-iog")
 set(LIBSODIUM_PREFIX "${CMAKE_BINARY_DIR}/libsodium-install")
 
 # Without the submodule the package is installed without _sodium. That is only
-# useful for jobs that never run crypto (the docs build): there is no fallback,
-# every dsign/kes/vrf call then raises ImportError with this same instruction,
-# and scripts/build-sodium.sh (CI, Docker) fails unless _sodium imports.
+# useful for jobs that never run the VRF (the docs build): there is no fallback,
+# every vrf call then raises ImportError with this same instruction, and
+# scripts/build-sodium.sh (CI, Docker) fails unless _sodium imports.
 if(NOT EXISTS "${LIBSODIUM_SRC}/configure")
     message(WARNING
         "vendor/libsodium-iog is not checked out: building WITHOUT the mandatory _sodium "
-        "extension; crypto will not work. Run: git submodule update --init vendor/libsodium-iog "
+        "extension; the Praos VRF will not work. Run: git submodule update --init vendor/libsodium-iog "
         "&& ./scripts/build-sodium.sh")
     return()
 endif()
@@ -79,7 +83,7 @@ add_dependencies(sodium libsodium_iog)
 file(MAKE_DIRECTORY "${LIBSODIUM_PREFIX}/include")
 
 # ---------------------------------------------------------------------------
-# The _sodium extension
+# The _sodium extension (Praos VRF)
 # ---------------------------------------------------------------------------
 
 find_package(pybind11 CONFIG REQUIRED)

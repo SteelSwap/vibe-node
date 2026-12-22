@@ -5,20 +5,24 @@ description = "Cardano-specific node implementation"
 requires-python = ">=3.14"
 dependencies = [
     "cbor2pure>=5.8.0",
-    "cryptography>=44.0.0",
     "httpx>=0.28.1",
     "pyarrow>=19.0.0",
     "pycardano>=0.19.2",
+    # Ed25519 (DSIGN, KES leaves) goes through PyNaCl's bundled libsodium. Pinned
+    # exactly: tests/crypto/test_ed25519_differential.py checks this version's
+    # verdicts against the libsodium cardano-node 11.2.4 pins; bump only with it.
+    "pynacl==1.6.2",
     "rich>=14.3.3",
     "uplc>=1.3.2",
     "vibe-core",
 ]
 
-# The _sodium extension (libsodium from vendor/libsodium-iog, the cardano-node
-# 11.2.4 pin) is mandatory for crypto, so the package is built by CMake through
-# scikit-build-core: `uv sync` compiles it. Without the libsodium submodule the
-# build warns and skips _sodium (fine for the docs job); crypto calls then raise
-# ImportError. scripts/build-sodium.sh fails unless _sodium imports.
+# The _sodium extension (the Praos VRF from vendor/libsodium-iog, the libsodium
+# cardano-node 11.2.4 pins) is compiled by CMake through scikit-build-core, so
+# `uv sync` builds it whenever it builds this package. Without the libsodium
+# submodule, CMakeLists.txt skips _sodium (fine for the docs workflow) and VRF
+# calls raise ImportError; `uv sync` does not show the CMake warning.
+# scripts/build-sodium.sh rebuilds and fails unless _sodium imports.
 [build-system]
 requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
 build-backend = "scikit_build_core.build"

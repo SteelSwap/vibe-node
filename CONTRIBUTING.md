@@ -10,7 +10,7 @@ git clone --recursive https://github.com/SteelSwap/vibe-node.git
 cd vibe-node
 
 # Install dependencies (requires Python 3.14+, a C/C++ compiler, make and
-# autotools); this also builds libsodium and the _sodium crypto extension
+# autotools); this also builds libsodium and the _sodium (Praos VRF) extension
 uv sync --dev
 
 # Check the native crypto extension loads (FORCE=1 rebuilds it)

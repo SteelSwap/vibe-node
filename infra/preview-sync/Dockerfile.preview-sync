@@ -37,9 +37,10 @@ COPY conftest.py ./
 
 # Install the workspace NON-editable. vibe-cardano's build backend is
 # scikit-build-core, which compiles vendor/libsodium-iog and the mandatory
-# _sodium extension; an editable (redirect-mode) install would point imports
-# at packages/vibe-cardano/build, which is deleted below. Non-editable puts the
-# extension in .venv site-packages, which the runtime stage copies.
+# _sodium (Praos VRF) extension; an editable (redirect-mode) install would
+# point imports at packages/vibe-cardano/build, which is deleted below.
+# Non-editable puts the extension in .venv site-packages, which the runtime
+# stage copies. Ed25519 comes from the PyNaCl wheel.
 RUN uv sync --frozen --no-dev --no-editable
 RUN uv pip install psutil
 
@@ -73,8 +74,8 @@ ENV PATH="/app/.venv/bin:${PATH}"
 # Copy metrics capture script into the image
 COPY scripts/capture-metrics.py /app/scripts/capture-metrics.py
 
-# Verify the _sodium extension (Ed25519, KES, VRF) loads in the runtime image
-RUN uv run python -c "from vibe.cardano.crypto import _sodium; print('_sodium OK, libsodium', _sodium.SODIUM_VERSION)"
+# Verify the _sodium (VRF) extension and PyNaCl (Ed25519, KES) load in the runtime image
+RUN uv run python -c "from vibe.cardano.crypto import _sodium; import nacl.bindings; print('_sodium OK, libsodium', _sodium.SODIUM_VERSION)"
 
 # Preview network config
 ENV VIBE_NETWORK_MAGIC=2

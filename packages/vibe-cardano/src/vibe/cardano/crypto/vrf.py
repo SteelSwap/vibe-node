@@ -84,9 +84,15 @@ def _native() -> ModuleType:
     """
     global _lib
     if _lib is None:
-        from vibe.cardano.crypto.dsign import _sodium
-
-        _lib = _sodium()
+        try:
+            from vibe.cardano.crypto import _sodium as lib
+        except ImportError as exc:  # pragma: no cover - CI fails unless it is built
+            raise ImportError(
+                "vibe.cardano.crypto._sodium (the Praos VRF extension) is not built, and "
+                "there is no fallback. Run `git submodule update --init vendor/libsodium-iog "
+                "&& ./scripts/build-sodium.sh` (needs a C/C++ compiler and make)."
+            ) from exc
+        _lib = lib
     return _lib
 
 

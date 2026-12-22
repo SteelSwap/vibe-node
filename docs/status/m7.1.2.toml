@@ -3,11 +3,15 @@ vnode = "VNODE-472"
 pr = 179
 state = "verified"
 closes = ["CRYPTO-3"]
-summary = "Ed25519, the KES leaf, the OCert cold signature and the VRF all go through the libsodium commit cardano-node 11.2.4 pins (vendor/libsodium-iog @ dbb48cce), via the mandatory _sodium extension that uv sync builds; no Python fallback. KES sign key restructured to cardano-base's (sk, r_1, vk_0, vk_1) layout; strict text-envelope decoders for KES/VRF/cold keys and opcerts that fail instead of fabricating (the library half of CRYPTO-15, which m7.2.9 and m7.8.15 close by wiring them and deleting the forge loop fallback); mainnet KES defaults removed; Shelley VKey-witness check off PyNaCl."
+summary = "Ed25519 (DSIGN, the KES leaf, the OCert cold signature, the Shelley VKey-witness check) goes through one module, dsign, on PyNaCl's libsodium, differential-tested against the libsodium commit cardano-node 11.2.4 pins (vendor/libsodium-iog @ dbb48cce) with zero disagreements over Wycheproof, ed25519-speccheck, 2,888 crafted edge cases and 100,000 seeded mutations; cryptography dropped. The Praos VRF goes through the pinned commit itself, via the mandatory VRF-only _sodium extension that uv sync builds; no Python fallback. KES sign key restructured to cardano-base's (sk, r_1, vk_0, vk_1) layout; strict text-envelope decoders for KES/VRF/cold keys and opcerts that fail instead of fabricating (the library half of CRYPTO-15, which m7.2.9 and m7.8.15 close by wiring them and deleting the forge loop fallback); mainnet KES defaults removed."
 
 [[evidence]]
 label = "RFC 8032, cardano-base DSIGN regression, Ed25519 edge-case verdicts recorded from the pinned libsodium"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/crypto/test_dsign.py"
+
+[[evidence]]
+label = "PyNaCl vs the pinned libsodium: Wycheproof, ed25519-speccheck, 2,888 crafted edge cases, 100,000 seeded mutations, zero disagreements"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/crypto/test_ed25519_differential.py"
 
 [[evidence]]
 label = "cardano-base vrf_ver03 vectors; cardano-cli VRF keys and key-hash-VRF"

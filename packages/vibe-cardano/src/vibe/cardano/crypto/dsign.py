@@ -2,15 +2,30 @@
 
 Cardano's ``DSIGN`` is ``Ed25519DSIGN``, implemented on libsodium's
 ``crypto_sign_ed25519_*`` (non-``ED25519_COMPAT`` verification, which rejects
-S >= L, small-order R and non-canonical or small-order public keys). Every
-function here calls the mandatory ``_sodium`` extension, built from
-vendor/libsodium-iog at the commit cardano-node 11.2.4 pins
-(input-output-hk/libsodium @ dbb48cce), so each verdict is libsodium's, exactly
-as in Haskell. There is no other Ed25519 backend in vibe-node.
+S >= L, small-order R and non-canonical or small-order public keys). Haskell
+links the libsodium fork cardano-node 11.2.4 pins (input-output-hk/libsodium @
+dbb48cce, vendored at vendor/libsodium-iog). vibe-node calls the same libsodium
+functions through PyNaCl, whose wheels bundle upstream libsodium 1.0.20-stable:
 
-The extension is imported on first use (this contract module imports only the
-standard library at import time, rework plan §2.1); if it is missing the call
-raises ``ImportError``, never a silent fallback.
+* ``gen_key_dsign`` / ``ed25519_derive_vk``: ``crypto_sign_seed_keypair``
+  (``nacl.bindings.crypto_sign_seed_keypair``);
+* ``ed25519_sign``: ``crypto_sign`` (combined mode; the first 64 bytes are the
+  detached signature ``crypto_sign_ed25519_detached`` produces);
+* ``ed25519_verify``: ``crypto_sign_open`` (combined mode), which is
+  ``crypto_sign_ed25519_verify_detached`` on ``(sig, msg, vk)``.
+
+The Ed25519 code both builds compile is the same: ``open.c`` differs by a
+memory fence, ``sign.c`` only in the ``ED25519_NONDETERMINISTIC`` branch neither
+build enables, and the point-decoding, canonicity, small-order, scalar and
+double-scalar-multiplication functions of ``ed25519_ref10.c`` are
+byte-identical.
+``tests/crypto/test_ed25519_differential.py`` checks PyNaCl against verdicts
+recorded from the pinned IOG build on Wycheproof, ed25519-speccheck, 2,888
+crafted edge cases and 100,000 seeded mutations, with zero disagreements. Any
+PyNaCl upgrade must pass that test before the pin moves.
+
+PyNaCl is imported on first use (this contract module imports only the
+standard library at import time, rework plan §2.1).
 
 Haskell counterparts (11.2.4 pins):
 
@@ -22,12 +37,16 @@ Haskell counterparts (11.2.4 pins):
 Keys and signatures are raw bytes of fixed size. On the wire they are CBOR
 byte strings decoded with ``decodeFixedSized`` (wrong length = decode error,
 Ed25519.hs:356-375), which is the decoder layer's job, not this module's.
+PyNaCl's bindings do not check the key length, so every entry point here
+checks sizes before calling into libsodium.
 """
 
 from __future__ import annotations
 
-from types import ModuleType
-from typing import NewType
+from typing import TYPE_CHECKING, NewType
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 __haskell_api__ = "Cardano.Crypto.DSIGN.Class"
 
@@ -68,23 +87,20 @@ class DSIGNSizeError(ValueError):
     """
 
 
-_lib: ModuleType | None = None
+_bindings: ModuleType | None = None
+_BadSignatureError: type[Exception] = Exception
 
 
-def _sodium() -> ModuleType:
-    """The mandatory ``_sodium`` extension (imported once, on first use)."""
-    global _lib
-    if _lib is None:
-        try:
-            from vibe.cardano.crypto import _sodium as lib
-        except ImportError as exc:  # pragma: no cover - CI fails unless it is built
-            raise ImportError(
-                "vibe.cardano.crypto._sodium is not built, and there is no fallback. Run "
-                "`git submodule update --init vendor/libsodium-iog && ./scripts/build-sodium.sh` "
-                "(needs a C/C++ compiler and make)."
-            ) from exc
-        _lib = lib
-    return _lib
+def _nacl() -> ModuleType:
+    """``nacl.bindings`` (imported once, on first use)."""
+    global _bindings, _BadSignatureError
+    if _bindings is None:
+        import nacl.bindings
+        from nacl.exceptions import BadSignatureError
+
+        _BadSignatureError = BadSignatureError
+        _bindings = nacl.bindings
+    return _bindings
 
 
 def _check_size(value: bytes, size: int, what: str) -> None:
@@ -149,7 +165,8 @@ def ed25519_derive_vk(sk: SignKeyDSIGN) -> VerKeyDSIGN:
         DSIGNSizeError: if ``sk`` is not 32 bytes.
     """
     _check_size(sk, ED25519_SIGN_KEY_SIZE, "Ed25519 seed")
-    return VerKeyDSIGN(_sodium().ed25519_derive_vk(bytes(sk)))
+    vk, _sk64 = _nacl().crypto_sign_seed_keypair(bytes(sk))
+    return VerKeyDSIGN(vk)
 
 
 def ed25519_sign(sk: SignKeyDSIGN, msg: bytes) -> SigDSIGN:
@@ -157,13 +174,16 @@ def ed25519_sign(sk: SignKeyDSIGN, msg: bytes) -> SigDSIGN:
 
     Haskell: ``signDSIGN`` for ``Ed25519DSIGN``, via ``crypto_sign_ed25519_detached``
     (Class.hs:179-184; Ed25519.hs:185-196). The 32-byte seed is expanded to libsodium's
-    64-byte secret key in C and wiped after signing.
+    64-byte secret key with ``crypto_sign_seed_keypair``; ``crypto_sign`` returns
+    ``sig || msg`` and the first 64 bytes are the detached signature.
 
     Raises:
         DSIGNSizeError: if ``sk`` is not 32 bytes.
     """
     _check_size(sk, ED25519_SIGN_KEY_SIZE, "Ed25519 seed")
-    return SigDSIGN(_sodium().ed25519_sign(bytes(sk), bytes(msg)))
+    nacl = _nacl()
+    _vk, sk64 = nacl.crypto_sign_seed_keypair(bytes(sk))
+    return SigDSIGN(nacl.crypto_sign(bytes(msg), sk64)[:ED25519_SIG_SIZE])
 
 
 def ed25519_verify(vk: VerKeyDSIGN, msg: bytes, sig: SigDSIGN) -> bool:
@@ -172,7 +192,9 @@ def ed25519_verify(vk: VerKeyDSIGN, msg: bytes, sig: SigDSIGN) -> bool:
     Haskell: ``verifyDSIGN`` for ``Ed25519DSIGN``, via
     ``crypto_sign_ed25519_verify_detached`` (Class.hs:186-191; Ed25519.hs:198-213);
     the C code is vendor/libsodium-iog/src/libsodium/crypto_sign/ed25519/ref10/open.c.
-    Haskell returns ``Either String ()``; ``True`` here is ``Right ()``.
+    PyNaCl exposes only the combined ``crypto_sign_open``, which runs that same
+    function on ``(sig, msg, vk)``. Haskell returns ``Either String ()``; ``True``
+    here is ``Right ()``.
 
     Raises:
         DSIGNSizeError: (a ``ValueError``) if ``vk`` or ``sig`` has the wrong size
@@ -181,4 +203,9 @@ def ed25519_verify(vk: VerKeyDSIGN, msg: bytes, sig: SigDSIGN) -> bool:
     """
     _check_size(vk, ED25519_VER_KEY_SIZE, "Ed25519 verification key")
     _check_size(sig, ED25519_SIG_SIZE, "Ed25519 signature")
-    return _sodium().ed25519_verify(bytes(vk), bytes(msg), bytes(sig))
+    nacl = _nacl()
+    try:
+        nacl.crypto_sign_open(bytes(sig) + bytes(msg), bytes(vk))
+    except _BadSignatureError:
+        return False
+    return True

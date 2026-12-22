@@ -112,7 +112,7 @@ git clone --recurse-submodules https://github.com/SteelSwap/vibe-node.git
 cd vibe-node
 
 # Install; this also compiles libsodium and the mandatory _sodium extension
-# (Ed25519, KES leaves, VRF). Needs a C/C++ compiler, make and autotools.
+# (the Praos VRF; Ed25519 is PyNaCl). Needs a C/C++ compiler, make and autotools.
 uv sync
 ./scripts/build-sodium.sh   # checks the extension loads (rebuilds if it does not)
 

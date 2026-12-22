@@ -4,8 +4,9 @@
 ``genKeyDSIGN`` is ``crypto_sign_ed25519_seed_keypair`` (Ed25519.hs:215-224),
 ``signDSIGN`` is ``crypto_sign_ed25519_detached`` (185-196) and ``verifyDSIGN``
 is ``crypto_sign_ed25519_verify_detached`` (198-210). vibe calls the same
-functions in the same libsodium commit (vendor/libsodium-iog, the one
-cardano-node 11.2.4 pins), so every verdict must equal libsodium's.
+functions through PyNaCl's bundled libsodium, so every verdict must equal the
+verdict of the libsodium commit cardano-node 11.2.4 pins (vendor/libsodium-iog);
+``test_ed25519_differential.py`` checks that on a large corpus.
 
 ``fixtures/ed25519_edge_cases.json`` holds signatures crafted at the edges where
 Ed25519 implementations disagree (non-canonical S, small-order R and A,
@@ -21,7 +22,6 @@ from pathlib import Path
 
 import pytest
 
-from vibe.cardano.crypto import _sodium
 from vibe.cardano.crypto.dsign import (
     DSIGNSizeError,
     SigDSIGN,
@@ -66,9 +66,13 @@ RFC8032 = [
 ]
 
 
-def test_pinned_libsodium() -> None:
-    """The extension is linked against the libsodium of vendor/libsodium-iog."""
-    assert _sodium.SODIUM_VERSION == "1.0.18"
+def test_only_dsign_backend_is_pynacl() -> None:
+    """``dsign`` goes through PyNaCl's bindings (tech decision B4)."""
+    import nacl.bindings
+
+    from vibe.cardano.crypto import dsign
+
+    assert dsign._nacl() is nacl.bindings
 
 
 @pytest.mark.parametrize(("sk", "pk", "msg", "sig"), RFC8032)
@@ -126,8 +130,8 @@ _EDGE = json.loads((_FIXTURES / "ed25519_edge_cases.json").read_text())
 
 
 def test_edge_cases_recorded_against_pinned_libsodium() -> None:
-    """The recorded verdicts come from the libsodium version vibe links."""
-    assert _EDGE["libsodium"] == _sodium.SODIUM_VERSION
+    """The recorded verdicts come from the libsodium cardano-node 11.2.4 pins (1.0.18)."""
+    assert _EDGE["libsodium"] == "1.0.18"
 
 
 @pytest.mark.parametrize("case", _EDGE["cases"], ids=[c["name"] for c in _EDGE["cases"]])
