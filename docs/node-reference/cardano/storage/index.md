@@ -509,7 +509,8 @@ flowchart LR
     seq["LedgerSeq<br/>anchor + k StateRefs"] --> ref["StateRef<br/>state + table handle"]
     ref --> h["LedgerTablesHandle"]
     h --> mem["in-memory backend<br/>base dict + diff per state"]
-    h -.-> sql["sqlite UTxO group<br/>(follow-up)"]
+    h -.-> sql["sqlite UTxO backend<br/>(built; handle not yet layered)"]
+    sql --> store["PR #200 StateStore<br/>utxo + account tables, one label"]
     cell --> seq
     forker["Forker<br/>private LedgerSeq"] -- "forker_commit(txn)" --> cell
     LDB -- "open_forker_at_target" --> forker
@@ -541,17 +542,19 @@ flowchart LR
   the store is busy and catch up on the next call, which is invisible above
   the seam because the `LedgerSeq` still prunes to *k* in memory) and the
   store interface (`TableBase`, `PinnedBase`, `TableBackend`, `PinRegistry`)
-  that the sqlite UTxO group of the single ledger store implements in a
-  follow-up to the account store of PR #200. One commit writes the UTxO
+  that the sqlite UTxO group of the single ledger store implements on the
+  account store of PR #200 (`sqlite_backend.py`, below). One commit writes the UTxO
   overlay, the anchor's account maps, its stake-snapshot groups and the
   label in one transaction; a pinned base is kept readable by pre-images in
   RAM, never by a held read transaction.
 - **The pin registry.** `PinRegistry` is the shape of f6's shared pin module
   (VNODE-597), used by every table and by the sqlite UTxO backend, which has
-  no pre-image code of its own: `capture(new_gen, table, rows)` inside each
+  no pre-image code of its own (it takes the reference registry until the
+  shared one exists): `capture(new_gen, table, rows)` inside each
   commit, `pin(gen)`, `pre_images(pin_gen, seen_gen, table, keys)` (a missing
-  key is unchanged, `ABSENT` was inserted since the pin, bytes are the value
-  at the pin; the oldest pre-image wins), `merge_range(...)` over a key
+  key is unchanged, `ABSENT` was inserted since the pin, a value is the value
+  at the pin; the oldest pre-image wins; values are bytes for the UTxO and the
+  sets and typed row tuples for #200's map tables, kept unencoded), `merge_range(...)` over a key
   window or one set owner's `Prefix`, and `release(pin)`. Set rows are
   `owner || member` keys with a fixed-length or length-prefixed owner. Every
   commit captures, pinned or not, and the registry keeps the newest captured
@@ -561,7 +564,7 @@ flowchart LR
   Readers read the label *C* inside their short read transaction and pass
   `seen_gen = C`. The one-call rule covers `TableBase` reads; #200's
   `StateStore.scan()`, through which every full iteration of a map view
-  runs today, is paged the same way by the sqlite follow-up, leaving the
+  runs today, is paged the same way by VNODE-597, leaving the
   epoch-boundary active-stake pass as the stated exception (bounded,
   internal, once per boundary).
 - **The seam's conformance kit.** `reference_store.py` is an in-memory store
@@ -589,6 +592,35 @@ flowchart LR
   busy store, raw-concatenated set keys) fail it. Its account-row checks read
   through `TableBase`, so they model the rule #200's map views must follow;
   a skipped check waits for the real views.
+- **The sqlite UTxO backend.** `sqlite_backend.py` keeps
+  `utxo (txin BLOB PRIMARY KEY, txout BLOB) WITHOUT ROWID` in PR #200's
+  `StateStore` file under `<db>/ledger/`: 34-byte `TxIn` keys (TxIx
+  big-endian) and the raw MemPack `CompactTxOut` bytes `ledger.core.mempack`
+  writes, without the CBOR bytestring wrapper of the `tables` file, in the
+  writing state's era form. A commit checks, under the store lock and before
+  #200 writes its maps, that the base is the stored label
+  (`BaseSupersededError` otherwise, also when both commits carry #200 map
+  forks), and is then one `StateStore.flush`: inside its `BEGIN IMMEDIATE`
+  transaction a callback checks the base again, reads the old rows of the
+  touched keys and hands them to the registry, then writes `DELETE` by key,
+  `UPDATE` for keys on disk and `INSERT` for fresh ones (never
+  `INSERT OR REPLACE`) in chunked `executemany`, and the row count, before
+  #200 writes the label. `try_commit` try-locks the store lock and returns
+  `None` while any thread holds it, its own included. The backend refuses a
+  labelled store that holds none of its UTxO rows, and once #200's fresh load
+  replaces the file it opened (a new inode), every read and commit raises
+  `StoreMismatchError` and its readers on the replaced file are closed.
+  Reads run on a pool of query-only connections (a new one connects outside
+  the pool lock), one short read transaction
+  per call or batch that reads the label first; `iter_all` pages by key in
+  batches of 100,000 rows, the batch `implReadAll` uses. Pins, releases and
+  reads never take the store lock. Its tests run the conformance kit over
+  the ledger table group, a crash after every write of a commit that also
+  writes #200's `instant_stake` map, a child process `SIGKILL`ed at random
+  points (also inside a commit's transaction) that reopens at a committed
+  version, and the LedgerDB V2 state-machine tests with every fold mirrored
+  into the store (`vibe.cardano.testing.store_mirror`). Measurements are in
+  [Data Architecture](../../../development/data-architecture.md#sqlite-utxo-backend-measurements).
 
 ::: vibe.cardano.storage.ledger_db.v2.impl
     options:
@@ -621,6 +653,11 @@ flowchart LR
       members_order: source
 
 ::: vibe.cardano.storage.ledger_db.v2.reference_store
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.storage.ledger_db.v2.sqlite_backend
     options:
       show_source: false
       members_order: source

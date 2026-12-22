@@ -695,6 +695,7 @@ class StateStore:
         *,
         label: bytes | None = None,
         complete_sets: bool = True,
+        in_txn: Callable[[sqlite3.Connection], None] | None = None,
     ) -> None:
         """Write the given versions to SQLite in one transaction and make them the anchors.
 
@@ -702,7 +703,11 @@ class StateStore:
         ``sets``: per relation, owner -> that owner's set in the flushed state (a view of
         this store, or any ``Set``, which replaces the owner's rows). With
         ``complete_sets`` every owner on disk that is not listed loses its rows (a
-        retired pool). ``label`` tags the new anchor.
+        retired pool). ``label`` tags the new anchor. ``in_txn`` (the sqlite UTxO backend,
+        M7.6.3) is called once with the writer connection, after the maps and sets and
+        immediately before the label, so its writes commit or roll back with them; an
+        exception from it rolls the whole flush back. The callback runs under the store
+        lock, inside the commit transaction, and must not open other connections.
 
         Design provenance: the removed V1's ``flushLedgerDB`` = ``splitForFlushing`` +
         ``bsWrite`` (see ``changelog``). V2, the pinned flavour, has no flush; a version a
@@ -728,6 +733,8 @@ class StateStore:
                         for o in gone:
                             done.append((None, None, table.name, o, True, ()))
                         self._owners[table.name] = set(owners)
+                if in_txn is not None:
+                    in_txn(self._db)
                 if label is not None:
                     self._set_label(label)
                 self._db.execute("COMMIT")

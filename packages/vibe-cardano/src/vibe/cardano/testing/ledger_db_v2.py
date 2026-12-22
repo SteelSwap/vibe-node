@@ -68,8 +68,13 @@ def open_ledger_db(
     genesis_fn: Callable[[], tuple[Any, Mapping[Any, Any]]] = genesis,
     blocks: Mapping[RealPoint, Any] | None = None,
     query_batch_size: int | None = None,
+    backend_args: Any = None,
 ) -> OpenedLedgerDB:
-    """Open a LedgerDB with security parameter ``k``, replaying ``immutable`` first."""
+    """Open a LedgerDB with security parameter ``k``, replaying ``immutable`` first.
+
+    ``backend_args`` defaults to the in-memory backend (``InMemoryArgs()``);
+    ``vibe.cardano.testing.store_mirror.MirrorArgs`` runs a store under it.
+    """
     ops = ops if ops is not None else TestBlockLedger()
     events: list[Any] = []
     store: dict[RealPoint, Any] = dict(blocks or {})
@@ -80,7 +85,7 @@ def open_ledger_db(
     args = LedgerDbArgs(
         lgr_config=cfg,
         lgr_genesis=genesis_fn,
-        lgr_backend_args=InMemoryArgs(),
+        lgr_backend_args=backend_args if backend_args is not None else InMemoryArgs(),
         lgr_tracer=events.append,
         **({"lgr_query_batch_size": qbs} if qbs else {}),
     )

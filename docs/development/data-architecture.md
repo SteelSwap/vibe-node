@@ -64,7 +64,7 @@ graph TB
         VSeq["LedgerSeq<br/>StateRefs of the last k blocks, anchored at the immutable tip"]
         VH["Per StateRef: a LedgerTablesHandle<br/>(immutable, O(1) duplicate;<br/>each forker pins its version)"]
         VMem["Reference backend (in memory, tests):<br/>one base dict at the anchor + one diff per state"]
-        VDiff["Node backend (sqlite, follow-up):<br/>one in-RAM diff per state above the anchor"]
+        VDiff["Node backend (sqlite, M7.6.3; not yet under the LedgerDB):<br/>one in-RAM diff per state above the anchor"]
         VBase["One sqlite database (db/ledger/), one version label:<br/>UTxO table keyed by TxIn, full TxOut bytes;<br/>accounts, instant stake, delegations, DReps;<br/>mark/set/go stake tables; pulser delegator sets"]
         VPD["In RAM: PoolDistr and per-pool aggregates"]
         VSnap["Snapshot: state in Haskell's format<br/>+ its own copy of the tables"]
@@ -108,12 +108,12 @@ graph TB
 | **VolatileDB** | `blocks-N.dat` files; block bytes are not kept in RAM | Haskell's files and layout; no block bytes in RAM, optionally a small LRU (VNODE-17) | A5 |
 | **State publication** | STM transactions | One immutable value swapped under one lock; the ChainDB swaps the chain and the ledger together under the chain-selection lock | C3 |
 
-The LedgerDB contracts (`vibe.cardano.storage.ledger_db.api`, module 6.1) and the V2 core (module 6.3) implement the LedgerDB side of this design. The account half of the store is PR #200 (`vibe.cardano.ledger.state_store`). The UTxO group is a follow-up that implements the V2 backend seam (`TableBase`, `PinnedBase`, `TableBackend`, `PinRegistry` in `v2/backend.py`) on top of it, with VNODE-597's shared `PinRegistry`, so one sqlite file, one commit and one generation label cover every table; module 6.4 (VNODE-535) imports Haskell's tables file into it, and module 6.9 (VNODE-566) deletes the Arrow storage code. Until the sqlite backend lands, the V2 core runs over the in-memory reference backend in tests only. The seam fixes these rules (recorded in the [storage gap entry](../specs/gaps/storage.md#ledgerdb-utxo-tables-in-the-nodes-single-sqlite-store-with-diff-layers-and-pinned-generations-v2-handle-semantics-kept)), and a conformance kit (`vibe.cardano.testing.table_backend_kit`) checks them for any store and any pin registry, over any table group (the node's store, and the account-map and delegator-set group that VNODE-597 runs it over):
+The LedgerDB contracts (`vibe.cardano.storage.ledger_db.api`, module 6.1) and the V2 core (module 6.3) implement the LedgerDB side of this design. The account half of the store is PR #200 (`vibe.cardano.ledger.state_store`). The UTxO group (`v2/sqlite_backend.py`, M7.6.3) implements the V2 backend seam (`TableBase`, `PinnedBase`, `TableBackend`, `PinRegistry` in `v2/backend.py`) on top of it, so one sqlite file, one commit and one generation label cover every table; it uses the reference `PinRegistry` until VNODE-597's shared one exists. Module 6.4 (VNODE-535) imports Haskell's tables file into it, and module 6.9 (VNODE-566) deletes the Arrow storage code. The layered table handle that reads the LedgerDB's tables through the backend is not built yet: the V2 core still answers from the in-memory backend, and its state-machine tests mirror each fold into the sqlite backend and check the store there. The seam fixes these rules (recorded in the [storage gap entry](../specs/gaps/storage.md#ledgerdb-utxo-tables-in-the-nodes-single-sqlite-store-with-diff-layers-and-pinned-generations-v2-handle-semantics-kept)), and a conformance kit (`vibe.cardano.testing.table_backend_kit`) checks them for any store and any pin registry, over any table group (the node's store, and the account-map and delegator-set group that VNODE-597 runs it over):
 
 - **One commit, one label.** The compactor's commit is #200's `StateStore.flush` extended with the UTxO overlay: one `BEGIN IMMEDIATE` transaction (WAL, `synchronous=FULL`) writes the UTxO overlay, the anchor state's account maps, the stake-snapshot groups the anchor names and the label. It is given the anchor's whole `StateRef`, because the account maps and the groups live in the anchor's state. The backend may fold only every N blocks, and may skip a fold while the store is busy (`try_commit` does not wait for the store lock, which M7.4.4c's epoch-boundary SNAP holds for seconds) and catch up on the next call. A fold never changes an answer: the `LedgerSeq` still prunes to *k* in memory exactly as V2 does, and a crash after skipped folds recovers to the last committed label.
 - **Pin by pre-images, through one registry.** A state held after a newer commit (an LSQ acquire, a forker) reads its old version through pre-images kept in RAM: the old values of the rows each later commit changed. They live in one `PinRegistry`, the shape of f6's shared pin module (VNODE-597): `capture(new_gen, table, rows)` inside each commit, `pin(gen)`, `pre_images(pin_gen, seen_gen, table, keys)`, `merge_range(...)` and `release(pin)`. The UTxO, the account maps and the delegator sets all use it, and the sqlite UTxO backend implements no pre-image code of its own. Set rows use composite `owner || member` keys whose owner part is fixed-length or length-prefixed.
 - **Every commit captures; no pin waits.** Each commit hands the registry the old rows of the keys it touches, whether or not anything is pinned, and the registry never drops the newest captured generation until a newer one is captured. So a pin the store admits while a commit on its base is in flight still finds that commit's pre-images, with no commit-begin or commit-end signal. `pin`, `release` and every read take only the registry's own lock: none waits for a commit's fsync or for the store lock, which M7.4.4c's epoch-boundary SNAP holds for seconds. Keeping nothing unless an older generation is pinned (conditional capture) would lose those pre-images; the kit reproduces it with such a registry and with one that drops the newest generation once its last pin closes.
-- **No read transaction outlives one call.** Each `TableBase` read is one short read transaction per batch that reads the label *C* with its rows; the registry then corrects the rows for `seen_gen = C`, so a commit landing in between changes nothing. No reader holds the WAL open, so its growth stays bounded under the cgroup `memory.current` measure. #200's `StateStore.scan()` holds one read transaction across its generator, and every full iteration of a #200 map view goes through it today (snapshot state encoding, whole-state LSQ answers), so the sqlite follow-up pages it by key the same way. The stated exception left is the epoch-boundary active-stake pass: bounded, internal, once per boundary.
+- **No read transaction outlives one call.** Each `TableBase` read is one short read transaction per batch that reads the label *C* with its rows; the registry then corrects the rows for `seen_gen = C`, so a commit landing in between changes nothing. No reader holds the WAL open, so its growth stays bounded under the cgroup `memory.current` measure. #200's `StateStore.scan()` holds one read transaction across its generator, and every full iteration of a #200 map view goes through it today (snapshot state encoding, whole-state LSQ answers), so VNODE-597 pages it by key the same way. The stated exception left is the epoch-boundary active-stake pass: bounded, internal, once per boundary.
 
 ```mermaid
 sequenceDiagram
@@ -135,7 +135,7 @@ sequenceDiagram
 
 ## Where the code is today
 
-On `main`, the running node still uses the pre-M7 store, `packages/vibe-cardano/src/vibe/cardano/storage/ledger.py`: a pyarrow `Table` with a **lossy schema** (address as a string, coin only, datum hash), read fully into RAM, plus a `dict[TxIn → row]` index and a `deque(maxlen=k)` of block diffs, with Arrow IPC snapshots named `ledgerdb-snapshot-N.arrow`. The V2 core (module 6.3) is in `packages/vibe-cardano/src/vibe/cardano/storage/ledger_db/` and is not wired into the node; module 6.4 adds snapshots and replay, and module 6.9 switches the node over and deletes the old store with the rest of the Arrow storage code (VNODE-566).
+On `main`, the running node still uses the pre-M7 store, `packages/vibe-cardano/src/vibe/cardano/storage/ledger.py`: a pyarrow `Table` with a **lossy schema** (address as a string, coin only, datum hash), read fully into RAM, plus a `dict[TxIn → row]` index and a `deque(maxlen=k)` of block diffs, with Arrow IPC snapshots named `ledgerdb-snapshot-N.arrow`. The V2 core (module 6.3) and the sqlite UTxO backend (M7.6.3) are in `packages/vibe-cardano/src/vibe/cardano/storage/ledger_db/` and are not wired into the node; module 6.4 adds snapshots and replay, and module 6.9 switches the node over and deletes the old store with the rest of the Arrow storage code (VNODE-566).
 
 ## Access patterns
 
@@ -196,6 +196,47 @@ graph TB
 ```
 
 If the newest snapshot cannot be read (for example because the power failed while it was being written), it is skipped and an older one is used, as the Haskell node does. The tables stay on disk: if the ledger store's label is the snapshot's point, the store's tables are used in place; otherwise the store is rebuilt from the snapshot's own copy of the tables (a mismatch is repaired, never refused). Neither path loads the tables into RAM, so start-up cost is dominated by the replay from the snapshot point, as in the Haskell node.
+
+## sqlite UTxO backend measurements
+
+`tests/benchmark/test_bench_sqlite_utxo_backend.py` measures the sqlite UTxO backend (M7.6.3) on a store of 1,000,000 entries (34-byte `TxIn` keys, 40 to 120-byte values, about the size of MemPack `TxOut`s; 130.5 MiB on disk, built in 2.4 s in one transaction). Each phase runs in a fresh interpreter. The numbers are from the development machine (macOS, APFS, Python 3.14.9, sqlite 3.54.1). macOS `fsync` does not flush the drive's write cache, so a Linux run with a real flush will show slower commits; the Linux cgroup split (`memory.current`, `anon`, `file`) is printed by the same script but was not measured here. They are reported, not gated: the commit gate at mainnet rates comes after VNODE-597 adds the account maps' pre-images to the same commit.
+
+**Commits** (200 commits of a mainnet-sized block's overlay: 300 inputs spent and 600 outputs created; WAL, `synchronous=FULL`; the base pinned around each commit, as the compactor does):
+
+| Commit | p50 | p99 | mean |
+|---|---|---|---|
+| as built (old rows read and captured) | 3.69 ms | 28.75 ms | 10.09 ms |
+| without the pre-image `SELECT` and capture | 2.73 ms | 42.19 ms | 9.72 ms |
+| empty (only the label and `COMMIT`) | 0.04 ms | 0.09 ms | 0.04 ms |
+
+The pre-image `SELECT` costs about 1 ms of the median commit. sqlite's automatic WAL checkpoints (every 1,000 pages), which both variants pay, are about half of the mean: in two further runs of each variant with `wal_autocheckpoint=0` the means fell from 10.5-15.3 ms to 5.3-7.9 ms. They are not the whole tail: without them the p99 still ranged from 20 to 104 ms between runs, and with them from 33 to 153 ms, so the rest of the tail varies from run to run on this machine (likely `fsync` latency; not measured).
+
+**Reads** (warm; one short read transaction per call that reads the label first):
+
+| Read | p50 | p99 |
+|---|---|---|
+| `get_many`, one key | 9.1 µs | 15.5 µs |
+| `get_many`, a block's 300 inputs | 0.82 ms (2.7 µs per key) | 3.52 ms |
+| `range_after`, 1,000 rows | 0.37 ms | 0.48 ms |
+| the same through a pin one commit behind: 300 inputs | 0.76 ms | 2.53 ms |
+| the same through a pin one commit behind: 1,000 rows | 0.38 ms | 0.50 ms |
+
+A single-key read is dominated by the transaction (`BEGIN`, the label, the `SELECT`, `COMMIT`); batched reads cost under 3 µs a key.
+
+**Memory** (growth of the process footprint, macOS `phys_footprint`, which counts compressed pages, and `tracemalloc`'s live Python bytes, over the interpreter at start):
+
+| Held | Footprint | Python heap |
+|---|---|---|
+| the backend open on the 1M-entry store, after 60,000 reads | 4.1 MiB | 0.0 MiB |
+| the same plus k = 432 block diffs (388,800 entries) | 112.8 MiB | 68.0 MiB |
+| the store after 432 commits whose bases all stay pinned (388,782 pre-image rows) | 222.4 MiB | 121.0 MiB |
+| for comparison, a dict of the 1M entries plus the 432 diffs (the in-memory backend's shape) | 386.5 MiB | 279.7 MiB |
+
+The store itself costs only its page caches: the 1M-entry table is on disk, not in RAM. The diffs above the anchor cost the same in any backend (about 180 bytes of Python heap per entry). A pin that is never released keeps every later commit's pre-images, about 326 bytes of heap per row in the reference registry (121.0 MiB over 388,782 rows), so a pinned forker or LSQ acquire costs memory in proportion to the blocks committed since it; that is the cost a held Haskell InMemory handle has too (see the [storage gap entry](../specs/gaps/storage.md#ledgerdb-utxo-tables-in-the-nodes-single-sqlite-store-with-diff-layers-and-pinned-generations-v2-handle-semantics-kept)). The dict of the whole UTxO costs about 210 bytes of heap per entry, all resident.
+
+```bash
+.venv/bin/python tests/benchmark/test_bench_sqlite_utxo_backend.py 1000000
+```
 
 ## History: the 2026-03 storage benchmark
 

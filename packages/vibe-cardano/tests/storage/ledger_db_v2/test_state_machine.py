@@ -15,9 +15,24 @@ dropped blocks, which only exercises reapplication), and a rule sends the
 invalid rollbacks the Haskell generator produces but its precondition
 filters out, expecting ``ValidateExceededRollBack``. Every step also checks
 that every state in the volatile window has the model's tables.
+
+The same machine also runs with a store under the in-memory backend
+(``vibe.cardano.testing.store_mirror``): every ``compact_to`` folds the
+LedgerDB anchor into the sqlite UTxO backend (and, as the model, into the
+reference store), one fold in three skipped while the store is held busy,
+and after every fold the store's newest version must equal the anchor's
+tables and each earlier pinned base must still read its own version. The
+LedgerDB's answers still come from the in-memory handles (the layered
+handle over the store seam is not built yet), so these runs check the store
+under the LedgerDB's real call pattern (initial replay, garbage collection,
+reopen), not reads through it.
 """
 
 from __future__ import annotations
+
+import shutil
+import tempfile
+from pathlib import Path
 
 import pytest
 from hypothesis import settings
@@ -30,6 +45,7 @@ from hypothesis.stateful import (
 )
 
 from vibe.cardano.consensus.block.real_point import block_real_point
+from vibe.cardano.ledger.state_store import StateStore
 from vibe.cardano.network.block import ORIGIN, Origin
 from vibe.cardano.storage.ledger_db.api import (
     ExceededRollback,
@@ -41,8 +57,11 @@ from vibe.cardano.storage.ledger_db.api import (
     with_tip_forker,
 )
 from vibe.cardano.storage.ledger_db.diff import apply_diff
+from vibe.cardano.storage.ledger_db.v2.reference_store import ReferenceTableStore, TxnDB
+from vibe.cardano.storage.ledger_db.v2.sqlite_backend import SqliteTableBackend
 from vibe.cardano.testing.ledger_db_test_block import TestBlockLedger, gen_blocks, genesis
 from vibe.cardano.testing.ledger_db_v2 import open_ledger_db
+from vibe.cardano.testing.store_mirror import MirrorArgs, StoreMirror
 
 pytestmark = pytest.mark.property
 
@@ -87,11 +106,16 @@ class LedgerDBStateMachine(RuleBasedStateMachine):
         imm = self.db.ldb.get_immutable_tip()
         self.db.ldb.garbage_collect(max(_slot(OPS.get_tip(imm)), 0))
 
+    def _backend_args(self):
+        return None  # the in-memory backend
+
     def _open(self) -> None:
         idx = self._imm_index()
         immutable = [b for b, _s, _t in self._entries()[1 : idx + 1]]
         volatile = [b for b, _s, _t in self._entries()[idx + 1 :]]
-        self.db = open_ledger_db(self.k, immutable, query_batch_size=3)
+        self.db = open_ledger_db(
+            self.k, immutable, query_batch_size=3, backend_args=self._backend_args()
+        )
         if volatile:
             assert isinstance(self.db.validate(0, volatile), ValidateSuccessful)
         self._gc()
@@ -216,3 +240,52 @@ LedgerDBStateMachine.TestCase.settings = settings(
     max_examples=200, stateful_step_count=50, deadline=None
 )
 TestLedgerDBStateMachine = LedgerDBStateMachine.TestCase
+
+
+class _ReferenceStoreMachine(LedgerDBStateMachine):
+    """The machine with the reference store folded under the in-memory backend."""
+
+    def _new_backend(self):
+        return ReferenceTableStore(TxnDB(), batch_rows=2)
+
+    def _backend_args(self):
+        if not hasattr(self, "mirror"):
+            self.mirror = StoreMirror(self._new_backend, busy_every=3)
+        return MirrorArgs(self.mirror)
+
+    def teardown(self):
+        super().teardown()
+        if hasattr(self, "mirror"):
+            self.mirror.release()
+            assert self.mirror.checks >= 1
+
+
+class _SqliteStoreMachine(_ReferenceStoreMachine):
+    """The machine with the sqlite UTxO backend folded under the in-memory backend."""
+
+    def _new_backend(self):
+        if not hasattr(self, "_root"):
+            self._root = Path(tempfile.mkdtemp(prefix="vibe-ldb-sm-"))
+            self._stores: list[StateStore] = []
+        store = StateStore.open(self._root / f"store-{len(self._stores)}")
+        self._stores.append(store)
+        return SqliteTableBackend(store, batch_rows=2)
+
+    def teardown(self):
+        try:
+            super().teardown()
+        finally:
+            for store in getattr(self, "_stores", ()):
+                store.close()
+            if hasattr(self, "_root"):
+                shutil.rmtree(self._root, ignore_errors=True)
+
+
+_ReferenceStoreMachine.TestCase.settings = settings(
+    max_examples=60, stateful_step_count=40, deadline=None
+)
+TestLedgerDBStateMachineOverReferenceStore = _ReferenceStoreMachine.TestCase
+_SqliteStoreMachine.TestCase.settings = settings(
+    max_examples=30, stateful_step_count=40, deadline=None
+)
+TestLedgerDBStateMachineOverSqliteStore = _SqliteStoreMachine.TestCase

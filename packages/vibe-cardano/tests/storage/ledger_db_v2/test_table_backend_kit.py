@@ -10,7 +10,11 @@ no ``TableBase`` read transaction outlives one call, and a fold skipped while
 the store is busy changes nothing. Every check runs over two table groups:
 the node's store (UTxO, accounts, pool delegators) and the account-map and
 delegator-set group VNODE-597 runs with f6's shared registry. The sqlite
-backend joins the parametrisation when it lands (follow-up to PR #200).
+UTxO backend (``v2/sqlite_backend.py``, on PR #200's ``StateStore``) runs the
+whole kit over the ledger group through its own harness
+(``vibe.cardano.testing.sqlite_backend_harness``: crash injection on the
+writer connection, a read log from ``set_trace_callback``); over the
+account-map group it waits for VNODE-597, which owns those tables' pins.
 
 Each rule is also run against a deliberately broken store or registry, to
 show the kit catches the failure it exists for: the two-transaction commit
@@ -31,11 +35,13 @@ no store layer of its own.
 from __future__ import annotations
 
 import collections
+import pickle
 import threading
 from typing import Any
 
 import pytest
 
+from vibe.cardano.ledger.state_store import StateStore
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.storage.ledger_db.api import (
     NoPreviousQuery,
@@ -51,8 +57,10 @@ from vibe.cardano.storage.ledger_db.v2.reference_store import (
     ReferenceTableStore,
     TxnDB,
 )
+from vibe.cardano.storage.ledger_db.v2.sqlite_backend import SqliteTableBackend
 from vibe.cardano.testing.ledger_db_test_block import gen_blocks
 from vibe.cardano.testing.ledger_db_v2 import open_ledger_db
+from vibe.cardano.testing.sqlite_backend_harness import SqliteHarness
 from vibe.cardano.testing.table_backend_kit import (
     ACCOUNT_TABLES,
     LEDGER_TABLES,
@@ -69,27 +77,56 @@ from vibe.cardano.testing.table_backend_kit import (
     check_registry_keeps_in_flight_capture,
     check_registry_prefix_collision,
     check_registry_seen_gen_stable,
+    check_registry_typed_values,
     check_skipped_folds_change_no_answer,
     check_skipped_folds_then_crash,
     run_kit,
     run_registry_kit,
 )
 
+
+def _reference(_root):
+    return ReferenceHarness()
+
+
+def _sqlite(root):
+    return SqliteHarness(root)
+
+
+_VNODE_597 = pytest.mark.skip(
+    reason="VNODE-597: the account-map and delegator-set tables (#200's typed map and set "
+    "tables) get their pins, pre-images and paged reads from f6's shared module; the sqlite "
+    "UTxO backend covers the UTxO group only"
+)
 HARNESSES = [
-    pytest.param(ReferenceHarness, id="reference"),
-    pytest.param(
-        None,
-        id="sqlite",
-        marks=pytest.mark.skip(
-            reason="the sqlite UTxO backend is the follow-up to PR #200 (not in this branch); "
-            "it supplies its own harness and joins this parametrisation"
-        ),
-    ),
+    pytest.param(_reference, id="reference"),
+    pytest.param(_sqlite, id="sqlite"),
 ]
-GROUPS = [
-    pytest.param(LEDGER_TABLES, id="ledger"),
-    pytest.param(ACCOUNT_TABLES, id="account-maps"),
+CASES = [
+    pytest.param(_reference, LEDGER_TABLES, id="reference-ledger"),
+    pytest.param(_reference, ACCOUNT_TABLES, id="reference-account-maps"),
+    pytest.param(_sqlite, LEDGER_TABLES, id="sqlite-ledger"),
+    pytest.param(_sqlite, ACCOUNT_TABLES, id="sqlite-account-maps", marks=_VNODE_597),
 ]
+
+
+@pytest.fixture
+def mk(tmp_path):
+    """Build a harness from a factory; close every sqlite store it opened at teardown."""
+    made: list[Any] = []
+
+    def build(factory):
+        h = factory(tmp_path)
+        made.append(h)
+        return h
+
+    yield build
+    for h in made:
+        close = getattr(h, "close", None)
+        if close is not None:
+            close()
+
+
 REGISTRIES = [
     pytest.param(ReferencePinRegistry, id="reference"),
     pytest.param(
@@ -103,70 +140,104 @@ REGISTRIES = [
 ]
 
 
-@pytest.mark.parametrize("group", GROUPS)
-@pytest.mark.parametrize("make", HARNESSES)
-def test_one_commit_one_label(make, group):
-    points = check_one_label_atomicity(make(), group)
+@pytest.mark.parametrize(("make", "group"), CASES)
+def test_one_commit_one_label(make, group, mk):
+    points = check_one_label_atomicity(mk(make), group)
     assert points >= 5  # several tables, groups, row counts, the label and COMMIT
 
 
-@pytest.mark.parametrize("group", GROUPS)
-@pytest.mark.parametrize("make", HARNESSES)
-def test_pinned_reads_unaffected_by_later_commits(make, group):
-    check_pinned_reads_unaffected(make(), group)
+@pytest.mark.parametrize(("make", "group"), CASES)
+def test_pinned_reads_unaffected_by_later_commits(make, group, mk):
+    check_pinned_reads_unaffected(mk(make), group)
 
 
-@pytest.mark.parametrize("group", GROUPS)
-@pytest.mark.parametrize("make", HARNESSES)
-def test_pinned_reads_unaffected_by_concurrent_commits(make, group):
-    check_pinned_reads_concurrent(make(), group)
+@pytest.mark.parametrize(("make", "group"), CASES)
+def test_pinned_reads_unaffected_by_concurrent_commits(make, group, mk):
+    check_pinned_reads_concurrent(mk(make), group)
 
 
-@pytest.mark.parametrize("group", GROUPS)
-@pytest.mark.parametrize("make", HARNESSES)
-def test_no_read_transaction_outlives_one_call(make, group):
-    check_no_read_txn_outlives_call(make(), group)
+@pytest.mark.parametrize(("make", "group"), CASES)
+def test_no_read_transaction_outlives_one_call(make, group, mk):
+    check_no_read_txn_outlives_call(mk(make), group)
 
 
-@pytest.mark.parametrize("group", GROUPS)
-@pytest.mark.parametrize("make", HARNESSES)
-def test_one_commit_per_base(make, group):
-    check_one_commit_per_base(make(), group)
+@pytest.mark.parametrize(("make", "group"), CASES)
+def test_one_commit_per_base(make, group, mk):
+    check_one_commit_per_base(mk(make), group)
 
 
-@pytest.mark.parametrize("group", GROUPS)
-@pytest.mark.parametrize("make", HARNESSES)
-def test_pin_attempted_during_a_commit_reads_the_base(make, group):
-    check_pin_during_commit(make(), group)
+@pytest.mark.parametrize(("make", "group"), CASES)
+def test_pin_attempted_during_a_commit_reads_the_base(make, group, mk):
+    check_pin_during_commit(mk(make), group)
 
 
-@pytest.mark.parametrize("group", GROUPS)
-@pytest.mark.parametrize("make", HARNESSES)
-def test_reads_do_not_tear_when_a_commit_lands_mid_read(make, group):
-    check_reads_do_not_tear(make(), group)
+@pytest.mark.parametrize(("make", "group"), CASES)
+def test_reads_do_not_tear_when_a_commit_lands_mid_read(make, group, mk):
+    check_reads_do_not_tear(mk(make), group)
 
 
-@pytest.mark.parametrize("group", GROUPS)
-@pytest.mark.parametrize("make", HARNESSES)
-def test_skipped_folds_then_crash_recover_the_last_label_and_replay(make, group):
-    assert check_skipped_folds_then_crash(make(), group) >= 5
+@pytest.mark.parametrize(("make", "group"), CASES)
+def test_skipped_folds_then_crash_recover_the_last_label_and_replay(make, group, mk):
+    assert check_skipped_folds_then_crash(mk(make), group) >= 5
 
 
-@pytest.mark.parametrize("group", GROUPS)
-@pytest.mark.parametrize("make", HARNESSES)
-def test_skipped_folds_change_no_answer(make, group):
-    check_skipped_folds_change_no_answer(make(), group)
+@pytest.mark.parametrize(("make", "group"), CASES)
+def test_skipped_folds_change_no_answer(make, group, mk):
+    check_skipped_folds_change_no_answer(mk(make), group)
 
 
 @pytest.mark.parametrize("make", HARNESSES)
-def test_whole_kit(make):
-    run_kit(make())
+def test_whole_kit(make, mk):
+    run_kit(mk(make))
+
+
+GROUPS = [
+    pytest.param(LEDGER_TABLES, id="ledger"),
+    pytest.param(ACCOUNT_TABLES, id="account-maps"),
+]
 
 
 @pytest.mark.parametrize("group", GROUPS)
 @pytest.mark.parametrize("make_registry", REGISTRIES)
 def test_registry_kit(make_registry, group):
     run_registry_kit(make_registry, group)
+
+
+def test_registry_kit_on_the_sqlite_backends_registry(tmp_path):
+    """The registry the sqlite UTxO backend uses (until VNODE-597's) passes the registry kit over the ledger group."""
+    store = StateStore.open(tmp_path)
+    made: list[SqliteTableBackend] = []
+
+    def make_registry():
+        be = SqliteTableBackend(store)
+        made.append(be)
+        return be.registry
+
+    try:
+        run_registry_kit(make_registry, LEDGER_TABLES, name="sqlite-backend registry")
+        assert made and all(isinstance(b.registry, ReferencePinRegistry) for b in made)
+    finally:
+        for be in made:
+            be.close()
+        store.close()
+
+
+class _PickledRegistry(ReferencePinRegistry):
+    """Serialises every captured value and deserialises it on the way out: equal, but not unencoded."""
+
+    def capture(self, new_gen, table, rows) -> None:
+        super().capture(
+            new_gen,
+            table,
+            {k: v if v is ABSENT else pickle.loads(pickle.dumps(v)) for k, v in rows.items()},
+        )
+
+
+def test_registry_keeps_typed_values_unencoded():
+    """f6's ``PinRegistry[V]``: typed row tuples with a NULL column come back as the objects captured."""
+    check_registry_typed_values(ReferencePinRegistry)
+    with pytest.raises(AssertionError, match="captured at the pin"):
+        check_registry_typed_values(_PickledRegistry)
 
 
 # --- broken registries ------------------------------------------------------------------
@@ -553,15 +624,14 @@ def test_capture_is_unconditional_and_keeps_only_the_newest_without_pins():
 
 
 @pytest.mark.skip(
-    reason="needs PR #200's StateStore and its SqliteStateMap/SqliteStateSet views (merged on "
-    "main, not in this branch) moved onto the shared PinRegistry by the sqlite follow-up: a map "
-    "view on a superseded generation must read the current rows plus that generation's "
-    "pre-images, then its lineage diff; scan pages by key the same way"
+    reason="VNODE-597: PR #200's SqliteStateMap/SqliteStateSet views move onto the shared "
+    "PinRegistry: a map view on a superseded generation must read the current rows plus that "
+    "generation's pre-images, then its lineage diff; scan pages by key the same way"
 )
 def test_account_map_views_read_a_pinned_generation():
     """The kit's account-map and delegator-set checks read through ``TableBase``; the node reads through #200's views.
 
-    When the sqlite backend lands, this drives real views: take a
+    When VNODE-597 lands, this drives real views: take a
     ``SqliteStateMap`` (and a DRep delegator ``SqliteStateSet``) of the
     anchor state, pin its generation, commit two later versions that
     overwrite, insert and delete account rows, then check that the view's

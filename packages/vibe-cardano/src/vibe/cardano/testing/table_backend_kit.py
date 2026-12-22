@@ -80,9 +80,16 @@ with no arguments):
   pre-images take in the other's rows. :func:`check_owner_encoding` is the
   caller-side requirement (fixed-length or length-prefixed owners), which
   raw concatenation fails.
+* :func:`check_registry_typed_values`: the registry is generic over the
+  row value (``PinRegistry[V]``): typed row tuples with a nullable column,
+  as #200's map tables hold, come back from ``pre_images`` and
+  ``merge_range`` as the very objects captured, never encoded or copied.
+  The other checks model values as ``bytes``, as the UTxO and the set
+  tables store them.
 
 The harness for the in-memory reference store is :class:`ReferenceHarness`.
-The sqlite backend (the follow-up to PR #200) supplies its own harness: crash
+The sqlite UTxO backend's is
+:class:`~vibe.cardano.testing.sqlite_backend_harness.SqliteHarness`: crash
 injection by failing the n-th statement on the writer connection, restart by
 opening a new ``StateStore`` on the same file, the read-transaction log from
 ``set_trace_callback`` on the pooled readers, the commit hooks around its
@@ -165,6 +172,7 @@ __all__ = [
     "check_registry_keeps_in_flight_capture",
     "check_registry_prefix_collision",
     "check_registry_seen_gen_stable",
+    "check_registry_typed_values",
     "check_skipped_folds_then_crash",
     "check_skipped_folds_change_no_answer",
     "fixed_owner",
@@ -1213,19 +1221,19 @@ def run_kit(h: TableBackendHarness, group: TableGroup = LEDGER_TABLES) -> None:
 # --- the registry checks --------------------------------------------------------------
 
 
-type RegistryFactory = Callable[[], PinRegistry]
+type RegistryFactory = Callable[[], PinRegistry[Any]]
 """Builds a fresh registry (f6's VNODE-597 module passes its constructor)."""
 
 
-def _capture(reg: PinRegistry, gen: int, prev: _Tables, ch: _Changes) -> None:
+def _capture(reg: PinRegistry[bytes], gen: int, prev: _Tables, ch: _Changes) -> None:
     """A commit as the registry sees it: the old rows of every touched key, per table."""
     for t, c in ch.items():
         if c:
-            old: dict[bytes, PreImage] = {k: prev.get(t, {}).get(k, ABSENT) for k in c}
+            old: dict[bytes, PreImage[bytes]] = {k: prev.get(t, {}).get(k, ABSENT) for k in c}
             reg.capture(gen, t, old)
 
 
-def _leaked(reg: PinRegistry) -> int | None:
+def _leaked(reg: PinRegistry[Any]) -> int | None:
     """Pre-image rows held beyond the newest commit's, if the registry tells (``retained_rows``, ``newest_rows``)."""
     total = getattr(reg, "retained_rows", None)
     if total is None:
@@ -1233,12 +1241,17 @@ def _leaked(reg: PinRegistry) -> int | None:
     return int(total) - int(getattr(reg, "newest_rows", 0))
 
 
-def _at(v: _Tables, t: str, k: bytes) -> PreImage:
+def _at(v: _Tables, t: str, k: bytes) -> PreImage[bytes]:
     return v.get(t, {}).get(k, ABSENT)
 
 
 def _check_answers(
-    name: str, reg: PinRegistry, group: TableGroup, versions: list[_Tables], p: int, seen: int
+    name: str,
+    reg: PinRegistry[bytes],
+    group: TableGroup,
+    versions: list[_Tables],
+    p: int,
+    seen: int,
 ) -> None:
     vp, vs = versions[p], versions[seen]
     for t in group.tables:
@@ -1487,6 +1500,50 @@ def check_registry_prefix_collision(
     reg.release(pin)
 
 
+def check_registry_typed_values(make_registry: RegistryFactory, *, name: str = "registry") -> None:
+    """Typed row values (tuples with a nullable column) round-trip through the registry unencoded.
+
+    #200's map tables are ``key BLOB PRIMARY KEY`` plus typed SQL columns
+    (``rows.py``; the DReps' anchor columns are nullable), and VNODE-597
+    captures the row tuples it reads. Over three commits (an overwrite, a
+    delete of a row with a ``NULL`` column, an insert, and a second
+    overwrite of the same key), ``pre_images`` and ``merge_range`` for a pin
+    on generation 0 must return the very tuple objects captured for it (the
+    oldest pre-image), equal and identical, with ``None`` columns kept, and
+    hide the inserted row.
+    """
+    t = "dreps"
+    k1, k2, k3, k4 = (bytes([1, i]) * 15 for i in range(1, 5))  # 30-byte keys, k1 < k2 < k3 < k4
+    v1 = (500, b"https://a", b"\x11" * 32, 2_000_000)
+    v2 = (510, None, None, 2_000_000)  # a DRep with no anchor: NULL columns
+    v4 = (520, b"https://d", b"\x44" * 32, 0)
+    v1b = (600, None, None, 2_000_000)
+    v1c = (700, b"https://c", b"\x33" * 32, 2_000_000)
+    v3 = (530, b"https://n", b"\x55" * 32, 2_000_000)
+    reg: PinRegistry[tuple[Any, ...]] = make_registry()
+    pin = reg.pin(0)
+    reg.capture(1, t, {k1: v1, k2: v2, k3: ABSENT})  # k1 overwritten, k2 deleted, k3 inserted
+    reg.capture(2, t, {k1: v1b})  # k1 overwritten again: generation 0's value must win
+    try:
+        ans = reg.pre_images(0, 2, t, [k1, k2, k3, k4])
+        assert set(ans) == {k1, k2, k3}, f"{name}: typed pre_images answered {sorted(ans)}"
+        assert ans[k1] is v1 and ans[k2] is v2 and ans[k3] is ABSENT, (
+            f"{name}: a typed row value did not come back as the object captured at the pin"
+        )
+        assert ans[k2][1] is None and ans[k2][2] is None, f"{name}: a NULL column was not kept"
+        rows_now = [(k1, v1c), (k3, v3), (k4, v4)]  # the current rows at generation 2
+        got = reg.merge_range(0, 2, t, None, None, rows_now)
+        assert got == [(k1, v1), (k2, v2), (k4, v4)], (
+            f"{name}: merge_range over typed rows is not the range at the pin"
+        )
+        assert got[0][1] is v1 and got[1][1] is v2 and got[2][1] is v4, (
+            f"{name}: merge_range copied or re-encoded a typed row value"
+        )
+        assert reg.pre_images(0, 1, t, [k1]) == {k1: v1}
+    finally:
+        reg.release(pin)
+
+
 def run_registry_kit(
     make_registry: RegistryFactory, group: TableGroup = ACCOUNT_TABLES, *, name: str = "registry"
 ) -> None:
@@ -1495,3 +1552,4 @@ def run_registry_kit(
     check_registry_seen_gen_stable(make_registry, group, name=name)
     check_registry_keeps_in_flight_capture(make_registry, group, name=name)
     check_registry_prefix_collision(make_registry, name=name)
+    check_registry_typed_values(make_registry, name=name)

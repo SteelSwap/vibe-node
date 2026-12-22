@@ -10,18 +10,21 @@ Haskell's ``Backend m backend blk`` class has an ``Args`` type, a
 the resources) and :class:`Resources` carries the other methods, so a
 backend is two small classes instead of a type-class instance.
 
-Two backends are planned behind this seam:
+Two backends sit behind this seam:
 
 * :mod:`~vibe.cardano.storage.ledger_db.v2.in_memory`: Haskell's V2InMemory
   semantics, with a base dict at the LedgerSeq anchor and one diff overlay
   per state. It is complete in this module (6.3) and is the reference model
   property tests check other backends against.
-* the sqlite UTxO group of the node's single ledger store under
-  ``<db>/ledger/`` (Elder's decision 1, 2026-12-22). It builds on the account
-  store of PR #200 (``vibe.cardano.ledger.state_store``), which has not
-  merged, and lands as a follow-up. :class:`TableBase` and
-  :class:`TableBackend` are the interface it implements; no code in this
-  module depends on sqlite.
+* :mod:`~vibe.cardano.storage.ledger_db.v2.sqlite_backend`: the UTxO group
+  of the node's single ledger store under ``<db>/ledger/`` (Elder's decision
+  1, 2026-12-22), on PR #200's ``StateStore``
+  (``vibe.cardano.ledger.state_store``); its commit is #200's ``flush`` with
+  the UTxO overlay written inside the same transaction. It implements
+  :class:`TableBase` and :class:`TableBackend`; no code in this module
+  depends on sqlite. The layered table handle that reads through it
+  (handle-style note §3.3) is not built yet, so the LedgerDB still runs on
+  the in-memory backend.
 
 One method, :meth:`Resources.compact_to`, has no Haskell counterpart: a
 backend that keeps changes as overlays above a base must fold them into the
@@ -48,9 +51,10 @@ values of the rows each later commit changed; it is never a held sqlite read
 transaction (see :meth:`TableBackend.pin`). The pre-image bookkeeping is one
 :class:`PinRegistry`, the shape of f6's shared pin module (VNODE-597): the
 store calls it inside each commit, and its readers call it after each short
-read transaction. The sqlite UTxO backend (the follow-up to PR #200) uses
-that shared registry, as #200's account maps and delegator sets do, and
-implements none of its own; the in-memory reference registry
+read transaction. The sqlite UTxO backend takes its registry from
+``make_registry`` (the reference registry until VNODE-597's shared module
+exists) and implements none of its own; #200's account maps and delegator
+sets join the same registry through VNODE-597. The in-memory reference registry
 (:class:`~vibe.cardano.storage.ledger_db.v2.reference_store.ReferencePinRegistry`)
 is the model the shared one is checked against. The reusable conformance kit
 :mod:`vibe.cardano.testing.table_backend_kit` checks these rules for any
@@ -253,7 +257,7 @@ class BackendArgs[L](Protocol):
         ...
 
 
-# --- The store seam the sqlite UTxO group implements (follow-up) ------------------
+# --- The store seam the sqlite UTxO group implements (sqlite_backend.py) ----------
 
 _LABEL = struct.Struct(">qQ")  # slot (signed: -1 is Origin), gen_no; then the header hash
 
@@ -310,7 +314,9 @@ class TableBase(Protocol):
 
     The layered table handle reads its overlays first and then the base, in
     one call per batch. Keys are 34-byte TxIns (TxId then big-endian TxIx),
-    whose byte order is ``Ord TxIn``; values are MemPack TxOut bytes.
+    whose byte order is ``Ord TxIn``; values are the raw MemPack
+    ``CompactTxOut`` bytes as ``ledger.core.mempack`` writes them (no CBOR
+    bytestring wrapper), in the era form of the state that wrote them.
 
     **No read transaction outlives one call.** Each of :meth:`get_many`,
     :meth:`range_after` and :meth:`iter_all` runs in short read transactions
@@ -331,10 +337,10 @@ class TableBase(Protocol):
     ``values``: ``views.py:27-35``, ``:97-112``, ``:215-221``), including
     the ledger CBOR encoder's ``StateMap`` path (``ledger/core/_encoder.py:147-160``),
     so a snapshot's state encoding (minutes) and a whole-state LSQ answer
-    each hold one read transaction for their whole pass today. The sqlite
-    follow-up therefore makes ``scan`` page by key as :meth:`iter_all` does
-    (one short read transaction per batch, ``key > last``, the registry's
-    pre-images merged in). The stated exception that remains is the
+    each hold one read transaction for their whole pass today. VNODE-597
+    (f6, who owns ``scan``, the views and the encoder) therefore pages
+    ``scan`` by key as :meth:`iter_all` does (one short read transaction per
+    batch, ``key > last``, the registry's pre-images merged in). The stated exception that remains is the
     epoch-boundary active-stake pass (#200's ``_active_stake``,
     ``state_store/ledger.py:106-152``, one ``BEGIN`` held across its
     generator): bounded (one pass over the account tables), internal (no
@@ -413,14 +419,28 @@ ABSENT = Absent.ABSENT
 """A pre-image meaning "this key did not exist at the pinned generation": the
 row was inserted since, so a pinned read hides it."""
 
-type PreImage = bytes | Literal[Absent.ABSENT]
-"""A key's value at the pinned generation: its bytes, or :data:`ABSENT`. A set
-row's pre-image is ``b""`` (present) or :data:`ABSENT`."""
+type PreImage[V] = V | Literal[Absent.ABSENT]
+"""A key's value at the pinned generation: the row value ``V``, or :data:`ABSENT`.
+
+The registry never inspects, compares or copies a value, so ``V`` is whatever
+the table's owner stores: ``bytes`` for the UTxO (MemPack TxOut bytes) and
+for set rows (``b""`` present, or :data:`ABSENT`); the row tuple of typed SQL
+columns for PR #200's map tables (``rows.py``: accounts, Shelley accounts,
+DReps, instant and pointer stake), which VNODE-597 captures as read, with no
+serialisation."""
 
 
 @dataclass(frozen=True, slots=True)
 class Prefix:
     """vibe-only: the key range "every key that starts with ``prefix``" (one set owner's rows).
+
+    A set row's key is ``owner || member``, and every owner in one table has
+    the same length, so one owner's ``Prefix`` can never take in another
+    owner's rows: PR #200's pool owners are 28-byte pool ids
+    (``pool_delegators``) and its credential owners are 29 bytes, the
+    MemPack tag then the 28-byte hash (``drep_delegators``, ``rows.py``).
+    A table whose owners vary in length must length-prefix them (the kit's
+    prefix-collision check).
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implReadRange`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:121-129), the range form it bounds.
     """
@@ -443,8 +463,14 @@ class PinHandle(Protocol):
         ...
 
 
-class PinRegistry(Protocol):
+class PinRegistry[V](Protocol):
     """vibe-only: the pre-images that keep pinned generations readable (f6's shared pin module, VNODE-597).
+
+    Generic over the row value ``V`` (keys are always ``bytes``): the UTxO
+    and the set tables use ``PinRegistry[bytes]``; #200's map tables keep
+    their typed row tuples (``V`` a tuple of SQL column values, some
+    nullable), captured and returned as they are. The registry never looks
+    inside a value.
 
     One registry serves the whole store, under its one label: the UTxO,
     PR #200's account maps and delegator sets, all through the same five
@@ -463,7 +489,8 @@ class PinRegistry(Protocol):
     **Keys.** A map row's key is its table key. A set row's key is the
     composite ``owner || member`` and its value is ``b""``. **Requirement on
     callers:** the owner part must be fixed-length per table (#200's
-    owners are 28-byte pool ids and 29-byte credentials) or
+    owners are 28-byte pool ids in ``pool_delegators`` and 29-byte
+    credentials, tag then hash, in ``drep_delegators``) or
     length-prefixed, so that no owner's prefix is a prefix of another
     owner's keys. Raw concatenation of variable-length parts would make two
     different (owner, member) rows one key, and a :class:`Prefix` range of
@@ -475,7 +502,7 @@ class PinRegistry(Protocol):
     commits *p*+1 .. *C* combined, the **oldest** pre-image of a key
     winning (it is the value at *p*). A key missing from the answer is
     unchanged in (*p*, *C*]; :data:`ABSENT` means it was inserted since *p*
-    (hide it); bytes are its value at *p*. The answer depends on
+    (hide it); a value is the value at *p*. The answer depends on
     (*p*, *C*, keys) only, never on commits after *C*: a reader reads *C*
     inside its short read transaction, together with the rows, and passes
     ``seen_gen=C``, so a commit landing between its row read and its
@@ -526,7 +553,7 @@ class PinRegistry(Protocol):
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.newInMemoryLedgerTablesHandle`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:90-103; ``close`` :94, ``implDuplicateWithDiffs`` :131-152), the cost model; ``LedgerSeq.duplicate`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:103-106), the guarantee.
     """
 
-    def capture(self, new_gen: int, table: str, rows: Mapping[bytes, PreImage]) -> None:
+    def capture(self, new_gen: int, table: str, rows: Mapping[bytes, PreImage[V]]) -> None:
         """Record the old rows of the keys commit ``new_gen`` touches in ``table``, inside its transaction.
 
         Called by the commit after ``BEGIN IMMEDIATE`` and before
@@ -558,11 +585,11 @@ class PinRegistry(Protocol):
 
     def pre_images(
         self, pin_gen: int, seen_gen: int, table: str, keys: Iterable[bytes]
-    ) -> dict[bytes, PreImage]:
+    ) -> dict[bytes, PreImage[V]]:
         """The values at ``pin_gen`` of those ``keys`` that commits ``pin_gen``+1 .. ``seen_gen`` changed.
 
         Missing key: unchanged; :data:`ABSENT`: inserted since the pin;
-        bytes: the value at the pin (the oldest pre-image wins).
+        a value: the value at the pin, as captured (the oldest pre-image wins).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implRead`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:110-119), the answer it reproduces.
         """
@@ -575,8 +602,8 @@ class PinRegistry(Protocol):
         table: str,
         start_excl: bytes | None,
         end_or_prefix: bytes | Prefix | None,
-        rows: Sequence[tuple[bytes, bytes]],
-    ) -> list[tuple[bytes, bytes]]:
+        rows: Sequence[tuple[bytes, V]],
+    ) -> list[tuple[bytes, V]]:
         """``rows`` (the current rows of one key range, in key order) as they were at ``pin_gen``.
 
         The range is the keys after ``start_excl`` (``None``: from the
@@ -607,7 +634,8 @@ class TableBackend(Protocol):
     """vibe-only: the store operations the layered handles and the compactor use.
 
     **The sqlite implementation's contract.** It is PR #200's ``StateStore``
-    extended with a ``utxo (k BLOB PRIMARY KEY, v BLOB) WITHOUT ROWID`` table,
+    extended with a ``utxo (txin BLOB PRIMARY KEY, txout BLOB) WITHOUT ROWID``
+    table (:mod:`~vibe.cardano.storage.ledger_db.v2.sqlite_backend`),
     in WAL mode with ``synchronous=FULL``. :meth:`commit` is its ``flush``
     extended with the UTxO overlay: ONE ``BEGIN IMMEDIATE`` … ``COMMIT`` per
     commit, durable when it returns, that writes the overlay, the anchor
@@ -630,8 +658,8 @@ class TableBackend(Protocol):
     the writer connection (``StateStore.read_value``, ``existing_keys``;
     ``state_store/store.py:305-346`` as merged in 7c3a710d) and whose ``scan``
     holds one ``BEGIN`` read transaction for the whole generator
-    (``store.py:394-427``, released by its ``ReaderLease``). The sqlite
-    follow-up moves the point reads onto this seam's read rule before
+    (``store.py:394-427``, released by its ``ReaderLease``). VNODE-597
+    (f6) moves the point reads onto this seam's read rule before
     anything on the live path reads a store version: a view whose lineage
     was anchored at generation *g* reads the current rows in a short pooled
     read transaction that reads the label *C*, corrects them with the

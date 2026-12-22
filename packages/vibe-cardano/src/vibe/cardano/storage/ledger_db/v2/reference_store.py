@@ -323,8 +323,12 @@ class _RegistryPin:
         self.released = False
 
 
-class ReferencePinRegistry:
+class ReferencePinRegistry[V]:
     """vibe-only: the reference :class:`~vibe.cardano.storage.ledger_db.v2.backend.PinRegistry`.
+
+    Generic over the row value ``V``: values are kept as captured and
+    returned as they are, never inspected, compared or copied (``bytes`` for
+    the UTxO and set rows; a typed row tuple for #200's map tables).
 
     Capture is unconditional, and everything runs under the registry's own
     leaf lock, so :meth:`pin`, :meth:`release` and the reads never wait for
@@ -348,7 +352,7 @@ class ReferencePinRegistry:
     def __init__(self) -> None:
         self._lock = threading.Lock()  # L3 leaf: pins, pre-images, index
         self._pins: collections.Counter[int] = collections.Counter()
-        self._pre: dict[int, dict[tuple[str, bytes], PreImage]] = {}
+        self._pre: dict[int, dict[tuple[str, bytes], PreImage[V]]] = {}
         self._chain: dict[str, dict[bytes, list[int]]] = {}
         self._index: dict[str, list[bytes]] = {}  # sorted keys of _chain[table]; rebuilt lazily
         self._newest_captured = -1  # the in-flight protection: never dropped until a newer capture
@@ -371,7 +375,7 @@ class ReferencePinRegistry:
 
     # --- the PinRegistry protocol ------------------------------------------------
 
-    def capture(self, new_gen: int, table: str, rows: Mapping[bytes, PreImage]) -> None:
+    def capture(self, new_gen: int, table: str, rows: Mapping[bytes, PreImage[V]]) -> None:
         """Keep ``rows`` (old values) for ``new_gen``, unconditionally; the first capture of a key wins.
 
         A capture for a generation newer than the newest captured makes that
@@ -413,12 +417,12 @@ class ReferencePinRegistry:
 
     def pre_images(
         self, pin_gen: int, seen_gen: int, table: str, keys: Iterable[bytes]
-    ) -> dict[bytes, PreImage]:
+    ) -> dict[bytes, PreImage[V]]:
         """The oldest pre-image in (``pin_gen``, ``seen_gen``] of each key that has one.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implRead`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:110-119), the answer it reproduces.
         """
-        out: dict[bytes, PreImage] = {}
+        out: dict[bytes, PreImage[V]] = {}
         with ordered(LockLevel.L3_LEAF, self._lock):
             for k in keys:
                 v = self._value_at_locked(table, k, pin_gen, seen_gen)
@@ -433,8 +437,8 @@ class ReferencePinRegistry:
         table: str,
         start_excl: bytes | None,
         end_or_prefix: bytes | Prefix | None,
-        rows: Sequence[tuple[bytes, bytes]],
-    ) -> list[tuple[bytes, bytes]]:
+        rows: Sequence[tuple[bytes, V]],
+    ) -> list[tuple[bytes, V]]:
         """``rows`` of one key range corrected to ``pin_gen``, from the pre-image keys inside the range.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implReadRange`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:121-129), the answer it reproduces.
@@ -461,7 +465,7 @@ class ReferencePinRegistry:
                 for k in in_range
                 if (v := self._value_at_locked(table, k, pin_gen, seen_gen)) is not _MISSING
             ]
-        out: list[tuple[bytes, bytes]] = []
+        out: list[tuple[bytes, V]] = []
         i = 0
         for k, v in pre:
             while i < len(rows) and rows[i][0] < k:
@@ -634,7 +638,7 @@ class ReferenceTableStore:
         state_parts: Callable[[Any], StateParts] = _no_parts,
         *,
         batch_rows: int = _BATCH,
-        make_registry: Callable[[], PinRegistry] = ReferencePinRegistry,
+        make_registry: Callable[[], PinRegistry[bytes]] = ReferencePinRegistry,
     ) -> None:
         self.db = db
         self.batch_rows = batch_rows
@@ -800,7 +804,7 @@ class ReferenceTableStore:
                     raise BaseSupersededError(f"commit on {base.gen_label}, newest is {newest}")
                 if g <= newest.gen_no:
                     raise ValueError(f"label {label} does not follow {newest}")
-                old: dict[str, dict[bytes, PreImage]] = {}
+                old: dict[str, dict[bytes, PreImage[bytes]]] = {}
                 for table, k, v in overlay_sorted:
                     self._write_row(w, table, k, v, rows, old)
                 for table, k, v in parts.rows:
@@ -824,7 +828,7 @@ class ReferenceTableStore:
         k: bytes,
         v: bytes | None,
         rows: collections.Counter[str],
-        old: dict[str, dict[bytes, PreImage]] | None,
+        old: dict[str, dict[bytes, PreImage[bytes]]] | None,
     ) -> None:
         prev = w.get(table, k)
         if old is not None:
