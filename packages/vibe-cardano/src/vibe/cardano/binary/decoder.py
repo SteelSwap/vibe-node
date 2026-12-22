@@ -41,6 +41,7 @@ Haskell: vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Bin
 
 from __future__ import annotations
 
+import mmap
 from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
 from typing import Any, TypeVar
@@ -134,7 +135,7 @@ class VersionedDecoder(CborReader):
 
     def __init__(
         self,
-        data: bytes | bytearray | memoryview,
+        data: bytes | bytearray | memoryview | mmap.mmap,
         version: Version,
         *,
         offset: int = 0,
@@ -182,10 +183,15 @@ class VersionedDecoder(CborReader):
     # -- original bytes ----------------------------------------------------
 
     def get_original_bytes(self) -> bytes:
-        """The whole input being decoded. Haskell: ``getOriginalBytes`` (Decoder.hs:370-376)."""
+        """The whole input being decoded. Haskell: ``getOriginalBytes`` (Decoder.hs:370-376).
+
+        Over an ``mmap`` this copies the whole input (no decoder of a mapped snapshot
+        asks for it).
+        """
         if not self._has_original:
             self.fail(ORIGINAL_BYTES_EXPECTED)
-        return self._data
+        data = self._data
+        return data if type(data) is bytes else bytes(data)
 
     def with_slice(self, f: Callable[[Decoder], A]) -> tuple[A, bytes]:
         """Run ``f`` and return the exact input bytes it consumed, as ``bytes``.
@@ -296,7 +302,9 @@ class VersionedDecoder(CborReader):
 # ---------------------------------------------------------------------------
 
 
-def decode_full(version: Version, label: str, decoder: Callable[[Decoder], A], data: bytes) -> A:
+def decode_full(
+    version: Version, label: str, decoder: Callable[[Decoder], A], data: bytes | mmap.mmap
+) -> A:
     """Decode all of ``data`` at ``version``; implementation of ``decode_full_decoder``.
 
     Haskell: ``decodeFullDecoder`` (Decoding.hs:109-127): a decoder failure is

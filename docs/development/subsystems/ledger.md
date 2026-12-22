@@ -336,11 +336,40 @@ as #191's `TxIn` index finding. A pointer is slot, tx index and cert index, big-
 `test_key_bytes_sort_in_haskell_ord` checks both against the `Ord` sort keys.
 
 **Loading.** Decoding a `NewEpochState` with a store (`decode_new_epoch_state(data, era,
-store)`) streams the large maps and sets into it, with no full map in memory. It runs in
-one transaction that first empties the store, and commits only if the whole input
-decodes, trailing bytes included. `decode_map_into`/`decode_set_into` (binary/decoder.py)
-are `decodeMapByKey`/`decodeSet` with the same version gates, duplicate rules and
-failure messages; their sink is the store.
+store)`) streams the large maps and sets into it, with no full map in memory.
+`decode_map_into`/`decode_set_into` (binary/decoder.py) are `decodeMapByKey`/`decodeSet`
+with the same version gates, duplicate rules and failure messages; their sink is the
+store.
+
+* *The input is mapped, not read.* `state_store.load.load_new_epoch_state(path, era,
+  store)` (or `mapped(path)` around any decoder) hands the decoder a read-only `mmap`
+  of the snapshot file. The token reader reads an `mmap` in place: indexing it gives an
+  `int` and slicing it a new `bytes`, exactly as `bytes` does, so every decoded value is
+  independent of the map. The file's pages are file-backed and reclaimable
+  (`RssFile`), not a copy on the heap (`RssAnon`).
+* *The load is staged and swapped in whole (criterion 8).* A fresh load writes a
+  staging file next to the store (`ledger-state-maps.sqlite.loading`) with no journal
+  (`journal_mode=OFF`, `synchronous=OFF`: nothing reads it, and a failure discards it)
+  and commits every 100,000 rows, so neither a WAL nor SQLite's dirty pages grow with
+  the state; on Linux the pages it wrote are dropped from the page cache at each commit
+  (the keys arrive in key order, so they are not read again). Only after the whole input
+  decoded, trailing bytes included: the staging file is fsynced; the old store's WAL is
+  checkpointed, every connection to it closed and its `-wal`/`-shm` files removed (a
+  leftover WAL would be replayed into the new file); the staging file is renamed over
+  the store and the directory fsynced. A crash at any point leaves the old store (and a
+  staging file, deleted when the store opens) or the new one; a decode error deletes
+  the staging file and leaves the old store untouched. Scans still open on the old file
+  fail when it is replaced (a load invalidates every older view anyway).
+
+```mermaid
+flowchart TD
+    D["decoder over mmap(state file)"] -- "rows, in key order" --> S["staging file<br/>journal_mode=OFF<br/>COMMIT every 100k rows"]
+    S -- "decode error / crash" --> X["staging file deleted<br/>(old store untouched)"]
+    S -- "whole input decoded" --> F["fsync staging file"]
+    F --> C["old store: checkpoint WAL,<br/>close connections, remove -wal/-shm"]
+    C --> R["rename staging → store<br/>fsync directory"]
+    R --> O["reopen (WAL, synchronous=FULL)"]
+```
 
 **The epoch boundary.** `ConwayInstantStake.resolve_instant_stake` over store-backed
 maps is one SQL join over the anchor rows. Credentials changed in memory since the
@@ -356,10 +385,14 @@ the store would then disagree with a LedgerDB snapshot written after it.
 the `COMMIT`; `test_kill_during_flushes_leaves_a_flushed_version` kills a flushing
 writer at an arbitrary moment; `test_sigkill_at_each_point_leaves_one_flushed_version`
 kills it after a fresh table's `DELETE`, after 100 rows of a batched insert, after the
-label is written, just after `COMMIT` (the new version must survive), inside a snapshot
-load and just before a committed load's WAL checkpoint. Each checks that `PRAGMA
-integrity_check` passes and that the reopened store's bytes equal the labelled
-version's. `flush_ledger_state` refuses (`TypeError`) a `NewEpochState` whose large map
+label is written, just after `COMMIT` (the new version must survive) and inside a
+snapshot load. `test_sigkill_during_a_chunked_fresh_load_leaves_the_old_or_the_new_store`
+kills a fresh load (300-row chunks) mid-chunk, between two chunk commits, before the
+staging file's fsync, before and after the rename, after the directory fsync and after
+the load returned. Each checks that `PRAGMA integrity_check` passes, that no staging
+file is left and that the reopened store's bytes equal the labelled version's (the old
+one up to the rename, the new one after it). `test_decode_error_mid_file_leaves_the_old_store`
+fails a load (truncated input, a corrupt byte) after chunks were committed. `flush_ledger_state` refuses (`TypeError`) a `NewEpochState` whose large map
 is held in memory (an era translation that built a `dict`, say): it would not be
 written, and the store would carry the new label over an older version's rows. Left to
 S6 (6.x): writing the
@@ -439,15 +472,8 @@ process's `RssAnon`, absolute; "cache" is the cgroup's `file`.
 
 | Measure (SQLite store, cold unless noted) | 1.3 M accounts | 2.6 M | 5.2 M |
 |---|---|---|---|
-| Snapshot bytes held by the decoder (`state` input) | 220 | 440 | 880 |
-| Load: peak anon (snapshot bytes included) | 257 | 477 | 917 |
-| Load: peak growth beyond the snapshot bytes | 22 | 23 | 25 |
-| Load: WAL file at its largest (one-transaction load) | 319 | 638 | 1,276 |
-| Load: peak cache / peak `memory.current` | 858 / 1,136 | 1,714 / 2,232 | 3,437 / 4,436 |
-| Load: of that peak cache, the snapshot file's own pages | 221 | 441 | 890 |
-| Load: time | 17.1 s | 32.4 s | 69.0 s |
-| After load: anon / cache (all `inactive_file`) | 37 / 539 | 37 / 1,076 | 37 / 2,161 |
-| Disk after load (database; WAL truncated) | 318 | 636 | 1,271 |
+| Load: see the before/after table below | | | |
+| Disk after load (database; no WAL) | 317 | 634 | 1,268 |
 | Idle, store opened: anon (growth over the bare interpreter) | 32 (16) | 32 (16) | 32 (16) |
 | Idle: store file in the page cache (opening counts the accounts) | 125 | 249 | 498 |
 | Epoch scan (`resolve_instant_stake`): time cold / warm | 2.81 / 2.79 s | 5.82 / 5.92 s | 12.5 / 13.8 s |
@@ -461,6 +487,48 @@ process's `RssAnon`, absolute; "cache" is the cgroup's `file`.
 | Around the last flush: anon before → after (incl. the benchmark's key list) | 286 → 286 | 435 → 435 | 734 → 734 |
 | Around the last flush: cache before → after | 196 → 196 | 279 → 279 | 405 → 405 |
 
+**Snapshot load, before and after the mapped, staged load.** Same container, limit and
+inputs (the snapshot components generated by this tree for both runs); "before" is the
+load as of `57ca130` (the input read whole into a `bytes`, one transaction into the live
+store), mounted from `git archive`. *Cold*: the snapshot file's pages are dropped first,
+so the loading container reads them and its cgroup is charged for them; *warm*: the file
+is already in the page cache, charged to the container that generated it. Raw:
+`benchmarks/state_store/results/linux_state_store_load_before.json` and
+`..._load_after.json` (the `nodrop` variant keeps the staging file's written pages
+cached, to show what dropping them does).
+
+| Load, MiB (before → after) | 1.3 M accounts | 2.6 M | 5.2 M |
+|---|---|---|---|
+| Peak anon (`RssAnon`, absolute) | 258 → **38** | 478 → **39** | 918 → **38** |
+| Snapshot input: heap copy (anon) → mapped file pages (`RssFile`) | 220 → 220 | 440 → 440 | 880 → 880 |
+| Peak WAL (before: the store's; after: staging has no journal, the store's stays empty) | 319 → **0** | 638 → **0** | 1,276 → **0** |
+| Peak cache, cold (after without the drop: `nodrop`) | 858 → **238** (538) | 1,714 → **472** (1,075) | 3,436 → **958** (2,149) |
+| … of which the snapshot file's own pages | 221 | 441 | 880 |
+| Peak `memory.current`, cold | 1,137 → **279** | 2,233 → **513** | 4,435 → **1,001** |
+| Peak cache / peak `memory.current`, warm | 637 / 919 → **123 / 164** | 1,274 / 1,795 → **251 / 293** | 2,547 / 3,546 → **490 / 533** |
+| After load, cold: cache / `memory.current` | 539 / 588 → 221 / 262 | 1,076 / 1,136 → 441 / 483 | 2,161 / 2,241 → 890 / 934 |
+| After load: the store file in the page cache | 317 → 0 | 634 → 0 | 1,268 → 0 |
+| Time, cold | 16.7 → **14.9 s** | 32.5 → **30.2 s** | 68.0 → **59.1 s** |
+
+* *Anonymous memory is flat:* 38 MiB at every scale (the interpreter, SQLite's 16 MiB
+  page cache and the decoder's working set); the snapshot is no longer copied to the
+  heap. Its pages are file-backed and reclaimable instead (`RssFile`, `inactive_file`).
+* *No WAL:* the staging file is written once, without a journal, so the store's pages
+  pass through the page cache once instead of twice (database plus WAL), and the load
+  is about 10 % faster. On disk, a load that replaces a store briefly holds the old store
+  plus the new one (before: the database plus a WAL of the same size).
+* *Dropping the written pages* (on Linux, at each 100,000-row commit and after the final
+  fsync) costs no measurable time (14.9 vs 14.9 s at 1.3 M, 59.1 vs 59.9 s at 5.2 M) and
+  halves the peak cache; the remaining staging pages at the peak are the ones not yet
+  written back. The price: the store starts uncached after a load, so the first reads
+  are cold reads (block application 0.70 ms cold against 0.42 ms warm at 1.3 M, below).
+* *What remains is the snapshot file's own pages* (cold: 221 / 441 / 880 MiB at the
+  peak and after), clean `inactive_file` that the kernel reclaims under pressure but
+  that `memory.current` counts. Dropping them behind the decoder (`madvise` plus
+  `posix_fadvise(DONTNEED)` up to the decoder's offset at each chunk commit) would
+  flatten that too; it is not done here, pending which reading the 10-day comparison
+  uses.
+
 The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak growth
 1,105 MiB (1.3 M) and 2,168 MiB (2.6 M), peak anon 1,340 and 2,624 MiB; idle 754 and
 1,505 MiB; epoch scan 2.33 s and 5.30 s. The 5.2 M in-memory run was not attempted
@@ -473,21 +541,15 @@ The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak grow
   Flushing adds nothing measurable to anonymous memory. The "around the last flush"
   anon figures are mostly the benchmark's own list of every account key (149 / 299 /
   597 MiB, held to draw random accounts), not the store.
-* *The load peak is the snapshot bytes:* the 26 MiB macOS figure (22 MiB here) is
-  growth *beyond* the `state` file, which the decoder holds whole (220 MiB at 1.3 M,
-  linear in accounts). The process's real peak during a load is 257 / 477 / 917 MiB
-  anon. Decoding from a memory-mapped or streamed file would remove that, if it matters
-  (it is a once-per-boot peak).
-* *The one-transaction load doubles the file traffic:* the WAL grows to the whole
-  database (319 MiB at 1.3 M) before the checkpoint truncates it, so the disk briefly
-  holds about twice the database, and the store's pages in the cgroup's page cache peak
-  at about twice the database (database plus WAL: 637 / 1,273 / 2,547 MiB). The cold
-  rows' peak cache (858 / 1,714 / 3,437 MiB) adds the snapshot file's own pages, which
-  the same container read. It is all clean, `inactive_file` page cache that the kernel
-  reclaims under pressure (nothing was swapped or OOM-killed at 5.2 M in 6 GB), but it
-  is inside `memory.current`, and a cgroup-limit or `memory.current` reading counts it
-  while a `docker stats` reading (`current - inactive_file`) does not. Which one the
-  10-day comparison uses decides whether this matters.
+* *The load (fixed in this module, table above):* the 26 MiB macOS load figure was
+  growth *beyond* the `state` file, which the decoder used to hold whole (the process
+  peaked at 258 / 478 / 918 MiB anon), and the one-transaction load grew the WAL to the
+  whole database, so the store's pages peaked in the page cache at about twice the
+  database. Page cache is clean `inactive_file` that the kernel reclaims under pressure
+  (nothing was swapped or OOM-killed at 5.2 M in 6 GB), but it is inside
+  `memory.current`; a cgroup-limit or `memory.current` reading counts it while a
+  `docker stats` reading (`current - inactive_file`) does not. Which one the 10-day
+  comparison uses decides how much the remaining snapshot pages matter.
 * *The epoch scan's peak is the result, not the store:* 434 MiB anon at 1.3 M is the
   `ActiveStake` (about 340 bytes per active credential), linear in accounts (1.6 GB at
   5.2 M). After it is freed, about 250 MiB stays with the allocator (macOS: 323 MiB).
@@ -597,13 +659,27 @@ pin, paths under `vendor/cardano-ledger/eras/*/impl/src/Cardano/Ledger/`):
   `spsDelegators` (`Shelley/Rules/PoolReap.hs:221, 236-238`). For pools a derived set is
   equivalent while that invariant holds.
 
-*Proposal (not applied).* Keep the separate tables for both. For DReps it is required:
-a derived `drepDelegs` cannot represent Haskell's protocol-version-9 states. For pools
-the indexes would be equivalent: 11 MiB smaller at 1.3 M, no 5 ms per-flush visit of
-every pool, the same reads, but about a fifth dearer per re-delegation, and
-`spsDelegators` would become a field computed by a query instead of the stored set
-Haskell keeps; one representation for both relations is simpler. A late-built pool
-index is the fallback if disk or flush time ever matter more. One finding applies to
+*Decision (m7.4.4b, 2026-12-22): separate `(owner, member)` tables for both
+relations.* The reasons, at the 11.2.4 pin:
+
+* `drepDelegs` must be stored, not derived. The PV9 re-delegation left stale members
+  in the old DRep's set (`Conway/Rules/Deleg.hs:323-380`, ledger issue 4772); DRep
+  unregistration clears the delegation of every member, stale ones included
+  (`Conway/Rules/GovCert.hs:234-254`); the PV10 hard fork rebuilds the sets
+  (`Conway/Rules/HardFork.hs:73-104`). A set derived from the account rows cannot hold
+  a stale member, so `NewEpochState` bytes and query answers would diverge from
+  Haskell's.
+* `spsDelegators` is read by `POOLREAP` to clear retired pools' delegations
+  (`Shelley/Rules/PoolReap.hs:221, 236-238`), and its equality with the derived set is
+  only an `STS_ASSERT` postcondition (`small-steps`
+  `Control/State/Transition/Extended.hs:636-642`), not something the released node
+  checks. A derived pool set would be equivalent while the invariant holds and would
+  save 11 MiB at 1.3 M and the 5 ms per-flush visit, at about a fifth more per
+  re-delegation; it is not worth a second representation.
+* One representation for both relations: the same table shape, flush path and tests.
+  A late-built pool index stays the fallback if disk or flush time ever matter more.
+
+One finding applies to
 the current schema: `flush` rewrites every changed account with `INSERT OR REPLACE`,
 which costs 26 µs per balance-only write against 5.4 µs for an `UPDATE` of the changed
 columns (and about 70 µs once any index covers the row). An `UPDATE` path for keys

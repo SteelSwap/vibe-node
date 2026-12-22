@@ -13,8 +13,10 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import mmap
 import os
 import random
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -52,8 +54,10 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRepScriptHash,
 )
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
-from vibe.cardano.ledger.state_store import StaleVersionError, StateStore
+from vibe.cardano.ledger.state_store import FILE_NAME, StaleVersionError, StateStore
+from vibe.cardano.ledger.state_store import store as store_mod
 from vibe.cardano.ledger.state_store.ledger import flush_ledger_state
+from vibe.cardano.ledger.state_store.load import load_new_epoch_state, mapped
 from vibe.cardano.ledger.state_store.rows import (
     ACCOUNTS,
     DREP_DELEGATORS,
@@ -65,6 +69,7 @@ from vibe.cardano.ledger.state_store.rows import (
     to_i64,
     to_u64,
 )
+from vibe.cardano.ledger.state_store.store import _SIDE_FILES, STAGING_SUFFIX
 
 from .test_ledger_state_golden import (
     CONSENSUS,
@@ -559,7 +564,7 @@ def test_kill_during_flushes_leaves_a_flushed_version(tmp_path: Path) -> None:
 
 
 # SIGKILL at a chosen statement of a flush or a snapshot load. The child flushes v0..v2,
-# then arms the kill and runs v3 (a flush, or a load in one transaction). ``_db`` is
+# then arms the kill and runs v3 (a flush, or a load: the points of a load are below). ``_db`` is
 # wrapped so the kill lands right after the named statement (before the WAL checkpoint),
 # or after 100 rows of a batched insert. The expected label after reopening is the last version that must
 # have survived.
@@ -605,8 +610,6 @@ _POINT_CHILD = textwrap.dedent(
             self._db = db
 
         def execute(self, sql, *args):
-            if armed and point == "at_checkpoint" and sql.startswith("PRAGMA wal_checkpoint"):
-                die()  # the load is committed, in the WAL only
             r = self._db.execute(sql, *args)
             if armed and (
                 (point == "after_delete" and sql.startswith("DELETE FROM conway_accounts"))
@@ -640,14 +643,14 @@ _POINT_CHILD = textwrap.dedent(
     accounts = ConwayAccounts(store.empty_map(ACCOUNTS))
     for i in range(4):
         label = f"v{i}"
-        if i == 3 and point in ("load", "at_checkpoint"):
+        if i == 3 and point == "load":
             new = dict(sorted(entries().items(), key=lambda kv: cred_key(kv[0])))
             print(label, digest(ConwayAccounts(new)), flush=True)
             armed = True
             with store.loading(fresh=True):
                 store.load_map(ACCOUNTS, ((cred_key(c), s) for c, s in new.items()))
                 store.set_label(label.encode())
-                die() if point == "load" else None
+                die()
             break
         accounts = (
             ConwayAccounts(store.empty_map(ACCOUNTS)) if i == 3 else accounts
@@ -666,8 +669,7 @@ _POINT_CHILD = textwrap.dedent(
         ("mid_rows", "v2"),  # 100 rows of the batched insert written, uncommitted
         ("after_label", "v2"),  # every row and the new label written, uncommitted
         ("after_commit", "v3"),  # committed: durable before ``flush`` returns
-        ("load", "v2"),  # a snapshot load, killed inside its transaction
-        ("at_checkpoint", "v3"),  # a committed load, killed before the WAL is folded back
+        ("load", "v2"),  # a snapshot load, killed before it completed (see below)
     ],
 )
 def test_sigkill_at_each_point_leaves_one_flushed_version(
@@ -690,6 +692,352 @@ def test_sigkill_at_each_point_leaves_one_flushed_version(
         e = Enc(9)
         enc_conway_accounts(e, ConwayAccounts(store.anchor_map(ACCOUNTS)))
         assert hashlib.sha256(e.result()).hexdigest() == digests[survivor]
+
+
+# -- a fresh (whole-state) load: staging file, chunked commits, atomic rename ---------------
+#
+# The child flushes v0..v2, then loads v3 fresh with 300-row chunks (100-row batches)
+# and is killed at the named point. ``mid_chunk``: 150 rows into the second chunk;
+# ``between_chunks``: right after the second chunk's commit; ``before_fsync``: every
+# row committed to the staging file, not yet fsynced; ``before_rename`` / ``after_rename``
+# / ``after_dir_fsync``: around the rename; ``complete``: after the load returned.
+_LOAD_CHILD = textwrap.dedent(
+    """
+    import hashlib, os, random, signal, sys
+    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.eras.conway.state import ConwayAccounts, ConwayAccountState
+    from vibe.cardano.ledger.state_store import StateStore
+    from vibe.cardano.ledger.state_store import store as st
+    from vibe.cardano.ledger.state_store.rows import ACCOUNTS, cred_key
+    from vibe.cardano.ledger.eras.conway.state.account import enc_conway_accounts
+
+    path, point = sys.argv[1], sys.argv[2]
+    st.LOAD_CHUNK_ROWS, st._LOAD_BATCH = 300, 100
+    rng = random.Random(79)
+    store = StateStore(path)
+
+    def die():
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    def digest(a):
+        e = Enc(9)
+        enc_conway_accounts(e, a)
+        return hashlib.sha256(e.result()).hexdigest()
+
+    def entries(n):
+        return {
+            KeyHashObj(KeyHash(rng.randbytes(28))): ConwayAccountState(
+                CompactCoin(rng.randrange(2**64)), CompactCoin(7), None, None
+            )
+            for _ in range(n)
+        }
+
+    accounts = ConwayAccounts(store.empty_map(ACCOUNTS))
+    for i in range(3):
+        accounts = accounts.with_delta(entries(500))
+        print(f"v{i}", digest(accounts), flush=True)
+        store.flush([accounts.ca_states], label=f"v{i}".encode())
+    new = dict(sorted(entries(1000).items(), key=lambda kv: cred_key(kv[0])))
+    print("v3", digest(ConwayAccounts(new)), flush=True)
+
+    state = {"rows": 0, "commits": 0}
+
+    class Cur:
+        def __init__(self, c):
+            self._c = c
+
+        def executemany(self, sql, rows):
+            def gen():
+                for r in rows:
+                    state["rows"] += 1
+                    if point == "mid_chunk" and state["rows"] == 450:
+                        die()
+                    yield r
+            return self._c.executemany(sql, gen())
+
+        def __getattr__(self, a):
+            return getattr(self._c, a)
+
+    class Db:
+        def __init__(self, db):
+            self._db = db
+
+        def execute(self, sql, *args):
+            r = self._db.execute(sql, *args)
+            if sql == "COMMIT":
+                state["commits"] += 1
+                if point == "between_chunks" and state["commits"] == 2:
+                    die()
+            return r
+
+        def cursor(self):
+            return Cur(self._db.cursor())
+
+        def __getattr__(self, a):
+            return getattr(self._db, a)
+
+    connect_staging, fsync_path, replace = st._connect_staging, st._fsync_path, os.replace
+
+    def fsync(p, directory=False):
+        if point == "before_fsync" and not directory:
+            die()
+        fsync_path(p, directory=directory)
+        if point == "after_dir_fsync" and directory:
+            die()
+
+    def rename(a, b):
+        if point == "before_rename":
+            die()
+        replace(a, b)
+        if point == "after_rename":
+            die()
+
+    st._connect_staging = lambda p: Db(connect_staging(p))
+    st._fsync_path = fsync
+    os.replace = rename
+    with store.loading(fresh=True):
+        store.load_map(ACCOUNTS, ((cred_key(c), s) for c, s in new.items()))
+        store.set_label(b"v3")
+    assert state["commits"] >= 4, state  # the load was chunked
+    die()
+    """
+)
+
+
+@pytest.mark.parametrize(
+    ("point", "survivor"),
+    [
+        ("mid_chunk", "v2"),
+        ("between_chunks", "v2"),
+        ("before_fsync", "v2"),
+        ("before_rename", "v2"),
+        ("after_rename", "v3"),
+        ("after_dir_fsync", "v3"),
+        ("complete", "v3"),
+    ],
+)
+def test_sigkill_during_a_chunked_fresh_load_leaves_the_old_or_the_new_store(
+    tmp_path: Path, point: str, survivor: str
+) -> None:
+    db = tmp_path / "s.sqlite"
+    res = subprocess.run(
+        [sys.executable, "-c", _LOAD_CHILD, str(db), point],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONHASHSEED": "0"},
+        check=False,
+    )
+    assert res.returncode == -9, res.stderr
+    digests = dict(line.split() for line in res.stdout.splitlines())
+    assert set(digests) == {"v0", "v1", "v2", "v3"}
+    with StateStore(db) as store:
+        assert not Path(f"{db}{STAGING_SUFFIX}").exists()  # a leftover is deleted on open
+        assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert store._db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert store.label == survivor.encode()
+        e = Enc(9)
+        enc_conway_accounts(e, ConwayAccounts(store.anchor_map(ACCOUNTS)))
+        assert hashlib.sha256(e.result()).hexdigest() == digests[survivor]
+    assert sorted(p.name for p in tmp_path.iterdir() if STAGING_SUFFIX in p.name) == []
+
+
+def _small_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store_mod, "LOAD_CHUNK_ROWS", 5)
+    monkeypatch.setattr(store_mod, "_LOAD_BATCH", 2)
+
+
+def _live_label(db: Path) -> bytes | None:
+    """The label of the file at ``db`` as another process would read it."""
+    import sqlite3
+
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        r = c.execute("SELECT value FROM meta WHERE key = 'label'").fetchone()
+    finally:
+        c.close()
+    return None if r is None else bytes(r[0])
+
+
+@_needs_devnet
+def test_fresh_load_is_staged_and_swapped_in_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While a fresh load runs the store file still holds the old version; no journal grows."""
+    _small_chunks(monkeypatch)
+    raw = _devnet_state()
+    seen: list[tuple[bytes | None, bool, list[str]]] = []
+    real = StateStore._commit_chunk
+
+    def spy(self: StateStore) -> None:
+        real(self)
+        side = [p.name for p in tmp_path.iterdir() if p.name.endswith(_SIDE_FILES)]
+        seen.append((_live_label(self.path), self._staging_path.exists(), side))
+
+    monkeypatch.setattr(StateStore, "_commit_chunk", spy)
+    with StateStore.open(tmp_path) as store:
+        store.set_label(b"old")
+        store.checkpoint()
+        nes = nes_codec.decode_new_epoch_state(raw, CONWAY, store)
+        assert len(seen) >= 2
+        for label, staged, side in seen:
+            assert label == b"old" and staged
+            assert all(not n.startswith(f"{FILE_NAME}{STAGING_SUFFIX}") for n in side), side
+        assert store.label is None  # a fresh load clears the label
+        assert not store._staging_path.exists()
+        assert nes_codec.encode_new_epoch_state(nes, CONWAY) == raw
+
+
+@_needs_devnet
+@pytest.mark.parametrize("cut", ["truncated", "corrupt"])
+def test_decode_error_mid_file_leaves_the_old_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """A load that fails after chunks were committed to the staging file changes nothing."""
+    _small_chunks(monkeypatch)
+    raw = _devnet_state()
+    commits: list[int] = []
+    real = StateStore._commit_chunk
+    monkeypatch.setattr(StateStore, "_commit_chunk", lambda self: (commits.append(1), real(self)))
+    with StateStore.open(tmp_path) as store:
+        nes = nes_codec.decode_new_epoch_state(raw, CONWAY, store)
+        store.set_label(b"good")
+        n_commits = len(commits)
+        if cut == "truncated":
+            bad = raw[: len(raw) * 3 // 4]
+        else:  # a non-CBOR byte two thirds in, after most of the accounts
+            i = len(raw) * 2 // 3
+            bad = raw[:i] + b"\xfc" * 64 + raw[i + 64 :]
+        with pytest.raises(DecoderError):
+            nes_codec.decode_new_epoch_state(bad, CONWAY, store)
+        assert len(commits) > n_commits  # it failed after committing chunks
+        assert not store._staging_path.exists()
+        assert store.label == b"good"
+        with pytest.raises(StaleVersionError):
+            len(nes.nes_es.es_l_state.ls_cert_state.dstate.ds_accounts.ca_states)
+        again = nes_codec.decode_new_epoch_state(raw, CONWAY, None)
+        reread = _reattach(store, again)
+        assert nes_codec.encode_new_epoch_state(reread, CONWAY) == raw
+
+
+@pytest.mark.parametrize(("name", "era", "locate"), DISK, ids=[d[0] for d in DISK])
+def test_mapped_snapshot_decodes_as_the_bytes_do(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    era: nes_codec.EraCodec,
+    locate: Callable[[bytes], tuple[int, int]],
+) -> None:
+    """A snapshot file decoded from an ``mmap`` in small chunks: the goldens' bytes."""
+    _small_chunks(monkeypatch)
+    data = (CONSENSUS / name).read_bytes()
+    s, e = locate(data)
+    f = tmp_path / "state"
+    f.write_bytes(data[s:e])
+    with StateStore.open(tmp_path / "db") as store:
+        nes = load_new_epoch_state(f, era, store)
+        assert nes_codec.encode_new_epoch_state(nes, era) == data[s:e]
+        assert nes == nes_codec.decode_new_epoch_state(data[s:e], era)
+
+
+@_needs_devnet
+def test_mapped_devnet_state_matches_the_in_memory_decode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _small_chunks(monkeypatch)
+    raw = _devnet_state()
+    f = tmp_path / "state"
+    f.write_bytes(raw)
+    with StateStore.open(tmp_path / "db") as store:
+        nes = load_new_epoch_state(f, CONWAY, store)
+        assert nes_codec.encode_new_epoch_state(nes, CONWAY) == raw
+        assert nes == nes_codec.decode_new_epoch_state(raw, CONWAY)
+    with mapped(f) as m:
+        assert isinstance(m, mmap.mmap)
+        d = VersionedDecoder(m, 9)
+        assert d._data is m  # read in place, not copied
+        assert type(d.with_slice(lambda d: d.decode_list_len())[1]) is bytes
+
+
+@pytest.mark.parametrize("version", [1, 2, 9])
+def test_streamed_fresh_load_verdicts_match_in_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int
+) -> None:
+    """The chunked fresh load keeps the in-memory decoder's verdicts; a failure keeps the store."""
+    _small_chunks(monkeypatch)
+    rng = random.Random(100 + version)
+    creds = sorted({_cred(rng) for _ in range(40)}, key=cred_ord)
+    entries = [(c, _acct(rng)) for c in creds]
+    dup = [*entries, (entries[3][0], _acct(rng))]
+    shuffled = entries[:]
+    rng.shuffle(shuffled)
+    with StateStore.open(tmp_path) as store:
+        store.set_label(b"before")
+        for wire in (entries, dup, shuffled):
+            raw = _accounts_cbor(version, wire)
+            f = tmp_path / "accounts.cbor"
+            f.write_bytes(raw)
+            try:
+                ref: Any = dec_conway_accounts(VersionedDecoder(raw, version), Interns())
+            except DecoderError as err:
+                ref = type(err)
+            before = (store.label, store.count_rows(ACCOUNTS, b""))
+            try:
+                with mapped(f) as m, store.loading(fresh=True):
+                    got: Any = dec_conway_accounts(VersionedDecoder(m, version), Interns(store))
+            except DecoderError as err:
+                got = type(err)
+            if isinstance(ref, type):
+                assert got is ref
+                assert (store.label, store.count_rows(ACCOUNTS, b"")) == before
+            else:
+                assert dict(got.ca_states.items()) == dict(ref.ca_states.items())
+                e1, e2 = Enc(version), Enc(version)
+                enc_conway_accounts(e1, got)
+                enc_conway_accounts(e2, ref)
+                assert e1.result() == e2.result()
+
+
+def test_a_fresh_load_closes_scans_of_the_replaced_file(tmp_path: Path) -> None:
+    """The swap closes every reader of the old file; a scan left open fails, none leaks."""
+    rng = random.Random(18)
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(INSTANT_STAKE)
+        for _ in range(10_000):
+            m[_cred(rng)] = CompactCoin(1)
+        store.flush([m])
+        it = iter(store.anchor_map(INSTANT_STAKE).items())
+        next(it)
+        with store.loading(fresh=True):
+            store.load_map(INSTANT_STAKE, iter(()))
+        with pytest.raises((StaleVersionError, sqlite3.Error)):
+            list(it)
+        assert not store._open_readers
+        assert store.count_rows(INSTANT_STAKE, b"") == 0
+
+
+def test_a_wal_pinned_outside_the_store_keeps_the_old_store(tmp_path: Path) -> None:
+    """If the old WAL cannot be folded back, the load is not swapped in (no stale WAL pairing)."""
+    rng = random.Random(19)
+    with StateStore.open(tmp_path) as store:
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(1)
+        store.flush([m], label=b"old")
+        other = sqlite3.connect(store.path, isolation_level=None)
+        other.execute("BEGIN")
+        other.execute("SELECT count(*) FROM instant_stake").fetchone()
+        m2 = store.anchor_map(INSTANT_STAKE).copy()
+        m2[_cred(rng)] = CompactCoin(2)
+        store.flush([m2], label=b"newer")  # a frame the pinned reader keeps in the WAL
+        with pytest.raises(RuntimeError, match="WAL busy"):
+            with store.loading(fresh=True):
+                store.load_map(INSTANT_STAKE, iter(()))
+        other.close()
+        assert not store._staging_path.exists()
+        assert store.label == b"newer"
+        assert store.count_rows(INSTANT_STAKE, b"") == 2
 
 
 # -- versions ------------------------------------------------------------------------------

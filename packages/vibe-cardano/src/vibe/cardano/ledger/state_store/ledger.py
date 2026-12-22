@@ -142,6 +142,7 @@ def _active_stake(store: StateStore, an: Node, sn: Node) -> Iterator[tuple[Any, 
                     f" LEFT JOIN {INSTANT_STAKE.name} s ON s.key = a.key"
                     " WHERE a.pool IS NOT NULL ORDER BY a.key"
                 )
+            store._track(db, cur)
             first = cur.fetchmany(4096)
         except BaseException:
             store._release(db)

@@ -33,6 +33,7 @@ Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Ledg
 
 from __future__ import annotations
 
+import mmap
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -340,7 +341,7 @@ def dec_new_epoch_state(d: D, era: EraCodec, store: Any = None) -> NewEpochState
     """``DecCBOR NewEpochState``: ``RecD NewEpochState`` of 7 fields (Types.hs:407-425).
 
     With a ``StateStore`` (decision A3, VNODE-18) the large maps and delegator sets are
-    streamed into it, in one transaction that first empties it; the record holds the
+    streamed into it, as one atomic fresh load (``StateStore.loading``); the record holds the
     store's views. The bytes accepted and rejected are the same either way.
     """
     ix = Interns(store)
@@ -394,12 +395,15 @@ def enc_new_epoch_state(
 
 
 def decode_new_epoch_state(
-    data: bytes, era: EraCodec = CONWAY, store: Any = None
+    data: bytes | mmap.mmap, era: EraCodec = CONWAY, store: Any = None
 ) -> NewEpochState:
     """``decodeFull`` of a ``NewEpochState`` at the era's lowest protocol version.
 
+    ``data``: the bytes, or a read-only ``mmap`` of a snapshot file, decoded in place
+    (``state_store.load.mapped``).
     ``store``: load the large maps into this ``StateStore`` (see ``dec_new_epoch_state``);
-    the load commits only if the whole input decodes (trailing bytes included).
+    the load replaces the store only if the whole input decodes (trailing bytes
+    included), atomically (``StateStore.loading``).
     """
     if store is None:
         return decode_full(

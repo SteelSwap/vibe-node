@@ -7,8 +7,9 @@ four large components (``ConwayAccounts``, ``ConwayInstantStake``, ``VState`` wi
 DRep delegator sets, ``PState`` with the pool delegator sets) are encoded once with the
 node's encoders, then each phase runs in a fresh interpreter:
 
-* ``load``: decode the components, in memory (``dict``/``frozenset``) or streamed into
-  the store; peak and final footprint growth, wall time, disk size;
+* ``load``: decode the components from a read-only ``mmap`` of the file, in memory
+  (``dict``/``frozenset``) or streamed into the store as a fresh (staged) load; peak and
+  final footprint growth, wall time, disk size, the largest WAL/staging/journal files;
 * ``scan``: open what ``load`` left (store) or decode it again (memory), then
   ``resolve_instant_stake`` (the epoch-boundary active stake); idle footprint, peak
   footprint during the scan, wall time;
@@ -188,22 +189,22 @@ class Peak:
 
     _TRACK = ("proc.RssAnon", "proc.RssFile", "cgroup.current", "cgroup.anon", "cgroup.file")
 
-    def __init__(self, watch: Path | None = None) -> None:
+    def __init__(self, watch: dict[str, Path] | None = None) -> None:
         self.peak = footprint()
         self.peaks: dict[str, float] = {}
-        self._watch = watch  # a file whose largest size is recorded (the WAL)
+        self._watch = watch or {}  # files whose largest size is recorded (the WALs)
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._run, daemon=True)
         self._take()
 
     def _take(self) -> None:
         self.peak = max(self.peak, footprint())
-        if self._watch is not None:
+        for name, f in self._watch.items():
             try:
-                size = _mib(self._watch.stat().st_size)
+                size = _mib(f.stat().st_size)
             except OSError:
                 size = 0.0
-            self.peaks["wal_file_mib"] = max(self.peaks.get("wal_file_mib", 0.0), size)
+            self.peaks[name] = max(self.peaks.get(name, 0.0), size)
         if _LINUX:
             m = linux_mem()
             for k in self._TRACK:
@@ -436,9 +437,23 @@ def _decode(raw: bytes, store):  # type: ignore[no-untyped-def]
     )
 
 
-def phase_load(work: Path, mode: str, case: str = "none") -> dict[str, object]:
-    from vibe.cardano.ledger.state_store import StateStore
+def phase_load(
+    work: Path, mode: str, case: str = "none", variant: str = "default"
+) -> dict[str, object]:
+    """Decode the components file: mapped (``state_store.load.mapped``), not read.
 
+    The store load is a fresh load (staging file, chunked commits, atomic rename).
+    ``variant``: ``default``, or ``nodrop`` (the staging file's written pages are not
+    dropped from the page cache, to measure what that drop does).
+    """
+    from vibe.cardano.ledger.state_store import StateStore
+    from vibe.cardano.ledger.state_store import store as store_mod
+    from vibe.cardano.ledger.state_store.load import mapped
+
+    if variant == "nodrop":
+        store_mod._drop_cached = lambda _path: None
+    elif variant != "default":
+        raise ValueError(f"variant {variant!r}")
     src = work / "components.cbor"
     if case != "none":  # the snapshot file starts uncached (cold) or cached (warm)
         fd = os.open(src, os.O_RDONLY)
@@ -450,19 +465,26 @@ def phase_load(work: Path, mode: str, case: str = "none") -> dict[str, object]:
                     pass
         finally:
             os.close(fd)
-    raw = src.read_bytes()  # the snapshot bytes: held before the baseline, as before
     gc.collect()
     base = footprint()
-    samples = [sample("before load (snapshot bytes read)", base)]
+    samples = [sample("before load (snapshot file mapped, not read)", base)]
     store = None
+    watch: dict[str, Path] = {}
     if mode == "store":
         db = work / "store"
         if db.exists():
             for f in db.iterdir():
                 f.unlink()
         store = StateStore.open(db)
+        p, stage = store.path, store._staging_path
+        watch = {
+            "wal_file_mib": Path(f"{p}-wal"),
+            "staging_file_mib": stage,
+            "staging_wal_mib": Path(f"{stage}-wal"),
+            "staging_journal_mib": Path(f"{stage}-journal"),
+        }
     t0 = time.perf_counter()
-    with Peak(None if store is None else Path(f"{store.path}-wal")) as pk:
+    with Peak(watch) as pk, mapped(src) as raw:
         if store is not None:
             with store.loading(fresh=True):
                 parts = _decode(raw, store)
@@ -470,12 +492,14 @@ def phase_load(work: Path, mode: str, case: str = "none") -> dict[str, object]:
         else:
             parts = _decode(raw, None)
     dt = time.perf_counter() - t0
-    del raw
     gc.collect()
     samples.append(sample("after load", base, work / "store" if mode == "store" else None))
+    if _LINUX:
+        samples[-1]["snapshot_page_cache_mib"] = page_cache_mib(src)
     out: dict[str, object] = {
         "phase": f"load_{mode}",
         "case": case,
+        "variant": variant,
         "seconds": round(dt, 1),
         "peak_mib": _mib(pk.peak - base),
         "after_mib": _mib(footprint() - base),

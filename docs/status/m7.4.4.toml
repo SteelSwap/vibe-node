@@ -36,10 +36,18 @@ label = "m7.4.4b (VNODE-18): mainnet-scale store benchmark (1.3M accounts): 20 M
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/benchmark/test_bench_state_store.py"
 
 [[evidence]]
-label = "m7.4.4b (VNODE-18): the same benchmark on Linux (cgroup v2, 6 GB limit recorded in every row) at 1.3M/2.6M/5.2M accounts: 16 MiB anon idle at every scale, 105 MiB of k diffs, load peak = snapshot bytes + 22-25 MiB with a WAL as large as the database, 115-257 ms per 100-block flush, cold apply 0.70-1.06 ms per block, synchronous FULL vs NORMAL within noise"
+label = "m7.4.4b (VNODE-18): the same benchmark on Linux (cgroup v2, 6 GB limit recorded in every row) at 1.3M/2.6M/5.2M accounts: 16 MiB anon idle at every scale, 105 MiB of k diffs, load peak = snapshot bytes + 22-25 MiB with a WAL as large as the database (before the staged load below), 115-257 ms per 100-block flush, cold apply 0.70-1.06 ms per block, synchronous FULL vs NORMAL within noise"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_state_store.json"
 
 [[evidence]]
-label = "m7.4.4b (VNODE-18): delegator sets as tables vs partial indexes on the account rows (1.3M accounts, preview-skewed sizes, Linux): same reads (DRep Ord through two index range scans), late-built indexes 12% smaller, tables 15-20% cheaper per delegation change, identical stake-distribution plan; indexes cannot hold Haskell's PV9 drepDelegs, so tables stay"
+label = "m7.4.4b (VNODE-18): snapshot load decoded from a read-only mmap into a staging file (no journal, a commit every 100,000 rows) renamed over the store only when complete; Linux, 1.3M/2.6M/5.2M accounts, before -> after: peak anon 258/478/918 -> 38/39/38 MiB, peak WAL 319/638/1,276 -> 0 MiB, cold peak memory.current 1,137/2,233/4,435 -> 279/513/1,001 MiB, about 10% faster"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_state_store_load_after.json"
+
+[[evidence]]
+label = "m7.4.4b (VNODE-18): SIGKILL mid-chunk, between chunk commits, before the fsync, before/after the rename and after the directory fsync of a fresh load leaves exactly the old or the new store; a decode error after committed chunks leaves the old store"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store.py"
+
+[[evidence]]
+label = "m7.4.4b (VNODE-18): delegator sets as tables vs partial indexes on the account rows (1.3M accounts, preview-skewed sizes, Linux): same reads (DRep Ord through two index range scans), late-built indexes 12% smaller, tables 15-20% cheaper per delegation change, identical stake-distribution plan; indexes cannot hold Haskell's PV9 drepDelegs, so separate (owner, member) tables are kept for both relations"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/delegator_sets.json"
 

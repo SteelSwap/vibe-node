@@ -21,7 +21,14 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   flush undone by power loss, and the store would then disagree with a LedgerDB
   snapshot written after it.
 * **Loading.** A ``NewEpochState`` decoded with a store streams the big maps into it
-  (``load_map``/``load_set``) inside one transaction; no full map is built in memory.
+  (``load_map``/``load_set``); no full map is built in memory. A *fresh* load (the
+  whole state, ``loading(fresh=True)``) is written to a staging file next to the store
+  (``<store>.loading``: no journal, no fsync, a commit every ``LOAD_CHUNK_ROWS`` rows,
+  so neither a WAL nor SQLite's dirty pages grow with the state). Only after the whole
+  input decoded is the staging file fsynced, renamed over the store and the directory
+  fsynced. A crash at any point leaves either the old store (and a staging file that
+  ``StateStore`` deletes when it opens) or the new one; a decode error deletes the
+  staging file and leaves the old store untouched.
 * **Reads.** A point read looks up the diffs and reads the writer connection under one
   hold of the store lock, so a flush on another thread cannot move the anchor between
   the two. Scans (``scan``) run on their own read connection in a read transaction, so
@@ -37,6 +44,7 @@ global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s
 
 from __future__ import annotations
 
+import itertools
 import os
 import sqlite3
 import threading
@@ -49,10 +57,14 @@ from vibe.cardano.ledger.state_store.changelog import DELETED, Lineage, Node, St
 from vibe.cardano.ledger.state_store.rows import MAP_TABLES, SET_TABLES, MapTable, SetTable
 from vibe.cardano.ledger.state_store.views import SqliteStateMap, SqliteStateSet
 
-__all__ = ["FILE_NAME", "SCHEMA_VERSION", "ReaderLease", "StateStore"]
+__all__ = ["FILE_NAME", "LOAD_CHUNK_ROWS", "SCHEMA_VERSION", "ReaderLease", "StateStore"]
 
 FILE_NAME = "ledger-state-maps.sqlite"
 SCHEMA_VERSION = 1
+STAGING_SUFFIX = ".loading"  # a fresh load's file, renamed over the store when complete
+LOAD_CHUNK_ROWS = 100_000  # rows per commit of a fresh load (bounds SQLite's dirty pages)
+_LOAD_BATCH = 8192  # rows per executemany of a fresh load
+_SIDE_FILES = ("-wal", "-shm", "-journal")
 _PAGE_CACHE_KIB = 16 * 1024  # writer page cache (A8: 16 MiB)
 _READER_CACHE_KIB = 2 * 1024
 _FETCH = 4096
@@ -70,14 +82,73 @@ def _connect(path: Path, cache_kib: int) -> sqlite3.Connection:
     return db
 
 
+def _connect_staging(path: Path) -> sqlite3.Connection:
+    """A fresh load's file: no journal and no fsync until it is complete.
+
+    Nothing reads it before the rename, and a crash or a failed decode discards it, so
+    it needs neither a rollback journal nor a WAL (``journal_mode=OFF``: pages go
+    straight to the file, written once).
+    """
+    db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    db.execute("PRAGMA journal_mode=OFF")
+    db.execute("PRAGMA synchronous=OFF")
+    db.execute(f"PRAGMA cache_size=-{_PAGE_CACHE_KIB}")
+    return db
+
+
+def _init_schema(db: sqlite3.Connection, path: Path) -> None:
+    db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID")
+    for t in (*MAP_TABLES, *SET_TABLES):
+        db.execute(t.ddl())
+    r = db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+    if r is None:
+        db.execute("INSERT INTO meta VALUES ('schema', ?)", (SCHEMA_VERSION,))
+    elif r[0] != SCHEMA_VERSION:
+        raise RuntimeError(f"{path}: schema {r[0]}, expected {SCHEMA_VERSION}")
+
+
+def _remove_db_files(path: Path) -> None:
+    for suffix in ("", *_SIDE_FILES):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+
+
+def _fsync_path(path: Path, *, directory: bool = False) -> None:
+    fd = os.open(path, os.O_RDONLY | (getattr(os, "O_DIRECTORY", 0) if directory else 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _drop_cached(path: Path) -> None:
+    """Drop ``path``'s clean pages from the page cache (Linux; a no-op elsewhere).
+
+    A fresh load writes each page once and never reads it back (keys arrive in key
+    order), so the pages it wrote need not stay cached. Dirty pages are not dropped:
+    the call starts their writeback and a later call drops them.
+    """
+    if hasattr(os, "posix_fadvise"):
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
+
+
 class StateStore:
     """The SQLite anchor of the large ledger-state maps, plus the bookkeeping of their versions."""
 
     def __init__(self, path: Path | str) -> None:
         self._path = Path(path)
+        self._staging_path = Path(f"{self._path}{STAGING_SUFFIX}")
+        _remove_db_files(self._staging_path)  # a fresh load a crash interrupted
         self._db = _connect(self._path, _PAGE_CACHE_KIB)
         self._lock = threading.RLock()
-        self._readers: list[sqlite3.Connection] = []
+        self._readers: list[sqlite3.Connection] = []  # idle scan connections
+        # every scan connection, idle or leased, with the cursor of its current scan
+        self._open_readers: dict[sqlite3.Connection, sqlite3.Cursor | None] = {}
+        self._staging = False  # a fresh load is writing the staging file
+        self._staged_rows = 0  # rows since the staging file's last commit
         self._serial = 0
         self._epoch = 0
         self._gens: dict[tuple[str, bytes], int] = {}
@@ -85,16 +156,7 @@ class StateStore:
         self._in_load = 0
         self._closed = False
         with self._lock:
-            self._db.execute(
-                "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID"
-            )
-            for t in (*MAP_TABLES, *SET_TABLES):
-                self._db.execute(t.ddl())
-            v = self._meta("schema")
-            if v is None:
-                self._db.execute("INSERT INTO meta VALUES ('schema', ?)", (SCHEMA_VERSION,))
-            elif v != SCHEMA_VERSION:
-                raise RuntimeError(f"{self._path}: schema {v}, expected {SCHEMA_VERSION}")
+            _init_schema(self._db, self._path)
 
     @classmethod
     def open(cls, state_dir: Path | str) -> StateStore:
@@ -221,11 +283,20 @@ class StateStore:
     # -- scans ---------------------------------------------------------------------------
 
     def _reader(self) -> sqlite3.Connection:
+        if self._staging:
+            # the rows being loaded are in the staging file, not where a reader looks
+            raise RuntimeError("scan during a snapshot load")
         if self._readers:
             return self._readers.pop()
         db = _connect(self._path, _READER_CACHE_KIB)
         db.execute("PRAGMA query_only=1")
+        self._open_readers[db] = None
         return db
+
+    def _track(self, db: sqlite3.Connection, cur: sqlite3.Cursor) -> None:
+        """Record a leased reader's scan cursor (``_close_readers`` must reset it)."""
+        if db in self._open_readers:
+            self._open_readers[db] = cur
 
     def scan(self, n: Node) -> Iterator[tuple[bytes, Any]]:
         """Every entry of version ``n`` in key order: the anchor's rows merged with its diffs.
@@ -254,6 +325,7 @@ class StateStore:
                     cols = ", ".join(c.split()[0] for c in table.columns)
                     cur = db.execute(f"SELECT key, {cols} FROM {table.name} ORDER BY key")
                     convert = table
+                self._track(db, cur)
                 first = cur.fetchmany(_FETCH)  # pins the read snapshot now
             except BaseException:
                 self._release(db)
@@ -272,23 +344,50 @@ class StateStore:
         try:
             if db.in_transaction:
                 db.execute("COMMIT")
-        except sqlite3.Error:
+        except sqlite3.Error:  # closed under the scan (a fresh load swapped the file)
+            with self._lock:
+                self._open_readers.pop(db, None)
             db.close()
             return
         with self._lock:
-            if self._closed:
+            if self._closed or db not in self._open_readers:
+                self._open_readers.pop(db, None)
                 db.close()
             else:
+                self._open_readers[db] = None
                 self._readers.append(db)
+
+    def _close_readers(self) -> None:
+        """Close every scan connection, idle or leased (a leased scan then fails).
+
+        A connection whose scan cursor is still alive only closes when that cursor is
+        finalized (``sqlite3_close_v2``), and a pending read keeps its snapshot even
+        after ``ROLLBACK``, so it would still pin the WAL: the cursor is closed first
+        (which resets its statement), then the transaction ended, then the connection.
+        """
+        for db, cur in self._open_readers.items():
+            try:
+                if cur is not None:
+                    cur.close()
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            db.close()
+        self._open_readers.clear()
+        self._readers.clear()
 
     # -- loading (snapshot decode) -------------------------------------------------------
 
     @contextmanager
     def loading(self, *, fresh: bool) -> Iterator[None]:
-        """One transaction for a snapshot load; ``fresh`` empties every table first.
+        """A snapshot load, atomic: it replaces the store only if the block completes.
 
-        Nested ``loading`` blocks join the outer transaction. Any failure rolls the whole
-        load back; every view made before the load is invalidated either way.
+        ``fresh``: the whole state is loaded into an empty store, written to the staging
+        file and swapped in at the end (see the module docstring); the label is cleared.
+        Otherwise (one table or one owner's set replaced in place) it is one transaction
+        on the store. Nested ``loading`` blocks join the outer load. Any failure leaves
+        the store as it was; every view made before the load is invalidated either way.
         """
         with self._lock:
             self._check_open()
@@ -299,14 +398,14 @@ class StateStore:
                 finally:
                     self._in_load -= 1
                 return
+            if fresh:
+                with self._staged_load():
+                    yield
+                return
             self._db.execute("BEGIN IMMEDIATE")
             self._in_load = 1
             self._invalidate()
             try:
-                if fresh:
-                    for t in (*MAP_TABLES, *SET_TABLES):
-                        self._db.execute(f"DELETE FROM {t.name}")
-                    self._set_label(None)
                 yield
             except BaseException:
                 self._db.execute("ROLLBACK")
@@ -317,6 +416,70 @@ class StateStore:
             finally:
                 self._in_load = 0
         self.checkpoint()
+
+    @contextmanager
+    def _staged_load(self) -> Iterator[None]:
+        """A fresh load into the staging file, swapped in only if the block completes."""
+        stage = self._staging_path
+        _remove_db_files(stage)
+        sdb = _connect_staging(stage)
+        live = self._db
+        try:
+            _init_schema(sdb, stage)
+            sdb.execute("BEGIN")
+            self._db, self._staging, self._staged_rows = sdb, True, 0
+            self._in_load = 1
+            self._invalidate()
+            yield
+            sdb.execute("COMMIT")
+        except BaseException:
+            self._db = live
+            sdb.close()
+            _remove_db_files(stage)
+            self._invalidate()
+            raise
+        finally:
+            self._in_load = 0
+            self._staging = False
+        self._db = live
+        self._swap_in(sdb, stage)
+
+    def _swap_in(self, sdb: sqlite3.Connection, stage: Path) -> None:
+        """Make the complete staging file the store: fsync, rename, fsync the directory.
+
+        Before the rename the old store's WAL is folded back and every connection to it
+        closed, so no WAL or shared-memory file of the old database is left beside the
+        new one (SQLite would replay a leftover WAL into the new file).
+        """
+        try:
+            sdb.execute("PRAGMA journal_mode=WAL")  # the store's mode, kept in the header
+            sdb.close()
+            for suffix in _SIDE_FILES:
+                Path(f"{stage}{suffix}").unlink(missing_ok=True)
+            _fsync_path(stage)
+            _drop_cached(stage)
+        except BaseException:
+            sdb.close()
+            _remove_db_files(stage)
+            raise
+        self._close_readers()
+        live, closed = self._db, False
+        try:
+            busy = live.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+            if busy:  # a reader outside this store pins the WAL: keep the old store
+                raise RuntimeError(f"{self._path}: WAL busy, the load was not swapped in")
+            live.close()
+            closed = True
+            for suffix in _SIDE_FILES:  # empty after the checkpoint and the last close
+                Path(f"{self._path}{suffix}").unlink(missing_ok=True)
+            os.replace(stage, self._path)
+            _fsync_path(self._path.parent, directory=True)
+        except BaseException:
+            _remove_db_files(stage)
+            raise
+        finally:  # the new store, or the old one if the rename did not happen
+            if closed:
+                self._db = _connect(self._path, _PAGE_CACHE_KIB)
 
     def _invalidate(self) -> None:
         self._epoch += 1
@@ -333,7 +496,7 @@ class StateStore:
         sql = f"INSERT OR REPLACE INTO {table.name} VALUES (?{', ?' * cols})"
         with self.loading(fresh=False):
             self._db.execute(f"DELETE FROM {table.name}")
-            self._db.cursor().executemany(sql, ((kb, *to_row(v)) for kb, v in entries))
+            self._insert_rows(sql, ((kb, *to_row(v)) for kb, v in entries))
             if table.nested is not None:
                 self._owners.pop(table.nested.name, None)
             return self.count_rows(table, b"")
@@ -342,12 +505,36 @@ class StateStore:
         """Replace ``owner``'s rows of ``table`` with ``members``; return the number kept."""
         with self.loading(fresh=False):
             self._db.execute(f"DELETE FROM {table.name} WHERE owner = ?", (owner,))
-            cur = self._db.cursor()
-            cur.executemany(
+            n = self._insert_rows(
                 f"INSERT OR IGNORE INTO {table.name} VALUES (?, ?)", ((owner, m) for m in members)
             )
             self._owners.pop(table.name, None)
-            return cur.rowcount if cur.rowcount >= 0 else self.count_rows(table, owner)
+            return n if n >= 0 else self.count_rows(table, owner)
+
+    def _insert_rows(self, sql: str, rows: Iterable[tuple[Any, ...]]) -> int:
+        """``executemany``; in a fresh load, committed every ``LOAD_CHUNK_ROWS`` rows.
+
+        Returns the rows changed (``rowcount``), or -1 if SQLite did not say.
+        """
+        cur = self._db.cursor()
+        if not self._staging:
+            cur.executemany(sql, rows)
+            return cur.rowcount
+        total = 0
+        for batch in itertools.batched(rows, _LOAD_BATCH):
+            cur.executemany(sql, batch)
+            total = -1 if cur.rowcount < 0 or total < 0 else total + cur.rowcount
+            self._staged_rows += len(batch)
+            if self._staged_rows >= LOAD_CHUNK_ROWS:
+                self._commit_chunk()
+        return total
+
+    def _commit_chunk(self) -> None:
+        """End a fresh load's chunk: commit (no fsync), drop written pages from the cache."""
+        self._db.execute("COMMIT")
+        self._db.execute("BEGIN")
+        self._staged_rows = 0
+        _drop_cached(self._staging_path)
 
     # -- flush ---------------------------------------------------------------------------
 
