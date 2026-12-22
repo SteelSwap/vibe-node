@@ -355,7 +355,7 @@ Status values:
 
 **Delta:** vibe-node decodes the version-12 gates but has no Dijkstra block, transaction, header or rule types; era tag 8 or a protocol-version-12 ledger raises `UnsupportedEra`. PlutusV4 and batch 7 exist only in the availability tables. The Leios committee and pool BLS keys are held as raw bytes for the codecs; there is no proof-of-possession check.
 
-**Implications:** no effect on the 11.2.4 Conway repair target. The default `cardano-testnet` devnet, which the claim targets (decision D1), cannot be joined until the upgrade track lands, so the upgrade track is mandatory before any claim.
+**Implications:** no effect on the 11.2.4 Conway repair target. The default `cardano-testnet` devnet, which the claim targets (plan decision D1), cannot be joined until the upgrade track lands, so the upgrade track is mandatory before any claim.
 
 **Status:** kept by decision until the upgrade track.
 

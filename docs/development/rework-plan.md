@@ -10,7 +10,7 @@ On 2026-12-20 we reviewed vibe-node system by system against the Haskell node (s
 The plan has two targets:
 
 - **Repair target: cardano-node 11.2.4, Conway behaviour.** Waves 0 to E bring every system up to 11.2.4 (ouroboros-consensus 5.5.0.0, ouroboros-network 2.1.1.0, cardano-ledger-conway 1.24.0.2 plus cardano-protocol 0.2.0.3, plutus 1.71.0.0, cardano-base @c42ce806). This is verified on a Conway devnet.
-- **Claim target: the latest stable cardano-node at claim time and its `cardano-testnet` defaults** (decision D1). Getting there is the *upgrade track*, planned separately once the repair nears completion. For 11.2.4 the `cardano-testnet` default is a Dijkstra-era (protocol version 12) chain from epoch 0, so the upgrade track is real work, not a flag flip.
+- **Claim target: the latest stable cardano-node at claim time and its `cardano-testnet` defaults** (plan decision D1). Getting there is the *upgrade track*, planned separately once the repair nears completion. For 11.2.4 the `cardano-testnet` default is a Dijkstra-era (protocol version 12) chain from epoch 0, so the upgrade track is real work, not a flag flip.
 
 ### The six rules
 
@@ -609,7 +609,7 @@ The guiding rule is **prefer existing tools and Elder's forks over in-house port
 | B3 | pycardano in node paths | Decoding, hashing, validators | Own ledger types | **Yes:** re-encoded hashes, wrong decoding | **Build on pycardano (Elder's fork); do not replace it.** pycardano supplies the types. vibe-node adds what pycardano lacks: ledger state storage, the rules, the Haskell-structured LedgerDB and ChainDB, and pparams storage. Fixes go into the fork: original-bytes hashing, strict decoding, Conway gaps. The merged and open type PRs (#164, #172, #189, #190, #191) are audited against pycardano. |
 | B4 | Ed25519 (#179) | Three backends: OpenSSL (`cryptography`), PyNaCl, pycardano | libsodium through our own extension | **Yes:** edge-case signature verdicts must match libsodium | **Approved with PyNaCl** for Ed25519 and KES, after a differential test against Haskell's verdicts. #179 narrows to a VRF-only extension. |
 | B5 | Plutus evaluator | Vendored `uplc` | Own port of plutus 1.71 | **Yes:** wrong results, missing PV 11 builtins | **Fork uplc and fix it there.** The work in #181, #182 and #183 moves into the fork. |
-| B6 | Native CEK | None | A C or Rust CEK only if the timing gate fails (D4) | No | **Backlog.** Plan a native CEK in Rattle (Anthropic's verified, Rust-like language, a research preview) or in Rust. Open questions: whether Rattle can build a library Python can call; Rattle targets x86-64 Linux only, while the development machines are arm64; and its research-preview status. |
+| B6 | Native CEK | None | A C or Rust CEK only if the timing gate fails (plan decision D4) | No | **Backlog.** Plan a native CEK in Rattle (Anthropic's verified, Rust-like language, a research preview) or in Rust. Open questions: whether Rattle can build a library Python can call; Rattle targets x86-64 Linux only, so it would not build on non-x86-64 development machines; and its research-preview status. |
 | B7 | Plutus crypto bindings | python-secp256k1 over a host library, pyblst | The same bindings, pinned | No | **Approved** (pin the binding versions). |
 
 ### C. Runtime model

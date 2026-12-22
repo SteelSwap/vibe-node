@@ -24,7 +24,7 @@ backend  <- o .:? "Backend" .!= "V2InMemory"
 
 **There is no LMDB backend in 11.2.4.** The older UTxO-HD `V1LMDB` backing store existed in cardano-node 10.x, but it was removed: ouroboros-consensus 5.5.0.0 (the version 11.2.4 builds against) keeps only `Storage/LedgerDB/{API,Args,Forker,Snapshots,TraceEvent,V2}` and `V2/{Backend,Forker,InMemory,LedgerSeq}`. Earlier versions of this page said that "Arrow replaces LMDB" and compared vibe-node with "Haskell (LMDB)". Both claims were wrong for the node the evaluator runs, and both are corrected below.
 
-In `V2InMemory`, the LedgerDB is a `LedgerSeq`: one `StateRef` per block over the last *k* = 2160 blocks, anchored at the immutable tip. Each `StateRef` pairs an `ExtLedgerState` with a `LedgerTablesHandle` holding a complete persistent `Data.Map TxIn TxOut` (compact `TxOut`s, structurally shared between states). Snapshots are written as `<slot>/state` plus `<slot>/tables` (`V2/InMemory.hs`, `implTakeSnapshot`). **Everything is resident**, so the RSS of a Haskell `V2InMemory` node is the number vibe-node must match or beat (the C2 memory gate in the rework plan).
+In `V2InMemory`, the LedgerDB is a `LedgerSeq`: one `StateRef` per block over the last *k* = 2160 blocks, anchored at the immutable tip. Each `StateRef` pairs an `ExtLedgerState` with a `LedgerTablesHandle` holding a complete persistent `Data.Map TxIn TxOut` (compact `TxOut`s, structurally shared between states). Snapshots are written as `<slot>/state`, `<slot>/tables` and `<slot>/meta` (`V2/InMemory.hs`, `implTakeSnapshot`). **Everything is resident**, so the RSS of a Haskell `V2InMemory` node is the number vibe-node must match or beat (the C2 memory gate in the rework plan).
 
 ## Why Arrow stays
 
