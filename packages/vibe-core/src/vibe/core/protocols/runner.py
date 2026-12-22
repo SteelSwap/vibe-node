@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import io
 import logging
+import sys
 from typing import Generic
 
 from vibe.core.multiplexer.mux import MiniProtocolChannel
@@ -227,7 +228,12 @@ class ProtocolRunner(Generic[St]):
         else:
             buf = bytearray(await self._channel.recv())
 
-        import cbor2pure as _cbor2
+        # Message framing only: find where the first CBOR item ends. cbor2 is
+        # the cbor2 6.x fork (the only CBOR library; m7.1.1c). Its decoder
+        # leaves the stream just past the item, and an item cut short raises
+        # CBORDecodeEOF ("premature end of stream"), which the check below
+        # treats as "read another segment".
+        import cbor2 as _cbor2
 
         # Try to decode. If the CBOR is incomplete (message spans multiple
         # SDU segments), read more segments into the buffer and retry.
@@ -235,7 +241,8 @@ class ProtocolRunner(Generic[St]):
         for _attempt in range(max_reassembly_attempts):
             try:
                 data = bytes(buf)  # CBORDecoder needs immutable bytes
-                decoder = _cbor2.CBORDecoder(io.BytesIO(data))
+                # No nesting limit (cbor2 6 defaults to 400; cborg has none).
+                decoder = _cbor2.CBORDecoder(io.BytesIO(data), max_depth=sys.maxsize)
                 decoder.decode()  # consume first CBOR item
                 consumed = decoder.fp.tell()
                 remainder = data[consumed:]

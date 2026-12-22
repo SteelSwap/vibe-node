@@ -164,14 +164,14 @@ def deserialize_script(
     Raises:
         ValueError: If deserialization fails or V3 has trailing bytes.
     """
-    import cbor2pure as cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
     strict = version == PlutusVersion.V3
 
     try:
         # On-chain scripts are double-CBOR-wrapped:
         # outer CBOR decode yields a bytestring, which is the flat-encoded program.
-        inner_bytes = cbor2.loads(script_bytes)
+        inner_bytes = legacy_cbor.loads(script_bytes)
         if isinstance(inner_bytes, bytes):
             return unflatten(inner_bytes, strict=strict)
         else:
@@ -270,11 +270,11 @@ def _convert_raw_plutus_data(data: object) -> PlutusData:
     RawPlutusData wraps a cbor2.CBORTag. We decode the tag structure
     to determine if it's a Constr, and recursively convert fields.
     """
-    import cbor2pure as cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
     raw_data = data.data  # type: ignore[attr-defined] -- CBORTag or primitive
 
-    if isinstance(raw_data, cbor2.CBORTag):
+    if isinstance(raw_data, legacy_cbor.CBORTag):
         return _cbor_tag_to_plutus_data(raw_data)
 
     # Primitive value (int, bytes, list, dict)
@@ -288,10 +288,10 @@ def _convert_pycardano_plutus_data(data: object) -> PlutusData:
     most robust approach since pycardano's PlutusData can have complex
     nested structures.
     """
-    import cbor2pure as cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
     cbor_bytes = data.to_cbor()  # type: ignore[attr-defined]
-    raw = cbor2.loads(cbor_bytes)
+    raw = legacy_cbor.loads(cbor_bytes)
     return _cbor_value_to_plutus_data(raw)
 
 
@@ -305,9 +305,9 @@ def _cbor_tag_to_plutus_data(tag: object) -> PlutusData:
 
     This matches the Haskell ``Data`` CBOR encoding.
     """
-    import cbor2pure as cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
-    assert isinstance(tag, cbor2.CBORTag)
+    assert isinstance(tag, legacy_cbor.CBORTag)
 
     if 121 <= tag.tag <= 127:
         constructor = tag.tag - 121
@@ -326,7 +326,7 @@ def _cbor_tag_to_plutus_data(tag: object) -> PlutusData:
 
 def _cbor_value_to_plutus_data(value: object) -> PlutusData:
     """Convert a raw CBOR-decoded value to uplc PlutusData."""
-    import cbor2pure as cbor2
+    from vibe.cardano.serialization import legacy_cbor
 
     if isinstance(value, int) and not isinstance(value, bool):
         return PlutusInteger(value)
@@ -345,7 +345,7 @@ def _cbor_value_to_plutus_data(value: object) -> PlutusData:
             }
         )
 
-    if isinstance(value, cbor2.CBORTag):
+    if isinstance(value, legacy_cbor.CBORTag):
         return _cbor_tag_to_plutus_data(value)
 
     raise TypeError(f"Cannot convert CBOR value of type {type(value).__name__} to PlutusData")

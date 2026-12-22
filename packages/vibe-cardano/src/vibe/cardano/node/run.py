@@ -553,14 +553,13 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
                     continue
                 try:
                     # Extract VRF output from block using the existing decoder
-                    import cbor2pure as _cbor2
-
+                    from vibe.cardano.serialization import legacy_cbor
                     from vibe.cardano.serialization.block import (
                         Era,
                         decode_block_header_raw,
                     )
 
-                    outer = _cbor2.loads(block_cbor)
+                    outer = legacy_cbor.loads(block_cbor)
                     era_tag = outer[0]
                     block_data = outer[1].value if hasattr(outer[1], "value") else outer[1]
                     try:
@@ -574,13 +573,13 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
                     except NotImplementedError, ValueError, Exception:
                         # Fallback: manual CBOR extraction
                         block_inner = (
-                            _cbor2.loads(block_data)
+                            legacy_cbor.loads(block_data)
                             if isinstance(block_data, bytes)
                             else block_data
                         )
                         header_data = block_inner[0]
                         if isinstance(header_data, bytes):
-                            header_data = _cbor2.loads(header_data)
+                            header_data = legacy_cbor.loads(header_data)
                         header_body = (
                             header_data[0]
                             if isinstance(header_data, (list, tuple))
@@ -1093,10 +1092,7 @@ def _preimport_modules() -> None:
         import vibe.core.protocols.runner  # noqa: F401
     except ImportError:
         pass
-    try:
-        import cbor2pure  # noqa: F401
-    except ImportError:
-        pass
+    import vibe.cardano.serialization.legacy_cbor  # noqa: F401
     import vibe.core.stm  # noqa: F401
 
 
@@ -1447,6 +1443,14 @@ def run_node(config: NodeConfig) -> NoReturn:
     it reads the configuration, which ``runNode`` does after this point.
     """
     install_sig_term_handler()
+    # Every thread the node starts (receive, serve, chain selection, the storage
+    # and ledger writers, asyncio's executors) gets a stack deep enough for
+    # legacy_cbor.dumps, whose cbor2 6 encoder recurses on the C stack: the 8 MB
+    # Linux default fails at about 7,000 to 8,000 levels on arm64, and preview carries
+    # metadata 16,053 levels deep. Set before any thread starts.
+    from vibe.cardano.serialization import legacy_cbor
+
+    legacy_cbor.configure_thread_stack_size()
     # Pre-import all modules to avoid import deadlocks in the threads.
     _preimport_modules()
     run_shell(

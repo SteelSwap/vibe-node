@@ -7,8 +7,9 @@
   ``IndexError``, ``RecursionError`` or ``UnicodeDecodeError``), because
   Haskell's ``decodeFullDecoder`` returns ``Left`` on every malformed input.
   The fuzz runs with a fixed seed so it is deterministic (Antithesis-friendly);
-  the differential half (same streams through the 11.2.4 oracle's
-  ``decodeTerm``) runs with the oracle, not in CI.
+  the differential half (the same kind of streams through the 11.2.4
+  oracle's ``decodeTerm``) is ``test_decode_term_oracle_fuzz.py``, which needs
+  the oracle image and so never runs in CI.
 """
 
 from __future__ import annotations

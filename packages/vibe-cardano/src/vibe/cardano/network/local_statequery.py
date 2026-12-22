@@ -47,7 +47,7 @@ import enum
 from dataclasses import dataclass, field
 from typing import Any, Union
 
-import cbor2pure as cbor2
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -339,7 +339,7 @@ def encode_acquire(point: Point | None) -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_ACQUIRE, _encode_point(point)])
+    return legacy_cbor.dumps([_MSG_ACQUIRE, _encode_point(point)])
 
 
 def encode_failure(reason: AcquireFailureReason) -> bytes:
@@ -351,7 +351,7 @@ def encode_failure(reason: AcquireFailureReason) -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_FAILURE, reason.value])
+    return legacy_cbor.dumps([_MSG_FAILURE, reason.value])
 
 
 def encode_acquired() -> bytes:
@@ -360,7 +360,7 @@ def encode_acquired() -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_ACQUIRED])
+    return legacy_cbor.dumps([_MSG_ACQUIRED])
 
 
 def encode_query(query: Query) -> bytes:
@@ -372,7 +372,7 @@ def encode_query(query: Query) -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_QUERY, _encode_query(query)])
+    return legacy_cbor.dumps([_MSG_QUERY, _encode_query(query)])
 
 
 def encode_result(result: Any) -> bytes:
@@ -384,7 +384,7 @@ def encode_result(result: Any) -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_RESULT, result])
+    return legacy_cbor.dumps([_MSG_RESULT, result])
 
 
 def encode_release() -> bytes:
@@ -393,7 +393,7 @@ def encode_release() -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_RELEASE])
+    return legacy_cbor.dumps([_MSG_RELEASE])
 
 
 def encode_reacquire(point: Point | None) -> bytes:
@@ -405,7 +405,7 @@ def encode_reacquire(point: Point | None) -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_REACQUIRE, _encode_point(point)])
+    return legacy_cbor.dumps([_MSG_REACQUIRE, _encode_point(point)])
 
 
 def encode_done() -> bytes:
@@ -414,7 +414,7 @@ def encode_done() -> bytes:
     Returns:
         CBOR-encoded bytes ready for the multiplexer.
     """
-    return cbor2.dumps([_MSG_DONE])
+    return legacy_cbor.dumps([_MSG_DONE])
 
 
 # ---------------------------------------------------------------------------
@@ -495,9 +495,11 @@ def decode_message(cbor_bytes: bytes) -> LocalStateQueryMessage:
     Raises:
         ValueError: If the message ID is unknown or the payload is invalid.
     """
-    msg = cbor2.loads(cbor_bytes)
+    msg = legacy_cbor.loads(cbor_bytes)
 
-    if not isinstance(msg, list) or len(msg) < 1:
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    if type(msg) is not list or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
 
     msg_id = msg[0]
