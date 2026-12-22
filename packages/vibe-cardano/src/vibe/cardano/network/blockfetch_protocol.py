@@ -774,7 +774,8 @@ async def run_block_fetch_pipelined(
                 remainder = bytes(buf[consumed:])
                 buf = bytearray()  # Clear — we'll process remainder below
 
-                if not isinstance(msg, list) or len(msg) < 1:
+                # Definite-length only, as Haskell's decodeListLen (see blockfetch/codec.py).
+                if type(msg) is not list or len(msg) < 1:
                     logger.warning("block-fetch pipelined: unexpected CBOR: %s", type(msg))
                     if remainder:
                         buf = bytearray(remainder)

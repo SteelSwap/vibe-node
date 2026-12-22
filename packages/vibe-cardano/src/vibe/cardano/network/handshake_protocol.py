@@ -387,7 +387,9 @@ async def run_handshake_server(
 
     proposal = legacy_cbor.loads(propose_bytes)
     # proposal = [0, {version: version_data, ...}]
-    if not isinstance(proposal, list) or len(proposal) < 2 or proposal[0] != 0:
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    if type(proposal) is not list or len(proposal) < 2 or proposal[0] != 0:
         raise HandshakeError(f"Invalid MsgProposeVersions: {proposal!r}")
 
     version_map = proposal[1]
@@ -489,7 +491,9 @@ async def run_handshake_server_n2c(
     # Decode the proposal
     proposal = legacy_cbor.loads(propose_bytes)
     # proposal = [0, {version: version_data, ...}]
-    if not isinstance(proposal, list) or len(proposal) < 2 or proposal[0] != 0:
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    if type(proposal) is not list or len(proposal) < 2 or proposal[0] != 0:
         raise HandshakeError(f"Invalid MsgProposeVersions (N2C): {proposal!r}")
 
     version_map = proposal[1]

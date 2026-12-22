@@ -271,13 +271,10 @@ def decode_message(cbor_bytes: bytes) -> PeerSharingMessage:
     """
     msg = legacy_cbor.loads(cbor_bytes)
 
-    # Normalize indefinite-length CBOR sequences to plain list.
-    if not isinstance(msg, list):
-        try:
-            msg = list(msg)
-        except TypeError:
-            raise ValueError(f"Expected CBOR list, got: {type(msg).__name__}")
-    if len(msg) < 1:
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    # (The peer list inside MsgSharePeers is a separate matter; see below.)
+    if type(msg) is not list or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
 
     msg_id = msg[0]

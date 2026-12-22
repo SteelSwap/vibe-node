@@ -489,8 +489,12 @@ def decode_handshake_response(cbor_bytes: bytes) -> HandshakeResponse:
         ValueError: If the message tag is unrecognised or structure is invalid.
     """
     decoded = legacy_cbor.loads(cbor_bytes)
-    if not isinstance(decoded, list) or len(decoded) < 2:
-        raise ValueError(f"Expected CBOR list with >= 2 elements, got: {decoded!r}")
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    if type(decoded) is not list or len(decoded) < 2:
+        raise ValueError(
+            f"Expected CBOR list with >= 2 elements, got {type(decoded).__name__}: {decoded!r}"
+        )
 
     tag = decoded[0]
 

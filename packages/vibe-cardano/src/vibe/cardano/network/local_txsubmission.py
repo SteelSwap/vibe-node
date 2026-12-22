@@ -215,7 +215,9 @@ def decode_message(cbor_bytes: bytes) -> LocalTxSubmissionMessage:
     """
     msg = legacy_cbor.loads(cbor_bytes)
 
-    if not isinstance(msg, list) or len(msg) < 1:
+    # A definite-length array only: Haskell reads the message with decodeListLen,
+    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
+    if type(msg) is not list or len(msg) < 1:
         raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
 
     msg_id = msg[0]
