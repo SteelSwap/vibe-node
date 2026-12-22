@@ -299,3 +299,46 @@ def test_query_ratify_state_values(stand_ins: None) -> None:
     assert [g.gas_proposed_in for g in full.rs_enacted] == [100]
     assert len(full.rs_expired) == 1
     assert full.rs_delayed is True
+
+
+def _indefinite(raw: bytes) -> bytes:
+    """The same data item with its outer list (fewer than 24 entries) made indefinite."""
+    assert 0x80 <= raw[0] <= 0x97, "expected a short definite list"
+    return b"\x9f" + raw[1:] + b"\xff"
+
+
+@pytest.mark.parametrize(
+    ("golden", "version", "accepted"),
+    [
+        # ``RecD`` at every version (Internal.hs:686-687): EnactState/RatifyState.
+        ("queryRatifyState", 11, False),
+        ("queryRatifyState", 12, False),
+        # ``RecD`` below 12, ``decodeRecordNamed`` from 12 (Procedures.hs:1044-1056).
+        ("queryConstitution", 11, False),
+        ("queryConstitution", 12, True),
+    ],
+)
+def test_golden_indefinite_record(
+    golden: str, version: int, accepted: bool, stand_ins: None
+) -> None:
+    """A Haskell example re-framed as an indefinite-length list.
+
+    ``decodeCount (RecD cn) n = decodeRecordNamed "RecD" (const n) (pure (n, cn))``
+    checks the list length around no fields
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:482),
+    so an indefinite list fails with "Excess terms in array"
+    (``decodeListLikeT``, Decoding/Decoder.hs:669-698); ``decodeRecordNamed`` around
+    the fields accepts it. The same rule is oracle-verified for Praos headers
+    (docs/specs/gap-analysis.md, "Praos header lists must be definite-length").
+    """
+    from vibe.cardano.binary.decoding import DecoderError
+
+    _, dec, _ = CASES[golden]
+    raw = _examples(_require(LEDGER_API_GOLDEN / f"{golden}.cbor"))[-1]
+    d = VersionedDecoder(_indefinite(raw), Version(version))
+    if accepted:
+        dec(d)
+        assert d.at_end()
+    else:
+        with pytest.raises(DecoderError, match="Excess terms"):
+            dec(d)

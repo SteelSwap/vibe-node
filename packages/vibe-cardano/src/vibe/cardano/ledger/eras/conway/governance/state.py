@@ -170,9 +170,9 @@ def encode_committee(c: Committee) -> bytes:
 
 
 def decode_committee(d: Decoder) -> Committee:
-    """``DecCBOR (Committee era)``: a 2-element record of ``decodeMap`` and ``UnitInterval``.
+    """``DecCBOR (Committee era)``: ``[decodeMap, UnitInterval]``, ``RecD`` below version 12.
 
-    Haskell: Procedures.hs:636-646.
+    Haskell: Procedures.hs:636-647.
     """
     w = _w()
     bd = _bd()
@@ -181,7 +181,7 @@ def decode_committee(d: Decoder) -> Committee:
         members = bd.decode_map(d, w.dec_credential, w.dec_epoch_no, w.credential_key)
         return Committee(members, w.dec_unit_interval(d))
 
-    return bd.decode_record_named(d, "Committee", lambda _: 2, body)
+    return w.rec_d_below_12(d, "Committee", 2, body)
 
 
 def encode_conway_gov_state(gs: ConwayGovState) -> bytes:

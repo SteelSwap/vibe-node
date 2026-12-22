@@ -217,6 +217,8 @@ def encode_enact_state(es: EnactState) -> bytes:
 def decode_enact_state(d: Decoder) -> EnactState:
     """``DecCBOR (EnactState era)`` (``decNoShareCBOR``): ``RecD EnactState``, 7 fields.
 
+    ``RecD`` at every version: definite length only (``_wire.rec_d``).
+
     Haskell: Internal.hs:219-232.
     """
     from vibe.cardano.ledger.eras.conway.governance.state import decode_committee
@@ -234,7 +236,7 @@ def decode_enact_state(d: Decoder) -> EnactState:
         prev_ids = decode_prev_gov_action_ids(d)
         return EnactState(committee, constitution, cur, prev, treasury, withdrawals, prev_ids)
 
-    return bd.decode_record_named(d, "RecD", lambda _: 7, body)
+    return w.rec_d(d, 7, body)
 
 
 def encode_ratify_state(rs: RatifyState) -> bytes:
@@ -270,4 +272,4 @@ def decode_ratify_state(d: Decoder) -> RatifyState:
         expired = bd.decode_set(d, w.dec_gov_action_id)
         return RatifyState(es, enacted, expired, w.dec_bool(d))
 
-    return bd.decode_record_named(d, "RecD", lambda _: 4, body)
+    return w.rec_d(d, 4, body)

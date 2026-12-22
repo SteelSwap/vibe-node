@@ -35,9 +35,11 @@ from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from typing import Any, TypeVar
 
 from vibe.cardano.binary.decoder import (
+    decode_list_like,
     decode_null_strict_maybe,
     decode_record_named,
     decode_record_sum,
+    match_size,
 )
 from vibe.cardano.binary.decoding import Decoder, DecoderErrorCustom, DecoderErrorUnknownTag
 from vibe.cardano.ledger.core import _cbor
@@ -161,6 +163,32 @@ def via_owner_reader(d: Decoder, from_cbor: Callable[[bytes, int], T]) -> T:
         return from_cbor(raw, d.version)
     except _cbor.CborDecodeError as e:
         raise DecoderErrorCustom("governance leaf", str(e)) from e
+
+
+def rec_d(d: Decoder, n: int, body: Callable[[Decoder], T]) -> T:
+    """``decode (RecD cn <! f1 <! ... <! fn)``: an ``n``-field record, definite length only.
+
+    ``decodeCount (RecD cn) n = decodeRecordNamed "RecD" (const n) (pure (n, cn))``
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:482):
+    the list-length check wraps a decoder that reads no field, so a definite length
+    must equal ``n`` ("Record RecD" size mismatch) and an indefinite-length list fails
+    with "Excess terms in array" (its first field is not a break). The fields follow.
+    """
+    decode_list_like(
+        d, "RecD", lambda _: None, lambda _, length: match_size("Record RecD", length, n)
+    )
+    return body(d)
+
+
+def rec_d_below_12(d: Decoder, name: str, n: int, body: Callable[[Decoder], T]) -> T:
+    """``ifDecoderVersionAtLeast 12 (decodeRecordNamed name (const n) ...) (decode (RecD ...))``.
+
+    The pattern of ``GovActionId``, ``Anchor``, ``Constitution`` and ``Committee``:
+    from version 12 the record wraps its fields (indefinite length accepted).
+    """
+    if d.version >= 12:
+        return decode_record_named(d, name, lambda _: n, body)
+    return rec_d(d, n, body)
 
 
 def dec_bool(d: Decoder) -> bool:
@@ -339,12 +367,12 @@ def enc_gov_action_id(g: GovActionId) -> bytes:
 
 
 def dec_gov_action_id(d: Decoder) -> GovActionId:
-    """``DecCBOR GovActionId``: a 2-element record of ``TxId`` and ``Word16`` (Procedures.hs:181-187)."""
+    """``DecCBOR GovActionId``: ``[TxId, Word16]``, ``RecD`` below version 12 (Procedures.hs:181-188)."""
 
     def body(d: Decoder) -> GovActionId:
         return GovActionId(TxId(dec_safe_hash(d)), d.decode_word16())  # type: ignore[arg-type]
 
-    return decode_record_named(d, "GovActionId", lambda _: 2, body)
+    return rec_d_below_12(d, "GovActionId", 2, body)
 
 
 def enc_vote(v: Vote) -> bytes:
@@ -369,7 +397,7 @@ def enc_anchor(a: Anchor) -> bytes:
 
 
 def dec_anchor(d: Decoder) -> Anchor:
-    """``DecCBOR Anchor``: a 2-element record (BaseTypes.hs:1003-1010).
+    """``DecCBOR Anchor``: ``[url, hash]``, ``RecD`` below version 12 (BaseTypes.hs:1003-1010).
 
     ``Url`` is ``textDecCBOR 128`` (BaseTypes.hs:679-686): text of at most 128 UTF-8
     bytes at the Conway versions.
@@ -381,7 +409,7 @@ def dec_anchor(d: Decoder) -> Anchor:
             d.fail(f"Text exceeds {_URL_LIMIT} bytes")
         return Anchor(url, dec_safe_hash(d))  # type: ignore[arg-type]
 
-    return decode_record_named(d, "Anchor", lambda _: 2, body)
+    return rec_d_below_12(d, "Anchor", 2, body)
 
 
 def enc_constitution(c: Constitution) -> bytes:
@@ -394,13 +422,13 @@ def enc_constitution(c: Constitution) -> bytes:
 
 
 def dec_constitution(d: Decoder) -> Constitution:
-    """``DecCBOR Constitution``: ``[anchor, decodeNullStrictMaybe scripthash]`` (Procedures.hs:1044-1056)."""
+    """``DecCBOR Constitution``: ``[anchor, scripthash / null]``, ``RecD`` below 12 (Procedures.hs:1044-1056)."""
 
     def body(d: Decoder) -> Constitution:
         anchor = dec_anchor(d)
         return Constitution(anchor, decode_null_strict_maybe(d, dec_script_hash))
 
-    return decode_record_named(d, "Constitution", lambda _: 2, body)
+    return rec_d_below_12(d, "Constitution", 2, body)
 
 
 def account_address_key(a: Any) -> tuple[int, tuple[int, bytes]]:

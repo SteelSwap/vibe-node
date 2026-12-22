@@ -105,7 +105,7 @@ def decode_pulsing_snapshot(d: Decoder) -> PulsingSnapshot:
         pool_distr = bd.decode_map(d, w.dec_key_hash, w.dec_compact_coin)
         return PulsingSnapshot(proposals, drep_distr, drep_state, pool_distr)
 
-    return bd.decode_record_named(d, "RecD", lambda _: 4, body)
+    return w.rec_d(d, 4, body)
 
 
 def encode_drep_pulsing_state(state: DRepPulsingState) -> bytes:
@@ -132,4 +132,4 @@ def decode_drep_pulsing_state(d: Decoder) -> DRepPulsingState:
         snap = decode_pulsing_snapshot(d)
         return DRComplete(snap, decode_ratify_state(d))
 
-    return bd.decode_record_named(d, "RecD", lambda _: 2, body)
+    return w.rec_d(d, 2, body)
