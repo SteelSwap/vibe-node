@@ -12,14 +12,13 @@ Tests cover:
 
 from __future__ import annotations
 
-from uplc.ast import (
+from vibe.cardano.core_types import (
     PlutusByteString,
     PlutusConstr,
     PlutusInteger,
     PlutusList,
     PlutusMap,
 )
-
 from vibe.cardano.plutus.context import (
     TxInfoBuilder,
     address_to_data,

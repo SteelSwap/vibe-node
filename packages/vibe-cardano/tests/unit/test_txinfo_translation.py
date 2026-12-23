@@ -29,13 +29,12 @@ Haskell references:
 
 from __future__ import annotations
 
-from uplc.ast import (
+from vibe.cardano.core_types import (
     PlutusByteString,
     PlutusConstr,
     PlutusInteger,
     PlutusList,
 )
-
 from vibe.cardano.plutus.context import (
     TxInfoBuilder,
     interval_to_data,

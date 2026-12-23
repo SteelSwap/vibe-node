@@ -8,17 +8,18 @@ leader credentials, the Shelley, Alonzo and Conway genesis files, the Dijkstra
 genesis only when configured (:139-146), the Shelley leader credentials, then
 the checkpoints file.
 
-Building ``CardanoProtocolParams`` from what is read here (typed genesis
-records, transition config, hard-fork triggers) is M7.3.7's
-``read_cardano_protocol_params``; it takes this module over and replaces the
-plain-JSON decoders with the typed ones (rework plan §2.3 #10).
+The genesis files are decoded with the typed aeson-faithful decoders
+(``vibe.cardano.ledger.eras.{shelley,alonzo,conway}.genesis``, plan module
+M7.3.7, rework plan §2.3 #10). Building ``CardanoProtocolParams`` from what is
+read here is :func:`vibe.cardano.consensus.hardfork.cardano.protocol_params
+.read_cardano_protocol_params`.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
     CardanoProtocolInstantiationError,
@@ -29,17 +30,64 @@ from vibe.cardano.node.configuration import (
 )
 from vibe.cardano.node.protocol import byron, checkpoints, shelley
 
-__all__ = ["CardanoGenesisFiles", "read_genesis_files"]
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.eras.alonzo.genesis import AlonzoGenesis
+    from vibe.cardano.ledger.eras.conway.genesis import ConwayGenesis
+    from vibe.cardano.ledger.eras.shelley.genesis import ShelleyGenesis
+
+__all__ = [
+    "CardanoGenesisFiles",
+    "decode_alonzo_genesis",
+    "decode_conway_genesis",
+    "decode_dijkstra_genesis",
+    "decode_shelley_genesis",
+    "read_genesis_files",
+]
 
 
-def _decode_json_object(content: bytes) -> dict[str, Any]:
-    """Stand-in for the aeson ``FromJSON`` genesis instances until M7.3.7: the
-    file must be a JSON object (``eitherDecodeStrict'``).
+def decode_shelley_genesis(content: bytes) -> tuple[ShelleyGenesis, dict[str, Any]]:
+    """``eitherDecodeStrict' :: ShelleyGenesis``; also the plain JSON object.
+
+    The plain object is kept for the consumers that still read the genesis as
+    JSON (``initial_pool_stakes``, the ledger's genesis parameters), until
+    their modules take the typed record (m7.3.16, m7.4.18).
     """
-    value = json.loads(content)
-    if not isinstance(value, dict):
-        raise ValueError("expected a JSON object")
-    return value
+    from vibe.cardano.ledger.core import _aeson
+    from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
+
+    typed = _aeson.decode_strict(content, shelley_genesis_from_json)
+    # The same object the typed record was read from: a repeated key keeps its
+    # first value here too, as in aeson (``_aeson.first_key_wins``).
+    return typed, json.loads(content, object_pairs_hook=_aeson.first_key_wins)
+
+
+def decode_alonzo_genesis(content: bytes) -> AlonzoGenesis:
+    """``eitherDecodeStrict' :: AlonzoGenesis``."""
+    from vibe.cardano.ledger.core import _aeson
+    from vibe.cardano.ledger.eras.alonzo.genesis import alonzo_genesis_from_json
+
+    return _aeson.decode_strict(content, alonzo_genesis_from_json)
+
+
+def decode_conway_genesis(content: bytes) -> ConwayGenesis:
+    """``eitherDecodeStrict' :: ConwayGenesis``."""
+    from vibe.cardano.ledger.core import _aeson
+    from vibe.cardano.ledger.eras.conway.genesis import conway_genesis_from_json
+
+    return _aeson.decode_strict(content, conway_genesis_from_json)
+
+
+def decode_dijkstra_genesis(content: bytes) -> dict[str, Any]:
+    """Stand-in for ``eitherDecodeStrict' :: DijkstraGenesis``: a JSON object.
+
+    vibe-node never enters Dijkstra; the file is read and hash-checked as
+    Haskell does when it is configured (Cardano.hs:139-146), and decoded only
+    as a JSON object (gap "Genesis files: Dijkstra genesis is not decoded",
+    docs/specs/gap-analysis.md).
+    """
+    from vibe.cardano.ledger.core import _aeson
+
+    return _aeson.decode_strict(content, lambda v: _aeson.with_object("DijkstraGenesis", v))
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,14 +98,15 @@ class CardanoGenesisFiles:
     Praos nonce (``genesisHashToPraosNonce``, Cardano.hs:188-189).
     """
 
-    byron: Any
+    byron: byron.ByronGenesisData
     byron_hash: bytes
     byron_credentials: tuple[str, str] | None
-    shelley: dict[str, Any]
+    shelley: ShelleyGenesis
+    shelley_json: dict[str, Any]
     shelley_hash: bytes
-    alonzo: dict[str, Any]
+    alonzo: AlonzoGenesis
     alonzo_hash: bytes
-    conway: dict[str, Any]
+    conway: ConwayGenesis
     conway_hash: bytes
     dijkstra: dict[str, Any] | None
     dijkstra_hash: bytes | None
@@ -95,27 +144,30 @@ def read_genesis_files(
         lambda: byron.read_leader_credentials(files),
     )
 
-    def era(kind: str, path: str, expected: bytes | None) -> tuple[dict[str, Any], bytes]:
+    def era[G](kind: str, path: str, expected: bytes | None, decode: Any) -> tuple[G, bytes]:
         return wrap(
             kind,
             shelley.GenesisReadError,
-            lambda: shelley.read_genesis_any(path, expected, _decode_json_object),
+            lambda: shelley.read_genesis_any(path, expected, decode),
         )
 
-    sg, sg_hash = era(
+    (sg, sg_json), sg_hash = era(
         "CardanoProtocolInstantiationShelleyGenesisReadError",
         npc.shelley.genesis_file,
         npc.shelley.genesis_file_hash,
+        decode_shelley_genesis,
     )
     ag, ag_hash = era(
         "CardanoProtocolInstantiationAlonzoGenesisReadError",
         npc.alonzo.genesis_file,
         npc.alonzo.genesis_file_hash,
+        decode_alonzo_genesis,
     )
     cg, cg_hash = era(
         "CardanoProtocolInstantiationConwayGenesisReadError",
         npc.conway.genesis_file,
         npc.conway.genesis_file_hash,
+        decode_conway_genesis,
     )
     dg: dict[str, Any] | None = None
     dg_hash: bytes | None = None
@@ -124,6 +176,7 @@ def read_genesis_files(
             "CardanoProtocolInstantiationDijkstraGenesisReadError",
             npc.dijkstra.genesis_file,
             npc.dijkstra.genesis_file_hash,
+            decode_dijkstra_genesis,
         )
     leader_credentials = wrap(
         "CardanoProtocolInstantiationPraosLeaderCredentialsError",
@@ -140,6 +193,7 @@ def read_genesis_files(
         byron_hash=byron_hash,
         byron_credentials=byron_credentials,
         shelley=sg,
+        shelley_json=sg_json,
         shelley_hash=sg_hash,
         alonzo=ag,
         alonzo_hash=ag_hash,

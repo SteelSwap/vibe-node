@@ -3,9 +3,10 @@
 The enum orders, tags and protocol-version thresholds are read from the
 vendored cardano-ledger sources (pinned to the cardano-node 11.2.4 package
 set), not restated here, so a submodule bump that changes them fails this test.
-The remaining tests pin structural guarantees of the contract types (``Data``
-equality, the ``ScriptResult`` monoid) and the ``FakePlutusEvaluator`` that
-consumer unit tests use. ``Data`` CBOR and depth are tested in ``core/``.
+The remaining tests pin structural guarantees of the contract types (the
+``ScriptResult`` monoid) and the ``FakePlutusEvaluator`` that consumer unit
+tests use. ``Data`` is the uplc fork's (through :mod:`vibe.cardano.core_types`);
+its Haskell goldens run in ``data/``.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from vibe.cardano.core_types import PlutusConstr
 from vibe.cardano.ledger.core.plutus.cost_models import CostModel, CostModels
 from vibe.cardano.ledger.core.plutus.evaluate import (
     Fails,
@@ -42,7 +44,6 @@ from vibe.cardano.ledger.core.plutus.language import (
     plutus_language_tag,
 )
 from vibe.cardano.ledger.eras.conway import tx_info
-from vibe.cardano.plutus.core.data import B, Constr, I, List, Map
 from vibe.cardano.testing.fakes.plutus import (
     FakePlutusEvaluator,
     GoldenScriptVerdict,
@@ -146,19 +147,6 @@ def test_conway_context_error_tags_match_haskell():
     assert ours == haskell
 
 
-# --- PlutusCore.Data -------------------------------------------------------------
-
-
-def test_data_equality_and_hash_are_structural():
-    a = Constr(0, (I(1), B(b"x"), List((I(2),)), Map(((I(3), B(b"")),))))
-    b = Constr(0, (I(1), B(b"x"), List((I(2),)), Map(((I(3), B(b"")),))))
-    assert a == b and hash(a) == hash(b)
-    assert a != Constr(1, a.fields)
-    assert I(1) != B(b"\x01")
-    assert List((I(1),)) != Constr(0, (I(1),))
-    assert Map(((I(1), I(2)),)) != Map(((I(2), I(1)),))  # Map keeps order, as Haskell's [(k, v)]
-
-
 # --- Cardano.Ledger.Plutus.CostModels --------------------------------------------
 
 
@@ -185,7 +173,7 @@ def _pwc(h: bytes) -> PlutusWithContext:
     return PlutusWithContext(
         protocol_version=10,
         script=PlutusRunnable(plutus, h, decoded=None),
-        args=PlutusV3Args(Constr(0, ())),
+        args=PlutusV3Args(PlutusConstr(0, [])),
         ex_units=ExUnits(1, 1),
         cost_model=CostModel(Language.PlutusV3, ()),
     )

@@ -203,7 +203,7 @@ class _Thresholds:
         """``parseJSON``: every key required, each a ``UnitInterval``."""
         a = _aeson()
         o = a.with_object(cls.__name__, v)
-        return cls(*[UnitInterval.from_json(a.required(o, k)) for k in cls._JSON_KEYS])
+        return cls(*[a.field(o, k, UnitInterval.from_json) for k in cls._JSON_KEYS])
 
     @classmethod
     def default(cls) -> Self:
@@ -401,47 +401,19 @@ def _cost_models_to_json(cms: CostModels) -> dict[str, object]:
     return dict(sorted(out.items()))
 
 
-def _parse_int64_array(v: object) -> tuple[int, ...]:
-    a = _aeson()
-    return tuple(
-        a.parse_bounded_integral(x, _INT64_MIN, _INT64_MAX, "Int64")
-        for x in a.with_array("[Int64]", v)
-    )
-
-
 def _cost_models_from_json(v: object) -> CostModels:
     """``parseJSON :: CostModels`` = ``parseCostModels True []`` (CostModels.hs:204-237).
 
-    Each non-native language present by name is an array of ``Int64``
-    (``parseCostModelAsArray``); ``"Unknown"`` is a ``Word8``-keyed map run
+    The parser is :func:`vibe.cardano.ledger.core.plutus.cost_models.parse_cost_models`:
+    each non-native language present by name is an array of ``Int64``
+    (``parseCostModelAsArray``) or an object of named parameters
+    (``parseCostModelAsMap``); ``"Unknown"`` is a ``Word8``-keyed map run
     through ``mkCostModelsLenient``; the two are combined with
-    ``updateCostModels``. ``validateCostModel`` (``mkCostModel``) also builds
-    the evaluation context, which is S5's (m7.5.8); for an array the Plutus
-    side accepts any parameter count (too many or too few only warn,
-    vendor/plutus/plutus-ledger-api/src/PlutusLedgerApi/Common/ParamName.hs:86-112),
-    so nothing more is checked here. The object form (named parameters,
-    ``parseCostModelAsMap``) needs S5's parameter-name tables.
+    ``updateCostModels``.
     """
-    a = _aeson()
-    o = a.with_object("CostModels", v)
-    valid: dict[Language, CostModel] = {}
-    for lang in Language:
-        present, val = a.optional(o, language_to_text(lang))
-        if not present:
-            continue
-        if isinstance(val, dict):
-            raise NotImplementedError(
-                "named-parameter cost models (parseCostModelAsMap) need m7.5.8's parameter names"
-            )
-        if not isinstance(val, list):
-            raise a.JsonParseError(f"Expected either an Array or an Object, but got: {val!r}")
-        valid[lang] = CostModel(lang, _parse_int64_array(val))
-    present, unk = a.optional(o, "Unknown")
-    raw: dict[int, tuple[int, ...]] = {}
-    if present and unk is not None:  # ``.:? "Unknown" .!= mempty``: null is absent
-        for k, xs in a.with_object("Map Word8 [Int64]", unk).items():
-            raw[a.parse_word_key(k, 8)] = _parse_int64_array(xs)
-    return _update_cost_models(CostModels(valid=valid), _cost_models_lenient_lazy(raw))
+    from vibe.cardano.ledger.core.plutus.cost_models import parse_cost_models
+
+    return parse_cost_models(True, (), v)
 
 
 # ---------------------------------------------------------------------------
@@ -697,7 +669,7 @@ class ConwayPParams:
         """``parseJSON`` (Core/PParams.hs:197-202): every ``ppName`` key is required."""
         a = _aeson()
         o = a.with_object("PParams ConwayEra", v)
-        return cls(**{p.attr: p.codec.from_json(a.required(o, p.name)) for p in ERA_PPARAMS})
+        return cls(**{p.attr: a.field(o, p.name, p.codec.from_json) for p in ERA_PPARAMS})
 
     def apply_pp_update(self, ppu: PParamsUpdate) -> ConwayPParams:
         """``applyPPUpdates`` = ``conwayApplyPPUpdates`` (PParams.hs:831-832, 1184-1232).

@@ -30,7 +30,7 @@ never imported until the branch is rebased onto them): ``Version`` (an ``int`` m
 in m7.1.0 ``crypto.vrf``.
 
 Filled in by plan modules 3.5 (``m7.3.5-praos-chain-order``: chain order) and
-3.10 (``m7.3.10-hotkey``: ``instantiate_praos_credentials``).
+3.10 (``m7.3.10-hotkey``: ``instantiate_praos_credentials``: done).
 """
 
 # ruff: noqa: F821
@@ -49,7 +49,6 @@ if TYPE_CHECKING:
 __haskell_api__ = "Ouroboros.Consensus.Protocol.Praos.Common"
 
 _CHAIN_ORDER = "m7.3.5-praos-chain-order"
-_HOTKEY = "m7.3.10-hotkey"
 
 __all__ = [
     "HigherOCert",
@@ -241,9 +240,13 @@ def instantiate_praos_credentials(
 ) -> HotKey:
     """Build the ``HotKey`` from the credentials, starting at the opcert's KES period.
 
-    Haskell: ``instantiatePraosCredentials`` (C:310-326; the agent case C:327-330 is NEW).
+    Haskell: ``instantiatePraosCredentials`` (C:310-326; the agent case C:327-330 is NEW):
+    ``mkHotKey ocert sk (ocertKESPeriod ocert) maxKESEvolutions``. The key is
+    taken to be at evolution 0, as a ``node key-gen-KES`` file is.
     """
-    raise NotImplementedError(_HOTKEY)
+    from vibe.cardano.consensus.protocol.hotkey import mk_hot_key
+
+    return mk_hot_key(source.ocert, source.sign_key, source.ocert.kes_period, max_kes_evolutions)
 
 
 @dataclass(frozen=True, slots=True)

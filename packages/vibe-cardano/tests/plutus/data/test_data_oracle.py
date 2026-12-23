@@ -1,4 +1,4 @@
-"""``PlutusCore.Data`` CBOR (module 5.2) against the live plutus 1.71.0.0 ``uplc`` sidecar.
+"""Plutus ``Data`` CBOR through :mod:`vibe.cardano.core_types`, against the live plutus 1.71.0.0 ``uplc`` sidecar.
 
 Re-asks the oracle every boundary case of
 :mod:`vibe.cardano.testing.plutus_data_oracle`; the recorded answers in
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from vibe.cardano.plutus.core.data import memory_usage
+from vibe.cardano.core_types import memory_usage
 from vibe.cardano.testing.plutus_data_oracle import (
     DECODE_CASES,
     ENCODE_CASES,
