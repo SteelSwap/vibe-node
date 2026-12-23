@@ -745,9 +745,14 @@ a chain fork."
 `show` of `EvaluationError`. vibe-node reaches them through the facade
 `vibe.cardano.core_types`. A divergence that a node path can reach is a
 defect, not a gap. `packages/vibe-cardano/tests/plutus/test_ledger_path_guard.py`
-fails if a module under `packages/*/src` imports the tooling:
-`uplc.tools.eval`, `unflatten` or `compile`, `uplc.machine` (`Machine`,
-`compile_term`), `uplc.flat_decoder`, `uplc.optimizer` or `uplc.__main__`.
+fails if a module under `packages/*/src` or the root `src/vibe_node` reaches the
+tooling: `uplc.tools.eval`, `unflatten` or `compile`, `uplc.machine` (`Machine`,
+`compile_term`), `uplc.flat_decoder` (also through its re-export
+`uplc.ledger_api.serialised_script.decode_program`), `uplc.optimizer` or
+`uplc.__main__`. A star import from any uplc module also fails it. The guard is
+a static scan: it follows imports, aliases, local re-bindings, attribute access,
+`importlib.import_module` and `getattr` with a constant name, not arbitrary
+dynamic code.
 Module 5.10 (VNODE-571) must keep this guard when it bumps the uplc pin.
 
 ## Plutus — the fork's general scope check is stricter than the ledger's `checkScope`
@@ -830,7 +835,7 @@ Module 5.10 (VNODE-571) must keep this guard when it bumps the uplc pin.
 
 **Haskell does:** `pretty (CekError e) = prettyClassic e`.
 
-**Delta:** uplc's `EvaluationError.pretty()` renders the readable view. `show`, which the ledger uses, is exact: 82 golden programs match character for character.
+**Delta:** uplc's `EvaluationError.pretty()` renders the readable view. `show`, which the ledger uses, matches Haskell character for character on the 82 programs of the fork's `cek_error_show_1.71.0.0.golden.json`. That golden was recorded from textual programs (`uplc evaluate -i`), so its variables print as `Name`s with uniques (`f-0`); the ledger path's `NamedDeBruijn` form (`i!<index>`) is not golden-pinned yet (see the printer entry below).
 
 **Node-path reachability:** none. cardano-ledger quotes `show e` (`explainPlutusEvaluationError`, cardano-ledger-core Plutus/Evaluate.hs:406-419). Module 5.10's `PlutusFailure` must use `str()` / `.show()`, never `.pretty()`.
 
@@ -844,13 +849,13 @@ Module 5.10 (VNODE-571) must keep this guard when it bumps the uplc pin.
 
 ## Plutus — builtin failure logs are not emitted in `Verbose` mode
 
-**Spec reference:** none. Haskell: untyped-plutus-core Cek/Internal.hs:1071-1072 (`BuiltinFailure logs err`).
+**Spec reference:** none. Haskell: untyped-plutus-core Cek/Internal.hs:1068-1072 (`BuiltinSuccessWithLogs logs y` and `BuiltinFailure logs err`).
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** before failing, it emits the logs that a failing builtin carries (its `fail` messages) through the emitter.
+**Haskell does:** before failing, it emits the logs that a failing builtin carries (its `fail` messages) through the emitter. It also emits the logs of a `BuiltinSuccessWithLogs` result, but no plutus-core 1.71.0.0 builtin returns one (only Ck.hs and the transforms construct it), so that half has no observable effect.
 
 **Delta:** uplc's machine collects `trace` output only.
 
@@ -894,7 +899,7 @@ Module 5.10 (VNODE-571) must keep this guard when it bumps the uplc pin.
 
 **Spec says:** nothing.
 
-**Haskell does:** prettyprinter indents each nesting level, so the text of a deeply nested cause grows quadratically. The text is built only when something consumes it, such as the encoder of a rejected transaction's N2C `ApplyTxErr`. Block validation and the N2N transaction path never force it.
+**Haskell does:** prettyprinter indents each nesting level, so the text of a deeply nested cause grows quadratically. The text is built only when something consumes it, such as the encoder of a rejected transaction's N2C `ApplyTxErr`. Block validation never forces it. The N2N transaction path forces it only at detailed tracing: `TraceMempoolRejectedTx` adds `err` at `DDetailed` and above (ouroboros-consensus tracing/Ouroboros/Consensus/Tracing/Consensus.hs:1197-1201); at the default detail it is never built.
 
 **Delta:** the text is the same (the fork's `deep_*` goldens pin the layout of deep nesting). uplc computes it only when `show()` is called. Measured on the local machine for a PlutusV3 `force (\_ -> delay^n 1)`:
 
@@ -906,7 +911,7 @@ Module 5.10 (VNODE-571) must keep this guard when it bumps the uplc pin.
 
 **Node-path reachability:** yes, once module 5.10 builds `PlutusFailure`. The text is the same as Haskell's, but the cost falls on the node.
 
-**Implications:** 5.10's `ScriptFailure` must hold the `EvaluationError` and render it only when the N2C `ApplyTxErr` encoder (M7.8.10) needs it. It must never render on block validation, chain replay or N2N transaction submission. Rendering it eagerly would cost the node memory and time that Haskell never spends, a risk for the memory criterion and for keeping up with the chain. How the Haskell node bounds the same text in an N2C reply is not measured yet; a card is proposed.
+**Implications:** 5.10's `ScriptFailure` must hold the `EvaluationError` and render it only when the N2C `ApplyTxErr` encoder (M7.8.10) needs it. It must never render on block validation, chain replay or N2N transaction submission (unless a detailed mempool trace is added, as in Haskell at `DDetailed`). Rendering it eagerly would cost the node memory and time that Haskell never spends, a risk for the memory criterion and for keeping up with the chain. How the Haskell node bounds the same text in an N2C reply is not measured yet; a card is proposed.
 
 **Status:** open (design requirement for 5.10 and M7.8.10).
 
@@ -924,11 +929,11 @@ Module 5.10 (VNODE-571) must keep this guard when it bumps the uplc pin.
 
 **Haskell does:** it renders `CekError` causes with `layoutSmart` at page width 80.
 
-**Delta:** the fork's `uplc.pretty` ports the parts that Plutus error texts use. Annotations and `WithPageWidth` are not ported, because no Plutus error text uses them. The layout matches Haskell on 82 golden programs (every machine and user error, every constant type, escapes, Unicode, lines past 80 columns, deep nesting, `case` on builtins), on the 47 batch-6 builtin texts and on deep results up to depth 5,000. No difference is known.
+**Delta:** the fork's `uplc.pretty` ports the parts that Plutus error texts use. Annotations and `WithPageWidth` are not ported, because no Plutus error text uses them. The layout matches Haskell on 82 golden programs (every machine and user error, every constant type, escapes, Unicode, lines past 80 columns, deep nesting, `case` on builtins), on the 47 batch-6 builtin texts and on deep results up to depth 5,000. No difference is known. All of those goldens were recorded from textual programs, so their variables print as `Name`s with uniques (`f-0`). The ledger path decodes flat scripts, and its causes print variables as `NamedDeBruijn`s, `i!<index>`. That form follows Haskell's `PrettyBy config NamedDeBruijn` (plutus-core PlutusCore/DeBruijn/Internal.hs:162-165, `toPrintedName txt <> "!" <> ix`, with `fakeNameDeBruijn`'s name `i`), but no recorded Haskell golden contains it. Only the fork's own tests and a hand check of four free-variable cases (uplc#18 review) assert it, so the ledger path's variable naming is not golden-pinned until `ledger_api_1.71.0.0.golden.json` is recorded.
 
 **Node-path reachability:** text only, through `PlutusFailure` in an N2C `ApplyTxErr`. It never affects a verdict or a budget.
 
-**Implications:** a layout case outside the goldens could make our reject text differ from Haskell's for the same transaction. The ledger-oracle golden of module 5.7 part 4 (`ledger_api_1.71.0.0.golden.json`) and the 5.10 live battery extend the coverage.
+**Implications:** a layout case outside the goldens, or a slip in the `i!<index>` naming, could make our reject text differ from Haskell's for the same transaction (text only, M7.8.10). The ledger-oracle golden of module 5.7 part 4 (`ledger_api_1.71.0.0.golden.json`) and the 5.10 live battery extend the coverage.
 
 **Status:** open (verification coverage).
 

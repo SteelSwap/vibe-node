@@ -45,7 +45,8 @@ import pytest
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[4]
-SRC_ROOTS = sorted((ROOT / "packages").glob("*/src"))
+#: The workspace packages and the root package (``src/vibe_node``, the CLI entry point).
+SRC_ROOTS = sorted((ROOT / "packages").glob("*/src")) + [ROOT / "src"]
 SKIP_PARTS = {".venv", "vendor", "node_modules", "__pycache__"}
 
 #: Whole modules a node path must not import: general tooling of the uplc fork.
@@ -60,6 +61,8 @@ BANNED_NAMES = frozenset(
         "uplc.eval",
         "uplc.unflatten",
         "uplc.compile",
+        # Re-exported by an allowed module: the check-free flat decoder of uplc.flat_decoder.
+        "uplc.ledger_api.serialised_script.decode_program",
     }
 )
 
@@ -102,7 +105,9 @@ def violations(src: str, rel: str = "<src>") -> set[str]:
     """The banned uplc targets ``src`` reaches: imports, attributes, dynamic imports, ``getattr``.
 
     Aliases are followed file-wide (``import uplc.tools as T; T.eval``,
-    ``from uplc import tools; tools.unflatten``, ``import uplc; uplc.eval``).
+    ``from uplc import tools; tools.unflatten``, ``import uplc; uplc.eval``,
+    ``f = uplc.tools; f.eval``). A star import from any uplc module is itself a
+    violation, because it hides which names the file reaches.
     """
     tree = ast.parse(src, filename=rel)
     bound: dict[str, str] = {}
@@ -117,10 +122,24 @@ def violations(src: str, rel: str = "<src>") -> set[str]:
         elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
             if _uplc(node.module):
                 for a in node.names:
-                    target = node.module if a.name == "*" else f"{node.module}.{a.name}"
-                    if _banned(target) or (a.name == "*" and _banned(node.module)):
+                    if a.name == "*":
+                        found.add(f"{node.module}.*")
+                        continue
+                    target = f"{node.module}.{a.name}"
+                    if _banned(target):
                         found.add(target)
                     bound[a.asname or a.name] = target
+    # Plain re-bindings of a uplc module or name to a local (``f = uplc.tools``).
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            dotted = _dotted(node.value)
+            if dotted:
+                head, _, rest = dotted.partition(".")
+                if head in bound:
+                    target = bound[head] + (f".{rest}" if rest else "")
+                    for t in node.targets:
+                        if isinstance(t, ast.Name):
+                            bound[t.id] = target
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             dotted = _dotted(node)
@@ -179,6 +198,7 @@ def test_sources_are_scanned() -> None:
     """The scan is not vacuous: it sees the node package and the legacy bridge."""
     rels = {str(f.relative_to(ROOT)) for f in _src_files()}
     assert "packages/vibe-cardano/src/vibe/cardano/core_types.py" in rels
+    assert "src/vibe_node/cli.py" in rels
     assert len(rels) > 100
 
 
@@ -197,6 +217,25 @@ def test_node_sources_use_only_the_ledger_path() -> None:
     )
 
 
+def _package_of(f: Path) -> list[str]:
+    """The dotted package that contains source file ``f`` (``vibe.cardano.plutus``)."""
+    for root in SRC_ROOTS:
+        if f.is_relative_to(root):
+            parts = list(f.relative_to(root).parts[:-1])
+            return parts
+    return []
+
+
+def _absolute(package: list[str], module: str | None, level: int) -> str | None:
+    """Resolve a (possibly relative) ``from ... import`` module against ``package``."""
+    if not level:
+        return module
+    if level - 1 > len(package):
+        return None
+    base = package[: len(package) - (level - 1)]
+    return ".".join(base + ([module] if module else []))
+
+
 def test_legacy_bridge_is_not_on_a_node_path() -> None:
     """The only allowed user of the tooling is imported by no node module."""
     importers = []
@@ -205,13 +244,15 @@ def test_legacy_bridge_is_not_on_a_node_path() -> None:
         if rel == LEGACY_BRIDGE:
             continue
         tree = ast.parse(f.read_text(), filename=rel)
+        package = _package_of(f)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 hit = any(a.name == LEGACY_MODULE for a in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                hit = node.module == LEGACY_MODULE or (
-                    node.module == "vibe.cardano.plutus"
-                    and any(a.name == "evaluate" for a in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                module = _absolute(package, node.module, node.level)
+                hit = module == LEGACY_MODULE or (
+                    module == "vibe.cardano.plutus"
+                    and any(a.name in ("evaluate", "*") for a in node.names)
                 )
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 hit = node.value == LEGACY_MODULE
@@ -243,6 +284,14 @@ def test_legacy_bridge_is_not_on_a_node_path() -> None:
         ("from uplc.flat_decoder import decode_program\n", "uplc.flat_decoder.decode_program"),
         ("import importlib\nimportlib.import_module('uplc.machine')\n", "uplc.machine"),
         ("import uplc.tools as T\ngetattr(T, 'eval')\n", "uplc.tools.eval"),
+        ("import uplc\nf = uplc.tools\nf.unflatten(b)\n", "uplc.tools.unflatten"),
+        ("from uplc import tools\nf = tools\nf.eval(p)\n", "uplc.tools.eval"),
+        ("from uplc.tools import *\n", "uplc.tools.*"),
+        ("from uplc import *\n", "uplc.*"),
+        (
+            "from uplc.ledger_api.serialised_script import decode_program\n",
+            "uplc.ledger_api.serialised_script.decode_program",
+        ),
         (
             "from uplc.optimizer.deduplicate import Deduplicate\n",
             "uplc.optimizer.deduplicate.Deduplicate",
@@ -267,3 +316,16 @@ def test_scanner_finds(src: str, target: str) -> None:
 )
 def test_scanner_allows(src: str) -> None:
     assert violations(src) == set()
+
+
+@pytest.mark.parametrize(
+    "package, module, level, expected",
+    [
+        (["vibe", "cardano", "plutus"], None, 1, "vibe.cardano.plutus"),
+        (["vibe", "cardano", "plutus"], "evaluate", 1, LEGACY_MODULE),
+        (["vibe", "cardano", "ledger"], "plutus.evaluate", 2, LEGACY_MODULE),
+        (["vibe", "cardano"], "x", 0, "x"),
+    ],
+)
+def test_relative_imports_resolve(package, module, level, expected) -> None:
+    assert _absolute(package, module, level) == expected
