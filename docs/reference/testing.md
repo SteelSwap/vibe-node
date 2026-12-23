@@ -228,9 +228,54 @@ To point the plugin at another directory, set `VIBE_DIVERGENCE_REGISTRY` or the
 
 ### Registered divergences
 
-The table below is generated from the registry when the docs are built.
+The table below is generated from the registry when the docs are built. The
+golden-corpus entries (one per vendored golden file, `tests/conformance/golden/`)
+are left out here; their per-kind summary is on the
+[Test Matrix](../development/test-matrix.md#golden-corpus-status).
 
 <!-- m7:divergence-registry -->
+
+## Golden corpus lane
+
+Every golden file the Haskell repositories ship (cardano-node 11.2.4 pins)
+runs through vibe-node in the default CI selection, Haskell-free and
+Docker-free. The files are read where the submodules put them; nothing is
+copied into the repo.
+
+| Piece | Where | What it does |
+|-------|-------|--------------|
+| Harness | `packages/vibe-tools/src/vibe/tools/conformance/golden.py` | The vendored roots (`CORPORA`), case ids and kinds (`describe`), the manifest, `iter_golden`/`golden_case` (the `GoldenCase` of `vibe.tools.oracle.types`), the per-case check (`check_codec_case`) and the per-kind table |
+| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 407 at the 11.2.4 pins |
+| Adapters | `tests/conformance/golden/golden_adapters/<system>.py` | One `CodecAdapter` per kind, wiring vibe's existing codecs (`register_codec`) |
+| Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Decode, re-encode byte-identical, and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes |
+| Crypto test | `tests/conformance/golden/test_crypto_vectors.py` | cardano-base VRF (`Test.Crypto.VRF`) and BLS12-381 (`Test.Crypto.EllipticCurve`) vectors against `vibe.cardano.crypto` |
+| Hash pairs | `tests/conformance/golden/test_hash_pairs.py` | From the golden bytes alone: every hash golden that is a real hash is paired with the file it hashes and the Haskell hash of that file matches; the dummy ones (`mkDummyHash 0`, `serializeCborHash "golden"`) stay unpaired |
+| Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table |
+
+A case that vibe cannot pass yet is a registered divergence (strict xfail) in
+its system's registry file, never a skip; each names the finding and owner
+branch that fix it. The pass and divergence counts per kind are on the
+[Test Matrix](../development/test-matrix.md#golden-corpus-status), generated
+from the registry. Byron and TPraos
+kinds are owned by the DEFER-LOW Byron and TPraos modules; Dijkstra and Leios
+kinds by the upgrade track (`m7.upgrade-track`).
+
+```bash
+# The lane (about 7 s serial, under 2 s of CPU with -n auto)
+uv run pytest tests/conformance/golden
+# The per-kind table in the terminal
+uv run python -m vibe.tools.conformance.golden
+# After a vendor bump: rewrite the manifest, then register or fix the new cases
+uv run python -m vibe.tools.conformance.golden --write
+```
+
+The check is Haskell's golden check in reverse: Haskell compares `encode
+example` with the file (ouroboros-consensus
+`Test/Util/Serialisation/Golden.hs:93-192`, cardano-ledger
+`Test/Cardano/Ledger/Binary/Golden.hs:179-225`), vibe-node decodes the file
+and must re-encode the same bytes. Without the submodules the codec and crypto
+tests skip locally and fail under `CI`; `--require-oracles` turns the skips
+into failures too.
 
 ## Haskell oracle toolbox
 
