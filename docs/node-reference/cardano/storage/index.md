@@ -650,6 +650,9 @@ Linux host and have not run yet:
 The contracts copied from the Haskell records (`Ouroboros.Consensus.Storage.ChainDB.API`
 and `Ouroboros.Consensus.Storage.LedgerDB.API`, ouroboros-consensus 5.5.0.0). Other
 systems code against these; the implementations land in M7 rework modules 6.2–6.9.
+`ChainDiff` (`Ouroboros.Consensus.Fragment.Diff`) and the ChainDB `Paths` below are
+implemented (module 6.2); ChainSel (6.6) uses them and the cutover (6.9) puts them on the
+running node's path.
 See [ChainDB and LedgerDB](../../../development/subsystems/chaindb-ledgerdb.md) for the
 Haskell-to-Python mapping.
 
@@ -676,7 +679,54 @@ Haskell-to-Python mapping.
 
 ### ChainDiff
 
+A candidate chain as "roll back *n* blocks, then add this suffix", built from the most
+recent intersection with the current chain (`Ouroboros.Consensus.Fragment.Diff`, every
+function).
+
 ::: vibe.cardano.storage.chain_db.chain_diff
+    options:
+      show_source: false
+      members_order: source
+
+### Paths
+
+Paths through the VolatileDB (`Ouroboros.Consensus.Storage.ChainDB.Impl.Paths`):
+`is_reachable` connects a new block to the current chain at the true intersection,
+`extend_with_successors` and `maximal_candidates` add every block already stored after
+it (so B2 and B3 that arrived before B1 join B1's candidate), and `compute_path` /
+`compute_reverse_path` find the VolatileDB part of an iterator range. The functions take
+the VolatileDB's `filter_by_predecessor()` and `get_block_info()` snapshots as plain
+callables.
+
+| Haskell (`Impl/Paths.hs`) | Python (`vibe.cardano.storage.chain_db.paths`) |
+|---|---|
+| `LookupBlockInfo` :53 | `LookupBlockInfo` |
+| `maximalCandidates` :73-98 | `maximal_candidates` |
+| `extendWithSuccessors` :110-134 | `extend_with_successors` |
+| `computePath` :148-218, `Path` :225-255 | `compute_path`, `NotInVolatileDB`, `CompletelyInVolatileDB`, `PartiallyInVolatileDB` |
+| `headerFieldsFromBlockInfo` :264-270 | `header_fields_from_block_info` |
+| `ReversePath` :274-307, `computeReversePath` :311-362 | `StoppedAtGenesis`, `StoppedAt`, `ReversePathSnoc`, `compute_reverse_path` |
+| `isReachable` :393-482 | `is_reachable` |
+
+These functions are checked against Haskell's own answers.
+`tests/conformance/storage/test_chaindb_paths_replay.py` replays every case of the m7.0.10b
+vectors (`tests/conformance/vectors/storage/chaindb-paths/`). Haskell's `ReachableSetup`
+generator and the exporter's generators built from Haskell's storage-test helpers
+(`genChainHelper`, `generateChain`, `generateFork`) made those cases, and ouroboros-consensus
+5.5.0.0's `Impl/Paths.hs` computed every answer ([Testing](../../../reference/testing.md#haskell-storage-model-traces-m7010b)).
+
+| Vectors | Cases | Function | vibe agrees |
+|---|---|---|---|
+| `is_reachable.jsonl` | 300 | `isReachable` on `ReachableSetup` (`prop_isReachable`) | 300 / 300 |
+| `is_reachable_extra.jsonl` | 150 | `isReachable` on inputs `ReachableSetup` never makes | 150 / 150 |
+| `compute_path.jsonl` | 300 | `computePath` | 300 / 300 |
+| `maximal_candidates.jsonl` | 200 | `maximalCandidates`, with and without a size limit | 200 / 200 |
+
+The self-modelled tests in `packages/vibe-cardano/tests/storage/chain_db/` remain: a
+Hypothesis port of `prop_isReachable` and the ChainDB reference model's `chains` and
+`getFragmentBetween`, which also cover `extend_with_successors`.
+
+::: vibe.cardano.storage.chain_db.paths
     options:
       show_source: false
       members_order: source

@@ -543,6 +543,17 @@ Each gap must be matched to Haskell behavior exactly.
 **Implications:** with the legacy stores, a crash caused by a corrupt file writes `clean`, so the next start skips the full validation that Haskell would run. That validation does not exist for the legacy stores anyway (entry above); the ports raise the contract classes.
 **Discovered during:** M7.2.8 node checked DB (VNODE-493)
 
+## Storage — the running node still builds fork candidates with the pre-port ChainDB
+
+**Spec reference:** none (chain selection's candidate construction is an implementation concern). Haskell: `constructPreferableCandidates` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:707-871`), `isReachable`, `maximalCandidates` and `extendWithSuccessors` (`.../Storage/ChainDB/Impl/Paths.hs:73-134, 393-482`), `diff` and `rollbackExceedsSuffix` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Fragment/Diff.hs:77-129`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** a block that does not fit the tip is connected to the current chain by `isReachable`, which walks its predecessors through the VolatileDB and returns a `ChainDiff` from the most recent intersection, at any depth. `extendWithSuccessors` then appends every maximal chain of successors already in the VolatileDB, so blocks that arrived before their predecessor join the candidate. Candidates whose rollback outweighs their suffix are dropped.
+**Delta:** `vibe.cardano.storage.chain_db.chain_diff` and `vibe.cardano.storage.chain_db.paths` implement these functions (M7.6.2), but no code on the live path calls them yet. The running node's `vibe.cardano.storage.chaindb` still uses `ChainDB._is_reachable_from_chain`, `ChainDB._best_candidate_from`, `ChainDB._compute_chain_diff` and `ChainDB._walk_chain`, whose gap-fill extends only the tip and which ignore the anchor intersection (review finding CDB-08).
+**Implications:** until the ChainSel port (6.6) and the cutover (6.9) go live, a fork whose blocks arrive out of order can still be selected without the blocks that arrived first, so the nonce misses their VRF outputs. The fork diff itself (B2 and B3 before B1 gives B1–B3) is verified in `packages/vibe-cardano/tests/storage/chain_db/test_paths.py`.
+**Status:** temporary; module 6.9 deletes the four legacy methods when ChainSel (6.6) goes live.
+**Discovered during:** M7.6.2 (VNODE-520), fragment diff and paths
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The entry above, on the API shape of the storage contracts, is also a deliberate deviation.
@@ -758,3 +769,23 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** temporary; removed by M7.3.8.
 
 **Discovered during:** M7.2.5 (VNODE-464), VolatileDB port
+
+---
+
+## Storage — ChainDB `Paths`: a memoised lazy reverse path, explicit lookups and EBB test, loops instead of recursion
+
+**Spec reference:** none. Haskell: `vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Paths.hs:8-482` (`LookupBlockInfo`, `maximalCandidates`, `extendWithSuccessors`, `Path`, `computePath`, `ReversePath`, `computeReversePath`, `isReachable`), `vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Fragment/Diff.hs:52-218`; `instance HasHeader (HeaderFields b)` (`vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/Block.hs:140-141`); `OneEraHash` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/AcrossEras.hs:436-437`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `ReversePath` is a snoc list with a lazy spine, so a walk looks up only the predecessors it reaches. `isReachable` gets `headerToIsEBB` from the `GetHeader blk` class; `filterByPredecessor` and `getBlockInfo` are passed as functions over one `STM` snapshot of the VolatileDB. The functions recurse; a broken precondition or invariant calls `error`. `rollbackExceedsSuffix` takes a `PerasWeightSnapshot`. Successors come out of a `Set` in `Ord` order, and for Cardano the hash is `OneEraHash`, a `ShortByteString` ordered byte by byte.
+
+**Delta:** `ReversePathSnoc.prefix` performs the predecessor lookup on first access and keeps the result, so the walk forces the same lookups as Haskell's lazy spine. `StoppedAt` keeps the oldest block's number and `IsEBB` and computes `block_no` (`prevBlockNo`) when it is read, so, as with Haskell's lazy field, `computePath` and `isReachable` against a genesis anchor never trip `prevBlockNo`'s precondition. `is_reachable` takes `header_to_is_ebb` as a keyword argument; `succs_of` and `lookup_block_info` are plain callables (the VolatileDB's `filter_by_predecessor()` and `get_block_info()` snapshots). The recursions are loops, so a path of k = 2160 blocks or more needs no Python recursion. `error` raises `ValueError` for a violated argument precondition (`diff`, `truncate`) and `RuntimeError` for a broken internal invariant (`extend_with_successors`'s missing successor, `prevBlockNo`), with Haskell's message text; `truncate` appends the point's Python `repr` where Haskell appends `show pt`. `Path` lists are tuples. The `PerasWeightSnapshot` parameter is left out: it is empty in 11.2.4, so a fragment's weight is its length. `HeaderFields` gains the `get_header_fields` method of its Haskell `HasHeader` instance, so fragments of `HeaderFields` work. Successors are visited in `sorted` order of their `bytes` hashes, which is `ShortByteString`'s order.
+
+**Implications:** none observable: the same candidates in the same order, the same diffs and the same paths. Checked against Haskell itself: `tests/conformance/storage/test_chaindb_paths_replay.py` replays all 950 cases of the m7.0.10b vectors (`tests/conformance/vectors/storage/chaindb-paths/`). Haskell's `ReachableSetup` generator and the exporter's generators built from Haskell's storage-test helpers (`genChainHelper`, `generateChain`, `generateFork`) made the cases, and ouroboros-consensus 5.5.0.0's `Impl/Paths.hs` computed every answer: 300 `isReachable` cases from the `ReachableSetup` generator of `prop_isReachable`, 150 `isReachable` cases on the inputs that generator never makes (blocks missing from the VolatileDB, forks below the chain's anchor or from genesis), 300 `computePath` cases and 200 `maximalCandidates` cases. vibe gives Haskell's answer on every case. The hashes there are `TestHeaderHash` `Int`s compared as Python `int`s, so the successor order checked is `Ord Int`; the `bytes` order of real hashes is the `ShortByteString` argument above. The self-modelled tests remain: the port of `prop_isReachable` and the ChainDB reference model's `chains` and `getFragmentBetween` (`packages/vibe-cardano/tests/storage/chain_db/`), which also cover `extend_with_successors`, which the vectors do not.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.6.2 (VNODE-520), fragment diff and paths
