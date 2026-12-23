@@ -150,15 +150,29 @@ vibe-node: Error parsing the cardano-node configuration (section "Protocol") in 
   Error in $.ShelleyGenesisFile: GenesisHashMismatch "<dir>/shelley-genesis.json" Mismatch (RelEQ) {supplied: "<actual>", expected: "<expected>"}
 ```
 
+The Byron `blockVersionData.slotDuration` is a canonical-JSON string read
+with GHC's `Read Natural` (cardano-prelude's `FromJSON m Natural` is
+`parseJSString (readEither . Text.unpack)`), ported from base 4.18.3.0 in
+`vibe.cardano.node.protocol._ghc_read`. So `" 20000 "`, `"(20000)"`,
+`"0x4e20"`, `"0o47040"` and `"-0"` are read (the last as 0); `"0b…"`, `"+20000"`,
+`"-1"`, `"2e4"`, `"20000.0"` and `""` are refused with
+`seActual = Just "Failed to parse value from JSString <s>\nParser failed with error: Prelude.read: no parse"`.
+`tests/conformance/vectors/node/genesis/read_natural.json` holds GHC 9.6.7's
+answer for 3000 further strings (`genesis_oracle read-natural`).
+
 Zero era parameters that Haskell only divides by once its database is open
 (a Byron `slotDuration` of `"0"`, a Shelley `slotLength` below a microsecond,
 a Shelley `epochLength` of 0) stop vibe at start-up with the same text:
-`vibe-node: Ratio has zero denominator` or `vibe-node: divide by zero`.
+`vibe-node: Ratio has zero denominator` or `vibe-node: divide by zero`. When
+the epoch length and a slot length are both zero, 11.2.4 prints
+`divide by zero`, and so does vibe.
 
 The goldens of every case (hash mismatch, missing file, `k = 0`, malformed
-fields, malformed dates, repeated keys, zero era parameters, both dialects) are in
+fields, malformed dates, repeated keys, zero era parameters, Byron
+`slotDuration` strings, both dialects) are in
 `tests/conformance/vectors/node/genesis/errors.json`, recorded with
-`python -m vibe.tools.oracle.genesis_oracle errors`; the cases whose text still
+`python -m vibe.tools.oracle.genesis_oracle errors` (its `meta` names the
+image and image ID); the cases whose text still
 differs (JSON syntax errors, malformed `initialFunds` addresses and values,
 malformed Byron balances and delegations) are listed in the gap analysis. The reader keeps the configuration dialects behind
 `build_node_configuration`, so cardano-config's format 4 (cardano-node 11.3)

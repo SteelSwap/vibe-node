@@ -501,7 +501,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** a file that is not JSON is a `GenesisDecodeError` with attoparsec's text, e.g. `Unexpected end-of-input, expecting JSON value`.
 
-**Delta:** vibe-node refuses the same files with the same error constructor, but the text is Python's `json` message (`Expecting value: line 47 column 19 (char 1318)`). Every message of a *well-formed* file that does not decode (missing key, wrong type, out-of-range value, bad hash, bad date, cost-model size) is aeson's exact text and path, and a repeated key keeps its first value as in aeson: 194 of the 208 recorded cases match line for line (the other 14 are the strict xfails named in this and the next three entries).
+**Delta:** vibe-node refuses the same files with the same error constructor, but the text is Python's `json` message (`Expecting value: line 47 column 19 (char 1318)`). Every message of a *well-formed* file that does not decode (missing key, wrong type, out-of-range value, bad hash, bad date, cost-model size) is aeson's exact text and path, and a repeated key keeps its first value as in aeson: 256 of the 270 recorded cases match line for line (the other 14 are the strict xfails named in this and the next three entries).
 
 **Implications:** start-up only; the node refuses exactly the files Haskell refuses. Registered as strict xfails (`tests/conformance/divergences/consensus.toml`, `*_bad_json`).
 
@@ -537,7 +537,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** decodes the whole document: stakeholders, heavy delegation certificates, non-AVVM balances, the 14 protocol parameters and the AVVM distribution.
 
-**Delta:** `vibe.cardano.node.protocol.byron.byron_genesis_data` checks every field is present in Haskell's order and types `startTime`, `protocolConsts.k`, `protocolConsts.protocolMagic` and `blockVersionData.slotDuration` (the values the node uses); the contents of the maps and the other protocol parameters are not type-checked. Byron `k = 0` is refused after every file is read (Haskell's `fromByronBlockCount` calls `error` lazily when the consensus config is first forced, after the database opens; the message is the same, GHC's `CallStack` lines are not printed).
+**Delta:** `vibe.cardano.node.protocol.byron.byron_genesis_data` checks every field is present in Haskell's order and types `startTime`, `protocolConsts.k`, `protocolConsts.protocolMagic` and `blockVersionData.slotDuration` (the values the node uses); the contents of the maps and the other protocol parameters are not type-checked. `slotDuration` is read as Haskell reads it, with GHC's `Read Natural` (cardano-prelude `parseJSString (readEither . Text.unpack)`, ported from base 4.18.3.0 in `vibe.cardano.node.protocol._ghc_read`: spaces, parentheses, `0x`/`0o` literals, `-0`; the same `seActual` text on failure; goldens `*/byron_sd_*` and `read_natural.json`). Byron `k = 0` is refused after every file is read (Haskell's `fromByronBlockCount` calls `error` lazily when the consensus config is first forced, after the database opens; the message is the same, GHC's `CallStack` lines are not printed).
 
 **Implications:** a Byron genesis with a well-formed shape but a malformed delegation certificate or balance is accepted by vibe and refused by Haskell (`GenesisDataSchemaError (SchemaError {seExpected = "RedeemVerificationKey" | "Address" | "AbstractHash Blake2b_224 VerificationKey", …})`). No official network has one; vibe does not validate Byron blocks. Strict xfails `*/byron_avvm_bad`, `*/byron_nonavvm_bad`, `*/byron_heavy_bad` (owner m7.4.27, the Byron ledger).
 
@@ -573,9 +573,9 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** decodes a Byron `blockVersionData.slotDuration` of `"0"`, a Shelley `slotLength` that floors to 0 µs, and a Shelley `epochLength` of 0 without complaint, carries on starting, and dies when the values are first divided by: `cardano-node: Ratio has zero denominator` (the two slot lengths) or `cardano-node: divide by zero` (the epoch length), exit 1, in both configuration dialects.
 
-**Delta:** `vibe.cardano.node.__main__.runtime_config` refuses the same three values with the same text while it builds the runtime configuration. The order between them (Byron slot length, Shelley slot length, Shelley epoch length) is vibe's; Haskell's depends on which query forces first.
+**Delta:** `vibe.cardano.node.__main__.runtime_config` refuses the same three values with the same text while it builds the runtime configuration, before the database opens rather than after. When more than one is zero, 11.2.4 dies on the epoch length first (measured: Byron `slotDuration` `"0"` with `epochLength` 0, and `epochLength` 0 with `slotLength` 1e-7, both print `divide by zero` in both dialects), so vibe checks the epoch length first, then the two slot lengths (which print the same text in either order).
 
-**Implications:** none for a valid configuration; a broken one stops on both nodes with the same message (goldens `*/byron_slot_duration_zero`, `*/shelley_slot_len_ns`, `*/shelley_epoch_length_zero`).
+**Implications:** none for a valid configuration; a broken one stops on both nodes with the same message (goldens `*/byron_slot_duration_zero`, `*/byron_sd_neg_zero`, `*/shelley_slot_len_ns`, `*/shelley_epoch_length_zero`, `*/zero_byron_sd_and_epoch_len`, `*/zero_epoch_len_and_slot_ns`, `*/zero_byron_sd_and_slot_ns`).
 
 **Status:** kept.
 
