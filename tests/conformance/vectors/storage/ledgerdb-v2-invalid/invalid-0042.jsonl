@@ -1,0 +1,8 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":1283262801,"secParam":3}
+{"cmd":"GetState","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":{"imm":"origin","vol":"origin"}}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"GetState","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":{"imm":"origin","vol":"origin"}}
+{"blocks":[{"hash":[7],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[7],"slot":1}},"valid":false}],"cmd":"ValidateAndCommit","error":"Unexpected ledger errorExtValidationErrorLedger InvalidBlock on point Point Origin","handles":{"ledgerdb":1,"traced":1},"haskell_model_unchanged":true,"polarity":"-","post":true,"precondition":true,"resp":"invalid","rollback":0}
+{"cmd":"DropAndRestore","fs":{},"handles":{"ledgerdb":1,"traced":1},"n":0,"polarity":"+","post":true,"precondition":true,"salt":4635921875}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"GetState","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":{"imm":"origin","vol":"origin"}}

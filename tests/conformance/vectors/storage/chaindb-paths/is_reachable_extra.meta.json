@@ -26,7 +26,7 @@
     "dockerfile": "infra/ledger-oracle/Dockerfile (--target storage-traces)",
     "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
     "image": "vibe-node/storage-traces:11.2.4",
-    "image_id": "sha256:452a1fbc6f121832e19889b4fdeccbb45d37731aa3185edd078de0c6ebb49e3b",
+    "image_id": "sha256:9ed286a89de766959256e87ea715dc04de34f11f36d3036eca5b6c8691690d43",
     "packages": {
       "QuickCheck": "2.18.0.0",
       "aeson": "2.2.5.1",
