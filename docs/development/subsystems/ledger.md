@@ -1137,7 +1137,7 @@ first). Four defects, each fixed in its own commit:
 | SNAP released the store lock between the mark's `INSERT ... SELECT` and the per-pool sums, and the sums' statements on the main connection ran without it | A flush on another thread (the LedgerDB's) in between moved the anchor: the SQL sums came from the old anchor's `pool_delegators` rows and the diff corrections from the new one, so `spssStake` / `spssNumDelegators` and two epochs later `PoolDistr` were wrong (reproduced) | `snap_shot_from_instant_stake` holds the lock from the mark's build to the `pools` commit; the parallel readers take no store lock, so a concurrent flush waits for SNAP |
 | `stored_snap_shot` (a restart reattaching the anchor's snapshots) scanned each `active` table for the total and the size | 273 MiB (1.3 M) and 528 MiB (2.6 M) of page cache left charged to `memory.current` after a restart; the published idle figure was taken after the benchmark dropped the cache itself | `frozen_groups` records each stake group's total (as text: an `Integer`, `Stake.hs:157-160`) and size in the transaction that builds it; reattaching reads no row (0.15 s at every scale) |
 | A reader open across the boundary makes its `TRUNCATE` checkpoint partial; SQLite reuses the WAL from its start but never shrinks it | The WAL file stays at the builds' size (1.3 GB at 5.2 M with a scan open), its pages cached, until the next boundary | `PRAGMA journal_size_limit` (64 MiB) on every store connection: the first WAL reset after the reader ends truncates it |
-| With a reader open, the release's checkpoint waited for it through the connection's busy handler (5 s, under the store's lock), and its page drop came before the checkpoint that later wrote the pinned frames into the file | The boundary stalled 5 s; three flushes after the reader ended `memory.current` was still 1.97 GB at 5.2 M with the WAL limit, 3.25 GB without | The release's checkpoint runs without the busy handler and the release is redone after each flush until a checkpoint completes: 67-72 MiB three flushes later at 1.3 M and 5.2 M (`linux_boundary_probe_walpin.json`) |
+| With a reader open, the release's checkpoint waited for it through the connection's busy handler (5 s, under the store's lock), and its page drop came before the checkpoint that later wrote the pinned frames into the file | The boundary stalled 5 s; three flushes after the reader ended `memory.current` was still 1.97 GB at 5.2 M with the WAL limit, 3.25 GB without | The release's checkpoint runs without the busy handler and the release is redone after each flush until a checkpoint completes: 67-72 MiB three flushes later at 1.3 M and 5.2 M (`linux_boundary_probe_walpin.json`). Since follow-up 3 the redo is the maintenance step's, off the tip path (below) |
 
 Checked and found sound (tests kept as regression guards): a SIGKILL at every phase (the
 mark's build; after its commit, before the `pools` table; inside the `pools`
@@ -1357,7 +1357,8 @@ blocks). At 2.6 M accounts, N = 10 reached 1.35 s cold and 2.35 s warm.
   across the DRep pulser build left `_release_retry` set. The next one-block flush then
   checkpointed a 929 MiB WAL and dropped the file's pages, which took 3.9-5.7 s instead of
   about 0.05 s. That is under a boundary's own lock hold, but it is a tip flush, and S6's
-  flush scheduling should expect it.
+  flush scheduling should expect it. *Fixed in follow-up 3* (below): the tip flush no
+  longer carries it.
 * *Defect found and fixed: the anchor moves before the post-commit housekeeping.* The
   redone checkpoint (new in this follow-up) and the redone bulk release ran after `COMMIT`
   but before `flush` advanced the anchors. If either raised (an I/O error, a full disk
@@ -1599,6 +1600,123 @@ with a separate harness.
   With the drop, the next 100 blocks pay about 0.03 s and 4 MiB of reads, and the
   boundary's flush pays 1.0-1.7 s. Without it, `memory.current` stays 1.1-3.3 GB higher
   until the kernel reclaims it.
+
+**Follow-up 3: the boundary's WAL backlog off the tip path** (PR #208 question 17,
+2026-12-23). A scan open across the boundary's builds makes the boundary's checkpoint
+partial: a checkpoint stops at the oldest reader's end mark (SQLite,
+[Write-Ahead Logging](https://www.sqlite.org/wal.html), "Concurrency"). The builds then
+stay in the WAL (929 MiB at 5.2 M accounts), and the next *tip* flush copied them into
+the database file. Two things in that flush did the copy. The redone release did. So did
+SQLite's automatic checkpoint, which is PASSIVE and runs inside the `COMMIT` that finds
+the WAL at 1,000 pages or more ("Automatic Checkpoint"). The WAL keeps its frame count
+until it is rewound, so the first small commit after the reader ended copied the whole
+backlog. A 153 MiB local reproduction went into the file inside one small `UPDATE`.
+
+The fix (`StateStore.maintain`, `run_maintenance`; `state_store/store.py`):
+
+```mermaid
+sequenceDiagram
+    participant B as Boundary (store lock)
+    participant T as Tip flushes (store lock)
+    participant M as Maintenance (own connection, no store lock)
+    participant S as SQLite WAL
+    B->>S: TRUNCATE checkpoint, no busy handler
+    S-->>B: partial (a scan pins the WAL)
+    B->>B: page drop, autocheckpoint off, pending
+    T->>S: COMMIT appends frames, no checkpoint
+    Note over M: woken when the scan ends (or 10 ms..1 s retry)
+    M->>S: PASSIVE checkpoint: the backlog into the file (never waits)
+    M->>S: TRUNCATE, no busy handler: frames since, WAL to 0 bytes
+    M->>T: under the store lock: autocheckpoint back on, pending cleared
+    M->>M: the boundary's page drop
+```
+
+* *No checkpoint on the tip path while a backlog is pending.* The writer's automatic
+  checkpoint is off (`PRAGMA wal_autocheckpoint=0`) from the partial release until the
+  step completes. `flush` runs no checkpoint then either; the small redone
+  `checkpoint()` (follow-up 1) is kept when no backlog is pending. Tip commits only
+  append to the WAL, which they did anyway, because a WAL is not rewound before every
+  frame in it is checkpointed. `journal_size_limit` is unchanged.
+* *The step runs on its own connection, outside the store lock.*
+  * It first runs a PASSIVE checkpoint
+    ([`sqlite3_wal_checkpoint_v2`](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html)).
+    PASSIVE never invokes the busy handler and needs no writer lock, so tip flushes and
+    point reads go on while it copies.
+  * Once the copy reaches every frame that was in the WAL, it runs a `TRUNCATE` with the
+    busy handler off. That takes the writer lock only if it is free, copies the few
+    frames committed since, and truncates the WAL to zero bytes.
+  * Then, under the store lock, it turns the automatic checkpoint back on. Outside the
+    lock it does the boundary's page drop: the same once-per-boundary drop the old retry
+    did, not a new one (Elder, 2026-12-22).
+  * A reader still pinning the WAL makes a step return `False`, and nothing waits.
+* *Page drop.* `posix_fadvise(DONTNEED)` only evicts clean cached pages and leaves dirty or
+  mapped ones. A running reader loses no data; it re-reads a dropped page.
+* *Lock order:* `_lock` → `_maint_lock`. A fresh load's swap and `close` hold the store
+  lock and wait for a step in progress. `maintain` takes each lock alone, never one inside
+  the other, and its SQLite locks never wait. A fresh load or a close drops the pending
+  step with the file. A step finishes only the backlog it started with: a release made
+  partial meanwhile keeps it pending.
+* *Crash safety is unchanged.* A checkpoint never changes committed content. SQLite syncs
+  the WAL before content moves into the database, and syncs the database before the WAL
+  is reset (wal.html, "Checkpoint"; `synchronous=FULL` on the step's connection too). A
+  crash before the reset replays the WAL on the next open.
+* *Who calls it.* Nothing is wired into the node yet. S6's LedgerDB (M7.6.3) runs
+  `run_maintenance` in a linked thread of its `ResourceRegistry` (`fork_linked_thread`,
+  #177), as Haskell's ChainDB runs its background jobs (`launchBgTasks`,
+  `ChainDB/Impl/Background.hs`), so an error in the step takes the node down. The loop is
+  woken by a partial release and by a scan's end, and retries an incomplete step after
+  10 ms, doubling up to 1 s. Until it is wired, a pending backlog is folded by the next
+  boundary's own release, or by SQLite when the last connection closes.
+
+Tests (failing first, 5dd806ec; `test_state_store_maintenance.py`):
+
+* a tip flush after a partial release leaves the database file as it was (the boundary's
+  pages are not written), and the step writes them and truncates the WAL;
+* the step returns `False` at once while the reader pins the WAL, and completes once it
+  has gone: WAL truncated, one page drop, the automatic checkpoint restored;
+* the loop is woken by the scan's end while tip flushes run on another thread;
+* a fresh load or a close with the step pending leaves nothing behind;
+* an I/O error goes up from the step and keeps it pending;
+* SIGKILL mid-copy, after the copy and after the truncation leaves the last commit: label,
+  rows, the group's rows and `integrity_check` all as committed.
+
+The two WAL-pin tests and the housekeeping-error test now expect the step instead of the
+next flush.
+
+Numbers (`benchmarks/state_store/linux/maintenance_probe.py`). The setup:
+
+* a fresh container per tree and case (6 GB cgroup, no swap), cold and warm, three
+  repetitions;
+* the commit before the fix (01de61ec) and the fix, on a `commit_gate.py gen` store with
+  1 M UTxO rows (not the review's 44 M);
+* *non-decisive*: no other benchmark ran, but one other session's single test worker was
+  busy throughout. Host load was 3.1-3.9 and container load 1.0-2.0, recorded per row. A
+  quiet re-run comes later.
+
+Results are in `benchmarks/state_store/results/linux_maintenance_probe.json`.
+
+| | 2.6 M before → after | 5.2 M before → after |
+|---|---|---|
+| WAL left by the boundary (a scan open across it) | 453 MiB | 906-907 MiB |
+| The tip flush after the partial release | 0.34-0.48 → 0.06-0.12 s | 0.65-0.80 → 0.07-0.08 s |
+| `memory.current` after that tip flush | 134-135 → 1,086-1,094 MiB (the backlog still cached) | 132-133 → 2,011-2,022 MiB |
+| `maintain()`, the step's own time | — → 0.28-0.29 s | — → 0.58-0.83 s |
+| Peak `memory.current` during the step (anon) | — → 1,550-1,552 MiB (110 MiB) | — → 2,939-2,941 MiB (106 MiB) |
+| `memory.current` after the step | — → 136-137 MiB | — → 134-136 MiB |
+| The next tip flush (after the page drop), and `memory.current` after it | 0.09-0.31 s, 183-184 MiB → 0.08-0.32 s, 184-185 MiB | 0.08-0.23 s, 175-176 MiB → 0.08-0.25 s, 176-177 MiB |
+| The step on another thread: its wall time / tip flushes meanwhile (p50, max) | 0.50-0.53 s / 0.14-0.16, 0.21-0.24 s | 0.71-1.11 s / 0.14-0.27, 0.18-0.38 s |
+
+* *The tip flush no longer carries the backlog:* 0.06-0.12 s at both scales, against
+  0.34-0.80 s here and 3.9-5.7 s in the review's busier run on the 44 M-UTxO store. The
+  copy itself takes 0.3 / 0.6-0.8 s when the machine is this quiet, so most of the
+  review's figure was contention.
+* *Memory returns to the existing figures:* 134-137 MiB after the step, against 132-135 MiB
+  after the old in-flush release, and the same 175-185 MiB after the next flush.
+  Between the partial release and the step, `memory.current` holds the backlog's
+  cached WAL pages (1.1 / 2.0 GB). The linked thread runs the step as soon as the scan
+  ends, so that window is the scan's own length plus at most one retry.
+* *Tip flushes while the step copies* take 0.14-0.38 s (I/O shared with the copy), not
+  the 0.06-0.08 s of an idle store. None waits for the step.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
