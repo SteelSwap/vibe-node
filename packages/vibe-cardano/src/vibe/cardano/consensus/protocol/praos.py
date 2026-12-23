@@ -26,16 +26,16 @@ Errors: ``PraosValidationErr`` is an exception hierarchy, one subclass per
 Haskell constructor with the constructor's name and fields in order.
 ``Except e a`` is "return ``a`` or raise ``e``".
 
-Forward references (contracts not on this PR's base; named in annotations only,
-never imported until the branch is rebased onto them): ``Nonce``, ``ActiveSlotCoeff``, ``ProtVer`` (m7.4.0a
-``ledger.core.base_types``, PR #161); ``ChainChecksPParams`` (m7.4.0a
-``ledger.eras.shelley.api.validation``); ``BabbageForecast``
-(the ledger's ``Forecast`` for Babbage and Conway, m7.4.0b
-``ledger.eras.shelley.api.forecast``); ``PoolDistr``,
-``IndividualPoolStake`` (m7.4.0b ``ledger.core.state.pool_distr``); ``KeyHash``,
-``VKey`` (m7.1.0 ``ledger.core.keys``); ``OCert``, ``HeaderBody`` (m7.1.0
-``protocol.praos.header``); ``CertifiedVRF`` (m7.1.0 ``crypto.vrf``);
-``WithOrigin`` (m7.7.0 ``network.block``); ``EpochInfo`` (m7.3.0b
+Imported contracts: ``Nonce``, ``ActiveSlotCoeff`` (m7.4.0a
+``ledger.core.base_types``); ``KeyHash``, ``VKey`` (m7.1.0
+``ledger.core.keys``); ``CertifiedVRF`` (m7.1.0 ``crypto.vrf``);
+``WithOrigin`` (m7.7.0 ``network.block``). Forward references (named in
+annotations only): ``ProtVer`` (m7.4.0a ``ledger.core.base_types``);
+``ChainChecksPParams`` (m7.4.0a ``ledger.eras.shelley.api.validation``);
+``BabbageForecast`` (the ledger's ``Forecast`` for Babbage and Conway, m7.4.0b
+``ledger.eras.shelley.api.forecast``); ``PoolDistr``, ``IndividualPoolStake``
+(m7.4.0b ``ledger.core.state.pool_distr``); ``OCert``, ``HeaderBody`` (m7.1.0
+``protocol.praos.header``); ``EpochInfo`` (m7.3.0b
 ``consensus.hardfork.history``); ``TPraosState``, ``TPraosLedgerView``
 (plan module 3.15, ``consensus/protocol/tpraos_state.py``). ``PrevHash`` is a
 32-byte hash or ``None`` for ``GenesisHash``.
@@ -52,23 +52,47 @@ reupdate), 3.9 (``m7.3.9-praos-header-checks``: update and the KES/VRF checks),
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from vibe.cardano.binary.decoding import (
+    Decoder,
+    DecoderErrorCanonicityViolation,
+    DecoderErrorSizeMismatch,
+    Version,
+    decode_full_decoder,
+)
+from vibe.cardano.consensus.hardfork.cardano.eras import DIJKSTRA_ERA_INDEX, CardanoEra
 from vibe.cardano.consensus.protocol.abstract import SecurityParam
 from vibe.cardano.consensus.protocol.praos_common import (
     MaxMajorProtVer,
     PraosCanBeLeader,
     PraosNonces,
 )
+from vibe.cardano.crypto.vrf import CertifiedVRF, vrf_nonce_value
+from vibe.cardano.ledger.core.base_types import (
+    NEUTRAL_NONCE,
+    ActiveSlotCoeff,
+    Nonce,
+    compute_randomness_stabilisation_window,
+    compute_stability_window,
+    nonce_combine,
+)
+from vibe.cardano.ledger.core.keys import KeyHash, VKey, hash_key
+from vibe.cardano.network.block import ORIGIN, Origin, WithOrigin
 
 if TYPE_CHECKING:
+    from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
     from vibe.cardano.consensus.protocol.hotkey import HotKey, KESInfo
+    from vibe.cardano.protocol.praos.header import HeaderBody, OCert
 
 __haskell_api__ = "Ouroboros.Consensus.Protocol.Praos"
 
-_STATE = "m7.3.3-praos-state"
+_SHELLEY_VERSION = Version(2)  # eraProtVerLow @ShelleyEra: fromEraCBOR @ShelleyEra
+_WORD64_MAX = 2**64 - 1
+_KEY_HASH_SIZE = 28  # Blake2b_224
 _CHECKS = "m7.3.9-praos-header-checks"
 _FORECAST = "m7.3.11-ledger-view-forecast"
 _TRANSLATE = "m7.3.15-hfc-era-translations"
@@ -99,6 +123,7 @@ __all__ = [
     "VRFKeyWrongVRFKey",
     "VRFLeaderValueTooBig",
     "decode_praos_state",
+    "decode_praos_state_cbor",
     "do_validate_kes_signature",
     "do_validate_vrf_signature",
     "encode_praos_state",
@@ -106,6 +131,8 @@ __all__ = [
     "forge_praos_fields",
     "get_op_cert_counters",
     "get_praos_nonces",
+    "is_new_epoch",
+    "mk_praos_params",
     "praos_check_can_forge",
     "proto_max_major_pv",
     "protocol_security_param",
@@ -325,7 +352,52 @@ class PraosConfig:
 
 def proto_max_major_pv(cfg: PraosConfig) -> MaxMajorProtVer:
     """Haskell: ``instance HasMaxMajorProtVer (Praos c)``, ``protoMaxMajorPV`` (P:258-259)."""
-    raise NotImplementedError(_STATE)
+    return cfg.praos_params.praos_max_major_pv
+
+
+def mk_praos_params(
+    era: CardanoEra | int,
+    *,
+    slots_per_kes_period: int,
+    active_slots_coeff: ActiveSlotCoeff,
+    security_param: int,
+    max_kes_evolutions: int,
+    max_major_pv: MaxMajorProtVer,
+) -> PraosParams:
+    """The ``PraosParams`` ``protocolInfoCardano`` builds for a Praos era, window included.
+
+    ``praosParams`` takes ``praosRandomnessStabilisationWindow`` from
+    ``computeRandomnessStabilisationWindow`` (``ceiling (4k/f)``); Babbage
+    overrides it with ``computeStabilityWindow`` (``ceiling (3k/f)``, erratum
+    17.3 of the Shelley ledger spec), and Conway and Dijkstra keep the 4k/f
+    value. Both windows are computed with exact rationals from the genesis
+    ``activeSlotsCoeff`` (:func:`~vibe.cardano.ledger.core.base_types.compute_stability_window`).
+    ``era`` is a ``CardanoEras`` index: a :class:`CardanoEra` or
+    ``DIJKSTRA_ERA_INDEX``. The TPraos eras (Shelley to Alonzo) have no
+    ``PraosParams``.
+
+    Haskell: the ``praosParams`` binding of ``protocolInfoCardano``
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:627-641)
+    and ``partialConsensusConfigBabbage``
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:731-741).
+
+    Raises:
+        ValueError: ``era`` is not a Praos era (Byron or a TPraos era).
+    """
+    if era == CardanoEra.BABBAGE:
+        window = compute_stability_window(security_param, active_slots_coeff)
+    elif CardanoEra.CONWAY <= era <= DIJKSTRA_ERA_INDEX:
+        window = compute_randomness_stabilisation_window(security_param, active_slots_coeff)
+    else:
+        raise ValueError(f"era index {int(era)} is not a Praos era")
+    return PraosParams(
+        praos_slots_per_kes_period=slots_per_kes_period,
+        praos_leader_f=active_slots_coeff,
+        praos_security_param=SecurityParam(security_param),
+        praos_max_kes_evo=max_kes_evolutions,
+        praos_max_major_pv=max_major_pv,
+        praos_randomness_stabilisation_window=window,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -369,17 +441,159 @@ def encode_praos_state(state: PraosState) -> bytes:
     """``encodeVersion 0`` around a list of 8: ``WithOrigin`` slot, the counter map,
     then the six nonces in Shelley-era encoding.
 
+    The slot is ``WithOrigin``'s generic ``Serialise`` (``[0]`` for ``Origin``,
+    ``[1, slot]`` for ``At slot``); the counters are cardano-binary's
+    ``encodeMapSkel`` (a definite map in ascending key order, each key a
+    28-byte string, each counter a ``Word64``); each nonce is ``[0]`` or
+    ``[1, hash]`` (``EncCBOR Nonce``). cborg writes every head in its
+    shortest form.
+
     Haskell: ``instance Serialise PraosState``, ``encode`` (P:298-322).
     """
-    raise NotImplementedError(_STATE)
+    from vibe.cardano.ledger.core import _cbor as c
+
+    last_slot = state.praos_state_last_slot
+    if isinstance(last_slot, Origin):
+        slot_bytes = c.enc_list_len(1) + c.enc_uint(0)
+    else:
+        if not 0 <= last_slot <= _WORD64_MAX:
+            raise ValueError(f"PraosState last slot {last_slot} is not a Word64")
+        slot_bytes = c.enc_list_len(2) + c.enc_uint(1) + c.enc_uint(last_slot)
+    counters = state.praos_state_ocert_counters
+    parts = [c.enc_list_len(2), c.enc_uint(0), c.enc_list_len(8), slot_bytes]
+    parts.append(c.enc_map_len(len(counters)))
+    for kh in sorted(counters):
+        n = counters[kh]
+        if len(kh) != _KEY_HASH_SIZE:
+            raise ValueError(f"opcert counter key of {len(kh)} bytes, expected 28")
+        if not 0 <= n <= _WORD64_MAX:
+            raise ValueError(f"opcert counter {n} is not a Word64")
+        parts.append(c.enc_bytes(kh) + c.enc_uint(n))
+    for nonce in (
+        state.praos_state_evolving_nonce,
+        state.praos_state_candidate_nonce,
+        state.praos_state_epoch_nonce,
+        state.praos_state_previous_epoch_nonce,
+        state.praos_state_lab_nonce,
+        state.praos_state_last_epoch_block_nonce,
+    ):
+        parts.append(nonce.to_cbor())
+    return b"".join(parts)
 
 
 def decode_praos_state(data: bytes) -> PraosState:
-    """``decodeVersion [(0, ...)]``, ``enforceSize "PraosState" 8``.
+    """``decodeVersion [(0, ...)]``, ``enforceSize "PraosState" 8``, over all of ``data``.
+
+    The whole input must be one ``PraosState`` (trailing bytes are an error,
+    as with ``decodeFull``). See :func:`decode_praos_state_cbor` for what is
+    accepted.
 
     Haskell: ``instance Serialise PraosState``, ``decode`` (P:324-337).
     """
-    raise NotImplementedError(_STATE)
+    return decode_full_decoder(_SHELLEY_VERSION, "PraosState", decode_praos_state_cbor, data)
+
+
+def decode_praos_state_cbor(d: Decoder) -> PraosState:
+    """Decode one ``PraosState`` from ``d`` (for codecs that embed it, such as the HFC telescope).
+
+    Accepts and rejects what Haskell's decoder does, token by token:
+
+    * ``decodeVersion``: ``enforceSize "Versioned" 2`` (a definite list of 2),
+      the version as ``Word8``, and only version 0 is known
+      (``UnknownVersion`` otherwise; ``decodeVersion`` and ``decodeVersioned``,
+      vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/Versioned.hs:112-117,171-180);
+    * ``enforceSize "PraosState" 8``;
+    * ``WithOrigin SlotNo`` by GHC-generic ``Serialise``: a definite list
+      whose length is one more than the constructor's field count, the
+      constructor index as a ``Word`` (0 ``Origin``, 1 ``At``), then the slot
+      as a ``Word64``;
+    * the counters by cardano-binary's ``decodeMapSkel``: a definite map,
+      keys strictly ascending (``DecoderErrorCanonicityViolation "Map"``
+      otherwise), each key a definite byte string of exactly 28 bytes
+      (``decodeFixedSized``), each value a ``Word64``;
+    * six nonces by ``fromEraCBOR @ShelleyEra`` (``DecCBOR Nonce`` at version
+      2: ``decodeRecordSum``, definite or indefinite list, 32-byte hash).
+
+    cborg accepts integers and lengths in non-shortest form; so does this.
+
+    Haskell: ``instance Serialise PraosState``, ``decode`` (P:324-337).
+    """
+    n = d.decode_list_len()
+    if n != 2:
+        raise DecoderErrorSizeMismatch("Versioned", 2, n)
+    version = d.decode_word8()
+    if version != 0:
+        d.fail(f"UnknownVersion (VersionNumber {version})")
+    n = d.decode_list_len()
+    if n != 8:
+        raise DecoderErrorSizeMismatch("PraosState", 8, n)
+    last_slot = _decode_with_origin_slot(d)
+    counters = _decode_ocert_counters(d)
+    nonces = [_decode_nonce(d) for _ in range(6)]
+    return PraosState(last_slot, counters, *nonces)
+
+
+def _decode_with_origin_slot(d: Decoder) -> WithOrigin[int]:
+    # GHC.Generics Serialise of `data WithOrigin t = Origin | At !t`
+    # (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Slot.hs:53-65):
+    # decodeListLen, decodeWord constructor index, field count = length - 1.
+    n = d.decode_list_len()
+    if n == 0:
+        d.fail("Empty list encountered for sum type")
+    tag = d.decode_word()
+    if tag == 0:
+        fields = 0
+    elif tag == 1:
+        fields = 1
+    else:
+        d.fail(f"WithOrigin: bad constructor number {tag}")
+    if n - 1 != fields:
+        d.fail(f"Number of fields mismatch: expected={fields} got={n}")
+    if tag == 0:
+        return ORIGIN
+    return d.decode_word64()
+
+
+def _decode_ocert_counters(d: Decoder) -> Mapping[KeyHash, int]:
+    # cardano-binary decodeMapSkel (vendor/cardano-base/cardano-binary/src/
+    # Cardano/Binary/FromCBOR.hs:499-538): definite map, keys strictly
+    # increasing; KeyHash = Hash Blake2b_224 via PackedBytes 28
+    # (decodeFixedSized, Cardano/Binary/FixedSizeCodec.hs:51-52,
+    # guardFixedSized :31-49).
+    n = d.decode_map_len()
+    out: dict[KeyHash, int] = {}
+    previous: bytes | None = None
+    for _ in range(n):
+        key = d.decode_bytes()
+        if len(key) != _KEY_HASH_SIZE:
+            d.fail(f"PackedBytes 28: wrong length, expected 28 bytes but got {len(key)}")
+        value = d.decode_word64()
+        if previous is not None and not key > previous:
+            raise DecoderErrorCanonicityViolation("Map")
+        previous = key
+        out[KeyHash(key)] = value
+    return MappingProxyType(out)
+
+
+def _decode_nonce(d: Decoder) -> Nonce:
+    # DecCBOR Nonce (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:580-596)
+    # at the Shelley version: `decode (Summands "Nonce" ...)`, the Coders form
+    # of decodeRecordSum (definite or indefinite list, tag, size check).
+    from vibe.cardano.binary.decoder import decode_record_sum
+
+    def body(d: Decoder, tag: int) -> tuple[int, Nonce]:
+        if tag == 0:
+            return 1, NEUTRAL_NONCE
+        if tag == 1:
+            h = d.decode_bytes()
+            if len(h) != 32:
+                d.fail(f"PackedBytes 32: wrong length, expected 32 bytes but got {len(h)}")
+            return 2, Nonce(h)
+        from vibe.cardano.binary.decoding import DecoderErrorUnknownTag
+
+        raise DecoderErrorUnknownTag("Nonce", tag)
+
+    return decode_record_sum(d, "Nonce", body)
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,7 +753,28 @@ class NoCounterForKeyHashOCERT(PraosValidationErr):
 
 def protocol_security_param(cfg: PraosConfig) -> SecurityParam:
     """Haskell: ``protocolSecurityParam = praosSecurityParam . praosParams`` (P:406)."""
-    raise NotImplementedError(_STATE)
+    return cfg.praos_params.praos_security_param
+
+
+def is_new_epoch(epoch_info: EpochInfo, reference: WithOrigin[int], new_slot: int) -> bool:
+    """Whether ``new_slot`` lies in a later epoch than ``reference`` (``Origin`` counts as epoch 0).
+
+    It does not ask the ``EpochInfo`` for the epoch of ``new_slot`` (which may
+    lie beyond its range): it counts whole epochs of the reference epoch's
+    size from that epoch's first slot. Precondition, as in Haskell: both
+    slots are in the same era. ``countSlots`` is a ``Word64`` subtraction, so a
+    ``new_slot`` before the reference epoch's first slot wraps as it does in
+    Haskell (assertions are off in release builds).
+
+    Haskell: ``isNewEpoch``
+    (vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Ledger/Util.hs:22-42).
+    """
+    old_epoch = 0 if isinstance(reference, Origin) else epoch_info.epoch_info_epoch(reference)
+    epoch_size = epoch_info.epoch_info_size(old_epoch)
+    first_slot = epoch_info.epoch_info_first(old_epoch)
+    epochs_after = ((new_slot - first_slot) & _WORD64_MAX) // epoch_size
+    new_epoch = (old_epoch + epochs_after) & _WORD64_MAX
+    return new_epoch > old_epoch
 
 
 def tick_chain_dep_state(
@@ -553,7 +788,17 @@ def tick_chain_dep_state(
 
     Haskell: ``tickChainDepState`` (P:442-468).
     """
-    raise NotImplementedError(_STATE)
+    st = state
+    if is_new_epoch(cfg.praos_epoch_info, st.praos_state_last_slot, slot):
+        st = replace(
+            st,
+            praos_state_epoch_nonce=nonce_combine(
+                st.praos_state_candidate_nonce, st.praos_state_last_epoch_block_nonce
+            ),
+            praos_state_previous_epoch_nonce=st.praos_state_epoch_nonce,
+            praos_state_last_epoch_block_nonce=st.praos_state_lab_nonce,
+        )
+    return TickedPraosState(st, ledger_view)
 
 
 def update_chain_dep_state(
@@ -576,9 +821,42 @@ def reupdate_chain_dep_state(
     The candidate nonce follows the evolving nonce only while
     ``slot + randomness_stabilisation_window < firstSlotNextEpoch``.
 
+    The new evolving nonce is ``evolving ⭒ vrfNonceValue (hvVrfRes)``; the LAB
+    nonce is ``prevHashToNonce (hvPrevHash)`` (the previous header hash
+    itself, ``NeutralNonce`` for genesis); the counter of
+    ``hashKey (hvVK)`` becomes the opcert's issue number.
+    ``firstSlotNextEpoch`` asks the ``EpochInfo``, which may raise
+    ``PastHorizonException`` (Haskell throws it the same way).
+
     Haskell: ``reupdateChainDepState`` (P:506-538).
     """
-    raise NotImplementedError(_STATE)
+    cs = ticked.ticked_praos_state_chain_dep_state
+    ei = cfg.praos_epoch_info
+    window = cfg.praos_params.praos_randomness_stabilisation_window
+    first_slot_next_epoch = ei.epoch_info_first(ei.epoch_info_epoch(slot) + 1)
+    eta = Nonce(vrf_nonce_value(view.hv_vrf_res.output))
+    new_evolving = nonce_combine(cs.praos_state_evolving_nonce, eta)
+    if (slot + window) & _WORD64_MAX < first_slot_next_epoch:
+        candidate = new_evolving
+    else:
+        candidate = cs.praos_state_candidate_nonce
+    counters = dict(cs.praos_state_ocert_counters)
+    counters[hash_key(view.hv_vk)] = view.hv_ocert.n
+    return replace(
+        cs,
+        praos_state_last_slot=slot,
+        praos_state_lab_nonce=_prev_hash_to_nonce(view.hv_prev_hash),
+        praos_state_evolving_nonce=new_evolving,
+        praos_state_candidate_nonce=candidate,
+        praos_state_ocert_counters=MappingProxyType(counters),
+    )
+
+
+def _prev_hash_to_nonce(prev_hash: bytes | None) -> Nonce:
+    # prevHashToNonce / hashHeaderToNonce (vendor/cardano-ledger-protocol/libs/
+    # cardano-protocol/src/Cardano/Protocol/TPraos/BlockHeader.hs:287-298):
+    # the 32-byte header hash cast to a nonce, NeutralNonce for GenesisHash.
+    return NEUTRAL_NONCE if prev_hash is None else Nonce(prev_hash)
 
 
 def validate_vrf_signature(
@@ -685,13 +963,22 @@ def praos_check_can_forge(
 
 
 def get_praos_nonces(state: PraosState) -> PraosNonces:
-    """Haskell: ``getPraosNonces`` of ``instance PraosProtocolSupportsNode (Praos c)`` (P:726-741)."""
-    raise NotImplementedError(_STATE)
+    """Haskell: ``getPraosNonces`` of ``instance PraosProtocolSupportsNode (Praos c)`` (P:726-741).
+
+    ``previousLabNonce`` is ``praosStateLastEpochBlockNonce``.
+    """
+    return PraosNonces(
+        candidate_nonce=state.praos_state_candidate_nonce,
+        epoch_nonce=state.praos_state_epoch_nonce,
+        evolving_nonce=state.praos_state_evolving_nonce,
+        lab_nonce=state.praos_state_lab_nonce,
+        previous_lab_nonce=state.praos_state_last_epoch_block_nonce,
+    )
 
 
 def get_op_cert_counters(state: PraosState) -> Mapping[KeyHash, int]:
     """Haskell: ``getOpCertCounters`` of ``instance PraosProtocolSupportsNode (Praos c)`` (P:743-748)."""
-    raise NotImplementedError(_STATE)
+    return state.praos_state_ocert_counters
 
 
 # ---------------------------------------------------------------------------

@@ -94,6 +94,51 @@ KES agent (`PraosCredentialsAgent`, `mkDynamicHotKey`) is NEW and not mirrored.
 lives in `consensus/snap.py`; the ledger's `PoolDistr` replaces it when
 m7.3.8 wires header validation.
 
+## PraosState (m7.3.3)
+
+`consensus/protocol/praos.py` holds the chain-dependent state of Praos as one
+record, `PraosState`, with Haskell's eight fields and its CBOR
+(`instance Serialise PraosState`, Praos.hs:298-337):
+
+| Field | Set by |
+|---|---|
+| `praos_state_last_slot` | `reupdate_chain_dep_state`: the slot of the last header |
+| `praos_state_ocert_counters` | `reupdate_chain_dep_state`: `hashKey` of the issuer's cold key to its opcert number |
+| `praos_state_evolving_nonce` | `reupdate_chain_dep_state`: `evolving ⭒ vrfNonceValue` of every header |
+| `praos_state_candidate_nonce` | `reupdate_chain_dep_state`: the evolving nonce, until the randomness stabilisation window before the epoch end |
+| `praos_state_epoch_nonce` | `tick_chain_dep_state` at an epoch boundary: `candidate ⭒ lastEpochBlock` |
+| `praos_state_previous_epoch_nonce` | `tick_chain_dep_state` at an epoch boundary: the old epoch nonce |
+| `praos_state_lab_nonce` | `reupdate_chain_dep_state`: the previous header hash |
+| `praos_state_last_epoch_block_nonce` | `tick_chain_dep_state` at an epoch boundary: the LAB nonce |
+
+```mermaid
+flowchart LR
+    S0["PraosState"] -->|"tick_chain_dep_state(slot)<br/>is_new_epoch: rotate epoch nonces"| T["TickedPraosState"]
+    T -->|"reupdate_chain_dep_state(header view)<br/>evolve, maybe candidate, LAB, counter"| S1["PraosState"]
+```
+
+The randomness stabilisation window comes from `mk_praos_params(era, ...)`:
+`ceiling (3k/f)` for Babbage and `ceiling (4k/f)` for Conway and Dijkstra, as
+`protocolInfoCardano` sets it (Cardano/Node.hs:627-641, 731-741; see the
+[gap entry](../../specs/gap-analysis.md#consensus-the-candidate-nonce-freezes-3kf-slots-before-the-epoch-end-in-babbage-4kf-from-conway)).
+
+Evidence (`packages/vibe-cardano/tests/consensus/test_praos_chain_dep_state.py`):
+
+- the `PraosState` in the vendored `ChainDepState_*` and `ExtLedgerState_*`
+  goldens and in the two devnet db-analyser 11.2.4 snapshots decodes and
+  re-encodes byte for byte;
+- 44 mutated encodings get the verdict, and the re-encoding, that the 11.2.4
+  ledger oracle gives (`vibe.tools.oracle.praos_state_vectors`);
+- preview `PraosState` values written by Haskell nodes, with the original
+  headers between them (`tests/fixtures/praos/preview`), are reproduced byte
+  for byte: inside an epoch, across an epoch boundary, and across the Babbage
+  and the Conway window cut-offs.
+
+This is a library: the running node still keeps its nonces in
+`consensus/praos_state.py` and `consensus/nonce.py` until the module that
+wires `PraosState` into the ChainDB and LedgerDB (after checkpoint C2)
+replaces them and their JSON cache.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

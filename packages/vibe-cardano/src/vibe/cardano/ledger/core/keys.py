@@ -119,9 +119,13 @@ def hash_key(vk: VKey) -> KeyHash:
     """Blake2b-224 of the raw verification key.
 
     Haskell: ``hashKey (VKey vk) = KeyHash $ hashVerKeyDSIGN vk``
-    (LC/Keys/Internal.hs:158-159).
+    (LC/Keys/Internal.hs:158-159), where ``hashVerKeyDSIGN = hashWith
+    rawSerialiseVerKeyDSIGN`` with ``ADDRHASH = Blake2b_224`` (the raw 32-byte
+    Ed25519 key, no CBOR framing).
     """
-    raise NotImplementedError("m7.1.4 ledger-core-types")
+    import hashlib
+
+    return KeyHash(hashlib.blake2b(vk, digest_size=28).digest())
 
 
 # ---------------------------------------------------------------------------
