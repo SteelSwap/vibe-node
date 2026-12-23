@@ -77,7 +77,8 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   order: ``_lock`` -> ``_maint_lock``; ``maintain`` never holds both. Follow-up 4
   (question 31): with no loop attached the next tip flush folds it, as before follow-up
   3, and with one attached a WAL grown ``MAINTENANCE_WAL_GROWTH`` past the hand-over is
-  folded by the tip path too, so the WAL is never left unbounded.
+  folded by the tip path too, so the WAL is never left unbounded (growth while a reader
+  pins the WAL does not count: the step re-arms the bound, review of follow-up 4).
 
 One file per state directory (``FILE_NAME``); the store is a value passed around, not a
 global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s

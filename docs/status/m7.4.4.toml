@@ -124,3 +124,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "m7.4.4c (VNODE-596) follow-up 4 numbers (Linux, 6 GB cgroup, fresh container per run, cold and warm, 1M-UTxO store; non-decisive, one other test process busy, load per row): a mainnet-like tip flush appends 22.3-24.2 MiB of WAL and a working step lets it grow 45-69 MiB, so the bound is 256 MiB; question 28 (drop the WAL's clean pages in the partial release's page drop) lowers memory.current between the release and the step from 1.06 / 1.99 GB to 0.60 / 1.06 GB at 2.6M / 5.2M accounts, but tip flushes in that window are 5-16% slower at the median, the step takes 0.41-5.94 s instead of 0.30-0.74 s and overlapping tip flushes and memory.current peak higher, so it is not implemented (after the step the truncated WAL holds no cached pages anyway)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_maintenance_fu4_q28.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) review of follow-up 4: the WAL bound counted growth while a reader pinned the WAL, so a long scan tripped it with a healthy run_maintenance loop attached and the first tip COMMIT after the scan copied the whole backlog; a step that finds the WAL pinned now re-arms the bound (_rearm_wal_bound) and undoes a trip made meanwhile; failing tests first (by hand, the loop on its own thread, a reward-sized flush during the pin), plus a finaliser's queued release drained after a fresh load or a close"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store_maintenance.py"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) review of follow-up 4 numbers (Linux, 6 GB cgroup, cold, fresh container per run, 1M-UTxO store, --pin 14; non-decisive, load per row): a scan held through a reward-sized flush and 14 tip flushes trips the bound in every run before the fix; the tip flush right after the scan ends 0.42-0.52 -> 0.053-0.062 s at 2.6M and 0.82-0.94 -> 0.065-0.067 s at 5.2M accounts, the loop folding the backlog within 0.31-0.88 s; the reward-sized flush (306-325k entries) appends 128-130 / 235-238 MiB of WAL"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_maintenance_fu4_review_pin.json"

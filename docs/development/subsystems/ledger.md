@@ -1798,7 +1798,9 @@ flowchart TD
     D -- yes --> A0[Automatic checkpoint off]
     A0 --> S[The step folds it off the tip path]
     S --> E
-    A0 --> G{WAL grown past MAINTENANCE_WAL_GROWTH since the hand-over?}
+    S -- a reader still pins the WAL --> RA[Re-arm: bound measured from the WAL now, a trip undone]
+    RA --> A0
+    A0 --> G{WAL grown past MAINTENANCE_WAL_GROWTH since the hand-over or the last re-arm?}
     G -- yes --> A1
     A0 --> X[The loop exits: stop, close, an error]
     X --> A1
@@ -1911,6 +1913,70 @@ Open questions (continuing from 33):
   re-measure the WAL per tip flush and a working step's growth at that size. A boundary
   reward flush that lands while a backlog is pending also counts towards the bound; its
   size on a mainnet-sized store is not measured yet.
+
+**Review of follow-up 4** (adversarial, 2026-12-23). Verdict: questions 31 and 32 hold,
+with one defect in the bound, fixed with failing tests first (8e7231be, fix 86a47d60).
+Tried and found sound:
+
+* no driver, a driver that exits (stop, close, an error) and a SIGKILL with one attached:
+  each leaves the next tip flush that finds no reader to fold the backlog, and the boot
+  path's `TRUNCATE` after a crash;
+* the driver counter: changed only under `_lock`, in the loop's own `try`/`finally`; a
+  close or a fresh load with a loop attached ends the pending step and leaves the new
+  writer's automatic checkpoint on;
+* a finaliser's queued release drained after a fresh load replaced the file, or after a
+  close: the swap had closed the connection, so the drain neither raises nor puts it back
+  in the pool, and a close closes it (two new tests);
+* lock order: `_release_nowait` only try-acquires; the drain takes the scan lock after
+  `_lock`, the existing order.
+
+The defect:
+
+| Defect | Effect | Fix |
+|---|---|---|
+| The bound counted WAL growth while a reader pinned the WAL. No checkpoint can fold the backlog then, the step's or the tip path's ([wal.html](https://www.sqlite.org/wal.html), "Concurrency"), so that growth says nothing about the driver | A scan longer than about ten mainnet-like tip flushes tripped the bound with a healthy loop attached. The automatic checkpoint went back on, and the first tip `COMMIT` after the scan ended copied the whole backlog whenever it reached the checkpoint lock before the loop did: question 17's stall again. A reward-sized flush during the pin did the same in one flush | `_passive_until_short` now also reports a pass stopped by a reader (no busy, frames left). The step then re-arms the bound under `_lock` (`_rearm_wal_bound`): the base moves to the WAL's size now, and a trip made meanwhile is undone (the automatic checkpoint off again). A loop that makes no step, or whose step fails for any other reason, never re-arms it, so the stuck-driver bound holds as before |
+
+Independent numbers (`maintenance_probe.py --pin 14`; results
+`linux_maintenance_fu4_review_pin.json`, and `..._pin_gc.json` with a `gc.collect()`
+between the scan's end and the tip flush). The setup:
+
+* the scan stays open after the boundary through a reward-sized flush (every sampled
+  account's instant stake) and 14 mainnet-like tip flushes 0.1 s apart, with
+  `run_maintenance` on its own thread at its default poll; then the scan ends and a tip
+  flush follows;
+* a fresh container and store copy per run (6 GB cgroup, no swap), cold, before
+  (731cab00) / after (the fix) twice each, two repetitions per run, a 1 M-UTxO store;
+* *non-decisive*: container load 1.1-1.5 and host load 1.8-2.8, recorded per row.
+
+| | 2.6 M | 5.2 M |
+|---|---|---|
+| WAL left by the boundary | 453-455 MiB | 906-908 MiB |
+| Reward-sized flush during the pin (306-325 k entries): its WAL | 128-130 MiB | 235-238 MiB |
+| A tip flush's WAL during the pin | 18.5-24.2 MiB | 22.3-24.2 MiB |
+| WAL growth since the hand-over when the scan ends | 440-442 MiB | 571-574 MiB |
+| Bound tripped: before → after the fix | yes, every run → no | yes, every run → no |
+| First tip flush right after the scan ends: before → after | 0.42-0.52 → 0.053-0.062 s | 0.82-0.94 → 0.065-0.067 s |
+| …the same with the `gc.collect()` gap (the loop wins the race in both trees) | 0.059-0.074 → 0.057-0.062 s | 0.070-0.081 → 0.068-0.080 s |
+| The loop folds the backlog after the scan ends (after the fix) | 0.31-0.40 s | 0.66-0.88 s |
+
+Before the fix the copy landed on the tip path in every run where the tip flush followed
+the scan's end at once (in each run's first repetition the database file grew by the
+backlog's 450 / 901 MiB inside that flush); after it the loop always folded it. With the gap the loop won in both trees,
+which is why follow-up 4's own numbers did not show it.
+
+Open questions (continuing from 35):
+
+* **36.** *A reward flush larger than the bound, outside a pin.* A step re-arms the bound
+  only when it runs. A flush that grows the WAL past 256 MiB on its own, after the hand-over
+  and before the loop's next step, still trips it; if no reader pins at that moment, that
+  flush folds the backlog itself. The reward-sized stand-in here (306 k entries at 5.2 M)
+  appends 235-238 MiB, so a full reward flush on a mainnet-sized store likely passes the
+  bound alone. Should the bound count only the growth since the loop's last step started
+  (a liveness test, not a size test), or should the boundary order its reward flush before
+  the builds? This needs S6's boundary order (M7.6.3) to settle.
+* **37.** *The re-arm keeps a slow loop "healthy".* A loop that keeps retrying behind a
+  reader that never ends (a leaked lease) re-arms forever; the WAL then grows until the
+  reader goes, which no bound can prevent (VNODE-597 removes long-lived reads).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
