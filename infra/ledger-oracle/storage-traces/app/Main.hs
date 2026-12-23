@@ -23,6 +23,8 @@
 -- * 'TestBlock' is @unstable-consensus-testlib@'s
 --   @Test.Ouroboros.Storage.TestBlock@.
 --
+-- Pass 2 (the LedgerDB V2 state machine) is in "LedgerDBV2".
+--
 -- This file only picks the inputs of computePath and maximalCandidates
 -- (Haskell has no generator for them), the extra isReachable inputs Haskell's
 -- own generator never makes, and writes JSON. Every case is
@@ -90,6 +92,7 @@ import Test.QuickCheck
 import Test.QuickCheck.Gen (unGen)
 import Test.QuickCheck.Random (mkQCGen)
 import qualified Test.Tasty as Tasty
+import LedgerDBV2 (ledgerDBMain, ledgerDBTests, ledgerDBVersions)
 
 {-------------------------------------------------------------------------------
   Versions
@@ -468,9 +471,11 @@ usage = do
   hPutStrLn stderr $
     unlines
       [ "usage: storage-traces --version"
-      , "       storage-traces version --json"
+      , "       storage-traces version --json [ledgerdb-v2]"
       , "       storage-traces paths (is-reachable|is-reachable-extra|compute-path|maximal-candidates) SEED COUNT SIZES"
+      , "       storage-traces ledgerdb-v2 (state-machine|negative|forks|invalid) SEED COUNT SIZES"
       , "       storage-traces tasty [TASTY-ARGS]   -- Haskell's own Paths test tree"
+      , "       storage-traces tasty-ledgerdb [TASTY-ARGS]   -- Haskell's own LedgerDB StateMachine tree"
       ]
   exitWith (ExitFailure 64)
 
@@ -481,7 +486,15 @@ main = do
   case args of
     ["--version"] -> do
       putStrLn ("storage-traces for cardano-node 11.2.4 (" <> compilerVersion <> ")")
-      mapM_ (\(p, v) -> putStrLn (p <> " " <> v)) linkedVersions
+      mapM_ (\(p, v) -> putStrLn (p <> " " <> v)) (linkedVersions <> ledgerDBVersions)
+    -- pass 2: the packages of pass 1 and those the LedgerDB state machine adds
+    -- (pass 1's metas record the plain form, so it stays as it was)
+    ["version", "--json", "ledgerdb-v2"] ->
+      BSL8.putStrLn . A.encode $
+        A.object
+          [ "compiler" .= compilerVersion
+          , "packages" .= Map.fromList (linkedVersions <> ledgerDBVersions)
+          ]
     ["version", "--json"] ->
       BSL8.putStrLn . A.encode $
         A.object
@@ -496,5 +509,7 @@ main = do
         "maximal-candidates" -> pure maximalCandidatesCase
         _ -> usage
       emit mk (read s) (read c) (read z)
+    ("ledgerdb-v2" : rest) -> ledgerDBMain rest
     ("tasty" : rest) -> withArgs rest (Tasty.defaultMain tests)
+    ("tasty-ledgerdb" : rest) -> withArgs rest (Tasty.defaultMain ledgerDBTests)
     _ -> usage

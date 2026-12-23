@@ -32,3 +32,11 @@ url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vector
 [[evidence]]
 label = "offline loader test of the ChainDB Paths vectors (well-formed, self-consistent; the replay is module 6.2's)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/storage/test_chaindb_paths_vectors.py"
+
+[[evidence]]
+label = "Haskell storage-model traces, pass 2: LedgerDB V2 state machine (in-memory backend), 470 command/response traces from Haskell's own StateModel, perform and postconditions (prop_sequential held on every case), plus the rollback-past-limit, fork and invalid-block commands Haskell's own runs never reach"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/storage/ledgerdb-v2"
+
+[[evidence]]
+label = "offline loader test of the LedgerDB V2 traces (well-formed, Haskell's verdicts, branch coverage; the replay is module 6.3's)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/storage/test_ledger_db_v2_vectors.py"
