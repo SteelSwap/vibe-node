@@ -760,3 +760,179 @@ def test_a_lease_finalised_inside_a_scan_step_while_a_swap_waits_does_not_deadlo
     store.flush([], label=b"after")  # the next locked operation drains the queued release
     assert not store._open_readers
     store.close()
+
+
+# -- review of follow-up 4: the bound counts only growth a step could have folded -------------
+
+
+def _pinned_tip_flushes(store: StateStore, m: Any, rng: random.Random, n: int, step: bool) -> Any:
+    """``n`` tip flushes of 400 changes while a reader pins the WAL (each about 0.1 MiB here).
+
+    With ``step`` the driver's step runs between them, as ``run_maintenance`` retries it (at
+    most ``poll`` apart); it returns ``False`` every time, the reader pinning the WAL.
+    """
+    for i in range(n):
+        m = m.copy()
+        for _ in range(400):
+            m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+        store.flush([m], label=f"pinned-{i}".encode())
+        if step:
+            assert store.maintain() is False
+    return m
+
+
+def test_a_long_reader_does_not_hand_the_backlog_to_the_tip_path_while_a_driver_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of follow-up 4: the bound must not count WAL growth while a reader pins it.
+
+    While a reader pins the WAL neither the step nor the tip path can fold the backlog
+    (wal.html, "Concurrency"), so growth meanwhile says nothing about the driver. Counted
+    against ``MAINTENANCE_WAL_GROWTH`` it turned the automatic checkpoint back on, and the
+    first tip ``COMMIT`` after the reader ended copied the whole backlog: follow-up 3's
+    question 17 (3.9-5.7 s at 5.2 M accounts) with a healthy driver attached. The driver's
+    step here is retried while the reader pins, as the loop does; the tip flushes after the
+    reader ends must not write the boundary's pages into the file.
+    """
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
+    rng = random.Random(107)
+    with StateStore.open(tmp_path) as store, _driven(store):
+        db = store.path
+        m, _big, scan = _boundary_with_a_reader(store, rng, 40_000)
+        base = _size(Path(f"{db}-wal"))
+        m = _pinned_tip_flushes(store, m, rng, 40, step=True)
+        assert _size(Path(f"{db}-wal")) - base > 2 << 20  # past the (patched) bound, pinned
+        file0 = _size(db)
+        assert sum(1 for _ in scan) > 0  # the reader ends
+        for i in range(3):
+            m = _tip(store, m, rng, f"tip-{i}".encode())
+        grew = _size(db) - file0
+        assert grew < 256 << 10, grew  # no tip flush wrote the boundary's pages
+        assert store.maintenance_pending
+        assert _autocheckpoint(store) == 0
+        assert store.maintain() is True  # the step folds it
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+
+
+def test_a_long_reader_with_the_loop_running_leaves_the_backlog_to_the_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same with ``run_maintenance`` on its own thread (S6's linked thread).
+
+    The loop retries the step while the reader pins (10 ms doubling up to ``poll``); the
+    reader then ends on the tip thread, which flushes at once. That flush must not copy the
+    backlog (the file must not grow by the boundary's pages); the loop folds it.
+    """
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
+    rng = random.Random(109)
+    store = StateStore.open(tmp_path)
+    stop = threading.Event()
+    errors: list[BaseException] = []
+
+    def body() -> None:
+        try:
+            store.run_maintenance(stop, poll=0.02)
+        except BaseException as e:  # pragma: no cover - reported below
+            errors.append(e)
+
+    t = threading.Thread(target=body)
+    t.start()
+    try:
+        m, _big, scan = _boundary_with_a_reader(store, rng, 40_000)
+        _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
+        base = _size(Path(f"{store.path}-wal"))
+        for _ in range(40):
+            m = _pinned_tip_flushes(store, m, rng, 1, step=False)
+            time.sleep(0.005)  # the loop retries meanwhile, the reader still pinning
+        assert _size(Path(f"{store.path}-wal")) - base > 2 << 20
+        file0 = _size(store.path)
+        assert sum(1 for _ in scan) > 0  # the reader ends; the loop is woken
+        m = _tip(store, m, rng, b"tip-0")  # the tip thread flushes at once
+        grew = _size(store.path) - file0
+        assert grew < 256 << 10, grew  # that flush did not copy the backlog
+        _wait_for(lambda: not store.maintenance_pending, "the loop never folded it")
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        stop.set()
+        store._maint_wake.set()
+        t.join(10)
+        store.close()
+    assert not t.is_alive() and not errors
+
+
+def test_a_large_flush_while_a_reader_pins_does_not_keep_the_bound_tripped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A single flush past ``MAINTENANCE_WAL_GROWTH`` while the reader still pins the WAL.
+
+    The boundary's reward flush can land right after the builds, before the driver has
+    run a step and while the reader that made the release partial still pins the WAL. It
+    trips the bound, but no one can fold then; the driver's next step finds the reader and
+    re-arms the bound (the automatic checkpoint off again), so the tip flushes after the
+    reader ends leave the backlog to the step.
+    """
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
+    rng = random.Random(113)
+    with StateStore.open(tmp_path) as store, _driven(store):
+        m, _big, scan = _boundary_with_a_reader(store, rng, 40_000)
+        base = _size(Path(f"{store.path}-wal"))
+        m = m.copy()
+        for _ in range(30_000):  # a reward-flush-sized write, past the (patched) bound
+            m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+        store.flush([m], label=b"rewards")
+        assert _size(Path(f"{store.path}-wal")) - base > 1 << 20
+        assert store.maintenance_pending  # the reader pins: nothing could fold
+        assert store.maintain() is False  # the driver's step: the reader still pins
+        assert _autocheckpoint(store) == 0  # re-armed: the backlog is the step's again
+        file0 = _size(store.path)
+        assert sum(1 for _ in scan) > 0  # the reader ends
+        m = _tip(store, m, rng, b"tip-0")
+        assert _size(store.path) - file0 < 256 << 10  # the tip flush copied no backlog
+        assert store.maintain() is True
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+
+
+@pytest.mark.parametrize("then", ["fresh-load", "close"])
+def test_a_queued_release_drained_after_the_file_was_replaced_or_closed(
+    tmp_path: Path, then: str
+) -> None:
+    """Review of follow-up 4: a release queued by a finaliser, drained after a swap or a close.
+
+    The queued connection was the old file's: the swap closed it (``_close_readers``), so
+    its drain must neither raise nor put it back in the pool, and a close must close it.
+    """
+    rng = random.Random(127)
+    store = StateStore.open(tmp_path)
+    holder = _unstarted_scan(store, rng)
+    held, done = threading.Event(), threading.Event()
+
+    def hold() -> None:  # another thread inside a locked operation
+        with store._lock:
+            held.set()
+            done.wait(10)
+
+    t = threading.Thread(target=hold, daemon=True)
+    t.start()
+    assert held.wait(10)
+    holder.pop()  # finalised here while ``_lock`` is held elsewhere: queued
+    assert len(store._released) == 1
+    (queued,) = store._released
+    done.set()
+    t.join(10)
+    if then == "fresh-load":
+        with store.loading(fresh=True):
+            pass
+        store.flush([], label=b"after")  # drains the stale release
+        assert not store._released and queued not in store._readers
+        assert not store._open_readers
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(7)
+        store.flush([m], label=b"next")
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+        assert not store._released
+        store.close()
+    else:
+        store.close()
+        assert not store._released
+    with pytest.raises(sqlite3.ProgrammingError):
+        queued.execute("SELECT 1")  # the queued connection is closed, not leaked
