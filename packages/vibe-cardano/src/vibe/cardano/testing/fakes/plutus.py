@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
+from vibe.cardano.core_types import PlutusConstr
 from vibe.cardano.ledger.core.plutus.cost_models import CostModel
 from vibe.cardano.ledger.core.plutus.evaluate import (
     CollectError,
@@ -42,7 +43,6 @@ from vibe.cardano.ledger.core.plutus.language import (
     PlutusV2Args,
     PlutusV3Args,
 )
-from vibe.cardano.plutus.core.data import Constr
 
 __all__ = ["FakePlutusEvaluator", "GoldenScriptVerdict", "GoldenTxVerdict"]
 
@@ -74,7 +74,7 @@ class GoldenTxVerdict:
             raise ValueError("a recorded tx has either collect errors or script verdicts")
 
 
-_UNIT = Constr(0, ())
+_UNIT = PlutusConstr(0, [])
 
 
 def _placeholder_args(lang: Language) -> PlutusArgs:

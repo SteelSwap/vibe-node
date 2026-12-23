@@ -22,11 +22,12 @@ vibe-node/                              # Monorepo root
 │   │   ├── pyproject.toml
 │   │   └── src/vibe/cardano/
 │   │       ├── __init__.py
+│   │       ├── core_types.py           # One import path for types a fork owns (Plutus Data, ...)
 │   │       ├── ledger/                 # Per-era ledger rules
 │   │       ├── network/                # Cardano miniprotocol implementations
 │   │       ├── consensus/              # Ouroboros Praos / Genesis
 │   │       ├── serialization/          # CBOR codecs, CDDL-based encoding
-│   │       └── plutus/                 # Plutus Core interpreter
+│   │       └── plutus/                 # Pre-rework Plutus bridge (evaluation moves to the uplc fork)
 │   └── vibe-tools/                     # Development infrastructure
 │       ├── pyproject.toml
 │       └── src/vibe/tools/
@@ -112,8 +113,12 @@ vibe-core = { workspace = true }
 | cardano-ledger (libs/small-steps) | vibe-core | `vibe.core.sts` (STS framework is protocol-agnostic) |
 | cardano-ledger (eras/*) | vibe-cardano | `vibe.cardano.ledger` |
 | cardano-ledger-binary | vibe-cardano | `vibe.cardano.serialization` |
-| plutus-core | vibe-cardano | `vibe.cardano.plutus` |
-| plutus-ledger-api | vibe-cardano | `vibe.cardano.plutus` |
+| plutus-core | uplc fork | `uplc` (`Data` and its codec reach vibe through `vibe.cardano.core_types`) |
+| plutus-ledger-api | uplc fork | `uplc.ledger_api` (versions and parameter names through `vibe.cardano.core_types`) |
+
+## One Owner per Type
+
+A type is defined once. When a fork vibe builds on (uplc, pycardano, cbor2) owns a type vibe also needs, `vibe.cardano.core_types` re-exports it and every vibe module imports it from there; `tests/contracts/test_core_types_facade.py` rejects any other import path and any vibe class with the same name. The long-term plan is a shared core-types package the forks inherit (Plane VNODE-599).
 
 ## What Goes in vibe-core (Protocol-Agnostic)
 

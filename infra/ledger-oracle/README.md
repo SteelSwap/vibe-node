@@ -776,6 +776,53 @@ seeds, the case count, the file's SHA-256, a coverage summary and the JSON
 form. Times are integers of picoseconds. The replay is
 `tests/conformance/consensus/test_hfc_history_replay.py`.
 
+## HotKey vectors (m7.3.10)
+
+vibe's KES hot key (`vibe.cardano.consensus.protocol.hotkey`) is checked
+against what **Haskell's own `HotKey`** does, not against a Python model of
+it. A third program, `hotkey-vectors/` (`exe:hotkey-vectors`), links
+ouroboros-consensus 5.5.0.0's `protocol` sublibrary and drives
+`Ouroboros.Consensus.Protocol.Ledger.HotKey` (through
+`instantiatePraosCredentials`, the node's own path for key files, and
+`mkHotKeyAtEvolution` / `mkEmptyHotKey`), `praosCheckCanForge` and
+`forgePraosFields` over the cardano-cli fixtures in
+`packages/vibe-cardano/tests/crypto/fixtures/cardano-cli` (the KES sign key,
+both opcerts and the cold verification key). Each step calls the library
+function and records its result, or the `error` it raised, and the key's
+`getInfo`, `kesAbsolutePeriod`, `isPoisoned` and `getOCertMaybe` after it.
+Nothing re-implements `evolveKey`; `app/Main.hs` only chooses the calls.
+
+- **Same build plan, no network.** `hotkey-vectors.project` imports
+  `cabal.project` and `cabal.project.freeze`. The script compiles the exporter
+  inside the oracle's `deps` image with `--network none`, so every package
+  must already be the one ledger-oracle links. It adds no Dockerfile stage and
+  changes no pinned image.
+- **Scenarios** (14, 111 steps): the full life of a key with
+  `maxKESEvolutions = 62` (before the start, the start, every Sum6KES tree
+  boundary at evolutions 15/16, 31/32, 47/48, the last period, the end period,
+  far past it, moving backwards); `maxKESEvolutions` 0, 2, 64 and 65 (65 hits
+  `"Could not update KES key"` past Sum6KES's 64 periods); a key made at
+  evolution 5; an empty (poisoned) key; `finalize` on a static key (a no-op:
+  the key still signs); `praosCheckCanForge` around the start period with
+  129,600 and 100 slots per KES period; `forgePraosFields` before and after
+  poisoning.
+
+```bash
+# from the repository root: the oracle's deps stage (cached), then the vectors
+docker buildx build --target deps -t vibe-node/ledger-oracle-deps:11.2.4 infra/ledger-oracle
+infra/ledger-oracle/scripts/gen-hotkey-vectors.sh           # write the vectors
+infra/ledger-oracle/scripts/gen-hotkey-vectors.sh --check   # regenerate and compare byte for byte
+```
+
+The script writes `tests/conformance/vectors/consensus/hotkey/hotkey.json`
+(the exporter's JSON with sorted keys) and `hotkey.meta.json` (the `deps`
+image ID, GHC, the freeze-file, exporter and fixture hashes, the scenario and
+step counts, the SHA-256 of the raw output and of the file). `DEPS_IMAGE`
+selects another tag of the `deps` stage. Two runs gave the same file.
+`packages/vibe-cardano/tests/consensus/test_hotkey.py` (default CI, no Docker)
+replays every step against vibe's hot key and requires the same result, error
+message and state.
+
 ## Python client
 
 `packages/vibe-tools/src/vibe/tools/oracle/ledger.py`

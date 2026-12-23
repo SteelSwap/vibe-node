@@ -1,0 +1,38 @@
+cabal-version: 3.0
+name: hotkey-vectors
+version: 0.1.0.0
+synopsis: Runs Haskell's HotKey, praosCheckCanForge and forgePraosFields on fixed inputs (cardano-node 11.2.4)
+description:
+  Drives ouroboros-consensus 5.5.0.0's Ouroboros.Consensus.Protocol.Ledger.HotKey
+  (mkHotKey via instantiatePraosCredentials, mkHotKeyAtEvolution,
+  mkEmptyHotKey, evolve, sign, getOCert, finalize), praosCheckCanForge and
+  forgePraosFields over the cardano-cli KES fixtures, and prints what each
+  call returned as one JSON document. A test oracle for vibe-node, not node
+  code. See ../README.md, "HotKey vectors".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable hotkey-vectors
+  hs-source-dirs: app
+  main-is: Main.hs
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wno-deprecations -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (hotkey-vectors.project
+  -- imports it), not here. Every package is one ledger-oracle already links.
+  build-depends:
+    aeson,
+    base,
+    base16-bytestring,
+    bytestring,
+    cardano-crypto-class,
+    cardano-crypto-praos,
+    cardano-ledger-binary,
+    cardano-ledger-core,
+    cardano-protocol,
+    cardano-slotting,
+    contra-tracer,
+    mtl,
+    ouroboros-consensus:{ouroboros-consensus, protocol},
+    text,

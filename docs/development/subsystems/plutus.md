@@ -22,14 +22,14 @@ The contract modules (m7.5.0) fix the public API every other system codes agains
 ```mermaid
 flowchart LR
     subgraph contracts["S5 contracts (m7.5.0)"]
-        D["plutus/core/data.py<br/>PlutusCore.Data"]
         L["ledger/core/plutus/language.py<br/>Cardano.Ledger.Plutus.Language"]
         C["ledger/core/plutus/cost_models.py<br/>Cardano.Ledger.Plutus.CostModels<br/>(+ ExUnits, language views)"]
         E["ledger/core/plutus/evaluate.py<br/>Cardano.Ledger.Plutus.Evaluate"]
         T["ledger/eras/conway/tx_info.py<br/>Cardano.Ledger.Conway.TxInfo"]
     end
     L --> C --> E
-    D --> L
+    U["uplc fork<br/>uplc.ast PlutusData, uplc.data_codec,<br/>uplc.ledger_api"] --> CT["core_types.py<br/>(facade)"]
+    CT --> L & T
     L --> T
     E -. "PlutusEvaluator protocol" .-> F["testing/fakes/plutus.py<br/>FakePlutusEvaluator"]
     S1["S1 serialization"] --> L & C
@@ -38,7 +38,6 @@ flowchart LR
 
 | Contract | Haskell module | Implemented now | Filled in by |
 |---|---|---|---|
-| `plutus/core/data.py` | `PlutusCore.Data` | the `Data` type (`Constr`/`Map`/`List`/`I`/`B`) with iterative equality and hashing; the CBOR codec (`encode_data`, `decode_data`, `decode_data_at`, `serialise_data`) and `memory_usage` (5.2) | done (5.2) |
 | `ledger/core/plutus/language.py` | `Cardano.Ledger.Plutus.Language` | `Language`, text forms, script tags, `guardPlutus`, the `PlutusArgs` shapes | 5.8, 5.10 |
 | `ledger/core/plutus/cost_models.py` | `Cardano.Ledger.Plutus.CostModels` (also `ExUnits` and the Alonzo language view) | value types; `emptyCostModels`, `mkCostModels` | 5.8 |
 | `ledger/core/plutus/evaluate.py` | `Cardano.Ledger.Plutus.Evaluate` | `PlutusWithContext`, `ScriptResult` and its monoid, `CollectError`, the `PlutusEvaluator` protocol | 5.10 |
@@ -48,15 +47,35 @@ flowchart LR
 
 The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). The old modules (`plutus/evaluate.py`, `plutus/cost_model.py`, `plutus/context.py`) stay until their replacements land (5.10, 5.8, 5.9a/b); 5.3 already removed the version and parameter-name tables from `plutus/cost_model.py`.
 
-### Versions and parameter names (m7.5.3)
+### One owner per type: the core-types facade (m7.5.2b)
 
-`vibe.cardano.plutus.ledger_api` ports plutus-ledger-api 1.71 module for module. Module 5.3 provides the tables that decide what a script may use; module 5.7 applies them when it deserialises a script.
+A type is never defined in two toolboxes (Elder Millenial, 2026-12-22). Until the long-term shared core-types package exists (Plane VNODE-599), `vibe.cardano.core_types` re-exports the single chosen source of every type vibe shares with a fork it builds on, and every vibe module imports those types from there. Switching a source later means editing only that file.
+
+Plutus `Data` comes from the uplc fork, as in Haskell, where `Data` lives in plutus-core:
+
+| Facade name | Haskell (plutus 1.71.0.0) | Source |
+|---|---|---|
+| `PlutusData`, `PlutusConstr`, `PlutusMap`, `PlutusList`, `PlutusInteger`, `PlutusByteString` | `data Data = Constr \| Map \| List \| I \| B` (`PlutusCore.Data`) | `uplc.ast` |
+| `data_eq`, `data_hash` | derived `Eq` / `Hashable Data` (iterative) | `uplc.data_codec` |
+| `encode_data`, `serialise_data`, `decode_data`, `decode_data_at`, `DataDecodeError`, `memory_usage` | `encodeData`, the `serialiseData` builtin, `decodeData` (whole input / in a stream), `ExMemoryUsage Data` | `uplc.data_codec` |
+| `PlutusLedgerLanguage`, `PlcVersion`, `MajorProtocolVersion`, `MaxBounds`, the availability tables and protocol-version names | `PlutusLedgerApi.Common.{Versions,ProtocolVersions}` | `uplc.ledger_api` |
+| `CostModelApplyWarn`, `param_names`, `tag_with_param_names`, ... | `PlutusCore.Evaluation.Machine.CostModelInterface`, `PlutusLedgerApi.Common.ParamName` | `uplc.ledger_api.param_name` |
+
+Ledger code compares and hashes `Data` with `data_eq`/`data_hash`. The ledger's `Language` (`Cardano.Ledger.Plutus.Language`) and plutus-ledger-api's `PlutusLedgerLanguage` stay two types, as in Haskell; they have the same constructors in the same order, so they convert by `int`.
+
+`tests/contracts/test_core_types_facade.py` fails if any vibe file imports a facade name from anywhere else, or imports `uplc.data_codec`/`uplc.ledger_api` directly; if any vibe file defines a class, function or alias with a facade name; or if the two language enums drift apart. Contracts may import the facade (it imports no vibe module), which `tests/contracts/test_api_layering.py` allows and checks.
+
+Module 5.2b deleted vibe's own copies, which had been ported into the fork: `plutus/core/data.py` (#182) and `plutus/ledger_api/{versions,param_name,protocol_versions}.py` (#181), with their unit tests (the fork's suite runs the same Haskell vectors). `CostModelApplyWarn` left `ledger/core/plutus/cost_models.py` for the same reason.
+
+### Versions and parameter names (m7.5.3, now in the uplc fork)
+
+`uplc.ledger_api` ports plutus-ledger-api 1.71 module for module (moved from vibe's `plutus/ledger_api/` by 5.2b). These tables decide what a script may use; module 5.7 applies them when it deserialises a script.
 
 | Module | Haskell | What it decides |
 |---|---|---|
-| `ledger_api/protocol_versions.py` | `PlutusLedgerApi.Common.ProtocolVersions` | names for the major protocol versions (`alonzo_pv` = 5 … `van_rossem_pv` = 11, `dijkstra_pv` = 12, `future_pv` = `maxBound`) |
-| `ledger_api/versions.py` | `PlutusLedgerApi.Common.Versions` | which ledger languages, Plutus Core versions and builtins (batches 1-7) are available at each (ledger language, protocol version); `max_bounds_by_pv` |
-| `ledger_api/param_name.py` | `PlutusLedgerApi.Common.ParamName`, `PlutusLedgerApi.V{1,2,3,4}.ParamName` | each language's cost-model parameter names in on-chain (enum) order; `tag_with_param_names` pairs the ledger's bare integer list with them |
+| `uplc.ledger_api.protocol_versions` | `PlutusLedgerApi.Common.ProtocolVersions` | names for the major protocol versions (`alonzo_pv` = 5 … `van_rossem_pv` = 11, `dijkstra_pv` = 12, `future_pv` = `maxBound`) |
+| `uplc.ledger_api.versions` | `PlutusLedgerApi.Common.Versions` | which ledger languages, Plutus Core versions and builtins (batches 1-7) are available at each (ledger language, protocol version); `max_bounds_by_pv` |
+| `uplc.ledger_api.param_name` | `PlutusLedgerApi.Common.ParamName`, `PlutusLedgerApi.V{1,2,3,4}.ParamName` | each language's cost-model parameter names in on-chain (enum) order; `tag_with_param_names` pairs the ledger's bare integer list with them |
 
 Availability depends on **both** the ledger language and the protocol version, and it is not cumulative across languages:
 
@@ -132,10 +151,10 @@ The machine-bound script, which spends the memory budget on about 140,000 CEK st
 
 ## Test Strategy
 
-- **Versions and parameter names (5.3):** `packages/vibe-cardano/tests/plutus/ledger_api/` re-reads the batches, the availability tables, `maxBoundsByPV`, the protocol-version names and the four `ParamName` enums from the vendored plutus 1.71 sources (marker `golden`), checks that plutus's own `costModelParamNames.golden.txt` is a prefix of the PlutusV3 names, and ports the assertions of plutus-ledger-api's `Spec/Versions.hs` and `Spec/CostModelParams.hs`. The halves of those Haskell tests that run `deserialiseScript` or `mkEvaluationContext` are ported by 5.7.
+- **Versions and parameter names (5.3):** in the uplc fork's suite (`tests/test_ledger_api_versions.py`, `tests/test_ledger_api_param_name.py`), which re-reads the batches, the availability tables, `maxBoundsByPV`, the protocol-version names and the four `ParamName` enums from the plutus 1.71 sources and ports the assertions of plutus-ledger-api's `Spec/Versions.hs` and `Spec/CostModelParams.hs`. The fork reads a frozen copy of those sources (`tests/plutus_sources/1.71.0.0`), so vibe's `packages/vibe-cardano/tests/plutus/test_ledger_api_haskell_pin.py` keeps them tied to vibe's own `vendor/plutus`: every file of the fork's snapshot must be byte-identical to `vendor/plutus`, and the protocol-version names, `knownPVs`, the `PlutusLedgerLanguage` constructors, `ledgerLanguageIntroducedIn` and the four `ParamName` enums are re-parsed from `vendor/plutus` and compared with the facade. A plutus bump (for example while tracking 11.3, VNODE-598) therefore fails vibe's CI until the fork's tables follow. The halves of those Haskell tests that run `deserialiseScript` or `mkEvaluationContext` are ported by 5.7.
 - **Contracts:** `packages/vibe-cardano/tests/plutus/test_contracts.py` reads `Language`'s constructors, text forms, script tags and `guardPlutus` thresholds and the Conway context-error CBOR tags from the vendored Haskell sources, so a submodule bump that changes them fails the test.
 - **Oracle:** the sidecar corpus check above. Later modules use the same client (`vibe.cardano.testing.plutus_oracle`) for differentials the corpus cannot cover: builtin semantics variants A-F, mutated flat programs and random terms.
-- **Data (5.2):** `packages/vibe-cardano/tests/plutus/core/`. `test_data_golden.py` (marker `golden`) decodes the `DataStability.hs` pairs and re-encodes the expected value to Haskell's bytes, checks every datum, redeemer and inline datum of cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` against the `Examples.hs` values and every `Data` in `golden/translations.cbor` (about 6,900) for a byte-exact round trip, and replays the recorded `uplc` 1.71.0.0 answers (`golden/data_oracle_1.71.0.0.json`) for 80 decode and 26 encode boundary cases (64/65-byte strings, bignums at ±2^64, constructor tags 6/7/127/128/1400/1401/2^64-1/2^64, tag 102 forms, non-minimal heads, other CBOR types, depth 100,000) and for `memory_usage`, read off `equalsData` CPU budgets. `test_data_oracle.py` (marker `oracle`) asks the live sidecar the same cases; `python -m vibe.cardano.testing.plutus_data_oracle --record PATH` re-records them. The decode cases embed the CBOR as a flat `data` constant, which `uplc` decodes with `deserialiseOrFail`: that path ignores bytes after the value, while the ledger's `decodeFull'` (`decode_data`) rejects them, so module 5.1's flat decoder must use `decode_data_at`.
+- **Data (5.2, through the facade since 5.2b):** the codec is the uplc fork's, and its suite runs the Haskell vectors. vibe keeps the ledger goldens as integration tests of what it imports, in `packages/vibe-cardano/tests/plutus/data/`. `test_data_golden.py` (marker `golden`) decodes the `DataStability.hs` pairs and re-encodes the expected value to Haskell's bytes, checks every datum, redeemer and inline datum of cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` against the `Examples.hs` values and every `Data` in `golden/translations.cbor` (about 6,900) for a byte-exact round trip, and replays the recorded `uplc` 1.71.0.0 answers (`golden/data_oracle_1.71.0.0.json`) for 80 decode and 26 encode boundary cases (64/65-byte strings, bignums at ±2^64, constructor tags 6/7/127/128/1400/1401/2^64-1/2^64, tag 102 forms, non-minimal heads, other CBOR types, depth 100,000) and for `memory_usage`, read off `equalsData` CPU budgets. `test_data_oracle.py` (marker `oracle`) asks the live sidecar the same cases; `python -m vibe.cardano.testing.plutus_data_oracle --record PATH` re-records them. The decode cases embed the CBOR as a flat `data` constant, which `uplc` decodes with `deserialiseOrFail`: that path ignores bytes after the value, while the ledger's `decodeFull'` (`decode_data`) rejects them, so the flat decoder must use `decode_data_at`.
 - **Consumers:** other systems' unit tests use `FakePlutusEvaluator` (`vibe.cardano.testing.fakes.plutus`), which replays recorded per-script verdicts and combines them as `evalPlutusScripts` does. A fake test is never Haskell verification.
 
 ## Phase Assignment

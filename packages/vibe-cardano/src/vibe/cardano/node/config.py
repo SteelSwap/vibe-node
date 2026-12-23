@@ -123,6 +123,9 @@ class NodeConfig:
         shelley_genesis_hash: blake2b-256 of the Shelley genesis file bytes,
             checked against ``ShelleyGenesisHash``; the initial Praos nonce
             (``genesisHashToPraosNonce``, Protocol/Shelley.hs:99-100).
+        cardano_protocol_params: the ``CardanoProtocolParams`` the node was
+            started with (``vibe.cardano.consensus.hardfork.cardano
+            .protocol_params``); ``None`` only in tests that build a config by hand.
     """
 
     network_magic: int
@@ -142,6 +145,7 @@ class NodeConfig:
     slots_per_kes_period: int = 129600
     initial_pool_stakes: dict[bytes, int] = field(default_factory=dict)
     mithril_snapshot_path: Path | None = None
+    cardano_protocol_params: Any = None
 
     @property
     def is_block_producer(self) -> bool:

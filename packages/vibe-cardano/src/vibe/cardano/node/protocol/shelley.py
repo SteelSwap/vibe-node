@@ -59,6 +59,7 @@ __all__ = [
     "genesis_hash_to_praos_nonce",
     "read_genesis_any",
     "read_leader_credentials",
+    "show_io_error",
 ]
 
 # Opaque until m7.3.0a / m7.4.0a land (see the module docstring).
@@ -171,46 +172,117 @@ class MismatchedKesKey(PraosLeaderCredentialsError):
         )
 
 
+def show_io_error(path: str, location: str, exc: OSError) -> str:
+    """GHC's ``show :: IOException`` for a failed file operation.
+
+    ``<path>: <location>: <IOErrorType> (<strerror>)``, e.g.
+    ``f.json: getFileSize:getFileStatus: does not exist (No such file or
+    directory)`` (GHC ``GHC.IO.Exception``; ``errnoToIOError`` maps the errno
+    to the error type). A directory opened for reading is GHC's own
+    ``inappropriate type (is a directory)``.
+    """
+    if isinstance(exc, IsADirectoryError):
+        return f"{path}: {location}: inappropriate type (is a directory)"
+    kind = _IO_ERROR_TYPES.get(exc.errno or 0, "failed")
+    reason = exc.strerror or str(exc)
+    return f"{path}: {location}: {kind} ({reason})"
+
+
+def _io_error_types() -> dict[int, str]:
+    import errno
+
+    return {
+        errno.ENOENT: "does not exist",
+        errno.ENOTDIR: "does not exist",
+        errno.EACCES: "permission denied",
+        errno.EPERM: "permission denied",
+        errno.EROFS: "permission denied",
+        errno.EISDIR: "inappropriate type",
+        errno.EMFILE: "resource exhausted",
+        errno.ENFILE: "resource exhausted",
+        errno.ENOMEM: "resource exhausted",
+        errno.EBUSY: "resource busy",
+        errno.EINVAL: "invalid argument",
+        errno.ELOOP: "invalid argument",
+        errno.ENAMETOOLONG: "invalid argument",
+        errno.EIO: "hardware fault",
+    }
+
+
+_IO_ERROR_TYPES = _io_error_types()
+
+
 class GenesisReadError(_Error):
-    """Haskell: ``GenesisReadError`` (Shelley.hs:315-319)."""
+    """Haskell: ``GenesisReadError`` (Shelley.hs:315-333).
+
+    ``haskell_show()`` is the derived ``Show`` (what the node prints inside
+    ``CardanoProtocolInstantiationError (…)``); ``str()`` is ``prettyError``.
+    """
+
+    def haskell_show(self) -> str:
+        raise NotImplementedError
 
 
 @dataclass(eq=False)
 class GenesisReadFileError(GenesisReadError):
-    """Shelley.hs:316."""
+    """Shelley.hs:316. ``io_error`` is the rendered ``IOException`` (:func:`show_io_error`)."""
 
     path: str
-    error: OSError
+    io_error: str
+
+    def haskell_show(self) -> str:
+        from vibe.cardano.ledger.core._aeson import show_text
+
+        return f"GenesisReadFileError {show_text(self.path)} {self.io_error}"
 
     def __str__(self) -> str:
-        return f"There was an error reading the genesis file: {self.path!r} Error: {self.error}"
+        from vibe.cardano.ledger.core._aeson import show_text
+
+        return (
+            f"There was an error reading the genesis file: {show_text(self.path)} "
+            f"Error: {self.io_error}"
+        )
 
 
 @dataclass(eq=False)
 class GenesisHashMismatch(GenesisReadError):
     """The file's blake2b-256 differs from the ``*GenesisHash`` in
-    ``config.json``: actual, then expected (Shelley.hs:317).
+    ``config.json``: actual, then expected (Shelley.hs:317, message at :326-329).
+    ``GenesisHash``'s ``Show`` is the quoted hex.
     """
 
     actual: bytes
     expected: bytes
 
+    def haskell_show(self) -> str:
+        return f'GenesisHashMismatch "{self.actual.hex()}" "{self.expected.hex()}"'
+
     def __str__(self) -> str:
         return (
-            f"Wrong genesis file: the actual hash is {self.actual.hex()}, but the expected "
-            f"genesis hash given in the node configuration file is {self.expected.hex()}"
+            f'Wrong genesis file: the actual hash is "{self.actual.hex()}", but the expected '
+            f'genesis hash given in the node configuration file is "{self.expected.hex()}"'
         )
 
 
 @dataclass(eq=False)
 class GenesisDecodeError(GenesisReadError):
-    """Shelley.hs:318."""
+    """Shelley.hs:318: aeson's ``eitherDecodeStrict'`` message (Shelley.hs:331-333)."""
 
     path: str
     message: str
 
+    def haskell_show(self) -> str:
+        from vibe.cardano.ledger.core._aeson import show_text
+
+        return f"GenesisDecodeError {show_text(self.path)} {show_text(self.message)}"
+
     def __str__(self) -> str:
-        return f"There was an error parsing the genesis file: {self.path!r} Error: {self.message}"
+        from vibe.cardano.ledger.core._aeson import show_text
+
+        return (
+            f"There was an error parsing the genesis file: {show_text(self.path)} "
+            f"Error: {show_text(self.message)}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -259,20 +331,30 @@ def read_genesis_any[G](
 ) -> tuple[G, bytes]:
     """Read a genesis file, check its hash, decode it; return it and its hash.
 
-    The hash is checked before the bytes are decoded, so a tampered file is a
+    ``getFileSize`` first (a missing file fails there), then the read, then
+    the blake2b-256 check, then the decode, so a tampered file is a
     :class:`GenesisHashMismatch` even when it no longer decodes. ``decode``
-    raising ``ValueError`` becomes :class:`GenesisDecodeError` (aeson's
-    ``eitherDecodeStrict'`` failure).
+    raising ``ValueError`` becomes :class:`GenesisDecodeError` with its text
+    (aeson's ``eitherDecodeStrict'`` failure: the typed decoders render it with
+    ``vibe.cardano.ledger.core._aeson.decode_strict``).
 
     Haskell: ``readGenesisAny`` (Shelley.hs:118-138); ``readGenesis`` is the
     Shelley instance (:102-106). The mmap branch for files of 10 MB or more
     (:125-133) is a memory strategy with the same bytes, so it is not mirrored.
     """
+    import os
+
+    try:
+        os.stat(path)
+    except OSError as exc:
+        raise GenesisReadFileError(
+            path, show_io_error(path, "getFileSize:getFileStatus", exc)
+        ) from exc
     try:
         with open(path, "rb") as f:
             content = f.read()
     except OSError as exc:
-        raise GenesisReadFileError(path, exc) from exc
+        raise GenesisReadFileError(path, show_io_error(path, "withBinaryFile", exc)) from exc
     genesis_hash = check_expected_genesis_hash(content, expected)
     try:
         genesis = decode(content)
