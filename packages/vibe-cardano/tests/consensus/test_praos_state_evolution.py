@@ -263,10 +263,10 @@ class TestChainDBPublishBoundary:
         from vibe.cardano.storage.chaindb import ChainDB
         from vibe.cardano.storage.immutable import ImmutableDB
         from vibe.cardano.storage.ledger import LedgerDB
-        from vibe.cardano.storage.volatile import VolatileDB
+        from vibe.cardano.testing.chain_blocks import open_volatile_db
 
         immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
-        volatile = VolatileDB(db_dir=None)
+        volatile = open_volatile_db()
         ledger = LedgerDB(k=SECURITY_PARAM)
         chain_db = ChainDB(
             immutable_db=immutable,
@@ -305,10 +305,12 @@ class TestChainDBPublishBoundary:
         epoch_nonce stays constant. Pre-fix this was hidden inside the
         LedgerSeq checkpoint and never published to the kernel TVar.
         """
+        from vibe.cardano.testing.chain_blocks import ZERO_HASH, add, synth_block
+
         db = self._build_chaindb(tmp_path)
         db.start_chain_sel_runner()
         try:
-            prev = GENESIS_HASH
+            prev = ZERO_HASH
             initial_state = db.praos_state_tvar.value
             assert initial_state is not None
             initial_candidate = initial_state.candidate_nonce
@@ -317,16 +319,9 @@ class TestChainDBPublishBoundary:
 
             seen_candidates: list[bytes] = [initial_candidate]
             for n in range(1, 6):
-                blk = _hash32(f"int-blk-{n}".encode())
                 vrf = _vrf(f"int-vrf-{n}".encode())
-                result = db.add_block(
-                    slot=n,
-                    block_hash=blk,
-                    predecessor_hash=prev,
-                    block_number=n,
-                    cbor_bytes=blk * 2,  # any non-empty cbor
-                    vrf_output=vrf,
-                )
+                blk = synth_block(n, n, prev, vrf_output=vrf)
+                result = add(db, blk)
                 assert result.adopted is True
                 ps = db.praos_state_tvar.value
                 assert ps is not None
@@ -338,7 +333,7 @@ class TestChainDBPublishBoundary:
                 # evolving_nonce also advances.
                 assert ps.evolving_nonce != initial_evolving
                 seen_candidates.append(ps.candidate_nonce)
-                prev = blk
+                prev = blk.hash
 
             # All 5 published candidates must be pairwise distinct
             # (i.e. nonce moved on every single block).
@@ -362,23 +357,19 @@ class TestChainDBPublishBoundary:
         silent-poisoning vector. Post-fix: the missing-VRF case raises
         ValueError, which add_block re-raises to the caller.
         """
+        from vibe.cardano.testing.chain_blocks import ZERO_HASH, add, synth_block
+
         db = self._build_chaindb(tmp_path)
         db.start_chain_sel_runner()
         try:
-            blk = _hash32(b"no-vrf-block")
+            # The header's vrf_result has no output; the caller passes none.
+            blk = synth_block(1, 1, ZERO_HASH, vrf_output=b"")
             with pytest.raises(ValueError, match="no VRF output"):
-                db.add_block(
-                    slot=1,
-                    block_hash=blk,
-                    predecessor_hash=GENESIS_HASH,
-                    block_number=1,
-                    cbor_bytes=blk * 2,
-                    vrf_output=b"",  # empty — must trigger hard failure
-                )
+                add(db, blk)
 
             # The tip must NOT have advanced to the empty-VRF block.
             tip = db.tip_tvar.value
-            assert tip is None or tip.block_hash != blk
+            assert tip is None or tip.block_hash != blk.hash
             # State TVar should still reflect the genesis state — neither
             # the candidate nor the evolving nonce moved.
             ps = db.praos_state_tvar.value

@@ -129,8 +129,12 @@ def _golden_hash(case_id: str, data: bytes) -> bytes:
 HASH_GOLDENS = [
     c
     for c in MANIFEST
-    if c.rsplit("/", 1)[1].split("_", 1)[0] in ("GenTxId", "HeaderHash", "hashtx.hex")
+    if c.split("/", 1)[0] in ("cardano", "shelley", "byron", "ledger")
+    and c.rsplit("/", 1)[1].split("_", 1)[0] in ("GenTxId", "HeaderHash", "hashtx.hex")
 ]
+"""The hash goldens of the consensus and era-ledger corpora. The Byron ledger
+``cbor/block/HeaderHash`` (m7.0.4b) is a ``goldenTestCBOR`` round-trip of a
+hash value (Chain/Block/CBOR.hs:213), not a pairing check, so it is not here."""
 
 
 def test_hash_goldens_found() -> None:

@@ -1,0 +1,364 @@
+"""The kill-cycle checker: does a killed node's database hold what it adopted?
+
+Invariant (``--mode process-kill``): **every adopted block survives a process
+kill.** vibe-node's ChainDB writes each block to the VolatileDB before chain
+selection looks at it (``put_block`` before chain selection, as Haskell's
+``chainSelSync``, ChainSel.hs:450-457), so a block the node traced as adopted
+(``TraceAddBlockEvent`` ``AddedToCurrentChain`` / ``SwitchedToAFork``,
+``VIBE_TRACE_ADD_BLOCK=1``) has been handed to the kernel. Data written before
+chain selection stays in the page cache when the process is killed, so after
+the kill every such block must be in ``volatile/`` or ``immutable/``, and the
+database must open without error. This is NOT the power-loss invariant: a
+process kill never loses the page cache, a power loss does.
+
+What it checks, on a copy (it never writes to its input):
+
+1. The database directory is copied to a temporary directory, and the copy is
+   opened with the node's own storage code: the ImmutableDB, the
+   Haskell-format VolatileDB with the node's arguments
+   (``node/run.py`` ``_open_volatile_db``: Haskell's ``defaultArgs``, a torn
+   last block truncated and traced), the ChainDB, and the node's initial
+   chain selection (``_restore_selected_chain``). Any exception there fails.
+2. The adoption trace is replayed (``vibe.tools.devnet.killcycle.replay``)
+   into every block ever adopted, the selected chain at the kill, and the
+   blocks known to have left the selected chain. Where a run's first event
+   follows a block the trace never carried (a kill after that block's
+   ``put_block`` and before its trace line), the block's parent is read from
+   the copy's VolatileDB (``BlockInfo.biPrevHash``: the header's own
+   predecessor hash, bound to the block's hash), so the replay can join the
+   runs. An empty trace fails: nothing would have been checked.
+3. Every adopted block must be in the VolatileDB (``get_block_info`` and the
+   raw block) or the ImmutableDB (``get_block``). The one allowed absence is a
+   block the replay saw *leave* the selected chain (cut off by a later event
+   that follows an older block: a fork switch, traced or joined through the
+   parent links) whose slot is below the ImmutableDB tip's slot: the
+   VolatileDB garbage-collects those files (``garbageCollect``, as Haskell;
+   ChainDB invariant 4). A block of the selected chain at the kill, or one the
+   replay cannot show left it (two runs it cannot join), is never allowed to
+   be absent.
+4. ``praos_state.cache.json``, when present, must load (it is renamed into
+   place, so a kill never leaves it torn).
+
+The restored tip and how far it is behind the tip the trace ends on are
+reported, not judged: the resync and the final comparison with the Haskell
+nodes judge the chain the node selects.
+
+Extension point, ``--mode power-loss`` (m7.0.14, not implemented): the
+invariant there is that the database is not corrupted, recovers without
+intervention, and the ImmutableDB tip never regresses below what was fsynced
+before the power cut. That needs a record of the fsynced ImmutableDB tip
+(the harness would cut power to a VM, or drop the page cache of a loop
+device, rather than kill a process), and :func:`check_power_loss` is where
+the check goes. Until then the mode exits 2 and says so.
+
+The Haskell ``db-analyser`` cannot validate this database yet: the node's
+ImmutableDB is the legacy ``immutable/chunks``, ``primary``, ``secondary``
+layout, not Haskell's ``NNNNN.chunk`` files (docs/specs/gaps/storage.md), so
+the optional Haskell cross-check waits for the ImmutableDB cutover.
+
+Usage (inside the vibe-node image, the stopped node's volume mounted
+read-only; ``infra/devnet/scripts/killcycle.sh`` does this)::
+
+    python -m vibe.tools.devnet.killcheck --mode process-kill --db /vol/db \\
+        --events /in/adoptions.log --shelley-genesis /env/shelley-genesis.json
+
+It prints one JSON object (``verdict`` ``pass`` or ``fail``, and the details)
+and exits 0 on pass, 1 on fail, 2 on a usage error or an unimplemented mode.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import shutil
+import stat
+import sys
+import tempfile
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from vibe.tools.devnet.killcycle import (
+    GENESIS_PREV,
+    INVARIANT,
+    Adoptions,
+    Point,
+    read_events,
+    replay,
+)
+
+__all__ = [
+    "MODES",
+    "StorageParams",
+    "check_power_loss",
+    "check_process_kill",
+    "main",
+]
+
+MODES = ("process-kill", "power-loss")
+
+#: At most this many missing blocks are listed in the details.
+MAX_LISTED = 20
+
+
+@dataclass(frozen=True)
+class StorageParams:
+    """The genesis values the node opens its storage with (``node/__main__.py``):
+    ``epochLength`` (the ImmutableDB chunk size), ``slotsPerKESPeriod`` (the
+    VolatileDB integrity check) and ``securityParam`` (``k``).
+    """
+
+    epoch_length: int
+    slots_per_kes_period: int
+    security_param: int
+
+    @classmethod
+    def from_shelley_genesis(cls, path: Path) -> StorageParams:
+        sg = json.loads(path.read_text())
+        return cls(int(sg["epochLength"]), int(sg["slotsPerKESPeriod"]), int(sg["securityParam"]))
+
+
+def _open_volatile(volatile_dir: Path, slots_per_kes_period: int, events: list) -> Any:
+    """The node's VolatileDB open (``node/run.py`` ``_open_volatile_db``: the
+    same arguments), with a tracer that keeps the trace events.
+    """
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
+    from vibe.cardano.storage.volatile_db.cardano_codec import (
+        CardanoVolatileCodec,
+        cardano_check_integrity,
+    )
+    from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
+
+    return open_db(
+        VolatileDbArgs(
+            check_integrity=cardano_check_integrity(slots_per_kes_period),
+            codec=CardanoVolatileCodec(),
+            has_fs=io_has_fs(MountPoint(str(volatile_dir))),
+            tracer=events.append,
+        )
+    )
+
+
+def _point(slot: int, block_hash: bytes, block_no: int) -> dict:
+    return Point(slot, block_hash.hex(), block_no).to_json()
+
+
+def _parent_of(info_of: Any) -> Any:
+    """``replay``'s ``parent_of`` over the VolatileDB's ``get_block_info``:
+    (predecessor hex, point) of a stored block the trace does not carry.
+    """
+    from vibe.cardano.network.block import BlockHash
+
+    def parent_of(h_hex: str) -> tuple | None:
+        try:
+            info = info_of(bytes.fromhex(h_hex))
+        except ValueError:
+            return None
+        if info is None:
+            return None
+        prev = info.prev_hash
+        prev_hex = prev.hash.hex() if isinstance(prev, BlockHash) else GENESIS_PREV
+        return prev_hex, Point(info.slot_no, h_hex, info.block_no)
+
+    return parent_of
+
+
+async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Adoptions, dict]:
+    """Open the copy ``db`` as the node does, replay the trace and look up
+    every adopted block.
+    """
+    from vibe.cardano.node.run import _restore_selected_chain
+    from vibe.cardano.storage.chaindb import ChainDB
+    from vibe.cardano.storage.immutable import ImmutableDB
+    from vibe.cardano.storage.immutable_db.api import BlockComponent
+    from vibe.cardano.storage.ledger import LedgerDB
+    from vibe.cardano.storage.volatile_db.types import InvalidFileNames, Truncate
+
+    vol_events: list = []
+    immutable_db = ImmutableDB(base_dir=db / "immutable", epoch_size=params.epoch_length)
+    volatile_db = _open_volatile(db / "volatile", params.slots_per_kes_period, vol_events)
+    chain_db = ChainDB(
+        immutable_db, volatile_db, LedgerDB(k=params.security_param), k=params.security_param
+    )
+    try:
+        imm_tip_slot = immutable_db.get_tip_slot()
+        imm_tip_hash = immutable_db.get_tip_hash()
+        info_of = volatile_db.get_block_info()
+        adoptions = replay(events, parent_of=_parent_of(info_of))
+        selected = adoptions.selected_hashes()
+        counts = {"volatile": 0, "immutable": 0, "collected_fork_blocks": 0, "missing": 0}
+        missing: list = []
+        for h_hex, p in sorted(adoptions.adopted.items(), key=lambda kv: kv[1].slot):
+            h = bytes.fromhex(h_hex)
+            info = info_of(h)
+            if info is not None and (
+                volatile_db.get_block_component(BlockComponent.GET_RAW_BLOCK, h) is not None
+            ):
+                counts["volatile"] += 1
+                if info.slot_no != p.slot or info.block_no != p.block_no:
+                    missing.append({**p.to_json(), "why": "stored with another slot/number"})
+                    counts["missing"] += 1
+                continue
+            if await immutable_db.get_block(h) is not None:
+                counts["immutable"] += 1
+                continue
+            dropped = h_hex in adoptions.dropped
+            if dropped and imm_tip_slot is not None and p.slot < imm_tip_slot:
+                counts["collected_fork_blocks"] += 1
+                continue
+            counts["missing"] += 1
+            if h_hex in selected:
+                why = "on the selected chain at the kill"
+            elif dropped:
+                why = "left the selected chain, at or above the ImmutableDB tip slot"
+            else:
+                why = "adopted in an earlier run; the trace never shows it leaving the selected chain"
+            missing.append({**p.to_json(), "why": why})
+        restored = await _restore_selected_chain(chain_db, immutable_db)
+        tip = await chain_db.get_tip()  # (slot, hash, block number)
+    finally:
+        chain_db.close()  # closes the VolatileDB
+        immutable_db.close()
+
+    restored_tip = _point(tip[0], tip[1], tip[2]) if tip is not None else None
+    trace_tip = adoptions.tip
+    return adoptions, {
+        "counts": counts,
+        "missing": missing[:MAX_LISTED],
+        "immutable_tip": {"slot": imm_tip_slot, "hash": imm_tip_hash.hex()}
+        if imm_tip_hash is not None
+        else None,
+        "restored_blocks": restored,
+        "restored_tip": restored_tip,
+        "restored_behind_trace_tip_by": (
+            trace_tip.block_no - restored_tip["block_no"]
+            if trace_tip is not None and restored_tip is not None
+            else None
+        ),
+        "volatile_truncations": [
+            {"path": str(e.path), "offset": e.offset, "error": str(e.error)}
+            for e in vol_events
+            if isinstance(e, Truncate)
+        ],
+        "volatile_invalid_file_names": sum(
+            len(e.paths) for e in vol_events if isinstance(e, InvalidFileNames)
+        ),
+    }
+
+
+def _check_praos_cache(db: Path) -> tuple[str, str | None]:
+    from vibe.cardano.consensus.praos_state import PraosState
+
+    path = db / PraosState.PERSIST_FILENAME
+    if not path.exists():
+        return "absent", None
+    try:
+        state = PraosState.load(path)
+    except Exception as exc:  # noqa: BLE001 - any failure to load is the finding
+        return "unreadable", f"{type(exc).__name__}: {exc}"
+    return ("loaded" if state is not None else "older version"), None
+
+
+def check_process_kill(db: Path, events_file: Path, params: StorageParams) -> dict:
+    """The ``process-kill`` verdict for the database directory ``db`` (the one
+    holding ``immutable/`` and ``volatile/``), after the adoption trace in
+    ``events_file``. ``db`` is only read: the checks run on a copy.
+    """
+    events = read_events(events_file)
+    adoptions = replay(events)  # without the copy's parent links; replaced below
+    result: dict = {"mode": "process-kill", "invariant": INVARIANT}
+    problems: list = []
+    if not db.is_dir():
+        problems.append(f"no database directory at {db}")
+    else:
+        with tempfile.TemporaryDirectory(prefix="killcheck-") as tmp:
+            copy = Path(tmp) / "db"
+            shutil.copytree(db, copy, symlinks=True)
+            # The copy keeps the input's modes (a read-only input gives a
+            # read-only copy); the node opens its files for writing.
+            for p in (copy, *copy.rglob("*")):
+                if not p.is_symlink():
+                    p.chmod(p.stat().st_mode | stat.S_IWUSR)
+            try:
+                adoptions, found = asyncio.run(_check_copy(copy, params, events))
+                result.update(found)
+            except Exception as exc:  # noqa: BLE001 - the copy must open
+                problems.append(f"the copy does not open: {type(exc).__name__}: {exc}")
+            praos, why = _check_praos_cache(copy)
+            result["praos_cache"] = praos
+            if praos == "unreadable":
+                problems.append(f"praos_state.cache.json does not load: {why}")
+        missing = result.get("counts", {}).get("missing", 0)
+        if missing:
+            problems.append(f"{missing} adopted blocks are in neither volatile/ nor immutable/")
+    if not adoptions.adopted:
+        problems.append(
+            "the adoption trace holds no adopted block: nothing was checked "
+            "(is VIBE_TRACE_ADD_BLOCK=1 set on the service, and its log readable?)"
+        )
+    result["trace"] = {
+        "events": adoptions.events,
+        "fork_switches": adoptions.fork_switches,
+        "resets": adoptions.resets,
+        "unlinked": adoptions.unlinked,
+        "adopted": len(adoptions.adopted),
+        "dropped": len(adoptions.dropped),
+        "selected": len(adoptions.selected),
+        "tip": adoptions.tip.to_json() if adoptions.tip is not None else None,
+    }
+    result["problems"] = problems
+    result["verdict"] = "fail" if problems else "pass"
+    return result
+
+
+def check_power_loss(db: Path, events_file: Path, params: StorageParams) -> dict:
+    """Extension point for m7.0.14 (``--mode power-loss``); not implemented.
+
+    The invariant to check there: after a power cut at any time the database
+    is not corrupted, the node recovers without intervention, and the
+    ImmutableDB tip never regresses below the last tip that was fsynced
+    before the cut. It needs a record of that fsynced tip, which a process
+    kill cannot produce.
+    """
+    raise NotImplementedError("--mode power-loss is m7.0.14's; only process-kill exists")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="killcheck", description=__doc__.splitlines()[0])
+    ap.add_argument("--mode", choices=MODES, default="process-kill")
+    ap.add_argument("--db", required=True, type=Path, help="the node's database directory")
+    ap.add_argument("--events", required=True, type=Path, help="the adoption trace (log lines)")
+    ap.add_argument("--shelley-genesis", type=Path, help="epochLength, slotsPerKESPeriod, k")
+    ap.add_argument("--epoch-length", type=int)
+    ap.add_argument("--slots-per-kes-period", type=int)
+    ap.add_argument("--security-param", type=int)
+    a = ap.parse_args(argv)
+
+    if a.shelley_genesis is not None:
+        params = StorageParams.from_shelley_genesis(a.shelley_genesis)
+    elif None not in (a.epoch_length, a.slots_per_kes_period, a.security_param):
+        params = StorageParams(a.epoch_length, a.slots_per_kes_period, a.security_param)
+    else:
+        ap.error(
+            "give --shelley-genesis, or all of --epoch-length, --slots-per-kes-period, --security-param"
+        )
+
+    if a.mode == "power-loss":
+        try:
+            check_power_loss(a.db, a.events, params)
+        except NotImplementedError as exc:
+            print(json.dumps({"verdict": "error", "mode": a.mode, "error": str(exc)}))
+            return 2
+    result = check_process_kill(a.db, a.events, params)
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result["verdict"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    import logging
+
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+    sys.exit(main())

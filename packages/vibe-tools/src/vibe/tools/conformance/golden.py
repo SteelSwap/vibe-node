@@ -20,7 +20,9 @@ Haskell counterparts (paths under ``vendor/``):
   (``libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Core/JSON.hs:70-87``)
   check ``pparams.json`` (decode only) and ``pparams-update.json``
   (``encodePretty`` text); ``GoldenTranslation`` checks ``translations.cbor``
-  (``eras/{alonzo,babbage,conway}/impl/test/Test/Cardano/Ledger/*/GoldenTranslation.hs``);
+  (``eras/{alonzo,babbage,conway}/impl/test/Test/Cardano/Ledger/*/GoldenTranslation.hs``:
+  recompute each instance's TxInfo, :data:`CHECK_GAPS`; Dijkstra's
+  ``translations.cbor`` is read by no test, :data:`UNREAD`);
   Dijkstra's ``GoldenSpec`` checks ``hashtx.hex`` = ``hashTx exampleDijkstraTx``
   (``eras/dijkstra/impl/test/Test/Cardano/Ledger/Dijkstra/GoldenSpec.hs``,
   ``goldenForHashHex``, Binary/Golden.hs:161-176); and the ledger-binary
@@ -30,6 +32,35 @@ Haskell counterparts (paths under ``vendor/``):
   reads ``cardano-crypto-praos/test_vectors/vrf_ver{03,13}_*`` and
   ``Test.Crypto.EllipticCurve`` (``cardano-crypto-class/testlib/Test/Crypto/EllipticCurve.hs:181-396``)
   reads ``bls12-381-test-vectors/test_vectors/*``.
+
+* m7.0.4b adds the golden directories outside those drivers' roots, each
+  with the Haskell test that consumes it (``CORPORA``; per-file check modes in
+  :func:`check_mode`, re-derived from the Haskell sources by
+  ``tests/conformance/golden/test_check_modes.py``):
+
+  - ``eras/byron/ledger/impl/golden`` and ``eras/byron/crypto/golden``:
+    ``goldenTestCBOR``/``goldenTestCBORExplicit`` (hex dump of ``serialize
+    byronProtVer``, round-trip; cardano-ledger-binary
+    ``testlib/Test/Cardano/Ledger/Binary/Vintage/Helpers/GoldenRoundTrip.hs:111-155``),
+    ``deprecatedGoldenDecode`` (decode only, :177-182) and the
+    ``goldenTestJSONDec``/``goldenTestCanonicalJSONDec`` JSON decodes, called
+    from ``eras/byron/{ledger/impl,crypto}/testlib/Test/Cardano/{Chain,Crypto}/*``.
+    Fifteen of these files are read by no test at the pin (:data:`UNREAD`;
+    their tests are skipped, never counted as passing).
+  - ``eras/alonzo/test-suite/golden``: ``Test.Cardano.Ledger.Alonzo.Golden``
+    (``eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs:181-268``):
+    ``block.cbor`` by ``cborAnnGoldenSpec`` at ``eraProtVerLow`` (5), the JSON
+    files by ``aesonGoldenSpec``/``itGoldenToJSON``, the mainnet Alonzo genesis
+    decoded, and the hex block of node issue 4228 decoded at ``eraProtVerHigh``
+    (6) for its first transaction's minimum fee.
+  - ``libs/cardano-ledger-api/golden``: ``Test.Cardano.Ledger.Api.State.QuerySpec``
+    (``libs/cardano-ledger-api/test/Test/Cardano/Ledger/Api/State/QuerySpec.hs:92-151``):
+    per era and query, ``cborGoldenSpec`` at ``eraProtVerHigh`` and ``itGoldenToJSON``.
+  - ``eras/shelley/test-suite/test/Golden/ShelleyGenesis``: ``goldenTestJSON``
+    (``Test/Cardano/Ledger/Shelley/Serialisation/Golden/Genesis.hs:51-64``),
+    which decodes the file and compares it with ``exampleShelleyGenesis``.
+  - cardano-base ``cardano-binary/test/golden``: read by no test at the pin
+    (:data:`UNREAD`).
 
 The harness reads the files where the submodules put them; nothing is copied.
 A committed manifest (``tests/conformance/golden/corpus.sha256``: one
@@ -41,9 +72,13 @@ registry are updated (``python -m vibe.tools.conformance.golden --write``).
 
 Per codec case the check is Haskell's ``encode example == golden`` turned
 around: vibe decodes the golden, re-encodes the value, and the bytes must be
-the golden's. Where the corpus has a hash golden (Shelley-based ``GenTxId_*``,
-the Byron ``HeaderHash``, ``hashtx.hex``; :func:`hash_source`), the hash vibe
-takes from the **original** bytes of the paired value must equal it. The
+the golden's. Where the Haskell helper also compares the decoded value with
+the Haskell example (``cborGoldenSpec``, ``cborAnnGoldenSpec``,
+``aesonGoldenSpec``, the Byron ``goldenTestCBOR``), vibe cannot: it has no
+example, a gap (:data:`VALUE_GAP_KINDS`). Where the corpus has a hash golden
+(Shelley-based ``GenTxId_*``, the Byron ``HeaderHash``, ``hashtx.hex``;
+:func:`hash_source`), the hash vibe takes from the **original** bytes of the
+paired value must equal it. The
 Shelley-based ``HeaderHash_*`` are not such a pair: they are ``mkDummyHash 0``
 (ouroboros-consensus-cardano
 ``src/unstable-shelley-testlib/Test/Consensus/Shelley/Examples.hs:119,277``
@@ -78,21 +113,36 @@ from vibe.tools.oracle.types import Era, GoldenCase, codec_for
 __all__ = [
     "CODEC_TEST",
     "CORPORA",
+    "BYRON_DECODE_ONLY",
+    "CHECK_MODES",
     "CRYPTO_TESTS",
+    "BYTES_ONLY_CASES",
+    "CHECK_GAPS",
+    "DECODE_GAPS",
     "DECODE_ONLY_KINDS",
+    "ERA_PROT_VER_HIGH",
+    "UNREAD",
     "MANIFEST",
+    "ROUND_TRIP_VALUE_GAP",
+    "VALUE_GAP_KINDS",
     "CaseInfo",
     "GoldenCheckError",
+    "MissingCodecError",
+    "UnreadGoldenError",
     "check_codec_case",
+    "check_gap",
+    "check_mode",
     "describe",
     "golden_case",
     "hash_source",
+    "hexdump_bytes",
     "iter_golden",
     "kind_table",
     "load_manifest",
     "render_kind_table",
     "scan",
     "test_node_id",
+    "unread_reason",
     "write_manifest",
 ]
 
@@ -132,6 +182,13 @@ CORPORA: tuple[Corpus, ...] = (
     Corpus(
         "bls", "vendor/cardano-base/cardano-crypto-class/bls12-381-test-vectors/test_vectors", "*"
     ),
+    # m7.0.4b: the vendored golden directories outside the roots above.
+    Corpus("byron-ledger", "vendor/cardano-ledger/eras/byron/ledger/impl/golden", "**/*"),
+    Corpus("byron-crypto", "vendor/cardano-ledger/eras/byron/crypto/golden", "**/*"),
+    Corpus("alonzo-suite", "vendor/cardano-ledger/eras/alonzo/test-suite/golden", "*"),
+    Corpus("ledger-api", "vendor/cardano-ledger/libs/cardano-ledger-api/golden", "**/*"),
+    Corpus("shelley-suite", "vendor/cardano-ledger/eras/shelley/test-suite/test/Golden", "*"),
+    Corpus("cardano-binary", "vendor/cardano-base/cardano-binary/test/golden", "*"),
 )
 """The golden roots of the 11.2.4 pins (``vendor/pins.toml``)."""
 
@@ -145,6 +202,12 @@ _ERAS: dict[str, Era] = {
     "Conway": "conway",
     "Dijkstra": "dijkstra",
 }
+
+ERA_PROT_VER_HIGH: dict[str, int] = {"alonzo": 6, "conway": 11, "dijkstra": 12}
+"""``eraProtVerHigh`` (cardano-ledger-core
+``internal/Cardano/Ledger/Internal/Definition/Era.hs``: Alonzo 6, Conway
+:129-133, Dijkstra :137-141), the version ``cborGoldenSpec`` encodes the
+ledger-api query goldens at and the Alonzo min-fee block is decoded at."""
 
 ERA_PROT_VER_LOW: dict[str, int] = {
     "shelley": 2,
@@ -169,12 +232,257 @@ _LEDGER_FILES = {
 
 DECODE_ONLY_KINDS: Mapping[str, str] = {
     "ledger/pparams-json": "goldenJsonPParamsSpec only decodes the hand-written file (JSON.hs:70-76)",
+    "byron-ledger/json-genesis": "goldenTestCanonicalJSONDec decodes GenesisData0 and compares "
+    "it with exampleGenesisData0 (Chain/Genesis/Json.hs:66-72)",
+    "byron-crypto/json": "goldenTestJSONDec decodes a legacy ProtocolMagic (Crypto/Json.hs:22-33)",
+    "alonzo-suite/genesis-json": "eitherDecodeFileStrict of the mainnet Alonzo genesis must "
+    "equal expectedGenesis (Alonzo/Golden.hs:222-228)",
+    "alonzo-suite/min-fee-block": "decodeFullAnnotator at eraProtVerHigh, then alonzoMinFeeTx "
+    "of the first tx must be 1006053 lovelace (Alonzo/Golden.hs:230-268)",
+    "shelley-suite/genesis-json": "goldenTestJSON decodes the file and compares it with "
+    "exampleShelleyGenesis (Shelley/Serialisation/Golden/Genesis.hs:51-64)",
 }
 """Kinds whose Haskell golden check is a decode, not ``encode example == golden``."""
 
+DECODE_GAPS: Mapping[str, str] = {
+    "byron-ledger/json-genesis": "conformance-the-byron-legacy-genesis-golden-is-decoded-but-"
+    "not-compared-with-the-haskell-example",
+    "byron-crypto/json": "conformance-the-byron-legacy-protocolmagic-goldens-are-decoded-but-"
+    "not-compared-with-the-haskell-examples",
+    "alonzo-suite/genesis-json": "conformance-the-mainnet-alonzo-genesis-golden-is-decoded-but-"
+    "not-compared-with-expectedgenesis",
+    "alonzo-suite/min-fee-block": "conformance-the-alonzo-node-issue-4228-block-is-decoded-but-"
+    "its-minimum-fee-is-not-checked",
+    "shelley-suite/genesis-json": "conformance-the-shelley-genesis-golden-is-decoded-but-not-"
+    "compared-with-exampleshelleygenesis",
+}
+"""Decode-only kinds whose Haskell test does more than decode: it compares the
+decoded value with an example (or, for the min-fee block, computes the fee
+from it), while vibe's ``decode`` check stops at the decode. Each is a gap in
+``docs/specs/gap-analysis.md`` (value: the heading's anchor), to deepen later
+(Elder's decision, 2026-12-23). The other decode-only checks match Haskell's:
+``ledger/pparams-json`` (``goldenJsonPParamsSpec`` decodes and forces the
+value, ``expectRightDeepExpr_``, JSON.hs:70-76) and :data:`BYRON_DECODE_ONLY`
+(``deprecatedGoldenDecode`` decodes with a ``drop*`` decoder and compares with
+``Right ()``, Vintage/Helpers/GoldenRoundTrip.hs:177-182).
+``tests/conformance/golden/test_check_modes.py`` re-derives this split from
+the Haskell sources."""
+
+ROUND_TRIP_VALUE_GAP = (
+    "conformance-round-trip-goldens-are-re-encoded-but-the-decoded-value-is-not-compared-"
+    "with-the-haskell-example"
+)
+"""The anchor of the round-trip decoded-value gap in ``docs/specs/gap-analysis.md``."""
+
+VALUE_GAP_KINDS: Mapping[str, str] = {
+    **{
+        f"byron-ledger/{k}": "goldenTestCBOR (cardano-base GoldenRoundTrip.hs:139-153)"
+        for k in ("common", "delegation", "slotting", "update", "utxo")
+    },
+    "byron-ledger/block": "goldenTestCBOR, goldenTestCBORExplicit "
+    "(Vintage/Helpers/GoldenRoundTrip.hs:111-155)",
+    "byron-ledger/mempoolpayload": "goldenTestCBOR, filledInGoldenTestCBOR "
+    "(Vintage/Helpers/GoldenRoundTrip.hs:111-155, Chain/MempoolPayload/CBOR.hs:66-84)",
+    "byron-crypto/cbor": "goldenTestCBOR (Vintage/Helpers/GoldenRoundTrip.hs:141-155)",
+    "alonzo-suite/block": "cborAnnGoldenSpec (Binary/Golden.hs:204-225, RoundTrip.hs:254-264)",
+    "alonzo-suite/json": "aesonGoldenSpec for ValidityInterval.json and IsValid.json "
+    "(cardano-ledger-core Ledger/Common.hs:224-257)",
+    "ledger/tx": "cborAnnGoldenSpec (Binary/Golden.hs:204-225, RoundTrip.hs:254-264)",
+    "ledger-api/cbor": "cborGoldenSpec (Binary/Golden.hs:179-200, RoundTrip.hs:214-246)",
+    **{
+        f"ledger-binary/Leios{k}": "cborGoldenSpec (Binary/Golden.hs:179-200, RoundTrip.hs:214-246)"
+        for k in ("Cert", "Committee", "Seat")
+    },
+}
+"""Round-trip kinds whose Haskell helper also asserts that the decoded value
+equals the Haskell example (value: the helper). vibe's ``round-trip`` check
+decodes the golden and re-encodes it, but has no Haskell example to compare
+the decoded value with: :data:`ROUND_TRIP_VALUE_GAP`, to deepen later (Elder's
+decision, 2026-12-23). Only the round-trip cases of these kinds are affected
+(the Byron ``deprecatedGoldenDecode`` files are ``decode``), and in
+``alonzo-suite/json`` only the two ``aesonGoldenSpec`` files
+(:data:`BYTES_ONLY_CASES`). The other round-trip kinds match Haskell: the
+consensus ``goldenTestCBOR`` (Golden.hs:93-192) and ``itGoldenToJSON``
+(Ledger/Common.hs:172-221) compare bytes only, and ``goldenJsonPParamsUpdateSpec``
+(Core/JSON.hs:78-87) compares text only. (The consensus helper also validates
+the ``cardano`` N2N ``Block``, ``Header``, ``GenTx`` and ``GenTxId`` goldens
+against their CDDL, ``cddlTestCase``; the CDDL lane, ``tests/conformance/cddl``,
+does that, so it is no gap here.) ``test_check_modes.py`` re-derives
+the affected set from the Haskell sources."""
+
+BYTES_ONLY_CASES: frozenset[str] = frozenset(
+    {"alonzo-suite/FailureDescription.json", "alonzo-suite/TagMismatchDescription.json"}
+)
+"""Cases of a :data:`VALUE_GAP_KINDS` kind whose helper compares bytes only
+(``itGoldenToJSON``, Alonzo/Golden.hs:215-220)."""
+
+CHECK_GAPS: Mapping[str, str] = {
+    **DECODE_GAPS,
+    "ledger/translations": "conformance-the-ledger-translations-goldens-are-round-tripped-but-"
+    "the-txinfo-is-not-recomputed",
+    **dict.fromkeys(VALUE_GAP_KINDS, ROUND_TRIP_VALUE_GAP),
+}
+"""Every kind whose Haskell test checks more than vibe's check (value: the
+gap's anchor in ``docs/specs/gap-analysis.md``): :data:`DECODE_GAPS`, the read
+``translations.cbor`` goldens (Alonzo, Babbage, Conway) and
+:data:`VALUE_GAP_KINDS`. The translations' Haskell test
+(``assertTranslationResultsMatchGolden``,
+``eras/alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/Translation/Golden.hs:46-81``)
+decodes each ``TranslationInstance``, recomputes its TxInfo with
+``mkPlutusTxInfo`` and compares it with the stored one; vibe's ``round-trip``
+check re-encodes the bytes and never computes a TxInfo. To deepen later, as
+the decode-only gaps (m7.0.4b review). Per case, see :func:`check_gap`."""
+
+
+def check_gap(case_id: str) -> str | None:
+    """The anchor of the gap ``case_id``'s check falls short of Haskell by, or ``None``.
+
+    A kind in :data:`CHECK_GAPS` names its gap, except for an unread case (no
+    Haskell check), and, for :data:`VALUE_GAP_KINDS`, a case whose check is
+    not a round-trip or that is in :data:`BYTES_ONLY_CASES`.
+    """
+    if case_id in UNREAD:
+        return None
+    kind = describe(case_id).kind
+    if kind in VALUE_GAP_KINDS:
+        rt = check_mode(case_id) in ("round-trip", "round-trip+hash")
+        return ROUND_TRIP_VALUE_GAP if rt and case_id not in BYTES_ONLY_CASES else None
+    return CHECK_GAPS.get(kind)
+
+
+BYRON_DECODE_ONLY: frozenset[str] = frozenset(
+    {
+        *(
+            f"byron-crypto/{n}"
+            for n in ("VssPublicKey", "DecShare", "EncShare", "Secret", "SecretProof")
+        ),
+        *(
+            f"byron-ledger/cbor/block/{n}"
+            for n in (
+                "BoundaryBlockHeader",
+                "BoundaryBody",
+                "BoundaryConsensusData",
+                "BoundaryProof",
+            )
+        ),
+        *(
+            f"byron-ledger/cbor/ssc/{n}"
+            for n in (
+                "Commitment",
+                "CommitmentsMap",
+                "InnerSharesMap",
+                "Opening",
+                "OpeningsMap",
+                "SignedCommitment",
+                "SharesMap",
+                "SscPayload_CommitmentsPayload",
+                "SscPayload_OpeningsPayload",
+                "SscPayload_SharesPayload",
+                "SscPayload_CertificatesPayload",
+                "SscProof_CommitmentsProof",
+                "SscProof_OpeningsProof",
+                "SscProof_SharesProof",
+                "SscProof_CertificatesProof",
+                "VssCertificate",
+                "VssCertificatesHash",
+                "VssCertificatesMap",
+            )
+        ),
+    }
+)
+"""Byron CBOR goldens Haskell only decodes: ``deprecatedGoldenDecode``
+(Vintage/Helpers/GoldenRoundTrip.hs:177-182) with a ``drop*`` decoder, for the
+SSC payloads, the boundary (EBB) parts and the VSS crypto types."""
+
+_BYRON_LEDGER_UNREAD = (
+    "block/ExtraBodyData",
+    "block/StaticConfig_GCSpec",
+    "common/Address",
+    "update/AttackTarget_NetworkAddressTarget",
+    "update/AttackTarget_PubKeyAddressTarget",
+    "update/BlockHeader_Boundary",
+    "update/CommitmentSignature",
+    "update/HashTx",
+    "update/SharesDistribution",
+    "update/StaticConfig_GCSpec",
+    "update/StaticConfig_GCSrc",
+    "utxo/TxOutList1",
+)
+
+UNREAD: Mapping[str, str] = {
+    **{
+        f"byron-ledger/cbor/{n}": (
+            f"no Haskell test reads golden/cbor/{n} at the 11.2.4 pin: it is listed in "
+            "cardano-ledger-byron.cabal data-files only, and no test source in "
+            "cardano-ledger names it"
+        )
+        for n in _BYRON_LEDGER_UNREAD
+    },
+    **{
+        f"byron-crypto/json/ProtocolMagic{i}_Legacy_HasNetworkMagic": (
+            f"no Haskell test reads golden/json/ProtocolMagic{i}_Legacy_HasNetworkMagic at "
+            "the 11.2.4 pin: it is listed in cardano-crypto-wrapper.cabal data-files only; "
+            "its goldenTestJSONDec reader was removed by cardano-ledger d1674af7de (2019, "
+            "'Revamp ProtocolMagic/Id in Genesis datatypes') and Test/Cardano/Crypto/Json.hs "
+            "reads only the two _NMMustBe* files"
+        )
+        for i in range(3)
+    },
+    "ledger/dijkstra/impl/golden/translations.cbor": (
+        "no Haskell test reads eras/dijkstra/impl/golden/translations.cbor at the 11.2.4 pin: "
+        "it is covered by the golden/*.cbor glob in cardano-ledger-dijkstra.cabal data-files "
+        "only; Dijkstra has no GoldenTranslation test or gen-golden executable (Alonzo, "
+        "Babbage and Conway do)"
+    ),
+    **{
+        f"cardano-binary/TestSimpleIndexed{i}": (
+            f"no Haskell test reads cardano-binary/test/golden/TestSimpleIndexed{i} at the "
+            "11.2.4 pin: no cardano-base source or .cabal file names it"
+        )
+        for i in range(1, 6)
+    },
+}
+"""Vendored golden files no Haskell test reads at the pins, with the reason.
+
+Listed in the packages' ``data-files`` (Byron, the Dijkstra ``translations.cbor``)
+or nowhere (cardano-binary), but no test source names them, so there is nothing to compare. They are
+SKIPPED, never passing (Elder's decision, 2026-12-23): the case test carries
+``no_haskell_check(reason=...)``, which the divergence plugin turns into a
+skip with that reason; :func:`check_codec_case` raises
+:class:`UnreadGoldenError`; the status table counts them as skipped, outside
+the pass and divergent counts; and a registry entry for one is an error
+(:func:`kind_table`). ``test_check_modes.py`` re-checks from the Haskell
+sources that they stay unread (a vendor bump that starts reading one fails
+there)."""
+
+
+def unread_reason(case_id: str) -> str | None:
+    """Why no Haskell test reads ``case_id``, or ``None`` when one does."""
+    return UNREAD.get(case_id)
+
+
+_HEXDUMP_PREFIXES = ("byron-ledger/cbor/", "byron-crypto/", "cardano-binary/")
+
 
 class GoldenCheckError(AssertionError):
-    """A golden case failed one of the three checks (or has no codec)."""
+    """A golden case failed a check: vibe's bytes or hash differ from Haskell's."""
+
+
+class UnreadGoldenError(Exception):
+    """The case is unread (:data:`UNREAD`): there is no Haskell check to run.
+
+    Raised instead of returning, so no caller can count an unread case as
+    passing. Deliberately not in the registry's ``raises`` vocabulary.
+    """
+
+
+class MissingCodecError(Exception):
+    """No vibe :class:`~vibe.tools.oracle.types.CodecAdapter` is registered for the kind.
+
+    Deliberately not an :class:`AssertionError` (nor a ``KeyError``): a
+    divergence registered as ``raises = ["MissingCodecError"]`` must turn into
+    a real failure, not an XFAIL, once an adapter exists and the bytes differ.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,7 +545,14 @@ def describe(case_id: str) -> CaseInfo:
         era = cast(Era, era_dir)
         kind = _LEDGER_FILES.get(fname, f"ledger/{fname}")
         version = "json" if fname.endswith(".json") else f"pv{ERA_PROT_VER_LOW[era_dir]}"
+        if case_id in UNREAD:
+            kind, version = "ledger/unread", "unread"
         return CaseInfo(case_id, kind, era, version, path, "")
+    if corpus.prefix in _EXTRA_DESCRIBERS:
+        kind, era, version, label = _EXTRA_DESCRIBERS[corpus.prefix](case_id, parts)
+        if case_id in UNREAD:
+            kind, version = f"{corpus.prefix}/unread", "unread"
+        return CaseInfo(case_id, kind, era, version, path, label)
     if corpus.prefix == "ledger-binary":
         m = re.fullmatch(r"(\w+?)PV(\d+)\.cbor", name)
         if not m:
@@ -251,6 +566,105 @@ def describe(case_id: str) -> CaseInfo:
         return CaseInfo(case_id, kind, None, f"ietfdraft{m[1]}", path, m[2])
     stem = name.removesuffix("_test_vectors").replace("_", "-")
     return CaseInfo(case_id, f"crypto/bls12-381-{stem}", None, "bls12-381", path, "")
+
+
+def _describe_byron_ledger(case_id: str, parts: list[str]) -> tuple[str, Era | None, str, str]:
+    if parts[0] == "json":
+        return "byron-ledger/json-genesis", "byron", "json", parts[-1]
+    return f"byron-ledger/{parts[1]}", "byron", "pv1", parts[-1]
+
+
+def _describe_byron_crypto(case_id: str, parts: list[str]) -> tuple[str, Era | None, str, str]:
+    if parts[0] == "json":
+        return "byron-crypto/json", "byron", "json", parts[-1]
+    return "byron-crypto/cbor", "byron", "pv1", parts[-1]
+
+
+def _describe_alonzo_suite(case_id: str, parts: list[str]) -> tuple[str, Era | None, str, str]:
+    name = parts[-1]
+    if name == "block.cbor":
+        return "alonzo-suite/block", "alonzo", f"pv{ERA_PROT_VER_LOW['alonzo']}", ""
+    if name == "hex-block-node-issue-4228.cbor":
+        return "alonzo-suite/min-fee-block", "alonzo", f"pv{ERA_PROT_VER_HIGH['alonzo']}", ""
+    if name == "mainnet-alonzo-genesis.json":
+        return "alonzo-suite/genesis-json", "alonzo", "json", ""
+    if name.endswith(".json"):
+        return "alonzo-suite/json", "alonzo", "json", name.removesuffix(".json")
+    raise ValueError(f"unexpected Alonzo test-suite golden {name!r}")
+
+
+def _describe_ledger_api(case_id: str, parts: list[str]) -> tuple[str, Era | None, str, str]:
+    era_dir, fmt, name = parts
+    era = cast(Era, era_dir)
+    version = "json" if fmt == "json" else f"pv{ERA_PROT_VER_HIGH[era_dir]}"
+    return f"ledger-api/{fmt}", era, version, name.rsplit(".", 1)[0]
+
+
+def _describe_shelley_suite(case_id: str, parts: list[str]) -> tuple[str, Era | None, str, str]:
+    if parts != ["ShelleyGenesis"]:
+        raise ValueError(f"unexpected Shelley test-suite golden {parts!r}")
+    return "shelley-suite/genesis-json", "shelley", "json", ""
+
+
+def _describe_cardano_binary(case_id: str, parts: list[str]) -> tuple[str, Era | None, str, str]:
+    return "cardano-binary/unread", None, "unread", parts[-1]
+
+
+_EXTRA_DESCRIBERS = {
+    "byron-ledger": _describe_byron_ledger,
+    "byron-crypto": _describe_byron_crypto,
+    "alonzo-suite": _describe_alonzo_suite,
+    "ledger-api": _describe_ledger_api,
+    "shelley-suite": _describe_shelley_suite,
+    "cardano-binary": _describe_cardano_binary,
+}
+
+
+CHECK_MODES = ("round-trip", "round-trip+hash", "decode", "hash", "vector", "unread")
+"""What a case's test checks, after the Haskell test that reads the file."""
+
+
+def check_mode(case_id: str) -> str:
+    """The check a case gets (one of :data:`CHECK_MODES`).
+
+    ``round-trip``: decode, then re-encode to the golden's bytes; ``decode``:
+    Haskell only decodes the file; ``hash``: the golden is a hash of a paired
+    case; ``round-trip+hash``: both; ``vector``: a cardano-base crypto vector;
+    ``unread``: no Haskell test reads the file (:data:`UNREAD`).
+    """
+    info = describe(case_id)
+    prefix = case_id.split("/", 1)[0]
+    if prefix in CRYPTO_TESTS:
+        return "vector"
+    if case_id in UNREAD:
+        return "unread"
+    if info.kind == "ledger/hashtx":
+        return "hash"
+    if info.kind in DECODE_ONLY_KINDS or case_id in BYRON_DECODE_ONLY:
+        return "decode"
+    return "round-trip+hash" if hash_source(case_id) else "round-trip"
+
+
+def hexdump_bytes(text: str) -> bytes:
+    """The bytes of a hex dump with offsets (``NNN: 0123...``, 16 bytes a line).
+
+    The format ``goldenTestExplicit`` writes and reads (``encodeWithIndex`` /
+    ``decodeBase16`` from cardano-prelude-test's ``Test.Cardano.Prelude``, which
+    is not vendored; Vintage/Helpers/GoldenRoundTrip.hs:149-155 and cardano-binary
+    ``testlib/Test/Cardano/Binary/Helpers/GoldenRoundTrip.hs:139-153``). Each
+    line's offset must be the running byte count. A dump that fits on one
+    line (up to 16 bytes) is written without an offset, as plain hex.
+    """
+    lines = [line for line in text.splitlines() if line.strip()]
+    if len(lines) == 1 and ":" not in lines[0]:
+        return bytes.fromhex(lines[0].strip())
+    out = bytearray()
+    for n, line in enumerate(lines, 1):
+        offset, sep, digits = line.partition(":")
+        if not sep or int(offset, 16) != len(out):
+            raise ValueError(f"hex dump line {n}: offset {offset!r} is not {len(out):x}")
+        out += bytes.fromhex(digits.strip())
+    return bytes(out)
 
 
 def test_node_id(case_id: str) -> str:
@@ -300,9 +714,18 @@ def write_manifest(root: Path) -> int:
 
 
 def golden_case(case_id: str, root: Path) -> GoldenCase:
-    """Read one case from the checkout at ``root``."""
+    """Read one case from the checkout at ``root``.
+
+    ``data`` is what the codec sees: the CBOR behind a Byron/cardano-binary
+    hex dump (:func:`hexdump_bytes`), the bytes of the Alonzo hex block, and
+    the file's bytes otherwise.
+    """
     info = describe(case_id)
     data = (root / info.path).read_bytes()
+    if case_id.startswith(_HEXDUMP_PREFIXES) and info.version != "json":
+        data = hexdump_bytes(data.decode("ascii"))
+    elif info.kind == "alonzo-suite/min-fee-block":
+        data = bytes.fromhex(data.decode("ascii").strip())  # B16L.decode (Golden.hs:243-247)
     return GoldenCase(
         kind=info.kind, era=info.era, version=info.version, path=info.path, data=data
     )
@@ -363,20 +786,28 @@ def _fail(case: GoldenCase, msg: str) -> GoldenCheckError:
 def _adapter(case: GoldenCase):  # type: ignore[no-untyped-def]
     adapter = codec_for(case.kind)
     if adapter is None:
-        raise _fail(case, f"no vibe codec registered for kind {case.kind!r}")
+        raise MissingCodecError(
+            f"{case.path} ({case.kind}): no vibe codec registered for kind {case.kind!r}"
+        )
     return adapter
 
 
 def check_codec_case(case_id: str, root: Path) -> None:
     """Run the golden checks for one codec case; raises :class:`GoldenCheckError`.
 
+    An unread case (:data:`UNREAD`) raises :class:`UnreadGoldenError`: it has
+    no check, so it can neither pass nor fail (its test is skipped).
+
     1. vibe decodes the golden (``CodecAdapter.decode``);
     2. vibe re-encodes the value to exactly the golden bytes (``encode example ==
-       golden``, Golden.hs:93-192), except for :data:`DECODE_ONLY_KINDS`, where
-       Haskell's check is the decode alone;
+       golden``, Golden.hs:93-192), except where :func:`check_mode` is
+       ``decode`` (Haskell's check is the decode alone);
     3. for a hash golden, the hash vibe takes from the original bytes of the
        paired case equals the golden's hash.
     """
+    mode = check_mode(case_id)
+    if mode == "unread":
+        raise UnreadGoldenError(f"{case_id}: {UNREAD[case_id]}")
     case = golden_case(case_id, root)
     source = hash_source(case_id)
     if case.kind == "ledger/hashtx":
@@ -387,7 +818,7 @@ def check_codec_case(case_id: str, root: Path) -> None:
     else:
         adapter = _adapter(case)
         value = adapter.decode(case)
-        got = case.data if case.kind in DECODE_ONLY_KINDS else adapter.encode(value, case)
+        got = case.data if mode == "decode" else adapter.encode(value, case)
         if got != case.data:
             raise _fail(
                 case,
@@ -421,7 +852,11 @@ def _first_diff(a: bytes, b: bytes) -> int:
 
 @dataclass(frozen=True, slots=True)
 class KindRow:
-    """Per-kind totals: files, passing cases and divergences by owner branch."""
+    """Per-kind totals: files, passing, skipped (unread) and divergent cases by owner.
+
+    ``files == passing + skipped + divergent``. An unread case is only ever
+    ``skipped``: never passing, never divergent.
+    """
 
     kind: str
     files: int
@@ -429,19 +864,31 @@ class KindRow:
     owners: Mapping[str, int]
     findings: tuple[str, ...]
     systems: tuple[str, ...]
+    checks: Mapping[str, int] = ()  # type: ignore[assignment]
+    skipped: int = 0
+
+    @property
+    def divergent(self) -> int:
+        """Cases registered as divergences."""
+        return sum(self.owners.values())
 
 
 def kind_table(
     case_ids: Iterable[str], registry: Mapping[str, object]
-) -> tuple[list[KindRow], list[str]]:
+) -> tuple[list[KindRow], list[str], list[str]]:
     """Join the manifest with the divergence registry.
 
     ``registry`` maps pytest node ids to entries with ``owner_branch``,
     ``finding`` and ``system`` attributes
     (:class:`vibe.tools.conformance.divergences.Divergence`). Returns the
-    rows and the golden test ids registered for no manifest case.
+    rows, the golden test ids registered for no manifest case, and the test
+    ids registered for an unread case (an error: such a case is skipped, and
+    an entry must not make it count as divergent, or as passing once deleted).
     """
     files: Counter[str] = Counter()
+    skipped: Counter[str] = Counter()
+    unread_registered: list[str] = []
+    checks: dict[str, Counter[str]] = defaultdict(Counter)
     owners: dict[str, Counter[str]] = defaultdict(Counter)
     findings: dict[str, set[str]] = defaultdict(set)
     systems: dict[str, set[str]] = defaultdict(set)
@@ -449,8 +896,14 @@ def kind_table(
     for cid in case_ids:
         kind = describe(cid).kind
         files[kind] += 1
+        checks[kind][check_mode(cid)] += 1
         node = test_node_id(cid)
         known.add(node)
+        if cid in UNREAD:
+            skipped[kind] += 1
+            if node in registry:
+                unread_registered.append(node)
+            continue
         if (div := registry.get(node)) is not None:
             owners[kind][div.owner_branch] += 1  # type: ignore[attr-defined]
             findings[kind].add(div.finding)  # type: ignore[attr-defined]
@@ -461,42 +914,61 @@ def kind_table(
         KindRow(
             kind=k,
             files=n,
-            passing=n - sum(owners[k].values()),
+            passing=n - sum(owners[k].values()) - skipped[k],
             owners=dict(sorted(owners[k].items())),
             findings=tuple(sorted(findings[k])),
             systems=tuple(sorted(systems[k])),
+            checks=dict(sorted(checks[k].items())),
+            skipped=skipped[k],
         )
         for k, n in sorted(files.items())
     ]
-    return rows, stray
+    return rows, stray, sorted(unread_registered)
+
+
+def _checks(r: KindRow, sep: str) -> str:
+    if len(r.checks) == 1:
+        return next(iter(r.checks))
+    return sep.join(f"{c} ({n})" for c, n in r.checks.items())
 
 
 def render_kind_table(rows: Iterable[KindRow], markdown: bool = True) -> str:
-    """The per-kind table as markdown (docs) or plain text (terminal)."""
+    """The per-kind table as markdown (docs) or plain text (terminal).
+
+    ``Skipped`` counts the ``unread`` cases (no Haskell test reads the file,
+    :data:`UNREAD`); they are in neither the pass nor the divergent count.
+    """
     rows = list(rows)
     total = sum(r.files for r in rows)
     passing = sum(r.passing for r in rows)
+    skipped = sum(r.skipped for r in rows)
+    divergent = sum(r.divergent for r in rows)
     if markdown:
         out = [
-            "| Kind | Files | Pass | Divergent | Owner branches (files) | Findings |",
-            "|------|------:|-----:|----------:|------------------------|----------|",
+            "| Kind | Files | Check | Pass | Skipped | Divergent | Owner branches (files) "
+            "| Findings |",
+            "|------|------:|-------|-----:|--------:|----------:|------------------------"
+            "|----------|",
         ]
         for r in rows:
             own = "<br>".join(f"`{b}` ({n})" for b, n in r.owners.items()) or "—"
             out.append(
-                f"| `{r.kind}` | {r.files} | {r.passing} | {r.files - r.passing} | {own} | "
-                f"{', '.join(r.findings) or '—'} |"
+                f"| `{r.kind}` | {r.files} | {_checks(r, '<br>')} | {r.passing} | {r.skipped} | "
+                f"{r.divergent} | {own} | {', '.join(r.findings) or '—'} |"
             )
-        out.append(f"| **Total** | **{total}** | **{passing}** | **{total - passing}** | | |")
+        out.append(
+            f"| **Total** | **{total}** | | **{passing}** | **{skipped}** | **{divergent}** | | |"
+        )
         return "\n".join(out)
     width = max(len(r.kind) for r in rows)
-    out = [f"{'kind':<{width}}  files  pass  div  owners"]
+    out = [f"{'kind':<{width}}  files  pass  skip  div  check / owners"]
     for r in rows:
         own = ", ".join(f"{b}:{n}" for b, n in r.owners.items())
         out.append(
-            f"{r.kind:<{width}}  {r.files:5}  {r.passing:4}  {r.files - r.passing:3}  {own}"
+            f"{r.kind:<{width}}  {r.files:5}  {r.passing:4}  {r.skipped:4}  {r.divergent:3}  "
+            f"[{_checks(r, ', ')}] {own}"
         )
-    out.append(f"{'TOTAL':<{width}}  {total:5}  {passing:4}  {total - passing:3}")
+    out.append(f"{'TOTAL':<{width}}  {total:5}  {passing:4}  {skipped:4}  {divergent:3}")
     return "\n".join(out)
 
 
@@ -512,11 +984,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.write:
         print(f"wrote {write_manifest(root)} cases to {MANIFEST}")
         return 0
-    rows, stray = kind_table(load_manifest(root), load_registry(root / DEFAULT_REGISTRY))
+    rows, stray, unread = kind_table(load_manifest(root), load_registry(root / DEFAULT_REGISTRY))
     print(render_kind_table(rows, markdown=False))
     for t in stray:
         print(f"registered but not in the manifest: {t}", file=sys.stderr)
-    return 1 if stray else 0
+    for t in unread:
+        print(f"registered but unread (it is skipped, delete the entry): {t}", file=sys.stderr)
+    return 1 if stray or unread else 0
 
 
 if __name__ == "__main__":

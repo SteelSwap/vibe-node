@@ -283,12 +283,12 @@ class CborReader:
         return self.read_token().argument  # type: ignore[return-value]
 
     def _bounded_word(self, limit: int, what: str) -> int:
-        # cborg names the narrow type for a token of the wrong type too:
-        # ``decodeWord8`` of ``-1`` fails "expected word8" (oracle row
-        # ``key_negative``, packages/vibe-cardano/tests/ledger/golden/cost_models.oracle.jsonl).
+        # cborg names the sized decoder in both failures: a token that is not
+        # an unsigned integer and one out of range are "expected word8" etc.
+        # (11.2.4 oracle: a negative Byron header size is "expected word32").
+        p = self._tr.position
         if self._initial() > 0x1B:
             self.fail(f"expected {what}")
-        p = self._tr.position
         v = self.decode_word()
         if v > limit:
             self._fail_at(p, f"expected {what}")

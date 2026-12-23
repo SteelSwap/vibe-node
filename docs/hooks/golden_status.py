@@ -7,13 +7,15 @@ of which needs the vendor submodules (the docs CI does not check them out):
   golden file, checked against the checkout by
   ``tests/conformance/golden/test_corpus_accounting.py``;
 * ``tests/conformance/divergences/*.toml``: the divergence registry. A golden
-  case is divergent when its test id is registered, and passing otherwise
-  (the test suite keeps that true: an unregistered failure fails CI, a
-  registered pass is a strict-xfail XPASS that fails CI).
+  case is skipped when no Haskell test reads its file (``UNREAD``), divergent
+  when its test id is registered, and passing otherwise (the test suite keeps
+  that true: an unregistered failure fails CI, a registered pass is a
+  strict-xfail XPASS that fails CI).
 
 It replaces the ``<!-- m7:golden-status -->`` marker line with the per-kind
-table. A registry entry for a golden test that is not in the manifest fails
-the build. ``python docs/hooks/golden_status.py --check`` runs the same
+table. A registry entry for a golden test that is not in the manifest, or
+for an unread (skipped) case, fails the build.
+``python docs/hooks/golden_status.py --check`` runs the same
 validation without building the site.
 """
 
@@ -35,9 +37,14 @@ class GoldenStatusError(ValueError):
 
 def render(root: Path = ROOT) -> str:
     """The per-kind markdown table; raises :class:`GoldenStatusError` on stray entries."""
-    rows, stray = kind_table(load_manifest(root), load_registry(root / DEFAULT_REGISTRY))
+    rows, stray, unread = kind_table(load_manifest(root), load_registry(root / DEFAULT_REGISTRY))
     if stray:
         raise GoldenStatusError(f"golden registry entries for no manifest case: {stray}")
+    if unread:
+        raise GoldenStatusError(
+            f"golden registry entries for unread cases (they are skipped, never passing "
+            f"or divergent; delete the entries): {unread}"
+        )
     return render_kind_table(rows)
 
 

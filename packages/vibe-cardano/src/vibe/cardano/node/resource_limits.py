@@ -36,8 +36,9 @@ import os
 import platform
 import resource
 from dataclasses import dataclass
+from typing import Any
 
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.storage.volatile_db.api import VolatileDB
 
 __all__ = ["FDTracker", "MemoryMonitor", "VolatilePruner"]
 
@@ -203,54 +204,55 @@ class FDTracker:
 
 
 class VolatilePruner:
-    """Prune VolatileDB blocks beyond *k* depth.
+    """Garbage-collect VolatileDB files more than *k* slots below its newest block.
 
-    Wraps :meth:`VolatileDB.gc` with a simple callable interface that
-    can be invoked periodically (e.g., from the slot clock loop or a
-    background task).
+    Wraps :meth:`VolatileDB.garbage_collect` with a simple callable
+    interface that can be invoked periodically (e.g., from the slot clock
+    loop or a background task).
 
     Haskell reference:
         Ouroboros.Consensus.Storage.VolatileDB.Impl.garbageCollect
-        Called from copyToImmutableDB when the chain grows past k.
+        (VolatileDB/Impl.hs:440-505). Called from copyToImmutableDB when
+        the chain grows past k.
 
     Args:
         volatile_db: The volatile block store to prune.
-        k: Security parameter -- blocks older than (tip - k) slots
-            are eligible for removal.
+        k: Security parameter -- files whose blocks are all older than
+            (max slot - k) are eligible for removal.
     """
 
-    def __init__(self, volatile_db: VolatileDB, k: int = 2160) -> None:
+    def __init__(self, volatile_db: VolatileDB[Any], k: int = 2160) -> None:
         self._volatile_db = volatile_db
         self._k = k
 
-    async def prune(self) -> int:
-        """Remove blocks that are deeper than k below the current tip.
+    async def prune(self) -> int | None:
+        """Garbage-collect below (max_slot - k).
 
-        Computes the immutable slot threshold as (max_slot - k) and
-        delegates to :meth:`VolatileDB.gc`.
+        Computes the slot threshold as (max_slot - k) and delegates to
+        :meth:`VolatileDB.garbage_collect`, which removes whole files whose
+        blocks all have a slot below it, never the file being written.
 
         Returns:
-            Number of blocks removed.
+            The slot passed to ``garbage_collect``, or ``None`` if there was
+            nothing to collect.
         """
-        max_slot = self._volatile_db.get_max_slot()
-        if max_slot < 0:
-            return 0
+        max_slot = self._volatile_db.get_max_slot_no().slot
+        if max_slot is None:
+            return None
 
-        immutable_slot = max_slot - self._k
-        if immutable_slot < 0:
-            return 0
+        gc_slot = max_slot - self._k
+        if gc_slot <= 0:
+            return None
 
-        removed = self._volatile_db.gc(immutable_slot)
-        if removed > 0:
-            logger.info(
-                "VolatilePruner: pruned %d blocks at or below slot %d (tip slot %d, k=%d)",
-                removed,
-                immutable_slot,
-                max_slot,
-                self._k,
-            )
-        return removed
+        self._volatile_db.garbage_collect(gc_slot)
+        logger.info(
+            "VolatilePruner: garbage-collected below slot %d (max slot %d, k=%d)",
+            gc_slot,
+            max_slot,
+            self._k,
+        )
+        return gc_slot
 
-    async def __call__(self) -> int:
+    async def __call__(self) -> int | None:
         """Allow using the pruner as a simple callable."""
         return await self.prune()
