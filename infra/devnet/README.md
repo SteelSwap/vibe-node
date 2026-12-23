@@ -205,6 +205,28 @@ infra/devnet/devnet-run --ref m7.3-devnet-acceptance --profile conway-experiment
     -- env MIN_BLOCKS=20 infra/devnet/scripts/run_devnet_tests.sh -k protocol_version
 ```
 
+`run_devnet_tests.sh` leaves out `test_leader_f_one_live.py` (M7.3.6), which
+needs its own genesis. `scripts/run_f_one.sh` generates the environment with
+`--active-slots-coeff 1 --slot-length 1`, so every pool leads every slot and
+1 s slots leave the Python forger a whole second per slot. It starts both
+Haskell nodes and vibe-node as pool 3 (profile `vibe`) and waits for block
+`MIN_BLOCKS` (default 180, about 3 minutes). Then it runs the test against
+haskell-node-1, which checks a block in every slot of the whole chain and
+counts the headers pool 3 issued (`VIBE_DEVNET_VIBE_ISSUER_VK`, read from
+`/env/pools-keys/pool3/cold.vkey`). Adoption is reported, not enforced: it
+also depends on the live node's interim nonce and stake sources. Last, it
+checks vibe-node's own log and state: still running, at least one `Elected
+leader` and one `Forged block` line, no traceback, no `Failed to forge`. The
+log is saved as `<project>.vibe-node.log` and the summary as
+`<project>.vibe-summary.txt` in the run's log directory.
+
+```bash
+# 3.6 leader check with f = 1 (R2, phase 1):
+infra/devnet/devnet-run --ref m7.3-devnet-acceptance --profile conway \
+    --purpose "M7.3.6 f=1 leader check" --duration 20m \
+    -- infra/devnet/scripts/run_f_one.sh
+```
+
 ## The smoke check
 
 `scripts/smoke.sh` (the default `devnet-run` command) brings up the two
@@ -387,6 +409,7 @@ the image builds and the warm-up. Ask `devnet-run` for `--duration 4h`.
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
 | `scripts/killcycle.sh` | the M7.2.6 kill cycles (`vibe.tools.devnet.killcycle` on the host, `vibe.tools.devnet.killcheck` in the vibe image) |
 | `scripts/run_devnet_tests.sh` | runs `tests/integration/devnet` against `haskell-node-1`, sampling its query answers into the dump volume |
+| `scripts/run_f_one.sh` | the M7.3.6 check on an `activeSlotsCoeff = 1` devnet with vibe-node as pool 3 |
 | `scripts/sample_haskell_queries.sh` | one sample of `query tip`, `protocol-state` and `era-history`, run inside `haskell-node-1` |
 | `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host); see `docs/development/preview-sync-benchmark.md` |
 | `scripts/monitor-tips.py` | the old tip monitor; replaced by the oracle tip monitor (m7.0.7) |

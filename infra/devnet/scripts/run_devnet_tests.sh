@@ -14,7 +14,9 @@
 # `query tip`, `query protocol-state` (CBOR) and `query era-history` into the
 # dump volume (scripts/sample_haskell_queries.sh), which the tests read at
 # /dump next to the generated environment at /env.
-# Extra arguments go to pytest.
+# Extra arguments go to pytest. test_leader_f_one_live.py needs an
+# activeSlotsCoeff = 1 genesis and vibe-node as pool 3, so it is left to
+# scripts/run_f_one.sh.
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run}"
 export DEVNET_INIT_ARGS="${DEVNET_INIT_ARGS:---active-slots-coeff 0.2}"
@@ -47,5 +49,6 @@ done
 sample
 echo "tip block $block; $samples query samples in the dump volume"
 
-"${C[@]}" --profile tests run --rm devnet-tests tests/integration/devnet -p no:cacheprovider -ra --require-oracles "$@" \
+"${C[@]}" --profile tests run --rm devnet-tests tests/integration/devnet \
+    --ignore=tests/integration/devnet/test_leader_f_one_live.py -p no:cacheprovider -ra --require-oracles "$@" \
     | tee "$DEVNET_LOG_DIR/$PROJECT.pytest.txt"
