@@ -1,0 +1,85 @@
+{
+  "cases": 77,
+  "coverage": {
+    "by_type": {
+      "bound:ok": 9,
+      "bound:rejected": 7,
+      "era_end:ok": 3,
+      "era_end:rejected": 2,
+      "era_params:ok": 6,
+      "era_params:rejected": 4,
+      "era_summary:ok": 2,
+      "era_summary:rejected": 4,
+      "safe_zone:ok": 5,
+      "safe_zone:rejected": 8,
+      "summary_1:ok": 6,
+      "summary_1:rejected": 3,
+      "summary_2:ok": 6,
+      "summary_2:rejected": 3,
+      "summary_7:ok": 6,
+      "summary_7:rejected": 3
+    },
+    "cases": 77,
+    "leftover": 4,
+    "ok": 43,
+    "reencode_differs": 24,
+    "rejected": 34,
+    "whole_ok_with_leftover": 4
+  },
+  "exporter": {
+    "command": [
+      "codec"
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/Dockerfile (--target hfc-history)",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/hfc-history:11.2.4",
+    "image_id": "sha256:e1e9019370ac509e21bdd3f61816b0e0a1055b7ac5be595489397a313ef69587",
+    "packages": {
+      "QuickCheck": "2.18.0.0",
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "cardano-slotting": "0.2.2.0",
+      "ouroboros-consensus": "5.5.0.0",
+      "serialise": "0.2.6.1",
+      "sop-extras": "0.4.2.0",
+      "splitmix": "0.1.3.2",
+      "time": "1.12.2"
+    }
+  },
+  "fields": {
+    "input": "bytes",
+    "leftover": "null or bytes: the bytes after the decoded value",
+    "ok": "bool: the decoder succeeded",
+    "reencode": "null or bytes: the decoded value's encoding",
+    "type": "str: bound, safe_zone, era_params, era_end, era_summary or summary_N",
+    "whole_ok": "bool: deserialiseOrFail on the whole input succeeded"
+  },
+  "generation": {
+    "rule": "fixed inputs, in the exporter's order"
+  },
+  "haskell": {
+    "function": "the Serialise instances of Bound, EraEnd, EraSummary, Summary xs (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/Summary.hs:573-679), SafeZone and EraParams (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/EraParams.hs:216-279), run by cborg's deserialiseFromBytes and by serialise's deserialiseOrFail",
+    "generator": "hfc-history codecCases (infra/ledger-oracle/hfc-history/app/Main.hs): hand-written CBOR inputs, valid and malformed (wrong lengths, indefinite lists, wrong tags, legacy SafeBeforeEpoch, bignums, trailing bytes)",
+    "library_modules": {
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/EpochInfo.hs": "b9837a8541403a7b0de9afab55a9461f850ac67602653f1a010573e99cb030e6",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/EraParams.hs": "6c4037d90f1c34cdfd1f2db4533010553842b7d2782a3db332f52c50410916f6",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/Qry.hs": "3e0ffe6b3ea1f3fa6fff47f6c8f355496fc002c6bd2a39792a7510f1f43575b7",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/Summary.hs": "be5f9f578d5889de5c0bdf1c0a40f8737e0772ff802b273d286790581be16af4"
+    },
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "package": "ouroboros-consensus-5.5.0.0",
+    "target": "cardano-node 11.2.4",
+    "test_module": "ouroboros-consensus/test/consensus-test/Test/Consensus/HardFork/Infra.hs",
+    "test_module_sha256": "51924c36a4a5a2ef5681768b5b33d917f7eae48e33a221703522140ab37b3785"
+  },
+  "json_form": {
+    "answer": "null when Haskell raised PastHorizonException, else [era index, value] for runQueryEraIndexed (era 0 = the first era of the summary) or the plain value for the EpochInfo functions",
+    "bytes": "lowercase hex of the Serialise encoding",
+    "invariant": "null when invariantSummary succeeded, else Haskell's message",
+    "time": "RelativeTime / NominalDiffTime / SlotLength as an integer of picoseconds"
+  },
+  "regenerate": "python -m vibe.tools.oracle.hfc_history",
+  "replay": "tests/conformance/consensus/test_hfc_history_replay.py replays every case against vibe.cardano.consensus.hardfork.history",
+  "sha256": "72568192a27696f5642fa641ef39614d8d7d4c14d5b08086984ce5801396378c"
+}

@@ -1356,7 +1356,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** exact fixed-point conversion between wall-clock time and slots.
 
-**Delta:** `consensus/slot_arithmetic.py` and `consensus/hfc.py` hold the slot length as a `float`; `wall_clock_to_slot` returns `int(delta.total_seconds() / slot_length)` and clamps pre-start times to slot 0. With a 0.2 s devnet slot, 0.6 / 0.2 = 2.9999999999999996 gives slot 2 instead of 3.
+**Delta:** `consensus/slot_arithmetic.py` holds the slot length as a `float` (the float era history in `consensus/hfc.py` was deleted by M7.3.4; its replacement, `consensus/hardfork/history/`, computes with exact `Fraction` picoseconds as Haskell does, but nothing calls it until module 3.17); `wall_clock_to_slot` returns `int(delta.total_seconds() / slot_length)` and clamps pre-start times to slot 0. With a 0.2 s devnet slot, 0.6 / 0.2 = 2.9999999999999996 gives slot 2 instead of 3.
 
 **Implications:** off-by-one slots at exact sub-slot boundaries on fractional-slot devnets, which can misplace a forge or a future-block check by one slot. Mainnet's 1 s slots are exact. Module 3.17 reroutes conversions through the HFC summary and deletes `slot_arithmetic.py`; it should use exact (fixed-point or `Fraction`) time.
 
@@ -1383,3 +1383,43 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept until 2.13 and the upgrade track.
 
 **Discovered during:** M7.3.2 (VNODE-504)
+
+---
+
+## Consensus — the hard fork history ports Peras bounds and round lengths, not the Peras round queries
+
+**Spec reference:** none (Peras is not in the formal specs of the deployed eras). Haskell: ouroboros-consensus 5.5.0.0 `HardFork.History.EraParams` (`eraPerasRoundLength :: PerasEnabled PerasRoundLength`, encoded as a fifth `EraParams` field only when enabled, EraParams.hs:253-279), `HardFork.History.Summary` (`boundNextPerasRound`, advanced by `mkUpperBound` only in Peras-enabled eras, Summary.hs:126-162) and the Peras queries of `HardFork.History.Qry` (`perasRoundNoToSlot`, `slotToPerasRoundNo`, `slotToPerasRoundNo'`, `epochToPerasRoundInfo`, `perasRoundNoToPerasRoundLength`, Qry.hs:671-765).
+
+**Era:** all (Peras is enabled only in Dijkstra in node 11.2.4; the N2C `LedgerConfig` golden gives Dijkstra a round length of 90)
+
+**Spec says:** nothing.
+
+**Haskell does:** carries the Peras round length and the next Peras round in every `EraParams` and `Bound`, encodes `Bound` as 4 fields (decoding 3 or 4) and `EraParams` as 4 fields without Peras and 5 with it, checks in `invariantSummary` that a round length divides the epoch size, and answers the Peras round queries.
+
+**Delta:** `vibe.cardano.consensus.hardfork.history` ports the fields, the codecs, `mkUpperBound`'s round counting and the invariant: the hfc-history vectors (Haskell's own `genSummary` makes Peras-enabled eras) replay byte for byte. The Peras round queries are not ported. vibe never builds a Peras-enabled era itself: the Cardano eras it runs (Byron … Conway) have Peras disabled, so its own summaries encode 4-field `EraParams` and next round 0, as Haskell's do for those eras.
+
+**Implications:** none for Praos-mode chains of node 11.2.4. A Dijkstra or Peras-enabled chain needs the round queries (NEW item, with Peras itself).
+
+**Status:** kept; Peras round queries are a NEW item.
+
+**Discovered during:** M7.3.4 (VNODE-507)
+
+---
+
+## Consensus — `PastHorizonException` and `invariantSummary` messages print Python values, not Haskell `show`
+
+**Spec reference:** none. Haskell: `PastHorizonException` (`pastHorizonCallStack`, `pastHorizonExpression :: Some ClosedExpr`, `pastHorizonSummary :: [EraSummary]`, Qry.hs:456-466) and the `Except String` messages of `invariantSummary` (Summary.hs:487-567).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** raises `PastHorizon` with a call stack, the query expression and the summary, and fails `invariantSummary` with messages such as `Invalid final boundSlot in EraSummary {eraStart = Bound {...}, ...} (INV-1b)`, built from the derived `Show` instances.
+
+**Delta:** vibe raises `PastHorizonException` at exactly the arguments where Haskell does (every exported slot, epoch and time in the hfc-history vectors), with the summary and a text label of the expression but no Haskell call stack; `invariant_summary` fails on exactly the summaries Haskell rejects, with the same message text, but the values in the message are Python `repr`s (`EraSummary(era_start=Bound(...), ...)`).
+
+**Implications:** none on the wire: neither text is ever serialised (an N2C `GetInterpreter` reply carries the summary, not an exception). Only log lines differ.
+
+**Status:** kept.
+
+**Discovered during:** M7.3.4 (VNODE-507)

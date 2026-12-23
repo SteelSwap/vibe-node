@@ -697,6 +697,85 @@ The offline test `tests/conformance/storage/test_ledger_db_v2_vectors.py`
 It does **not** run vibe's code. The replay belongs to PR #209 (module 6.3,
 `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py`).
 
+## HFC history vectors (m7.3.4)
+
+The port of `Ouroboros.Consensus.HardFork.History`
+(`vibe.cardano.consensus.hardfork.history`) is checked against what Haskell
+itself answers. A third program, `hfc-history/` (`exe:hfc-history`), links
+the ouroboros-consensus 5.5.0.0 library and compiles its own
+`Test.Consensus.HardFork.Infra` (consensus-test), the generators of
+Haskell's History and Summary property tests, unchanged. It prints one JSON
+case per line.
+
+Design, as for the storage traces:
+
+- **Same build plan.** `hfc-history.project` imports `cabal.project` and
+  `cabal.project.freeze`. The exporter adds only QuickCheck 2.18.0.0, which
+  the 11.2.4 plan already pins.
+- **A separate image.** Three Dockerfile stages (`hfc-history-deps`,
+  `hfc-history-build`, `hfc-history`) start from the oracle's `deps` stage,
+  before `runtime`: a rebuild of the default target gave the pinned
+  `sha256:cc147188…` again.
+- **Haskell's code, unchanged.** `Infra.hs` comes from the
+  `ouroboros-consensus-5.5.0.0` tarball. The `deps` stage's store already
+  holds the library, so cabal may not have kept the tarball: the build
+  fetches it from CHaP when it is missing, checks its SHA-256 against CHaP's
+  signed index (`01-index.tar`, verified by `cabal update`) and the pin
+  `d0cfbdb5…`, then checks `Infra.hs` (`51924c36…`). The file is
+  byte-identical to `vendor/ouroboros-consensus` at `88ae3dbc`;
+  `tests/conformance/consensus/test_hfc_history_vectors.py` checks the
+  vendored file and the four library modules (`EraParams.hs`, `Summary.hs`,
+  `Qry.hs`, `EpochInfo.hs`) against the hashes in the meta files. Nothing in
+  this repository re-implements a Haskell generator: `app/Main.hs` picks the
+  query arguments, the transitions and ledger tip given to `summarize`, the
+  field moved in a mutated summary, the network-shaped era parameters and
+  the hand-written CBOR inputs, and writes JSON.
+
+```bash
+# from the repository root; reuses the oracle's toolchain/deps layers (a few minutes warm)
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --target hfc-history \
+  --output type=image,name=vibe-node/hfc-history:11.2.4,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/hfc-history:11.2.4   # compare with the pin below
+python -m vibe.tools.oracle.hfc_history            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.hfc_history --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error can end the build after
+the image is named, so compare the image ID, not the exit status. Two builds
+with `--no-cache-filter hfc-history-build,hfc-history` gave the same ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| arm64 | `sha256:e1e9019370ac509e21bdd3f61816b0e0a1055b7ac5be595489397a313ef69587` | `sha256:594ef607e04e9d0ccb2242888826ef36dadda4a33bfe173ffbeeb781b47a901b` |
+
+`vibe.tools.oracle.hfc_history.PINNED_IMAGES` holds the same values. The
+generator runs the image by its checked ID, with `--network none`, and
+writes nothing unless the ID is pinned. `VIBE_HFC_HISTORY_ALLOW_UNPINNED=1`
+allows `--check` against a development build.
+
+`hfc-history (summary|summarize|invariant) SEED0 COUNT SIZES` prints case
+`i` from `unGen gen (mkQCGen (SEED0 + i)) (i mod SIZES)`;
+`hfc-history network` and `hfc-history codec` print fixed cases;
+`hfc-history version --json` gives the linked versions.
+
+The vectors, in `tests/conformance/vectors/consensus/hfc-history/`:
+
+| File | Cases | Seeds | What Haskell computed |
+|---|---|---|---|
+| `summary.jsonl` | 300 | 507000000 + i | a `genSummary` summary (1 to 4 eras, some Peras-enabled), its bytes, `invariantSummary`, and every query at every slot and epoch up to two past the horizon and at each bound time, its picosecond neighbours and 40 random times: `slotToEpoch`, `slotToEpoch'`, `slotToWallclock`, `slotToSlotLength`, `slotToGenesisWindow`, `epochToSlot`, `epochToSlot'`, `epochToSize`, `wallclockToSlot` with `runQueryEraIndexed`'s era index or `PastHorizon`, and the five `summaryToEpochInfo` functions |
+| `summarize.jsonl` | 200 | 507100000 + i | `summarize` of a `genShape` shape, transitions for the first k eras and a ledger tip (Origin in a fifth of the cases), then the same queries |
+| `invariant.jsonl` | 600 | 507200000 + i | a `genSummary` summary with one era's start or end time, slot or epoch, or its epoch size, moved by ±1, ±2 or ±10 (or its end made unbounded or equal to its start), and `invariantSummary`'s verdict and message: 361 hold, 239 fail |
+| `network.jsonl` | 6 | fixed | mainnet-shaped (transitions at epochs 208, 236, 251, 290, 365, 507) and preprod-shaped (4, 5, 6, 7, 12, 163) Byron..Conway summaries from `summarize`, two preprod tips before the transitions are known, and a devnet shape with every era at epoch 0 (whose empty eras `invariantSummary` rejects), with queries around every bound and the horizon |
+| `codec.jsonl` | 77 | fixed | `Bound`, `SafeZone`, `EraParams`, `EraEnd`, `EraSummary` and `Summary` (1, 2 and 7 eras) inputs, valid and malformed: the decoder's verdict, the re-encoding, the trailing bytes, and `deserialiseOrFail`'s verdict on the whole input (it ignores trailing bytes) |
+
+Each `.meta.json` records the exporter image ID, GHC and linked versions,
+the freeze file, the ouroboros-consensus commit, the module hashes, the
+seeds, the case count, the file's SHA-256, a coverage summary and the JSON
+form. Times are integers of picoseconds. The replay is
+`tests/conformance/consensus/test_hfc_history_replay.py`.
+
 ## Python client
 
 `packages/vibe-tools/src/vibe/tools/oracle/ledger.py`
