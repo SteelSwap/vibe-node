@@ -1,0 +1,498 @@
+{
+ "meta": {
+  "producer": "vibe.tools.oracle.genesis_oracle",
+  "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)"
+ },
+ "configs": {
+  "mainnet": [
+   {
+    "ns": "Startup.Common",
+    "data": {
+     "commit": "206291115de9cc2c6661827e60748468062f421b",
+     "kind": "BasicInfoCommon",
+     "networkMagic": "NetworkMagic 764824073",
+     "protocol": "Cardano",
+     "version": "11.2.4"
+    }
+   },
+   {
+    "ns": "Startup.Byron",
+    "data": {
+     "epochLength": "21600",
+     "kind": "BasicInfoByron",
+     "slotLength": "20s",
+     "systemStartTime": "2017-09-23 21:44:51 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Shelley",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2017-09-23 21:44:51 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Allegra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2017-09-23 21:44:51 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Mary",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2017-09-23 21:44:51 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Alonzo",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2017-09-23 21:44:51 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Babbage",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2017-09-23 21:44:51 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Conway",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2017-09-23 21:44:51 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Dijkstra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2017-09-23 21:44:51 UTC"
+    }
+   }
+  ],
+  "preview": [
+   {
+    "ns": "Startup.Common",
+    "data": {
+     "commit": "206291115de9cc2c6661827e60748468062f421b",
+     "kind": "BasicInfoCommon",
+     "networkMagic": "NetworkMagic 2",
+     "protocol": "Cardano",
+     "version": "11.2.4"
+    }
+   },
+   {
+    "ns": "Startup.Byron",
+    "data": {
+     "epochLength": "4320",
+     "kind": "BasicInfoByron",
+     "slotLength": "20s",
+     "systemStartTime": "2022-10-25 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "86400",
+     "era": "Shelley",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-10-25 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "86400",
+     "era": "Allegra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-10-25 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "86400",
+     "era": "Mary",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-10-25 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "86400",
+     "era": "Alonzo",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-10-25 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "86400",
+     "era": "Babbage",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-10-25 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "86400",
+     "era": "Conway",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-10-25 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "86400",
+     "era": "Dijkstra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-10-25 00:00:00 UTC"
+    }
+   }
+  ],
+  "preprod": [
+   {
+    "ns": "Startup.Common",
+    "data": {
+     "commit": "206291115de9cc2c6661827e60748468062f421b",
+     "kind": "BasicInfoCommon",
+     "networkMagic": "NetworkMagic 1",
+     "protocol": "Cardano",
+     "version": "11.2.4"
+    }
+   },
+   {
+    "ns": "Startup.Byron",
+    "data": {
+     "epochLength": "21600",
+     "kind": "BasicInfoByron",
+     "slotLength": "20s",
+     "systemStartTime": "2022-06-01 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Shelley",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-01 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Allegra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-01 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Mary",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-01 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Alonzo",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-01 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Babbage",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-01 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Conway",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-01 00:00:00 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Dijkstra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-01 00:00:00 UTC"
+    }
+   }
+  ],
+  "devnet": [
+   {
+    "ns": "Startup.Common",
+    "data": {
+     "commit": "206291115de9cc2c6661827e60748468062f421b",
+     "kind": "BasicInfoCommon",
+     "networkMagic": "NetworkMagic 42",
+     "protocol": "Cardano",
+     "version": "11.2.4"
+    }
+   },
+   {
+    "ns": "Startup.Byron",
+    "data": {
+     "epochLength": "50",
+     "kind": "BasicInfoByron",
+     "slotLength": "1s",
+     "systemStartTime": "2026-12-22 01:04:47 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "500",
+     "era": "Shelley",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "0.1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2026-12-22 01:04:47 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "500",
+     "era": "Allegra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "0.1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2026-12-22 01:04:47 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "500",
+     "era": "Mary",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "0.1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2026-12-22 01:04:47 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "500",
+     "era": "Alonzo",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "0.1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2026-12-22 01:04:47 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "500",
+     "era": "Babbage",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "0.1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2026-12-22 01:04:47 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "500",
+     "era": "Conway",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "0.1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2026-12-22 01:04:47 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "500",
+     "era": "Dijkstra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "0.1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2026-12-22 01:04:47 UTC"
+    }
+   }
+  ],
+  "compare-legacy": [
+   {
+    "ns": "Startup.Common",
+    "data": {
+     "commit": "206291115de9cc2c6661827e60748468062f421b",
+     "kind": "BasicInfoCommon",
+     "networkMagic": "NetworkMagic 42",
+     "protocol": "Cardano",
+     "version": "11.2.4"
+    }
+   },
+   {
+    "ns": "Startup.Byron",
+    "data": {
+     "epochLength": "21600",
+     "kind": "BasicInfoByron",
+     "slotLength": "20s",
+     "systemStartTime": "2022-06-16 08:04:19 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Shelley",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-16 08:04:19 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Allegra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-16 08:04:19 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Mary",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-16 08:04:19 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Alonzo",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-16 08:04:19 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Babbage",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-16 08:04:19 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Conway",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-16 08:04:19 UTC"
+    }
+   },
+   {
+    "ns": "Startup.ShelleyBased",
+    "data": {
+     "epochLength": "432000",
+     "era": "Dijkstra",
+     "kind": "BasicInfoShelleyBased",
+     "slotLength": "1s",
+     "slotsPerKESPeriod": "129600",
+     "systemStartTime": "2022-06-16 08:04:19 UTC"
+    }
+   }
+  ]
+ }
+}
