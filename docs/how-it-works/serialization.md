@@ -92,14 +92,16 @@ flowchart TB
   D -.->|"reconstruct_nested_ctxt (first 2 bytes)"| B
 ```
 
-The envelope layer decodes only the envelope. The era's block or header stays as the exact bytes received (a slice of the input, never re-encoded), and its decoder is looked up in a per-era registry that the era's own module fills: the Shelley-family headers (m7.1.5), the Conway block body (m7.1.12), the pre-Conway bodies (m7.1.15) and Byron (m7.2.13). Until then, decoding an era's payload raises an error that names the module that will provide it. A Dijkstra envelope decodes, but its payload raises `UnsupportedEra`.
+The envelope codecs decode only the envelope. The era's block or header stays as the exact bytes received (a slice of the input). The strict codecs then run the era's decoder, looked up in a per-era registry that the era's own module fills: the Shelley-family headers (m7.1.5), the Conway block body (m7.1.12), the pre-Conway bodies (m7.1.15) and Byron (m7.2.13). They run it exactly where the Haskell node does: right after the tag on disk, and inside the tag-24 wrapper on the wire, so an error is reported at the same byte offset. Until an era's decoder is registered, the strict codecs raise an error that names the module that will provide it. A Dijkstra envelope decodes, but its payload raises `UnsupportedEra`.
 
-For storage the module also ports `getHfcBinaryBlockInfo`, which locates the header inside a stored block. The header always starts at byte 3: one byte for the `[` of the envelope, one for the block tag, and one for the era block's own list head. `reconstruct_nested_ctxt` recovers the header context from the block's first two bytes, as the ImmutableDB's index does.
+Writing follows what the Haskell node writes, which is not always what it read. Headers and Byron blocks are written from the bytes received. A Shelley-era block, though, keeps no bytes of its own in Haskell: its list head is written fresh, in the shortest form. So a block that arrives with a padded or indefinite-length list head is stored and passed on with a one-byte head, by Haskell and by vibe-node alike.
+
+For storage the module also ports `getHfcBinaryBlockInfo`, which locates the header inside a stored block. The header always starts at byte 3 of the written bytes: one byte for the `[` of the envelope, one for the block tag, and one for the era block's own list head. `reconstruct_nested_ctxt` recovers the header context from the block's first two bytes, as the ImmutableDB's index does.
 
 All of this is checked against the Haskell node:
 
 - every block and header golden of the Cardano HFC decodes to the era its file names and re-encodes byte for byte, Byron and Dijkstra included;
-- 189 mutated envelopes (wrong list lengths, unknown tags and indices, non-shortest heads, trailing bytes, a missing tag 24) get the verdict, the error and the failure offset that the 11.2.4 node's `decodeDiskHfcBlock` and node-to-node decoders give;
+- 201 mutated envelopes (wrong list lengths, unknown tags and indices, non-shortest heads, trailing bytes, a missing tag 24, padded or indefinite era list heads) get the verdict, the error and the failure offset that the 11.2.4 node's `decodeDiskHfcBlock` and node-to-node decoders give, and the blocks Haskell accepts are written back byte for byte as the 11.2.4 ledger re-encodes them;
 - on the Haskell-written preview ImmutableDB chunks, the header position vibe computes is the one in the secondary index that Haskell wrote, and the header bytes hash to the index's header hash.
 
 ## How It Connects

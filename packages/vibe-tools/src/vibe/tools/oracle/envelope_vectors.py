@@ -17,10 +17,18 @@ intact, so Haskell's verdict is the envelope's (``layer = "envelope"``). The
 exceptions are labelled ``layer = "era"``: their bytes differ inside the
 era's own value (a Byron block that is not a 3-item list, bytes after a
 Shelley header inside its tag 24), which vibe's envelope does not read and
-the era's registered decoder must judge.
+the era's registered decoder must judge. The era block's own list head
+(non-shortest or indefinite) is an envelope row: no era item changes, and
+Haskell accepts it.
 
 Each row records the bytes, the kind, Haskell's verdict, era index and error
-text; the meta records the pinned oracle image ID. Usage (needs the pinned
+text; the meta records the pinned oracle image ID. Rows of a Shelley-based
+era block that Haskell accepts can carry ``reencode``: the bytes Haskell
+writes back for them (``encodeDiskHfcBlock``, and ``wrapCBORinCBOR`` of it
+for ``n2n-block``). Haskell's re-encode of the era block is the oracle's
+``block`` kind (``serialize' eraProtVerLow``, the encoder ``encodeShelleyBlock
+= toEraCBOR @era`` uses, Shelley/Ledger/Block.hs:314-318) behind the
+``prependTag`` prefix ``[tag,`` (Cardano/Node.hs:263-271). Usage (needs the pinned
 image ``vibe-node/ledger-oracle:11.2.4``)::
 
     python -m vibe.tools.oracle.envelope_vectors          # write the vectors
@@ -92,6 +100,16 @@ def _untag24(data: bytes) -> bytes:
     return data[start:]
 
 
+def _era_list(payload: bytes, form: str) -> bytes:
+    """The era block ``payload`` (a one-byte definite list head) with its head re-spelled."""
+    n = payload[0] - 0x80
+    assert 0 <= n < 24, payload[:2].hex()
+    if form == "indefinite":
+        return b"\x9f" + payload[1:] + b"\xff"
+    assert form == "nonshortest"
+    return bytes([0x98, n]) + payload[1:]
+
+
 def _golden(rel: str) -> bytes:
     return (GOLDEN / rel).read_bytes()
 
@@ -119,10 +137,15 @@ def _disk_cases(label: str, data: bytes) -> list[tuple[str, str, bytes]]:
         ("envelope", "truncated", data[:-1]),
         ("envelope", "payload_missing", b"\x82" + _uint(tag)),
     ]
+    head = b"\x82" + _uint(tag)
+    rows.append(("envelope", "era_list_len_nonshortest", head + _era_list(payload, "nonshortest")))
     if label.startswith("Byron"):
         # Byron's block decoder starts with enforceSize 3; the envelope keeps
         # the payload as bytes, the era layer (vibe's Byron default) checks it.
-        rows.append(("era", "byron_list_2", b"\x82" + _uint(tag) + b"\x82\x00\x00"))
+        rows.append(("era", "byron_list_2", head + b"\x82\x00\x00"))
+        rows.append(("era", "byron_list_indefinite", head + _era_list(payload, "indefinite")))
+    else:
+        rows.append(("envelope", "era_list_indefinite", head + _era_list(payload, "indefinite")))
     return [(f"disk/{label}/{n}", layer, b) for layer, n, b in rows]
 
 
@@ -147,8 +170,24 @@ def _n2n_block_cases(label: str, data: bytes) -> list[tuple[str, str, bytes]]:
         ("inner_tag_9", _tag24(b"\x82" + _uint(9) + payload)),
         ("inner_truncated", _tag24(disk[:-1])),
         ("text_not_bytes", b"\xd8\x18" + _head(3, len(disk)) + disk),
+        ("inner_era_list_len_nonshortest", _tag24(disk[:2] + _era_list(payload, "nonshortest"))),
     ]
-    return [(f"n2n-block/{label}/{n}", "envelope", b) for n, b in rows]
+    out = [(f"n2n-block/{label}/{n}", "envelope", b) for n, b in rows]
+    if label.startswith("Byron"):
+        # The era failure happens inside fromSerialised: Haskell reports it
+        # at the offset past the tag-24 item.
+        out.append(
+            (f"n2n-block/{label}/inner_byron_list_2", "era", _tag24(disk[:2] + b"\x82\x00\x00"))
+        )
+    else:
+        out.append(
+            (
+                f"n2n-block/{label}/inner_era_list_indefinite",
+                "envelope",
+                _tag24(disk[:2] + _era_list(payload, "indefinite")),
+            )
+        )
+    return out
 
 
 def _n2n_header_cases(label: str, data: bytes) -> list[tuple[str, str, bytes]]:
@@ -229,6 +268,10 @@ def _n2n_header_cases(label: str, data: bytes) -> list[tuple[str, str, bytes]]:
 
 
 _DISK = ("Shelley", "Conway", "Byron_EBB", "Byron_regular")
+#: The ledger oracle's era name of each Shelley-based label (its ``block`` kind).
+_LEDGER_ERA = {"Shelley": "shelley", "Conway": "conway"}
+#: The rows whose Haskell re-encode is recorded (``reencode``).
+_REENCODED = ("control", "era_list_len_nonshortest", "era_list_indefinite")
 _N2N_BLOCKS = ("Conway", "Byron_regular")
 _N2N_HEADERS = ("Shelley", "Conway", "Dijkstra", "Byron_EBB", "Byron_regular")
 
@@ -249,17 +292,46 @@ def cases() -> list[dict]:
         rows += [("n2n-header", i, layer, b) for i, layer, b in _n2n_header_cases(label, data)]
     ids = [r[1] for r in rows]
     assert len(ids) == len(set(ids)), "duplicate case id"
-    return [{"id": i, "kind": k, "layer": layer, "cbor": b.hex()} for k, i, layer, b in rows]
+    out = []
+    for k, i, layer, b in rows:
+        row = {"id": i, "kind": k, "layer": layer, "cbor": b.hex()}
+        _, label, name = i.split("/")
+        if (
+            k != "n2n-header"
+            and label in _LEDGER_ERA
+            and name.removeprefix("inner_") in _REENCODED
+        ):
+            row["reencode_era"] = _LEDGER_ERA[label]
+        out.append(row)
+    return out
+
+
+def _haskell_reencode(oracle: SubprocessLedgerOracle, row: dict) -> str:
+    """What Haskell writes for the row's block: ``[tag,`` + the ledger's re-encode of the era block."""
+    data = bytes.fromhex(row["cbor"])
+    disk = data if row["kind"] == "disk-block" else _untag24(data)
+    prefix, era_block = disk[:2], disk[2:]
+    assert prefix[0] == 0x82 and prefix[1] < 0x18, prefix.hex()
+    answer = oracle.decode_detailed("block", era_block, era=row["reencode_era"])
+    if not answer.ok or answer.canonical_reencode is None:
+        raise LedgerOracleError(
+            f"{row['id']}: the ledger oracle gave no re-encode: {answer.error}"
+        )
+    written = prefix + answer.canonical_reencode
+    return (written if row["kind"] == "disk-block" else _tag24(written)).hex()
 
 
 def _ask(oracle: SubprocessLedgerOracle, row: dict) -> dict:
     answer = oracle.decode_detailed(row["kind"], bytes.fromhex(row["cbor"]))
-    return {
+    out = {
         **row,
         "ok": answer.ok,
         "era_index": answer.era_index if answer.ok else None,
         "error": None if answer.ok else answer.error,
     }
+    if "reencode_era" in row and answer.ok:
+        out["reencode"] = _haskell_reencode(oracle, row)
+    return out
 
 
 def _dumps(rows: list[dict]) -> str:

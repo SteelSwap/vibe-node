@@ -16,19 +16,30 @@ Three encodings matter and must not be confused (docs/how-it-works/serialization
   serialised header: ``tag24(header)`` for the Shelley-based eras and
   ``[[0|1, block_size], tag24(header)]`` for Byron (its nested context).
 
-These are the *envelopes*. They are plain cborg codecs, independent of the
-ledger protocol version, and they return the era and the era value's original
-bytes (:class:`CardanoBlock`, :class:`SerialisedHeader`) without decoding the
-era's block or header. The era's strict decode is a separate step,
-:func:`decode_era_block` / :func:`decode_era_header`, which runs the decoder
-the era's owning module registered (:func:`register_block_decoder`,
-:func:`register_header_decoder`) at the era's ``eraProtVerLow``. This is the
-split Haskell has between ``Serialised``/``SerialisedHeader`` (bytes plus
-nested context) and the decoded block. Until an era's decoder is registered,
-its payload decode raises ``NotImplementedError`` naming the module that will
-register it; Byron raises ``ByronBlockNotSupported`` (module 2.13) and
-Dijkstra ``UnsupportedEra`` (upgrade track). Nothing here is wired into the
-network, mempool or storage paths (rework plan §2.5: 2.6, 2.7, 6.9, 7.8, 7.12).
+These are the *envelopes*. The envelope codecs (``decode_disk_block``,
+``decode_n2n_block``, ``decode_n2n_header``, ...) are plain cborg codecs,
+independent of the ledger protocol version, and they return the era and the
+era value's original bytes (:class:`CardanoBlock`, :class:`SerialisedHeader`)
+without decoding the era's block or header. The ``*_strict`` codecs
+(:func:`decode_disk_block_strict`, :func:`decode_n2n_block_strict`,
+:func:`decode_n2c_block_strict`, :func:`decode_n2n_header_strict`) are
+Haskell's decoders in full: they run the decoder the era's owning module
+registered (:func:`register_block_decoder`, :func:`register_header_decoder`)
+at the era's ``eraProtVerLow``, where Haskell runs it: inline on disk, and
+inside ``fromSerialised`` for tag 24, so an era failure is reported at
+Haskell's byte offset with Haskell's reason ("trailing bytes in
+CBOR-in-CBOR" included). The envelope-only codecs are the split Haskell has
+between ``Serialised``/``SerialisedHeader`` (bytes plus nested context) and
+the decoded block. Until an era's decoder is registered, the strict codecs
+raise ``NotImplementedError`` naming the module that will register it; Byron
+raises ``ByronBlockNotSupported`` (module 2.13) and Dijkstra ``UnsupportedEra``
+(upgrade track). Nothing here is wired into the network, mempool or storage
+paths (rework plan §2.5: 2.6, 2.7, 6.9, 7.8, 7.12).
+
+Encoding follows what Haskell *writes*, which is not always what it read:
+Byron and every header are written from their memoised bytes, but a
+Shelley-based era block is re-encoded with a canonical list head
+(:func:`encode_disk_block`).
 
 Filled in by m7.1.7 (cardano-envelope-codecs); m7.1.14
 (legacy-serialization-removal) deletes the legacy
@@ -91,11 +102,13 @@ __all__ = [
     "cbor_item_end",
     "decode_disk_block",
     "decode_disk_block_bytes",
-    "decode_era_block",
-    "decode_era_header",
+    "decode_disk_block_strict",
     "decode_n2c_block",
+    "decode_n2c_block_strict",
     "decode_n2n_block",
+    "decode_n2n_block_strict",
     "decode_n2n_header",
+    "decode_n2n_header_strict",
     "decode_serialised",
     "decode_serialised_header",
     "encode_disk_block",
@@ -119,8 +132,13 @@ Haskell computes it, it does not read it: ``shelleyBinaryBlockInfo`` says
 ``headerOffset = 1`` (the era block's ``encodeListLen``, B:333-335) and
 ``getHfcBinaryBlockInfo`` adds ``shiftHeaderOffset 2`` for the ``[tag,``
 envelope (N:228-243); Byron's ``byronBinaryBlockInfo`` is ``1 + 1 + 1``
-(envelope list, tag, block list; BL:280-291) with no shift. All of them are
-one-byte heads in every encoding Haskell writes.
+(envelope list, tag, block list; BL:280-291) with no shift. The offset is
+into the bytes Haskell *writes* (:func:`encode_disk_block`), not the bytes
+it read: a Shelley-based era block is re-encoded with a canonical one-byte
+list head (``encCBOR (Block h era) = encodeListLen n <> ...``), so the
+header is at byte 3 even when a peer sent ``0x9f`` or ``0x98 0x05``.
+Byron writes its block's annotation (the bytes it read), and Haskell's 3
+is used for it as is.
 """
 
 
@@ -135,7 +153,8 @@ class CardanoBlock:
 
     Haskell: ``HardForkBlock (CardanoEras c)`` (``OneEraBlock``, an ``NS`` over
     the eras); the ``Block*`` patterns name each era. Here the era block is
-    kept as its original bytes; :func:`decode_era_block` decodes it.
+    kept as its original bytes; :func:`decode_disk_block_strict` (and the
+    N2N/N2C ``*_strict`` codecs) also decode it.
 
     Attributes:
         era_index: ``NS`` index: 0 = Byron ... 6 = Conway, 7 = Dijkstra.
@@ -213,8 +232,8 @@ class SerialisedHeader:
     Haskell: ``SerialisedHeader (HardForkBlock xs)`` =
     ``GenDepPair Serialised (NestedCtxt Header blk)`` (SD:222-226), which
     ``distribSerialisedHeader`` turns into an ``NS`` over the eras (HC:593-620).
-    The chain-sync ``Header`` on the wire has the same envelope; the era's
-    header is :func:`decode_era_header` of this value.
+    The chain-sync ``Header`` on the wire has the same envelope;
+    :func:`decode_n2n_header_strict` also decodes the era's header.
 
     Attributes:
         ctxt: The era (and Byron's context).
@@ -236,17 +255,23 @@ class SerialisedHeader:
 BlockDecoder = Callable[[Decoder], Any]
 """Decode one era block from ``d`` (positioned at the block's first byte).
 
-It runs under ``decode_full_decoder`` over :attr:`CardanoBlock.raw` at the
-era's ``eraProtVerLow``, so it must consume exactly the block; it can take
-original bytes with ``d.with_slice``. Haskell: ``decodeDisk ccfg<Era>`` =
+:func:`decode_disk_block_strict` runs it in place, on the envelope's own
+decoder, at the era's ``eraProtVerLow`` (so its failure offsets count from
+the start of the envelope, as Haskell's do). It must consume exactly the
+block; it can take original bytes with ``d.with_slice``. Haskell: ``decodeDisk ccfg<Era>`` =
 ``decodeShelleyBlock`` (``eraDecoder @era``, B:320-327) or Byron's
 ``decodeByronBoundaryBlock``/``decodeByronRegularBlock`` (BL:209-242).
 """
 
 HeaderDecoder = Callable[[Decoder, NestedCtxt], Any]
-"""Decode one era header from ``d``, as :data:`BlockDecoder` (over
-:attr:`SerialisedHeader.raw`). Haskell: ``decodeShelleyHeader`` (B:347-357)
-via ``unwrapCBORinCBOR``, Byron's ``decodeDiskDep`` (BS:256-276)."""
+"""Decode one era header from ``d``, as :data:`BlockDecoder`.
+
+:func:`decode_n2n_header_strict` runs it over the whole of the tag-24
+contents (:attr:`SerialisedHeader.raw`) inside ``fromSerialised``, which
+turns its failure, or bytes it leaves, into a failure of the envelope.
+Haskell: ``decodeShelleyHeader`` (B:347-357) via ``unwrapCBORinCBOR``
+(SS:206-212), Byron's ``decodeDiskDep`` (BS:256-276) via ``decodeDepPair``
+(SD:190-196)."""
 
 # Which module registers each era's decoder (the error raised until it does).
 _BLOCK_OWNER = {
@@ -358,36 +383,17 @@ def _era_version(era_index: int) -> Version:
     return ERA_PROT_VER_LOW[era_name(era_index)]
 
 
-def decode_era_block(blk: CardanoBlock) -> Any:
-    """Decode the era block of ``blk`` strictly, with its era's registered decoder.
+def _at_era_version(d: Decoder, era_index: int, f: Callable[[Decoder], Any]) -> Any:
+    """Run ``f`` on ``d`` at the era's ``eraProtVerLow``, in place.
 
-    Runs at the era's ``eraProtVerLow`` (Byron: version 0) over
-    ``blk.raw`` in full: leftover bytes are ``DecoderErrorLeftover``.
-    Raises ``NotImplementedError`` (naming the owning module) while the era
-    has no decoder, ``ByronBlockNotSupported`` for Byron until 2.13,
-    ``UnsupportedEra`` for Dijkstra.
-
-    Haskell: the era branch of ``decodeDiskHfcBlock`` (N:192-205):
-    ``decodeShelleyBlock = eraDecoder @era (runAnnotator <$> decCBOR)``
-    (B:320-327).
+    Haskell: ``eraDecoder @era`` (``toPlainDecoder Nothing (eraProtVerLow
+    @era)``) around ``decodeShelleyBlock``/``decodeShelleyHeader``
+    (B:320-357); Byron's decoders are plain cborg, version 0 here.
     """
-    from vibe.cardano.binary.decoder import decode_full
-
-    dec = _BLOCK_DECODERS[blk.disk_tag]
-    return decode_full(_era_version(blk.era_index), "CardanoBlock", dec, blk.raw)
-
-
-def decode_era_header(hdr: SerialisedHeader) -> Any:
-    """Decode the era header of ``hdr`` strictly, as :func:`decode_era_block`.
-
-    Haskell: the era's ``decodeNodeToNode`` for ``Header``: Shelley-based
-    ``unwrapCBORinCBOR decodeShelleyHeader`` (SS:206-212, B:347-357), Byron
-    ``nest <$> decodeDisk`` (``decodeDepPair``, BS:98-106, SD:190-196).
-    """
-    from vibe.cardano.binary.decoder import decode_full
-
-    dec = _HEADER_DECODERS[hdr.era_index]
-    return decode_full(_era_version(hdr.era_index), "Header", lambda d: dec(d, hdr.ctxt), hdr.raw)
+    enforce = getattr(d, "enforce_decoder_version", None)
+    if enforce is None:
+        raise TypeError("the strict Cardano codecs need a VersionedDecoder (decode_full)")
+    return enforce(_era_version(era_index), f)
 
 
 # ---------------------------------------------------------------------------
@@ -481,23 +487,83 @@ def _from_serialised(d: Decoder, dec: Callable[[Decoder], Any], payload: bytes) 
 # ---------------------------------------------------------------------------
 
 
+def _written_era_block(blk: CardanoBlock) -> bytes:
+    """The era block as Haskell writes it, from the bytes it was read from.
+
+    Byron: the bytes as read (``encodeByronBlock`` writes the block's
+    annotation, BL:172-185). The Shelley-based eras: Haskell's ``Block h era``
+    keeps no bytes of its own, only its header and body parts do, so
+    ``encCBOR (Block h era) = encodeListLen n <> encCBOR h <> encCBORGroup
+    body`` writes a canonical definite list head and then each item's
+    memoised bytes (cardano-ledger ``eras/*/impl/src/Cardano/Ledger/*/Block*.hs``,
+    e.g. Conway/BlockBody.hs:41-43, Shelley/Block.hs:30-32). Here: a canonical
+    head over the original items. A list head that is already canonical (every
+    Haskell-written block) keeps the bytes as they are, with no walk.
+
+    A Shelley-based payload that is not a list has no Haskell counterpart
+    (no era decoder accepts it, so Haskell never holds such a block): it is
+    kept as is. Dijkstra's body is re-encoded by ``encCBOR body`` in Haskell;
+    only its list head is canonicalised here (upgrade track).
+    """
+    raw = blk.raw
+    if blk.era_index == CardanoEra.BYRON or not raw or 0x80 <= raw[0] <= 0x97:
+        return raw
+    from vibe.cardano.binary.reader import CborReader
+
+    r = CborReader(raw)
+    head = raw[0]
+    if head == 0x9F:
+        r.read_token()
+        start = r.offset()
+        n = 0
+        while not r.decode_break_or():
+            r.skip_term()
+            n += 1
+        items = raw[start : r.offset() - 1]
+    elif 0x98 <= head <= 0x9B:
+        n = r.decode_list_len()
+        items = raw[r.offset() :]
+    else:
+        return raw
+    e = _encoder()
+    e.encode_list_len(n)
+    e.encode_pre_encoded(items)
+    return e.result()
+
+
 def encode_disk_block(blk: CardanoBlock) -> bytes:
-    """``[tag, era_block]`` with the era block's original bytes.
+    """``[tag, era_block]``, the bytes Haskell writes for ``blk``.
 
     Byron blocks use Byron's own encoding, which is the same ``[0|1, block]``
-    pair; the other eras get ``prependTag (era_index + 1)``. Haskell writes
-    an era block by its memoised bytes, so this is byte-identical to what
-    was decoded.
+    pair over the block's original bytes; the other eras get ``prependTag
+    (era_index + 1)`` over the era block with a canonical list head (see
+    :func:`_written_era_block`). For a block Haskell wrote (canonical head)
+    this is byte-identical to what was decoded; for one with a
+    non-shortest or indefinite era list head it is what a Haskell node
+    would store and send on.
 
     Haskell: ``encodeDiskHfcBlock`` (N:159-180), ``prependTag`` (N:263-271:
     ``encodeListLen 2``, ``encodeWord tag``, payload); ``encodeShelleyBlock =
-    toEraCBOR @era`` (B:314-318).
+    toEraCBOR @era`` (B:314-318); ``encodeByronBlock`` (BL:172-185).
     """
     e = _encoder()
     e.encode_list_len(2)
     e.encode_word(blk.disk_tag)
-    e.encode_pre_encoded(blk.raw)
+    e.encode_pre_encoded(_written_era_block(blk))
     return e.result()
+
+
+def _decode_disk_head(d: Decoder) -> tuple[int, int, bool]:
+    """``enforceSize "CardanoBlock" 2`` and the tag: ``(tag, era_index, is_ebb)`` (N:181-191)."""
+    n = d.decode_list_len()
+    if n != 2:
+        raise DecoderErrorSizeMismatch("CardanoBlock", 2, n)
+    tag = d.decode_word()
+    try:
+        era_index, is_ebb = era_index_of_block_tag(tag)
+    except UnknownBlockTag:
+        raise DecoderErrorUnknownTag("CardanoBlock", tag) from None
+    return tag, era_index, is_ebb
 
 
 def decode_disk_block(d: Decoder) -> CardanoBlock:
@@ -509,19 +575,35 @@ def decode_disk_block(d: Decoder) -> CardanoBlock:
     "CardanoBlock"``, then one well-formed CBOR item, whose bytes become
     :attr:`CardanoBlock.raw`. Dijkstra (tag 8) decodes here, as in Haskell.
 
-    Haskell: ``decodeDiskHfcBlock`` (N:181-207). The era branch is
-    :func:`decode_era_block`.
+    Haskell: ``decodeDiskHfcBlock`` (N:181-207) without its era branch;
+    :func:`decode_disk_block_strict` is the whole decoder.
     """
-    n = d.decode_list_len()
-    if n != 2:
-        raise DecoderErrorSizeMismatch("CardanoBlock", 2, n)
-    tag = d.decode_word()
-    try:
-        era_index, is_ebb = era_index_of_block_tag(tag)
-    except UnknownBlockTag:
-        raise DecoderErrorUnknownTag("CardanoBlock", tag) from None
+    _, era_index, is_ebb = _decode_disk_head(d)
     _, raw = d.with_slice(_skip)
     return CardanoBlock(era_index, bytes(raw), is_ebb)
+
+
+def decode_disk_block_strict(d: Decoder) -> tuple[CardanoBlock, Any]:
+    """``decodeDiskHfcBlock`` in full: the envelope, then the era block's decoder.
+
+    The registered era decoder runs in place on ``d`` at the era's
+    ``eraProtVerLow``, right after the tag, as Haskell's does: its failures
+    carry their offset in the whole input. Returns the envelope value (its
+    :attr:`CardanoBlock.raw` is what the era decoder consumed) and the era
+    decoder's value. Raises ``NotImplementedError`` (naming the owning
+    module) while the era has no decoder, ``ByronBlockNotSupported`` for a
+    3-item Byron list until module 2.13, ``UnsupportedEra`` for Dijkstra.
+    Needs a ``VersionedDecoder`` (any ``decode_full``).
+
+    Haskell: ``decodeDiskHfcBlock`` (N:181-207): ``enforceSize "CardanoBlock"
+    2``, ``decodeWord``, then the era's ``decodeDisk`` (``decodeShelleyBlock
+    = eraDecoder @era (runAnnotator <$> decCBOR)``, B:320-327; Byron
+    ``decodeByronBoundaryBlock``/``decodeByronRegularBlock``, BL:209-242).
+    """
+    tag, era_index, is_ebb = _decode_disk_head(d)
+    dec = _BLOCK_DECODERS[tag]
+    value, raw = d.with_slice(lambda d: _at_era_version(d, era_index, dec))
+    return CardanoBlock(era_index, bytes(raw), is_ebb), value
 
 
 def decode_disk_block_bytes(data: bytes) -> CardanoBlock:
@@ -537,15 +619,17 @@ def decode_disk_block_bytes(data: bytes) -> CardanoBlock:
 
 
 def binary_block_info(blk: CardanoBlock) -> tuple[int, int]:
-    """Where the header sits inside the disk encoding: ``(header_offset, header_size)``.
+    """Where the header sits in :func:`encode_disk_block` of ``blk``: ``(header_offset, header_size)``.
 
-    ``header_offset`` is :data:`HEADER_OFFSET` (3), Haskell's arithmetic.
-    ``header_size`` is the length of the era block's first item (its
-    header), found by skipping tokens: for the Shelley-based eras Haskell's
-    ``serialize eraProtVerLow (getHeader blk)``, which writes the header's
-    memoised bytes; for Byron the header's annotation. These are the
-    ``headerOffset``/``headerSize`` the ImmutableDB writes to its secondary
-    index.
+    ``header_offset`` is :data:`HEADER_OFFSET` (3), Haskell's arithmetic
+    over the bytes it writes (a Shelley-based era block's list head is
+    re-encoded as one byte). ``header_size`` is the length of the era
+    block's first item (its header) after the list head, definite or
+    indefinite, found by skipping tokens: for the Shelley-based eras
+    Haskell's ``serialize eraProtVerLow (getHeader blk)``, which writes the
+    header's memoised bytes; for Byron the header's annotation. These are
+    the ``headerOffset``/``headerSize`` the ImmutableDB writes to its
+    secondary index.
 
     Haskell: ``getHfcBinaryBlockInfo`` (N:224-248), ``shelleyBinaryBlockInfo``
     (B:329-338), ``byronBinaryBlockInfo`` (BL:280-291).
@@ -553,7 +637,7 @@ def binary_block_info(blk: CardanoBlock) -> tuple[int, int]:
     from vibe.cardano.binary.reader import CborReader
 
     r = CborReader(blk.raw)
-    r.decode_list_len()
+    r.decode_list_len_or_indef()
     start = r.offset()
     r.skip_term()
     return HEADER_OFFSET, r.offset() - start
@@ -704,6 +788,28 @@ def decode_n2c_block(d: Decoder) -> CardanoBlock:
     return decode_n2n_block(d)
 
 
+def decode_n2n_block_strict(d: Decoder) -> tuple[CardanoBlock, Any]:
+    """The block-fetch block in full: ``tag24(bytes)``, then
+    :func:`decode_disk_block_strict` over the whole of ``bytes``.
+
+    Everything inside the tag-24 item, the era block's own decoder included,
+    runs inside ``fromSerialised``: an inner failure fails here, at the
+    offset just past the tag-24 item, with the inner reason, and leftover
+    inner bytes with ``trailing bytes in CBOR-in-CBOR``.
+
+    Haskell: ``decodeNodeToNode ccfg _ = unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
+    (S2N:118-123); ``unwrapCBORinCBOR``/``fromSerialised`` (NB:465-486).
+    """
+    return _from_serialised(d, decode_disk_block_strict, decode_serialised(d))
+
+
+def decode_n2c_block_strict(d: Decoder) -> tuple[CardanoBlock, Any]:
+    """Haskell: ``decodeNodeToClient ccfg _ = unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
+    (S2C:340-345); the same codec as :func:`decode_n2n_block_strict`.
+    """
+    return decode_n2n_block_strict(d)
+
+
 # ---------------------------------------------------------------------------
 # Node-to-node headers (CardanoNodeToNodeVersion2: the HFC enabled)
 # ---------------------------------------------------------------------------
@@ -793,11 +899,40 @@ def encode_n2n_header(era_index: int, header: SerialisedHeader) -> bytes:
 def decode_n2n_header(d: Decoder) -> tuple[int, SerialisedHeader]:
     """The chain-sync header envelope: ``(era_index, header)``, the header undecoded.
 
-    The era's strict header decode is :func:`decode_era_header` (the step
+    :func:`decode_n2n_header_strict` also decodes the era's header (the step
     ``unwrapCBORinCBOR decodeShelleyHeader`` / Byron's ``decodeDepPair``
     does inside Haskell's decoder).
 
-    Haskell: ``dispatchDecoder`` (S2N:80-109, 125-130).
+    Haskell: ``dispatchDecoder`` (S2N:80-109, 125-130) without the era step.
     """
     hdr = decode_serialised_header(d)
     return hdr.era_index, hdr
+
+
+def _decode_header_payload_strict(era_index: int, d: Decoder) -> tuple[SerialisedHeader, Any]:
+    hdr = _decode_header_payload(era_index, d)
+    dec = _HEADER_DECODERS[era_index]
+    value = _from_serialised(
+        d, lambda inner: _at_era_version(inner, era_index, lambda x: dec(x, hdr.ctxt)), hdr.raw
+    )
+    return hdr, value
+
+
+def decode_n2n_header_strict(d: Decoder) -> tuple[SerialisedHeader, Any]:
+    """The chain-sync header in full: the ``NS`` envelope, then the era's header decoder.
+
+    The era decoder runs over the whole of the tag-24 contents inside
+    ``fromSerialised``, once the envelope item is read: an inner failure
+    fails here, at the offset just past the tag-24 item, with the inner
+    reason; bytes the era decoder leaves fail with ``trailing bytes in
+    CBOR-in-CBOR``. Returns the envelope value and the era decoder's value;
+    raises as :func:`decode_disk_block_strict` while the era has no decoder.
+
+    Haskell: ``dispatchDecoder`` (S2N:80-109, 125-130) over the per-era
+    ``decodeNodeToNode`` of ``Header``: Shelley-based ``unwrapCBORinCBOR
+    decodeShelleyHeader`` (SS:206-212, B:347-357), Byron V2 ``nest <$>
+    decodeDisk ccfg`` = the ``GenDepPair`` then ``decodeDepPair``'s
+    ``fromSerialised`` (BS:98-106, SD:190-210).
+    """
+    _, value = decode_ns(d, _decode_header_payload_strict)
+    return value

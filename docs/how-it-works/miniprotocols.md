@@ -38,7 +38,7 @@ Blocks and headers from every era since Byron travel over the same protocols, so
 | Block-Fetch (N2N), Local Chain-Sync (N2C) | a whole block | `tag 24([block tag, block])`, the stored block wrapped in CBOR-in-CBOR |
 | Tx-Submission, Local Tx-Submission | a transaction | `[era index, tx]`, from Shelley on `[era index, tag 24(tx)]` (owned by the GenTx module, m7.1.13) |
 
-The tag-24 wrapper lets a node pass bytes on without decoding them. It also means the inner bytes must be exactly one CBOR item: the Haskell node rejects a block or header with trailing bytes inside the wrapper ("trailing bytes in CBOR-in-CBOR"), and vibe-node rejects the same blocks with the same error. For headers the check runs inside the era's header decoder, so it arrives with those decoders (m7.1.5, Byron m7.2.13). These envelopes are the same at every N2N and N2C version the Haskell node speaks today (N2N 14 to 16, N2C up to 23).
+The tag-24 wrapper lets a node pass bytes on without decoding them. It also means the inner bytes must be exactly one CBOR item: the Haskell node rejects a block or header with trailing bytes inside the wrapper ("trailing bytes in CBOR-in-CBOR"), and vibe-node's strict codecs reject the same blocks and headers with the same error at the same byte offset, because they run the era's decoder inside the wrapper just as Haskell does. For headers the check therefore goes live as soon as the era header decoders are registered (m7.1.5, Byron m7.2.13). These envelopes are the same at every N2N and N2C version the Haskell node speaks today (N2N 14 to 16, N2C up to 23).
 
 ## How It Connects
 

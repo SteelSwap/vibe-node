@@ -11,10 +11,12 @@ Evidence, all produced by Haskell (cardano-node 11.2.4 pins):
 * the header slice of each disk ``Block_<era>`` golden is the header of the
   ``Header_<era>`` golden (both are ``exampleBlock``'s, Examples.hs);
 * ``golden/envelopes.oracle.jsonl``: the 11.2.4 ledger oracle's verdict on
-  189 envelope mutations (``vibe.tools.oracle.envelope_vectors``): vibe
+  201 envelope mutations (``vibe.tools.oracle.envelope_vectors``): vibe
   accepts exactly what ``decodeDiskHfcBlock`` / ``decodeNodeToNode`` accept,
   reads the same era index, and fails at the same byte offset with the same
-  error;
+  error; for Shelley-based blocks with a non-shortest or indefinite era list
+  head, vibe writes back the bytes Haskell writes (``reencode``) and finds
+  the header where Haskell's ``getHfcBinaryBlockInfo`` says it is;
 * the Haskell-written preview ImmutableDB chunks: ``binary_block_info`` is
   the ``(headerOffset, headerSize)`` of every secondary-index entry, the
   header slice hashes to the entry's ``headerHash``, ``cbor_item_end`` frames
@@ -174,18 +176,23 @@ _ENVELOPE = {
     "n2n-block": cb.decode_n2n_block,
     "n2n-header": cb.decode_serialised_header,
 }
+_STRICT = {
+    "disk-block": cb.decode_disk_block_strict,
+    "n2n-block": cb.decode_n2n_block_strict,
+    "n2n-header": cb.decode_n2n_header_strict,
+}
 
 
 def _vibe(row: dict) -> tuple[str, object]:
-    """The verdict of vibe: the envelope, then (layer ``era``) the era's decoder."""
+    """The verdict of vibe: the envelope codec, or (layer ``era``) the strict
+    codec, which runs the era's registered decoder where Haskell runs it.
+    """
     data = bytes.fromhex(row["cbor"])
     try:
-        value = _decode(_ENVELOPE[row["kind"]], data)
         if row["layer"] == "era":
-            if row["kind"] == "n2n-header":
-                cb.decode_era_header(value)
-            else:
-                cb.decode_era_block(value)
+            value, _ = _decode(_STRICT[row["kind"]], data)
+        else:
+            value = _decode(_ENVELOPE[row["kind"]], data)
     except DecoderErrorLeftover as e:
         return "leftover", e
     except DecoderErrorDeserialiseFailure as e:
@@ -231,10 +238,7 @@ def _check(row: dict) -> None:
     assert kind == "failure", f"vibe {kind} {got!r}, Haskell {error}"
     assert isinstance(got, DecoderErrorDeserialiseFailure)
     message = json.loads(m.group(2))
-    # An era decoder reads the era block's own bytes; Haskell's offset counts
-    # from the envelope, whose ``[tag,`` is 2 bytes in these rows.
-    shift = 2 if row["layer"] == "era" and row["kind"] == "disk-block" else 0
-    assert got.offset + shift == int(m.group(1)), f"vibe {got}, Haskell {error}"
+    assert got.offset == int(m.group(1)), f"vibe {got}, Haskell {error}"
     if size := SIZE.fullmatch(message):
         cause = _cause(got, DecoderErrorSizeMismatch)
         assert (cause.label, cause.expected, cause.actual) == (
@@ -266,6 +270,51 @@ def test_vibe_verdict_is_haskells(row: dict) -> None:
 @pytest.mark.parametrize("row", ERA_HEADER_ROWS, ids=[r["id"] for r in ERA_HEADER_ROWS])
 def test_vibe_era_header_verdict_is_haskells(row: dict) -> None:
     _check(row)
+
+
+def _one_item_header(d, _ctxt):  # type: ignore[no-untyped-def]
+    d.skip_term()
+    return "header"
+
+
+@pytest.mark.parametrize("row", ERA_HEADER_ROWS, ids=[r["id"] for r in ERA_HEADER_ROWS])
+def test_era_header_rows_flip_once_decoders_register(
+    row: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With any header decoder that reads one item registered (as m7.1.5 and
+    m7.2.13 will), the strict codec already gives Haskell's verdict: the
+    trailing-bytes check and its offset are the envelope's, not the era's.
+    """
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
+    for i in range(NS_ERA_COUNT - 1):
+        cb.register_header_decoder(i, _one_item_header)
+    _check(row)
+
+
+REENCODED = [r for r in ROWS if "reencode" in r]
+
+
+@needs_goldens
+@pytest.mark.parametrize("row", REENCODED, ids=[r["id"] for r in REENCODED])
+def test_vibe_writes_what_haskell_writes(row: dict) -> None:
+    """A Shelley-based era block is written with a canonical list head, as
+    ``encCBOR (Block h era)`` does, and the header is where
+    ``getHfcBinaryBlockInfo`` puts it in those bytes.
+    """
+    data = bytes.fromhex(row["cbor"])
+    written = bytes.fromhex(row["reencode"])
+    if row["kind"] == "disk-block":
+        blk = _decode(cb.decode_disk_block, data)
+        assert cb.encode_disk_block(blk) == written
+        disk = written
+    else:
+        blk = _decode(cb.decode_n2n_block, data)
+        assert cb.encode_n2n_block(blk) == written
+        disk = cb.encode_disk_block(blk)
+    label = row["id"].split("/")[1]
+    _, hdr = _decode(cb.decode_n2n_header, (N2N / f"Header_{label}").read_bytes())
+    offset, size = cb.binary_block_info(blk)
+    assert disk[offset : offset + size] == hdr.raw
 
 
 # ---------------------------------------------------------------------------
@@ -334,36 +383,38 @@ def test_reconstruct_nested_ctxt() -> None:
 
 @needs_goldens
 def test_era_payload_defaults_fail_loudly() -> None:
-    """Until an era's owner registers its decoder, the payload decode names the owner."""
-    conway = cb.decode_disk_block_bytes((DISK / "Block_Conway").read_bytes())
+    """Until an era's owner registers its decoder, the strict codecs name the owner."""
+    conway = (DISK / "Block_Conway").read_bytes()
     with pytest.raises(NotImplementedError, match="m7.1.12"):
-        cb.decode_era_block(conway)
-    shelley = cb.decode_disk_block_bytes((DISK / "Block_Shelley").read_bytes())
+        _decode(cb.decode_disk_block_strict, conway)
+    with pytest.raises(NotImplementedError, match="m7.1.12"):
+        _decode(cb.decode_n2n_block_strict, (N2N / "Block_Conway").read_bytes())
     with pytest.raises(NotImplementedError, match="m7.1.15"):
-        cb.decode_era_block(shelley)
-    byron = cb.decode_disk_block_bytes((DISK / "Block_Byron_EBB").read_bytes())
+        _decode(cb.decode_disk_block_strict, (DISK / "Block_Shelley").read_bytes())
     with pytest.raises(ByronBlockNotSupported):
-        cb.decode_era_block(byron)
-    dijkstra = cb.CardanoBlock(7, conway.raw)
+        _decode(cb.decode_disk_block_strict, (DISK / "Block_Byron_EBB").read_bytes())
+    dijkstra = cb.CardanoBlock(7, cb.decode_disk_block_bytes(conway).raw)
     with pytest.raises(UnsupportedEra):
-        cb.decode_era_block(dijkstra)
+        _decode(cb.decode_disk_block_strict, cb.encode_disk_block(dijkstra))
     with pytest.raises(UnsupportedEra):
         _ = dijkstra.era
-    _, hdr = _decode(cb.decode_n2n_header, (N2N / "Header_Conway").read_bytes())
     with pytest.raises(NotImplementedError, match="m7.1.5"):
-        cb.decode_era_header(hdr)
-    _, dij = _decode(cb.decode_n2n_header, (N2N / "Header_Dijkstra").read_bytes())
+        _decode(cb.decode_n2n_header_strict, (N2N / "Header_Conway").read_bytes())
+    with pytest.raises(ByronBlockNotSupported):
+        _decode(cb.decode_n2n_header_strict, (N2N / "Header_Byron_EBB").read_bytes())
     with pytest.raises(UnsupportedEra):
-        cb.decode_era_header(dij)
+        _decode(cb.decode_n2n_header_strict, (N2N / "Header_Dijkstra").read_bytes())
 
 
 @needs_goldens
-def test_registered_decoder_runs_at_era_prot_ver_low(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_registered_decoder_runs_in_place_at_era_prot_ver_low(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
-    seen: list[int] = []
+    seen: list[tuple[int, int]] = []
 
     def conway(d):  # type: ignore[no-untyped-def]
-        seen.append(d.version)
+        seen.append((d.version, d.offset()))
         d.skip_term()
         return "conway block"
 
@@ -372,11 +423,36 @@ def test_registered_decoder_runs_at_era_prot_ver_low(monkeypatch: pytest.MonkeyP
         cb.register_block_decoder(7, conway)
     with pytest.raises(UnsupportedEra):
         cb.register_block_decoder(8, conway)
-    blk = cb.decode_disk_block_bytes((DISK / "Block_Conway").read_bytes())
-    assert cb.decode_era_block(blk) == "conway block"
-    assert seen == [9]
-    with pytest.raises(DecoderErrorLeftover):
-        cb.decode_era_block(cb.CardanoBlock(6, blk.raw + b"\x00"))
+    data = (DISK / "Block_Conway").read_bytes()
+    blk, value = _decode(cb.decode_disk_block_strict, data)
+    assert value == "conway block"
+    assert blk == cb.decode_disk_block_bytes(data)
+    # eraProtVerLow Conway = 9, and the decoder starts at byte 2 of the
+    # envelope (its failures count from there, as Haskell's do).
+    assert seen == [(9, 2)]
+    blk, value = _decode(cb.decode_n2n_block_strict, (N2N / "Block_Conway").read_bytes())
+    assert value == "conway block"
+
+
+@needs_goldens
+def test_strict_failure_offsets_are_haskells(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On disk an era failure keeps its offset in the whole input; inside tag 24
+    it fails the envelope just past the tag-24 item (``fromSerialised``).
+    """
+    monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
+
+    def conway(d):  # type: ignore[no-untyped-def]
+        d.decode_list_len()
+        d.fail("era says no")
+
+    cb.register_block_decoder(7, conway)
+    with pytest.raises(DecoderErrorDeserialiseFailure) as disk:
+        _decode(cb.decode_disk_block_strict, (DISK / "Block_Conway").read_bytes())
+    assert (disk.value.offset, disk.value.message) == (3, "era says no")
+    n2n = (N2N / "Block_Conway").read_bytes()
+    with pytest.raises(DecoderErrorDeserialiseFailure) as wire:
+        _decode(cb.decode_n2n_block_strict, n2n)
+    assert (wire.value.offset, wire.value.message) == (len(n2n), "era says no")
 
 
 def test_value_invariants() -> None:

@@ -299,25 +299,25 @@ note = "cardano/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Allegra]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header allegra: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
+note = "cardano/n2n/Header allegra: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Alonzo]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header alonzo: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
+note = "cardano/n2n/Header alonzo: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Babbage]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header babbage: no strict vibe Praos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
+note = "cardano/n2n/Header babbage: no strict vibe Praos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Conway]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header conway: no strict vibe Praos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
+note = "cardano/n2n/Header conway: no strict vibe Praos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Dijkstra]"
@@ -329,13 +329,13 @@ note = "cardano/n2n/Header Dijkstra: Dijkstra is UnsupportedEra in vibe (era ind
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Mary]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header mary: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
+note = "cardano/n2n/Header mary: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Shelley]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
+note = "cardano/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/hashtx.hex]"
@@ -431,7 +431,7 @@ note = "shelley/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/ShelleyNodeToNodeVersion1/Header]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "shelley/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
+note = "shelley/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
 
 # CDDL lane (m7.0.5, VNODE-451): tests/conformance/cddl, run against the
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").

@@ -3,17 +3,17 @@
 All of these wire the contract entry points of m7.1.0, which are stubs until
 their modules land (their ``NotImplementedError`` names the module):
 
-* ``cardano/{disk,n2n,n2c}/Block``: the m7.1.7 envelopes of
+* ``cardano/{disk,n2n,n2c}/Block``: the m7.1.7 strict codecs of
   ``vibe.cardano.serialization.cardano_block`` (``encodeDiskHfcBlock`` /
   ``decodeDiskHfcBlock``, Cardano/Node.hs:159-207; N2N/N2C
-  ``wrapCBORinCBOR``), then the era block's strict decode
-  (``decode_era_block``, registered by m7.1.12, m7.1.15 and m7.2.13); a
+  ``wrapCBORinCBOR``), which run the era block's decoder (registered by
+  m7.1.12, m7.1.15 and m7.2.13) where Haskell runs it; a
   block's hash is ``blockHash`` (``vibe.cardano.network.block.block_hash``)
   of the decoded era block, which must equal ``HeaderHash_Byron`` for
   ``Block_Byron_regular`` (Byron/Examples.hs:259-260);
-* ``cardano/n2n/Header``: the m7.1.7 header envelope (``dispatchDecoder``,
-  SerialiseNodeToNode.hs), then the era header's strict decode
-  (``decode_era_header``, registered by m7.1.5 and m7.2.13);
+* ``cardano/n2n/Header``: the m7.1.7 strict header codec (``dispatchDecoder``,
+  SerialiseNodeToNode.hs), which runs the era header's decoder (registered
+  by m7.1.5 and m7.2.13) inside ``fromSerialised``, as Haskell does;
 * ``{cardano,shelley}/{n2n,n2c}/SerialisedBlock`` and
   ``shelley/n2n/SerialisedHeader``: ``Serialised``, the bytes inside tag 24
   and nothing more (``instance Serialise (Serialised a)``,
@@ -47,9 +47,9 @@ from vibe.cardano.serialization import gentx as gt
 from vibe.tools.oracle.types import GoldenCase, register_codec
 
 _BLOCK = {
-    "cardano/disk/Block": (cb.decode_disk_block, cb.encode_disk_block),
-    "cardano/n2n/Block": (cb.decode_n2n_block, cb.encode_n2n_block),
-    "cardano/n2c/Block": (cb.decode_n2c_block, cb.encode_n2c_block),
+    "cardano/disk/Block": (cb.decode_disk_block_strict, cb.encode_disk_block),
+    "cardano/n2n/Block": (cb.decode_n2n_block_strict, cb.encode_n2n_block),
+    "cardano/n2c/Block": (cb.decode_n2c_block_strict, cb.encode_n2c_block),
 }
 
 
@@ -60,14 +60,12 @@ def _full(label: str, dec, case: GoldenCase) -> object:  # type: ignore[no-untyp
 
 
 def _block(dec, case: GoldenCase) -> tuple[cb.CardanoBlock, object]:  # type: ignore[no-untyped-def]
-    blk = _full("CardanoBlock", dec, case)
-    return blk, cb.decode_era_block(blk)
+    return _full("CardanoBlock", dec, case)  # type: ignore[return-value]
 
 
 def _header(case: GoldenCase) -> tuple[int, cb.SerialisedHeader]:
-    index, hdr = _full("Header", cb.decode_n2n_header, case)  # type: ignore[misc]
-    cb.decode_era_header(hdr)
-    return index, hdr
+    hdr, _ = _full("Header", cb.decode_n2n_header_strict, case)  # type: ignore[misc]
+    return hdr.era_index, hdr
 
 
 def _serialised_header(case: GoldenCase) -> cb.SerialisedHeader:
