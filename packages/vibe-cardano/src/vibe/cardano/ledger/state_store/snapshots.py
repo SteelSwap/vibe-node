@@ -17,12 +17,16 @@ once, in one transaction, and registered in ``frozen_groups`` (``StateStore.buil
 * ``drep_pulser``: the copies ``setFreshDRepPulsingState`` takes at the epoch boundary
   (``dpAccounts``, ``dpInstantStake``, ``dpDRepState`` with each DRep's delegators).
   The accounts copy keeps only what the pulser reads: balance, pool and DRep delegation
-  (``DRepPulserAccount``); the deposit is never read.
+  (``DRepPulserAccount``); the deposit is never read. Its pool column is the 28-byte
+  pool key hash, copied as the account table stores it (no ``pool_ids`` join).
 
-**Pool ids** (Elder's decision of 2026-12-22 on the boundary cost). The pool column of
-``active`` and of the pulser's ``accounts`` holds a small integer from the store-wide
-``pool_ids`` dictionary instead of the 28-byte key hash (36% fewer bytes per ``active``
-row). The epoch boundary gives the registered pools and the pools its diffs name an id
+**Pool ids** (Elder's decision of 2026-12-22 on the boundary cost, narrowed on
+2026-12-23 to ``active`` only, questions 21/25). The pool column of a ``stake`` group's
+``active`` table (the mark when built; set and go are earlier marks' groups) holds a
+small integer from the store-wide ``pool_ids`` dictionary instead of the 28-byte key
+hash (36% fewer bytes per ``active`` row). The DRep pulser's ``accounts`` copy keeps the
+hash: its id join was the slowest statement measured, and its copy is fastest narrow
+with hashes. The epoch boundary gives the registered pools and the pools its diffs name an id
 before it copies, inside the build's transaction; a pool the dictionary lacks (an anchor
 delegation to an unregistered pool) keeps its hash, so the column is exact either way.
 Reading back (``StateStore.pool_name``) gives one ``KeyHash`` object per pool. The
@@ -326,25 +330,23 @@ def _pulser_account_row(s: Any) -> tuple[Any, ...]:
     )
 
 
-def _pulser_account_value(g: FrozenGroup, _k: bytes, r: tuple[Any, ...]) -> DRepPulserAccount:
+def _pulser_account_value(_g: FrozenGroup, _k: bytes, r: tuple[Any, ...]) -> DRepPulserAccount:
     return DRepPulserAccount(
-        CompactCoin(to_u64(r[0])),
-        None if r[1] is None else g.store.pool_name(r[1], g.gen),
-        _blob_drep(r[2]),
+        CompactCoin(to_u64(r[0])), None if r[1] is None else KeyHash(r[1]), _blob_drep(r[2])
     )
 
 
 P_ACCOUNTS = GroupTable(
     "accounts",
-    ("balance INTEGER NOT NULL", "pool", "drep BLOB"),  # pool: a pool_ids id, the hash or NULL
+    ("balance INTEGER NOT NULL", "pool BLOB", "drep BLOB"),  # pool: the key hash, or NULL
     cred_ord,
     cred_key,
     key_cred,
     _pulser_account_row,
     _pulser_account_value,
-    pool=1,
-    copy="t.balance, coalesce(p.id, t.pool), t.drep",
+    copy="t.balance, t.pool, t.drep",
 )
+"""``dpAccounts`` (DRepPulser.hs:250-284), narrow. No pool ids (Elder, 2026-12-23)."""
 P_INSTANT_STAKE = GroupTable(
     "instant_stake",
     INSTANT_STAKE.columns,
@@ -1202,8 +1204,8 @@ def _copy_map(
     the columns ``spec`` keeps, then its diff from memory, in key order.
 
     Returns the row count and the keys the diff changed (their values came from memory).
-    A table with a pool column first gives the diff's pools their ``pool_ids`` (the
-    registered pools have theirs from the boundary's mark).
+    A table with a pool-id column (``GroupTable.pool``) first gives the diff's pools their
+    ``pool_ids``; the pulser's tables have none (pool ids are ``active``'s only).
     """
     name = g.tables[spec.suffix]
     db = store._db

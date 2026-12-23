@@ -246,12 +246,10 @@ _CHILD = textwrap.dedent(
         after(sn, "_write_pools", 1)
     elif mode == "pulser":  # inside the pulser copy's transaction, two tables copied
         after(sn, "_copy_map", 2)
-    elif mode == "pulser-accounts":  # the narrow accounts copy done, nothing committed
+    elif mode == "pulser-accounts":  # the narrow, hash-keyed accounts copy done, nothing committed
         after(sn, "_copy_map", 1)
     elif mode == "pool-ids":  # the mark's pool ids assigned, its active rows not yet
         after(st.StateStore, "assign_pool_ids", 1)
-    elif mode == "pool-ids-pulser":  # the pulser's pool ids assigned (the third rotation's
-        after(st.StateStore, "assign_pool_ids", 4)  # are 1-3), its copy not yet
     elif mode == "release":  # between the WAL checkpoint and the page-cache drop
         after(st, "_drop_cached", 1, before=True)
     ls = nes.nes_es.es_l_state
@@ -288,7 +286,6 @@ _MODES = {  # mode -> the anchor that must survive
     "pulser": "v0",
     "pulser-accounts": "v0",
     "pool-ids": "v0",
-    "pool-ids-pulser": "v0",
     "release": "v0",
     "reap": "v0",
     "reap-later": "v1",
