@@ -318,8 +318,8 @@ def test_ping_resolves_the_name_first():
         seen.append(argv[-1])
         return subprocess.CompletedProcess([], 0, (TOOLBOX / "ping-tip.json").read_text(), "")
 
-    s = CliProbe(42, run=run, resolve=lambda h, p: f"172.18.0.4:{p}")(V)
-    assert s.tip is not None and seen == ["172.18.0.4:3001"]
+    s = CliProbe(42, run=run, resolve=lambda h, p: f"192.0.2.4:{p}")(V)
+    assert s.tip is not None and seen == ["192.0.2.4:3001"]
 
     def nxdomain(host, port):
         raise OSError("Name or service not known")

@@ -174,7 +174,12 @@ flowchart LR
   vibe is not read over N2C yet. Its handshake offers N2C versions 16-20
   (`vibe/cardano/network/handshake/codec.py:281-310`), and cardano-cli 11.2.4
   proposes only `NodeToClientV_23`. Once the N2C system lands V23 (m7.8.1),
-  add `vibe-uv-standin=vibe:cli:<socket>` to `TIPMON_NODES`. Ping prints
+  add `vibe-uv-standin=vibe:cli:<socket>` to `TIPMON_NODES`. Today ping gets
+  no tip from vibe either: vibe's chain-sync server answers
+  `MsgFindIntersect []` with `MsgIntersectFound` at Origin
+  (`chain_follower.py:101-103`), where Haskell answers `MsgIntersectNotFound`,
+  and ping then exits without printing (`Ping.hs:803-808`). Every vibe sample
+  is therefore a `parse` failure until NET-9/LIVE-6 (m7.7.7) is fixed. Ping prints
   hashes without zero padding (`hexStr`, `Ping.hs:530-531`), so every tip is
   compared in that rendering, together with its slot and block number.
 - **Agreement.** Each node keeps a history of the tips it reported, bounded to
