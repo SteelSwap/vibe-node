@@ -321,3 +321,28 @@ def test_every_checked_in_entry_names_its_exceptions() -> None:
     registry = load_registry(root / DEFAULT_REGISTRY)
     assert registry
     assert all(div.raises for div in registry.values())
+
+
+def test_every_registry_file_header_shows_a_valid_entry(tmp_path) -> None:
+    """The commented ``[[divergence]]`` template atop each file is itself a valid entry.
+
+    The template is what a contributor copies, so it must carry every required
+    key (``raises`` since m7.0.4b) and pass the loader.
+    """
+    from pathlib import Path
+
+    from vibe.tools.conformance.divergences import DEFAULT_REGISTRY, load_registry
+
+    files = sorted((Path(__file__).resolve().parents[2] / DEFAULT_REGISTRY).glob("*.toml"))
+    assert files
+    for path in files:
+        lines = path.read_text().splitlines()
+        start = lines.index("# [[divergence]]")
+        end = lines.index("#", start)
+        example = "\n".join(line.removeprefix("# ") for line in lines[start:end])
+        directory = tmp_path / path.stem
+        directory.mkdir()
+        (directory / path.name).write_text(example + "\n")
+        div = load_registry(directory)
+        assert len(div) == 1, path.name
+        assert all(d.raises for d in div.values()), path.name
