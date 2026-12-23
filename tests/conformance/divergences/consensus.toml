@@ -75,7 +75,7 @@ note = "cardano/disk/AnnTip shelley: encode_ann_tip/decode_ann_tip are stubs (de
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Dijkstra]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
-raises = ["MissingCodecError"]
+raises = ["UnsupportedEra"]
 note = "cardano/disk/ChainDepState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
@@ -103,7 +103,7 @@ note = "cardano/disk/ExtLedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Dijkstra]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
-raises = ["MissingCodecError"]
+raises = ["UnsupportedEra"]
 note = "cardano/disk/LedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
