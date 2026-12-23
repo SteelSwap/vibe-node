@@ -1138,6 +1138,9 @@ class ChainDB:
             and ct_info.slot_no >= self._chain_fragment[-1].slot
         )
 
+        # The fragment's hashes before a rebuild (traced only): empty on the
+        # fast path, which only appends.
+        old_hashes: set[bytes] = set()
         if use_fast_path:
             entry = FragmentEntry(
                 slot=ct_info.slot_no,
@@ -1170,14 +1173,15 @@ class ChainDB:
             self.fragment_tvar._write((list(self._chain_fragment), dict(self._fragment_index)))
         else:
             header_map = {e.block_hash: e.header_cbor for e in self._chain_fragment}
-            old_hashes = set(header_map) if self._add_block_tracer is not None else set()
+            if self._add_block_tracer is not None:
+                old_hashes = set(header_map)
             header_map[block_hash] = header_cbor
             self._rebuild_fragment_from_tip(candidate_hash, header_map)
 
         if self._add_block_tracer is not None:
             self._trace_selection_change(
                 use_fast_path=bool(use_fast_path),
-                old_hashes=set() if use_fast_path else old_hashes,
+                old_hashes=old_hashes,
                 rollback_depth=rollback_depth,
                 intersection_hash=intersection_hash,
             )

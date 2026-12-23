@@ -196,7 +196,9 @@ sequenceDiagram
     participant V as vibe-relay
     participant C as killcheck (vibe image)
     K->>H: up; wait for block WARMUP_BLOCKS (probe_tip.py)
-    K->>V: up (VIBE_TRACE_ADD_BLOCK=1)
+    K->>V: create, not started (VIBE_TRACE_ADD_BLOCK=1)
+    K->>V: keyless? no key flag in its argv (else abort, never started)
+    K->>V: docker start; keyless startup line, no forge thread (else abort)
     loop CYCLES times
         K->>K: sleep the seeded time (MIN_S..MAX_S)
         K->>V: still running? (else the cycle fails)
@@ -211,6 +213,24 @@ sequenceDiagram
 
 How it works:
 
+- **Keyless only.** vibe-node must never forge on the devnet, so `SERVICE`
+  may only be `vibe-relay` or `vibe-uv-standin`; anything else (the keyed
+  `vibe-node`, a Haskell node) exits 2 before any docker call, `DRY_RUN=1`
+  included (and `DRY_RUN` itself must be `0` or `1`). The harness creates the
+  container without starting it (`up --no-start`) and aborts, before vibe ever
+  runs, if its argv (`Path`, `Args`, `Config.Entrypoint`, `Config.Cmd`) names
+  `--shelley-*` or `--bulk-credentials-file` or cannot be read; vibe takes keys
+  from its command line only, and every restart reuses that argv. After the
+  start and before the first kill it aborts if vibe's startup line
+  (`node/run.py` `_start_node_threads`) is
+  `Node started: receive, serve, forge and chainsel threads`; it waits up to
+  `STARTUP_TIMEOUT_S` for the keyless form of that line, as a whole message
+  (text or JSON log format), and aborts without it.
+  The compose commands name `--profile vibe-relay` (and `standin` for
+  `vibe-uv-standin`) rather than relying on compose enabling the profile of a
+  service named on the command line. Only `vibe-relay` completes a run today:
+  `vibe-uv-standin` sets no `VIBE_TRACE_ADD_BLOCK=1` (and no `--port 3001`),
+  so a run with it stops at the environment check, right after the guard.
 - **Adopted blocks.** With `VIBE_TRACE_ADD_BLOCK=1` the ChainDB logs one
   `TraceAddBlockEvent.AddedToCurrentChain` or `TraceAddBlockEvent.SwitchedToAFork`
   line per change of the selected chain (Haskell's `TraceAddBlockEvent`,
@@ -239,7 +259,9 @@ How it works:
   `praos_state.cache.json` must load. Haskell's `db-analyser` cannot check
   this database yet, because vibe's ImmutableDB is not in the Haskell layout
   until the ImmutableDB cutover. `CHECK` replaces the checker (see the script
-  header).
+  header). It is trusted operator code: it runs after the forge guard with
+  full docker access, no guard covers it, and it must touch no container but
+  its own.
 - **Tips.** `scripts/probe_tip.py` asks each node for its tip over N2N
   (handshake, then chain-sync `FindIntersect [Origin]`, whose reply carries the
   server's tip). It asks the Haskell nodes and vibe the same question. When
@@ -258,20 +280,22 @@ How it works:
 - **Final.** After the last cycle the harness waits up to `FINAL_TIMEOUT_S`
   for vibe's tip to be the same block as both Haskell nodes' tips; vibe must
   still be running.
-- **Aborts.** If the harness stops early (an error, a signal), its EXIT trap
-  still writes `report.json`, marked with the exit code and not `ok`. The
+- **Aborts.** If the harness stops early (an error, a signal, a failed
+  guard), its EXIT trap still writes `report.json`, marked with the exit code
+  (and the guard's reason) and not `ok`. The
   checker container is named `<project>-killcheck-<cycle>` so the `devnet-run`
-  sweep removes it. The `devnet-run` teardown's `compose down` does not name
-  the `vibe-relay` profile, so the saved compose log has no relay lines; the
-  harness keeps them in `vibe.log` and `adoptions.log` and removes the relay
-  container itself.
+  sweep removes it. The harness removes the relay container itself on exit,
+  after saving the end of its log to `vibe.log` (and its adoption lines to
+  `adoptions.log`); the `devnet-run` teardown's `compose down` names the
+  `vibe-relay` profile too, so it also takes down anything of the relay's that
+  is left, its `relay` volume included.
 
-Settings (environment): `SERVICE` (`vibe-relay`), `CYCLES` (100), `MIN_S` and
+Settings (environment): `SERVICE` (`vibe-relay`, or `vibe-uv-standin`), `CYCLES` (100), `MIN_S` and
 `MAX_S` (10, 60: the sync time before each kill, uniform), `SEED` (random by
 default; always printed and recorded, and the same seed gives the same
 schedule), `SIGNAL` (`KILL`), `MODE` (`process-kill`), `CHECK`,
 `RESTART_TIMEOUT_S` (600), `FINAL_TIMEOUT_S` (600), `WARMUP_BLOCKS` (20),
-`POLL_S` (2), `DRY_RUN`.
+`STARTUP_TIMEOUT_S` (300), `POLL_S` (2), `DRY_RUN`.
 
 Results go to `$VIBE_DEVNET_DIR/logs/<project>.killcycle/`:
 

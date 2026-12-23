@@ -522,9 +522,10 @@ def build_report(cycles: list, final: dict, params: dict) -> dict:
     if final.get("running_at_end") is not True:
         failures.append({"cycle": None, "reason": "vibe was not running at the final comparison"})
     if "aborted_exit" in params:
-        failures.append(
-            {"cycle": None, "reason": f"the harness aborted (exit {params['aborted_exit']})"}
-        )
+        reason = f"the harness aborted (exit {params['aborted_exit']})"
+        if params.get("abort_reason"):
+            reason += f": {params['abort_reason']}"
+        failures.append({"cycle": None, "reason": reason})
     ok = (
         len(cycles) == expected
         and check_failed == 0
