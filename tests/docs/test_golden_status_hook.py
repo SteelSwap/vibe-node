@@ -39,7 +39,9 @@ def test_renders_every_manifest_case(tmp_path: Path) -> None:
     total = table.splitlines()[-1]
     assert total.startswith("| **Total** | **635** | | "), total
     assert "(20 unread)" in total
-    assert "`cardano/disk/HeaderHash` | 8 | round-trip (7)<br>round-trip+hash (1) | 7 | 1 |" in table
+    assert (
+        "`cardano/disk/HeaderHash` | 8 | round-trip (7)<br>round-trip+hash (1) | 7 | 1 |" in table
+    )
     assert "`cardano-binary/unread` | 5 | unread | 5 | 0 |" in table
 
 
