@@ -1,0 +1,22 @@
+# CDDL sidecar (cddl 0.12.9, cbor-diag 0.10.2, cddlc 0.4.2, cuddle 1.8.0.0).
+# Its own compose file, like infra/plutus-oracle, so the shared
+# docker-compose.yml stays untouched. Listens on 127.0.0.1 only. The specs are
+# read in place from the repository's vendor/ checkout (mounted read-only).
+#
+#   docker compose -f infra/cddl/compose.yml up -d --build
+#   export VIBE_CDDL_ORACLE_URL=http://127.0.0.1:8091
+#   uv run pytest tests/conformance/cddl -q --require-oracles
+#   docker compose -f infra/cddl/compose.yml down
+name: vibe-cddl-oracle
+
+services:
+  cddl-oracle:
+    build:
+      context: .
+      additional_contexts:
+        ouroboros-network-api: ../../vendor/ouroboros-network/ouroboros-network/api/lib
+    image: vibe-cddl-oracle:m7.0.5
+    ports:
+      - "127.0.0.1:${CDDL_ORACLE_PORT:-8091}:8091"
+    volumes:
+      - ../../vendor:/vendor:ro
