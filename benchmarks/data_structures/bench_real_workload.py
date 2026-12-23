@@ -18,9 +18,9 @@ import os
 import sys
 import time
 from dataclasses import dataclass
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
-import cbor2pure as cbor2
+from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
 # Candidate 1: dataclass(frozen=True, slots=True) — current codebase pattern
@@ -93,19 +93,19 @@ def generate_synthetic_blocks(n: int = N_BLOCKS) -> list[bytes]:
     prev_hash = b"\x00" * 32
     for i in range(n):
         header_fields = [
-            100_000 + i,          # slot
-            i + 1,                # block_number
-            prev_hash,            # prev_hash (32 bytes)
-            os.urandom(32),       # issuer_vkey
-            os.urandom(32),       # block_body_hash
-            65535,                # block_body_size
-            7,                    # era
-            os.urandom(200),      # header_cbor (typical header size)
-            os.urandom(64),       # vrf_output
-            10,                   # proto_major
-            0,                    # proto_minor
+            100_000 + i,  # slot
+            i + 1,  # block_number
+            prev_hash,  # prev_hash (32 bytes)
+            os.urandom(32),  # issuer_vkey
+            os.urandom(32),  # block_body_hash
+            65535,  # block_body_size
+            7,  # era
+            os.urandom(200),  # header_cbor (typical header size)
+            os.urandom(64),  # vrf_output
+            10,  # proto_major
+            0,  # proto_minor
         ]
-        encoded = cbor2.dumps(header_fields)
+        encoded = legacy_cbor.dumps(header_fields)
         blocks.append(encoded)
         # Chain the hashes so each block references the previous
         prev_hash = hashlib.blake2b(encoded, digest_size=32).digest()
@@ -128,7 +128,7 @@ def workload_dataclass(cbor_blocks: list[bytes]) -> list[DC_BlockEntry]:
 
     for raw in cbor_blocks:
         # 1. Decode CBOR
-        fields = cbor2.loads(raw)
+        fields = legacy_cbor.loads(raw)
 
         # 2. Reconstruct typed header
         header = DC_BlockHeader(
@@ -173,7 +173,7 @@ def workload_namedtuple(cbor_blocks: list[bytes]) -> list[NT_BlockEntry]:
 
     for raw in cbor_blocks:
         # 1. Decode CBOR
-        fields = cbor2.loads(raw)
+        fields = legacy_cbor.loads(raw)
 
         # 2. Reconstruct typed header
         header = NT_BlockHeader(
@@ -265,7 +265,9 @@ def run_all():
     nt_result = bench_workload("NamedTuple", workload_namedtuple, cbor_blocks)
 
     for r in [dc_result, nt_result]:
-        print(f"{r['name']:<28} {r['mean_total_ms']:>10.2f} {r['min_total_ms']:>10.2f} {r['per_block_us']:>15.1f}")
+        print(
+            f"{r['name']:<28} {r['mean_total_ms']:>10.2f} {r['min_total_ms']:>10.2f} {r['per_block_us']:>15.1f}"
+        )
 
     # Compute relative performance
     ratio = dc_result["mean_total_ms"] / nt_result["mean_total_ms"]

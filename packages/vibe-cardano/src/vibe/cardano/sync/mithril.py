@@ -43,12 +43,19 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import cbor2pure as cbor2
 import pyarrow as pa
 from pycardano.certificate import PoolParams
 
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    BLOCK_TAG_BYRON_EBB,
+    BLOCK_TAG_BYRON_MAIN,
+    CardanoEra,
+    block_tag_of_era,
+    era_of_block_tag,
+)
 from vibe.cardano.consensus.praos_state import NEUTRAL, PraosState, _combine
 from vibe.cardano.crypto.vrf import vrf_nonce_value
+from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import UTXO_SCHEMA, LedgerDB
 
@@ -63,6 +70,12 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+# Disk tags of the last TPraos era (Alonzo), of Babbage and of Conway: the
+# nonce bootstrap below branches on the disk tag it reads from the chunk.
+_TAG_ALONZO = block_tag_of_era(CardanoEra.ALONZO)
+_TAG_BABBAGE = block_tag_of_era(CardanoEra.BABBAGE)
+_TAG_CONWAY = block_tag_of_era(CardanoEra.CONWAY)
 
 
 # ---------------------------------------------------------------------------
@@ -268,8 +281,9 @@ def _extract_slot_and_hash(cbor_bytes: bytes) -> tuple[int, bytes]:
     """Extract (slot, block_hash) from a raw CBOR block.
 
     ImmutableDB on-disk format stores blocks as ``[era_tag, block_body]``
-    where era_tag is an integer (not a CBOR semantic tag):
-      - 0/1: Byron (main block / EBB)
+    where era_tag is the disk block tag (``decodeDiskHfcBlock``), read with
+    ``era_of_block_tag``:
+      - 0: Byron EBB, 1: Byron main block
       - 2: Shelley, 3: Allegra, 4: Mary, 5: Alonzo, 6: Babbage, 7: Conway
 
     The wire format uses CBOR tag 24 (embedded CBOR) wrapping, but the
@@ -283,14 +297,14 @@ def _extract_slot_and_hash(cbor_bytes: bytes) -> tuple[int, bytes]:
     Returns:
         (slot_number, 32-byte block hash)
     """
-    decoded = cbor2.loads(cbor_bytes)
+    decoded = legacy_cbor.loads(cbor_bytes)
 
     # Handle CBOR tag 24 wrapping (wire format) — shouldn't appear in
     # ImmutableDB but handle defensively.
     if hasattr(decoded, "tag") and decoded.tag == 24:
         inner = decoded.value
         if isinstance(inner, bytes):
-            decoded = cbor2.loads(inner)
+            decoded = legacy_cbor.loads(inner)
         else:
             decoded = inner
 
@@ -305,10 +319,11 @@ def _extract_slot_and_hash(cbor_bytes: bytes) -> tuple[int, bytes]:
     else:
         raise ValueError(f"Expected [era_tag, block_body], got {type(decoded).__name__}")
 
-    if era_tag in (0, 1):
-        # Byron main block (0) or EBB (1).
+    if era_tag in (BLOCK_TAG_BYRON_EBB, BLOCK_TAG_BYRON_MAIN):
+        # Byron EBB (tag 0) or main block (tag 1).
+        _era, is_ebb = era_of_block_tag(era_tag)
         try:
-            if era_tag == 0:
+            if not is_ebb:
                 header = block_body[0]
                 consensus_data = header[3]
                 slot_id = consensus_data[0]
@@ -316,13 +331,15 @@ def _extract_slot_and_hash(cbor_bytes: bytes) -> tuple[int, bytes]:
                 slot_in_epoch = slot_id[1]
                 slot = epoch * 21600 + slot_in_epoch
             else:
+                # EBB consensus data is [epoch, difficulty]; its slot is
+                # epoch * epochSlots (boundaryBlockSlot, Byron Block.hs:533-539).
                 header = block_body[0]
-                epoch = header[3]
+                epoch = header[3][0]
                 slot = epoch * 21600
         except (IndexError, TypeError, KeyError) as exc:
             raise ValueError(f"Failed to parse Byron block header: {exc}") from exc
 
-        header_cbor = cbor2.dumps(block_body[0])
+        header_cbor = legacy_cbor.dumps(block_body[0])
         block_hash = hashlib.blake2b(header_cbor, digest_size=32).digest()
         return slot, block_hash
 
@@ -343,7 +360,7 @@ def _extract_slot_and_hash(cbor_bytes: bytes) -> tuple[int, bytes]:
 
     slot = header_body[1]
 
-    header_cbor = cbor2.dumps(header)
+    header_cbor = legacy_cbor.dumps(header)
     block_hash = hashlib.blake2b(header_cbor, digest_size=32).digest()
 
     return slot, block_hash
@@ -469,7 +486,7 @@ def _decode_ledger_snapshot(
         # The Haskell ledger state is deeply nested CBOR. The UTxO set
         # is buried several layers deep. We attempt a shallow decode to
         # extract what we can.
-        state = cbor2.loads(raw)
+        state = legacy_cbor.loads(raw)
         return _utxo_table_from_ledger_state(state)
     except Exception as exc:
         logger.warning(
@@ -750,7 +767,7 @@ def bootstrap_praos_nonce(
 
             # Era detection: read the era tag from the block start in the
             # chunk. The ImmutableDB block format is [era_tag, block_body].
-            # era_tag: 5=Alonzo, 6=Babbage, 7=Conway.
+            # era_tag is the disk tag: 5=Alonzo, 6=Babbage, 7=Conway.
             era_tag = _read_era_tag(chunk_data, block_offset)
             last_era_tag = era_tag
             last_slot = slot
@@ -778,12 +795,12 @@ def bootstrap_praos_nonce(
             # The randomness-stabilisation window is independently era-aware:
             #   ceil(4k/f) for Conway (era_tag >= 7)
             #   ceil(3k/f) for everything else (TPraos + Babbage)
-            if era_tag <= 5:
+            if era_tag <= _TAG_ALONZO:
                 # TPraos (Shelley/Allegra/Mary/Alonzo): raw Blake2b of VRF output.
                 # This matches Cardano.Protocol.TPraos.* in vendor/cardano-ledger.
                 nonce_val = hashlib.blake2b(vrf_output, digest_size=32).digest()
                 window = _window_3kf
-            elif era_tag == 6:
+            elif era_tag == _TAG_BABBAGE:
                 # Babbage: Praos hash, 3k/f window (backward-compat override).
                 nonce_val = vrf_nonce_value(vrf_output)
                 window = _window_3kf
@@ -826,7 +843,7 @@ def bootstrap_praos_nonce(
     # The live ``reupdate_praos_state`` defaults to ceil(3k/f); for Conway+
     # snapshots we must hand it the correct ceil(4k/f) explicitly so
     # candidate-nonce freeze boundaries match Haskell going forward.
-    if last_era_tag >= 7:
+    if last_era_tag >= _TAG_CONWAY:
         live_window = _window_4kf
     elif last_era_tag >= 0:
         live_window = _window_3kf
@@ -988,7 +1005,8 @@ async def bootstrap_praos_nonce_from_immutabledb(
                 f"{type(exc).__name__}: {exc}"
             ) from exc
 
-        era_tag = int(hdr.era)
+        # hdr.era is the CardanoEras index; the branches below use disk tags.
+        era_tag = block_tag_of_era(hdr.era)
         slot = hdr.slot
         prev_hash = hdr.prev_hash if hdr.prev_hash else NEUTRAL
         vrf_output = getattr(hdr, "vrf_output", None) or b""
@@ -1051,12 +1069,12 @@ async def bootstrap_praos_nonce_from_immutabledb(
         # The randomness-stabilisation window is independently era-aware:
         #   ceil(4k/f) for Conway (era_tag >= 7)
         #   ceil(3k/f) for everything else (TPraos + Babbage)
-        if era_tag <= 5:
+        if era_tag <= _TAG_ALONZO:
             # TPraos (Shelley/Allegra/Mary/Alonzo): raw Blake2b of VRF output.
             # This matches Cardano.Protocol.TPraos.* in vendor/cardano-ledger.
             nonce_val = hashlib.blake2b(vrf_output, digest_size=32).digest()
             window = _window_3kf
-        elif era_tag == 6:
+        elif era_tag == _TAG_BABBAGE:
             # Babbage: Praos hash, 3k/f window (backward-compat override).
             nonce_val = vrf_nonce_value(vrf_output)
             window = _window_3kf
@@ -1095,7 +1113,7 @@ async def bootstrap_praos_nonce_from_immutabledb(
                 slot,
             )
 
-    if last_era_tag >= 7:
+    if last_era_tag >= _TAG_CONWAY:
         live_window = _window_4kf
     elif last_era_tag >= 0:
         live_window = _window_3kf
@@ -1202,7 +1220,7 @@ def _extract_nonce_fields(
             recognised Shelley-era or Praos-era header layout, or if
             the VRF output is not exactly 64 bytes.
     """
-    header = cbor2.loads(header_cbor)
+    header = legacy_cbor.loads(header_cbor)
 
     if not isinstance(header, list) or len(header) < 2:
         raise _NonceFieldExtractError(f"slot {slot}: header is not a 2+-element list")
@@ -1314,7 +1332,7 @@ def bootstrap_protocol_params(
 
     try:
         raw = state_file.read_bytes()
-        decoded = cbor2.loads(raw)
+        decoded = legacy_cbor.loads(raw)
 
         # Navigate to cgsCurPParams in the Conway NewEpochState.
         # Path: root[1][0][6][1][1][1][3][1][1][3][3]
@@ -1413,7 +1431,7 @@ def bootstrap_delegation_state(
 
     try:
         raw = state_file.read_bytes()
-        decoded = cbor2.loads(raw)
+        decoded = legacy_cbor.loads(raw)
 
         nes = decoded[1][0][6][1][1][1]
         es = nes[3]
@@ -1562,7 +1580,7 @@ def bootstrap_stake_distribution(
 
     try:
         raw = state_file.read_bytes()
-        decoded = cbor2.loads(raw)
+        decoded = legacy_cbor.loads(raw)
 
         # NewEpochState at decoded[1][0][6][1][1][1]
         nes = decoded[1][0][6][1][1][1]

@@ -27,8 +27,8 @@ import os
 
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hfc import (
-    Era,
     HardForkConfig,
     PastHorizonError,
     _era_start_slots,
@@ -137,7 +137,7 @@ class TestHFCForecastWithinSafeZone:
     def test_slot_within_safe_zone_succeeds(self) -> None:
         """Query a slot within the safe zone — should return a valid epoch."""
         config = HardForkConfig(
-            era_transitions={Era.BYRON: 0, Era.SHELLEY: 10},
+            era_transitions={CardanoEra.BYRON: 0, CardanoEra.SHELLEY: 10},
             safe_zone=50000,
         )
         # Byron: 10 epochs * 21600 = 216000 slots.
@@ -158,7 +158,7 @@ class TestHFCForecastWithinSafeZone:
     def test_epoch_within_safe_zone_succeeds(self) -> None:
         """Convert an epoch within the safe zone to a first slot."""
         config = HardForkConfig(
-            era_transitions={Era.BYRON: 0, Era.SHELLEY: 10},
+            era_transitions={CardanoEra.BYRON: 0, CardanoEra.SHELLEY: 10},
             safe_zone=500000,
         )
         # Epoch 10 is Shelley's start — should be at slot 216000.
@@ -183,7 +183,7 @@ class TestHFCForecastBeyondSafeZone:
     def test_slot_beyond_safe_zone_raises(self) -> None:
         """A slot past the horizon raises PastHorizonError."""
         config = HardForkConfig(
-            era_transitions={Era.BYRON: 0, Era.SHELLEY: 10},
+            era_transitions={CardanoEra.BYRON: 0, CardanoEra.SHELLEY: 10},
             safe_zone=1000,
         )
         shelley_start = _era_start_slots(config)[-1][1]
@@ -199,7 +199,7 @@ class TestHFCForecastBeyondSafeZone:
     def test_epoch_beyond_safe_zone_raises(self) -> None:
         """An epoch whose first slot is past the horizon raises PastHorizonError."""
         config = HardForkConfig(
-            era_transitions={Era.BYRON: 0, Era.SHELLEY: 10},
+            era_transitions={CardanoEra.BYRON: 0, CardanoEra.SHELLEY: 10},
             safe_zone=1000,
         )
         # Epoch 11 starts at shelley_start + 432000, which is way past
@@ -229,16 +229,16 @@ class TestHFCForecastAcrossEraBoundary:
         """
         config = HardForkConfig(
             era_transitions={
-                Era.BYRON: 0,
-                Era.SHELLEY: 208,
-                Era.ALLEGRA: 236,
+                CardanoEra.BYRON: 0,
+                CardanoEra.SHELLEY: 208,
+                CardanoEra.ALLEGRA: 236,
             },
         )
         era_starts = _era_start_slots(config)
         # Byron: 208 epochs * 21600 = 4,492,800 slots.
         byron_slots = 208 * 21600
-        assert era_starts[0] == (Era.BYRON, 0)
-        assert era_starts[1] == (Era.SHELLEY, byron_slots)
+        assert era_starts[0] == (CardanoEra.BYRON, 0)
+        assert era_starts[1] == (CardanoEra.SHELLEY, byron_slots)
 
         # A slot 100,000 into the Shelley era.
         shelley_offset = 100_000
@@ -258,9 +258,9 @@ class TestHFCForecastAcrossEraBoundary:
         """Converting an Allegra-era epoch to first slot uses the right base."""
         config = HardForkConfig(
             era_transitions={
-                Era.BYRON: 0,
-                Era.SHELLEY: 208,
-                Era.ALLEGRA: 236,
+                CardanoEra.BYRON: 0,
+                CardanoEra.SHELLEY: 208,
+                CardanoEra.ALLEGRA: 236,
             },
         )
         era_starts = _era_start_slots(config)
@@ -269,7 +269,7 @@ class TestHFCForecastAcrossEraBoundary:
         shelley_slots = shelley_epochs * 432000  # 12,096,000
         allegra_start_slot = byron_slots + shelley_slots
 
-        assert era_starts[2] == (Era.ALLEGRA, allegra_start_slot)
+        assert era_starts[2] == (CardanoEra.ALLEGRA, allegra_start_slot)
 
         # Epoch 236 is the first Allegra epoch.
         first_slot = epoch_to_first_slot_hfc(236, config)

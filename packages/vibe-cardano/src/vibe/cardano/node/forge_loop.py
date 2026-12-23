@@ -54,8 +54,7 @@ def forge_loop(
 
     import hashlib
 
-    import cbor2pure as cbor2
-
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.consensus.slot_arithmetic import (
         slot_to_wall_clock,
         wall_clock_to_slot,
@@ -64,6 +63,7 @@ def forge_loop(
     from vibe.cardano.crypto.ocert import slot_to_kes_period
     from vibe.cardano.forge.block import forge_block
     from vibe.cardano.forge.leader import check_leadership
+    from vibe.cardano.serialization import legacy_cbor
 
     pool_keys = config.pool_keys
 
@@ -364,7 +364,10 @@ def forge_loop(
                     predecessor_hash=forged_predecessor,
                     block_number=forged.block.block_number,
                     cbor_bytes=forged.cbor,
-                    header_cbor=[6, cbor2.CBORTag(24, forged.block.header_cbor)],
+                    header_cbor=[
+                        int(CardanoEra.CONWAY),
+                        legacy_cbor.CBORTag(24, forged.block.header_cbor),
+                    ],
                     vrf_output=proof.vrf_output,
                 )
 
@@ -405,7 +408,7 @@ def forge_loop(
                         forged_cbor=forged.cbor,
                         epoch_length=config.epoch_length,
                     ) -> None:
-                        import cbor2pure as _cbor2
+                        from vibe.cardano.serialization import legacy_cbor
 
                         async def _deferred_apply() -> None:
                             from .ledger_updater import (
@@ -417,7 +420,7 @@ def forge_loop(
                             # here mirrors the peer path and keeps the
                             # apply helper signature-stable.
                             try:
-                                decoded_self = _cbor2.loads(forged_cbor)
+                                decoded_self = legacy_cbor.loads(forged_cbor)
                                 if (
                                     isinstance(decoded_self, list)
                                     and len(decoded_self) >= 2

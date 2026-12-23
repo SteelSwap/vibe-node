@@ -45,6 +45,11 @@ from pathlib import Path
 
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    CardanoEra,
+    block_tag_of_era,
+    era_of_block_tag,
+)
 from vibe.cardano.consensus.praos_state import (
     NEUTRAL,
     PraosState,
@@ -88,13 +93,19 @@ class _FakeHdr:
     """Minimal stand-in for ``serialization.block.BlockHeader``.
 
     Only the attributes the bootstrap loop reads are populated:
-    ``slot``, ``prev_hash``, ``vrf_output``, ``era``.
+    ``slot``, ``prev_hash``, ``vrf_output``, ``era`` (a ``CardanoEra``, as
+    in ``BlockHeader``).
     """
 
     slot: int
     prev_hash: bytes
     vrf_output: bytes
-    era: int
+    era: CardanoEra
+
+    @property
+    def tag(self) -> int:
+        """The block's disk tag (``block_tag_of_era``)."""
+        return block_tag_of_era(self.era)
 
 
 class _FakeImmutableDB:
@@ -131,7 +142,7 @@ def _per_era_headers() -> list[_FakeHdr]:
                 slot=idx + 1,  # slots 1..6 — all in epoch 0
                 prev_hash=NEUTRAL,
                 vrf_output=vrf,
-                era=era_tag,
+                era=era_of_block_tag(era_tag)[0],
             )
         )
     return headers
@@ -152,7 +163,7 @@ def _expected_nonce_after_walk(headers: list[_FakeHdr]) -> bytes:
     )
     evolving = state.evolving_nonce
     for hdr in headers:
-        evolving = _combine(evolving, _expected_seed_for_era(hdr.era, hdr.vrf_output))
+        evolving = _combine(evolving, _expected_seed_for_era(hdr.tag, hdr.vrf_output))
     return evolving
 
 
@@ -180,7 +191,7 @@ def test_era_aware_hash_branching(monkeypatch: pytest.MonkeyPatch, era_tag: int)
         slot=1,
         prev_hash=NEUTRAL,
         vrf_output=bytes([era_tag]) * 64,
-        era=era_tag,
+        era=era_of_block_tag(era_tag)[0],
     )
     fake_db = _FakeImmutableDB(
         items=[(b"\x00" * 40, b"\x82" + bytes([era_tag]))],  # dummy bytes; decode is patched
@@ -257,7 +268,9 @@ def test_window_is_era_aware(monkeypatch: pytest.MonkeyPatch) -> None:
     window_4kf = math.ceil(4 * SECURITY_PARAM / ACTIVE_SLOT_COEFF)
 
     # Babbage-terminal walk → 3k/f
-    babbage_hdr = _FakeHdr(slot=1, prev_hash=NEUTRAL, vrf_output=b"\x06" * 64, era=6)
+    babbage_hdr = _FakeHdr(
+        slot=1, prev_hash=NEUTRAL, vrf_output=b"\x06" * 64, era=CardanoEra.BABBAGE
+    )
     monkeypatch.setattr(
         "vibe.cardano.serialization.block.decode_block_header",
         lambda _cbor: babbage_hdr,
@@ -275,7 +288,9 @@ def test_window_is_era_aware(monkeypatch: pytest.MonkeyPatch) -> None:
     assert state.randomness_stabilisation_window == window_3kf
 
     # Conway-terminal walk → 4k/f
-    conway_hdr = _FakeHdr(slot=2, prev_hash=NEUTRAL, vrf_output=b"\x07" * 64, era=7)
+    conway_hdr = _FakeHdr(
+        slot=2, prev_hash=NEUTRAL, vrf_output=b"\x07" * 64, era=CardanoEra.CONWAY
+    )
     monkeypatch.setattr(
         "vibe.cardano.serialization.block.decode_block_header",
         lambda _cbor: conway_hdr,
@@ -321,7 +336,7 @@ def test_walk_all_eras_byte_for_byte(monkeypatch: pytest.MonkeyPatch) -> None:
         _fake_decode,
     )
 
-    items = [(h.slot.to_bytes(8, "big") + b"\x11" * 32, b"\x82" + bytes([h.era])) for h in headers]
+    items = [(h.slot.to_bytes(8, "big") + b"\x11" * 32, b"\x82" + bytes([h.tag])) for h in headers]
     fake_db = _FakeImmutableDB(items, tip_slot=headers[-1].slot)
 
     state = asyncio.run(
@@ -428,7 +443,7 @@ def test_completion_log_includes_immutable_db_tip(
 
     caplog.set_level(logging.INFO, logger="vibe.cardano.sync.mithril")
 
-    hdr = _FakeHdr(slot=1, prev_hash=NEUTRAL, vrf_output=b"\x07" * 64, era=7)
+    hdr = _FakeHdr(slot=1, prev_hash=NEUTRAL, vrf_output=b"\x07" * 64, era=CardanoEra.CONWAY)
     monkeypatch.setattr(
         "vibe.cardano.serialization.block.decode_block_header",
         lambda _cbor: hdr,

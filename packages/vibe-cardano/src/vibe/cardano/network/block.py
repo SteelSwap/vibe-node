@@ -326,6 +326,15 @@ class HeaderFields:
     block_no: BlockNo
     hash: HeaderHash
 
+    def get_header_fields(self) -> HeaderFields:
+        """``HeaderFields`` are themselves :class:`HasHeader` (``getHeaderFields = castHeaderFields``).
+
+        ChainDB's ``Paths`` builds ``ChainDiff (HeaderFields blk)`` fragments.
+
+        Haskell: ``instance HasHeader (HeaderFields b)`` (Block.hs:140-141).
+        """
+        return self
+
 
 @runtime_checkable
 class HasHeader(Protocol):

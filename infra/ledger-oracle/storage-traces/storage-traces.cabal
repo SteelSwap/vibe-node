@@ -1,0 +1,65 @@
+cabal-version: 3.0
+name: storage-traces
+version: 0.1.0.0
+synopsis: Exports Haskell's own storage-test models as JSONL vectors (cardano-node 11.2.4)
+description:
+  Runs the generators and functions of ouroboros-consensus 5.5.0.0's
+  storage-test (Test.Ouroboros.Storage.ChainDB.Paths and
+  Test.Ouroboros.Storage.LedgerDB.StateMachine, compiled from the released
+  package) and of the library modules they test, with fixed seeds, and
+  writes each case as JSON lines. A test oracle for vibe-node, not node
+  code. See ../README.md, "Storage-model traces".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable storage-traces
+  -- storage-test/ is filled by the Dockerfile from the ouroboros-consensus
+  -- 5.5.0.0 tarball (the one the library is built from); it is not in the
+  -- repository.
+  hs-source-dirs: app, storage-test
+  main-is: Main.hs
+  other-modules:
+    LedgerDBV2
+    Test.Ouroboros.Storage.ChainDB.Paths
+    Test.Ouroboros.Storage.LedgerDB.StateMachine
+    Test.Ouroboros.Storage.LedgerDB.StateMachine.TestBlock
+  -- storage-test's own settings (ouroboros-consensus.cabal, common-lib).
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (storage-traces.project
+  -- imports it), not here.
+  -- Pass 2 adds what storage-test's LedgerDB StateMachine and its TestBlock
+  -- import (ouroboros-consensus.cabal, test-suite storage-test). The lsm
+  -- sublibrary is only linked because StateMachine.hs imports its module;
+  -- the exporter never runs the LSM backend.
+  build-depends:
+    aeson,
+    base,
+    bytestring,
+    cardano-binary,
+    cardano-ledger-core,
+    cardano-slotting,
+    cborg,
+    containers,
+    contra-tracer,
+    directory,
+    filepath,
+    fs-api,
+    fs-sim,
+    hashable,
+    io-classes,
+    mempack,
+    mtl,
+    ouroboros-consensus:{ouroboros-consensus, lsm, unstable-consensus-testlib},
+    ouroboros-network:api,
+    QuickCheck,
+    quickcheck-dynamic,
+    resource-registry,
+    serialise,
+    splitmix,
+    tasty,
+    tasty-quickcheck,
+    temporary,
+    tree-diff,

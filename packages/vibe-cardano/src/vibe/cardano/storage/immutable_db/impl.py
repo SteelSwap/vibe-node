@@ -3,11 +3,11 @@
 Mirrors ``Ouroboros.Consensus.Storage.ImmutableDB.Impl``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/
 Ouroboros/Consensus/Storage/ImmutableDB/Impl.hs, pin
-``release-ouroboros-consensus-5.5.0.0``, cited as ``Impl.hs``), and the
-lookup half of ``Impl.Iterator`` (``Impl/Iterator.hs``: ``getSlotInfo``,
-``extractBlockComponent``, ``getBlockAtOrAfterPointImpl``), which
-:meth:`ImmutableDBImpl.get_block_component` needs before the iterators
-(M7.2.4) arrive.
+``release-ouroboros-consensus-5.5.0.0``, cited as ``Impl.hs``), and
+``getBlockAtOrAfterPointImpl``/``seekBlockForwards`` of ``Impl.Iterator``
+(``Impl/Iterator.hs``). Streaming and the shared block lookup
+(``streamImpl``, ``getSlotInfo``, ``extractBlockComponent``) are in
+:mod:`.iterator`, as in ``Impl/Iterator.hs``.
 
 On disk the DB is a directory of chunk triples (Impl.hs:56-85)::
 
@@ -15,10 +15,9 @@ On disk the DB is a directory of chunk triples (Impl.hs:56-85)::
     00001.chunk  00001.primary  00001.secondary
     ...
 
-Appending, the point lookups and the tip are implemented here (M7.2.3, plus
-``getTipImpl``/``closeDBImpl``, which need nothing but the state); opening
-and validation are M7.2.2 and streaming is M7.2.4, as each
-``NotImplementedError`` says. Every operation is synchronous, blocking and
+Opening (:func:`open_db`, which validates the files first, see
+:mod:`.validation`), closing, appending, the point lookups, streaming and the
+tip are implemented here. Every operation is synchronous, blocking and
 thread-safe (see :mod:`.state` for the locking).
 
 Blocks are looked up by ``RealPoint`` (slot and hash) only: there is no
@@ -28,45 +27,38 @@ resolves hashes through the VolatileDB and points.
 
 from __future__ import annotations
 
+import threading
+import time
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
-from vibe.cardano.binary.decoding import DecoderError, DecoderErrorLeftover
 from vibe.cardano.consensus.block.real_point import RealPoint
-from vibe.cardano.network.block import Origin
+from vibe.cardano.network.block import ChainHash, Origin
 from vibe.cardano.storage.fs.api import (
     AllowExisting,
     Handle,
     HasFS,
     ReadMode,
-    h_get_exactly_at,
     h_put_all,
+    mk_fs_path,
     with_file,
 )
 from vibe.cardano.storage.immutable_db import primary
 from vibe.cardano.storage.immutable_db.api import (
     AppendBlockNotNewerThanTipError,
     BinaryBlockInfo,
-    BlockComponent,
     BlockComponentSpec,
     CompareTip,
-    CorruptBlockError,
     EmptySlot,
-    GetApply,
-    GetPure,
-    ImmutableDB,
     Iterator,
     MissingBlock,
     NewerThanTip,
-    ParseError,
-    SecondaryOffset,
     SeekBlockError,
     StreamFrom,
     StreamTo,
     Tip,
-    TrailingDataError,
     WrongHash,
     block_to_tip,
     tip_to_point,
@@ -77,24 +69,27 @@ from vibe.cardano.storage.immutable_db.chunks import (
     FIRST_CHUNK_NO,
     ChunkInfo,
     ChunkNo,
-    ChunkSlot,
     NextRelativeSlot,
     RelativeSlot,
     chunk_slot_for_block_or_ebb,
     chunk_slot_for_tip,
-    chunk_slot_for_unknown_block,
     count_chunks,
     first_block_or_ebb,
     next_chunk_no,
     next_relative_slot,
-    slot_no_of_block_or_ebb,
     unsafe_next_relative_slot,
 )
 from vibe.cardano.storage.immutable_db.index import Index
-from vibe.cardano.storage.immutable_db.secondary import BlockSize, Entry, LastEntry
+from vibe.cardano.storage.immutable_db.iterator import (
+    extract_block_component,
+    get_slot_info,
+    stream_impl,
+)
+from vibe.cardano.storage.immutable_db.secondary import Entry, LastEntry
 from vibe.cardano.storage.immutable_db.state import (
     DB_CLOSED,
     DbClosed,
+    DbOpen,
     ImmutableDBEnv,
     ModifyOpenState,
     OpenState,
@@ -108,22 +103,25 @@ from vibe.cardano.storage.immutable_db.state import (
 from vibe.cardano.storage.immutable_db.types import (
     EBB,
     Block,
+    DBAlreadyClosed,
+    DBClosed,
     ValidationPolicy,
     WithBlockSize,
-    is_block_or_ebb,
 )
-from vibe.cardano.storage.immutable_db.util import check_checksum, fs_path_chunk_file
+from vibe.cardano.storage.immutable_db.util import fs_path_chunk_file
+from vibe.cardano.storage.immutable_db.validation import ValidateEnv, validate_and_reopen
 
 __all__ = [
     "DEFAULT_CACHE_CONFIG",
     "ImmutableDBImpl",
     "ImmutableDbArgs",
     "ImmutableDbCodec",
-    "extract_block_component",
-    "get_slot_info",
+    "Spawn",
     "h_put_all_crc",
+    "integrity_unavailable",
     "open_db",
     "seek_block_forwards",
+    "spawn_daemon_thread",
     "start_new_chunk",
 ]
 
@@ -155,7 +153,9 @@ class ImmutableDbCodec[Blk, Hdr](Protocol):
     Haskell: ``ImmutableDbSerialiseConstraints`` (Impl.hs:196-202):
     ``EncodeDisk blk blk``, ``DecodeDisk blk``, ``DecodeDiskDep (NestedCtxt
     Header) blk``, ``ReconstructNestedCtxt Header blk`` and
-    ``HasBinaryBlockInfo blk`` (Ouroboros/Consensus/Storage/Serialisation.hs).
+    ``HasBinaryBlockInfo blk`` (Ouroboros/Consensus/Storage/Serialisation.hs),
+    plus ``GetPrevHash blk`` (:meth:`block_prev_hash`), which validation needs
+    (``openDB``'s constraints, Impl.hs:239-248).
     """
 
     def encode_disk(self, blk: Blk) -> bytes:
@@ -191,15 +191,72 @@ class ImmutableDbCodec[Blk, Hdr](Protocol):
         """
         ...
 
+    def disk_block_size(self, buf: Any, offset: int) -> int:
+        """The size of the block whose disk encoding starts at ``offset`` of
+        ``buf`` (a whole chunk file, ``bytes`` or an ``mmap``). Raises a
+        :class:`~vibe.cardano.binary.decoding.DecoderError` if ``buf`` does
+        not hold a complete, well-formed one there. Used by validation to
+        split a chunk file into blocks.
+
+        Haskell: the extent the incremental decoder of ``decodeDisk``
+        consumes (``withStreamIncrementalOffsets``, Util/CBOR.hs:245-310).
+        """
+        ...
+
+    def block_prev_hash(self, blk: Blk) -> ChainHash:
+        """The block's previous hash (``blockPrevHash``, ``GetPrevHash blk``,
+        Block/Abstract.hs:153-154).
+        """
+        ...
+
+
+type Spawn = Callable[[Callable[[], None]], object]
+"""Runs a blocking function in the background: how the DB starts the index
+cache's expiry loop (:meth:`~.cache.CacheEnv.expire_unused_chunks`)."""
+
+
+def spawn_daemon_thread(fn: Callable[[], None]) -> threading.Thread:
+    """The default :data:`Spawn`: a daemon thread named
+    ``immutable-db-cache-expiry``. The loop ends when the index is closed
+    (:meth:`ImmutableDBImpl.close_db`).
+
+    Haskell: ``forkLinkedThread`` in the ``ResourceRegistry`` the DB is opened
+    with (``immRegistry``), by ``Cache.newEnv`` (Cache.hs:401-435).
+    """
+    thread = threading.Thread(target=fn, name="immutable-db-cache-expiry", daemon=True)
+    thread.start()
+    return thread
+
+
+def integrity_unavailable(_blk: object) -> bool:
+    """The fail-closed integrity check: every block is reported corrupt.
+
+    The default of :attr:`ImmutableDbArgs.check_integrity` until the
+    consensus module M7.3.8 implements ``verify_block_integrity``
+    (:mod:`vibe.cardano.consensus.shelley.integrity`, Haskell
+    ``verifyBlockIntegrity``, Shelley/Ledger/Integrity.hs:15-22), which the
+    node will then pass. With it, validation keeps only the blocks whose
+    CRC-32 matches their secondary index entry and truncates the chunk at
+    the first other one (Haskell would keep a block it can verify, such as
+    a block written just before a crash cut the index writes), and
+    ``GET_VERIFIED_BLOCK`` raises :class:`~.api.CorruptBlockError`.
+    Recorded in ``docs/specs/gaps/storage.md``.
+
+    Haskell has no default: ``immCheckIntegrity = noDefault`` (Impl.hs:172).
+    """
+    return False
+
 
 @dataclass(frozen=True, slots=True)
 class ImmutableDbArgs[H, Blk]:
     """Everything :func:`open_db` needs.
 
     The fields Haskell's ``defaultArgs`` leaves as ``noDefault`` come first and
-    are required; the rest carry Haskell's defaults, except the cache size
-    (:data:`DEFAULT_CACHE_CONFIG`). ``immRegistry`` has no Python counterpart
-    (iterators are closed by their caller).
+    are required, except ``check_integrity``, which defaults to the
+    fail-closed :func:`integrity_unavailable` until M7.3.8; the rest carry
+    Haskell's defaults, except the cache size (:data:`DEFAULT_CACHE_CONFIG`).
+    ``immRegistry`` is ``spawn``: the DB's only use of its registry is to fork
+    the index cache's expiry thread (iterators are closed by their caller).
 
     Haskell: ``ImmutableDbArgs`` (Impl.hs:145-162) and ``defaultArgs``
     (Impl.hs:168-193).
@@ -209,26 +266,31 @@ class ImmutableDbArgs[H, Blk]:
             (``immHasFS``).
         chunk_info: The chunk geometry (``immChunkInfo``);
             :func:`~.chunks.cardano_chunk_info` for Cardano.
-        check_integrity: The integrity check of ``GET_VERIFIED_BLOCK`` and of
-            validation (``immCheckIntegrity``).
         codec_config: The block codec, an :class:`ImmutableDbCodec`
             (``immCodecConfig``).
+        check_integrity: The integrity check of ``GET_VERIFIED_BLOCK`` and of
+            validation (``immCheckIntegrity``): ``False`` means corrupt.
         cache_config: The index cache (``immCacheConfig``).
-        tracer: Receives the DB's trace events (``immTracer``,
-            ``nullTracer`` by default).
+        tracer: Receives the DB's trace events, :data:`~.types.TraceEvent`
+            (``immTracer``, ``nullTracer`` by default).
         validation_policy: Which chunks to validate on open
-            (``immValidationPolicy``).
+            (``immValidationPolicy``). The node passes ``VALIDATE_ALL_CHUNKS``
+            after an unclean shutdown (``ChainDbArgs.ensure_validate_all``).
+        spawn: Starts the index cache's expiry loop (``immRegistry``);
+            ``None`` starts nothing, so past chunks are only evicted by the
+            LRU bound, never expired.
     """
 
     has_fs: HasFS[H]
     chunk_info: ChunkInfo
-    check_integrity: Callable[[Blk], bool]
     codec_config: Any
+    check_integrity: Callable[[Blk], bool] = integrity_unavailable
     cache_config: CacheConfig = DEFAULT_CACHE_CONFIG
     tracer: Callable[[object], None] | None = None
     validation_policy: ValidationPolicy = field(
         default=ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK
     )
+    spawn: Spawn | None = spawn_daemon_thread
 
 
 # ---------------------------------------------------------------------------
@@ -289,147 +351,9 @@ def start_new_chunk[H](
 
 
 # ---------------------------------------------------------------------------
-# Reading (Impl/Iterator.hs:281-352, 605-818)
+# Seeking (Impl/Iterator.hs:759-818); getSlotInfo and extractBlockComponent
+# are in .iterator
 # ---------------------------------------------------------------------------
-
-
-type SlotInfo = tuple[ChunkSlot, tuple[Entry, BlockSize], SecondaryOffset]
-"""What :func:`get_slot_info` finds: the block's chunk slot, its secondary
-entry with the block size, and the entry's offset."""
-
-
-def get_slot_info[H](
-    chunk_info: ChunkInfo, index: Index[H], current_tip: Tip | Origin, point: RealPoint
-) -> SlotInfo | MissingBlock:
-    """Find the block at ``point`` through the index: the primary index says
-    whether the slot (as an EBB, a regular block, or both) is filled, the
-    secondary index gives the entries, whose hash must be ``point``'s.
-
-    Haskell: ``getSlotInfo`` (Impl/Iterator.hs:281-352).
-    """
-    slot = point.slot
-    chunk, if_boundary, if_regular = chunk_slot_for_unknown_block(chunk_info, slot)
-    if isinstance(current_tip, Origin) or slot > current_tip.slot_no:
-        return NewerThanTip(point, tip_to_point(current_tip))
-
-    to_read: list[tuple[bool, SecondaryOffset]]
-    if if_boundary is not None:
-        relb, relr = if_boundary.chunk_relative, if_regular.chunk_relative
-        (ebb_offset, blk_offset), s = index.read_offsets(chunk, [relb, relr])
-        if ebb_offset is None and blk_offset is None:
-            return EmptySlot(point, chunk, (relb.index, relr.index), s)
-        to_read = []
-        if ebb_offset is not None:
-            to_read.append((True, ebb_offset))
-        if blk_offset is not None:
-            to_read.append((False, blk_offset))
-    else:
-        relr = if_regular.chunk_relative
-        (blk_offset,), s = index.read_offsets(chunk, [relr])
-        if blk_offset is None:
-            return EmptySlot(point, chunk, (relr.index,), s)
-        to_read = [(False, blk_offset)]
-
-    entries = index.read_entries(chunk, to_read)
-    for (_is_ebb, secondary_offset), (entry, block_size) in zip(to_read, entries, strict=True):
-        if entry.header_hash == point.hash:
-            chunk_slot = (
-                if_boundary
-                if if_boundary is not None and isinstance(entry.block_or_ebb, EBB)
-                else if_regular
-            )
-            return chunk_slot, (entry, block_size), secondary_offset
-    return WrongHash(point, tuple(entry.header_hash for entry, _ in entries))
-
-
-def extract_block_component[H, Blk, Hdr](
-    has_fs: HasFS[H],
-    chunk_info: ChunkInfo,
-    chunk: ChunkNo,
-    codec: ImmutableDbCodec[Blk, Hdr],
-    check_integrity: Callable[[Blk], bool],
-    e_hnd: Handle[H],
-    entry_with_size: WithBlockSize[Entry],
-    component: BlockComponentSpec,
-) -> Any:
-    """Read ``component`` of the block that ``entry_with_size`` describes from
-    the open chunk file ``e_hnd``. Every read is a ``pread`` at an offset.
-    Reading the whole block checks its CRC; decoding failures raise
-    :class:`~.api.ParseError` or :class:`~.api.TrailingDataError`, and a
-    ``GET_VERIFIED_BLOCK`` that fails ``check_integrity``
-    :class:`~.api.CorruptBlockError`.
-
-    Haskell: ``extractBlockComponent`` (Impl/Iterator.hs:605-757).
-    """
-    block_size = entry_with_size.block_size
-    entry = entry_with_size.without_block_size
-    slot_no = slot_no_of_block_or_ebb(chunk_info, entry.block_or_ebb)
-    pt = RealPoint(slot_no, entry.header_hash)
-    chunk_file = fs_path_chunk_file(chunk)
-
-    def read_block() -> bytes:
-        data = h_get_exactly_at(has_fs, e_hnd, block_size, entry.block_offset)
-        check_checksum(chunk_file, pt, entry.checksum, zlib.crc32(data))
-        return data
-
-    def read_header() -> bytes:
-        # No CRC check: only part of the block is read.
-        return h_get_exactly_at(
-            has_fs, e_hnd, entry.header_size, entry.block_offset + entry.header_offset
-        )
-
-    def read_nested_ctxt() -> object:
-        prefix = h_get_exactly_at(
-            has_fs, e_hnd, codec.reconstruct_prefix_len(), entry.block_offset
-        )
-        return codec.reconstruct_nested_ctxt(prefix, block_size)
-
-    def parse[A](raw: bytes, decode: Callable[[bytes], A]) -> A:
-        # throwParseErrors (Impl/Iterator.hs:736-757).
-        try:
-            return decode(raw)
-        except DecoderErrorLeftover as e:
-            raise TrailingDataError(chunk_file, pt, e.leftover) from e
-        except DecoderError as e:
-            raise ParseError(chunk_file, pt, e) from e
-
-    def go(c: BlockComponentSpec) -> Any:
-        match c:
-            case GetPure(value=value):
-                return value
-            case GetApply(fn=fn, arg=arg):
-                f = go(fn)
-                return f(go(arg))
-            case BlockComponent.GET_HASH:
-                return entry.header_hash
-            case BlockComponent.GET_SLOT:
-                return slot_no
-            case BlockComponent.GET_IS_EBB:
-                return is_block_or_ebb(entry.block_or_ebb)
-            case BlockComponent.GET_BLOCK_SIZE:
-                return block_size
-            case BlockComponent.GET_HEADER_SIZE:
-                return entry.header_size
-            case BlockComponent.GET_RAW_BLOCK:
-                return read_block()
-            case BlockComponent.GET_RAW_HEADER:
-                return read_header()
-            case BlockComponent.GET_NESTED_CTXT:
-                return read_nested_ctxt()
-            case BlockComponent.GET_BLOCK:
-                return parse(read_block(), codec.decode_disk)
-            case BlockComponent.GET_HEADER:
-                raw_header = read_header()
-                ctxt = read_nested_ctxt()
-                return parse(raw_header, lambda raw: codec.decode_disk_dep(ctxt, raw))
-            case BlockComponent.GET_VERIFIED_BLOCK:
-                blk = go(BlockComponent.GET_BLOCK)
-                if not check_integrity(blk):
-                    raise CorruptBlockError(pt)
-                return blk
-        raise TypeError(f"not a block component: {c!r}")
-
-    return go(component)
 
 
 def seek_block_forwards[H](
@@ -479,20 +403,25 @@ class ImmutableDBImpl[H, Blk]:
         self.env = env
 
     def close_db(self) -> None:
-        """Close the DB (its write handles and the index). Idempotent.
+        """Close the DB (its write handles and the index, which stops the
+        cache's expiry loop). Idempotent: traces ``DBAlreadyClosed`` if it
+        was closed, else ``DBClosed``.
 
-        Haskell: ``closeDBImpl`` (Impl.hs:305-322); the ``DBClosed`` and
-        ``DBAlreadyClosed`` trace events arrive with ``TraceEvent`` (M7.2.2).
+        Haskell: ``closeDBImpl`` (Impl.hs:305-322).
         """
         env = self.env
         with env.lock:
             st = env.internal_state
             if isinstance(st, DbClosed):
-                return
-            # Mark closed before the file-system calls, so a failure in them
-            # cannot leave the DB open.
-            env.internal_state = DB_CLOSED
-            clean_up(env.has_fs, st.open_state)
+                event: object = DBAlreadyClosed()
+            else:
+                # Mark closed before the file-system calls, so a failure in
+                # them cannot leave the DB open.
+                env.internal_state = DB_CLOSED
+                clean_up(env.has_fs, st.open_state)
+                event = DBClosed()
+        if env.tracer is not None:
+            env.tracer(event)
 
     def get_tip(self) -> Tip | Origin:
         """The tip of the last state put. Raises :class:`~.api.ClosedDBError`.
@@ -505,7 +434,9 @@ class ImmutableDBImpl[H, Blk]:
         self, component: BlockComponentSpec, point: RealPoint
     ) -> Any | MissingBlock:
         """Read ``component`` of the block at ``point``, or say why there is
-        none. The chunk file is opened for every lookup, as in Haskell.
+        none: :func:`~.iterator.get_slot_info`, then
+        :func:`~.iterator.extract_block_component` (the iterators' lookup and
+        reader). The chunk file is opened for every lookup, as in Haskell.
 
         Haskell: ``getBlockComponentImpl`` (Impl.hs:447-496).
         """
@@ -621,8 +552,16 @@ class ImmutableDBImpl[H, Blk]:
     def stream(
         self, component: BlockComponentSpec, start: StreamFrom, end: StreamTo
     ) -> Iterator[Any] | MissingBlock:
-        """Haskell: ``streamImpl`` (Impl/Iterator.hs:119-267)."""
-        raise NotImplementedError("M7.2.4 implements stream (streamImpl)")
+        """An iterator over ``[start, end]`` reading ``component`` of each
+        block, or the bound that is missing: :func:`~.iterator.stream_impl`
+        over this DB's environment, under the same
+        :func:`~.state.with_open_state` as the other reads (as are the
+        iterator's ``next`` calls). The caller closes the iterator.
+
+        Haskell: ``stream_ = streamImpl dbEnv`` (Impl.hs:294), ``streamImpl``
+        (Impl/Iterator.hs:119-267).
+        """
+        return stream_impl(self.env, component, start, end)
 
     def get_block_at_or_after_point(self, point: RealPoint) -> RealPoint | SeekBlockError:
         """The block at ``point``'s slot, or the first one after it.
@@ -640,10 +579,41 @@ class ImmutableDBImpl[H, Blk]:
         return with_open_state(env, action)
 
 
-def open_db[H, Blk](args: ImmutableDbArgs[H, Blk]) -> ImmutableDB[Blk]:
-    """Open (creating if missing) and validate the ImmutableDB.
+def open_db[H, Blk](
+    args: ImmutableDbArgs[H, Blk], *, clock: Callable[[], float] = time.monotonic
+) -> ImmutableDBImpl[H, Blk]:
+    """Open the ImmutableDB in ``args.has_fs``, creating the directory if
+    missing: validate the files as ``args.validation_policy`` says,
+    repairing them on disk (:func:`~.validation.validate_and_reopen`), and
+    open the DB at the tip validation found.
+
+    File-system errors raise :class:`~.api.FileSystemError`; an index file
+    that cannot be repaired raises :class:`~.api.InvalidFileError`.
+    ``clock`` is the index cache's clock (Haskell takes the time from the
+    monad ``m``, simulated in its tests).
 
     Haskell: ``openDB`` (Impl.hs:239-251) via ``openDBInternal``
-    (Impl.hs:253-302).
+    (Impl.hs:253-302). ``Internal`` (``deleteAfter``, ``getHashForSlot``,
+    Impl.hs:207-237) is not part of this module.
     """
-    raise NotImplementedError("M7.2.2 implements open_db (openDB)")
+    has_fs = args.has_fs
+    has_fs.create_directory_if_missing(True, mk_fs_path([]))
+    validate_env: ValidateEnv[H, Blk] = ValidateEnv(
+        has_fs=has_fs,
+        chunk_info=args.chunk_info,
+        tracer=args.tracer,
+        cache_config=args.cache_config,
+        codec_config=args.codec_config,
+        check_integrity=args.check_integrity,
+    )
+    ost = validate_and_reopen(validate_env, args.validation_policy, spawn=args.spawn, clock=clock)
+    env: ImmutableDBEnv[H, Blk] = ImmutableDBEnv(
+        has_fs=has_fs,
+        internal_state=DbOpen(ost),
+        check_integrity=args.check_integrity,
+        chunk_info=args.chunk_info,
+        tracer=args.tracer,
+        cache_config=args.cache_config,
+        codec_config=args.codec_config,
+    )
+    return ImmutableDBImpl(env)

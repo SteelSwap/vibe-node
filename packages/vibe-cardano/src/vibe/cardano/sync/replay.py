@@ -292,8 +292,11 @@ async def replay_cred_stakes(
     Returns:
         ReplayResult with timing and counts.
     """
-    import cbor2pure as cbor2
-
+    from vibe.cardano.consensus.hardfork.cardano.eras import (
+        CardanoEra,
+        block_tag_of_era,
+        era_of_block_tag,
+    )
     from vibe.cardano.ledger.delegation import (
         apply_certs_from_block_body,
     )
@@ -301,7 +304,7 @@ async def replay_cred_stakes(
         apply_utxo_deltas,
         extract_stake_credential,
     )
-    from vibe.cardano.serialization.block import Era
+    from vibe.cardano.serialization import legacy_cbor
 
     t_start = time.monotonic()
 
@@ -353,7 +356,7 @@ async def replay_cred_stakes(
 
     for _key, raw_block in block_items:
         try:
-            decoded = cbor2.loads(raw_block)
+            decoded = legacy_cbor.loads(raw_block)
             if isinstance(decoded, list) and decoded and isinstance(decoded[0], int):
                 era_tag = decoded[0]
                 block_array = (
@@ -369,12 +372,14 @@ async def replay_cred_stakes(
                 era_tag = decoded.tag
                 block_array = decoded.value
             else:
-                era_tag = 6
+                era_tag = block_tag_of_era(CardanoEra.BABBAGE)
                 block_array = decoded
+            # A bare block or an unknown tag falls back to Babbage, as the
+            # replay always has (``Era(6)`` in the old disk-tag numbering).
             try:
-                era = Era(era_tag)
-            except ValueError, Exception:
-                era = Era(6)
+                era, _is_ebb = era_of_block_tag(era_tag)
+            except Exception:
+                era = CardanoEra.BABBAGE
         except Exception as exc:
             logger.debug("Replay block parse failure: %s", exc)
             continue
@@ -397,7 +402,7 @@ async def replay_cred_stakes(
                 # is exact when cbor2 canonical encoding matches the
                 # on-disk encoding (true for well-formed Cardano blocks).
                 try:
-                    header_cbor = cbor2.dumps(header_array)
+                    header_cbor = legacy_cbor.dumps(header_array)
                     block_hash = hashlib.blake2b(
                         header_cbor,
                         digest_size=32,

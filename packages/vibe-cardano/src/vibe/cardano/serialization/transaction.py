@@ -33,12 +33,16 @@ import io
 import logging
 from dataclasses import dataclass
 
-import cbor2pure as _cbor2
 from pycardano.metadata import AuxiliaryData
 from pycardano.transaction import Transaction, TransactionBody
 from pycardano.witness import TransactionWitnessSet
 
-from vibe.cardano.serialization.block import Era
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    ByronBlockNotSupported,
+    CardanoEra,
+    era_of_block_tag,
+)
+from vibe.cardano.serialization import legacy_cbor
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +85,7 @@ class DecodedBlockBody:
     """
 
     transactions: list[DecodedTransaction]
-    era: Era
+    era: CardanoEra
     tx_count: int
 
 
@@ -90,7 +94,7 @@ def _normalize_cbor_types(obj: object) -> object:
 
     cbor2pure decodes indefinite-length CBOR arrays/maps into
     IndefiniteFrozenList/IndefiniteArray types that can't be re-serialized.
-    This converts them to regular list/dict so cbor2.dumps() works.
+    This converts them to regular list/dict so legacy_cbor.dumps() works.
 
     Uses duck typing (hasattr + try/iter) rather than isinstance checks
     because the cbor2pure internal types vary across versions.
@@ -110,7 +114,7 @@ def _normalize_cbor_types(obj: object) -> object:
     if isinstance(obj, (list, tuple)):
         return [_normalize_cbor_types(item) for item in obj]
     if hasattr(obj, "tag") and hasattr(obj, "value"):
-        return _cbor2.CBORTag(obj.tag, _normalize_cbor_types(obj.value))
+        return legacy_cbor.CBORTag(obj.tag, _normalize_cbor_types(obj.value))
     # Catch-all for any iterable cbor2 type (IndefiniteFrozenList, frozenlist, etc.)
     # that isn't list/tuple/dict/str/bytes but is iterable
     if not isinstance(obj, (str, bytes, int, float, bool, type(None))):
@@ -124,9 +128,9 @@ def _normalize_cbor_types(obj: object) -> object:
 def _cbor_dumps(obj: object) -> bytes:
     """Encode to CBOR bytes, normalizing types if needed."""
     try:
-        return _cbor2.dumps(obj)
+        return legacy_cbor.dumps(obj)
     except Exception:
-        return _cbor2.dumps(_normalize_cbor_types(obj))
+        return legacy_cbor.dumps(_normalize_cbor_types(obj))
 
 
 def _tx_hash(body: dict | bytes) -> bytes:
@@ -228,7 +232,7 @@ def _try_decode_auxiliary_data(raw: object) -> AuxiliaryData | object | None:
 
 def decode_block_body_from_array(
     block_array: list | object,
-    era: Era,
+    era: CardanoEra,
     *,
     skip_pycardano: bool = False,
 ) -> DecodedBlockBody:
@@ -244,8 +248,8 @@ def decode_block_body_from_array(
     Returns:
         DecodedBlockBody with all transactions parsed.
     """
-    if era in (Era.BYRON_MAIN, Era.BYRON_EBB):
-        raise NotImplementedError(f"Byron block decoding not supported (era {era.value})")
+    if era == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("block body")
 
     def _is_seq(obj: object) -> bool:
         return isinstance(obj, (list, tuple)) or (
@@ -338,7 +342,7 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
     For each transaction, attempts pycardano deserialization first,
     falling back to raw CBOR primitives on failure.
 
-    Byron blocks (tags 0, 1) raise NotImplementedError.
+    Byron blocks (tags 0 = EBB, 1 = main block) raise ByronBlockNotSupported.
 
     Args:
         cbor_bytes: Raw CBOR bytes of a tagged block.
@@ -347,13 +351,13 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
         DecodedBlockBody with all transactions parsed.
 
     Raises:
-        NotImplementedError: For Byron-era blocks.
+        ByronBlockNotSupported: For Byron-era blocks (a ``NotImplementedError``).
         ValueError: For malformed CBOR or unexpected structure.
     """
-    decoded = _cbor2.loads(cbor_bytes, raw_tags=True)
+    decoded = legacy_cbor.loads(cbor_bytes, raw_tags=True)
 
     # Handle both CBORTag(era, body) and [era_int, body] list format
-    if isinstance(decoded, _cbor2.CBORTag):
+    if isinstance(decoded, legacy_cbor.CBORTag):
         era_val = decoded.tag
         block_array = decoded.value
     elif isinstance(decoded, list) and len(decoded) >= 2 and isinstance(decoded[0], int):
@@ -362,13 +366,10 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
     else:
         raise ValueError(f"Expected CBOR tag or [era, body] list, got {type(decoded).__name__}")
 
-    try:
-        era = Era(era_val)
-    except ValueError:
-        raise ValueError(f"Unknown era tag: {era_val}") from None
+    era, is_ebb = era_of_block_tag(era_val)
 
-    if era in (Era.BYRON_MAIN, Era.BYRON_EBB):
-        raise NotImplementedError(f"Byron block decoding not yet supported (era tag {era.value})")
+    if era == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("block body", is_ebb=is_ebb)
 
     # Accept any sequence-like type (list, IndefiniteFrozenList, IndefiniteArray, etc.)
     # cbor2pure versions use different types for indefinite-length CBOR arrays.
@@ -415,11 +416,10 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
     tx_body_original_bytes: list[bytes] = []
     try:
         # Re-parse the block to find byte boundaries of each tx body.
-        # Walk the CBOR structure using CBORDecoder with fp.tell() to
+        # Walk the CBOR structure using legacy_cbor.load with fp.tell() to
         # track positions of individual items in the tx_bodies array.
         stream = io.BytesIO(cbor_bytes)
-        dec = _cbor2.CBORDecoder(stream, tag_hook=lambda d, t: t)
-        outer = dec.decode()
+        outer = legacy_cbor.load(stream)
         # Navigate to the tx_bodies array in the block structure.
         # The structure is: tag(era, [header, [bodies...], ...]) or [era, [header, [bodies...], ...]]
         # We need the raw bytes of each body in the bodies array.
@@ -430,10 +430,10 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
             # converts IndefiniteFrozenList to regular list first.
             for body_raw in raw_tx_bodies:
                 try:
-                    body_cbor = _cbor2.dumps(body_raw)
+                    body_cbor = legacy_cbor.dumps(body_raw)
                 except Exception:
                     # Fallback: recursively convert non-serializable types
-                    body_cbor = _cbor2.dumps(_normalize_cbor_types(body_raw))
+                    body_cbor = legacy_cbor.dumps(_normalize_cbor_types(body_raw))
                 tx_body_original_bytes.append(body_cbor)
     except Exception:
         # If byte extraction fails, fall back to empty (will re-encode per body)
@@ -462,7 +462,7 @@ def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
             tx_hash = _tx_hash_from_bytes(tx_body_original_bytes[i])
         else:
             # Fallback: re-encode with normalization
-            tx_hash = _tx_hash_from_bytes(_cbor2.dumps(_normalize_cbor_types(body_raw)))
+            tx_hash = _tx_hash_from_bytes(legacy_cbor.dumps(_normalize_cbor_types(body_raw)))
 
         # Decode with pycardano (fallback to raw on failure)
         body = _try_decode_tx_body(body_raw)

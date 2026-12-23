@@ -129,6 +129,12 @@ Until 6.9 the running node still uses the legacy `vibe.cardano.storage.chaindb`
 and `vibe.cardano.storage.ledger`; the contracts and the V2 core change no
 runtime behaviour.
 
+Module 6.2 is implemented: `chain_db/chain_diff.py` (all of `Fragment.Diff`) and
+`chain_db/paths.py` (all of `ChainDB.Impl.Paths`), on the network `AnchoredFragment`.
+They are not called on the live path until ChainSel (6.6) and the cutover (6.9), which
+deletes the legacy `ChainDB._compute_chain_diff`, `_walk_chain`, `_best_candidate_from`
+and `_is_reachable_from_chain`.
+
 ### LedgerDB V2 core (6.3)
 
 The V2 LedgerDB is generic over the ledger type: the ledger configuration in

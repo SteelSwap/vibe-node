@@ -21,10 +21,10 @@ import io
 import json
 from pathlib import Path
 
-import cbor2pure
 import pytest
 from helpers import CLI_VERSION, CONWAY_GOLDEN_TX, NODE_GIT_REV, NODE_VERSION, golden_bytes
 
+from vibe.cardano.serialization import legacy_cbor
 from vibe.tools.oracle.toolbox import (
     DockerOracleToolbox,
     _Mounts,
@@ -88,7 +88,7 @@ def test_recorded_txid_is_hash_of_original_body_bytes():
     tx = golden_bytes(CONWAY_GOLDEN_TX)
     assert tx[0] == 0x84  # [body, wits, is_valid, aux]
     stream = io.BytesIO(tx[1:])
-    cbor2pure.CBORDecoder(stream).decode()
+    legacy_cbor.load(stream)
     body = tx[1 : 1 + stream.tell()]
     assert hashlib.blake2b(body, digest_size=32).hexdigest() == CONWAY_GOLDEN_TXID
 

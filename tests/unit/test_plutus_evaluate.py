@@ -56,12 +56,12 @@ class TestDeserializeScript:
 
     def test_double_cbor_wrap(self):
         """deserialize_script handles double-CBOR wrapping (on-chain format)."""
-        import cbor2pure as cbor2
+        from vibe.cardano.serialization import legacy_cbor
 
         prog = parse("(program 1.0.0 (con integer 99))")
         flat_bytes = flatten(prog)
         # Double-wrap: CBOR(CBOR(flat_bytes))
-        double_wrapped = cbor2.dumps(flat_bytes)
+        double_wrapped = legacy_cbor.dumps(flat_bytes)
         restored = deserialize_script(double_wrapped)
         result = uplc_eval(restored)
         assert result.result.value == 99
@@ -72,28 +72,29 @@ class TestDeserializeScript:
         We construct trailing data by manually appending extra bits to the
         flat-encoded bytes before CBOR wrapping.
         """
-        import cbor2pure as cbor2
+        from vibe.cardano.serialization import legacy_cbor
 
         prog = parse("(program 1.1.0 (con integer 1))")
         flat_bytes = flatten(prog)
         # The flat_bytes is CBOR(flat_data). Unwrap to get raw flat, pad, re-wrap.
-        raw_flat = cbor2.loads(flat_bytes)
+        raw_flat = legacy_cbor.loads(flat_bytes)
         padded_flat = raw_flat + b"\xaa\xbb"
         # Single-CBOR wrap for unflatten
-        padded_cbor = cbor2.dumps(padded_flat)
+        padded_cbor = legacy_cbor.dumps(padded_flat)
         # Double-CBOR wrap for deserialize_script
-        double_wrapped = cbor2.dumps(padded_cbor)
-        with pytest.raises(ValueError, match="[Tt]railing"):
+        double_wrapped = legacy_cbor.dumps(padded_cbor)
+        # The uplc fork reports Haskell's strictDecoder failure (tooMuchSpace).
+        with pytest.raises(ValueError, match="Too much space"):
             deserialize_script(double_wrapped, version=PlutusVersion.V3)
 
     def test_v2_lenient_accepts_trailing(self):
         """V2 lenient mode accepts programs with trailing bytes."""
-        import cbor2pure as cbor2
+        from vibe.cardano.serialization import legacy_cbor
 
         prog = parse("(program 1.0.0 (con integer 1))")
         flat_bytes = flatten(prog)
         padded = flat_bytes + b"\x00\x00"
-        padded_cbor = cbor2.dumps(padded)
+        padded_cbor = legacy_cbor.dumps(padded)
         # V2 lenient should accept
         restored = deserialize_script(padded_cbor, version=PlutusVersion.V2)
         assert restored is not None
@@ -175,10 +176,10 @@ class TestBudgetEnforcement:
     """Test that budget exhaustion is detected."""
 
     def _make_script_bytes(self, source: str) -> bytes:
-        import cbor2pure as cbor2
+        from vibe.cardano.serialization import legacy_cbor
 
         prog = parse(source)
-        return cbor2.dumps(flatten(prog))
+        return legacy_cbor.dumps(flatten(prog))
 
     def test_sufficient_budget_succeeds(self):
         """Script with ample budget succeeds."""
@@ -279,10 +280,10 @@ class TestEvaluateScript:
 
     def _make_script_bytes(self, source: str) -> bytes:
         """Helper: parse → flatten → CBOR-wrap."""
-        import cbor2pure as cbor2
+        from vibe.cardano.serialization import legacy_cbor
 
         prog = parse(source)
-        return cbor2.dumps(flatten(prog))
+        return legacy_cbor.dumps(flatten(prog))
 
     def test_always_succeeds(self):
         """Script that ignores args and returns unit succeeds."""

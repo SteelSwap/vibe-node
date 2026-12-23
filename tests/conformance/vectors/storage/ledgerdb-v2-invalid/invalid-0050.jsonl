@@ -1,0 +1,3 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":788139892578,"secParam":2}
+{"cmd":"DropAndRestore","fs":{},"handles":{"ledgerdb":1,"traced":1},"n":0,"polarity":"+","post":true,"precondition":true,"salt":649189061839}
+{"blocks":[{"hash":[3],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[3],"slot":1}},"valid":true},{"hash":[0,3],"slot":2,"tx":{"consumed":{"hash":[3],"slot":1},"produced":{"hash":[0,3],"slot":2}},"valid":true}],"cmd":"ValidateAndCommit","handles":{"ledgerdb":3,"traced":3},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}

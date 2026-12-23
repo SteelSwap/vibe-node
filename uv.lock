@@ -443,26 +443,42 @@ wheels = [
 
 [[package]]
 name = "cbor2"
-version = "5.8.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d9/8e/8b4fdde28e42ffcd741a37f4ffa9fb59cd4fe01625b544dfcfd9ccb54f01/cbor2-5.8.0.tar.gz", hash = "sha256:b19c35fcae9688ac01ef75bad5db27300c2537eb4ee00ed07e05d8456a0d4931", size = 107825, upload-time = "2025-12-30T18:44:22.455Z" }
+version = "6.1.5.post5"
+source = { registry = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5" }
+sdist = { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5.tar.gz" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4b/0c/0654233d7543ac8a50f4785f172430ddc97538ba418eb305d6e529d1a120/cbor2-5.8.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:ad72381477133046ce217617d839ea4e9454f8b77d9a6351b229e214102daeb7", size = 70710, upload-time = "2025-12-30T18:44:03.209Z" },
-    { url = "https://files.pythonhosted.org/packages/84/62/4671d24e557d7f5a74a01b422c538925140c0495e57decde7e566f91d029/cbor2-5.8.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:6da25190fad3434ce99876b11d4ca6b8828df6ca232cf7344cd14ae1166fb718", size = 285005, upload-time = "2025-12-30T18:44:05.109Z" },
-    { url = "https://files.pythonhosted.org/packages/87/85/0c67d763a08e848c9a80d7e4723ba497cce676f41bc7ca1828ae90a0a872/cbor2-5.8.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c13919e3a24c5a6d286551fa288848a4cedc3e507c58a722ccd134e461217d99", size = 282435, upload-time = "2025-12-30T18:44:06.465Z" },
-    { url = "https://files.pythonhosted.org/packages/b2/01/0650972b4dbfbebcfbe37cbba7fc3cd9019a8da6397ab3446e07175e342b/cbor2-5.8.0-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:f8c40d32e5972047a777f9bf730870828f3cf1c43b3eb96fd0429c57a1d3b9e6", size = 277493, upload-time = "2025-12-30T18:44:07.609Z" },
-    { url = "https://files.pythonhosted.org/packages/b3/6c/7704a4f32adc7f10f3b41ec067f500a4458f7606397af5e4cf2d368fd288/cbor2-5.8.0-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:7627894bc0b3d5d0807f31e3107e11b996205470c4429dc2bb4ef8bfe7f64e1e", size = 276085, upload-time = "2025-12-30T18:44:09.021Z" },
-    { url = "https://files.pythonhosted.org/packages/88/6d/e43452347630efe8133f5304127539100d937c138c0996d27ec63963ec2c/cbor2-5.8.0-cp314-cp314-win_amd64.whl", hash = "sha256:b51c5e59becae746ca4de2bbaa8a2f5c64a68fec05cea62941b1a84a8335f7d1", size = 71657, upload-time = "2025-12-30T18:44:10.162Z" },
-    { url = "https://files.pythonhosted.org/packages/8b/66/9a780ef34ab10a0437666232e885378cdd5f60197b1b5e61a62499e5a10a/cbor2-5.8.0-cp314-cp314-win_arm64.whl", hash = "sha256:53b630f4db4b9f477ad84077283dd17ecf9894738aa17ef4938c369958e02a71", size = 67171, upload-time = "2025-12-30T18:44:11.619Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/4f/101071f880b4da05771128c0b89f41e334cff044dee05fb013c8f4be661c/cbor2-5.8.0-py3-none-any.whl", hash = "sha256:3727d80f539567b03a7aa11890e57798c67092c38df9e6c23abb059e0f65069c", size = 24374, upload-time = "2025-12-30T18:44:21.476Z" },
-]
-
-[[package]]
-name = "cbor2pure"
-version = "5.8.1"
-source = { git = "https://github.com/theeldermillenial/cbor2?branch=fix%2Fcbor2pure-indefinite-roundtrip#f59150a37af8dead546388b2a8e50d47944f6213" }
-dependencies = [
-    { name = "cbor2" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314-macosx_11_0_arm64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314-manylinux_2_28_aarch64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314-manylinux_2_28_x86_64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314-musllinux_1_2_aarch64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314-musllinux_1_2_x86_64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314-win32.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314-win_amd64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314-win_arm64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314t-macosx_11_0_arm64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314t-manylinux_2_28_aarch64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314t-manylinux_2_28_x86_64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314t-musllinux_1_2_aarch64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314t-musllinux_1_2_x86_64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314t-win32.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314t-win_amd64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp314-cp314t-win_arm64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315-macosx_11_0_arm64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315-manylinux_2_28_aarch64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315-manylinux_2_28_x86_64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315-musllinux_1_2_aarch64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315-musllinux_1_2_x86_64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315-win32.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315-win_amd64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315-win_arm64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315t-macosx_11_0_arm64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315t-manylinux_2_28_aarch64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315t-manylinux_2_28_x86_64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315t-musllinux_1_2_aarch64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315t-musllinux_1_2_x86_64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315t-win32.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315t-win_amd64.whl" },
+    { url = "https://github.com/theeldermillenial/cbor2/releases/download/6.1.5.post5/cbor2-6.1.5.post5-cp315-cp315t-win_arm64.whl" },
 ]
 
 [[package]]
@@ -659,6 +675,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/db/51/37221f59a111dca5e85be7dbf09696323b5b9f13ff65e0641d535ed06ea8/coverage-7.13.5-cp314-cp314t-win_amd64.whl", hash = "sha256:301e3b7dfefecaca37c9f1aa6f0049b7d4ab8dd933742b607765d757aca77d43", size = 224254, upload-time = "2026-03-17T10:33:11.174Z" },
     { url = "https://files.pythonhosted.org/packages/54/83/6acacc889de8987441aa7d5adfbdbf33d288dad28704a67e574f1df9bcbb/coverage-7.13.5-cp314-cp314t-win_arm64.whl", hash = "sha256:9dacc2ad679b292709e0f5fc1ac74a6d4d5562e424058962c7bb0c658ad25e45", size = 222276, upload-time = "2026-03-17T10:33:13.466Z" },
     { url = "https://files.pythonhosted.org/packages/9e/ee/a4cf96b8ce1e566ed238f0659ac2d3f007ed1d14b181bcb684e19561a69a/coverage-7.13.5-py3-none-any.whl", hash = "sha256:34b02417cf070e173989b3db962f7ed56d2f644307b2cf9d5a0f258e13084a61", size = 211346, upload-time = "2026-03-17T10:33:15.691Z" },
+]
+
+[[package]]
+name = "crc8"
+version = "0.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/4a/aeba5e1ddd6f1035f634899a1fa133c9d57156d392386859e0cf84c1d62b/crc8-0.2.1.tar.gz", hash = "sha256:2ea9e0a04fbb9621daf278da7cba0c11e5fc2f7af74d44d35e08832d3a7a4d23", size = 5980, upload-time = "2024-08-07T20:46:49.448Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d8/f8/6d922e3fb4b175f105150992c62aac05bb0cfe41fb138f9afda5a27f838f/crc8-0.2.1-py3-none-any.whl", hash = "sha256:0c7cc1e442f4e5227a4f1b83a025454fd2d575177c7f78f35814580c7ffd073a", size = 5582, upload-time = "2024-08-07T20:46:42.587Z" },
 ]
 
 [[package]]
@@ -2407,14 +2432,14 @@ wheels = [
 [[package]]
 name = "pycardano"
 version = "0.19.2"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/theeldermillenial/pycardano?rev=2b507cbac6740c20589abac85c10a60020887dce#2b507cbac6740c20589abac85c10a60020887dce" }
 dependencies = [
     { name = "base58" },
     { name = "blockfrost-python" },
     { name = "cachetools" },
     { name = "cbor2" },
-    { name = "cbor2pure" },
     { name = "cose" },
+    { name = "crc8" },
     { name = "docker" },
     { name = "ecpy" },
     { name = "frozendict" },
@@ -2427,10 +2452,6 @@ dependencies = [
     { name = "typeguard" },
     { name = "websocket-client" },
     { name = "websockets" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/87/05/4da5700d9c4d8ea0bf267e51fafd0d78432ccad96d0803a3d24c58c9f06e/pycardano-0.19.2.tar.gz", hash = "sha256:c9e21b928a06eb7f623995fa3f8dddf36b595372b401d430900b6c816a0eb509", size = 92535, upload-time = "2026-03-01T19:51:43.403Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/aa/4a/765ad7b813bdaee752144d9629794d0cf04d7bfe79cb34799ad48b642740/pycardano-0.19.2-py3-none-any.whl", hash = "sha256:53dc19038051f3d2f4d6966ec5c257bd61000a3ce23ab342589fdf64dce243cf", size = 108253, upload-time = "2026-03-01T19:51:44.797Z" },
 ]
 
 [[package]]
@@ -3590,7 +3611,6 @@ dependencies = [
     { name = "frozendict" },
     { name = "frozenlist2" },
     { name = "pyblst" },
-    { name = "pycardano" },
     { name = "pycryptodome" },
     { name = "pynacl" },
     { name = "python-secp256k1-cardano" },
@@ -3602,11 +3622,10 @@ dependencies = [
 requires-dist = [
     { name = "bitarray", specifier = ">=3.7.2" },
     { name = "bitstring", specifier = ">=4.2.3" },
-    { name = "cbor2", specifier = ">=5.4.6" },
+    { name = "cbor2", specifier = "==6.1.5.post5", index = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5" },
     { name = "frozendict", specifier = ">=2.3.8" },
     { name = "frozenlist2", specifier = ">=1.0.0" },
     { name = "pyblst", specifier = ">=0.3.14" },
-    { name = "pycardano", specifier = ">=0.9.0" },
     { name = "pycryptodome", specifier = ">=3.21.0" },
     { name = "pynacl", specifier = ">=1.6.0" },
     { name = "python-secp256k1-cardano", specifier = ">=0.2.4" },
@@ -3652,7 +3671,7 @@ name = "vibe-cardano"
 version = "0.1.0"
 source = { editable = "packages/vibe-cardano" }
 dependencies = [
-    { name = "cbor2pure" },
+    { name = "cbor2" },
     { name = "httpx" },
     { name = "pyarrow" },
     { name = "pycardano" },
@@ -3670,10 +3689,10 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cbor2pure", git = "https://github.com/theeldermillenial/cbor2?branch=fix%2Fcbor2pure-indefinite-roundtrip" },
+    { name = "cbor2", specifier = "==6.1.5.post5", index = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "pyarrow", specifier = ">=19.0.0" },
-    { name = "pycardano", specifier = ">=0.19.2" },
+    { name = "pycardano", git = "https://github.com/theeldermillenial/pycardano?rev=2b507cbac6740c20589abac85c10a60020887dce" },
     { name = "pynacl", specifier = "==1.6.2" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rich", specifier = ">=14.3.3" },
@@ -3688,6 +3707,12 @@ dev = [{ name = "pytest-benchmark", specifier = ">=5.2.3" }]
 name = "vibe-core"
 version = "0.1.0"
 source = { editable = "packages/vibe-core" }
+dependencies = [
+    { name = "cbor2" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "cbor2", specifier = "==6.1.5.post5", index = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5" }]
 
 [[package]]
 name = "vibe-node"
@@ -3709,7 +3734,6 @@ benchmark = [
 dev = [
     { name = "black" },
     { name = "bump-my-version" },
-    { name = "cbor2pure" },
     { name = "hypothesis" },
     { name = "lancedb" },
     { name = "mkdocs-material" },
@@ -3744,7 +3768,6 @@ benchmark = [
 dev = [
     { name = "black", specifier = ">=26.3.1" },
     { name = "bump-my-version", specifier = ">=1.2.7" },
-    { name = "cbor2pure", git = "https://github.com/theeldermillenial/cbor2?branch=fix%2Fcbor2pure-indefinite-roundtrip" },
     { name = "hypothesis", specifier = ">=6.130.0" },
     { name = "lancedb", specifier = ">=0.30.0" },
     { name = "mkdocs-material", specifier = ">=9.7.5" },

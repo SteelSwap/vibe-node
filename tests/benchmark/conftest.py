@@ -6,8 +6,10 @@ test data used across benchmark modules.
 
 from __future__ import annotations
 
-import cbor2pure as cbor2
 import pytest
+
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
+from vibe.cardano.serialization import legacy_cbor
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -104,12 +106,12 @@ def _build_era_block(era_tag: int, header_body_items: list) -> bytes:
     body = _make_block_body()
     # Full block = [header, tx_bodies, tx_witnesses, aux_data]
     block_array = [header] + body
-    tagged = cbor2.CBORTag(era_tag, block_array)
-    return cbor2.dumps(tagged)
+    tagged = legacy_cbor.CBORTag(era_tag, block_array)
+    return legacy_cbor.dumps(tagged)
 
 
 def _build_byron_block() -> bytes:
-    """Build a minimal Byron main block (tag 0).
+    """Build a minimal Byron main block (disk tag 1).
 
     Byron blocks have a different structure from Shelley+:
     [header, body, extra]  where header = [consensus_data, extra_data]
@@ -129,12 +131,12 @@ def _build_byron_block() -> bytes:
     body = [[], {}, {}]  # tx_payload, ssc_payload, dlg_payload
     extra = [{}]
     block_array = [header, body, extra]
-    tagged = cbor2.CBORTag(0, block_array)
-    return cbor2.dumps(tagged)
+    tagged = legacy_cbor.CBORTag(block_tag_of_era(CardanoEra.BYRON), block_array)
+    return legacy_cbor.dumps(tagged)
 
 
 def _build_byron_ebb() -> bytes:
-    """Build a minimal Byron EBB (tag 1)."""
+    """Build a minimal Byron EBB (disk tag 0)."""
     header = [
         0,  # protocol magic
         _random_bytes(32, seed=40),  # prev_hash
@@ -144,8 +146,8 @@ def _build_byron_ebb() -> bytes:
     ]
     body = []
     block_array = [header, body]
-    tagged = cbor2.CBORTag(1, block_array)
-    return cbor2.dumps(tagged)
+    tagged = legacy_cbor.CBORTag(block_tag_of_era(CardanoEra.BYRON, is_ebb=True), block_array)
+    return legacy_cbor.dumps(tagged)
 
 
 # ---------------------------------------------------------------------------

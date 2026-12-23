@@ -5,9 +5,8 @@ not already present in the codebase. Focuses on:
 
   1. All-era CBOR round-trip (encode -> decode -> verify match) for block headers
      across Byron, Shelley, Allegra, Mary, Alonzo, Babbage, Conway
-  2. Era detection from raw CBOR bytes — exhaustive and edge-case coverage
-  3. Transaction body field completeness per era (era-specific CDDL fields)
-  4. Edge cases: empty blocks, blocks with many transactions, maximum-size fields,
+  2. Transaction body field completeness per era (era-specific CDDL fields)
+  3. Edge cases: empty blocks, blocks with many transactions, maximum-size fields,
      boundary integer encodings
 
 Haskell test references:
@@ -34,29 +33,33 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-import cbor2pure as _cbor2
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    BLOCK_TAG_BYRON_EBB,
+    BLOCK_TAG_BYRON_MAIN,
+    CardanoEra,
+    block_tag_of_era,
+)
+from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.serialization.block import (
-    Era,
     ProtocolVersion,
     block_hash,
     decode_block_header,
     decode_block_header_raw,
-    detect_era,
 )
 
 # These were removed from block.py in M6.1 (replaced by raw_tags=True).
 # Provide local equivalents for tests that still need them.
-_loads = _cbor2.loads
-_dumps = _cbor2.dumps
+_loads = legacy_cbor.loads
+_dumps = legacy_cbor.dumps
 
 
 def _strip_tag(cbor_bytes: bytes) -> tuple[int, bytes]:
     """Local helper replacing the removed block.py function."""
-    decoded = _cbor2.loads(cbor_bytes, raw_tags=True)
-    if isinstance(decoded, _cbor2.CBORTag):
-        return decoded.tag, _cbor2.dumps(decoded.value)
+    decoded = legacy_cbor.loads(cbor_bytes, raw_tags=True)
+    if isinstance(decoded, legacy_cbor.CBORTag):
+        return decoded.tag, legacy_cbor.dumps(decoded.value)
     raise ValueError(f"Expected CBOR tag, got {type(decoded).__name__}")
 
 
@@ -78,10 +81,10 @@ VRF_CERT_ALT = [b"\x03" * 32, b"\x04" * 80]
 ADDR_BYTES = b"\x00" + b"\x11" * 28 + b"\x22" * 28
 
 # Era groupings
-SHELLEY_FAMILY_ERAS = [Era.SHELLEY, Era.ALLEGRA, Era.MARY, Era.ALONZO]
-BABBAGE_FAMILY_ERAS = [Era.BABBAGE, Era.CONWAY]
+SHELLEY_FAMILY_ERAS = [CardanoEra.SHELLEY, CardanoEra.ALLEGRA, CardanoEra.MARY, CardanoEra.ALONZO]
+BABBAGE_FAMILY_ERAS = [CardanoEra.BABBAGE, CardanoEra.CONWAY]
 ALL_POST_BYRON_ERAS = SHELLEY_FAMILY_ERAS + BABBAGE_FAMILY_ERAS
-BYRON_ERAS = [Era.BYRON_MAIN, Era.BYRON_EBB]
+BYRON_TAGS = [BLOCK_TAG_BYRON_EBB, BLOCK_TAG_BYRON_MAIN]
 
 
 # ---------------------------------------------------------------------------
@@ -171,12 +174,12 @@ def _encode_tagged_block(era_tag: int, payload: Any) -> bytes:
 
 
 def _wrap_block(
-    era: Era, header_body: list, *, tx_bodies=None, tx_witnesses=None, aux_data=None
+    era: CardanoEra, header_body: list, *, tx_bodies=None, tx_witnesses=None, aux_data=None
 ) -> bytes:
     """Wrap a header body + optional transactions into a full tagged block."""
     header = [header_body, SIG64]
     block = [header, tx_bodies or [], tx_witnesses or [], aux_data if aux_data is not None else {}]
-    return _encode_tagged_block(era.value, block)
+    return _encode_tagged_block(block_tag_of_era(era), block)
 
 
 def _make_tx_body(
@@ -223,7 +226,7 @@ class TestAllEraHeaderRoundTrip:
     """
 
     @pytest.mark.parametrize("era", SHELLEY_FAMILY_ERAS, ids=lambda e: e.name)
-    def test_shelley_family_round_trip(self, era: Era):
+    def test_shelley_family_round_trip(self, era: CardanoEra):
         """Shelley/Allegra/Mary/Alonzo headers round-trip through encode/decode."""
         body = _make_shelley_header_body(
             block_number=100 + era.value,
@@ -255,9 +258,9 @@ class TestAllEraHeaderRoundTrip:
         assert len(re_decoded[0]) == 15  # Shelley-family header_body has 15 fields
 
     @pytest.mark.parametrize("era", BABBAGE_FAMILY_ERAS, ids=lambda e: e.name)
-    def test_babbage_family_round_trip(self, era: Era):
+    def test_babbage_family_round_trip(self, era: CardanoEra):
         """Babbage/Conway headers round-trip through encode/decode."""
-        proto_major = 7 if era == Era.BABBAGE else 9
+        proto_major = 7 if era == CardanoEra.BABBAGE else 9
         body = _make_babbage_header_body(
             block_number=200 + era.value,
             slot=8000 + era.value * 100,
@@ -278,7 +281,7 @@ class TestAllEraHeaderRoundTrip:
         assert len(re_decoded[0]) == 14  # Babbage-family header_body has 14 fields
 
     @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
-    def test_header_hash_stability(self, era: Era):
+    def test_header_hash_stability(self, era: CardanoEra):
         """Block hash is stable across encode/decode cycle for all eras.
 
         Haskell equivalent: the golden hash tests that pin expected block hashes
@@ -301,7 +304,7 @@ class TestAllEraHeaderRoundTrip:
         assert len(hash1) == 32
 
     @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
-    def test_raw_header_round_trip(self, era: Era):
+    def test_raw_header_round_trip(self, era: CardanoEra):
         """decode_block_header_raw round-trips header CBOR for all eras.
 
         This tests the alternate decode path used when headers arrive
@@ -325,81 +328,6 @@ class TestAllEraHeaderRoundTrip:
 
 
 # ===========================================================================
-# Section 2: Era detection from raw CBOR bytes
-#
-# Haskell equivalent: the hard-fork combinator's tag dispatching.
-# Tests cover all valid tags, boundary conditions, and error cases.
-# ===========================================================================
-
-
-class TestEraDetectionExhaustive:
-    """Exhaustive era detection tests covering all CBOR tag edge cases.
-
-    The HFC wraps each era's block in a CBOR tag (major type 6). Our
-    detect_era function must correctly parse this without full decoding.
-    """
-
-    @pytest.mark.parametrize(
-        "era",
-        list(Era),
-        ids=lambda e: e.name,
-    )
-    def test_detect_all_known_eras(self, era: Era):
-        """Every Era enum value is correctly detected from tagged CBOR."""
-        tagged = _encode_tagged_block(era.value, [1, 2, 3])
-        assert detect_era(tagged) == era
-
-    @pytest.mark.parametrize("tag", [8, 9, 10, 15, 23])
-    def test_detect_future_era_tags_rejected(self, tag: int):
-        """Tags 8-23 (single-byte encoding) that aren't valid eras are rejected."""
-        tagged = bytes([0xC0 | tag]) + _dumps([])
-        with pytest.raises(ValueError, match="Unknown era tag"):
-            detect_era(tagged)
-
-    def test_detect_two_byte_tag_rejected(self):
-        """Two-byte CBOR tag (0xD8 XX) for tag > 23 is rejected."""
-        tagged = bytes([0xD8, 42]) + _dumps([])
-        with pytest.raises(ValueError, match="Unknown era tag"):
-            detect_era(tagged)
-
-    def test_detect_empty_bytes_rejected(self):
-        """Empty input raises an error (CBORDecodeEOF or ValueError)."""
-        with pytest.raises((ValueError, Exception)):
-            detect_era(b"")
-
-    def test_detect_non_tag_major_types(self):
-        """Non-tag CBOR major types (0-5, 7) are all rejected."""
-        # Major type 0 (unsigned int): 0x00
-        # Major type 1 (negative int): 0x20
-        # Major type 2 (byte string): 0x40
-        # Major type 3 (text string): 0x60
-        # Major type 4 (array): 0x80
-        # Major type 5 (map): 0xa0
-        # Major type 7 (float/simple): 0xe0
-        for prefix in [0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xE0]:
-            with pytest.raises(ValueError, match="Expected CBOR tag"):
-                detect_era(bytes([prefix]) + b"\x00" * 10)
-
-    def test_detect_era_ignores_payload_content(self):
-        """Era detection only reads the tag byte, not the payload.
-
-        This is important for performance: we detect era without
-        deserializing potentially megabytes of block data.
-        """
-        # Different payloads, same tag
-        for payload in [[], {}, "hello", 42, b"\xff" * 100]:
-            tagged = _encode_tagged_block(Era.CONWAY.value, payload)
-            assert detect_era(tagged) == Era.CONWAY
-
-    def test_detect_era_with_large_payload(self):
-        """Era detection works with large payloads (does not decode them)."""
-        # 10KB of nested data
-        big_payload = list(range(1000))
-        tagged = _encode_tagged_block(Era.BABBAGE.value, big_payload)
-        assert detect_era(tagged) == Era.BABBAGE
-
-
-# ===========================================================================
 # Section 3: VRF output extraction — Shelley vs Babbage format
 #
 # Haskell: bheaderEta / bheaderL (Shelley) vs vrf_result (Babbage+)
@@ -415,7 +343,7 @@ class TestVRFOutputExtraction:
     """
 
     @pytest.mark.parametrize("era", SHELLEY_FAMILY_ERAS, ids=lambda e: e.name)
-    def test_shelley_family_vrf_output(self, era: Era):
+    def test_shelley_family_vrf_output(self, era: CardanoEra):
         """VRF output is extracted from nonce_vrf cert in Shelley-family eras."""
         vrf_output = b"\xaa" * 32
         nonce_vrf = [vrf_output, b"\xbb" * 80]
@@ -426,7 +354,7 @@ class TestVRFOutputExtraction:
         assert hdr.vrf_output == vrf_output
 
     @pytest.mark.parametrize("era", BABBAGE_FAMILY_ERAS, ids=lambda e: e.name)
-    def test_babbage_family_vrf_output(self, era: Era):
+    def test_babbage_family_vrf_output(self, era: CardanoEra):
         """VRF output is extracted from vrf_result cert in Babbage-family eras."""
         vrf_output = b"\xcc" * 32
         vrf_result = [vrf_output, b"\xdd" * 80]
@@ -439,7 +367,7 @@ class TestVRFOutputExtraction:
     def test_vrf_output_none_when_not_bytes(self):
         """VRF output is None if the cert structure is unexpected."""
         body = _make_shelley_header_body(nonce_vrf=[42, b"\x00" * 80])
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(CardanoEra.SHELLEY, body)
         hdr = decode_block_header(cbor_bytes)
 
         # 42 is an int, not bytes, so vrf_output should be None
@@ -448,7 +376,7 @@ class TestVRFOutputExtraction:
     def test_vrf_output_none_for_empty_cert(self):
         """VRF output is None if the cert array is empty."""
         body = _make_shelley_header_body(nonce_vrf=[])
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(CardanoEra.SHELLEY, body)
         hdr = decode_block_header(cbor_bytes)
 
         assert hdr.vrf_output is None
@@ -480,7 +408,7 @@ class TestTransactionBodyFieldsPerEra:
         """Shelley tx body: inputs(0), outputs(1), fee(2) are mandatory."""
         body = _make_tx_body(fee=180_000, ttl=50_000)
         block_cbor = _wrap_block(
-            Era.SHELLEY,
+            CardanoEra.SHELLEY,
             _make_shelley_header_body(),
             tx_bodies=[body],
             tx_witnesses=[{}],
@@ -503,7 +431,7 @@ class TestTransactionBodyFieldsPerEra:
             },
         )
         block_cbor = _wrap_block(
-            Era.SHELLEY,
+            CardanoEra.SHELLEY,
             _make_shelley_header_body(),
             tx_bodies=[body],
             tx_witnesses=[{}],
@@ -533,7 +461,7 @@ class TestTransactionBodyFieldsPerEra:
             },
         )
         block_cbor = _wrap_block(
-            Era.ALONZO,
+            CardanoEra.ALONZO,
             _make_shelley_header_body(),
             tx_bodies=[body],
             tx_witnesses=[{}],
@@ -557,7 +485,7 @@ class TestTransactionBodyFieldsPerEra:
             },
         )
         block_cbor = _wrap_block(
-            Era.ALONZO,
+            CardanoEra.ALONZO,
             _make_shelley_header_body(),
             tx_bodies=[body],
             tx_witnesses=[{}],
@@ -586,7 +514,7 @@ class TestTransactionBodyFieldsPerEra:
             },
         )
         block_cbor = _wrap_block(
-            Era.BABBAGE,
+            CardanoEra.BABBAGE,
             _make_babbage_header_body(),
             tx_bodies=[body],
             tx_witnesses=[{}],
@@ -621,7 +549,7 @@ class TestTransactionBodyFieldsPerEra:
             },
         )
         block_cbor = _wrap_block(
-            Era.CONWAY,
+            CardanoEra.CONWAY,
             _make_babbage_header_body(proto_major=9),
             tx_bodies=[body],
             tx_witnesses=[{}],
@@ -662,7 +590,7 @@ class TestTransactionBodyFieldsPerEra:
             22: 500_000,  # donation
         }
         block_cbor = _wrap_block(
-            Era.CONWAY,
+            CardanoEra.CONWAY,
             _make_babbage_header_body(proto_major=9),
             tx_bodies=[all_fields],
             tx_witnesses=[{}],
@@ -690,7 +618,7 @@ class TestEmptyBlocks:
     """
 
     @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
-    def test_empty_block_round_trip(self, era: Era):
+    def test_empty_block_round_trip(self, era: CardanoEra):
         """Empty block decodes successfully with tx_count=0 for all eras."""
         if era in SHELLEY_FAMILY_ERAS:
             body = _make_shelley_header_body()
@@ -705,7 +633,7 @@ class TestEmptyBlocks:
         assert result.transactions == []
 
     @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
-    def test_empty_block_header_still_valid(self, era: Era):
+    def test_empty_block_header_still_valid(self, era: CardanoEra):
         """Header decodes correctly even when block body is empty."""
         if era in SHELLEY_FAMILY_ERAS:
             body = _make_shelley_header_body(block_number=0, slot=0)
@@ -734,7 +662,7 @@ class TestManyTransactions:
         witnesses = [{} for _ in range(tx_count)]
 
         block_cbor = _wrap_block(
-            Era.BABBAGE,
+            CardanoEra.BABBAGE,
             _make_babbage_header_body(),
             tx_bodies=bodies,
             tx_witnesses=witnesses,
@@ -754,7 +682,7 @@ class TestManyTransactions:
         witnesses = [{} for _ in range(20)]
 
         block_cbor = _wrap_block(
-            Era.CONWAY,
+            CardanoEra.CONWAY,
             _make_babbage_header_body(proto_major=9),
             tx_bodies=bodies,
             tx_witnesses=witnesses,
@@ -797,7 +725,7 @@ class TestBoundaryValues:
     def test_slot_boundary_round_trip(self, slot: int, desc: str):
         """Slot numbers at CBOR integer encoding boundaries survive round-trip."""
         body = _make_babbage_header_body(slot=slot)
-        cbor_bytes = _wrap_block(Era.BABBAGE, body)
+        cbor_bytes = _wrap_block(CardanoEra.BABBAGE, body)
         hdr = decode_block_header(cbor_bytes)
         assert hdr.slot == slot, f"Slot {desc}={slot} did not round-trip"
 
@@ -808,7 +736,7 @@ class TestBoundaryValues:
     def test_block_number_boundary_round_trip(self, block_number: int):
         """Block numbers at encoding boundaries survive round-trip."""
         body = _make_shelley_header_body(block_number=block_number)
-        cbor_bytes = _wrap_block(Era.SHELLEY, body)
+        cbor_bytes = _wrap_block(CardanoEra.SHELLEY, body)
         hdr = decode_block_header(cbor_bytes)
         assert hdr.block_number == block_number
 
@@ -819,7 +747,7 @@ class TestBoundaryValues:
     def test_body_size_boundary_round_trip(self, body_size: int):
         """Block body size at encoding boundaries survives round-trip."""
         body = _make_babbage_header_body(body_size=body_size)
-        cbor_bytes = _wrap_block(Era.BABBAGE, body)
+        cbor_bytes = _wrap_block(CardanoEra.BABBAGE, body)
         hdr = decode_block_header(cbor_bytes)
         assert hdr.block_body_size == body_size
 
@@ -831,7 +759,7 @@ class TestBoundaryValues:
         """Transaction fees at encoding boundaries survive round-trip."""
         body = _make_tx_body(fee=fee)
         block_cbor = _wrap_block(
-            Era.BABBAGE,
+            CardanoEra.BABBAGE,
             _make_babbage_header_body(),
             tx_bodies=[body],
             tx_witnesses=[{}],
@@ -848,7 +776,7 @@ class TestNullPrevHash:
     """
 
     @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
-    def test_null_prev_hash_all_eras(self, era: Era):
+    def test_null_prev_hash_all_eras(self, era: CardanoEra):
         """Null prev_hash decodes as None for all post-Byron eras."""
         if era in SHELLEY_FAMILY_ERAS:
             body = _make_shelley_header_body(prev_hash=None)
@@ -874,16 +802,16 @@ class TestProtocolVersionPerEra:
     @pytest.mark.parametrize(
         "era,major,minor",
         [
-            (Era.SHELLEY, 2, 0),
-            (Era.ALLEGRA, 3, 0),
-            (Era.MARY, 4, 0),
-            (Era.ALONZO, 6, 0),
-            (Era.BABBAGE, 8, 0),
-            (Era.CONWAY, 9, 0),
-            (Era.CONWAY, 10, 0),
+            (CardanoEra.SHELLEY, 2, 0),
+            (CardanoEra.ALLEGRA, 3, 0),
+            (CardanoEra.MARY, 4, 0),
+            (CardanoEra.ALONZO, 6, 0),
+            (CardanoEra.BABBAGE, 8, 0),
+            (CardanoEra.CONWAY, 9, 0),
+            (CardanoEra.CONWAY, 10, 0),
         ],
     )
-    def test_protocol_version_round_trip(self, era: Era, major: int, minor: int):
+    def test_protocol_version_round_trip(self, era: CardanoEra, major: int, minor: int):
         """Protocol version round-trips for realistic era/version combinations."""
         if era in SHELLEY_FAMILY_ERAS:
             body = _make_shelley_header_body(proto_major=major, proto_minor=minor)
@@ -935,7 +863,7 @@ class TestTransactionHashDeterminism:
         witnesses = [{} for _ in range(5)]
 
         block_cbor = _wrap_block(
-            Era.CONWAY,
+            CardanoEra.CONWAY,
             _make_babbage_header_body(proto_major=9),
             tx_bodies=bodies,
             tx_witnesses=witnesses,
@@ -971,7 +899,7 @@ class TestAuxiliaryDataHandling:
         """Empty auxiliary data map decodes correctly."""
         body = _make_tx_body()
         block_cbor = _wrap_block(
-            Era.SHELLEY,
+            CardanoEra.SHELLEY,
             _make_shelley_header_body(),
             tx_bodies=[body],
             tx_witnesses=[{}],
@@ -986,7 +914,7 @@ class TestAuxiliaryDataHandling:
         aux = {0: {1: "metadata value"}}  # tx index 0 -> metadata map
 
         block_cbor = _wrap_block(
-            Era.BABBAGE,
+            CardanoEra.BABBAGE,
             _make_babbage_header_body(),
             tx_bodies=[body],
             tx_witnesses=[{}],
@@ -1008,7 +936,7 @@ class TestAuxiliaryDataHandling:
         # Manually construct block with null auxiliary_data
         block_array = [header, [body], [{}], None]
         payload_cbor = _dumps(block_array)
-        block_cbor = bytes([0xC0 | Era.SHELLEY.value]) + payload_cbor
+        block_cbor = bytes([0xC0 | block_tag_of_era(CardanoEra.SHELLEY)]) + payload_cbor
 
         result = decode_block_body(block_cbor)
         assert result.tx_count == 1
@@ -1031,25 +959,24 @@ class TestByronBlockRejection:
     Byron uses a fundamentally different block structure.
     """
 
-    @pytest.mark.parametrize("era", BYRON_ERAS, ids=lambda e: e.name)
-    def test_decode_header_rejects_byron(self, era: Era):
-        """decode_block_header raises NotImplementedError for Byron."""
-        block_cbor = _encode_tagged_block(era.value, [[], [], [], {}])
+    @pytest.mark.parametrize("tag", BYRON_TAGS)
+    def test_decode_header_rejects_byron(self, tag: int):
+        """decode_block_header raises NotImplementedError for Byron (tag 0 = EBB, 1 = main)."""
+        block_cbor = _encode_tagged_block(tag, [[], [], [], {}])
         with pytest.raises(NotImplementedError, match="Byron"):
             decode_block_header(block_cbor)
 
-    @pytest.mark.parametrize("era", BYRON_ERAS, ids=lambda e: e.name)
-    def test_decode_body_rejects_byron(self, era: Era):
+    @pytest.mark.parametrize("tag", BYRON_TAGS)
+    def test_decode_body_rejects_byron(self, tag: int):
         """decode_block_body raises NotImplementedError for Byron."""
-        block_cbor = _encode_tagged_block(era.value, [[], [], [], {}])
+        block_cbor = _encode_tagged_block(tag, [[], [], [], {}])
         with pytest.raises(NotImplementedError, match="Byron"):
             decode_block_body(block_cbor)
 
-    @pytest.mark.parametrize("era", BYRON_ERAS, ids=lambda e: e.name)
-    def test_decode_header_raw_rejects_byron(self, era: Era):
+    def test_decode_header_raw_rejects_byron(self):
         """decode_block_header_raw raises NotImplementedError for Byron."""
         with pytest.raises(NotImplementedError, match="Byron"):
-            decode_block_header_raw(b"\x82\x80\x40", era)
+            decode_block_header_raw(b"\x82\x80\x40", CardanoEra.BYRON)
 
 
 # ===========================================================================
@@ -1064,7 +991,7 @@ class TestCrossDecoderConsistency:
     """Header and body decoders agree on era and structure for the same block."""
 
     @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
-    def test_header_and_body_agree_on_era(self, era: Era):
+    def test_header_and_body_agree_on_era(self, era: CardanoEra):
         """Both decoders report the same era for identical block CBOR."""
         if era in SHELLEY_FAMILY_ERAS:
             header_body = _make_shelley_header_body()
@@ -1085,21 +1012,6 @@ class TestCrossDecoderConsistency:
         assert hdr.era == era
         assert block_body.era == era
 
-    @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
-    def test_detect_era_agrees_with_decoders(self, era: Era):
-        """detect_era agrees with the era reported by full decoders."""
-        if era in SHELLEY_FAMILY_ERAS:
-            header_body = _make_shelley_header_body()
-        else:
-            header_body = _make_babbage_header_body()
-
-        block_cbor = _wrap_block(era, header_body)
-        detected = detect_era(block_cbor)
-        hdr = decode_block_header(block_cbor)
-
-        assert detected == era
-        assert hdr.era == era
-
 
 # ===========================================================================
 # Section 10: Malformed input rejection
@@ -1115,32 +1027,34 @@ class TestMalformedInputRejection:
     def test_truncated_header_body_shelley(self):
         """Shelley header_body with fewer than 15 fields is rejected."""
         short_body = list(range(10))  # need 15
-        block_cbor = _wrap_block(Era.SHELLEY, short_body)
+        block_cbor = _wrap_block(CardanoEra.SHELLEY, short_body)
         with pytest.raises(ValueError, match="expected >= 15 items"):
             decode_block_header(block_cbor)
 
     def test_truncated_header_body_babbage(self):
         """Babbage header_body with fewer than 10 fields is rejected."""
         short_body = list(range(5))  # need 10
-        block_cbor = _wrap_block(Era.BABBAGE, short_body)
+        block_cbor = _wrap_block(CardanoEra.BABBAGE, short_body)
         with pytest.raises(ValueError, match="expected >= 10 items"):
             decode_block_header(block_cbor)
 
     def test_block_not_array(self):
         """Block payload that is not a CBOR array is rejected."""
-        block_cbor = _encode_tagged_block(Era.SHELLEY.value, "not an array")
+        block_cbor = _encode_tagged_block(block_tag_of_era(CardanoEra.SHELLEY), "not an array")
         with pytest.raises(ValueError, match="Expected block as CBOR array"):
             decode_block_header(block_cbor)
 
     def test_block_too_short(self):
         """Block array with fewer than 4 elements is rejected."""
-        block_cbor = _encode_tagged_block(Era.SHELLEY.value, [[], []])
+        block_cbor = _encode_tagged_block(block_tag_of_era(CardanoEra.SHELLEY), [[], []])
         with pytest.raises(ValueError, match="Expected block as CBOR array"):
             decode_block_header(block_cbor)
 
     def test_header_not_two_element_array(self):
         """Header that is not [header_body, signature] is rejected."""
-        block_cbor = _encode_tagged_block(Era.SHELLEY.value, [[1, 2, 3], [], [], {}])
+        block_cbor = _encode_tagged_block(
+            block_tag_of_era(CardanoEra.SHELLEY), [[1, 2, 3], [], [], {}]
+        )
         with pytest.raises(ValueError, match="Expected header as CBOR array of 2"):
             decode_block_header(block_cbor)
 
@@ -1149,7 +1063,7 @@ class TestMalformedInputRejection:
         bodies = [_make_tx_body(), _make_tx_body()]
         witnesses = [{}]  # One witness for two bodies
         block_cbor = _wrap_block(
-            Era.BABBAGE,
+            CardanoEra.BABBAGE,
             _make_babbage_header_body(),
             tx_bodies=bodies,
             tx_witnesses=witnesses,
@@ -1160,7 +1074,7 @@ class TestMalformedInputRejection:
     def test_tx_body_not_dict_rejected(self):
         """Transaction body that is not a CBOR map is rejected."""
         block_cbor = _wrap_block(
-            Era.BABBAGE,
+            CardanoEra.BABBAGE,
             _make_babbage_header_body(),
             tx_bodies=[[1, 2, 3]],  # array instead of map
             tx_witnesses=[{}],
