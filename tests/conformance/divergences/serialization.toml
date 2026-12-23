@@ -23,73 +23,73 @@
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Allegra]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/disk/Block allegra: the block body holds allegra txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/disk/Block allegra: the block body holds allegra txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Alonzo]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/disk/Block alonzo: the block body holds alonzo txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/disk/Block alonzo: the block body holds alonzo txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Babbage]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/disk/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/disk/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Conway]"
 finding = "SER-15"
 owner_branch = "m7.1.12-block-body-integrity-forge"
-note = "cardano/disk/Block conway: needs the envelope (m7.1.7 stub), the Praos header (m7.1.5) and the strict Conway body decoder (m7.1.12)"
+note = "cardano/disk/Block conway: needs the Praos header (m7.1.5) and the strict Conway body decoder (m7.1.12)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Mary]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/disk/Block mary: the block body holds mary txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/disk/Block mary: the block body holds mary txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Shelley]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/disk/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/disk/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Allegra]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2c/Block allegra: the block body holds allegra txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2c/Block allegra: the block body holds allegra txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Alonzo]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2c/Block alonzo: the block body holds alonzo txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2c/Block alonzo: the block body holds alonzo txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Babbage]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2c/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2c/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Conway]"
 finding = "SER-15"
 owner_branch = "m7.1.12-block-body-integrity-forge"
-note = "cardano/n2c/Block conway: needs the envelope (m7.1.7 stub), the Praos header (m7.1.5) and the strict Conway body decoder (m7.1.12)"
+note = "cardano/n2c/Block conway: needs the Praos header (m7.1.5) and the strict Conway body decoder (m7.1.12)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Mary]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2c/Block mary: the block body holds mary txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2c/Block mary: the block body holds mary txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Shelley]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2c/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2c/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Allegra]"
@@ -176,94 +176,40 @@ owner_branch = "m7.1.15-pre-conway-tx-decoders"
 note = "cardano/n2c/GenTxId shelley: the txId check decodes GenTx_Shelley, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SerialisedBlock_Allegra]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2c SerialisedBlock_allegra: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SerialisedBlock_Alonzo]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2c SerialisedBlock_alonzo: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SerialisedBlock_Babbage]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2c SerialisedBlock_babbage: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SerialisedBlock_Byron_EBB]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2c SerialisedBlock_byron: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SerialisedBlock_Byron_regular]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2c SerialisedBlock_byron: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SerialisedBlock_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2c SerialisedBlock_conway: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SerialisedBlock_Dijkstra]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2c SerialisedBlock_dijkstra: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SerialisedBlock_Mary]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2c SerialisedBlock_mary: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SerialisedBlock_Shelley]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2c SerialisedBlock_shelley: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Allegra]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2n/Block allegra: the block body holds allegra txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2n/Block allegra: the block body holds allegra txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Alonzo]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2n/Block alonzo: the block body holds alonzo txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2n/Block alonzo: the block body holds alonzo txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Babbage]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2n/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2n/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Conway]"
 finding = "SER-15"
 owner_branch = "m7.1.12-block-body-integrity-forge"
-note = "cardano/n2n/Block conway: needs the envelope (m7.1.7 stub), the Praos header (m7.1.5) and the strict Conway body decoder (m7.1.12)"
+note = "cardano/n2n/Block conway: needs the Praos header (m7.1.5) and the strict Conway body decoder (m7.1.12)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Mary]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2n/Block mary: the block body holds mary txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2n/Block mary: the block body holds mary txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Shelley]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "cardano/n2n/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "cardano/n2n/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Allegra]"
@@ -353,25 +299,25 @@ note = "cardano/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Allegra]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header allegra: no strict vibe TPraos header codec (m7.1.5) under the HFC header envelope (decode_n2n_header stub, m7.1.7)"
+note = "cardano/n2n/Header allegra: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Alonzo]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header alonzo: no strict vibe TPraos header codec (m7.1.5) under the HFC header envelope (decode_n2n_header stub, m7.1.7)"
+note = "cardano/n2n/Header alonzo: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Babbage]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header babbage: no strict vibe Praos header codec (m7.1.5) under the HFC header envelope (decode_n2n_header stub, m7.1.7)"
+note = "cardano/n2n/Header babbage: no strict vibe Praos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Conway]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header conway: no strict vibe Praos header codec (m7.1.5) under the HFC header envelope (decode_n2n_header stub, m7.1.7)"
+note = "cardano/n2n/Header conway: no strict vibe Praos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Dijkstra]"
@@ -383,121 +329,13 @@ note = "cardano/n2n/Header Dijkstra: Dijkstra is UnsupportedEra in vibe (era ind
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Mary]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header mary: no strict vibe TPraos header codec (m7.1.5) under the HFC header envelope (decode_n2n_header stub, m7.1.7)"
+note = "cardano/n2n/Header mary: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Shelley]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "cardano/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the HFC header envelope (decode_n2n_header stub, m7.1.7)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedBlock_Allegra]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedBlock_allegra: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedBlock_Alonzo]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedBlock_alonzo: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedBlock_Babbage]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedBlock_babbage: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedBlock_Byron_EBB]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedBlock_byron: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedBlock_Byron_regular]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedBlock_byron: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedBlock_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedBlock_conway: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedBlock_Dijkstra]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedBlock_dijkstra: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedBlock_Mary]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedBlock_mary: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedBlock_Shelley]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedBlock_shelley: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedHeader_Allegra]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedHeader_allegra: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedHeader_Alonzo]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedHeader_alonzo: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedHeader_Babbage]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedHeader_babbage: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedHeader_Byron_EBB]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedHeader_byron: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedHeader_Byron_regular]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedHeader_byron: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedHeader_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedHeader_conway: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedHeader_Dijkstra]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedHeader_dijkstra: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedHeader_Mary]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedHeader_mary: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/SerialisedHeader_Shelley]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "cardano n2n SerialisedHeader_shelley: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
+note = "cardano/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/hashtx.hex]"
@@ -551,13 +389,13 @@ note = "shelley tx.cbor (cborAnnGoldenSpec at eraProtVerLow 2): no pre-Conway tx
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/disk/Block]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "shelley/disk/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "shelley/disk/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Block]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "shelley/n2c/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "shelley/n2c/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/GenTx]"
@@ -572,16 +410,10 @@ owner_branch = "m7.1.15-pre-conway-tx-decoders"
 note = "shelley/n2c/GenTxId shelley: the txId check decodes GenTx_Shelley, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/SerialisedBlock]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "shelley n2c SerialisedBlock_shelley: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/ShelleyNodeToNodeVersion1/Block]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
-note = "shelley/n2n/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); envelope stub m7.1.7"
+note = "shelley/n2n/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/ShelleyNodeToNodeVersion1/GenTx]"
@@ -599,70 +431,10 @@ note = "shelley/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/ShelleyNodeToNodeVersion1/Header]"
 finding = "SER-8"
 owner_branch = "m7.1.5-shelley-headers"
-note = "shelley/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the HFC header envelope (decode_n2n_header stub, m7.1.7)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/ShelleyNodeToNodeVersion1/SerialisedBlock]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "shelley n2n SerialisedBlock_shelley: no vibe codec for Serialised (tag-24 opaque) blocks (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/ShelleyNodeToNodeVersion1/SerialisedHeader]"
-finding = "EVID-5"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "shelley n2n SerialisedHeader_shelley: no vibe codec for Serialised (tag-24 opaque) headers (SerialiseNodeToNode.hs/SerialiseNodeToClient.hs; Serialised '<BLOCK>'/'<HEADER>' examples)"
+note = "shelley/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header envelope (decode_era_header registry)"
 
 # CDDL lane (m7.0.5, VNODE-451): tests/conformance/cddl, run against the
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Block_Allegra]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N block codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy serialisedCardanoBlock (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Block_Alonzo]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N block codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy serialisedCardanoBlock (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Block_Babbage]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N block codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy serialisedCardanoBlock (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Block_Byron_EBB]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N block codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy serialisedCardanoBlock (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Block_Byron_regular]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N block codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy serialisedCardanoBlock (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Block_Conway]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N block codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy serialisedCardanoBlock (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Block_Mary]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N block codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy serialisedCardanoBlock (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Block_Shelley]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N block codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy serialisedCardanoBlock (consensus node-to-node CDDL, Golden.hs:28-34)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Allegra]"
@@ -759,108 +531,6 @@ test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_
 finding = "CDDL-3"
 owner_branch = "m7.1.13-gentx-codecs"
 note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Header_Allegra]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N header codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy header (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Header_Alonzo]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N header codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy header (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Header_Babbage]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N header codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy header (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Header_Byron_EBB]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N header codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy header (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Header_Byron_regular]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N header codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy header (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Header_Conway]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N header codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy header (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Header_Dijkstra]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N header codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy header (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Header_Mary]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N header codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy header (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/Header_Shelley]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's N2N header codec is a contract stub (serialization/cardano_block.py); Haskell's bytes satisfy header (consensus node-to-node CDDL, Golden.hs:28-34)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_disk_block_encoding_validates[disk/Block_Allegra]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's disk block codec (encodeDisk/decodeDisk) is a contract stub (serialization/cardano_block.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_disk_block_encoding_validates[disk/Block_Alonzo]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's disk block codec (encodeDisk/decodeDisk) is a contract stub (serialization/cardano_block.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_disk_block_encoding_validates[disk/Block_Babbage]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's disk block codec (encodeDisk/decodeDisk) is a contract stub (serialization/cardano_block.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_disk_block_encoding_validates[disk/Block_Byron_EBB]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's disk block codec (encodeDisk/decodeDisk) is a contract stub (serialization/cardano_block.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_disk_block_encoding_validates[disk/Block_Byron_regular]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's disk block codec (encodeDisk/decodeDisk) is a contract stub (serialization/cardano_block.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_disk_block_encoding_validates[disk/Block_Conway]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's disk block codec (encodeDisk/decodeDisk) is a contract stub (serialization/cardano_block.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_disk_block_encoding_validates[disk/Block_Mary]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's disk block codec (encodeDisk/decodeDisk) is a contract stub (serialization/cardano_block.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_disk_block_encoding_validates[disk/Block_Shelley]"
-finding = "CDDL-2"
-owner_branch = "m7.1.7-cardano-envelope-codecs"
-note = "vibe's disk block codec (encodeDisk/decodeDisk) is a contract stub (serialization/cardano_block.py)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_conway_tx_validates"

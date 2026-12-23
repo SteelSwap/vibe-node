@@ -67,6 +67,41 @@ flowchart LR
 
 vibe-node keeps exactly one copy of this numbering, in `vibe.cardano.consensus.hardfork.cardano.eras`, and every decoder, the forge and the node-to-client codecs convert through it. A Dijkstra index raises `UnsupportedEra` instead of being treated as Conway (the storage adapter still reads a stored tag-8 block with the Conway layout, a recorded gap until the Dijkstra upgrade), and a Byron block or header raises `ByronBlockNotSupported` instead of being misread, until the Byron codec lands. The numbers are checked against the Haskell node's own golden files and against its live decoders: Haskell rejects exactly the tags and indices that vibe calls unknown.
 
+## Era Envelopes
+
+A block or header never travels bare. The Haskell node's hard-fork combinator wraps it in an **envelope** that names its era, and the shape of that envelope depends on where the bytes go. vibe-node ports the three shapes from `ouroboros-consensus-cardano` (`Ouroboros.Consensus.Cardano.Node` and the HFC serialisation modules) in `vibe.cardano.serialization.cardano_block` and `vibe.cardano.serialization.ns`:
+
+- **On disk** (ImmutableDB and VolatileDB) a block is `[block tag, era block]`, with the block tag from the table above (`encodeDiskHfcBlock` / `decodeDiskHfcBlock`).
+- **In block-fetch and local chain-sync** it is the same disk bytes wrapped in CBOR tag 24, "CBOR in CBOR" (`wrapCBORinCBOR`). That way a relay can pass the block on without decoding it.
+- **In chain-sync** a header is an `NS` (n-ary sum): `[era index, tag 24(header bytes)]` (`encodeNS`, `dispatchEncoder`). A Byron header also carries its nested context, `[[0 = EBB | 1 = main, block size], tag 24(header bytes)]`, because Byron's header decoder needs the size of the whole block.
+
+```mermaid
+flowchart TB
+  subgraph Disk["ImmutableDB / VolatileDB"]
+    D["[ block tag 0..8 , era block ]"]
+  end
+  subgraph Fetch["block-fetch, local chain-sync"]
+    W["tag 24 ( disk bytes )"]
+  end
+  subgraph Sync["chain-sync header"]
+    H["[ era index 0..7 , tag 24 ( header ) ]"]
+    B["Byron: [ era index 0 , [ [0|1, block size] , tag 24 ( header ) ] ]"]
+  end
+  D -->|wrapCBORinCBOR| W
+  D -->|"binary_block_info: header at byte 3"| H
+  D -.->|"reconstruct_nested_ctxt (first 2 bytes)"| B
+```
+
+The envelope layer decodes only the envelope. The era's block or header stays as the exact bytes received (a slice of the input, never re-encoded), and its decoder is looked up in a per-era registry that the era's own module fills: the Shelley-family headers (m7.1.5), the Conway block body (m7.1.12), the pre-Conway bodies (m7.1.15) and Byron (m7.2.13). Until then, decoding an era's payload raises an error that names the module that will provide it. A Dijkstra envelope decodes, but its payload raises `UnsupportedEra`.
+
+For storage the module also ports `getHfcBinaryBlockInfo`, which locates the header inside a stored block. The header always starts at byte 3: one byte for the `[` of the envelope, one for the block tag, and one for the era block's own list head. `reconstruct_nested_ctxt` recovers the header context from the block's first two bytes, as the ImmutableDB's index does.
+
+All of this is checked against the Haskell node:
+
+- every block and header golden of the Cardano HFC decodes to the era its file names and re-encodes byte for byte, Byron and Dijkstra included;
+- 189 mutated envelopes (wrong list lengths, unknown tags and indices, non-shortest heads, trailing bytes, a missing tag 24) get the verdict, the error and the failure offset that the 11.2.4 node's `decodeDiskHfcBlock` and node-to-node decoders give;
+- on the Haskell-written preview ImmutableDB chunks, the header position vibe computes is the one in the secondary index that Haskell wrote, and the header bytes hash to the index's header hash.
+
 ## How It Connects
 
 - Every message in the [**miniprotocols**](miniprotocols.md) is serialized to CBOR before being sent over [**networking**](networking.md) connections.

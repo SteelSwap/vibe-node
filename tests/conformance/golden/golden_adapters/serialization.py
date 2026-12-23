@@ -3,13 +3,25 @@
 All of these wire the contract entry points of m7.1.0, which are stubs until
 their modules land (their ``NotImplementedError`` names the module):
 
-* ``cardano/{disk,n2n,n2c}/Block``: ``vibe.cardano.serialization.cardano_block``
-  ``decode_*_block``/``encode_*_block`` (``encodeDiskHfcBlock``,
-  Cardano/Node.hs:159-207; N2N/N2C ``wrapCBORinCBOR``); a block's hash is
-  ``blockHash`` (``vibe.cardano.network.block.block_hash``), which must equal
-  ``HeaderHash_Byron`` for ``Block_Byron_regular`` (Byron/Examples.hs:259-260);
-* ``cardano/n2n/Header``: ``decode_n2n_header``/``encode_n2n_header``
-  (``dispatchEncoder``/``dispatchDecoder``, SerialiseNodeToNode.hs);
+* ``cardano/{disk,n2n,n2c}/Block``: the m7.1.7 envelopes of
+  ``vibe.cardano.serialization.cardano_block`` (``encodeDiskHfcBlock`` /
+  ``decodeDiskHfcBlock``, Cardano/Node.hs:159-207; N2N/N2C
+  ``wrapCBORinCBOR``), then the era block's strict decode
+  (``decode_era_block``, registered by m7.1.12, m7.1.15 and m7.2.13); a
+  block's hash is ``blockHash`` (``vibe.cardano.network.block.block_hash``)
+  of the decoded era block, which must equal ``HeaderHash_Byron`` for
+  ``Block_Byron_regular`` (Byron/Examples.hs:259-260);
+* ``cardano/n2n/Header``: the m7.1.7 header envelope (``dispatchDecoder``,
+  SerialiseNodeToNode.hs), then the era header's strict decode
+  (``decode_era_header``, registered by m7.1.5 and m7.2.13);
+* ``{cardano,shelley}/{n2n,n2c}/SerialisedBlock`` and
+  ``shelley/n2n/SerialisedHeader``: ``Serialised``, the bytes inside tag 24
+  and nothing more (``instance Serialise (Serialised a)``,
+  ouroboros-network Block.hs:495-504), which is all Haskell decodes;
+* ``cardano/n2n/SerialisedHeader``: the HFC ``SerialisedHeader`` (``NS`` of
+  the era's serialised header, Byron with its nested context;
+  ``distribSerialisedHeader``, HardFork/Combinator/Serialisation/Common.hs:593-620),
+  whose era index must be the era the file names;
 * ``cardano/{n2n,n2c}/GenTx`` and ``GenTxId``: ``vibe.cardano.serialization.gentx``
   (Shelley/Ledger/Mempool.hs:241-290); a GenTx's hash is its ``tx_id``, taken
   from the original body bytes (``txIdTx``), and must equal ``GenTxId_*``;
@@ -19,13 +31,15 @@ their modules land (their ``NotImplementedError`` names the module):
 
 "Decode" means the full strict decode, payload included: an envelope that
 passes the era's payload through as opaque bytes would make the re-encoding
-check trivial.
+check trivial. The ``Serialised`` kinds are the exception, because Haskell's
+codec of them is itself opaque.
 """
 
 from __future__ import annotations
 
 from golden_adapters._base import Adapter
 from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.consensus.hardfork.cardano.eras import era_name
 from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx
 from vibe.cardano.network.block import block_hash
 from vibe.cardano.serialization import cardano_block as cb
@@ -45,21 +59,63 @@ def _full(label: str, dec, case: GoldenCase) -> object:  # type: ignore[no-untyp
     return decode_full(0, label, dec, case.data)
 
 
+def _block(dec, case: GoldenCase) -> tuple[cb.CardanoBlock, object]:  # type: ignore[no-untyped-def]
+    blk = _full("CardanoBlock", dec, case)
+    return blk, cb.decode_era_block(blk)
+
+
+def _header(case: GoldenCase) -> tuple[int, cb.SerialisedHeader]:
+    index, hdr = _full("Header", cb.decode_n2n_header, case)  # type: ignore[misc]
+    cb.decode_era_header(hdr)
+    return index, hdr
+
+
+def _serialised_header(case: GoldenCase) -> cb.SerialisedHeader:
+    hdr = _full("SerialisedHeader", cb.decode_serialised_header, case)
+    if case.era is not None and era_name(hdr.era_index).lower() != case.era:  # type: ignore[attr-defined]
+        raise AssertionError(f"era index {hdr.era_index} in a {case.era} golden")  # type: ignore[attr-defined]
+    return hdr  # type: ignore[return-value]
+
+
 for _kind, (_dec, _enc) in _BLOCK.items():
     register_codec(
         Adapter(
             kinds=frozenset({_kind}),
-            dec=lambda case, _d=_dec: _full("CardanoBlock", _d, case),
-            enc=lambda value, _case, _e=_enc: _e(value),
-            hsh=lambda value: bytes(block_hash(value)),  # type: ignore[arg-type]
+            dec=lambda case, _d=_dec: _block(_d, case),
+            enc=lambda value, _case, _e=_enc: _e(value[0]),  # type: ignore[index]
+            hsh=lambda value: bytes(block_hash(value[1])),  # type: ignore[index]
         )
     )
 
 register_codec(
     Adapter(
         kinds=frozenset({"cardano/n2n/Header"}),
-        dec=lambda case: _full("Header", cb.decode_n2n_header, case),
+        dec=_header,
         enc=lambda value, _case: cb.encode_n2n_header(*value),  # type: ignore[misc]
+    )
+)
+
+register_codec(
+    Adapter(
+        kinds=frozenset(
+            {
+                "cardano/n2n/SerialisedBlock",
+                "cardano/n2c/SerialisedBlock",
+                "shelley/n2n/SerialisedBlock",
+                "shelley/n2c/SerialisedBlock",
+                "shelley/n2n/SerialisedHeader",
+            }
+        ),
+        dec=lambda case: _full("Serialised", cb.decode_serialised, case),
+        enc=lambda value, _case: cb.encode_serialised(value),  # type: ignore[arg-type]
+    )
+)
+
+register_codec(
+    Adapter(
+        kinds=frozenset({"cardano/n2n/SerialisedHeader"}),
+        dec=_serialised_header,
+        enc=lambda value, _case: cb.encode_serialised_header(value),  # type: ignore[arg-type]
     )
 )
 

@@ -657,3 +657,21 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept (argument type only; the bytes match), documented here.
 
 **Discovered during:** M7.1.3 (memobytes-coders), encoder oracle table; the double rounding from the S0a review of #213
+
+## Serialization — the HFC envelope is decoded separately from the era block, which stays as its original bytes
+
+**Spec reference:** Haskell: ouroboros-consensus-cardano `Ouroboros.Consensus.Cardano.Node` (`encodeDiskHfcBlock`, `decodeDiskHfcBlock`, `getHfcBinaryBlockInfo`, `reconstructHfcNestedCtxt`), HFC `Serialisation.SerialiseNodeToNode` (`dispatchEncoder`, `dispatchDecoder`), `Serialisation.Common` (`encodeNS`, `decodeNS`, `distribSerialisedHeader`); ouroboros-network `Ouroboros.Network.Block` (`wrapCBORinCBOR`, `unwrapCBORinCBOR`, `Serialised`).
+
+**Era:** all (Byron to Dijkstra)
+
+**Spec says:** the consensus CDDL (`serialisedCardanoBlock`, `header`) gives the envelope shapes only.
+
+**Haskell does:** one decoder per envelope: `decodeDiskHfcBlock` reads the list head and the block tag, then runs the era's `decodeDisk` on the rest in the same decoder. An error in the era block is reported at its offset in the whole input.
+
+**Delta:** `vibe.cardano.serialization.cardano_block` decodes the envelope with the same acceptance rules, labels and errors (`CardanoBlock`, `decodeNS`, `DecodeDisk GenDepPair`, `decodeDiskDepIx ByronBlock`, "trailing bytes in CBOR-in-CBOR", "expected tag 24 (CBOR-in-CBOR)"), and keeps the era block or header as a slice of the original bytes. The era's own decoder runs later, through `decode_era_block` / `decode_era_header` and a per-era registry filled by the era modules, at the era's `eraProtVerLow`. Three things follow: (1) until an era's decoder is registered, an envelope with a broken era payload decodes, and `decode_era_*` raises an error that names the owning module; (2) an error inside the era block is reported at its offset in the era block's own bytes, which is 2 less than Haskell's offset on disk (the `[tag,` prefix) — the tests add that shift; (3) a header's "trailing bytes in CBOR-in-CBOR" check belongs to the era header decoder (Haskell runs it there too, inside `unwrapCBORinCBOR`), so it arrives with m7.1.5 and m7.2.13. The brief's separate `header_envelope.py` is not created: the header envelope lives in `cardano_block.py`, the contract module every consumer already imports, and the contract field `CardanoBlock.block` became `raw: bytes`.
+
+**Implications:** nothing calls these codecs yet (network, mempool and storage keep their current paths). The split lets block-fetch and the ImmutableDB pass blocks on without decoding them, as Haskell does with `Serialised`. Once every era registers its decoder, the envelope followed by `decode_era_*` gives Haskell's verdict on every input. 189 frozen 11.2.4 oracle vectors check this on the envelope layer now, and the 4 era-layer header rows are strict xfails owned by the era header modules.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.1.7 (cardano-envelope-codecs)
