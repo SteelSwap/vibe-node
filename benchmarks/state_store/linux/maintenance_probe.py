@@ -15,7 +15,12 @@ repetition, on a store made by ``commit_gate.py gen``:
    ``memory.current`` / ``memory.stat`` and ``/proc/self/status``; then a second measured
    tip flush (before the fix: the second tip flush only);
 5. one more repetition (after the fix only) runs ``maintain()`` on another thread while
-   tip flushes go on every 0.1 s: their latencies while the step copies.
+   tip flushes go on every 0.1 s: their latencies while the step copies;
+6. with ``--large`` (review of follow-up 3), one more: a large flush (every sampled
+   account's instant stake changed, a stand-in for the boundary's reward flush) lands
+   at the end of the step's first PASSIVE copy, then tip flushes every 20 ms: the step's
+   ``TRUNCATE`` times (it holds the writer lock while it copies what the PASSIVE passes
+   did not reach) and the tip flushes' latencies.
 
 Each row records the one-minute load average inside the container at its start and end;
 the driver records the host's. Results: interpreter and SQLite versions only.
@@ -61,7 +66,7 @@ RESULTS = HERE.parent / "results"
 # -- the probe (inside the container) ---------------------------------------------------------
 
 
-def _probe(store_dir: Path, case: str, reps: int) -> dict[str, Any]:
+def _probe(store_dir: Path, case: str, reps: int, large: bool = False) -> dict[str, Any]:
     import commit_gate as cg
     import commit_gate_review as rv
 
@@ -160,8 +165,76 @@ def _probe(store_dir: Path, case: str, reps: int) -> dict[str, Any]:
             while not store.maintain():
                 time.sleep(0.05)
 
+    def large_write() -> dict[str, Any]:
+        """A large flush lands at the end of the step's first PASSIVE copy; tip flushes follow.
+
+        Deterministic: the flush is committed from the step's thread right after its first
+        PASSIVE returns (as in ``test_the_step_s_truncate_never_copies_a_large_write_under_
+        the_writer_lock``), so a step that goes straight to ``TRUNCATE`` copies it while
+        holding the writer lock; the tip flushes start at once and wait for that.
+        """
+        nonlocal ist
+        from vibe.cardano.ledger.state_store import store as st
+
+        real, landed = st._wal_checkpoint, threading.Event()
+        calls: list[tuple[str, float]] = []
+        large_s: list[float] = []
+
+        def hooked(conn: Any, mode: str) -> Any:
+            if conn is not store._maint_db:
+                return real(conn, mode)
+            t = time.monotonic()
+            try:
+                return real(conn, mode)
+            finally:
+                calls.append((mode, round(time.monotonic() - t, 4)))
+                if mode == "PASSIVE" and not landed.is_set():
+                    nonlocal ist
+                    ist = ist.copy()
+                    ist.apply_delta({k: CompactCoin(rng.randrange(1, 10**12)) for k in keys})
+                    t = time.monotonic()
+                    store.flush([ist], label=b"large")
+                    large_s.append(time.monotonic() - t)
+                    landed.set()
+
+        st._wal_checkpoint = hooked
+        errs: list[BaseException] = []
+
+        def body() -> None:
+            try:
+                while not store.maintain():
+                    time.sleep(0.01)
+            except BaseException as e:
+                errs.append(e)
+
+        try:
+            t0 = time.monotonic()
+            th = threading.Thread(target=body)
+            th.start()
+            landed.wait(60)
+            ts = []
+            while th.is_alive() or not ts:
+                ts.append(tip(f"large-{len(ts)}".encode()))
+                time.sleep(0.02)
+            th.join()
+            wall = time.monotonic() - t0
+        finally:
+            st._wal_checkpoint = real
+        return {
+            "large_flush_s": round(large_s[0], 3) if large_s else None,
+            "large_flush_entries": len(keys),
+            "maintain_wall_s": round(wall, 3),
+            "passive_s": [d for m, d in calls if m == "PASSIVE"],
+            "truncate_s": [d for m, d in calls if m == "TRUNCATE"],
+            "tip_flushes": len(ts),
+            "first_tip_s": round(ts[0], 3),
+            "tip_max_s": round(max(ts), 3),
+            "errors": [repr(e) for e in errs],
+            "after": bp.snap(wal),
+        }
+
     res = []
-    for rep in range(reps + (1 if fixed else 0)):
+    for rep in range(reps + (1 if fixed else 0) + (1 if fixed and large else 0)):
         row: dict[str, Any] = {"rep": rep, "loadavg_1m_start": round(os.getloadavg()[0], 2)}
         row["boundary"] = boundary()
         db0 = db_path.stat().st_size
@@ -191,6 +264,8 @@ def _probe(store_dir: Path, case: str, reps: int) -> dict[str, Any]:
                 }
             s2 = tip(b"tip-2")
             row["tip_flush_2"] = {"seconds": round(s2, 3), "after": bp.snap(wal)}
+        elif rep > reps:  # ``--large``: a large flush during the step's copy
+            row["large"] = large_write()
         else:  # the step on another thread while tip flushes go on
             errs: list[BaseException] = []
 
@@ -315,6 +390,7 @@ def main_run(a: argparse.Namespace) -> int:
                         run_dir,
                         case,
                         str(a.reps),
+                        *(["--large"] if a.large else []),
                     )
                     rows.append({"accounts_requested": n, "tree_tag": tag, **r})
                     bp._sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", run_dir)
@@ -357,6 +433,7 @@ def main() -> int:
     r.add_argument("--cases", default="cold,warm")
     r.add_argument("--reps", type=int, default=3)
     r.add_argument("--aba", action="store_true", help="before, after, before per case")
+    r.add_argument("--large", action="store_true", help="add the large-write repetition")
     r.add_argument("--tag", default="vnode596maint")
     r.add_argument("--code", default="", help="the commits measured (recorded in the results)")
     r.add_argument("--name", default="linux_maintenance_probe", help="results file name")
@@ -364,10 +441,11 @@ def main() -> int:
     p.add_argument("store")
     p.add_argument("case", choices=("cold", "warm"))
     p.add_argument("reps", type=int)
+    p.add_argument("--large", action="store_true")
     a = ap.parse_args()
     if a.cmd == "run":
         return main_run(a)
-    row = _probe(Path(a.store), a.case, a.reps)
+    row = _probe(Path(a.store), a.case, a.reps, a.large)
     for f in ("memory.max", "memory.swap.max"):
         try:
             row[f"cgroup.{f}"] = (bp.CG / f).read_text().strip()
