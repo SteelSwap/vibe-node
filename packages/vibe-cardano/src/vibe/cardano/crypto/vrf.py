@@ -6,16 +6,17 @@ the IOG fork of libsodium which adds ``crypto_vrf_*`` functions.
 
 This module provides:
 
-1. **Pure Python leader check math** — the ``certified_nat_max_check``
-   function implements the Praos leader eligibility formula using
-   ``decimal.Decimal`` for exact arithmetic. This is what consensus needs.
-
-2. **Native VRF operations** — ``vrf_verify``, ``vrf_prove``,
+1. **Native VRF operations** — ``vrf_verify``, ``vrf_prove``,
    ``vrf_proof_to_hash`` and the key generators call the mandatory ``_sodium``
    extension, built from vendor/libsodium-iog at the commit cardano-node
    11.2.4 pins (input-output-hk/libsodium @ dbb48cce), through the same
    ``crypto_vrf_ietfdraft03_*`` symbols Haskell imports (Praos.hs:172-199).
    There is no fallback: a missing extension is an ``ImportError``.
+
+2. **Praos range extension** — ``vrf_leader_value`` and ``vrf_nonce_value``
+   (``Cardano.Protocol.Praos.VRF``). The leader check itself
+   (``checkLeaderNatValue``, exact ``FixedPoint`` arithmetic) is
+   :mod:`vibe.cardano.consensus.protocol.leader`.
 
 Spec references:
     - Ouroboros Praos paper, Section 4 (leader election)
@@ -28,15 +29,13 @@ mirroring ``Cardano.Crypto.VRF.Class``
 (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/VRF/Class.hs) for
 ``PraosVRF`` (vendor/cardano-base/cardano-crypto-praos/src/Cardano/Crypto/VRF/Praos.hs).
 It imports only the standard library at import time; the mandatory native
-extension is loaded on first use. Consensus m7.3.6 deletes
-``certified_nat_max_check``.
+extension is loaded on first use.
 """
 
 from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from decimal import Decimal, getcontext
 from types import ModuleType
 from typing import Any, Final
 
@@ -60,13 +59,6 @@ VRF_SK_SIZE: Final[int] = 64
 
 VRF_SEED_SIZE: Final[int] = 32
 """Size of a VRF seed in bytes (``SeedSizeVRF PraosVRF`` = ``crypto_vrf_seedbytes``)."""
-
-# The maximum value of a 256-bit unsigned integer, used as the denominator
-# when converting a Praos leader value to a rational number in [0, 1).
-# Praos derives a 32-byte leader hash from the VRF output via
-# blake2b_256("L" || vrf_output), so the range is 2^256, not 2^512.
-# Haskell ref: vrfLeaderValue in Praos/VRF.hs
-_2_POW_256: Final[int] = 2**256
 
 # ---------------------------------------------------------------------------
 # Native VRF bindings (the mandatory _sodium extension; loaded on first use)
@@ -255,7 +247,7 @@ def vrf_proof_to_hash(proof: bytes) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# Praos leader election math (pure Python — no native dependency)
+# Praos range extension (Cardano.Protocol.Praos.VRF; pure Python)
 # ---------------------------------------------------------------------------
 
 
@@ -294,106 +286,3 @@ def vrf_nonce_value(vrf_output: bytes) -> bytes:
         )
     inner = hashlib.blake2b(b"N" + vrf_output, digest_size=32).digest()
     return hashlib.blake2b(inner, digest_size=32).digest()
-
-
-def certified_nat_max_check(
-    vrf_output: bytes,
-    sigma: float,
-    f: float,
-) -> bool:
-    """Check whether a VRF output wins the Praos leader lottery.
-
-    The Ouroboros Praos leader check derives a 32-byte leader value
-    from the VRF output via domain-separated hashing, then checks:
-
-        nat(blake2b_256("L" || vrf_output)) / 2^256 < 1 - (1 - f)^sigma
-
-    where:
-        - ``vrf_output`` is the 64-byte VRF output
-        - ``sigma`` is the pool's relative stake (proportion of total
-          active stake, in [0.0, 1.0])
-        - ``f`` is the active slot coefficient (fraction of slots that
-          should have blocks, typically 0.05 on mainnet)
-
-    We use ``decimal.Decimal`` with 40 digits of precision for the
-    threshold calculation to avoid floating-point rounding errors that
-    could cause leader schedule disagreements with the Haskell node.
-
-    Spec reference:
-        Ouroboros Praos, Section 4, Definition 6 (slot leader election)
-
-    Haskell reference:
-        vrfLeaderValue in Ouroboros.Consensus.Protocol.Praos.VRF
-        checkLeaderNatValue in Cardano.Protocol.TPraos.BHeader
-
-    Parameters
-    ----------
-    vrf_output:
-        The 64-byte VRF output hash.
-    sigma:
-        Relative stake of the pool (0.0 to 1.0 inclusive).
-    f:
-        Active slot coefficient (0.0 to 1.0 exclusive).
-
-    Returns:
-    -------
-    bool
-        True if the pool is elected as slot leader, False otherwise.
-
-    Raises:
-    ------
-    ValueError
-        If ``vrf_output`` is not 64 bytes, or ``sigma``/``f`` are
-        out of range.
-    """
-    if len(vrf_output) != VRF_OUTPUT_SIZE:
-        msg = f"VRF output must be {VRF_OUTPUT_SIZE} bytes, got {len(vrf_output)}"
-        raise ValueError(msg)
-
-    if not (0.0 <= sigma <= 1.0):
-        msg = f"sigma must be in [0.0, 1.0], got {sigma}"
-        raise ValueError(msg)
-
-    if not (0.0 < f < 1.0):
-        msg = f"f must be in (0.0, 1.0), got {f}"
-        raise ValueError(msg)
-
-    # Edge cases: sigma=0 => never elected, sigma=1 => always elected
-    # (when f > 0, which we've already validated).
-    if sigma == 0.0:
-        return False
-
-    # Praos leader value: blake2b_256("L" || vrf_output) as a 256-bit nat.
-    # Haskell ref: vrfLeaderValue → hashVRF SVRFLeader → hash("L" <> out)
-    leader_hash = vrf_leader_value(vrf_output)
-    vrf_nat = int.from_bytes(leader_hash, byteorder="big")
-
-    # Compute threshold q = 1 - (1 - f)^sigma using Decimal for precision.
-    ctx = getcontext()
-    old_prec = ctx.prec
-    try:
-        ctx.prec = 40
-
-        d_sigma = Decimal(str(sigma))
-        d_f = Decimal(str(f))
-
-        # q = 1 - (1 - f)^sigma
-        one = Decimal(1)
-        complement = one - d_f  # (1 - f)
-        if d_sigma == one:
-            threshold = d_f
-        elif d_sigma == Decimal(0):
-            return False
-        else:
-            ln_complement = complement.ln()
-            power = (ln_complement * d_sigma).exp()
-            threshold = one - power
-
-        # Compare: vrf_nat / 2^256 < threshold
-        # Equivalently: vrf_nat < threshold * 2^256
-        threshold_nat = int(threshold * Decimal(_2_POW_256))
-
-        return vrf_nat < threshold_nat
-
-    finally:
-        ctx.prec = old_prec

@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
+from vibe.cardano.consensus.protocol.praos import PraosIsLeader
 from vibe.cardano.crypto.kes import (
     CARDANO_KES_DEPTH,
     KesSecretKey,
@@ -39,8 +40,6 @@ from vibe.cardano.crypto.kes import (
 )
 from vibe.cardano.protocol.praos.header import OCert
 from vibe.cardano.serialization import legacy_cbor
-
-from .leader import LeaderProof
 
 logger = logging.getLogger(__name__)
 
@@ -257,7 +256,8 @@ def _build_header_body(
 
 
 def forge_block(
-    leader_proof: LeaderProof,
+    slot: int,
+    is_leader: PraosIsLeader,
     prev_block_number: int,
     prev_header_hash: bytes | None,
     mempool_txs: list[bytes],
@@ -273,8 +273,8 @@ def forge_block(
 ) -> ForgedBlock:
     """Forge a complete Cardano block.
 
-    This is the top-level block construction function. Given a leader proof
-    (from ``check_leadership``), previous chain state, and mempool
+    This is the top-level block construction function. Given the slot and the
+    leader proof (``PraosIsLeader`` from ``check_is_leader``), previous chain state, and mempool
     transactions, it:
 
     1. Builds the block body from mempool txs (largest prefix fitting in
@@ -293,7 +293,9 @@ def forge_block(
             ``Ouroboros.Consensus.Shelley.Node.Forging``
 
     Args:
-        leader_proof: VRF proof of slot leadership.
+        slot: The slot the block is forged in (``curSlot``).
+        is_leader: The certified VRF that proves leadership in ``slot``
+            (``PraosIsLeader``, Ouroboros.Consensus.Protocol.Praos).
         prev_block_number: Block number of the previous block.
         prev_header_hash: Blake2b-256 hash of the previous block header,
             or None if this is the first block after genesis.
@@ -314,7 +316,6 @@ def forge_block(
         ValueError: If KES period is out of range.
     """
     block_number = prev_block_number + 1
-    slot = leader_proof.slot
 
     # Step 1: Build block body (4 separate CBOR-encoded parts)
     body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(
@@ -336,7 +337,8 @@ def forge_block(
     ).digest()
 
     # Step 3: Construct header body
-    vrf_result = (leader_proof.vrf_output, leader_proof.vrf_proof)
+    rho = is_leader.praos_is_leader_vrf_res
+    vrf_result = (rho.output, rho.proof)
     header_body = _build_header_body(
         block_number=block_number,
         slot=slot,

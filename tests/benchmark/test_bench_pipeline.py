@@ -28,12 +28,31 @@ from vibe.cardano.network.chainsync import Point
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.testing.chain_blocks import ZERO_HASH, SynthBlock, open_volatile_db, synth_block
 
 
 def _hash(n: int) -> bytes:
     """Deterministic 32-byte hash."""
     return hashlib.blake2b(struct.pack(">Q", n), digest_size=32).digest()
+
+
+# ChainDB benchmarks store synthetic Conway disk blocks
+# (:mod:`vibe.cardano.testing.chain_blocks`): ``_add(db, n=…, parent=…)``
+# builds block ``n`` on block ``parent`` (``0`` is genesis) and ``_bh(n)`` is
+# its real hash. Building a block costs one CBOR encode and one blake2b, inside
+# the timed region.
+_BLOCKS: dict[int, SynthBlock] = {}
+
+
+def _bh(n: int) -> bytes:
+    return ZERO_HASH if n == 0 else _BLOCKS[n].hash
+
+
+def _add(db: ChainDB, *, n: int, slot: int, block_no: int, parent: int, hdr: int):
+    """Add block ``n`` (VRF output ``_vrf(n)``) on block ``parent``."""
+    blk = synth_block(slot, block_no, _bh(parent), vrf_output=_vrf(n), salt=n)
+    _BLOCKS[n] = blk
+    return db.add_block(**(blk.add_kwargs() | {"header_cbor": _hdr(hdr)}))
 
 
 def _hdr(n: int) -> list:
@@ -46,14 +65,9 @@ def _vrf(n: int) -> bytes:
     return hashlib.sha512(struct.pack(">Q", n)).digest()
 
 
-def _block_cbor(n: int) -> bytes:
-    """Dummy block CBOR (~850 bytes, similar to devnet empty blocks)."""
-    return b"\xd8\x18\x59\x03" + b"\x00" * 850 + n.to_bytes(4, "big")
-
-
 @pytest.fixture
 def chain_db(tmp_path):
-    vol = VolatileDB(db_dir=None)
+    vol = open_volatile_db()
     imm = ImmutableDB(base_dir=tmp_path / "imm")
     led = LedgerDB()
     return ChainDB(imm, vol, led, k=100)
@@ -63,18 +77,8 @@ def chain_db(tmp_path):
 def populated_chain_db(chain_db):
     """ChainDB with 50 blocks already added."""
     chain_db.start_chain_sel_runner()
-    prev = _hash(0)
     for i in range(1, 51):
-        chain_db.add_block(
-            slot=i * 10,
-            block_hash=_hash(i),
-            predecessor_hash=prev,
-            block_number=i,
-            cbor_bytes=_block_cbor(i),
-            header_cbor=_hdr(i),
-            vrf_output=_vrf(i),
-        )
-        prev = _hash(i)
+        _add(chain_db, n=i, slot=i * 10, block_no=i, parent=i - 1, hdr=i)
     yield chain_db
     chain_db.stop_chain_sel_runner()
 
@@ -95,15 +99,7 @@ class TestChainDBAddBlock:
         def add_one():
             i = counter[0]
             counter[0] += 1
-            db.add_block(
-                slot=i * 10,
-                block_hash=_hash(i),
-                predecessor_hash=_hash(i - 1),
-                block_number=i,
-                cbor_bytes=_block_cbor(i),
-                header_cbor=_hdr(i),
-                vrf_output=_vrf(i),
-            )
+            _add(db, n=i, slot=i * 10, block_no=i, parent=i - 1, hdr=i)
 
         benchmark(add_one)
 
@@ -116,15 +112,7 @@ class TestChainDBAddBlock:
             i = counter[0]
             counter[0] += 1
             # Fork from block 45 (5 blocks of rollback)
-            db.add_block(
-                slot=i * 10 + 5,
-                block_hash=_hash(10000 + i),
-                predecessor_hash=_hash(45),
-                block_number=i,
-                cbor_bytes=_block_cbor(i),
-                header_cbor=_hdr(i),
-                vrf_output=_vrf(10000 + i),
-            )
+            _add(db, n=10000 + i, slot=i * 10 + 5, block_no=i, parent=45, hdr=i)
 
         benchmark(add_fork)
 
@@ -136,15 +124,7 @@ class TestChainDBAddBlock:
         def add_tiebreak():
             i = counter[0]
             counter[0] += 1
-            db.add_block(
-                slot=500 + i,
-                block_hash=_hash(20000 + i),
-                predecessor_hash=_hash(49),
-                block_number=50,
-                cbor_bytes=_block_cbor(50),
-                header_cbor=_hdr(50),
-                vrf_output=_vrf(20000 + i),
-            )
+            _add(db, n=20000 + i, slot=500 + i, block_no=50, parent=49, hdr=50)
 
         benchmark(add_tiebreak)
 
@@ -196,15 +176,15 @@ class TestBlockFetchServing:
         db = populated_chain_db
 
         def fetch_one():
-            return asyncio.run(db.get_block(_hash(25)))
+            return asyncio.run(db.get_block(_bh(25)))
 
         benchmark(fetch_one)
 
     def test_get_blocks_range_10(self, benchmark, populated_chain_db):
         """Fetch a range of 10 blocks (typical block-fetch batch)."""
         db = populated_chain_db
-        p_from = Point(slot=200, hash=_hash(20))
-        p_to = Point(slot=300, hash=_hash(30))
+        p_from = Point(slot=200, hash=_bh(20))
+        p_to = Point(slot=300, hash=_bh(30))
 
         def fetch_range():
             return asyncio.run(db.get_blocks(p_from, p_to))
@@ -234,15 +214,7 @@ class TestFullPipeline:
             i = counter[0]
             counter[0] += 1
             # Receive block
-            db.add_block(
-                slot=i * 10,
-                block_hash=_hash(i),
-                predecessor_hash=_hash(i - 1),
-                block_number=i,
-                cbor_bytes=_block_cbor(i),
-                header_cbor=_hdr(i),
-                vrf_output=_vrf(i),
-            )
+            _add(db, n=i, slot=i * 10, block_no=i, parent=i - 1, hdr=i)
             # Serve to follower
             asyncio.run(follower.instruction())
 
@@ -260,15 +232,7 @@ class TestFullPipeline:
         times = []
         for i in range(51, 61):
             start = time.perf_counter_ns()
-            db.add_block(
-                slot=i * 10,
-                block_hash=_hash(i),
-                predecessor_hash=_hash(i - 1),
-                block_number=i,
-                cbor_bytes=_block_cbor(i),
-                header_cbor=_hdr(i),
-                vrf_output=_vrf(i),
-            )
+            _add(db, n=i, slot=i * 10, block_no=i, parent=i - 1, hdr=i)
             asyncio.run(follower.instruction())
             elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
             times.append(elapsed_ms)
@@ -391,7 +355,7 @@ class TestBlockDecodePipeline:
         from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
-        vol = VolatileDB(db_dir=None)
+        vol = open_volatile_db()
         imm = ImmutableDB(base_dir=tmp_path / "imm")
         led = LedgerDB()
         db = ChainDB(imm, vol, led, k=432)
@@ -434,7 +398,7 @@ class TestBlockDecodePipeline:
         from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
-        vol = VolatileDB(db_dir=None)
+        vol = open_volatile_db()
         imm = ImmutableDB(base_dir=tmp_path / "imm")
         led = LedgerDB()
         db = ChainDB(imm, vol, led, k=432)

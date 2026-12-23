@@ -17,8 +17,10 @@ from typing import Any
 
 from vibe.cardano.mempool.mempool import Mempool
 from vibe.cardano.mempool.types import MempoolConfig
+from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
+from vibe.cardano.storage.immutable_db.api import BlockComponent
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.testing.chain_blocks import open_volatile_db, synth_block
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -149,65 +151,55 @@ class TestMempool:
 
 
 class TestVolatileDB:
-    """Benchmark VolatileDB read/write (in-memory mode)."""
+    """Benchmark VolatileDB read/write on the in-memory file system.
+
+    The VolatileDB is the Haskell-format store
+    (Ouroboros.Consensus.Storage.VolatileDB.Impl); ``SimHasFS`` keeps the
+    file I/O in memory so the numbers measure the store, not the disk.
+    """
+
+    @staticmethod
+    def _blocks(count: int) -> list:
+        prev = None
+        out = []
+        for i in range(count):
+            b = synth_block(i * 10, i, prev, filler=4096)
+            out.append(decode_cardano_disk_block(b.raw))
+            prev = b.hash
+        return out
 
     def test_volatile_add_block(self, benchmark) -> None:
         """Add a block to the VolatileDB."""
-        cbor_data = os.urandom(4096)
+        (blk,) = self._blocks(1)
 
         def add_one():
-            db = VolatileDB(db_dir=None)
-            h = _make_hash(42)
-            pred = _make_hash(41)
-            db.add_block(
-                block_hash=h,
-                slot=1000,
-                predecessor_hash=pred,
-                block_number=100,
-                cbor_bytes=cbor_data,
-            )
+            db = open_volatile_db()
+            db.put_block(blk)
 
         benchmark.pedantic(add_one, rounds=100)
 
     def test_volatile_get_block(self, benchmark) -> None:
         """Retrieve a block from a VolatileDB with 1000 blocks."""
-        db = VolatileDB(db_dir=None)
-        cbor_data = os.urandom(4096)
-        target_hash = _make_hash(500)
-
-        for i in range(1000):
-            h = _make_hash(i)
-            pred = _make_hash(i - 1) if i > 0 else b"\x00" * 32
-            db.add_block(
-                block_hash=h,
-                slot=i * 10,
-                predecessor_hash=pred,
-                block_number=i,
-                cbor_bytes=cbor_data,
-            )
+        db = open_volatile_db()
+        blocks = self._blocks(1000)
+        for blk in blocks:
+            db.put_block(blk)
+        target_hash = blocks[500].get_header_fields().hash
 
         def get_one():
-            return db.get(target_hash)
+            return db.get_block_component(BlockComponent.GET_RAW_BLOCK, target_hash)
 
         result = benchmark.pedantic(get_one, rounds=100)
         assert result is not None
 
     def test_volatile_add_100_blocks(self, benchmark) -> None:
         """Add 100 blocks to the VolatileDB."""
-        cbor_data = os.urandom(4096)
+        blocks = self._blocks(100)
 
         def add_batch():
-            db = VolatileDB(db_dir=None)
-            for i in range(100):
-                h = _make_hash(i)
-                pred = _make_hash(i - 1) if i > 0 else b"\x00" * 32
-                db.add_block(
-                    block_hash=h,
-                    slot=i * 10,
-                    predecessor_hash=pred,
-                    block_number=i,
-                    cbor_bytes=cbor_data,
-                )
+            db = open_volatile_db()
+            for blk in blocks:
+                db.put_block(blk)
 
         benchmark.pedantic(add_batch, rounds=100)
 

@@ -25,14 +25,11 @@ Blank line between each group. Enforced automatically.
 Required on all public API functions and class methods:
 
 ```python
-def check_leadership(
-    slot: int,
-    vrf_sk: bytes,
-    pool_vrf_vk: bytes,
-    relative_stake: float,
-    active_slot_coeff: float,
-    epoch_nonce: bytes,
-) -> LeadershipProof | None:
+def check_leader_nat_value(
+    cert_nat_bounded: BoundedNatural,
+    sigma: Fraction,
+    f: ActiveSlotCoeff,
+) -> bool:
 ```
 
 Internal helpers and test functions don't require annotations.
