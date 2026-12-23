@@ -151,6 +151,31 @@ compares it with the stored one. `CHECK_GAPS` adds it to `DECODE_GAPS`.
 |------|------:|---------------------|-----|
 | `ledger/translations` | 3 | `mkPlutusTxInfo` of each instance `==` its stored `VersionedTxInfo` (`Alonzo/Translation/Golden.hs:46-81`) | [translations TxInfo](../specs/gap-analysis.md#conformance-the-ledger-translations-goldens-are-round-tripped-but-the-txinfo-is-not-recomputed) |
 
+Many other `round-trip` kinds check less than Haskell in one more way
+(Elder's decision, 2026-12-23): their Haskell helper also asserts that the
+decoded value equals the Haskell example, and vibe has no example to compare
+with, so it compares bytes only. One gap covers all of them,
+[round-trip decoded value](../specs/gap-analysis.md#conformance-round-trip-goldens-are-re-encoded-but-the-decoded-value-is-not-compared-with-the-haskell-example)
+(`VALUE_GAP_KINDS` and `check_gap` in `golden.py`). Four of these files pass
+today (the Leios committee and seat goldens), on the weaker check.
+
+| Kind | Affected files | Haskell helper and value check |
+|------|---------------:|--------------------------------|
+| `byron-ledger/{common,delegation,slotting,update,utxo}` | 56 | cardano-base `goldenTestCBOR`: `fmap decode target === Just (Right x)` (`cardano-binary/testlib/.../GoldenRoundTrip.hs:139-153`) |
+| `byron-ledger/{block,mempoolpayload}`, `byron-crypto/cbor` | 18 of 27 | ledger-binary Vintage `goldenTestCBOR`, `goldenTestCBORExplicit` (the block `Header`) and the local `filledInGoldenTestCBOR` (a second read of each mempool payload, `Chain/MempoolPayload/CBOR.hs:66-84`): the same check (`Vintage/Helpers/GoldenRoundTrip.hs:111-155`); the other 9 are `decode` (`deprecatedGoldenDecode`) |
+| `alonzo-suite/block`, `ledger/tx` | 8 | `cborAnnGoldenSpec`: `` tDecoded `shouldBe` t `` (`Binary/Golden.hs:204-225`, `RoundTrip.hs:254-264`) |
+| `alonzo-suite/json` | 2 of 4 | `aesonGoldenSpec` (`ValidityInterval.json`, `IsValid.json`): `` produced `shouldBeExpr` expected `` (cardano-ledger-core `Ledger/Common.hs:224-257`); the other two are `itGoldenToJSON`, bytes only |
+| `ledger-api/cbor`, `ledger-binary/Leios{Cert,Committee,Seat}` | 54 | `cborGoldenSpec`: `` tDecoded `shouldBe` t `` (`Binary/Golden.hs:179-200`, `RoundTrip.hs:214-246`) |
+
+Not affected, because their Haskell helper compares bytes or text only: every
+consensus kind (`cardano/`, `shelley/`, `byron/`: `goldenTestCBOR`, consensus
+`Golden.hs:93-192`, no decoder; its `cddlTestCase` on the `cardano` N2N `Block`,
+`Header`, `GenTx` and `GenTxId` goldens is mirrored by the CDDL lane), `ledger-api/json` and the other two
+`alonzo-suite/json` files (`itGoldenToJSON`, `Ledger/Common.hs:212-221`), and
+`ledger/pparams-update-json` (`goldenJsonPParamsUpdateSpec`, `Core/JSON.hs:78-87`).
+`test_check_modes.py` re-derives the affected set from the vendored Haskell
+helpers.
+
 ### Reading the corpus
 
 - The Shelley-based `HeaderHash_*` are not the hash of `Block_*`. Every
