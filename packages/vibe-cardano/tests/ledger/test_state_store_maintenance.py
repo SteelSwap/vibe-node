@@ -242,6 +242,58 @@ def test_a_fresh_load_or_a_close_with_maintenance_pending_leaves_nothing_behind(
         assert store.label == b"v0"
 
 
+def test_the_step_s_truncate_never_copies_a_large_write_under_the_writer_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of follow-up 3: a large commit during the step's copy stays off the writer lock.
+
+    The step's ``TRUNCATE`` takes the writer lock and then copies every frame its PASSIVE
+    copy did not reach (wal_checkpoint_v2.html: RESTART and TRUNCATE checkpoint "all
+    frames in the log"). A tip writer waits for that copy on its busy handler (5 s, under
+    the store lock) and fails with ``database is locked`` past it. Frames committed while
+    a seconds-long PASSIVE copy runs are not "a few" when the commit is large: the
+    boundary's reward flush, or a second build, while the step folds the first backlog.
+    The fix runs PASSIVE again until a pass copies at most ``_TAIL_FRAMES``, so the
+    ``TRUNCATE`` only finds that short tail. Measured: the database file growth inside the
+    step's ``TRUNCATE`` (the pages it wrote while holding the writer lock).
+    """
+    rng = random.Random(67)
+    with StateStore.open(tmp_path) as store:
+        m, _big, scan = _boundary_with_a_reader(store, rng, 40_000)
+        assert sum(1 for _ in scan) > 0
+        real = store_mod._wal_checkpoint
+        grew: list[int] = []
+        landed: list[int] = []
+
+        def hooked(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+            if db is not store._maint_db:
+                return real(db, mode)
+            if mode == "TRUNCATE":
+                f0 = _size(store.path)
+                out = real(db, mode)
+                grew.append(_size(store.path) - f0)
+                return out
+            out = real(db, mode)
+            if not landed:  # a large commit lands while the copy runs (here: right at its end)
+                big = m.copy()
+                for _ in range(150_000):
+                    big[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+                store.flush([big], label=b"large")
+                landed.append(len(big))
+            return out
+
+        monkeypatch.setattr(store_mod, "_wal_checkpoint", hooked)
+        deadline = time.monotonic() + 30
+        while not store.maintain():
+            assert time.monotonic() < deadline
+        assert landed  # the large commit landed during the copy
+        assert grew, "the step never reached its TRUNCATE"
+        assert max(grew) < 1 << 20, (grew, landed)  # only a short tail under the writer lock
+        assert _size(Path(f"{store.path}-wal")) == 0
+        assert store.label == b"large"
+        assert len(store.anchor_map(INSTANT_STAKE)) == landed[0]
+
+
 def test_a_maintenance_error_goes_up_from_the_step_and_keeps_it_pending(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
