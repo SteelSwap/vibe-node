@@ -3,10 +3,10 @@
 # devnet, through a sequence of phases. Run through infra/devnet/devnet-run (it
 # exports PROJECT, PROFILE, DEVNET_LOG_DIR):
 #
-#   infra/devnet/devnet-run --purpose "tipmon control, partition, stop vibe" --duration 2h25m \
-#       -- infra/devnet/scripts/tipmon-check.sh control partition stop-vibe
-#   infra/devnet/devnet-run --purpose "tipmon freeze" --duration 1h \
-#       -- env DEVNET_INIT_ARGS="--active-slots-coeff 0.5" infra/devnet/scripts/tipmon-check.sh freeze
+#   infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \
+#       -- infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze
+#   infra/devnet/devnet-run --purpose "tipmon partition" --duration 20m \
+#       -- env PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition
 #
 # It brings up the two Haskell nodes and vibe-uv-standin (vibe-node as a
 # keyless relay), starts the `tipmon` service, waits WARMUP_SECONDS, then runs
@@ -19,7 +19,9 @@
 #   stop-vibe   docker stop of vibe-uv-standin, then AFTER_SECONDS (300)
 #   freeze      docker pause of both Haskell nodes (no block can be forged),
 #               for the genesis' ChainWatchdog stall timeout plus
-#               FREEZE_MARGIN_SECONDS (120); then unpause
+#               FREEZE_MARGIN_SECONDS (120); then unpause. A chain frozen for
+#               longer than the forecast horizon never forges again
+#               (ChainWatchdog.hs:4-9), so freeze must be the last phase
 #
 # Results, in $DEVNET_LOG_DIR/$PROJECT.tipmon/: samples.jsonl and summary.json
 # (the whole run), events.json (phase boundaries, epoch seconds),
@@ -109,6 +111,7 @@ docker wait "$tipmon_cid" >/dev/null || true
 docker cp "$tipmon_cid:/out/." "$OUT/"
 docker cp "$tipmon_cid:/env/shelley-genesis.json" "$OUT/shelley-genesis.json"
 docker logs "$tipmon_cid" >"$OUT/tipmon.log" 2>&1 || true
+docker logs --tail 3000 "$(cid vibe-uv-standin)" >"$OUT/vibe-uv-standin.log" 2>&1 || true
 "${C[@]}" ps -a >"$OUT/compose-ps.txt"
 
 python3 - "$OUT/events.json" "${events[@]}" <<'EOF'

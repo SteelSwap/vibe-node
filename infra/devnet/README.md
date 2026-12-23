@@ -150,11 +150,97 @@ Haskell nodes. It then checks the following, using only the Haskell nodes' own a
 For `testnet-default`, only checks 1 and 2 are enforced; 3 and 4 are reported.
 The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`.
 
+## The tip monitor (m7.0.7)
+
+`vibe.tools.oracle.tipmon` measures acceptance criterion 7 ("agrees on tip
+selection to within 2160 slots") on the devnet. It runs as the `tipmon`
+service (profile `monitor`) on the toolbox image (`vibe-devnet-init`: python3
+plus the 11.2.4 binaries), with `packages/vibe-tools/src` mounted read-only.
+It needs only the Python standard library.
+
+```mermaid
+flowchart LR
+    tm["tipmon<br/>every 1 s, all nodes at once"]
+    tm -->|"cardano-cli query tip<br/>(N2C socket, node volume ro)"| h1["haskell-node-1"]
+    tm -->|"cardano-cli query tip"| h2["haskell-node-2"]
+    tm -->|"cardano-cli ping --mode tip<br/>(N2N chain-sync)"| v["vibe-uv-standin<br/>keyless relay"]
+    tm --> out["samples.jsonl<br/>summary.json"]
+```
+
+- **Sampling.** Each Haskell node is read with `cardano-cli query tip` over
+  its own socket. vibe-node is read with `cardano-cli ping --mode tip`, which
+  sends chain-sync `MsgFindIntersect []` and reports the tip in the answer
+  (`chainSyncClient`, `vendor/ouroboros-network/cardano-diffusion/ping/Cardano/Network/Ping.hs:790-826`).
+  vibe is not read over N2C yet. Its handshake offers N2C versions 16-20
+  (`vibe/cardano/network/handshake/codec.py:281-310`), and cardano-cli 11.2.4
+  proposes only `NodeToClientV_23`. Once the N2C system lands V23 (m7.8.1),
+  add `vibe-uv-standin=vibe:cli:<socket>` to `TIPMON_NODES`. Ping prints
+  hashes without zero padding (`hexStr`, `Ping.hs:530-531`), so every tip is
+  compared in that rendering, together with its slot and block number.
+- **Agreement.** Each node keeps a history of the tips it reported, bounded to
+  2160 slots below its own tip. In a round, two nodes agree when one's tip is
+  in the other's history and their slots are at most 2160 apart. The history
+  includes tips first seen up to 10 s after the round (`--grace`), so a node
+  that is one block behind is not reported as diverging. The pairs are vibe
+  against each Haskell node, and the two Haskell nodes against each other
+  (the control). A round agrees for vibe only if vibe agrees with both Haskell
+  nodes.
+- **Fail closed.** A node that cannot be read is a failure, never agreement:
+  `unreachable`, `timeout` (5 s, the watchdog's query timeout), `parse`, or
+  `missing` (the monitor fell behind, or a node has no sample in a round).
+  Tips that are both readable fail as `diverged` or `slot_distance`.
+- **Stall watchdog.** Per node, a port of cardano-testnet's
+  `chainStallWatchdog` (`vendor/cardano-node/cardano-testnet/src/Testnet/ChainWatchdog.hs:93-169`).
+  The horizon is `chainForecastHorizon`: `ceiling (3k / f)` slots times the
+  slot length (`:63-70`). The trip threshold is `chainStallTimeoutFromHorizon`,
+  `max 60 (2 x horizon)` seconds (`:75-76`). The clock restarts only when the
+  block number changes; failed queries keep it running. The genesis is read
+  from `/env/shelley-genesis.json`. `create-env` sets k = 5
+  (`cardano-testnet/src/Testnet/Components/Configuration.hs:138-142`). With
+  f = 0.05 and 0.1 s slots the horizon is 300 slots, 30 s, so a trip needs
+  60 s without a new block. `python -m vibe.tools.oracle.tipmon horizon
+  --genesis ...` prints the numbers.
+- **What the horizon means here.** A node that has seen no new block for
+  longer than the horizon can never forge again: its leadership checks fail
+  with `TraceNoLedgerView`. With k = 5, a node cut off with only its own third
+  of the stake can go quiet for 30 s by chance and stop for good. That
+  happened in the first partition shakedown, and the watchdog reported it.
+  Freezing forging for longer than 30 s ends the devnet's chain, so `freeze`
+  must be the last phase of a run.
+- **Output.** The `tipmon` volume holds `samples.jsonl` (one line per round,
+  each node's tip or failure) and `summary.json`. The summary is rewritten
+  every minute. Per pair, per class (`vibe`, `control`) and per hour it gives
+  rounds, agreed, ratio, max slot distance and failures by kind. It also
+  lists the divergence spans and the watchdog trips. `tipmon replay
+  --samples ... --since T --until T` recomputes it for any time range.
+
+`scripts/tipmon-check.sh` runs the monitor through phases on one devnet:
+`control`, `partition` (haskell-node-2 leaves the compose network for a while,
+an approximation of the m7.0.12 netem partition), `stop-vibe` and `freeze`
+(both Haskell nodes paused until the watchdog must trip):
+
+```bash
+infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \
+    -- infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze
+infra/devnet/devnet-run --purpose "tipmon partition" --duration 20m \
+    -- env PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition
+```
+
+A partition longer than about k = 5 blocks on each side cannot heal, because
+neither node may roll back more than k blocks. It then stays a divergence
+for the rest of the run.
+
+Each phase's summary (`phase-<name>.summary.json`), the whole run's summary
+and the phase timestamps (`events.json`) are written to
+`$VIBE_DEVNET_DIR/logs/<project>.tipmon/`. `scripts/memsoak.sh` runs the
+monitor for the whole soak and puts its result in the soak report
+(`tip_agreement`). The recorded results are in `results/m7.0.7/`.
+
 ## Files
 
 | Path | What it is |
 |---|---|
-| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof), `probe` (profile `probe`) |
+| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `probe` (profile `probe`) |
 | `Dockerfile.init` | the toolbox image plus `python3`, for `init_env.py` and the probe |
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
@@ -163,8 +249,9 @@ The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`.
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/run_devnet_tests.sh` | runs `tests/integration/devnet` against `haskell-node-1` |
-| `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host); see `docs/development/preview-sync-benchmark.md` |
-| `scripts/monitor-tips.py` | the old tip monitor; replaced by the oracle tip monitor (m7.0.7) |
+| `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host) and the tip monitor; see `docs/development/preview-sync-benchmark.md` |
+| `scripts/tipmon-check.sh` | the tip monitor's verification phases (control, partition, stop-vibe, freeze) |
+| `results/m7.0.7/` | recorded tip-monitor summaries from the devnet (no host details) |
 
 ## Troubleshooting
 

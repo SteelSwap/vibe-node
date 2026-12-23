@@ -409,7 +409,11 @@ class CliProbe:
             else:
                 tip = Tip.from_ping(parse_ping_tip(r.stdout))
         except (ValueError, KeyError, TypeError) as e:
-            return NodeSample(None, "parse", f"{type(e).__name__}: {str(e)[:200]}", lat)
+            # cardano-cli ping exits 0 and prints no tip when the node answers
+            # MsgFindIntersect [] with MsgIntersectFound (Ping.hs:803-807).
+            err = _brief(r.stderr)
+            detail = f"{type(e).__name__}: {str(e)[:150]}" + (f" | stderr: {err}" if err else "")
+            return NodeSample(None, "parse", detail[:300], lat)
         return NodeSample(tip, latency_s=lat)
 
 

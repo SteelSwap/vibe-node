@@ -80,6 +80,7 @@ teardown() {
     echo "devnet-run: tearing down $PROJECT (exit $rc)"
     if [ -f "$RUN_DIR/infra/devnet/docker-compose.yml" ]; then
         (cd "$RUN_DIR" && docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" \
+            --profile vibe --profile standin --profile monitor \
             logs --no-color --timestamps >"$LOG_DIR/$PROJECT.log" 2>&1
          docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" \
             --profile vibe --profile probe --profile tests --profile standin --profile monitor \
