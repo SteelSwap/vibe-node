@@ -1953,7 +1953,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** uses fixed-width types; some overflows are checked, some wrap silently (for example `fromIntegral` narrowing).
 
-**Delta:** vibe-node uses unbounded `int` with range checks where Haskell checks (`ledger/core/base_types.py`), `fractions.Fraction` for `Rational`, and an `int` scaled by 10^34 for `FixedPoint` (`ledger/non_integral.py`, verified against the non-integral golden tests).
+**Delta:** vibe-node uses unbounded `int` with range checks where Haskell checks (`ledger/core/base_types.py`), `fractions.Fraction` for `Rational`, and an `int` scaled by 10^34 for `FixedPoint` (`ledger/non_integral.py`, verified against the non-integral golden tests; and `consensus/protocol/leader.py` `FixedPoint`, the `Fixed E34` operators the leader check uses, verified against 12,000 `checkLeaderNatValue` answers of the 11.2.4 ledger oracle).
 
 **Implications:** results are exact except where Haskell wraps silently. Those sites need explicit emulation, and an inventory of them does not exist yet.
 

@@ -1,0 +1,12 @@
+{
+  "oracle": {
+    "image_id": "sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8",
+    "target": "cardano-node 11.2.4"
+  },
+  "regenerate": "python -m vibe.tools.oracle.leader_vectors",
+  "rows": {
+    "check_is_leader": 600,
+    "leader_value": 12000
+  },
+  "seed": 20261222
+}

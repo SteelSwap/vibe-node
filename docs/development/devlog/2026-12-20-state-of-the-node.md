@@ -55,7 +55,7 @@ LedgerSeq also stopped ticking once per intermediate epoch; Haskell's `tickChain
 | N2C | cardano-node 11.2.4 speaks **only V23**; `GetStakeDistribution`/`GetPoolDistr` replaced by `…2` variants | We offer V16–V20, so acceptance criterion 4 currently fails |
 | Upstream | Vendored submodules are 290–1,769 commits behind | Gap analysis and code references are stale |
 | Challenge | Pool is now **$20k**; **one submission per person**; Dugite failed on a single malformed-witness transaction | Any single disagreement with Haskell ends our run. See [The Challenge](../../about/challenge.md). |
-| Infra | Preview relay host and relay VPS offline; KES/opcert expired 2026-08-30 | Redeploy needed: new KES key and opcert (counter 2) |
+| Infra | The previous preview deployment was offline; KES/opcert expired 2026-08-30 | Redeploy needed: new KES key and opcert (counter 2) |
 
 ## Cleanup done today
 

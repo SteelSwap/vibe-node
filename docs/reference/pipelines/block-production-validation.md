@@ -81,35 +81,62 @@ This means the node naturally stops forging when it's far behind the chain tip, 
 
 ## 2. Leader Election
 
-At each slot boundary, the node checks whether it is elected to produce a block.
+At each slot, the node checks whether it is elected to produce a block. Since
+Babbage the protocol is Praos, with **one** VRF evaluation per slot (TPraos
+used two, `seedEta` and `seedL`; that path is only needed for Shelley to
+Alonzo headers).
 
 ```mermaid
 flowchart LR
-    A[Current Slot] --> B[Compute VRF Input]
-    B --> C["alpha = mkSeed seedEta slot eta0"]
-    C --> D[VRF.eval sk alpha]
-    D --> E["certifiedOutput = (proof, hash)"]
-    E --> F{checkLeaderValue}
-    F -->|"hash/2^512 < 1-(1-f)^sigma"| G[ELECTED]
-    F -->|Above threshold| H[Not Leader]
+    A[Current slot] --> B["input = mkInputVRF slot eta0<br/>blake2b_256(word64BE slot ‖ eta0)"]
+    B --> C["rho = evalCertified input vrfSK<br/>(output 64 B, proof 80 B)"]
+    C --> D["vrfLeaderValue rho<br/>nat(blake2b_256('L' ‖ output)) < 2^256"]
+    D --> E{"checkLeaderNatValue<br/>sigma, f"}
+    E -->|"f = 1"| G[ELECTED]
+    E -->|"taylorExpCmp → BELOW"| G
+    E -->|"ABOVE or MaxReached"| H[Not leader]
 ```
 
-**Haskell source:** `Ouroboros.Consensus.Protocol.TPraos.checkIsLeader` (vendor/ouroboros-consensus)
+**Haskell source:** `checkIsLeader` and `meetsLeaderThreshold` in
+`Ouroboros.Consensus.Protocol.Praos` (ouroboros-consensus 5.5.0.0,
+`Praos.hs:408-430, 541-561`); `mkInputVRF` and `vrfLeaderValue` in
+`Cardano.Protocol.Praos.VRF`; `checkLeaderNatValue` in
+`Cardano.Protocol.TPraos.BlockHeader` (cardano-protocol 0.2.0.3, `:377-406`);
+`taylorExpCmp` in `Cardano.Ledger.NonIntegral`.
+**vibe-node:** `vibe.cardano.consensus.protocol.leader`.
 
 **Inputs:**
 - `slot` — current slot number
-- `eta0` — epoch nonce (evolves at epoch boundaries)
-- `sk` — VRF secret key
-- `sigma` — pool's relative stake (from 2-epoch-old snapshot)
-- `f` — active slot coefficient (0.05 on mainnet)
+- `eta0` — the ticked `PraosState`'s epoch nonce
+- `vrfSK` — the pool's VRF signing key
+- `sigma` — `individualPoolStake` of the pool (`hashKey coldVK`) in the
+  ledger view's `PoolDistr`, an exact rational; a pool that is not in the
+  distribution has `sigma = 0`
+- `f` — `praosLeaderF`, the genesis `activeSlotsCoeff` (1/20 on mainnet and preview)
 
-**Two VRF evaluations:**
-1. `seedEta` — for nonce contribution (accumulated into next epoch's nonce)
-2. `seedL` — for leader eligibility check
+**The threshold.** The pool leads when `p < 1 - (1 - f)^sigma` with
+`p = certNat / 2^256`. Haskell never computes the power. With `q = 1 - p` and
+`c = ln (1 - f)` it decides `1/q < exp(-sigma * c)` instead, in 34-digit
+fixed point (`FixedPoint = Fixed E34`, every `*` and `/` floored):
 
-The leader threshold check is: `certifiedNat(vrfOutput) / 2^512 < 1 - (1 - f)^sigma`
+1. `c = activeSlotLog f`, precomputed by `mkActiveSlotCoeff` with the
+   continued-fraction `ln'`;
+2. `recip_q = fromRational (2^256 % (2^256 - certNat))`;
+3. `x = -(fromRational sigma * c)` (the unary minus applies to the product;
+   negating first floors differently and flips real boundary cases);
+4. `taylorExpCmp 3 recip_q x` sums the Taylor series of `exp x` and stops as
+   soon as the Lagrange error bound (`3 * |next term|`) puts `recip_q`
+   certainly above (`ABOVE`, not leader) or below (`BELOW`, leader) the sum,
+   giving up after 1000 terms (`MaxReached`, not leader).
 
-This is the Praos `φ(sigma)` function — the probability that a pool with relative stake `sigma` leads this slot.
+When `f = 1` the logarithm is undefined; Haskell skips the check and every
+VRF value leads, even for a pool with no stake.
+
+**Verification.** `tests/consensus/protocol/test_leader.py` replays 12,000
+`checkLeaderNatValue` and 600 `checkIsLeader` answers of the 11.2.4 ledger
+oracle, including nats on both sides of Haskell's own flip point. vibe agrees
+on every verdict and on every intermediate value (`activeSlotLog`, `recip_q`,
+`x`, and the `taylorExpCmp` constructor, sum and iteration count).
 
 ---
 
@@ -276,7 +303,7 @@ Basic structural checks before fetching the full block body:
 Verifies the consensus-layer fields in the header:
 
 1. **VRF verification** — VRF proof verifies against the pool's registered VRF key
-2. **VRF leader check** — output satisfies `φ(sigma)` threshold
+2. **VRF leader check** — `checkLeaderNatValue (vrfLeaderValue rho) sigma f` holds (section 2), else `VRFLeaderValueTooBig`
 3. **KES signature** — header body signature verifies against the opcert's KES key
 4. **OCert validation** — cert counter is non-decreasing, KES period is valid
 5. **Nonce accumulation** — VRF output folded into epoch nonce accumulator
@@ -366,7 +393,7 @@ flowchart TB
 For a remote node to adopt a block we produce, ALL of these must hold:
 
 1. **VRF proof verifies** — our VRF proof for the slot must verify against our registered VRF key with the correct epoch nonce
-2. **Leader threshold met** — the VRF output must satisfy `φ(sigma)` for our pool's stake
+2. **Leader threshold met** — `checkLeaderNatValue` holds for our pool's stake (section 2)
 3. **KES signature valid** — the header must be signed with a KES key matching the opcert
 4. **OCert valid** — cert counter non-decreasing, KES period within range
 5. **prev_hash correct** — must point to a block the receiving node knows about (on their current chain)

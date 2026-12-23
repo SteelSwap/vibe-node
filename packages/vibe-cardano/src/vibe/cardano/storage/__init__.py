@@ -9,6 +9,7 @@ an implementation (contract layering rule,
 
 - ``chain_db``, ``ledger_db``, ``immutable_db``, ``volatile_db``, ``fs``: the
   M7 contracts and, as they land, their implementations.
-- ``chaindb``, ``immutable``, ``volatile``, ``ledger``, ``chain_follower``,
-  ``ledger_seq``: the pre-M7 implementations, replaced module by module.
+- ``chaindb``, ``immutable``, ``ledger``, ``chain_follower``, ``ledger_seq``:
+  the pre-M7 implementations, replaced module by module. The live node's
+  VolatileDB is already ``volatile_db`` (M7.2.6).
 """
