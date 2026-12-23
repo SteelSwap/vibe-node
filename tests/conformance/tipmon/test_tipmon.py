@@ -646,6 +646,152 @@ def test_recorded_block_burst_is_reported_diverged_not_agreed():
 
 
 # ---------------------------------------------------------------------------
+# Adversarial review: inputs that must never score as agreement
+# ---------------------------------------------------------------------------
+
+
+def test_a_vibe_tip_no_haskell_node_reports_is_never_agreement():
+    """vibe shares tip 5, then reports a block 6 that no Haskell node ever reports.
+
+    Both Haskell nodes stay at 5 (alive, not forging). Haskell's tip 5 is in
+    vibe's history, so without a further check the pairs match through
+    "history": a garbage or foreign tip ahead of every Haskell node would
+    score as agreement for as long as the Haskell nodes do not reach its
+    height (the fork evidence only sees heights they reported).
+    """
+    t5, junk = tip(100, 5), tip(104, 6, "dead")
+    rows = [{"haskell-node-1": ok(t5), "haskell-node-2": ok(t5), "vibe": ok(t5)}]
+    rows += [{"haskell-node-1": ok(t5), "haskell-node-2": ok(t5), "vibe": ok(junk)}] * 6
+    out = evaluate(rows, grace=3.0)
+    for e in out[1:]:
+        for pair in (("haskell-node-1", "vibe"), ("haskell-node-2", "vibe")):
+            assert e.pairs[pair].kind == "diverged", (e.round.index, pair, e.pairs[pair])
+        assert e.pairs[("haskell-node-1", "haskell-node-2")].ok
+
+
+def test_vibe_ahead_of_one_haskell_node_agrees_when_the_other_reports_its_tip():
+    """The keyless relay got block 6 from haskell-node-2 while haskell-node-1 still sits at 5."""
+    t5, t6 = tip(100, 5), tip(104, 6)
+    rows = [{"haskell-node-1": ok(t5), "haskell-node-2": ok(t5), "vibe": ok(t5)}]
+    rows += [{"haskell-node-1": ok(t5), "haskell-node-2": ok(t6), "vibe": ok(t6)}] * 3
+    out = evaluate(rows, grace=0.0)
+    for e in out[1:]:
+        r = e.pairs[("haskell-node-1", "vibe")]
+        assert r.ok and r.match == "history", r
+        assert e.pairs[("haskell-node-2", "vibe")].match == "same"
+
+
+def test_a_vibe_tip_reported_by_haskell_only_after_the_lookahead_is_not_agreement():
+    """vibe's block 6 reaches a Haskell node 5 s later, past a 3 s lookahead."""
+    t5, t6 = tip(100, 5), tip(104, 6)
+    rows = [{"haskell-node-1": ok(t5), "haskell-node-2": ok(t5), "vibe": ok(t5)}]
+    rows += [{"haskell-node-1": ok(t5), "haskell-node-2": ok(t5), "vibe": ok(t6)}] * 5
+    rows += [{"haskell-node-1": ok(t6), "haskell-node-2": ok(t6), "vibe": ok(t6)}] * 2
+    out = evaluate(rows, grace=3.0)
+    kinds = [e.pairs[("haskell-node-1", "vibe")].kind for e in out]
+    # Rounds 1-2 are more than 3 s before Haskell's first report of 6.
+    assert kinds[:3] == ["agree", "diverged", "diverged"]
+    assert kinds[3:] == ["agree"] * 5
+
+
+def test_a_vibe_regress_to_an_unconfirmed_old_tip_is_not_agreement():
+    """vibe reported Haskell's tip 7, then reports a block 4 no Haskell node ever reported.
+
+    Haskell's tip 7 is in vibe's history; the fork evidence cannot help
+    because the monitor never saw Haskell at height 4 (it started later).
+    """
+    t7, junk4 = tip(110, 7), tip(90, 4, "dead")
+    rows = [{"haskell-node-1": ok(t7), "haskell-node-2": ok(t7), "vibe": ok(t7)}]
+    rows += [{"haskell-node-1": ok(t7), "haskell-node-2": ok(t7), "vibe": ok(junk4)}] * 3
+    out = evaluate(rows, grace=0.0)
+    assert [e.pairs[("haskell-node-1", "vibe")].kind for e in out[1:]] == ["diverged"] * 3
+
+
+def test_a_vibe_tip_while_every_haskell_node_is_at_genesis_is_not_agreement():
+    """Genesis is the ancestor of every chain, but a keyless vibe tip must come from a Haskell node."""
+    rows = [
+        {
+            "haskell-node-1": ok(GENESIS_TIP),
+            "haskell-node-2": ok(GENESIS_TIP),
+            "vibe": ok(tip(5, 1, "dead")),
+        }
+    ] * 3
+    out = evaluate(rows, grace=0.0)
+    assert all(e.pairs[("haskell-node-1", "vibe")].kind == "diverged" for e in out)
+    # vibe at genesis while Haskell has blocks is still an ancestor within the window.
+    rows = [
+        {
+            "haskell-node-1": ok(tip(50, 1)),
+            "haskell-node-2": ok(tip(50, 1)),
+            "vibe": ok(GENESIS_TIP),
+        }
+    ]
+    out = evaluate(rows, grace=0.0)
+    assert out[0].pairs[("haskell-node-1", "vibe")].match == "origin"
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        # Ping's decoder takes any ByteString as the hash (HeaderHash
+        # ChainSyncBlock = ByteString, Ping.hs:782): an empty hash with a
+        # non-zero slot prints "0x" but is no genesis (genesis is (0, "", 0),
+        # Ping.hs:813).
+        '{"blockNo":90,"hash":"0x","rtt":0.001,"slotNo":2000}',
+        '{"blockNo":0,"hash":"0x","rtt":0.001,"slotNo":7}',
+        # Not a 32-byte header hash: hexStr prints 32 bytes as 32 to 64 digits.
+        '{"blockNo":9,"hash":"0x' + "ab" * 33 + '","rtt":0.001,"slotNo":20}',
+        '{"blockNo":9,"hash":"0xabcd","rtt":0.001,"slotNo":20}',
+    ],
+)
+def test_a_garbage_ping_tip_is_a_parse_failure_not_genesis(out):
+    probe = CliProbe(
+        42,
+        run=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, out, ""),
+        resolve=lambda h, p: f"10.0.0.1:{p}",
+    )
+    s = probe(V)
+    assert (s.tip, s.error) == (None, "parse"), s
+
+
+def test_a_query_tip_with_a_slot_but_no_hash_is_a_parse_failure_not_genesis():
+    out = '{"era":"Conway","slot":2000,"block":90,"epoch":1,"syncProgress":"100.00"}'
+    probe = CliProbe(42, run=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, out, ""))
+    s = probe(H1)
+    assert (s.tip, s.error) == (None, "parse"), s
+
+
+def test_a_backward_clock_step_does_not_hide_fork_evidence():
+    """The monitor's clock steps back 1.5 s after haskell-node-1 went 5a -> 5b -> 6b.
+
+    vibe stays on 5a, which haskell-node-1 left for another block at height 5.
+    Without monotonic round times the fork-evidence scan stops at the first
+    report "after" the stepped-back round and misses the switch to 5b, so
+    that round scores as a history match (5a is in haskell-node-1's history,
+    and vibe never reported height 6).
+    """
+    x, y, z = tip(100, 5, "a"), tip(101, 5, "b"), tip(103, 6, "b")
+    ev = Evaluator([H1, V], grace_s=0.0)
+    rounds = [
+        Round(0, 50.0, {"haskell-node-1": ok(x), "vibe": ok(x)}),
+        Round(1, 51.0, {"haskell-node-1": ok(y), "vibe": ok(x)}),
+        Round(2, 52.0, {"haskell-node-1": ok(z), "vibe": ok(x)}),
+        Round(3, 50.5, {"haskell-node-1": ok(z), "vibe": ok(x)}),  # the step back
+    ]
+    out = [e for r in rounds for e in ev.ingest(r)] + ev.finish()
+    kinds = [e.pairs[("haskell-node-1", "vibe")].kind for e in out]
+    assert kinds == ["agree", "diverged", "diverged", "diverged"]
+
+
+def test_the_live_clock_is_monotonic_across_a_wall_clock_step():
+    """Round times come from the monotonic clock anchored once to the wall clock."""
+    wall = iter([1000.0, 900.0, 900.5])
+    mono = iter([5.0, 6.0, 7.0])
+    clock = tipmon.steady_clock(wall=lambda: next(wall), mono=lambda: next(mono))
+    assert [clock(), clock()] == [1001.0, 1002.0]
+
+
+# ---------------------------------------------------------------------------
 # The devnet service
 # ---------------------------------------------------------------------------
 
