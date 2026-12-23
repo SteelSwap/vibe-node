@@ -1876,8 +1876,9 @@ def test_a_housekeeping_error_after_the_commit_still_advances_the_anchor(
         store._checkpoint_retry = True
         if pending.startswith("release"):
             store._maint_pending = True
+        driver = object()
         if pending == "release-driven":
-            store._maint_drivers = 1
+            store._maint_drivers.add(driver)  # registered without its PRAGMA, as before
 
         def fail() -> bool:
             raise sqlite3.OperationalError("disk I/O error")
@@ -1890,7 +1891,7 @@ def test_a_housekeeping_error_after_the_commit_still_advances_the_anchor(
                 store.flush([newer])
         del store._checkpoint_nowait
         store._maint_pending = False
-        store._maint_drivers = 0
+        store._maint_drivers.discard(driver)
         assert store.read_value(INSTANT_STAKE, INSTANT_STAKE.key_blob(b)) == CompactCoin(3)
         with pytest.raises(StaleVersionError):
             older.get(b)  # older than the committed anchor: unreadable, never ``newer``'s row

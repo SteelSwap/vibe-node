@@ -106,11 +106,11 @@ def _driven(store: StateStore) -> Iterator[None]:
     alone (with none, the next tip flush folds it). These tests call ``maintain``
     themselves, so they attach the driver the loop would register, without its thread.
     """
-    store._attach_maintenance_driver()
+    driver = store._attach_maintenance_driver()
     try:
         yield
     finally:
-        store._detach_maintenance_driver()
+        store._detach_maintenance_driver(driver)
 
 
 def test_a_tip_flush_after_a_partial_boundary_release_does_not_checkpoint_the_boundary(
