@@ -24,24 +24,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from vibe.cardano.ledger.core import _aeson as a
 from vibe.cardano.ledger.core.base_types import EpochInterval, NonNegativeInterval, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.genesis_json import (
-    InjectionData,
-    NoInjection,
-    parse_hash,
-    parse_injection_data,
-    parse_list_map,
-    parse_map,
-    parse_word,
-)
-from vibe.cardano.ledger.core.plutus.cost_models import CostModel, _guard_number_of_parameters
-from vibe.cardano.ledger.core.plutus.cost_models import _parse_int64_list as _int64_list
-from vibe.cardano.ledger.core.plutus.language import Language
+from vibe.cardano.ledger.core.plutus.cost_models import CostModel
 from vibe.cardano.ledger.eras.conway.pparams import DRepVotingThresholds, PoolVotingThresholds
+from vibe.cardano.ledger.eras.shelley.genesis import (
+    InjectionData,
+)
 
 __haskell_api__ = "Cardano.Ledger.Conway.Genesis"
+
 
 __all__ = [
     "Anchor",
@@ -54,16 +46,6 @@ __all__ = [
     "conway_genesis_from_json",
     "parse_credential",
 ]
-
-_WORD16 = parse_word(16)
-_WORD64 = parse_word(64)
-_HASH28 = 28
-_HASH32 = 32
-
-
-# ---------------------------------------------------------------------------
-# Credentials, anchors, constitution, committee
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -84,25 +66,9 @@ def parse_credential(text: str) -> Credential:
     ``T.splitOn "-"`` must give exactly two parts; the hash goes through
     ``hashFromTextAsHex`` (28 bytes).
     """
-    parts = text.split("-")
-    if len(parts) == 2 and parts[0] in ("keyHash", "scriptHash"):
-        h = parts[1]
-        if _is_hex(h) and len(h) == 2 * _HASH28:
-            return Credential(parts[0] == "scriptHash", bytes.fromhex(h))
-        raise a.JsonParseError(f"Invalid hash: {a.show_text(h)}")
-    raise a.JsonParseError(f"Invalid credential: {a.show_text(text)}")
+    from vibe.cardano.ledger.eras.conway._genesis_json import parse_credential as impl
 
-
-def _is_hex(s: str) -> bool:
-    return len(s) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in s)
-
-
-def _text(v: object) -> str:
-    if not isinstance(v, str):
-        raise a.JsonParseError(
-            f"parsing Text failed, expected String, but encountered {a._kind(v)}"
-        )
-    return v
+    return impl(text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,10 +84,9 @@ class Anchor:
 
     @classmethod
     def from_json(cls, v: object) -> Anchor:
-        o = a.with_object("Anchor", v)
-        return cls(
-            url=a.field(o, "url", _text), data_hash=a.field(o, "dataHash", parse_hash(_HASH32))
-        )
+        from vibe.cardano.ledger.eras.conway._genesis_json import anchor_from_json
+
+        return anchor_from_json(v)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,11 +98,9 @@ class Constitution:
 
     @classmethod
     def from_json(cls, v: object) -> Constitution:
-        o = a.with_object("Constitution", v)
-        return cls(
-            anchor=a.field(o, "anchor", Anchor.from_json),
-            guardrails_script_hash=a.field_maybe(o, "script", parse_hash(_HASH28)),
-        )
+        from vibe.cardano.ledger.eras.conway._genesis_json import constitution_from_json
+
+        return constitution_from_json(v)
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,26 +116,9 @@ class Committee:
 
     @classmethod
     def from_json(cls, v: object) -> Committee:
-        o = a.with_object("Committee", v)
-        return cls(
-            members=a.field(o, "members", parse_map(parse_credential, _WORD64)),
-            threshold=a.field(o, "threshold", UnitInterval.from_json),
-        )
+        from vibe.cardano.ledger.eras.conway._genesis_json import committee_from_json
 
-
-# ---------------------------------------------------------------------------
-# UpgradeConwayPParams
-# ---------------------------------------------------------------------------
-
-
-def _plutus_v3_cost_model(v: object) -> CostModel:
-    """``parseCostModelAsArray False PlutusV3 =<< o .: "plutusV3CostModel"`` (PParams.hs:1096).
-
-    The ``.:`` only parses an ``Array`` (aeson ``withArray "Vector"``); the
-    elements and the 251-parameter guard run after it, outside the key, so
-    their errors are reported at the object's path.
-    """
-    return CostModel(Language.PlutusV3, _int64_list(v))
+        return committee_from_json(v)
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,31 +141,9 @@ class UpgradeConwayPParams:
 
     @classmethod
     def from_json(cls, v: object) -> UpgradeConwayPParams:
-        """``parseJSON`` (PParams.hs:1083-1096), fields in this order."""
-        o = a.with_object("UpgradeConwayPParams", v)
-        f = a.field
-        pvt = f(o, "poolVotingThresholds", PoolVotingThresholds.from_json)
-        dvt = f(o, "dRepVotingThresholds", DRepVotingThresholds.from_json)
-        cms = f(o, "committeeMinSize", _WORD16)
-        cmtl = f(o, "committeeMaxTermLength", EpochInterval.from_json)
-        gal = f(o, "govActionLifetime", EpochInterval.from_json)
-        gad = f(o, "govActionDeposit", Coin.from_json)
-        dd = f(o, "dRepDeposit", Coin.from_json)
-        da = f(o, "dRepActivity", EpochInterval.from_json)
-        mfr = f(o, "minFeeRefScriptCostPerByte", NonNegativeInterval.from_json)
-        raw = f(o, "plutusV3CostModel", lambda x: a.with_array("Vector", x))
-        cm = _plutus_v3_cost_model(raw)
-        _guard_number_of_parameters(Language.PlutusV3, len(raw))
-        return cls(pvt, dvt, cms, cmtl, gal, gad, dd, da, mfr, cm)
+        from vibe.cardano.ledger.eras.conway._genesis_json import upgrade_conway_p_params_from_json
 
-
-# ---------------------------------------------------------------------------
-# ConwayGenesis
-# ---------------------------------------------------------------------------
-
-
-def _raw(v: object) -> object:
-    return v
+        return upgrade_conway_p_params_from_json(v)
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,14 +155,9 @@ class ConwayExtraConfig:
 
     @classmethod
     def from_json(cls, v: object) -> ConwayExtraConfig:
-        o = a.with_object("ConwayExtraConfig", v)
-        p = parse_injection_data(parse_credential, _raw)
-        delegs = a.field_maybe(o, "delegs", p)
-        dreps = a.field_maybe(o, "initialDReps", p)
-        return cls(
-            delegs=NoInjection() if delegs is None else delegs,
-            initial_dreps=NoInjection() if dreps is None else dreps,
-        )
+        from vibe.cardano.ledger.eras.conway._genesis_json import conway_extra_config_from_json
+
+        return conway_extra_config_from_json(v)
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,12 +186,6 @@ def conway_genesis_from_json(v: object) -> ConwayGenesis:
     The upgrade parameters are parsed from the same object
     (``parseJSON (Object obj)``), so their keys sit at the top level.
     """
-    o = a.with_object("ConwayGenesis", v)
-    upgrade = UpgradeConwayPParams.from_json(o)
-    constitution = a.field(o, "constitution", Constitution.from_json)
-    committee = a.field(o, "committee", Committee.from_json)
-    list_map = parse_list_map(parse_credential, _raw)
-    delegs = a.field_maybe(o, "delegs", list_map) or ()
-    dreps = a.field_maybe(o, "initialDReps", list_map) or ()
-    extra = a.field_maybe(o, "extraConfig", ConwayExtraConfig.from_json)
-    return ConwayGenesis(upgrade, constitution, committee, delegs, dreps, extra)
+    from vibe.cardano.ledger.eras.conway._genesis_json import conway_genesis_from_json as impl
+
+    return impl(v)

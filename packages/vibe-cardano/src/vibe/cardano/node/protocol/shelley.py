@@ -37,7 +37,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, fields
 
-from vibe.cardano.ledger.core._aeson import show_text
 from vibe.cardano.node.configuration import ProtocolFilepaths
 
 __haskell_api__ = "Cardano.Node.Protocol.Shelley"
@@ -232,9 +231,13 @@ class GenesisReadFileError(GenesisReadError):
     io_error: str
 
     def haskell_show(self) -> str:
+        from vibe.cardano.ledger.core._aeson import show_text
+
         return f"GenesisReadFileError {show_text(self.path)} {self.io_error}"
 
     def __str__(self) -> str:
+        from vibe.cardano.ledger.core._aeson import show_text
+
         return (
             f"There was an error reading the genesis file: {show_text(self.path)} "
             f"Error: {self.io_error}"
@@ -269,9 +272,13 @@ class GenesisDecodeError(GenesisReadError):
     message: str
 
     def haskell_show(self) -> str:
+        from vibe.cardano.ledger.core._aeson import show_text
+
         return f"GenesisDecodeError {show_text(self.path)} {show_text(self.message)}"
 
     def __str__(self) -> str:
+        from vibe.cardano.ledger.core._aeson import show_text
+
         return (
             f"There was an error parsing the genesis file: {show_text(self.path)} "
             f"Error: {show_text(self.message)}"

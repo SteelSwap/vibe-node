@@ -16,7 +16,8 @@ the errors Haskell reports, at the same JSON path:
   a ``Key`` on the error path.
 * ``Map k v`` (aeson's own instance): the same pairs in key order, but both the
   key and the value parser run under ``<?> Key k``.
-* ``InjectionData k v`` (``Cardano.Ledger.Shelley.Genesis``,
+* ``InjectionData k v``'s parser (the type is in ``vibe.cardano.ledger.eras.shelley.genesis``;
+  ``Cardano.Ledger.Shelley.Genesis``,
   vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:795-848).
 
 Plan module m7.3.7 (rework plan §2.3 #10) writes these; m7.4.18 owns the
@@ -27,16 +28,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any
 
 from vibe.cardano.ledger.core import _aeson as a
+from vibe.cardano.ledger.eras.shelley.genesis import (
+    EmbeddedInjection,
+    InjectionData,
+    InjectionFromFile,
+    NoInjection,
+)
 
 __all__ = [
-    "EmbeddedInjection",
-    "InjectionData",
-    "InjectionFromFile",
-    "NoInjection",
     "parse_hash",
     "parse_hash_key",
     "parse_injection_data",
@@ -120,34 +121,6 @@ def parse_map[K, V](
 # ---------------------------------------------------------------------------
 # InjectionData
 # ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class NoInjection:
-    """Haskell ``NoInjection`` (Genesis.hs:797-798)."""
-
-
-@dataclass(frozen=True, slots=True)
-class InjectionFromFile:
-    """``InjectionFromFile !FsPath !(Hash Blake2b_256 ByteString)`` (Genesis.hs:799-800).
-
-    ``file`` is the ``FsPath`` segments, relative to the genesis file's directory
-    (``shelleyGenesisFS``, cardano-node Protocol/Cardano.hs:157-159).
-    """
-
-    file: tuple[str, ...]
-    hash: bytes
-
-
-@dataclass(frozen=True, slots=True)
-class EmbeddedInjection[K, V]:
-    """``EmbeddedInjection !(ListMap k v)`` (Genesis.hs:801-802): pairs in key order."""
-
-    data: tuple[tuple[K, V], ...]
-
-
-type InjectionData = NoInjection | InjectionFromFile | EmbeddedInjection[Any, Any]
-"""Haskell ``InjectionData k v`` (Genesis.hs:795-803)."""
 
 
 def _fs_path_segments(v: object) -> tuple[str, ...]:

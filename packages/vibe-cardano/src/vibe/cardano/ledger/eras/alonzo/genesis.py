@@ -27,8 +27,6 @@ from vibe.cardano.ledger.core.plutus.cost_models import CostModel, CostModels, p
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, Prices
 from vibe.cardano.ledger.core.plutus.language import Language
 
-__haskell_api__ = "Cardano.Ledger.Alonzo.Genesis"
-
 __all__ = ["AlonzoExtraConfig", "AlonzoGenesis", "alonzo_genesis_from_json"]
 
 _WORD32 = parse_word(32)
