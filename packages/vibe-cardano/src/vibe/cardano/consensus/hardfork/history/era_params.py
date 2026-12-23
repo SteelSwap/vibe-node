@@ -13,8 +13,9 @@ Peras fields exist only so the CBOR matches 11.2.4: every Cardano era has
 (rework plan §7.2).
 
 Implemented by plan module 3.4 (m7.3.4-hfc-history); verified against the
-Haskell goldens and the ``hfc-history-vectors`` exporter
-(``infra/ledger-oracle/hfc-history-vectors``).
+N2C ``LedgerConfig`` golden and Haskell's own decoder verdicts from the
+``hfc-history`` exporter (``infra/ledger-oracle/hfc-history``; replay in
+tests/conformance/consensus/test_hfc_history_replay.py).
 """
 
 from __future__ import annotations

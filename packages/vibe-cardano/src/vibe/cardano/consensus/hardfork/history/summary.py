@@ -17,7 +17,9 @@ must therefore match Haskell byte for byte. ``Bound`` encodes four fields
 or four.
 
 Implemented by plan module 3.4 (m7.3.4-hfc-history); verified against the
-Haskell goldens and the ``hfc-history-vectors`` exporter.
+N2C ``Result_HardFork`` golden and the ``hfc-history`` exporter's vectors
+(``summarize``, ``invariantSummary`` and the codecs over Haskell's own
+generators; tests/conformance/consensus/test_hfc_history_replay.py).
 """
 
 from __future__ import annotations

@@ -19,8 +19,9 @@ The Peras round queries (``slotToPerasRoundNo`` and friends, Qry.hs:671-765)
 are NEW (rework plan §7.2) and not part of this contract.
 
 Implemented by plan module 3.4 (m7.3.4-hfc-history); verified against the
-``hfc-history-vectors`` exporter (Haskell's ``runQuery`` over Haskell's
-generators) and the Haskell goldens.
+``hfc-history`` exporter's vectors (Haskell's ``runQueryEraIndexed`` over
+Haskell's own generators; tests/conformance/consensus/test_hfc_history_replay.py)
+and the N2C ``Result_HardFork`` golden.
 
 ``PastHorizonException.past_horizon_expression`` is a readable name of the
 query, not Haskell's ``show`` of the PHOAS expression (diagnostic only).

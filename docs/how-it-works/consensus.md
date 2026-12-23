@@ -6,7 +6,7 @@ Every time you delegate your ADA to a stake pool, you're participating in consen
 
 Cardano uses a consensus protocol called **Ouroboros Praos**. Its job is to answer two fundamental questions: *who gets to make the next block?* and *which chain is the real one when there's a disagreement?*
 
-Time on Cardano is divided into **slots** (one per second) and **epochs** (432,000 slots, or about 5 days). Every slot is an opportunity for a block to be created, but most slots are empty — only about 5% of slots actually produce a block. This is by design: spacing out blocks gives the network time to propagate each one before the next arrives.
+Time on Cardano is divided into **slots** and **epochs**. Today a slot is one second and an epoch is 432,000 slots, about 5 days, but it was not always so: in the Byron era a slot was 20 seconds and an epoch 21,600 slots (still 5 days). Every slot is an opportunity for a block to be created, but most slots are empty — only about 5% of slots actually produce a block. This is by design: spacing out blocks gives the network time to propagate each one before the next arrives. [Telling the time across eras](#telling-the-time-across-eras) explains how the node converts between slots, epochs and the clock when the rules change at a hard fork.
 
 At each slot, every stake pool secretly runs a **VRF lottery** (Verifiable Random Function). The pool combines its private key with the slot number to produce a random output. If that output falls below a threshold determined by the pool's stake, the pool wins the right to produce a block. More stake means a lower threshold, which means a higher chance of winning — but it's still random. Small pools win too, just less often.
 
@@ -26,6 +26,20 @@ flowchart LR
 ```
 
 How long before the end the candidate freezes depends on the era. In Babbage it is 3k/f slots (25,920 on preview, 129,600 on mainnet); from Conway it is 4k/f slots (34,560 on preview, 172,800 on mainnet), which leaves room for Ouroboros Genesis. vibe-node takes the window from the era, as the Haskell node does, and checks its result against nonce states the Haskell node wrote.
+
+## Telling the Time Across Eras
+
+Because slot length and epoch size can change at every hard fork, "which epoch is slot 50,000,000?" has no single formula. The node keeps an **era history**: for each era, where it started (a time, a slot and an epoch), where it ends, and its slot length and epoch size. Converting a slot to an epoch or a clock time means finding the era that contains the slot and counting from that era's start.
+
+The last era's end is the interesting part. Nobody knows when the next hard fork will happen until it is voted in, so the node only trusts the current rules for a **safe zone** past its ledger tip (on mainnet, 3k/f = 129,600 slots, a day and a half). Beyond that point, the **horizon**, a conversion has no answer: the node raises a "past horizon" error and waits, rather than guess. A header from far beyond the horizon cannot be checked yet, so it is not judged at all.
+
+```mermaid
+flowchart LR
+    B["Byron<br/>20 s slots<br/>21,600-slot epochs"] -->|"hard fork at epoch 208"| S["Shelley … Conway<br/>1 s slots<br/>432,000-slot epochs"]
+    S -->|"ledger tip + safe zone"| H(["horizon:<br/>past here, no answer yet"])
+```
+
+vibe-node's era history is a port of the Haskell node's `Ouroboros.Consensus.HardFork.History`: the same era summaries, the same boundary rules down to the picosecond, and the same bytes on the wire when a wallet asks for the history (`GetInterpreter`). It is checked against answers computed by the Haskell code itself, for thousands of slots, epochs and times around every era boundary and the horizon. Until module 3.17 wires it in, the running node still uses the older single-era arithmetic.
 
 ## Forks and Chain Selection
 
