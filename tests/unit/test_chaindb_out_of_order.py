@@ -1,22 +1,21 @@
-"""Tests for ChainDB out-of-order block arrival (multi-peer support)."""
+"""Tests for ChainDB out-of-order block arrival (multi-peer support).
+
+Blocks are synthetic Conway disk blocks (:mod:`vibe.cardano.testing.chain_blocks`),
+built in chain order and then added in the order a test needs.
+"""
 
 from __future__ import annotations
 
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.volatile import VolatileDB
-
-
-def _make_hash(n: int) -> bytes:
-    """Create a deterministic 32-byte hash from an integer."""
-    return n.to_bytes(32, "big")
+from vibe.cardano.testing.chain_blocks import add, open_volatile_db, synth_block, synth_chain
 
 
 def _make_chaindb(tmp_path, k: int = 10) -> ChainDB:
     """Create a ChainDB with disk-backed stores (matches existing test pattern)."""
     imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
-    vol = VolatileDB(db_dir=tmp_path / "volatile")
+    vol = open_volatile_db(tmp_path / "volatile")
     led = LedgerDB(k=k, snapshot_dir=tmp_path / "ledger")
     return ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=k)
 
@@ -29,35 +28,18 @@ class TestOutOfOrderArrival:
         db = _make_chaindb(tmp_path)
         db.start_chain_sel_runner()
         try:
+            b1, b2, b3 = synth_chain(3)
             # Block 1 (genesis child)
-            r1 = db.add_block(
-                slot=1,
-                block_hash=_make_hash(1),
-                predecessor_hash=_make_hash(0),
-                block_number=1,
-                cbor_bytes=b"block1",
-            )
+            r1 = add(db, b1)
             assert r1.adopted
 
             # Block 3 arrives BEFORE block 2 — predecessor not yet stored
-            r3 = db.add_block(
-                slot=3,
-                block_hash=_make_hash(3),
-                predecessor_hash=_make_hash(2),
-                block_number=3,
-                cbor_bytes=b"block3",
-            )
+            add(db, b3)
             # Block 3 stored but chain can't extend (predecessor not reachable)
             assert db._tip.block_number == 1
 
             # Block 2 arrives — fills the gap
-            r2 = db.add_block(
-                slot=2,
-                block_hash=_make_hash(2),
-                predecessor_hash=_make_hash(1),
-                block_number=2,
-                cbor_bytes=b"block2",
-            )
+            r2 = add(db, b2)
             # Now chain should extend through 1 -> 2 -> 3
             assert r2.adopted
             assert db._tip.block_number == 3
@@ -69,34 +51,17 @@ class TestOutOfOrderArrival:
         db = _make_chaindb(tmp_path)
         db.start_chain_sel_runner()
         try:
+            b1, b2, b3, b4, b5 = synth_chain(5)
             # Block 1
-            db.add_block(
-                slot=1,
-                block_hash=_make_hash(1),
-                predecessor_hash=_make_hash(0),
-                block_number=1,
-                cbor_bytes=b"block1",
-            )
+            add(db, b1)
 
             # Blocks 3, 4, 5 arrive (chain fragment without block 2)
-            for i in [3, 4, 5]:
-                db.add_block(
-                    slot=i,
-                    block_hash=_make_hash(i),
-                    predecessor_hash=_make_hash(i - 1),
-                    block_number=i,
-                    cbor_bytes=b"block",
-                )
+            for b in (b3, b4, b5):
+                add(db, b)
             assert db._tip.block_number == 1  # can't extend yet
 
             # Block 2 fills the gap — chain extends to 5
-            db.add_block(
-                slot=2,
-                block_hash=_make_hash(2),
-                predecessor_hash=_make_hash(1),
-                block_number=2,
-                cbor_bytes=b"block2",
-            )
+            add(db, b2)
             assert db._tip.block_number == 5
         finally:
             db.stop_chain_sel_runner()
@@ -106,24 +71,13 @@ class TestOutOfOrderArrival:
         db = _make_chaindb(tmp_path)
         db.start_chain_sel_runner()
         try:
-            db.add_block(
-                slot=1,
-                block_hash=_make_hash(1),
-                predecessor_hash=_make_hash(0),
-                block_number=1,
-                cbor_bytes=b"block1",
-            )
+            add(db, synth_block(1, 1, None))
 
             # Block on a different chain (predecessor 99, not stored)
-            db.add_block(
-                slot=10,
-                block_hash=_make_hash(10),
-                predecessor_hash=_make_hash(99),
-                block_number=10,
-                cbor_bytes=b"orphan",
-            )
+            orphan = synth_block(10, 10, (99).to_bytes(32, "big"))
+            add(db, orphan)
             assert db._tip.block_number == 1
-            assert _make_hash(10) in db.volatile_db._blocks
+            assert db.volatile_db.get_block_info()(orphan.hash) is not None
         finally:
             db.stop_chain_sel_runner()
 
@@ -133,29 +87,14 @@ class TestOutOfOrderArrival:
         db.start_chain_sel_runner()
         try:
             # Main chain: 0 -> 1
-            db.add_block(
-                slot=1,
-                block_hash=_make_hash(1),
-                predecessor_hash=_make_hash(0),
-                block_number=1,
-                cbor_bytes=b"block1",
-            )
+            b1 = synth_block(1, 1, None)
+            add(db, b1)
 
             # Fork A (stored out of order): 1 -> 2a -> 3a
-            db.add_block(
-                slot=3,
-                block_hash=_make_hash(30),
-                predecessor_hash=_make_hash(20),
-                block_number=3,
-                cbor_bytes=b"block3a",
-            )
-            db.add_block(
-                slot=2,
-                block_hash=_make_hash(20),
-                predecessor_hash=_make_hash(1),
-                block_number=2,
-                cbor_bytes=b"block2a",
-            )
+            b2a = synth_block(2, 2, b1.hash, salt=b"a")
+            b3a = synth_block(3, 3, b2a.hash, salt=b"a")
+            add(db, b3a)
+            add(db, b2a)
             # Should extend to 3a via successor walk
             assert db._tip.block_number == 3
         finally:

@@ -148,9 +148,9 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
 
     * storage construction (``ImmutableDB``/``VolatileDB``/``ChainDB``,
       ``initial_chain_selection``) and the Mithril import and legacy chunk
-      layout branches: the ImmutableDB and VolatileDB cutovers (M7.2.7,
-      M7.2.6), then the ChainDB cutover (M7.6.9) with ``ChainDB.open_db``;
-      the VolatileDB's own background writer thread goes with M7.2.6;
+      layout branches: the ImmutableDB cutover (M7.2.7), then the ChainDB
+      cutover (M7.6.9) with ``ChainDB.open_db``. The VolatileDB is already
+      the Haskell-format port (M7.2.6), opened with ``NoValidation``;
     * the Praos nonce cache, the ``VIBE_USE_LEGACY_PRAOS_ORACLE`` oracle and
       the Mithril nonce bootstrap and volatile replay (RUN-14): the
       ChainDB/LedgerDB system (M7.3.3 deletes the oracle branch, M7.3.14 the
@@ -162,9 +162,12 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
       (M7.8.7, M7.8.9);
     * ``NodeKernel`` construction: M7.8.18.
 
-    ``chain_db_args`` carries the validation policies. The legacy stores do
-    not validate on open, so they are only logged here; the ImmutableDB and
-    VolatileDB ports read them from their arguments.
+    ``chain_db_args`` carries the validation policies. They are only logged
+    here: the legacy ImmutableDB does not validate on open, and the VolatileDB
+    opens with ``NoValidation`` until ``ValidateAll`` can run, which needs
+    ``verify_block_integrity`` (M7.3.8; the Cardano integrity check fails
+    closed until then, so honouring ``ValidateAll`` after an unclean stop
+    would stop the node at boot).
     """
     logger.info(
         "ChainDB arguments: ImmutableDB %s, VolatileDB %s",
@@ -179,15 +182,267 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
     return components
 
 
+def _open_volatile_db(volatile_dir: Path, slots_per_kes_period: int) -> Any:
+    """Open the VolatileDB in ``volatile_dir`` with Haskell's default arguments.
+
+    1000 blocks per file and ``NoValidation`` (``defaultArgs``,
+    VolatileDB/Impl.hs:179-189). Names without a file id, such as the
+    pre-cutover ``<hash>.block`` files, are ignored and traced
+    (State.hs:303-343 ``mkOpenState``, ``InvalidFileNames``); a torn last
+    block is truncated (Parser.hs ``parseBlockFile``) and traced.
+
+    Haskell: ``VolatileDB.openDB`` (VolatileDB/Impl.hs:200-239) with the
+    ``cdbVolDbArgs`` of ``openChainDB`` (Node.hs:850-894).
+    """
+    from vibe.cardano.storage.fs.io import io_has_fs
+    from vibe.cardano.storage.volatile_db.cardano_codec import (
+        CardanoVolatileCodec,
+        cardano_check_integrity,
+    )
+    from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
+    from vibe.cardano.storage.volatile_db.types import InvalidFileNames, Truncate
+
+    def trace(ev: object) -> None:
+        if isinstance(ev, InvalidFileNames):
+            names = [p.fs_path_to_list[-1] for p in ev.paths if p.fs_path_to_list]
+            logger.warning(
+                "VolatileDB: ignoring %d files without a file id in %s "
+                "(pre-cutover <hash>.block files are never read; their blocks "
+                "are fetched again). First: %s",
+                len(names),
+                volatile_dir,
+                ", ".join(names[:3]),
+            )
+        elif isinstance(ev, Truncate):
+            logger.warning(
+                "VolatileDB: truncated %s at offset %d (%s)", ev.path, ev.offset, ev.error
+            )
+
+    return open_db(
+        VolatileDbArgs(
+            check_integrity=cardano_check_integrity(slots_per_kes_period),
+            codec=CardanoVolatileCodec(),
+            has_fs=io_has_fs(MountPoint(str(volatile_dir))),
+            tracer=trace,
+        )
+    )
+
+
+async def _immutable_tip_header(immutable_db: Any) -> Any:
+    """The decoded header of the ImmutableDB's tip block, or ``None`` when
+    the ImmutableDB is empty or the block does not decode (a Byron block, a
+    torn chunk).
+
+    The adapter is the one the ChainDB stores blocks with
+    (:func:`vibe.cardano.storage.cardano_disk.decode_cardano_disk_block`).
+    """
+    from vibe.cardano.binary.decoding import DecoderError
+    from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
+
+    tip_hash = immutable_db.get_tip_hash()
+    if tip_hash is None:
+        return None
+    raw = await immutable_db.get_block(tip_hash)
+    if raw is None:
+        return None
+    try:
+        return decode_cardano_disk_block(raw).header
+    except (DecoderError, NotImplementedError, ValueError) as exc:
+        logger.warning("ImmutableDB tip block %s does not decode (%s)", tip_hash.hex()[:16], exc)
+        return None
+
+
+async def _restore_selected_chain(chain_db: Any, immutable_db: Any) -> int:
+    """Initial chain selection, and the ImmutableDB tip as the chain tip when
+    no volatile block extends it. Returns the number of restored blocks.
+
+    ``initial_chain_selection`` rebuilds the selected chain from the
+    VolatileDB files. With no candidate, the selection is the empty fragment
+    anchored at the ImmutableDB tip (``curChain = Empty (AF.castAnchor i)``,
+    ChainSel.hs:166-169), so the tip is the ImmutableDB's. Its block number
+    is read from the tip block's header, as Haskell's anchor carries it
+    (``ImmutableDB.getTipAnchor``, ChainSel.hs:161); the ChainDB ignores
+    blocks at or below it and copies the next block number to the
+    ImmutableDB, so an estimate that is off stalls or stops the copy. This is
+    also the first start on a database whose ``volatile/`` holds only
+    pre-cutover ``<hash>.block`` files, which the VolatileDB ignores.
+
+    Haskell: ``openDBInternal`` (ChainDB/Impl.hs:196-222: ``LedgerDB.openDB``
+    then ``initialChainSelection``), ``initialChainSelection``
+    (ChainSel.hs:130-180).
+    """
+    restored = await chain_db.initial_chain_selection()
+    tip_hash = immutable_db.get_tip_hash()
+    if restored == 0 and tip_hash is not None:
+        hdr = await _immutable_tip_header(immutable_db)
+        if hdr is None:
+            logger.warning(
+                "ChainDB: the ImmutableDB tip's block number is estimated from its index"
+            )
+        chain_db.set_immutable_tip(
+            immutable_db.get_tip_slot(),
+            tip_hash,
+            block_number=hdr.block_no if hdr is not None else None,
+        )
+    return restored
+
+
+#: The suffix ``_reconcile_praos_cache`` renames a nonce cache to when the
+#: cache does not belong to the restored chain.
+STALE_PRAOS_CACHE_SUFFIX = ".stale"
+
+
+async def _reconcile_praos_cache(
+    chain_db: Any,
+    immutable_db: Any,
+    cache_path: Path,
+    restored: int,
+    *,
+    can_rebuild: bool,
+) -> None:
+    """Make ``praos_state.cache.json`` describe the restored chain's tip, or
+    set it aside.
+
+    The cache is the nonce state after the last block the ChainDB adopted,
+    written after that block's ``put_block``. It names no block, but its
+    ``lab_nonce`` is the predecessor hash of the last block it applied
+    (``praosStateLabNonce = prevHashToNonce (hvPrevHash b)``,
+    ouroboros-consensus-protocol Praos.hs:505-516 ``reupdateChainDepState``).
+    The restored chain is the ImmutableDB tip when ``restored`` is 0, else
+    the chain fragment and its anchor.
+
+    * ``lab_nonce`` is the tip's predecessor: the cache is at the tip; kept.
+    * It is the predecessor of an earlier block of the restored chain: the
+      process died after a block's write and before the cache write
+      (``chainSelSync`` writes first, ChainSel.hs:450-457). The later blocks
+      are applied to it, with the VRF output from their stored headers as
+      ``ChainDB._process_block`` applies them, and the cache is rewritten.
+    * Otherwise (the cache is ahead of the ImmutableDB tip on a pre-cutover
+      database whose volatile blocks the VolatileDB ignores, or on a fork the
+      restart did not select): with ``can_rebuild`` (a Mithril snapshot is
+      configured, so the boot rebuilds the nonce from the ImmutableDB) it is
+      renamed to ``<name>.stale``; without, it is kept and an error is
+      logged, as no other source exists.
+
+    ``lab_nonce`` identifies a block by its predecessor, so a cache written
+    at a sibling of a block on the restored chain is taken for that block.
+
+    Haskell keeps no such file: the nonces are part of the ledger states the
+    LedgerDB restores from a snapshot and the ImmutableDB
+    (LedgerDB/API.hs:532-550 ``initialize``, :664-678
+    ``replayStartingWith``), and ``initialChainSelection`` applies the
+    VolatileDB blocks on top. The cache and this check go with the LedgerDB
+    V2 port (M7.6.x).
+
+    The cache is the legacy ``consensus.praos_state.PraosState``, the same
+    state the live ChainDB path applies blocks to (``LedgerSeq.extend``), so a
+    catch-up here computes what an uninterrupted run would have. It stays the
+    legacy PraosState until the S3a post-C2 wiring module moves the ChainDB to
+    ``consensus.protocol.praos.PraosState`` (see M7.3.3 remaining); that
+    module moves the cache and this check together.
+    """
+    from vibe.cardano.consensus.praos_state import NEUTRAL, PraosState
+    from vibe.cardano.network.block import BlockHash
+    from vibe.cardano.storage.chaindb import header_vrf_output
+    from vibe.cardano.storage.immutable_db.api import BlockComponent, tuple_component
+    from vibe.cardano.storage.ledger_seq import LedgerSeq
+
+    if not cache_path.exists():
+        return
+    try:
+        cached = PraosState.load(cache_path)
+    except Exception:
+        return  # the cache load at boot reports and discards it
+    if cached is None:
+        return
+
+    def lab_of(prev_hash: bytes) -> bytes:
+        return NEUTRAL if prev_hash == NEUTRAL else prev_hash
+
+    def prev_of_header(hdr: Any) -> bytes:
+        return hdr.prev_hash.hash if isinstance(hdr.prev_hash, BlockHash) else NEUTRAL
+
+    # The restored chain, oldest first, as (slot, hash, predecessor), and the
+    # predecessor of its anchor when known.
+    chain: list[tuple[int, bytes, bytes]] = []
+    anchor: tuple[bytes, bytes] | None = None  # (anchor hash, its predecessor)
+    imm_hdr = await _immutable_tip_header(immutable_db)
+    if restored == 0:
+        if imm_hdr is not None:
+            chain.append((imm_hdr.slot, imm_hdr.hash, prev_of_header(imm_hdr)))
+    else:
+        chain = [(e.slot, e.block_hash, e.predecessor_hash) for e in chain_db.get_current_chain()]
+        anchor_hash = chain[0][2] if chain else None
+        info = chain_db.volatile_db.get_block_info()(anchor_hash) if anchor_hash else None
+        if info is not None:
+            prev = info.prev_hash
+            anchor = (anchor_hash, prev.hash if isinstance(prev, BlockHash) else NEUTRAL)
+        elif imm_hdr is not None and anchor_hash == imm_hdr.hash:
+            anchor = (anchor_hash, prev_of_header(imm_hdr))
+
+    # The cache's block: its index in ``chain`` (-1 for the anchor) and hash.
+    at: int | None = None
+    at_hash = b""
+    for i in range(len(chain) - 1, -1, -1):
+        if lab_of(chain[i][2]) == cached.lab_nonce:
+            at, at_hash = i, chain[i][1]
+            break
+    if at is None and anchor is not None and lab_of(anchor[1]) == cached.lab_nonce:
+        at, at_hash = -1, anchor[0]
+
+    if at is not None and at == len(chain) - 1:
+        return  # the cache is at the restored tip
+
+    missing = chain[at + 1 :] if at is not None else []
+    vrf_view = tuple_component(BlockComponent.GET_NESTED_CTXT, BlockComponent.GET_RAW_HEADER)
+    vrfs: list[bytes | None] = []
+    for _, block_hash, _ in missing:
+        got = chain_db.volatile_db.get_block_component(vrf_view, block_hash)
+        vrfs.append(header_vrf_output(*got) if got is not None else None)
+    if at is not None and all(vrfs):
+        seq = LedgerSeq(cached, at_hash, max_rollback=len(missing) + 1)
+        for (slot, block_hash, prev), vrf in zip(missing, vrfs, strict=True):
+            seq = seq.extend(slot=slot, block_hash=block_hash, prev_hash=prev, vrf_output=vrf)
+        tmp_path = cache_path.with_name(cache_path.name + ".tmp")
+        seq.tip_state().save(tmp_path)
+        tmp_path.replace(cache_path)
+        logger.warning(
+            "%s was %d block(s) behind the restored tip (stopped between a "
+            "block's write and the cache write); applied them from the VolatileDB",
+            cache_path.name,
+            len(missing),
+        )
+        return
+
+    if can_rebuild:
+        stale = cache_path.with_name(cache_path.name + STALE_PRAOS_CACHE_SUFFIX)
+        cache_path.replace(stale)
+        logger.warning(
+            "%s does not match the restored chain (tip %s); moved it to %s so "
+            "the nonce is rebuilt from the ImmutableDB",
+            cache_path.name,
+            chain[-1][1].hex()[:16] if chain else "none",
+            stale.name,
+        )
+    else:
+        logger.error(
+            "%s does not match the restored chain (tip %s) and no Mithril "
+            "snapshot is configured to rebuild the nonce from; using it as it is",
+            cache_path.name,
+            chain[-1][1].hex()[:16] if chain else "none",
+        )
+
+
 async def _legacy_async_init(config: NodeConfig) -> dict:
     """Async initialisation: storage, Mithril import, ledger restore.
 
     Returns a dict of initialised components for the threading phase.
     """
-    from vibe.cardano.storage.chaindb import ChainDB
+    import os
+
+    from vibe.cardano.storage.chaindb import ADD_BLOCK_TRACE_ENV, ChainDB, log_add_block_event
     from vibe.cardano.storage.immutable import ImmutableDB
     from vibe.cardano.storage.ledger import LedgerDB
-    from vibe.cardano.storage.volatile import VolatileDB
 
     from .kernel import NodeKernel
 
@@ -212,7 +467,7 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         base_dir=db_path / "immutable",
         epoch_size=config.epoch_length,
     )
-    volatile_db = VolatileDB(db_dir=db_path / "volatile")
+    volatile_db = _open_volatile_db(db_path / "volatile", config.slots_per_kes_period)
     ledger_db = LedgerDB(
         k=config.security_param,
         snapshot_dir=db_path / "ledger-snapshots",
@@ -223,11 +478,28 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         ledger_db=ledger_db,
         k=config.security_param,
         lock=chaindb_lock,
+        db_path=db_path,
+        # One log line per change of the selected chain, for the devnet
+        # kill-cycle harness (infra/devnet/scripts/killcycle.sh). Haskell
+        # prints these traces by default (Notice); vibe keeps them behind a
+        # flag so a bulk sync does not log every block.
+        add_block_tracer=(
+            log_add_block_event if os.environ.get(ADD_BLOCK_TRACE_ENV) == "1" else None
+        ),
     )
 
     # --- Initial chain selection (recover from previous run) ---
     # Haskell ref: openDB → initialChainSelection
-    restored = await chain_db.initial_chain_selection()
+    restored = await _restore_selected_chain(chain_db, immutable_db)
+    from vibe.cardano.consensus.praos_state import PraosState as _PraosState
+
+    await _reconcile_praos_cache(
+        chain_db,
+        immutable_db,
+        db_path / _PraosState.PERSIST_FILENAME,
+        restored,
+        can_rebuild=config.mithril_snapshot_path is not None,
+    )
 
     # Mithril snapshot: one-time block import + always-reload stake/delegation.
     # Block import only runs when the DB is empty (first boot).
@@ -547,8 +819,12 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
             skipped_no_vrf = 0
             skipped_error = 0
             first_error = None
+            from vibe.cardano.storage.immutable_db.api import BlockComponent
+
             for entry in fragment:
-                block_cbor = chain_db.volatile_db._blocks.get(entry.block_hash)
+                block_cbor = chain_db.volatile_db.get_block_component(
+                    BlockComponent.GET_RAW_BLOCK, entry.block_hash
+                )
                 if block_cbor is None:
                     skipped_no_cbor += 1
                     continue
@@ -1275,7 +1551,7 @@ def _run_threads_until_exception(
     cancelled, and the ChainDB is closed, before that first exception reaches
     ``run_with_checked_db``, so the clean marker is written only after the
     close (Haskell writes it first and closes the ChainDB when the registry
-    closes; the legacy VolatileDB buffers writes until ``close``). An error
+    closes). An error
     while stopping or closing is logged and the first exception is raised.
 
     Haskell: ``withRegistry`` around the node in ``runWith`` (Node.hs:483) and
