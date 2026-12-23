@@ -103,12 +103,12 @@ class FixedPoint:
 
     @classmethod
     def from_integer(cls, i: int) -> FixedPoint:
-        """``fromInteger`` / ``fromIntegral``: exact."""
+        """``fromInteger`` / ``fromIntegral``: exact; the leader check's use is BH:403."""
         return cls(i * FP_PRECISION)
 
     @classmethod
     def from_rational(cls, r: Fraction) -> FixedPoint:
-        """``fromRational``: ``floor (r * 10^34)``."""
+        """``fromRational``: ``floor (r * 10^34)``; the leader check's uses are BH:402-404."""
         return cls((r.numerator * FP_PRECISION) // r.denominator)
 
     def __add__(self, other: FixedPoint) -> FixedPoint:
