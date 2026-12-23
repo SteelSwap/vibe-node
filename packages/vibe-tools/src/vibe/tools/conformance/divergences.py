@@ -94,6 +94,7 @@ RAISES: Mapping[str, str] = {
     "GoldenCheckError": "vibe.tools.conformance.golden.GoldenCheckError",
     "CodecError": "vibe.core.protocols.codec.CodecError",
     "NameError": "builtins.NameError",
+    "UnsupportedEra": "vibe.cardano.consensus.hardfork.cardano.eras.UnsupportedEra",
     "Failed": "_pytest.outcomes.Failed",
 }
 """The closed vocabulary of ``raises`` names and the classes they stand for.
@@ -106,6 +107,8 @@ RAISES: Mapping[str, str] = {
   oracle failed (``GoldenCheckError`` is the golden harness's subclass).
 * ``CodecError``: a vibe protocol codec rejected Haskell's bytes.
 * ``NameError``: a bug in vibe code, named by the entry's note.
+* ``UnsupportedEra``: a strict codec met the Dijkstra era (index 7), which the
+  11.2.4 repair target stops on (upgrade track).
 * ``Failed``: ``pytest.fail``; needs ``match``.
 
 Broad classes (``Exception``, ``ValueError``, ``KeyError``...) are left out on

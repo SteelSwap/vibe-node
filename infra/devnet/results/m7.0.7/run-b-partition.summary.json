@@ -1,0 +1,207 @@
+{
+  "classes": {
+    "control": {
+      "agreed": 301,
+      "failures": {
+        "diverged": 18
+      },
+      "match": {},
+      "max_slot_distance": 109,
+      "ratio": 0.9435736677115988,
+      "rounds": 319
+    },
+    "vibe": {
+      "agreed": 0,
+      "failures": {
+        "parse": 319
+      },
+      "match": {},
+      "max_slot_distance": null,
+      "ratio": 0.0,
+      "rounds": 319
+    }
+  },
+  "ended": 1798042471.622,
+  "failures_by_kind": {
+    "diverged": 18,
+    "parse": 319
+  },
+  "first_round": 1798042146.48,
+  "format": 1,
+  "grace_s": 10.0,
+  "interrupted": false,
+  "interval_s": 1.0,
+  "last_round": 1798042470.647,
+  "nodes": {
+    "haskell-node-1": {
+      "failures": {},
+      "first_tip": {
+        "block": 52,
+        "hash": "0x63dac7e23ab79b8053af2f1d7deb0f33eff68c45f2120be899e18f1d6459e2",
+        "slot": 1623
+      },
+      "kind": "haskell",
+      "last_tip": {
+        "block": 148,
+        "hash": "0x98a65feb283f7e4a47c45d312a12863b2ec4ac1fa1048e16efd8491c4bb69c",
+        "slot": 4871
+      },
+      "max_quiet_s": 14.299,
+      "method": "cli",
+      "ok": 319,
+      "samples": 319,
+      "target": "/sockets/haskell-node-1/node.socket"
+    },
+    "haskell-node-2": {
+      "failures": {},
+      "first_tip": {
+        "block": 52,
+        "hash": "0x63dac7e23ab79b8053af2f1d7deb0f33eff68c45f2120be899e18f1d6459e2",
+        "slot": 1623
+      },
+      "kind": "haskell",
+      "last_tip": {
+        "block": 148,
+        "hash": "0x98a65feb283f7e4a47c45d312a12863b2ec4ac1fa1048e16efd8491c4bb69c",
+        "slot": 4871
+      },
+      "max_quiet_s": 15.296,
+      "method": "cli",
+      "ok": 319,
+      "samples": 319,
+      "target": "/sockets/haskell-node-2/node.socket"
+    },
+    "vibe-uv-standin": {
+      "failures": {
+        "parse": 319
+      },
+      "first_tip": null,
+      "kind": "vibe",
+      "last_tip": null,
+      "max_quiet_s": 444.475,
+      "method": "ping",
+      "ok": 0,
+      "samples": 319,
+      "target": "vibe-uv-standin:3001"
+    }
+  },
+  "pairs": {
+    "haskell-node-1|haskell-node-2": {
+      "agreed": 301,
+      "class": "control",
+      "failures": {
+        "diverged": 18
+      },
+      "match": {
+        "history": 8,
+        "same": 293
+      },
+      "max_slot_distance": 109,
+      "ratio": 0.9435736677115988,
+      "rounds": 319
+    },
+    "haskell-node-1|vibe-uv-standin": {
+      "agreed": 0,
+      "class": "vibe",
+      "failures": {
+        "parse": 319
+      },
+      "match": {},
+      "max_slot_distance": null,
+      "ratio": 0.0,
+      "rounds": 319
+    },
+    "haskell-node-2|vibe-uv-standin": {
+      "agreed": 0,
+      "class": "vibe",
+      "failures": {
+        "parse": 319
+      },
+      "match": {},
+      "max_slot_distance": null,
+      "ratio": 0.0,
+      "rounds": 319
+    }
+  },
+  "probe_timeout_s": 5.0,
+  "spans": {
+    "control": [
+      {
+        "duration_s": 17.317,
+        "end": 1798042172.951,
+        "kinds": {
+          "diverged": 18
+        },
+        "rounds": 18,
+        "start": 1798042155.634
+      }
+    ],
+    "vibe": [
+      {
+        "duration_s": 324.167,
+        "end": 1798042470.647,
+        "kinds": {
+          "parse": 319
+        },
+        "rounds": 319,
+        "start": 1798042146.48
+      }
+    ]
+  },
+  "spans_dropped": {
+    "control": 0,
+    "vibe": 0
+  },
+  "started": 1798042146.231,
+  "tool": "vibe.tools.oracle.tipmon",
+  "verdict": {
+    "control_agreed": false,
+    "ok": false,
+    "vibe_agreed": false,
+    "watchdog_ok": true
+  },
+  "watchdog": {
+    "horizon": {
+      "active_slots_coeff": "1/20",
+      "horizon_s": 30.0,
+      "security_param": 5,
+      "slot_length_s": "1/10",
+      "stability_window_slots": 300,
+      "stall_timeout_s": 60.0,
+      "system_start": 1798041983.0
+    },
+    "trip_count": 0,
+    "trips": []
+  },
+  "window_seconds": 3600.0,
+  "window_slots": 2160,
+  "windows": [
+    {
+      "classes": {
+        "control": {
+          "agreed": 301,
+          "failures": {
+            "diverged": 18
+          },
+          "match": {},
+          "max_slot_distance": 109,
+          "ratio": 0.9435736677115988,
+          "rounds": 319
+        },
+        "vibe": {
+          "agreed": 0,
+          "failures": {
+            "parse": 319
+          },
+          "match": {},
+          "max_slot_distance": null,
+          "ratio": 0.0,
+          "rounds": 319
+        }
+      },
+      "end": 1798045746.231,
+      "start": 1798042146.231,
+      "watchdog_trips": 0
+    }
+  ]
+}
