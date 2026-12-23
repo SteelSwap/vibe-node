@@ -199,7 +199,7 @@ If the newest snapshot cannot be read (for example because the power failed whil
 
 ## sqlite UTxO backend measurements
 
-`tests/benchmark/test_bench_sqlite_utxo_backend.py` measures the sqlite UTxO backend (M7.6.3) on a store of 1,000,000 entries (34-byte `TxIn` keys, 40 to 120-byte values, about the size of MemPack `TxOut`s; 130.5 MiB on disk, built in 2.4 s in one transaction). Each phase runs in a fresh interpreter. The numbers are from the development machine (macOS, APFS, Python 3.14.9, sqlite 3.54.1). macOS `fsync` does not flush the drive's write cache, so a Linux run with a real flush will show slower commits; the Linux cgroup split (`memory.current`, `anon`, `file`) is printed by the same script but was not measured here. They are reported, not gated: the commit gate at mainnet rates comes after VNODE-597 adds the account maps' pre-images to the same commit.
+`tests/benchmark/test_bench_sqlite_utxo_backend.py` measures the sqlite UTxO backend (M7.6.3) on a store of 1,000,000 entries (34-byte `TxIn` keys, 40 to 120-byte values, about the size of MemPack `TxOut`s; 130.5 MiB on disk, built in 2.4 s in one transaction). Each phase runs in a fresh interpreter. The numbers are from one local development run (Python 3.14.9, sqlite 3.54.1) whose `fsync` did not flush the drive's write cache, so a run where `fsync` reaches the disk will show slower commits; the cgroup split (`memory.current`, `anon`, `file`) is printed by the same script where cgroups exist but was not measured in this run. They are reported, not gated: the commit gate at mainnet rates comes after VNODE-597 adds the account maps' pre-images to the same commit.
 
 **Commits** (200 commits of a mainnet-sized block's overlay: 300 inputs spent and 600 outputs created; WAL, `synchronous=FULL`; the base pinned around each commit, as the compactor does):
 
@@ -223,7 +223,7 @@ The pre-image `SELECT` costs about 1 ms of the median commit. sqlite's automatic
 
 A single-key read is dominated by the transaction (`BEGIN`, the label, the `SELECT`, `COMMIT`); batched reads cost under 3 µs a key.
 
-**Memory** (growth of the process footprint, macOS `phys_footprint`, which counts compressed pages, and `tracemalloc`'s live Python bytes, over the interpreter at start):
+**Memory** (growth of the process footprint the script reads, which counts compressed pages, and `tracemalloc`'s live Python bytes, over the interpreter at start):
 
 | Held | Footprint | Python heap |
 |---|---|---|
