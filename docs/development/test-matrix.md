@@ -1,251 +1,120 @@
 # Test Matrix
 
-Per-subsystem test readiness matrix. This is the at-a-glance view of where we stand on testing for each of vibe-node's 10 subsystems. Data sourced from the spec ingestion pipeline and QA-validated gap analysis.
+This page used to list per-subsystem test *specs* counted from the spec
+ingestion pipeline. Those numbers were self-reported: they said how many
+tests we had planned, not whether vibe-node agrees with the Haskell node.
+They are gone. What is here now is generated from facts: every golden file
+the Haskell repositories ship at the cardano-node 11.2.4 pins, and whether
+vibe-node's codec reproduces it.
 
-For the full test strategy, taxonomy, and per-phase plan, see the [Test Strategy](test-strategy.md).
+## Golden corpus status
 
-## Readiness Overview
+The golden lane (module M7.0.4, Plane VNODE-447) runs every vendored golden
+file through vibe-node. The table below is generated at docs build time by
+`docs/hooks/golden_status.py` from two committed files:
+
+- `tests/conformance/golden/corpus.sha256`, the manifest: the sha256 and case
+  id of every golden file under the roots listed below;
+- `tests/conformance/divergences/*.toml`, the divergence registry: a case is
+  **divergent** when its test is registered there (a strict xfail naming a
+  review finding and the owner branch that will fix it), and **passing**
+  otherwise.
+
+The test suite keeps the table honest. A case that fails without a registry
+entry fails CI; a registered case that starts passing is an XPASS and also
+fails CI, so the PR that fixes a codec must delete its entries. The manifest
+is checked byte-for-byte against the submodule checkout, so a vendor bump
+that adds, removes or changes a golden fails until both files are updated.
 
 ```mermaid
-graph LR
-    subgraph extracted["Specs Extracted"]
-        SER[Serialization<br/>1,938 specs]
-        LED[Ledger<br/>4,298 specs]
-        NET[Networking<br/>2,935 specs]
-        STO[Storage<br/>2,775 specs]
-        N2N[Miniprotocols N2N<br/>510 specs]
-        CON[Consensus<br/>397 specs]
-    end
-
-    subgraph pending["Pending Extraction"]
-        PLU[Plutus]
-        N2C[Miniprotocols N2C]
-        MEM[Mempool]
-        BLK[Block Production]
-    end
-
-    style SER fill:#f4a010,color:#000,stroke:none
-    style LED fill:#f4a010,color:#000,stroke:none
-    style NET fill:#f4a010,color:#000,stroke:none
-    style STO fill:#f4a010,color:#000,stroke:none
-    style N2N fill:#f4a010,color:#000,stroke:none
-    style CON fill:#f4a010,color:#000,stroke:none
-    style PLU fill:#373a40,color:#909296,stroke:#909296
-    style N2C fill:#373a40,color:#909296,stroke:#909296
-    style MEM fill:#373a40,color:#909296,stroke:#909296
-    style BLK fill:#373a40,color:#909296,stroke:#909296
+flowchart LR
+    V["vendor/ goldens<br/>(11.2.4 pins)"] --> M["corpus.sha256<br/>manifest"]
+    M --> T["one test per file<br/>decode · re-encode · hash"]
+    A["golden_adapters/<br/>one module per system"] --> T
+    T -->|passes| P["passing"]
+    T -->|fails| R["divergences/*.toml<br/>strict xfail + owner"]
+    M --> H["docs hook"]
+    R --> H
+    H --> Tab["table below"]
 ```
 
-## Per-Subsystem Test Matrix
+Per case, the check is Haskell's own golden check turned around. Haskell
+writes `encode example` and compares it with the file
+(`Test.Util.Serialisation.Golden.goldenTestCBOR`, ouroboros-consensus
+`Test/Util/Serialisation/Golden.hs:93-192`; cardano-ledger
+`cborGoldenSpec`/`cborAnnGoldenSpec`, `Test/Cardano/Ledger/Binary/Golden.hs:179-225`).
+vibe-node decodes the file, re-encodes the value, and must produce the same
+bytes. For a hash golden (the Shelley-based `GenTxId_*`, the Byron
+`HeaderHash`, the Dijkstra `hashtx.hex`) the hash vibe-node takes from the
+**original bytes** of the paired value (`GenTx_*`, Byron `Block_regular`,
+`tx.cbor`) must equal it. Which goldens are hashes of which files is itself
+tested from the bytes alone (`tests/conformance/golden/test_hash_pairs.py`). `pparams.json` is decode-only, as in Haskell
+(`goldenJsonPParamsSpec`, `Test/Cardano/Ledger/Core/JSON.hs:70-76`). The
+cardano-base VRF and BLS12-381 vectors run the checks of `Test.Crypto.VRF`
+and `Test.Crypto.EllipticCurve` against `vibe.cardano.crypto`.
 
-### Ledger
+<!-- m7:golden-status -->
 
-The largest subsystem by rule count and test spec volume. Covers UTxO validation, delegation, governance, and all era-specific transition rules.
+`m7.upgrade-track` is not a branch yet: it stands for the upgrade-track epic
+(Dijkstra/PV12, Leios), which the M7 repair does not target.
 
-| Metric | Value |
-|--------|-------|
-| **Status** | Extracted |
-| **Rules extracted** | 490 |
-| **Total test specs** | 4,298 |
-| **Critical gaps** | 117 |
-| **Important gaps** | 106 |
-| **Phase** | 3 |
+### Roots
 
-| Test Type | Critical | High | Medium | Low | Total |
-|-----------|:--------:|:----:|:------:|:---:|:-----:|
-| Unit | 1,013 | 1,281 | 597 | 30 | **2,921** |
-| Property | 213 | 470 | 355 | 20 | **1,058** |
-| Conformance | 76 | 111 | 91 | 2 | **280** |
-| Integration | 10 | 19 | 4 | 0 | **33** |
-| Replay | 2 | 4 | 0 | 0 | **6** |
+| Case-id prefix | Vendored root | Haskell writer |
+|----------------|---------------|----------------|
+| `cardano/`, `shelley/`, `byron/` | `vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/{cardano,shelley,byron}` | `goldenTest_all` (Golden.hs:251-276) with the cardano/shelley/byron `Golden.hs` drivers |
+| `ledger/` | `vendor/cardano-ledger/eras/*/impl/golden` | `cborAnnGoldenSpec` (`tx.cbor`), `goldenJsonPParams*Spec`, `GoldenTranslation`, Dijkstra `GoldenSpec` (`hashtx.hex`) |
+| `ledger-binary/` | `vendor/cardano-ledger/libs/cardano-ledger-binary/golden` | ledger-binary `GoldenSpec` (Leios PV12/PV13) |
+| `vrf/` | `vendor/cardano-base/cardano-crypto-praos/test_vectors` | `Test.Crypto.VRF` (`checkVer03TestVector`, `checkVer13TestVector`) |
+| `bls/` | `vendor/cardano-base/cardano-crypto-class/bls12-381-test-vectors/test_vectors` | `Test.Crypto.EllipticCurve` |
 
-!!! danger "Consensus-Critical"
-    PlutusMap duplicate key handling ([uplc#35](https://github.com/SteelSwap/uplc/issues/35)) affects ledger validation. Conformance tests must verify exact match with Haskell node behavior.
+Not in the corpus: the Byron ledger and crypto goldens
+(`eras/byron/{ledger/impl,crypto}/golden`, DEFER-LOW with the Byron ledger),
+the Alonzo test-suite blocks (`eras/alonzo/test-suite/golden`, read by the
+block-body tests), the cardano-ledger-api query goldens
+(`libs/cardano-ledger-api/golden`, round-tripped by the ledger-state tests)
+and cardano-binary's own `test/golden`.
 
----
+### Reading the corpus
 
-### Networking
+- The Shelley-based `HeaderHash_*` are not the hash of `Block_*`. Every
+  Shelley-based example uses `exampleHashHeader = mkDummyHash 0`
+  (cardano-ledger `libs/cardano-protocol-tpraos/testlib/Test/Cardano/Protocol/TPraos/Examples.hs:117-118`,
+  used at ouroboros-consensus-cardano
+  `src/unstable-shelley-testlib/Test/Consensus/Shelley/Examples.hs:119,277`),
+  so they are plain codec cases; Shelley-based block hashes are checked
+  against real chain data instead.
+- The Byron `HeaderHash` (`byron/disk/HeaderHash`, `cardano/disk/HeaderHash_Byron`)
+  *is* a real hash: `exampleHeaderHash = blockHash exampleBlock`
+  (`src/unstable-byron-testlib/Test/Consensus/Byron/Examples.hs:259-260`), the
+  Blake2b-256 of `0x82 0x01` followed by the header bytes of `Block_regular`
+  (`wrapHeaderBytes`, cardano-ledger
+  `eras/byron/ledger/impl/src/Cardano/Chain/Block/Header.hs:489-500`). It is
+  hash-checked against that block.
+- The Byron `GenTxId` is not the hash of the Byron `GenTx`: it is
+  `ByronTxId CC.exampleTxId` (Byron/Examples.hs:265-266), the dummy
+  `serializeCborHash "golden"` (cardano-ledger
+  `eras/byron/ledger/impl/testlib/Test/Cardano/Chain/UTxO/Example.hs:78-79,147-148`),
+  so it is a plain codec case.
+- `hashtx.hex` is Dijkstra's `hashTx`, the Blake2b-256 of the body, witness
+  and auxiliary-data hashes and the is-valid flag
+  (`eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs:444-470`), not
+  `txId`.
+- Haskell writes no `Block_Dijkstra` (Golden.hs:217-219,
+  `TODO(dijkstra_serialisation)`), so the Cardano disk and N2N `Block` kinds
+  have eight files, not nine.
+- `Serialised*` examples are opaque placeholders (`Serialised "<BLOCK>"`):
+  only the envelope is real.
 
-Covers the TCP multiplexer, connection manager, peer discovery, and the underlying transport layer.
+## Adding or fixing a codec
 
-| Metric | Value |
-|--------|-------|
-| **Status** | Extracted |
-| **Rules extracted** | 337 |
-| **Total test specs** | 2,935 |
-| **Critical gaps** | 80 |
-| **Important gaps** | 78 |
-| **Phase** | 4 |
+1. Wire your codec in your system's module under
+   `tests/conformance/golden/golden_adapters/` (a `CodecAdapter`; the contract
+   is in `vibe.tools.oracle.types`).
+2. Run `uv run pytest tests/conformance/golden`. Each case you fixed is now an
+   XPASS failure: delete its entry from your system's registry file.
+3. `uv run python -m vibe.tools.conformance.golden` prints this table in the
+   terminal.
 
-| Test Type | Critical | High | Medium | Low | Total |
-|-----------|:--------:|:----:|:------:|:---:|:-----:|
-| Unit | 763 | 844 | 340 | 25 | **1,972** |
-| Property | 117 | 336 | 220 | 10 | **683** |
-| Conformance | 75 | 81 | 40 | 2 | **198** |
-| Integration | 15 | 44 | 23 | 0 | **82** |
-| Replay | 0 | 0 | 0 | 0 | **0** |
-
----
-
-### Storage
-
-Covers on-disk block storage, immutable/volatile database, ledger state snapshots, and crash recovery.
-
-| Metric | Value |
-|--------|-------|
-| **Status** | Extracted |
-| **Rules extracted** | 345 |
-| **Total test specs** | 2,775 |
-| **Critical gaps** | 57 |
-| **Important gaps** | 89 |
-| **Phase** | 5 |
-
-| Test Type | Critical | High | Medium | Low | Total |
-|-----------|:--------:|:----:|:------:|:---:|:-----:|
-| Unit | 648 | 780 | 386 | 30 | **1,844** |
-| Property | 149 | 337 | 195 | 10 | **691** |
-| Conformance | 24 | 48 | 37 | 5 | **114** |
-| Integration | 38 | 65 | 37 | 1 | **141** |
-| Replay | 0 | 1 | 0 | 0 | **1** |
-
----
-
-### Serialization
-
-Covers CBOR encoding/decoding, CDDL schema compliance, and era-specific type serialization.
-
-| Metric | Value |
-|--------|-------|
-| **Status** | Extracted |
-| **Rules extracted** | 222 |
-| **Total test specs** | 1,938 |
-| **Critical gaps** | 40 |
-| **Important gaps** | 28 |
-| **Phase** | 2 |
-
-| Test Type | Critical | High | Medium | Low | Total |
-|-----------|:--------:|:----:|:------:|:---:|:-----:|
-| Unit | 487 | 535 | 251 | 11 | **1,284** |
-| Property | 107 | 261 | 125 | 7 | **500** |
-| Conformance | 66 | 50 | 24 | 1 | **141** |
-| Integration | 0 | 4 | 1 | 0 | **5** |
-| Replay | 5 | 2 | 1 | 0 | **8** |
-
----
-
-### Miniprotocols (N2N)
-
-Covers node-to-node miniprotocols: chain-sync, block-fetch, tx-submission, and keep-alive.
-
-| Metric | Value |
-|--------|-------|
-| **Status** | Extracted |
-| **Rules extracted** | 71 |
-| **Total test specs** | 510 |
-| **Critical gaps** | 10 |
-| **Important gaps** | 14 |
-| **Phase** | 4 |
-
-| Test Type | Critical | High | Medium | Low | Total |
-|-----------|:--------:|:----:|:------:|:---:|:-----:|
-| Unit | 124 | 160 | 57 | 3 | **344** |
-| Property | 15 | 47 | 30 | 0 | **92** |
-| Conformance | 18 | 13 | 11 | 0 | **42** |
-| Integration | 4 | 13 | 13 | 0 | **30** |
-| Replay | 0 | 1 | 1 | 0 | **2** |
-
----
-
-### Consensus
-
-Covers Ouroboros Praos: VRF lottery, KES signatures, chain selection, and the security parameter (k=2160).
-
-| Metric | Value |
-|--------|-------|
-| **Status** | Extracted |
-| **Rules extracted** | 51 |
-| **Total test specs** | 397 |
-| **Critical gaps** | 0* |
-| **Important gaps** | 0* |
-| **Phase** | 5 |
-
-| Test Type | Critical | High | Medium | Low | Total |
-|-----------|:--------:|:----:|:------:|:---:|:-----:|
-| Unit | 93 | 113 | 52 | 1 | **259** |
-| Property | 30 | 52 | 22 | 0 | **104** |
-| Conformance | 12 | 11 | 5 | 0 | **28** |
-| Integration | 0 | 5 | 1 | 0 | **6** |
-| Replay | 0 | 0 | 0 | 0 | **0** |
-
-*38 raw gap analysis entries exist but have not yet been QA-validated.
-
----
-
-### Plutus
-
-Covers Plutus Core evaluation, cost model application, and script context construction.
-
-| Metric | Value |
-|--------|-------|
-| **Status** | Not yet extracted |
-| **Rules extracted** | -- |
-| **Total test specs** | -- |
-| **Phase** | 3 |
-
-!!! info "Extraction Pending"
-    Plutus spec extraction will be performed in Phase 2, ahead of the Phase 3 implementation. The [uplc](https://github.com/SteelSwap/uplc) library provides the evaluation engine; conformance tests will compare against `cardano-cli evaluate-script`.
-
----
-
-### Miniprotocols (N2C)
-
-Covers node-to-client miniprotocols: local chain-sync, local tx-submission, local state-query, and local tx-monitor.
-
-| Metric | Value |
-|--------|-------|
-| **Status** | Not yet extracted |
-| **Rules extracted** | -- |
-| **Total test specs** | -- |
-| **Phase** | 4 |
-
----
-
-### Mempool
-
-Covers transaction ordering, fee-based prioritization, size limits, and re-validation on rollback.
-
-| Metric | Value |
-|--------|-------|
-| **Status** | Not yet extracted |
-| **Rules extracted** | -- |
-| **Total test specs** | -- |
-| **Phase** | 6 |
-
----
-
-### Block Production
-
-Covers block forging, VRF proof inclusion, transaction selection, and operational certificate handling.
-
-| Metric | Value |
-|--------|-------|
-| **Status** | Not yet extracted |
-| **Rules extracted** | -- |
-| **Total test specs** | -- |
-| **Phase** | 6 |
-
-## Summary
-
-| Subsystem | Status | Rules | Test Specs | Critical Gaps | Phase |
-|-----------|--------|:-----:|:----------:|:-------------:|:-----:|
-| Serialization | Extracted | 222 | 1,938 | 40 | 2 |
-| Ledger | Extracted | 490 | 4,298 | 117 | 3 |
-| Networking | Extracted | 337 | 2,935 | 80 | 4 |
-| Miniprotocols (N2N) | Extracted | 71 | 510 | 10 | 4 |
-| Consensus | Extracted | 51 | 397 | 0* | 5 |
-| Storage | Extracted | 345 | 2,775 | 57 | 5 |
-| Plutus | Pending | -- | -- | -- | 3 |
-| Miniprotocols (N2C) | Pending | -- | -- | -- | 4 |
-| Mempool | Pending | -- | -- | -- | 6 |
-| Block Production | Pending | -- | -- | -- | 6 |
-| **Total** | **6/10** | **1,516** | **12,853** | **304** | |
+See the [Testing Guide](../reference/testing.md#golden-corpus-lane) for the
+lane itself.

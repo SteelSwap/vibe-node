@@ -12,9 +12,35 @@ At each slot, every stake pool secretly runs a **VRF lottery** (Verifiable Rando
 
 ![Consensus](../assets/how-it-works/consensus.svg)
 
+## Where the Randomness Comes From
+
+The VRF lottery needs a random seed that nobody can choose: the **epoch nonce**. Every node computes it from the chain itself, so every node gets the same one.
+
+Each block carries a VRF output from the pool that made it. The node folds every block's output into a running value, the **evolving nonce**. Near the end of each epoch the node stops copying the evolving nonce into the **candidate nonce**, so that the last blocks of an epoch cannot steer the next epoch's seed. At the epoch boundary the candidate is mixed with the hash of the last block of the previous epoch, and the result becomes the new epoch nonce.
+
+```mermaid
+flowchart LR
+    B["each block's VRF output"] --> E["evolving nonce"]
+    E -->|"until the cut-off before the epoch end"| C["candidate nonce"]
+    C -->|"at the epoch boundary, mixed with<br/>the previous epoch's last block hash"| N["next epoch nonce"]
+```
+
+How long before the end the candidate freezes depends on the era. In Babbage it is 3k/f slots (25,920 on preview, 129,600 on mainnet); from Conway it is 4k/f slots (34,560 on preview, 172,800 on mainnet), which leaves room for Ouroboros Genesis. vibe-node takes the window from the era, as the Haskell node does, and checks its result against nonce states the Haskell node wrote.
+
 ## Forks and Chain Selection
 
 Sometimes two pools win the same slot and produce competing blocks. This creates a temporary **fork** — two versions of the chain that diverge at one point. The network resolves forks with a simple rule: **the longest chain wins**. Since each pool builds on the chain it knows about, the fork typically resolves within a few slots as one branch naturally gets more blocks added to it.
+
+To compare a fork with its own chain, the node describes every candidate as a **chain diff**: "roll back *n* blocks of my chain, then add these blocks". The diff starts at the point where the fork and the current chain last agree, its **intersection**, however far back that is. Blocks do not always arrive in order. If B2 and B3 arrive before B1, they wait in the volatile store, connected to nothing. When B1 arrives, the node walks back from B1 to the current chain, then forward through every block already stored after it, so the candidate is B1, B2 and B3 together, not B1 alone. This is the Haskell node's `Ouroboros.Consensus.Fragment.Diff` and `ChainDB.Impl.Paths` (`isReachable`, `extendWithSuccessors`, `maximalCandidates`), ported in `vibe.cardano.storage.chain_db.{chain_diff,paths}` and checked with Haskell's own `prop_isReachable` property and the ChainDB reference model.
+
+```mermaid
+flowchart LR
+  G((genesis)) --> A0[A0] --> A1[A1] --> A2[A2: current tip]
+  A0 --> B1[B1 arrives last] --> B2[B2 arrived first] --> B3[B3 arrived second]
+  B3 -.-> D["candidate diff: roll back 2 (A1, A2), add B1 B2 B3"]
+```
+
+The new chain selection that uses these diffs replaces the current one in the ChainDB cutover (rework module 6.9). Until then the running node still picks forks with its older code.
 
 The **security parameter k** (set to 2160 on mainnet) defines how deep a block needs to be before it's considered final. Once 2160 blocks have been built on top of your transaction's block, it's permanent. No amount of forking can undo it. This gives Cardano strong settlement guarantees — after about 20 minutes, your transaction is set in stone.
 

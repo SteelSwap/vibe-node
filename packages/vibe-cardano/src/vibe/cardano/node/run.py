@@ -442,6 +442,13 @@ async def _reconcile_praos_cache(
     ``replayStartingWith``), and ``initialChainSelection`` applies the
     VolatileDB blocks on top. The cache and this check go with the LedgerDB
     V2 port (M7.6.x).
+
+    The cache is the legacy ``consensus.praos_state.PraosState``, the same
+    state the live ChainDB path applies blocks to (``LedgerSeq.extend``), so a
+    catch-up here computes what an uninterrupted run would have. It stays the
+    legacy PraosState until the S3a post-C2 wiring module moves the ChainDB to
+    ``consensus.protocol.praos.PraosState`` (see M7.3.3 remaining); that
+    module moves the cache and this check together.
     """
     from vibe.cardano.consensus.praos_state import NEUTRAL, PraosState
     from vibe.cardano.network.block import BlockHash
@@ -565,7 +572,9 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
 
     Returns a dict of initialised components for the threading phase.
     """
-    from vibe.cardano.storage.chaindb import ChainDB
+    import os
+
+    from vibe.cardano.storage.chaindb import ADD_BLOCK_TRACE_ENV, ChainDB, log_add_block_event
     from vibe.cardano.storage.ledger import LedgerDB
 
     from .kernel import NodeKernel
@@ -613,6 +622,13 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
         k=config.security_param,
         lock=chaindb_lock,
         db_path=db_path,
+        # One log line per change of the selected chain, for the devnet
+        # kill-cycle harness (infra/devnet/scripts/killcycle.sh). Haskell
+        # prints these traces by default (Notice); vibe keeps them behind a
+        # flag so a bulk sync does not log every block.
+        add_block_tracer=(
+            log_add_block_event if os.environ.get(ADD_BLOCK_TRACE_ENV) == "1" else None
+        ),
     )
 
     # --- Initial chain selection (recover from previous run) ---
@@ -904,7 +920,8 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
         fragment = getattr(chain_db, "_chain_fragment", None) or []
         logger.info("Nonce replay: fragment has %d entries", len(fragment))
         if fragment:
-            from vibe.cardano.serialization.block import Era, decode_block_header_raw
+            from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
+            from vibe.cardano.serialization.block import decode_block_header_raw
 
             replayed = 0
             skipped_no_cbor = 0
@@ -923,16 +940,12 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
                 try:
                     # Extract VRF output from block using the existing decoder
                     from vibe.cardano.serialization import legacy_cbor
-                    from vibe.cardano.serialization.block import (
-                        Era,
-                        decode_block_header_raw,
-                    )
 
                     outer = legacy_cbor.loads(block_cbor)
                     era_tag = outer[0]
                     block_data = outer[1].value if hasattr(outer[1], "value") else outer[1]
                     try:
-                        era = Era(era_tag)
+                        era, _is_ebb = era_of_block_tag(era_tag)
                         hdr = decode_block_header_raw(block_data, era)
                         vrf_output = getattr(hdr, "vrf_output", None) or getattr(
                             hdr, "vrf_result", None

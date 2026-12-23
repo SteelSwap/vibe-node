@@ -1,0 +1,327 @@
+"""The devnet kill-cycle checker (``vibe.tools.devnet.killcheck``) on real data.
+
+Invariant under check (``--mode process-kill``): every adopted block survives
+a process kill; data written before chain selection stays in the page cache.
+NOT the power-loss invariant.
+
+The database comes from the SIGKILL child of ``test_chaindb_sigkill.py``
+(real preview Conway blocks through ``ChainDB.add_block``), started with
+``VIBE_TRACE_ADD_BLOCK=1`` so that its stderr carries the adoption trace the
+node logs; the checker reads that trace as the harness does. Then:
+
+* a child killed part-way, and the one after it that resumes to the end of
+  the chain, both pass, and every block the child reported adopted is in the
+  trace;
+* a copy with the VolatileDB file cut in half fails, naming blocks of the
+  selected chain;
+* a block adopted before a restart and lost fails, even when the replay has
+  to restart its chain (it is not excused as a fork block); a block a fork
+  switch cut off is excused only below the ImmutableDB tip slot;
+* a run whose last trace line was lost (killed after ``put_block``, before
+  the line) is joined to the next run through the copy's VolatileDB parent
+  links, and passes;
+* an empty trace fails: nothing would have been checked;
+* the checker never writes to its input: a read-only tree, unchanged (names,
+  sizes, modes, mtimes and SHA-256) after the check.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from vibe.tools.devnet import killcheck
+from vibe.tools.devnet.killcheck import StorageParams, check_process_kill
+from vibe.tools.devnet.killcycle import GENESIS_PREV, read_events, replay
+
+from .test_chaindb_sigkill import (
+    CHILD,
+    EPOCH_LENGTH,
+    K,
+    _hash,
+    _seed_immutable,
+    decode_cardano_disk_block,
+    fixture_chain,
+)
+
+#: Preview's slotsPerKESPeriod (the child's SLOTS_PER_KES_PERIOD).
+SLOTS_PER_KES_PERIOD = 129_600
+#: The child's ImmutableDB starts at chunk 30380 (IMM_FIRST_CHUNK) without
+#: the chunks before it, which ValidateAllChunks would read as a missing
+#: chunk 0; a node's database starts at chunk 0, so the checker's default
+#: (ValidateAllChunks, as after a kill) is kept for the devnet.
+PARAMS = StorageParams(EPOCH_LENGTH, SLOTS_PER_KES_PERIOD, K, validate_all_chunks=False)
+#: The first child is killed after it reported this many blocks.
+KILL_AFTER = 120
+
+
+def _slot_of(raw: bytes) -> int:
+    return decode_cardano_disk_block(raw).get_header().slot
+
+
+def _run_child(base: Path, chain_file: Path, err: Path, kill_after: int | None) -> list[str]:
+    """Run the child until it is done, or SIGKILL it after ``kill_after`` reports.
+
+    Returns the hashes (hex) it reported as added.
+    """
+    env = {**os.environ, "VIBE_TRACE_ADD_BLOCK": "1"}
+    with err.open("ab") as fh:
+        proc = subprocess.Popen(
+            [sys.executable, str(CHILD), str(base), str(chain_file), str(K), "run"],
+            stdout=subprocess.PIPE,
+            stderr=fh,
+            env=env,
+        )
+        assert proc.stdout is not None
+        reported: list[str] = []
+        for raw in proc.stdout:
+            line = raw.decode().strip()
+            if len(line) == 64:
+                reported.append(line)
+                if kill_after is not None and len(reported) >= kill_after:
+                    proc.kill()
+                    break
+        proc.stdout.close()
+        rc = proc.wait(timeout=120)
+    assert rc == (-9 if kill_after is not None else 0), err.read_text()[-2000:]
+    return reported
+
+
+@pytest.fixture(scope="module")
+def killed_db(tmp_path_factory: pytest.TempPathFactory) -> dict:
+    """A database after one SIGKILLed child, and a copy after the resumed child."""
+    tmp = tmp_path_factory.mktemp("killcheck")
+    chain = fixture_chain()
+    chain_file = tmp / "chain.bin"
+    chain_file.write_bytes(b"".join(len(r).to_bytes(4, "big") + r for r in chain))
+    base = tmp / "db"
+    _seed_immutable(base, chain[0])
+    err = tmp / "child.err"
+    first = _run_child(base, chain_file, err, KILL_AFTER)
+    killed = tmp / "killed"
+    shutil.copytree(base, killed)
+    shutil.copy(err, tmp / "killed.err")
+    second = _run_child(base, chain_file, err, None)
+    _seed_immutable(tmp / "seed-only", chain[0])
+    return {
+        "seed_only": tmp / "seed-only",
+        "chain_first_slot": _slot_of(chain[0]),
+        "chain": chain,
+        "killed": killed,
+        "killed_events": tmp / "killed.err",
+        "first": first,
+        "done": base,
+        "done_events": err,
+        "reported": first + second,
+    }
+
+
+def test_killed_database_passes(killed_db: dict) -> None:
+    result = check_process_kill(killed_db["killed"], killed_db["killed_events"], PARAMS)
+    assert result["verdict"] == "pass", result["problems"]
+    trace = replay(read_events(killed_db["killed_events"]))
+    assert set(killed_db["first"]) <= set(trace.adopted)
+    assert result["counts"]["missing"] == 0
+    assert result["counts"]["volatile"] + result["counts"]["immutable"] == len(trace.adopted)
+    assert result["trace"]["adopted"] >= KILL_AFTER
+    # The kill can land after the in-flight block's put_block and before its
+    # trace line: then the restored tip is that block, one past the trace.
+    assert result["restored_behind_trace_tip_by"] in (0, -1)
+
+
+def test_resumed_database_passes_over_both_runs(killed_db: dict) -> None:
+    result = check_process_kill(killed_db["done"], killed_db["done_events"], PARAMS)
+    assert result["verdict"] == "pass", result["problems"]
+    chain = killed_db["chain"]
+    # The second run's first block follows the restored tip, which is the
+    # trace's tip, or the one untraced block after it (see above): then the
+    # rebuilt chain restarts once.
+    assert result["trace"]["resets"] in (0, 1)
+    # ... and the replay joins the runs (through the VolatileDB's parent link
+    # of the untraced block when there is one): nothing is left unlinked.
+    assert result["trace"]["unlinked"] == 0
+    # chain[0] was seeded immutable; the one untraced block, if any, came back
+    # with the restored chain and was never traced.
+    assert result["trace"]["adopted"] in (len(chain) - 1, len(chain) - 2)
+    assert result["trace"]["tip"]["hash"] == _hash(chain[-1]).hex()
+    assert set(killed_db["reported"]) <= set(replay(read_events(killed_db["done_events"])).adopted)
+
+
+def test_lost_blocks_fail_with_detail(killed_db: dict, tmp_path: Path) -> None:
+    bad = tmp_path / "bad"
+    shutil.copytree(killed_db["done"], bad)
+    blocks = max((bad / "volatile").glob("blocks-*.dat"), key=lambda p: p.stat().st_size)
+    with blocks.open("r+b") as fh:
+        fh.truncate(blocks.stat().st_size // 2)
+    result = check_process_kill(bad, killed_db["done_events"], PARAMS)
+    assert result["verdict"] == "fail"
+    assert result["counts"]["missing"] > 0
+    assert result["volatile_truncations"], "the torn block is truncated and reported"
+    assert result["missing"][0]["why"] == "on the selected chain at the kill"
+    assert any("neither volatile/ nor immutable/" in p for p in result["problems"])
+
+
+def _listing(root: Path) -> list:
+    out = []
+    for p in sorted(root.rglob("*")):
+        st = p.lstat()
+        digest = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
+        out.append((str(p.relative_to(root)), st.st_mode, st.st_size, st.st_mtime_ns, digest))
+    return out
+
+
+def test_checker_never_writes_its_input(killed_db: dict, tmp_path: Path) -> None:
+    ro = tmp_path / "ro"
+    shutil.copytree(killed_db["killed"], ro)
+    paths = [ro, *ro.rglob("*")]
+    for p in paths:
+        mode = p.stat().st_mode
+        p.chmod(mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+    try:
+        before = _listing(ro)
+        result = check_process_kill(ro, killed_db["killed_events"], PARAMS)
+        assert result["verdict"] == "pass", result["problems"]
+        assert _listing(ro) == before
+    finally:
+        for p in paths:
+            p.chmod(p.stat().st_mode | stat.S_IWUSR)
+
+
+def test_cli(killed_db: dict, capsys: pytest.CaptureFixture[str]) -> None:
+    args = [
+        "--db",
+        str(killed_db["killed"]),
+        "--events",
+        str(killed_db["killed_events"]),
+        "--epoch-length",
+        str(EPOCH_LENGTH),
+        "--slots-per-kes-period",
+        str(SLOTS_PER_KES_PERIOD),
+        "--security-param",
+        str(K),
+    ]
+    assert killcheck.main(["--mode", "process-kill", *args]) == 0
+    assert json.loads(capsys.readouterr().out)["verdict"] == "pass"
+    # The power-loss extension point exists and refuses to pretend.
+    assert killcheck.main(["--mode", "power-loss", *args]) == 2
+    assert "m7.0.14" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_missing_database_fails(tmp_path: Path) -> None:
+    events = tmp_path / "events.log"
+    events.write_text("")
+    result = check_process_kill(tmp_path / "nope", events, PARAMS)
+    assert result["verdict"] == "fail" and "no database directory" in result["problems"][0]
+
+
+def _line(headers: list, prev: str, kind: str = "AddedToCurrentChain", rollback: int = 0) -> str:
+    body = {
+        "kind": kind,
+        "newtip": headers[-1],
+        "headers": headers,
+        "prev": prev,
+        "rollback": rollback,
+        "intersection": None,
+    }
+    return f"t vibe INFO TraceAddBlockEvent.{kind} {json.dumps(body)}\n"
+
+
+def test_block_lost_before_a_restart_is_not_excused(killed_db: dict, tmp_path: Path) -> None:
+    """A run adopted F (never stored here: lost) and was killed; the next run's
+    first event follows a block the trace cannot join to F's chain, so the
+    replay restarts its chain. F must still count as required, not as a block
+    a fork switch dropped, whatever the ImmutableDB tip.
+    """
+    real = killed_db["done_events"].read_text()
+    # Below the ImmutableDB tip slot, inside the fixture DB's first chunk: the
+    # DB starts at chunk 30380 without the chunks before it, so a lookup at a
+    # slot of chunk 0 would read a primary index that a node's DB always has.
+    lost = [killed_db["chain_first_slot"] - 1, "ee" * 32, 1]
+    events = tmp_path / "events.log"
+    events.write_text(_line([lost], GENESIS_PREV) + real)
+    result = check_process_kill(killed_db["done"], events, PARAMS)
+    assert result["verdict"] == "fail", result
+    assert result["trace"]["unlinked"] == 1
+    assert result["counts"]["missing"] == 1 and result["counts"]["collected_fork_blocks"] == 0
+    assert result["missing"][0]["hash"] == "ee" * 32
+    assert "never shows it leaving the selected chain" in result["missing"][0]["why"]
+    # Control: F at the end, still the selected tip at the kill.
+    events.write_text(real + _line([lost], replay(read_events(killed_db["done_events"])).tip.hash))
+    result = check_process_kill(killed_db["done"], events, PARAMS)
+    assert result["verdict"] == "fail"
+    assert result["missing"][0]["why"] == "on the selected chain at the kill"
+
+
+def test_fork_dropped_block_is_excused_only_below_the_immutable_tip(
+    killed_db: dict, tmp_path: Path
+) -> None:
+    """G joins the chain after the first adopted block A1 and a later event
+    follows A1 again: G was cut off by a fork switch. Absent from the copy, it
+    is excused only if its slot is below the ImmutableDB tip slot (the
+    VolatileDB garbage-collects those), else it fails.
+    """
+    real = killed_db["done_events"].read_text().splitlines(keepends=True)
+    lines = [ln for ln in real if "TraceAddBlockEvent." in ln]
+    first = read_events_from(lines[:1])[0]
+    a1 = first.headers[-1]
+
+    def check(slot: int) -> dict:
+        g = [slot, "dd" * 32, a1.block_no + 1]
+        events = tmp_path / f"events-{slot}.log"
+        events.write_text(lines[0] + _line([g], a1.hash) + "".join(lines[1:]))
+        result = check_process_kill(killed_db["done"], events, PARAMS)
+        assert result["trace"]["dropped"] == 1 and result["trace"]["unlinked"] == 0
+        return result
+
+    below = check(killed_db["chain_first_slot"] - 1)
+    assert below["verdict"] == "pass", below["problems"]
+    assert below["counts"]["collected_fork_blocks"] == 1
+    # At the ImmutableDB tip slot: the VolatileDB never collects it (strictly
+    # below only), so its absence is a loss.
+    at = check(below["immutable_tip"]["slot"])
+    assert at["verdict"] == "fail"
+    assert at["missing"][0]["why"].startswith("left the selected chain")
+
+
+def read_events_from(lines: list) -> list:
+    from vibe.tools.devnet.killcycle import parse_event
+
+    return [ev for ev in (parse_event(ln) for ln in lines) if ev is not None]
+
+
+def test_untraced_block_joins_the_runs(killed_db: dict, tmp_path: Path) -> None:
+    """The first run's last trace line is lost (as when the kill lands after
+    the block's put_block and before its line): the second run's first event
+    follows a block the trace does not carry. The checker reads that block's
+    parent from the copy's VolatileDB and joins the runs.
+    """
+    n1 = len(read_events(killed_db["killed_events"]))
+    lines = killed_db["done_events"].read_text().splitlines(keepends=True)
+    trace = [i for i, ln in enumerate(lines) if "TraceAddBlockEvent." in ln]
+    del lines[trace[n1 - 1]]
+    events = tmp_path / "events.log"
+    events.write_text("".join(lines))
+    result = check_process_kill(killed_db["done"], events, PARAMS)
+    assert result["verdict"] == "pass", result["problems"]
+    assert result["trace"]["resets"] >= 1 and result["trace"]["unlinked"] == 0
+    assert result["trace"]["dropped"] == 0
+
+
+def test_empty_trace_fails(killed_db: dict, tmp_path: Path) -> None:
+    """No adoption traced (no VIBE_TRACE_ADD_BLOCK, an unreadable log): the
+    check would be blind, so it fails rather than pass with nothing checked.
+    """
+    events = tmp_path / "events.log"
+    events.write_text("t vibe INFO something else\n")
+    result = check_process_kill(killed_db["seed_only"], events, PARAMS)
+    assert result["verdict"] == "fail"
+    assert result["trace"]["adopted"] == 0
+    assert any("no adopted block" in p for p in result["problems"])

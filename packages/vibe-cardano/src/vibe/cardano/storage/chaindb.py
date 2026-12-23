@@ -37,20 +37,34 @@ RAM). Every read goes through its public API: ``get_block_info`` and
 to disk before chain selection runs (ChainSel.hs:450-457). The VRF value the
 tiebreak and the nonce use is read back from the stored header
 (:func:`header_vrf_output`), not kept in RAM.
+
+Every change of the selected chain can be traced, one event per change, as
+Haskell's ``TraceAddBlockEvent`` ``AddedToCurrentChain`` / ``SwitchedToAFork``
+(:class:`AddedToCurrentChain`, :class:`SwitchedToAFork`; the ChainDB's
+``add_block_tracer``). The node logs them only when ``VIBE_TRACE_ADD_BLOCK=1``
+(:func:`log_add_block_event`); the devnet kill-cycle harness reads them.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    CardanoEra,
+    UnknownBlockTag,
+    UnsupportedEra,
+    era_of_block_tag,
+)
 from vibe.cardano.network.block import GENESIS_HASH, NO_MAX_SLOT_NO, BlockHash, ChainHash, Origin
-from vibe.cardano.serialization.block import Era, decode_block_header_raw
+from vibe.cardano.serialization.block import decode_block_header_raw
 
 from .cardano_disk import CardanoNestedCtxt, decode_cardano_disk_block
 from .immutable_db.api import BlockComponent, ImmutableDB, UnexpectedFailure, tuple_component
@@ -59,12 +73,19 @@ from .ledger_seq import LedgerSeq, compute_retention_window
 from .volatile_db.api import BlockInfo, VolatileDB
 
 __all__ = [
+    "ADD_BLOCK_TRACE_ENV",
+    "AddedToCurrentChain",
     "BlockToAdd",
     "ChainDB",
     "ChainSelectionError",
     "ChainSelectionResult",
     "FragmentEntry",
+    "SwitchedToAFork",
+    "TraceAddBlockEvent",
+    "TracePoint",
     "header_vrf_output",
+    "log_add_block_event",
+    "render_add_block_event",
 ]
 
 logger = logging.getLogger(__name__)
@@ -112,10 +133,16 @@ def header_vrf_output(ctxt: object, raw_header: bytes) -> bytes | None:
     headers it gets from the VolatileDB rather than from ``BlockInfo``.
     M7.3.5's ``PraosTiebreakerView`` replaces this with the Haskell view.
     """
-    if not isinstance(ctxt, CardanoNestedCtxt) or ctxt.disk_tag < Era.SHELLEY:
+    if not isinstance(ctxt, CardanoNestedCtxt):
         return None
     try:
-        return decode_block_header_raw(raw_header, Era(ctxt.disk_tag)).vrf_output
+        era, _is_ebb = era_of_block_tag(ctxt.disk_tag)
+    except UnknownBlockTag, UnsupportedEra:
+        return None
+    if era is CardanoEra.BYRON:
+        return None
+    try:
+        return decode_block_header_raw(raw_header, era).vrf_output
     except ValueError, NotImplementedError:
         return None
 
@@ -179,6 +206,101 @@ class ChainSelectionResult:
     """Hash of the fork point (common ancestor), or None if no rollback."""
 
 
+@dataclass(frozen=True, slots=True)
+class TracePoint:
+    """A block of the selected chain in a trace event: its point and number."""
+
+    slot: int
+    block_hash: bytes
+    block_number: int
+
+
+@dataclass(frozen=True, slots=True)
+class AddedToCurrentChain:
+    """The selected chain was extended (no rollback).
+
+    ``headers`` are the blocks that became part of the selected chain, oldest
+    first (one for a plain extension, more when a block filled a gap);
+    ``new_tip`` is the last of them. ``prev_hash`` is the predecessor of the
+    first of them: the block the new blocks were added after (all zeros for
+    the first block of the chain).
+
+    Haskell: ``AddedToCurrentChain`` (ChainDB/Impl/Types.hs:945-952), traced by
+    ``switchTo`` when ``getRollback chainDiff == 0`` (ChainSel.hs:967-976);
+    the node's JSON rendering carries ``newtip`` and the added ``headers``
+    (ouroboros-consensus/tracing/Ouroboros/Consensus/Tracing/ChainDB.hs:700-722).
+    """
+
+    new_tip: TracePoint
+    headers: tuple[TracePoint, ...]
+    prev_hash: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class SwitchedToAFork:
+    """The selected chain switched to a fork: ``rollback`` blocks after
+    ``intersection`` left it, ``headers`` (oldest first) joined it;
+    ``prev_hash`` is the predecessor of the first of them.
+
+    Haskell: ``SwitchedToAFork`` (ChainDB/Impl/Types.hs:953-962), traced by
+    ``switchTo`` when the rollback is not 0 (ChainSel.hs:967-976).
+    """
+
+    new_tip: TracePoint
+    headers: tuple[TracePoint, ...]
+    prev_hash: bytes
+    rollback: int
+    intersection: TracePoint | None
+
+
+TraceAddBlockEvent = AddedToCurrentChain | SwitchedToAFork
+"""The ``TraceAddBlockEvent`` constructors this ChainDB traces."""
+
+ADD_BLOCK_TRACE_ENV = "VIBE_TRACE_ADD_BLOCK"
+"""``VIBE_TRACE_ADD_BLOCK=1`` makes the node log every :data:`TraceAddBlockEvent`
+(``node/run.py``). Off by default: during a bulk sync it is one line per block."""
+
+_add_block_logger = logging.getLogger(__name__ + ".trace")
+
+
+def _point_json(p: TracePoint) -> list[Any]:
+    return [p.slot, p.block_hash.hex(), p.block_number]
+
+
+def render_add_block_event(ev: TraceAddBlockEvent) -> str:
+    """One log message per event: ``TraceAddBlockEvent.<kind> <json>``.
+
+    The JSON object has ``kind``, ``newtip`` (``[slot, hash hex, block
+    number]``), ``headers`` (a list of those, oldest first), ``prev`` (the
+    hash the first header follows, hex), ``rollback`` and ``intersection`` (a
+    point, or ``null``). ``vibe.tools.devnet.killcycle``
+    parses it.
+    """
+    if isinstance(ev, SwitchedToAFork):
+        kind, rollback = "SwitchedToAFork", ev.rollback
+        intersection = _point_json(ev.intersection) if ev.intersection is not None else None
+    else:
+        kind, rollback, intersection = "AddedToCurrentChain", 0, None
+    body = {
+        "kind": kind,
+        "newtip": _point_json(ev.new_tip),
+        "headers": [_point_json(h) for h in ev.headers],
+        "prev": ev.prev_hash.hex(),
+        "rollback": rollback,
+        "intersection": intersection,
+    }
+    return f"TraceAddBlockEvent.{kind} {json.dumps(body, separators=(',', ':'))}"
+
+
+def log_add_block_event(ev: TraceAddBlockEvent) -> None:
+    """The node's ``add_block_tracer`` with ``VIBE_TRACE_ADD_BLOCK=1``: log
+    the event at INFO (Haskell traces both constructors at ``Notice``,
+    Tracing/ChainDB.hs:913-922), on the ``vibe.cardano.storage.chaindb.trace``
+    logger.
+    """
+    _add_block_logger.info("%s", render_add_block_event(ev))
+
+
 @dataclass
 class BlockToAdd:
     """Queue entry for the chain selection runner.
@@ -224,6 +346,9 @@ class ChainDB:
         db_path: The database root, the directory holding ``immutable/`` and
             ``volatile/``. The Praos state cache is written there; ``None``
             writes no cache.
+        add_block_tracer: Receives a :data:`TraceAddBlockEvent` each time the
+            selected chain changes (Haskell's ``cdbTracer`` for
+            ``TraceAddBlockEvent``); ``None`` traces nothing and costs nothing.
     """
 
     def __init__(
@@ -234,8 +359,10 @@ class ChainDB:
         k: int = 2160,
         lock: Any = None,
         db_path: Path | None = None,
+        add_block_tracer: Callable[[TraceAddBlockEvent], None] | None = None,
     ) -> None:
         self.immutable_db = immutable_db
+        self._add_block_tracer = add_block_tracer
         self.volatile_db = volatile_db
         self.ledger_db = ledger_db
         self._k = k
@@ -1043,8 +1170,17 @@ class ChainDB:
             self.fragment_tvar._write((list(self._chain_fragment), dict(self._fragment_index)))
         else:
             header_map = {e.block_hash: e.header_cbor for e in self._chain_fragment}
+            old_hashes = set(header_map) if self._add_block_tracer is not None else set()
             header_map[block_hash] = header_cbor
             self._rebuild_fragment_from_tip(candidate_hash, header_map)
+
+        if self._add_block_tracer is not None:
+            self._trace_selection_change(
+                use_fast_path=bool(use_fast_path),
+                old_hashes=set() if use_fast_path else old_hashes,
+                rollback_depth=rollback_depth,
+                intersection_hash=intersection_hash,
+            )
 
         t_chainsel = time.monotonic()
 
@@ -1112,6 +1248,60 @@ class ChainDB:
             removed_hashes=removed_hashes,
             intersection_hash=intersection_hash,
         )
+
+    def _trace_selection_change(
+        self,
+        *,
+        use_fast_path: bool,
+        old_hashes: set[bytes],
+        rollback_depth: int,
+        intersection_hash: bytes | None,
+    ) -> None:
+        """Trace the change of the selected chain ``_process_block`` just made:
+        ``AddedToCurrentChain`` without a rollback, ``SwitchedToAFork`` with
+        one (ChainSel.hs:967-976 ``mkTraceEvent``). The added blocks are the
+        new chain fragment after the intersection; with no intersection on
+        the fragment, the fragment entries that were not on the old one.
+        A failing tracer never fails chain selection.
+        """
+        tracer = self._add_block_tracer
+        if tracer is None:
+            return
+        frag = self._chain_fragment
+        if not frag:
+            return
+        if use_fast_path:
+            added = frag[-1:]
+        else:
+            idx = (
+                self._fragment_index.get(intersection_hash)
+                if intersection_hash is not None
+                else None
+            )
+            if idx is not None:
+                added = frag[idx + 1 :]
+            else:
+                added = [e for e in frag if e.block_hash not in old_hashes]
+        if not added:
+            return
+        headers = tuple(TracePoint(e.slot, e.block_hash, e.block_number) for e in added)
+        prev_hash = added[0].predecessor_hash
+        tip = frag[-1]
+        new_tip = TracePoint(tip.slot, tip.block_hash, tip.block_number)
+        ev: TraceAddBlockEvent
+        if rollback_depth > 0:
+            inter = None
+            if intersection_hash is not None:
+                info = self.volatile_db.get_block_info()(intersection_hash)
+                if info is not None:
+                    inter = TracePoint(info.slot_no, intersection_hash, info.block_no)
+            ev = SwitchedToAFork(new_tip, headers, prev_hash, rollback_depth, inter)
+        else:
+            ev = AddedToCurrentChain(new_tip, headers, prev_hash)
+        try:
+            tracer(ev)
+        except Exception:  # noqa: BLE001 - tracing must not break chain selection
+            logger.exception("ChainDB: add_block_tracer failed")
 
     # ------------------------------------------------------------------
     # Chain selection runner (serialized on dedicated thread)
@@ -1482,12 +1672,15 @@ class ChainDB:
     def _extract_header_from_block(block_cbor: bytes) -> list | None:
         """Extract wrapped header CBOR from a full block's CBOR bytes.
 
-        Returns [era_tag, CBORTag(24, header_bytes)] suitable for chain-sync
-        serving, or None if extraction fails.
+        Returns [era_index, CBORTag(24, header_bytes)] suitable for chain-sync
+        serving, or None if extraction fails. The block's disk tag becomes the
+        header's ``CardanoEras`` index through ``era_index_of_block_tag``
+        (``decodeDiskHfcBlock`` tags vs the N2N header ``NS``).
 
         Haskell ref: getBlockHeader extracts the header from a SerializedBlock.
         """
         try:
+            from vibe.cardano.consensus.hardfork.cardano.eras import era_index_of_block_tag
             from vibe.cardano.serialization import legacy_cbor
 
             decoded = legacy_cbor.loads(block_cbor)
@@ -1502,10 +1695,8 @@ class ChainDB:
                 block_body = decoded
             hdr_arr = block_body[0] if isinstance(block_body, list) else block_body
             hdr_cbor = legacy_cbor.dumps(hdr_arr)
-            return [
-                max(0, era_tag - 1) if era_tag >= 2 else 0,
-                legacy_cbor.CBORTag(24, hdr_cbor),
-            ]
+            era_index, _is_ebb = era_index_of_block_tag(era_tag)
+            return [era_index, legacy_cbor.CBORTag(24, hdr_cbor)]
         except Exception:
             return None
 

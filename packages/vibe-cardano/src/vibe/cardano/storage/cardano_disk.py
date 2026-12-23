@@ -16,7 +16,7 @@ hash). The other header fields and the body are skipped as well-formed CBOR
 terms, not decoded, so a block the era decoder would reject still decodes
 here instead of raising Haskell's ``ParseError`` (recorded in
 ``docs/specs/gaps/storage.md``). A Byron block (disk tag 0 or 1 on a 3-item
-list) raises ``NotImplementedError``; preview has none. A Byron tag on any
+list) raises ``ByronBlockNotSupported``; preview has none. A Byron tag on any
 other item fails to decode, as the Byron decoder does.
 
 Haskell counterparts (``N`` =
@@ -42,6 +42,12 @@ from vibe.cardano.binary.decoding import (
     TokenType,
 )
 from vibe.cardano.binary.term import decode_term
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    ByronBlockNotSupported,
+    UnknownBlockTag,
+    era_index_of_block_tag,
+    era_name,
+)
 from vibe.cardano.network.block import GENESIS_HASH, BlockHash, ChainHash, HeaderFields
 
 __all__ = [
@@ -53,17 +59,14 @@ __all__ = [
     "decode_cardano_disk_header",
 ]
 
-_ERA_OF_TAG = {
-    2: "Shelley",
-    3: "Allegra",
-    4: "Mary",
-    5: "Alonzo",
-    6: "Babbage",
-    7: "Conway",
-    8: "Dijkstra",
-}
-"""Disk tag -> era (N:172-180); each era's blocks decode at its
-``eraProtVerLow``."""
+
+def _era_name_of_tag(tag: int) -> str:
+    """The era of a disk tag (Byron for 0 and 1, Dijkstra for 8), by Haskell's
+    ``singleEraName``; each era's blocks decode at its ``eraProtVerLow``.
+    Raises :class:`UnknownBlockTag` outside ``0..8`` (N:181-205).
+    """
+    index, _is_ebb = era_index_of_block_tag(tag)
+    return era_name(index)
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +164,7 @@ def _tag(d: Decoder) -> int:
     the Byron decoder does, so a corrupted tag byte on a Shelley-based block
     (a 4- or 5-item list) is a ``ReadFailed`` and truncates the file there,
     as in Haskell. Only a 3-item list behind a Byron tag, which may be a real
-    Byron block, raises ``NotImplementedError``.
+    Byron block, raises ``ByronBlockNotSupported``.
 
     Haskell: ``decodeDiskHfcBlock`` (N:194-196) runs
     ``decodeByronBoundaryBlock``/``decodeByronRegularBlock``
@@ -174,16 +177,18 @@ def _tag(d: Decoder) -> int:
     tag = d.decode_word()
     if tag in (0, 1):
         enforce_size(d, "BoundaryBlock" if tag == 0 else "Block", 3)
-        raise NotImplementedError("Byron disk blocks need the Byron decoder (M7.1.7)")
-    if tag not in _ERA_OF_TAG:
-        raise DecoderErrorUnknownTag("CardanoBlock", tag)
+        raise ByronBlockNotSupported("disk block", is_ebb=tag == 0)
+    try:
+        era_index_of_block_tag(tag)
+    except UnknownBlockTag:
+        raise DecoderErrorUnknownTag("CardanoBlock", tag) from None
     return tag
 
 
 def decode_cardano_disk_block(raw: bytes) -> CardanoDiskBlock:
     """THE adapter: decode the disk encoding of a Shelley-based block far
     enough for the ImmutableDB and the VolatileDB. Raises the decoder's ``DecoderError``\\ s
-    (``DecoderErrorLeftover`` for trailing bytes) and ``NotImplementedError``
+    (``DecoderErrorLeftover`` for trailing bytes) and ``ByronBlockNotSupported``
     for a Byron block (see :func:`_tag`).
 
     Haskell: ``decodeDiskHfcBlock`` (N:181-207) for the envelope;
@@ -204,7 +209,12 @@ def decode_cardano_disk_block(raw: bytes) -> CardanoDiskBlock:
 
     # Each era decodes at its own eraProtVerLow; the tag is the second byte
     # of a well-formed envelope (an ill-formed one fails in ``block``).
-    era = _ERA_OF_TAG.get(raw[1] if len(raw) > 1 else -1, "Conway")
+    try:
+        era = _era_name_of_tag(raw[1] if len(raw) > 1 else -1)
+    except UnknownBlockTag:
+        era = "Conway"
+    if era == "Byron":
+        era = "Conway"  # Byron fails in ``_tag`` before any version-gated decode
     return decode_full(ERA_PROT_VER_LOW[era], "CardanoBlock", block, raw)
 
 
@@ -215,8 +225,8 @@ def decode_cardano_disk_header(ctxt: CardanoNestedCtxt, raw_header: bytes) -> Ca
     era (via the ``CardanoBlock`` HFC instance).
     """
     if ctxt.disk_tag in (0, 1):
-        raise NotImplementedError("Byron headers need the Byron decoder (M7.1.7)")
-    version = ERA_PROT_VER_LOW[_ERA_OF_TAG[ctxt.disk_tag]]
+        raise ByronBlockNotSupported("disk header", is_ebb=ctxt.disk_tag == 0)
+    version = ERA_PROT_VER_LOW[_era_name_of_tag(ctxt.disk_tag)]
     return decode_full(
         version,
         "Header",

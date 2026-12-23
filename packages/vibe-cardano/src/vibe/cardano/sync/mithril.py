@@ -32,6 +32,12 @@ from typing import Any
 
 from pycardano.certificate import PoolParams
 
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    BLOCK_TAG_BYRON_EBB,
+    BLOCK_TAG_BYRON_MAIN,
+    CardanoEra,
+    block_tag_of_era,
+)
 from vibe.cardano.consensus.praos_state import NEUTRAL, PraosState, _combine
 from vibe.cardano.crypto.vrf import vrf_nonce_value
 from vibe.cardano.network.block import Origin
@@ -56,6 +62,13 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+# Disk tags of the last TPraos era (Alonzo), of Babbage and of Conway: the
+# nonce bootstrap below branches on the disk tag of each block's nested
+# context (``decodeDiskHfcBlock``).
+_TAG_ALONZO = block_tag_of_era(CardanoEra.ALONZO)
+_TAG_BABBAGE = block_tag_of_era(CardanoEra.BABBAGE)
+_TAG_CONWAY = block_tag_of_era(CardanoEra.CONWAY)
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +236,7 @@ def bootstrap_praos_nonce(
         while not isinstance(step := it.next(), IteratorExhausted):
             slot, ctxt, header_cbor = step.value
             era_tag = ctxt.disk_tag
-            if era_tag in (0, 1):
+            if era_tag in (BLOCK_TAG_BYRON_EBB, BLOCK_TAG_BYRON_MAIN):
                 # Byron (EBB or regular block): no Praos nonce contribution.
                 skipped_byron += 1
                 continue
@@ -272,10 +285,10 @@ def bootstrap_praos_nonce(
             #     (vendor/cardano-ledger/libs/cardano-ledger-core/src/
             #     Cardano/Ledger/BaseTypes.hs:574-578).
             #   * Window ceil(4k/f) from Conway (tag >= 7), else ceil(3k/f).
-            if era_tag <= 5:
+            if era_tag <= _TAG_ALONZO:
                 nonce_val = hashlib.blake2b(vrf_output, digest_size=32).digest()
                 window = window_3kf
-            elif era_tag == 6:
+            elif era_tag == _TAG_BABBAGE:
                 nonce_val = vrf_nonce_value(vrf_output)
                 window = window_3kf
             else:
@@ -312,7 +325,7 @@ def bootstrap_praos_nonce(
 
     # The live per-block path needs the tip era's window: ceil(4k/f) from
     # Conway on, so the candidate-nonce freeze matches Haskell going forward.
-    if last_era_tag >= 7:
+    if last_era_tag >= _TAG_CONWAY:
         live_window: int | None = window_4kf
     elif last_era_tag >= 0:
         live_window = window_3kf
