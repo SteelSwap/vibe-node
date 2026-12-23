@@ -26,9 +26,14 @@ import pytest
 
 from vibe.cardano.network.chainsync import Point
 from vibe.cardano.storage.chaindb import ChainDB
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import ZERO_HASH, SynthBlock, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    ZERO_HASH,
+    SynthBlock,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 
 
 def _hash(n: int) -> bytes:
@@ -68,7 +73,7 @@ def _vrf(n: int) -> bytes:
 @pytest.fixture
 def chain_db(tmp_path):
     vol = open_volatile_db()
-    imm = ImmutableDB(base_dir=tmp_path / "imm")
+    imm = open_immutable_db(tmp_path / "imm")
     led = LedgerDB()
     return ChainDB(imm, vol, led, k=100)
 
@@ -353,7 +358,7 @@ class TestBlockDecodePipeline:
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         vol = open_volatile_db()
-        imm = ImmutableDB(base_dir=tmp_path / "imm")
+        imm = open_immutable_db(tmp_path / "imm")
         led = LedgerDB()
         db = ChainDB(imm, vol, led, k=432)
         db.start_chain_sel_runner()
@@ -395,7 +400,7 @@ class TestBlockDecodePipeline:
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         vol = open_volatile_db()
-        imm = ImmutableDB(base_dir=tmp_path / "imm")
+        imm = open_immutable_db(tmp_path / "imm")
         led = LedgerDB()
         db = ChainDB(imm, vol, led, k=432)
         db.start_chain_sel_runner()

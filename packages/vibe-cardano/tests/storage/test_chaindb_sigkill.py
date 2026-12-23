@@ -33,7 +33,6 @@ set aside as stale.
 
 from __future__ import annotations
 
-import asyncio
 import random
 import subprocess
 import sys
@@ -48,16 +47,21 @@ from vibe.cardano.node.run import STALE_PRAOS_CACHE_SUFFIX
 from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.serialization.block import Era, decode_block_header_from_array
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.immutable_db.api import BlockComponent
 from vibe.cardano.storage.ledger_seq import LedgerSeq
 from vibe.cardano.storage.volatile_db.types import Truncate
-from vibe.cardano.testing.chain_blocks import open_volatile_db
+from vibe.cardano.testing.chain_blocks import (
+    immutable_raw_block,
+    open_immutable_db,
+    open_volatile_db,
+)
 
 from .immutable_db.haskell_db import entries_of, fixture_bytes
 
 CHILD = Path(__file__).with_name("chaindb_sigkill_child.py")
 CHAIN_CHUNKS = (30380, 30381, 30382)
+#: The child's IMM_CHUNK_SIZE: preview's 10k.
+IMM_CHUNK_SIZE = 4320
 KILLS = 100
 K = 432
 EPOCH_LENGTH = 86_400
@@ -99,11 +103,17 @@ def nonce_state(blocks: list[bytes]) -> PraosState:
     return seq.tip_state()
 
 
+def _open_imm(base: Path):
+    """The ImmutableDB as the child opens it."""
+    return open_immutable_db(
+        base / "immutable", chunk_size=IMM_CHUNK_SIZE, first_chunk=CHAIN_CHUNKS[0]
+    )
+
+
 def _seed_immutable(base: Path, raw: bytes) -> None:
-    hdr = decode_cardano_disk_block(raw).get_header()
-    imm = ImmutableDB(base_dir=base / "immutable", epoch_size=EPOCH_LENGTH)
-    asyncio.run(imm.append_block(hdr.slot, hdr.hash, raw))
-    imm.close()
+    imm = _open_imm(base)
+    imm.append_block(decode_cardano_disk_block(raw))
+    imm.close_db()
     nonce_state([raw]).save(base / PraosState.PERSIST_FILENAME)
 
 
@@ -125,16 +135,17 @@ def _assert_durable(base: Path, reported: dict[bytes, bytes]) -> int:
         base / "volatile",
         tracer=lambda ev: truncated.append(ev) if isinstance(ev, Truncate) else None,
     )
-    imm = ImmutableDB(base_dir=base / "immutable", epoch_size=EPOCH_LENGTH)
+    imm = _open_imm(base)
     try:
         for block_hash, raw in reported.items():
             got = vol.get_block_component(BlockComponent.GET_RAW_BLOCK, block_hash)
             if got is None:
-                got = asyncio.run(imm.get_block(block_hash))
+                slot = decode_cardano_disk_block(raw).get_header().slot
+                got = immutable_raw_block(imm, slot, block_hash)
             assert got == raw, f"acknowledged block {block_hash.hex()} lost after SIGKILL"
     finally:
         vol.close_db()
-        imm.close()
+        imm.close_db()
     return len(truncated)
 
 

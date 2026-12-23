@@ -47,8 +47,8 @@ import hashlib
 import json
 import logging
 import os
-import struct
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -255,6 +255,45 @@ def _extract_outputs_inputs_from_block_body(
     return consumed, created, certs
 
 
+def _stream_raw_blocks_from(immutable_db: Any, slot: int) -> Iterator[bytes]:
+    """The raw bytes of every ImmutableDB block from the first one at or after
+    ``slot`` up to the tip, read one at a time; the stream is closed when the
+    generator is closed or exhausted.
+
+    Haskell: ``getBlockAtOrAfterPoint`` (Impl/Iterator.hs:805-818) to find
+    the start, then ``stream`` from it inclusive to the tip inclusive
+    (Impl/Iterator.hs:119-267) with ``GetRawBlock``.
+    """
+    from vibe.cardano.consensus.block.real_point import RealPoint
+    from vibe.cardano.network.block import Origin
+    from vibe.cardano.storage.immutable_db.api import (
+        BlockComponent,
+        IteratorExhausted,
+        SeekBlockError,
+        StreamFromInclusive,
+        StreamToInclusive,
+    )
+
+    tip = immutable_db.get_tip()
+    if isinstance(tip, Origin):
+        return
+    start = immutable_db.get_block_at_or_after_point(RealPoint(slot, b"\x00" * 32))
+    if isinstance(start, SeekBlockError) or start.slot < slot:
+        return
+    it = immutable_db.stream(
+        BlockComponent.GET_RAW_BLOCK,
+        StreamFromInclusive(start),
+        StreamToInclusive(RealPoint(tip.slot_no, tip.hash)),
+    )
+    if not hasattr(it, "next"):
+        raise RuntimeError(f"ImmutableDB stream from {start} failed: {it}")
+    try:
+        while not isinstance(step := it.next(), IteratorExhausted):
+            yield step.value
+    finally:
+        it.close()
+
+
 async def replay_cred_stakes(
     *,
     immutable_db: Any,
@@ -278,7 +317,7 @@ async def replay_cred_stakes(
     off-loads the heavy ``take_mark_snapshot``).
 
     Args:
-        immutable_db: ImmutableDB exposing ``iter_from(start_key)``.
+        immutable_db: The open ImmutableDB (:mod:`vibe.cardano.storage.immutable_db`).
         node_kernel: NodeKernel; ``_cred_stakes``, ``_snapshots``,
             ``_delegation_state``, ``_replay_complete`` get mutated.
         ledger_db: LedgerDB; ``bulk_load_from_replay`` is called once
@@ -333,24 +372,14 @@ async def replay_cred_stakes(
     last_block_hash = b""
     next_checkpoint_at = blocks_replayed + checkpoint_every_n_blocks
 
-    # iter_from takes 8-byte slot + 32-byte hash key, but only the
-    # slot prefix matters for the initial seek. Pad with zeros.
-    start_key = struct.pack(">Q", resume_slot) + b"\x00" * 32
+    # Stream the raw blocks from the first block at or after resume_slot,
+    # one at a time (the old pre-collected list held every replayed block in
+    # memory, RUN-13). The stream is synchronous, so no task interleaves a
+    # decode (the VNODE-416 Step 3 race stays fixed).
+    block_items = _stream_raw_blocks_from(immutable_db, resume_slot)
+    logger.info("Replay: streaming blocks from slot %d; beginning replay", resume_slot)
 
-    # VNODE-416 Step 3: pre-collect blocks via the synchronous
-    # iter_from_blocking path. Same root cause as the nonce bootstrap
-    # — cbor2pure module-level state corrupts under task interleaving,
-    # which silently dropped blocks during replay. We still await
-    # rotate_snapshots inside the loop body, so this function stays
-    # `async def`; only the iterator is now race-free.
-    block_items = immutable_db.iter_from_blocking(start_key)
-    logger.info(
-        "Replay: pre-collected %d blocks from slot %d; beginning replay",
-        len(block_items),
-        resume_slot,
-    )
-
-    for _key, raw_block in block_items:
+    for raw_block in block_items:
         try:
             decoded = legacy_cbor.loads(raw_block)
             if isinstance(decoded, list) and decoded and isinstance(decoded[0], int):

@@ -1,14 +1,19 @@
 """Regression test for VNODE-416 Step 0 — the Mithril anchor marker file.
 
-The marker records ``(anchor_slot, anchor_hash, mithril_epoch)`` at the
-moment a Mithril snapshot is imported. Without it, ``run.py`` defaults
+The marker records ``(anchor_slot, anchor_hash, mithril_epoch)``: the
+ImmutableDB tip of the Mithril-restored database when the node first
+opened it (``ensure_mithril_anchor``, since M7.2.7; before, the copy-and-
+convert import wrote it). Without it, ``run.py`` defaults
 ``anchor_slot = tip_slot`` and ``replay_cred_stakes`` becomes a no-op
 that still flips ``_replay_complete=True`` — silently telling the forge
 interlock that replay is done when it hasn't run.
 
-These tests cover the round-trip (write → read) and the corrupt-marker
-fallback. The integration with ``import_mithril_snapshot`` itself is
-exercised through the marker contract, not the full block-import path.
+TODO(chaindb-ledgerdb: delete with replay.py): the marker, and these tests,
+go with replay.py.
+
+These tests cover the round-trip (write → read), the corrupt-marker
+fallback, and the first-boot derivation from the ImmutableDB tip, written
+only when absent.
 """
 
 from __future__ import annotations
@@ -17,10 +22,13 @@ import json
 
 import pytest
 
+from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.sync.mithril import (
+    ensure_mithril_anchor,
     read_mithril_anchor,
     write_mithril_anchor,
 )
+from vibe.cardano.testing.chain_blocks import open_immutable_db, synth_chain
 
 
 def test_write_then_read_round_trip(tmp_path):
@@ -98,3 +106,54 @@ def test_marker_is_valid_json(tmp_path):
     assert data["anchor_slot"] == 42
     assert data["anchor_hash"] == "ab" * 32
     assert data["mithril_epoch"] == 7
+
+
+def test_ensure_derives_the_anchor_from_the_immutable_tip(tmp_path):
+    db = open_immutable_db()
+    chain = synth_chain(3, start_slot=86_400 * 2 + 5, slot_step=7)
+    for blk in chain:
+        db.append_block(decode_cardano_disk_block(blk.raw))
+    marker = tmp_path / "mithril_anchor.json"
+
+    got = ensure_mithril_anchor(marker, db, epoch_length=86_400)
+    assert got == {
+        "anchor_slot": chain[-1].slot,
+        "anchor_hash": chain[-1].hash,
+        "mithril_epoch": 2,
+    }
+    assert read_mithril_anchor(marker) == got
+    db.close_db()
+
+
+def test_ensure_never_overwrites_an_existing_marker(tmp_path):
+    marker = tmp_path / "mithril_anchor.json"
+    write_mithril_anchor(marker, anchor_slot=10, anchor_hash=b"\x01" * 32, mithril_epoch=0)
+    before = marker.read_bytes()
+    db = open_immutable_db()
+    for blk in synth_chain(2, start_slot=500):
+        db.append_block(decode_cardano_disk_block(blk.raw))
+
+    got = ensure_mithril_anchor(marker, db, epoch_length=86_400)
+    assert got == {"anchor_slot": 10, "anchor_hash": b"\x01" * 32, "mithril_epoch": 0}
+    assert marker.read_bytes() == before
+    db.close_db()
+
+
+def test_ensure_keeps_a_corrupt_marker_and_returns_none(tmp_path):
+    marker = tmp_path / "mithril_anchor.json"
+    marker.write_text("{not json")
+    db = open_immutable_db()
+    for blk in synth_chain(1):
+        db.append_block(decode_cardano_disk_block(blk.raw))
+
+    assert ensure_mithril_anchor(marker, db, epoch_length=86_400) is None
+    assert marker.read_text() == "{not json"
+    db.close_db()
+
+
+def test_ensure_writes_nothing_for_an_empty_immutable_db(tmp_path):
+    marker = tmp_path / "mithril_anchor.json"
+    db = open_immutable_db()
+    assert ensure_mithril_anchor(marker, db, epoch_length=86_400) is None
+    assert not marker.exists()
+    db.close_db()

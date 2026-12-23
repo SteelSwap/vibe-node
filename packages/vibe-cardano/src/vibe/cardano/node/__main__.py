@@ -235,7 +235,6 @@ def runtime_config(nc: NodeConfiguration, files: Any) -> NodeConfig:
         )
 
     sock = nc.socket_config
-    mithril = os.environ.get("VIBE_MITHRIL_SNAPSHOT_PATH")
     return NodeConfig(
         network_magic=network_magic,
         slot_length=slot_length,
@@ -253,7 +252,6 @@ def runtime_config(nc: NodeConfiguration, files: Any) -> NodeConfig:
         protocol_params=sg.get("protocolParams"),
         slots_per_kes_period=slots_per_kes_period,
         initial_pool_stakes=initial_pool_stakes(sg),
-        mithril_snapshot_path=Path(mithril) if mithril else None,
     )
 
 

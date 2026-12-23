@@ -24,7 +24,6 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[NodeConfig]:
 
     monkeypatch.setattr(run_module, "run_node", calls.append)
     monkeypatch.delenv("VIBE_PEERS", raising=False)
-    monkeypatch.delenv("VIBE_MITHRIL_SNAPSHOT_PATH", raising=False)
     return calls
 
 

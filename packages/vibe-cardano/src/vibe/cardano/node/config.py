@@ -119,7 +119,9 @@ class NodeConfig:
             None means no N2C listener.
         pool_keys: Pool operator keys. None means relay-only mode.
         peers: List of outbound peer addresses.
-        db_path: Path to the node's data directory (chaindb, ledger, etc.).
+        db_path: The database directory (``--database-path``), laid out as a
+            Haskell node's: ``immutable/``, ``volatile/``, ``ledger/``. A
+            ``mithril-client cardano-db download`` directory is used in place.
         shelley_genesis_hash: blake2b-256 of the Shelley genesis file bytes,
             checked against ``ShelleyGenesisHash``; the initial Praos nonce
             (``genesisHashToPraosNonce``, Protocol/Shelley.hs:99-100).
@@ -141,7 +143,6 @@ class NodeConfig:
     protocol_params: dict[str, Any] | None = None
     slots_per_kes_period: int = 129600
     initial_pool_stakes: dict[bytes, int] = field(default_factory=dict)
-    mithril_snapshot_path: Path | None = None
 
     @property
     def is_block_producer(self) -> bool:

@@ -26,9 +26,16 @@ import pytest
 
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chaindb import ChainDB
-from vibe.cardano.storage.immutable import ImmutableDB
+from vibe.cardano.storage.immutable_db.api import get_tip_slot
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import ZERO_HASH, SynthBlock, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    ZERO_HASH,
+    SynthBlock,
+    immutable_raw_block,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -107,7 +114,7 @@ def add_chain(
 @pytest.fixture
 def chain_db(tmp_path):
     """Create a ChainDB with k=3 for fast testing."""
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
+    imm = open_immutable_db(tmp_path / "immutable")
     vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=3, snapshot_dir=tmp_path / "ledger")
     db = ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=3)
@@ -119,7 +126,7 @@ def chain_db(tmp_path):
 @pytest.fixture
 def chain_db_k10(tmp_path):
     """Create a ChainDB with k=10 for immutable-tip tests."""
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
+    imm = open_immutable_db(tmp_path / "immutable")
     vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=10, snapshot_dir=tmp_path / "ledger")
     db = ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=10)
@@ -217,13 +224,13 @@ async def test_blocks_promoted_to_immutable_after_k(chain_db):
     blocks = add_chain(chain_db, start_slot=1, count=7)
 
     # The immutable tip should have advanced
-    imm_tip_slot = chain_db.immutable_db.get_tip_slot()
+    imm_tip_slot = get_tip_slot(chain_db.immutable_db)
     assert imm_tip_slot is not None
     assert imm_tip_slot == 4  # block_number 4 is at slot 4
 
     # Blocks 1-4 should be in immutable
     for slot, bh, _, bn, cbor in blocks[:4]:
-        result = await chain_db.immutable_db.get_block(bh)
+        result = immutable_raw_block(chain_db.immutable_db, slot, bh)
         assert result == cbor, f"Block at slot {slot} missing from immutable"
 
     # Blocks 4-7 should still be in volatile: GC removes the files whose
@@ -265,8 +272,9 @@ async def test_get_block_searches_volatile_then_immutable(chain_db):
     """
     blocks = add_chain(chain_db, start_slot=1, count=7)
 
-    # Block at slot 2 (promoted to immutable, GC'd from volatile)
-    result = await chain_db.get_block(blocks[1][1])
+    # Block at slot 2 (promoted to immutable, GC'd from volatile): the
+    # ImmutableDB is read by point, so the slot is given.
+    result = await chain_db.get_block(blocks[1][1], blocks[1][0])
     assert result == blocks[1][4], "Should find promoted block via immutable"
 
     # Block at slot 6 (still in volatile)
@@ -289,10 +297,10 @@ async def test_get_block_fallback_to_immutable(chain_db):
     # Slot 1 block: promoted to immutable, GC'd from volatile
     bh = blocks[0][1]
     assert in_volatile(chain_db, bh) is None
-    assert await chain_db.immutable_db.get_block(bh) is not None
+    assert immutable_raw_block(chain_db.immutable_db, blocks[0][0], bh) is not None
 
-    # ChainDB should still find it
-    result = await chain_db.get_block(bh)
+    # ChainDB should still find it, by point
+    result = await chain_db.get_block(bh, blocks[0][0])
     assert result == blocks[0][4]
 
 
@@ -312,7 +320,7 @@ async def test_all_blocks_accessible(chain_db):
     blocks = add_chain(chain_db, start_slot=1, count=7)
 
     for slot, bh, _, bn, cbor in blocks:
-        result = await chain_db.get_block(bh)
+        result = await chain_db.get_block(bh, slot)
         assert result == cbor, f"Block at slot {slot} not found"
 
 
@@ -429,8 +437,8 @@ async def test_advance_immutable_explicit(chain_db):
     assert copied == 2  # blocks at slot 1 and 2
 
     # Blocks 1-2 should now be in immutable
-    for _, bh, _, _, cbor in blocks[:2]:
-        assert await chain_db.immutable_db.get_block(bh) == cbor
+    for slot, bh, _, _, cbor in blocks[:2]:
+        assert immutable_raw_block(chain_db.immutable_db, slot, bh) == cbor
 
     # GC below slot 2 removed block 1's file; blocks 2 and 3 stay in volatile
     assert in_volatile(chain_db, blocks[0][1]) is None
@@ -568,7 +576,7 @@ async def test_concurrent_read_during_write(chain_db):
 
     # All blocks should be retrievable
     for i in range(1, NUM_BLOCKS + 1):
-        block = await chain_db.get_block(make_hash(i))
+        block = await chain_db.get_block(make_hash(i), chain[i - 1].slot)
         assert block == chain[i - 1].raw, f"Block {i} not found after concurrent write"
 
     # Reader should have gotten some results (not necessarily all)
@@ -707,7 +715,7 @@ async def test_close_then_reopen(tmp_path):
     survive close/reopen, and initial chain selection restores the tip.
     """
     # Create and populate
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
+    imm = open_immutable_db(tmp_path / "immutable")
     vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=3, snapshot_dir=tmp_path / "ledger")
     db = ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=3)
@@ -715,7 +723,7 @@ async def test_close_then_reopen(tmp_path):
 
     blocks = add_chain(db, start_slot=1, count=7)
     # After 7 blocks with k=3, immutable tip is at blockNo=4 (slot 4)
-    imm_tip = db.immutable_db.get_tip_slot()
+    imm_tip = get_tip_slot(db.immutable_db)
     assert imm_tip == 4
 
     db.stop_chain_sel_runner()
@@ -725,17 +733,17 @@ async def test_close_then_reopen(tmp_path):
     assert db.is_closed
 
     # Reopen with new sub-stores pointing to same directories
-    imm2 = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
+    imm2 = open_immutable_db(tmp_path / "immutable")
     vol2 = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led2 = LedgerDB(k=3, snapshot_dir=tmp_path / "ledger")
     db2 = ChainDB(immutable_db=imm2, volatile_db=vol2, ledger_db=led2, k=3)
 
     # Immutable state should persist
-    assert db2.immutable_db.get_tip_slot() == 4
+    assert get_tip_slot(db2.immutable_db) == 4
 
     # Immutable blocks should be retrievable
     for slot, bh, _, bn, cbor in blocks[:4]:
-        result = await db2.immutable_db.get_block(bh)
+        result = immutable_raw_block(db2.immutable_db, slot, bh)
         assert result == cbor, f"Block at slot {slot} should persist in immutable"
 
     # Volatile blocks persist and the tip is restored from them
@@ -758,7 +766,7 @@ async def test_get_block_after_gc_returns_none(tmp_path):
     If a block was only ever in volatile (e.g., on a fork that was
     abandoned) and then GC'd, it should not be findable via ChainDB.
     """
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
+    imm = open_immutable_db(tmp_path / "immutable")
     vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=10, snapshot_dir=tmp_path / "ledger")
     db = ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=10)

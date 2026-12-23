@@ -47,7 +47,7 @@ is an error (exit status 1), as with optparse-applicative.
 |------|---------|---------|-----------|
 | `--config FILEPATH` | `configuration/cardano/mainnet-config.json` | The node configuration, either dialect (below) | supported |
 | `--topology FILEPATH` | `configuration/cardano/mainnet-topology.json` | The peer topology | parsed; read by the topology module (M7.2.10), until then peers come from `VIBE_PEERS` |
-| `--database-path FILEPATH` | `mainnet/db/` (or the config's `DatabasePath`) | One directory for all databases | supported |
+| `--database-path FILEPATH` | `mainnet/db/` (or the config's `DatabasePath`) | One directory for all databases, in the Haskell layout (`immutable/`, `volatile/`, `ledger/`, `protocolMagicId`): a Haskell node's database or a Mithril download is opened in place | supported |
 | `--immutable-database-path FILEPATH` + `--volatile-database-path FILEPATH` | | Split database directories | refused |
 | `--validate-db` | off | Validate every on-disk block at startup | refused |
 | `--socket-path FILEPATH` | none | The node-to-client socket | supported |
@@ -124,12 +124,13 @@ hard-fork combinator takes both from its first era.
 ### Environment variables
 
 Configuration does not come from the environment. These variables are still
-read, each by the module that owns it, until that module replaces it:
+read, each by the module that owns it, until that module replaces it.
+`VIBE_MITHRIL_SNAPSHOT_PATH` is gone since M7.2.7: `--database-path` is the
+Mithril download (a Haskell-layout database), opened in place.
 
 | Variable | Read by | Until |
 |----------|---------|-------|
 | `VIBE_PEERS` | the entry point (outbound peers, `host:port,...`) | M7.2.10 reads `--topology` |
-| `VIBE_MITHRIL_SNAPSHOT_PATH` | the entry point (Mithril bootstrap) | its owner's rework |
 | `VIBE_USE_LEGACY_PRAOS_ORACLE`, `VIBE_LEDGER_ORACLE_CONFIG`, `VIBE_STRICT_SYNC`, `VIBE_ERROR_LOG` | run loop and sync | their owners' rework |
 | `VIBE_METRICS_PORT`, `VIBE_LOG_FORMAT` | metrics and logging | |
 

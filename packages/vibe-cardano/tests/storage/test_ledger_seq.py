@@ -485,9 +485,14 @@ class TestRollbackOverflowWarning:
         # Local imports keep the top-of-file lightweight for the pure
         # LedgerSeq tests above and only pull ChainDB in for this scenario.
         from vibe.cardano.storage.chaindb import ChainDB
-        from vibe.cardano.storage.immutable import ImmutableDB
         from vibe.cardano.storage.ledger import LedgerDB
-        from vibe.cardano.testing.chain_blocks import ZERO_HASH, add, open_volatile_db, synth_block
+        from vibe.cardano.testing.chain_blocks import (
+            ZERO_HASH,
+            add,
+            open_immutable_db,
+            open_volatile_db,
+            synth_block,
+        )
 
         def _vrf(n: int) -> bytes:
             return n.to_bytes(8, "big") * 8
@@ -495,7 +500,7 @@ class TestRollbackOverflowWarning:
         genesis = hashlib.blake2b(b"overflow-test-genesis", digest_size=32).digest()
 
         k = 100
-        immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
+        immutable = open_immutable_db(tmp_path / "immutable")
         volatile = open_volatile_db()
         ledger = LedgerDB(k=k)
         db = ChainDB(

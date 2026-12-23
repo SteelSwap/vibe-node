@@ -20,7 +20,7 @@ The Cardano protocol implementation. Contains all domain-specific logic: consens
 | [plutus](cardano/plutus/index.md) | Plutus script evaluation — cost models, data types |
 | [serialization](cardano/serialization/index.md) | CBOR encoding/decoding — blocks, headers, transactions (all eras) |
 | [storage](cardano/storage/index.md) | Chain storage — ChainDB, VolatileDB, ImmutableDB, chain follower |
-| [sync](cardano/sync/index.md) | Chain synchronization — Mithril snapshot import |
+| [sync](cardano/sync/index.md) | Chain synchronization — legacy Mithril nonce, stake and delegation bootstraps, chain replay |
 
 ### [vibe-core](core/index.md)
 
