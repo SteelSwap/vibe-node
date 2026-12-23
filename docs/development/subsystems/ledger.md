@@ -1660,7 +1660,12 @@ sequenceDiagram
   the WAL before content moves into the database, and syncs the database before the WAL
   is reset (wal.html, "Checkpoint"; `synchronous=FULL` on the step's connection too). A
   crash before the reset replays the WAL on the next open.
-* *Who calls it.* Nothing is wired into the node yet. S6's LedgerDB (M7.6.3) runs
+* *Who calls it.* Nothing is wired into the node yet. *VNODE-613:* the opener is
+  `state_store.driver.open_with_maintenance(registry, state_dir)`. It allocates the store in
+  the registry, with `close` as its release, and then forks the loop as the linked thread
+  `ledgerdb-maintenance`, as `launchBgTasks` forks `ChainDB.ledgerDbTaskWatcher` in
+  `cdbRegistry` (`ChainDB/Impl/Background.hs:107-115` at 88ae3dbc). The node calls it once it opens the store, in the M7.6.9 wiring.
+  S6's LedgerDB (M7.6.3) runs
   `run_maintenance` in a linked thread of its `ResourceRegistry` (`fork_linked_thread`,
   #177), as Haskell's ChainDB runs its background jobs (`launchBgTasks`,
   `ChainDB/Impl/Background.hs`), so an error in the step takes the node down. The loop is
