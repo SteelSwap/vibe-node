@@ -211,16 +211,19 @@ def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> Nod
     # (measured, errors.json cases ``byron_slot_duration_zero``,
     # ``shelley_slot_len_ns``, ``shelley_epoch_length_zero``; gap "Genesis
     # files: zero era parameters are refused at start-up, not lazily",
-    # docs/specs/gap-analysis.md).
+    # docs/specs/gap-analysis.md). When several are zero, 11.2.4 dies on the
+    # epoch length first (measured: ``zero_byron_sd_and_epoch_len`` and
+    # ``zero_epoch_len_and_slot_ns`` print ``divide by zero``), so that check
+    # comes first; the two slot lengths give the same text in either order.
+    if sg.sg_epoch_length == 0:
+        # Shelley ``epochLength`` 0: ``Word64`` division (``DivideByZero``).
+        raise ZeroDivisionError("divide by zero")
     if files.byron.slot_duration_ms == 0:
         # Byron ``ppSlotDuration`` 0 ms: a zero slot length (``Ratio``).
         raise ZeroDivisionError("Ratio has zero denominator")
     if sg.sg_slot_length.micro == 0:
         # A slotLength below a microsecond floors to 0 (``Micro``).
         raise ZeroDivisionError("Ratio has zero denominator")
-    if sg.sg_epoch_length == 0:
-        # Shelley ``epochLength`` 0: ``Word64`` division (``DivideByZero``).
-        raise ZeroDivisionError("divide by zero")
     slot_length = float(sg.sg_slot_length.seconds)
     epoch_length = sg.sg_epoch_length
     security_param = sg.sg_security_param

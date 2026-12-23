@@ -39,6 +39,7 @@ from typing import Any
 
 from vibe.cardano.ledger.core._aeson import show_text
 from vibe.cardano.node.configuration import ProtocolFilepaths
+from vibe.cardano.node.protocol._ghc_read import read_either_natural
 
 __all__ = [
     "ByronGenesisData",
@@ -477,12 +478,23 @@ def _int54(v: Any) -> int:
 
 
 def _natural(v: Any) -> int:
-    """``FromJSON m Natural``: a decimal string (canonical numbers are Int54-only)."""
+    """cardano-prelude ``FromJSON m Natural`` (``Cardano.Prelude.Json.Canonical``):
+    ``parseJSString (readEither . Text.unpack)``.
+
+    A non-string is ``expectedButGotValue "Natural"``. A string is read with
+    GHC's ``Read Natural`` (:func:`._ghc_read.read_either_natural`: spaces,
+    parentheses, ``0x``/``0o`` literals, ``-0``); when that fails,
+    ``parseJSString`` (``Cardano.Prelude.Json.Parse``) reports
+    ``expected "Natural" (Just ("Failed to parse value from JSString " <> s <>
+    "\\nParser failed with error: " <> err))``.
+    """
     if not isinstance(v, str):
         raise _SchemaFailure(SchemaError("Natural", _describe(v)))
-    if not v.isascii() or not v.isdigit():
-        raise _SchemaFailure(SchemaError("Natural", v))
-    return int(v)
+    result = read_either_natural(v)
+    if isinstance(result, str):
+        message = f"Failed to parse value from JSString {v}\nParser failed with error: {result}"
+        raise _SchemaFailure(SchemaError("Natural", message))
+    return result
 
 
 def _any(v: Any) -> Any:

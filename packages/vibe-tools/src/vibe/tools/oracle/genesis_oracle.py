@@ -19,10 +19,17 @@ tampered copies of them, so that vibe's genesis loading
 * ``queries``: ``query protocol-state`` and ``query protocol-parameters`` on a
   devnet and on the legacy compare configuration started "now" (their system
   start is moved to the present so the node knows the current slot).
+* ``read-natural``: GHC's ``Text.Read.readEither @Natural`` (what the Byron
+  genesis ``FromJSON m Natural`` runs on a string) compiled with GHC 9.6.7 /
+  base 4.18.3.0, the compiler 11.2.4 is built with, on every
+  :data:`SLOT_DURATIONS` string and 3000 seeded random strings
+  (``read_natural.json``).
+
+Each golden file's ``meta`` names the image and its local image ID.
 
 Usage (needs docker and the 11.2.4 image; nothing here runs in CI)::
 
-    uv run python -m vibe.tools.oracle.genesis_oracle errors|startup|queries|all
+    uv run python -m vibe.tools.oracle.genesis_oracle errors|startup|queries|read-natural|all
 
 The goldens go to ``tests/conformance/vectors/node/genesis/`` and are read by
 ``tests/conformance/test_genesis_oracle_goldens.py``, which rebuilds every case
@@ -49,6 +56,7 @@ __all__ = [
     "BASES",
     "CASES",
     "OFFICIAL",
+    "SLOT_DURATIONS",
     "VECTORS",
     "build_case",
     "extract_error_lines",
@@ -232,6 +240,75 @@ def _date(value: str) -> Edit:
     return lambda c: c.edit("shelley", _set(["systemStart"], value))
 
 
+def _byron_slot_duration(text: str) -> Edit:
+    """Byron ``blockVersionData.slotDuration`` set to the JSON string ``text``,
+    written as raw Latin-1 bytes (canonical-json reads the file byte by byte and
+    has no escapes but ``\\"`` and ``\\\\``, so a tab, a newline or U+00A0 goes in as
+    itself); the Byron hash is recomputed.
+    """
+    assert '"' not in text and "\\" not in text
+
+    def go(c: _Case) -> None:
+        path = c.genesis("byron")
+        before = path.read_bytes()
+        repl = b'"slotDuration": "' + text.encode("latin-1") + b'"'
+        after = re.sub(rb'"slotDuration":\s*"\d+"', lambda _m: repl, before, count=1)
+        if after == before:
+            raise AssertionError("case edit left byron-genesis.json unchanged")
+        path.write_bytes(after)
+        c.rehash("byron")
+
+    return go
+
+
+def _all(*edits: Edit) -> Edit:
+    def go(c: _Case) -> None:
+        for edit in edits:
+            edit(c)
+
+    return go
+
+
+_EPOCH_LEN_ZERO: Edit = lambda c: c.edit("shelley", _set(["epochLength"], 0))  # noqa: E731
+_SLOT_LEN_NS: Edit = lambda c: c.edit("shelley", _set(["slotLength"], 1e-7))  # noqa: E731
+_BYRON_SD_ZERO: Edit = _byron_slot_duration("0")
+
+SLOT_DURATIONS: dict[str, str] = {
+    "spaces": " 20000 ",
+    "hex": "0x4e20",
+    "hex_upper": "0X4E20",
+    "hex_spaces": " 0x4e20 ",
+    "oct": "0o47040",
+    "oct_upper": "0O47040",
+    "bin": "0b100111000100000",
+    "paren": "(20000)",
+    "paren2": "((20000))",
+    "paren_spaces": "( 20000 )",
+    "paren_unclosed": "(20000",
+    "paren_neg_zero": "(-0)",
+    "plus": "+20000",
+    "neg": "-1",
+    "neg_zero": "-0",
+    "neg_space_zero": "- 0",
+    "x": "x",
+    "exp": "2e4",
+    "empty": "",
+    "fraction": "20000.0",
+    "leading_zero": "020000",
+    "trailing_junk": "20000x",
+    "two_numbers": "20000 1",
+    "tab_newline": "\t20000\n",
+    "nbsp": "\xa020000",
+    "nel": "\x8520000",
+    "underscore": "2_0000",
+    "big": "9" * 30,
+}
+"""``slotDuration`` strings for GHC's ``Read Natural`` (base 4.18.3.0
+``Text.Read.Lex``/``GHC.Read``): ``0x``/``0o`` literals, parentheses, spaces
+(``isSpace``: U+00A0 is one, U+0085 is not), the ``-`` sign filtered after
+parsing, no ``0b``, fraction, exponent or ``+``."""
+
+
 CASES: dict[str, Edit] = {
     "ok": lambda c: None,
     # Hash checks: the file changes, the configured hash does not.
@@ -409,10 +486,13 @@ CASES: dict[str, Edit] = {
     ),
     "sci_conway_drep_deposit_string": lambda c: c.edit("conway", _set(["dRepDeposit"], "1")),
     # Zero era parameters Haskell divides by after the database opens.
-    "shelley_epoch_length_zero": lambda c: c.edit("shelley", _set(["epochLength"], 0)),
-    "byron_slot_duration_zero": lambda c: c.edit(
-        "byron", _sub(r'"slotDuration":\s*"\d+"', '"slotDuration": "0"')
-    ),
+    "shelley_epoch_length_zero": _EPOCH_LEN_ZERO,
+    "byron_slot_duration_zero": _BYRON_SD_ZERO,
+    # Two zero parameters at once: which one 11.2.4 dies on.
+    # Two zero parameters at once: which one 11.2.4 dies on.
+    "zero_byron_sd_and_epoch_len": _all(_BYRON_SD_ZERO, _EPOCH_LEN_ZERO),
+    "zero_epoch_len_and_slot_ns": _all(_EPOCH_LEN_ZERO, _SLOT_LEN_NS),
+    "zero_byron_sd_and_slot_ns": _all(_BYRON_SD_ZERO, _SLOT_LEN_NS),
     # Contents vibe does not decode yet (strict xfails, owners m7.4.18 / Byron).
     "shelley_initialfunds_neg_coin": lambda c: c.edit(
         "shelley", _set(["initialFunds"], {"60" + "00" * 28: -1})
@@ -422,6 +502,8 @@ CASES: dict[str, Edit] = {
     "byron_heavy_bad": lambda c: c.edit("byron", _set(["heavyDelegation"], {"zz": 1})),
 }
 """Every case: an edit of a copied base configuration directory."""
+
+CASES.update({f"byron_sd_{k}": _byron_slot_duration(v) for k, v in SLOT_DURATIONS.items()})
 
 
 def build_case(dialect: str, name: str, dest: Path) -> Path:
@@ -627,28 +709,151 @@ def record_queries(image: str) -> dict[str, Any]:
     return result
 
 
-def _write(name: str, data: dict[str, Any]) -> None:
+GHC_IMAGE = "vibe-node/ledger-oracle-toolchain:11.2.4"
+"""An image with GHC 9.6.7 (base 4.18.3.0, what cardano-node 11.2.4 is built with):
+the ledger oracle's ``toolchain`` stage (``docker build --target toolchain``,
+infra/ledger-oracle/README.md); override with ``--ghc-image``."""
+
+_READ_NATURAL_HS = """\
+import Numeric.Natural (Natural)
+import System.IO
+import Text.Read (readEither)
+
+main :: IO ()
+main = do
+  hSetEncoding stdout utf8
+  ls <- lines <$> getContents
+  mapM_ (putStrLn . either ("L " ++) (("R " ++) . show) . readNat . map (toEnum . read) . words) ls
+  where
+    readNat :: String -> Either String Natural
+    readNat = readEither
+"""
+"""``Text.Read.readEither @Natural`` on each input line (code points, space-separated):
+``R <value>`` or ``L <error>``."""
+
+
+def read_natural_inputs(seed: int = 4, count: int = 3000) -> list[str]:
+    """The ``read_natural`` golden inputs: every :data:`SLOT_DURATIONS` string, then
+    ``count`` seeded strings: half near-numbers (space-like characters,
+    parentheses, a sign, a decimal, hex, octal, binary, fraction or exponent
+    literal, sometimes with one character changed), half random strings over the
+    characters those use.
+    """
+    import random
+
+    rng = random.Random(seed)
+    spaces = [" ", " ", "", "", "", "\t", "\n", "\r", "\v", "\f", "\xa0", "\x85", "\u2003"]
+    alphabet = list(" ()-+0123456789xXoObBeE.\t\n\xa0\x85_aFf',~") + ["\u2003", "\xac"]
+
+    def sp() -> str:
+        return "".join(rng.choice(spaces) for _ in range(rng.randint(0, 2)))
+
+    def literal() -> str:
+        n = rng.choice([0, rng.randint(0, 10 ** rng.randint(1, 25))])
+        return rng.choice(
+            [str(n), str(n), str(n), f"0x{n:x}", f"0X{n:X}", f"0o{n:o}", f"0O{n:o}", f"0{n}",
+             f"0b{n:b}",
+             f"{n}.{rng.randint(0, 99)}", f"{n}e{rng.randint(0, 5)}", f"{n}E-1", f"{n}e+2",
+             f"{n}.", f"{n}e", "0x", "0o"]
+        )  # fmt: skip
+
+    def near() -> str:
+        body = rng.choice(["", "", "", "", "-", "- ", "+", "--"]) + literal()
+        for _ in range(rng.randint(0, 3)):
+            body = (
+                rng.choice(["(", "( "])
+                + sp()
+                + body
+                + sp()
+                + rng.choice([")", ")", ")", " )", ""])
+            )
+        x = sp() + body + sp()
+        if x and rng.random() < 0.15:
+            i = rng.randrange(len(x))
+            x = x[:i] + rng.choice(alphabet) + x[i + 1 :]
+        return x
+
+    out = list(dict.fromkeys(SLOT_DURATIONS.values()))
+    while len(out) < len(SLOT_DURATIONS) + count:
+        if rng.random() < 0.5:
+            out.append(near())
+        else:
+            out.append("".join(rng.choice(alphabet) for _ in range(rng.randint(0, 10))))
+    return out
+
+
+def record_read_natural(ghc_image: str) -> dict[str, Any]:
+    """Run GHC's ``readEither @Natural`` on :func:`read_natural_inputs`."""
+    inputs = read_natural_inputs()
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "ReadNat.hs").write_text(_READ_NATURAL_HS)
+        (d / "inputs.txt").write_text(
+            "".join(" ".join(str(ord(ch)) for ch in x) + "\n" for x in inputs)
+        )
+        script = (
+            "ghc --numeric-version > /w/ghc.txt && ghc-pkg field base version --simple-output "
+            "--global > /w/base.txt && cd /tmp && cp /w/ReadNat.hs . && "
+            "ghc -O0 -o readnat ReadNat.hs > /dev/null && ./readnat < /w/inputs.txt > /w/out.txt"
+        )
+        d.chmod(0o777)
+        subprocess.run(
+            [
+                "docker", "run", "--rm", "--network", "none", "-v", f"{d}:/w",
+                "--entrypoint", "sh", ghc_image, "-c", script,
+            ],
+            check=True,
+        )  # fmt: skip
+        outputs = (d / "out.txt").read_text(encoding="utf-8").splitlines()
+        ghc = (d / "ghc.txt").read_text().strip()
+        base = (d / "base.txt").read_text().strip()
+    if len(outputs) != len(inputs):
+        raise RuntimeError(f"{len(outputs)} results for {len(inputs)} inputs")
+    cases = []
+    for x, line in zip(inputs, outputs, strict=True):
+        tag, _, rest = line.partition(" ")
+        cases.append(
+            {"input": x, "value": int(rest)} if tag == "R" else {"input": x, "error": rest}
+        )
+    return {"ghc": ghc, "base": base, "cases": cases}
+
+
+def _image_id(image: str) -> str:
+    """The local image ID (``docker image inspect``) the goldens were recorded with."""
+    proc = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", image],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return proc.stdout.strip()
+
+
+def _write(name: str, data: dict[str, Any], image: str) -> None:
     VECTORS.mkdir(parents=True, exist_ok=True)
     meta = {
         "producer": "vibe.tools.oracle.genesis_oracle",
         "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)",
+        "image": image,
+        "image_id": _image_id(image),
     }
     (VECTORS / f"{name}.json").write_text(json.dumps({"meta": meta, **data}, indent=1) + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="genesis_oracle", description=__doc__.split("\n")[0])
-    p.add_argument("what", choices=["errors", "startup", "queries", "all"])
+    p.add_argument("what", choices=["errors", "startup", "queries", "read-natural", "all"])
     p.add_argument("--image", default=None)
+    p.add_argument("--ghc-image", default=GHC_IMAGE, help="GHC 9.6.7 image (read-natural)")
     p.add_argument("--timeout", type=int, default=6, help="seconds a starting node may run")
     args = p.parse_args(argv)
     image = _image(args)
     if args.what in ("errors", "all"):
-        _write("errors", {"cases": record_errors(image, args.timeout)})
+        _write("errors", {"cases": record_errors(image, args.timeout)}, image)
     if args.what in ("startup", "all"):
-        _write("startup", {"configs": record_startup(image, max(args.timeout, 10))})
+        _write("startup", {"configs": record_startup(image, max(args.timeout, 10))}, image)
     if args.what in ("queries", "all"):
-        _write("queries", {"configs": record_queries(image)})
+        _write("queries", {"configs": record_queries(image)}, image)
+    if args.what in ("read-natural", "all"):
+        _write("read_natural", record_read_natural(args.ghc_image), args.ghc_image)
     return 0
 
 

@@ -1,7 +1,9 @@
 {
  "meta": {
   "producer": "vibe.tools.oracle.genesis_oracle",
-  "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)"
+  "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)",
+  "image": "vibe-devnet-init:11.2.4",
+  "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1"
  },
  "cases": {
   "env/ok": {
@@ -664,6 +666,24 @@
     "cardano-node: Ratio has zero denominator"
    ]
   },
+  "env/zero_byron_sd_and_epoch_len": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "env/zero_epoch_len_and_slot_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "env/zero_byron_sd_and_slot_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
   "env/shelley_initialfunds_neg_coin": {
    "exit": 1,
    "lines": [
@@ -698,6 +718,160 @@
     "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
     "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"AbstractHash Blake2b_224 VerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: invalid character at offset: 0\"}))"
    ]
+  },
+  "env/byron_sd_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_hex": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_hex_upper": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_hex_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_oct": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_oct_upper": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_bin": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 0b100111000100000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_paren": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_paren2": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_paren_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_paren_unclosed": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString (20000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_paren_neg_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/byron_sd_plus": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString +20000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_neg": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString -1\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_neg_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/byron_sd_neg_space_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/byron_sd_x": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString x\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_exp": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2e4\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_empty": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_fraction": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000.0\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_leading_zero": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_trailing_junk": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000x\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_two_numbers": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000 1\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_tab_newline": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_nbsp": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_nel": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\133\\&20000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_underscore": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2_0000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_big": {
+   "exit": "running",
+   "lines": []
   },
   "leg/ok": {
    "exit": "running",
@@ -1353,6 +1527,24 @@
     "cardano-node: Ratio has zero denominator"
    ]
   },
+  "leg/zero_byron_sd_and_epoch_len": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "leg/zero_epoch_len_and_slot_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "leg/zero_byron_sd_and_slot_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
   "leg/shelley_initialfunds_neg_coin": {
    "exit": 1,
    "lines": [
@@ -1388,6 +1580,160 @@
     "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"AbstractHash Blake2b_224 VerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: invalid character at offset: 0\"}))))",
     "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"AbstractHash Blake2b_224 VerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: invalid character at offset: 0\"})"
    ]
+  },
+  "leg/byron_sd_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_hex": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_hex_upper": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_hex_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_oct": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_oct_upper": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_bin": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 0b100111000100000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 0b100111000100000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_paren": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_paren2": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_paren_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_paren_unclosed": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString (20000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString (20000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_paren_neg_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/byron_sd_plus": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString +20000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString +20000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_neg": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString -1\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString -1\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_neg_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/byron_sd_neg_space_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/byron_sd_x": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString x\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString x\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_exp": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2e4\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2e4\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_empty": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_fraction": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000.0\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000.0\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_leading_zero": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_trailing_junk": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000x\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000x\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_two_numbers": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000 1\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000 1\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_tab_newline": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_nbsp": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_nel": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\133\\&20000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\133\\&20000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_underscore": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2_0000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2_0000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_big": {
+   "exit": "running",
+   "lines": []
   }
  }
 }

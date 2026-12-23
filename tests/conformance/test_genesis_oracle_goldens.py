@@ -17,6 +17,10 @@ binary:
 * ``queries.json``: ``query protocol-state`` (the initial nonce is the
   Shelley genesis hash) and ``query protocol-parameters`` (the parameters the
   genesis files set) on freshly started nodes.
+* ``read_natural.json``: GHC 9.6.7's ``readEither @Natural`` (base 4.18.3.0,
+  the ``Read`` the Byron genesis ``FromJSON m Natural`` uses) on the
+  ``slotDuration`` strings and 3000 seeded strings; vibe's port gives the same
+  value or error for each.
 """
 
 from __future__ import annotations
@@ -98,6 +102,20 @@ def test_every_case_was_recorded() -> None:
     if not ERRORS:
         pytest.skip("errors.json not recorded")
     assert set(ERRORS) == {f"{d}/{n}" for d in BASES for n in CASES}
+
+
+def test_read_natural_matches_ghc() -> None:
+    from vibe.cardano.node.protocol._ghc_read import read_either_natural
+    from vibe.tools.oracle.genesis_oracle import read_natural_inputs
+
+    recorded = _load("read_natural")
+    assert (recorded["ghc"], recorded["base"]) == ("9.6.7", "4.18.3.0")
+    cases = recorded["cases"]
+    assert [c["input"] for c in cases] == read_natural_inputs()
+    got = [read_either_natural(c["input"]) for c in cases]
+    want = [c["value"] if "value" in c else c["error"] for c in cases]
+    mismatches = [(c["input"], g, w) for c, g, w in zip(cases, got, want, strict=True) if g != w]
+    assert not mismatches, mismatches[:10]
 
 
 # ---------------------------------------------------------------------------
