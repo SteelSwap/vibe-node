@@ -1883,7 +1883,15 @@ class ChainDB:
 
         imm_bn = self._immutable_tip_block_number
         if imm_bn is None:
-            imm_bn = 0
+            # The ImmutableDB tip is Origin: the first block to copy is the
+            # selected chain's oldest (copyToImmutableDB copies the oldest
+            # blocks of the chain, from the one after the ImmutableDB tip,
+            # Background.hs:171-205), whatever its number: 0 on a chain from
+            # genesis. Taking Origin as block 0 skipped a block 0, which the
+            # VolatileDB GC below then deleted. The same rule as the
+            # restart's anchor (chain[0].block_no - 1).
+            oldest = self._selected_chain_below_fragment(-1)
+            imm_bn = oldest[0].block_no - 1 if oldest else -1
         tip_bn = self._tip.block_number
 
         if tip_bn - imm_bn <= self._k:
