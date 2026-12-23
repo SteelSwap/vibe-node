@@ -14,6 +14,143 @@
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
+# --- m7.0.4 golden corpus (VNODE-447): AnnTip (m7.3.8), the HFC telescope (m7.3.12: LedgerState, ChainDepState), the disk ExtLedgerState (m7.3.14) and their Dijkstra cases (upgrade track).
+# Each entry is one vendored golden file (case id in brackets); see
+# docs/development/test-matrix.md for the per-kind table. The owner deletes the
+# entries its PR turns into XPASS.
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Allegra]"
+finding = "CPH-2"
+owner_branch = "m7.3.8-header-envelope"
+note = "cardano/disk/AnnTip allegra: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Alonzo]"
+finding = "CPH-2"
+owner_branch = "m7.3.8-header-envelope"
+note = "cardano/disk/AnnTip alonzo: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Babbage]"
+finding = "CPH-2"
+owner_branch = "m7.3.8-header-envelope"
+note = "cardano/disk/AnnTip babbage: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Conway]"
+finding = "CPH-2"
+owner_branch = "m7.3.8-header-envelope"
+note = "cardano/disk/AnnTip conway: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Dijkstra]"
+finding = "BHFC-13"
+owner_branch = "m7.upgrade-track"
+note = "cardano/disk/AnnTip Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Mary]"
+finding = "CPH-2"
+owner_branch = "m7.3.8-header-envelope"
+note = "cardano/disk/AnnTip mary: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Shelley]"
+finding = "CPH-2"
+owner_branch = "m7.3.8-header-envelope"
+note = "cardano/disk/AnnTip shelley: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Babbage]"
+finding = "CPH-5"
+owner_branch = "m7.3.12-hfc-telescope"
+note = "cardano/disk/ChainDepState babbage: needs the HFC telescope codec (encode_telescope stub, m7.3.12) around m7.3.3's PraosState codec"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Conway]"
+finding = "CPH-5"
+owner_branch = "m7.3.12-hfc-telescope"
+note = "cardano/disk/ChainDepState conway: needs the HFC telescope codec (encode_telescope stub, m7.3.12) around m7.3.3's PraosState codec"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Dijkstra]"
+finding = "BHFC-13"
+owner_branch = "m7.upgrade-track"
+note = "cardano/disk/ChainDepState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ExtLedgerState_Babbage]"
+finding = "CPH-10"
+owner_branch = "m7.3.14-snapshot-header-state"
+note = "cardano/disk/ExtLedgerState babbage: decode_disk_ext_ledger_state/encode_disk_ext_ledger_state are stubs (Extended.hs:440-453, 507-520); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ExtLedgerState_Conway]"
+finding = "CPH-10"
+owner_branch = "m7.3.14-snapshot-header-state"
+note = "cardano/disk/ExtLedgerState conway: decode_disk_ext_ledger_state/encode_disk_ext_ledger_state are stubs (Extended.hs:440-453, 507-520); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ExtLedgerState_Dijkstra]"
+finding = "BHFC-13"
+owner_branch = "m7.upgrade-track"
+note = "cardano/disk/ExtLedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Allegra]"
+finding = "CPH-5"
+owner_branch = "m7.3.12-hfc-telescope"
+note = "cardano/disk/LedgerState allegra: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Alonzo]"
+finding = "CPH-5"
+owner_branch = "m7.3.12-hfc-telescope"
+note = "cardano/disk/LedgerState alonzo: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Babbage]"
+finding = "CPH-5"
+owner_branch = "m7.3.12-hfc-telescope"
+note = "cardano/disk/LedgerState babbage: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Conway]"
+finding = "CPH-5"
+owner_branch = "m7.3.12-hfc-telescope"
+note = "cardano/disk/LedgerState conway: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Dijkstra]"
+finding = "BHFC-13"
+owner_branch = "m7.upgrade-track"
+note = "cardano/disk/LedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Mary]"
+finding = "CPH-5"
+owner_branch = "m7.3.12-hfc-telescope"
+note = "cardano/disk/LedgerState mary: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Shelley]"
+finding = "CPH-5"
+owner_branch = "m7.3.12-hfc-telescope"
+note = "cardano/disk/LedgerState shelley: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/disk/AnnTip]"
+finding = "CPH-2"
+owner_branch = "m7.3.8-header-envelope"
+note = "shelley/disk/AnnTip shelley: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/disk/LedgerState]"
+finding = "CPH-10"
+owner_branch = "m7.3.14-snapshot-header-state"
+note = "shelley/disk/LedgerState: no vibe ShelleyLedgerState disk codec ([2, [tip, NES, transition]], Shelley/Ledger/Ledger.hs:829-868); the NewEpochState inside round-trips (m7.4.4)"
+
 # CDDL lane (m7.0.5, VNODE-451): tests/conformance/cddl, run against the
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
 

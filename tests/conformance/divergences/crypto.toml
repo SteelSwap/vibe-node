@@ -13,3 +13,80 @@
 # note = "header hash recomputed from re-encoding"
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+# --- m7.0.4 golden corpus (VNODE-447): cardano-base VRF draft-13 and BLS12-381 vectors.
+# Each entry is one vendored golden file (case id in brackets); see
+# docs/development/test-matrix.md for the per-kind table. The owner deletes the
+# entries its PR turns into XPASS.
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/bls_sig_aug_test_vectors]"
+finding = "EVID-16"
+owner_branch = "m7.5.5b-builtins-crypto"
+note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:366-381 testVectorSigAug); the Plutus BLS builtins need it"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/ec_operations_test_vectors]"
+finding = "EVID-16"
+owner_branch = "m7.5.5b-builtins-crypto"
+note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:246-310 testVectorOperations); the Plutus BLS builtins need it"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/h2c_large_dst]"
+finding = "EVID-16"
+owner_branch = "m7.5.5b-builtins-crypto"
+note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:383-396 testVectorLargeDst); the Plutus BLS builtins need it"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/pairing_test_vectors]"
+finding = "EVID-16"
+owner_branch = "m7.5.5b-builtins-crypto"
+note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:194-244 testVectorPairings); the Plutus BLS builtins need it"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/serde_test_vectors]"
+finding = "EVID-16"
+owner_branch = "m7.5.5b-builtins-crypto"
+note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:312-364 testVectorSerDe); the Plutus BLS builtins need it"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_generated_1]"
+finding = "EVID-16"
+owner_branch = "m7.1.2-dsign-libsodium"
+note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_generated_2]"
+finding = "EVID-16"
+owner_branch = "m7.1.2-dsign-libsodium"
+note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_generated_3]"
+finding = "EVID-16"
+owner_branch = "m7.1.2-dsign-libsodium"
+note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_generated_4]"
+finding = "EVID-16"
+owner_branch = "m7.1.2-dsign-libsodium"
+note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_standard_10]"
+finding = "EVID-16"
+owner_branch = "m7.1.2-dsign-libsodium"
+note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_standard_11]"
+finding = "EVID-16"
+owner_branch = "m7.1.2-dsign-libsodium"
+note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_standard_12]"
+finding = "EVID-16"
+owner_branch = "m7.1.2-dsign-libsodium"
+note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
