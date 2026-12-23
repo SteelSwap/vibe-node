@@ -54,7 +54,15 @@ nodes (`init_env.py` makes every key file 0600, which the node checks for its
 VRF key as cardano-node does). Until m7.2.10 reads peers from `topology.json`,
 the `VIBE_PEERS` variable in the compose file lists its outbound peers.
 The `vibe-uv-standin` relay (profile `standin`) uses the same `run` flags
-without keys, on its own `standin` volume.
+without keys, on its own `standin` volume. The `vibe-relay` service (profile
+`vibe-relay`) is the keyless vibe-node for the kill cycles below: the vibe-node
+image and entrypoint, the vibe-node service's `run` flags minus every
+`--shelley-*` key flag, no key mount, both Haskell nodes as peers, its own
+`relay` volume, and `VIBE_TRACE_ADD_BLOCK=1`. Like `vibe-uv-standin` it mounts
+the shared `env` volume read-only for the config, genesis and topology, and
+that volume also holds `pools-keys/` (the devnet's throwaway pool keys): the
+relay can read them but never uses them, since no flag names a key and the
+node loads keys only from the `--shelley-*` flags.
 
 ## Profiles
 
@@ -110,6 +118,10 @@ infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
 # A memory soak with the m7.0.13 sampler (current RSS, cgroup, docker stats):
 infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
     -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
+
+# The M7.2.6 kill cycles (100 SIGKILLs of a keyless vibe-node relay):
+infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
+    -- infra/devnet/scripts/killcycle.sh
 ```
 
 ```mermaid
@@ -209,11 +221,162 @@ Haskell nodes. It then checks the following, using only the Haskell nodes' own a
 For `testnet-default`, only checks 1 and 2 are enforced; 3 and 4 are reported.
 The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`.
 
+## Kill cycles (`killcycle.sh`)
+
+The M7.2.6 acceptance (Plane VNODE-470): with the two Haskell 11.2.4 nodes
+producing blocks, a keyless vibe-node relay (`vibe-relay`) is killed with
+`SIGKILL` 100 times while it syncs. After each kill every block vibe adopted
+must be in `volatile/` or `immutable/`, and after each restart vibe must get
+back to the tip both Haskell nodes report, with no intervention.
+
+**Invariant: every adopted block survives a process kill.** The ChainDB writes
+each block to the VolatileDB before chain selection can adopt it (as Haskell's
+`chainSelSync`, ChainSel.hs:450-457), so data written before chain selection
+stays in the page cache when the process dies. This is *not* the power-loss
+invariant: a process kill keeps the page cache, a power cut does not. The
+checker's `--mode power-loss` is the extension point for m7.0.14 (no
+corruption, recovery without intervention, an ImmutableDB tip that never
+regresses below what was fsynced); it is not implemented.
+
+```bash
+infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
+    -- infra/devnet/scripts/killcycle.sh
+# The same kill schedule again, or a shorter run:
+infra/devnet/devnet-run --purpose "kill cycles" --duration 1h \
+    -- env SEED=1234 CYCLES=20 infra/devnet/scripts/killcycle.sh
+# The parameters, the schedule and the commands, without docker:
+DRY_RUN=1 SEED=1234 infra/devnet/scripts/killcycle.sh
+```
+
+```mermaid
+sequenceDiagram
+    participant K as killcycle.sh (devnet host)
+    participant H as haskell-node-1, -2
+    participant V as vibe-relay
+    participant C as killcheck (vibe image)
+    K->>H: up; wait for block WARMUP_BLOCKS (probe_tip.py)
+    K->>V: create, not started (VIBE_TRACE_ADD_BLOCK=1)
+    K->>V: keyless? no key flag in its argv (else abort, never started)
+    K->>V: docker start; keyless startup line, no forge thread (else abort)
+    loop CYCLES times
+        K->>K: sleep the seeded time (MIN_S..MAX_S)
+        K->>V: still running? (else the cycle fails)
+        K->>V: docker kill --signal=KILL (exit code must be 137)
+        K->>K: append the run's TraceAddBlockEvent lines to adoptions.log
+        K->>C: docker run --network none, /data volume read-only
+        C->>C: copy, open with the node's storage code, look up every adopted block
+        K->>V: docker start; poll tips until vibe passes max(trace tip, restored tip)
+    end
+    K->>H: final tips; wait until vibe's tip equals both (vibe still running)
+```
+
+How it works:
+
+- **Keyless only.** vibe-node must never forge on the devnet, so `SERVICE`
+  may only be `vibe-relay` or `vibe-uv-standin`; anything else (the keyed
+  `vibe-node`, a Haskell node) exits 2 before any docker call, `DRY_RUN=1`
+  included (and `DRY_RUN` itself must be `0` or `1`). The harness creates the
+  container without starting it (`up --no-start`) and aborts, before vibe ever
+  runs, if its argv (`Path`, `Args`, `Config.Entrypoint`, `Config.Cmd`) names
+  `--shelley-*` or `--bulk-credentials-file` or cannot be read; vibe takes keys
+  from its command line only, and every restart reuses that argv. After the
+  start and before the first kill it aborts if vibe's startup line
+  (`node/run.py` `_start_node_threads`) is
+  `Node started: receive, serve, forge and chainsel threads`; it waits up to
+  `STARTUP_TIMEOUT_S` for the keyless form of that line, as a whole message
+  (text or JSON log format), and aborts without it.
+  The compose commands name `--profile vibe-relay` (and `standin` for
+  `vibe-uv-standin`) rather than relying on compose enabling the profile of a
+  service named on the command line. Only `vibe-relay` completes a run today:
+  `vibe-uv-standin` sets no `VIBE_TRACE_ADD_BLOCK=1` (and no `--port 3001`),
+  so a run with it stops at the environment check, right after the guard.
+- **Adopted blocks.** With `VIBE_TRACE_ADD_BLOCK=1` the ChainDB logs one
+  `TraceAddBlockEvent.AddedToCurrentChain` or `TraceAddBlockEvent.SwitchedToAFork`
+  line per change of the selected chain (Haskell's `TraceAddBlockEvent`,
+  ChainSel.hs:967-976): the new tip, the blocks added and their predecessor.
+  After each kill the lines that run wrote (all of them, since the process is
+  dead) are appended to `adoptions.log`. The adopted blocks come from vibe's
+  own trace, never from its database. The service must set
+  `VIBE_TRACE_ADD_BLOCK=1` (the harness checks its environment before the
+  first kill), an empty trace fails the check, a run that synced blocks but
+  traced none fails its cycle, and a run where nothing was traced at all fails
+  the report: a blind check never passes.
+- **The check.** `vibe.tools.devnet.killcheck --mode process-kill` runs in the
+  stopped container's image with no network and the `/data` volume mounted
+  read-only. It copies the database to a temporary directory and opens the
+  copy with the node's own code (ImmutableDB, the VolatileDB with the node's
+  arguments, the ChainDB and its initial chain selection). Every adopted block
+  must be in the VolatileDB or the ImmutableDB. The only absence allowed is a
+  block the trace shows *leaving* the selected chain (a later event follows an
+  older block, so it was cut off) whose slot is below the ImmutableDB tip,
+  because those VolatileDB files are garbage-collected, as in Haskell. When a
+  run's first event follows a block the trace never carried (a kill after that
+  block was stored and before its line), the checker joins the runs through
+  that block's predecessor hash in the copy's VolatileDB; if it cannot join
+  them, the earlier run's blocks stay required. The copy must also open
+  without error, and
+  `praos_state.cache.json` must load. Haskell's `db-analyser` cannot check
+  this database yet, because vibe's ImmutableDB is not in the Haskell layout
+  until the ImmutableDB cutover. `CHECK` replaces the checker (see the script
+  header). It is trusted operator code: it runs after the forge guard with
+  full docker access, no guard covers it, and it must touch no container but
+  its own.
+- **Tips.** `scripts/probe_tip.py` asks each node for its tip over N2N
+  (handshake, then chain-sync `FindIntersect [Origin]`, whose reply carries the
+  server's tip). It asks the Haskell nodes and vibe the same question. When
+  vibe does not answer, its tip is taken from its trace.
+- **Crashes.** vibe must still be running when the signal is sent, and exit
+  with the signal's code (137 for `KILL`). A node that died on its own fails
+  the cycle: the harness restarting it would be the intervention the
+  acceptance rules out.
+- **Resync.** This is the time from `docker start` until vibe's tip has a
+  higher block number than the bar, or equals a Haskell node's tip, bounded by
+  `RESTART_TIMEOUT_S`. The bar is the higher of the trace's tip before the
+  kill and the tip the checker restored from the stopped database (one block
+  past the trace when the kill landed between storing a block and tracing it),
+  so a restored block alone never counts as synced. Per cycle one Haskell tip
+  is enough; the final comparison needs both.
+- **Final.** After the last cycle the harness waits up to `FINAL_TIMEOUT_S`
+  for vibe's tip to be the same block as both Haskell nodes' tips; vibe must
+  still be running.
+- **Aborts.** If the harness stops early (an error, a signal, a failed
+  guard), its EXIT trap still writes `report.json`, marked with the exit code
+  (and the guard's reason) and not `ok`. The
+  checker container is named `<project>-killcheck-<cycle>` so the `devnet-run`
+  sweep removes it. The harness removes the relay container itself on exit,
+  after saving the end of its log to `vibe.log` (and its adoption lines to
+  `adoptions.log`); the `devnet-run` teardown's `compose down` names the
+  `vibe-relay` profile too, so it also takes down anything of the relay's that
+  is left, its `relay` volume included.
+
+Settings (environment): `SERVICE` (`vibe-relay`, or `vibe-uv-standin`), `CYCLES` (100), `MIN_S` and
+`MAX_S` (10, 60: the sync time before each kill, uniform), `SEED` (random by
+default; always printed and recorded, and the same seed gives the same
+schedule), `SIGNAL` (`KILL`), `MODE` (`process-kill`), `CHECK`,
+`RESTART_TIMEOUT_S` (600), `FINAL_TIMEOUT_S` (600), `WARMUP_BLOCKS` (20),
+`STARTUP_TIMEOUT_S` (300), `POLL_S` (2), `DRY_RUN`.
+
+Results go to `$VIBE_DEVNET_DIR/logs/<project>.killcycle/`:
+
+| File | What it holds |
+|---|---|
+| `cycles.jsonl` | one line per cycle: `cycle`, `sleep_s`, `kill_at` (UTC), `running_at_kill`, `exit_code` and `exit_ok`, `run_events` (adoption lines of the run the kill ended), `tip_before_kill`, `check` (verdict and details), `resync_bar`, `restart_to_resync_s` (`null`: no resync in time), the tip after the resync, load averages |
+| `report.json` | `ok`, counts (cycles run, checks passed, failed and errored, resync timeouts, deaths before the kill, untraced runs, traced events), failures, seed, parameters, restart-to-resync statistics, the final tip comparison; written, marked aborted, even when the harness stops early |
+| `adoptions.log` | the adoption trace of every run of vibe |
+| `checks/cycle-NNN.json` | the checker's full output for each cycle (and its stderr in `.err`) |
+| `final.json` | the final tip comparison |
+| `vibe.log` | the last 3000 lines of vibe's log, with IPv4 addresses masked |
+
+Nothing written names the host; load averages are the only host figures. With
+the defaults a cycle takes about 35 s of sync, plus the check and the restart
+(about 30 to 60 s together), so 100 cycles take about 1.5 to 2.5 hours, plus
+the image builds and the warm-up. Ask `devnet-run` for `--duration 4h`.
+
 ## Files
 
 | Path | What it is |
 |---|---|
-| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof), `probe` (profile `probe`) |
+| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `probe` (profile `probe`) |
 | `Dockerfile.init` | the toolbox image plus `python3`, for `init_env.py` and the probe |
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
@@ -221,6 +384,8 @@ The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`.
 | `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
+| `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
+| `scripts/killcycle.sh` | the M7.2.6 kill cycles (`vibe.tools.devnet.killcycle` on the host, `vibe.tools.devnet.killcheck` in the vibe image) |
 | `scripts/run_devnet_tests.sh` | runs `tests/integration/devnet` against `haskell-node-1`, sampling its query answers into the dump volume |
 | `scripts/sample_haskell_queries.sh` | one sample of `query tip`, `protocol-state` and `era-history`, run inside `haskell-node-1` |
 | `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host); see `docs/development/preview-sync-benchmark.md` |

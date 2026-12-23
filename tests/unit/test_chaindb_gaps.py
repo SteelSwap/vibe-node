@@ -34,30 +34,56 @@ from hypothesis.stateful import (
     rule,
 )
 
+from vibe.cardano.network.block import GENESIS_HASH as GENESIS_POINT
+from vibe.cardano.network.block import BlockHash
+from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.immutable import (
     ClosedDBError,
     ImmutableDB,
 )
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.storage.volatile_db.api import VolatileDB
+from vibe.cardano.testing.chain_blocks import ZERO_HASH, SynthBlock, open_volatile_db, synth_block
 
 # ---------------------------------------------------------------------------
 # Helpers
+#
+# ChainDB blocks are synthetic Conway disk blocks
+# (:mod:`vibe.cardano.testing.chain_blocks`). ``make_block(n, …)`` builds the
+# block a test calls ``n``; afterwards ``make_hash(n)`` is its real hash. For a
+# number no test built, ``make_hash(n)`` is ``n`` as 32 bytes (the plain
+# ImmutableDB tests store any bytes under any hash).
 # ---------------------------------------------------------------------------
+
+_BLOCKS: dict[int, SynthBlock] = {}
 
 
 def make_hash(n: int) -> bytes:
-    """Create a deterministic 32-byte block hash from an integer."""
-    return n.to_bytes(32, "big")
+    """The hash of the block built as number ``n``, else ``n`` as 32 bytes."""
+    blk = _BLOCKS.get(n)
+    return blk.hash if blk is not None else n.to_bytes(32, "big")
 
 
-GENESIS_HASH = make_hash(0)
+GENESIS_HASH = ZERO_HASH
 
 
-def make_block_cbor(slot: int, block_number: int) -> bytes:
-    """Create fake CBOR bytes encoding slot and block number."""
-    return struct.pack(">QI", slot, block_number) + b"\x00" * 20
+def make_block(n: int, slot: int, block_number: int, predecessor: bytes) -> SynthBlock:
+    """Build block number ``n`` (``make_hash(n)`` afterwards)."""
+    blk = synth_block(slot, block_number, predecessor, salt=n)
+    _BLOCKS[n] = blk
+    return blk
+
+
+def put(vol: VolatileDB, blk: SynthBlock) -> None:
+    """Write ``blk`` straight into a VolatileDB."""
+    vol.put_block(decode_cardano_disk_block(blk.raw))
+
+
+def present(vol: VolatileDB, blocks: list[SynthBlock]) -> list[int]:
+    """The slots of the ``blocks`` the VolatileDB still holds."""
+    info = vol.get_block_info()
+    return [b.slot for b in blocks if info(b.hash) is not None]
 
 
 def add_chain(
@@ -74,8 +100,8 @@ def add_chain(
     for i in range(count):
         slot = start_slot + i
         bn = start_block_number + i
-        bh = make_hash(hash_offset + i)
-        cbor = make_block_cbor(slot, bn)
+        blk = make_block(hash_offset + i, slot, bn, pred)
+        bh, cbor = blk.hash, blk.raw
         chain_db.add_block(slot, bh, pred, bn, cbor)
         blocks.append((slot, bh, pred, bn, cbor))
         pred = bh
@@ -83,9 +109,13 @@ def add_chain(
 
 
 def _make_chain_db(tmp_path, k=3):
-    """Create a ChainDB with configurable k."""
+    """Create a ChainDB with configurable k.
+
+    One block per VolatileDB file, so garbage collection (whole files whose
+    blocks all lie below the slot) acts per block.
+    """
     imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
-    vol = VolatileDB(db_dir=tmp_path / "volatile")
+    vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=k, snapshot_dir=tmp_path / "ledger")
     return ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=k)
 
@@ -281,9 +311,9 @@ class TestIteratorRegression1435:
         blocks = add_chain(chain_db, start_slot=1, count=7)
         chain_db.stop_chain_sel_runner()
 
-        # Immutable has blocks 1-4, volatile has 5-7
-        # GC volatile at slot 10 (removes everything from volatile)
-        chain_db.volatile_db.gc(immutable_tip_slot=10)
+        # Immutable has blocks 1-4, volatile has 4-7
+        # GC volatile below slot 10 (removes every file but the current one)
+        chain_db.volatile_db.garbage_collect(10)
 
         # Immutable iterator should still work fine
         it = chain_db.immutable_db.stream(start_slot=1)
@@ -354,7 +384,7 @@ class TestIteratorCloseDuringGC:
 
         async def gc_task():
             """Run GC to remove old volatile blocks."""
-            chain_db.volatile_db.gc(immutable_tip_slot=5)
+            chain_db.volatile_db.garbage_collect(5)
             gc_done.set()
 
         async def close_task():
@@ -401,13 +431,16 @@ class TestGCScheduleQueueLength:
         try:
             # Add 30 blocks — each one triggers _maybe_advance_immutable
             pred = GENESIS_HASH
+            blocks = []
             for i in range(1, 31):
-                bh = make_hash(i)
-                chain_db.add_block(i, bh, pred, i, make_block_cbor(i, i))
-                pred = bh
+                blk = make_block(i, i, i, pred)
+                chain_db.add_block(i, blk.hash, pred, i, blk.raw)
+                blocks.append(blk)
+                pred = blk.hash
 
-            # Volatile should hold at most k+1 blocks (the window above immutable tip)
-            vol_count = chain_db.volatile_db.block_count
+            # Volatile should hold at most k+1 blocks: the immutable tip
+            # (GC is strictly below its slot) and the k blocks above it
+            vol_count = len(present(chain_db.volatile_db, blocks))
             # Allow some margin: volatile might hold up to k+2 due to GC timing
             assert vol_count <= k + 2, (
                 f"Volatile block count {vol_count} exceeds bound k+2={k + 2}"
@@ -427,9 +460,9 @@ class TestGCScheduleQueueLength:
             immutable_tips = []
             pred = GENESIS_HASH
             for i in range(1, 21):
-                bh = make_hash(i)
-                chain_db.add_block(i, bh, pred, i, make_block_cbor(i, i))
-                pred = bh
+                blk = make_block(i, i, i, pred)
+                chain_db.add_block(i, blk.hash, pred, i, blk.raw)
+                pred = blk.hash
                 tip_bn = chain_db._immutable_tip_block_number
                 if tip_bn is not None:
                     immutable_tips.append(tip_bn)
@@ -456,45 +489,49 @@ class TestGCScheduleQueueLength:
 class TestGCScheduleOverlap:
     """Verify that consecutive GC runs don't overlap — each GC pass
     should only remove blocks that haven't already been removed.
+
+    Haskell's ``garbageCollect`` (VolatileDB/Impl.hs:440-505) deletes whole
+    files whose blocks all have a slot strictly below the threshold, and
+    never the file being written; one block per file makes that per block.
     """
+
+    @staticmethod
+    def _filled(tmp_path) -> tuple[VolatileDB, list[SynthBlock]]:
+        vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
+        pred = GENESIS_HASH
+        blocks = []
+        for i in range(1, 11):
+            blk = make_block(i, i, i, pred)
+            put(vol, blk)
+            blocks.append(blk)
+            pred = blk.hash
+        return vol, blocks
 
     @pytest.mark.asyncio
     async def test_consecutive_gc_no_double_removal(self, tmp_path):
-        """Running GC twice at the same slot should remove 0 blocks
-        the second time (idempotent).
+        """Running GC twice at the same slot removes nothing the second
+        time (idempotent).
         """
-        vol = VolatileDB(db_dir=tmp_path / "volatile")
-        pred = GENESIS_HASH
-        for i in range(1, 11):
-            bh = make_hash(i)
-            vol.add_block(bh, i, pred, i, make_block_cbor(i, i))
-            pred = bh
+        vol, blocks = self._filled(tmp_path)
 
-        first_gc = vol.gc(immutable_tip_slot=5)
-        assert first_gc == 5  # blocks 1-5 removed
+        vol.garbage_collect(6)
+        assert present(vol, blocks) == [6, 7, 8, 9, 10]  # blocks 1-5 removed
 
-        second_gc = vol.gc(immutable_tip_slot=5)
-        assert second_gc == 0  # nothing left to remove
+        vol.garbage_collect(6)
+        assert present(vol, blocks) == [6, 7, 8, 9, 10]  # nothing left to remove
 
     @pytest.mark.asyncio
     async def test_incremental_gc_no_overlap(self, tmp_path):
-        """GC at slot 3, then GC at slot 6 — second pass should only
-        remove blocks in (3, 6], not re-remove blocks <= 3.
+        """GC below slot 4, then below slot 7 — the second pass only
+        removes blocks in [4, 7), not the blocks already removed.
         """
-        vol = VolatileDB(db_dir=tmp_path / "volatile")
-        pred = GENESIS_HASH
-        for i in range(1, 11):
-            bh = make_hash(i)
-            vol.add_block(bh, i, pred, i, make_block_cbor(i, i))
-            pred = bh
+        vol, blocks = self._filled(tmp_path)
 
-        gc1 = vol.gc(immutable_tip_slot=3)
-        assert gc1 == 3  # blocks at slots 1,2,3
+        vol.garbage_collect(4)
+        assert present(vol, blocks) == list(range(4, 11))  # slots 1,2,3 removed
 
-        gc2 = vol.gc(immutable_tip_slot=6)
-        assert gc2 == 3  # blocks at slots 4,5,6
-
-        assert vol.block_count == 4  # blocks 7,8,9,10 remain
+        vol.garbage_collect(7)
+        assert present(vol, blocks) == [7, 8, 9, 10]  # slots 4,5,6 removed
 
 
 # ===========================================================================
@@ -509,9 +546,10 @@ class TestGCScheduleOverlap:
 class TestPathReachability:
     """Test ancestor reachability using the VolatileDB successor map.
 
-    The successor map (predecessor -> [successors]) is the data structure
-    that enables chain walking. We implement a simple is_reachable helper
-    to walk forward from one block to see if another is found.
+    The successor map (``filterByPredecessor``, VolatileDB/API.hs) is the
+    data structure that enables chain walking. We implement a simple
+    is_reachable helper to walk forward from one block to see if another
+    is found.
     """
 
     @staticmethod
@@ -521,6 +559,7 @@ class TestPathReachability:
         Haskell reference:
             Ouroboros.Consensus.Storage.ChainDB.API.isReachable
         """
+        succ_of = vol.filter_by_predecessor()
         visited = set()
         queue = [from_hash]
         while queue:
@@ -530,17 +569,17 @@ class TestPathReachability:
             if current in visited:
                 continue
             visited.add(current)
-            succs = vol.get_successors(current)
-            queue.extend(succs)
+            pred = GENESIS_POINT if current == GENESIS_HASH else BlockHash(current)
+            queue.extend(succ_of(pred))
         return False
 
     @pytest.mark.asyncio
     async def test_linear_chain_reachability(self):
         """In a linear chain A -> B -> C, A can reach C and C cannot reach A."""
-        vol = VolatileDB()
-        vol.add_block(make_hash(1), 1, GENESIS_HASH, 1, b"A")
-        vol.add_block(make_hash(2), 2, make_hash(1), 2, b"B")
-        vol.add_block(make_hash(3), 3, make_hash(2), 3, b"C")
+        vol = open_volatile_db()
+        put(vol, make_block(1, 1, 1, GENESIS_HASH))
+        put(vol, make_block(2, 2, 2, make_hash(1)))
+        put(vol, make_block(3, 3, 3, make_hash(2)))
 
         assert await self._is_reachable(vol, GENESIS_HASH, make_hash(3))
         assert await self._is_reachable(vol, make_hash(1), make_hash(3))
@@ -556,10 +595,10 @@ class TestPathReachability:
         B is reachable from genesis, C is reachable from genesis,
         but B is NOT reachable from C and vice versa.
         """
-        vol = VolatileDB()
-        vol.add_block(make_hash(1), 1, GENESIS_HASH, 1, b"A")
-        vol.add_block(make_hash(2), 2, make_hash(1), 2, b"B")
-        vol.add_block(make_hash(3), 3, GENESIS_HASH, 1, b"C")
+        vol = open_volatile_db()
+        put(vol, make_block(1, 1, 1, GENESIS_HASH))
+        put(vol, make_block(2, 2, 2, make_hash(1)))
+        put(vol, make_block(3, 3, 1, GENESIS_HASH))
 
         # Both reachable from genesis
         assert await self._is_reachable(vol, GENESIS_HASH, make_hash(2))
@@ -572,17 +611,17 @@ class TestPathReachability:
     @pytest.mark.asyncio
     async def test_self_reachable(self):
         """A block is always reachable from itself."""
-        vol = VolatileDB()
-        vol.add_block(make_hash(1), 1, GENESIS_HASH, 1, b"A")
+        vol = open_volatile_db()
+        put(vol, make_block(1, 1, 1, GENESIS_HASH))
         assert await self._is_reachable(vol, make_hash(1), make_hash(1))
 
     @pytest.mark.asyncio
     async def test_unreachable_disconnected_block(self):
         """A block not connected to the chain is not reachable."""
-        vol = VolatileDB()
-        vol.add_block(make_hash(1), 1, GENESIS_HASH, 1, b"A")
+        vol = open_volatile_db()
+        put(vol, make_block(1, 1, 1, GENESIS_HASH))
         # Block 99 has predecessor hash(50) which isn't in the DB
-        vol.add_block(make_hash(99), 99, make_hash(50), 99, b"Z")
+        put(vol, make_block(99, 99, 99, (50).to_bytes(32, "big")))
 
         assert not await self._is_reachable(vol, GENESIS_HASH, make_hash(99))
 
@@ -623,13 +662,14 @@ class TestGetIsValid:
             add_chain(chain_db, start_slot=1, count=7)
             # Immutable tip at blockNo=4
 
-            invalid_hash = make_hash(800)
+            invalid = make_block(800, 50, 3, GENESIS_HASH)  # below immutable tip
+            invalid_hash = invalid.hash
             chain_db.add_block(
                 slot=50,
                 block_hash=invalid_hash,
                 predecessor_hash=GENESIS_HASH,
-                block_number=3,  # below immutable tip
-                cbor_bytes=make_block_cbor(50, 3),
+                block_number=3,
+                cbor_bytes=invalid.raw,
             )
 
             # Should not be stored
@@ -658,17 +698,18 @@ class TestGetIsValid:
             assert tip_before[0] == 5
 
             # Add a fork block with lower block_number
-            fork_hash = make_hash(700)
+            fork = make_block(700, 100, 2, GENESIS_HASH)
+            fork_hash = fork.hash
             chain_db.add_block(
                 slot=100,
                 block_hash=fork_hash,
                 predecessor_hash=GENESIS_HASH,
                 block_number=2,
-                cbor_bytes=make_block_cbor(100, 2),
+                cbor_bytes=fork.raw,
             )
 
             # Block is stored (above immutable tip which is None for k=10 chain of 5)
-            assert chain_db.volatile_db.get_block(fork_hash) is not None
+            assert chain_db.volatile_db.get_block_info()(fork_hash) is not None
 
             # But tip hasn't changed
             tip_after = await chain_db.get_tip()
@@ -771,15 +812,15 @@ class TestFollowerSubscriber:
             # Add a chain of blocks
             pred = GENESIS_HASH
             for i in range(1, 6):
-                bh = make_hash(i)
+                blk = make_block(i, i, i, pred)
                 wrapper.add_block(
                     slot=i,
-                    block_hash=bh,
+                    block_hash=blk.hash,
                     predecessor_hash=pred,
                     block_number=i,
-                    cbor_bytes=make_block_cbor(i, i),
+                    cbor_bytes=blk.raw,
                 )
-                pred = bh
+                pred = blk.hash
 
             # Follower should have received 5 updates
             assert len(follower.updates) == 5
@@ -799,26 +840,27 @@ class TestFollowerSubscriber:
             # Add main chain
             pred = GENESIS_HASH
             for i in range(1, 4):
-                bh = make_hash(i)
+                blk = make_block(i, i, i, pred)
                 wrapper.add_block(
                     slot=i,
-                    block_hash=bh,
+                    block_hash=blk.hash,
                     predecessor_hash=pred,
                     block_number=i,
-                    cbor_bytes=make_block_cbor(i, i),
+                    cbor_bytes=blk.raw,
                 )
-                pred = bh
+                pred = blk.hash
 
             # 3 updates for the main chain
             assert len(follower.updates) == 3
 
             # Add a fork block with lower block_number — should NOT change tip
+            fork = make_block(700, 100, 1, GENESIS_HASH)
             wrapper.add_block(
                 slot=100,
-                block_hash=make_hash(700),
+                block_hash=fork.hash,
                 predecessor_hash=GENESIS_HASH,
                 block_number=1,
-                cbor_bytes=make_block_cbor(100, 1),
+                cbor_bytes=fork.raw,
             )
 
             # Still only 3 updates — the fork block didn't change tip
@@ -835,12 +877,13 @@ class TestFollowerSubscriber:
             f1 = wrapper.register_follower()
             f2 = wrapper.register_follower()
 
+            blk = make_block(1, 1, 1, GENESIS_HASH)
             wrapper.add_block(
                 slot=1,
-                block_hash=make_hash(1),
+                block_hash=blk.hash,
                 predecessor_hash=GENESIS_HASH,
                 block_number=1,
-                cbor_bytes=make_block_cbor(1, 1),
+                cbor_bytes=blk.raw,
             )
 
             assert len(f1.updates) == 1
@@ -933,9 +976,9 @@ class TestModelCorrectness:
 
             pred = GENESIS_HASH
             for i in range(1, 16):
-                bh = make_hash(i)
                 slot = i
-                cbor = make_block_cbor(slot, i)
+                blk = make_block(i, slot, i, pred)
+                bh, cbor = blk.hash, blk.raw
 
                 chain_db.add_block(slot, bh, pred, i, cbor)
                 model.add_block(slot, bh, pred, i, cbor)
@@ -980,8 +1023,8 @@ class TestModelCorrectness:
             # Main chain: blocks 1-5
             pred = GENESIS_HASH
             for i in range(1, 6):
-                bh = make_hash(i)
-                cbor = make_block_cbor(i, i)
+                blk = make_block(i, i, i, pred)
+                bh, cbor = blk.hash, blk.raw
                 chain_db.add_block(i, bh, pred, i, cbor)
                 model.add_block(i, bh, pred, i, cbor)
                 pred = bh
@@ -989,9 +1032,9 @@ class TestModelCorrectness:
             # Fork chain from genesis: blocks with block_numbers 1-3
             fork_pred = GENESIS_HASH
             for i in range(1, 4):
-                bh = make_hash(500 + i)
                 slot = 100 + i
-                cbor = make_block_cbor(slot, i)
+                blk = make_block(500 + i, slot, i, fork_pred)
+                bh, cbor = blk.hash, blk.raw
                 chain_db.add_block(slot, bh, fork_pred, i, cbor)
                 model.add_block(slot, bh, fork_pred, i, cbor)
                 fork_pred = bh
@@ -1061,8 +1104,8 @@ class ChainDBStateMachine(RuleBasedStateMachine):
 
         bn = self.next_block_number
         slot = bn * 2 + slot_delta  # ensure monotonic slots
-        bh = make_hash(bn + 10000)  # avoid collisions
-        cbor = make_block_cbor(slot, bn)
+        blk = make_block(bn + 10000, slot, bn, self.current_pred)  # avoid collisions
+        bh, cbor = blk.hash, blk.raw
 
         self.chain_db.add_block(slot, bh, self.current_pred, bn, cbor)
         self.model.add_block(slot, bh, self.current_pred, bn, cbor)

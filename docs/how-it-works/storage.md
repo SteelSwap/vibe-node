@@ -10,6 +10,8 @@ The node organizes its data into three distinct stores, each with a different jo
 
 **The Volatile Store** holds the recent tip of the chain — the last *k* blocks that could still theoretically be rolled back in case of a fork. This is the "live" part of the chain where things are still settling. The volatile store needs to handle forks: it may temporarily track multiple competing chain branches until one wins out. When blocks age past the security window, they graduate to the immutable store.
 
+The volatile store uses the Haskell node's file layout: `volatile/blocks-0.dat`, `blocks-1.dat` and so on, up to 1000 blocks per file, written one after the other. Only a small index (hash, slot, block number, predecessor, where the header sits) is kept in memory; the block bytes stay on disk. The node writes every new block to its file *before* it decides whether the block extends the chain, exactly as the Haskell ChainDB does. So once the node has accepted a block, the block survives the node process being killed (`kill -9`), and on the next start the node rebuilds its recent chain from these files. Like the Haskell node, it does not force each block to the disk (no `fsync`), so a power cut can lose the most recent writes; the node fetches those blocks again from its peers. Old files are deleted whole, once every block in them is older than the immutable tip.
+
 **Ledger Snapshots** are periodic checkpoints of the full ledger state — the UTxO set, stake distribution, protocol parameters, and everything else the node needs to validate new blocks. Taking a snapshot is expensive (the UTxO set alone has millions of entries), so the node does it periodically rather than after every block. These snapshots are what make fast restarts possible.
 
 ![Storage](../assets/how-it-works/storage.svg)
@@ -36,7 +38,17 @@ graph LR
     END -- "power loss, kill -9, disk corruption" --> N["No clean"]
 ```
 
-The full check is switched on now; the new ImmutableDB and VolatileDB implementations, which are being ported from Haskell, are what carry it out.
+The full check is switched on now. The VolatileDB the node runs is the Haskell-format store: on every start it reads all of its files, and it cuts a file off at a block that was only half written when the power went or that it cannot decode. The extra per-block integrity check the Haskell node adds after an unclean stop (its `ValidateAll` policy) needs the header signature checks, which are not ported yet, so for now the node logs the policy and opens the VolatileDB without it. The ImmutableDB check comes with the new ImmutableDB, which is being ported from Haskell.
+
+## Upgrading a Database From an Older vibe-node
+
+Older vibe-node versions wrote one file per recent block, named after the block hash (`volatile/<hash>.block`). The current node does not read these files. They have no file number in their name, so the VolatileDB skips them, as the Haskell node skips any file it does not recognise, and the node logs one warning that names them. It never deletes or changes them.
+
+On the first start with such a database the volatile store is empty, so the node takes the immutable store's tip as its chain tip and fetches the newer blocks again from its peers. Nothing in the immutable store is lost. The old `.block` files can be deleted by hand once the node has caught up.
+
+The nonce cache, `praos_state.cache.json`, holds the nonce state at the old tip, which is ahead of the immutable tip. Starting from it would evolve the nonce a second time over the blocks the node fetches again, so on start the node checks the cache against the chain it restored: the cache records the predecessor of the last block it applied, and that must be the restored tip's predecessor. When it is not, and a Mithril snapshot is configured, the node renames the file to `praos_state.cache.json.stale`, logs a warning, and rebuilds the nonce from the immutable store. Without a Mithril snapshot there is nothing to rebuild from, so the node keeps the cache and logs an error.
+
+The same check covers a kill between a block's write and the cache write, the one moment the cache can fall behind the blocks on disk: the cache then matches an earlier block of the restored chain, and the node applies the newer blocks to it from the volatile store. The cache itself is written to a temporary file and renamed into place, so a kill never leaves half a file. (The cache and this check go away when the ledger database is ported, because the Haskell node keeps the nonces with its ledger states.)
 
 ## How It Connects
 

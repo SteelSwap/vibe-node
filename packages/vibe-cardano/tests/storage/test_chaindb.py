@@ -2,10 +2,14 @@
 
 Covers:
 - Chain selection: higher block_number wins
-- Chain selection tie: equal height keeps existing tip
+- Chain selection tie: equal height keeps existing tip unless the candidate's
+  VRF output (read from its stored header) is lower
 - Ignoring blocks below immutable tip
 - Fallback search: volatile then immutable
 - Tip updates on better chain
+
+Blocks are synthetic Conway disk blocks (:mod:`vibe.cardano.testing.chain_blocks`)
+in the Haskell-format VolatileDB, in memory.
 
 Haskell references:
     Ouroboros.Consensus.Storage.ChainDB.API
@@ -25,29 +29,23 @@ import pytest
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.testing.chain_blocks import (
+    ZERO_HASH,
+    add,
+    open_volatile_db,
+    synth_block,
+    synth_chain,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def _block_hash(n: int) -> bytes:
-    return n.to_bytes(32, "big")
-
-
-def _cbor(n: int) -> bytes:
-    return (n.to_bytes(4, "big") * 16)[:64]
-
-
-def _genesis_hash() -> bytes:
-    return b"\x00" * 32
-
-
 def _make_chaindb(tmp_path: Path, k: int = 5) -> ChainDB:
     """Create a ChainDB with in-memory volatile, disk-backed immutable."""
     immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
-    volatile = VolatileDB(db_dir=None)
+    volatile = open_volatile_db()
     ledger = LedgerDB(k=k)
     return ChainDB(
         immutable_db=immutable,
@@ -77,32 +75,20 @@ class TestChainSelectionHigherBlockWins:
         db = _make_chaindb(tmp_path, k=100)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
+            b1, b2 = synth_chain(2)
 
             # Block 1 becomes tip
-            db.add_block(
-                slot=1,
-                block_hash=_block_hash(1),
-                predecessor_hash=genesis,
-                block_number=1,
-                cbor_bytes=_cbor(1),
-            )
+            add(db, b1)
             tip = db._tip
             assert tip is not None
             assert tip.block_number == 1
 
             # Block 2 (higher) takes over
-            db.add_block(
-                slot=2,
-                block_hash=_block_hash(2),
-                predecessor_hash=_block_hash(1),
-                block_number=2,
-                cbor_bytes=_cbor(2),
-            )
+            add(db, b2)
             tip = db._tip
             assert tip is not None
             assert tip.block_number == 2
-            assert tip.block_hash == _block_hash(2)
+            assert tip.block_hash == b2.hash
         finally:
             db.stop_chain_sel_runner()
 
@@ -116,37 +102,25 @@ class TestChainSelectionTieKeepsCurrent:
     """
 
     def test_chain_selection_tie_keeps_current(self, tmp_path: Path) -> None:
-        """Two blocks at the same block_number: first one stays as tip."""
+        """Two blocks at the same block_number: the first stays as tip when the
+        second's VRF output is not lower.
+        """
         db = _make_chaindb(tmp_path, k=100)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
-            bh_a = _block_hash(1)
-            bh_b = _block_hash(2)
+            a = synth_block(1, 1, ZERO_HASH, vrf_output=b"\x01" * 64)
+            b = synth_block(2, 1, ZERO_HASH, vrf_output=b"\x02" * 64)
 
             # Add block A at block_number 1
-            db.add_block(
-                slot=1,
-                block_hash=bh_a,
-                predecessor_hash=genesis,
-                block_number=1,
-                cbor_bytes=_cbor(1),
-            )
+            add(db, a)
 
             # Add block B also at block_number 1 (fork)
-            db.add_block(
-                slot=2,
-                block_hash=bh_b,
-                predecessor_hash=genesis,
-                block_number=1,
-                cbor_bytes=_cbor(2),
-            )
+            add(db, b)
 
-            # Tip should still be block A (first seen, tie does not switch)
+            # Tip should still be block A (tie with a higher VRF does not switch)
             tip = db._tip
             assert tip is not None
-            assert tip.block_hash == bh_a
+            assert tip.block_hash == a.hash
         finally:
             db.stop_chain_sel_runner()
 
@@ -165,20 +139,9 @@ class TestAddBlockBelowImmutableIgnored:
         db = _make_chaindb(tmp_path, k=2)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
             # Build a chain of 10 blocks — k=2 means immutable tip will advance
-            prev = genesis
-            for i in range(1, 11):
-                bh = _block_hash(i)
-                db.add_block(
-                    slot=i,
-                    block_hash=bh,
-                    predecessor_hash=prev,
-                    block_number=i,
-                    cbor_bytes=_cbor(i),
-                )
-                prev = bh
+            for b in synth_chain(10):
+                add(db, b)
 
             # Immutable tip should have advanced
             assert db._immutable_tip_block_number is not None
@@ -187,20 +150,15 @@ class TestAddBlockBelowImmutableIgnored:
 
             # Try to add a block at block_number 1 — should be silently ignored
             old_tip = db._tip
-            db.add_block(
-                slot=100,
-                block_hash=_block_hash(999),
-                predecessor_hash=genesis,
-                block_number=1,
-                cbor_bytes=_cbor(999),
-            )
+            stale = synth_block(100, 1, ZERO_HASH, salt=999)
+            add(db, stale)
 
             # Tip should not have changed
             new_tip = db._tip
             assert new_tip == old_tip
 
             # The ignored block should NOT be in volatile
-            assert db.volatile_db._blocks.get(_block_hash(999)) is None
+            assert db.volatile_db.get_block_info()(stale.hash) is None
         finally:
             db.stop_chain_sel_runner()
 
@@ -219,28 +177,18 @@ class TestGetBlockVolatileThenImmutable:
         db = _make_chaindb(tmp_path, k=2)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
             # Build chain so some blocks move to immutable
-            prev = genesis
-            for i in range(1, 8):
-                bh = _block_hash(i)
-                db.add_block(
-                    slot=i,
-                    block_hash=bh,
-                    predecessor_hash=prev,
-                    block_number=i,
-                    cbor_bytes=_cbor(i),
-                )
-                prev = bh
+            chain = synth_chain(7)
+            for b in chain:
+                add(db, b)
 
             # Some blocks should be in immutable (promoted), others in volatile
             # The exact split depends on k=2 and the chain length
             # But ALL blocks should be retrievable through ChainDB
-            for i in range(1, 8):
-                result = await db.get_block(_block_hash(i))
+            for i, b in enumerate(chain, start=1):
+                result = await db.get_block(b.hash)
                 assert result is not None, f"Block {i} not found via ChainDB"
-                assert result == _cbor(i)
+                assert result == b.raw
         finally:
             db.stop_chain_sel_runner()
 
@@ -248,7 +196,7 @@ class TestGetBlockVolatileThenImmutable:
     async def test_get_block_not_found(self, tmp_path: Path) -> None:
         """get_block returns None for a hash not in either store."""
         db = _make_chaindb(tmp_path)
-        result = await db.get_block(_block_hash(999))
+        result = await db.get_block((999).to_bytes(32, "big"))
         assert result is None
 
 
@@ -266,29 +214,17 @@ class TestTipUpdatesOnBetterChain:
         db = _make_chaindb(tmp_path, k=100)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
             # Empty DB has no tip
             assert await db.get_tip() is None
 
-            prev = genesis
-            for i in range(1, 6):
-                bh = _block_hash(i)
-                db.add_block(
-                    slot=i,
-                    block_hash=bh,
-                    predecessor_hash=prev,
-                    block_number=i,
-                    cbor_bytes=_cbor(i),
-                )
+            for i, b in enumerate(synth_chain(5), start=1):
+                add(db, b)
 
                 tip = await db.get_tip()
                 assert tip is not None
                 assert tip[0] == i  # slot
-                assert tip[1] == bh  # hash
+                assert tip[1] == b.hash  # hash
                 assert tip[2] == i  # block_number
-
-                prev = bh
         finally:
             db.stop_chain_sel_runner()
 
@@ -298,35 +234,17 @@ class TestTipUpdatesOnBetterChain:
         db = _make_chaindb(tmp_path, k=100)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
             # Main chain: 3 blocks
-            prev = genesis
-            for i in range(1, 4):
-                db.add_block(
-                    slot=i,
-                    block_hash=_block_hash(i),
-                    predecessor_hash=prev,
-                    block_number=i,
-                    cbor_bytes=_cbor(i),
-                )
-                prev = _block_hash(i)
+            for b in synth_chain(3):
+                add(db, b)
 
             tip_before = await db.get_tip()
             assert tip_before is not None
             assert tip_before[2] == 3
 
             # Fork: 2 blocks (shorter)
-            fork_prev = genesis
-            for i in range(1, 3):
-                db.add_block(
-                    slot=10 + i,
-                    block_hash=_block_hash(100 + i),
-                    predecessor_hash=fork_prev,
-                    block_number=i,
-                    cbor_bytes=_cbor(100 + i),
-                )
-                fork_prev = _block_hash(100 + i)
+            for b in synth_chain(2, start_slot=11, salt=b"fork"):
+                add(db, b)
 
             # Tip should still be the main chain
             tip_after = await db.get_tip()
@@ -365,13 +283,7 @@ def test_add_block_is_sync(tmp_path):
     db.start_chain_sel_runner()
     try:
         assert not inspect.iscoroutinefunction(db.add_block)
-        result = db.add_block(
-            slot=1,
-            block_hash=_block_hash(1),
-            predecessor_hash=_genesis_hash(),
-            block_number=1,
-            cbor_bytes=_cbor(1),
-        )
+        result = add(db, synth_block(1, 1, ZERO_HASH))
         assert result.adopted is True
         assert result.new_tip is not None
         assert result.new_tip[2] == 1
