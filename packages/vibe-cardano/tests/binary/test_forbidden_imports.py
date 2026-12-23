@@ -14,8 +14,10 @@ module signs and verifies through ``dsign``. ``cryptography`` (OpenSSL
 Ed25519, whose verdicts differ from libsodium's) stays forbidden everywhere.
 Likewise the cborg token layer ``binary/reader.py`` parses heads with
 ``cbor2.CBORTokenReader`` from the cbor2 6.x fork (tech decision B1, m7.1.1c),
-so ``cbor2`` is allowed there and nowhere else: every other module decodes
-through ``vibe.cardano.binary``, never through cbor2's value decoder.
+and the encoder ``binary/encoder.py`` writes tokens with ``cbor2.CBOREncoder``
+from the same fork (tech decision B2, m7.1.3), so ``cbor2`` is allowed in those
+two files and nowhere else: every other module decodes and encodes through
+``vibe.cardano.binary``, never through cbor2's value codec.
 
 Repo-wide, cbor2 is the cbor2 6.x fork and nothing else (m7.1.1c):
 ``cbor2pure`` (the pure-Python decoder of the 5.x fork) and other CBOR
@@ -71,6 +73,7 @@ GUARDED = (
 ALLOWED: dict[str, frozenset[str]] = {
     "crypto/dsign.py": frozenset({"nacl"}),
     "binary/reader.py": frozenset({"cbor2"}),
+    "binary/encoder.py": frozenset({"cbor2"}),
 }
 
 

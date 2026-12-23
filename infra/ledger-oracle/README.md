@@ -64,7 +64,19 @@ build,runtime`) gave the same image ID.
 
 | Arch | Image ID (containerd image store: manifest digest) | Image ID (classic store: config digest) |
 |------|-----------------------------------------------------|------------------------------------------|
-| arm64 | `sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573` | `sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1` |
+| arm64 (m7.0.10b) | `sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573` | `sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1` |
+| arm64 (m7.1.3: `encode_primitive`, Coders decoders) | `sha256:2d9f6beccffbb6f984c679bdccac08dd644b86beeb2f6c3b814b894aa2bcd04f` | `sha256:3c1ae9383757969d800a953abea53bb7c03b3e3e0a89002c0338e10cd7b7dad0` |
+
+The m7.1.3 build answers every frozen vector of the earlier one identically
+(`primitive_table --check`: 904 rows, `encode_vectors --check`: 86,
+`n2c_vectors --check`: 12 steps, `apply_tx_vectors --check`: 500 vectors) and
+writes the 585 rows of `coders_table --check`; two builds, the second with
+`--no-cache-filter build,runtime`, gave the same ID. Both stay pinned: the
+vectors frozen before m7.1.3 record the earlier ID. (A draft m7.1.3 build,
+before `half`/`float` used `double2Float`, was never recorded by a merged
+vector and is not pinned.) The m7.1.3 cabal change rebuilds the `deps` stage
+the storage-traces exporter builds from; the exporter's ID is unchanged
+(`sha256:452a1fbc…`, two builds) and `storage_traces --check` is identical.
 
 Built with Docker 28.3.2 (BuildKit 0.23.2). `vibe.tools.oracle.ledger.PINNED_IMAGES`
 holds the same values. The Python client refuses any other image
@@ -75,13 +87,13 @@ cannot answer for 11.2.4. Set `VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1` only
 while developing a new endpoint: such a build answers questions, but every
 generator refuses to write its output (`require_freezable`, before
 `apply_tx_vectors --run`/`--record-image`, `primitive_table`,
-`encode_vectors` and `n2c_vectors --run` write anything). The generators
+`encode_vectors`, `coders_table` and `n2c_vectors --run` write anything). The generators
 record `oracle.image_id` in every `*.meta.json`, and an offline test checks
 each recorded ID is a pin. Changing anything under
 `infra/ledger-oracle/` changes the image ID: rebuild, add the new ID here and
 in `PINNED_IMAGES`, and re-check the frozen vectors with it
 (`apply_tx_vectors --check --record-image`, `primitive_table --check`,
-`encode_vectors --check`, `n2c_vectors --check`). There is no amd64 pin yet:
+`encode_vectors --check`, `coders_table --check`, `n2c_vectors --check`). There is no amd64 pin yet:
 the oracle runs on the developer machine, never on the devnet host.
 Distribute like the toolbox: rebuild, or `docker save` / `docker load` and
 compare the ID.
@@ -135,8 +147,9 @@ closed rather than counting it as a rejection.
 | `digests` | hashes and encodings of a state's ledger |
 | `drop_state` | free a state |
 | `encode` | Haskell's `serialize' version` of a value given as JSON or CBOR (below) |
+| `encode_primitive` | `serialize' version` of one cardano-ledger-binary encoder or Coders encoder applied to a JSON value (below) |
 | `update_cost_models` | `updateCostModels` of two cost-model maps (below) |
-| `version` | linked package versions, compiler, supported kinds, eras, primitive decoders, encode types and ops |
+| `version` | linked package versions, compiler, supported kinds, eras, primitive decoders, encode types, primitive encoders and ops |
 | `ping` | `{"ok": true}` |
 | `gen-header` | not built yet: `ok: false` (planned for m7.0.10b, oracle-extras) |
 
@@ -237,10 +250,66 @@ forms of the values are in `src/LedgerOracle/Primitive.hs`. The answer is
 `{"ok": true, "value": …}` or `{"ok": false, "error": {"kind":
 "DeserialiseFailure" | "Leftover", "text": …}}`.
 
+The `coders_*` decoders (module m7.1.3, `src/LedgerOracle/Coders.hs`) are
+Coders decoders (`Decoding/Coders.hs`) of the ledger-binary test suite's types
+(`test/Test/Cardano/Ledger/Binary/Vintage/Coders.hs`: `Two`, `Test`, `Three`,
+`Bigger`, `M` sparse and with virtual constructors) and four more for the
+remaining coders (`fieldGuarded`/`ofield`/`invalidField`, `Summands` and `D`
+as fields, `FromGroup`, `TagD`, `ApplyErr`, `Map`); the next section has their
+encoders.
+
 `python -m vibe.tools.oracle.primitive_table` sends the whole corpus and
 writes `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`
 (`--check` compares instead); `test_decoder_oracle.py` checks the corpus and
 vibe's decoder against that frozen table offline.
+
+## Primitive encoders (`encode_primitive`)
+
+```json
+{"id": 1, "op": "encode_primitive", "encoder": "set", "version": 9, "value": [3, 1, 2]}
+{"id": 1, "ok": true, "encoder": "set", "cbor": "d9010283010203"}
+```
+
+`serialize' (mkVersion64 version)` (cardano-ledger-binary 1.10.1.0,
+`Encoding.hs:56-57`) of one encoder applied to a JSON value, so the bytes are
+cborg 0.2.10.0's. The encoders (`LedgerOracle.Coders.encoders`, listed in
+`version` as `primitive_encoders`): `encodeInteger`, `Natural`, `encodeWord*`,
+`encodeInt*`, `encodeBytes` (hex), `encodeString`, `encodeBool`,
+`encodeNull`, `encodeUndef`, `encodeSimple`, `encodeTag` (`[tag, integer]`),
+`encodeFloat16`, `encodeFloat`, `encodeDouble` (a number, or `"nan"`,
+`"inf"`, `"-inf"`, `"-0"`: a JSON number loses the sign of zero),
+`encodeListLen`, `encodeMapLen`, `encodePreEncoded`, `term` (hex, read with
+`decodeTerm` at `version` and written with `encodeTerm`), the containers
+`encodeList`, `encodeStrictSeq`, `encodeSet`, `encodeMap` (`[[k, v], ...]`),
+`encodeFoldableEncoder`, `encodeFoldableAsDefLenList`,
+`encodeFoldableAsIndefLenList`, `encodeFoldableMapEncoder`, `encodeMaybe`,
+`encodeStrictMaybe`, `encodeNullMaybe`, `encodeNullStrictMaybe`,
+`encodeTuple`, `Rational` (`encodeRatio`), `encodeRatioNoTag`,
+`encodeRatioWithTag`, `encodeVersion`, `encodeIPv4`, `encodeIPv6` (dotted or
+colon strings), `encodeNestedCbor`, and the Coders encoders (`Encoding/Coders.hs`:
+`Rec`, `Sum`, `Keyed`, `Key`, `Omit`, `OmitC`, `Tag`, `ToGroup`, `E`,
+`encodeKeyedStrictMaybe`) of the `coders_*` types. A value the encoder's parser
+refuses (out of range for a bounded type, a zero denominator) is an error
+object.
+
+`half` and `float` take a JSON double, but `encodeFloat16` and `encodeFloat`
+take a Haskell `Float`, so the oracle converts with `GHC.Float.double2Float`
+(IEEE round-to-nearest-even; never `realToFrac`, which keeps NaN and `-0`
+only when GHC's `realToFrac/Double->Float` rewrite rule fires). The `half`
+reference is therefore double -> `Float` -> cborg's `floatToWord16`
+(`Half.toHalf`), and a client must round the same way: double -> float32 ->
+half, not double -> half, or a double just off a half-way point comes out one
+half ulp away. vibe's `Encoder.encode_float16` does this, and the corpus's
+`half-dr-*` cases are doubles where the two routes differ. Add new `half`
+values with this in mind.
+
+`python -m vibe.tools.oracle.coders_table` sends the m7.1.3 corpus
+(`packages/vibe-cardano/tests/binary/coders_corpus.py`: encoder cases, Coders
+decoder cases, and non-canonical Conway transactions for the `decode`
+endpoint's `hash_from_original_bytes`) and writes
+`packages/vibe-cardano/tests/binary/golden/coders.oracle.jsonl` (`--check`
+compares); `test_encoder_oracle.py`, `test_coders_oracle.py` and
+`test_memo_bytes.py` check vibe against it offline.
 
 ## Ledger-state endpoints
 
@@ -633,17 +702,18 @@ It does **not** run vibe's code. The replay belongs to PR #209 (module 6.3,
 `packages/vibe-tools/src/vibe/tools/oracle/ledger.py`
 (`SubprocessLedgerOracle`) starts `docker run -i … serve` and implements
 `LedgerOracle.decode`, `load_snapshot`, `tick`, `apply_tx` and `digests` from
-the oracle contract (`vibe.tools.oracle.types`), plus `encode` and
-`update_cost_models`. It refuses an image that is not pinned and runs the
+the oracle contract (`vibe.tools.oracle.types`), plus `encode`,
+`encode_primitive` and `update_cost_models`. It refuses an image that is not pinned and runs the
 checked ID (above); its `image_id` is what the vector generators record. Override the image with
 `VIBE_LEDGER_ORACLE_IMAGE`.
 
 ## Scope
 
 This image serves the decode endpoints of m7.0.8, the `decode_primitive`
-and ledger-state endpoints of m7.0.10, and the N2C decode kinds and the
-encoders of m7.0.10b. `apply_block` (m7.0.11) and the remaining extras
-of m7.0.10b (`gen-header`, …) extend this same program; the storage-model
-traces are the separate `storage-traces` image (above);
+and ledger-state endpoints of m7.0.10, the N2C decode kinds and the
+encoders of m7.0.10b, and `encode_primitive` and the Coders decoders of
+m7.1.3. `apply_block` (m7.0.11) and the remaining extras of m7.0.10b
+(`gen-header`, …) extend this same program; the storage-model traces are
+the separate `storage-traces` image (above);
 a consumer module may add an endpoint here in its own PR. Snapshots are the
 v1 in-memory format; LSM snapshots go through `snapshot-converter` first.
