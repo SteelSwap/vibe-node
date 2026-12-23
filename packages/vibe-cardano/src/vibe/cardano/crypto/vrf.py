@@ -38,7 +38,7 @@ import hashlib
 from dataclasses import dataclass
 from decimal import Decimal, getcontext
 from types import ModuleType
-from typing import Final
+from typing import Any, Final
 
 __haskell_api__ = "Cardano.Crypto.VRF.Class"
 
@@ -111,6 +111,49 @@ class CertifiedVRF:
 
     output: bytes
     proof: bytes
+
+    def enc_cbor(self, e: Any) -> None:
+        """``[output, proof]``: ``encodeListLen 2 <> encCBOR output <> encodeFixedSized proof``.
+
+        Haskell: ``EncCBOR (CertifiedVRF v a)``
+        (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/EncCBOR.hs:408-412).
+        """
+        e.encode_list_len(2)
+        e.encode_bytes(self.output)
+        e.encode_bytes(self.proof)
+
+    @classmethod
+    def decode(cls, d: Any) -> CertifiedVRF:
+        """Decode ``[output, proof]`` with the ledger's version-gated rules.
+
+        Below version 12 the list must be definite of length 2 (``enforceSize``)
+        and the output may have any length; from version 12 the list may be
+        indefinite (``decodeRecordNamed``) and the output must be
+        ``sizeOutputVRF`` = 64 bytes. The proof is always ``decodeFixedSized``
+        (80 bytes).
+
+        Haskell: ``DecCBOR (CertifiedVRF v a)`` and ``DecCBOR (OutputVRF v)``
+        (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:627-652).
+        """
+        from vibe.cardano.binary.decoder import decode_record_named, enforce_size
+
+        def output() -> bytes:
+            out = d.decode_bytes()
+            if d.version >= 12 and len(out) != VRF_OUTPUT_SIZE:
+                d.fail(
+                    f"OutputVRF is expected to be {VRF_OUTPUT_SIZE} bytes, but received {len(out)}"
+                )
+            return out
+
+        if d.version >= 12:
+            return decode_record_named(
+                d,
+                "CertifiedVRF",
+                lambda _: 2,
+                lambda _d: cls(output(), d.decode_fixed_sized(VRF_PROOF_SIZE)),
+            )
+        enforce_size(d, "CertifiedVRF", 2)
+        return cls(output(), d.decode_fixed_sized(VRF_PROOF_SIZE))
 
 
 def vrf_output_to_nat(output: bytes) -> int:

@@ -37,7 +37,7 @@ from vibe.cardano.crypto.kes import (
     KesSecretKey,
     kes_sign,
 )
-from vibe.cardano.crypto.ocert import OperationalCert
+from vibe.cardano.protocol.praos.header import OCert
 from vibe.cardano.serialization import legacy_cbor
 
 from .leader import LeaderProof
@@ -200,7 +200,7 @@ def _build_header_body(
     vrf_result: tuple[bytes, bytes],
     body_size: int,
     body_hash: bytes,
-    ocert: OperationalCert,
+    ocert: OCert,
     protocol_version: tuple[int, int] = DEFAULT_PROTOCOL_VERSION,
 ) -> list[Any]:
     """Build the header body as a CBOR-encodable list.
@@ -245,7 +245,7 @@ def _build_header_body(
         body_size,
         body_hash,
         # Operational cert (nested array in Babbage/Conway format)
-        [ocert.kes_vk, ocert.cert_count, ocert.kes_period_start, ocert.cold_sig],
+        [ocert.vk_hot, ocert.n, ocert.kes_period, ocert.sigma],
         # Protocol version (nested array in Babbage/Conway format)
         [protocol_version[0], protocol_version[1]],
     ]
@@ -263,7 +263,7 @@ def forge_block(
     mempool_txs: list[bytes],
     kes_sk: KesSecretKey,
     kes_period: int,
-    ocert: OperationalCert,
+    ocert: OCert,
     pool_vk: bytes,
     vrf_vk: bytes,
     *,

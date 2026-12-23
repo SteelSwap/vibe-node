@@ -60,9 +60,9 @@ def forge_loop(
         wall_clock_to_slot,
     )
     from vibe.cardano.crypto.kes import kes_derive_vk, kes_update
-    from vibe.cardano.crypto.ocert import slot_to_kes_period
     from vibe.cardano.forge.block import forge_block
     from vibe.cardano.forge.leader import check_leadership
+    from vibe.cardano.protocol.praos.header import kes_period
     from vibe.cardano.serialization import legacy_cbor
 
     pool_keys = config.pool_keys
@@ -97,13 +97,7 @@ def forge_loop(
     # KES evolution
     slots_per_kes = config.slots_per_kes_period
     current_slot = wall_clock_to_slot(datetime.now(UTC), slot_config)
-    current_kes_period = (
-        slot_to_kes_period(
-            current_slot,
-            slots_per_kes_period=slots_per_kes,
-        )
-        - ocert.kes_period_start
-    )
+    current_kes_period = kes_period(current_slot, slots_per_kes) - ocert.kes_period
 
     if current_kes_period < 0:
         current_kes_period = 0
@@ -202,13 +196,7 @@ def forge_loop(
         last_checked_slot = slot
 
         # Evolve KES key if period has advanced
-        new_kes_period = (
-            slot_to_kes_period(
-                slot,
-                slots_per_kes_period=slots_per_kes,
-            )
-            - ocert.kes_period_start
-        )
+        new_kes_period = kes_period(slot, slots_per_kes) - ocert.kes_period
         if new_kes_period > _current_kes_period:
             for p in range(_current_kes_period, new_kes_period):
                 evolved = kes_update(kes_sk, p)
