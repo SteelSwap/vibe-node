@@ -417,3 +417,60 @@ def test_sigkill_inside_the_maintenance_step_leaves_the_last_commit(
         assert not store.maintenance_pending
         assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] > 0
     assert os.path.exists(d)
+
+
+_CHILD_PENDING = textwrap.dedent(
+    """
+    import os, random, signal, sys
+    sys.path.insert(0, sys.argv[2])
+    from ledger.test_state_store_maintenance import _boundary_with_a_reader, _tip
+    from vibe.cardano.ledger.state_store import StateStore
+    from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE
+
+    store = StateStore.open(sys.argv[1])
+    rng = random.Random(71)
+    m, big, scan = _boundary_with_a_reader(store, rng, 60_000)
+    sum(1 for _ in scan)  # the reader ends; no step runs before the crash
+    m = _tip(store, m, rng, b"v1")
+    # the anchor refers to every group, so the next open retires none (and writes nothing)
+    store.flush([], label=b"v1", groups=store.group_ids())
+    assert store.maintenance_pending
+    print(len(store.anchor_map(INSTANT_STAKE)), flush=True)
+    os.kill(os.getpid(), signal.SIGKILL)
+    """
+)
+
+
+def test_a_backlog_a_crash_left_is_folded_by_the_open_not_by_the_first_tip_flush(
+    tmp_path: Path,
+) -> None:
+    """Review of follow-up 3: a crash (SIGKILL, power loss) while a backlog is pending.
+
+    The pending flag is in memory only, so the reopened store's writer has SQLite's
+    automatic checkpoint on and a WAL that still holds the whole boundary backlog: SQLite
+    recovery rebuilds the WAL index but checkpoints nothing (wal.html, "Recovery"). When
+    the open has nothing to write, the first commit that reaches the automatic checkpoint
+    is the first tip flush, which then copied the backlog (about 929 MiB at 5.2 M
+    accounts). The open now folds a WAL left by a crash on the boot path; the first tip
+    flush finds an empty WAL.
+    """
+    d = tmp_path / "db"
+    tests_dir = str(Path(__file__).resolve().parents[1])
+    p = subprocess.run(
+        [sys.executable, "-c", _CHILD_PENDING, str(d), tests_dir],
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert p.returncode == -9, p.stdout[-2000:] + p.stderr[-2000:]
+    n = int(p.stdout.split()[0])
+    wal = Path(f"{d / store_mod.FILE_NAME}-wal")
+    assert _size(wal) > 4 << 20  # the crash left the backlog in the WAL
+    with StateStore.open(d) as store:
+        assert store.label == b"v1"
+        assert _size(wal) == 0  # folded (and truncated) by the open
+        file0 = _size(store.path)
+        _tip(store, store.anchor_map(INSTANT_STAKE), random.Random(73), b"v2")
+        assert _size(store.path) - file0 < 256 << 10  # the tip flush copied no backlog
+        assert len(store.anchor_map(INSTANT_STAKE)) >= n
+        assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
