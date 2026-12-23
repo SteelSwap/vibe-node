@@ -234,3 +234,58 @@ def test_hexdump_bytes(text: str, data: bytes) -> None:
 def test_hexdump_rejects_a_wrong_offset() -> None:
     with pytest.raises(ValueError, match="offset"):
         hexdump_bytes("00: 000102030405060708090a0b0c0d0e0f\n11: 10\n")
+
+
+def test_ledger_era_goldens_are_read() -> None:
+    """Every ``eras/<era>/impl/golden`` file is read by its era's test suite, or is UNREAD.
+
+    ``tx.cbor`` is read by ``ledgerEraTestMain`` (``cborAnnGoldenSpec ...
+    "golden/tx.cbor"``, cardano-ledger-core ``testlib/Test/Cardano/Ledger/Era.hs``),
+    which every era's ``test/Main.hs`` calls; the other files by a path literal in
+    the era's own test sources. Dijkstra ships a ``translations.cbor`` that no
+    test reads at the pin (only Alonzo, Babbage and Conway have a
+    ``GoldenTranslation``).
+    """
+    era_hs = _require(LEDGER / "libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Era.hs")
+    assert '"golden/tx.cbor"' in era_hs.read_text()
+    cases = [c for c in MANIFEST if c.startswith("ledger/")]
+    assert len(cases) == 22
+    for cid in cases:
+        era, _impl, _golden, fname = cid.split("/", 1)[1].split("/")
+        sources = "\n".join(
+            p.read_text() for p in sorted(_require(LEDGER / f"eras/{era}/impl/test").rglob("*.hs"))
+        )
+        read = (
+            "ledgerEraTestMain" in sources
+            if fname == "tx.cbor"
+            else f'"golden/{fname}"' in sources
+        )
+        if read:
+            assert cid not in UNREAD, f"{cid} is read by the {era} test suite"
+        else:
+            assert cid in UNREAD, f"{cid}: no {era} test reads it, so it must be UNREAD"
+            assert check_mode(cid) == "unread", cid
+            assert describe(cid).kind == "ledger/unread", cid
+
+
+def test_translation_goldens_recompute_the_txinfo() -> None:
+    """``GoldenTranslation`` decodes each instance, recomputes its TxInfo and compares.
+
+    vibe's ``round-trip`` check never computes a TxInfo, so the read
+    translation goldens check less than Haskell: a gap (``CHECK_GAPS``), like
+    the decode-only ones.
+    """
+    from vibe.tools.conformance import golden
+
+    text = _require(
+        LEDGER / "eras/alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/Translation/Golden.hs"
+    ).read_text()
+    assert "assertEqual errorMessage expected $ toVersionedTxInfo slang actual" in text
+    for era in ("Alonzo", "Babbage", "Conway"):
+        spec = _require(
+            LEDGER / f"eras/{era.lower()}/impl/test/Test/Cardano/Ledger/{era}/GoldenTranslation.hs"
+        ).read_text()
+        assert f"assertTranslationResultsMatchGolden @{era}Era" in spec, era
+        assert check_mode(f"ledger/{era.lower()}/impl/golden/translations.cbor") == "round-trip"
+    gaps = golden.CHECK_GAPS
+    assert {**DECODE_GAPS, "ledger/translations": gaps["ledger/translations"]} == dict(gaps)

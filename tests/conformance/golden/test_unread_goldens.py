@@ -62,7 +62,7 @@ def _fake_entry(case_id: str) -> Divergence:
 
 
 def test_every_unread_case_names_why_it_is_unread() -> None:
-    assert len(UNREAD) == 20
+    assert len(UNREAD) == 21
     for cid in UNREAD:
         reason = unread_reason(cid)
         assert reason and "no Haskell test reads" in reason, cid
@@ -131,3 +131,23 @@ def test_golden_status_check_fails_on_a_registered_unread_case(tmp_path: Path) -
     )
     with pytest.raises(hook.GoldenStatusError, match="unread"):
         hook.render(tmp_path)
+
+
+def test_no_haskell_check_marks_only_unread_goldens() -> None:
+    """The marker skips even under ``--require-oracles``: it must not hide a real check.
+
+    Only ``golden_support.CODEC_PARAMS`` applies it (to exactly the ``UNREAD``
+    cases, checked above); the plugin's own pytester tests use it in strings.
+    """
+    users = sorted(
+        str(p.relative_to(REPO))
+        for root in ("tests", "packages", "src")
+        for p in (REPO / root).rglob("*.py")
+        if "mark.no_haskell_check" in p.read_text(errors="replace")
+    )
+    assert users == [
+        "packages/vibe-tools/src/vibe/tools/conformance/divergences.py",
+        "tests/conformance/golden/golden_support.py",
+        "tests/conformance/golden/test_unread_goldens.py",
+        "tests/conformance/test_divergence_registry.py",
+    ], users
