@@ -1,4 +1,4 @@
-"""cardano-base's VRF and BLS12-381 test vectors against ``vibe.cardano.crypto`` (m7.0.4, EVID-16).
+"""cardano-base's VRF and BLS12-381 test vectors against vibe (m7.0.4, m7.0.4b, EVID-16).
 
 The vectors are read where the submodule puts them
 (``vendor/cardano-base/cardano-crypto-praos/test_vectors`` and
@@ -8,19 +8,28 @@ each test ports the Haskell check that reads the same file.
 * VRF: ``checkVer03TestVector`` / ``checkVer13TestVector``
   (cardano-crypto-praos/testlib/Test/Crypto/VRF.hs:112-160): the key pair from
   the seed, ``prove`` gives ``pi``, ``outputFromProof pi`` and ``verify pk pi
-  alpha`` give ``beta``. ``PraosVRF`` (draft-03) is ``vibe.cardano.crypto.vrf``;
-  ``PraosBatchCompatVRF`` (draft-13) has no vibe module yet, so those vectors
-  expect ``vibe.cardano.crypto.vrf_batchcompat`` with the same functions.
+  alpha`` give ``beta``. ``PraosVRF`` (draft-03, the VRF of 11.2.4's
+  ``StandardCrypto``) is ``vibe.cardano.crypto.vrf``. ``PraosBatchCompatVRF``
+  (draft-13) is not used by 11.2.4 and has no vibe module; its vectors expect
+  ``vibe.cardano.crypto.vrf_batchcompat`` with the same functions and are on
+  the 11.3 watch list (VNODE-598).
 * BLS12-381: ``testVectorPairings``, ``testVectorOperations``,
   ``testVectorSerDe``, ``testVectorSigAug`` and ``testVectorLargeDst``
-  (cardano-crypto-class/testlib/Test/Crypto/EllipticCurve.hs:181-396) against
-  ``Cardano.Crypto.EllipticCurve.BLS12_381``. vibe has no BLS12-381 module, so
-  these tests are written against ``vibe.cardano.crypto.bls12_381`` exposing
-  the Haskell operations in snake case (``uncompress``, ``deserialize``,
-  ``add_or_double``, ``neg``, ``mult``, ``miller_loop``, ``pt_mult``,
-  ``pt_final_verify``, ``hash``, ``generator``, and ``BlsError.code`` with
-  blst's error names). The module's owner may choose other names and edit this
-  file accordingly; the checks themselves are Haskell's.
+  (cardano-crypto-class/testlib/Test/Crypto/EllipticCurve.hs:194-396). In
+  11.2.4 BLS12-381 is only a Plutus builtin concern, and its one owner is the
+  uplc fork (``vendor/uplc``), which binds pyblst. So every operation goes
+  through the fork's builtin denotations (``uplc.ast.BuiltInFunEvalMap``), the
+  code the CEK machine runs: ``blsUncompress`` is ``bls12_381_G{1,2}_uncompress``,
+  ``blsAddOrDouble``/``blsNeg``/``blsMult`` the ``add``/``neg``/``scalarMul``
+  builtins, ``blsHash msg (Just dst) Nothing`` is ``hashToGroup``,
+  ``millerLoop``/``ptMult``/``ptFinalVerify`` are ``millerLoop``/``mulMlResult``/
+  ``finalVerify``. ``blsGenerator`` (G2) is Plutus' ``compressed_generator``
+  (plutus-core ``PlutusCore/Crypto/BLS12_381/G2.hs:203-205``). When m7.5.2b's
+  core-types facade lands, these imports move to it.
+  ``blsDeserialize`` (uncompressed points, BLS12_381/Internal.hs:965-979) has
+  no pyblst binding and no 11.2.4 builtin uses it: the four uncompressed serde
+  cases raise ``NotImplementedError`` (registered in
+  ``tests/conformance/divergences/crypto.toml``; docs/specs/gap-analysis.md).
 
 Every vector that vibe cannot pass is a strict xfail in
 ``tests/conformance/divergences/crypto.toml``.
@@ -30,10 +39,12 @@ from __future__ import annotations
 
 import hashlib
 import importlib
-from types import ModuleType
+import re
+from collections.abc import Callable
 
 import pytest
 from golden_support import BLS_CASES, VRF_CASES, require_file
+from uplc.ast import BuiltinByteString, BuiltInFun, BuiltInFunEvalMap, BuiltinInteger
 
 from vibe.cardano.crypto.vrf import (
     vrf_keypair_from_seed,
@@ -55,13 +66,6 @@ def _hex(value: str) -> bytes:
     return b"" if value == "empty" else bytes.fromhex(value)
 
 
-def _module(name: str) -> ModuleType:
-    try:
-        return importlib.import_module(name)
-    except ImportError as exc:
-        pytest.fail(f"{name} is not implemented ({exc})")
-
-
 @pytest.mark.parametrize("case_id", VRF_CASES, ids=VRF_CASES)
 def test_vrf_vector(case_id: str) -> None:
     f = _vrf_fields(case_id)
@@ -77,7 +81,8 @@ def test_vrf_vector(case_id: str) -> None:
         )
     else:
         assert (f["ver"], f["vrf"]) == ("ietfdraft13", "PraosBatchCompatVRF")
-        m = _module("vibe.cardano.crypto.vrf_batchcompat")
+        # Not in 11.2.4: ModuleNotFoundError until the 11.3 upgrade track adds it.
+        m = importlib.import_module("vibe.cardano.crypto.vrf_batchcompat")
         keypair, prove, verify, to_hash = (
             m.vrf_keypair_from_seed,
             m.vrf_prove,
@@ -95,6 +100,39 @@ def test_vrf_vector(case_id: str) -> None:
 
 _SIG_DST = b"BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_"
 _EC_SCALAR = 0x40DF499974F62E2F268CD5096B0D952073900054122FFCE0A27C9D96932891A5
+_G2_GENERATOR = bytes.fromhex(
+    "93e02b6052719f607dacd3a088274f65596bd0d09920b61ab5da61bbdc7f5049334cf11213945d57e5"
+    "ac7d055d042b7e024aa2b2f08f0a91260805272dc51051c6e47ad4fa403b02b4510b647ae3d1770bac"
+    "0326a805bbefd48056c8c121bdb8"
+)
+"""``compressed_generator`` (plutus-core PlutusCore/Crypto/BLS12_381/G2.hs:203-205),
+i.e. ``blsCompress blsGenerator`` (BLS12_381/Internal.hs:1040-1041)."""
+
+
+def _builtin(name: str) -> Callable[..., object]:
+    return BuiltInFunEvalMap[getattr(BuiltInFun, f"Bls12_381_{name}")]
+
+
+def _uncompress(group: str, raw: bytes) -> object:
+    """``blsUncompress`` (Internal.hs:949-963) as the Plutus builtin."""
+    return _builtin(f"{group}_Uncompress")(BuiltinByteString(raw))
+
+
+def _equal(group: str, a: object, b: object) -> bool:
+    return bool(_builtin(f"{group}_Equal")(a, b).value)  # type: ignore[attr-defined]
+
+
+def _miller_loop(p: object, q: object) -> object:
+    return _builtin("MillerLoop")(p, q)
+
+
+def _final_verify(a: object, b: object) -> bool:
+    return bool(_builtin("FinalVerify")(a, b).value)  # type: ignore[attr-defined]
+
+
+def _hash_g1(msg: bytes, dst: bytes) -> object:
+    """``blsHash msg (Just dst) Nothing`` is ``bls12_381_G1_hashToGroup msg dst``."""
+    return _builtin("G1_HashToGroup")(BuiltinByteString(msg), BuiltinByteString(dst))
 
 
 def _lines(case_id: str) -> list[bytes]:
@@ -103,66 +141,84 @@ def _lines(case_id: str) -> list[bytes]:
     return [bytes.fromhex(line.strip()) for line in text.splitlines() if line.strip()]
 
 
-def _pairing(bls: ModuleType, raw: list[bytes]) -> None:
-    p, ap, bp, apbp, axbp = (bls.uncompress("G1", r) for r in raw[:5])
-    q, aq, bq, apbq, axbq = (bls.uncompress("G2", r) for r in raw[5:])
-    ml, ok = bls.miller_loop, bls.pt_final_verify
+def _pairing(raw: list[bytes]) -> None:
+    p, ap, bp, apbp, axbp = (_uncompress("G1", r) for r in raw[:5])
+    q, aq, bq, apbq, axbq = (_uncompress("G2", r) for r in raw[5:])
+    ml, ok, mul = _miller_loop, _final_verify, _builtin("MulMlResult")
     assert ok(ml(ap, q), ml(p, aq)), "e([a]P, Q) = e(P, [a]Q)"
     assert ok(ml(ap, bq), ml(bp, aq)), "e([a]P, [b]Q) = e([b]P, [a]Q)"
     assert ok(ml(ap, bq), ml(axbp, q)), "e([a]P, [b]Q) = e([a * b]P, Q)"
-    assert ok(bls.pt_mult(ml(ap, q), ml(bp, q)), ml(apbp, q)), "e([a]P,Q)*e([b]P,Q)"
+    assert ok(mul(ml(ap, q), ml(bp, q)), ml(apbp, q)), "e([a]P,Q)*e([b]P,Q)"
     assert ok(ml(ap, bq), ml(p, axbq)), "e([a]P, [b]Q) = e(P, [a * b]Q)"
-    assert ok(bls.pt_mult(ml(p, aq), ml(p, bq)), ml(p, apbq)), "e(P,[a]Q)*e(P,[b]Q)"
+    assert ok(mul(ml(p, aq), ml(p, bq)), ml(p, apbq)), "e(P,[a]Q)*e(P,[b]Q)"
 
 
-def _operations(bls: ModuleType, raw: list[bytes]) -> None:
+def _operations(raw: list[bytes]) -> None:
     for group, chunk in (("G1", raw[:6]), ("G2", raw[6:])):
-        p, q, add, sub, mul, neg = (bls.uncompress(group, r) for r in chunk)
-        assert bls.add_or_double(p, q) == add, f"{group} add"
-        assert bls.add_or_double(p, bls.neg(q)) == sub, f"{group} sub"
-        assert bls.mult(q, _EC_SCALAR) == mul, f"{group} mul"
-        assert bls.neg(p) == neg, f"{group} neg"
+        p, q, add, sub, mul, neg = (_uncompress(group, r) for r in chunk)
+        add_f, neg_f = _builtin(f"{group}_Add"), _builtin(f"{group}_Neg")
+        scalar_mul = _builtin(f"{group}_ScalarMul")
+        assert _equal(group, add_f(p, q), add), f"{group} add"
+        assert _equal(group, add_f(p, neg_f(q)), sub), f"{group} sub"
+        assert _equal(group, scalar_mul(BuiltinInteger(_EC_SCALAR), q), mul), f"{group} mul"
+        assert _equal(group, neg_f(p), neg), f"{group} neg"
 
 
-def _serde(bls: ModuleType, raw: list[bytes]) -> None:
+def _blst_error(group: str, raw: bytes) -> str:
+    """The ``BLSTError`` ``blsUncompress`` returns, from pyblst's ``ValueError``."""
+    with pytest.raises(ValueError) as err:
+        _uncompress(group, raw)
+    m = re.search(r"BLST_[A-Z_]+", str(err.value))
+    assert m, f"no blst error code in {err.value!r}"
+    return m[0]
+
+
+def _deserialize(group: str, raw: bytes) -> str:
+    """``blsDeserialize`` (Internal.hs:965-979): pyblst does not bind it."""
+    raise NotImplementedError(
+        f"pyblst has no uncompressed {group} decode (blsDeserialize, "
+        f"BLS12_381/Internal.hs:965-979) for a {len(raw)}-byte point"
+    )
+
+
+def _serde(raw: list[bytes]) -> None:
     g1_uncomp_off, g1_comp_off, g1_comp_out, g1_uncomp_out = raw[:4]
     g2_uncomp_off, g2_comp_off, g2_comp_out, g2_uncomp_out = raw[4:]
-    cases = [
-        ("deserialize", "G1", g1_uncomp_off, "BLST_POINT_NOT_ON_CURVE"),
-        ("uncompress", "G1", g1_comp_out, "BLST_POINT_NOT_IN_GROUP"),
-        ("uncompress", "G1", g1_comp_off, "BLST_POINT_NOT_ON_CURVE"),
-        ("deserialize", "G1", g1_uncomp_out, "BLST_POINT_NOT_IN_GROUP"),
-        ("deserialize", "G2", g2_uncomp_off, "BLST_POINT_NOT_ON_CURVE"),
-        ("uncompress", "G2", g2_comp_out, "BLST_POINT_NOT_IN_GROUP"),
-        ("uncompress", "G2", g2_comp_off, "BLST_POINT_NOT_ON_CURVE"),
-        ("deserialize", "G2", g2_uncomp_out, "BLST_POINT_NOT_IN_GROUP"),
-    ]
-    for op, group, data, code in cases:
-        with pytest.raises(bls.BlsError) as err:
-            getattr(bls, op)(group, data)
-        assert err.value.code == code, (op, group)
+    # Compressed cases first, so a regression there is an AssertionError (a
+    # real failure under the entry's raises = ["NotImplementedError"]).
+    for group, data, code in (
+        ("G1", g1_comp_out, "BLST_POINT_NOT_IN_GROUP"),
+        ("G1", g1_comp_off, "BLST_POINT_NOT_ON_CURVE"),
+        ("G2", g2_comp_out, "BLST_POINT_NOT_IN_GROUP"),
+        ("G2", g2_comp_off, "BLST_POINT_NOT_ON_CURVE"),
+    ):
+        assert _blst_error(group, data) == code, ("uncompress", group, code)
+    for group, data, code in (
+        ("G1", g1_uncomp_off, "BLST_POINT_NOT_ON_CURVE"),
+        ("G1", g1_uncomp_out, "BLST_POINT_NOT_IN_GROUP"),
+        ("G2", g2_uncomp_off, "BLST_POINT_NOT_ON_CURVE"),
+        ("G2", g2_uncomp_out, "BLST_POINT_NOT_IN_GROUP"),
+    ):
+        assert _deserialize(group, data) == code, ("deserialize", group, code)
 
 
-def _sig_aug(bls: ModuleType, raw: list[bytes]) -> None:
+def _sig_aug(raw: list[bytes]) -> None:
     # millerLoop :: Point1 -> Point2 -> PT (BLS12_381/Internal.hs:1200), so the
     # signature and the hashed message are G1 points and the key is in G2.
     sig_raw, pk_raw = raw
-    hashed = bls.hash(
-        "G1", b"Random value for test aug. " + b"blst is such a blast", _SIG_DST, None
-    )
-    sig, pk = bls.uncompress("G1", sig_raw), bls.uncompress("G2", pk_raw)
-    assert bls.pt_final_verify(
-        bls.miller_loop(sig, bls.generator("G2")), bls.miller_loop(hashed, pk)
-    ), "valid signature"
+    hashed = _hash_g1(b"Random value for test aug. " + b"blst is such a blast", _SIG_DST)
+    sig, pk = _uncompress("G1", sig_raw), _uncompress("G2", pk_raw)
+    generator = _uncompress("G2", _G2_GENERATOR)
+    assert _final_verify(_miller_loop(sig, generator), _miller_loop(hashed, pk)), "valid signature"
 
 
-def _large_dst(bls: ModuleType, raw: list[bytes]) -> None:
+def _large_dst(raw: list[bytes]) -> None:
     msg, large_dst, output = raw
     dst = hashlib.sha256(b"H2C-OVERSIZE-DST-" + large_dst).digest()
-    assert bls.hash("G1", msg, dst, None) == bls.uncompress("G1", output)
+    assert _equal("G1", _hash_g1(msg, dst), _uncompress("G1", output))
 
 
-_BLS_CHECKS = {
+_BLS_CHECKS: dict[str, Callable[[list[bytes]], None]] = {
     "bls/pairing_test_vectors": _pairing,
     "bls/ec_operations_test_vectors": _operations,
     "bls/serde_test_vectors": _serde,
@@ -177,5 +233,4 @@ def test_every_bls_vector_file_has_a_check() -> None:
 
 @pytest.mark.parametrize("case_id", BLS_CASES, ids=BLS_CASES)
 def test_bls_vector(case_id: str) -> None:
-    raw = _lines(case_id)
-    _BLS_CHECKS[case_id](_module("vibe.cardano.crypto.bls12_381"), raw)
+    _BLS_CHECKS[case_id](_lines(case_id))
