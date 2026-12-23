@@ -1847,7 +1847,7 @@ def test_checkpoint_with_a_reader_open_never_waits_and_is_redone_after_a_flush(
         assert store.checkpoint() is True
 
 
-@pytest.mark.parametrize("pending", ["checkpoint", "release"])
+@pytest.mark.parametrize("pending", ["checkpoint", "release", "release-driven"])
 def test_a_housekeeping_error_after_the_commit_still_advances_the_anchor(
     tmp_path: Path, pending: str
 ) -> None:
@@ -1857,9 +1857,11 @@ def test_a_housekeeping_error_after_the_commit_still_advances_the_anchor(
     I/O error, a full disk while checkpointing), the error goes up, but the anchor must
     already have moved: otherwise a version older than the committed one reads the new
     rows through its stale diffs and yields a value it never had, silently, instead of
-    raising ``StaleVersionError``. ``release``: a boundary backlog is pending as well;
-    since follow-up 3 the flush leaves it (and the redone checkpoint) to
-    ``StateStore.maintain``, so it runs no checkpoint and nothing raises.
+    raising ``StaleVersionError``. ``release``: a boundary backlog is pending as well and
+    no maintenance driver is attached, so the flush folds it (follow-up 4, as before
+    follow-up 3) and the error goes up the same way. ``release-driven``: a driver is
+    attached, so the flush leaves the backlog (and the redone checkpoint) to
+    ``StateStore.maintain``, runs no checkpoint and nothing raises.
     """
     rng = random.Random(29)
     with StateStore.open(tmp_path) as store:
@@ -1872,20 +1874,23 @@ def test_a_housekeeping_error_after_the_commit_still_advances_the_anchor(
         newer = older.copy()
         newer[b] = CompactCoin(3)  # ``b`` only ever exists in ``newer``
         store._checkpoint_retry = True
-        if pending == "release":
+        if pending.startswith("release"):
             store._maint_pending = True
+        if pending == "release-driven":
+            store._maint_drivers = 1
 
         def fail() -> bool:
             raise sqlite3.OperationalError("disk I/O error")
 
         store._checkpoint_nowait = fail  # type: ignore[method-assign]
-        if pending == "release":
+        if pending == "release-driven":
             store.flush([newer])  # no checkpoint on the tip path
         else:
             with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
                 store.flush([newer])
         del store._checkpoint_nowait
         store._maint_pending = False
+        store._maint_drivers = 0
         assert store.read_value(INSTANT_STAKE, INSTANT_STAKE.key_blob(b)) == CompactCoin(3)
         with pytest.raises(StaleVersionError):
             older.get(b)  # older than the committed anchor: unreadable, never ``newer``'s row

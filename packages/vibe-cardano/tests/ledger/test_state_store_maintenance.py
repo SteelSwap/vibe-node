@@ -10,7 +10,9 @@ That flush took 3.9-5.7 s instead of about 0.05 s.
 
 The store now hands that backlog to a maintenance step (``StateStore.maintain``, or the
 ``run_maintenance`` loop a linked thread runs) on its own connection, outside the store
-lock. These tests check that:
+lock, while a driver is attached (follow-up 4: with none, the next tip flush folds it as
+before; the tests that call ``maintain`` themselves attach one with ``_driven``). These
+tests check that:
 
 * a tip flush after a partial boundary release does not write the boundary's pages into
   the database file (the file does not grow), and the maintenance step then does;
@@ -20,7 +22,10 @@ lock. These tests check that:
 * the loop body wakes when the reader ends, and stops when the store closes;
 * a fresh load or a close while the step is pending leaves nothing behind;
 * a SIGKILL inside the step (mid-copy, after the copy, after the truncation) leaves the
-  store exactly at its last commit (criterion 8).
+  store exactly at its last commit (criterion 8);
+* follow-up 4 (PR question 31): with no driver the next tip flush folds the backlog; a
+  driver that never completes cannot leave the WAL growing past ``MAINTENANCE_WAL_GROWTH``
+  plus one flush; a driver that exits restores the automatic checkpoint.
 """
 
 from __future__ import annotations
@@ -34,6 +39,8 @@ import sys
 import textwrap
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +98,21 @@ def _size(p: Path) -> int:
     return p.stat().st_size if p.exists() else 0
 
 
+@contextmanager
+def _driven(store: StateStore) -> Iterator[None]:
+    """A maintenance driver attached, as S6's linked ``run_maintenance`` thread will be.
+
+    Follow-up 4: only while one is attached does a pending backlog leave the tip path
+    alone (with none, the next tip flush folds it). These tests call ``maintain``
+    themselves, so they attach the driver the loop would register, without its thread.
+    """
+    store._attach_maintenance_driver()
+    try:
+        yield
+    finally:
+        store._detach_maintenance_driver()
+
+
 def test_a_tip_flush_after_a_partial_boundary_release_does_not_checkpoint_the_boundary(
     tmp_path: Path,
 ) -> None:
@@ -102,7 +124,7 @@ def test_a_tip_flush_after_a_partial_boundary_release_does_not_checkpoint_the_bo
     frames stay in the WAL). The maintenance step then writes them.
     """
     rng = random.Random(41)
-    with StateStore.open(tmp_path) as store:
+    with StateStore.open(tmp_path) as store, _driven(store):
         db, wal = store.path, Path(f"{store.path}-wal")
         m, big, scan = _boundary_with_a_reader(store, rng, 40_000)
         backlog = _size(wal)
@@ -136,7 +158,7 @@ def test_maintenance_never_waits_for_a_reader_and_completes_once_it_has_gone(
     """
     rng = random.Random(43)
     drops: list[Path] = []
-    with StateStore.open(tmp_path) as store:
+    with StateStore.open(tmp_path) as store, _driven(store):
         wal = Path(f"{store.path}-wal")
         auto = store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0]
         assert auto > 0
@@ -258,7 +280,7 @@ def test_the_step_s_truncate_never_copies_a_large_write_under_the_writer_lock(
     step's ``TRUNCATE`` (the pages it wrote while holding the writer lock).
     """
     rng = random.Random(67)
-    with StateStore.open(tmp_path) as store:
+    with StateStore.open(tmp_path) as store, _driven(store):
         m, _big, scan = _boundary_with_a_reader(store, rng, 40_000)
         assert sum(1 for _ in scan) > 0
         real = store_mod._wal_checkpoint
@@ -302,7 +324,7 @@ def test_a_maintenance_error_goes_up_from_the_step_and_keeps_it_pending(
     Nothing committed changes, tip flushes go on, and a later step completes the backlog.
     """
     rng = random.Random(59)
-    with StateStore.open(tmp_path) as store:
+    with StateStore.open(tmp_path) as store, _driven(store):
         m, _big, scan = _boundary_with_a_reader(store, rng, 5_000)
         assert sum(1 for _ in scan) > 0
         real = store_mod._wal_checkpoint
@@ -335,6 +357,7 @@ _CHILD = textwrap.dedent(
     kill = lambda: os.kill(os.getpid(), signal.SIGKILL)
     rng = random.Random(61)
     store = StateStore.open(path)
+    store._attach_maintenance_driver()  # as the linked thread would (follow-up 4)
     m, big, scan = _boundary_with_a_reader(store, rng, 150_000)
     sum(1 for _ in scan)  # the reader ends
     gid = big.ss_active_stake.un_active_stake.group.gid
@@ -428,6 +451,7 @@ _CHILD_PENDING = textwrap.dedent(
     from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE
 
     store = StateStore.open(sys.argv[1])
+    store._attach_maintenance_driver()  # the crash lands while a driver is attached
     rng = random.Random(71)
     m, big, scan = _boundary_with_a_reader(store, rng, 60_000)
     sum(1 for _ in scan)  # the reader ends; no step runs before the crash
@@ -560,6 +584,7 @@ def test_a_stuck_driver_cannot_leave_the_wal_growing_past_the_bound(
         base = _size(wal)
         assert sum(1 for _ in scan) > 0  # the reader ends; the step still never completes
         deltas: list[int] = []
+        folded: int | None = None
         for i in range(80):
             w0 = _size(wal)
             m = m.copy()
@@ -569,7 +594,12 @@ def test_a_stuck_driver_cannot_leave_the_wal_growing_past_the_bound(
             w1 = _size(wal)
             if w1 > w0:
                 deltas.append(w1 - w0)
-            assert w1 <= base + bound + max(deltas, default=0), (i, w1 - base, deltas[-3:])
+            if store.maintenance_pending:
+                assert w1 <= base + bound + max(deltas, default=0), (i, w1 - base, deltas[-3:])
+            else:  # folded: SQLite's own automatic checkpoint keeps the WAL small again
+                assert w1 <= store_mod.JOURNAL_SIZE_LIMIT, (i, w1)
+                folded = folded if folded is not None else i
+        assert folded is not None and folded > 0  # not on the first flush: past the bound
         assert not store.maintenance_pending  # the tip path folded it past the bound
         assert _autocheckpoint(store) == store_mod._AUTOCHECKPOINT_PAGES
         assert _size(wal) <= store_mod.JOURNAL_SIZE_LIMIT

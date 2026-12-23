@@ -470,6 +470,7 @@ def test_a_reader_across_a_bulk_build_does_not_leave_the_wal_at_the_builds_size(
         }
 
     with StateStore.open(tmp_path) as store:
+        store._attach_maintenance_driver()  # as S6's linked loop will (follow-up 4)
         wal = Path(f"{store.path}-wal")
         small = _materialize_snap_shot(store, active(50), {})
         rows = small.ss_active_stake.un_active_stake.ordered_rows()
@@ -518,6 +519,7 @@ def test_a_reader_across_the_release_neither_blocks_it_nor_keeps_its_pages(
         }
 
     with StateStore.open(tmp_path) as store:
+        store._attach_maintenance_driver()  # as S6's linked loop will (follow-up 4)
         wal = Path(f"{store.path}-wal")
         small = _materialize_snap_shot(store, active(50), {})
         rows = small.ss_active_stake.un_active_stake.ordered_rows()

@@ -69,12 +69,15 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   refer to (built by versions a crash discarded) are retired the same way. See
   ``snapshots``.
 * **Maintenance (follow-up 3, PR #208 question 17).** A scan open across the boundary's
-  builds leaves the builds in the WAL (about 0.9 GB at 5.2 M accounts). No tip flush
-  checkpoints that backlog: SQLite's automatic checkpoint is off on the writer while it
-  is pending, and ``maintain`` (one step; ``run_maintenance`` is the loop a linked thread
-  runs) checkpoints it on its own connection outside the store lock, PASSIVE first, then
-  a no-wait ``TRUNCATE``, then the boundary's page drop. Lock order: ``_lock`` ->
-  ``_maint_lock``; ``maintain`` never holds both.
+  builds leaves the builds in the WAL (about 0.9 GB at 5.2 M accounts). While a
+  ``run_maintenance`` loop is attached (a linked thread runs it), no tip flush checkpoints
+  that backlog: SQLite's automatic checkpoint is off on the writer while it is pending,
+  and ``maintain`` (one step) checkpoints it on its own connection outside the store
+  lock, PASSIVE first, then a no-wait ``TRUNCATE``, then the boundary's page drop. Lock
+  order: ``_lock`` -> ``_maint_lock``; ``maintain`` never holds both. Follow-up 4
+  (question 31): with no loop attached the next tip flush folds it, as before follow-up
+  3, and with one attached a WAL grown ``MAINTENANCE_WAL_GROWTH`` past the hand-over is
+  folded by the tip path too, so the WAL is never left unbounded.
 
 One file per state directory (``FILE_NAME``); the store is a value passed around, not a
 global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s
@@ -157,6 +160,17 @@ _AUTOCHECKPOINT_PAGES = 1000
 _TAIL_FRAMES = _AUTOCHECKPOINT_PAGES
 _PASSIVE_PASSES = 8
 _MAINTENANCE_POLL_S = 1.0  # ``run_maintenance``: the longest wait between two steps
+# Follow-up 4 (PR #208 question 31): how far the WAL may grow past its size at the hand-over
+# while a driver is attached but its step has not completed (stuck, or behind a reader that
+# has gone). Past it the tip path takes the backlog back: the automatic checkpoint goes on and
+# that flush folds it, so a driver that never completes still bounds the WAL at the hand-over
+# size plus this plus one flush. 256 MiB, from the Linux harness (``maintenance_probe.py``,
+# 1 M-UTxO store, 2.6 M / 5.2 M accounts): a mainnet-like tip flush appends 22 MiB, and a
+# working driver's step lets 2-3 of them land while it copies (0.5-1.1 s with a tip flush every
+# 0.1 s), so a working driver never gets near it (about 4x margin over 66 MiB); it is 4x
+# ``JOURNAL_SIZE_LIMIT``, and the extra cached WAL it allows is under a quarter of the
+# smallest backlog measured (453 MiB of WAL, 1.1 GB of ``memory.current`` at 2.6 M accounts).
+MAINTENANCE_WAL_GROWTH = 256 << 20
 _MAINTENANCE_RETRY_S = 0.01  # ``run_maintenance``: the first retry after an incomplete step
 
 
@@ -365,6 +379,14 @@ class StateStore:
         self._maint_token = 0  # bumped when the file is replaced or the store closed
         self._maint_seq = 0  # bumped by every partial release (a step finishes only its own)
         self._maint_wake = threading.Event()  # ``run_maintenance``: a step may now complete
+        # follow-up 4 (question 31): the ``run_maintenance`` loops running for this store, each
+        # registered in the loop's own ``try``/``finally``; with none, a tip flush folds the
+        # backlog as before follow-up 3. ``_maint_wal_base``: the WAL's size at the hand-over;
+        # ``_maint_overflow``: it grew ``MAINTENANCE_WAL_GROWTH`` past that, the tip path folds
+        self._maint_drivers = 0
+        self._maint_wal_base = 0
+        self._maint_overflow = False
+        self._wal_path = Path(f"{self._path}-wal")
         self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
             weakref.WeakValueDictionary()
         )
@@ -382,7 +404,8 @@ class StateStore:
             # frame (measured: the reopened index's backfill count is 0), so otherwise the first
             # commit to reach the automatic checkpoint (the first tip flush, when the open
             # writes nothing) copied the backlog. No reader exists yet; one in another process
-            # makes it partial, and the maintenance step folds the rest.
+            # makes it partial, and the maintenance step (or, with no driver attached, the next
+            # tip flush) folds the rest.
             if not self._checkpoint_nowait():
                 self._begin_maintenance()
             _init_schema(self._db, self._path)
@@ -942,11 +965,46 @@ class StateStore:
             for lin, n, name, owner, _changed, keys in done:
                 if lin is not None and n is not None:
                     lin.advance_anchor(n, keys, self.stamp(name, owner))
-            # The boundary's WAL backlog is never checkpointed here (``maintain`` does it, and
-            # SQLite's automatic checkpoint is off while it is pending): only a partial
-            # ``checkpoint()`` with no backlog behind it is redone on the tip path.
-            if self._checkpoint_retry and not self._maint_pending:
+            # The boundary's WAL backlog is folded here only when no maintenance driver will
+            # (none attached, or the WAL grew past ``MAINTENANCE_WAL_GROWTH``: ``_tip_fold``);
+            # a partial ``checkpoint()`` with no backlog behind it is redone on the tip path.
+            drop = False
+            if self._maint_pending:
+                drop = self._tip_fold()
+            elif self._checkpoint_retry:
                 self._checkpoint_retry = not self._checkpoint_nowait()
+        if drop:
+            _drop_cached(self._path)  # the boundary's page drop, once, outside the lock
+
+    def _tip_fold(self) -> bool:
+        """A tip flush with a backlog pending (under ``_lock``, after the commit): fold it here
+        unless a driver will. Returns whether the boundary's page drop is now due.
+
+        Follow-up 4 (PR #208 question 31). With a ``run_maintenance`` loop attached the step
+        folds the backlog off the tip path and this only checks the bound: past
+        ``MAINTENANCE_WAL_GROWTH`` of WAL growth since the hand-over the tip path takes the
+        backlog back (the automatic checkpoint on, then the fold below). With no driver it is
+        follow-up 2's redone release: a no-wait ``TRUNCATE`` after every flush until one
+        completes, then the boundary's page drop. Inside a bulk section the section's end
+        releases instead, as before.
+        """
+        if self._maint_drivers and not self._maint_overflow:
+            if self._wal_bytes() - self._maint_wal_base <= MAINTENANCE_WAL_GROWTH:
+                return False  # the driver's step folds it
+            self._maint_overflow = True
+            self._sync_autocheckpoint()
+        if self._defer_release or not self._checkpoint_nowait():
+            return False  # a bulk section, or a reader still pins the WAL: the next flush
+        self._checkpoint_retry = False
+        drop = self._drop_bulk_pages
+        self._end_maintenance()
+        return drop
+
+    def _wal_bytes(self) -> int:
+        try:
+            return self._wal_path.stat().st_size
+        except FileNotFoundError:
+            return 0
 
     def _flush_map(self, m: SqliteStateMap[Any, Any], done: list[_Done]) -> None:
         if not isinstance(m, SqliteStateMap) or m.node.lineage.store is not self:
@@ -1182,9 +1240,12 @@ class StateStore:
         checkpoint stops at the oldest reader's end mark, https://www.sqlite.org/wal.html,
         "Concurrency"), and the rest of the release (the checkpoint, the truncation and
         the page drop after them) is handed to ``maintain``, which runs off the tip path
-        (``_begin_maintenance``). Before follow-up 3 the next tip flush redid it, and
-        SQLite's automatic checkpoint inside that flush's ``COMMIT`` copied the backlog
-        too: 3.9-5.7 s at 5.2 M accounts (PR #208 question 17).
+        (``_begin_maintenance``) when a ``run_maintenance`` loop is attached. Before
+        follow-up 3 the next tip flush redid it, and SQLite's automatic checkpoint inside
+        that flush's ``COMMIT`` copied the backlog too: 3.9-5.7 s at 5.2 M accounts (PR
+        #208 question 17). With no loop attached that is still what happens
+        (``_tip_fold``, follow-up 4): the WAL is then bounded by the next flush that finds
+        no reader instead of growing until the next boundary.
         """
         if self._defer_release:
             self._release_pending = True
@@ -1328,31 +1389,63 @@ class StateStore:
 
     @property
     def maintenance_pending(self) -> bool:
-        """A boundary release was partial: its backlog waits for ``maintain``."""
+        """A boundary release was partial: its backlog waits for ``maintain``.
+
+        With no driver attached, the next tip flush that finds no reader folds it instead.
+        """
         return self._maint_pending
 
     def _begin_maintenance(self) -> None:
         """Hand the WAL backlog to ``maintain`` (under ``_lock``, on the writer).
 
-        SQLite's automatic checkpoint is turned off on the writer while it is pending: it
-        runs PASSIVE inside every ``COMMIT`` that finds the WAL at 1,000 pages or more
-        (wal.html, "Automatic Checkpoint"), and the WAL keeps its frame count until it is
-        reset, so the first tip ``COMMIT`` after the reader ends would copy the whole
-        backlog (measured: a 153 MiB backlog went into the file inside one small commit).
-        The tip's commits only append to the WAL meanwhile, which they do anyway: a WAL
-        is not rewound before every frame in it is checkpointed (wal.html, "Concurrency").
+        While a driver is attached (``run_maintenance``), SQLite's automatic checkpoint is
+        turned off on the writer while the backlog is pending: it runs PASSIVE inside every
+        ``COMMIT`` that finds the WAL at 1,000 pages or more (wal.html, "Automatic
+        Checkpoint"), and the WAL keeps its frame count until it is reset, so the first tip
+        ``COMMIT`` after the reader ends would copy the whole backlog (measured: a 153 MiB
+        backlog went into the file inside one small commit). The tip's commits only append
+        to the WAL meanwhile, which they do anyway: a WAL is not rewound before every frame
+        in it is checkpointed (wal.html, "Concurrency"). With no driver it stays on and the
+        next tip flush folds the backlog (``_tip_fold``, follow-up 4).
         """
-        if not self._maint_pending:
-            self._db.execute("PRAGMA wal_autocheckpoint=0")
-            self._maint_pending = True
+        self._maint_pending = True
+        self._maint_overflow = False
+        self._maint_wal_base = self._wal_bytes()
         self._maint_seq += 1
+        self._sync_autocheckpoint()
         self._maint_wake.set()
 
     def _end_maintenance(self) -> None:
         """The backlog is in the file: SQLite's automatic checkpoint back on (under ``_lock``)."""
         if self._maint_pending:
-            self._db.execute(f"PRAGMA wal_autocheckpoint={_AUTOCHECKPOINT_PAGES}")
             self._maint_pending = False
+            self._maint_overflow = False
+            self._sync_autocheckpoint()
+
+    def _sync_autocheckpoint(self) -> None:
+        """Set the writer's automatic checkpoint for the current state (under ``_lock``).
+
+        Off only while a backlog is pending, a driver is attached and the WAL has not grown
+        past ``MAINTENANCE_WAL_GROWTH``; on (SQLite's default) otherwise. Run on every
+        change of those, never per flush. Not on a closed store, nor during a fresh load
+        (``self._db`` is then the staging file's; the swap sets the live writer's).
+        """
+        if self._closed or self._staging:
+            return
+        off = self._maint_pending and self._maint_drivers > 0 and not self._maint_overflow
+        self._db.execute(f"PRAGMA wal_autocheckpoint={0 if off else _AUTOCHECKPOINT_PAGES}")
+
+    def _attach_maintenance_driver(self) -> None:
+        """A ``run_maintenance`` loop starts: the step, not the tip path, folds a backlog."""
+        with self._lock:
+            self._maint_drivers += 1
+            self._sync_autocheckpoint()
+
+    def _detach_maintenance_driver(self) -> None:
+        """A ``run_maintenance`` loop ends (stop, close or an error): the tip path folds again."""
+        with self._lock:
+            self._maint_drivers -= 1
+            self._sync_autocheckpoint()
 
     def _stop_maintenance(self) -> bool:
         """Before the file is replaced or closed (under ``_lock``): end the step for good.
@@ -1415,7 +1508,9 @@ class StateStore:
         (``launchBgTasks``, ``ChainDB/Impl/Background.hs``), so an error in the step takes
         the node down instead of dying silently. A caller may also call ``maintain``
         directly off the tip path (idle time, shutdown). Not under the store lock: the
-        step takes ``_lock`` itself, only between its checkpoints.
+        step takes ``_lock`` itself, only between its checkpoints. Follow-up 4: only a
+        running ``run_maintenance`` turns the tip path's fold off (``_tip_fold``); a
+        direct ``maintain`` call is a step, not a driver.
 
         Lock order: ``_lock`` -> ``_maint_lock`` (``_stop_maintenance``); this method takes
         ``_lock`` alone (to read and to finish) and ``_maint_lock`` alone (around the two
@@ -1463,15 +1558,23 @@ class StateStore:
         up (a linked thread then takes the node down).
         """
         wait, retry = poll, _MAINTENANCE_RETRY_S
-        while True:
-            self._maint_wake.wait(wait)
-            self._maint_wake.clear()
-            if self._closed or (stop is not None and stop.is_set()):
-                return
-            if self.maintain():
-                wait, retry = poll, _MAINTENANCE_RETRY_S
-            else:
-                wait, retry = retry, min(retry * 2, poll)
+        # Follow-up 4 (question 31): the loop is registered as the store's driver for exactly
+        # as long as it runs. While it is, a pending backlog leaves the automatic checkpoint
+        # off and the tip path to this loop; once it returns or raises, the next tip flush
+        # folds the backlog again, so a driver that exits never leaves the WAL unbounded.
+        self._attach_maintenance_driver()
+        try:
+            while True:
+                self._maint_wake.wait(wait)
+                self._maint_wake.clear()
+                if self._closed or (stop is not None and stop.is_set()):
+                    return
+                if self.maintain():
+                    wait, retry = poll, _MAINTENANCE_RETRY_S
+                else:
+                    wait, retry = retry, min(retry * 2, poll)
+        finally:
+            self._detach_maintenance_driver()
 
     def disk_bytes(self) -> int:
         """Database plus WAL and shared-memory files, in bytes."""
