@@ -370,13 +370,19 @@ def _pool_types(store: StateStore, table: str) -> dict[str, int]:
 
 
 @_needs_devnet
-def test_snapshot_tables_store_registered_pools_as_small_ids(tmp_path: Path) -> None:
-    """The mark's ``active`` and the pulser's ``accounts`` hold a pool id, not 28 bytes.
+def test_snapshot_tables_store_registered_pools_as_small_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ``active`` stake table holds a pool id; the pulser's ``accounts`` keeps the hash.
 
     Registered pools (and the pools the version's diffs name) get an id in the store-wide
     ``pool_ids`` dictionary; an anchor row naming a pool the dictionary lacks keeps the
     hash (here: delegations to unregistered pools flushed before the boundary). The
     snapshot's CBOR and ``PoolDistr`` stay the in-memory reference's.
+
+    Elder's decision of 2026-12-23 (questions 21/25): ids only in ``active``. The DRep
+    pulser's accounts copy stores the 28-byte pool key hash (the fastest copy measured,
+    no ``pool_ids`` join), assigns no ids and never reads the dictionary back.
     """
     rng = random.Random(21)
     raw = _devnet_state()
@@ -411,10 +417,32 @@ def test_snapshot_tables_store_registered_pools_as_small_ids(tmp_path: Path) -> 
         assert not blobs & set(named.values())
         assert all(len(p) == 28 for p in blobs)
         acc, ist, _ps, vs = _parts(w.sys[-1])
+        assert acc.ca_states.node.lineage.cumulative(acc.ca_states.node)  # a diff to copy
+        calls: list[list[bytes]] = []
+        real_assign = StateStore.assign_pool_ids
+
+        def counted(self: StateStore, pools: Any) -> None:
+            calls.append(list(pools))
+            real_assign(self, calls[-1])
+
+        monkeypatch.setattr(StateStore, "assign_pool_ids", counted)
         pulser = freeze_drep_pulser_inputs(
             store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps
         )
-        assert _pool_types(store, pulser.group.tables["accounts"]).get("integer", 0) > 0
+        assert calls == []  # the pulser copy assigns no pool ids
+        table = pulser.group.tables["accounts"]
+        ptypes = _pool_types(store, table)
+        assert "integer" not in ptypes and ptypes.get("blob", 0) > 0, ptypes
+        lens = {n for (n,) in store._db.execute(f"SELECT DISTINCT length(pool) FROM {table}")}
+        assert lens <= {28, None}, lens
+        # the hashes include pools the dictionary holds (registered) and lacks (unregistered)
+        held = {p for (p,) in store._db.execute(f"SELECT pool FROM {table}")} - {None}
+        assert held & set(named.values()) and held - set(named.values())
+
+        def no_ids(*_a: Any, **_k: Any) -> Any:
+            raise AssertionError("the pulser copy read the pool-id dictionary")
+
+        monkeypatch.setattr(StateStore, "pool_name", no_ids)
         assert dict(pulser.dp_accounts) == _pulser_view(_parts(w.ref[-1])[0].ca_states)
     finally:
         store.close()
