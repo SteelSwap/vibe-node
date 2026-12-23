@@ -14,12 +14,6 @@
 #
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/test_conway_pparams.py::test_cost_models_json_named_parameter_form"
-finding = "PLU-9"
-owner_branch = "m7.5.8-ledger-language-costmodels"
-note = "CostModels FromJSON object (named-parameter) form needs the parameter-name tables; swap pparams._cost_models_from_json for 5.8's parser"
-
 # EVID-6 vectors (m7.0.10): 500 devnet transactions, every verdict agreed by a
 # live cardano-node 11.2.4 and the ledger oracle
 # (tests/conformance/vectors/ledger/apply_tx.jsonl). vibe's side is stubbed.

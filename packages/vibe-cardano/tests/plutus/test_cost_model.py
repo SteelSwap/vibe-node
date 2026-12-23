@@ -7,8 +7,9 @@ Tests cover:
     - Script integrity hash computation
 
 The version, builtin-availability and parameter-name tables moved to
-``vibe.cardano.plutus.ledger_api`` in module 5.3 and are tested against the
-vendored Haskell in ``tests/plutus/ledger_api/``. Module 5.8 deletes this file
+``uplc.ledger_api`` (modules 5.3 and 5.2b), reached through
+``vibe.cardano.core_types``, and are tested against the vendored Haskell in
+``tests/plutus/test_ledger_api_haskell_pin.py``. Module 5.8 deletes this file
 together with ``vibe.cardano.plutus.cost_model``.
 """
 

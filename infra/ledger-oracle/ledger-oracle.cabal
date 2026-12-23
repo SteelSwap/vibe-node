@@ -26,6 +26,7 @@ library
   import: warnings
   hs-source-dirs: src
   exposed-modules:
+    LedgerOracle.Coders
     LedgerOracle.Decode
     LedgerOracle.Encode
     LedgerOracle.Ledger

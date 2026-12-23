@@ -234,8 +234,8 @@ Status values:
 | Storage | [UTxO tables in the single sqlite store](gaps/storage.md#ledgerdb-utxo-tables-in-the-nodes-single-sqlite-store-with-diff-layers-and-pinned-generations-v2-handle-semantics-kept); [in-memory reference backend as a version tree](gaps/storage.md#ledgerdb-the-in-memory-reference-backend-shares-state-through-a-version-tree-not-a-persistent-datamap-per-handle); [snapshot publication instead of STM](gaps/storage.md#storage-chaindb-and-ledgerdb-publish-state-through-one-immutable-snapshot-swap-not-stm); [database tools not ported](gaps/storage.md#storage-haskells-database-tools-are-not-ported); [snapshot encoding v2 refused](gaps/storage.md#storage-ledger-snapshot-encoding-v2-cardano-node-113-is-refused); [API shape of the storage contracts](gaps/storage.md#storage-api-shape-of-the-python-storage-contracts); [clean marker written after the ChainDB closes](gaps/storage.md#storage-the-clean-shutdown-marker-is-written-after-the-chaindb-closes) |
 | Serialization | [CBOR from Python libraries, not cborg](gaps/serialization.md#serialization-cbor-comes-from-python-libraries-elders-cbor2-fork-plus-a-ledger-binary-layer-not-cborg); [iterative where Haskell recurses](gaps/serialization.md#serialization-iterative-decoders-and-evaluators-where-haskell-recurses); [message framing scanner](gaps/serialization.md#serialization-network-messages-are-framed-by-a-separate-item-boundary-scanner); [`MemoBytes` without a stored hash](gaps/serialization.md#serialization-memobytes-stores-no-hash-and-safehash-has-no-phantom-index); [eager `with_slice`](gaps/serialization.md#serialization-annotator-decoding-is-replaced-by-an-eager-with_slice-over-a-fully-buffered-input); [`Term`-keyed map order](gaps/serialization.md#serialization-maps-keyed-by-a-cbor-term-keep-wire-order-not-ord-term-order) |
 | Ledger | [ledger state containers](gaps/ledger.md#ledger-ledger-state-maps-are-python-containers-and-disk-backed-maps-not-persistent-datamaps-with-structural-sharing); [STS framework](gaps/ledger.md#ledger-the-sts-framework-is-python-callables-over-a-rule-handle-not-a-free-monad); [integer and rational arithmetic](gaps/ledger.md#ledger-fixed-width-integers-rational-and-fixedpoint-are-python-int-and-fraction); [eager evaluation](gaps/ledger.md#ledger-eager-evaluation-where-haskell-relies-on-lazy-fields) |
-| Consensus | [Praos mode only](gaps/consensus.md#consensus-praos-mode-only-no-genesis-mode-gsm-peras-behaviour-block-diffusion-pipelining-or-checkpoint-enforcement); [float slot arithmetic](gaps/consensus.md#consensus-slot-and-wall-clock-arithmetic-uses-floats-instead-of-fixed-point-time) |
-| Plutus | [Python evaluator](gaps/plutus.md#plutus-the-evaluator-is-python-elders-uplc-fork-not-compiled-code); [integer builtins and budgets](gaps/plutus.md#plutus-integer-builtins-and-budgets-use-cpython-int-with-emulated-truncation-and-saturation); [crypto builtin bindings](gaps/plutus.md#plutus-crypto-builtins-go-through-python-bindings-python-secp256k1-pyblst-not-cardano-crypto-class-ffi) |
+| Consensus | [Praos mode only](gaps/consensus.md#consensus-praos-mode-only-no-genesis-mode-gsm-peras-behaviour-block-diffusion-pipelining-or-checkpoint-enforcement); [float slot arithmetic](gaps/consensus.md#consensus-slot-and-wall-clock-arithmetic-uses-floats-instead-of-fixed-point-time); [Peras round queries not ported](gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries); [`PastHorizonException` and invariant messages print Python values](gaps/consensus.md#consensus-pasthorizonexception-and-invariantsummary-messages-print-python-values-not-haskell-show) |
+| Plutus | [Python evaluator](gaps/plutus.md#plutus-the-evaluator-is-python-elders-uplc-fork-not-compiled-code); [integer builtins and budgets](gaps/plutus.md#plutus-integer-builtins-and-budgets-use-cpython-int-with-emulated-truncation-and-saturation); [crypto builtin bindings](gaps/plutus.md#plutus-crypto-builtins-go-through-python-bindings-python-secp256k1-pyblst-not-cardano-crypto-class-ffi); [shared types through one facade](gaps/plutus.md#plutus-shared-types-reach-vibe-through-one-facade-module-not-through-each-defining-package) |
 | Mempool | [validation speed under the timeouts](gaps/mempool.md#mempool-python-validation-speed-under-haskells-wall-clock-mempool-timeouts); [`TxSeq` structure](gaps/mempool.md#mempool-txseq-is-an-ordered-structure-with-cumulative-measures-not-a-finger-tree) |
 | Networking | [static peers, no governors](gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only); [socket options](gaps/networking.md#networking-socket-setup-sets-only-tcp_nodelay); [runtime-checked typed protocols](gaps/networking.md#networking-typed-protocol-state-machines-are-enforced-at-runtime-not-by-the-type-checker); [`AnchoredFragment` tree](gaps/networking.md#networking-anchoredfragment-sits-on-an-avl-rope-with-chunked-leaves-not-a-strictfingertree); [N2N versions and protocols not offered](gaps/miniprotocols_n2n.md#miniprotocols-n2n-v16-txsubmission-inbound-v2-peras-object-diffusion-and-leios-are-not-offered) |
 | Block production and kernel | [linked asyncio tasks](gaps/block_production.md#kernel-asyncio-tasks-are-linked-like-forklinkedthread-threads); [1 s cancel limit](gaps/block_production.md#kernel-cancelling-a-thread-waits-at-most-1-s); [re-raise on close](gaps/block_production.md#kernel-a-swallowed-linked-failure-is-raised-again-when-the-registry-closes); [1 s orderly stop before cancel](gaps/block_production.md#kernel-node-threads-get-1-s-to-stop-on-the-shutdown-event-before-the-registry-cancels-them); [`SystemExit`-based cancellation, no masking](gaps/block_production.md#kernel-cancellation-exceptions-derive-from-systemexit-and-nothing-is-masked); [KES key memory, no kes-agent](gaps/block_production.md#forging-kes-secret-keys-live-in-ordinary-python-memory-with-no-kes-agent) |
@@ -465,7 +465,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** reads both dialects. A file with a top-level `Configuration` key is an envelope: cardano-config merges it over the relay or block-producer defaults, reads every genesis file and checks its hash while parsing, runs `defaultConfigChecks`, and the adapter turns the result into a `PartialNodeConfiguration` that goes through `makeNodeConfiguration`. Any other file is read by `POM`. Its own test `cardano-config-compare` checks that the 11.2.4 legacy and envelope mainnet files give the same `NodeConfiguration` except the LedgerDB snapshot policy and the Byron protocol-version fields.
 
-**Delta:** `vibe.cardano.node.cardano_config` ports the parts the node uses: classification, the format version (1 and 2; version 1 files are read as version 2 without cardano-config's migration step), role defaults, the deep merge, the hash-checked genesis reads, the CLI socket override, the refusal of node-only flags, the AcceptedConnections and genesis-hash checks of `defaultConfigChecks`, and the adapter. Not ported: the `HermodTracing` section (ignored), the configuration linter, and the version-1 migration. Our comparison test reproduces `cardano-config-compare` and finds the same three differing fields. Typed genesis decoding is left to the HFC module (3.7): today the genesis files are only hash-checked and read as JSON.
+**Delta:** `vibe.cardano.node.cardano_config` ports the parts the node uses: classification, the format version (1 and 2; version 1 files are read as version 2 without cardano-config's migration step), role defaults, the deep merge, the hash-checked genesis reads, the CLI socket override, the refusal of node-only flags, the AcceptedConnections and genesis-hash checks of `defaultConfigChecks`, and the adapter. Not ported: the `HermodTracing` section (ignored), the configuration linter, and the version-1 migration. Our comparison test reproduces `cardano-config-compare` and finds the same three differing fields. The genesis files are decoded by the typed decoders of M7.3.7 and the genesis errors print as cardano-config prints them (goldens in `tests/conformance/vectors/node/genesis/errors.json`); the order hash-then-decode inside cardano-config is assumed from `readGenesisAny`, and a Dijkstra genesis error is reported under the `Protocol` section, both unverified because no recorded case exercises them.
 
 **Implications:** the official 11.2.4 preview, preprod and mainnet files resolve to the same `NodeConfiguration` as in Haskell. A version-1 envelope that needs migration, or a field only the linter rejects, could still be read differently. `cardano-config` should be vendored at the commit cardano-node 11.2.4 pins (2.2.3.0) so the port can be checked line by line.
 
@@ -490,6 +490,132 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 **Status:** kept, documented here.
 
 **Discovered during:** M7.2.9
+
+### Genesis files — JSON syntax error messages
+
+**Spec reference:** none. Haskell: aeson `eitherDecodeStrict'` (attoparsec parser) in `readGenesisAny`, cardano-node `Cardano/Node/Protocol/Shelley.hs:118-138`.
+
+**Era:** Shelley, Alonzo, Conway (genesis files)
+
+**Spec says:** nothing.
+
+**Haskell does:** a file that is not JSON is a `GenesisDecodeError` with attoparsec's text, e.g. `Unexpected end-of-input, expecting JSON value`.
+
+**Delta:** vibe-node refuses the same files with the same error constructor, but the text is Python's `json` message (`Expecting value: line 47 column 19 (char 1318)`). Every message of a *well-formed* file that does not decode (missing key, wrong type, out-of-range value, bad hash, bad date, cost-model size) is aeson's exact text and path, and a repeated key keeps its first value as in aeson: 256 of the 270 recorded cases match line for line (the other 14 are the strict xfails named in this and the next three entries).
+
+**Implications:** start-up only; the node refuses exactly the files Haskell refuses. Registered as strict xfails (`tests/conformance/divergences/consensus.toml`, `*_bad_json`).
+
+**Status:** kept; owner m7.4.18 (genesis initial state).
+
+**Discovered during:** M7.3.7
+
+### Byron genesis — canonical-JSON parse error messages
+
+**Spec reference:** none. Haskell: canonical-json `parseCanonicalJSON` (Parsec) in cardano-ledger `Cardano/Chain/Genesis/Data.hs:164-181`.
+
+**Era:** Byron (genesis file)
+
+**Spec says:** nothing.
+
+**Haskell does:** reports `GenesisDataParseError "(line L, column C):\nunexpected …\nexpecting …"`, Parsec's merged expectations.
+
+**Delta:** vibe's canonical-JSON parser accepts and rejects the same bytes (it is a port of the grammar) but reports `byte N: unexpected …; expecting …`. Schema errors (`GenesisDataSchemaError (SchemaError {seExpected = …, seActual = …})`) match exactly.
+
+**Implications:** start-up only. Strict xfails `*/byron_bad_json`.
+
+**Status:** kept; owner m7.4.18.
+
+**Discovered during:** M7.3.7
+
+### Byron genesis — only the fields the node uses are schema-checked
+
+**Spec reference:** none. Haskell: `FromJSON m GenesisData` (cardano-ledger `Cardano/Chain/Genesis/Data.hs:85-102`) and `FromJSON m ProtocolParameters` (`Cardano/Chain/Update/ProtocolParameters.hs:144-160`).
+
+**Era:** Byron
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes the whole document: stakeholders, heavy delegation certificates, non-AVVM balances, the 14 protocol parameters and the AVVM distribution.
+
+**Delta:** `vibe.cardano.node.protocol.byron.byron_genesis_data` checks every field is present in Haskell's order and types `startTime`, `protocolConsts.k`, `protocolConsts.protocolMagic` and `blockVersionData.slotDuration` (the values the node uses); the contents of the maps and the other protocol parameters are not type-checked. `slotDuration` is read as Haskell reads it, with GHC's `Read Natural` (cardano-prelude `parseJSString (readEither . Text.unpack)`, ported from base 4.18.3.0 in `vibe.cardano.node.protocol._ghc_read`: spaces, parentheses, `0x`/`0o` literals, `-0`; the same `seActual` text on failure; goldens `*/byron_sd_*` and `read_natural.json`). Byron `k = 0` is refused after every file is read (Haskell's `fromByronBlockCount` calls `error` lazily when the consensus config is first forced, after the database opens; the message is the same, GHC's `CallStack` lines are not printed).
+
+**Implications:** a Byron genesis with a well-formed shape but a malformed delegation certificate or balance is accepted by vibe and refused by Haskell (`GenesisDataSchemaError (SchemaError {seExpected = "RedeemVerificationKey" | "Address" | "AbstractHash Blake2b_224 VerificationKey", …})`). No official network has one; vibe does not validate Byron blocks. Strict xfails `*/byron_avvm_bad`, `*/byron_nonavvm_bad`, `*/byron_heavy_bad` (owner m7.4.27, the Byron ledger).
+
+**Status:** kept (Byron is deferred).
+
+**Discovered during:** M7.3.7
+
+### Genesis files — `initialFunds` addresses are not decoded
+
+**Spec reference:** none. Haskell: `FromJSONKey Addr` (cardano-ledger-core `Cardano/Ledger/Address.hs`, `decodeAddr`).
+
+**Era:** Shelley (genesis file)
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes each `initialFunds` key as an address and refuses a malformed one (`Decoding Hash: Not enough bytes supplied: 0. Expected: 28`). A negative `initialFunds` coin decodes, and the node dies when it builds the initial ledger state (`mkBasicTxOut`, Shelley `Transition.hs:654`): `Illegal value in TxOut: MaryValue (Coin (-1)) …` from the Alonzo `TxOut` (a Conway devnet) or `Illegal Value in TxOut: …` from the Babbage one (the legacy compare configuration), each with a `CallStack`.
+
+**Delta:** vibe checks the key is hex (with Haskell's message for bad hex) but cannot decode it: `decodeAddr` is still a stub of m7.1.4. The `staking` pool parameters and Conway's `delegs`/`initialDReps` values are likewise kept as JSON until m7.4.18 injects them (their keys are decoded).
+
+**Implications:** a testnet genesis with a malformed address or a negative coin starts on vibe and not on Haskell. Strict xfails `*/shelley_initialfunds_badaddr`, `*/shelley_initialfunds_neg_coin`.
+
+**Status:** open; owner m7.1.4 (addresses), then m7.4.18 (injection).
+
+**Discovered during:** M7.3.7
+
+### Genesis files — zero era parameters are refused at start-up, not lazily
+
+**Spec reference:** none. Haskell: the hard-fork combinator's time and slot arithmetic (ouroboros-consensus `Ouroboros/Consensus/HardFork/History/Qry.hs`, `EraParams`), forced lazily once the node is running, not while the configuration and genesis files are read.
+
+**Era:** Byron, Shelley (genesis files)
+
+**Spec says:** nothing; the slot length and epoch length are assumed positive.
+
+**Haskell does:** decodes a Byron `blockVersionData.slotDuration` of `"0"`, a Shelley `slotLength` that floors to 0 µs, and a Shelley `epochLength` of 0 without complaint, carries on starting, and dies when the values are first divided by: `cardano-node: Ratio has zero denominator` (the two slot lengths) or `cardano-node: divide by zero` (the epoch length), exit 1, in both configuration dialects.
+
+**Delta:** `vibe.cardano.node.__main__.runtime_config` refuses the same three values with the same text while it builds the runtime configuration, before the database opens rather than after. When more than one is zero, 11.2.4 dies on the epoch length first (measured: Byron `slotDuration` `"0"` with `epochLength` 0, and `epochLength` 0 with `slotLength` 1e-7, both print `divide by zero` in both dialects), so vibe checks the epoch length first, then the two slot lengths (which print the same text in either order).
+
+**Implications:** none for a valid configuration; a broken one stops on both nodes with the same message (goldens `*/byron_slot_duration_zero`, `*/byron_sd_neg_zero`, `*/shelley_slot_len_ns`, `*/shelley_epoch_length_zero`, `*/zero_byron_sd_and_epoch_len`, `*/zero_epoch_len_and_slot_ns`, `*/zero_byron_sd_and_slot_ns`).
+
+**Status:** kept.
+
+**Discovered during:** M7.3.7 (review round 1)
+
+### Genesis files — `systemStart` below a microsecond, Dijkstra genesis not decoded
+
+**Spec reference:** none. Haskell: aeson `FromJSON UTCTime` (picosecond `UTCTime`); `DijkstraGenesis` `FromJSON` (cardano-ledger `eras/dijkstra`).
+
+**Era:** Shelley; Dijkstra
+
+**Spec says:** nothing.
+
+**Haskell does:** keeps a `systemStart` fraction to the picosecond; decodes a configured Dijkstra genesis.
+
+**Delta:** vibe parses the same date grammar with the same messages (22 recorded date cases match) but keeps the fraction to the microsecond (Python `datetime`), and years outside 1..9999 are refused. A configured Dijkstra genesis is read and hash-checked but decoded only as a JSON object: vibe never enters Dijkstra.
+
+**Implications:** none on any published network (whole-second start times, no Dijkstra genesis outside experimental devnets).
+
+**Status:** kept.
+
+**Discovered during:** M7.3.7
+
+### Node configuration — start-up error output
+
+**Spec reference:** none. Haskell: cardano-node `Cardano/Node/Run.hs` (`runNode`), `Cardano/Node/Protocol/Cardano.hs:276-317` (`prettyError`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** for a genesis error in the legacy dialect prints cardano-config's own attempt (`cardano-config: failed to parse the node configuration (ignored): …`), then the error's `Show`, then `cardano-node: <prettyError>`; an `error` call adds GHC's `CallStack`.
+
+**Delta:** vibe prints the `Show` line and the `prettyError` line with `vibe-node:` as the program name; the ignored cardano-config line and the `CallStack` are not printed.
+
+**Implications:** cosmetic.
+
+**Status:** kept.
+
+**Discovered during:** M7.3.7
 
 ### Node configuration — the node-to-node listener binds one address family
 

@@ -460,10 +460,47 @@ def code(
         "-n",
         help="Max tags per repo (for testing).",
     ),
+    ref: list[str] = typer.Option(
+        None,
+        "--ref",
+        help="Index exactly this tag or commit (repeatable; needs --repo).",
+    ),
+    pinned: bool = typer.Option(
+        False,
+        "--pinned",
+        help="Index exactly the refs vendor/pins.toml pins (the node target).",
+    ),
 ) -> None:
-    """Index Haskell source code from vendor submodules by release tag."""
+    """Index Haskell source code from vendor submodules by release tag.
+
+    By default each repo is indexed at its most recent release tags. --pinned
+    indexes the node target's pinned refs only; --ref indexes named refs of one
+    repo.
+    """
     import asyncio
     import logging
+    from pathlib import Path
+
+    from vibe.tools.ingest.code import pinned_refs
+    from vibe.tools.ingest.config import CODE_REPOS
+
+    if repo is not None and repo not in CODE_REPOS:
+        raise typer.BadParameter(
+            f"unknown repo {repo!r}; known: {', '.join(CODE_REPOS)}", param_hint="--repo"
+        )
+    if ref and pinned:
+        raise typer.BadParameter("use --ref or --pinned, not both", param_hint="--ref")
+    if ref and repo is None:
+        raise typer.BadParameter("--ref needs --repo", param_hint="--ref")
+
+    refs: dict[str, list[str]] | None = None
+    if pinned:
+        pins = Path(__file__).resolve().parents[2] / "vendor" / "pins.toml"
+        refs = pinned_refs(pins, CODE_REPOS)
+        if repo is not None:
+            refs = {repo: refs.get(repo, [])}
+    elif ref:
+        refs = {repo: list(ref)}
 
     from rich.progress import (
         BarColumn,
@@ -484,11 +521,13 @@ def code(
         from vibe.tools.db.session import get_session
         from vibe.tools.embed.client import EmbeddingClient
         from vibe.tools.ingest.code import CodeIngestor
-        from vibe.tools.ingest.config import CODE_REPOS
 
-        repos = {repo: CODE_REPOS[repo]} if repo and repo in CODE_REPOS else CODE_REPOS
+        repos = {repo: CODE_REPOS[repo]} if repo else CODE_REPOS
         suffix = f" (limit {limit} tags per repo)" if limit else ""
         typer.echo(f"Indexing code from {len(repos)} repo(s){suffix}...")
+        if refs is not None:
+            for name, names in refs.items():
+                typer.echo(f"  {name}: {', '.join(names) or '(no pinned ref)'}")
 
         embed_client = EmbeddingClient()
         ingestor = CodeIngestor()
@@ -509,6 +548,7 @@ def code(
                         repos,
                         limit=limit,
                         progress=progress,
+                        refs=refs,
                     )
 
             typer.echo("")

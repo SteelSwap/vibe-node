@@ -168,7 +168,7 @@ vibe-node monorepo (uv workspace)
 | **Storage** | ChainDB (ImmutableDB + VolatileDB + LedgerDB), Arrow IPC snapshots |
 | **Mempool** | Transaction validation, capacity management, block selection |
 | **Block Forge** | VRF proof, KES-signed header, operational certificate |
-| **Node Main** | `run` with the `cardano-node run` flags and `config.json` (both 11.2.4 dialects), hash-checked genesis files, leader credentials from `--shelley-*`, graceful shutdown |
+| **Node Main** | `run` with the `cardano-node run` flags and `config.json` (both 11.2.4 dialects), typed, hash-checked genesis files refused with cardano-node 11.2.4's own errors (160 of 166 recorded cases identical), leader credentials from `--shelley-*`, graceful shutdown |
 
 ## Documentation
 

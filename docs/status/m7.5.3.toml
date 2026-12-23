@@ -1,14 +1,18 @@
 module = "m7.5.3"
 vnode = "VNODE-450"
-pr = 181
+pr = [181, 223]
 state = "verified"
 closes = ["PLU-5"]
-summary = "plutus-ledger-api 1.71 ProtocolVersions, Versions (availability of ledger languages, Plutus Core versions and builtin batches 1-7 by ledger language and protocol version; maxBoundsByPV) and V1-V4 ParamName tables in on-chain enum order with tagWithParamNames; every table re-read from the vendored Haskell, Spec/Versions.hs and Spec/CostModelParams.hs assertions ported. 5.7's deserialiseScript applies the gate."
+summary = "plutus-ledger-api 1.71 ProtocolVersions, Versions (availability of ledger languages, Plutus Core versions and builtin batches 1-7 by ledger language and protocol version; maxBoundsByPV) and V1-V4 ParamName tables in on-chain enum order with tagWithParamNames; every table re-read from the vendored Haskell, Spec/Versions.hs and Spec/CostModelParams.hs assertions ported. 5.7's deserialiseScript applies the gate. Since #223 the tables live in the uplc fork (uplc.ledger_api) and vibe imports them through vibe.cardano.core_types."
 
 [[evidence]]
 label = "availability tables vs vendored Versions.hs/ProtocolVersions.hs, Spec/Versions.hs assertions"
-url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger_api/test_versions.py"
+url = "https://github.com/theeldermillenial/uplc/blob/master/tests/test_ledger_api_versions.py"
 
 [[evidence]]
 label = "ParamName enums vs vendored V1-V4 ParamName.hs, costModelParamNames golden, Spec/CostModelParams.hs assertions"
-url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger_api/test_param_name.py"
+url = "https://github.com/theeldermillenial/uplc/blob/master/tests/test_ledger_api_param_name.py"
+
+[[evidence]]
+label = "vibe drift guard: the fork's plutus 1.71.0.0 snapshot equals vendor/plutus byte for byte; PV names, knownPVs, PlutusLedgerLanguage, ledgerLanguageIntroducedIn and V1-V4 ParamName re-parsed from vendor/plutus against the facade"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/test_ledger_api_haskell_pin.py"

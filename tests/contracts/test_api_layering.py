@@ -12,6 +12,10 @@ module-level marker naming the Haskell module it mirrors::
 
     __haskell_api__ = "Ouroboros.Consensus.Storage.ChainDB.API"
 
+The one exception is the core-types facade ``vibe.cardano.core_types``: it
+re-exports types owned by the forks vibe builds on and imports no vibe
+module, so contracts may import it (m7.5.2b).
+
 Rules checked here:
 
 * every module carrying ``__haskell_api__`` obeys the import rule, and so does
@@ -50,6 +54,11 @@ SRC_ROOTS = {
     "vibe.tools": ROOT / "packages/vibe-tools/src/vibe/tools",
 }
 MARKER = "__haskell_api__"
+
+#: The core-types facade (m7.5.2b): the one import path for types another
+#: toolbox owns (Plutus ``Data`` from the uplc fork, ...). It imports no vibe
+#: module (checked below), so contracts may import it without a cycle.
+CORE_TYPES = "vibe.cardano.core_types"
 
 
 @dataclass(frozen=True)
@@ -157,7 +166,6 @@ CONTRACTS: list[Planned] = [
     *_p("m7.4.2-conway-pparams", "ledger/core/plutus/ex_units.py"),
     *_p(
         "m7.5.0-contracts-oracle-sidecar",
-        "plutus/core/data.py",
         "ledger/core/plutus/language.py",
         "ledger/core/plutus/cost_models.py",
         "ledger/core/plutus/evaluate.py",
@@ -299,6 +307,8 @@ def _allowed(
     top = base.split(".")[0]
     if top in sys.stdlib_module_names or top == "__future__":
         return True
+    if base == CORE_TYPES:
+        return True
     if alias is not None:
         full = f"{base}.{alias}"
         if full in contracts:
@@ -365,6 +375,18 @@ def test_planned_contract_is_layered(planned: Planned):
         f"modules: {bad}. Slim those __init__ files to contract-only re-exports (or none) "
         f"in the contract PR ({planned.owner})."
     )
+
+
+def test_core_types_facade_imports_no_vibe_module():
+    """Contracts may import the core-types facade only because it cannot import them back."""
+    f = SRC_ROOTS["vibe.cardano"] / "core_types.py"
+    tree = ast.parse(f.read_text())
+    bad = [
+        f"line {ln}: {base}"
+        for ln, base, _ in _import_time_imports(tree, CORE_TYPES, False)
+        if base.split(".")[0] == "vibe"
+    ]
+    assert not bad, f"{CORE_TYPES} must not import vibe modules: {bad}"
 
 
 def test_marker_only_on_planned_contracts():
