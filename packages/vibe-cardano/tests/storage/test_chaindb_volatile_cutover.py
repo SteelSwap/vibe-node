@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
 from vibe.cardano.consensus.praos_state import PraosState
 from vibe.cardano.node.run import (
     STALE_PRAOS_CACHE_SUFFIX,
@@ -32,7 +33,7 @@ from vibe.cardano.node.run import (
     _restore_selected_chain,
 )
 from vibe.cardano.serialization import legacy_cbor
-from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+from vibe.cardano.serialization.block import decode_block_header_from_array
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chaindb import ChainDB, header_vrf_output
 from vibe.cardano.storage.immutable import ImmutableDB
@@ -73,7 +74,7 @@ def stored_vrf_output(raw: bytes) -> bytes:
     Babbage-Conway ``vrf_result[0]``).
     """
     era_tag, block = legacy_cbor.loads(raw)
-    return decode_block_header_from_array(block, Era(era_tag)).vrf_output
+    return decode_block_header_from_array(block, era_of_block_tag(era_tag)[0]).vrf_output
 
 
 def _chain_db(vol, tmp_path: Path, k: int = 2160) -> ChainDB:

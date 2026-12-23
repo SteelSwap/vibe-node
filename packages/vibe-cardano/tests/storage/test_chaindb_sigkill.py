@@ -42,11 +42,12 @@ from pathlib import Path
 
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
 from vibe.cardano.consensus.praos_state import PraosState, genesis_praos_state
 from vibe.cardano.network.block import BlockHash
 from vibe.cardano.node.run import STALE_PRAOS_CACHE_SUFFIX
 from vibe.cardano.serialization import legacy_cbor
-from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+from vibe.cardano.serialization.block import decode_block_header_from_array
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.immutable_db.api import BlockComponent
@@ -94,7 +95,7 @@ def nonce_state(blocks: list[bytes]) -> PraosState:
         hdr = decode_cardano_disk_block(raw).get_header()
         prev = hdr.prev_hash.hash if isinstance(hdr.prev_hash, BlockHash) else b"\x00" * 32
         era_tag, block = legacy_cbor.loads(raw)
-        vrf = decode_block_header_from_array(block, Era(era_tag)).vrf_output
+        vrf = decode_block_header_from_array(block, era_of_block_tag(era_tag)[0]).vrf_output
         seq = seq.extend(slot=hdr.slot, block_hash=hdr.hash, prev_hash=prev, vrf_output=vrf)
     return seq.tip_state()
 

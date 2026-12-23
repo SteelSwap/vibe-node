@@ -95,9 +95,10 @@ def main() -> None:
     # The node logs at INFO (node/__main__.py); the trace is an INFO line.
     logging.getLogger("vibe.cardano.storage.chaindb.trace").setLevel(logging.INFO)
 
+    from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
     from vibe.cardano.network.block import BlockHash
     from vibe.cardano.serialization import legacy_cbor
-    from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+    from vibe.cardano.serialization.block import decode_block_header_from_array
     from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 
     chain = read_chain(chain_file)
@@ -117,7 +118,7 @@ def main() -> None:
         hdr = decode_cardano_disk_block(raw).get_header()
         prev = hdr.prev_hash.hash if isinstance(hdr.prev_hash, BlockHash) else b"\x00" * 32
         era_tag, block = legacy_cbor.loads(raw)
-        vrf = decode_block_header_from_array(block, Era(era_tag)).vrf_output
+        vrf = decode_block_header_from_array(block, era_of_block_tag(era_tag)[0]).vrf_output
         chain_db.add_block(hdr.slot, hdr.hash, prev, hdr.block_no, raw, vrf_output=vrf)
         say(hdr.hash.hex())
     chain_db.stop_chain_sel_runner()

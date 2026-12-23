@@ -333,6 +333,13 @@ async def _reconcile_praos_cache(
     ``replayStartingWith``), and ``initialChainSelection`` applies the
     VolatileDB blocks on top. The cache and this check go with the LedgerDB
     V2 port (M7.6.x).
+
+    The cache is the legacy ``consensus.praos_state.PraosState``, the same
+    state the live ChainDB path applies blocks to (``LedgerSeq.extend``), so a
+    catch-up here computes what an uninterrupted run would have. It stays the
+    legacy PraosState until the S3a post-C2 wiring module moves the ChainDB to
+    ``consensus.protocol.praos.PraosState`` (see M7.3.3 remaining); that
+    module moves the cache and this check together.
     """
     from vibe.cardano.consensus.praos_state import NEUTRAL, PraosState
     from vibe.cardano.network.block import BlockHash

@@ -56,8 +56,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    CardanoEra,
+    UnknownBlockTag,
+    UnsupportedEra,
+    era_of_block_tag,
+)
 from vibe.cardano.network.block import GENESIS_HASH, NO_MAX_SLOT_NO, BlockHash, ChainHash
-from vibe.cardano.serialization.block import Era, decode_block_header_raw
+from vibe.cardano.serialization.block import decode_block_header_raw
 
 from .cardano_disk import CardanoNestedCtxt, decode_cardano_disk_block
 from .immutable import ImmutableDB
@@ -117,10 +123,16 @@ def header_vrf_output(ctxt: object, raw_header: bytes) -> bytes | None:
     headers it gets from the VolatileDB rather than from ``BlockInfo``.
     M7.3.5's ``PraosTiebreakerView`` replaces this with the Haskell view.
     """
-    if not isinstance(ctxt, CardanoNestedCtxt) or ctxt.disk_tag < Era.SHELLEY:
+    if not isinstance(ctxt, CardanoNestedCtxt):
         return None
     try:
-        return decode_block_header_raw(raw_header, Era(ctxt.disk_tag)).vrf_output
+        era, _is_ebb = era_of_block_tag(ctxt.disk_tag)
+    except UnknownBlockTag, UnsupportedEra:
+        return None
+    if era is CardanoEra.BYRON:
+        return None
+    try:
+        return decode_block_header_raw(raw_header, era).vrf_output
     except ValueError, NotImplementedError:
         return None
 
