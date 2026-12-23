@@ -609,7 +609,8 @@ batches of 100 until every mutation has 1,000 samples that `validate` calls
 - `--run` writes `tests/conformance/vectors/consensus/gen-header/`. It works
   only with a pinned image.
 - `--check` re-runs `validate` on every frozen sample. The generator is not
-  seedable, so the bytes cannot be regenerated, but the verdicts can.
+  seedable, so the bytes cannot be regenerated, but the verdicts can. It also
+  holds every row to what `--run` writes, `expected_error` included.
 - `--preview DIR` is for a dev build: it writes to a scratch directory
   outside `tests/`.
 

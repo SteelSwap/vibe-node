@@ -5,7 +5,7 @@
 ``infra/ledger-oracle/Dockerfile`` (stages ``gen-header-deps`` and
 ``gen-header-build``) against the cardano-node 11.2.4 build plan and copied
 into the runtime image next to ``ledger-oracle``. It has two commands
-(``ouroboros-consensus-cardano/app/GenHeader/Parsers.hs:45-83``; paths under
+(``ouroboros-consensus-cardano/app/GenHeader/Parsers.hs:38-74``; paths under
 ``vendor/ouroboros-consensus`` at 88ae3dbc):
 
 * ``generate --count N``: ``generateSamples n = generate (resize n
@@ -247,7 +247,7 @@ class GeneratorContext:
             "vrfVKeyHash": self.vrf_vkey_hash.hex(),
             "nonce": self.nonce.hex(),
             "ocertCounters": {k.hex(): v for k, v in self.ocert_counters},
-            "activeSlotCoeff": JsonNumber(_fraction_to_decimal(self.active_slot_coeff)),
+            "activeSlotCoeff": JsonNumber(_aeson_scientific(self.active_slot_coeff)),
         }
         return dict(sorted(obj.items()))
 
@@ -290,7 +290,22 @@ class ValidationResult:
 # --------------------------------------------------------------------------
 
 
-def _fraction_to_decimal(value: Fraction) -> str:
+def _aeson_scientific(value: Fraction) -> str:
+    """The text aeson writes for ``toJSON`` of a positive terminating decimal.
+
+    ``toJSON (BoundedRatio b Word64)`` is the ``Scientific`` of
+    ``fromRationalRepetendLimited`` (cardano-ledger-core BaseTypes.hs:430-436).
+    aeson writes a ``Scientific`` with a non-negative base-10 exponent as an
+    integer, and any other with ``formatScientific Generic Nothing``
+    (Data.Scientific): with ``toDecimalDigits`` giving digits ``d1 d2 ...``
+    and exponent ``e`` (value = 0.d1d2... * 10^e), exponent form
+    ``d1.d2...e(e-1)`` (``d1.0e(e-1)`` for one digit) when ``e < 0`` or
+    ``e > 7``, else fixed form. So 0.66 is ``0.66`` but 3/100 is ``3.0e-2``
+    (``fixtures/gen-header/active-slot-coeff.txt``: the dev build's text for
+    every value ``genActiveSlotCoeff`` draws).
+    """
+    if value <= 0:
+        raise GenHeaderError(f"activeSlotCoeff {value} is not positive")
     den = value.denominator
     twos = fives = 0
     while den % 2 == 0:
@@ -304,9 +319,13 @@ def _fraction_to_decimal(value: Fraction) -> str:
     places = max(twos, fives)
     if places == 0:
         return str(value.numerator)
-    scaled = value.numerator * 10**places // value.denominator
-    whole, frac = divmod(scaled, 10**places)
-    return f"{whole}.{frac:0{places}d}"
+    digits = str(value.numerator * 10**places // value.denominator).rstrip("0")
+    e = len(digits) - places
+    if e < 0 or e > 7:
+        return f"{digits[0]}.{digits[1:] or '0'}e{e - 1}"
+    if e == 0:
+        return f"0.{digits}"
+    return f"{digits[:e]}.{digits[e:]}"
 
 
 class JsonNumber:
@@ -531,7 +550,9 @@ def decode_haskell_string(literal: str) -> str:
     """Decode a Haskell string literal as ``show :: String -> String`` prints it.
 
     Handles every escape ``showLitString`` emits (GHC.Show) and the rest of
-    the Haskell 2010 escape grammar; anything else raises.
+    the Haskell 2010 escape grammar; anything else raises. ``showLitChar``
+    escapes every character outside ``' '`` .. ``'~'``, so a raw control or
+    non-ASCII character is not ``show`` output and raises too.
     """
     if len(literal) < 2 or literal[0] != '"' or literal[-1] != '"':
         raise GenHeaderError(f"not a Haskell string literal: {literal!r}")
@@ -542,6 +563,8 @@ def decode_haskell_string(literal: str) -> str:
         c = body[i]
         if c == '"':
             raise GenHeaderError(f"unescaped quote in Haskell string literal: {literal!r}")
+        if not " " <= c <= "~":
+            raise GenHeaderError(f"unescaped character {c!r} in Haskell string literal")
         if c != "\\":
             out.append(c)
             i += 1

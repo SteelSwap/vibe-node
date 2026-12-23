@@ -876,7 +876,7 @@ under `vendor/ouroboros-consensus` at `88ae3dbc`.
   `CounterOverIncrementedOCERT` and `MutateCounterUnder`
   `CounterTooSmallOCERT`.
 - **What Haskell does not expose.** gen-header has no seed option and no
-  mutation option (`GenHeader/Parsers.hs:73-83`: only `--count`). QuickCheck's
+  mutation option (`GenHeader/Parsers.hs:59-74`: only `--count`). QuickCheck's
   `generate` draws a fresh seed on every call. `genMutation`
   (`Praos/Header.hs:262-279`) picks each header's mutation, with weight 4 for
   `NoMutation` and 1 for each of the others. It draws `MutateCounterOver1`
@@ -905,6 +905,11 @@ Haskell's output strictly. Any of these raises `GenHeaderError`:
   than the sample sent;
 - a line count that differs from the sample count.
 
+The client writes a sample back as Haskell's JSON byte for byte. That
+includes aeson's exponent form for an `activeSlotCoeff` below 0.1 (`3/100`
+is `3.0e-2`, not `0.03`; `formatScientific Generic`), which the review of
+this module caught and pinned with the dev build's text for all 100 values.
+
 `vibe.tools.oracle.genheader_vectors` builds module 3.9's vectors:
 
 1. It runs batches of `generate --count 100` and `validate` until every
@@ -919,7 +924,10 @@ It writes `contexts.jsonl` (one context per batch, without `ocertCounters`),
 - `--run` refuses an unpinned image, before it generates anything.
 - `--check` re-runs `validate` on every frozen sample and requires identical
   verdicts. The bytes cannot be regenerated, because the generator is not
-  seedable.
+  seedable. It also holds every row to what `--run` writes (exact fields,
+  lowercase hex, a known batch, and `expected_error` equal to
+  `expectedError`'s constructor for the row's mutation), so an edited row
+  fails even when its meta's hash is rewritten too.
 - `--preview DIR` is for dev builds, with
   `VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1`. It writes to a scratch directory
   outside the repository's `tests/` and `packages/`.

@@ -8,9 +8,9 @@ build runs with ``VIBE_LEDGER_ORACLE_IMAGE=<tag>`` and
 What Haskell itself says (``infra/ledger-oracle/README.md``, "Header
 generator (gen-header)"): ``validate`` calls every sample ``generate`` made
 ``Valid`` (accepted for ``NoMutation``, else rejected with ``expectedError``'s
-constructor); the client's re-encoding gets the same verdicts as Haskell's
-own JSON; a header with one KES-signature byte flipped is rejected with
-``InvalidKesSignatureOCERT``.
+constructor); the client's re-encoding equals Haskell's own JSON byte for
+byte and gets the same verdicts; a header with one KES-signature byte
+flipped is rejected with ``InvalidKesSignatureOCERT``.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from vibe.tools.oracle.genheader import (
     MUTATIONS,
     GenHeader,
     Sample,
+    encode_samples,
     parse_samples,
     parse_validation,
 )
@@ -61,7 +62,9 @@ def test_validate_accepts_every_generated_sample(client: GenHeader) -> None:
     assert not bad
     by = Counter(s.mutation for s in samples)
     assert by["NoMutation"] > 0 and len(by) >= 5, by
-    # Haskell's own JSON on stdin gives the same verdicts as the re-encoding.
+    # The client's re-encoding is Haskell's JSON byte for byte, and Haskell's
+    # own JSON on stdin gives the same verdicts.
+    assert encode_samples(samples) == raw
     out = client._docker("gen-header", "validate", stdin=raw)
     assert parse_validation(out, samples) == results
 

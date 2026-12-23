@@ -238,28 +238,55 @@ def _rows(data: bytes) -> list[dict[str, Any]]:
     return [genheader.loads(line) for line in data.splitlines()]
 
 
-def samples_from_files(files: Mapping[str, bytes], name: str) -> list[Sample]:
-    """Rebuild the :class:`Sample` values of ``samples`` or ``invalid`` (strict parse)."""
-    contexts = [r["context"] for r in _rows(files["contexts"])]
+_BASE_FIELDS = tuple(f for f in genheader.CONTEXT_FIELDS if f != "ocertCounters")
+
+
+def _contexts(data: bytes) -> list[dict[str, Any]]:
     out = []
-    for r in _rows(files[name]):
-        if r["mutation"] not in MUTATIONS:
-            raise GenHeaderError(f"{name}: unknown Mutation constructor {r['mutation']!r}")
-        ctx = dict(contexts[_int(r["batch"])])
-        ctx["ocertCounters"] = r["ocert_counters"]
-        ctx = {k: ctx[k] for k in genheader.CONTEXT_FIELDS}
-        out.append(
-            Sample(
-                genheader.parse_context(ctx, f"{name}[{_int(r['i'])}].context"),
-                bytes.fromhex(r["header"]),
-                r["mutation"],
-            )
-        )
+    for n, r in enumerate(_rows(data)):
+        r = genheader._exact_keys(r, tuple(FIELDS["contexts"]), f"contexts[{n}]")
+        if genheader._word64(r["batch"], f"contexts[{n}].batch") != n:
+            raise GenHeaderError(f"contexts[{n}].batch is not its line number")
+        out.append(genheader._exact_keys(r["context"], _BASE_FIELDS, f"contexts[{n}].context"))
     return out
 
 
-def _int(v: Any) -> int:
-    return int(v.text) if isinstance(v, genheader.JsonNumber) else int(v)
+def samples_from_files(files: Mapping[str, bytes], name: str) -> list[Sample]:
+    """Rebuild the :class:`Sample` values of ``samples`` or ``invalid`` (strict parse).
+
+    Every row must be what :func:`render` writes: exactly :data:`FIELDS`,
+    lowercase hex, a known batch, and for ``samples`` the verdict ``Valid``
+    with ``expected_error`` the constructor ``expectedError`` requires for
+    the row's mutation (Header.hs:240-260); for ``invalid`` the verdict
+    ``Invalid`` with a message. Anything else raises :class:`GenHeaderError`.
+    """
+    contexts = _contexts(files["contexts"])
+    out = []
+    for n, r in enumerate(_rows(files[name])):
+        what = f"{name}[{n}]"
+        r = genheader._exact_keys(r, tuple(FIELDS[name]), what)
+        genheader._word64(r["i"], f"{what}.i")
+        batch = genheader._word64(r["batch"], f"{what}.batch")
+        if batch >= len(contexts):
+            raise GenHeaderError(f"{what}.batch {batch} has no contexts.jsonl line")
+        mutation = genheader._mutation(r["mutation"], f"{what}.mutation")
+        if name == "samples":
+            if r["verdict"] != "Valid":
+                raise GenHeaderError(f"{what}.verdict must be 'Valid', got {r['verdict']!r}")
+            if r["expected_error"] != EXPECTED_ERROR[mutation]:
+                raise GenHeaderError(
+                    f"{what}.expected_error {r['expected_error']!r} is not expectedError's "
+                    f"{EXPECTED_ERROR[mutation]!r} for {mutation}"
+                )
+        else:
+            if r["verdict"] != "Invalid" or not isinstance(r["message"], str):
+                raise GenHeaderError(f"{what} must be an Invalid verdict with a message")
+        ctx = {**contexts[batch], "ocertCounters": r["ocert_counters"]}
+        header = genheader._hex(r["header"], f"{what}.header")
+        if not header:
+            raise GenHeaderError(f"{what}.header is empty")
+        out.append(Sample(genheader.parse_context(ctx, f"{what}.context"), header, mutation))
+    return out
 
 
 def meta_for(
@@ -347,7 +374,12 @@ def _check(client: GenHeader, out_dir: Path) -> int:
             status = 1
     for name in ("samples", "invalid"):
         rows = [json.loads(line) for line in files[name].splitlines()]
-        samples = samples_from_files(files, name)
+        try:
+            samples = samples_from_files(files, name)
+        except GenHeaderError as e:
+            print(f"{name}: not what --run writes: {e}", file=sys.stderr)
+            status = 1
+            continue
         fresh = client.validate(samples)
         same = all(
             r.valid == (row["verdict"] == "Valid") and r.message == row.get("message")
