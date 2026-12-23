@@ -151,6 +151,11 @@ _BUSY_TIMEOUT_MS = 5000  # sqlite3.connect's default timeout, restored after a n
 # set explicitly so the writer can be put back to it after a maintenance step
 # (``StateStore.maintain``); 0 turns it off (https://www.sqlite.org/pragma.html#pragma_wal_autocheckpoint)
 _AUTOCHECKPOINT_PAGES = 1000
+# ``maintain``: its no-wait ``TRUNCATE`` (which holds the writer lock while it copies) runs only
+# once a PASSIVE pass copied at most this many frames, so it finds a short tail; at most
+# ``_PASSIVE_PASSES`` passes per step (a step that does not converge returns ``False``)
+_TAIL_FRAMES = _AUTOCHECKPOINT_PAGES
+_PASSIVE_PASSES = 8
 _MAINTENANCE_POLL_S = 1.0  # ``run_maintenance``: the longest wait between two steps
 _MAINTENANCE_RETRY_S = 0.01  # ``run_maintenance``: the first retry after an incomplete step
 
@@ -184,6 +189,28 @@ def _wal_checkpoint(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
     finally:
         db.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
     return int(busy), int(log), int(done)
+
+
+def _passive_until_short(db: sqlite3.Connection) -> bool:
+    """PASSIVE checkpoints until one copies at most ``_TAIL_FRAMES``; ``False`` if a reader stops one.
+
+    Each pass copies the frames in the WAL when it started (``log``; frames committed
+    during the pass are the next one's). A pass that copied few frames was short, so few
+    frames were committed during it and the ``TRUNCATE`` after it, which copies the rest
+    while holding the writer lock, finds a short tail. The first pass's copy is unknown
+    (it may be the whole backlog), so there are at least two. A writer may rewind a WAL
+    that is fully checkpointed and has no reader (wal.html, "Concurrency"); a smaller
+    ``log`` then counts the frames since the rewind.
+    """
+    prev = -1
+    for _ in range(_PASSIVE_PASSES):
+        busy, log, done = _wal_checkpoint(db, "PASSIVE")
+        if busy or log != done:
+            return False
+        if prev >= 0 and (log - prev if log >= prev else log) <= _TAIL_FRAMES:
+            return True
+        prev = log
+    return False
 
 
 def _connect_staging(path: Path) -> sqlite3.Connection:
@@ -1351,12 +1378,15 @@ class StateStore:
            append to the WAL, so they run meanwhile, wal.html "Concurrency") and without
            ever waiting: a reader that pins the WAL leaves it partial and the step returns
            ``False``. This is the long part (seconds at 5.2 M accounts).
-        2. Once the copy reached every frame that was in the WAL, a ``TRUNCATE`` checkpoint
-           with no busy handler: it takes the writer lock only if free, copies the few
-           frames the tip committed since step 1, rewinds the WAL and truncates it to zero
-           bytes. A tip writer that wants the lock meanwhile waits for that short copy
-           (its 5 s busy handler); if a writer or reader is busy, the step returns
-           ``False`` and the next one retries.
+           PASSIVE runs again until a pass copies at most ``_TAIL_FRAMES`` frames
+           (``_passive_until_short``): a large commit that landed during the copy (the
+           boundary's reward flush, a second build) is copied by a further pass, still
+           without the writer lock (review of follow-up 3).
+        2. Then a ``TRUNCATE`` checkpoint with no busy handler: it takes the writer lock
+           only if free, copies the short tail committed since the last pass, rewinds the
+           WAL and truncates it to zero bytes. A tip writer that wants the lock meanwhile
+           waits for that short copy (its 5 s busy handler); if a writer or reader is
+           busy, the step returns ``False`` and the next one retries.
         3. Under the store lock: SQLite's automatic checkpoint back on the writer, the
            pending flag cleared; then, outside it, the boundary's page drop
            (``_drop_cached``, the once-per-boundary drop the partial release could not
@@ -1390,8 +1420,7 @@ class StateStore:
         with self._maint_lock:
             if token != self._maint_token:  # the file was replaced or the store closed
                 return True
-            busy, log, done = _wal_checkpoint(db, "PASSIVE")
-            complete = not busy and log == done
+            complete = _passive_until_short(db)
             if complete:
                 complete = not _wal_checkpoint(db, "TRUNCATE")[0]
         if not complete:
