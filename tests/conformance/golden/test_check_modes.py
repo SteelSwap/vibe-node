@@ -20,6 +20,12 @@ tests settle them from the vendored Haskell test sources at the 11.2.4 pins:
 * m7.0.4's ``ledger/`` root (``eras/<era>/impl/golden``): each file is read by
   its era's test suite, except the Dijkstra ``translations.cbor`` (unread);
   the read translation goldens recompute a TxInfo (``CHECK_GAPS``).
+* Every round-trip case: the helper that reads its file, and whether that
+  helper also compares the decoded value with the Haskell example
+  (``cborGoldenSpec``, ``cborAnnGoldenSpec``, ``aesonGoldenSpec``, the Byron
+  ``goldenTestCBOR``) or bytes only (the consensus ``goldenTestCBOR``,
+  ``itGoldenToJSON``, ``goldenJsonPParamsUpdateSpec``): the affected cases
+  are exactly the ones ``check_gap`` sends to ``ROUND_TRIP_VALUE_GAP``.
 
 A vendor bump that starts reading an unread file, or changes a helper, fails
 here until the tables in ``golden.py`` are updated.
@@ -27,6 +33,7 @@ here until the tables in ``golden.py`` are updated.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 from pathlib import Path
@@ -291,7 +298,13 @@ def test_translation_goldens_recompute_the_txinfo() -> None:
         assert f"assertTranslationResultsMatchGolden @{era}Era" in spec, era
         assert check_mode(f"ledger/{era.lower()}/impl/golden/translations.cbor") == "round-trip"
     gaps = golden.CHECK_GAPS
-    assert {**DECODE_GAPS, "ledger/translations": gaps["ledger/translations"]} == dict(gaps)
+    value_gaps = dict.fromkeys(golden.VALUE_GAP_KINDS, golden.ROUND_TRIP_VALUE_GAP)
+    assert {
+        **DECODE_GAPS,
+        "ledger/translations": gaps["ledger/translations"],
+        **value_gaps,
+    } == dict(gaps)
+    assert not set(golden.VALUE_GAP_KINDS) & ({"ledger/translations"} | set(DECODE_GAPS))
 
 
 def test_crypto_vectors_and_leios_goldens_are_read() -> None:
@@ -321,3 +334,227 @@ def test_crypto_vectors_and_leios_goldens_are_read() -> None:
     assert len(kinds) == 3 and "forM_ [natVersion @12 .. maxBound]" in spec
     expected = {f"ledger-binary/{k}PV{v}.cbor" for k in kinds for v in range(12, max_version + 1)}
     assert {c for c in MANIFEST if c.startswith("ledger-binary/")} == expected
+
+
+# ---------------------------------------------------------------------------
+# The round-trip decoded-value gap (Elder's decision, 2026-12-23)
+# ---------------------------------------------------------------------------
+#
+# vibe's ``round-trip`` check decodes the golden, re-encodes the value and
+# compares bytes. Some Haskell helpers also assert that the decoded value
+# equals the Haskell example; others compare bytes (or text) only. The tests
+# below find, for every round-trip case, the helper that reads its file, and
+# from the helper's definition whether it compares the decoded value. That set
+# must be exactly the cases ``check_gap`` sends to ``ROUND_TRIP_VALUE_GAP``.
+
+CONSENSUS = REPO / "vendor/ouroboros-consensus"
+_CONSENSUS_GOLDEN = (
+    CONSENSUS
+    / "ouroboros-consensus/src/unstable-consensus-testlib/Test/Util/Serialisation/Golden.hs"
+)
+_BINARY_TESTLIB = LEDGER / "libs/cardano-ledger-binary/testlib/Test/Cardano/Ledger/Binary"
+_LEDGER_GOLDEN = _BINARY_TESTLIB / "Golden.hs"
+_ROUND_TRIP_HS = _BINARY_TESTLIB / "RoundTrip.hs"
+_VINTAGE = _BINARY_TESTLIB / "Vintage/Helpers/GoldenRoundTrip.hs"
+_BASE_ROUND_TRIP = BASE / "cardano-binary/testlib/Test/Cardano/Binary/Helpers/GoldenRoundTrip.hs"
+_CORE_TESTLIB = LEDGER / "libs/cardano-ledger-core/testlib/Test/Cardano/Ledger"
+_COMMON = _CORE_TESTLIB / "Common.hs"
+_CORE_JSON = _CORE_TESTLIB / "Core/JSON.hs"
+
+_ROUND_TRIP_MODES = ("round-trip", "round-trip+hash")
+
+
+def _definition(path: Path, name: str) -> str:
+    """The top-level definition ``name`` in ``path``: its signature up to the next one."""
+    text = _require(path).read_text()
+    start = text.index(f"\n{name} ::") + 1
+    nxt = re.compile(r"^\w+ ::", re.M).search(text, start + len(name) + 3)
+    lines = text[start : nxt.start() if nxt else len(text)].splitlines()
+    while lines and (not lines[-1].strip() or lines[-1].startswith("--")):
+        lines.pop()  # the next definition's haddock comment
+    return "\n".join(lines)
+
+
+# Helpers that compare the decoded value with the Haskell example: the chain of
+# definitions from the helper to the equality, each with the call or assertion
+# it must contain.
+_VALUE_CHAINS: dict[str, list[tuple[Path, str, str]]] = {
+    "cborAnnGoldenSpec": [
+        (_LEDGER_GOLDEN, "cborAnnGoldenSpec", "goldenForToCBOR goldenFileName a"),
+        (_LEDGER_GOLDEN, "cborAnnGoldenSpec", "roundTripAnnRangeExpectation version version a"),
+        (
+            _ROUND_TRIP_HS,
+            "roundTripAnnRangeExpectation",
+            "Right tDecoded -> tDecoded `shouldBe` t",
+        ),
+    ],
+    "cborGoldenSpec": [
+        (_LEDGER_GOLDEN, "cborGoldenSpec", "goldenForEncCBOR goldenFileName version a"),
+        (_LEDGER_GOLDEN, "cborGoldenSpec", "roundTripCborRangeExpectation version version a"),
+        (
+            _ROUND_TRIP_HS,
+            "roundTripCborRangeExpectation",
+            "roundTripRangeExpectation (cborTrip @t)",
+        ),
+        (_ROUND_TRIP_HS, "roundTripRangeExpectation", "Right tDecoded -> tDecoded `shouldBe` t"),
+    ],
+    "aesonGoldenSpec": [
+        (_COMMON, "aesonGoldenSpec", "goldenForToJSON goldenFileName a"),
+        (_COMMON, "aesonGoldenSpec", "roundTripAesonProperty a"),
+        (_COMMON, "roundTripAesonProperty", "produced `shouldBeExpr` expected"),
+    ],
+    **{
+        f"{origin}:goldenTestCBOR": [
+            (path, "goldenTestCBOR", "goldenTestCBORExplicit"),
+            (path, "goldenTestCBORExplicit", "goldenTestExplicit"),
+            (path, "goldenTestExplicit", "compareHexDump bs bs'"),
+            (path, "goldenTestExplicit", "fmap decode target === Just (Right x)"),
+        ]
+        for origin, path in (("vintage", _VINTAGE), ("cardano-base", _BASE_ROUND_TRIP))
+    },
+}
+
+# Helpers that compare bytes (or text) only: the definition, the comparison it
+# makes, and what it would need to compare a value (none of which it has).
+_BYTES_ONLY: dict[str, tuple[Path, str, str, tuple[str, ...]]] = {
+    "consensus:goldenTestCBOR": (
+        _CONSENSUS_GOLDEN,
+        "goldenTestCBOR",
+        "actualValue = CBOR.toStrictByteString (enc example)",
+        ("Eq a", "Decoder", "DecCBOR", "FromCBOR"),
+    ),
+    "itGoldenToJSON": (
+        _COMMON,
+        "itGoldenToJSON",
+        "goldenForToJSON goldenFileName a",
+        ("Eq a", "FromJSON", "roundTrip"),
+    ),
+    "goldenJsonPParamsUpdateSpec": (
+        _CORE_JSON,
+        "goldenJsonPParamsUpdateSpec",
+        "encoded `shouldBe` fileContent",
+        ("eitherDecode", "parseJSON", "FromJSON"),
+    ),
+}
+
+# The translation goldens compare a recomputed TxInfo, not a decoded example:
+# their own gap (test_translation_goldens_recompute_the_txinfo).
+_TRANSLATION = "assertTranslationResultsMatchGolden"
+
+
+@pytest.mark.parametrize("helper", sorted(_VALUE_CHAINS))
+def test_value_comparing_helpers_assert_the_decoded_value(helper: str) -> None:
+    for path, name, needle in _VALUE_CHAINS[helper]:
+        assert needle in _definition(path, name), (helper, path.relative_to(REPO), name, needle)
+
+
+@pytest.mark.parametrize("helper", sorted(_BYTES_ONLY))
+def test_bytes_only_helpers_compare_no_value(helper: str) -> None:
+    path, name, comparison, absent = _BYTES_ONLY[helper]
+    body = _definition(path, name)
+    assert comparison in body, (helper, comparison)
+    for word in absent:
+        assert word not in body, (helper, word)
+
+
+def test_consensus_golden_tests_use_goldentestcbor() -> None:
+    body = _definition(_CONSENSUS_GOLDEN, "goldenTests")
+    assert "goldenTestCBOR testName' example enc (goldenFolder </> testName') mCDDL" in body
+    for name in ("goldenTest_SerialiseDisk", "goldenTest_SerialiseNodeToNode"):
+        assert "goldenTests" in _definition(_CONSENSUS_GOLDEN, name), name
+    assert "goldenTests" in _definition(_CONSENSUS_GOLDEN, "goldenTest_SerialiseNodeToClient")
+
+
+@functools.cache
+def _byron_round_trip_module(package: Path) -> dict[str, str]:
+    """Golden path literal -> the GoldenRoundTrip module (vintage or cardano-base) reading it."""
+    found: dict[str, str] = {}
+    for hs in sorted(_require(package / "testlib").rglob("*.hs")):
+        text = hs.read_text()
+        imports = re.findall(
+            r"^import Test\.Cardano\.(Ledger\.Binary\.Vintage|Binary)\.Helpers\.GoldenRoundTrip\b",
+            text,
+            re.M,
+        )
+        if not imports:
+            continue  # the JSON decode tests (Genesis/Json.hs, Crypto/Json.hs)
+        assert len(imports) == 1, f"{hs}: {len(imports)} GoldenRoundTrip imports"
+        for m in re.finditer(r'"(golden/[^"]+)"', text):
+            found[m[1]] = "cardano-base" if imports[0] == "Binary" else "vintage"
+    return found
+
+
+def _round_trip_helper(cid: str) -> str:
+    """The Haskell helper that reads a round-trip case's file, from the vendored sources."""
+    prefix, rel = cid.split("/", 1)
+    name = rel.rsplit("/", 1)[-1]
+    if prefix in ("cardano", "shelley", "byron"):
+        return "consensus:goldenTestCBOR"
+    if prefix in ("byron-ledger", "byron-crypto"):
+        package = "eras/byron/ledger/impl" if prefix == "byron-ledger" else "eras/byron/crypto"
+        return f"{_byron_round_trip_module(LEDGER / package)['golden/' + rel]}:goldenTestCBOR"
+    if prefix == "ledger":
+        era = rel.split("/", 1)[0]
+        if name == "translations.cbor":
+            return _TRANSLATION
+        if name == "tx.cbor":
+            era_hs = _require(_CORE_TESTLIB / "Era.hs").read_text()
+            return re.search(r'(\w+)\s+\(mkEraFullPath @era\)\s+"golden/tx\.cbor"', era_hs)[1]
+        sources = "\n".join(
+            p.read_text() for p in sorted(_require(LEDGER / f"eras/{era}/impl/test").rglob("*.hs"))
+        )
+        pattern = rf'beforeAll \(getDataFileName "golden/{re.escape(name)}"\) \$\s+(\w+)'
+        return re.search(pattern, sources)[1]
+    if prefix == "ledger-binary":
+        spec = _require(
+            LEDGER / "libs/cardano-ledger-binary/test/Test/Cardano/Ledger/Binary/GoldenSpec.hs"
+        ).read_text()
+        kind = describe(cid).kind.split("/", 1)[1]
+        return re.search(rf'"golden/{kind}PV".*?(\w+) getDataFileName fileName', spec, re.S)[1]
+    if prefix == "alonzo-suite":
+        text = _require(
+            LEDGER / "eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs"
+        ).read_text()
+        return re.search(rf'(\w+)\s+getDataFileName\s+"golden/{re.escape(name)}"', text)[1]
+    if prefix == "ledger-api":
+        text = _require(
+            LEDGER / "libs/cardano-ledger-api/test/Test/Cardano/Ledger/Api/State/QuerySpec.hs"
+        ).read_text()
+        fmt = rel.split("/")[1]
+        return re.search(rf'(\w+) getDataFileName \(goldenFilePath @era "{fmt}"', text)[1]
+    raise AssertionError(f"{cid}: no Haskell helper known for a round-trip case of {prefix!r}")
+
+
+def test_round_trip_value_gap_is_rederived_from_the_haskell_helpers() -> None:
+    from vibe.tools.conformance import golden
+
+    affected: set[str] = set()
+    for cid in MANIFEST:
+        if check_mode(cid) not in _ROUND_TRIP_MODES:
+            assert golden.check_gap(cid) != golden.ROUND_TRIP_VALUE_GAP, cid
+            continue
+        helper = _round_trip_helper(cid)
+        if helper == _TRANSLATION:
+            assert golden.check_gap(cid) == golden.CHECK_GAPS["ledger/translations"], cid
+            continue
+        assert helper in _VALUE_CHAINS or helper in _BYTES_ONLY, (cid, helper)
+        if helper in _VALUE_CHAINS:
+            affected.add(cid)
+        want = golden.ROUND_TRIP_VALUE_GAP if helper in _VALUE_CHAINS else None
+        assert golden.check_gap(cid) == want, (cid, helper)
+    kinds = {describe(c).kind for c in affected}
+    assert kinds == set(golden.VALUE_GAP_KINDS)
+    assert kinds == {k for k, a in golden.CHECK_GAPS.items() if a == golden.ROUND_TRIP_VALUE_GAP}
+    assert len(affected) == 138
+
+
+def test_check_gap_follows_check_gaps() -> None:
+    """Every case of a decode-gap or translations kind points at that kind's gap; unread at none."""
+    from vibe.tools.conformance import golden
+
+    for cid in MANIFEST:
+        kind = describe(cid).kind
+        if cid in UNREAD:
+            assert golden.check_gap(cid) is None, cid
+        elif kind in DECODE_GAPS or kind == "ledger/translations":
+            assert golden.check_gap(cid) == golden.CHECK_GAPS[kind], cid
