@@ -10,6 +10,10 @@ The Praos and header-validation contracts: Haskell records and functions at
 their final paths, with stubs until their plan modules land. The module map is
 in [Consensus subsystem](../../../development/subsystems/consensus.md#contracts).
 
+`PraosState`, its CBOR codec, `tick_chain_dep_state`, `reupdate_chain_dep_state`,
+`is_new_epoch` and `mk_praos_params` are implemented (m7.3.3); see
+[PraosState](../../../development/subsystems/consensus.md#praosstate-m733).
+
 ::: vibe.cardano.consensus.protocol.abstract
     options:
       show_source: false
@@ -61,7 +65,7 @@ The hard fork combinator (HFC), the era index, the extended ledger state and the
 
 | Module | Haskell counterpart | What the contract fixes | Implemented in |
 |--------|--------------------|-------------------------|----------------|
-| `consensus/hardfork/cardano/eras.py` | `Ouroboros.Consensus.Cardano.Block` (`CardanoEras`), disk tags in `Cardano/Node.hs` | `CardanoEra` 0 (Byron) … 6 (Conway); block tags 0 = Byron EBB, 1 = Byron, 2 … 7 = Shelley … Conway; Dijkstra (index 7, tag 8) raises `UnsupportedEra` | 3.2 |
+| `consensus/hardfork/cardano/eras.py` | `Ouroboros.Consensus.Cardano.Block` (`CardanoEras`), disk tags in `Cardano/Node.hs` | `CardanoEra` 0 (Byron) … 6 (Conway); block tags 0 = Byron EBB, 1 = Byron, 2 … 7 = Shelley … Conway; Dijkstra (index 7, tag 8) raises `UnsupportedEra` | 3.2 (implemented, see below) |
 | `consensus/hardfork/history/` | `Ouroboros.Consensus.HardFork.History` (`EraParams`, `Summary`, `Qry`, `EpochInfo`) | `EraParams`, `SafeZone`, `Bound` (with the Peras round), `EraSummary`, `Summary`, `Qry`, `PastHorizonException`, `Interpreter`, `EpochInfo`; `fixed_epoch_info` is real | 3.4 |
 | `consensus/hardfork/combinator/state.py` | `HardFork.Combinator.State(.Types)` | `HardForkState` telescope (`Past` bounds + `Current` state; era = number of past eras), `TransitionInfo`, `HardForkLedgerConfig` | 3.12 |
 | `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13 |
@@ -90,6 +94,27 @@ flowchart LR
 
 On disk an `ExtLedgerState` is `[telescope, headerState, perasState]`. The telescope has one entry per era reached so far, so its length minus one is the `CardanoEra` index. The Peras state is always the default `82 83 01 80 80 80`, because Peras is not enabled in any Cardano era of node 11.2.4. `tests/consensus/test_hfc_contracts.py` checks these facts against the ouroboros-consensus `ExtLedgerState_*` and `Block_*` disk goldens.
 
+## The one era index (M7.3.2)
+
+Every era number in the node goes through `vibe.cardano.consensus.hardfork.cardano.eras`. There are two numberings on the wire and on disk (the table is in [How it works: serialization](../../../how-it-works/serialization.md#which-era-is-this-two-numbers-for-one-era)), and before M7.3.2 vibe had three: `serialization.block.Era` used the block tags with Byron's EBB and main tags swapped, `consensus.hfc.Era` used the era index, and the local state query codec defaulted to index 5, labelled Conway (5 is Babbage). Chain-sync looked a header's NS era index up in the block-tag enum, one era too early: a Conway header (index 6) was decoded as Babbage, which has the same header layout, so the bug was masked on today's Conway chains, while a Babbage header (index 5) was decoded with Alonzo's two-VRF layout.
+
+| Converter | Haskell | Where it is used |
+|---|---|---|
+| `era_of_block_tag(tag)` → `(CardanoEra, is_ebb)` | `decodeDiskHfcBlock` (`Cardano/Node.hs:186-207`) | the legacy header and body decoders, block-fetch, nonce replay, Mithril import, ledger replay |
+| `era_index_of_block_tag(tag)` → `(index, is_ebb)` | the same, total over Dijkstra | the ChainDB chain-sync header wrapper, the ImmutableDB / VolatileDB disk adapter |
+| `block_tag_of_era(era, is_ebb=False)` | `encodeDiskHfcBlock` (`Cardano/Node.hs:159-184`) | the forge's block envelope, Mithril nonce bootstrap |
+| `era_of_index(index)` | `eraIndexToInt` over `CardanoEras` | chain-sync headers (`[index, tag24 header]`) |
+| `era_name(index)` / `ERA_NAMES` | `singleEraName` (`ByronHFC.hs:254-257`, `ShelleyHFC.hs:252-255`) | era-mismatch errors (`encodeEitherMismatch`, `Serialisation/Common.hs:534-563`) |
+
+A tag above 8 raises `UnknownBlockTag` (Haskell's `DecoderErrorUnknownTag "CardanoBlock"`), an index above 7 raises `ValueError` (Haskell's `decodeNS: invalid index`), and Dijkstra (tag 8, index 7) raises `UnsupportedEra` (plan decision D1). Byron headers and blocks raise the typed `ByronBlockNotSupported` (a `NotImplementedError` subclass, so existing `except NotImplementedError` paths are unchanged) at the decode boundary (Byron decoding is M7.2.13) and are dropped, as they already were when the old fallbacks misread them and died on a `TypeError`. The chain-sync header path still passes Dijkstra headers through its structural fallback: M7.3.2 adds no rejection. The forge writes `block_tag_of_era(CONWAY)` and the forged header's `[CONWAY, tag24 header]`, and the tx monitor returns the era index (6) as `MsgReplyNextTx`'s era, where it used to send the transaction's size.
+
+Evidence: `packages/vibe-cardano/tests/consensus/test_cardano_era_index.py` reads every ouroboros-consensus Cardano golden that carries an era number (disk `Block_*`; N2N `Block_*`, `Header_*`, `SerialisedHeader_*`, `GenTx_*`, `GenTxId_*`; N2C `Block_*`, `GenTx*`, `Query_<Era>_*`, `Query_Anytime*`, `ApplyTxErr_*`, `Result_EraMismatch*`) and checks that the number is the era Haskell named the file after, and that the converters round-trip. `tests/conformance/test_cardano_era_index_oracle.py` runs the live 11.2.4 decoders through the ledger oracle: each golden decodes to vibe's era index, and on every era's golden block and header the tags 0 … 255 and NS indices 0 … 255 are rejected by Haskell exactly where vibe raises.
+
+::: vibe.cardano.consensus.hardfork.cardano.eras
+    options:
+      show_source: false
+      members_order: source
+
 For consumer unit tests, `vibe.cardano.testing.fakes.hardfork` re-exports `fixed_epoch_info`, and `vibe.cardano.testing.fakes.clock` provides `FakeClock` (a settable `SystemTime`) and `FakeBlockchainTime`.
 
 ## Modules
@@ -114,7 +139,7 @@ Wall-clock to slot conversion, epoch boundary detection, and slot timing for the
 
 ### Hard Fork Combinator
 
-Multi-era block validation dispatching — routes validation to the correct era handler.
+Legacy multi-era validation dispatch. Nothing on the node's path imports it; its `Era` enum and protocol-version transition detection were deleted in M7.3.2, and 3.4, 3.12 and 3.17 replace or delete the rest.
 
 ::: vibe.cardano.consensus.hfc
     options:

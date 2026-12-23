@@ -159,6 +159,66 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Implications:** vibe-node's header decoder must reject indefinite-length header lists at decoder versions below 12 and accept them from 12, and must pick the version from the era tag (`eraProtVerLow`), not from the protocol version in the header.
 **Discovered during:** M7.0.8 (ledger oracle), verified with the oracle against the Conway example header at decoder versions 9 to 12 (`tests/conformance/test_ledger_oracle_decode.py::test_praos_header_list_length`).
 
+### Storage — the disk CDDLs have drifted from the Haskell encoders
+
+**Spec reference:** `ouroboros-consensus-cardano/cddl/base.cddl:24` (`bound`), `cddl/disk/ledger/ledgerstate.cddl:15-18` (`shelleyLedgerState`), `cddl/disk/ledger/praos.cddl` (`praosState`), `cddl/disk/ledger/stateFile.cddl` (`extLedgerState`), all under `vendor/ouroboros-consensus/`
+**Era:** all (Praos rule: Babbage onwards)
+**Spec says:** `bound = [relativeTime, slotno, epochno]`; `shelleyLedgerState = [tip, state, transition, latestPerasCertRound]`; `praosState` starts with `withOrigin<slotno>` (`[] / [slot]`); `extLedgerState = [ledgerState, headerState]`.
+**Haskell does:** `Serialise Bound` writes four fields, adding `boundNextPerasRound` (`ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/Summary.hs:573-581`; its decoder still accepts three). `encodeShelleyLedgerState` writes three fields (`ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:829-845`). `PraosState` writes its last slot with the generic `Serialise (WithOrigin SlotNo)`, `[0]` / `[1, slot]` (`ouroboros-consensus-protocol/.../Protocol/Praos.hs:298-322`, `cardano-base/cardano-slotting/src/Cardano/Slotting/Slot.hs:54-63`). `encodeExtLedgerState` writes `[ledgerState, headerState, perasState]` (`Ledger/Extended.hs:411-433`, `Ledger/Peras.hs:76-88`). No Haskell test validates the disk CDDLs: `GenCDDLs` builds only the node-to-node specs.
+**Delta:** The Haskell disk goldens (`golden/cardano/disk/{ChainDepState,LedgerState,ExtLedgerState}_*`) fail their own CDDL. In addition, cuddle 1.8.0.0 mis-validates the second instantiation of a generic rule in one spec: `stateFile.cddl` instantiates `telescope8` and `currentEra` for both the ledger state and the chain-dependent state, and cuddle then rejects `ChainDepState` goldens that it accepts in `headerstate.cddl` alone.
+**Implications:** The CDDL sidecar (`infra/cddl/app.py`, `_DISK_FIXUPS` and `_split_generics`) patches the four rules to what the encoders write and gives the ledger state private copies of the generic rules, citing each; a fix-up that stops matching makes the sidecar refuse the spec. vibe's disk encoders must follow the Haskell encoders (four-field `Bound`, three-field Shelley ledger state, `PerasState` in the snapshot), not the CDDL.
+**Discovered during:** M7.0.5 (CDDL sidecar), control 1 on the disk goldens.
+
+### Serialization — the CDDL cannot express chunked Plutus byte strings
+
+**Spec reference:** `vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl:350-360` (`bounded_bytes = bytes .size (0 .. 64)` and its comment)
+**Era:** Alonzo onwards (Plutus data)
+**Spec says:** `bounded_bytes` is at most 64 bytes; the comment adds that the real limit, 64 bytes per chunk of an indefinite-length byte string, cannot be written in CDDL.
+**Haskell does:** Writes and accepts Plutus byte strings longer than 64 bytes as indefinite-length strings of 64-byte chunks.
+**Delta:** cuddle rejects real preview Conway blocks carrying such data (67 of 460 blocks in the three preview fixture chunks), although the Haskell node wrote them.
+**Implications:** The CDDL lane cannot validate those blocks. Its chunk tests assert that the blocks cuddle rejects are exactly the blocks with a chunked byte string, and validate the rest.
+**Discovered during:** M7.0.5 (CDDL sidecar), control 1 on the Haskell-written ImmutableDB chunks.
+
+### Serialization — the Dijkstra ledger golden transaction does not satisfy dijkstra.cddl
+
+**Spec reference:** `vendor/cardano-ledger/eras/dijkstra/impl/cddl/data/dijkstra.cddl:467-478` (`pool_params`)
+**Era:** Dijkstra (unreleased)
+**Spec says:** a pool registration certificate's `pool_params` with an optional `bls_key`.
+**Haskell does:** `eras/dijkstra/impl/golden/tx.cbor` is checked by a round-trip golden test only (`libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Era.hs:164-169`), not against the CDDL, and cuddle rejects it at a `pool_registration_cert`.
+**Delta:** golden and CDDL disagree in an era the 11.2.4 node does not run.
+**Implications:** none for 11.2.4; the CDDL lane's ledger controls cover Shelley to Conway. Revisit when Dijkstra ships.
+**Discovered during:** M7.0.5 (CDDL sidecar).
+
+### Networking — the network CDDLs leave points, tips and payloads as `any`
+
+**Spec reference:** `vendor/ouroboros-network/cardano-diffusion/protocols/cddl/specs/network.base.cddl` (`block`, `header`, `tip`, `point`, `tx`, `txId` = `any`); `peer-sharing-v14.cddl` (`[0, base.word32, portNumber]`)
+**Era:** all
+**Spec says:** the mini-protocol codecs are polymorphic, so these types are `any`; an IPv4 peer is any `word32`.
+**Haskell does:** The `protocols-cddl` suite instantiates them with opaque `Any` terms (`ouroboros-network/protocols/tests-lib/.../ChainSync/Codec/CDDL.hs:19-26`). The Cardano node encodes points and tips with `encodePoint`/`encodeTip` (`ouroboros-network/api/lib/Ouroboros/Network/Block.hs:302-327, 408-427`) and an IPv4 `HostAddress` in host byte order (`ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:29-42`).
+**Delta:** a CDDL-valid encoding can still disagree with the Cardano node: a malformed point or tip passes, and so does a byte-reversed IPv4 address (LIVE-5).
+**Implications:** The CDDL lane substitutes the Cardano `point` and `tip` encodings (`tests/conformance/cddl/cddl_helpers.py`, `CARDANO_POINT_TIP`) and checks peer-sharing addresses byte for byte against vectors the unmodified Haskell encoder writes at image build time.
+**Discovered during:** M7.0.5 (CDDL sidecar).
+
+### Consensus — the candidate nonce freezes 3k/f slots before the epoch end in Babbage, 4k/f from Conway
+
+**Spec reference:** Shelley ledger spec, `UPDN` rule (Figure "Update Nonce transition system rules", `vendor/cardano-ledger/eras/shelley/formal-spec/chain.tex`) and erratum "Stability windows" (`vendor/cardano-ledger/eras/shelley/formal-spec/errata.tex:36-54`)
+**Era:** Babbage (3k/f); Conway and Dijkstra (4k/f). The TPraos eras use 3k/f in the ledger's `UPDN`.
+**Spec says:** the candidate nonce is frozen `RandomnessStabilisationWindow` (4k/f) slots before the next epoch; the erratum records that the implementation used `StabilityWindow` (3k/f) for `UPDN` and that consensus switched to 4k/f from Conway.
+**Haskell does:** `protocolInfoCardano` builds `praosParams` with `praosRandomnessStabilisationWindow = computeRandomnessStabilisationWindow k f` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:627-641`), and `partialConsensusConfigBabbage` overrides it with `computeStabilityWindow k f` (`Node.hs:731-741`). `reupdateChainDepState` updates the candidate only while `slot + window < firstSlotNextEpoch` (`vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:506-538`). Both windows are `ceiling` of exact rationals.
+**Delta:** the window is per era, not one protocol constant: 25 920 slots on preview Babbage, 34 560 on preview Conway (k = 432, f = 1/20).
+**Implications:** `vibe.cardano.consensus.protocol.praos.mk_praos_params` takes the era. The preview vectors `babbage_window_3k_f` and `conway_window_4k_f` (`packages/vibe-cardano/tests/consensus/test_praos_chain_dep_state.py`) replay real headers across both cut-offs and give the db-analyser 11.2.4 state only with the era's own window.
+**Discovered during:** M7.3.3 (PraosState), checked against preview `PraosState` values written by cardano-node 11.2.4 db-analyser.
+
+### Consensus — PraosState gained an eighth field without a new serialisation version
+
+**Spec reference:** none (consensus storage format). CDDL: `vendor/ouroboros-consensus/ouroboros-consensus-cardano/cddl/disk/ledger/praos.cddl`
+**Era:** Babbage, Conway, Dijkstra (every Praos era)
+**Spec says:** `versionedPraosState = [0, praosState]`, `praosState` = slot, opcert counters and six nonces.
+**Haskell does:** ouroboros-consensus commit 5598d9fbbb ("Store previous epoch nonce in PraosState", for Peras certificates) added `praosStatePreviousEpochNonce` and changed `enforceSize "PraosState" 7` to `8`, keeping `encodeVersion 0` (`Praos.hs:298-337`). cardano-node 10.x writes the 7-field form; 11.x reads only the 8-field form. The decoder is cborg's: lengths and integers in non-shortest form are accepted (and re-encoded shortest), indefinite-length lists are rejected for the versioned wrapper, the state, `WithOrigin` and the counter map, but accepted for nonces; map keys must be strictly ascending 28-byte strings.
+**Delta:** the same version number covers two layouts; 10.x snapshots (and `query protocol-state` output) cannot be read by 11.x.
+**Implications:** vibe-node implements the 8-field form only, as 11.2.4 does. The acceptance and rejection of 44 mutated encodings, and Haskell's re-encoding of each accepted one, are frozen from the 11.2.4 ledger oracle (`packages/vibe-cardano/tests/consensus/golden/praos_state_decode.oracle.jsonl`, `vibe.tools.oracle.praos_state_vectors`). Test vectors made from 10.x states insert and remove the field around the comparison.
+**Discovered during:** M7.3.3 (PraosState), when db-analyser 11.2.4 could not open a 10.x preview snapshot.
+
 ## Deliberate deviations found in the 2026-12-21 review
 
 On 2026-12-21 we listed every place where vibe-node is built differently from the Haskell node *on purpose*: either Elder Millenial decided it, or it was kept without being written down. Elder's [technology decisions of 2026-12-22](../development/rework-plan.md#technology-decisions-2026-12-22) then changed some of them. Each deviation is recorded once, in the per-system gap document where one exists and here otherwise. Repeated items from the review are merged.

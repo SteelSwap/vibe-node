@@ -22,7 +22,8 @@ import base64
 
 import pytest
 
-from vibe.cardano.serialization.block import Era, decode_block_header
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.serialization.block import decode_block_header
 
 # Real adjacent Conway blocks pulled from preview ImmutableDB on 2026-06-07.
 # Captured from container `preview-sync-vibe-node-1` at /data/immutable.
@@ -126,8 +127,8 @@ def test_conway_header_decode_links_correctly(block_a_cbor: bytes, block_b_cbor:
     hdr_b = decode_block_header(block_b_cbor)
 
     # Sanity: Conway era and expected block numbers.
-    assert hdr_a.era == Era.CONWAY, f"block A should be Conway, got era={hdr_a.era}"
-    assert hdr_b.era == Era.CONWAY, f"block B should be Conway, got era={hdr_b.era}"
+    assert hdr_a.era == CardanoEra.CONWAY, f"block A should be Conway, got era={hdr_a.era}"
+    assert hdr_b.era == CardanoEra.CONWAY, f"block B should be Conway, got era={hdr_b.era}"
     assert hdr_b.block_number == hdr_a.block_number + 1, (
         f"fixtures should be adjacent by block_number, got A={hdr_a.block_number} "
         f"B={hdr_b.block_number}"
