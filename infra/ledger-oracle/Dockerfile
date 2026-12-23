@@ -21,11 +21,12 @@
 #   runtime    a slim image with the binary and its shared libraries
 #
 # Two stages build Haskell's own gen-header (README.md, "Header generator
-# (gen-header)"); the runtime image carries it next to ledger-oracle, run
-# with --entrypoint gen-header:
+# (gen-header)") and our seeded exporter of its generator; the runtime image
+# carries both next to ledger-oracle, run with --entrypoint gen-header or
+# --entrypoint gen-header-seeded:
 #   gen-header-deps   gen-header's two extra libraries, on top of deps
 #   gen-header-build  ouroboros-consensus 5.5.0.0's gen-header sources,
-#                     compiled unchanged
+#                     compiled unchanged, and gen-header/seeded/Main.hs
 #
 # Three more stages build the storage-traces exporter (README.md,
 # "Storage-model traces"); they are only built with --target storage-traces
@@ -407,8 +408,8 @@ FROM deps AS gen-header-deps
 # 0.19.0.0 and with-utf8 1.1.0.0, both pinned by the 11.2.4 freeze file.
 COPY gen-header.project ./
 COPY gen-header/gen-header.cabal ./gen-header/
-RUN mkdir -p gen-header/app gen-header/consensus-app \
-    && cabal build exe:gen-header --project-file=gen-header.project \
+RUN mkdir -p gen-header/app gen-header/consensus-app gen-header/seeded \
+    && cabal build exe:gen-header exe:gen-header-seeded --project-file=gen-header.project \
          --only-dependencies -j2
 
 ############################################################################
@@ -453,13 +454,17 @@ RUN index_sha="$(tar -xOf /root/.cabal/packages/cardano-haskell-packages/01-inde
     && cp /tmp/consensus/${GEN_HEADER_APP}/GenHeader/Parsers.hs gen-header/consensus-app/GenHeader/Parsers.hs \
     && rm -rf /tmp/consensus
 COPY gen-header/app ./gen-header/app
+COPY gen-header/seeded ./gen-header/seeded
 # --help prints Haskell's progDesc with the linked ouroboros-consensus
 # version (optparse-applicative reflows it, hence the tr); gen-header.versions.json records the versions the plan resolved
 # (the Python client reads it, vibe.tools.oracle.genheader.version).
-RUN cabal build exe:gen-header --project-file=gen-header.project -j2 \
+# gen-header-seeded must print the same bytes for the same seed, different
+# bytes for another seed, and output Haskell's validate calls Valid.
+RUN cabal build exe:gen-header exe:gen-header-seeded --project-file=gen-header.project -j2 \
     && mkdir -p /out \
     && cp "$(cabal list-bin exe:gen-header --project-file=gen-header.project)" /out/gen-header \
-    && strip /out/gen-header \
+    && cp "$(cabal list-bin exe:gen-header-seeded --project-file=gen-header.project)" /out/gen-header-seeded \
+    && strip /out/gen-header /out/gen-header-seeded \
     && /out/gen-header --help | tr -s ' \n' '  ' | grep -q 'version: 5\.5\.0\.0' \
     && jq -S '{compiler: ."compiler-id", \
                packages: ([."install-plan"[] \
@@ -471,7 +476,14 @@ RUN cabal build exe:gen-header --project-file=gen-header.project -j2 \
                            | {(."pkg-name"): ."pkg-version"}] | add)}' \
          dist-newstyle/cache/plan.json > /out/gen-header.versions.json \
     && cat /out/gen-header.versions.json \
-    && test "$(/out/gen-header generate --count 12 | /out/gen-header validate | wc -l)" = 12
+    && test "$(/out/gen-header generate --count 12 | /out/gen-header validate | wc -l)" = 12 \
+    && /out/gen-header-seeded --seed 1 --count 12 > /tmp/seed1a.json \
+    && /out/gen-header-seeded --seed 1 --count 12 > /tmp/seed1b.json \
+    && /out/gen-header-seeded --seed 2 --count 12 > /tmp/seed2.json \
+    && cmp /tmp/seed1a.json /tmp/seed1b.json \
+    && ! cmp -s /tmp/seed1a.json /tmp/seed2.json \
+    && test "$(/out/gen-header validate < /tmp/seed1a.json | grep -c '^Valid ')" = 12 \
+    && rm /tmp/seed1a.json /tmp/seed1b.json /tmp/seed2.json
 
 ############################################################################
 FROM ${DEBIAN_IMAGE} AS runtime
@@ -503,9 +515,11 @@ COPY --from=build /usr/local/lib/libsodium.so* /usr/local/lib/
 COPY --from=build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
 COPY --from=build /out/ledger-oracle /usr/local/bin/ledger-oracle
 COPY --from=gen-header-build /out/gen-header /usr/local/bin/gen-header
+COPY --from=gen-header-build /out/gen-header-seeded /usr/local/bin/gen-header-seeded
 COPY --from=gen-header-build /out/gen-header.versions.json /usr/local/share/gen-header/versions.json
 RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && ledger-oracle --version \
-    && gen-header --help | tr -s ' \n' '  ' | grep -q 'version: 5\.5\.0\.0'
+    && gen-header --help | tr -s ' \n' '  ' | grep -q 'version: 5\.5\.0\.0' \
+    && gen-header-seeded --seed 0 --count 1 | gen-header validate | grep -q '^Valid '
 
 LABEL org.opencontainers.image.title="vibe-node ledger-oracle" \
       org.opencontainers.image.description="Decode and ledger-state oracle linking the cardano-node 11.2.4 ledger and consensus libraries" \

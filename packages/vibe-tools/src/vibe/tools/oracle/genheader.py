@@ -26,6 +26,15 @@ into the runtime image next to ``ledger-oracle``. It has two commands
   ``ouroboros-consensus-protocol/.../Protocol/Praos.hs:576-668``) against a
   pool distribution in which the context's cold key owns all the stake.
 
+Next to it the image carries ``gen-header-seeded``, **ours**
+(``infra/ledger-oracle/gen-header/seeded/Main.hs``): ``--seed S --count N``
+prints what ``generate --count N`` would print had QuickCheck's ``generate``
+drawn the seed ``mkQCGen S``. It runs Haskell's own generator, ``unGen
+(resize N genSample) (mkQCGen S) 30`` (QuickCheck 2.18.0.0
+``Test/QuickCheck/Gen.hs:66-69``, ``:236-239``; ``Test/QuickCheck/Random.hs:86-91``),
+and prints it as ``run`` does, so the same seed and count give the same bytes
+and Haskell's unchanged ``validate`` judges them. It generates nothing itself.
+
 The image is the ledger oracle's, pinned by ID (:data:`ledger.PINNED_IMAGES`):
 the client runs the ID :func:`ledger.require_pinned` checked, never the tag;
 ``VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1`` lets a dev build answer, and
@@ -65,6 +74,8 @@ __all__ = [
     "JsonNumber",
     "Mutation",
     "Runner",
+    "SEEDED_ENTRYPOINT",
+    "SEED_MAX",
     "Sample",
     "ValidationResult",
     "decode_haskell_string",
@@ -183,6 +194,13 @@ _SIZES: Final[Mapping[str, int]] = {
 }
 _KEY_HASH_SIZE: Final = 28
 _WORD64: Final = 2**64
+
+#: Our seeded exporter of Haskell's generator (infra/ledger-oracle/gen-header/seeded/Main.hs).
+SEEDED_ENTRYPOINT: Final = "gen-header-seeded"
+#: Largest ``--seed``: ``mkQCGen :: Int -> QCGen`` (QuickCheck 2.18.0.0
+#: ``Test/QuickCheck/Random.hs:86``) takes a 64-bit GHC ``Int``; seeds are
+#: kept non-negative.
+SEED_MAX: Final = 2**63 - 1
 
 #: Where the Dockerfile writes the versions the gen-header plan resolved.
 VERSIONS_PATH: Final = "/usr/local/share/gen-header/versions.json"
@@ -658,8 +676,18 @@ def _docker_runner(argv: Sequence[str], stdin: bytes | None) -> tuple[int, bytes
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def _check_count(count: Any) -> None:
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        raise GenHeaderError(f"count must be a positive integer, got {count!r}")
+
+
+def _check_seed(seed: Any) -> None:
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= SEED_MAX:
+        raise GenHeaderError(f"seed must be an integer in [0, 2^63 - 1], got {seed!r}")
+
+
 class GenHeader:
-    """Haskell's gen-header in the pinned ledger-oracle image.
+    """Haskell's gen-header (and our seeded exporter) in the pinned ledger-oracle image.
 
     The constructor checks the image (:func:`ledger.require_pinned`) and
     every command runs that image ID with ``--network none``. ``runner``
@@ -689,8 +717,7 @@ class GenHeader:
 
     def generate_raw(self, count: int) -> bytes:
         """``gen-header generate --count count``: Haskell's JSON, unparsed."""
-        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-            raise GenHeaderError(f"count must be a positive integer, got {count!r}")
+        _check_count(count)
         return self._docker("gen-header", "generate", "--count", str(count))
 
     def generate(self, count: int) -> tuple[Sample, ...]:
@@ -698,6 +725,21 @@ class GenHeader:
         samples = parse_samples(self.generate_raw(count))
         if len(samples) != count:
             raise GenHeaderError(f"gen-header generate printed {len(samples)} of {count} samples")
+        return samples
+
+    def generate_seeded_raw(self, seed: int, count: int) -> bytes:
+        """``gen-header-seeded --seed seed --count count``: generate's JSON, unparsed."""
+        _check_count(count)
+        _check_seed(seed)
+        return self._docker(SEEDED_ENTRYPOINT, "--seed", str(seed), "--count", str(count))
+
+    def generate_seeded(self, seed: int, count: int) -> tuple[Sample, ...]:
+        """``count`` samples from Haskell's generator run with QuickCheck seed ``seed``."""
+        samples = parse_samples(self.generate_seeded_raw(seed, count))
+        if len(samples) != count:
+            raise GenHeaderError(
+                f"gen-header-seeded printed {len(samples)} of {count} samples (seed {seed})"
+            )
         return samples
 
     def validate(self, samples: Sequence[Sample]) -> tuple[ValidationResult, ...]:
