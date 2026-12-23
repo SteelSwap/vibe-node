@@ -80,11 +80,13 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   folded by the tip path too, so the WAL is never left unbounded (growth while a reader
   pins the WAL does not count: the step re-arms the bound, review of follow-up 4).
   Follow-up 5 (S6's driver API): past the bound only a driver that has passed no
-  checkpoint for ``MAINTENANCE_LIVENESS_S`` loses the backlog (a liveness test, question
-  36); ``run_maintenance`` and ``maintain`` leave the store consistent whatever bytecode a
+  checkpoint for ``MAINTENANCE_LIVENESS_S`` and is not inside its step's checkpoint
+  section (review of follow-up 5) loses the backlog (a liveness test, question 36);
+  ``run_maintenance`` and ``maintain`` leave the store consistent whatever bytecode a
   registry's ``AsyncCancelled`` lands at (no lock left held, the driver unregistered, the
   automatic checkpoint set), the loop waits in ``_MAINTENANCE_CANCEL_SLICE_S`` slices so a
-  cancel ends it well within the registry's grace, and ``stop_maintenance`` stops it at once.
+  cancel ends it well within the registry's grace, and ``stop_maintenance`` stops every loop
+  at once and for good (sticky, review of follow-up 5).
 
 One file per state directory (``FILE_NAME``); the store is a value passed around, not a
 global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s
@@ -1922,7 +1924,16 @@ class StateStore:
         current checkpoint returns: past the grace the registry abandons the thread and
         closes the store, whose ``close`` waits for that checkpoint (``_maint_lock``),
         and the exception lands after it. To stop the loop without the registry, call
-        ``stop_maintenance()`` and then ``thread.wait_thread()``.
+        ``stop_maintenance()`` and then ``thread.wait_thread()``: the stop is sticky, so it
+        also stops a loop whose thread had not yet started (review of follow-up 5).
+
+        Order does not matter for the registry's close: it cancels every thread before it
+        releases any resource, so a loop forked before the store was allocated is still
+        cancelled before ``store.close``. A store in an inner registry closed under a loop
+        of an outer one ends the loop by itself (it returns, so nothing is delivered).
+        Not covered: a leased scan that is never released (question 37) pins the WAL, and
+        the driver, live (its passes are not refused), re-arms the bound behind it, so the
+        WAL grows until the lease goes or the store closes.
 
         **Guarantees** under an ``AsyncCancelled`` (or any exception) landing at any point,
         attach and detach included: once the thread has ended, no driver of it is

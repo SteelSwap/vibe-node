@@ -1801,7 +1801,7 @@ flowchart TD
     S -- a reader still pins the WAL --> RA[Re-arm: bound measured from the WAL now, a trip undone]
     RA --> A0
     A0 --> G{WAL grown past MAINTENANCE_WAL_GROWTH since the hand-over or the last re-arm?}
-    G -- yes --> L{"Follow-up 5: did the driver pass a checkpoint in the MAINTENANCE_LIVENESS_S before the flush?"}
+    G -- yes --> L{"Follow-up 5: did the driver pass a checkpoint in the MAINTENANCE_LIVENESS_S before the flush, or is it inside its step's checkpoint section (review of follow-up 5)?"}
     L -- no: stale --> A1
     L -- yes: healthy --> W[Wake the driver; its next step folds it]
     W --> S
@@ -1984,6 +1984,9 @@ Open questions (continuing from 35):
 * **37.** *The re-arm keeps a slow loop "healthy".* A loop that keeps retrying behind a
   reader that never ends (a leaked lease) re-arms forever; the WAL then grows until the
   reader goes, which no bound can prevent (VNODE-597 removes long-lived reads).
+  *(Review of follow-up 5: documented as unbounded in `run_maintenance`'s docstring and
+  the S6 driver API below; the liveness test does not change it, since the pinned passes
+  are not refused as busy and so count as progress.)*
 
 **Quiet re-run** (decisive, 2026-12-23; PR #208 questions 20, 29, 30 and 34-36). Measurement
 only: no store code changed. The harness is `benchmarks/state_store/linux/quiet_rerun.py`.
@@ -2208,8 +2211,11 @@ thread = registry.fork_linked_thread("ledgerdb-maintenance", store.run_maintenan
   called, or `stop` is set. An error in a step goes up, so the linked thread takes the
   node down.
 * `StateStore.stop_maintenance()` never blocks. Every running loop returns at once, or
-  after its current step; `thread.wait_thread()` waits for it. A loop started afterwards
-  runs normally. Measured idle: the call 0.008-0.025 ms, the loop gone 0.05-0.21 ms after it.
+  after its current step; `thread.wait_thread()` waits for it. Measured idle: the call
+  0.008-0.025 ms, the loop gone 0.05-0.21 ms after it. *(Review of follow-up 5: the stop
+  is sticky for the store's life. A loop started afterwards, including one forked before
+  the call whose thread had not yet reached `run_maintenance`, returns at once. A loop
+  that must be stopped and restarted on the same store takes its own `stop` event.)*
 * `StateStore.close()` stops every loop too, and waits for a step in progress.
 * `StateStore.maintain()` is one step, for a caller that wants one off the tip path
   (idle time, shutdown). It is a step, not a driver: only a running loop turns the tip
@@ -2258,7 +2264,8 @@ ends at `close`.
 **Question 36: the bound is a liveness test.** Past `MAINTENANCE_WAL_GROWTH`, a tip flush
 takes the backlog back only from a stale driver. A driver is stale when it passed no
 checkpoint (a PASSIVE pass not refused as busy) in the `MAINTENANCE_LIVENESS_S` (10 s)
-before the flush took the store lock. A healthy driver is woken instead. Reaching the
+before the flush took the store lock, and is not inside its step's checkpoint section
+(review of follow-up 5, below). A healthy driver is woken instead. Reaching the
 bound never refuses or blocks a commit; it only ever leads to a fold attempt, the
 driver's or the tip path's no-wait one.
 
@@ -2358,6 +2365,88 @@ Open questions (continuing from 38):
   path only?
 
 No other Cardano node implementation was referenced or encountered.
+
+**Review of follow-up 5: S6's driver API used hostilely** (2026-12-23). The review drove
+the API through the real registry (`with_registry`, `fork_linked_thread`) as a careless or
+hostile LedgerDB would (`test_state_store_driver_review.py`, failing tests first,
+a2792aca; fixes b6f48043):
+
+| Attack | Before | Fix |
+|---|---|---|
+| `stop_maintenance()` right after the fork, before the loop thread reached `run_maintenance` (a failed start) | The stop was a generation the loop read as it started, so the loop missed it and ran on: `stop_maintenance(); wait_thread()` hung until something closed the store. Measured: 2 of 200 forks with `sys.setswitchinterval(1e-6)` | The stop is sticky for the store's life (`_maint_stopped`) |
+| Two loops on one store, one stop or close | `_Wake` wakes one waiter, so the second loop ended only at the end of its wait slice | A loop that returns on a stop or close passes the wake on |
+| A slow but progressing driver: a checkpoint pass longer than `MAINTENANCE_LIVENESS_S` (a first pass copies the whole backlog, 906 MiB at 5.2 M accounts) with large tip flushes | Judged by its last *completed* pass, the driver looked stale mid-copy. A flush past the bound handed the backlog to the tip path for good (`_maint_overflow` stays set), and that flush folded it | A driver inside its step's checkpoint section (`_maint_in_step`) is live however long it has run. While a pass runs SQLite's checkpoint lock is held, so no other connection could fold anything anyway |
+
+What held without a change (tests in the same file):
+
+* two linked drivers, one cancelled through the registry: the other keeps the backlog
+  (checkpoint still off) and folds it;
+* `cancel_thread` timing out (the step inside a 1.5 s checkpoint), and a replacement driver
+  forked in a new registry at once: the old loop's late exception unregisters only itself;
+* the wrong order. A loop forked *before* the store is allocated in the registry still
+  shuts down cleanly, because `_release_all_by` cancels every thread before it releases
+  any resource (`resource_registry.py:733-752`). A store in an inner registry, closed
+  under a loop of an outer one, ends the loop by itself, and nothing is delivered;
+* the registry closing the store while a scan of the owner's pins a backlog: neither the
+  cancel nor the close waits for the scan; the reopened store folds the WAL on its boot
+  path;
+* `stop_maintenance` hammered while another thread runs a fresh load and then `close`;
+* a driver stuck *outside* a checkpoint (its thread parked on `_maint_lock`) still loses
+  the backlog past the window and the bound;
+* SIGKILL of a process with a real loop thread at its attach, re-arm, fold, page drop and
+  detach. The reopened store is at its last commit: `integrity_check` ok, nothing
+  pending, the automatic checkpoint on and the WAL folded by the open.
+
+The injection sweep now also asserts that no step mark is left set. With both of the
+mark's exception clears removed, it fails at point 33 (`PY_START` of
+`_passive_until_short`). A one-off widening of the sweep to `contextlib`, `pathlib` and `os`
+(the store calls them inside its sections) passed both paths.
+
+```mermaid
+flowchart TD
+    F[Tip flush past MAINTENANCE_WAL_GROWTH with a driver attached] --> I{Driver inside its step's checkpoint section?}
+    I -- yes --> W[Wake it; the backlog stays the driver's]
+    I -- no --> P{A pass not refused as busy in the MAINTENANCE_LIVENESS_S before the flush?}
+    P -- yes --> W
+    P -- no: stuck outside a checkpoint --> T[Hand back: automatic checkpoint on, no-wait fold on the tip path]
+    R[A reader that never ends: leaked lease, question 37] --> PIN[Every pass pinned, not busy: counts as progress, re-arms]
+    PIN --> U[WAL unbounded until the lease goes or the store closes]
+```
+
+**S6 driver API (final, as ops should use it).**
+
+```python
+from vibe.cardano.ledger.state_store import StateStore
+
+key, store = registry.allocate(lambda _rid: StateStore.open(state_dir), StateStore.close)
+thread = registry.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
+# shutdown: leave the registry (with_registry) or registry.close_registry();
+# to stop it without the registry: store.stop_maintenance(); thread.wait_thread()
+```
+
+* Allocate the store before forking the loop. The registry's close is order-safe either
+  way, but forking first leaves a window in which a failed allocation must cancel the
+  loop by hand.
+* One loop per store. A second loop is harmless (the steps take turns on `_maint_lock`)
+  but adds nothing.
+* `stop_maintenance()` is final for that store. For a stop-and-restart, pass a `stop`
+  event to `run_maintenance` instead.
+* Never call `run_maintenance` or `maintain` under the store lock (`run_maintenance`
+  refuses).
+* Unbounded by design: a scan lease that is never released (question 37). VNODE-597
+  removes long-lived reads.
+
+Open questions (continuing from 41):
+
+* **42. Is the sticky stop right for S6?** Nothing in S6's plan restarts the loop on the
+  same store (a fresh load swaps the file under a running loop, which reconnects lazily).
+  If S6 needs a restart, a `resume_maintenance()` or a per-loop `stop` event (already
+  supported) covers it.
+* **43. A driver parked in a hung checkpoint is live for ever.** A checkpoint call that never
+  returns (an I/O hang) keeps `_maint_in_step` set, so the tip path never takes the backlog
+  back. It could not fold it anyway (the hung call holds SQLite's checkpoint lock), and the
+  tip's own writes would hang on the same disk. Accept, or add a separate long ceiling
+  (for example 10 x the window) for a single section?
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
