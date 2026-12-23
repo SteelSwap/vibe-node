@@ -6,7 +6,7 @@
   "sqlite": "3.46.1"
  },
  "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume; a fresh copy of each 44M-UTxO store, its pages dropped (posix_fadvise DONTNEED) before 20,000 random 4 KiB preads; then 300 fdatasyncs of a 4 KiB write",
- "note": "The guest's page-cache drop does not reach the host's cache of the VM's disk image: a median 'cold' random read of about 18 us is served from the host's memory, not the device. The cold cases of every series ran on this storage; a disk without that cache (and without power-loss protection, for fdatasync) is slower on the I/O-bound paths (the commit gate, the WAL folds), not on the CPU-bound boundary.",
+ "note": "The cold-read figures (a median 'cold' random read of about 18 us) were served from a cache below the container, not from the device, so they hold for this storage only; re-measure on an uncached disk (VNODE-602). The cold cases of every series ran on this storage; a disk without that cache (and without power-loss protection, for fdatasync) is slower on the I/O-bound paths (the commit gate, the WAL folds), not on the CPU-bound boundary.",
  "code": "952571da (head of #208)",
  "units": "microseconds (reads), milliseconds (fdatasync); host_loadavg: the machine running Docker (1/5/15 min)",
  "rows": [

@@ -138,8 +138,9 @@ __all__ = ["FILE_NAME", "LOAD_CHUNK_ROWS", "SCHEMA_VERSION", "ReaderLease", "Sta
 
 FILE_NAME = "ledger-state-maps.sqlite"
 # 2: frozen table groups (stake snapshots, DRep pulser inputs; M7.4.4c); 3: the ``pool_ids``
-# dictionary, whose ids the groups' pool columns hold
-SCHEMA_VERSION = 3
+# dictionary, whose ids the groups' pool columns hold; 4: ids in ``active`` only, the DRep
+# pulser's ``accounts`` copy holds pool key hashes (Elder, 2026-12-23)
+SCHEMA_VERSION = 4
 STAGING_SUFFIX = ".loading"  # a fresh load's file, renamed over the store when complete
 REAP_ROWS = 250_000  # rows of retired group tables a flush deletes (``StateStore._reap``)
 LOAD_CHUNK_ROWS = 100_000  # rows per commit of a fresh load (bounds SQLite's dirty pages)
