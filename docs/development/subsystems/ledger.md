@@ -1978,6 +1978,186 @@ Open questions (continuing from 35):
   reader that never ends (a leaked lease) re-arms forever; the WAL then grows until the
   reader goes, which no bound can prevent (VNODE-597 removes long-lived reads).
 
+**Quiet re-run** (decisive, 2026-12-23; PR #208 questions 20, 29, 30 and 34-36). Measurement
+only: no store code changed. The harness is `benchmarks/state_store/linux/quiet_rerun.py`.
+The setup:
+
+* *Runs.* Every run is a fresh Linux container (6 GB cgroup, no swap) on a fresh copy of
+  the store. The cases are cold (the copy's pages dropped) and warm (the account tables
+  read through), with three repetitions. The trees are interleaved and their order
+  rotates per repetition. The probes are head's. The node's packages come from a
+  `git archive` of the commit measured.
+* *Stores.* The earlier review's 44 M-UTxO store did not survive a reboot of the benchmark
+  machine, so it was regenerated the way the review made it. The stake-snapshot
+  benchmark's components (`test_bench_stake_snapshots.py --one gen`) were loaded by
+  `commit_gate.py gen`, and 44 M synthetic UTxO rows were added. That was done at 2.6 M
+  *and* 5.2 M accounts (the review had 22 M UTxO rows at 2.6 M). The files are 8.7 and
+  9.4 GB. The pools' parameters, which the store does not hold, are kept beside it as
+  the `PState`'s CBOR with empty delegator sets; the probes put the store's
+  `pool_delegators` sets back.
+* *Quiet.* Before each run the driver checked for a `pytest -n` process and a host load
+  average of at most 4, and recorded every wait. There was one pause, of 541 s, while
+  another session's test suite ran. No other benchmark ran. Host load was 1.6-4.0 and
+  container load 0.6-3.0, recorded per row.
+* *Environment.* Python 3.14.11 (CPython), SQLite 3.46.1. Results are in
+  `benchmarks/state_store/results/linux_quiet_rerun_*.json`.
+* *The storage* (`linux_quiet_rerun_io.json`). After the guest's page drop, a random 4 KiB
+  read of the store took 18 µs at p50 and 147-172 µs at p99. A 4 KiB `fdatasync` took
+  0.1 ms at p50. The drop does not reach the host's cache of the VM's disk image, so
+  "cold" reads came mostly from the host's memory. The CPU-bound boundary does not
+  depend on this. The I/O-bound paths do: the commit gate and the WAL folds. On a disk
+  without that cache they are slower, so the I/O figures below are for this storage only.
+
+*1. The commit gate* (`commit_gate_review.py ... driver`, `linux_quiet_rerun_gate.json` and
+`_gate_reap.json`). The `run_maintenance` loop ran in a `ResourceRegistry` linked thread
+(`fork_linked_thread`), as S6 will wire it. Mainnet-like blocks, every flush
+`synchronous=FULL`, 44 M UTxO rows. Per case, 900 flushes at N = 1 and 90 at N = 10 (three
+runs). `reap` is warm with a real DRep-pulser group retired, so every flush also reaps
+250,000 rows. Seconds:
+
+| Accounts, case | N | p50 | p95 | p99 | max | WAL max | host / container load |
+|---|---|---|---|---|---|---|---|
+| 2.6 M cold | 1 | 0.009-0.017 | 0.036-0.045 | 0.039-0.050 | 0.043-0.056 | 4.7 MiB | 1.9-2.1 / 1.1-1.4 |
+| 2.6 M cold | 10 | 0.133-0.200 | 0.144-0.211 | 0.144-0.212 | 0.144-0.212 | 9.3 MiB | 1.9-2.1 / 1.1-1.4 |
+| 2.6 M warm | 1 | 0.005-0.009 | 0.031-0.035 | 0.032-0.037 | 0.033-0.041 | 4.7 MiB | 1.7-2.3 / 1.3-1.5 |
+| 2.6 M warm | 10 | 0.102-0.151 | 0.108-0.158 | 0.115-0.170 | 0.115-0.170 | 9.3 MiB | 1.7-2.3 / 1.2-1.5 |
+| 2.6 M reap | 1 | 0.153-0.157 | 0.229-0.239 | 0.247-0.293 | 0.262-0.303 | 24.2 MiB | 1.8-2.6 / 1.1-1.6 |
+| 2.6 M reap | 10 | 0.306-0.327 | 0.365-0.383 | 0.373-0.389 | 0.373-0.389 | 32.5 MiB | 1.8-2.6 / 1.2-1.5 |
+| 5.2 M cold | 1 | 0.009 | 0.041-0.044 | 0.043-0.048 | 0.047-0.050 | 4.7 MiB | 1.7-2.7 / 1.2-2.1 |
+| 5.2 M cold | 10 | 0.129-0.142 | 0.136-0.150 | 0.137-0.161 | 0.137-0.161 | 9.3 MiB | 1.7-2.7 / 1.2-2.1 |
+| 5.2 M warm | 1 | 0.006-0.009 | 0.037-0.041 | 0.039-0.045 | 0.042-0.047 | 4.7 MiB | 1.8-3.5 / 1.4-1.9 |
+| 5.2 M warm | 10 | 0.122-0.125 | 0.128-0.130 | 0.131-0.134 | 0.131-0.134 | 9.3 MiB | 1.8-3.5 / 1.4-2.0 |
+| 5.2 M reap | 1 | 0.151-0.155 | 0.230-0.234 | 0.236-0.241 | 0.243-0.253 | 24.2 MiB | 2.2-2.9 / 1.3-1.5 |
+| 5.2 M reap | 10 | 0.286-0.318 | 0.393-0.430 | 0.398-0.437 | 0.398-0.437 | 32.5 MiB | 2.2-2.9 / 1.3-1.4 |
+
+* *The gate passes for N = 1 and N = 10* at both scales, in every case, reap included.
+  The criterion is p99 at most 2 s and max under 20 s, held for less time than a boundary
+  holds the lock. The worst p99 was 0.44 s and the worst flush 0.44 s. Anon stayed at
+  109-117 MiB.
+* The review's N = 10 flushes of 5.4-7.4 s and its 2.6 s N = 1 maximum ran on this
+  machine under contention. The flush is I/O-bound and sensitive to other work.
+* The earlier "N = 1 only" verdict was a contended machine's, and N = 100 was not re-run.
+
+*2. The epoch boundary* (`quiet_rerun.py probe-boundary`, `linux_quiet_rerun_boundary.json`).
+The trees are 01de61ec (before follow-ups 3 and 4) and head, with `run_maintenance` in a
+linked thread (*driver*) or with none (*no driver*). Each run first applies an epoch of
+2,660 blocks, so the tip carries k = 2,160 versions of diffs. Then comes the boundary as
+EPOCH does it (`rotate_snapshots`, then `freeze_drep_pulser_inputs`, in one
+`bulk_section`), with a separate 2 ms sampler, then the boundary's flush and five
+mainnet-like tip flushes with their UTxO overlay. Ranges over cold and warm and all
+three trees (they agree within noise):
+
+| | 2.6 M accounts | 5.2 M accounts |
+|---|---|---|
+| Whole boundary: 01de61ec / head, driver / head, no driver | 8.37-8.64 / 8.19-8.62 / 8.29-8.69 s | 16.52-16.76 / 16.43-16.87 / 16.42-17.20 s |
+| SNAP (`rotate_snapshots`) | 4.44-4.63 s | 8.67-9.24 s |
+| DRep pulser copies | 3.71-4.03 s | 7.58-7.89 s |
+| CPU time of the boundary (parallel readers) | 10.4-10.8 s | 21.1-21.8 s |
+| The boundary's flush (under the store lock) | 2.11-2.21 s | 3.00-3.15 s |
+| Peak `memory.current` (= `memory.peak`) | 1,874-1,883 MiB | 3,396-3,421 MiB |
+| Peak anon (`RssAnon`) | 344-347 (326-329) MiB | 340-343 (322-325) MiB |
+| Peak WAL | 376 MiB | 760 MiB |
+| `memory.current` right after the boundary | 352-358 MiB | 329-355 MiB |
+| …after its flush and five tip flushes | 641-647 MiB | 739-763 MiB |
+| First tip flush after the boundary (every tree, with or without a driver) | 0.022-0.037 s | 0.024-0.043 s |
+| Host / container load | 1.6-3.6 / 0.6-3.0 | 1.9-4.0 / 1.7-2.9 |
+
+After 100 more blocks the probe ran the same boundary with a scan open across the builds
+and the release, so the release was partial. The scan then ended, and tip flushes
+followed at once, one every 0.1 s, until the backlog was folded:
+
+| | 2.6 M: 01de61ec / head, no driver / head, driver | 5.2 M: the same |
+|---|---|---|
+| WAL left by the boundary and its flush | 557 MiB | 1,062 MiB |
+| `memory.current` while the backlog is pending | 925-928 / 990-992 / 993-995 MiB | 1,422-1,423 / 1,492-1,511 / 1,496-1,516 MiB |
+| **First tip flush after the scan ends** | **0.571-0.682 / 0.536-0.657 / 0.072-0.084 s** | **0.947-1.239 / 0.964-1.073 / 0.081-0.097 s** |
+| …the database file grew during it | 499 / 499 / 121-179 MiB (the loop's concurrent copy) | 998 / 998 / 110-171 MiB |
+| Slowest later tip flush (with the driver: the one overlapping the step) | 0.087-0.109 / 0.089-0.104 / 0.329-0.455 s | 0.091-0.262 / 0.092-0.113 / 0.265-0.502 s |
+| The backlog folded, from the scan's end | 0.58-0.69 / 0.52-0.65 / 0.54-0.73 s | 0.95-1.25 / 0.94-1.05 / 0.96-1.19 s |
+| `memory.current` after the first tip flush | 353-355 / 354-356 / 1,157-1,217 MiB | 330-335 / 330-352 / 1,651-1,733 MiB |
+| …1 s after the fifth | 446-448 / 447-448 / 431-434 MiB | 423-425 / 423-444 / 390-425 MiB |
+| Peak `memory.current` / WAL during that boundary | 1,534-1,584 / 574-591 MiB | 2,650-2,688 / 1,081-1,115 MiB |
+| The 256 MiB bound tripped | never | never |
+
+* *Question 30.* On a quiet machine the tip-path fold of a full boundary's backlog takes
+  0.54-0.68 s at 2.6 M and 0.95-1.24 s at 5.2 M. The review measured 3.9-5.7 s on the
+  same store (a pulser-only backlog of 929 MiB). As follow-up 3 found at 1 M UTxO, most
+  of that was contention.
+* With the driver the first tip flush is an ordinary one (0.07-0.10 s), and the loop
+  folds the backlog within 0.5-1.2 s of the scan's end. One tip flush overlaps the step,
+  at 0.27-0.50 s. Until the step completes, `memory.current` holds the backlog's cached
+  WAL pages (1.2-1.7 GB). The tip-path fold drops them at once.
+
+*3. Maintenance-bound inputs* (`maintenance_probe.py probe --window 5` on the 44 M store,
+head, `linux_quiet_rerun_maint.json`). The probe's boundary is a pulser-only build with a
+scan open across it. A driver is attached, and the probe runs the steps itself: two
+sequential repetitions and one with the step on another thread, three runs per case:
+
+| | 2.6 M | 5.2 M |
+|---|---|---|
+| WAL left by the boundary | 453-454 MiB | 906-907 MiB |
+| WAL appended per mainnet-like tip flush while the backlog is pending | 22.3-24.2 MiB | 22.3-24.2 MiB |
+| Those tip flushes, p50 / max | 0.083 / 0.183 s | 0.089 / 0.151 s |
+| `maintain()` | 0.31-0.62 s | 0.62-2.04 s |
+| Peak `memory.current` during the step (anon) / after it | 1,658-1,659 (111) / 138 MiB | 2,959-3,047 (106-107) / 118-138 MiB |
+| The step on another thread: wall time / tip flushes overlapping it | 0.37-0.60 s / 1-2 | 0.74-1.13 s / 3-4 |
+| …those flushes, p50 / max | 0.165-0.268 / 0.182-0.306 s | 0.127-0.192 / 0.176-0.244 s |
+| …the WAL's growth during the working step | 22-46 MiB | 69 MiB |
+| Host / container load | 2.8-4.0 / 1.8-3.0 | 2.4-3.8 / 1.3-2.4 |
+
+*A full-size reward flush* (`quiet_rerun.py probe-reward`, `linux_quiet_rerun_reward.json`).
+In one flush, every delegated account's balance changes, as `applyRUpd` credits each
+reward (`addToBalanceAccounts`, Shelley `LedgerState/IncrementalStake.hs:85-127`). That is 2.47 M accounts at 2.6 M and 4.94 M at 5.2 M. The probe built the
+reward version as one diff over the anchor. Its reap was off, so the WAL is the reward's
+own. It was measured alone (WAL checkpointed to 0 first), and with a backlog pending
+(pulser-only, 453 / 906 MiB) and a driver attached that had not stepped yet:
+
+| | 2.6 M | 5.2 M |
+|---|---|---|
+| The flush alone / its WAL | 4.41-4.64 s / 250.2 MiB | 24.1-25.1 s / 500.3 MiB |
+| Peak anon during it (the version's in-memory diff) / peak `memory.current` | 2,135-2,136 / 2,676-2,956 MiB | 4,151-4,152 / 5,191-5,752 MiB |
+| With the backlog pending | 4.37-4.53 s, WAL +250.2 MiB, bound not passed, backlog still pending | 25.6-27.0 s; the WAL reached 1,407 MiB, passed the bound, and the flush folded the backlog itself (the file +901 MiB, WAL 0) |
+| …peak `memory.current` | 3,353-3,392 MiB | 6,064-6,144 MiB, the limit: page cache reclaimed, no swap, no OOM |
+| Host / container load | 2.7-3.7 / 1.3-1.7 | 2.2-3.3 / 1.4-2.0 |
+
+What the numbers imply. These are recommendations for Elder Millenial, not decisions:
+
+* **20 (the 5 s target).** It is missed on a quiet machine: the whole boundary takes
+  8.2-8.7 s at 2.6 M and 16.4-17.2 s at 5.2 M. SNAP alone is 4.4-4.6 s at 2.6 M, under
+  the target, and 8.7-9.2 s at 5.2 M. Follow-ups 3 and 4 did not change the boundary
+  (01de61ec and head agree). The boundary's flush adds 2.1 / 3.0-3.2 s under the store
+  lock. Option (e) can save at most the pulser copies' share (3.7-4.0 / 7.6-7.9 s),
+  which leaves 5.2 M at SNAP's 9 s. Only spreading the work over the epoch, as Haskell's
+  pulsers do, could reach 5 s at 5.2 M. The choice between (d) and (e) is unchanged.
+* **29.** The tip flushes that overlap a step took at most 0.31 s in the probe (p50
+  0.13-0.27 s) and 0.27-0.50 s after a full boundary. That is under the gate's 2 s by 4x
+  or more.
+  Recommendation: acceptable; no scheduling is needed.
+* **34.** With no driver, the first tip flush after a pinning scan pays 0.54-0.68 s at
+  2.6 M and 0.95-1.24 s at 5.2 M, once per boundary that a scan pinned. With a driver it
+  is 0.07-0.10 s. Both pass the gate, and the no-driver path releases the backlog's page
+  cache sooner. Recommendation: the tip-path fold is acceptable until S6 wires the
+  loop, so the wiring is not a precondition for merging. Re-measure on an uncached disk
+  before the claim.
+* **35.** A tip flush appends 22.3-24.2 MiB of WAL on the 44 M store, the same as on the
+  1 M store, and a working step grows the WAL 22-69 MiB (at most 27% of the bound).
+  Recommendation: keep 256 MiB as the stuck-driver bound for tip flushes, about 10 of
+  them.
+* **36.** A full reward flush appends 250.2 MiB at 2.6 M (98% of the bound) and 500.3 MiB
+  at 5.2 M, about 106 bytes per changed account. Above about 2.5 M delegated accounts it
+  passes the bound on its own. At 5.2 M it then folded a 906 MiB backlog inside a 25 s
+  flush: whenever a backlog is pending when the reward flush lands, a healthy driver
+  loses it to the tip path.
+  Recommendation: make the bound a liveness test (growth since the loop's last step
+  *started*), not a size test; or have S6 order the reward flush before the builds.
+* **38 (new).** The reward version's diff held 2.1 GB of anon at 2.6 M and 4.2 GB at 5.2 M
+  (about 800 bytes per changed account). At 5.2 M `memory.current` hit the 6 GB limit and the
+  flush took 24-25 s under the store lock, against 4.4-4.6 s at 2.6 M (the reclaim at
+  the limit). The probe models `applyRUpd` with the existing diff machinery; no 4.15 /
+  4.23 code exists yet. Recommendation: the reward application in 4.15 / 4.23 should
+  stream into the store (or be chunked), not build one in-memory diff of every account.
+  The LedgerDB would hold such a diff for k blocks.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

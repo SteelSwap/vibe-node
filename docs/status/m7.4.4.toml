@@ -132,3 +132,19 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "m7.4.4c (VNODE-596) review of follow-up 4 numbers (Linux, 6 GB cgroup, cold, fresh container per run, 1M-UTxO store, --pin 14; non-decisive, load per row): a scan held through a reward-sized flush and 14 tip flushes trips the bound in every run before the fix; the tip flush right after the scan ends 0.42-0.52 -> 0.053-0.062 s at 2.6M and 0.82-0.94 -> 0.065-0.067 s at 5.2M accounts, the loop folding the backlog within 0.31-0.88 s; the reward-sized flush (306-325k entries) appends 128-130 / 235-238 MiB of WAL"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_maintenance_fu4_review_pin.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) decisive quiet re-run, commit gate (Linux, 6 GB cgroup, fresh container and store copy per run, 44M UTxO rows at 2.6M and 5.2M accounts, run_maintenance in a ResourceRegistry linked thread, every flush synchronous=FULL; one 541 s pause for another session's suite, host load 1.7-3.5 and container load 1.1-2.1 per row): N = 1 and N = 10 mainnet-like flushes pass the gate in every case, reap pending included: p99 at most 0.44 s and max at most 0.44 s over 900 / 90 flushes per case; WAL at most 4.7 / 9.3 MiB (32.5 MiB with a reap); cold random reads were served largely from the host's cache of the VM disk (18 us p50), so the I/O figures hold for this storage only"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_quiet_rerun_gate.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) decisive quiet re-run, epoch boundary on the 44M-UTxO store (01de61ec, head with and without a run_maintenance driver, interleaved, cold and warm, three repetitions; host load 1.6-4.0, container load 0.6-3.0): whole boundary 8.2-8.7 s at 2.6M and 16.4-17.2 s at 5.2M accounts (SNAP 4.4-4.6 / 8.7-9.2 s, pulser copies 3.7-4.0 / 7.6-7.9 s), so the 5 s target is missed; peak memory.current 1.87-1.88 / 3.40-3.42 GB, anon at most 347 MiB, WAL 376 / 760 MiB; with a scan pinning the release, the first tip flush after it folds the backlog in 0.54-0.68 / 0.95-1.24 s without a driver (the review's 3.9-5.7 s was contention) and takes 0.07-0.10 s with one, the loop folding it within 0.5-1.2 s"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_quiet_rerun_boundary.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) decisive quiet re-run, maintenance-bound inputs on the 44M-UTxO store: a mainnet-like tip flush appends 22.3-24.2 MiB of WAL while a backlog is pending; maintain() 0.31-0.62 / 0.62-2.04 s at 2.6M / 5.2M accounts; a working step grows the WAL 22-69 MiB, with the tip flushes overlapping it at most 0.31 s (p50 0.13-0.27 s)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_quiet_rerun_maint.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) decisive quiet re-run, a full-size reward flush (every delegated account's balance in one flush): 250.2 MiB of WAL at 2.6M accounts (under the 256 MiB MAINTENANCE_WAL_GROWTH) and 500.3 MiB at 5.2M, about 106 bytes per account; at 5.2M it passes the bound on its own and folds a pending 906 MiB backlog inside its own 25.6-27.0 s flush; the reward version's in-memory diff held 2.1 / 4.2 GB of anon and memory.current reached the 6 GB limit at 5.2M (no swap, no OOM)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_quiet_rerun_reward.json"
