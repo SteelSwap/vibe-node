@@ -17,6 +17,9 @@ tests settle them from the vendored Haskell test sources at the 11.2.4 pins:
   (``Api/State/QuerySpec.hs``) and the Shelley genesis
   (``Shelley/Serialisation/Golden/Genesis.hs``): each file is read, by the
   helper its kind's check mode stands for.
+* m7.0.4's ``ledger/`` root (``eras/<era>/impl/golden``): each file is read by
+  its era's test suite, except the Dijkstra ``translations.cbor`` (unread);
+  the read translation goldens recompute a TxInfo (``CHECK_GAPS``).
 
 A vendor bump that starts reading an unread file, or changes a helper, fails
 here until the tables in ``golden.py`` are updated.

@@ -77,7 +77,7 @@ the accounting test (`tests/conformance/golden/test_unread_goldens.py`).
 `tests/conformance/golden/test_check_modes.py` re-checks from the Haskell
 sources that they stay unread.
 
-At the 11.2.4 pins: **635 files, 25 pass, 20 skipped (unread), 590 divergent**.
+At the 11.2.4 pins: **635 files, 25 pass, 21 skipped (unread), 589 divergent**.
 
 Every registered divergence also names the exception it fails with today
 (`raises`, see the [Testing Guide](../reference/testing.md#divergence-registry)).
@@ -89,25 +89,28 @@ any byte difference is a real failure, not a silent XFAIL.
 | Case-id prefix | Vendored root | Haskell writer |
 |----------------|---------------|----------------|
 | `cardano/`, `shelley/`, `byron/` | `vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/{cardano,shelley,byron}` | `goldenTest_all` (Golden.hs:251-276) with the cardano/shelley/byron `Golden.hs` drivers |
-| `ledger/` | `vendor/cardano-ledger/eras/*/impl/golden` | `cborAnnGoldenSpec` (`tx.cbor`), `goldenJsonPParams*Spec`, `GoldenTranslation`, Dijkstra `GoldenSpec` (`hashtx.hex`) |
+| `ledger/` | `vendor/cardano-ledger/eras/*/impl/golden` | `cborAnnGoldenSpec` (`tx.cbor`), `goldenJsonPParams*Spec`, `GoldenTranslation` (Alonzo, Babbage, Conway; the Dijkstra `translations.cbor` is unread), Dijkstra `GoldenSpec` (`hashtx.hex`) |
 | `ledger-binary/` | `vendor/cardano-ledger/libs/cardano-ledger-binary/golden` | ledger-binary `GoldenSpec` (Leios PV12/PV13) |
 | `vrf/` | `vendor/cardano-base/cardano-crypto-praos/test_vectors` | `Test.Crypto.VRF` (`checkVer03TestVector`, `checkVer13TestVector`) |
 | `bls/` | `vendor/cardano-base/cardano-crypto-class/bls12-381-test-vectors/test_vectors` | `Test.Crypto.EllipticCurve` |
 | `byron-ledger/` | `vendor/cardano-ledger/eras/byron/ledger/impl/golden` | `goldenTestCBOR` (hex dump round-trip), `deprecatedGoldenDecode`, `goldenTestCanonicalJSONDec`, from `testlib/Test/Cardano/Chain/*/CBOR.hs` and `Genesis/Json.hs` |
 | `byron-crypto/` | `vendor/cardano-ledger/eras/byron/crypto/golden` | `goldenTestCBOR`, `deprecatedGoldenDecode`, `goldenTestJSONDec`, from `testlib/Test/Cardano/Crypto/{CBOR,Json}.hs` |
-| `alonzo-suite/` | `vendor/cardano-ledger/eras/alonzo/test-suite/golden` | `Test.Cardano.Ledger.Alonzo.Golden` (`Alonzo/Golden.hs:181-262`): `cborAnnGoldenSpec` of the example block, `aesonGoldenSpec`/`itGoldenToJSON`, the mainnet Alonzo genesis decode, the node-issue-4228 block's min fee |
+| `alonzo-suite/` | `vendor/cardano-ledger/eras/alonzo/test-suite/golden` | `Test.Cardano.Ledger.Alonzo.Golden` (`Alonzo/Golden.hs:181-268`): `cborAnnGoldenSpec` of the example block, `aesonGoldenSpec`/`itGoldenToJSON`, the mainnet Alonzo genesis decode, the node-issue-4228 block's min fee |
 | `ledger-api/` | `vendor/cardano-ledger/libs/cardano-ledger-api/golden` | `Test.Cardano.Ledger.Api.State.QuerySpec` (`QuerySpec.hs:92-151`): `cborGoldenSpec` at `eraProtVerHigh` and `itGoldenToJSON` per era and query |
 | `shelley-suite/` | `vendor/cardano-ledger/eras/shelley/test-suite/test/Golden` | `goldenTestJSON` of `ShelleyGenesis` (`Shelley/Serialisation/Golden/Genesis.hs:51-64`) |
 | `cardano-binary/` | `vendor/cardano-base/cardano-binary/test/golden` | none: no cardano-base test reads these files at the pin |
 
 The last six roots were added by M7.0.4b (228 files). The Byron ones are
 DEFER-LOW with the Byron ledger (`m7.4.27-byron-ledger-pbft`), the Dijkstra
-query goldens are on the 11.3 watch list. Fifteen Byron files and the five
-cardano-binary files are `unread`, and skipped: twelve Byron ledger files are
+query goldens are on the 11.3 watch list. Fifteen Byron files, the five
+cardano-binary files and the Dijkstra `translations.cbor` (of m7.0.4's
+`ledger/` root) are `unread`, and skipped: twelve Byron ledger files are
 in `cardano-ledger-byron.cabal`'s `data-files` but no test names them; the
 three `ProtocolMagic{0,1,2}_Legacy_HasNetworkMagic` lost their reader in
 cardano-ledger d1674af7de (2019); no cardano-base source or `.cabal` file
-names the five `TestSimpleIndexed*`. Each skip gives its own reason
+names the five `TestSimpleIndexed*`; Dijkstra has no `GoldenTranslation`
+(only Alonzo, Babbage and Conway do), so its `translations.cbor` is covered
+by the `golden/*.cbor` `data-files` glob only. Each skip gives its own reason
 (`UNREAD` in `golden.py`). Not in the corpus: Plutus' own goldens
 (`vendor/plutus/**/golden`: compiler, pretty-printer and type-checker
 outputs, the flat `encoding-stability` and the crypto hash-parity goldens;
@@ -138,6 +141,15 @@ The other decode-only checks match Haskell's: `ledger/pparams-json`
 `Right ()`, Vintage/Helpers/GoldenRoundTrip.hs:177-182). `DECODE_GAPS` in
 `golden.py` holds the split, and `test_check_modes.py` re-derives it from the
 Haskell sources.
+
+One `round-trip` kind checks less than Haskell in the same way (found in the
+M7.0.4b review): the Haskell translation test never re-encodes
+`translations.cbor`; it decodes each instance, recomputes the TxInfo and
+compares it with the stored one. `CHECK_GAPS` adds it to `DECODE_GAPS`.
+
+| Kind | Files | Haskell also checks | Gap |
+|------|------:|---------------------|-----|
+| `ledger/translations` | 3 | `mkPlutusTxInfo` of each instance `==` its stored `VersionedTxInfo` (`Alonzo/Translation/Golden.hs:46-81`) | [translations TxInfo](../specs/gap-analysis.md#conformance-the-ledger-translations-goldens-are-round-tripped-but-the-txinfo-is-not-recomputed) |
 
 ### Reading the corpus
 

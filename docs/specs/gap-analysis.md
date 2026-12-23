@@ -280,6 +280,16 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.4.18-genesis-initial-state`). Deepen later: port `exampleShelleyGenesis` and compare the decoded file with it.
 **Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
 
+### Conformance — the ledger translations goldens are round-tripped but the TxInfo is not recomputed
+
+**Spec reference:** Alonzo ledger spec, "Plutus Script Validation" (Figure 5): `valContext` builds the context passed to a script and is kept abstract ([Alonzo transactions](transactions/alonzo-transactions.md)). Haskell: cardano-ledger `eras/alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/Translation/Golden.hs:46-81` (`assertTranslationResultsMatchGolden`, `assertTranslationComparison`), `Translation/TranslationInstance.hs:52-60` (`TranslationInstance`), called from `eras/{alonzo,babbage,conway}/impl/test/Test/Cardano/Ledger/*/GoldenTranslation.hs` (Alonzo :34-38, Babbage and Conway :32-36).
+**Era:** Alonzo, Babbage, Conway
+**Spec says:** the context is abstract; the Plutus ledger API fixes its shape per language.
+**Haskell does:** decodes each `TranslationInstance` of `golden/translations.cbor` (protocol version, language, UTxO, transaction, Plutus purpose, and the expected `VersionedTxInfo`), recomputes the TxInfo with `mkPlutusTxInfo` (:69), and asserts it equals the stored one (`assertEqual errorMessage expected $ toVersionedTxInfo slang actual`, :70). The file is never re-encoded.
+**Delta:** vibe's three cases (`ledger/{alonzo,babbage,conway}/impl/golden/translations.cbor`, check mode `round-trip`) would pass on a byte-identical decode and re-encode, without computing a TxInfo, the thing the golden exists to check.
+**Implications:** none today: the three cases are strict xfails (`MissingCodecError`; owners `m7.5.11-txinfo-alonzo-babbage-eras` and `m7.5.9b-txinfo-conway-v3`). Deepen later, as the decode-only gaps: once vibe can decode the instances, compute each TxInfo with vibe's translation and compare it with the stored result. The Dijkstra `translations.cbor` is read by no Haskell test at the pin, so it is skipped (`UNREAD`), not divergent.
+**Discovered during:** M7.0.4b adversarial review, comparing each kind's check with the Haskell test that reads its files.
+
 ## Deliberate deviations found in the 2026-12-21 review
 
 On 2026-12-21 we listed every place where vibe-node is built differently from the Haskell node *on purpose*: either Elder Millenial decided it, or it was kept without being written down. Elder's [technology decisions of 2026-12-22](../development/rework-plan.md#technology-decisions-2026-12-22) then changed some of them. Each deviation is recorded once, in the per-system gap document where one exists and here otherwise. Repeated items from the review are merged.

@@ -20,7 +20,9 @@ Haskell counterparts (paths under ``vendor/``):
   (``libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Core/JSON.hs:70-87``)
   check ``pparams.json`` (decode only) and ``pparams-update.json``
   (``encodePretty`` text); ``GoldenTranslation`` checks ``translations.cbor``
-  (``eras/{alonzo,babbage,conway}/impl/test/Test/Cardano/Ledger/*/GoldenTranslation.hs``);
+  (``eras/{alonzo,babbage,conway}/impl/test/Test/Cardano/Ledger/*/GoldenTranslation.hs``:
+  recompute each instance's TxInfo, :data:`CHECK_GAPS`; Dijkstra's
+  ``translations.cbor`` is read by no test, :data:`UNREAD`);
   Dijkstra's ``GoldenSpec`` checks ``hashtx.hex`` = ``hashTx exampleDijkstraTx``
   (``eras/dijkstra/impl/test/Test/Cardano/Ledger/Dijkstra/GoldenSpec.hs``,
   ``goldenForHashHex``, Binary/Golden.hs:161-176); and the ledger-binary
@@ -46,7 +48,7 @@ Haskell counterparts (paths under ``vendor/``):
     Fifteen of these files are read by no test at the pin (:data:`UNREAD`;
     their tests are skipped, never counted as passing).
   - ``eras/alonzo/test-suite/golden``: ``Test.Cardano.Ledger.Alonzo.Golden``
-    (``eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs:181-262``):
+    (``eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs:181-268``):
     ``block.cbor`` by ``cborAnnGoldenSpec`` at ``eraProtVerLow`` (5), the JSON
     files by ``aesonGoldenSpec``/``itGoldenToJSON``, the mainnet Alonzo genesis
     decoded, and the hex block of node issue 4228 decoded at ``eraProtVerHigh``
@@ -110,6 +112,7 @@ __all__ = [
     "BYRON_DECODE_ONLY",
     "CHECK_MODES",
     "CRYPTO_TESTS",
+    "CHECK_GAPS",
     "DECODE_GAPS",
     "DECODE_ONLY_KINDS",
     "ERA_PROT_VER_HIGH",
@@ -225,7 +228,7 @@ DECODE_ONLY_KINDS: Mapping[str, str] = {
     "it with exampleGenesisData0 (Chain/Genesis/Json.hs:66-72)",
     "byron-crypto/json": "goldenTestJSONDec decodes a legacy ProtocolMagic (Crypto/Json.hs:22-33)",
     "alonzo-suite/genesis-json": "eitherDecodeFileStrict of the mainnet Alonzo genesis must "
-    "equal expectedGenesis (Alonzo/Golden.hs:221-227)",
+    "equal expectedGenesis (Alonzo/Golden.hs:222-228)",
     "alonzo-suite/min-fee-block": "decodeFullAnnotator at eraProtVerHigh, then alonzoMinFeeTx "
     "of the first tx must be 1006053 lovelace (Alonzo/Golden.hs:230-268)",
     "shelley-suite/genesis-json": "goldenTestJSON decodes the file and compares it with "
@@ -256,6 +259,21 @@ value, ``expectRightDeepExpr_``, JSON.hs:70-76) and :data:`BYRON_DECODE_ONLY`
 ``Right ()``, Vintage/Helpers/GoldenRoundTrip.hs:177-182).
 ``tests/conformance/golden/test_check_modes.py`` re-derives this split from
 the Haskell sources."""
+
+CHECK_GAPS: Mapping[str, str] = {
+    **DECODE_GAPS,
+    "ledger/translations": "conformance-the-ledger-translations-goldens-are-round-tripped-but-"
+    "the-txinfo-is-not-recomputed",
+}
+"""Every kind whose Haskell test checks more than vibe's check (value: the
+gap's anchor in ``docs/specs/gap-analysis.md``): :data:`DECODE_GAPS`, plus the
+read ``translations.cbor`` goldens (Alonzo, Babbage, Conway). Their Haskell
+test (``assertTranslationResultsMatchGolden``,
+``eras/alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/Translation/Golden.hs:46-81``)
+decodes each ``TranslationInstance``, recomputes its TxInfo with
+``mkPlutusTxInfo`` and compares it with the stored one; vibe's ``round-trip``
+check re-encodes the bytes and never computes a TxInfo. To deepen later, as
+the decode-only gaps (m7.0.4b review)."""
 
 BYRON_DECODE_ONLY: frozenset[str] = frozenset(
     {
@@ -335,6 +353,12 @@ UNREAD: Mapping[str, str] = {
         )
         for i in range(3)
     },
+    "ledger/dijkstra/impl/golden/translations.cbor": (
+        "no Haskell test reads eras/dijkstra/impl/golden/translations.cbor at the 11.2.4 pin: "
+        "it is covered by the golden/*.cbor glob in cardano-ledger-dijkstra.cabal data-files "
+        "only; Dijkstra has no GoldenTranslation test or gen-golden executable (Alonzo, "
+        "Babbage and Conway do)"
+    ),
     **{
         f"cardano-binary/TestSimpleIndexed{i}": (
             f"no Haskell test reads cardano-binary/test/golden/TestSimpleIndexed{i} at the "
@@ -345,8 +369,8 @@ UNREAD: Mapping[str, str] = {
 }
 """Vendored golden files no Haskell test reads at the pins, with the reason.
 
-Listed in the packages' ``data-files`` (Byron) or nowhere (cardano-binary),
-but no test source names them, so there is nothing to compare. They are
+Listed in the packages' ``data-files`` (Byron, the Dijkstra ``translations.cbor``)
+or nowhere (cardano-binary), but no test source names them, so there is nothing to compare. They are
 SKIPPED, never passing (Elder's decision, 2026-12-23): the case test carries
 ``no_haskell_check(reason=...)``, which the divergence plugin turns into a
 skip with that reason; :func:`check_codec_case` raises
@@ -446,6 +470,8 @@ def describe(case_id: str) -> CaseInfo:
         era = cast(Era, era_dir)
         kind = _LEDGER_FILES.get(fname, f"ledger/{fname}")
         version = "json" if fname.endswith(".json") else f"pv{ERA_PROT_VER_LOW[era_dir]}"
+        if case_id in UNREAD:
+            kind, version = "ledger/unread", "unread"
         return CaseInfo(case_id, kind, era, version, path, "")
     if corpus.prefix in _EXTRA_DESCRIBERS:
         kind, era, version, label = _EXTRA_DESCRIBERS[corpus.prefix](case_id, parts)
