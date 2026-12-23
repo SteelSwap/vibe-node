@@ -66,7 +66,7 @@ The hard fork combinator (HFC), the era index, the extended ledger state and the
 | Module | Haskell counterpart | What the contract fixes | Implemented in |
 |--------|--------------------|-------------------------|----------------|
 | `consensus/hardfork/cardano/eras.py` | `Ouroboros.Consensus.Cardano.Block` (`CardanoEras`), disk tags in `Cardano/Node.hs` | `CardanoEra` 0 (Byron) … 6 (Conway); block tags 0 = Byron EBB, 1 = Byron, 2 … 7 = Shelley … Conway; Dijkstra (index 7, tag 8) raises `UnsupportedEra` | 3.2 (implemented, see below) |
-| `consensus/hardfork/history/` | `Ouroboros.Consensus.HardFork.History` (`EraParams`, `Summary`, `Qry`, `EpochInfo`) | `EraParams`, `SafeZone`, `Bound` (with the Peras round), `EraSummary`, `Summary`, `Qry`, `PastHorizonException`, `Interpreter`, `EpochInfo`; `fixed_epoch_info` is real | 3.4 |
+| `consensus/hardfork/history/` | `Ouroboros.Consensus.HardFork.History` (`EraParams`, `Summary`, `Qry`, `EpochInfo`) | `EraParams`, `SafeZone`, `Bound` (with the Peras round), `EraSummary`, `Summary`, `Qry`, `PastHorizonException`, `Interpreter`, `EpochInfo`; `fixed_epoch_info` is real | 3.4 (implemented, see below) |
 | `consensus/hardfork/combinator/state.py` | `HardFork.Combinator.State(.Types)` | `HardForkState` telescope (`Past` bounds + `Current` state; era = number of past eras), `TransitionInfo`, `HardForkLedgerConfig` | 3.12 |
 | `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13 |
 | `consensus/hardfork/combinator/protocol.py` | `HardFork.Combinator.Protocol` | `HardForkValidationErr`, `HardForkLedgerView`, `HardForkConsensusConfig`, tick / update / reupdate | 3.13 |
@@ -117,6 +117,56 @@ Evidence: `packages/vibe-cardano/tests/consensus/test_cardano_era_index.py` read
 
 For consumer unit tests, `vibe.cardano.testing.fakes.hardfork` re-exports `fixed_epoch_info`, and `vibe.cardano.testing.fakes.clock` provides `FakeClock` (a settable `SystemTime`) and `FakeBlockchainTime`.
 
+## The hard fork history (M7.3.4)
+
+`vibe.cardano.consensus.hardfork.history` ports `Ouroboros.Consensus.HardFork.History` from ouroboros-consensus 5.5.0.0: `EraParams` and `SafeZone`, the `Summary` of `EraSummary` values (`Bound` start, `EraEnd` end, parameters), `summarize` and `mkUpperBound`, `invariantSummary`, the queries (`slotToEpoch`, `slotToEpoch'`, `epochToSlot`, `epochToSlot'`, `epochToSize`, `slotToWallclock`, `wallclockToSlot`, `slotToSlotLength`, `slotToGenesisWindow`) with `runQueryEraIndexed`, `runQuery` and `interpretQuery`, `unsafeExtendSafeZone`, `summaryToEpochInfo`, and the `Serialise` codecs. Time is exact: `RelativeTime` and `SlotLength` are `Fraction` seconds, encoded as integer picoseconds and milliseconds as Haskell does.
+
+| Haskell | vibe | Notes |
+|---|---|---|
+| `EraParams.hs` (`EraParams`, `SafeZone`, `Serialise`) | `history/era_params.py` | 4 fields, or 5 with a Peras round length; the obsolete `safeBeforeEpoch` `[1, e]` still decodes |
+| `Summary.hs` (`Bound`, `EraEnd`, `EraSummary`, `Summary`, `summarize`, `mkUpperBound`, `invariantSummary`) | `history/summary.py` | `Bound` encodes 4 fields and decodes 3 or 4; a `Summary` encodes as an indefinite-length list and decodes keeping the first `n_eras` |
+| `Qry.hs` (`evalExprInEra`, `runQueryEraIndexed`, the queries, `Interpreter`) | `history/qry.py` | one private function per `Expr` constructor, with the same era-end guards; oldest era that answers wins |
+| `EpochInfo.hs` (`summaryToEpochInfo`, `interpreterToEpochInfo`, `dummyEpochInfo`) | `history/epoch_info.py` | every method raises `PastHorizonException` past the horizon |
+
+```mermaid
+flowchart LR
+    SH[Shape<br/>EraParams per era] --> SU[summarize<br/>tip + transitions]
+    TR[Transitions] --> SU
+    SU --> SM[Summary<br/>EraSummary per era]
+    SM --> Q[runQueryEraIndexed<br/>oldest era that answers]
+    Q -->|answer| A[slot / epoch / time]
+    Q -->|no era| PH[PastHorizonException]
+    SM --> EI[summaryToEpochInfo]
+    SM --> C[CBOR<br/>GetInterpreter]
+```
+
+Evidence, all computed by Haskell:
+
+- `packages/vibe-cardano/tests/consensus/test_hfc_history_golden.py`: the N2C `Result_HardFork` golden (the `GetInterpreter` result) and the eight `EraParams` of the `LedgerConfig` golden decode and re-encode byte for byte, and `summarize` of the example shape gives the golden summary.
+- `tests/conformance/consensus/test_hfc_history_replay.py` replays the `hfc-history` exporter's vectors (`tests/conformance/vectors/consensus/hfc-history/`, built by `infra/ledger-oracle`, README "HFC history vectors"): 300 summaries from Haskell's own `genSummary`, 200 `summarize` cases from `genShape`, 6 mainnet-, preprod- and devnet-shaped summaries, every slot and epoch up to two past the horizon and times around every bound (picosecond neighbours included), with each answer's era index and `PastHorizonException` at exactly the same arguments; 600 mutated summaries for `invariantSummary`; and 77 CBOR inputs with Haskell's decoder verdict, re-encoding, trailing bytes and `deserialiseOrFail` verdict.
+
+Nothing on the node's path calls the history yet: module 3.17 routes the clock and slot/epoch conversions through it and deletes `slot_arithmetic.py`. The Peras round queries are not ported ([gap entry](../../../specs/gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries)).
+
+::: vibe.cardano.consensus.hardfork.history.era_params
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.hardfork.history.summary
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.hardfork.history.qry
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.hardfork.history.epoch_info
+    options:
+      show_source: false
+      members_order: source
+
 ## Modules
 
 ### Nonce Evolution
@@ -139,7 +189,7 @@ Wall-clock to slot conversion, epoch boundary detection, and slot timing for the
 
 ### Hard Fork Combinator
 
-Legacy multi-era validation dispatch. Nothing on the node's path imports it; its `Era` enum and protocol-version transition detection were deleted in M7.3.2, and 3.4, 3.12 and 3.17 replace or delete the rest.
+The ledger-state translation stubs (`translate_ledger_state`, `translate_through_eras`), which module 3.12 replaces. Nothing on the node's path imports it. Its `Era` enum and protocol-version transition detection were deleted in M7.3.2, and its invented era history (`HardForkConfig`, `slot_to_epoch_hfc`, `PastHorizonError`, `HFCState`) in M7.3.4.
 
 ::: vibe.cardano.consensus.hfc
     options:
