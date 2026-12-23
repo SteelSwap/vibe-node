@@ -235,6 +235,8 @@ _CHILD = textwrap.dedent(
         after(sn, "dec_snap_shot_into_store", 1)
     elif mode == "load-gov":  # ... while its psDRepState streams in
         after(sn, "_dec_drep_state_into_group", 1)
+    elif mode == "load-pool-ids":  # ... once its mark's first batch has pool ids, no rows
+        after(st.StateStore, "assign_pool_ids", 1)
     if mode.startswith("load"):
         c.decode_new_epoch_state(raw, c.CONWAY, store)
         raise SystemExit("not killed")
@@ -280,6 +282,7 @@ _CHILD = textwrap.dedent(
 _MODES = {  # mode -> the anchor that must survive
     "load-snap": "v0",
     "load-gov": "v0",
+    "load-pool-ids": "v0",
     "sums": "v0",
     "pools": "v0",
     "pulser": "v0",

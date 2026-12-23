@@ -518,6 +518,83 @@ def test_pool_ids_survive_a_rolled_back_build_and_a_restart(
         assert [_enc_snap(stored_snap_shot(store.open_group(g))) for g in gids] == want
 
 
+@_needs_devnet
+@pytest.mark.parametrize("seed", [41, 42])
+def test_pool_ids_and_pulser_follow_the_reference_through_pool_churn(
+    tmp_path: Path, seed: int
+) -> None:
+    """Pools registered and retired between boundaries, rollbacks across boundaries, a restart.
+
+    Adversarial review of follow-up 2: ``_block`` registers and retires pools and points
+    accounts at unregistered ones; boundaries run SNAP and the DRep pulser copy on both
+    chains. Every version's snapshots must encode as the reference's (pool-keyed maps
+    included) and every pulser copy must be the reference's ``dpAccounts`` projection,
+    ``dpInstantStake`` and ``dpDRepState`` (Governance.hs:500-507). The dictionary is
+    append-only and one id per pool; after a restart the anchor's snapshots decode the same.
+    """
+    rng = random.Random(seed)
+    raw = _devnet_state()
+    store = StateStore.open(tmp_path)
+    w = _World(
+        store,
+        [nes_codec.decode_new_epoch_state(raw, CONWAY, store)],
+        [nes_codec.decode_new_epoch_state(raw, CONWAY)],
+    )
+    pool_ids = [rng.randbytes(28) for _ in range(30)] + [
+        bytes(p) for p in _parts(w.ref[0])[2].ps_stake_pools
+    ]
+    epoch, boundaries, crossed, pulsers = 200, 0, 0, 0
+    seen: dict[int, bytes] = {}
+    try:
+        for step in range(80):
+            r = rng.random()
+            if r < 0.12 and len(w.sys) > 1:
+                n = rng.randrange(1, min(K, len(w.sys) - 1) + 1)
+                tips = w.sys[-n:]
+                if any(
+                    t.nes_es.es_snapshots is not w.sys[-n - 1].nes_es.es_snapshots for t in tips
+                ):
+                    crossed += 1
+                del w.sys[-n:], w.ref[-n:], tips
+            elif r < 0.3:
+                epoch += 1
+                boundaries += 1
+                _boundary(w, epoch)
+                acc, ist, _ps, vs = _parts(w.sys[-1])
+                racc, rist, _rps, rvs = _parts(w.ref[-1])
+                pulser = freeze_drep_pulser_inputs(
+                    store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps
+                )
+                assert dict(pulser.dp_accounts) == _pulser_view(racc.ca_states)
+                assert dict(pulser.dp_instant_stake) == dict(rist.cis_credential_stake)
+                assert _dreps_bytes(pulser.dp_drep_state) == _dreps_bytes(rvs.vs_dreps)
+                pulsers += 1
+                del pulser
+            else:
+                _block(w, rng, pool_ids)
+            if len(w.sys) > K + 1:
+                j = len(w.sys) - 1 - K
+                flush_ledger_state(store, w.sys[j], f"slot-{step}".encode())
+                del w.sys[:j], w.ref[:j]
+                gc.collect()
+            for i in {len(w.sys) - 1, rng.randrange(len(w.sys))}:
+                _check_snapshots(w, i)
+            ids = dict(store._db.execute("SELECT id, pool FROM pool_ids"))
+            assert all(ids[i] == p for i, p in seen.items())  # never renumbered
+            assert len(set(ids.values())) == len(ids)
+            seen = ids
+        assert boundaries >= 5 and crossed > 0 and pulsers >= 5
+        flush_ledger_state(store, w.sys[-1], b"end")
+        want = [_enc_snap(v) for v in _three(w.ref[-1].nes_es.es_snapshots)]
+        gids = ledger_state_groups(w.sys[-1])[:3]
+    finally:
+        store.close()
+    del w
+    gc.collect()
+    with StateStore.open(tmp_path) as store:
+        assert [_enc_snap(stored_snap_shot(store.open_group(g))) for g in gids] == want
+
+
 # -- crash safety --------------------------------------------------------------------------
 
 _CRASH_CHILD = textwrap.dedent(
