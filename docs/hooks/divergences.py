@@ -21,6 +21,12 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+def _raises(d: object) -> str:
+    names = ", ".join(f"`{n}`" for n in d.raises)  # type: ignore[attr-defined]
+    match = d.match  # type: ignore[attr-defined]
+    return names + (f" matching `{_cell(match)}`" if match else "")
+
+
 def render(registry_dir: Path) -> str:
     """Render the registry as a markdown table (or a placeholder when empty)."""
     entries = sorted(
@@ -34,11 +40,12 @@ def render(registry_dir: Path) -> str:
     if not entries:
         return "No registered divergences."
     rows = [
-        "| System | Test id | Finding | Owner branch | Note |",
-        "|--------|---------|---------|--------------|------|",
+        "| System | Test id | Finding | Owner branch | Raises | Note |",
+        "|--------|---------|---------|--------------|--------|------|",
     ]
     rows += [
-        f"| {d.system} | `{_cell(d.test_id)}` | {d.finding} | `{d.owner_branch}` | {_cell(d.note)} |"
+        f"| {d.system} | `{_cell(d.test_id)}` | {d.finding} | `{d.owner_branch}` | "
+        f"{_raises(d)} | {_cell(d.note)} |"
         for d in entries
     ]
     return "\n".join(rows)

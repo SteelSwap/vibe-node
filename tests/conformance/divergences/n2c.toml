@@ -4,14 +4,17 @@
 # node. The test runs as xfail(strict=True): if it starts passing (XPASS) the
 # suite fails, so the PR that fixes the divergence must delete its entry here.
 # (Haskell analogue: tasty's expectFailBecause.) Only the n2c system edits
-# this file. Format, all keys required and non-empty:
+# this file. Format, all keys but `match` required and non-empty:
 #
 # [[divergence]]
 # test_id = "tests/conformance/golden/test_consensus_golden.py::test_decode[disk/Block_Conway]"
 # finding = "SER-1"                       # finding ID from the M7 review
-# owner_branch = "m7.1.1-binary-decoder"  # branch that will fix it (starts with m7.)
+# owner_branch = "m7.1.1-binary-decoder"  # m7.* branch that fixes it, or "upgrade-track (VNODE-598)"
+# raises = ["NotImplementedError"]        # what it fails with today (--runxfail); closed vocabulary
 # note = "header hash recomputed from re-encoding"
 #
+# An optional `match` regex narrows `raises` to a message; it is required
+# with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
 # Raw N2C MsgSubmitTx run (m7.0.10b): a live cardano-node 11.2.4 closed the
@@ -22,6 +25,7 @@
 test_id = "tests/conformance/test_ledger_n2c_submit_vectors.py::test_vibe_n2c_codec_reads_the_frames_like_haskell"
 finding = "N2C-SUBMIT-CODEC"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["CodecError"]
 note = "vibe's MsgSubmitTx codec expects a flat [0, era, bytes] and rejects Haskell's [0, [era_index, #6.24(tx)]] (LocalTxSubmission/Codec.hs:112-115, AcrossEras.hs:128-138, Shelley/Ledger/Mempool.hs:280-290); once the frame decodes, a GenTx that does not decode (1.13 gentx-codecs) must still be a codec error, never MsgRejectTx"
 
 # --- m7.0.4 golden corpus (VNODE-447): LocalStateQuery queries (m7.8.6) and results (m7.8.13), ApplyTxErr (m7.8.10), LedgerConfig (m7.8.12), SlotNo (m7.8.11) and their Dijkstra cases (upgrade track).
@@ -33,1092 +37,1274 @@ note = "vibe's MsgSubmitTx codec expects a flat [0, era, bytes] and rejects Hask
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/QueryVersion3/ByronNodeToClientVersion1/SlotNo]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Allegra]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/ApplyTxErr allegra: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Alonzo]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/ApplyTxErr alonzo: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Babbage]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/ApplyTxErr babbage: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Conway]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/ApplyTxErr conway: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Dijkstra]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/ApplyTxErr Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Mary]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/ApplyTxErr mary: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Shelley]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/ApplyTxErr shelley: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_WrongEraByron]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/ApplyTxErr WrongEraByron: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_WrongEraShelley]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/ApplyTxErr WrongEraShelley: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/LedgerConfig]"
 finding = "N2C-07"
 owner_branch = "m7.8.12-lsq-server-forker"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetAllLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query allegra GetAllLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetBigLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query allegra GetBigLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetCurrentPParams]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query allegra GetCurrentPParams: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetEpochNo]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query allegra GetEpochNo: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetGenesisConfig]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query allegra GetGenesisConfig: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetLedgerTip]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query allegra GetLedgerTip: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetMaxMajorProtocolVersion]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query allegra GetMaxMajorProtocolVersion: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetNonMyopicMemberRewards]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query allegra GetNonMyopicMemberRewards: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetStakeDistribution2]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query allegra GetStakeDistribution2: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetAllLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query alonzo GetAllLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetBigLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query alonzo GetBigLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetCurrentPParams]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query alonzo GetCurrentPParams: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetEpochNo]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query alonzo GetEpochNo: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetGenesisConfig]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query alonzo GetGenesisConfig: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetLedgerTip]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query alonzo GetLedgerTip: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetMaxMajorProtocolVersion]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query alonzo GetMaxMajorProtocolVersion: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetNonMyopicMemberRewards]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query alonzo GetNonMyopicMemberRewards: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetStakeDistribution2]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query alonzo GetStakeDistribution2: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_AnytimeByron]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query AnytimeByron: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_AnytimeShelley]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query AnytimeShelley: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetAllLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query babbage GetAllLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetBigLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query babbage GetBigLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetCurrentPParams]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query babbage GetCurrentPParams: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetEpochNo]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query babbage GetEpochNo: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetGenesisConfig]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query babbage GetGenesisConfig: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetLedgerTip]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query babbage GetLedgerTip: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetMaxMajorProtocolVersion]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query babbage GetMaxMajorProtocolVersion: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetNonMyopicMemberRewards]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query babbage GetNonMyopicMemberRewards: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetStakeDistribution2]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query babbage GetStakeDistribution2: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetAllLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query conway GetAllLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetBigLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query conway GetBigLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetCurrentPParams]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query conway GetCurrentPParams: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetEpochNo]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query conway GetEpochNo: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetGenesisConfig]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query conway GetGenesisConfig: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetLedgerTip]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query conway GetLedgerTip: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetMaxMajorProtocolVersion]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query conway GetMaxMajorProtocolVersion: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetNonMyopicMemberRewards]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query conway GetNonMyopicMemberRewards: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetStakeDistribution2]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query conway GetStakeDistribution2: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetAllLedgerPeerSnapshot]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetBigLedgerPeerSnapshot]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetCurrentPParams]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetEpochNo]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetGenesisConfig]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetLedgerTip]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetMaxMajorProtocolVersion]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetNonMyopicMemberRewards]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetStakeDistribution2]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_HardFork]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query HardFork: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetAllLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query mary GetAllLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetBigLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query mary GetBigLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetCurrentPParams]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query mary GetCurrentPParams: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetEpochNo]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query mary GetEpochNo: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetGenesisConfig]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query mary GetGenesisConfig: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetLedgerTip]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query mary GetLedgerTip: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetMaxMajorProtocolVersion]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query mary GetMaxMajorProtocolVersion: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetNonMyopicMemberRewards]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query mary GetNonMyopicMemberRewards: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetStakeDistribution2]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query mary GetStakeDistribution2: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetAllLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query shelley GetAllLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetBigLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query shelley GetBigLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetCurrentPParams]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query shelley GetCurrentPParams: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetEpochNo]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query shelley GetEpochNo: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetGenesisConfig]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query shelley GetGenesisConfig: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetLedgerTip]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query shelley GetLedgerTip: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetMaxMajorProtocolVersion]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query shelley GetMaxMajorProtocolVersion: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetNonMyopicMemberRewards]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query shelley GetNonMyopicMemberRewards: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetStakeDistribution2]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Query shelley GetStakeDistribution2: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_EmptyPParams]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra EmptyPParams: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_EpochNo]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra EpochNo: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_GenesisConfig]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra GenesisConfig: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_GetAllLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra GetAllLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_GetBigLedgerPeerSnapshotAtOrigin]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra GetBigLedgerPeerSnapshotAtOrigin: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_GetBigLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra GetBigLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_LedgerTip]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra LedgerTip: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_MaxMajorProtocolVersion]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra MaxMajorProtocolVersion: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_NonMyopicMemberRewards]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra NonMyopicMemberRewards: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_StakeDistribution2]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result allegra StakeDistribution2: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_EmptyPParams]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo EmptyPParams: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_EpochNo]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo EpochNo: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_GenesisConfig]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo GenesisConfig: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_GetAllLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo GetAllLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_GetBigLedgerPeerSnapshotAtOrigin]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo GetBigLedgerPeerSnapshotAtOrigin: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_GetBigLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo GetBigLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_LedgerTip]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo LedgerTip: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_MaxMajorProtocolVersion]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo MaxMajorProtocolVersion: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_NonMyopicMemberRewards]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo NonMyopicMemberRewards: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_StakeDistribution2]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result alonzo StakeDistribution2: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_AnytimeByron]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result AnytimeByron: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_AnytimeShelley]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result AnytimeShelley: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_EmptyPParams]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage EmptyPParams: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_EpochNo]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage EpochNo: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_GenesisConfig]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage GenesisConfig: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_GetAllLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage GetAllLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_GetBigLedgerPeerSnapshotAtOrigin]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage GetBigLedgerPeerSnapshotAtOrigin: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_GetBigLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage GetBigLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_LedgerTip]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage LedgerTip: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_MaxMajorProtocolVersion]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage MaxMajorProtocolVersion: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_NonMyopicMemberRewards]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage NonMyopicMemberRewards: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_StakeDistribution2]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result babbage StakeDistribution2: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_EmptyPParams]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway EmptyPParams: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_EpochNo]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway EpochNo: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_GenesisConfig]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway GenesisConfig: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_GetAllLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway GetAllLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_GetBigLedgerPeerSnapshotAtOrigin]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway GetBigLedgerPeerSnapshotAtOrigin: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_GetBigLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway GetBigLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_LedgerTip]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway LedgerTip: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_MaxMajorProtocolVersion]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway MaxMajorProtocolVersion: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_NonMyopicMemberRewards]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway NonMyopicMemberRewards: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_StakeDistribution2]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result conway StakeDistribution2: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_EmptyPParams]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_EpochNo]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_GenesisConfig]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_GetAllLedgerPeerSnapshot]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_GetBigLedgerPeerSnapshotAtOrigin]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_GetBigLedgerPeerSnapshot]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_LedgerTip]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_MaxMajorProtocolVersion]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_NonMyopicMemberRewards]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_StakeDistribution2]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_EraMismatchByron]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result EraMismatchByron: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_EraMismatchShelley]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result EraMismatchShelley: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_HardFork]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result HardFork: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_EmptyPParams]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary EmptyPParams: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_EpochNo]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary EpochNo: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_GenesisConfig]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary GenesisConfig: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_GetAllLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary GetAllLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_GetBigLedgerPeerSnapshotAtOrigin]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary GetBigLedgerPeerSnapshotAtOrigin: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_GetBigLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary GetBigLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_LedgerTip]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary LedgerTip: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_MaxMajorProtocolVersion]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary MaxMajorProtocolVersion: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_NonMyopicMemberRewards]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary NonMyopicMemberRewards: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_StakeDistribution2]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result mary StakeDistribution2: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_EmptyPParams]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley EmptyPParams: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_EpochNo]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley EpochNo: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_GenesisConfig]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley GenesisConfig: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_GetAllLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley GetAllLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_GetBigLedgerPeerSnapshotAtOrigin]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley GetBigLedgerPeerSnapshotAtOrigin: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_GetBigLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley GetBigLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_LedgerTip]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley LedgerTip: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_MaxMajorProtocolVersion]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley MaxMajorProtocolVersion: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_NonMyopicMemberRewards]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley NonMyopicMemberRewards: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_StakeDistribution2]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "cardano/n2c/Result shelley StakeDistribution2: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Allegra]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Alonzo]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Babbage]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Byron]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Conway]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Dijkstra]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Mary]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Shelley]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/ApplyTxErr]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/ApplyTxErr shelley: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/LedgerConfig]"
 finding = "N2C-07"
 owner_branch = "m7.8.12-lsq-server-forker"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetAllLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Query shelley GetAllLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetBigLedgerPeerSnapshot]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Query shelley GetBigLedgerPeerSnapshot: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetCurrentPParams]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Query shelley GetCurrentPParams: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetEpochNo]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Query shelley GetEpochNo: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetGenesisConfig]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Query shelley GetGenesisConfig: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetLedgerTip]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Query shelley GetLedgerTip: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetMaxMajorProtocolVersion]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Query shelley GetMaxMajorProtocolVersion: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetNonMyopicMemberRewards]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Query shelley GetNonMyopicMemberRewards: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetStakeDistribution2]"
 finding = "N2C-05"
 owner_branch = "m7.8.6-lsq-query-codecs"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Query shelley GetStakeDistribution2: no vibe LocalStateQuery Query codec (HFC QueryIfCurrent/QueryAnytime/QueryHardFork, Shelley BlockQuery tags)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_EmptyPParams]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley EmptyPParams: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_EpochNo]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley EpochNo: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_GenesisConfig]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley GenesisConfig: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_GetAllLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley GetAllLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_GetBigLedgerPeerSnapshotAtOrigin]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley GetBigLedgerPeerSnapshotAtOrigin: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_GetBigLedgerPeerSnapshot]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley GetBigLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_LedgerTip]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley LedgerTip: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_MaxMajorProtocolVersion]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley MaxMajorProtocolVersion: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_NonMyopicMemberRewards]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley NonMyopicMemberRewards: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_StakeDistribution2]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley StakeDistribution2: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/SlotNo]"
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
+raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 # CDDL lane (m7.0.5, VNODE-451): tests/conformance/cddl, run against the
@@ -1128,178 +1314,208 @@ note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMoni
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/propose-versions]"
 finding = "N2C-01"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["AssertionError"]
 note = "vibe offers N2C versions 16-20 without bit 15; cardano-node 11.2.4 speaks only V23 = 32791 (handshake-node-to-client.cddl versionNumber)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/accept-version]"
 finding = "N2C-01"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["AssertionError"]
 note = "vibe offers N2C versions 16-20 without bit 15; cardano-node 11.2.4 speaks only V23 = 32791 (handshake-node-to-client.cddl versionNumber)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/refuse-version-mismatch]"
 finding = "N2C-01"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["AssertionError"]
 note = "vibe offers N2C versions 16-20 without bit 15; cardano-node 11.2.4 speaks only V23 = 32791 (handshake-node-to-client.cddl versionNumber)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/refuse-decode-error]"
 finding = "N2C-M1"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["NameError"]
 note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonHandshakeDecodeError; Haskell encodes [2, [1, versionNumber, tstr]] with the N2C versionNumber (handshake-node-to-client.cddl, Handshake/Codec.hs encodeRefuseReason)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/refuse-refused]"
 finding = "N2C-M1"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["NameError"]
 note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonRefused; Haskell encodes [2, [2, versionNumber, tstr]] with the N2C versionNumber (handshake-node-to-client.cddl, Handshake/Codec.hs encodeRefuseReason)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/query-reply]"
 finding = "N2C-14"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["NotImplementedError"]
 note = "vibe has no N2C MsgQueryReply encoder"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[handshake-node-to-client-seed20261222]"
 finding = "N2C-14"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["AssertionError"]
 note = "vibe has no N2C MsgProposeVersions/MsgQueryReply/MsgAcceptVersion decoder (decode_handshake_response reads N2N version data only)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-submission/submit-tx]"
 finding = "N2C-SUBMIT-CODEC"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["AssertionError"]
 note = "vibe writes MsgSubmitTx as [0, era, bytes]; the spec is [0, tx] and Haskell's tx is [era_index, #6.24(bytes)]"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[local-tx-submission-seed20261222]"
 finding = "N2C-SUBMIT-CODEC"
 owner_branch = "m7.8.10-local-txsubmission"
+raises = ["AssertionError"]
 note = "vibe's MsgSubmitTx decoder requires the flat [0, era, bytes] and rejects the spec's [0, tx]"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/acquire]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/acquired]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/await-acquire]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/next-tx]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-next-tx-nothing]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-next-tx-just]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/has-tx]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-has-tx]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/get-sizes]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-get-sizes]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/done]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/get-measures]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["NotImplementedError"]
 note = "vibe has no MsgGetMeasures/MsgReplyGetMeasures (tags 11/12, local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-get-measures]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["NotImplementedError"]
 note = "vibe has no MsgGetMeasures/MsgReplyGetMeasures (tags 11/12, local-tx-monitor.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[local-tx-monitor-seed20261222]"
 finding = "N2C-10"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "vibe's LocalTxMonitor decoder uses the wrong tags, a flat ReplyGetSizes and has no GetMeasures"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/acquired]"
 finding = "N2C-03"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalStateQuery MsgAcquired/MsgFailure tags swapped (vibe [2] and [1, reason]; the spec has msgAcquired = [1], msgFailure = [2, failure])"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/failure]"
 finding = "N2C-03"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "LocalStateQuery MsgAcquired/MsgFailure tags swapped (vibe [2] and [1, reason]; the spec has msgAcquired = [1], msgFailure = [2, failure])"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/acquire-volatile-tip]"
 finding = "N2C-03"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["NotImplementedError"]
 note = "vibe has no VolatileTip/ImmutableTip acquire ([8]/[10], re-acquire [9]/[11], local-state-query.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/acquire-immutable-tip]"
 finding = "N2C-03"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["NotImplementedError"]
 note = "vibe has no VolatileTip/ImmutableTip acquire ([8]/[10], re-acquire [9]/[11], local-state-query.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/reacquire-volatile-tip]"
 finding = "N2C-03"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["NotImplementedError"]
 note = "vibe has no VolatileTip/ImmutableTip acquire ([8]/[10], re-acquire [9]/[11], local-state-query.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/reacquire-immutable-tip]"
 finding = "N2C-03"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["NotImplementedError"]
 note = "vibe has no VolatileTip/ImmutableTip acquire ([8]/[10], re-acquire [9]/[11], local-state-query.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[local-state-query-seed20261222]"
 finding = "N2C-03"
 owner_branch = "m7.8.2-n2c-protocol-codecs"
+raises = ["AssertionError"]
 note = "vibe's LocalStateQuery decoder swaps Acquired/Failure and rejects the VolatileTip/ImmutableTip acquires"
