@@ -18,8 +18,13 @@ built from those.
 The Peras round queries (``slotToPerasRoundNo`` and friends, Qry.hs:671-765)
 are NEW (rework plan §7.2) and not part of this contract.
 
-Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.4
-(m7.3.4-hfc-history).
+Implemented by plan module 3.4 (m7.3.4-hfc-history); verified against the
+``hfc-history`` exporter's vectors (Haskell's ``runQueryEraIndexed`` over
+Haskell's own generators; tests/conformance/consensus/test_hfc_history_replay.py)
+and the N2C ``Result_HardFork`` golden.
+
+``PastHorizonException.past_horizon_expression`` is a readable name of the
+query, not Haskell's ``show`` of the PHOAS expression (diagnostic only).
 """
 
 from __future__ import annotations
@@ -29,7 +34,12 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from vibe.cardano.consensus.blockchain_time import RelativeTime, SlotLength
-from vibe.cardano.consensus.hardfork.history.summary import EraSummary, Summary
+from vibe.cardano.consensus.hardfork.history.summary import (
+    EraSummary,
+    Summary,
+    decode_summary,
+    encode_summary,
+)
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.History.Qry"
 
@@ -102,14 +112,174 @@ class Interpreter:
     summary: Summary
 
 
+# ---------------------------------------------------------------------------
+# evalExprInEra (Qry.hs:259-447): one function per Expr constructor used by
+# the queries below. ``None`` is Haskell's ``Nothing`` (this era cannot answer).
+# The guards are Haskell's exactly: the AbsToRel conversions check the lower
+# bound, the RelToAbs conversions treat the upper bound as inclusive (the
+# proof at Qry.hs:60-151), and the era-parameter lookups treat it as exclusive.
+# ---------------------------------------------------------------------------
+
+
+def _abs_to_rel_time(era: EraSummary, t: Fraction) -> Fraction | None:
+    """``EAbsToRelTime``: ``t >= boundTime eraStart`` (Qry.hs:300-303)."""
+    start = era.era_start.bound_time.seconds
+    return t - start if t >= start else None
+
+
+def _abs_to_rel_slot(era: EraSummary, s: int) -> int | None:
+    """``EAbsToRelSlot``: ``s >= boundSlot eraStart`` (Qry.hs:304-307)."""
+    start = era.era_start.bound_slot
+    return s - start if s >= start else None
+
+
+def _abs_to_rel_epoch(era: EraSummary, e: int) -> int | None:
+    """``EAbsToRelEpoch``: ``e >= boundEpoch eraStart`` (Qry.hs:308-311)."""
+    start = era.era_start.bound_epoch
+    return e - start if e >= start else None
+
+
+def _rel_to_abs_time(era: EraSummary, t_in_era: Fraction) -> Fraction | None:
+    """``ERelToAbsTime``: ``absTime <= boundTime end`` (Qry.hs:324-328)."""
+    abs_time = t_in_era + era.era_start.bound_time.seconds
+    end = era.era_end
+    if end is not None and not abs_time <= end.bound_time.seconds:
+        return None
+    return abs_time
+
+
+def _rel_to_abs_slot(era: EraSummary, s_in_era: int, t_in_slot: Fraction) -> int | None:
+    """``ERelToAbsSlot``: before the end slot, or at it with no time into the slot (Qry.hs:329-335)."""
+    abs_slot = s_in_era + era.era_start.bound_slot
+    end = era.era_end
+    if end is not None and not (
+        abs_slot < end.bound_slot or (abs_slot == end.bound_slot and t_in_slot == 0)
+    ):
+        return None
+    return abs_slot
+
+
+def _rel_to_abs_epoch(era: EraSummary, e_in_era: int, s_in_epoch: int) -> int | None:
+    """``ERelToAbsEpoch``: before the end epoch, or at it at slot 0 of the epoch (Qry.hs:336-342)."""
+    abs_epoch = e_in_era + era.era_start.bound_epoch
+    end = era.era_end
+    if end is not None and not (
+        abs_epoch < end.bound_epoch or (abs_epoch == end.bound_epoch and s_in_epoch == 0)
+    ):
+        return None
+    return abs_epoch
+
+
+def _rel_time_to_slot(era: EraSummary, t_in_era: Fraction) -> tuple[int, Fraction]:
+    """``ERelTimeToSlot``: ``getTimeInEra t `divMod'` slotLen`` (Qry.hs:364-366), exact."""
+    slot_len = era.era_params.era_slot_length.seconds
+    q = (t_in_era / slot_len).__floor__()
+    return q, t_in_era - q * slot_len
+
+
+def _rel_slot_to_time(era: EraSummary, s_in_era: int) -> Fraction:
+    """``ERelSlotToTime``: ``fromIntegral s * slotLen`` (Qry.hs:367-369)."""
+    return s_in_era * era.era_params.era_slot_length.seconds
+
+
+def _rel_slot_to_epoch(era: EraSummary, s_in_era: int) -> tuple[int, int]:
+    """``ERelSlotToEpoch``: ``s `divMod` epochSize`` (Qry.hs:370-372)."""
+    return divmod(s_in_era, era.era_params.era_epoch_size)
+
+
+def _rel_epoch_to_slot(era: EraSummary, e_in_era: int) -> int:
+    """``ERelEpochToSlot``: ``e * epochSize`` (Qry.hs:373-375)."""
+    return e_in_era * era.era_params.era_epoch_size
+
+
+def _slot_in_era(era: EraSummary, s: int) -> bool:
+    """The ``ESlotLength``/``EGenesisWindow`` guard: start <= s < end, end exclusive (Qry.hs:421-430)."""
+    end = era.era_end
+    return s >= era.era_start.bound_slot and (end is None or s < end.bound_slot)
+
+
+def _epoch_size(era: EraSummary, e: int) -> int | None:
+    """``EEpochSize``: start <= e < end epoch, end exclusive (Qry.hs:426-430)."""
+    end = era.era_end
+    if e >= era.era_start.bound_epoch and (end is None or e < end.bound_epoch):
+        return era.era_params.era_epoch_size
+    return None
+
+
+# --- The supporting expressions (Qry.hs:767-821) ----------------------------
+
+
+def _wallclock_to_slot_expr(
+    era: EraSummary, t: Fraction
+) -> tuple[Fraction, tuple[int, SlotLength]] | None:
+    """``wallclockToSlotExpr`` (Qry.hs:767-773)."""
+    t_in_era = _abs_to_rel_time(era, t)
+    if t_in_era is None:
+        return None
+    s_in_era, t_in_slot = _rel_time_to_slot(era, t_in_era)
+    abs_slot = _rel_to_abs_slot(era, s_in_era, t_in_slot)
+    if abs_slot is None or not _slot_in_era(era, abs_slot):
+        return None
+    return t_in_slot, (abs_slot, era.era_params.era_slot_length)
+
+
+def _slot_to_wallclock_expr(era: EraSummary, s: int) -> tuple[RelativeTime, SlotLength] | None:
+    """``slotToWallclockExpr`` (Qry.hs:775-779)."""
+    s_in_era = _abs_to_rel_slot(era, s)
+    if s_in_era is None:
+        return None
+    abs_time = _rel_to_abs_time(era, _rel_slot_to_time(era, s_in_era))
+    if abs_time is None or not _slot_in_era(era, s):
+        return None
+    return RelativeTime(abs_time), era.era_params.era_slot_length
+
+
+def _slot_to_slot_length_expr(era: EraSummary, s: int) -> SlotLength | None:
+    """``slotToSlotLengthExpr = ESlotLength (ELit s)`` (Qry.hs:781-782)."""
+    return era.era_params.era_slot_length if _slot_in_era(era, s) else None
+
+
+def _slot_to_epoch_expr_(era: EraSummary, s: int) -> tuple[int, int] | None:
+    """``slotToEpochExpr'`` (Qry.hs:784-787)."""
+    s_in_era = _abs_to_rel_slot(era, s)
+    if s_in_era is None:
+        return None
+    e_in_era, s_in_epoch = _rel_slot_to_epoch(era, s_in_era)
+    abs_epoch = _rel_to_abs_epoch(era, e_in_era, s_in_epoch)
+    if abs_epoch is None:
+        return None
+    return abs_epoch, s_in_epoch
+
+
+def _epoch_to_slot_expr_(era: EraSummary, e: int) -> int | None:
+    """``epochToSlotExpr'`` (Qry.hs:796-802)."""
+    e_in_era = _abs_to_rel_epoch(era, e)
+    if e_in_era is None:
+        return None
+    return _rel_to_abs_slot(era, _rel_epoch_to_slot(era, e_in_era), Fraction(0))
+
+
+# ---------------------------------------------------------------------------
+# Running queries (Qry.hs:496-539)
+# ---------------------------------------------------------------------------
+
+
 def run_query_era_indexed[T](qry: Qry[T], summary: Summary) -> tuple[int, T]:
     """``runQueryEraIndexed``: the answer and the index of the era that gave it.
 
-    Raises :class:`PastHorizonException` when no era answers.
+    The eras are tried oldest first; the first that answers wins (several
+    queries have inclusive upper bounds, so an answer at an era boundary may
+    come from the earlier era, as in Haskell). Raises
+    :class:`PastHorizonException`, carrying the whole summary, when no era
+    answers.
 
     Haskell: ``runQueryEraIndexed`` (Qry.hs:496-519).
     """
-    raise NotImplementedError("run_query_era_indexed lands in m7.3.4-hfc-history")
+    for i, era in enumerate(summary.eras):
+        answer = qry.eval_in_era(era)
+        if answer is not None:
+            return i, answer
+    raise PastHorizonException(qry.expression, summary.eras)
 
 
 def run_query[T](qry: Qry[T], summary: Summary) -> T:
@@ -119,7 +289,7 @@ def run_query[T](qry: Qry[T], summary: Summary) -> T:
 
     Haskell: ``runQuery`` (Qry.hs:534-539).
     """
-    raise NotImplementedError("run_query lands in m7.3.4-hfc-history")
+    return run_query_era_indexed(qry, summary)[1]
 
 
 def mk_interpreter(summary: Summary) -> Interpreter:
@@ -129,12 +299,24 @@ def mk_interpreter(summary: Summary) -> Interpreter:
 
 def interpret_query[T](interpreter: Interpreter, qry: Qry[T]) -> T:
     """``interpretQuery``: :func:`run_query` against the interpreter's summary (Qry.hs:566-572)."""
-    raise NotImplementedError("interpret_query lands in m7.3.4-hfc-history")
+    return run_query(qry, interpreter.summary)
 
 
 def unsafe_extend_safe_zone(interpreter: Interpreter) -> Interpreter:
     """``unsafeExtendSafeZone``: make the last era unbounded (Qry.hs:584-591). Strongly discouraged."""
-    raise NotImplementedError("unsafe_extend_safe_zone lands in m7.3.4-hfc-history")
+    eras = interpreter.summary.eras
+    last = eras[-1]
+    return Interpreter(Summary((*eras[:-1], EraSummary(last.era_start, None, last.era_params))))
+
+
+# ---------------------------------------------------------------------------
+# Specific queries (Qry.hs:595-666). Each is a single expression, evaluated
+# against one era.
+# ---------------------------------------------------------------------------
+
+
+def _just[A, B](f: Callable[[A], B], x: A | None) -> B | None:
+    return None if x is None else f(x)
 
 
 def wallclock_to_slot(t: RelativeTime) -> Qry[tuple[int, Fraction, Fraction]]:
@@ -142,59 +324,96 @@ def wallclock_to_slot(t: RelativeTime) -> Qry[tuple[int, Fraction, Fraction]]:
 
     Haskell: ``wallclockToSlot`` (Qry.hs:606-617).
     """
-    raise NotImplementedError("wallclock_to_slot lands in m7.3.4-hfc-history")
+
+    def aux(x: tuple[Fraction, tuple[int, SlotLength]]) -> tuple[int, Fraction, Fraction]:
+        t_in_slot, (abs_slot, slot_len) = x
+        return abs_slot, t_in_slot, slot_len.seconds - t_in_slot
+
+    return Qry(
+        f"wallclockToSlot {t.seconds}",
+        lambda era: _just(aux, _wallclock_to_slot_expr(era, t.seconds)),
+    )
 
 
 def slot_to_wallclock(slot: int) -> Qry[tuple[RelativeTime, SlotLength]]:
     """``slotToWallclock``: the slot's onset and its length (Qry.hs:622-625)."""
-    raise NotImplementedError("slot_to_wallclock lands in m7.3.4-hfc-history")
+    return Qry(f"slotToWallclock {slot}", lambda era: _slot_to_wallclock_expr(era, slot))
 
 
 def slot_to_slot_length(slot: int) -> Qry[SlotLength]:
     """``slotToSlotLength`` (Qry.hs:627-630)."""
-    raise NotImplementedError("slot_to_slot_length lands in m7.3.4-hfc-history")
+    return Qry(f"slotToSlotLength {slot}", lambda era: _slot_to_slot_length_expr(era, slot))
 
 
 def slot_to_epoch_(slot: int) -> Qry[tuple[int, int]]:
     """``slotToEpoch'``: ``(epoch, slot in epoch)``; answers at the era's end bound (Qry.hs:632-634)."""
-    raise NotImplementedError("slot_to_epoch_ lands in m7.3.4-hfc-history")
+    return Qry(f"slotToEpoch' {slot}", lambda era: _slot_to_epoch_expr_(era, slot))
 
 
 def slot_to_epoch(slot: int) -> Qry[tuple[int, int, int]]:
-    """``slotToEpoch``: ``(epoch, slot in epoch, slots left in epoch)`` (Qry.hs:640-651)."""
-    raise NotImplementedError("slot_to_epoch lands in m7.3.4-hfc-history")
+    """``slotToEpoch``: ``(epoch, slot in epoch, slots left in epoch)`` (Qry.hs:640-651).
+
+    ``slotToEpochExpr`` (Qry.hs:789-794) pairs ``slotToEpochExpr'`` with
+    ``EEpochSize`` of the resulting epoch, whose guard has an exclusive upper
+    bound, so the era's end slot is answered by the next era.
+    """
+
+    def ev(era: EraSummary) -> tuple[int, int, int] | None:
+        x = _slot_to_epoch_expr_(era, slot)
+        if x is None:
+            return None
+        size = _epoch_size(era, x[0])
+        if size is None:
+            return None
+        return x[0], x[1], size - x[1]
+
+    return Qry(f"slotToEpoch {slot}", ev)
 
 
 def epoch_to_slot_(epoch: int) -> Qry[int]:
     """``epochToSlot'``: first slot of the epoch; answers at the era's end bound (Qry.hs:653-655)."""
-    raise NotImplementedError("epoch_to_slot_ lands in m7.3.4-hfc-history")
+    return Qry(f"epochToSlot' {epoch}", lambda era: _epoch_to_slot_expr_(era, epoch))
 
 
 def epoch_to_slot(epoch: int) -> Qry[tuple[int, int]]:
-    """``epochToSlot``: ``(first slot, epoch size)`` (Qry.hs:660-662)."""
-    raise NotImplementedError("epoch_to_slot lands in m7.3.4-hfc-history")
+    """``epochToSlot``: ``(first slot, epoch size)`` (Qry.hs:660-662, ``epochToSlotExpr`` :804-806)."""
+
+    def ev(era: EraSummary) -> tuple[int, int] | None:
+        first = _epoch_to_slot_expr_(era, epoch)
+        if first is None:
+            return None
+        size = _epoch_size(era, epoch)
+        if size is None:
+            return None
+        return first, size
+
+    return Qry(f"epochToSlot {epoch}", ev)
 
 
 def epoch_to_size(epoch: int) -> Qry[int]:
-    """``epochToSize``: slots in the epoch (Qry.hs:664-666)."""
-    raise NotImplementedError("epoch_to_size lands in m7.3.4-hfc-history")
+    """``epochToSize``: slots in the epoch (Qry.hs:664-666, ``EEpochSize`` :808-810)."""
+    return Qry(f"epochToSize {epoch}", lambda era: _epoch_size(era, epoch))
 
 
 def slot_to_genesis_window(slot: int) -> Qry[int]:
     """``slotToGenesisWindow``: the era's ``GenesisWindow`` in slots.
 
-    Haskell exposes it as an ``Expr`` (Qry.hs:813-815); here it is wrapped as a
+    Haskell exposes it as an ``Expr`` (``EGenesisWindow``, Qry.hs:813-815;
+    guard as ``ESlotLength``, :431-435); here it is wrapped as a
     single-expression :class:`Qry`, which is how Haskell callers run it
     (``qryFromExpr``).
     """
-    raise NotImplementedError("slot_to_genesis_window lands in m7.3.4-hfc-history")
+    return Qry(
+        f"slotToGenesisWindow {slot}",
+        lambda era: era.era_params.era_genesis_win if _slot_in_era(era, slot) else None,
+    )
 
 
 def encode_interpreter(interpreter: Interpreter) -> bytes:
     """``Serialise (Interpreter xs)``: the summary's CBOR (Qry.hs:558)."""
-    raise NotImplementedError("encode_interpreter lands in m7.3.4-hfc-history")
+    return encode_summary(interpreter.summary)
 
 
 def decode_interpreter(data: bytes, n_eras: int) -> Interpreter:
     """``Serialise (Interpreter xs)`` decode; see ``decode_summary`` for ``n_eras`` (Qry.hs:558)."""
-    raise NotImplementedError("decode_interpreter lands in m7.3.4-hfc-history")
+    return Interpreter(decode_summary(data, n_eras))

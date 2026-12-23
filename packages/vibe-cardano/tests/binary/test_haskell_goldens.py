@@ -5,10 +5,11 @@
    files) decodes in full with ``decode_term`` (cborg ``decodeTerm``). Their
    Haskell golden tests decode each of them, so a rejection here is a vibe
    bug.
-2. Re-encoding the decoded ``Term`` the way cborg encodes (shortest heads,
-   definite or indefinite containers as read) gives back the golden bytes, so
-   every integer, string, float and container shape was read exactly. The one
-   exception is real chain data that Haskell did not encode (see
+2. Re-encoding the decoded ``Term`` with vibe's encoder (``encoder.encode_term``,
+   cborg's ``encodeTerm``: shortest heads, definite or indefinite containers as
+   read; module m7.1.3) gives back the golden bytes, so every integer, string,
+   float and container shape was read exactly and written as cborg writes it.
+   The one exception is real chain data that Haskell did not encode (see
    ``NOT_CBORG_ENCODED``).
 3. ``with_slice`` inside ``decode_nested_cbor`` returns the exact transaction
    body bytes: their Blake2b-256 equals the TxId in Haskell's ``GenTxId``
@@ -23,7 +24,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import struct
 from pathlib import Path
 
 import pytest
@@ -35,7 +35,8 @@ from vibe.cardano.binary.decoding import (
     decode_full_decoder,
     decode_nested_cbor,
 )
-from vibe.cardano.binary.term import Term, TermKind
+from vibe.cardano.binary.encoder import encode_term, serialize_encoding
+from vibe.cardano.binary.term import Term
 
 pytestmark = [pytest.mark.serialization, pytest.mark.golden]
 
@@ -104,74 +105,6 @@ def _term(data: bytes) -> Term:
     return decode_full_decoder(Version(9), "golden", lambda d: d.decode_term(), data)
 
 
-def _head(major: int, n: int) -> bytes:
-    if n < 24:
-        return bytes([major << 5 | n])
-    for ai, width in ((24, 1), (25, 2), (26, 4), (27, 8)):
-        if n < 1 << (8 * width):
-            return bytes([major << 5 | ai]) + n.to_bytes(width, "big")
-    raise ValueError(n)
-
-
-def _encode_term(t: Term, out: bytearray) -> None:
-    """Encode like cborg's ``encodeTerm`` for the shapes ``decode_term`` returns (test oracle helper)."""
-    stack: list[Term | bytes] = [t]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, bytes):
-            out += item
-            continue
-        k, v = item.kind, item.value
-        if k is TermKind.INT or k is TermKind.INTEGER:
-            assert isinstance(v, int)
-            if 0 <= v < 2**64:
-                out += _head(0, v)
-            elif -(2**64) <= v < 0:
-                out += _head(1, -1 - v)
-            else:
-                n = v if v >= 0 else -1 - v
-                b = n.to_bytes((n.bit_length() + 7) // 8, "big")
-                out += bytes([0xC2 if v >= 0 else 0xC3]) + _head(2, len(b)) + b
-        elif k is TermKind.BYTES:
-            out += _head(2, len(v)) + v  # type: ignore[arg-type,operator]
-        elif k is TermKind.STRING:
-            b = v.encode()  # type: ignore[union-attr]
-            out += _head(3, len(b)) + b
-        elif k in (TermKind.LIST, TermKind.LIST_I, TermKind.MAP, TermKind.MAP_I):
-            items = list(v)  # type: ignore[call-overload]
-            indef = k in (TermKind.LIST_I, TermKind.MAP_I)
-            is_map = k in (TermKind.MAP, TermKind.MAP_I)
-            out += (
-                b"\x9f"
-                if k is TermKind.LIST_I
-                else b"\xbf"
-                if indef
-                else _head(5 if is_map else 4, len(items))
-            )
-            flat = [x for pair in items for x in pair] if is_map else items
-            if indef:
-                stack.append(b"\xff")
-            stack.extend(reversed(flat))
-        elif k is TermKind.TAGGED:
-            tag, inner = v  # type: ignore[misc]
-            out += _head(6, tag)
-            stack.append(inner)
-        elif k is TermKind.BOOL:
-            out += b"\xf5" if v else b"\xf4"
-        elif k is TermKind.NULL:
-            out += b"\xf6"
-        elif k is TermKind.SIMPLE:
-            out += bytes([0xE0 + v]) if v < 24 else b"\xf8" + bytes([v])  # type: ignore[operator]
-        elif k is TermKind.HALF:
-            out += b"\xf9" + struct.pack(">e", v)
-        elif k is TermKind.FLOAT:
-            out += b"\xfa" + struct.pack(">f", v)
-        elif k is TermKind.DOUBLE:
-            out += b"\xfb" + struct.pack(">d", v)
-        else:  # TBytesI / TStringI: chunk boundaries are not kept
-            raise ValueError(k)
-
-
 def test_golden_corpus_is_not_empty() -> None:
     assert len(GOLDENS) >= 450
     assert any(name.endswith("Block_Conway") for name, _ in GOLDENS)
@@ -188,9 +121,7 @@ def test_haskell_goldens_decode_and_reencode() -> None:
             continue
         if name in NOT_CBORG_ENCODED:
             continue
-        out = bytearray()
-        _encode_term(term, out)
-        if bytes(out) != data:
+        if serialize_encoding(Version(9), lambda e, t=term: encode_term(e, t)) != data:
             problems.append(f"{name}: re-encoding differs")
     assert not problems, "\n".join(problems)
 

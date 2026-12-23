@@ -22,6 +22,42 @@ The port of `cardano-ledger-binary`'s decoder: the `Decoder` contract, the `Deco
       show_source: false
       members_order: source
 
+### Encoder
+
+`Encoder`, the port of `cardano-ledger-binary`'s encoder (`Cardano.Ledger.Binary.Encoding` and `Encoding.Encoder`): the range-checked token writers, `serialize` / `serialize_encoding` (`serialize'`), and the version-gated container encoders (`encode_set`, `encode_map`, `encode_list`, the variable length rule). Tokens are written by `cbor2.CBOREncoder` from Elder's cbor2 6.x fork; the bytes are cborg 0.2.10.0's.
+
+::: vibe.cardano.binary.encoder
+    options:
+      show_source: false
+      members_order: source
+
+### Coders
+
+The `Encode`/`Decode` coders of `Cardano.Ledger.Binary.Coders`: records (`Rec`/`RecD`), sums (`Sum`/`SumD`/`Summands`), sparse records (`Keyed`/`SparseKeyed` with `field`, `ofield`, `field_guarded`, `invalid_field`), tags, virtual fields and `ApplyErr`.
+
+::: vibe.cardano.binary.coders
+    options:
+      show_source: false
+      members_order: source
+
+### Groups
+
+`CBORGroup` and the `EncCBORGroup`/`DecCBORGroup` protocols of `Cardano.Ledger.Binary.Group`: fields written inline in an enclosing list.
+
+::: vibe.cardano.binary.group
+    options:
+      show_source: false
+      members_order: source
+
+### MemoBytes
+
+`MemoBytes`, a decoded value with the bytes it was decoded from, and the original-bytes hashing of `Cardano.Ledger.MemoBytes` and `Cardano.Ledger.Hashes` (`SafeHash`, `hash_annotated`).
+
+::: vibe.cardano.binary.memo_bytes
+    options:
+      show_source: false
+      members_order: source
+
 ### CBOR token reader
 
 `CborReader`, the cborg-compatible token layer the versioned decoder is built on. Heads are parsed by `cbor2.CBORTokenReader` from Elder's cbor2 6.x fork (Rust core); the cborg rules that differ from RFC 8949 (the `TokenType` table, one-byte bignum tags, `0xf8` below 32, expected-type checks, and cborg's failure offsets and messages) stay in this module.
