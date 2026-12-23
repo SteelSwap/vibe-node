@@ -27,6 +27,28 @@ Stake pool operators don't use their cold keys directly. Instead, they create an
 
 This layered key scheme is one of the reasons Cardano stake pools are considered safe for delegators. The keys that sign blocks are different from the keys that control the pool's registration and pledge.
 
+## The Life of a KES Key
+
+Time is cut into **KES periods** of `slotsPerKESPeriod` slots (129,600 slots, 36 hours, on mainnet), and the current period is simply `slot div slotsPerKESPeriod`. An opcert names the period its KES key starts in, `c0`, and the key may be used for `maxKESEvolutions` periods (62 on mainnet), so it is valid in `[c0, c0 + maxKESEvolutions)`. The end is exclusive. The key itself (`Sum6KES`) could last 64 periods, but genesis cuts that short.
+
+vibe-node manages the key exactly as Haskell's `HotKey` does (`Ouroboros.Consensus.Protocol.Ledger.HotKey`, ported in `vibe.cardano.consensus.protocol.hotkey`). The key from the key file counts as evolution 0. Before each slot's leadership check the forge asks the hot key to **evolve** to the wall-clock period:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Usable: mkHotKey (opcert, key at evolution 0)
+    Usable --> Usable: evolve(p), p before c0 — nothing changes (Updated)
+    Usable --> Usable: evolve(p), p in range — key evolves forward, old keys forgotten (Updated)
+    Usable --> Poisoned: evolve(p), p at or past c0 + maxKESEvolutions — KESCouldNotEvolve
+    Poisoned --> Poisoned: evolve(p) — KESKeyAlreadyPoisoned
+    Poisoned --> [*]: finalize
+```
+
+- **Before the start period** the key does not change, and `praosCheckCanForge` answers `PraosCannotForgeKeyNotUsableYet`: the node skips the slot instead of forging a block every Haskell node would reject (`KESBeforeStartOCERT`).
+- **Inside the range** the key evolves forward one period at a time and each old key is forgotten, which is what gives KES its forward security. Moving backwards does nothing.
+- **At the end period** the key is *poisoned*: it is erased and `evolve` reports `KESCouldNotEvolve`. The node keeps running and following the chain; it just cannot forge until the operator installs a new opcert and KES key. Signing with, or reading the opcert of, a poisoned key is a programming error, exactly as in Haskell.
+
+These rules are checked against Haskell itself: `tests/conformance/vectors/consensus/hotkey/hotkey.json` records what the 11.2.4 `HotKey`, `praosCheckCanForge` and `forgePraosFields` return on a cardano-cli KES key (periods before the start, every tree boundary, the last period, past the end, a poisoned key, `maxKESEvolutions` of 0, 2, 62, 64 and 65), and `packages/vibe-cardano/tests/consensus/test_hotkey.py` replays every call. The forge loop that will call the hot key once per slot is the Forge.hs port (M7.8.15).
+
 ## How It Connects
 
 - Block production is triggered by [**consensus**](consensus.md) when the node's pool wins the VRF lottery.

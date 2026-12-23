@@ -1,0 +1,14 @@
+module = "m7.3.10"
+vnode = "VNODE-580"
+pr = 0
+state = "merged"
+closes = []
+summary = "The KES hot key ported from Ouroboros.Consensus.Protocol.Ledger.HotKey (consensus/protocol/hotkey.py): KESInfo, kesAbsolutePeriod, kesStatus, KESEvolutionError, the HotKey record built by mkHotKey / mkHotKeyAtEvolution / mkEmptyHotKey (mkHotKeyWith without a key producer), evolveKey (no change before the start or backwards, evolve forward forgetting each old key, poison at the end period with KESCouldNotEvolve, KESKeyAlreadyPoisoned afterwards), poisonState, getOCert and sign; plus praosCheckCanForge and forgePraosFields (consensus/protocol/praos.py) and instantiatePraosCredentials (consensus/protocol/praos_common.py). Verified call by call against Haskell's own HotKey, praosCheckCanForge and forgePraosFields (ouroboros-consensus 5.5.0.0) on the cardano-cli KES fixtures: 14 scenarios, 111 steps, signatures byte-identical at every evolution. Not wired into the live forge loop, so CPH-14 and FORGE-5 stay open: the forge loop's KES-expiry exit and pre-start forging are replaced when the Forge.hs port (M7.8.15) calls this hot key, and the devnet KES-period run (needs a devnet slot) closes them."
+
+[[evidence]]
+label = "Haskell HotKey vectors: tests/conformance/vectors/consensus/hotkey/hotkey.json (generator infra/ledger-oracle/hotkey-vectors)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.10-hotkey/tests/conformance/vectors/consensus/hotkey/hotkey.json"
+
+[[evidence]]
+label = "Replay: packages/vibe-cardano/tests/consensus/test_hotkey.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.10-hotkey/packages/vibe-cardano/tests/consensus/test_hotkey.py"

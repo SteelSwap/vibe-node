@@ -42,7 +42,7 @@ never imported until the branch is rebased onto them): ``Nonce``, ``ActiveSlotCo
 
 Filled in by plan modules 3.3 (``m7.3.3-praos-state``: state, CBOR, tick,
 reupdate), 3.9 (``m7.3.9-praos-header-checks``: update and the KES/VRF checks),
-3.10 (``m7.3.10-hotkey``: forging fields, ``praosCheckCanForge``), 3.11
+3.10 (``m7.3.10-hotkey``: forging fields, ``praosCheckCanForge``: done), 3.11
 (``m7.3.11-ledger-view-forecast``: ``forecastToPraosLedgerView``) and 3.15
 (``m7.3.15-hfc-era-translations``: TPraos → Praos).
 """
@@ -70,7 +70,6 @@ __haskell_api__ = "Ouroboros.Consensus.Protocol.Praos"
 
 _STATE = "m7.3.3-praos-state"
 _CHECKS = "m7.3.9-praos-header-checks"
-_HOTKEY = "m7.3.10-hotkey"
 _FORECAST = "m7.3.11-ledger-view-forecast"
 _TRANSLATE = "m7.3.15-hfc-era-translations"
 
@@ -217,9 +216,53 @@ def forge_praos_fields[ToSign](
 ) -> PraosFields[ToSign]:
     """Assemble and KES-sign the Praos fields of a header being forged.
 
+    The KES key signs ``mk_to_sign``'s result through its
+    ``SignableRepresentation``: a ``HeaderBody`` signs its re-serialisation
+    (``signable_representation``), raw bytes sign themselves.
+
     Haskell: ``forgePraosFields`` (P:172-205).
+
+    Raises:
+        RuntimeError: from ``HotKey.getOCert`` or ``HotKey.sign`` on a poisoned key.
     """
-    raise NotImplementedError(_HOTKEY)
+    from vibe.cardano.consensus.protocol.hotkey import get_ocert, sign
+
+    ocert = get_ocert(hot_key)
+    signed_fields = PraosToSign(
+        praos_to_sign_issuer_vk=can_be_leader.praos_can_be_leader_cold_ver_key,
+        praos_to_sign_vrf_vk=_derive_ver_key_vrf(can_be_leader.praos_can_be_leader_sign_key_vrf),
+        praos_to_sign_vrf_res=is_leader.praos_is_leader_vrf_res,
+        praos_to_sign_ocert=ocert,
+    )
+    to_sign = mk_to_sign(signed_fields)
+    signature = sign(hot_key, _signable_representation(to_sign))
+    return PraosFields(praos_signature=signature, praos_to_sign=to_sign)
+
+
+def _derive_ver_key_vrf(sign_key_vrf: bytes) -> bytes:
+    """``deriveVerKeyVRF`` for ``PraosVRF``: ``skToVerKey``, the last 32 bytes of ``seed || pk``.
+
+    Haskell: vendor/cardano-base/cardano-crypto-praos/src/Cardano/Crypto/VRF/Praos.hs:444-449
+    (``crypto_vrf_sk_to_pk``), 549.
+    """
+    if len(sign_key_vrf) != 64:
+        raise ValueError(f"VRF sign key must be 64 bytes, got {len(sign_key_vrf)}")
+    return bytes(sign_key_vrf[32:])
+
+
+def _signable_representation(to_sign: object) -> bytes:
+    """``getSignableRepresentation`` of what ``forgePraosFields`` signs (``KES.Signable``).
+
+    Bytes are their own representation (``instance SignableRepresentation
+    ByteString``); a Praos ``HeaderBody`` is ``serialize' (pvMajor ...) hb``.
+    """
+    if isinstance(to_sign, bytes | bytearray | memoryview):
+        return bytes(to_sign)
+    from vibe.cardano.protocol.praos.header import HeaderBody, signable_representation
+
+    if isinstance(to_sign, HeaderBody):
+        return signable_representation(to_sign)
+    raise TypeError(f"no SignableRepresentation for {type(to_sign).__name__}")
 
 
 # ---------------------------------------------------------------------------
@@ -621,9 +664,19 @@ def praos_check_can_forge(
 ) -> PraosCannotForge | None:
     """``None`` if we can forge; ``PraosCannotForgeKeyNotUsableYet`` before the key's start.
 
+    Only the start is checked: a key past its end was already poisoned by
+    ``updateForgeState`` (``HotKey.evolve``), which reports ``KESCouldNotEvolve``
+    first (P:683-686).
+
     Haskell: ``praosCheckCanForge`` (P:697-717).
     """
-    raise NotImplementedError(_HOTKEY)
+    wallclock_period = cur_slot // cfg.praos_params.praos_slots_per_kes_period
+    start_period = kes_info.kes_start_period
+    if start_period > wallclock_period:
+        return PraosCannotForgeKeyNotUsableYet(
+            current_kes_period=wallclock_period, start_kes_period=start_period
+        )
+    return None
 
 
 # ---------------------------------------------------------------------------
