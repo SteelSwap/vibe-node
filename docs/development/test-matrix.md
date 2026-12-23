@@ -51,12 +51,30 @@ bytes. For a hash golden (the Shelley-based `GenTxId_*`, the Byron
 tested from the bytes alone (`tests/conformance/golden/test_hash_pairs.py`). `pparams.json` is decode-only, as in Haskell
 (`goldenJsonPParamsSpec`, `Test/Cardano/Ledger/Core/JSON.hs:70-76`). The
 cardano-base VRF and BLS12-381 vectors run the checks of `Test.Crypto.VRF`
-and `Test.Crypto.EllipticCurve` against `vibe.cardano.crypto`.
+and `Test.Crypto.EllipticCurve`: VRF against `vibe.cardano.crypto`,
+BLS12-381 through the uplc fork's Plutus BLS builtins (pyblst), its one owner
+in 11.2.4.
 
 <!-- m7:golden-status -->
 
-`m7.upgrade-track` is not a branch yet: it stands for the upgrade-track epic
-(Dijkstra/PV12, Leios), which the M7 repair does not target.
+`upgrade-track (VNODE-598)` is not a branch: it is the cardano-node 11.3
+watch list (Plane VNODE-598). It owns what 11.2.4 does not use (Dijkstra/PV12,
+Leios, the draft-13 batch VRF), which moves when an 11.3.x becomes the stable
+release.
+
+The **Check** column says what each case's test asserts, after the Haskell
+test that reads the file (module M7.0.4b): `round-trip` (decode, re-encode the
+same bytes), `round-trip+hash`, `decode` (Haskell only decodes the file),
+`hash`, `vector` (a cardano-base crypto vector), and `unread`: the file ships
+in the repository but no Haskell test reads it at the pin, so there is nothing
+to compare. Unread files pass by construction and are counted apart in the
+total; `tests/conformance/golden/test_check_modes.py` re-checks from the
+Haskell sources that they stay unread.
+
+Every registered divergence also names the exception it fails with today
+(`raises`, see the [Testing Guide](../reference/testing.md#divergence-registry)).
+A golden case without a codec raises `MissingCodecError`; once a codec lands,
+any byte difference is a real failure, not a silent XFAIL.
 
 ### Roots
 
@@ -67,13 +85,23 @@ and `Test.Crypto.EllipticCurve` against `vibe.cardano.crypto`.
 | `ledger-binary/` | `vendor/cardano-ledger/libs/cardano-ledger-binary/golden` | ledger-binary `GoldenSpec` (Leios PV12/PV13) |
 | `vrf/` | `vendor/cardano-base/cardano-crypto-praos/test_vectors` | `Test.Crypto.VRF` (`checkVer03TestVector`, `checkVer13TestVector`) |
 | `bls/` | `vendor/cardano-base/cardano-crypto-class/bls12-381-test-vectors/test_vectors` | `Test.Crypto.EllipticCurve` |
+| `byron-ledger/` | `vendor/cardano-ledger/eras/byron/ledger/impl/golden` | `goldenTestCBOR` (hex dump round-trip), `deprecatedGoldenDecode`, `goldenTestCanonicalJSONDec`, from `testlib/Test/Cardano/Chain/*/CBOR.hs` and `Genesis/Json.hs` |
+| `byron-crypto/` | `vendor/cardano-ledger/eras/byron/crypto/golden` | `goldenTestCBOR`, `deprecatedGoldenDecode`, `goldenTestJSONDec`, from `testlib/Test/Cardano/Crypto/{CBOR,Json}.hs` |
+| `alonzo-suite/` | `vendor/cardano-ledger/eras/alonzo/test-suite/golden` | `Test.Cardano.Ledger.Alonzo.Golden` (`Alonzo/Golden.hs:181-262`): `cborAnnGoldenSpec` of the example block, `aesonGoldenSpec`/`itGoldenToJSON`, the mainnet Alonzo genesis decode, the node-issue-4228 block's min fee |
+| `ledger-api/` | `vendor/cardano-ledger/libs/cardano-ledger-api/golden` | `Test.Cardano.Ledger.Api.State.QuerySpec` (`QuerySpec.hs:92-151`): `cborGoldenSpec` at `eraProtVerHigh` and `itGoldenToJSON` per era and query |
+| `shelley-suite/` | `vendor/cardano-ledger/eras/shelley/test-suite/test/Golden` | `goldenTestJSON` of `ShelleyGenesis` (`Shelley/Serialisation/Golden/Genesis.hs:51-64`) |
+| `cardano-binary/` | `vendor/cardano-base/cardano-binary/test/golden` | none: no cardano-base test reads these files at the pin |
 
-Not in the corpus: the Byron ledger and crypto goldens
-(`eras/byron/{ledger/impl,crypto}/golden`, DEFER-LOW with the Byron ledger),
-the Alonzo test-suite blocks (`eras/alonzo/test-suite/golden`, read by the
-block-body tests), the cardano-ledger-api query goldens
-(`libs/cardano-ledger-api/golden`, round-tripped by the ledger-state tests)
-and cardano-binary's own `test/golden`.
+The last six roots were added by M7.0.4b (228 files). The Byron ones are
+DEFER-LOW with the Byron ledger (`m7.4.27-byron-ledger-pbft`), the Dijkstra
+query goldens are on the 11.3 watch list. Fifteen Byron files and the five
+cardano-binary files are `unread`. Not in the corpus: Plutus' own goldens
+(`vendor/plutus/**/golden`: compiler, pretty-printer and type-checker
+outputs, the flat `encoding-stability` and the crypto hash-parity goldens;
+the Plutus conformance suite runs separately), cardano-testnet's CLI goldens,
+the consensus tracing golden (`vendor/ouroboros-consensus/golden/tracing`) and
+the second checkouts (`vendor/cardano-ledger-protocol`, `vendor/cardano-base-leios`),
+which duplicate the files above.
 
 ### Reading the corpus
 
@@ -112,7 +140,11 @@ and cardano-binary's own `test/golden`.
    `tests/conformance/golden/golden_adapters/` (a `CodecAdapter`; the contract
    is in `vibe.tools.oracle.types`).
 2. Run `uv run pytest tests/conformance/golden`. Each case you fixed is now an
-   XPASS failure: delete its entry from your system's registry file.
+   XPASS failure: delete its entry from your system's registry file. A case
+   that now fails with a different exception than its entry's `raises` (for
+   example a byte mismatch `GoldenCheckError` where it said
+   `MissingCodecError`) is a FAILED: fix it, or update the entry's `raises`
+   and note.
 3. `uv run python -m vibe.tools.conformance.golden` prints this table in the
    terminal.
 

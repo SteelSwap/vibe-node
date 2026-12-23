@@ -37,8 +37,10 @@ def _repo_copy(tmp_path: Path) -> Path:
 def test_renders_every_manifest_case(tmp_path: Path) -> None:
     table = hook.render(_repo_copy(tmp_path))
     total = table.splitlines()[-1]
-    assert total.startswith("| **Total** | **407** |"), total
-    assert "`cardano/disk/HeaderHash` | 8 | 7 | 1 |" in table
+    assert total.startswith("| **Total** | **635** | | "), total
+    assert "(20 unread)" in total
+    assert "`cardano/disk/HeaderHash` | 8 | round-trip (7)<br>round-trip+hash (1) | 7 | 1 |" in table
+    assert "`cardano-binary/unread` | 5 | unread | 5 | 0 |" in table
 
 
 def test_substitutes_only_the_marker_line(tmp_path: Path) -> None:
@@ -60,7 +62,7 @@ def test_stray_golden_entry_fails_the_build(tmp_path: Path) -> None:
         reg.read_text()
         + '\n[[divergence]]\ntest_id = "tests/conformance/golden/test_codec_goldens.py::'
         'test_golden[cardano/disk/Block_Nope]"\nfinding = "EVID-5"\n'
-        'owner_branch = "m7.0.4-golden-corpus"\nnote = "stray"\n'
+        'owner_branch = "m7.0.4-golden-corpus"\nraises = ["MissingCodecError"]\nnote = "stray"\n'
     )
     with pytest.raises(hook.GoldenStatusError, match="Block_Nope"):
         hook.render(root)

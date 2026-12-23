@@ -14,7 +14,19 @@ Registry
         test_id = "tests/conformance/golden/test_x.py::test_decode[Block_Conway]"
         finding = "SER-1"
         owner_branch = "m7.1.1-binary-decoder"
+        raises = ["NotImplementedError"]
         note = "header hash recomputed from re-encoding"
+
+    ``raises`` (required, m7.0.4b) names the exception(s) the test fails with
+    today, from the closed vocabulary :data:`RAISES`. The plugin passes them
+    as pytest's ``xfail(raises=...)``, so any *other* failure (a real byte
+    mismatch once a stub is gone, a crash in a different place) is a plain
+    FAILED, not an XFAIL. ``match`` (optional) is a regex the exception's
+    message must contain (``pytest.RaisesExc(match=)``); it is required with
+    ``Failed`` (``pytest.fail``), which on its own says nothing about why.
+
+    ``owner_branch`` is the ``m7.*`` branch that fixes it, or one of the
+    explicit non-branch owners in :data:`OTHER_OWNERS` (the 11.3 watch list).
 
     The directory comes from ``$VIBE_DIVERGENCE_REGISTRY``, else the
     ``divergence_registry`` ini option, else the default above (relative paths
@@ -34,11 +46,13 @@ No silent skips
 
 from __future__ import annotations
 
+import importlib
 import os
 import re
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -49,9 +63,45 @@ INI_NAME = "divergence_registry"
 ORACLE_MARKERS = frozenset({"conformance", "golden", "oracle", "devnet"})
 
 _REQUIRED = ("test_id", "finding", "owner_branch", "note")
+_OPTIONAL = ("match",)
 # Permissive: SER-1, SER-M3, LIVE-4, EVID-11, TXSUB-ACK, N2C-SUBMIT-CODEC, ...
 _FINDING_RE = re.compile(r"^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$")
 _BRANCH_RE = re.compile(r"^m7\.\S+$")
+
+OTHER_OWNERS = frozenset({"upgrade-track (VNODE-598)"})
+"""Owners that are not an ``m7.*`` branch, accepted by name only.
+
+``upgrade-track (VNODE-598)`` is the cardano-node 11.3 watch list: kinds the
+11.2.4 target does not use (Dijkstra/PV12, Leios, the draft-13 batch VRF),
+which move when an 11.3.x becomes the stable release."""
+
+RAISES: Mapping[str, str] = {
+    "NotImplementedError": "builtins.NotImplementedError",
+    "ModuleNotFoundError": "builtins.ModuleNotFoundError",
+    "MissingCodecError": "vibe.tools.conformance.golden.MissingCodecError",
+    "AssertionError": "builtins.AssertionError",
+    "GoldenCheckError": "vibe.tools.conformance.golden.GoldenCheckError",
+    "CodecError": "vibe.core.protocols.codec.CodecError",
+    "NameError": "builtins.NameError",
+    "Failed": "_pytest.outcomes.Failed",
+}
+"""The closed vocabulary of ``raises`` names and the classes they stand for.
+
+* ``NotImplementedError``: a contract stub (its message names the module that
+  implements it) or a test-side ``MissingEncoder``.
+* ``ModuleNotFoundError``: the implementation module does not exist yet.
+* ``MissingCodecError``: no golden ``CodecAdapter`` is registered for the kind.
+* ``AssertionError``: a comparison of vibe against Haskell's bytes or an
+  oracle failed (``GoldenCheckError`` is the golden harness's subclass).
+* ``CodecError``: a vibe protocol codec rejected Haskell's bytes.
+* ``NameError``: a bug in vibe code, named by the entry's note.
+* ``Failed``: ``pytest.fail``; needs ``match``.
+
+Broad classes (``Exception``, ``ValueError``, ``KeyError``...) are left out on
+purpose: an entry must say what goes wrong, and a new name is a reviewed
+change to this table."""
+
+_NEEDS_MATCH = frozenset({"Failed"})
 _REGISTRY_KEY = pytest.StashKey[dict[str, "Divergence"]]()
 
 
@@ -68,11 +118,61 @@ class Divergence:
     finding: str
     owner_branch: str
     note: str
+    raises: tuple[str, ...] = ()
+    match: str | None = None
 
     @property
     def reason(self) -> str:
         """The xfail reason string."""
-        return f"{self.finding} → {self.owner_branch}: {self.note}"
+        expect = " | ".join(self.raises)
+        if self.match:
+            expect += f" matching {self.match!r}"
+        return f"{self.finding} → {self.owner_branch}: {self.note} (raises {expect})"
+
+    def xfail_raises(self) -> object:
+        """The ``raises=`` argument of the strict xfail."""
+        classes = tuple(_exception_class(name) for name in self.raises)
+        if self.match is None:
+            return classes
+        return pytest.RaisesExc(classes, match=self.match)
+
+
+@cache
+def _exception_class(name: str) -> type[BaseException]:
+    module, _, attr = RAISES[name].rpartition(".")
+    cls = getattr(importlib.import_module(module), attr)
+    if not (isinstance(cls, type) and issubclass(cls, BaseException)):
+        raise RegistryError(f"raises name {name!r} does not resolve to an exception class")
+    return cls
+
+
+def _check_raises(where: str, entry: dict[str, object]) -> tuple[tuple[str, ...], str | None]:
+    raises = entry.get("raises")
+    if (
+        not isinstance(raises, list)
+        or not raises
+        or not all(isinstance(r, str) and r for r in raises)
+    ):
+        raise RegistryError(
+            f"{where}: 'raises' must be a non-empty list of exception names from "
+            f"{sorted(RAISES)} (run the test with --runxfail to see what it raises)"
+        )
+    if unknown := sorted(set(raises) - set(RAISES)):
+        raise RegistryError(f"{where}: unknown exception name(s) {unknown}; use {sorted(RAISES)}")
+    if len(set(raises)) != len(raises):
+        raise RegistryError(f"{where}: an exception name is listed twice in 'raises'")
+    match = entry.get("match")
+    if match is not None:
+        if not isinstance(match, str) or not match.strip():
+            raise RegistryError(f"{where}: 'match' must be a non-empty string")
+        try:
+            re.compile(match)
+        except re.error as exc:
+            raise RegistryError(f"{where}: 'match' is not a valid regex: {exc}") from exc
+    for name in _NEEDS_MATCH.intersection(raises):
+        if match is None:
+            raise RegistryError(f"{where}: {name!r} needs a 'match' regex for its message")
+    return tuple(raises), match
 
 
 def _entries(path: Path) -> Iterator[Divergence]:
@@ -89,7 +189,7 @@ def _entries(path: Path) -> Iterator[Divergence]:
         where = f"{path.name}: divergence #{i + 1}"
         if not isinstance(entry, dict):
             raise RegistryError(f"{where}: must be a table")
-        if unknown := set(entry) - set(_REQUIRED):
+        if unknown := set(entry) - {*_REQUIRED, *_OPTIONAL, "raises"}:
             raise RegistryError(f"{where}: unknown keys {sorted(unknown)}")
         for key in _REQUIRED:
             value = entry.get(key)
@@ -99,9 +199,15 @@ def _entries(path: Path) -> Iterator[Divergence]:
             raise RegistryError(f"{where}: test_id must be a pytest node id (path::name)")
         if not _FINDING_RE.match(entry["finding"]):
             raise RegistryError(f"{where}: bad finding ID {entry['finding']!r}")
-        if not _BRANCH_RE.match(entry["owner_branch"]):
-            raise RegistryError(f"{where}: owner_branch must start with 'm7.'")
-        yield Divergence(path.stem, **{k: entry[k].strip() for k in _REQUIRED})
+        owner = entry["owner_branch"]
+        if not _BRANCH_RE.match(owner) and owner not in OTHER_OWNERS:
+            raise RegistryError(
+                f"{where}: owner_branch must start with 'm7.' or be one of {sorted(OTHER_OWNERS)}"
+            )
+        raises, match = _check_raises(where, entry)
+        yield Divergence(
+            path.stem, **{k: entry[k].strip() for k in _REQUIRED}, raises=raises, match=match
+        )
 
 
 def load_registry(directory: Path) -> dict[str, Divergence]:
@@ -156,9 +262,12 @@ def pytest_configure(config: pytest.Config) -> None:
     if explicit and not path.is_dir():
         raise pytest.UsageError(f"divergence registry directory not found: {path}")
     try:
-        config.stash[_REGISTRY_KEY] = load_registry(path)
-    except RegistryError as exc:
+        registry = load_registry(path)
+        for name in {n for div in registry.values() for n in div.raises}:
+            _exception_class(name)
+    except (RegistryError, ImportError, AttributeError) as exc:
         raise pytest.UsageError(f"divergence registry: {exc}") from exc
+    config.stash[_REGISTRY_KEY] = registry
 
 
 class UnknownRegistryIds(pytest.Item):
@@ -219,7 +328,9 @@ def pytest_collection_modifyitems(
             collected.add(item.nodeid)
             files.add(item.path.resolve())
             if div := registry.get(item.nodeid):
-                item.add_marker(pytest.mark.xfail(strict=True, reason=div.reason))
+                item.add_marker(
+                    pytest.mark.xfail(strict=True, reason=div.reason, raises=div.xfail_raises())
+                )
         files -= _narrowed_files(config)
         unknown = sorted(
             f"{div.system}.toml: {test_id}"

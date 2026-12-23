@@ -1,0 +1,177 @@
+"""The check mode of each extra-root golden, re-derived from the Haskell sources (m7.0.4b).
+
+:func:`vibe.tools.conformance.golden.check_mode` decides per file whether
+vibe must round-trip it, only decode it, or has nothing to check because no
+Haskell test reads it (``UNREAD``). Those tables are hand-written, so these
+tests settle them from the vendored Haskell test sources at the 11.2.4 pins:
+
+* Byron (``eras/byron/{ledger/impl,crypto}/testlib``): every golden path
+  literal and the helper whose definition it sits in. ``goldenTestCBOR`` /
+  ``goldenTestCBORExplicit`` / ``filledInGoldenTestCBOR`` round-trip a hex dump
+  (cardano-ledger-binary ``Vintage/Helpers/GoldenRoundTrip.hs:111-155``);
+  ``deprecatedGoldenDecode`` (:177-182) and the ``*JSONDec`` helpers only
+  decode. A file no source names is unread.
+* cardano-base ``cardano-binary/test/golden``: no source in cardano-base
+  names the files.
+* Alonzo test suite (``Alonzo/Golden.hs``), cardano-ledger-api
+  (``Api/State/QuerySpec.hs``) and the Shelley genesis
+  (``Shelley/Serialisation/Golden/Genesis.hs``): each file is read, by the
+  helper its kind's check mode stands for.
+
+A vendor bump that starts reading an unread file, or changes a helper, fails
+here until the tables in ``golden.py`` are updated.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import pytest
+from golden_support import MANIFEST, REPO
+
+from vibe.tools.conformance.golden import (
+    BYRON_DECODE_ONLY,
+    UNREAD,
+    check_mode,
+    describe,
+    hexdump_bytes,
+)
+
+pytestmark = pytest.mark.golden
+
+LEDGER = REPO / "vendor/cardano-ledger"
+BASE = REPO / "vendor/cardano-base"
+
+_ROUND_TRIP = {"goldenTestCBOR", "goldenTestCBORExplicit", "filledInGoldenTestCBOR"}
+_DECODE = {"deprecatedGoldenDecode", "goldenTestJSONDec", "goldenTestCanonicalJSONDec"}
+_HELPER_RE = re.compile(
+    r"\b(" + "|".join(sorted(_ROUND_TRIP | _DECODE, key=len, reverse=True)) + r")\b"
+)
+
+
+def _require(path: Path) -> Path:
+    if not path.exists():
+        msg = f"{path.relative_to(REPO)} missing: git submodule update --init"
+        if os.environ.get("CI"):
+            pytest.fail(msg)
+        pytest.skip(msg)
+    return path
+
+
+def _byron_helpers(package: Path) -> dict[str, set[str]]:
+    """Golden path literal -> helpers of the definitions that name it."""
+    found: dict[str, set[str]] = {}
+    for hs in sorted(_require(package / "testlib").rglob("*.hs")):
+        text = hs.read_text()
+        for m in re.finditer(r'"(golden/[^"]+)"', text):
+            definition = text[text.rfind("\n\n", 0, m.start()) : m.start()]
+            helpers = _HELPER_RE.findall(definition)
+            assert helpers, f"{hs}: no golden helper reads {m[1]}"
+            found.setdefault(m[1], set()).add(helpers[-1])
+    return found
+
+
+@pytest.mark.parametrize(
+    ("prefix", "package"),
+    [("byron-ledger", "eras/byron/ledger/impl"), ("byron-crypto", "eras/byron/crypto")],
+)
+def test_byron_check_modes_match_the_haskell_helpers(prefix: str, package: str) -> None:
+    helpers = _byron_helpers(LEDGER / package)
+    cases = [c for c in MANIFEST if c.startswith(f"{prefix}/")]
+    assert cases
+    for cid in cases:
+        used = helpers.get("golden/" + cid.split("/", 1)[1], set())
+        if not used:
+            assert cid in UNREAD, f"{cid}: no Haskell test reads it, so it must be UNREAD"
+            continue
+        assert cid not in UNREAD, f"{cid} is read by {sorted(used)}"
+        want = "decode" if used <= _DECODE else "round-trip"
+        assert used <= _DECODE or used <= _ROUND_TRIP, (cid, used)
+        assert check_mode(cid) == want, (cid, sorted(used))
+        assert (cid in BYRON_DECODE_ONLY) == (
+            want == "decode" and describe(cid).version != "json"
+        ), cid
+
+
+def test_cardano_binary_goldens_are_unread() -> None:
+    cases = [c for c in MANIFEST if c.startswith("cardano-binary/")]
+    assert len(cases) == 5
+    sources = "\n".join(
+        p.read_text(errors="replace") for p in sorted(_require(BASE).rglob("*.hs"))
+    )
+    for cid in cases:
+        name = cid.rsplit("/", 1)[1]
+        assert name not in sources, f"{name} is read by a cardano-base source"
+        assert check_mode(cid) == "unread"
+
+
+def test_every_unread_case_is_in_the_manifest() -> None:
+    assert UNREAD <= set(MANIFEST)
+    assert BYRON_DECODE_ONLY <= set(MANIFEST)
+
+
+def test_alonzo_test_suite_helpers() -> None:
+    text = _require(
+        LEDGER / "eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs"
+    ).read_text()
+    helper = {
+        "block.cbor": ("cborAnnGoldenSpec", "round-trip"),
+        "ValidityInterval.json": ("aesonGoldenSpec", "round-trip"),
+        "IsValid.json": ("aesonGoldenSpec", "round-trip"),
+        "FailureDescription.json": ("itGoldenToJSON", "round-trip"),
+        "TagMismatchDescription.json": ("itGoldenToJSON", "round-trip"),
+        "mainnet-alonzo-genesis.json": ("eitherDecodeFileStrict", "decode"),
+        "hex-block-node-issue-4228.cbor": ("decodeFullAnnotator", "decode"),
+    }
+    cases = [c for c in MANIFEST if c.startswith("alonzo-suite/")]
+    assert sorted(c.rsplit("/", 1)[1] for c in cases) == sorted(helper)
+    for cid in cases:
+        name = cid.rsplit("/", 1)[1]
+        fn, mode = helper[name]
+        at = text.index(f'"golden/{name}"')
+        start = text.rfind("\n\n", 0, at)
+        end = text.find("\n\n", at)
+        assert fn in text[start:end], (name, fn)
+        assert check_mode(cid) == mode, cid
+
+
+def test_ledger_api_query_goldens_are_read() -> None:
+    text = _require(
+        LEDGER / "libs/cardano-ledger-api/test/Test/Cardano/Ledger/Api/State/QuerySpec.hs"
+    ).read_text()
+    # eraLedgerStateQueryGoldenSpec: cborGoldenSpec + itGoldenToJSON per query (:95-101).
+    assert re.search(r"cborGoldenSpec getDataFileName \(goldenFilePath @era \"cbor\"", text)
+    assert re.search(r"itGoldenToJSON getDataFileName \(goldenFilePath @era \"json\"", text)
+    cases = [c for c in MANIFEST if c.startswith("ledger-api/")]
+    assert len(cases) == 96
+    for cid in cases:
+        info = describe(cid)
+        assert f'"{info.label}"' in text, cid
+        assert check_mode(cid) == "round-trip", cid
+
+
+def test_shelley_genesis_golden_is_decoded() -> None:
+    text = _require(
+        LEDGER
+        / "eras/shelley/test-suite/test/Test/Cardano/Ledger/Shelley/Serialisation/Golden/Genesis.hs"
+    ).read_text()
+    assert 'goldenTestJSON example =<< getDataFileName "test/Golden/ShelleyGenesis"' in text
+    assert check_mode("shelley-suite/ShelleyGenesis") == "decode"
+
+
+@pytest.mark.parametrize(
+    ("text", "data"),
+    [
+        ("1903e7\n", bytes.fromhex("1903e7")),
+        ("00: 000102030405060708090a0b0c0d0e0f\n10: 10\n", bytes(range(17))),
+    ],
+)
+def test_hexdump_bytes(text: str, data: bytes) -> None:
+    assert hexdump_bytes(text) == data
+
+
+def test_hexdump_rejects_a_wrong_offset() -> None:
+    with pytest.raises(ValueError, match="offset"):
+        hexdump_bytes("00: 000102030405060708090a0b0c0d0e0f\n11: 10\n")

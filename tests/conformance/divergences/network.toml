@@ -21,64 +21,75 @@
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2n/refuse-decode-error]"
 finding = "N2C-M1"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["NameError"]
 note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonHandshakeDecodeError; Haskell encodes [2, [1|2, versionNumber, tstr]] (handshake-node-to-node-v14.cddl, Handshake/Codec.hs encodeRefuseReason)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2n/refuse-refused]"
 finding = "N2C-M1"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["NameError"]
 note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonRefused; Haskell encodes [2, [1|2, versionNumber, tstr]] (handshake-node-to-node-v14.cddl, Handshake/Codec.hs encodeRefuseReason)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2n/query-reply]"
 finding = "N2C-14"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["NotImplementedError"]
 note = "vibe has no MsgQueryReply encoder ([3, versionTable], handshake-node-to-node-v14.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[handshake-node-to-node-v14-seed20261222]"
 finding = "N2C-14"
 owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["AssertionError"]
 note = "vibe has no standalone MsgProposeVersions/MsgQueryReply decoder (the server parses the proposal inline) and its version-data decoder rejects the V16 5-field [magic, mode, peerSharing, query, perasSupport] the spec allows (Main.hs:205-209 decodes both agencies)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_peer_sharing.py::test_vibe_decodes_haskell_encoding[ipv4-loopback]"
 finding = "LIVE-5"
 owner_branch = "m7.7.5-peersharing-keepalive"
+raises = ["AssertionError"]
 note = "vibe reads the IPv4 word32 big-endian (struct '!I'); Haskell writes HostAddress as held, host byte order, so 127.0.0.1 is 0x0100007f (PeerSharing/Codec.hs:29-42)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_peer_sharing.py::test_vibe_decodes_haskell_encoding[ipv4-test-net]"
 finding = "LIVE-5"
 owner_branch = "m7.7.5-peersharing-keepalive"
+raises = ["AssertionError"]
 note = "vibe reads the IPv4 word32 big-endian (struct '!I'); Haskell writes HostAddress as held, host byte order, so 127.0.0.1 is 0x0100007f (PeerSharing/Codec.hs:29-42)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_peer_sharing.py::test_vibe_decodes_haskell_encoding[mixed]"
 finding = "LIVE-5"
 owner_branch = "m7.7.5-peersharing-keepalive"
+raises = ["AssertionError"]
 note = "vibe reads the IPv4 word32 big-endian (struct '!I'); Haskell writes HostAddress as held, host byte order, so 127.0.0.1 is 0x0100007f (PeerSharing/Codec.hs:29-42)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_peer_sharing.py::test_vibe_encoding_matches_haskell[ipv4-loopback]"
 finding = "LIVE-5"
 owner_branch = "m7.7.5-peersharing-keepalive"
+raises = ["AssertionError"]
 note = "IPv4 word32 byte-reversed (LIVE-5) and the non-empty peer list written definite-length where Haskell's encodeListWith writes indefinite-length (Protocol/PeerSharing/Codec.hs:50-53, 81-84)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_peer_sharing.py::test_vibe_encoding_matches_haskell[ipv4-test-net]"
 finding = "LIVE-5"
 owner_branch = "m7.7.5-peersharing-keepalive"
+raises = ["AssertionError"]
 note = "IPv4 word32 byte-reversed (LIVE-5) and the non-empty peer list written definite-length where Haskell's encodeListWith writes indefinite-length (Protocol/PeerSharing/Codec.hs:50-53, 81-84)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_peer_sharing.py::test_vibe_encoding_matches_haskell[mixed]"
 finding = "LIVE-5"
 owner_branch = "m7.7.5-peersharing-keepalive"
+raises = ["AssertionError"]
 note = "IPv4 word32 byte-reversed (LIVE-5) and the non-empty peer list written definite-length where Haskell's encodeListWith writes indefinite-length (Protocol/PeerSharing/Codec.hs:50-53, 81-84)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_peer_sharing.py::test_vibe_encoding_matches_haskell[ipv6-documentation]"
 finding = "NET-16"
 owner_branch = "m7.7.5-peersharing-keepalive"
+raises = ["AssertionError"]
 note = "IPv6 words match Haskell, but the non-empty peer list is definite-length where Haskell's encodeListWith writes indefinite-length (Protocol/PeerSharing/Codec.hs:50-53, 81-84)"

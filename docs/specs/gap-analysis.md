@@ -168,6 +168,7 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Delta:** The Haskell disk goldens (`golden/cardano/disk/{ChainDepState,LedgerState,ExtLedgerState}_*`) fail their own CDDL. In addition, cuddle 1.8.0.0 mis-validates the second instantiation of a generic rule in one spec: `stateFile.cddl` instantiates `telescope8` and `currentEra` for both the ledger state and the chain-dependent state, and cuddle then rejects `ChainDepState` goldens that it accepts in `headerstate.cddl` alone.
 **Implications:** The CDDL sidecar (`infra/cddl/app.py`, `_DISK_FIXUPS` and `_split_generics`) patches the four rules to what the encoders write and gives the ledger state private copies of the generic rules, citing each; a fix-up that stops matching makes the sidecar refuse the spec. vibe's disk encoders must follow the Haskell encoders (four-field `Bound`, three-field Shelley ledger state, `PerasState` in the snapshot), not the CDDL.
 **Discovered during:** M7.0.5 (CDDL sidecar), control 1 on the disk goldens.
+**Upstream:** fixed in ouroboros-consensus 6.0.0.0 (`CDDLsForDisk`); 11.2.4 (consensus 5.5.0.0) keeps the sidecar fix-ups.
 
 ### Serialization — the CDDL cannot express chunked Plutus byte strings
 
@@ -218,6 +219,16 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Delta:** the same version number covers two layouts; 10.x snapshots (and `query protocol-state` output) cannot be read by 11.x.
 **Implications:** vibe-node implements the 8-field form only, as 11.2.4 does. The acceptance and rejection of 44 mutated encodings, and Haskell's re-encoding of each accepted one, are frozen from the 11.2.4 ledger oracle (`packages/vibe-cardano/tests/consensus/golden/praos_state_decode.oracle.jsonl`, `vibe.tools.oracle.praos_state_vectors`). Test vectors made from 10.x states insert and remove the field around the comparison.
 **Discovered during:** M7.3.3 (PraosState), when db-analyser 11.2.4 could not open a 10.x preview snapshot.
+
+### Crypto — BLS12-381 uncompressed point decoding has no binding
+
+**Spec reference:** cardano-base `cardano-crypto-class/testlib/Test/Crypto/EllipticCurve.hs:312-364` (`testVectorSerDe`), reading `bls12-381-test-vectors/test_vectors/serde_test_vectors`; `cardano-crypto-class/src/Cardano/Crypto/EllipticCurve/BLS12_381/Internal.hs:949-979` (`blsUncompress`, `blsDeserialize`); CIP-0381.
+**Era:** Conway onwards (Plutus V3 BLS builtins)
+**Spec says:** the vector file holds eight invalid points: for G1 and G2, one compressed and one uncompressed (96 / 192-byte) encoding not on the curve, and one of each not in the prime-order subgroup.
+**Haskell does:** `blsUncompress` and `blsDeserialize` (blst's `blst_p{1,2}_uncompress` / `_deserialize`) must return `BLST_POINT_NOT_ON_CURVE` and `BLST_POINT_NOT_IN_GROUP` for them. The 11.2.4 Plutus builtins only use the compressed form (`bls12_381_G{1,2}_uncompress`, plutus-core `PlutusCore/Crypto/BLS12_381/G{1,2}.hs`); nothing in the node decodes an uncompressed point.
+**Delta:** vibe's single BLS12-381 owner in 11.2.4 is the uplc fork, which binds pyblst. pyblst exposes `uncompress`, `compress`, `hash_to_group`, `scalar_mul`, `miller_loop` and `final_verify`, but no uncompressed decode, so the four `blsDeserialize` cases cannot run. The four compressed cases, the pairing, operation, augmented-signature and large-DST vectors pass through the fork's builtin denotations (`tests/conformance/golden/test_crypto_vectors.py`).
+**Implications:** no effect on validity: an uncompressed point never reaches a 11.2.4 builtin. The serde vector stays a strict xfail (`raises = ["NotImplementedError"]`, owner `m7.5.5b-builtins-crypto`) until pyblst (or the fork) gains `blst_p{1,2}_deserialize`; the test checks the compressed cases first, so a regression there fails CI.
+**Discovered during:** M7.0.4b (golden follow-up), re-pointing the BLS vectors at the uplc fork.
 
 ## Deliberate deviations found in the 2026-12-21 review
 
