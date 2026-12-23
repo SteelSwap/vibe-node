@@ -1,8 +1,10 @@
 """MkDocs hook: render the divergence registry into the testing guide.
 
 Replaces the ``<!-- m7:divergence-registry -->`` marker line with a table of
-every entry in ``tests/conformance/divergences/*.toml``. A malformed registry
-fails the docs build, the same way it fails pytest.
+every entry in ``tests/conformance/divergences/*.toml``, except the per-file
+golden-corpus entries (``tests/conformance/golden/``), which
+``docs/hooks/golden_status.py`` summarises per kind on the test-matrix page.
+A malformed registry fails the docs build, the same way it fails pytest.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from pathlib import Path
 from vibe.tools.conformance.divergences import DEFAULT_REGISTRY, load_registry
 
 MARKER = "<!-- m7:divergence-registry -->"
+GOLDEN_TESTS = "tests/conformance/golden/"
 
 
 def _cell(text: str) -> str:
@@ -20,7 +23,14 @@ def _cell(text: str) -> str:
 
 def render(registry_dir: Path) -> str:
     """Render the registry as a markdown table (or a placeholder when empty)."""
-    entries = sorted(load_registry(registry_dir).values(), key=lambda d: (d.system, d.test_id))
+    entries = sorted(
+        (
+            d
+            for d in load_registry(registry_dir).values()
+            if not d.test_id.startswith(GOLDEN_TESTS)
+        ),
+        key=lambda d: (d.system, d.test_id),
+    )
     if not entries:
         return "No registered divergences."
     rows = [
