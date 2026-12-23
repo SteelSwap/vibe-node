@@ -446,8 +446,9 @@ def test_a_reader_across_a_bulk_build_does_not_leave_the_wal_at_the_builds_size(
     The WAL then holds the whole build (about 0.9 GB for the DRep pulser's copies at 5.2 M
     accounts); without a size limit SQLite reuses the file from its start but never
     shrinks it, so it stays that large on disk, with its pages charged to the page cache,
-    until the next boundary. With ``journal_size_limit`` the first reset of the WAL after
-    the reader ends truncates it.
+    until the next boundary. The maintenance step (``StateStore.maintain``, follow-up 3)
+    folds and truncates it once the reader ends; ``journal_size_limit`` bounds what any
+    later reset leaves.
     """
     from vibe.cardano.ledger.core.base_types import unsafe_non_zero
     from vibe.cardano.ledger.core.coin import CompactCoin
@@ -477,6 +478,8 @@ def test_a_reader_across_a_bulk_build_does_not_leave_the_wal_at_the_builds_size(
             big = _materialize_snap_shot(store, active(80_000), {})
         assert wal.stat().st_size > 4 * limit  # the checkpoint could not truncate
         assert [first, *rows][-1] is not None  # the reader ends
+        store.flush([], label=b"tip")  # a tip flush leaves the backlog to maintenance
+        assert store.maintain() is True
         for i in range(3):
             store.flush([], label=f"after-{i}".encode())
         assert wal.stat().st_size <= limit
@@ -492,7 +495,8 @@ def test_a_reader_across_the_release_neither_blocks_it_nor_keeps_its_pages(
     (5 s by default) while the store's lock is held; it then checkpoints only part of the
     WAL, so the page drop that follows misses the pages the later checkpoint writes into
     the file (1.3 GB at 5.2 M accounts, measured with ``boundary_probe.py walpin``). The
-    release is retried after the next flush once the reader has gone.
+    rest of the release is the maintenance step's (follow-up 3): a tip flush leaves it,
+    and ``maintain`` completes it once the reader has gone.
     """
     import time
 
@@ -530,9 +534,12 @@ def test_a_reader_across_the_release_neither_blocks_it_nor_keeps_its_pages(
         n_drops = len(drops)
         assert [first, *rows][-1] is not None  # the reader ends
         store.flush([], label=b"after")
-        assert wal.stat().st_size == 0  # the release, retried, truncated the WAL
+        assert len(drops) == n_drops  # not on the tip path
+        assert store.maintain() is True
+        assert wal.stat().st_size == 0  # the step truncated the WAL
         assert len(drops) > n_drops  # and dropped the pages the late checkpoint wrote
         store.flush([], label=b"again")
+        assert store.maintain() is True
         assert len(drops) == n_drops + 1  # once
 
 

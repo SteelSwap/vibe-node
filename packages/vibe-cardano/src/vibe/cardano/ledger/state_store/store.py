@@ -68,6 +68,13 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   spread over flushes instead of stalling one). On open, groups the anchor does not
   refer to (built by versions a crash discarded) are retired the same way. See
   ``snapshots``.
+* **Maintenance (follow-up 3, PR #208 question 17).** A scan open across the boundary's
+  builds leaves the builds in the WAL (about 0.9 GB at 5.2 M accounts). No tip flush
+  checkpoints that backlog: SQLite's automatic checkpoint is off on the writer while it
+  is pending, and ``maintain`` (one step; ``run_maintenance`` is the loop a linked thread
+  runs) checkpoints it on its own connection outside the store lock, PASSIVE first, then
+  a no-wait ``TRUNCATE``, then the boundary's page drop. Lock order: ``_lock`` ->
+  ``_maint_lock``; ``maintain`` never holds both.
 
 One file per state directory (``FILE_NAME``); the store is a value passed around, not a
 global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s
@@ -140,6 +147,12 @@ _Done = tuple[Lineage | None, Node | None, str, bytes, bool, Iterable[bytes]]
 
 
 _BUSY_TIMEOUT_MS = 5000  # sqlite3.connect's default timeout, restored after a no-wait checkpoint
+# SQLite's automatic checkpoint threshold (its default, ``SQLITE_DEFAULT_WAL_AUTOCHECKPOINT``),
+# set explicitly so the writer can be put back to it after a maintenance step
+# (``StateStore.maintain``); 0 turns it off (https://www.sqlite.org/pragma.html#pragma_wal_autocheckpoint)
+_AUTOCHECKPOINT_PAGES = 1000
+_MAINTENANCE_POLL_S = 1.0  # ``run_maintenance``: the longest wait between two steps
+_MAINTENANCE_RETRY_S = 0.01  # ``run_maintenance``: the first retry after an incomplete step
 
 
 def _connect(path: Path, cache_kib: int) -> sqlite3.Connection:
@@ -150,7 +163,27 @@ def _connect(path: Path, cache_kib: int) -> sqlite3.Connection:
     db.execute("PRAGMA synchronous=FULL")
     db.execute(f"PRAGMA cache_size=-{cache_kib}")
     db.execute(f"PRAGMA journal_size_limit={JOURNAL_SIZE_LIMIT}")
+    db.execute(f"PRAGMA wal_autocheckpoint={_AUTOCHECKPOINT_PAGES}")
     return db
+
+
+def _wal_checkpoint(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+    """``PRAGMA wal_checkpoint(mode)`` with the busy handler off: (busy, log, checkpointed).
+
+    ``sqlite3_wal_checkpoint_v2`` (https://www.sqlite.org/c3ref/wal_checkpoint_v2.html):
+    PASSIVE never invokes the busy handler; TRUNCATE (RESTART, plus truncating the WAL to
+    zero bytes) with no busy handler takes the writer lock only if it is free and
+    returns ``busy`` instead of waiting for a writer or a reader, checkpointing what it
+    can as PASSIVE does. Any mode returns ``busy`` at once if another connection holds
+    the checkpoint lock. ``log`` is the WAL's frame count and ``checkpointed`` the frames
+    already in the database file (-1 when the file is not in WAL mode).
+    """
+    db.execute("PRAGMA busy_timeout=0")
+    try:
+        busy, log, done = db.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
+    finally:
+        db.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
+    return int(busy), int(log), int(done)
 
 
 def _connect_staging(path: Path) -> sqlite3.Connection:
@@ -296,8 +329,15 @@ class StateStore:
         self._next_gid = 1
         self._defer_release = 0
         self._release_pending = False
-        self._release_retry = False  # a release's checkpoint was partial (a reader): redo it
         self._checkpoint_retry = False  # a ``checkpoint`` was partial (a reader): redo it
+        # the boundary's WAL backlog, left by a release a reader made partial: checkpointed
+        # by ``maintain`` on its own connection, outside ``_lock``, never by a tip flush
+        self._maint_pending = False
+        self._maint_lock = threading.Lock()  # one step at a time; taken after ``_lock``
+        self._maint_db: sqlite3.Connection | None = None
+        self._maint_token = 0  # bumped when the file is replaced or the store closed
+        self._maint_seq = 0  # bumped by every partial release (a step finishes only its own)
+        self._maint_wake = threading.Event()  # ``run_maintenance``: a step may now complete
         self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
             weakref.WeakValueDictionary()
         )
@@ -551,6 +591,8 @@ class StateStore:
             else:
                 self._open_readers[db] = None
                 self._readers.append(db)
+            if self._maint_pending:  # this reader may have been the one pinning the WAL
+                self._maint_wake.set()
 
     def _close_readers(self) -> None:
         """Close every scan connection, idle or leased (a leased scan then fails).
@@ -698,11 +740,15 @@ class StateStore:
             sdb.close()
             _remove_db_files(stage)
             raise
+        # the old file's pending maintenance goes with it: its WAL is folded back below
+        pending = self._stop_maintenance()
         self._close_readers()
         live, closed, renamed = self._db, False, False
         try:
             busy = live.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
             if busy:  # a reader outside this store pins the WAL: keep the old store
+                if pending:
+                    self._begin_maintenance()
                 raise RuntimeError(f"{self._path}: WAL busy, the load was not swapped in")
             live.close()
             closed = True
@@ -859,9 +905,10 @@ class StateStore:
             for lin, n, name, owner, _changed, keys in done:
                 if lin is not None and n is not None:
                     lin.advance_anchor(n, keys, self.stamp(name, owner))
-            if self._release_retry and not self._defer_release:
-                self._release_bulk_pages()
-            elif self._checkpoint_retry:  # a checkpoint a reader made partial
+            # The boundary's WAL backlog is never checkpointed here (``maintain`` does it, and
+            # SQLite's automatic checkpoint is off while it is pending): only a partial
+            # ``checkpoint()`` with no backlog behind it is redone on the tip path.
+            if self._checkpoint_retry and not self._maint_pending:
                 self._checkpoint_retry = not self._checkpoint_nowait()
 
     def _flush_map(self, m: SqliteStateMap[Any, Any], done: list[_Done]) -> None:
@@ -1094,9 +1141,13 @@ class StateStore:
 
         A reader pinning the WAL makes the checkpoint partial, never an error, and never a
         wait: the busy handler (the connection's 5 s timeout, during which the store's
-        lock is held) is off for it. The frames the reader pinned are checkpointed into
-        the file later, after the page drop, so the release is redone after each flush
-        until a checkpoint completes (``_release_retry``).
+        lock is held) is off for it. The build's frames then stay in the WAL (a
+        checkpoint stops at the oldest reader's end mark, https://www.sqlite.org/wal.html,
+        "Concurrency"), and the rest of the release (the checkpoint, the truncation and
+        the page drop after them) is handed to ``maintain``, which runs off the tip path
+        (``_begin_maintenance``). Before follow-up 3 the next tip flush redid it, and
+        SQLite's automatic checkpoint inside that flush's ``COMMIT`` copied the backlog
+        too: 3.9-5.7 s at 5.2 M accounts (PR #208 question 17).
         """
         if self._defer_release:
             self._release_pending = True
@@ -1104,9 +1155,13 @@ class StateStore:
         done = self._checkpoint_nowait()
         if self._drop_bulk_pages:
             _drop_cached(self._path)
-        self._release_retry = not done
+        if self._staging:  # the staging file has no WAL; the live file's state is kept
+            return
         if done:
             self._checkpoint_retry = False
+            self._end_maintenance()  # a backlog left by an earlier boundary is folded too
+        else:
+            self._begin_maintenance()
 
     def open_group(self, gid: int) -> Any:
         """A handle on registered group ``gid`` (the anchor's, after a restart)."""
@@ -1211,23 +1266,173 @@ class StateStore:
         connection's 5 s timeout) would stall every point read and flush with it. A
         reader pinning the WAL (a scan's read transaction) makes it partial; it returns
         ``False`` and is redone after each flush until one completes
-        (``_checkpoint_retry``), as the bulk release is.
+        (``_checkpoint_retry``), unless a boundary backlog is pending, which ``maintain``
+        folds (and so this one with it). An explicit call is the caller's choice to pay
+        for the whole WAL, so a call that completes also completes a pending maintenance
+        step (the page drop included).
         """
         with self._lock:
             if self._closed or self._in_load:
                 return False
             done = self._checkpoint_nowait()
             self._checkpoint_retry = not done
-            return done
+            drop = done and self._maint_pending and self._drop_bulk_pages
+            if done:
+                self._end_maintenance()
+        if drop:
+            _drop_cached(self._path)
+        return done
 
     def _checkpoint_nowait(self) -> bool:
         """A ``TRUNCATE`` checkpoint with the busy handler off; ``True`` if it completed."""
-        self._db.execute("PRAGMA busy_timeout=0")
-        try:
-            busy = self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
-        finally:
-            self._db.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
-        return not busy
+        return not _wal_checkpoint(self._db, "TRUNCATE")[0]
+
+    # -- maintenance: the boundary's WAL backlog, off the tip path -------------------------
+
+    @property
+    def maintenance_pending(self) -> bool:
+        """A boundary release was partial: its backlog waits for ``maintain``."""
+        return self._maint_pending
+
+    def _begin_maintenance(self) -> None:
+        """Hand the WAL backlog to ``maintain`` (under ``_lock``, on the writer).
+
+        SQLite's automatic checkpoint is turned off on the writer while it is pending: it
+        runs PASSIVE inside every ``COMMIT`` that finds the WAL at 1,000 pages or more
+        (wal.html, "Automatic Checkpoint"), and the WAL keeps its frame count until it is
+        reset, so the first tip ``COMMIT`` after the reader ends would copy the whole
+        backlog (measured: a 153 MiB backlog went into the file inside one small commit).
+        The tip's commits only append to the WAL meanwhile, which they do anyway: a WAL
+        is not rewound before every frame in it is checkpointed (wal.html, "Concurrency").
+        """
+        if not self._maint_pending:
+            self._db.execute("PRAGMA wal_autocheckpoint=0")
+            self._maint_pending = True
+        self._maint_seq += 1
+        self._maint_wake.set()
+
+    def _end_maintenance(self) -> None:
+        """The backlog is in the file: SQLite's automatic checkpoint back on (under ``_lock``)."""
+        if self._maint_pending:
+            self._db.execute(f"PRAGMA wal_autocheckpoint={_AUTOCHECKPOINT_PAGES}")
+            self._maint_pending = False
+
+    def _stop_maintenance(self) -> bool:
+        """Before the file is replaced or closed (under ``_lock``): end the step for good.
+
+        Waits for a step in progress (``_maint_lock``, taken after ``_lock``: the order is
+        ``_lock`` -> ``_maint_lock``, and ``maintain`` never takes ``_lock`` while it holds
+        ``_maint_lock``), closes its connection and invalidates its token. Returns whether
+        a step was pending.
+        """
+        with self._maint_lock:
+            self._maint_token += 1
+            if self._maint_db is not None:
+                self._maint_db.close()
+                self._maint_db = None
+        pending = self._maint_pending
+        if not self._closed:
+            self._end_maintenance()
+        self._maint_pending = False
+        self._maint_wake.set()
+        return pending
+
+    def maintain(self) -> bool:
+        """One maintenance step; ``True`` when nothing is left pending.
+
+        The boundary's backlog (a release a reader made partial) is checkpointed here, on
+        a connection of its own and **outside the store lock**, so tip flushes and point
+        reads go on meanwhile; ``flush`` never does it. Store-internal policy, no Haskell
+        counterpart (Haskell's maps are in RAM, docs/specs/gaps/ledger.md, "sqlite under
+        the account maps"). One step:
+
+        1. ``PASSIVE`` checkpoint (wal_checkpoint_v2.html): copies every frame no reader
+           still needs into the database file, without the writer lock (writers only
+           append to the WAL, so they run meanwhile, wal.html "Concurrency") and without
+           ever waiting: a reader that pins the WAL leaves it partial and the step returns
+           ``False``. This is the long part (seconds at 5.2 M accounts).
+        2. Once the copy reached every frame that was in the WAL, a ``TRUNCATE`` checkpoint
+           with no busy handler: it takes the writer lock only if free, copies the few
+           frames the tip committed since step 1, rewinds the WAL and truncates it to zero
+           bytes. A tip writer that wants the lock meanwhile waits for that short copy
+           (its 5 s busy handler); if a writer or reader is busy, the step returns
+           ``False`` and the next one retries.
+        3. Under the store lock: SQLite's automatic checkpoint back on the writer, the
+           pending flag cleared; then, outside it, the boundary's page drop
+           (``_drop_cached``, the once-per-boundary drop the partial release could not
+           finish: it only evicts clean cached pages, ``posix_fadvise(2)``, and leaves
+           dirty or mapped ones, so no reader's data is lost, only re-read).
+
+        Crash safety: a checkpoint never changes committed content. The WAL is synced
+        before content moves into the database and the database is synced before the WAL
+        is reset (wal.html, "Checkpoint"; ``synchronous=FULL`` on this connection too), and
+        a crash before the reset replays the WAL over the file on the next open; the SIGKILL
+        tests kill it mid-copy, after the copy and after the truncation.
+
+        **Who calls it.** Nothing is wired into the node yet. The LedgerDB (S6, M7.6.3) runs
+        ``run_maintenance`` in a linked thread of its ``ResourceRegistry``
+        (``fork_linked_thread``, #177), as Haskell's ChainDB runs its background jobs
+        (``launchBgTasks``, ``ChainDB/Impl/Background.hs``), so an error in the step takes
+        the node down instead of dying silently. A caller may also call ``maintain``
+        directly off the tip path (idle time, shutdown). Not under the store lock: the
+        step takes ``_lock`` itself, only between its checkpoints.
+
+        Lock order: ``_lock`` -> ``_maint_lock`` (``_stop_maintenance``); this method takes
+        ``_lock`` alone (to read and to finish) and ``_maint_lock`` alone (around the two
+        checkpoints), never one inside the other, and its SQLite locks never wait.
+        """
+        with self._lock:
+            if self._closed or not self._maint_pending:
+                return True
+            if self._maint_db is None:
+                self._maint_db = _connect(self._path, _READER_CACHE_KIB)
+            db, token, seq = self._maint_db, self._maint_token, self._maint_seq
+        with self._maint_lock:
+            if token != self._maint_token:  # the file was replaced or the store closed
+                return True
+            busy, log, done = _wal_checkpoint(db, "PASSIVE")
+            complete = not busy and log == done
+            if complete:
+                complete = not _wal_checkpoint(db, "TRUNCATE")[0]
+        if not complete:
+            return False
+        with self._lock:
+            if token != self._maint_token or self._closed:
+                return True
+            if self._staging:  # ``self._db`` is the staging file's; the swap ends the step
+                return False
+            if seq != self._maint_seq:  # another partial release meanwhile: its frames may
+                return False  # be past this step's copy; the next step takes them
+            drop = self._drop_bulk_pages and self._maint_pending
+            self._checkpoint_retry = False
+            self._end_maintenance()
+        if drop:
+            _drop_cached(self._path)
+        return True
+
+    def run_maintenance(
+        self, stop: threading.Event | None = None, *, poll: float = _MAINTENANCE_POLL_S
+    ) -> None:
+        """The body of the store's maintenance thread: ``maintain`` whenever it may complete.
+
+        Wakes when a release hands over a backlog and when a scan ends (the reader that
+        pinned the WAL may be gone). A step left incomplete (a reader, or a tip writer
+        holding the writer lock at its final ``TRUNCATE``) is retried after 10 ms,
+        doubling up to ``poll`` seconds, so a step that only missed a short write lands
+        between two flushes; the wait while idle is ``poll``. Returns when the store
+        closes or ``stop`` is set (seen at the next wake or retry). An error in a step goes
+        up (a linked thread then takes the node down).
+        """
+        wait, retry = poll, _MAINTENANCE_RETRY_S
+        while True:
+            self._maint_wake.wait(wait)
+            self._maint_wake.clear()
+            if self._closed or (stop is not None and stop.is_set()):
+                return
+            if self.maintain():
+                wait, retry = poll, _MAINTENANCE_RETRY_S
+            else:
+                wait, retry = retry, min(retry * 2, poll)
 
     def disk_bytes(self) -> int:
         """Database plus WAL and shared-memory files, in bytes."""
@@ -1248,6 +1453,7 @@ class StateStore:
                 return
             self._closed = True
             self._epoch += 1
+            self._stop_maintenance()  # wakes ``run_maintenance``, which then returns
             for db in self._readers:
                 db.close()
             self._readers.clear()

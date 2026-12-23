@@ -203,6 +203,7 @@ def test_the_maintenance_loop_wakes_when_the_reader_ends_while_tip_flushes_run(
         i = 0
         while store.maintenance_pending and time.monotonic() < deadline:
             m = _tip(store, m, rng, f"during-{i}".encode())
+            time.sleep(0.002)  # tip flushes come seconds apart; leave the writer lock free
             i += 1
         assert not store.maintenance_pending
         m = _tip(store, m, rng, b"after")
