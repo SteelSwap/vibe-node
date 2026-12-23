@@ -1,0 +1,8 @@
+{
+  "accepted": 14,
+  "cases": 44,
+  "oracle": {
+    "image_id": "sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573"
+  },
+  "source_snapshot": "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser"
+}
