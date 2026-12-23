@@ -609,7 +609,6 @@ async def test_concurrent_add_blocks(chain_db):
             blk = make_block(base_offset + i, base_offset + i, bn_offset + i, pred)
             all_blocks[chain_id].append(blk)
             pred = blk.hash
-    all_hashes = [[b.hash for b in blocks] for blocks in all_blocks]
 
     def add_fork(chain_id: int):
         """Add a chain of blocks from a fork."""
@@ -627,11 +626,14 @@ async def test_concurrent_add_blocks(chain_db):
     tip = await chain_db.get_tip()
     assert tip is not None
 
-    # All blocks should be retrievable from at least the winning chain
+    # All blocks should be retrievable from at least the winning chain. Its
+    # oldest blocks beyond k are copied to the ImmutableDB and collected from
+    # the VolatileDB, and the ImmutableDB is read by point (no hash index,
+    # as in Haskell), so each lookup passes the block's slot.
     found_count = 0
     for chain_id in range(NUM_CHAINS):
-        for bh in all_hashes[chain_id]:
-            block = await chain_db.get_block(bh)
+        for b in all_blocks[chain_id]:
+            block = await chain_db.get_block(b.hash, b.slot)
             if block is not None:
                 found_count += 1
 
