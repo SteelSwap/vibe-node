@@ -65,6 +65,7 @@ build,runtime`) gave the same image ID.
 | Arch | Image ID (containerd image store: manifest digest) | Image ID (classic store: config digest) |
 |------|-----------------------------------------------------|------------------------------------------|
 | arm64 | `sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573` | `sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1` |
+| arm64 (m7.3.6: + `leader_value`, `check_is_leader`) | `sha256:97c0e7cdbf4dd64a3fef1c6762063b41515a4f3280a5e2aaa456c2f6e7cdaed4` | `sha256:16e967d47e2b1e6d49cbf70bb387e0fcb22817bf0c383ffb6b46255845b121a5` |
 
 Built with Docker 28.3.2 (BuildKit 0.23.2). `vibe.tools.oracle.ledger.PINNED_IMAGES`
 holds the same values. The Python client refuses any other image
@@ -136,6 +137,8 @@ closed rather than counting it as a rejection.
 | `drop_state` | free a state |
 | `encode` | Haskell's `serialize' version` of a value given as JSON or CBOR (below) |
 | `update_cost_models` | `updateCostModels` of two cost-model maps (below) |
+| `leader_value` | `checkLeaderNatValue` of a bounded natural, a stake and an active slot coefficient, with its intermediate `FixedPoint` values (below) |
+| `check_is_leader` | `checkIsLeader` of `Praos StandardCrypto` on a VRF key, cold key, slot, epoch nonce and pool distribution (below) |
 | `version` | linked package versions, compiler, supported kinds, eras, primitive decoders, encode types and ops |
 | `ping` | `{"ok": true}` |
 | `gen-header` | not built yet: `ok: false` (planned for m7.0.10b, oracle-extras) |
@@ -497,3 +500,40 @@ of m7.0.10b (`gen-header`, …) extend this same program; the storage-model
 traces are the separate `storage-traces` image (above);
 a consumer module may add an endpoint here in its own PR. Snapshots are the
 v1 in-memory format; LSM snapshots go through `snapshot-converter` first.
+
+## Leader endpoints (m7.3.6)
+
+`LedgerOracle.Leader` answers the Praos leader lottery with the 11.2.4
+libraries themselves. Rationals are `[numerator, denominator]`; naturals and
+raw `FixedPoint` values (the `Integer` inside `MkFixed`, value × 10^34) are
+JSON integers.
+
+```json
+{"op": "leader_value", "cert_nat": 0, "cert_nat_max": 115792089237316195423570985008687907853269984665640564039457584007913129639936, "sigma": [1, 2], "f": [1, 20]}
+{"ok": true, "leader": true, "f_is_one": false, "active_slot_log": -512932943875505334261962382072846, "recip_q": 10000000000000000000000000000000000, "x": 256466471937752667130981191036423, "taylor": {"result": "BELOW", "approx": 10256466471937752667130981191036423, "iterations": 1}}
+```
+
+* `leader` is `checkLeaderNatValue (assertBoundedNatural cert_nat_max cert_nat)
+  sigma (mkActiveSlotCoeff f)` (cardano-protocol 0.2.0.3,
+  `Cardano/Protocol/TPraos/BlockHeader.hs:377-406`). `f` must be a
+  `PositiveUnitInterval`.
+* `active_slot_log`, `recip_q`, `x` and `taylor` (`taylorExpCmp 3 recip_q x`:
+  `ABOVE`/`BELOW`/`MaxReached`, the sum and the iteration count) are the
+  function's `where` clause, rebuilt with the same library functions, so a
+  disagreement can be traced to one step.
+
+`check_is_leader` takes `vrf_sign_key` (the 64-byte raw `PraosVRF` key),
+`cold_vk` (32 bytes), `slot`, `epoch_nonce` (32-byte hex or `null` for
+`NeutralNonce`), `f`, `pool_distr` (`[[pool key hash, [n, d], vrf key hash],
+...]`) and `total_active_stake`, and runs the `ConsensusProtocol` method
+`checkIsLeader` (ouroboros-consensus 5.5.0.0, `Protocol/Praos.hs:408-430`).
+The config and ticked state carry exactly those values; their other fields
+are ones `checkIsLeader` does not read. The answer has `is_leader`,
+`is_leader_vrf_res` (`[output, proof]` or `null`), `input_vrf`
+(`mkInputVRF`), `vrf_output` and `vrf_proof` (`evalCertified`),
+`leader_value` (`vrfLeaderValue`) and `cold_key_hash`.
+
+`python -m vibe.tools.oracle.leader_vectors` freezes 12,000 `leader_value`
+and 600 `check_is_leader` answers under
+`packages/vibe-cardano/tests/consensus/protocol/golden/`;
+`--check` compares a live run with them.

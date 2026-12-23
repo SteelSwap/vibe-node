@@ -55,6 +55,7 @@ import subprocess
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Literal
 
 from vibe.tools.oracle.toolbox import ImagePin
@@ -91,8 +92,17 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573",
         config_digest="sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:97c0e7cdbf4dd64a3fef1c6762063b41515a4f3280a5e2aaa456c2f6e7cdaed4",
+        config_digest="sha256:16e967d47e2b1e6d49cbf70bb387e0fcb22817bf0c383ffb6b46255845b121a5",
+    ),
 )
-"""Reproducible builds of ``infra/ledger-oracle`` (m7.0.10b), as for the toolbox.
+"""Reproducible builds of ``infra/ledger-oracle``, as for the toolbox.
+
+The first pin is the m7.0.10b build; the second adds the leader endpoints of
+m7.3.6 (``leader_value``, ``check_is_leader``) and answers everything the
+first does with the same code.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
 ``config_digest`` under the classic store. The README's "Pinned image" table
@@ -525,6 +535,63 @@ class SubprocessLedgerOracle:
             value=answer.get("value"),
             error_kind=error.get("kind"),
             error_text=error.get("text"),
+        )
+
+    def leader_value(
+        self, cert_nat: int, cert_nat_max: int, sigma: Fraction, f: Fraction
+    ) -> dict[str, object]:
+        """``checkLeaderNatValue (assertBoundedNatural cert_nat_max cert_nat) sigma
+        (mkActiveSlotCoeff f)`` (cardano-protocol BlockHeader.hs:377-406).
+
+        The answer has ``leader`` (the library's verdict), ``f_is_one``, and the
+        function's intermediate ``FixedPoint`` values as raw integers:
+        ``active_slot_log``, ``recip_q``, ``x`` and ``taylor`` (``result``,
+        ``approx``, ``iterations`` of ``taylorExpCmp 3 recip_q x``).
+        """
+        return self._checked(
+            {
+                "op": "leader_value",
+                "cert_nat": cert_nat,
+                "cert_nat_max": cert_nat_max,
+                "sigma": [sigma.numerator, sigma.denominator],
+                "f": [f.numerator, f.denominator],
+            },
+            "leader",
+        )
+
+    def check_is_leader(
+        self,
+        *,
+        vrf_sign_key: bytes,
+        cold_vk: bytes,
+        slot: int,
+        epoch_nonce: bytes | None,
+        f: Fraction,
+        pool_distr: Sequence[tuple[bytes, Fraction, bytes]],
+        total_active_stake: int,
+    ) -> dict[str, object]:
+        """``checkIsLeader`` of ``Praos StandardCrypto`` (Praos.hs:408-430).
+
+        ``pool_distr`` is ``(pool key hash, relative stake, VRF key hash)``
+        rows; ``epoch_nonce`` None is ``NeutralNonce``. The answer has
+        ``is_leader``, ``is_leader_vrf_res`` (``[output, proof]`` or None),
+        ``input_vrf``, ``vrf_output``, ``vrf_proof``, ``leader_value`` and
+        ``cold_key_hash``.
+        """
+        return self._checked(
+            {
+                "op": "check_is_leader",
+                "vrf_sign_key": vrf_sign_key.hex(),
+                "cold_vk": cold_vk.hex(),
+                "slot": slot,
+                "epoch_nonce": None if epoch_nonce is None else epoch_nonce.hex(),
+                "f": [f.numerator, f.denominator],
+                "pool_distr": [
+                    [p.hex(), [s.numerator, s.denominator], v.hex()] for p, s, v in pool_distr
+                ],
+                "total_active_stake": total_active_stake,
+            },
+            "is_leader",
         )
 
     def load_snapshot(self, path: str, config: str | None = None) -> str:

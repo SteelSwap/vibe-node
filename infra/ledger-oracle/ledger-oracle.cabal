@@ -28,6 +28,7 @@ library
   exposed-modules:
     LedgerOracle.Decode
     LedgerOracle.Encode
+    LedgerOracle.Leader
     LedgerOracle.Ledger
     LedgerOracle.Primitive
     LedgerOracle.Rpc
@@ -66,6 +67,7 @@ library
     fs-api,
     microlens,
     mtl,
+    non-integral,
     filepath,
     resource-registry,
     ouroboros-consensus:{ouroboros-consensus, protocol, cardano, unstable-cardano-tools},
