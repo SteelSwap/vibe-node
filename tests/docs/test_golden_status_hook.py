@@ -37,12 +37,14 @@ def _repo_copy(tmp_path: Path) -> Path:
 def test_renders_every_manifest_case(tmp_path: Path) -> None:
     table = hook.render(_repo_copy(tmp_path))
     total = table.splitlines()[-1]
-    assert total.startswith("| **Total** | **635** | | "), total
-    assert "(20 unread)" in total
+    # Elder's decision (2026-12-23): unread goldens are skipped, not passing.
+    assert total == "| **Total** | **635** | | **25** | **20** | **590** | | |", total
     assert (
-        "`cardano/disk/HeaderHash` | 8 | round-trip (7)<br>round-trip+hash (1) | 7 | 1 |" in table
+        "`cardano/disk/HeaderHash` | 8 | round-trip (7)<br>round-trip+hash (1) | 7 | 0 | 1 |"
+        in table
     )
-    assert "`cardano-binary/unread` | 5 | unread | 5 | 0 |" in table
+    assert "`cardano-binary/unread` | 5 | unread | 0 | 5 | 0 |" in table
+    assert "| Pass | Skipped | Divergent |" in table.splitlines()[0]
 
 
 def test_substitutes_only_the_marker_line(tmp_path: Path) -> None:
@@ -68,3 +70,20 @@ def test_stray_golden_entry_fails_the_build(tmp_path: Path) -> None:
     )
     with pytest.raises(hook.GoldenStatusError, match="Block_Nope"):
         hook.render(root)
+
+
+def test_status_summary_quotes_the_table_totals(tmp_path: Path) -> None:
+    """docs/status/m7.0.4.toml (the m7_status row) quotes the generated totals."""
+    import re
+    import tomllib
+
+    total = hook.render(_repo_copy(tmp_path)).splitlines()[-1]
+    files, passing, skipped, divergent = map(int, re.findall(r"\*\*(\d+)\*\*", total))
+    summary = tomllib.loads((ROOT / "docs/status/m7.0.4.toml").read_text())["summary"]
+    for quoted in (
+        f"{files} vendored",
+        f"{passing} pass",
+        f"{skipped} skipped",
+        f"{divergent} divergent",
+    ):
+        assert quoted in summary, (quoted, summary)

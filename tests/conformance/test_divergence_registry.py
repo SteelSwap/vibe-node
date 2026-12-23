@@ -346,3 +346,49 @@ def test_every_registry_file_header_shows_a_valid_entry(tmp_path) -> None:
         div = load_registry(directory)
         assert len(div) == 1, path.name
         assert all(d.raises for d in div.values()), path.name
+
+
+# --- no_haskell_check: a test with nothing to compare is SKIPPED (m7.0.4b) ---
+
+NO_CHECK = """
+import pytest
+
+@pytest.mark.golden
+@pytest.mark.no_haskell_check(reason="no Haskell test reads golden/x at the pin")
+def test_unread():
+    pass
+"""
+
+
+def test_no_haskell_check_is_a_skip_with_its_reason(pytester, registry) -> None:
+    """Not a pass (the body would pass) and not an xfail: a skip naming why."""
+    pytester.makepyfile(test_nc=NO_CHECK)
+    result = _run(pytester, "test_nc.py")
+    result.assert_outcomes(skipped=1)
+    result.stdout.fnmatch_lines(["*SKIPPED*no Haskell check: no Haskell test reads golden/x*"])
+
+
+def test_require_oracles_keeps_a_no_haskell_check_skip(pytester, registry) -> None:
+    """The skip is a property of the golden, not a missing oracle."""
+    pytester.makepyfile(test_nc=NO_CHECK)
+    _run(pytester, "--require-oracles", "test_nc.py").assert_outcomes(skipped=1)
+
+
+def test_no_haskell_check_needs_a_reason(pytester, registry) -> None:
+    pytester.makepyfile(
+        test_nc="import pytest\n\n@pytest.mark.no_haskell_check\ndef test_unread():\n    pass\n"
+    )
+    result = _run(pytester, "test_nc.py")
+    result.assert_outcomes(failed=1, skipped=0, passed=0)
+    result.stdout.fnmatch_lines(["*no_haskell_check needs a non-empty reason*"])
+
+
+def test_registered_no_haskell_check_test_fails(pytester, registry) -> None:
+    """A divergence entry cannot turn a test with nothing to compare into a counted case."""
+    pytester.makepyfile(test_nc=NO_CHECK)
+    registry("serialization", _entry("test_nc.py::test_unread", raises='["MissingCodecError"]'))
+    result = _run(pytester, "test_nc.py")
+    result.assert_outcomes(failed=1, skipped=1)
+    result.stdout.fnmatch_lines(
+        ["*serialization.toml: test_nc.py::test_unread*no_haskell_check*delete*"]
+    )
