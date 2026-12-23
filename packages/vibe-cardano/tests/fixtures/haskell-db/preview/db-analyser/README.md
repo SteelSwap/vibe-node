@@ -17,4 +17,4 @@ vibe-node, and on the second it changed no file under either validation policy: 
 opened what vibe-node wrote without truncating anything.
 
 Tests: `packages/vibe-cardano/tests/storage/immutable_db/test_db_analyser.py`
-(`test_db_analyser_agrees`) and `packages/vibe-cardano/tests/node/test_immutable_inplace_boot.py`.
+(`test_db_analyser_agrees`) and `packages/vibe-cardano/tests/storage/immutable_db/test_node_inplace_boot.py`.

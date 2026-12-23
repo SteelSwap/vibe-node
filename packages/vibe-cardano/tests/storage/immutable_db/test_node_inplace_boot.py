@@ -55,14 +55,14 @@ from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.sync.mithril import bootstrap_praos_nonce, read_mithril_anchor
 from vibe.cardano.testing.chain_blocks import add, open_volatile_db, synth_block
 
-from ..storage.immutable_db.db_analyser import (
+from .db_analyser import (
     compare,
     db_analyser_open,
     open_validated,
     our_rows,
     parse_show_slot_block_no,
 )
-from ..storage.immutable_db.haskell_db import FIXTURE_DIR, entries_of
+from .haskell_db import FIXTURE_DIR, entries_of
 
 PREVIEW_GENESIS_HASH = bytes.fromhex(
     "363498d1024f84bb39d3fa9593ce391483cb40d479b87233f868d6e57c3a400d"
