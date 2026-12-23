@@ -360,6 +360,7 @@ _BASE_ROUND_TRIP = BASE / "cardano-binary/testlib/Test/Cardano/Binary/Helpers/Go
 _CORE_TESTLIB = LEDGER / "libs/cardano-ledger-core/testlib/Test/Cardano/Ledger"
 _COMMON = _CORE_TESTLIB / "Common.hs"
 _CORE_JSON = _CORE_TESTLIB / "Core/JSON.hs"
+_MEMPOOL_CBOR = LEDGER / "eras/byron/ledger/impl/testlib/Test/Cardano/Chain/MempoolPayload/CBOR.hs"
 
 _ROUND_TRIP_MODES = ("round-trip", "round-trip+hash")
 
@@ -412,6 +413,17 @@ _VALUE_CHAINS: dict[str, list[tuple[Path, str, str]]] = {
         ]
         for origin, path in (("vintage", _VINTAGE), ("cardano-base", _BASE_ROUND_TRIP))
     },
+    # Chain/Block/CBOR.hs:93-99 reads the Byron header through the explicit variant.
+    "vintage:goldenTestCBORExplicit": [
+        (_VINTAGE, "goldenTestCBORExplicit", "goldenTestExplicit"),
+        (_VINTAGE, "goldenTestExplicit", "fmap decode target === Just (Right x)"),
+    ],
+    # A second read of each mempool payload golden (Chain/MempoolPayload/CBOR.hs:66-84).
+    "vintage:filledInGoldenTestCBOR": [
+        (_MEMPOOL_CBOR, "filledInGoldenTestCBOR", "goldenTestCBORExplicit"),
+        (_VINTAGE, "goldenTestCBORExplicit", "goldenTestExplicit"),
+        (_VINTAGE, "goldenTestExplicit", "fmap decode target === Just (Right x)"),
+    ],
 }
 
 # Helpers that compare bytes (or text) only: the definition, the comparison it
@@ -465,10 +477,24 @@ def test_consensus_golden_tests_use_goldentestcbor() -> None:
     assert "goldenTests" in _definition(_CONSENSUS_GOLDEN, "goldenTest_SerialiseNodeToClient")
 
 
+# The Byron golden helpers, by the name the Byron test modules call them.
+_BYRON_HELPERS = (
+    "goldenTestCBOR",
+    "goldenTestCBORExplicit",
+    "filledInGoldenTestCBOR",
+    "deprecatedGoldenDecode",
+)
+
+
 @functools.cache
-def _byron_round_trip_module(package: Path) -> dict[str, str]:
-    """Golden path literal -> the GoldenRoundTrip module (vintage or cardano-base) reading it."""
-    found: dict[str, str] = {}
+def _byron_golden_calls(package: Path) -> dict[str, frozenset[str]]:
+    """Golden path literal -> every ``origin:helper`` call that reads it.
+
+    The helper is the head of the top-level binding that holds the literal (as
+    in ``goldenFoo = goldenTestCBOR exampleFoo "golden/..."``); the origin is
+    the GoldenRoundTrip module (vintage or cardano-base) the module imports.
+    """
+    found: dict[str, set[str]] = {}
     for hs in sorted(_require(package / "testlib").rglob("*.hs")):
         text = hs.read_text()
         imports = re.findall(
@@ -479,49 +505,61 @@ def _byron_round_trip_module(package: Path) -> dict[str, str]:
         if not imports:
             continue  # the JSON decode tests (Genesis/Json.hs, Crypto/Json.hs)
         assert len(imports) == 1, f"{hs}: {len(imports)} GoldenRoundTrip imports"
+        origin = "cardano-base" if imports[0] == "Binary" else "vintage"
         for m in re.finditer(r'"(golden/[^"]+)"', text):
-            found[m[1]] = "cardano-base" if imports[0] == "Binary" else "vintage"
-    return found
+            binding = list(re.finditer(r"^\w[^\n]*$", text[: m.start()], re.M))[-1]
+            body = text[binding.start() : m.start()].split("=", 1)[1]
+            head = re.match(r"\s*(?:withFrozenCallStack \$\s*)?(\w+)", body)
+            assert head and head[1] in _BYRON_HELPERS, (hs.name, m[1], body[:80])
+            found.setdefault(m[1], set()).add(f"{origin}:{head[1]}")
+    return {path: frozenset(helpers) for path, helpers in found.items()}
 
 
-def _round_trip_helper(cid: str) -> str:
-    """The Haskell helper that reads a round-trip case's file, from the vendored sources."""
+def _round_trip_helpers(cid: str) -> frozenset[str]:
+    """Every Haskell helper that reads a round-trip case's file, from the vendored sources."""
     prefix, rel = cid.split("/", 1)
     name = rel.rsplit("/", 1)[-1]
+
+    def calls(pattern: str, text: str, flags: int = 0) -> frozenset[str]:
+        found = frozenset(re.findall(pattern, text, flags))
+        assert found, (cid, pattern)
+        return found
+
     if prefix in ("cardano", "shelley", "byron"):
-        return "consensus:goldenTestCBOR"
+        return frozenset({"consensus:goldenTestCBOR"})
     if prefix in ("byron-ledger", "byron-crypto"):
         package = "eras/byron/ledger/impl" if prefix == "byron-ledger" else "eras/byron/crypto"
-        return f"{_byron_round_trip_module(LEDGER / package)['golden/' + rel]}:goldenTestCBOR"
+        return _byron_golden_calls(LEDGER / package)["golden/" + rel]
     if prefix == "ledger":
         era = rel.split("/", 1)[0]
         if name == "translations.cbor":
-            return _TRANSLATION
+            return frozenset({_TRANSLATION})
         if name == "tx.cbor":
             era_hs = _require(_CORE_TESTLIB / "Era.hs").read_text()
-            return re.search(r'(\w+)\s+\(mkEraFullPath @era\)\s+"golden/tx\.cbor"', era_hs)[1]
+            return calls(r'(\w+)\s+\(mkEraFullPath @era\)\s+"golden/tx\.cbor"', era_hs)
         sources = "\n".join(
             p.read_text() for p in sorted(_require(LEDGER / f"eras/{era}/impl/test").rglob("*.hs"))
         )
-        pattern = rf'beforeAll \(getDataFileName "golden/{re.escape(name)}"\) \$\s+(\w+)'
-        return re.search(pattern, sources)[1]
+        return calls(
+            rf'beforeAll \(getDataFileName "golden/{re.escape(name)}"\) \$\s+(\w+)', sources
+        )
     if prefix == "ledger-binary":
         spec = _require(
             LEDGER / "libs/cardano-ledger-binary/test/Test/Cardano/Ledger/Binary/GoldenSpec.hs"
         ).read_text()
         kind = describe(cid).kind.split("/", 1)[1]
-        return re.search(rf'"golden/{kind}PV".*?(\w+) getDataFileName fileName', spec, re.S)[1]
+        return calls(rf'"golden/{kind}PV".*?(\w+) getDataFileName fileName', spec, re.S)
     if prefix == "alonzo-suite":
         text = _require(
             LEDGER / "eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs"
         ).read_text()
-        return re.search(rf'(\w+)\s+getDataFileName\s+"golden/{re.escape(name)}"', text)[1]
+        return calls(rf'(\w+)\s+getDataFileName\s+"golden/{re.escape(name)}"', text)
     if prefix == "ledger-api":
         text = _require(
             LEDGER / "libs/cardano-ledger-api/test/Test/Cardano/Ledger/Api/State/QuerySpec.hs"
         ).read_text()
         fmt = rel.split("/")[1]
-        return re.search(rf'(\w+) getDataFileName \(goldenFilePath @era "{fmt}"', text)[1]
+        return calls(rf'(\w+) getDataFileName \(goldenFilePath @era "{fmt}"', text)
     raise AssertionError(f"{cid}: no Haskell helper known for a round-trip case of {prefix!r}")
 
 
@@ -533,15 +571,16 @@ def test_round_trip_value_gap_is_rederived_from_the_haskell_helpers() -> None:
         if check_mode(cid) not in _ROUND_TRIP_MODES:
             assert golden.check_gap(cid) != golden.ROUND_TRIP_VALUE_GAP, cid
             continue
-        helper = _round_trip_helper(cid)
-        if helper == _TRANSLATION:
+        helpers = _round_trip_helpers(cid)
+        if helpers == {_TRANSLATION}:
             assert golden.check_gap(cid) == golden.CHECK_GAPS["ledger/translations"], cid
             continue
-        assert helper in _VALUE_CHAINS or helper in _BYTES_ONLY, (cid, helper)
-        if helper in _VALUE_CHAINS:
+        assert helpers <= set(_VALUE_CHAINS) | set(_BYTES_ONLY), (cid, helpers)
+        # A file is affected when any Haskell helper that reads it compares the value.
+        if helpers & set(_VALUE_CHAINS):
             affected.add(cid)
-        want = golden.ROUND_TRIP_VALUE_GAP if helper in _VALUE_CHAINS else None
-        assert golden.check_gap(cid) == want, (cid, helper)
+        want = golden.ROUND_TRIP_VALUE_GAP if cid in affected else None
+        assert golden.check_gap(cid) == want, (cid, helpers)
     kinds = {describe(c).kind for c in affected}
     assert kinds == set(golden.VALUE_GAP_KINDS)
     assert kinds == {k for k, a in golden.CHECK_GAPS.items() if a == golden.ROUND_TRIP_VALUE_GAP}

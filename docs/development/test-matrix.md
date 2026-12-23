@@ -162,15 +162,16 @@ today (the Leios committee and seat goldens), on the weaker check.
 | Kind | Affected files | Haskell helper and value check |
 |------|---------------:|--------------------------------|
 | `byron-ledger/{common,delegation,slotting,update,utxo}` | 56 | cardano-base `goldenTestCBOR`: `fmap decode target === Just (Right x)` (`cardano-binary/testlib/.../GoldenRoundTrip.hs:139-153`) |
-| `byron-ledger/{block,mempoolpayload}`, `byron-crypto/cbor` | 18 of 27 | ledger-binary Vintage `goldenTestCBOR`, `filledInGoldenTestCBOR`: the same check (`Vintage/Helpers/GoldenRoundTrip.hs:141-155`); the other 9 are `decode` (`deprecatedGoldenDecode`) |
+| `byron-ledger/{block,mempoolpayload}`, `byron-crypto/cbor` | 18 of 27 | ledger-binary Vintage `goldenTestCBOR`, `goldenTestCBORExplicit` (the block `Header`) and the local `filledInGoldenTestCBOR` (a second read of each mempool payload, `Chain/MempoolPayload/CBOR.hs:66-84`): the same check (`Vintage/Helpers/GoldenRoundTrip.hs:111-155`); the other 9 are `decode` (`deprecatedGoldenDecode`) |
 | `alonzo-suite/block`, `ledger/tx` | 8 | `cborAnnGoldenSpec`: `` tDecoded `shouldBe` t `` (`Binary/Golden.hs:204-225`, `RoundTrip.hs:254-264`) |
-| `alonzo-suite/json` | 2 of 4 | `aesonGoldenSpec` (`ValidityInterval.json`, `IsValid.json`): `` produced `shouldBeExpr` expected `` (`Core/Common.hs:224-257`); the other two are `itGoldenToJSON`, bytes only |
+| `alonzo-suite/json` | 2 of 4 | `aesonGoldenSpec` (`ValidityInterval.json`, `IsValid.json`): `` produced `shouldBeExpr` expected `` (cardano-ledger-core `Ledger/Common.hs:224-257`); the other two are `itGoldenToJSON`, bytes only |
 | `ledger-api/cbor`, `ledger-binary/Leios{Cert,Committee,Seat}` | 54 | `cborGoldenSpec`: `` tDecoded `shouldBe` t `` (`Binary/Golden.hs:179-200`, `RoundTrip.hs:214-246`) |
 
 Not affected, because their Haskell helper compares bytes or text only: every
 consensus kind (`cardano/`, `shelley/`, `byron/`: `goldenTestCBOR`, consensus
-`Golden.hs:93-192`, no decoder), `ledger-api/json` and the other two
-`alonzo-suite/json` files (`itGoldenToJSON`, `Core/Common.hs:212-221`), and
+`Golden.hs:93-192`, no decoder; its `cddlTestCase` on the `cardano` N2N `Block`,
+`Header`, `GenTx` and `GenTxId` goldens is mirrored by the CDDL lane), `ledger-api/json` and the other two
+`alonzo-suite/json` files (`itGoldenToJSON`, `Ledger/Common.hs:212-221`), and
 `ledger/pparams-update-json` (`goldenJsonPParamsUpdateSpec`, `Core/JSON.hs:78-87`).
 `test_check_modes.py` re-derives the affected set from the vendored Haskell
 helpers.

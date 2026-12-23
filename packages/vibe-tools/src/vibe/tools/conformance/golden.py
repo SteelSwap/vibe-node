@@ -279,13 +279,14 @@ VALUE_GAP_KINDS: Mapping[str, str] = {
         f"byron-ledger/{k}": "goldenTestCBOR (cardano-base GoldenRoundTrip.hs:139-153)"
         for k in ("common", "delegation", "slotting", "update", "utxo")
     },
-    "byron-ledger/block": "goldenTestCBOR (Vintage/Helpers/GoldenRoundTrip.hs:141-155)",
+    "byron-ledger/block": "goldenTestCBOR, goldenTestCBORExplicit "
+    "(Vintage/Helpers/GoldenRoundTrip.hs:111-155)",
     "byron-ledger/mempoolpayload": "goldenTestCBOR, filledInGoldenTestCBOR "
-    "(Vintage/Helpers/GoldenRoundTrip.hs:141-155)",
+    "(Vintage/Helpers/GoldenRoundTrip.hs:111-155, Chain/MempoolPayload/CBOR.hs:66-84)",
     "byron-crypto/cbor": "goldenTestCBOR (Vintage/Helpers/GoldenRoundTrip.hs:141-155)",
     "alonzo-suite/block": "cborAnnGoldenSpec (Binary/Golden.hs:204-225, RoundTrip.hs:254-264)",
     "alonzo-suite/json": "aesonGoldenSpec for ValidityInterval.json and IsValid.json "
-    "(Core/Common.hs:224-257)",
+    "(cardano-ledger-core Ledger/Common.hs:224-257)",
     "ledger/tx": "cborAnnGoldenSpec (Binary/Golden.hs:204-225, RoundTrip.hs:254-264)",
     "ledger-api/cbor": "cborGoldenSpec (Binary/Golden.hs:179-200, RoundTrip.hs:214-246)",
     **{
@@ -302,8 +303,11 @@ decision, 2026-12-23). Only the round-trip cases of these kinds are affected
 ``alonzo-suite/json`` only the two ``aesonGoldenSpec`` files
 (:data:`BYTES_ONLY_CASES`). The other round-trip kinds match Haskell: the
 consensus ``goldenTestCBOR`` (Golden.hs:93-192) and ``itGoldenToJSON``
-(Core/Common.hs:172-221) compare bytes only, and ``goldenJsonPParamsUpdateSpec``
-(Core/JSON.hs:78-87) compares text only. ``test_check_modes.py`` re-derives
+(Ledger/Common.hs:172-221) compare bytes only, and ``goldenJsonPParamsUpdateSpec``
+(Core/JSON.hs:78-87) compares text only. (The consensus helper also validates
+the ``cardano`` N2N ``Block``, ``Header``, ``GenTx`` and ``GenTxId`` goldens
+against their CDDL, ``cddlTestCase``; the CDDL lane, ``tests/conformance/cddl``,
+does that, so it is no gap here.) ``test_check_modes.py`` re-derives
 the affected set from the Haskell sources."""
 
 BYTES_ONLY_CASES: frozenset[str] = frozenset(
