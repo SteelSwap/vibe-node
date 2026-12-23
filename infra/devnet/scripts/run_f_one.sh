@@ -14,10 +14,18 @@
 #    haskell-node-1 (a block in every slot; vibe-node's adopted headers are
 #    counted from pool 3's cold key, VIBE_DEVNET_VIBE_ISSUER_VK);
 # 2. checks vibe-node's own log and state (brief item 3, "forges and
-#    validates without a crash"): the container is still running, its log has
-#    at least one "Elected leader" and one "Forged block" line and no
-#    traceback or "Failed to forge". It reports the elected slots, the gaps
-#    between them, and the forged, orphaned and skipped counts.
+#    validates without a crash"). It enforces that the container is still
+#    running; that vibe-node was elected in a contiguous run of slots (with
+#    f = 1 every checked slot leads, so a gap means the forge loop skipped a
+#    slot); that it forged in every elected slot (no "Skipping forge"); and
+#    that the log has no traceback and no "Failed to forge". It reports,
+#    without enforcing, the first checked slot (the forge loop's peer-sync
+#    gate, gap entry FORGE-6), orphaned forges and asyncio "Task was
+#    destroyed" lines;
+# 3. reports, without enforcing, the Haskell nodes' trace lines for known
+#    vibe-node network defects: UnknownMiniProtocol 10 teardowns (NET-4),
+#    InvalidIntersection against vibe-node's chain-sync server (NET-9), and
+#    any InvalidBlock trace (docs/specs/gaps/networking.md).
 #
 # vibe-node's log goes to $DEVNET_LOG_DIR/$PROJECT.vibe-node.log and the
 # summary to $DEVNET_LOG_DIR/$PROJECT.vibe-summary.txt.
@@ -71,13 +79,38 @@ counts = {
     "skipped_behind_peer": len(re.findall(r"Skipping forge at slot", log)),
     "failed_to_forge": len(re.findall(r"Failed to forge block", log)),
     "tracebacks": log.count("Traceback (most recent call last)"),
+    "asyncio_task_destroyed": log.count("Task was destroyed but it is pending"),
 }
 span = f"{elected[0]}..{elected[-1]}" if elected else "none"
 print(f"vibe-node running: {running}")
 print(f"elected slots: {len(elected)} over {span}; gaps: {len(gaps)} {gaps[:10]}")
 print(" ".join(f"{k}={v}" for k, v in counts.items()))
-ok = running and elected and counts["forged"] and not counts["failed_to_forge"] and not counts["tracebacks"]
+ok = (
+    running
+    and bool(elected)
+    and not gaps
+    and counts["forged"] == len(elected)
+    and not counts["skipped_behind_peer"]
+    and not counts["failed_to_forge"]
+    and not counts["tracebacks"]
+)
 print("vibe-node check:", "PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)
+EOF
+
+# Haskell side: known vibe-node network defects, reported only.
+HLOG="$DEVNET_LOG_DIR/$PROJECT.haskell-nodes.log"
+"${C[@]}" logs --no-color haskell-node-1 haskell-node-2 >"$HLOG" 2>&1 || true
+python3 - "$HLOG" <<'EOF' | tee -a "$DEVNET_LOG_DIR/$PROJECT.vibe-summary.txt"
+import sys
+lines = open(sys.argv[1], errors="replace").read().splitlines()
+def n(*needles):
+    return sum(all(x in line for x in needles) for line in lines)
+print(
+    "haskell trace lines (reported, not enforced):"
+    f" unknown_miniprotocol_10={n('UnknownMiniProtocol (MiniProtocolNum 10)')}"
+    f" invalid_intersection={n('ChainSync.Client.Exception', 'InvalidIntersection')}"
+    f" invalid_block={n('InvalidBlock')}"
+)
 EOF
 exit "$status"
