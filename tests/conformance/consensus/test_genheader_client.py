@@ -22,6 +22,7 @@ The live Docker run is ``test_genheader_oracle.py`` (marked ``oracle``).
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import json
 import re
@@ -95,6 +96,35 @@ def test_reencoding_parses_back_to_the_same_samples(samples: tuple[Sample, ...])
     # The re-encoding is Haskell's own JSON, byte for byte (aeson's compact
     # form, sorted keys, activeSlotCoeff as its exact decimal).
     assert encode_samples(samples) == _fixture("generate.json")
+
+
+def test_reencoding_is_haskells_json_for_a_small_active_slot_coeff() -> None:
+    """A context with ``activeSlotCoeff`` below 0.1 re-encodes byte for byte.
+
+    aeson writes such a ``Scientific`` in exponent form (``3.0e-2``), not
+    ``0.03``; ``generate-small-coeff.json`` is one dev-build draw with 3/100.
+    """
+    raw = _fixture("generate-small-coeff.json")
+    assert b'"activeSlotCoeff":3.0e-2' in raw
+    assert encode_samples(parse_samples(raw)) == raw
+
+
+def test_active_slot_coeff_is_written_as_haskell_prints_it(
+    samples: tuple[Sample, ...],
+) -> None:
+    """Every value ``genActiveSlotCoeff`` draws (n % 100, Header.hs:422-426).
+
+    ``active-slot-coeff.txt`` is the dev build's own text for all 100 values
+    (1,500 ``generate --count 1`` draws): ``toJSON`` of the
+    ``BoundedRatio`` (cardano-ledger-core BaseTypes.hs:430-436), a
+    ``Scientific`` that aeson prints with ``formatScientific Generic``
+    below 0.1 and as an integer at 1.
+    """
+    texts = _fixture("active-slot-coeff.txt").decode().split()
+    assert {Fraction(t) for t in texts} == {Fraction(n, 100) for n in range(1, 101)}
+    for text in texts:
+        ctx = dataclasses.replace(samples[0].context, active_slot_coeff=Fraction(text))
+        assert ctx.to_json()["activeSlotCoeff"] == genheader.JsonNumber(text), text
 
 
 def test_recorded_validate_parses(samples: tuple[Sample, ...]) -> None:
@@ -242,7 +272,22 @@ def test_haskell_string_literals(literal: str, text: str) -> None:
     assert decode_haskell_string(literal) == text
 
 
-@pytest.mark.parametrize("literal", ['"a', 'a"', '"a"b"', r'"\q"', r'"\1114112"', '"\\"'])
+@pytest.mark.parametrize(
+    "literal",
+    [
+        '"a',
+        'a"',
+        '"a"b"',
+        r'"\q"',
+        r'"\1114112"',
+        '"\\"',
+        # showLitChar escapes every character outside ' '..'~' (GHC.Show):
+        # a raw control or non-ASCII character is never Haskell's output.
+        '"a\tb"',
+        '"a\x7fb"',
+        '"caf\u00e9"',
+    ],
+)
 def test_haskell_string_literals_fail_closed(literal: str) -> None:
     with pytest.raises(GenHeaderError):
         decode_haskell_string(literal)
@@ -403,6 +448,79 @@ def test_preview_writes_a_scratch_dir_that_checks(
     assert genheader_vectors.main(["--check", "--out", str(out)]) == 0
     (out / "samples.jsonl").write_bytes((out / "samples.jsonl").read_bytes()[:-1] + b" \n")
     assert genheader_vectors.main(["--check", "--out", str(out)]) == 1
+
+
+def _wrong_error(row: dict[str, Any]) -> None:
+    others = [e for e in EXPECTED_ERROR.values() if e not in (None, row["expected_error"])]
+    row["expected_error"] = others[0]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        pytest.param(_wrong_error, id="expected-error-not-haskells"),
+        pytest.param(lambda row: row.update(expected_error=None), id="expected-error-dropped"),
+        pytest.param(lambda row: row.update(extra=1), id="unknown-field"),
+        pytest.param(lambda row: row.pop("verdict"), id="missing-field"),
+        pytest.param(lambda row: row.update(header=row["header"].upper()), id="upper-hex"),
+        pytest.param(lambda row: row.update(header=row["header"] + " "), id="hex-whitespace"),
+    ],
+)
+def test_check_fails_on_an_edited_row_even_with_a_rehashed_meta(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, edit: Any
+) -> None:
+    """``--check`` holds the frozen rows to what ``--run`` writes, not only to the meta hash.
+
+    The ``expected_error`` column must be ``expectedError``'s constructor for
+    the row's mutation (Header.hs:240-260); a hand edit that also rewrites the
+    meta's sha256 must still fail. The fake validator accepts everything, so
+    only the row checks can catch these.
+    """
+    _fake_image(monkeypatch)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    monkeypatch.setattr(genheader_vectors, "MUTATIONS", _present())
+    monkeypatch.setattr(genheader_vectors, "GenHeader", _FakeGenHeader)
+    out = tmp_path / "preview"
+    argv = ["--preview", str(out), "--per-mutation", "2", "--batch", "8"]
+    assert genheader_vectors.main(argv) == 0
+    path = out / "samples.jsonl"
+    lines = path.read_bytes().splitlines()
+    target = next(i for i, ln in enumerate(lines) if json.loads(ln)["expected_error"] is not None)
+    row = json.loads(lines[target])
+    edit(row)
+    lines[target] = json.dumps(row, separators=(",", ":")).encode()
+    data = b"".join(ln + b"\n" for ln in lines)
+    path.write_bytes(data)
+    meta_path = out / "samples.meta.json"
+    meta = json.loads(meta_path.read_text())
+    meta["sha256"] = hashlib.sha256(data).hexdigest()
+    meta_path.write_text(json.dumps(meta))
+    assert genheader_vectors.main(["--check", "--out", str(out)]) == 1
+
+
+def test_vector_run_writes_nothing_when_the_answering_image_is_unpinned(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The tag is pinned when ``--run`` starts but the ID that answers is not."""
+    pinned = ledger.PINNED_IMAGES[0].config_digest
+    ids = iter([pinned, FAKE_ID])
+    monkeypatch.setattr(ledger, "image_id", lambda image=ledger.DEFAULT_IMAGE: next(ids))
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    monkeypatch.setattr(genheader_vectors, "MUTATIONS", _present())
+    rec = _Recorder(
+        {
+            "generate": _fixture("generate.json"),
+            "validate": _fixture("validate.txt"),
+            "cat": _fixture("versions.json"),
+        }
+    )
+    monkeypatch.setattr(genheader, "_docker_runner", rec)
+    out = tmp_path / "vectors"
+    argv = ["--run", "--out", str(out), "--per-mutation", "2", "--batch", "8"]
+    with pytest.raises(ledger.LedgerOracleError, match="not a pinned build"):
+        genheader_vectors.main(argv)
+    assert rec.calls and all(FAKE_ID in argv for argv in rec.calls)
+    assert not out.exists()
 
 
 def test_collect_stops_when_a_mutation_never_appears(monkeypatch: pytest.MonkeyPatch) -> None:
