@@ -50,6 +50,7 @@ async def main() -> None:
         reupdate_praos_state,
         tick_praos_state,
     )
+    from vibe.cardano.consensus.hardfork.cardano.eras import block_tag_of_era
     from vibe.cardano.serialization.block import decode_block_header
     from vibe.cardano.storage.immutable import ImmutableDB
     from vibe.cardano.sync.mithril import bootstrap_praos_nonce
@@ -148,7 +149,7 @@ async def main() -> None:
             skipped_decode += 1
             continue
 
-        era_tag = int(hdr.era)
+        era_tag = block_tag_of_era(hdr.era)  # hdr.era is the CardanoEras index
         slot = hdr.slot
         prev_hash = hdr.prev_hash if hdr.prev_hash else NEUTRAL
         vrf_output = getattr(hdr, "vrf_output", None) or b""

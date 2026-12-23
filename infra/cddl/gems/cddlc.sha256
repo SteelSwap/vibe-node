@@ -1,0 +1,5 @@
+# cddlc 0.4.2 bundle: vendor/ouroboros-network/nix/cddlc/{Gemfile.lock,gemset.nix}.
+a3a28c802b3bab796a34db471cd81f39eca0b6e5b4ea2f4c88f2615fda5b6ee8  cddlc-0.4.2.gem
+1ac432ab40c5b7ede55918fc78af996494c24b51ce3c3ea0f63f1bea11a6a172  neatjson-0.10.5.gem
+59d66ef5e3c166431c39cb8b7c1d02af419051352f27912f6a43981b3def16af  polyglot-0.3.5.gem
+ba31d1911ce53dbc68208b9e6b421d48d16bfc99551e5efb5bc71bbc8fc7aed4  treetop-1.6.14.gem

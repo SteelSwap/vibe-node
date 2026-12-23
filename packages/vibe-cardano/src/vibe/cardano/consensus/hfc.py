@@ -5,9 +5,12 @@ transitions between ledger eras. It dispatches block decoding, ledger rule
 application, and protocol parameter lookup to the correct era handler, and
 translates ledger state across era boundaries.
 
-Era transitions are triggered by protocol version bumps observed in block
-headers. When a new major protocol version is adopted, the HFC schedules
-the transition to occur at the next epoch boundary.
+Legacy module: nothing on the node's path imports it. Eras are the one
+index of ``vibe.cardano.consensus.hardfork.cardano.eras`` (m7.3.2 deleted this
+module's own ``Era`` enum, its protocol-version tables and the header-PV
+transition detection, which has no Haskell counterpart: transitions come from
+the ledger state, plan module 3.12). Modules 3.4 and 3.12 replace the history
+and translation parts, and 3.17 deletes the file.
 
 Timeline: Byron -> Shelley -> Allegra -> Mary -> Alonzo -> Babbage -> Conway
 
@@ -27,9 +30,9 @@ Haskell references:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import IntEnum
 from typing import Any, Final
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.slot_arithmetic import (
     BYRON_EPOCH_LENGTH,
     SHELLEY_EPOCH_LENGTH,
@@ -64,69 +67,6 @@ class PastHorizonError(Exception):
 
 
 # ---------------------------------------------------------------------------
-# Era enumeration
-# ---------------------------------------------------------------------------
-
-
-class Era(IntEnum):
-    """Cardano ledger eras in chronological order.
-
-    Each era introduces new capabilities while maintaining backward
-    compatibility through the HFC state translation mechanism.
-
-    Spec ref: ouroboros-consensus ``HardForkEras`` type list.
-    Haskell ref: ``CardanoEras`` in ``Ouroboros.Consensus.Cardano.Block``
-    """
-
-    BYRON = 0
-    SHELLEY = 1
-    ALLEGRA = 2
-    MARY = 3
-    ALONZO = 4
-    BABBAGE = 5
-    CONWAY = 6
-
-
-# ---------------------------------------------------------------------------
-# Protocol version -> era mapping
-# ---------------------------------------------------------------------------
-
-#: Maps major protocol version to the era it activates.
-#: When a block header advertises this major protocol version, the HFC
-#: schedules a transition to the corresponding era at the next epoch boundary.
-#:
-#: Spec ref: cardano-node ProtocolTransitionParams.
-#: Haskell ref: ``protocolInfo`` in ``Cardano.Node.Protocol.Cardano``
-PROTOCOL_VERSION_ERA: Final[dict[int, Era]] = {
-    1: Era.BYRON,  # Byron genesis
-    2: Era.SHELLEY,  # Byron -> Shelley hard fork
-    3: Era.ALLEGRA,  # Shelley -> Allegra (Shelley-MA)
-    4: Era.MARY,  # Allegra -> Mary (multi-asset)
-    5: Era.ALONZO,  # Mary -> Alonzo (Plutus V1)
-    6: Era.ALONZO,  # Alonzo intra-era update
-    7: Era.BABBAGE,  # Alonzo -> Babbage (Vasil)
-    8: Era.BABBAGE,  # Babbage intra-era update
-    9: Era.CONWAY,  # Babbage -> Conway (governance)
-    10: Era.CONWAY,  # Conway intra-era update
-    11: Era.CONWAY,  # VNODE-419: van Rossem intra-Conway update (Preview 2026-05-08)
-}
-
-#: Minimum major protocol version that triggers each era.
-#: This is the canonical mapping used for era detection.
-#:
-#: Haskell ref: ``triggerHardFork*`` fields in ``Cardano.Node.Protocol.Cardano``
-ERA_MIN_PROTOCOL_VERSION: Final[dict[Era, int]] = {
-    Era.BYRON: 1,
-    Era.SHELLEY: 2,
-    Era.ALLEGRA: 3,
-    Era.MARY: 4,
-    Era.ALONZO: 5,
-    Era.BABBAGE: 7,
-    Era.CONWAY: 9,
-}
-
-
-# ---------------------------------------------------------------------------
 # Hard Fork Configuration
 # ---------------------------------------------------------------------------
 
@@ -150,14 +90,14 @@ class EraParams:
 #: Pre-configured era parameters for mainnet.
 #: Byron has 20s slots / 21600 slots per epoch; all post-Byron eras have
 #: 1s slots / 432000 slots per epoch.
-DEFAULT_ERA_PARAMS: Final[dict[Era, EraParams]] = {
-    Era.BYRON: EraParams(epoch_length=BYRON_EPOCH_LENGTH, slot_length=20.0),
-    Era.SHELLEY: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
-    Era.ALLEGRA: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
-    Era.MARY: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
-    Era.ALONZO: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
-    Era.BABBAGE: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
-    Era.CONWAY: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
+DEFAULT_ERA_PARAMS: Final[dict[CardanoEra, EraParams]] = {
+    CardanoEra.BYRON: EraParams(epoch_length=BYRON_EPOCH_LENGTH, slot_length=20.0),
+    CardanoEra.SHELLEY: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
+    CardanoEra.ALLEGRA: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
+    CardanoEra.MARY: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
+    CardanoEra.ALONZO: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
+    CardanoEra.BABBAGE: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
+    CardanoEra.CONWAY: EraParams(epoch_length=SHELLEY_EPOCH_LENGTH, slot_length=1.0),
 }
 
 
@@ -177,7 +117,7 @@ class HardForkConfig:
 
     Attributes:
         era_transitions: Maps each era to the epoch at which it starts.
-            Must include Era.BYRON -> 0 at minimum.
+            Must include CardanoEra.BYRON -> 0 at minimum.
         era_params: Per-era parameters (epoch length, slot length).
         safe_zone: Number of slots beyond the last known era boundary
             within which slot/epoch conversions are still considered safe.
@@ -186,29 +126,31 @@ class HardForkConfig:
             (conversions always succeed — backwards compatible default).
     """
 
-    era_transitions: dict[Era, int] = field(default_factory=lambda: {Era.BYRON: 0})
-    era_params: dict[Era, EraParams] = field(default_factory=lambda: dict(DEFAULT_ERA_PARAMS))
+    era_transitions: dict[CardanoEra, int] = field(default_factory=lambda: {CardanoEra.BYRON: 0})
+    era_params: dict[CardanoEra, EraParams] = field(
+        default_factory=lambda: dict(DEFAULT_ERA_PARAMS)
+    )
     safe_zone: int | None = None
 
     def __post_init__(self) -> None:
-        if Era.BYRON not in self.era_transitions:
+        if CardanoEra.BYRON not in self.era_transitions:
             raise ValueError("HardForkConfig must include Byron era starting at epoch 0")
-        if self.era_transitions[Era.BYRON] != 0:
+        if self.era_transitions[CardanoEra.BYRON] != 0:
             raise ValueError(
-                f"Byron era must start at epoch 0, got {self.era_transitions[Era.BYRON]}"
+                f"Byron era must start at epoch 0, got {self.era_transitions[CardanoEra.BYRON]}"
             )
 
 
 #: Mainnet hard fork transition epochs.
 #: Source: cardano-db-sync and cardano-node genesis files.
-MAINNET_TRANSITIONS: Final[dict[Era, int]] = {
-    Era.BYRON: 0,
-    Era.SHELLEY: 208,  # Epoch 208 (2020-07-29)
-    Era.ALLEGRA: 236,  # Epoch 236 (2020-12-16)
-    Era.MARY: 251,  # Epoch 251 (2021-03-01)
-    Era.ALONZO: 290,  # Epoch 290 (2021-09-12)
-    Era.BABBAGE: 365,  # Epoch 365 (2022-09-22)
-    Era.CONWAY: 519,  # Epoch 519 (2025-01-29)
+MAINNET_TRANSITIONS: Final[dict[CardanoEra, int]] = {
+    CardanoEra.BYRON: 0,
+    CardanoEra.SHELLEY: 208,  # Epoch 208 (2020-07-29)
+    CardanoEra.ALLEGRA: 236,  # Epoch 236 (2020-12-16)
+    CardanoEra.MARY: 251,  # Epoch 251 (2021-03-01)
+    CardanoEra.ALONZO: 290,  # Epoch 290 (2021-09-12)
+    CardanoEra.BABBAGE: 365,  # Epoch 365 (2022-09-22)
+    CardanoEra.CONWAY: 519,  # Epoch 519 (2025-01-29)
 }
 
 #: Pre-built mainnet config.
@@ -219,11 +161,11 @@ MAINNET_HFC_CONFIG: Final[HardForkConfig] = HardForkConfig(
 
 
 # ---------------------------------------------------------------------------
-# Era dispatch: current_era
+# CardanoEra dispatch: current_era
 # ---------------------------------------------------------------------------
 
 
-def current_era(slot: int, config: HardForkConfig) -> Era:
+def current_era(slot: int, config: HardForkConfig) -> CardanoEra:
     """Determine which era a given slot belongs to.
 
     The era for a slot is determined by finding which era's epoch range
@@ -258,7 +200,7 @@ def current_era(slot: int, config: HardForkConfig) -> Era:
     era_start_slots = _era_start_slots(config)
 
     # Find the last era whose start slot is <= the given slot
-    result = Era.BYRON
+    result = CardanoEra.BYRON
     for era, start_slot in era_start_slots:
         if slot >= start_slot:
             result = era
@@ -268,7 +210,7 @@ def current_era(slot: int, config: HardForkConfig) -> Era:
     return result
 
 
-def _era_start_slots(config: HardForkConfig) -> list[tuple[Era, int]]:
+def _era_start_slots(config: HardForkConfig) -> list[tuple[CardanoEra, int]]:
     """Compute the absolute start slot for each era.
 
     Byron epochs have a different length than Shelley+ epochs, so we
@@ -284,7 +226,7 @@ def _era_start_slots(config: HardForkConfig) -> list[tuple[Era, int]]:
         key=lambda x: (x[1], x[0]),
     )
 
-    result: list[tuple[Era, int]] = []
+    result: list[tuple[CardanoEra, int]] = []
     cumulative_slot = 0
 
     for i, (era, start_epoch) in enumerate(sorted_eras):
@@ -446,37 +388,6 @@ def epoch_to_first_slot_hfc(epoch: int, config: HardForkConfig) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Protocol version -> era transition detection
-# ---------------------------------------------------------------------------
-
-
-def detect_era_transition(
-    current: Era,
-    block_protocol_version_major: int,
-) -> Era | None:
-    """Detect if a block's protocol version triggers an era transition.
-
-    When a block header advertises a new major protocol version that
-    corresponds to a later era, the HFC schedules a transition to that
-    era at the next epoch boundary.
-
-    Spec ref: ``triggerHardFork`` in ouroboros-consensus.
-    Haskell ref: ``hardForkTrigger*`` fields in ``Cardano.Node.Protocol.Cardano``
-
-    Args:
-        current: The current era.
-        block_protocol_version_major: Major protocol version from the block header.
-
-    Returns:
-        The new era if a transition is triggered, or None if no transition.
-    """
-    target_era = PROTOCOL_VERSION_ERA.get(block_protocol_version_major)
-    if target_era is not None and target_era > current:
-        return target_era
-    return None
-
-
-# ---------------------------------------------------------------------------
 # Ledger state translation across era boundaries
 # ---------------------------------------------------------------------------
 
@@ -495,15 +406,15 @@ class TranslatedState:
         metadata: Additional translation metadata (era-specific).
     """
 
-    era: Era
+    era: CardanoEra
     utxo_set: Any
     protocol_params: Any
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
 def translate_ledger_state(
-    from_era: Era,
-    to_era: Era,
+    from_era: CardanoEra,
+    to_era: CardanoEra,
     utxo_set: Any,
     protocol_params: Any,
 ) -> TranslatedState:
@@ -540,34 +451,34 @@ def translate_ledger_state(
         ValueError: If the transition is not a valid single-step transition.
     """
     if to_era != from_era + 1:
-        if from_era + 1 <= Era.CONWAY:
-            expected_name = Era(from_era + 1).name
+        if from_era + 1 <= CardanoEra.CONWAY:
+            expected_name = CardanoEra(from_era + 1).name
         else:
-            expected_name = f"Era({from_era + 1})"
+            expected_name = f"CardanoEra({from_era + 1})"
         raise ValueError(
             f"Can only translate one era at a time: {from_era.name} -> {to_era.name}. "
             f"Expected {expected_name}."
         )
 
-    if from_era == Era.BYRON and to_era == Era.SHELLEY:
+    if from_era == CardanoEra.BYRON and to_era == CardanoEra.SHELLEY:
         return _translate_byron_to_shelley(utxo_set, protocol_params)
-    elif from_era == Era.SHELLEY and to_era == Era.ALLEGRA:
+    elif from_era == CardanoEra.SHELLEY and to_era == CardanoEra.ALLEGRA:
         return _translate_shelley_to_allegra(utxo_set, protocol_params)
-    elif from_era == Era.ALLEGRA and to_era == Era.MARY:
+    elif from_era == CardanoEra.ALLEGRA and to_era == CardanoEra.MARY:
         return _translate_allegra_to_mary(utxo_set, protocol_params)
-    elif from_era == Era.MARY and to_era == Era.ALONZO:
+    elif from_era == CardanoEra.MARY and to_era == CardanoEra.ALONZO:
         return _translate_mary_to_alonzo(utxo_set, protocol_params)
-    elif from_era == Era.ALONZO and to_era == Era.BABBAGE:
+    elif from_era == CardanoEra.ALONZO and to_era == CardanoEra.BABBAGE:
         return _translate_alonzo_to_babbage(utxo_set, protocol_params)
-    elif from_era == Era.BABBAGE and to_era == Era.CONWAY:
+    elif from_era == CardanoEra.BABBAGE and to_era == CardanoEra.CONWAY:
         return _translate_babbage_to_conway(utxo_set, protocol_params)
     else:
         raise ValueError(f"Unknown era transition: {from_era.name} -> {to_era.name}")
 
 
 def translate_through_eras(
-    from_era: Era,
-    to_era: Era,
+    from_era: CardanoEra,
+    to_era: CardanoEra,
     utxo_set: Any,
     protocol_params: Any,
 ) -> TranslatedState:
@@ -602,7 +513,7 @@ def translate_through_eras(
     current_era = from_era
 
     while current_era < to_era:
-        next_era = Era(current_era + 1)
+        next_era = CardanoEra(current_era + 1)
         result = translate_ledger_state(current_era, next_era, current_utxo, current_params)
         current_utxo = result.utxo_set
         current_params = result.protocol_params
@@ -644,7 +555,7 @@ def _translate_byron_to_shelley(
     during conformance testing with real chain data.
     """
     return TranslatedState(
-        era=Era.SHELLEY,
+        era=CardanoEra.SHELLEY,
         utxo_set=utxo_set,
         protocol_params=protocol_params,
         metadata={"transition": "byron_to_shelley", "notes": "stub — full translation pending"},
@@ -667,7 +578,7 @@ def _translate_shelley_to_allegra(
         ``Ouroboros.Consensus.Shelley.ShelleyHFC``
     """
     return TranslatedState(
-        era=Era.ALLEGRA,
+        era=CardanoEra.ALLEGRA,
         utxo_set=utxo_set,
         protocol_params=protocol_params,
         metadata={"transition": "shelley_to_allegra"},
@@ -691,7 +602,7 @@ def _translate_allegra_to_mary(
         ``Ouroboros.Consensus.Shelley.ShelleyHFC``
     """
     return TranslatedState(
-        era=Era.MARY,
+        era=CardanoEra.MARY,
         utxo_set=utxo_set,
         protocol_params=protocol_params,
         metadata={"transition": "allegra_to_mary"},
@@ -715,7 +626,7 @@ def _translate_mary_to_alonzo(
         ``Ouroboros.Consensus.Shelley.ShelleyHFC``
     """
     return TranslatedState(
-        era=Era.ALONZO,
+        era=CardanoEra.ALONZO,
         utxo_set=utxo_set,
         protocol_params=protocol_params,
         metadata={"transition": "mary_to_alonzo"},
@@ -738,7 +649,7 @@ def _translate_alonzo_to_babbage(
         ``Ouroboros.Consensus.Shelley.ShelleyHFC``
     """
     return TranslatedState(
-        era=Era.BABBAGE,
+        era=CardanoEra.BABBAGE,
         utxo_set=utxo_set,
         protocol_params=protocol_params,
         metadata={"transition": "alonzo_to_babbage"},
@@ -762,7 +673,7 @@ def _translate_babbage_to_conway(
         ``Ouroboros.Consensus.Shelley.ShelleyHFC``
     """
     return TranslatedState(
-        era=Era.CONWAY,
+        era=CardanoEra.CONWAY,
         utxo_set=utxo_set,
         protocol_params=protocol_params,
         metadata={"transition": "babbage_to_conway"},
@@ -781,10 +692,10 @@ def invariant_check(config: HardForkConfig) -> list[str]:
     means the configuration is structurally valid.
 
     Invariants checked:
-        1. Era transitions are strictly increasing in epoch number
+        1. CardanoEra transitions are strictly increasing in epoch number
         2. Each era's start slot is >= previous era's end slot (contiguous)
         3. No gaps between eras (eras are contiguous — no missing eras in sequence)
-        4. Era parameters (slot_length, epoch_length) are positive
+        4. CardanoEra parameters (slot_length, epoch_length) are positive
         5. The first era starts at slot 0 / epoch 0
 
     Spec ref: ``Summary`` invariant checking in
@@ -813,7 +724,7 @@ def invariant_check(config: HardForkConfig) -> list[str]:
     if first_epoch != 0:
         violations.append(f"First era ({first_era.name}) must start at epoch 0, got {first_epoch}")
 
-    # Invariant 1: Era transition epochs are strictly increasing
+    # Invariant 1: CardanoEra transition epochs are strictly increasing
     # Check in era enum order (chronological), not sorted-by-epoch order,
     # so we can detect when epochs are assigned out of order.
     eras_by_enum = sorted(config.era_transitions.items(), key=lambda x: x[0].value)
@@ -822,22 +733,22 @@ def invariant_check(config: HardForkConfig) -> list[str]:
         era_b, epoch_b = eras_by_enum[i + 1]
         if epoch_b <= epoch_a:
             violations.append(
-                f"Era transition epochs not strictly increasing: "
+                f"CardanoEra transition epochs not strictly increasing: "
                 f"{era_a.name} (epoch {epoch_a}) >= {era_b.name} (epoch {epoch_b})"
             )
 
-    # Invariant 3: Eras are contiguous (no gaps in the Era enum sequence)
+    # Invariant 3: Eras are contiguous (no gaps in the CardanoEra enum sequence)
     era_values = sorted(e.value for e in config.era_transitions.keys())
     for i in range(len(era_values) - 1):
         if era_values[i + 1] != era_values[i] + 1:
-            gap_start = Era(era_values[i])
-            gap_end = Era(era_values[i + 1])
+            gap_start = CardanoEra(era_values[i])
+            gap_end = CardanoEra(era_values[i + 1])
             violations.append(
                 f"Gap in era sequence: {gap_start.name} (value {era_values[i]}) "
                 f"to {gap_end.name} (value {era_values[i + 1]}) — missing intermediate eras"
             )
 
-    # Invariant 4: Era parameters are positive
+    # Invariant 4: CardanoEra parameters are positive
     for era in config.era_transitions:
         params = config.era_params.get(era, DEFAULT_ERA_PARAMS.get(era))
         if params is None:
@@ -850,7 +761,7 @@ def invariant_check(config: HardForkConfig) -> list[str]:
         if params.slot_length <= 0:
             violations.append(f"{era.name} slot_length must be positive, got {params.slot_length}")
 
-    # Invariant 2: Era start slots are contiguous (no overlap, no gap)
+    # Invariant 2: CardanoEra start slots are contiguous (no overlap, no gap)
     # This is implied by the epoch-based transitions + epoch_length but
     # we verify the computed slots are strictly increasing.
     era_start_slots_list = _era_start_slots(config)
@@ -859,7 +770,7 @@ def invariant_check(config: HardForkConfig) -> list[str]:
         era_b, slot_b = era_start_slots_list[i + 1]
         if slot_b <= slot_a:
             violations.append(
-                f"Era start slots not strictly increasing: "
+                f"CardanoEra start slots not strictly increasing: "
                 f"{era_a.name} (slot {slot_a}) >= {era_b.name} (slot {slot_b})"
             )
 
@@ -890,11 +801,11 @@ class HFCState:
     """
 
     config: HardForkConfig
-    current_era: Era = Era.BYRON
+    current_era: CardanoEra = CardanoEra.BYRON
     tip_slot: int = 0
     tip_epoch: int = 0
 
-    def advance_to_slot(self, slot: int) -> Era:
+    def advance_to_slot(self, slot: int) -> CardanoEra:
         """Advance the HFC state to a new slot, detecting era transitions.
 
         Updates current_era based on the new slot position in the
@@ -911,7 +822,7 @@ class HFCState:
         self.current_era = current_era(slot, self.config)
         return self.current_era
 
-    def era_for_epoch(self, epoch: int) -> Era:
+    def era_for_epoch(self, epoch: int) -> CardanoEra:
         """Determine which era an epoch belongs to.
 
         Args:
@@ -924,7 +835,7 @@ class HFCState:
             self.config.era_transitions.items(),
             key=lambda x: (x[1], x[0]),
         )
-        result = Era.BYRON
+        result = CardanoEra.BYRON
         for era, start_epoch in sorted_eras:
             if epoch >= start_epoch:
                 result = era

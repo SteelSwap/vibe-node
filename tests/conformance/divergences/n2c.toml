@@ -1120,3 +1120,186 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/Q
 finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
+
+# CDDL lane (m7.0.5, VNODE-451): tests/conformance/cddl, run against the
+# infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/propose-versions]"
+finding = "N2C-01"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+note = "vibe offers N2C versions 16-20 without bit 15; cardano-node 11.2.4 speaks only V23 = 32791 (handshake-node-to-client.cddl versionNumber)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/accept-version]"
+finding = "N2C-01"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+note = "vibe offers N2C versions 16-20 without bit 15; cardano-node 11.2.4 speaks only V23 = 32791 (handshake-node-to-client.cddl versionNumber)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/refuse-version-mismatch]"
+finding = "N2C-01"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+note = "vibe offers N2C versions 16-20 without bit 15; cardano-node 11.2.4 speaks only V23 = 32791 (handshake-node-to-client.cddl versionNumber)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/refuse-decode-error]"
+finding = "N2C-M1"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonHandshakeDecodeError; Haskell encodes [2, [1, versionNumber, tstr]] with the N2C versionNumber (handshake-node-to-client.cddl, Handshake/Codec.hs encodeRefuseReason)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/refuse-refused]"
+finding = "N2C-M1"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonRefused; Haskell encodes [2, [2, versionNumber, tstr]] with the N2C versionNumber (handshake-node-to-client.cddl, Handshake/Codec.hs encodeRefuseReason)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2c/query-reply]"
+finding = "N2C-14"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+note = "vibe has no N2C MsgQueryReply encoder"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[handshake-node-to-client-seed20261222]"
+finding = "N2C-14"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+note = "vibe has no N2C MsgProposeVersions/MsgQueryReply/MsgAcceptVersion decoder (decode_handshake_response reads N2N version data only)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-submission/submit-tx]"
+finding = "N2C-SUBMIT-CODEC"
+owner_branch = "m7.8.10-local-txsubmission"
+note = "vibe writes MsgSubmitTx as [0, era, bytes]; the spec is [0, tx] and Haskell's tx is [era_index, #6.24(bytes)]"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[local-tx-submission-seed20261222]"
+finding = "N2C-SUBMIT-CODEC"
+owner_branch = "m7.8.10-local-txsubmission"
+note = "vibe's MsgSubmitTx decoder requires the flat [0, era, bytes] and rejects the spec's [0, tx]"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/acquire]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/acquired]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/await-acquire]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/next-tx]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-next-tx-nothing]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-next-tx-just]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/has-tx]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-has-tx]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/get-sizes]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-get-sizes]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/done]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalTxMonitor tags off by one (vibe Done=10, Acquire=0, ...; the spec has Done=0, Acquire=1, Acquired=2, Release=3, NextTx=5, ...) and ReplyGetSizes flattened (local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/get-measures]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "vibe has no MsgGetMeasures/MsgReplyGetMeasures (tags 11/12, local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-tx-monitor/reply-get-measures]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "vibe has no MsgGetMeasures/MsgReplyGetMeasures (tags 11/12, local-tx-monitor.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[local-tx-monitor-seed20261222]"
+finding = "N2C-10"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "vibe's LocalTxMonitor decoder uses the wrong tags, a flat ReplyGetSizes and has no GetMeasures"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/acquired]"
+finding = "N2C-03"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalStateQuery MsgAcquired/MsgFailure tags swapped (vibe [2] and [1, reason]; the spec has msgAcquired = [1], msgFailure = [2, failure])"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/failure]"
+finding = "N2C-03"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "LocalStateQuery MsgAcquired/MsgFailure tags swapped (vibe [2] and [1, reason]; the spec has msgAcquired = [1], msgFailure = [2, failure])"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/acquire-volatile-tip]"
+finding = "N2C-03"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "vibe has no VolatileTip/ImmutableTip acquire ([8]/[10], re-acquire [9]/[11], local-state-query.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/acquire-immutable-tip]"
+finding = "N2C-03"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "vibe has no VolatileTip/ImmutableTip acquire ([8]/[10], re-acquire [9]/[11], local-state-query.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/reacquire-volatile-tip]"
+finding = "N2C-03"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "vibe has no VolatileTip/ImmutableTip acquire ([8]/[10], re-acquire [9]/[11], local-state-query.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[local-state-query/reacquire-immutable-tip]"
+finding = "N2C-03"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "vibe has no VolatileTip/ImmutableTip acquire ([8]/[10], re-acquire [9]/[11], local-state-query.cddl)"
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[local-state-query-seed20261222]"
+finding = "N2C-03"
+owner_branch = "m7.8.2-n2c-protocol-codecs"
+note = "vibe's LocalStateQuery decoder swaps Acquired/Failure and rejects the VolatileTip/ImmutableTip acquires"

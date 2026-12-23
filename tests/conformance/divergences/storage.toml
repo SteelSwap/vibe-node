@@ -166,3 +166,12 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/d
 finding = "SER-7"
 owner_branch = "m7.2.13-byron-block-decode"
 note = "cardano/disk/HeaderHash Byron: blockHash of cardano/disk/Block_Byron_regular (hash of 0x8201 ++ header bytes); envelope stub m7.1.7, no vibe Byron block codec"
+
+# CDDL lane (m7.0.5, VNODE-451): tests/conformance/cddl, run against the
+# infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
+
+[[divergence]]
+test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_snapshot_state_file_validates"
+finding = "EVID-13"
+owner_branch = "m7.6.4-ledgerdb-snapshots-replay"
+note = "vibe has no LedgerDB snapshot writer; Haskell writes [1, extLedgerState] (Snapshots.hs:401-414, 463-469)"

@@ -31,6 +31,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
 from vibe.cardano.crypto.kes import (
     CARDANO_KES_DEPTH,
     KesSecretKey,
@@ -376,11 +377,16 @@ def forge_block(
     #
     # CBOR structure:
     #   82         array(2)  — [era_tag, block_body]
-    #   07         uint(7)   — Conway era
+    #   07         uint(7)   — Conway's disk tag (block_tag_of_era)
     #   85         array(5)  — [header, bodies, wits, aux, isvalid]
     #   <header_cbor> <bodies_bytes> <wits_bytes> <auxdata_bytes> <isvalid_bytes>
     full_block_cbor = (
-        b"\x82\x07\x85" + header_cbor + bodies_bytes + wits_bytes + auxdata_bytes + isvalid_bytes
+        bytes((0x82, block_tag_of_era(CardanoEra.CONWAY), 0x85))
+        + header_cbor
+        + bodies_bytes
+        + wits_bytes
+        + auxdata_bytes
+        + isvalid_bytes
     )
 
     logger.debug(

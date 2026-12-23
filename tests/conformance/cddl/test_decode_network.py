@@ -1,0 +1,162 @@
+"""CDDL decode lane, network: instances generated from each spec decode in vibe.
+
+Haskell counterpart: the ``decoding`` group of cardano-diffusion's
+``protocols-cddl`` suite (ouroboros-network 2.1.1.0,
+cardano-diffusion/protocols/cddl/Main.hs:205-237). ``validateDecoder``
+(Main.hs:756-788) takes 100 instances from ``cddl <spec> generate 100``
+(Main.hs:790-806), applies the protocol's fix-up (``handshakeFix`` for the
+handshakes, ``indefiniteListFix`` for tx-submission2, Main.hs:1030-1056) and
+requires that the decoder of *some* agency accepts each one (``decodeMsg``,
+Main.hs:810-826). This module does the same with vibe's decoders.
+
+Two differences, both forced by vibe's types:
+
+* Haskell instantiates ``point`` and ``tip`` (``any`` in network.base.cddl)
+  with an opaque ``Any`` term; vibe's codecs are monomorphic in Cardano's
+  ``Point``/``Tip``, so generation substitutes their Cardano encodings,
+  ``encodePoint``/``encodeTip`` (ouroboros-network
+  ouroboros-network/api/lib/Ouroboros/Network/Block.hs:302-327, 408-427) with
+  32-byte header hashes. Headers, blocks, txs and tx ids stay ``any``: vibe's
+  network codecs carry them as raw terms.
+* The generator is seeded (``srand(seed)``, see infra/cddl/app.py), so a
+  failure reproduces from the seed in the test id.
+
+A spec with no vibe decoder for some of its messages, or whose instances vibe
+rejects, is a registered divergence (tests/conformance/divergences/*.toml).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import cbor2
+import pytest
+from cddl_helpers import cardano_overrides
+
+from vibe.cardano.network import (
+    chainsync,
+    keepalive,
+    local_statequery,
+    local_txmonitor,
+    local_txsubmission,
+    peersharing,
+)
+from vibe.cardano.network.blockfetch import codec as blockfetch
+from vibe.cardano.network.handshake import codec as handshake
+from vibe.cardano.network.txsubmission import codec as txsubmission
+from vibe.tools.oracle.cddl import CddlOracle
+
+pytestmark = pytest.mark.oracle
+
+#: Instances per (spec, seed), as Haskell's validateDecoder (Main.hs:861-1000).
+ROUNDS = 100
+SEEDS = (20261222,)
+
+
+class MissingDecoder(NotImplementedError):
+    """vibe has no decoder for this message."""
+
+
+def _handshake_n2n(data: bytes) -> object:
+    term = cbor2.loads(data)
+    if isinstance(term, list) and term and term[0] == 0:
+        raise MissingDecoder("vibe has no MsgProposeVersions decoder (server side is inline)")
+    return handshake.decode_handshake_response(data)
+
+
+def _handshake_n2c(data: bytes) -> object:
+    term = cbor2.loads(data)
+    if isinstance(term, list) and term and term[0] == 0:
+        raise MissingDecoder("vibe has no N2C MsgProposeVersions decoder")
+    if isinstance(term, list) and term and term[0] == 1:
+        raise MissingDecoder("vibe has no N2C MsgAcceptVersion decoder")
+    return handshake.decode_handshake_response(data)
+
+
+def _version_data(data: bytes) -> object:
+    return handshake._decode_version_data(cbor2.loads(data))
+
+
+#: spec -> (decoders tried in turn: the agencies of decodeMsg; fix-up name)
+DECODERS: dict[str, tuple[tuple[Callable[[bytes], object], ...], str | None]] = {
+    "network/handshake-node-to-node-v14": ((_handshake_n2n,), "handshake"),
+    "network/handshake-node-to-client": ((_handshake_n2c,), "handshake"),
+    "network/node-to-node-version-data-v14": ((_version_data,), None),
+    "network/chain-sync": (
+        (chainsync.decode_client_message, chainsync.decode_server_message),
+        None,
+    ),
+    "network/block-fetch": (
+        (blockfetch.decode_client_message, blockfetch.decode_server_message),
+        None,
+    ),
+    "network/tx-submission2": (
+        (txsubmission.decode_client_message, txsubmission.decode_server_message),
+        "indefinite-list",
+    ),
+    "network/keep-alive": ((keepalive.decode_message,), None),
+    "network/peer-sharing-v14": ((peersharing.decode_message,), None),
+    "network/local-tx-submission": ((local_txsubmission.decode_message,), None),
+    "network/local-tx-monitor": ((local_txmonitor.decode_message,), None),
+    "network/local-state-query": ((local_statequery.decode_message,), None),
+}
+
+
+def _handshake_fix(data: bytes) -> bytes:
+    """``handshakeFix`` (Main.hs:1044-1056): sort the version table, query reply -> propose."""
+    term = cbor2.loads(data)
+    if (
+        isinstance(term, list)
+        and len(term) == 2
+        and term[0] in (0, 3)
+        and isinstance(term[1], dict)
+    ):
+        return cbor2.dumps([0, dict(sorted(term[1].items()))])
+    return data
+
+
+def _indefinite_list_fix(data: bytes) -> bytes:
+    """``indefiniteListFix`` (Main.hs:1030-1042): ``[tag, [..]]`` -> ``[tag, [_ ..]]``."""
+    term = cbor2.loads(data)
+    if (
+        isinstance(term, list)
+        and len(term) == 2
+        and isinstance(term[0], int)
+        and not isinstance(term[0], bool)
+        and isinstance(term[1], list)
+    ):
+        body = b"".join(cbor2.dumps(x) for x in term[1])
+        return b"\x82" + cbor2.dumps(term[0]) + b"\x9f" + body + b"\xff"
+    return data
+
+
+FIXES = {"handshake": _handshake_fix, "indefinite-list": _indefinite_list_fix}
+
+
+CASES = [(spec, seed) for spec in DECODERS for seed in SEEDS]
+
+
+@pytest.mark.parametrize(
+    ("spec", "seed"), CASES, ids=[f"{s.removeprefix('network/')}-seed{seed}" for s, seed in CASES]
+)
+def test_generated_instances_decode(cddl: CddlOracle, spec: str, seed: int) -> None:
+    """Every generated instance decodes with some vibe decoder of the protocol."""
+    decoders, fix = DECODERS[spec]
+    overrides = cardano_overrides(cddl.spec_text(spec))
+    instances = cddl.generate_instances(spec, None, ROUNDS, seed, overrides)
+    assert len(instances) == ROUNDS
+    failures = []
+    for i, inst in enumerate(instances):
+        data = FIXES[fix](inst.cbor) if fix else inst.cbor
+        errors = []
+        for decode in decoders:
+            try:
+                decode(data)
+                break
+            except Exception as exc:  # noqa: BLE001 - any decoder failure counts
+                errors.append(f"{decode.__name__}: {type(exc).__name__}: {exc}")
+        else:
+            failures.append(f"#{i} {inst.diag[:200]} -> {'; '.join(errors)[:300]}")
+    assert not failures, f"{len(failures)}/{ROUNDS} failed (seed {seed}):\n" + "\n".join(
+        failures[:10]
+    )

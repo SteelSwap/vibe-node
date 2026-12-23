@@ -16,13 +16,15 @@ from collections.abc import Callable
 from typing import TypeVar
 
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.consensus.hardfork.cardano.eras import DIJKSTRA_ERA_INDEX
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.AcrossEras"
 
 T = TypeVar("T")
 
-NS_ERA_COUNT = 8
-"""Number of eras in ``CardanoEras`` (Byron through Dijkstra)."""
+NS_ERA_COUNT = DIJKSTRA_ERA_INDEX + 1
+"""Number of eras in ``CardanoEras`` (Byron through Dijkstra); the indices are
+``vibe.cardano.consensus.hardfork.cardano.eras``'s."""
 
 
 def encode_ns(era_index: int, payload: bytes) -> bytes:

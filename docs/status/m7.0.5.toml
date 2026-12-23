@@ -1,0 +1,10 @@
+module = "m7.0.5"
+vnode = "VNODE-451"
+pr = 215
+state = "merged"
+closes = ["EVID-12"]
+summary = "CDDL sidecar (infra/cddl): Ruby cddl 0.12.9, cbor-diag 0.10.2, cddlc 0.4.2 and cuddle 1.8.0.0, the tools and versions the Haskell network and consensus suites pin, behind validate/generate; client vibe.tools.oracle.cddl. The CDDL lane (tests/conformance/cddl) validates vibe's N2N/N2C messages, block/header/tx codecs, ImmutableDB chunks and ledger snapshots, decodes seeded generated instances, checks Haskell goldens valid and their mutants invalid, and checks LIVE-5 against Haskell-encoded peer-sharing bytes. Gaps registered as strict xfails with owners (EVID-12)."
+
+[[evidence]]
+label = "CDDL lane against the sidecar: 252 passed, 92 strict xfails; controls (Haskell goldens valid, mutants rejected as schema failures) all pass (PR #215)"
+url = "https://github.com/SteelSwap/vibe-node/pull/215"
