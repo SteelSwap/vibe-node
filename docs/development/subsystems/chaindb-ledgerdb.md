@@ -152,7 +152,7 @@ Haskell `TestBlock` ledger (`vibe.cardano.testing.ledger_db_test_block`):
 | `tests/storage/ledger_db_v2/test_chain_db_forker_registry.py` | `ChainDB.Impl.Query.getReadOnlyForkerAtPoint`'s registry use (key released on `PointNotOnChain` / `PointTooOld`) |
 | `tests/storage/ledger_db_v2/test_concurrency.py` | the STM and `RAWLock` guarantees (consistent views, held handles, lock order) |
 | `tests/storage/ledger_db_v2/test_memory.py` | criterion 6: one base plus one diff per state |
-| `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py` | Haskell state-machine traces from plan 0.10b (skipped until exported) |
+| `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py` | Haskell's own state-machine traces from plan 0.10b: 376 with valid blocks and 94 with invalid ones (`InvalidBlock` at Haskell's base point, chain unchanged); snapshot commands are not checked until 6.4, so a trace that has them passes as "agreed except snapshots" |
 
 The snapshot actions of the Haskell state machine, `try_take_snapshot` and
 `initialize`'s replay are module 6.4; `get_header_state_history` needs the

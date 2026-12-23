@@ -3,22 +3,38 @@
 Plan module 0.10b runs Haskell's own LedgerDB state machine
 (``Test.Ouroboros.Storage.LedgerDB.StateMachine``, in-memory V2 backend,
 fixed seeds) in the oracle image and exports each run as a command/response
-trace. vibe must replay every trace with identical responses. The traces are
-not produced yet, so :func:`test_replay_haskell_traces` skips until
-``tests/conformance/vectors/storage/ledgerdb-v2/*.jsonl`` exists; it never
-passes on data vibe made itself.
+trace. vibe must replay every trace with identical responses; the tests skip
+only when the trace directories are absent, and never pass on data vibe made
+itself.
+
+* ``tests/conformance/vectors/storage/ledgerdb-v2/*.jsonl``: every block valid.
+* ``tests/conformance/vectors/storage/ledgerdb-v2-invalid/*.jsonl``: blocks with
+  ``"valid": false``; a ``ValidateAndCommit`` that reaches one answers
+  ``"invalid"``.
 
 Trace format (one JSON object per line; ``point`` is ``"origin"`` or
 ``{"slot": s, "hash": [w, ...]}`` with the ``TestHash`` path newest first):
 
 * ``{"cmd": "Init", "secParam": k}``
-* ``{"cmd": "ValidateAndCommit", "rollback": n, "blocks": [{"slot": s, "hash": [...]}, ...],
-  "resp": "ok" | "exceeded"}``
+* ``{"cmd": "ValidateAndCommit", "rollback": n, "blocks": [block, ...],
+  "resp": "ok" | "exceeded" | "invalid", "error": ...}``, where a block is
+  ``{"slot": s, "hash": [...], "valid": bool, "tx": {"consumed": point,
+  "produced": point}}``. On ``"invalid"`` the result must be
+  ``ValidateLedgerError`` with ``InvalidBlock`` at the base point that
+  ``error`` names (``annLedgerBaseRef``, StateMachine.hs:647), and the chain
+  and volatile tip unchanged (the forker is never committed).
 * ``{"cmd": "GetState", "resp": {"imm": point, "vol": point}}``
 * ``{"cmd": "DropAndRestore", "n": n}``
 * ``{"cmd": "OpenAndCloseForker"}``
-* any other command (the snapshot ones) is recorded and must be skipped with
-  a reason until module 6.4 lands.
+* the snapshot commands (``WipeLedgerDB``, ``TruncateSnapshots``,
+  ``ForceTakeSnapshot``) are recorded and not checked until module 6.4. A
+  trace that contains them still has every other response checked; it passes
+  as "agreed except snapshots" (the ``agreement`` and
+  ``unchecked_snapshot_commands`` test properties), it is not skipped whole.
+
+Fields the exporter added later (``salt``, ``polarity``, ``post``,
+``precondition``, ``handles``, ``fs``, ``haskell_model_unchanged``) are
+ignored.
 
 :func:`test_replayer_self_check` runs the replayer on a hand-written trace
 to keep the loader working; it is not evidence of agreement with Haskell.
@@ -27,21 +43,33 @@ to keep the loader working; it is not evidence of agreement with Haskell.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from vibe.cardano.consensus.ledger.extended import ExtValidationErrorLedger
 from vibe.cardano.network.block import ORIGIN, Origin, Point
 from vibe.cardano.storage.ledger_db.api import (
     ValidateExceededRollBack,
+    ValidateLedgerError,
     ValidateSuccessful,
     with_tip_forker,
 )
-from vibe.cardano.testing.ledger_db_test_block import TestBlock, Token, Tx, test_hash_bytes
+from vibe.cardano.testing.ledger_db_test_block import (
+    InvalidBlock,
+    TestBlock,
+    Token,
+    Tx,
+    test_hash_bytes,
+)
 from vibe.cardano.testing.ledger_db_v2 import OpenedLedgerDB, open_ledger_db
 
 TRACE_DIR = Path(__file__).resolve().parents[1] / "vectors" / "storage" / "ledgerdb-v2"
+#: Traces whose blocks include invalid ones (``"valid": false``), kept apart by
+#: the exporter so a replayer that builds every block valid does not see them.
+INVALID_TRACE_DIR = TRACE_DIR.with_name("ledgerdb-v2-invalid")
 SNAPSHOT_COMMANDS = {"WipeLedgerDB", "TruncateSnapshots", "ForceTakeSnapshot"}
 
 
@@ -52,9 +80,41 @@ def _point(p: Any) -> Any:
 
 
 def _block(b: dict[str, Any], parent: Any) -> TestBlock:
+    """The trace's block; ``valid`` and ``tx`` default to a valid block whose
+    transaction consumes the parent's token and produces its own.
+    """
     path = tuple(b["hash"])
     me = Point(b["slot"], test_hash_bytes(path))
-    return TestBlock(path, b["slot"], True, Tx(Token(parent), Token(me)))
+    tx = b.get("tx")
+    payload = (
+        Tx(Token(_point(tx["consumed"])), Token(_point(tx["produced"])))
+        if tx is not None
+        else Tx(Token(parent), Token(me))
+    )
+    return TestBlock(path, b["slot"], b.get("valid", True), payload)
+
+
+_ERROR_POINT = re.compile(
+    r"InvalidBlock on point Point (?:(?P<origin>Origin)|\(At \(Block \{blockPointSlot = "
+    r"SlotNo (?P<slot>\d+), blockPointHash = \(testHashFromList \[(?P<hash>[\d,]*)\]\)\}\)\))$"
+)
+
+
+def _error_base_point(error: str) -> Any:
+    """The base point of ``perform``'s ``"Unexpected ledger error ... on point p"``.
+
+    ``p`` is ``annLedgerBaseRef``, the last valid point before the failing
+    block (StateMachine.hs:647); only the ``InvalidBlock`` ledger error occurs
+    in the traces.
+    """
+    m = _ERROR_POINT.search(error)
+    assert m is not None, f"unrecognised Haskell ledger error: {error!r}"
+    if m["origin"]:
+        return ORIGIN
+    # ``Show TestHash`` prints the path oldest first (``testHashFromList``,
+    # Test/Util/TestBlock.hs:232-236); the trace's own paths are newest first.
+    path = tuple(int(w) for w in reversed(m["hash"].split(",")) if w)
+    return Point(int(m["slot"]), test_hash_bytes(path))
 
 
 def load_trace(path: Path) -> list[dict[str, Any]]:
@@ -105,6 +165,22 @@ class Replayer:
             if c["resp"] == "exceeded":
                 assert isinstance(vr, ValidateExceededRollBack), vr
                 return
+            if c["resp"] == "invalid":
+                # Haskell's forker is never committed: the chain, the tips
+                # and the handles stay as they were.
+                assert isinstance(vr, ValidateLedgerError), vr
+                assert vr.error.ann_ledger_base_ref == _error_base_point(c["error"])
+                # Haskell's state machine runs ``ExtLedgerState TestBlock``, so its
+                # error is ``ExtValidationErrorLedger InvalidBlock``; this harness
+                # runs the bare ``TestBlock`` ledger (the ExtLedgerState header
+                # state is m7.3.13), whose error is the ``InvalidBlock`` inside.
+                err = vr.error.ann_ledger_err
+                inner = err.error if isinstance(err, ExtValidationErrorLedger) else err
+                assert isinstance(inner, InvalidBlock), err
+                assert self.db.ldb.get_volatile_tip().last_applied_point == (
+                    self.chain[-1].point() if self.chain else ORIGIN
+                )
+                return
             assert isinstance(vr, ValidateSuccessful), vr
             self.chain = self.chain[: len(self.chain) - n] + blks
             self._gc()
@@ -134,20 +210,48 @@ def _traces() -> list[Path]:
     return sorted(TRACE_DIR.glob("*.jsonl")) if TRACE_DIR.is_dir() else []
 
 
-@pytest.mark.oracle
-@pytest.mark.skipif(
-    not _traces(),
-    reason="Haskell LedgerDB state-machine traces are produced by plan module 0.10b "
-    "(oracle-extras), not exported yet",
-)
-@pytest.mark.parametrize("trace", _traces(), ids=lambda p: p.stem)
-def test_replay_haskell_traces(trace: Path) -> None:
-    """Every exported Haskell trace replays with identical responses."""
+def _invalid_traces() -> list[Path]:
+    return sorted(INVALID_TRACE_DIR.glob("*.jsonl")) if INVALID_TRACE_DIR.is_dir() else []
+
+
+def _replay(trace: Path, record_property: Any) -> None:
+    """Replay ``trace``; snapshot commands are not checked (module 6.4).
+
+    A trace with snapshot commands still passes when every other response
+    agrees: it is reported "agreed except snapshots" through the
+    ``unchecked_snapshot_commands`` property, not skipped whole.
+    """
     r = Replayer()
     for c in load_trace(trace):
         r.step(c)
+    record_property("agreement", "agreed except snapshots" if r.skipped else "agreed")
     if r.skipped:
-        pytest.skip(f"snapshot commands need module 6.4: {sorted(set(r.skipped))}")
+        record_property("unchecked_snapshot_commands", ",".join(sorted(set(r.skipped))))
+
+
+@pytest.mark.oracle
+@pytest.mark.skipif(
+    not _traces(),
+    reason="Haskell LedgerDB state-machine traces (plan 0.10b) not present",
+)
+@pytest.mark.parametrize("trace", _traces(), ids=lambda p: p.stem)
+def test_replay_haskell_traces(trace: Path, record_property: Any) -> None:
+    """Every exported Haskell trace replays with identical responses."""
+    _replay(trace, record_property)
+
+
+@pytest.mark.oracle
+@pytest.mark.skipif(
+    not _invalid_traces(),
+    reason="Haskell LedgerDB traces with invalid blocks (plan 0.10b) not exported",
+)
+@pytest.mark.parametrize("trace", _invalid_traces(), ids=lambda p: p.stem)
+def test_replay_haskell_invalid_block_traces(trace: Path, record_property: Any) -> None:
+    """The traces with invalid blocks: a refused ``ValidateAndCommit`` gives
+    ``ValidateLedgerError`` (``InvalidBlock``) at Haskell's base point and
+    leaves the chain unchanged.
+    """
+    _replay(trace, record_property)
 
 
 def test_replayer_self_check(tmp_path: Path) -> None:
