@@ -138,10 +138,11 @@ def cost_model_param_names(lang: Language) -> tuple[str, ...]:
 
     Haskell: ``costModelParamNames`` (CostModels.hs:287-289), ``plutusV1ParamNames``
     (:313-326), ``plutusVXParamNames`` (:328-332). The plutus-side names are
-    ``vibe.cardano.plutus.ledger_api.param_name.param_names`` (``showParamName``
-    over each version's ``ParamName`` enum; PlutusV4 uses V3's, :332).
+    ``param_names`` from the core-types facade (the uplc fork's
+    ``uplc.ledger_api.param_name``: ``showParamName`` over each version's
+    ``ParamName`` enum; PlutusV4 uses V3's, :332).
     """
-    from vibe.cardano.plutus.ledger_api.param_name import param_names
+    from vibe.cardano.core_types import param_names
 
     names = param_names(Language.PlutusV3 if lang == Language.PlutusV4 else lang)
     if lang == Language.PlutusV1:
