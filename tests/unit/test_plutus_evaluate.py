@@ -20,16 +20,16 @@ Haskell references:
 from __future__ import annotations
 
 import pytest
-from uplc.ast import (
+from uplc.tools import eval as uplc_eval
+from uplc.tools import flatten, parse, unflatten
+
+from vibe.cardano.core_types import (
     PlutusByteString,
     PlutusConstr,
     PlutusInteger,
     PlutusList,
     PlutusMap,
 )
-from uplc.tools import eval as uplc_eval
-from uplc.tools import flatten, parse, unflatten
-
 from vibe.cardano.plutus.cost_model import ExUnits, PlutusVersion
 from vibe.cardano.plutus.evaluate import (
     _get_uplc_cost_models,

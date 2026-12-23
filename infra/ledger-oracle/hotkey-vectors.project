@@ -1,0 +1,12 @@
+-- Build plan of the HotKey vector exporter (hotkey-vectors/, README.md
+-- "HotKey vectors"): the ledger oracle's own project (repository,
+-- index-state, the 11.2.4 constraints and flags) and its freeze file, plus
+-- the exporter package. Every package resolves to the version and flags the
+-- oracle links, so the exporter runs the same ouroboros-consensus 5.5.0.0
+-- (protocol sublibrary) and cardano-crypto-class 2.6.0.1 builds.
+--
+--   cabal build exe:hotkey-vectors --project-file=hotkey-vectors.project
+import: cabal.project
+import: cabal.project.freeze
+
+packages: hotkey-vectors

@@ -14,7 +14,7 @@ the Conway ``translations.cbor`` goldens and the live 11.2.4 oracle.
 
 Translation results are the plutus-ledger-api values of the language version
 (``PlutusLedgerApi.V<n>.TxInfo`` etc., defined by 5.9a/5.9b under
-``vibe.cardano.plutus.ledger_api``); they are typed ``object`` here because
+the uplc fork's ``uplc.ledger_api``); they are typed ``object`` here because
 contracts import no implementation module. Ledger inputs owned by other
 systems (``Tx``, ``TxBody``, ``UTxO``, ``TxCert``, ``PlutusPurpose``,
 ``VotingProcedures``, ``ProposalProcedure``, ``TxIn``) are typed ``object``
@@ -27,8 +27,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from vibe.cardano.core_types import PlutusData
     from vibe.cardano.ledger.core.plutus.language import Language, PlutusArgs
-    from vibe.cardano.plutus.core.data import Data
 
 __haskell_api__ = "Cardano.Ledger.Conway.TxInfo"
 
@@ -207,7 +207,7 @@ def to_plutus_args(
     lti: LedgerTxInfo,
     tx_info: object,
     purpose: object,
-    redeemer: Data,
+    redeemer: PlutusData,
 ) -> PlutusArgs | ConwayContextError:
     """The script's arguments: datum (V1/V2 spending), redeemer and ``ScriptContext``.
 

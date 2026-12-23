@@ -158,8 +158,8 @@ class ExUnits:
 
         def field(primary: str, alt: str) -> int:
             n = a.alternative(
-                lambda: a.parse_natural(a.required(o, primary)),
-                lambda: a.parse_natural(a.required(o, alt)),
+                lambda: a.field(o, primary, a.parse_natural),
+                lambda: a.field(o, alt, a.parse_natural),
             )
             if n > _WORD64_MAX:
                 raise a.JsonParseError(f"Unit out of bounds for Word64: {n}")
@@ -273,8 +273,8 @@ class Prices:
 
         def field(primary: str, alt: str) -> NonNegativeInterval:
             return a.alternative(
-                lambda: NonNegativeInterval.from_json(a.required(o, primary)),
-                lambda: NonNegativeInterval.from_json(a.required(o, alt)),
+                lambda: a.field(o, primary, NonNegativeInterval.from_json),
+                lambda: a.field(o, alt, NonNegativeInterval.from_json),
             )
 
         steps = field("priceSteps", "prSteps")

@@ -1,0 +1,2932 @@
+{
+ "cold_vk": "071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f",
+ "generator": "hotkey-vectors",
+ "haskell": "ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4): Ouroboros.Consensus.Protocol.Ledger.HotKey, Ouroboros.Consensus.Protocol.Praos",
+ "opcerts": {
+  "throwaway.opcert": {
+   "kes_period": 7,
+   "n": 0,
+   "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+   "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+  },
+  "throwaway2.opcert": {
+   "kes_period": 9,
+   "n": 1,
+   "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+   "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+  }
+ },
+ "scenarios": [
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 62,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "lifecycle_max62",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 0
+     },
+     "result": {
+      "given_period": 0,
+      "start_period": 7,
+      "tag": "BeforeKESStart"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 6
+     },
+     "result": {
+      "given_period": 6,
+      "start_period": 7,
+      "tag": "BeforeKESStart"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 7
+     },
+     "result": {
+      "evolution": 0,
+      "tag": "InKESRange"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 68
+     },
+     "result": {
+      "evolution": 61,
+      "tag": "InKESRange"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 69
+     },
+     "result": {
+      "end_period": 69,
+      "given_period": 69,
+      "tag": "AfterKESEnd"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 100
+     },
+     "result": {
+      "end_period": 69,
+      "given_period": 100,
+      "tag": "AfterKESEnd"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "check_can_forge",
+      "slot": 907199,
+      "slots_per_kes_period": 129600
+     },
+     "result": {
+      "current_kes_period": 6,
+      "start_kes_period": 7,
+      "tag": "PraosCannotForgeKeyNotUsableYet"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "check_can_forge",
+      "slot": 907200,
+      "slots_per_kes_period": 129600
+     },
+     "result": {
+      "tag": "CanForge"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "get_ocert"
+     },
+     "result": {
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "cb0efe2c20c49289165e38d66297f635265cd59135d09faa348ab0761cb2d233ddb768c2e08bc2240feb70c88f94180db29ce26faed4f2e330e3f3b21a15ab0e0c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 0
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 6
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322031",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "9f693be10def20afdeb8dc356b9e3c02b8dcf68754dc4da31aecbb4989ef56ca7ec46ed1efe812356099f1a69ac30ff441f294abd7cfaa6817dcfb1e5875d90d0c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 7
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322032",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "e9c474511eadefbfd6ac2e89e356bb63bd3b12fc399b94c65a8d06b03ff256f15df60e11de732202bfa66d1496af087970e1b06d559c241d542b0b818542cc0b0c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 8
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322033",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "53eb3f36c3a67ca1ad8b09e4c8d6526a5682b7f50e1674669560ce346688f46ef522b0ee15140417bea53299686ed962585f7c7ea3c2d67d3a2146d34523080d0c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 8
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 5
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 7
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322034",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "22ca29d082dc4df5dfe6c0a96af59b53e1b12b274e6adb41d4fec095b1531238763a1ef52c42587d285a60d8a19b492d6c9936f9e0d2746353c1277f5d0025020c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 22,
+      "info": {
+       "end_period": 69,
+       "evolution": 15,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 22
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 15,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 22,
+      "info": {
+       "end_period": 69,
+       "evolution": 15,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322035",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "f6ca1c0f110f4a55cee3bce95fa8944ab6ecb1400255c308276014ec8a068ad8e291f1adbfba081a91294e09d8905ed9bb35cd489f12f7d99ea0b270fa8ec2012fed8c0d3300004cb28b147fab279cd15fbdeca08d9d35484ab711fc4dd9b42866af42e75afe7aa53cf83d39ebc841ba405402ffd224c978e64fc78a31d663586b8356bd665f828cfbecd87f9a33bb0c73429303e627d21a31a49740e3ecdc16888ff34c9be3542a583828c91a49c312550355ff3cd6bcbd55df72cbe7b022617857d5971a250218c4968b14df73b04f95a442f3784cebddf0b675f1f96d489c7fab9824b3dedbca766d7a9b48359619d7002e93bb781281b551e0d3f2c5036117de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 23,
+      "info": {
+       "end_period": 69,
+       "evolution": 16,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 23
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 16,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 23,
+      "info": {
+       "end_period": 69,
+       "evolution": 16,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322036",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "0907f9b8ed31e35ec05eedd6133769c042bae7480dc094b0ecb3a54d917274dc93031b651b2bdad23f4e350ef7423e56e78eb75baebe3e4691b3a5e400c8d9097f9fcb04cff160b03777dcefb3d24d5192ab8fc1a8c74a31c0097cfe1a5fe4b832ee72adc6c2deedb8ef994f84901d5f3305726d4292f56f50da63526f78619a46248bd7349d9b6fbb8083c29ee618d319f81261655c4238ef1319d0687dfb41ee81a7be11faea3a67d30aabf8bf1303b4270b13cda0a798d8c7b33bd456360ed65b370ccb71257a1e293fbe84f846c93e15e2fbca2bedc6f066657fa41300c00ca2c96e2b19a007204d480c9f47d604ba2b7afafb2beef45934fc9afb5fea679766ed79acd04cf435a14c1ffd402406953fc421f116215e061a2008fb0947eb2f73fe5f3a6ddbdd4028f4acb59c85ad8b14a5d434b3085e96944364b2576f4373cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 38,
+      "info": {
+       "end_period": 69,
+       "evolution": 31,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 38
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 31,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 38,
+      "info": {
+       "end_period": 69,
+       "evolution": 31,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322037",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "228b09ebb9f46a38dc3edd99e18aef7b09a23999a76eb1f0cdee0021a4f901e00306e60bb8a04cce148e1df6fbca65cefae86e83e6308f76df0549c76887a00c122059916db6ed6a195687ac2e7832e9d667315f70b93a618142322481000ca0e0793649ceb7e6295b3dadc0932289018845a2b36403b929f6a00c2f681bc9489afce7799be8ecc71abf7424db1e39a823dd1590765ca32d16d4be6700f9232f38f54c75bcfa268bc31176eba051ba2b9f6877b465b9ae832057edd984a28a7967dd4a9e5ebf06e24e6c1d68611ac6d64f73ccd55bd3e6f8fefc148adf8d70166905f20833bbb29fc11d799ef52cb49c01908a094c9ca26e14877e89d08fb7dc9766ed79acd04cf435a14c1ffd402406953fc421f116215e061a2008fb0947eb2f73fe5f3a6ddbdd4028f4acb59c85ad8b14a5d434b3085e96944364b2576f4373cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 39,
+      "info": {
+       "end_period": 69,
+       "evolution": 32,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 39
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 32,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 39,
+      "info": {
+       "end_period": 69,
+       "evolution": 32,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322038",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "29c467c3b3be9521a9eae1906f3b89085559be1cdd5af6cea7ac59476b26a9ae23cf56df7c637e153e8cf2890c81f3e728077881f116420596d7f33371bb6d063bc2a004545302f438be8c9035870793f6c798a5e489c45a96470ab51fb82d8448c3910cd3b96c30970675ff3e7798650f124da059d4897528b8031ec0597a296ec323f3b297739b0e48f5d9626588be4d4c9c06a84d212805146087e5e660777f38a5c93cadbfdc4dee4bb3b95a55354e796fd60dbb8d47209afe9e788742c3400383d51506534c18c1f3e7b0e4ad9d16149cc1730eac5b232a4501aef58ad835b21c0b7ad5473aac82c844d42a29b0d4074342e10990a403c28d3282de0f99ec8fd3383be9a57635bf74fc681d66a04d8159a0f7cd0063c8c1365fe9afdbd8664772086b82a61ba0f1994ca64a7782180cc5817244755b0e4e9fdd793f8d1847e6bb7d0e2d8b57b5e9b55a663f4603881710ebe56b045fe569f6e80b489d98dc60f2dcb2a80a3ca3e0937eaa450d207fa08de4a831b54ffd7877c374c19321fcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 40,
+      "info": {
+       "end_period": 69,
+       "evolution": 33,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 40
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 33,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 40,
+      "info": {
+       "end_period": 69,
+       "evolution": 33,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d617836322039",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "c1c37a65a24e15ea58f991528f46ed0fbddea977f5fbef2e0bc9fe263a094a8c0548966cadf67710e1f5786053374a4f5b4371570fe62b27827116dd2efe15053bc2a004545302f438be8c9035870793f6c798a5e489c45a96470ab51fb82d8448c3910cd3b96c30970675ff3e7798650f124da059d4897528b8031ec0597a296ec323f3b297739b0e48f5d9626588be4d4c9c06a84d212805146087e5e660777f38a5c93cadbfdc4dee4bb3b95a55354e796fd60dbb8d47209afe9e788742c3400383d51506534c18c1f3e7b0e4ad9d16149cc1730eac5b232a4501aef58ad835b21c0b7ad5473aac82c844d42a29b0d4074342e10990a403c28d3282de0f99ec8fd3383be9a57635bf74fc681d66a04d8159a0f7cd0063c8c1365fe9afdbd8664772086b82a61ba0f1994ca64a7782180cc5817244755b0e4e9fdd793f8d1847e6bb7d0e2d8b57b5e9b55a663f4603881710ebe56b045fe569f6e80b489d98dc60f2dcb2a80a3ca3e0937eaa450d207fa08de4a831b54ffd7877c374c19321fcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 55,
+      "info": {
+       "end_period": 69,
+       "evolution": 48,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 55
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 48,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 55,
+      "info": {
+       "end_period": 69,
+       "evolution": 48,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d61783632203130",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "4676dc8d1b6076f53cb0ab1bd4ed42e08f42ef26fdfc59def9e33f97a29c5d4f05a1eff844f286d26f37d8389ec29070b1923ba5adb9660268b5ea6bf52ca00b962bb4bebf69c2f65f4ac017a37b7d3b31ee9ef232de60990e5002d021956422becab6f8cdaa4732c9b6af4f9f8335d45f2dc717f63987544b5a672352d77fb2f3bafe6dae0884edb2ff93288761155bea9f3deeb6ea93b05d7d13750177dd728bc96d5776b173d43dddb66c6ad0ca12bef1e116a0b33eb5879b5e64929d6d790b8eb572d3dadfeaa3fdd1ae15b30a5507756b21929a7ee5586e91785e6b3a53bda722dddc124130688db2346404b2c0892e96d77213128c0c8578d5f9b38f3fd31abe49dfc7baaee1b1594926d7b79dfb806e8aa3f1a5c62658665a32d4d233b90e9e8a269866301f42c0177ae23fb1a8dc56b9808100c2e61bce7da3e939ea47e6bb7d0e2d8b57b5e9b55a663f4603881710ebe56b045fe569f6e80b489d98dc60f2dcb2a80a3ca3e0937eaa450d207fa08de4a831b54ffd7877c374c19321fcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 68
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d61783632203131",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "571d28b218dbc68f148975734766db799683c0642a03355ab37f2fde444c3a378295809d67020052021d74430a3739b2a027f0366c85943c6d222feac5324c01371089816a73d8bace6db20e37966944374942267a46b72d4c4b7631ec8704490d3b2ae71ea9130bfd81e6589b6f0bc965da9775d9d3488745311b66c0d902660cd81301f5e7964402a65af389b082443ee8c0bb45f5e1880be7afb03e45994d3979e920e7373e291a9b0d327aee445eeb7e47ccb1fcad1512cb16b635fd5de2457a925f657bf58634357a11dda3502ef01c3b5a9c6f6b0b6a0228ac321acb5e6198281d78f6d46bd37172aea356d09d179e4353ee5b5a6fd80d8719b9ad7eead31abe49dfc7baaee1b1594926d7b79dfb806e8aa3f1a5c62658665a32d4d233b90e9e8a269866301f42c0177ae23fb1a8dc56b9808100c2e61bce7da3e939ea47e6bb7d0e2d8b57b5e9b55a663f4603881710ebe56b045fe569f6e80b489d98dc60f2dcb2a80a3ca3e0937eaa450d207fa08de4a831b54ffd7877c374c19321fcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 68
+     },
+     "result": {
+      "evolution": 61,
+      "tag": "InKESRange"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "check_can_forge",
+      "slot": 8812800,
+      "slots_per_kes_period": 129600
+     },
+     "result": {
+      "tag": "CanForge"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "get_ocert"
+     },
+     "result": {
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 69
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 61,
+        "start_period": 7
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 69
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "get_ocert"
+     },
+     "error": "trying to read OpCert for poisoned key"
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206c6966656379636c655f6d61783632203132",
+      "op": "sign"
+     },
+     "error": "trying to sign with a poisoned key"
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 70
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 61,
+        "start_period": 7
+       },
+       "tag": "KESKeyAlreadyPoisoned",
+       "target_period": 70
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 7
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 61,
+        "start_period": 7
+       },
+       "tag": "KESKeyAlreadyPoisoned",
+       "target_period": 7
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "check_can_forge",
+      "slot": 9072000,
+      "slots_per_kes_period": 129600
+     },
+     "result": {
+      "tag": "CanForge"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "check_can_forge",
+      "slot": 777600,
+      "slots_per_kes_period": 129600
+     },
+     "result": {
+      "current_kes_period": 6,
+      "start_kes_period": 7,
+      "tag": "PraosCannotForgeKeyNotUsableYet"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "forge_praos_fields"
+     },
+     "error": "trying to read OpCert for poisoned key"
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "finalize"
+     },
+     "result": null
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 62,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "jump_past_end_max62",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206a756d705f706173745f656e645f6d617836322030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "489324efde4878f210b3723abc54026931a1e77af97359db076cd924e122c2c5ac8a47fef8c3d343cbc3b3ac0677be3a3373c1b78948c8437bcd1aebb8b5920e0c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 69
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 0,
+        "start_period": 7
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 69
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206a756d705f706173745f656e645f6d617836322031",
+      "op": "sign"
+     },
+     "error": "trying to sign with a poisoned key"
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 69
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 0,
+        "start_period": 7
+       },
+       "tag": "KESKeyAlreadyPoisoned",
+       "target_period": 69
+      },
+      "tag": "UpdateFailed"
+     }
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 62,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "jump_far_past_end_max62",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 1000
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 0,
+        "start_period": 7
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 1000
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 1000
+     },
+     "result": {
+      "end_period": 69,
+      "given_period": 1000,
+      "tag": "AfterKESEnd"
+     }
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 62,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "jump_to_last_max62",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 68
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206a756d705f746f5f6c6173745f6d617836322030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "c1a9e0761fffdd5034aba04cdd358c090d0a757f888fb4fcabb202fdac1ce539eb7dcc6edf4cdedf3ad321b83609dd4d5f34b75117dfbd356eedc94a995b700d371089816a73d8bace6db20e37966944374942267a46b72d4c4b7631ec8704490d3b2ae71ea9130bfd81e6589b6f0bc965da9775d9d3488745311b66c0d902660cd81301f5e7964402a65af389b082443ee8c0bb45f5e1880be7afb03e45994d3979e920e7373e291a9b0d327aee445eeb7e47ccb1fcad1512cb16b635fd5de2457a925f657bf58634357a11dda3502ef01c3b5a9c6f6b0b6a0228ac321acb5e6198281d78f6d46bd37172aea356d09d179e4353ee5b5a6fd80d8719b9ad7eead31abe49dfc7baaee1b1594926d7b79dfb806e8aa3f1a5c62658665a32d4d233b90e9e8a269866301f42c0177ae23fb1a8dc56b9808100c2e61bce7da3e939ea47e6bb7d0e2d8b57b5e9b55a663f4603881710ebe56b045fe569f6e80b489d98dc60f2dcb2a80a3ca3e0937eaa450d207fa08de4a831b54ffd7877c374c19321fcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 68,
+      "info": {
+       "end_period": 69,
+       "evolution": 61,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 69
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 61,
+        "start_period": 7
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 69
+      },
+      "tag": "UpdateFailed"
+     }
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 64,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "full_tree_max64",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 70,
+      "info": {
+       "end_period": 71,
+       "evolution": 63,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 70
+     },
+     "result": {
+      "info": {
+       "end_period": 71,
+       "evolution": 63,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 70,
+      "info": {
+       "end_period": 71,
+       "evolution": 63,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f722066756c6c5f747265655f6d617836342030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "b9ae6fa0dbdbda7cf84caa2d297c726f6bc12fff35a96bdc3509a18b9bb09d8b60c51710acd57fb05ce669741df2a5c9f1a8ba12c0584a547de4b236e64a260658f6411de9b50a082c2afd3f0baaed90a0e890252a892c42b19d008398123ed51fdd44550ae515329a2b2a2d30e0a10afd58ce257c893f2ee86b01f8053cd6a80cd81301f5e7964402a65af389b082443ee8c0bb45f5e1880be7afb03e45994d3979e920e7373e291a9b0d327aee445eeb7e47ccb1fcad1512cb16b635fd5de2457a925f657bf58634357a11dda3502ef01c3b5a9c6f6b0b6a0228ac321acb5e6198281d78f6d46bd37172aea356d09d179e4353ee5b5a6fd80d8719b9ad7eead31abe49dfc7baaee1b1594926d7b79dfb806e8aa3f1a5c62658665a32d4d233b90e9e8a269866301f42c0177ae23fb1a8dc56b9808100c2e61bce7da3e939ea47e6bb7d0e2d8b57b5e9b55a663f4603881710ebe56b045fe569f6e80b489d98dc60f2dcb2a80a3ca3e0937eaa450d207fa08de4a831b54ffd7877c374c19321fcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 70,
+      "info": {
+       "end_period": 71,
+       "evolution": 63,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 71
+     },
+     "result": {
+      "end_period": 71,
+      "given_period": 71,
+      "tag": "AfterKESEnd"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 70,
+      "info": {
+       "end_period": 71,
+       "evolution": 63,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 71
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 71,
+        "evolution": 63,
+        "start_period": 7
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 71
+      },
+      "tag": "UpdateFailed"
+     }
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 65,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "beyond_sum6_max65",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 70,
+      "info": {
+       "end_period": 72,
+       "evolution": 63,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 70
+     },
+     "result": {
+      "info": {
+       "end_period": 72,
+       "evolution": 63,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 70,
+      "info": {
+       "end_period": 72,
+       "evolution": 63,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206265796f6e645f73756d365f6d617836352030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "114ada862de476946d30294561ae07745a5fcb6ff914f337aad8b980350a762d1db321563922f3a8f504fb461bb152f5e1c80ac7e6f4f3db35f7563e032f050758f6411de9b50a082c2afd3f0baaed90a0e890252a892c42b19d008398123ed51fdd44550ae515329a2b2a2d30e0a10afd58ce257c893f2ee86b01f8053cd6a80cd81301f5e7964402a65af389b082443ee8c0bb45f5e1880be7afb03e45994d3979e920e7373e291a9b0d327aee445eeb7e47ccb1fcad1512cb16b635fd5de2457a925f657bf58634357a11dda3502ef01c3b5a9c6f6b0b6a0228ac321acb5e6198281d78f6d46bd37172aea356d09d179e4353ee5b5a6fd80d8719b9ad7eead31abe49dfc7baaee1b1594926d7b79dfb806e8aa3f1a5c62658665a32d4d233b90e9e8a269866301f42c0177ae23fb1a8dc56b9808100c2e61bce7da3e939ea47e6bb7d0e2d8b57b5e9b55a663f4603881710ebe56b045fe569f6e80b489d98dc60f2dcb2a80a3ca3e0937eaa450d207fa08de4a831b54ffd7877c374c19321fcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": null,
+     "call": {
+      "op": "evolve",
+      "period": 71
+     },
+     "error": "Could not update KES key"
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 65,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "beyond_sum6_one_jump_max65",
+   "steps": [
+    {
+     "after": null,
+     "call": {
+      "op": "evolve",
+      "period": 71
+     },
+     "error": "Could not update KES key"
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 2,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "small_max_evolutions_max2",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 9,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 8
+     },
+     "result": {
+      "info": {
+       "end_period": 9,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 9,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f7220736d616c6c5f6d61785f65766f6c7574696f6e735f6d6178322030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "ca304bd89b3a428891579aa10bcedeecb93b0ef2b546f7519c74712667fa5fed65098200e1a59f21da7409dbd42ee188b33971edccca51b8d4c4e1c6c8e125000c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 9,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 9
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 9,
+        "evolution": 1,
+        "start_period": 7
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 9
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 9,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f7220736d616c6c5f6d61785f65766f6c7574696f6e735f6d6178322031",
+      "op": "sign"
+     },
+     "error": "trying to sign with a poisoned key"
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 0,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "zero_max_evolutions_max0",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 7,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 7
+     },
+     "result": {
+      "end_period": 7,
+      "given_period": 7,
+      "tag": "AfterKESEnd"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 7,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72207a65726f5f6d61785f65766f6c7574696f6e735f6d6178302030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "5b21835b55c915bf7505f0832779825256e5a8779be77c67c959104d522dfd9924436b4736c2fe536c8e2d36cbab504778c6cb2098830f958e38ee0443611d050c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 7,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 6
+     },
+     "result": {
+      "info": {
+       "end_period": 7,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 7,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 7
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 7,
+        "evolution": 0,
+        "start_period": 7
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 7
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 7,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72207a65726f5f6d61785f65766f6c7574696f6e735f6d6178302031",
+      "op": "sign"
+     },
+     "error": "trying to sign with a poisoned key"
+    }
+   ]
+  },
+  {
+   "make": {
+    "evolution": 5,
+    "kind": "mkHotKeyAtEvolution",
+    "max_kes_evolutions": 62,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "at_evolution_5",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 12,
+      "info": {
+       "end_period": 69,
+       "evolution": 5,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f722061745f65766f6c7574696f6e5f352030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "0e391cd3e930d64ba12f31b465ec3f8a9e17b90c244b36689f27ab880a2cc943cb51506059ccc57d92f09587a181017107906762b281ca9310bea2a087d69809179c5931b89e092d154ed0a6399f05b0c2c22cb9d10d20f321ed74dbbf01b1cdad6445316c293b2910e08de69fd1f90b6cf0b3dc970ee9c11fa91c8ad76ad4192a58f61f93680cb7ce7477cf98bce3b202475ca46723c69d640ee29669cc5a763c5af4280e21c03199e1bd1c03d46643ddd7fd8d90920a8e4af37c3a4fc5d05d72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 12,
+      "info": {
+       "end_period": 69,
+       "evolution": 5,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 9
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 5,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 12,
+      "info": {
+       "end_period": 69,
+       "evolution": 5,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 12
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 5,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 12,
+      "info": {
+       "end_period": 69,
+       "evolution": 5,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f722061745f65766f6c7574696f6e5f352031",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "248c735b1f741daa02e424952894efc1711ca382708994e995f7c0cca7d049793bd34d9bcf2d8fd3c82ad9405a028c94c05c3e1e639025cfac822a2c3093f20c179c5931b89e092d154ed0a6399f05b0c2c22cb9d10d20f321ed74dbbf01b1cdad6445316c293b2910e08de69fd1f90b6cf0b3dc970ee9c11fa91c8ad76ad4192a58f61f93680cb7ce7477cf98bce3b202475ca46723c69d640ee29669cc5a763c5af4280e21c03199e1bd1c03d46643ddd7fd8d90920a8e4af37c3a4fc5d05d72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 13,
+      "info": {
+       "end_period": 69,
+       "evolution": 6,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 13
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 6,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 13,
+      "info": {
+       "end_period": 69,
+       "evolution": 6,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f722061745f65766f6c7574696f6e5f352032",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "ea2c4354d0a9145b4e26afb3cf700fc419360955549233e2be9be5a691b16b27c0c6228172d6444978f19308dbcb86d03a19d7de012ff517aacd11a5590d550e50b93ce8089965be7d3fa1e03c02a76eff5536bc05dbb3e38fece8fb153bcdb434ea50706d604fd6f5c2322e85f2c9542d03fea9457dcff3d31ca4fbf6ae56f72a58f61f93680cb7ce7477cf98bce3b202475ca46723c69d640ee29669cc5a763c5af4280e21c03199e1bd1c03d46643ddd7fd8d90920a8e4af37c3a4fc5d05d72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 13,
+      "info": {
+       "end_period": 69,
+       "evolution": 6,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 69
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 6,
+        "start_period": 7
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 69
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 13,
+      "info": {
+       "end_period": 69,
+       "evolution": 6,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 70
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 6,
+        "start_period": 7
+       },
+       "tag": "KESKeyAlreadyPoisoned",
+       "target_period": 70
+      },
+      "tag": "UpdateFailed"
+     }
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "mkEmptyHotKey",
+    "max_kes_evolutions": 62
+   },
+   "name": "empty_max62",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 0,
+      "info": {
+       "end_period": 0,
+       "evolution": 0,
+       "start_period": 0
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "get_ocert"
+     },
+     "error": "trying to read OpCert for poisoned key"
+    },
+    {
+     "after": {
+      "absolute_period": 0,
+      "info": {
+       "end_period": 0,
+       "evolution": 0,
+       "start_period": 0
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f7220656d7074795f6d617836322030",
+      "op": "sign"
+     },
+     "error": "trying to sign with a poisoned key"
+    },
+    {
+     "after": {
+      "absolute_period": 0,
+      "info": {
+       "end_period": 0,
+       "evolution": 0,
+       "start_period": 0
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "kes_status",
+      "period": 0
+     },
+     "result": {
+      "end_period": 0,
+      "given_period": 0,
+      "tag": "AfterKESEnd"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 0,
+      "info": {
+       "end_period": 0,
+       "evolution": 0,
+       "start_period": 0
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "check_can_forge",
+      "slot": 0,
+      "slots_per_kes_period": 129600
+     },
+     "result": {
+      "tag": "CanForge"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 0,
+      "info": {
+       "end_period": 0,
+       "evolution": 0,
+       "start_period": 0
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 0
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 0,
+        "evolution": 0,
+        "start_period": 0
+       },
+       "tag": "KESKeyAlreadyPoisoned",
+       "target_period": 0
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 0,
+      "info": {
+       "end_period": 0,
+       "evolution": 0,
+       "start_period": 0
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 10
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 0,
+        "evolution": 0,
+        "start_period": 0
+       },
+       "tag": "KESKeyAlreadyPoisoned",
+       "target_period": 10
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 0,
+      "info": {
+       "end_period": 0,
+       "evolution": 0,
+       "start_period": 0
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "forge_praos_fields"
+     },
+     "error": "trying to read OpCert for poisoned key"
+    },
+    {
+     "after": {
+      "absolute_period": 0,
+      "info": {
+       "end_period": 0,
+       "evolution": 0,
+       "start_period": 0
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "finalize"
+     },
+     "result": null
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 62,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "finalize_then_use",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "finalize"
+     },
+     "result": null
+    },
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f722066696e616c697a655f7468656e5f7573652030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "71cf2b04f9b8a48028a05dc9ecaa1c459ae4bf20920139da0b99af6c459cf660ab95eed8f9bbcd1d340142261ff7efd4d30732c95bf26186dd53a26d97ffe4050c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 8
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f722066696e616c697a655f7468656e5f7573652031",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "0113d93ebed85112c95dacb58531f47af0423cbdb59d91fff4d5a263d7cac508163b6bb6e70899cab4703b0558e89e50f1a6cfbb3ff29be9f21e522e8affe7070c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 8,
+      "info": {
+       "end_period": 69,
+       "evolution": 1,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "finalize"
+     },
+     "result": null
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 62,
+    "opcert": "throwaway2.opcert"
+   },
+   "name": "opcert2_start9_spkp100",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 9,
+      "info": {
+       "end_period": 71,
+       "evolution": 0,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "check_can_forge",
+      "slot": 899,
+      "slots_per_kes_period": 100
+     },
+     "result": {
+      "current_kes_period": 8,
+      "start_kes_period": 9,
+      "tag": "PraosCannotForgeKeyNotUsableYet"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 9,
+      "info": {
+       "end_period": 71,
+       "evolution": 0,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "check_can_forge",
+      "slot": 900,
+      "slots_per_kes_period": 100
+     },
+     "result": {
+      "tag": "CanForge"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 9,
+      "info": {
+       "end_period": 71,
+       "evolution": 0,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "check_can_forge",
+      "slot": 0,
+      "slots_per_kes_period": 100
+     },
+     "result": {
+      "current_kes_period": 0,
+      "start_kes_period": 9,
+      "tag": "PraosCannotForgeKeyNotUsableYet"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 9,
+      "info": {
+       "end_period": 71,
+       "evolution": 0,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 8
+     },
+     "result": {
+      "info": {
+       "end_period": 71,
+       "evolution": 0,
+       "start_period": 9
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 9,
+      "info": {
+       "end_period": 71,
+       "evolution": 0,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206f7063657274325f7374617274395f73706b703130302030",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "e734cbac4957b96d0a7ff5cf4ee102fce67eba5d3cbc3f13232788353323435659d55da96c57eef4deed226d0d10eed60604ecabd4c00fa48c8bf9461d4dad0a0c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 9,
+      "info": {
+       "end_period": 71,
+       "evolution": 0,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 9
+     },
+     "result": {
+      "info": {
+       "end_period": 71,
+       "evolution": 0,
+       "start_period": 9
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 10,
+      "info": {
+       "end_period": 71,
+       "evolution": 1,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 10
+     },
+     "result": {
+      "info": {
+       "end_period": 71,
+       "evolution": 1,
+       "start_period": 9
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 10,
+      "info": {
+       "end_period": 71,
+       "evolution": 1,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206f7063657274325f7374617274395f73706b703130302031",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "2e5753596cd9aee9664cd3a764f41b8f641319d691cc5b425b56f79df244fb318cbabad0cca1cc0dcda1dcebc0211d67c1db43e0c28968ad0cc595238b1922090c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 10,
+      "info": {
+       "end_period": 71,
+       "evolution": 1,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "get_ocert"
+     },
+     "result": {
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 70,
+      "info": {
+       "end_period": 71,
+       "evolution": 61,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 70
+     },
+     "result": {
+      "info": {
+       "end_period": 71,
+       "evolution": 61,
+       "start_period": 9
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 70,
+      "info": {
+       "end_period": 71,
+       "evolution": 61,
+       "start_period": 9
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 9,
+       "n": 1,
+       "sigma": "8b520ee06c5b8d35639ba26ee5419cbf99f63f0b4df982d5468b3de308ef25b401edd87e54c8dc7182995992c78cebe2158e68748ebe399a43bdb3c8ca568b0c",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "message": "7669626520686f746b657920766563746f72206f7063657274325f7374617274395f73706b703130302032",
+      "op": "sign"
+     },
+     "result": {
+      "signature": "6a552aa68bd7f73ce3c880c1cc4dcf8735ce161993be54e3de30b163d4353dd5e263d106686501f9fc9ac1c10a5bf7bb40e46b0766a598de615317e309349a0d371089816a73d8bace6db20e37966944374942267a46b72d4c4b7631ec8704490d3b2ae71ea9130bfd81e6589b6f0bc965da9775d9d3488745311b66c0d902660cd81301f5e7964402a65af389b082443ee8c0bb45f5e1880be7afb03e45994d3979e920e7373e291a9b0d327aee445eeb7e47ccb1fcad1512cb16b635fd5de2457a925f657bf58634357a11dda3502ef01c3b5a9c6f6b0b6a0228ac321acb5e6198281d78f6d46bd37172aea356d09d179e4353ee5b5a6fd80d8719b9ad7eead31abe49dfc7baaee1b1594926d7b79dfb806e8aa3f1a5c62658665a32d4d233b90e9e8a269866301f42c0177ae23fb1a8dc56b9808100c2e61bce7da3e939ea47e6bb7d0e2d8b57b5e9b55a663f4603881710ebe56b045fe569f6e80b489d98dc60f2dcb2a80a3ca3e0937eaa450d207fa08de4a831b54ffd7877c374c19321fcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 70,
+      "info": {
+       "end_period": 71,
+       "evolution": 61,
+       "start_period": 9
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 71
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 71,
+        "evolution": 61,
+        "start_period": 9
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 71
+      },
+      "tag": "UpdateFailed"
+     }
+    }
+   ]
+  },
+  {
+   "make": {
+    "kind": "instantiatePraosCredentials",
+    "max_kes_evolutions": 62,
+    "opcert": "throwaway.opcert"
+   },
+   "name": "forge_fields",
+   "steps": [
+    {
+     "after": {
+      "absolute_period": 7,
+      "info": {
+       "end_period": 69,
+       "evolution": 0,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "forge_praos_fields"
+     },
+     "result": {
+      "signature": "d363ef1fbc40d53c59d579f72d068d87a813fa6c18c06e15178d755e23dbc5ad4cd1862f0bd6548509dbd633e08d2cbead037b3aad104011db446787a9d0560a0c6e1d827588cb5d65bfb82988d64d1705bd35ff158f998b87d0e59999dc273ca92d9ff51c1cae2ab9135fb6f6b6a86e97411bcfc2c160590d4458a082b1d18050bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377",
+      "to_sign": "071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f7324ba5cf9bbe4337e59b328d10051c7d730c7cee338672f1e9caddf54a1d4bc1cc3f93a7bca48e59aef70a594864df0e0c614aab570e7d49ae233661801fc82e19685cfe50c0a6731b126123603f5534c95384f047c1f535fd7eba3a6d25fe0a1067efc2a4fa4ff9105188867d7b9e565358575f8f46e9b357978cd1eddccff693e7d44665576637b9c324debb16b32e03eba78f021444bc0a9f2f89e122519999fbd9dae077efbe13f8f000bf7250cd8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab500000000000000000000000000000007b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 10,
+      "info": {
+       "end_period": 69,
+       "evolution": 3,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "evolve",
+      "period": 10
+     },
+     "result": {
+      "info": {
+       "end_period": 69,
+       "evolution": 3,
+       "start_period": 7
+      },
+      "tag": "Updated"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 10,
+      "info": {
+       "end_period": 69,
+       "evolution": 3,
+       "start_period": 7
+      },
+      "is_poisoned": false,
+      "ocert": {
+       "kes_period": 7,
+       "n": 0,
+       "sigma": "b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a",
+       "vk_hot": "d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5"
+      }
+     },
+     "call": {
+      "op": "forge_praos_fields"
+     },
+     "result": {
+      "signature": "f3195b67634c43f97798ce22414ffd71de130458f1d0a25f9f6c47e1d7a23c6a353b02b7880a2e1bf1af2b55fe7d34f495f0ca47235067f03b53d6aa3d08b90bd1c087fad0d5b5b6159207473d47ce536f49a14b238c9f1274352b587bca57816b1c6ddf15bbc59837b1ca3cbe704d78fa816e28bcb38a627d8fb162508269ef50bff29b062fc9f5ed50e463372a82990bdd14da6487b16099098b8954cae7a3f6d0d47441879bd3d00a19ec72dc747de7aadfe3c251176aad0ddf0ea2c2822a72e2be141852ad29061f636e7561092b71a601956cc312324a503d75fba9c048f4e6a88c811350a6495b6c9943b2db031658410055a911fc93dfd10f1119553617de7942f63e1fc904bcb412b52625679e9de08ab2f79f6c5a104d8c26ffd4e475f5098bf46c92c45f5362b231c6c5421ee67a98ea2f70bf1e08440a81fef2e473cd2cf9e7cb2a19d26460af5a8280604244ae92d84e6449acec1e891e396a3c6727a6b4fa0c359b4e0a2c675c16bac06f0d86b3b86e8d13cf9bba63ba7fbbabfcb380b30a452c39aa413e6b7c1026c50320ae58d9d1a164d2f3e5be53cfe32db5c0344d6d134206fa5f475208e68811c47e99e8c4a570fb570f0e2fae957377",
+      "to_sign": "071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f7324ba5cf9bbe4337e59b328d10051c7d730c7cee338672f1e9caddf54a1d4bc1cc3f93a7bca48e59aef70a594864df0e0c614aab570e7d49ae233661801fc82e19685cfe50c0a6731b126123603f5534c95384f047c1f535fd7eba3a6d25fe0a1067efc2a4fa4ff9105188867d7b9e565358575f8f46e9b357978cd1eddccff693e7d44665576637b9c324debb16b32e03eba78f021444bc0a9f2f89e122519999fbd9dae077efbe13f8f000bf7250cd8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab500000000000000000000000000000007b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 10,
+      "info": {
+       "end_period": 69,
+       "evolution": 3,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "evolve",
+      "period": 69
+     },
+     "result": {
+      "error": {
+       "info": {
+        "end_period": 69,
+        "evolution": 3,
+        "start_period": 7
+       },
+       "tag": "KESCouldNotEvolve",
+       "target_period": 69
+      },
+      "tag": "UpdateFailed"
+     }
+    },
+    {
+     "after": {
+      "absolute_period": 10,
+      "info": {
+       "end_period": 69,
+       "evolution": 3,
+       "start_period": 7
+      },
+      "is_poisoned": true,
+      "ocert": null
+     },
+     "call": {
+      "op": "forge_praos_fields"
+     },
+     "error": "trying to read OpCert for poisoned key"
+    }
+   ]
+  }
+ ],
+ "vrf": {
+  "input_nonce_number": 7,
+  "input_slot": 9072000,
+  "output": "1cc3f93a7bca48e59aef70a594864df0e0c614aab570e7d49ae233661801fc82e19685cfe50c0a6731b126123603f5534c95384f047c1f535fd7eba3a6d25fe0",
+  "proof": "a1067efc2a4fa4ff9105188867d7b9e565358575f8f46e9b357978cd1eddccff693e7d44665576637b9c324debb16b32e03eba78f021444bc0a9f2f89e122519999fbd9dae077efbe13f8f000bf7250c",
+  "seed": "766962652d6e6f646520686f746b65792d766563746f72732076726620303031",
+  "sign_key": "766962652d6e6f646520686f746b65792d766563746f727320767266203030317324ba5cf9bbe4337e59b328d10051c7d730c7cee338672f1e9caddf54a1d4bc",
+  "ver_key": "7324ba5cf9bbe4337e59b328d10051c7d730c7cee338672f1e9caddf54a1d4bc"
+ }
+}

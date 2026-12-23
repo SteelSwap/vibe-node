@@ -1,0 +1,6 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":1350,"secParam":3}
+{"cmd":"TruncateSnapshots","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"OpenAndCloseForker","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"blocks":[],"cmd":"ValidateAndCommit","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}
+{"cmd":"TruncateSnapshots","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"GetState","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":{"imm":"origin","vol":"origin"}}

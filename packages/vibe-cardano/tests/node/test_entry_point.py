@@ -82,7 +82,11 @@ def test_tampered_genesis_exits_1(
     sg = tmp_path / "shelley-genesis.json"
     sg.write_bytes(sg.read_bytes() + b" ")
     assert entry.main(["run", "--config", str(tmp_path / "configuration.yaml")]) == 1
-    assert "Wrong genesis file" in capsys.readouterr().err
+    # The devnet configuration is a cardano-config envelope: the mismatch is
+    # cardano-config's (golden: tests/conformance/vectors/node/genesis/errors.json).
+    err = capsys.readouterr().err
+    assert "Error in $.ShelleyGenesisFile: GenesisHashMismatch" in err
+    assert "Mismatch (RelEQ) {supplied: " in err
     assert started == []
 
 

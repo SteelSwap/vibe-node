@@ -186,29 +186,49 @@ def _peers_from_env() -> list[PeerAddress]:
     return peers
 
 
-def runtime_config(nc: NodeConfiguration, files: Any) -> NodeConfig:
-    """Build the runtime :class:`NodeConfig` from the resolved configuration and
-    the checked protocol files (a ``CardanoGenesisFiles``).
+def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> NodeConfig:
+    """Build the runtime :class:`NodeConfig` from the resolved configuration, the
+    checked protocol files (a ``CardanoGenesisFiles``) and the
+    ``CardanoProtocolParams`` built from them.
 
     The network magic and the system start are the Byron genesis's, as the
     hard-fork combinator's ``getNetworkMagic``/``getSystemStart`` give them
     (:func:`vibe.cardano.node.protocol.byron.network_magic_and_system_start`);
-    the Praos parameters are the Shelley genesis's.
+    the Praos parameters are the typed Shelley genesis's
+    (``vibe.cardano.ledger.eras.shelley.genesis.ShelleyGenesis``).
     """
-    from vibe.cardano.node.protocol.byron import network_magic_and_system_start
-    from vibe.cardano.node.protocol.shelley import GenesisDecodeError
+    from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
+        protocol_params_from_files,
+    )
 
-    network_magic, system_start = network_magic_and_system_start(files.byron)
+    if params is None:
+        params = protocol_params_from_files(nc.protocol_config, files)
+    network_magic, system_start = files.byron.protocol_magic, files.byron.system_start
     sg = files.shelley
-    path = nc.protocol_config.shelley.genesis_file
-    try:
-        slot_length = float(sg["slotLength"])
-        epoch_length = int(sg["epochLength"])
-        security_param = int(sg["securityParam"])
-        active_slot_coeff = float(sg["activeSlotsCoeff"])
-        slots_per_kes_period = int(sg["slotsPerKESPeriod"])
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
-        raise GenesisDecodeError(path, f"missing or malformed field: {exc}") from exc
+    # Era parameters Haskell divides by lazily: cardano-node 11.2.4 opens its
+    # database and then dies with GHC's ArithException text when the
+    # hard-fork combinator's time and slot arithmetic first forces them
+    # (measured, errors.json cases ``byron_slot_duration_zero``,
+    # ``shelley_slot_len_ns``, ``shelley_epoch_length_zero``; gap "Genesis
+    # files: zero era parameters are refused at start-up, not lazily",
+    # docs/specs/gap-analysis.md). When several are zero, 11.2.4 dies on the
+    # epoch length first (measured: ``zero_byron_sd_and_epoch_len`` and
+    # ``zero_epoch_len_and_slot_ns`` print ``divide by zero``), so that check
+    # comes first; the two slot lengths give the same text in either order.
+    if sg.sg_epoch_length == 0:
+        # Shelley ``epochLength`` 0: ``Word64`` division (``DivideByZero``).
+        raise ZeroDivisionError("divide by zero")
+    if files.byron.slot_duration_ms == 0:
+        # Byron ``ppSlotDuration`` 0 ms: a zero slot length (``Ratio``).
+        raise ZeroDivisionError("Ratio has zero denominator")
+    if sg.sg_slot_length.micro == 0:
+        # A slotLength below a microsecond floors to 0 (``Micro``).
+        raise ZeroDivisionError("Ratio has zero denominator")
+    slot_length = float(sg.sg_slot_length.seconds)
+    epoch_length = sg.sg_epoch_length
+    security_param = sg.sg_security_param
+    active_slot_coeff = float(sg.sg_active_slots_coeff.unbound_rational())
+    slots_per_kes_period = sg.sg_slots_per_kes_period
 
     pool_keys: PoolKeys | None = None
     credentials = files.shelley_leader_credentials
@@ -249,9 +269,10 @@ def runtime_config(nc: NodeConfiguration, files: Any) -> NodeConfig:
         peers=_peers_from_env(),
         db_path=Path(nc.database_file.path),
         shelley_genesis_hash=files.shelley_hash,
-        protocol_params=sg.get("protocolParams"),
+        protocol_params=files.shelley_json.get("protocolParams"),
         slots_per_kes_period=slots_per_kes_period,
-        initial_pool_stakes=initial_pool_stakes(sg),
+        initial_pool_stakes=initial_pool_stakes(files.shelley_json),
+        cardano_protocol_params=params,
     )
 
 
@@ -272,10 +293,17 @@ def version_text() -> str:
 
 
 def _describe(exc: BaseException) -> str:
-    kind, detail = getattr(exc, "kind", None), getattr(exc, "detail", None)
-    if kind is not None and detail is not None:
-        return f"{kind}: {detail}"
-    return str(exc)
+    """The startup failure as cardano-node 11.2.4 prints it.
+
+    A ``CardanoProtocolInstantiationError`` is two lines, its ``Show`` and then
+    ``prettyError`` after the program name (``<prog>: ``, GHC's top-level
+    handler; vibe's program name is ``vibe-node``); anything else is its
+    message after the program name.
+    """
+    show = getattr(exc, "haskell_show", None)
+    if show is not None:
+        return f"{show()}\nvibe-node: {exc}"
+    return f"vibe-node: {exc}"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -292,6 +320,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     install_sig_term_handler()
 
+    from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
+        protocol_params_from_files,
+    )
     from vibe.cardano.node.cardano_config import build_node_configuration
     from vibe.cardano.node.logging_config import configure_logging
     from vibe.cardano.node.parsers import (
@@ -325,7 +356,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             check_vrf_file_permissions(nc.protocol_files.shelley_vrf_file)
         check_supported(nc)
         files = read_genesis_files(nc.protocol_config, nc.protocol_files)
-        config = runtime_config(nc, files)
+        params = protocol_params_from_files(nc.protocol_config, files)
+        config = runtime_config(nc, files, params)
     except CliHelpRequested:
         print(USAGE)
         return 0
