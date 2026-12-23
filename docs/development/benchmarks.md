@@ -1,8 +1,8 @@
 # Benchmark Suite & Bottleneck Analysis
 
 Performance benchmarks for vibe-node's critical code paths, measured with
-[pytest-benchmark](https://pytest-benchmark.readthedocs.io/) on Apple M-series
-silicon (Python 3.14, cbor2pure).
+[pytest-benchmark](https://pytest-benchmark.readthedocs.io/) (Python 3.14, cbor2pure);
+absolute timings depend on the machine.
 
 ## Running Benchmarks
 

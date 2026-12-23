@@ -619,10 +619,10 @@ never become observable: M7.6.3 gives these maps and the UTxO tables, at the sam
 version, a pinned read view per forker, and that is what removes the error. Until then
 nothing outside the ledger thread holds a store version.
 
-**Numbers at mainnet scale, macOS** (`tests/benchmark/test_bench_state_store.py`, run
+**Numbers at mainnet scale, local (non-container) run** (`tests/benchmark/test_bench_state_store.py`, run
 directly: 1.3 M accounts, 1.2 M instant-stake entries, 3,000 pools with 1.235 M
 delegators, 1,000 DReps with 754 k delegators; each phase in a fresh process; footprint
-growth = macOS `phys_footprint`, which does not split anonymous memory from file
+growth = `phys_footprint`, which does not split anonymous memory from file
 pages; the Linux figures below are the ones that count for criterion 6):
 
 | Measure | In memory (`dict`/`frozenset`) | SQLite store |
@@ -780,14 +780,14 @@ The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak grow
 1,505 MiB; epoch scan 2.33 s and 5.30 s. The 5.2 M in-memory run was not attempted
 (it would not fit the 6 GB limit).
 
-**What changes from the macOS table.**
+**What changes from the local-run table.**
 
 * *Idle and steady state hold:* 16 MiB of anonymous memory over the bare interpreter,
   flat from 1.3 M to 5.2 M accounts; the k versions of diffs are 105 MiB at every scale.
   Flushing adds nothing measurable to anonymous memory. The "around the last flush"
   anon figures are mostly the benchmark's own list of every account key (149 / 299 /
   597 MiB, held to draw random accounts), not the store.
-* *The load (fixed in this module, table above):* the 26 MiB macOS load figure was
+* *The load (fixed in this module, table above):* the 26 MiB local-run load figure was
   growth *beyond* the `state` file, which the decoder used to hold whole (the process
   peaked at 258 / 478 / 918 MiB anon), and the one-transaction load grew the WAL to the
   whole database, so the store's pages peaked in the page cache at about twice the
@@ -799,12 +799,12 @@ The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak grow
   pages are now dropped behind the decoder.
 * *The epoch scan's peak is the result, not the store:* 434 MiB anon at 1.3 M is the
   `ActiveStake` (about 340 bytes per active credential), linear in accounts (1.6 GB at
-  5.2 M). After it is freed, about 250 MiB stays with the allocator (macOS: 323 MiB).
+  5.2 M). After it is freed, about 250 MiB stays with the allocator (local run: 323 MiB).
   The `NewEpochState` keeps three such snapshots (mark, set, go); decision 1 moves them
   into store tables built by SQL aggregation (M7.4.4c), leaving only `PoolDistr` and
   per-pool aggregates in RAM.
 * *Flush cost grows with the table:* 115 → 160 → 257 ms per 100-block flush from 1.3 M
-  to 5.2 M accounts (an earlier run: 108 / 160 / 215 ms; macOS 1.3 M: 165 ms), about
+  to 5.2 M accounts (an earlier run: 108 / 160 / 215 ms; local run 1.3 M: 165 ms), about
   1.1 to 2.6 ms per block amortised. The timed flushes write the account and
   instant-stake maps only; `flush_ledger_state` also hands every pool's delegator set
   to `flush`, which costs about 5 ms per flush when none changed.
