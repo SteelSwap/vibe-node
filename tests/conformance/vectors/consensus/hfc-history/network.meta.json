@@ -1,0 +1,83 @@
+{
+  "cases": 6,
+  "coverage": {
+    "cases": 6,
+    "epoch_past_horizon": 18,
+    "epoch_queries": 89,
+    "invariant_fails": 2,
+    "known_transitions": {
+      "0": 1,
+      "1": 1,
+      "6": 4
+    },
+    "ledger_tip_origin": 1,
+    "n_eras": {
+      "7": 6
+    },
+    "slot_answered_by_later_era": 105,
+    "slot_past_horizon": 24,
+    "slot_queries": 157,
+    "time_past_horizon": 24,
+    "time_queries": 138
+  },
+  "exporter": {
+    "command": [
+      "network"
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/Dockerfile (--target hfc-history)",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/hfc-history:11.2.4",
+    "image_id": "sha256:e1e9019370ac509e21bdd3f61816b0e0a1055b7ac5be595489397a313ef69587",
+    "packages": {
+      "QuickCheck": "2.18.0.0",
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "cardano-slotting": "0.2.2.0",
+      "ouroboros-consensus": "5.5.0.0",
+      "serialise": "0.2.6.1",
+      "sop-extras": "0.4.2.0",
+      "splitmix": "0.1.3.2",
+      "time": "1.12.2"
+    }
+  },
+  "fields": {
+    "epochs": "[[epoch, epochToSlot -> [era, [first_slot, epoch_size]], epochToSlot' -> [era, first_slot], epochToSize -> [era, epoch_size], epochInfoFirst, epochInfoSize]]",
+    "invariant": "invariant",
+    "ledger_tip": "null (Origin) or slot",
+    "n_eras": "int",
+    "name": "str",
+    "shape": "[bytes]",
+    "slots": "[[slot, slotToEpoch -> [era, [epoch, slot_in_epoch, slots_left]], slotToEpoch' -> [era, [epoch, slot_in_epoch]], slotToWallclock -> [era, [time_ps, slot_length_ps]], slotToSlotLength -> [era, slot_length_ps], slotToGenesisWindow -> [era, window], epochInfoEpoch, epochInfoSlotToRelativeTime (ps), epochInfoSlotLength (ps)]]",
+    "summary": "bytes",
+    "times": "[[time_ps, wallclockToSlot -> [era, [slot, time_in_slot_ps, time_left_ps]]]]",
+    "transitions": "[epoch]"
+  },
+  "generation": {
+    "rule": "fixed inputs, in the exporter's order"
+  },
+  "haskell": {
+    "function": "summarize (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/Summary.hs:400-458), runQueryEraIndexed (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/Qry.hs:496-532), evalExprInEra (Qry.hs:263-445), the queries of Qry.hs:606-667 and slotToGenesisWindow (Qry.hs:813), summaryToEpochInfo (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/EpochInfo.hs:22)",
+    "generator": "hfc-history networkCases (infra/ledger-oracle/hfc-history/app/Main.hs): Byron (k = 2160: epoch 21600 slots of 20 s, safe zone and genesis window 4320) and Shelley-based (epoch 432000 slots of 1 s, 129600) era parameters with mainnet transitions [208,236,251,290,365,507] at tip 175000000, preprod transitions [4,5,6,7,12,163] at tips 115000000, 80000 (no transition known) and 85000 (Shelley only); a devnet shape (Byron epoch 100 of 20 s, Shelley-based epoch 500 of 100 ms) with every era at epoch 0, at tip 1234 and at Origin; slots and epochs around every bound and the horizon, times at -0.5 s, -1 ps, 0, +1 ps, +0.5 s and +19.5 s of them",
+    "library_modules": {
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/EpochInfo.hs": "b9837a8541403a7b0de9afab55a9461f850ac67602653f1a010573e99cb030e6",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/EraParams.hs": "6c4037d90f1c34cdfd1f2db4533010553842b7d2782a3db332f52c50410916f6",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/Qry.hs": "3e0ffe6b3ea1f3fa6fff47f6c8f355496fc002c6bd2a39792a7510f1f43575b7",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/History/Summary.hs": "be5f9f578d5889de5c0bdf1c0a40f8737e0772ff802b273d286790581be16af4"
+    },
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "package": "ouroboros-consensus-5.5.0.0",
+    "target": "cardano-node 11.2.4",
+    "test_module": "ouroboros-consensus/test/consensus-test/Test/Consensus/HardFork/Infra.hs",
+    "test_module_sha256": "51924c36a4a5a2ef5681768b5b33d917f7eae48e33a221703522140ab37b3785"
+  },
+  "json_form": {
+    "answer": "null when Haskell raised PastHorizonException, else [era index, value] for runQueryEraIndexed (era 0 = the first era of the summary) or the plain value for the EpochInfo functions",
+    "bytes": "lowercase hex of the Serialise encoding",
+    "invariant": "null when invariantSummary succeeded, else Haskell's message",
+    "time": "RelativeTime / NominalDiffTime / SlotLength as an integer of picoseconds"
+  },
+  "regenerate": "python -m vibe.tools.oracle.hfc_history",
+  "replay": "tests/conformance/consensus/test_hfc_history_replay.py replays every case against vibe.cardano.consensus.hardfork.history",
+  "sha256": "a413b530bbf75d5c6d6ef984991bd7c150ed1d77ae312b4e050a684818fdadee"
+}

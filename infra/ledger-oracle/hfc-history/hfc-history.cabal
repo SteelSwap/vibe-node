@@ -1,0 +1,43 @@
+cabal-version: 3.0
+name: hfc-history
+version: 0.1.0.0
+synopsis: Exports Haskell's hard-fork history (Summary, Qry, EpochInfo) answers as JSONL vectors (cardano-node 11.2.4)
+description:
+  Runs ouroboros-consensus 5.5.0.0's own hard-fork history generators
+  (Test.Consensus.HardFork.Infra, compiled from the released package) with
+  fixed seeds and writes, for each generated Summary or Shape, Haskell's
+  Serialise bytes and the answers of runQuery, summarize, invariantSummary
+  and summaryToEpochInfo, one JSON case per line. A test oracle for
+  vibe-node, not node code. See ../README.md, "HFC history vectors".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable hfc-history
+  -- consensus-test/ is filled by the Dockerfile from the ouroboros-consensus
+  -- 5.5.0.0 tarball (the one the library is built from); it is not in the
+  -- repository.
+  hs-source-dirs: app, consensus-test
+  main-is: Main.hs
+  other-modules: Test.Consensus.HardFork.Infra
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (hfc-history.project
+  -- imports it), not here.
+  build-depends:
+    aeson,
+    base,
+    base16-bytestring,
+    bytestring,
+    cardano-slotting,
+    cborg,
+    mtl,
+    ouroboros-consensus,
+    QuickCheck,
+    serialise,
+    sop-core,
+    sop-extras,
+    splitmix,
+    strict-sop-core,
+    time,
