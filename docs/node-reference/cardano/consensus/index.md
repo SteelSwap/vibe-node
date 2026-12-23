@@ -67,13 +67,13 @@ The hard fork combinator (HFC), the era index, the extended ledger state and the
 |--------|--------------------|-------------------------|----------------|
 | `consensus/hardfork/cardano/eras.py` | `Ouroboros.Consensus.Cardano.Block` (`CardanoEras`), disk tags in `Cardano/Node.hs` | `CardanoEra` 0 (Byron) … 6 (Conway); block tags 0 = Byron EBB, 1 = Byron, 2 … 7 = Shelley … Conway; Dijkstra (index 7, tag 8) raises `UnsupportedEra` | 3.2 (implemented, see below) |
 | `consensus/hardfork/history/` | `Ouroboros.Consensus.HardFork.History` (`EraParams`, `Summary`, `Qry`, `EpochInfo`) | `EraParams`, `SafeZone`, `Bound` (with the Peras round), `EraSummary`, `Summary`, `Qry`, `PastHorizonException`, `Interpreter`, `EpochInfo`; `fixed_epoch_info` is real | 3.4 (implemented, see below) |
-| `consensus/hardfork/combinator/state.py` | `HardFork.Combinator.State(.Types)` | `HardForkState` telescope (`Past` bounds + `Current` state; era = number of past eras), `TransitionInfo`, `HardForkLedgerConfig` | 3.12 |
-| `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13 |
+| `consensus/hardfork/combinator/state.py` | `HardFork.Combinator.State(.Types)` | `HardForkState` telescope (`Past` bounds + `Current` state; era = number of past eras), `TransitionInfo`, `HardForkLedgerConfig` | 3.12 (implemented, see below); era translations 3.15 |
+| `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13; `hard_fork_summary` 3.12 |
 | `consensus/hardfork/combinator/protocol.py` | `HardFork.Combinator.Protocol` | `HardForkValidationErr`, `HardForkLedgerView`, `HardForkConsensusConfig`, tick / update / reupdate | 3.13 |
 | `consensus/hardfork/combinator/mempool.py` | `HardFork.Combinator.Mempool` | `HardForkApplyTxErr` (`FromEra` / `WrongEra`) | 3.13 |
 | `consensus/ledger/extended.py` | `Ouroboros.Consensus.Ledger.Extended` | `ExtLedgerState` (ledger, header and Peras state), the four `ExtValidationError` constructors, `PerasState` placeholder, `TopLevelConfig`; codec encodes a list of 3 and decodes 2 or 3 | 3.13, 3.14 |
 | `consensus/hardfork/cardano/protocol_params.py` | `Cardano.Node` (`CardanoProtocolParams`), cardano-node `Protocol/Cardano.hs` | hard fork triggers, `cardanoProtocolVersion` 11.6 (12.0 with experimental hard forks) | 3.7 |
-| `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16 |
+| `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16; `cardano_ledger_config` 3.12 |
 | `consensus/blockchain_time.py` | `Ouroboros.Consensus.BlockchainTime` | `SystemStart`, `RelativeTime`, `SlotLength`, `SystemTime`, `BlockchainTime`, `CurrentSlot` | 3.17 |
 | `consensus/in_future_check.py` | `ChainSync.Client.InFutureCheck` | `ClockSkew` (default 2 s), `FarFutureHeaderException` | 3.17 |
 
@@ -167,6 +167,75 @@ Nothing on the node's path calls the history yet: module 3.17 routes the clock a
       show_source: false
       members_order: source
 
+### The hard fork telescope (M7.3.12)
+
+The ledger state and the protocol state of the whole chain are each one
+`HardForkState`: a telescope with one `Past` entry (start and end `Bound`) per
+era already left, and the `Current` era's start and state. Its length is the
+era: 7 entries is Conway. This ports `HardFork.Combinator.State` from
+ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4):
+
+* `encode_telescope` / `decode_telescope` (`encodeTelescope` /
+  `decodeTelescope`, Serialisation/Common.hs:375-411), with `Past` and
+  `Current` as `[start, end]` and `[start, state]` (State/Instances.hs:126-154).
+  Bounds are written with 4 fields and read with 3 or 4; an empty telescope,
+  a ninth entry or a wrong entry size fails as in Haskell, and a Dijkstra
+  telescope (8 entries) raises `UnsupportedEra`.
+* `most_recent_transition_info`, `reconstruct_summary` and
+  `reconstruct_summary_ledger` (`hardForkSummary`), `epoch_info_ledger`:
+  the era history a ledger state implies (State.hs:119-168,
+  State/Infra.hs:194-300).
+* `extend_to_slot`: cross every boundary the current era knows of, at or
+  before the slot (State.hs:187-337). The era translations are plan module
+  3.15's; until then a crossing raises `EraTranslationNotAvailable`. A
+  Mithril-started Conway node never crosses one.
+* `match_era`: the `WrongEra` check, giving the N2C `MismatchEraInfo`.
+
+`serialise_disk` holds the Cardano disk codecs of the two telescopes
+(SerialiseDisk.hs:111-160): `ShelleyLedgerState` for Shelley..Conway,
+`PraosState` for the Babbage and Conway protocol state. A current Byron
+ledger state, and a current Byron (PBFT) or Shelley..Alonzo (TPraos) protocol
+state, are kept as one undecoded term (DEFER-LOW).
+
+::: vibe.cardano.consensus.hardfork.combinator.state
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.hardfork.combinator.serialise_disk
+    options:
+      show_source: false
+      members_order: source
+
+### Shelley and Byron in the hard fork combinator (M7.3.12)
+
+`vibe.cardano.consensus.shelley.ledger` is
+`Ouroboros.Consensus.Shelley.Ledger.Ledger` and `ShelleyHFC`:
+`ShelleyLedgerState` (tip, the ledger's `NewEpochState`, the blocks counted
+after the voting deadline, and the UTxO table handle) with its disk codec
+`[2, [tip, NewEpochState, afterVoting]]`; `shelley_era_params` (epoch length
+and slot length from the genesis, safe zone ⌈3k/f⌉, Peras only in Dijkstra);
+and `shelley_transition`: a protocol-version hard fork is known once next
+epoch's adopted parameters carry the next era's major version and `k` blocks
+followed the voting deadline. Conway's adopted parameters are read from the
+ledger's `ConwayGovState`; the pre-Conway `ShelleyGovState` has no typed
+decoder yet, so a Shelley..Babbage ledger with a version trigger raises
+`GovStateNotDecoded` (docs/specs/gaps/consensus.md).
+`vibe.cardano.consensus.byron.ledger` has `byron_era_params` (10k-slot
+epochs, safe zone 2k) and the trigger out of Byron. `cardano_ledger_config`
+in `hardfork.cardano.node` builds the eight-era `HardForkLedgerConfig` as
+`protocolInfoCardano` does.
+
+::: vibe.cardano.consensus.shelley.ledger
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.byron.ledger
+    options:
+      show_source: false
+      members_order: source
+
 ## Modules
 
 ### Nonce Evolution
@@ -183,15 +252,6 @@ Epoch nonces are the source of per-slot leader-election randomness. Each epoch's
 Wall-clock to slot conversion, epoch boundary detection, and slot timing for the forge loop.
 
 ::: vibe.cardano.consensus.slot_arithmetic
-    options:
-      show_source: false
-      members_order: source
-
-### Hard Fork Combinator
-
-The ledger-state translation stubs (`translate_ledger_state`, `translate_through_eras`), which module 3.12 replaces. Nothing on the node's path imports it. Its `Era` enum and protocol-version transition detection were deleted in M7.3.2, and its invented era history (`HardForkConfig`, `slot_to_epoch_hfc`, `PastHorizonError`, `HFCState`) in M7.3.4.
-
-::: vibe.cardano.consensus.hfc
     options:
       show_source: false
       members_order: source
