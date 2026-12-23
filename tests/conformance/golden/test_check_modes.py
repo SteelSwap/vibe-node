@@ -292,3 +292,32 @@ def test_translation_goldens_recompute_the_txinfo() -> None:
         assert check_mode(f"ledger/{era.lower()}/impl/golden/translations.cbor") == "round-trip"
     gaps = golden.CHECK_GAPS
     assert {**DECODE_GAPS, "ledger/translations": gaps["ledger/translations"]} == dict(gaps)
+
+
+def test_crypto_vectors_and_leios_goldens_are_read() -> None:
+    """No unread file hides in the cardano-base vectors or the ledger-binary goldens.
+
+    The VRF vectors are named by ``Test.Crypto.VRF``, the BLS12-381 ones by
+    ``Test.Crypto.EllipticCurve``; the ledger-binary ``GoldenSpec`` writes
+    ``golden/Leios{Cert,Seat,Committee}PV<v>.cbor`` for v from 12 to
+    ``MaxVersion``. Only consensus' own goldens are not re-derived: their file
+    names come from the Haskell example values.
+    """
+    vrf = _require(BASE / "cardano-crypto-praos/testlib/Test/Crypto/VRF.hs").read_text()
+    bls = _require(BASE / "cardano-crypto-class/testlib/Test/Crypto/EllipticCurve.hs").read_text()
+    for cid in (c for c in MANIFEST if c.startswith(("vrf/", "bls/"))):
+        name = cid.split("/", 1)[1]
+        text = vrf if cid.startswith("vrf/") else bls
+        needle = f'"{name}"' if cid.startswith("vrf/") else f'test_vectors/{name}"'
+        assert needle in text, cid
+    spec = _require(
+        LEDGER / "libs/cardano-ledger-binary/test/Test/Cardano/Ledger/Binary/GoldenSpec.hs"
+    ).read_text()
+    version = _require(
+        LEDGER / "libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Version.hs"
+    ).read_text()
+    max_version = int(re.search(r"^type MaxVersion = (\d+)$", version, re.M)[1])
+    kinds = re.findall(r'"golden/(Leios\w+)PV" <> show', spec)
+    assert len(kinds) == 3 and "forM_ [natVersion @12 .. maxBound]" in spec
+    expected = {f"ledger-binary/{k}PV{v}.cbor" for k in kinds for v in range(12, max_version + 1)}
+    assert {c for c in MANIFEST if c.startswith("ledger-binary/")} == expected
