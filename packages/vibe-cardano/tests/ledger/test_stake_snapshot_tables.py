@@ -491,6 +491,26 @@ def _delegate(w: _World, pool: bytes) -> None:
         chain.append(_with_parts(chain[-1], acc.with_delta({cred: st_}), ist, ps, vs))
 
 
+def test_a_schema_3_store_is_refused_not_reinterpreted(tmp_path: Path) -> None:
+    """Follow-up 6 review: a schema-3 file's pulser ``accounts`` pool column holds ids.
+
+    Schema 4 reads that column as the 28-byte key hash, so an id would become a 1- or
+    2-byte "pool". Opening a schema-3 file must fail instead of reading it.
+    """
+    import sqlite3
+
+    from vibe.cardano.ledger.state_store.store import FILE_NAME, SCHEMA_VERSION
+
+    assert SCHEMA_VERSION == 4
+    StateStore.open(tmp_path).close()
+    db = sqlite3.connect(tmp_path / FILE_NAME)
+    db.execute("UPDATE meta SET value = 3 WHERE key = 'schema'")
+    db.commit()
+    db.close()
+    with pytest.raises(RuntimeError, match="schema 3, expected 4"):
+        StateStore.open(tmp_path)
+
+
 @_needs_devnet
 def test_pool_ids_survive_a_rolled_back_build_and_a_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -552,6 +572,89 @@ def _devnet_raw(which: str) -> bytes:
         return _devnet_state()
     meta = json.loads((DEVNET / "apply_tx.meta.json").read_text())
     return bytes.fromhex(meta["mempool_start"]["nes_cbor"])
+
+
+def _set_pool(w: _World, pool: KeyHash, *, register: bool) -> None:
+    """A new version on both chains: ``pool`` retired (removed) or registered afresh."""
+    from vibe.cardano.ledger.state_store.rows import POOL_DELEGATORS
+
+    from .test_state_store import _with_parts
+
+    template = _parts(w.ref[0])[2].ps_stake_pools[pool]
+    for chain, store in ((w.sys, w.store), (w.ref, None)):
+        acc, ist, ps, vs = _parts(chain[-1])
+        sp = dict(ps.ps_stake_pools)
+        if register:
+            empty: Any = frozenset() if store is None else store.empty_set(POOL_DELEGATORS, pool)
+            sp[pool] = dataclasses.replace(template, sps_delegators=empty)
+        else:
+            sp.pop(pool)
+        ps = dataclasses.replace(ps, ps_stake_pools=sp)
+        chain.append(_with_parts(chain[-1], acc, ist, ps, vs))
+
+
+@_needs_devnet
+def test_a_retired_pools_delegators_keep_its_id_in_active_and_its_hash_in_the_pulser(
+    tmp_path: Path,
+) -> None:
+    """Follow-up 6 review: a pool with an id retires, accounts stay delegated, it re-registers.
+
+    The dictionary keeps the retired pool's id, so the next mark's ``active`` stores the id
+    for its (now unregistered) delegators while the pulser copy stores the hash; both read
+    back as the same pool. Re-registering the same hash reuses the id. Every version's
+    ``NewEpochState`` CBOR equals the in-memory reference's, and the anchor's snapshots
+    decode the same after a restart.
+    """
+    raw = _devnet_state()
+    store = StateStore.open(tmp_path)
+    w = _World(
+        store,
+        [nes_codec.decode_new_epoch_state(raw, CONWAY, store)],
+        [nes_codec.decode_new_epoch_state(raw, CONWAY)],
+    )
+    try:
+        _boundary(w, 300)
+        victim = sorted(_parts(w.ref[-1])[2].ps_stake_pools, key=bytes)[0]
+        vb = bytes(victim)
+        (vid,) = store._db.execute("SELECT id FROM pool_ids WHERE pool = ?", (vb,)).fetchone()
+        _delegate(w, vb)
+        _set_pool(w, victim, register=False)
+        flush_ledger_state(store, w.sys[-1], b"retired")
+        anchor = len(w.sys) - 1
+        _boundary(w, 301)
+        _check_snapshots(w, len(w.sys) - 1)
+        acc, ist, _ps, vs = _parts(w.sys[-1])
+        pulser = freeze_drep_pulser_inputs(
+            store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps
+        )
+        assert dict(pulser.dp_accounts) == _pulser_view(_parts(w.ref[-1])[0].ca_states)
+        ptable = pulser.group.tables["accounts"]
+        n_hash = store._db.execute(f"SELECT count(*) FROM {ptable} WHERE pool = ?", (vb,))
+        assert n_hash.fetchone()[0] > 0
+        mark = w.sys[-1].nes_es.es_snapshots.ss_stake_mark.ms_snap_shot
+        mtable = mark.ss_active_stake.un_active_stake.group.tables["active"]
+        n_id = store._db.execute(f"SELECT count(*) FROM {mtable} WHERE pool = ?", (vid,))
+        assert n_id.fetchone()[0] > 0
+        assert victim not in mark.ss_stake_pools_snap_shot
+        _set_pool(w, victim, register=True)
+        _boundary(w, 302)
+        _check_snapshots(w, len(w.sys) - 1)
+        again = store._db.execute("SELECT id FROM pool_ids WHERE pool = ?", (vb,)).fetchone()
+        assert again == (vid,)
+        for i in range(anchor, len(w.sys)):
+            assert nes_codec.encode_new_epoch_state(w.sys[i], CONWAY) == (
+                nes_codec.encode_new_epoch_state(w.ref[i], CONWAY)
+            )
+        flush_ledger_state(store, w.sys[-1], b"end")
+        want = [_enc_snap(v) for v in _three(w.ref[-1].nes_es.es_snapshots)]
+        gids = ledger_state_groups(w.sys[-1])[:3]
+        del pulser, mark
+    finally:
+        store.close()
+    del w
+    gc.collect()
+    with StateStore.open(tmp_path) as store:
+        assert [_enc_snap(stored_snap_shot(store.open_group(g))) for g in gids] == want
 
 
 @_needs_devnet
