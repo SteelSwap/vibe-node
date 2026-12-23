@@ -23,7 +23,6 @@ tests/property/test_immutabledb_statemachine.py
 tests/property/test_ledger_props.py
 tests/property/test_protocol_props.py
 tests/property/test_segment_props.py
-tests/property/test_volatiledb_statemachine.py
 tests/sync/__init__.py
 tests/sync/test_cbor2pure_race.py
 tests/sync/test_immutable_iter_from_blocking.py
@@ -81,5 +80,3 @@ tests/unit/test_shelley_rules.py
 tests/unit/test_shelley_witness_gaps.py
 tests/unit/test_spo_default_vote.py
 tests/unit/test_storage_interfaces.py
-tests/unit/test_volatile_crash.py
-tests/unit/test_volatiledb.py

@@ -488,6 +488,8 @@ def test_frozen_vectors_are_the_live_oracles() -> None:
     if not DISK.is_dir():
         pytest.skip("vendor/ouroboros-consensus is not checked out")
     meta = json.loads(VECTORS.with_name("envelopes.oracle.meta.json").read_text())
-    assert meta["image_id"] == image_id(DEFAULT_IMAGE)
+    # Frozen by a pinned build; any later pinned build must answer it identically
+    # (PINNED_IMAGES in vibe.tools.oracle.ledger).
+    assert is_pinned(meta["image_id"])
     with SubprocessLedgerOracle() as oracle:
         assert [_ask(oracle, r) for r in cases()] == ROWS

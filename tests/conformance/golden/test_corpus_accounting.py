@@ -2,8 +2,9 @@
 
 Every golden file under the vendored roots (``vibe.tools.conformance.golden.CORPORA``)
 must be in the committed manifest with its current sha256, and every manifest
-case must have exactly one test. Each such test either passes or is a
-registered divergence: the registry schema
+case must have exactly one test. Each such test passes, is skipped because
+no Haskell test reads its file (``UNREAD``, never counted as passing, never
+registrable), or is a registered divergence: the registry schema
 (:mod:`vibe.tools.conformance.divergences`) already forces a finding and an
 ``m7.*`` owner branch on each entry, a strict xfail fails CI when it starts
 passing, and a registered id that matches no test fails as
@@ -61,11 +62,13 @@ def test_registry_covers_only_manifest_cases_and_print_table(
     pytestconfig: pytest.Config,
 ) -> None:
     path, _ = registry_dir(pytestconfig)
-    rows, stray = kind_table(MANIFEST, load_registry(path))
+    rows, stray, unread = kind_table(MANIFEST, load_registry(path))
     print("\n" + render_kind_table(rows, markdown=False))
     assert not stray, f"golden registry entries for no manifest case: {stray}"
+    assert not unread, f"golden registry entries for unread (skipped) cases: {unread}"
     assert sum(r.files for r in rows) == len(MANIFEST)
     # Every kind classifies, and every divergent kind names at least one finding.
     for r in rows:
-        assert r.passing == r.files or r.findings, r.kind
+        assert r.passing + r.skipped + r.divergent == r.files, r.kind
+        assert not r.divergent or r.findings, r.kind
     assert {describe(c).kind for c in MANIFEST} == {r.kind for r in rows}

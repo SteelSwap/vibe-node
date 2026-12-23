@@ -1,8 +1,8 @@
 # Benchmark Suite & Bottleneck Analysis
 
 Performance benchmarks for vibe-node's critical code paths, measured with
-[pytest-benchmark](https://pytest-benchmark.readthedocs.io/) on Apple M-series
-silicon (Python 3.14, cbor2pure).
+[pytest-benchmark](https://pytest-benchmark.readthedocs.io/) (Python 3.14, cbor2pure);
+absolute timings depend on the machine.
 
 ## Running Benchmarks
 
@@ -77,8 +77,6 @@ it only signs at the leaf level with minimal tree traversal.
 | Mempool add_tx | 35 us | asyncio overhead dominates |
 | Mempool add 100 txs | 3.4 ms | ~34us per tx |
 | Mempool snapshot (100 txs) | 33 us | |
-| VolatileDB add_block | 34 us | In-memory, no disk |
-| VolatileDB get_block (from 1K) | 33 us | Dict lookup + asyncio |
 | UTxO lookup hit (10K set) | 4.3 us | Arrow table row read |
 | UTxO lookup miss | 0.04 us | Dict miss — near zero |
 | UTxO lookup (100K set) | 5.0 us | Scales well |
@@ -86,10 +84,15 @@ it only signs at the leaf level with minimal tree traversal.
 | Rollback single block | 1.4 ms | Diff reversal |
 
 **Finding:** Chain selection is negligible (<1us for typical operations).
-Mempool and storage ops are dominated by asyncio event loop overhead (~27us
+Mempool ops are dominated by asyncio event loop overhead (~27us
 per `loop.run_until_complete` call). The UTxO lookup hit path (4.3us) is
 bottlenecked by Arrow table row reading — the dict index lookup itself is
 sub-microsecond.
+
+The VolatileDB benchmarks (`TestVolatileDB` in `tests/benchmark/test_bench_operations.py`)
+measure the Haskell-format VolatileDB on the in-memory file system (`SimHasFS`). They have no
+row in `benchmarks/baselines.json` until the next re-baseline, so the regression check skips
+them.
 
 ### Forge Loop (M6.7.4)
 
@@ -152,7 +155,7 @@ Total: ~107-195us (0-100 txs)
 2. **Era detection** — Fast-path the tag byte parse to avoid a full CBOR
    decode. Can read era from the first 1-2 bytes directly.
 
-3. **Asyncio overhead** — The VolatileDB and mempool operations pay ~27us
+3. **Asyncio overhead** — The mempool operations pay ~27us
    per `run_until_complete`. For the forge hot path, consider synchronous
    alternatives.
 

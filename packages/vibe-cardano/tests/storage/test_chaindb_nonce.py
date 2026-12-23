@@ -10,6 +10,10 @@ Haskell references:
     Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel
     Ouroboros.Consensus.Protocol.Praos (tickChainDepState, reupdateChainDepState)
 
+Blocks are synthetic Conway disk blocks (:mod:`vibe.cardano.testing.chain_blocks`)
+in the Haskell-format VolatileDB, in memory; the ChainDB reads each block's
+VRF output back from its stored header.
+
 Antithesis compatibility:
     All tests use deterministic data and can be replayed.
 """
@@ -23,19 +27,22 @@ import pytest
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.testing.chain_blocks import (
+    ZERO_HASH,
+    SynthBlock,
+    add,
+    open_volatile_db,
+    synth_block,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def _block_hash(n: int) -> bytes:
-    return n.to_bytes(32, "big")
-
-
-def _cbor(n: int) -> bytes:
-    return (n.to_bytes(4, "big") * 16)[:64]
+def _blk(slot: int, block_no: int, prev: bytes | None, n: int) -> SynthBlock:
+    """A block whose header carries ``_vrf_output(n)``."""
+    return synth_block(slot, block_no, prev, vrf_output=_vrf_output(n), salt=n)
 
 
 def _genesis_hash() -> bytes:
@@ -52,7 +59,7 @@ def _vrf_output(n: int) -> bytes:
 def _make_chaindb_with_praos(tmp_path: Path, k: int = 100) -> ChainDB:
     """Create a ChainDB with LedgerSeq initialized for praos nonce tracking."""
     immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
-    volatile = VolatileDB(db_dir=None)
+    volatile = open_volatile_db()
     ledger = LedgerDB(k=k)
     db = ChainDB(
         immutable_db=immutable,
@@ -86,20 +93,11 @@ class TestAtomicNonceUpdate:
         db = _make_chaindb_with_praos(tmp_path)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
             # Read initial nonce
             initial_nonce = db.praos_nonce_tvar.value
 
             # Add a block with VRF output
-            result = db.add_block(
-                slot=1,
-                block_hash=_block_hash(1),
-                predecessor_hash=genesis,
-                block_number=1,
-                cbor_bytes=_cbor(1),
-                vrf_output=_vrf_output(1),
-            )
+            result = add(db, _blk(1, 1, ZERO_HASH, 1))
             assert result.adopted is True
 
             # Nonce should have changed (VRF output was mixed in)
@@ -119,58 +117,25 @@ class TestAtomicNonceUpdate:
         db = _make_chaindb_with_praos(tmp_path)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
             # Chain A: 2 blocks from genesis
-            db.add_block(
-                slot=1,
-                block_hash=_block_hash(1),
-                predecessor_hash=genesis,
-                block_number=1,
-                cbor_bytes=_cbor(1),
-                vrf_output=_vrf_output(1),
-            )
-            db.add_block(
-                slot=2,
-                block_hash=_block_hash(2),
-                predecessor_hash=_block_hash(1),
-                block_number=2,
-                cbor_bytes=_cbor(2),
-                vrf_output=_vrf_output(2),
-            )
+            a1 = _blk(1, 1, ZERO_HASH, 1)
+            a2 = _blk(2, 2, a1.hash, 2)
+            add(db, a1)
+            add(db, a2)
             nonce_after_a = db.praos_nonce_tvar.value
             evolving_after_a = db._ledger_seq.tip_state().evolving_nonce
 
             # Chain B: 3 blocks from genesis (longer, forces fork switch)
-            db.add_block(
-                slot=3,
-                block_hash=_block_hash(101),
-                predecessor_hash=genesis,
-                block_number=1,
-                cbor_bytes=_cbor(101),
-                vrf_output=_vrf_output(101),
-            )
-            db.add_block(
-                slot=4,
-                block_hash=_block_hash(102),
-                predecessor_hash=_block_hash(101),
-                block_number=2,
-                cbor_bytes=_cbor(102),
-                vrf_output=_vrf_output(102),
-            )
-            db.add_block(
-                slot=5,
-                block_hash=_block_hash(103),
-                predecessor_hash=_block_hash(102),
-                block_number=3,
-                cbor_bytes=_cbor(103),
-                vrf_output=_vrf_output(103),
-            )
+            b1 = _blk(3, 1, ZERO_HASH, 101)
+            b2 = _blk(4, 2, b1.hash, 102)
+            b3 = _blk(5, 3, b2.hash, 103)
+            for b in (b1, b2, b3):
+                add(db, b)
 
             # Verify tip switched to chain B
             tip = await db.get_tip()
             assert tip is not None
-            assert tip[1] == _block_hash(103)
+            assert tip[1] == b3.hash
 
             # Nonce TVar is consistent with tip
             nonce_after_b = db.praos_nonce_tvar.value
@@ -193,32 +158,17 @@ class TestAtomicNonceUpdate:
         db = _make_chaindb_with_praos(tmp_path)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
             # Build main chain: 3 blocks
-            prev = genesis
+            prev = ZERO_HASH
             for i in range(1, 4):
-                db.add_block(
-                    slot=i,
-                    block_hash=_block_hash(i),
-                    predecessor_hash=prev,
-                    block_number=i,
-                    cbor_bytes=_cbor(i),
-                    vrf_output=_vrf_output(i),
-                )
-                prev = _block_hash(i)
+                b = _blk(i, i, prev, i)
+                add(db, b)
+                prev = b.hash
 
             nonce_before = db.praos_nonce_tvar.value
 
             # Add a fork block at block_number=1 (shorter than main chain of 3)
-            db.add_block(
-                slot=10,
-                block_hash=_block_hash(200),
-                predecessor_hash=genesis,
-                block_number=1,
-                cbor_bytes=_cbor(200),
-                vrf_output=_vrf_output(200),
-            )
+            add(db, _blk(10, 1, ZERO_HASH, 200))
 
             # Nonce should not have changed
             nonce_after = db.praos_nonce_tvar.value
@@ -232,19 +182,11 @@ class TestAtomicNonceUpdate:
         db = _make_chaindb_with_praos(tmp_path)
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
-            prev = genesis
+            prev = ZERO_HASH
             for i in range(1, 6):
-                db.add_block(
-                    slot=i,
-                    block_hash=_block_hash(i),
-                    predecessor_hash=prev,
-                    block_number=i,
-                    cbor_bytes=_cbor(i),
-                    vrf_output=_vrf_output(i),
-                )
-                prev = _block_hash(i)
+                b = _blk(i, i, prev, i)
+                add(db, b)
+                prev = b.hash
 
                 # After every block, the TVar should match the LedgerSeq tip
                 assert db.praos_nonce_tvar.value == db._ledger_seq.tip_state().epoch_nonce
@@ -255,7 +197,7 @@ class TestAtomicNonceUpdate:
     async def test_chaindb_without_praos_state_works(self, tmp_path: Path) -> None:
         """ChainDB without init_praos_state should work normally (no crash)."""
         immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
-        volatile = VolatileDB(db_dir=None)
+        volatile = open_volatile_db()
         ledger = LedgerDB(k=100)
         db = ChainDB(
             immutable_db=immutable,
@@ -265,17 +207,8 @@ class TestAtomicNonceUpdate:
         )
         db.start_chain_sel_runner()
         try:
-            genesis = _genesis_hash()
-
             # Should work without LedgerSeq initialized
-            result = db.add_block(
-                slot=1,
-                block_hash=_block_hash(1),
-                predecessor_hash=genesis,
-                block_number=1,
-                cbor_bytes=_cbor(1),
-                vrf_output=_vrf_output(1),
-            )
+            result = add(db, _blk(1, 1, ZERO_HASH, 1))
             assert result.adopted is True
         finally:
             db.stop_chain_sel_runner()

@@ -19,13 +19,14 @@ import hashlib
 
 import cbor2
 
+from vibe.cardano.consensus.protocol.praos import PraosIsLeader
 from vibe.cardano.crypto.kes import (
     kes_derive_vk,
     kes_keygen,
     kes_verify,
 )
 from vibe.cardano.crypto.ocert import OperationalCert
-from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE
+from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
 from vibe.cardano.forge.block import (
     Block,
     ForgedBlock,
@@ -33,19 +34,16 @@ from vibe.cardano.forge.block import (
     _build_header_body,
     forge_block,
 )
-from vibe.cardano.forge.leader import LeaderProof
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
 
-def _make_leader_proof(slot: int = 1000) -> LeaderProof:
-    """Create a synthetic leader proof for testing."""
-    return LeaderProof(
-        vrf_proof=b"\x11" * VRF_PROOF_SIZE,
-        vrf_output=b"\x22" * VRF_OUTPUT_SIZE,
-        slot=slot,
+def _is_leader() -> PraosIsLeader:
+    """A synthetic leader proof (``PraosIsLeader``): fixed VRF output and proof bytes."""
+    return PraosIsLeader(
+        CertifiedVRF(output=b"\x22" * VRF_OUTPUT_SIZE, proof=b"\x11" * VRF_PROOF_SIZE)
     )
 
 
@@ -247,11 +245,11 @@ class TestForgeBlock:
             kes_period_start=0,
             cold_sig=b"\x44" * 64,
         )
-        leader_proof = _make_leader_proof(slot=500)
         prev_hash = b"\xaa" * 32
 
         result = forge_block(
-            leader_proof=leader_proof,
+            slot=500,
+            is_leader=_is_leader(),
             prev_block_number=41,
             prev_header_hash=prev_hash,
             mempool_txs=[],
@@ -280,7 +278,8 @@ class TestForgeBlock:
         )
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=100),
+            slot=100,
+            is_leader=_is_leader(),
             prev_block_number=99,
             prev_header_hash=b"\x00" * 32,
             mempool_txs=[],
@@ -293,8 +292,8 @@ class TestForgeBlock:
         )
         assert result.block.block_number == 100
 
-    def test_slot_from_leader_proof(self) -> None:
-        """Slot comes from the leader proof."""
+    def test_slot_is_the_forge_slot(self) -> None:
+        """The header carries the slot forge_block was given."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
         ocert = OperationalCert(
             kes_vk=kes_vk,
@@ -304,7 +303,8 @@ class TestForgeBlock:
         )
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=7777),
+            slot=7777,
+            is_leader=_is_leader(),
             prev_block_number=0,
             prev_header_hash=None,
             mempool_txs=[],
@@ -329,7 +329,8 @@ class TestForgeBlock:
         )
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=200),
+            slot=200,
+            is_leader=_is_leader(),
             prev_block_number=10,
             prev_header_hash=b"\xdd" * 32,
             mempool_txs=[],
@@ -365,7 +366,8 @@ class TestForgeBlock:
         )
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=200),
+            slot=200,
+            is_leader=_is_leader(),
             prev_block_number=10,
             prev_header_hash=b"\xdd" * 32,
             mempool_txs=[],
@@ -395,7 +397,8 @@ class TestForgeBlock:
         )
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=300),
+            slot=300,
+            is_leader=_is_leader(),
             prev_block_number=0,
             prev_header_hash=None,
             mempool_txs=[],
@@ -422,7 +425,8 @@ class TestForgeBlock:
         txs = [_make_sample_tx(50) for _ in range(3)]
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=400),
+            slot=400,
+            is_leader=_is_leader(),
             prev_block_number=5,
             prev_header_hash=b"\xee" * 32,
             mempool_txs=txs,
@@ -459,7 +463,8 @@ class TestForgeBlock:
         txs = [_make_sample_tx(80) for _ in range(5)]
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=600),
+            slot=600,
+            is_leader=_is_leader(),
             prev_block_number=10,
             prev_header_hash=b"\xff" * 32,
             mempool_txs=txs,
@@ -488,7 +493,8 @@ class TestForgeBlock:
         )
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=700),
+            slot=700,
+            is_leader=_is_leader(),
             prev_block_number=0,
             prev_header_hash=None,
             mempool_txs=[_make_sample_tx(50)],
@@ -521,7 +527,8 @@ class TestForgeBlock:
         )
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=1),
+            slot=1,
+            is_leader=_is_leader(),
             prev_block_number=0,
             prev_header_hash=None,
             mempool_txs=[],
@@ -549,7 +556,8 @@ class TestForgeBlock:
         prev_hash = b"\xfe" * 32
 
         result = forge_block(
-            leader_proof=_make_leader_proof(slot=2),
+            slot=2,
+            is_leader=_is_leader(),
             prev_block_number=1,
             prev_header_hash=prev_hash,
             mempool_txs=[],

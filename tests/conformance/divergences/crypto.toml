@@ -4,89 +4,78 @@
 # node. The test runs as xfail(strict=True): if it starts passing (XPASS) the
 # suite fails, so the PR that fixes the divergence must delete its entry here.
 # (Haskell analogue: tasty's expectFailBecause.) Only the crypto system edits
-# this file. Format, all keys required and non-empty:
+# this file. Format, all keys but `match` required and non-empty:
 #
 # [[divergence]]
 # test_id = "tests/conformance/golden/test_consensus_golden.py::test_decode[disk/Block_Conway]"
 # finding = "SER-1"                       # finding ID from the M7 review
-# owner_branch = "m7.1.1-binary-decoder"  # branch that will fix it (starts with m7.)
+# owner_branch = "m7.1.1-binary-decoder"  # m7.* branch that fixes it, or "upgrade-track (VNODE-598)"
+# raises = ["NotImplementedError"]        # what it fails with today (--runxfail); closed vocabulary
 # note = "header hash recomputed from re-encoding"
 #
+# An optional `match` regex narrows `raises` to a message; it is required
+# with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
 # --- m7.0.4 golden corpus (VNODE-447): cardano-base VRF draft-13 and BLS12-381 vectors.
+# m7.0.4b: the BLS pairing, operations, sig-aug and large-dst vectors pass
+# through the uplc fork's builtins; draft-13 is on the 11.3 watch list.
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/bls_sig_aug_test_vectors]"
-finding = "EVID-16"
-owner_branch = "m7.5.5b-builtins-crypto"
-note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:366-381 testVectorSigAug); the Plutus BLS builtins need it"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/ec_operations_test_vectors]"
-finding = "EVID-16"
-owner_branch = "m7.5.5b-builtins-crypto"
-note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:246-310 testVectorOperations); the Plutus BLS builtins need it"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/h2c_large_dst]"
-finding = "EVID-16"
-owner_branch = "m7.5.5b-builtins-crypto"
-note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:383-396 testVectorLargeDst); the Plutus BLS builtins need it"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/pairing_test_vectors]"
-finding = "EVID-16"
-owner_branch = "m7.5.5b-builtins-crypto"
-note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:194-244 testVectorPairings); the Plutus BLS builtins need it"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_crypto_vectors.py::test_bls_vector[bls/serde_test_vectors]"
 finding = "EVID-16"
 owner_branch = "m7.5.5b-builtins-crypto"
-note = "no BLS12-381 in vibe.cardano.crypto (expected vibe.cardano.crypto.bls12_381; EllipticCurve.hs:312-364 testVectorSerDe); the Plutus BLS builtins need it"
+raises = ["NotImplementedError"]
+note = "the four compressed cases pass through the uplc fork's BLS builtins (pyblst); the four uncompressed (96/192-byte) cases need blsDeserialize (cardano-crypto-class BLS12_381/Internal.hs:965-979), which pyblst does not expose and no 11.2.4 Plutus builtin uses (testVectorSerDe, EllipticCurve.hs:312-364); see gap-analysis 'Crypto — BLS12-381 uncompressed point decoding'"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_generated_1]"
 finding = "EVID-16"
-owner_branch = "m7.1.2-dsign-libsodium"
-note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["ModuleNotFoundError"]
+note = "PraosBatchCompatVRF (ietfdraft13; checkVer13TestVector, VRF.hs:138-160) is not used by 11.2.4: StandardCrypto's VRF is PraosVRF (cardano-protocol 0.2.0.3, Cardano/Protocol/Crypto.hs:46-48), the ietfdraft03 binding (cardano-crypto-praos Cardano/Crypto/VRF/Praos.hs:172-176), which vibe has; vibe has no draft-13 module (vibe.cardano.crypto.vrf_batchcompat). 11.3 watch list"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_generated_2]"
 finding = "EVID-16"
-owner_branch = "m7.1.2-dsign-libsodium"
-note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["ModuleNotFoundError"]
+note = "PraosBatchCompatVRF (ietfdraft13; checkVer13TestVector, VRF.hs:138-160) is not used by 11.2.4: StandardCrypto's VRF is PraosVRF (cardano-protocol 0.2.0.3, Cardano/Protocol/Crypto.hs:46-48), the ietfdraft03 binding (cardano-crypto-praos Cardano/Crypto/VRF/Praos.hs:172-176), which vibe has; vibe has no draft-13 module (vibe.cardano.crypto.vrf_batchcompat). 11.3 watch list"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_generated_3]"
 finding = "EVID-16"
-owner_branch = "m7.1.2-dsign-libsodium"
-note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["ModuleNotFoundError"]
+note = "PraosBatchCompatVRF (ietfdraft13; checkVer13TestVector, VRF.hs:138-160) is not used by 11.2.4: StandardCrypto's VRF is PraosVRF (cardano-protocol 0.2.0.3, Cardano/Protocol/Crypto.hs:46-48), the ietfdraft03 binding (cardano-crypto-praos Cardano/Crypto/VRF/Praos.hs:172-176), which vibe has; vibe has no draft-13 module (vibe.cardano.crypto.vrf_batchcompat). 11.3 watch list"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_generated_4]"
 finding = "EVID-16"
-owner_branch = "m7.1.2-dsign-libsodium"
-note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["ModuleNotFoundError"]
+note = "PraosBatchCompatVRF (ietfdraft13; checkVer13TestVector, VRF.hs:138-160) is not used by 11.2.4: StandardCrypto's VRF is PraosVRF (cardano-protocol 0.2.0.3, Cardano/Protocol/Crypto.hs:46-48), the ietfdraft03 binding (cardano-crypto-praos Cardano/Crypto/VRF/Praos.hs:172-176), which vibe has; vibe has no draft-13 module (vibe.cardano.crypto.vrf_batchcompat). 11.3 watch list"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_standard_10]"
 finding = "EVID-16"
-owner_branch = "m7.1.2-dsign-libsodium"
-note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["ModuleNotFoundError"]
+note = "PraosBatchCompatVRF (ietfdraft13; checkVer13TestVector, VRF.hs:138-160) is not used by 11.2.4: StandardCrypto's VRF is PraosVRF (cardano-protocol 0.2.0.3, Cardano/Protocol/Crypto.hs:46-48), the ietfdraft03 binding (cardano-crypto-praos Cardano/Crypto/VRF/Praos.hs:172-176), which vibe has; vibe has no draft-13 module (vibe.cardano.crypto.vrf_batchcompat). 11.3 watch list"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_standard_11]"
 finding = "EVID-16"
-owner_branch = "m7.1.2-dsign-libsodium"
-note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["ModuleNotFoundError"]
+note = "PraosBatchCompatVRF (ietfdraft13; checkVer13TestVector, VRF.hs:138-160) is not used by 11.2.4: StandardCrypto's VRF is PraosVRF (cardano-protocol 0.2.0.3, Cardano/Protocol/Crypto.hs:46-48), the ietfdraft03 binding (cardano-crypto-praos Cardano/Crypto/VRF/Praos.hs:172-176), which vibe has; vibe has no draft-13 module (vibe.cardano.crypto.vrf_batchcompat). 11.3 watch list"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_crypto_vectors.py::test_vrf_vector[vrf/vrf_ver13_standard_12]"
 finding = "EVID-16"
-owner_branch = "m7.1.2-dsign-libsodium"
-note = "PraosBatchCompatVRF (ietfdraft13) has no vibe binding: the _sodium extension binds only crypto_vrf_ietfdraft03_*; no 11.2.4 protocol uses this VRF (checkVer13TestVector, VRF.hs:138-160)"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["ModuleNotFoundError"]
+note = "PraosBatchCompatVRF (ietfdraft13; checkVer13TestVector, VRF.hs:138-160) is not used by 11.2.4: StandardCrypto's VRF is PraosVRF (cardano-protocol 0.2.0.3, Cardano/Protocol/Crypto.hs:46-48), the ietfdraft03 binding (cardano-crypto-praos Cardano/Crypto/VRF/Praos.hs:172-176), which vibe has; vibe has no draft-13 module (vibe.cardano.crypto.vrf_batchcompat). 11.3 watch list"
