@@ -651,7 +651,7 @@ def test_recorded_block_burst_is_reported_diverged_not_agreed():
 
 
 def test_a_vibe_tip_no_haskell_node_reports_is_never_agreement():
-    """vibe shares tip 5, then reports a block 6 that no Haskell node ever reports.
+    """Vibe shares tip 5, then reports a block 6 that no Haskell node ever reports.
 
     Both Haskell nodes stay at 5 (alive, not forging). Haskell's tip 5 is in
     vibe's history, so without a further check the pairs match through
@@ -682,7 +682,7 @@ def test_vibe_ahead_of_one_haskell_node_agrees_when_the_other_reports_its_tip():
 
 
 def test_a_vibe_tip_reported_by_haskell_only_after_the_lookahead_is_not_agreement():
-    """vibe's block 6 reaches a Haskell node 5 s later, past a 3 s lookahead."""
+    """Vibe's block 6 reaches a Haskell node 5 s later, past a 3 s lookahead."""
     t5, t6 = tip(100, 5), tip(104, 6)
     rows = [{"haskell-node-1": ok(t5), "haskell-node-2": ok(t5), "vibe": ok(t5)}]
     rows += [{"haskell-node-1": ok(t5), "haskell-node-2": ok(t5), "vibe": ok(t6)}] * 5
@@ -695,7 +695,7 @@ def test_a_vibe_tip_reported_by_haskell_only_after_the_lookahead_is_not_agreemen
 
 
 def test_a_vibe_regress_to_an_unconfirmed_old_tip_is_not_agreement():
-    """vibe reported Haskell's tip 7, then reports a block 4 no Haskell node ever reported.
+    """Vibe reported Haskell's tip 7, then reports a block 4 no Haskell node ever reported.
 
     Haskell's tip 7 is in vibe's history; the fork evidence cannot help
     because the monitor never saw Haskell at height 4 (it started later).

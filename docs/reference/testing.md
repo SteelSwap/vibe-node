@@ -157,7 +157,12 @@ between two of its own samples. The rule compares sampled tips, not chains.
 A match is void when either node was sampled at a different block of the
 other's tip height (fork evidence). That keeps a short fork, which resolves
 within the 10 s lookahead, from scoring as agreement, at the cost of an
-occasional false divergence on a burst of blocks.
+occasional false divergence on a burst of blocks. A vibe tip also counts only
+when a Haskell node reported it, or when vibe is behind and catches up to the
+Haskell tip within the lookahead, so a garbage or foreign vibe tip never
+matches through vibe's own history. A ping tip with an empty hash and a
+non-zero slot is a `parse` failure, not genesis, and round times come from a
+monotonic clock.
 
 The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
 suite) check the agreement rule, every fail-closed path and the watchdog. They

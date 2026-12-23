@@ -194,9 +194,21 @@ flowchart LR
   winner's tip; run B's partition had four such rounds. The rule sees sampled
   tips, not chains, so its error is one-sided: a burst of blocks that each
   node passes between samples can be a false divergence (one round in run B's
-  2 h control). A false agreement needs a fork the samples never show at
-  one height: a node that leaves a chain without being sampled at a block
-  of the other chain's height. The pairs are vibe against each
+  2 h control). vibe is the node under test, so a vibe tip must also be
+  vouched for: a Haskell node reported it (history or lookahead), or vibe is
+  behind and reaches the Haskell tip after the round, within the lookahead.
+  Without that, "the Haskell tip is in vibe's history" accepts any vibe tip,
+  garbage included, ahead of the Haskell nodes or at an unseen old height
+  (the m7.0.7 adversarial review). A ping tip with an empty hash but a
+  non-zero slot or block, or a hash that cannot be 32 bytes, is a `parse`
+  failure, not genesis. Round times come from a monotonic clock, so a
+  wall-clock step cannot reorder the evidence. A false agreement still needs
+  a fork the samples never show at one height: a node left on a tip its peer
+  abandoned for a longer fork (the peer went X, then Y one block higher with
+  a parent other than X), or a vibe block the Haskell nodes skipped between
+  samples, on a short fork vibe leaves within the lookahead. Both are bounded
+  by the 2160-slot window and the watchdog; exact ancestry needs a chain-sync
+  follower (headers), not tips. The pairs are vibe against each
   Haskell node, and the two Haskell nodes against each other (the control). A
   round agrees for vibe only if vibe agrees with both Haskell nodes.
 - **Fail closed.** A node that cannot be read is a failure, never agreement:

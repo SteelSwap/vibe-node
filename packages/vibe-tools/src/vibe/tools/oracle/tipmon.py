@@ -53,11 +53,30 @@ partition: four such rounds). Only reports up to the round count as
 evidence, so a node that is merely behind is not judged by the block it
 forges later.
 
+vibe is the node under test, so a match of a vibe tip also needs the tip
+vouched for: some Haskell node reported it (history or lookahead), or vibe
+is behind and reaches the Haskell tip after the round, within the lookahead
+(a relay sampled at a block the Haskell nodes passed between two samples).
+Otherwise "the Haskell tip is in vibe's history" would accept any vibe tip,
+garbage included, at a height the Haskell nodes did not report: ahead of
+them, or a fall back to an unseen old block. A ping tip with an empty hash
+but a non-zero slot or block, or a hash that cannot be 32 bytes, is a
+``parse`` failure, not genesis. Round times come from a monotonic clock
+(``steady_clock``) and never go back, so a wall-clock step cannot reorder
+the evidence.
+
 The rule sees sampled tips, not chains. A node that passes its peer's tip
 between two samples, while the peer passes its own (a burst of blocks), is
-reported as diverged although there is one chain. The error is always in
-that direction: the rule can report a divergence that is not there, never
-an agreement for two chains it has seen at one height.
+reported as diverged although there is one chain: a false divergence. It
+cannot see a fork whose other block at the same height it never sampled.
+Two cases follow, both bounded by the slot window (and, for a stuck node,
+the watchdog): a node left on a tip its peer reported and then abandoned
+for a longer fork whose block at that height was never sampled (the peer
+went X, then Y at the next height with a parent other than X) still
+matches through the history; and a vibe tip that a Haskell node skipped
+between samples, reached by vibe on a short fork it then leaves for the
+Haskell tip within the lookahead, matches as catching up. Exact ancestry
+needs headers (a chain-sync follower), not tips.
 
 Pairs: vibe against each Haskell node, and the two Haskell nodes against
 each other (the control). A round agrees for vibe only if vibe agrees with
@@ -169,6 +188,7 @@ __all__ = [
     "main",
     "read_rounds",
     "replay",
+    "steady_clock",
 ]
 
 #: Acceptance criterion 7: tip selection agrees "to within a generous 2160 slots".
@@ -213,16 +233,37 @@ class Tip:
 
     @classmethod
     def from_ping(cls, tip: PingTip) -> Tip:
-        if tip.hash_hex == "0x":
+        """Ping's tip; anything that is neither genesis nor a 32-byte hash is a parse failure.
+
+        Ping decodes the hash as any ``ByteString`` (``HeaderHash
+        ChainSyncBlock = ByteString``, Ping.hs:782) and prints genesis as
+        slot 0, empty hash, block 0 (:813). An empty hash with a non-zero slot
+        or block is therefore a malformed tip, not genesis, and a header hash
+        (32 bytes) prints as 32 to 64 digits (``hexStr`` drops leading zeros
+        of each byte, :530-531).
+        """
+        digits = tip.hash_hex[2:] if tip.hash_hex.startswith("0x") else None
+        if digits == "":
+            if tip.slot_no != 0 or tip.block_no != 0:
+                raise ValueError(
+                    f"ping tip has an empty hash at slot {tip.slot_no}, block {tip.block_no}"
+                )
             return GENESIS_TIP
+        if digits is None or not 32 <= len(digits) <= 64 or not _is_hex(digits):
+            raise ValueError(f"ping hash {tip.hash_hex!r} is not a 32-byte hash")
         return cls(tip.slot_no, tip.block_no, tip.hash_hex)
 
     @classmethod
     def from_query(cls, out: QueryTipOutput) -> Tip:
+        """``query tip``'s tip: genesis only when slot, hash and block are all absent."""
         if out.hash is None:
+            if out.slot is not None or out.block is not None:
+                raise ValueError("query tip has a slot or block but no hash")
             return GENESIS_TIP
         if out.slot is None or out.block is None:
             raise ValueError("query tip has a hash but no slot or block")
+        if len(out.hash) != 32:
+            raise ValueError(f"query tip hash has {len(out.hash)} bytes, not 32")
         return cls(out.slot, out.block, ping_hex_str(out.hash))
 
     def to_ping(self, rtt_s: float = 0.0) -> PingTip:
@@ -232,6 +273,11 @@ class Tip:
 
 
 GENESIS_TIP = Tip(0, 0, "0x")
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _is_hex(digits: str) -> bool:
+    return _HEX_DIGITS.issuperset(digits)
 
 
 @dataclass(frozen=True, slots=True)
@@ -608,6 +654,7 @@ class Evaluator:
             raise ValueError(f"duplicate node names in {names}")
         self.nodes = list(nodes)
         self.kinds = {n.name: n.kind for n in nodes}
+        self.haskell = [n.name for n in nodes if n.kind == "haskell"]
         self.pairs: list[tuple[str, str]] = [
             (a, b)
             for i, a in enumerate(names)
@@ -642,6 +689,11 @@ class Evaluator:
     def ingest(self, rnd: Round) -> list[Evaluated]:
         """Add a round; return the rounds whose lookahead is now complete."""
         rnd = self._normalise(rnd)
+        if self.last_ts is not None and rnd.ts < self.last_ts:
+            # Round times must not go back: the fork-evidence scan and the
+            # lookahead rely on reports being in time order. The live clock is
+            # monotonic (steady_clock); this guards recorded or injected times.
+            rnd = Round(rnd.index, self.last_ts, rnd.samples, rnd.tail)
         missing = 0
         if self.last_ts is not None:
             gap = rnd.ts - self.last_ts
@@ -709,6 +761,10 @@ class Evaluator:
                     self._contradicted(ta, b, rnd.ts) or self._contradicted(tb, a, rnd.ts)
                 ):
                     match = "history" if "history" in found else "lookahead"
+            if match is not None and not (
+                self._vouched(ta, a, tb, rnd.ts, limit) and self._vouched(tb, b, ta, rnd.ts, limit)
+            ):
+                match = None
             if match is None:
                 out[(a, b)] = PairResult(False, "diverged", dist)
             elif dist > window:
@@ -716,6 +772,29 @@ class Evaluator:
             else:
                 out[(a, b)] = PairResult(True, "agree", dist, match)
         return out
+
+    def _vouched(self, tip: Tip, node: str, other: Tip, t: float, limit: float) -> bool:
+        """A vibe tip counts only when a Haskell node was seen at it, or vibe is catching up.
+
+        vibe is the node under test, so "the Haskell tip is in vibe's history"
+        proves nothing about vibe's current tip: on its own it accepts any
+        vibe tip, garbage included, at a height the Haskell nodes did not
+        report (ahead of them, or a fall back to an unseen old block). So a
+        vibe tip must be in some Haskell node's history or lookahead (up to
+        ``limit``), unless vibe is behind (a lower block number) and reaches
+        the Haskell tip after the round, within the lookahead: a relay sampled
+        at a block the Haskell nodes passed between two samples (the skipped
+        block). A Haskell tip and genesis need nothing more.
+        """
+        if self.kinds[node] == "haskell" or tip.origin:
+            return True
+        if any(
+            e is not None and e[0] <= limit
+            for e in (self.seen[n].get(tip.key) for n in self.haskell)
+        ):
+            return True
+        e = self.seen[node].get(other.key)
+        return not other.origin and tip.block < other.block and e is not None and t < e[0] <= limit
 
     def _contradicted(self, tip: Tip, node: str, t: float) -> bool:
         """``node``'s latest report, up to ``t``, at ``tip``'s block number is another block.
@@ -1016,6 +1095,20 @@ class Summary:
 # ---------------------------------------------------------------------------
 
 
+def steady_clock(
+    wall: Callable[[], float] = time.time, mono: Callable[[], float] = time.monotonic
+) -> Callable[[], float]:
+    """Epoch seconds that never step: the wall clock read once, then the monotonic clock.
+
+    Round times order the evidence (history, lookahead, fork evidence) and
+    run the stall clocks, so a wall-clock step (an NTP correction) must not
+    reach them. ``ChainWatchdog`` reads ``getCurrentTime`` (ChainWatchdog.hs:
+    102, :109); over a run the two differ only by such steps.
+    """
+    offset = wall() - mono()
+    return lambda: offset + mono()
+
+
 class TipMon:
     """Samples every node, keeps the histories, judges agreement and runs the watchdogs.
 
@@ -1033,13 +1126,13 @@ class TipMon:
         interval_s: float = DEFAULT_INTERVAL_S,
         probe_timeout_s: float = PROBE_TIMEOUT_S,
         window_seconds: float = 3600.0,
-        clock: Callable[[], float] = time.time,
+        clock: Callable[[], float] | None = None,
         sink: Callable[[Round], None] | None = None,
         started: float | None = None,
     ) -> None:
         self.nodes = list(nodes)
         self.probe = probe
-        self.clock = clock
+        self.clock = steady_clock() if clock is None else clock
         self.sink = sink
         self.evaluator = Evaluator(
             nodes,
@@ -1048,7 +1141,7 @@ class TipMon:
             interval_s=interval_s,
             probe_timeout_s=probe_timeout_s,
         )
-        self.started = clock() if started is None else started
+        self.started = self.clock() if started is None else started
         self.summary = Summary(
             self.evaluator,
             horizon=horizon,
@@ -1070,6 +1163,8 @@ class TipMon:
 
     def ingest(self, rnd: Round) -> None:
         """Record one round (live or replayed)."""
+        if self.latest is not None and rnd.ts < self.latest.ts:
+            rnd = Round(rnd.index, self.latest.ts, rnd.samples, rnd.tail)  # never back
         self.latest = rnd
         self._next_index = rnd.index + 1
         if self.sink is not None:
@@ -1242,20 +1337,20 @@ def _cmd_run(args: argparse.Namespace) -> int:
         flush=True,
     )
     try:
-        while tail_end is None or time.time() < tail_end:
+        while tail_end is None or mon.clock() < tail_end:
             tick = time.monotonic()
-            rnd = mon.poll(tail=end is not None and time.time() > end)
+            rnd = mon.poll(tail=end is not None and mon.clock() > end)
             if args.verbose:
                 print(rnd.to_json(), flush=True)
             if time.monotonic() - last_write >= 60:
-                _write_json(summary_path, mon.summary.to_dict(time.time()))
+                _write_json(summary_path, mon.summary.to_dict(mon.clock()))
                 last_write = time.monotonic()
             time.sleep(max(0.0, args.interval - (time.monotonic() - tick)))
     except KeyboardInterrupt:
         interrupted = True
     mon.finish()
     fh.close()
-    summary = mon.summary.to_dict(time.time(), interrupted=interrupted)
+    summary = mon.summary.to_dict(mon.clock(), interrupted=interrupted)
     _write_json(summary_path, summary)
     print(json.dumps({"tipmon": "end", "verdict": summary["verdict"]}), flush=True)
     return 0 if summary["verdict"]["ok"] else 1  # type: ignore[index]
