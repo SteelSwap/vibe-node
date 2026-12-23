@@ -200,9 +200,54 @@ To point the plugin at another directory, set `VIBE_DIVERGENCE_REGISTRY` or the
 
 ### Registered divergences
 
-The table below is generated from the registry when the docs are built.
+The table below is generated from the registry when the docs are built. The
+golden-corpus entries (one per vendored golden file, `tests/conformance/golden/`)
+are left out here; their per-kind summary is on the
+[Test Matrix](../development/test-matrix.md#golden-corpus-status).
 
 <!-- m7:divergence-registry -->
+
+## Golden corpus lane
+
+Every golden file the Haskell repositories ship (cardano-node 11.2.4 pins)
+runs through vibe-node in the default CI selection, Haskell-free and
+Docker-free. The files are read where the submodules put them; nothing is
+copied into the repo.
+
+| Piece | Where | What it does |
+|-------|-------|--------------|
+| Harness | `packages/vibe-tools/src/vibe/tools/conformance/golden.py` | The vendored roots (`CORPORA`), case ids and kinds (`describe`), the manifest, `iter_golden`/`golden_case` (the `GoldenCase` of `vibe.tools.oracle.types`), the per-case check (`check_codec_case`) and the per-kind table |
+| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 407 at the 11.2.4 pins |
+| Adapters | `tests/conformance/golden/golden_adapters/<system>.py` | One `CodecAdapter` per kind, wiring vibe's existing codecs (`register_codec`) |
+| Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Decode, re-encode byte-identical, and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes |
+| Crypto test | `tests/conformance/golden/test_crypto_vectors.py` | cardano-base VRF (`Test.Crypto.VRF`) and BLS12-381 (`Test.Crypto.EllipticCurve`) vectors against `vibe.cardano.crypto` |
+| Hash pairs | `tests/conformance/golden/test_hash_pairs.py` | From the golden bytes alone: every hash golden that is a real hash is paired with the file it hashes and the Haskell hash of that file matches; the dummy ones (`mkDummyHash 0`, `serializeCborHash "golden"`) stay unpaired |
+| Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table |
+
+A case that vibe cannot pass yet is a registered divergence (strict xfail) in
+its system's registry file, never a skip; each names the finding and owner
+branch that fix it. The pass and divergence counts per kind are on the
+[Test Matrix](../development/test-matrix.md#golden-corpus-status), generated
+from the registry. Byron and TPraos
+kinds are owned by the DEFER-LOW Byron and TPraos modules; Dijkstra and Leios
+kinds by the upgrade track (`m7.upgrade-track`).
+
+```bash
+# The lane (about 7 s serial, under 2 s of CPU with -n auto)
+uv run pytest tests/conformance/golden
+# The per-kind table in the terminal
+uv run python -m vibe.tools.conformance.golden
+# After a vendor bump: rewrite the manifest, then register or fix the new cases
+uv run python -m vibe.tools.conformance.golden --write
+```
+
+The check is Haskell's golden check in reverse: Haskell compares `encode
+example` with the file (ouroboros-consensus
+`Test/Util/Serialisation/Golden.hs:93-192`, cardano-ledger
+`Test/Cardano/Ledger/Binary/Golden.hs:179-225`), vibe-node decodes the file
+and must re-encode the same bytes. Without the submodules the codec and crypto
+tests skip locally and fail under `CI`; `--require-oracles` turns the skips
+into failures too.
 
 ## Haskell oracle toolbox
 
@@ -279,6 +324,69 @@ The CDDL validator implements `CddlValidator`. Conformance runs against the
 Haskell 11.2.4 node and its own tools directly; Ogmios is not used (it compared
 the Haskell node with itself through JSON).
 
+## CDDL lane
+
+The CDDL lane (`tests/conformance/cddl/`, module m7.0.5) checks vibe's bytes
+against the Haskell CDDL specs with the tools and versions the Haskell suites
+use. The tools run in a sidecar (`infra/cddl/`, see its README): Ruby `cddl`
+0.12.9, `cbor-diag` 0.10.2 and `cddlc` 0.4.2 for the network specs, as
+cardano-diffusion's `protocols-cddl` suite does, and `cuddle` 1.8.0.0 for the
+consensus and ledger specs, as ouroboros-consensus's `cddlTestCase` does.
+
+```mermaid
+graph LR
+    V["vibe codecs<br/>N2N, N2C, blocks,<br/>ImmutableDB"] -->|encode lane| S["CDDL sidecar<br/>cddl / cuddle"]
+    S -->|decode lane:<br/>cddl generate, seeded| V
+    H["Haskell bytes<br/>goldens, chunks,<br/>peer-sharing vectors"] -->|control 1: valid<br/>control 2: mutant invalid| S
+    S --- SP["vendor/ specs<br/>network, consensus,<br/>ledger, disk"]
+```
+
+| File | What it checks | Haskell counterpart |
+|---|---|---|
+| `test_controls.py` | **Control 1:** every Haskell golden (`CardanoNodeToNodeVersion2/{Block,Header,GenTx,GenTxId}_*`, `disk/*`, the ledger `tx.cbor` of Shelley to Conway), the Haskell-written preview chunks, snapshot `state` files built from the `ExtLedgerState` goldens, and the Haskell-encoded peer-sharing vectors validate. **Control 2:** a known-bad mutation of each (first integer turned into a text string) does not, and fails with the schema verdict `invalid`. A check the tool could not run (unknown rule, unparsable spec) raises instead of counting as a rejection, and input that is not one CBOR item is `malformed`; tests pin both. | `goldenTestCBOR` + `cddlTestCase` (consensus `Golden.hs`, `CDDL.hs:29-64`) |
+| `test_encode_network.py` | Each vibe-encoded N2N and N2C message validates against **its own message rule** (`msgAcquired`, not the protocol union, so a message under another message's tag fails). `point` and `tip` get their Cardano encodings. | the `encoding` group of `protocols-cddl` (`Main.hs:166-204`) |
+| `test_decode_network.py` | 100 instances per spec from `cddl generate` with a fixed seed (in the test id) decode with some vibe decoder of the protocol, after Haskell's `handshakeFix` / `indefiniteListFix`. | the `decoding` group (`Main.hs:205-237`, `validateDecoder`) |
+| `test_encode_ledger.py` | vibe's re-encoding of the node-to-node goldens satisfies the consensus N2N CDDLs; vibe's Conway tx satisfies `conway.cddl`; chunk files **written by vibe's ImmutableDB** are `chunkFile`s; vibe's `ExtLedgerState` and snapshot `state` file satisfy the disk CDDLs. | consensus N2N CDDL hooks (`Golden.hs:311-349`); none for disk |
+| `test_peer_sharing.py` | LIVE-5: vibe's `MsgSharePeers` is byte-identical to the Haskell encoder's and decodes Haskell's bytes to the same addresses. The CDDL (`word32`) cannot tell byte orders apart; the Haskell vectors can. | `encodeRemoteAddress` (`PeerSharing/Codec.hs:29-42`) |
+
+Run it locally (never in CI; every test carries the `oracle` marker and skips
+when `VIBE_CDDL_ORACLE_URL` is unset):
+
+```bash
+docker compose -f infra/cddl/compose.yml up -d --build   # first build ~10 min
+export VIBE_CDDL_ORACLE_URL=http://127.0.0.1:8091
+uv run pytest tests/conformance/cddl -q -n 8 --require-oracles
+docker compose -f infra/cddl/compose.yml down
+```
+
+Where vibe has no codec yet, or its bytes fail, the case is a strict xfail in
+`tests/conformance/divergences/{network,n2c,serialization,consensus,storage}.toml`
+with the owning module; it XPASSes, and the owner deletes the entry, when the
+codec lands. Points to know when reading results:
+
+- **The disk CDDLs are not checked by any Haskell test** and four rules have
+  drifted from the encoders (`Bound` has four fields, `ShelleyLedgerState`
+  three, `PraosState`'s last slot is a generic `WithOrigin`, `ExtLedgerState`
+  carries a `PerasState`). The sidecar patches those rules to the encoders, and
+  works around a cuddle bug with a generic rule instantiated twice; see
+  [gap analysis](../specs/gap-analysis.md#entries-found-during-the-m7-rework).
+  Without the patches the Haskell goldens themselves fail control 1.
+- **Chunked Plutus bytes.** Real Conway blocks whose Plutus data holds a byte
+  string longer than 64 bytes (written as 64-byte chunks) cannot satisfy
+  `bounded_bytes` (conway.cddl:350-360 says so). The chunk tests assert that the
+  blocks cuddle rejects are exactly those blocks.
+- **Which pins.** The versions are those of the nix (Hydra) build of the
+  Haskell CDDL tests. The GitHub Actions jobs differ: ouroboros-network's
+  nightly installs `cddl` 0.8.27 on Ruby 2.7 (`.github/workflows/nightly.yml`)
+  and ouroboros-consensus's CI an unpinned `cddlc` on Ruby 3.4
+  (`.github/workflows/ci.yml`). The lane follows nix.
+- **Verdicts.** Both tools exit 1 for a schema failure and for a check they
+  could not run, so the sidecar reads their own output to tell them apart
+  (`valid` / `invalid` / `malformed`, or HTTP 422 for a tool error).
+- **Out of scope:** object-diffusion (Peras), N2N V16 version data and the
+  Dijkstra ledger golden; the Haskell N2N handshake spec still generates V16
+  proposals, which the decode lane counts against vibe's handshake decoder.
+
 ## Ledger oracle (Haskell 11.2.4 libraries)
 
 The strongest offline oracle is the **ledger oracle** in `infra/ledger-oracle/`:
@@ -354,6 +462,65 @@ minimum, the wrong network, oversized transactions, resubmissions, and
 side of these checks is registered as strict-xfail entries in
 `tests/conformance/divergences/ledger-tx.toml`, owned by the modules that
 implement the Conway transaction decoder and the mempool rule.
+
+### Haskell storage-model traces (m7.0.10b)
+
+The ChainDB and LedgerDB are not verified against Python ports of Haskell's
+test models. A Python port of a model only shows that our code agrees with our
+reading of Haskell. Instead, the `storage-traces` image runs **Haskell's own**
+storage-test generators and storage functions with fixed seeds, and freezes
+every case with Haskell's answer. It is built from
+`infra/ledger-oracle/Dockerfile` with `--target storage-traces`, on the
+oracle's frozen 11.2.4 build plan. vibe must reproduce each answer exactly.
+
+```mermaid
+flowchart LR
+  T["ouroboros-consensus 5.5.0.0<br/>storage-test Paths.hs<br/>(generators, unchanged)"] --> X["storage-traces<br/>(GHC 9.6.7, 11.2.4 freeze)"]
+  L["Impl/Paths.hs<br/>isReachable, computePath,<br/>maximalCandidates"] --> X
+  X -->|"fixed seeds, JSONL"| V["tests/conformance/vectors/<br/>storage/chaindb-paths/"]
+  V --> C["loader test (CI):<br/>well-formed, self-consistent"]
+  V --> R["replay against vibe's<br/>storage/chain_db/paths.py<br/>(module 6.2, PR #214)"]
+```
+
+| Vectors | What Haskell computed | Checked offline by | Replayed against vibe by |
+|---|---|---|---|
+| `chaindb-paths/is_reachable.jsonl` (300 cases) | `ReachableSetup` exactly as its `Arbitrary` instance makes it, and `isReachable`'s `ChainDiff` (`prop_isReachable` holds on every case) | `tests/conformance/storage/test_chaindb_paths_vectors.py` | module 6.2 (PR #214) |
+| `chaindb-paths/is_reachable_extra.jsonl` (150 cases) | `isReachable` on the inputs `ReachableSetup` never makes (blocks missing from the VolatileDB, forks below the chain's anchor or from genesis), built from Haskell's generators, so that every branch of `isReachable` has cases | same | module 6.2 |
+| `chaindb-paths/compute_path.jsonl` (300 cases) | `computePath` over a VolatileDB block-info map and stream bounds: `Nothing` or the `Path` constructor and its points | same | module 6.2 |
+| `chaindb-paths/maximal_candidates.jsonl` (200 cases) | `maximalCandidates` over a chain with up to four forks, in Haskell's order, with and without a size limit | same | module 6.2 |
+
+Each file has a `.meta.json`. It records:
+
+- the exporter image ID;
+- GHC and the linked versions;
+- the seeds;
+- the file's SHA-256;
+- a coverage summary;
+- the JSON form.
+
+`infra/ledger-oracle/README.md`, "Storage-model traces", documents the
+design, the pin and the JSON form. The loader test runs in default CI without
+Docker. It checks only that the files load and agree with their metas, and
+that Haskell's answers are consistent with their inputs. It never claims
+agreement with vibe. The replay is the consumer module's test.
+
+The `chaindb-paths` replay is `tests/conformance/storage/test_chaindb_paths_replay.py`
+(module 6.2, VNODE-520). It also runs in default CI without Docker. It runs vibe's
+`is_reachable`, `compute_path` and `maximal_candidates` on all 950 cases and compares each
+result with Haskell's in the same JSON form. It also checks each file's case count, so a
+truncated file fails. vibe agrees on every case.
+
+Regenerate:
+
+```bash
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 --target storage-traces \
+  --output type=image,name=vibe-node/storage-traces:11.2.4,rewrite-timestamp=true infra/ledger-oracle
+python -m vibe.tools.oracle.storage_traces          # writes the files (pinned image only)
+python -m vibe.tools.oracle.storage_traces --check  # byte-for-byte comparison
+```
+
+Pass 2 adds the LedgerDB V2 state-machine traces for the V2 LedgerDB
+replayer. They will live in `tests/conformance/vectors/storage/ledgerdb-v2/`.
 
 ## Running Subsets
 

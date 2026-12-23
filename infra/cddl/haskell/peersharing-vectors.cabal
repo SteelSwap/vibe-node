@@ -1,0 +1,23 @@
+cabal-version: 3.0
+name:          peersharing-vectors
+version:       0.1.0.0
+synopsis:      Haskell-encoded peer-sharing messages for the CDDL sidecar
+description:
+  Encodes MsgSharePeers with the unmodified ouroboros-network 2.1.1.0 source
+  of Ouroboros.Network.PeerSelection.PeerSharing.Codec (copied into src/ from
+  vendor/ouroboros-network at build time) and the network package's SockAddr.
+  The output is the Haskell-encoded instance for the LIVE-5 check.
+license:       AGPL-3.0-only
+build-type:    Simple
+
+executable peersharing-vectors
+  main-is:          Main.hs
+  hs-source-dirs:   app src
+  other-modules:    Ouroboros.Network.PeerSelection.PeerSharing.Codec
+  default-language: GHC2021
+  ghc-options:      -Wall
+  build-depends:
+    , base
+    , bytestring
+    , cborg
+    , network

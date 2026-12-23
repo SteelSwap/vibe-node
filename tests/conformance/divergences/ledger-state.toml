@@ -42,3 +42,68 @@ test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_st
 finding = "EPOCH-01"
 owner_branch = "m7.1.4-ledger-core-types"
 note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1.4); ConwayPParams decodes since #189"
+
+# --- m7.0.4 golden corpus (VNODE-447): pre-Conway PParams JSON (m7.4.18), LeiosCert and Dijkstra PParams (upgrade track).
+# Each entry is one vendored golden file (case id in brackets); see
+# docs/development/test-matrix.md for the per-kind table. The owner deletes the
+# entries its PR turns into XPASS.
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-binary/LeiosCertPV12.cbor]"
+finding = "BHFC-13"
+owner_branch = "m7.upgrade-track"
+note = "LeiosCert (PV12+) has no vibe codec; Leios is NEW (plan §7.1); ledger-binary GoldenSpec.hs exampleLeiosCert"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-binary/LeiosCertPV13.cbor]"
+finding = "BHFC-13"
+owner_branch = "m7.upgrade-track"
+note = "LeiosCert (PV12+) has no vibe codec; Leios is NEW (plan §7.1); ledger-binary GoldenSpec.hs exampleLeiosCert"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/alonzo/impl/golden/pparams.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.18-genesis-initial-state"
+note = "alonzo pparams.json (decode only, JSON.hs:70-76): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/babbage/impl/golden/pparams.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.18-genesis-initial-state"
+note = "babbage pparams.json (decode only, JSON.hs:70-76): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/pparams.json]"
+finding = "BHFC-13"
+owner_branch = "m7.upgrade-track"
+note = "dijkstra pparams.json (decode only, JSON.hs:70-76): Dijkstra PParams are NEW (plan §7.1)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/shelley/impl/golden/pparams.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.18-genesis-initial-state"
+note = "shelley pparams.json (decode only, JSON.hs:70-76): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/alonzo/impl/golden/pparams-update.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.18-genesis-initial-state"
+note = "alonzo pparams-update.json (encodePretty, JSON.hs:78-87): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/babbage/impl/golden/pparams-update.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.18-genesis-initial-state"
+note = "babbage pparams-update.json (encodePretty, JSON.hs:78-87): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/pparams-update.json]"
+finding = "BHFC-13"
+owner_branch = "m7.upgrade-track"
+note = "dijkstra pparams-update.json (encodePretty, JSON.hs:78-87): Dijkstra PParams are NEW (plan §7.1)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/shelley/impl/golden/pparams-update.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.18-genesis-initial-state"
+note = "shelley pparams-update.json (encodePretty, JSON.hs:78-87): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"

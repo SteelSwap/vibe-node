@@ -67,17 +67,9 @@ Each `_protocol.py` follows an identical structural pattern:
 
 ## 2. Block Decoding Duplication
 
-### Era Enum — Triplicated
+### Era Enum — Triplicated (resolved by M7.3.2)
 
-The `Era(IntEnum)` is defined in three files:
-
-| File | Lines | Members |
-|------|-------|---------|
-| `serialization/block.py:28` | BYRON_MAIN through CONWAY (0-7) | Canonical definition |
-| `serialization/transaction.py:46` | BYRON_MAIN through CONWAY (0-7) | Duplicate — comment says "Duplicated from block.py" |
-| `consensus/hfc.py:75` | BYRON through CONWAY (0-7) but different names | Different naming: `BYRON` vs `BYRON_MAIN`, no `BYRON_EBB` |
-
-**Recommendation:** Consolidate to a single `Era` enum, likely in `serialization/block.py` or a new `vibe/cardano/types.py`. The `hfc.py` version needs harmonization since it uses different member names.
+This report found three `Era(IntEnum)` definitions, in `serialization/block.py`, `serialization/transaction.py` and `consensus/hfc.py`, with different member names and with the Byron EBB and main tags swapped in the serialization copy. M7.3.2 (VNODE-504) deleted all three. The one era index is now `CardanoEra` in `vibe.cardano.consensus.hardfork.cardano.eras`, Haskell's `CardanoEras` position, and block tags are reached only through its converters (`era_of_block_tag`, `block_tag_of_era`, `era_index_of_block_tag`, `era_of_index`, `era_name`), checked against the Haskell goldens and the 11.2.4 oracle. See the "one era index" section of the [consensus reference](../node-reference/cardano/consensus/index.md).
 
 ### CBOR Block Decoding Paths
 
@@ -161,9 +153,9 @@ These modules are not yet wired into production code but have their own tests an
 | `serialization/eval_pycardano.py` | Standalone evaluation/testing tool |
 | `plutus/context.py` | Plutus ScriptContext building (Plutus evaluation) |
 
-### Era Enum Redundancy (Not Dead, But Duplicated)
+### Era Enum Redundancy (resolved by M7.3.2)
 
-The three `Era(IntEnum)` definitions are all used — but they should be one definition imported everywhere. See Section 2.
+The three `Era(IntEnum)` definitions were replaced by the single `CardanoEra` index. See Section 2.
 
 ---
 
@@ -204,7 +196,7 @@ No significant generic code was found trapped in vibe-cardano. The boundary is c
 
 ### High Priority (do in M6.2)
 
-1. **Consolidate `Era` enum** — Single definition, imported by `serialization/block.py`, `serialization/transaction.py`, and `consensus/hfc.py`
+1. ~~**Consolidate `Era` enum**~~ — done in M7.3.2: `CardanoEra` in `consensus/hardfork/cardano/eras.py` is the only era index
 2. **Extract `split_block()` helper** — Remove inline CBOR block decoding from `node/run.py`
 3. **Split `node/run.py`** (1756 lines) — At minimum into startup, sync loop, N2C servers, and forge loop
 
