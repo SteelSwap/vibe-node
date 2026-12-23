@@ -16,7 +16,7 @@ import pytest
 from vibe.tools.ingest.code import _get_release_tags, pinned_refs
 from vibe.tools.ingest.config import CODE_REPOS
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 
 PINS_TOML = """
 [[pin]]
