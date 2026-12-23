@@ -375,6 +375,16 @@ class StateStore:
         # assigned is never read back as that pool.
         self._pool_names: tuple[int, dict[int, Any]] = (-1, {})
         with self._lock:
+            # A WAL a crash left (a boundary backlog no maintenance step had folded yet:
+            # ``_maint_pending`` is in memory only) is folded here, on the boot path. After a
+            # crash SQLite only reconstructs the WAL index from the WAL
+            # (https://www.sqlite.org/fileformat2.html, 4.6 "WAL-Index Format"); it copies no
+            # frame (measured: the reopened index's backfill count is 0), so otherwise the first
+            # commit to reach the automatic checkpoint (the first tip flush, when the open
+            # writes nothing) copied the backlog. No reader exists yet; one in another process
+            # makes it partial, and the maintenance step folds the rest.
+            if not self._checkpoint_nowait():
+                self._begin_maintenance()
             _init_schema(self._db, self._path)
             # groups no version can refer to any more: built after the anchor by versions
             # a crash (or a shutdown before their flush) discarded

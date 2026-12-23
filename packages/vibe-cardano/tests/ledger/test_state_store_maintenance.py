@@ -447,8 +447,9 @@ def test_a_backlog_a_crash_left_is_folded_by_the_open_not_by_the_first_tip_flush
     """Review of follow-up 3: a crash (SIGKILL, power loss) while a backlog is pending.
 
     The pending flag is in memory only, so the reopened store's writer has SQLite's
-    automatic checkpoint on and a WAL that still holds the whole boundary backlog: SQLite
-    recovery rebuilds the WAL index but checkpoints nothing (wal.html, "Recovery"). When
+    automatic checkpoint on and a WAL that still holds the whole boundary backlog: after a
+    crash SQLite reconstructs the WAL index from the WAL (fileformat2.html, 4.6) and copies
+    no frame. When
     the open has nothing to write, the first commit that reaches the automatic checkpoint
     is the first tip flush, which then copied the backlog (about 929 MiB at 5.2 M
     accounts). The open now folds a WAL left by a crash on the boot path; the first tip
