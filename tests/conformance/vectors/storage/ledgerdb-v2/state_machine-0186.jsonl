@@ -1,0 +1,6 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":9328419179692807069,"secParam":2}
+{"blocks":[{"hash":[0],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[0],"slot":1}},"valid":true}],"cmd":"ValidateAndCommit","handles":{"ledgerdb":2,"traced":2},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}
+{"cmd":"DropAndRestore","fs":{},"handles":{"ledgerdb":2,"traced":2},"n":0,"polarity":"+","post":true,"precondition":true,"salt":13677776162977375579}
+{"cmd":"DropAndRestore","fs":{},"handles":{"ledgerdb":1,"traced":1},"n":1,"polarity":"+","post":true,"precondition":true,"salt":6435936644718673843}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"DropAndRestore","fs":{},"handles":{"ledgerdb":1,"traced":1},"n":0,"polarity":"+","post":true,"precondition":true,"salt":10368147673218851164}

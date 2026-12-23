@@ -3,9 +3,9 @@
 Unit-level checks of ExUnits type invariants and cost-model serialization.
 (The live Ogmios tier and the Ogmios-JSON fixture checks were removed by
 m7.0.2: they compared the Haskell node with itself. Version availability and
-cost-model parameter names moved to ``vibe.cardano.plutus.ledger_api`` in
-m7.5.3 and are tested against the vendored Haskell in
-``packages/vibe-cardano/tests/plutus/ledger_api/``. The plutus system replaces
+cost-model parameter names moved to ``uplc.ledger_api`` (m7.5.3, then the
+uplc fork in m7.5.2b) and are tested against the vendored Haskell in
+``packages/vibe-cardano/tests/plutus/test_ledger_api_haskell_pin.py``. The plutus system replaces
 this file with the plutus-conformance 1.71 corpus, PLU-14.)
 
 Spec references:

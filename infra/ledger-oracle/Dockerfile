@@ -24,7 +24,8 @@
 # "Storage-model traces"); they are only built with --target storage-traces
 # and do not change the runtime image:
 #   storage-traces-deps   the exporter's extra test libraries, on top of deps
-#   storage-traces-build  Haskell's storage-test Paths module + the exporter
+#   storage-traces-build  Haskell's storage-test Paths and LedgerDB StateMachine
+#                         modules + the exporter
 #   storage-traces        a slim image with the exporter
 #
 # Where each pin comes from (vendor/cardano-node is cardano-node 11.2.4):
@@ -175,8 +176,10 @@ FROM deps AS storage-traces-deps
 
 # The exporter's plan is the oracle's (storage-traces.project imports
 # cabal.project and the freeze file) plus the test libraries storage-test
-# links: unstable-consensus-testlib, QuickCheck, tasty. -j2: the testlib is
-# large and the oracle's packages are already in the store.
+# links: unstable-consensus-testlib, QuickCheck, tasty, fs-sim and (pass 2,
+# not in the freeze; pinned in storage-traces.project) quickcheck-dynamic.
+# -j2: the testlib is large and the oracle's packages are already in the
+# store.
 COPY storage-traces.project ./
 COPY storage-traces/storage-traces.cabal ./storage-traces/
 RUN mkdir -p storage-traces/app storage-traces/storage-test \
@@ -205,13 +208,60 @@ RUN mkdir -p /tmp/consensus storage-traces/storage-test/Test/Ouroboros/Storage/C
          > storage-traces/storage-test/Test/Ouroboros/Storage/ChainDB/Paths.hs \
     && test "$(diff "/tmp/consensus/${PATHS_TEST}" storage-traces/storage-test/Test/Ouroboros/Storage/ChainDB/Paths.hs | grep -c '^[<>]')" = 2 \
     && rm -rf /tmp/consensus
+# Pass 2: storage-test's LedgerDB state machine and its TestBlock, from the
+# same tarball, checked by SHA-256 (and against vendor/ouroboros-consensus by
+# tests/conformance/storage/test_ledger_db_v2_vectors.py). The only edits
+# drop the export lists, `(tests)` and the five-line `( TestBlock ... )`, so
+# that the exporter can import the Model, its Action constructors, perform's
+# environment and the block generator; the build fails if anything else
+# would change. The library modules the traces exercise (the V2 LedgerDB,
+# its forker and in-memory backend, the LedgerDB API and the testlib
+# TestBlock) are checked too: they are the sources the library was built from.
+ARG LDB_SM_TEST=ouroboros-consensus-5.5.0.0/ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/LedgerDB/StateMachine.hs
+ARG LDB_SM_TEST_SHA256=2adfb89e2aa8863b007a21a944f97606fe81ee69c8c76d93f8467cc662ba91d3
+ARG LDB_TB_TEST=ouroboros-consensus-5.5.0.0/ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/LedgerDB/StateMachine/TestBlock.hs
+ARG LDB_TB_TEST_SHA256=6b1a1ccd2cc87df9112d120c01693149d09b66da7587c5ef44ad906fb0c8059e
+ARG LDB_LIB=ouroboros-consensus-5.5.0.0/ouroboros-consensus/src
+RUN mkdir -p /tmp/consensus storage-traces/storage-test/Test/Ouroboros/Storage/LedgerDB/StateMachine \
+    && tar -xzf "${CONSENSUS_TARBALL}" -C /tmp/consensus "${LDB_SM_TEST}" "${LDB_TB_TEST}" "${LDB_LIB}" \
+    && echo "${LDB_SM_TEST_SHA256}  /tmp/consensus/${LDB_SM_TEST}" | sha256sum -c - \
+    && echo "${LDB_TB_TEST_SHA256}  /tmp/consensus/${LDB_TB_TEST}" | sha256sum -c - \
+    && cd "/tmp/consensus/${LDB_LIB}" \
+    && printf '%s\n' \
+         '6f53489865ca71208ea4026ab9616cf239730bbd4c08ba9fd56e3f2346268566  ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2.hs' \
+         'e6af651976528029385a352ce9da4abcba10dd9903e54afaaf8064d82ca0a03a  ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs' \
+         '143e89b36c91007bc7f802f70992f60739f5d8792b25a7baa7696302cf600319  ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs' \
+         '5dd051f1a35694df26b121faa12b9949726372880f2df0a29963b08b51b13b99  ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs' \
+         '6ab6fd3554b06c7632f739aeee8a8b8db7f234c78c498ba3e02285eea6eda253  ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs' \
+         '562fb49a78c8ff7309369487cbe53c3ea02a562e149fa05a40ab6ff73c051c6d  ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Forker.hs' \
+         '757eb5ee20402606e696adbf8f548b85533664c51edd875fed0b266dc1637d74  unstable-consensus-testlib/Test/Util/TestBlock.hs' \
+       | sha256sum -c - \
+    && cd /oracle \
+    && sed 's/^module Test\.Ouroboros\.Storage\.LedgerDB\.StateMachine (tests) where$/module Test.Ouroboros.Storage.LedgerDB.StateMachine where/' \
+         "/tmp/consensus/${LDB_SM_TEST}" \
+         > storage-traces/storage-test/Test/Ouroboros/Storage/LedgerDB/StateMachine.hs \
+    && test "$(diff "/tmp/consensus/${LDB_SM_TEST}" storage-traces/storage-test/Test/Ouroboros/Storage/LedgerDB/StateMachine.hs | grep -c '^[<>]')" = 2 \
+    && sed '/^module Test\.Ouroboros\.Storage\.LedgerDB\.StateMachine\.TestBlock$/,/^  ) where$/c module Test.Ouroboros.Storage.LedgerDB.StateMachine.TestBlock where' \
+         "/tmp/consensus/${LDB_TB_TEST}" \
+         > storage-traces/storage-test/Test/Ouroboros/Storage/LedgerDB/StateMachine/TestBlock.hs \
+    && { diff "/tmp/consensus/${LDB_TB_TEST}" storage-traces/storage-test/Test/Ouroboros/Storage/LedgerDB/StateMachine/TestBlock.hs \
+           > /tmp/tb.diff; test $? = 1; } \
+    && printf '%s\n' '17,22c17' \
+         '< module Test.Ouroboros.Storage.LedgerDB.StateMachine.TestBlock' \
+         '<   ( TestBlock' '<   , extLedgerDbConfig' '<   , genBlocks' '<   , genesis' '<   ) where' \
+         '---' '> module Test.Ouroboros.Storage.LedgerDB.StateMachine.TestBlock where' \
+       | cmp - /tmp/tb.diff \
+    && rm -rf /tmp/consensus /tmp/tb.diff
 COPY storage-traces/app ./storage-traces/app
+# The last command runs Haskell's own InMemV2 property (StateMachine.hs:88-89:
+# 100,000 tests, its withNumTests overrides tasty's count) on a fixed seed.
 RUN cabal build exe:storage-traces --project-file=storage-traces.project -j2 \
     && mkdir -p /out \
     && cp "$(cabal list-bin exe:storage-traces --project-file=storage-traces.project)" /out/storage-traces \
     && strip /out/storage-traces \
     && /out/storage-traces --version \
-    && /out/storage-traces tasty --quickcheck-tests 1000 --quickcheck-replay 20261222
+    && /out/storage-traces tasty --quickcheck-tests 1000 --quickcheck-replay 20261222 \
+    && /out/storage-traces tasty-ledgerdb -p InMemV2 --quickcheck-replay 20261222
 
 ############################################################################
 FROM ${DEBIAN_IMAGE} AS storage-traces
@@ -231,9 +281,11 @@ RUN printf '%s\n' \
       'Check-Valid-Until: no' \
       > /etc/apt/sources.list.d/debian.sources
 # What `ldd storage-traces` lists beyond libc (libsodium and secp256k1 are
-# copied from the build stage below).
+# copied from the build stage below). liburing2: pass 2's LedgerDB
+# StateMachine module imports the LSM backend, which links blockio-uring;
+# the exporter never runs that backend.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libgmp10 libstdc++6 zlib1g \
+      libgmp10 libstdc++6 liburing2 zlib1g \
     && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log \
          /var/cache/debconf/*-old /var/lib/dpkg/*-old /var/cache/ldconfig/aux-cache
 COPY --from=storage-traces-build /usr/local/lib/libsodium.so* /usr/local/lib/
@@ -246,6 +298,95 @@ LABEL org.opencontainers.image.title="vibe-node storage-traces" \
       org.opencontainers.image.version="11.2.4"
 
 ENTRYPOINT ["storage-traces"]
+CMD ["--version"]
+
+############################################################################
+# HFC history vectors (m7.3.4, README.md "HFC history vectors"). Not part of
+# the default (runtime) image: build with --target hfc-history. Like the
+# storage-traces stages, these come before `runtime`, so the default target
+# and its pinned image ID stay as they are.
+FROM deps AS hfc-history-deps
+
+# The exporter's plan is the oracle's (hfc-history.project imports
+# cabal.project and the freeze file) plus QuickCheck, which the 11.2.4 plan
+# pins (2.18.0.0) and Infra.hs needs.
+COPY hfc-history.project ./
+COPY hfc-history/hfc-history.cabal ./hfc-history/
+RUN mkdir -p hfc-history/app hfc-history/consensus-test \
+    && cabal build exe:hfc-history --project-file=hfc-history.project \
+         --only-dependencies -j2
+
+############################################################################
+FROM hfc-history-deps AS hfc-history-build
+
+# Haskell's own hard-fork history test generators, from the
+# ouroboros-consensus 5.5.0.0 tarball the library is built from. The deps
+# stage's store already holds the library, so cabal may not have kept the
+# tarball: it is fetched from CHaP when missing and checked against the
+# SHA-256 in CHaP's signed index (01-index.tar, which `cabal update`
+# verified) and against the pin below. Infra.hs is compiled unchanged; its
+# SHA-256 is checked here and, against the vendored file, by
+# tests/conformance/consensus/test_hfc_history_vectors.py.
+ARG CONSENSUS_TARBALL=/root/.cabal/packages/cardano-haskell-packages/ouroboros-consensus/5.5.0.0/ouroboros-consensus-5.5.0.0.tar.gz
+ARG CONSENSUS_TARBALL_SHA256=d0cfbdb5e4ba5608e93d0e54810609be39b0bbaf6a9f4a21fefe9506a1fa3a92
+ARG INFRA_TEST=ouroboros-consensus-5.5.0.0/ouroboros-consensus/test/consensus-test/Test/Consensus/HardFork/Infra.hs
+ARG INFRA_TEST_SHA256=51924c36a4a5a2ef5681768b5b33d917f7eae48e33a221703522140ab37b3785
+RUN index_sha="$(tar -xOf /root/.cabal/packages/cardano-haskell-packages/01-index.tar \
+         ouroboros-consensus/5.5.0.0/package.json \
+       | jq -r '.signed.targets["<repo>/package/ouroboros-consensus-5.5.0.0.tar.gz"].hashes.sha256')" \
+    && test "${index_sha}" = "${CONSENSUS_TARBALL_SHA256}" \
+    && if [ ! -f "${CONSENSUS_TARBALL}" ]; then \
+         mkdir -p "$(dirname "${CONSENSUS_TARBALL}")" \
+         && curl --proto '=https' --tlsv1.2 -fsSL \
+              https://chap.intersectmbo.org/package/ouroboros-consensus-5.5.0.0.tar.gz \
+              -o "${CONSENSUS_TARBALL}"; \
+       fi \
+    && echo "${CONSENSUS_TARBALL_SHA256}  ${CONSENSUS_TARBALL}" | sha256sum -c - \
+    && mkdir -p /tmp/consensus hfc-history/consensus-test/Test/Consensus/HardFork \
+    && tar -xzf "${CONSENSUS_TARBALL}" -C /tmp/consensus "${INFRA_TEST}" \
+    && echo "${INFRA_TEST_SHA256}  /tmp/consensus/${INFRA_TEST}" | sha256sum -c - \
+    && cp "/tmp/consensus/${INFRA_TEST}" hfc-history/consensus-test/Test/Consensus/HardFork/Infra.hs \
+    && rm -rf /tmp/consensus
+COPY hfc-history/app ./hfc-history/app
+RUN cabal build exe:hfc-history --project-file=hfc-history.project -j2 \
+    && mkdir -p /out \
+    && cp "$(cabal list-bin exe:hfc-history --project-file=hfc-history.project)" /out/hfc-history \
+    && strip /out/hfc-history \
+    && /out/hfc-history --version
+
+############################################################################
+FROM ${DEBIAN_IMAGE} AS hfc-history
+
+ARG DEBIAN_SNAPSHOT
+# Every apt package from one snapshot.debian.org timestamp.
+RUN printf '%s\n' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm bookworm-updates' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' '' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm-security' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' \
+      > /etc/apt/sources.list.d/debian.sources
+# What `ldd hfc-history` lists beyond libc (libsodium and secp256k1 are
+# copied from the build stage below).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libgmp10 libstdc++6 zlib1g \
+    && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log \
+         /var/cache/debconf/*-old /var/lib/dpkg/*-old /var/cache/ldconfig/aux-cache
+COPY --from=hfc-history-build /usr/local/lib/libsodium.so* /usr/local/lib/
+COPY --from=hfc-history-build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
+COPY --from=hfc-history-build /out/hfc-history /usr/local/bin/hfc-history
+RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && hfc-history --version
+
+LABEL org.opencontainers.image.title="vibe-node hfc-history" \
+      org.opencontainers.image.description="Exports ouroboros-consensus 5.5.0.0 hard-fork history answers (cardano-node 11.2.4) as JSONL vectors" \
+      org.opencontainers.image.version="11.2.4"
+
+ENTRYPOINT ["hfc-history"]
 CMD ["--version"]
 
 ############################################################################

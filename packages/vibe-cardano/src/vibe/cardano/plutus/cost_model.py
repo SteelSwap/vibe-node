@@ -3,9 +3,9 @@
 Legacy module, kept only for the old uplc bridge (``vibe.cardano.plutus.evaluate``)
 and its tests. Module 5.3 removed its version, builtin-availability and
 parameter-name tables (they gated by language only and sorted the parameter
-names alphabetically); their replacements are
-:mod:`vibe.cardano.plutus.ledger_api.versions` and
-:mod:`vibe.cardano.plutus.ledger_api.param_name`. Module 5.8
+names alphabetically); their replacements are ``uplc.ledger_api.versions``
+and ``uplc.ledger_api.param_name`` (moved into the uplc fork by 5.2b),
+reached through :mod:`vibe.cardano.core_types`. Module 5.8
 (``m7.5.8-ledger-language-costmodels``) deletes the rest of this file in favour
 of :mod:`vibe.cardano.ledger.core.plutus.cost_models`.
 """

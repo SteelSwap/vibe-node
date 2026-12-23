@@ -136,6 +136,17 @@ The goal is dual-audience documentation: a newcomer should be able to look at a 
 - **Development log entries in `docs/development/devlog/`** should reference the Plane work items they address
 - Plane is the internal coordination tool; the docs are the public-facing record
 
+### Using Plane
+Elder Millenial decides what is tracked and when it is done; the agent proposes and keeps the cards current.
+
+- **Almost everything gets a card.** That includes new work, follow-ups, deferred items, review findings and bugs found along the way. Nothing is deferred only in a PR comment, a chat or a private note.
+- **Ask before filing.** Before creating a card, ask Elder whether it needs a new card or whether the follow-up should be rolled into an existing one. Search the existing cards first, and propose the one it would fit.
+- **Starting work moves the card to In Progress.** When you start a task, move its card to In Progress.
+- **Done needs Elder's sign-off.** A task is not complete when the code merges or the tests pass. When you think the work is finished, ask Elder whether it is done and can be marked so in Plane. Move the card to Done only after he says yes.
+- **Comment instead of duplicating.** When an item belongs to an existing card, add a comment there (what was found, what is left, links to PRs and commits) instead of opening a second card.
+- **Use the Plane MCP tools** (`mcp__plane__*`) for every read and write. The project is `VNODE`, and module cards are titled `M<milestone>.<module> <name>: <outcome>`.
+- **Keep private infrastructure out.** The rules in "Except Our Private Infrastructure" below apply to card titles, descriptions and comments.
+
 ### Except Our Private Infrastructure
 Radical transparency covers the **process and the code**, not the machines we run them on. **Never publish anything about our personal deployments.** That means no host or machine names, IP addresses (public, LAN or Tailscale), SSH aliases, usernames or home-directory paths, hardware specs, network layout, and no mention of other services or workloads that share those hosts.
 

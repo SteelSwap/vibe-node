@@ -115,11 +115,68 @@ The preview compose file's `genesis-init` service makes that copy with `jq`.
 | Shelley, Alonzo, Conway, Dijkstra genesis | blake2b-256 of the file bytes |
 | Checkpoints file | blake2b-256 of the file bytes |
 
-A mismatch stops the node with `Wrong genesis file: the actual hash is …, but the
-expected genesis hash given in the node configuration file is …`. The initial
-Praos nonce is the Shelley genesis hash. The network magic and the system start
-are the Byron genesis's `protocolConsts.protocolMagic` and `startTime`: the
-hard-fork combinator takes both from its first era.
+The node then decodes each file with a typed decoder that follows the Haskell
+`FromJSON` instance field by field, in the same order and with aeson's error
+paths (`Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1`).
+JSON is read as aeson reads it: every number is an exact `Scientific`, and a key
+repeated in one object keeps its *first* value (Python's `json` would keep the
+last; cardano-node 11.2.4 refuses a Shelley genesis whose first `securityParam`
+is 0 and starts one whose last is 0). The node then
+builds `CardanoProtocolParams` from them as `mkSomeConsensusProtocolCardano`
+does (`vibe.cardano.consensus.hardfork.cardano.protocol_params`):
+
+| Piece | Value |
+|-------|-------|
+| Network magic, system start | the Byron genesis's `protocolConsts.protocolMagic` and `startTime` (the hard-fork combinator takes both from its first era) |
+| Praos parameters | the Shelley genesis: `securityParam` (a `NonZero`: 0 is refused), `activeSlotsCoeff`, `epochLength`, `slotLength` (floored to the microsecond), `slotsPerKESPeriod` |
+| Initial Praos nonce | the Shelley genesis hash |
+| Hard-fork triggers | `Test<Era>HardForkAtEpoch` when set, else the era's first protocol version (Shelley 2, Allegra 3, Mary 4, Alonzo 5, Babbage 7, Conway 9) |
+| Declared protocol version | 11.6, or 12.0 with `ExperimentalHardForksEnabled`; headers above its major are `ObsoleteNode` |
+| Ledger transition config | the Shelley, Alonzo and Conway genesis records |
+
+A bad file stops the node with the lines cardano-node 11.2.4 prints, with
+`vibe-node:` for `cardano-node:`. In the legacy dialect that is the error's
+`Show` and its `prettyError`:
+
+```text
+CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisHashMismatch "<actual>" "<expected>"))
+vibe-node: Shelley related: Wrong genesis file: the actual hash is "<actual>", but the expected genesis hash given in the node configuration file is "<expected>"
+```
+
+In the envelope dialect cardano-config reports it while parsing the configuration:
+
+```text
+vibe-node: Error parsing the cardano-node configuration (section "Protocol") in <dir>/shelley-genesis.json:
+  Error in $.ShelleyGenesisFile: GenesisHashMismatch "<dir>/shelley-genesis.json" Mismatch (RelEQ) {supplied: "<actual>", expected: "<expected>"}
+```
+
+The Byron `blockVersionData.slotDuration` is a canonical-JSON string read
+with GHC's `Read Natural` (cardano-prelude's `FromJSON m Natural` is
+`parseJSString (readEither . Text.unpack)`), ported from base 4.18.3.0 in
+`vibe.cardano.node.protocol._ghc_read`. So `" 20000 "`, `"(20000)"`,
+`"0x4e20"`, `"0o47040"` and `"-0"` are read (the last as 0); `"0b…"`, `"+20000"`,
+`"-1"`, `"2e4"`, `"20000.0"` and `""` are refused with
+`seActual = Just "Failed to parse value from JSString <s>\nParser failed with error: Prelude.read: no parse"`.
+`tests/conformance/vectors/node/genesis/read_natural.json` holds GHC 9.6.7's
+answer for 3000 further strings (`genesis_oracle read-natural`).
+
+Zero era parameters that Haskell only divides by once its database is open
+(a Byron `slotDuration` of `"0"`, a Shelley `slotLength` below a microsecond,
+a Shelley `epochLength` of 0) stop vibe at start-up with the same text:
+`vibe-node: Ratio has zero denominator` or `vibe-node: divide by zero`. When
+the epoch length and a slot length are both zero, 11.2.4 prints
+`divide by zero`, and so does vibe.
+
+The goldens of every case (hash mismatch, missing file, `k = 0`, malformed
+fields, malformed dates, repeated keys, zero era parameters, Byron
+`slotDuration` strings, both dialects) are in
+`tests/conformance/vectors/node/genesis/errors.json`, recorded with
+`python -m vibe.tools.oracle.genesis_oracle errors` (its `meta` names the
+image and image ID); the cases whose text still
+differs (JSON syntax errors, malformed `initialFunds` addresses and values,
+malformed Byron balances and delegations) are listed in the gap analysis. The reader keeps the configuration dialects behind
+`build_node_configuration`, so cardano-config's format 4 (cardano-node 11.3)
+can be added there without touching the genesis readers.
 
 ### Environment variables
 
@@ -283,18 +340,34 @@ vibe-node ingest code [OPTIONS]
 
 Index Haskell and Agda source code from vendor submodules by release tag.
 
+By default each repo is indexed at its most recent release tags (the tag
+patterns and per-repo caps in `vibe.tools.ingest.config`). `--pinned` indexes
+exactly the refs that `vendor/pins.toml` pins for the node target: each pin's
+tag, or its commit when it has no tag. A second checkout of the same upstream
+repo, such as `vendor/cardano-ledger-protocol`, is indexed through that repo.
+`--ref` indexes named tags or commits of one repo. A ref the submodule does not
+have is an error; fetch it first. Indexed refs are skipped on a re-run.
+
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--repo`, `-r` | all 6 repos | Single repo to ingest (e.g. `cardano-ledger`) |
-| `--limit`, `-n` | unlimited | Max tags per repo |
+| `--repo`, `-r` | all 7 repos | Single repo to ingest (e.g. `cardano-ledger`); an unknown name is an error |
+| `--limit`, `-n` | unlimited | Max not-yet-indexed tags per repo, oldest first |
+| `--pinned` | off | Index exactly the `vendor/pins.toml` refs |
+| `--ref` | none | Index exactly this tag or commit; repeatable, needs `--repo` |
 
 ```bash
-# Index everything
+# Index every repo at its recent release tags
 vibe-node ingest code
 
-# Single repo, 2 most recent tags
-vibe-node ingest code --repo cardano-node --limit 2
+# Index the node target's pinned refs only
+vibe-node ingest code --pinned
+
+# Two named tags of one repo
+vibe-node ingest code --repo cardano-node --ref 11.2.4 --ref 11.3.0
 ```
+
+The command checks out each ref inside the submodule, so run it in a worktree
+of its own, not in a checkout other work is using.
 
 ---
 
