@@ -15,6 +15,7 @@ import hashlib
 
 import pytest
 
+from vibe.cardano.consensus.protocol.praos import PraosIsLeader
 from vibe.cardano.crypto.kes import (
     CARDANO_KES_DEPTH,
     KesSecretKey,
@@ -23,8 +24,8 @@ from vibe.cardano.crypto.kes import (
     kes_sign,
 )
 from vibe.cardano.crypto.ocert import OperationalCert
+from vibe.cardano.crypto.vrf import CertifiedVRF
 from vibe.cardano.forge.block import forge_block
-from vibe.cardano.forge.leader import LeaderProof
 from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
@@ -72,12 +73,10 @@ def ocert(kes_key: KesSecretKey) -> OperationalCert:
 
 
 @pytest.fixture(scope="session")
-def leader_proof() -> LeaderProof:
+def is_leader() -> PraosIsLeader:
     """Mock leader proof (avoids VRF native extension requirement)."""
-    return LeaderProof(
-        vrf_proof=_random_bytes(80, seed=10),
-        vrf_output=_random_bytes(64, seed=11),
-        slot=1000,
+    return PraosIsLeader(
+        CertifiedVRF(output=_random_bytes(64, seed=11), proof=_random_bytes(80, seed=10))
     )
 
 
@@ -169,7 +168,7 @@ class TestForgeEndToEnd:
     def test_forge_block_empty(
         self,
         benchmark,
-        leader_proof: LeaderProof,
+        is_leader: PraosIsLeader,
         prev_header_hash: bytes,
         kes_key: KesSecretKey,
         ocert: OperationalCert,
@@ -180,7 +179,8 @@ class TestForgeEndToEnd:
         result = benchmark.pedantic(
             forge_block,
             args=(
-                leader_proof,
+                1000,  # slot
+                is_leader,
                 100,  # prev_block_number
                 prev_header_hash,
                 [],  # mempool_txs (empty)
@@ -199,7 +199,7 @@ class TestForgeEndToEnd:
     def test_forge_block_10_txs(
         self,
         benchmark,
-        leader_proof: LeaderProof,
+        is_leader: PraosIsLeader,
         prev_header_hash: bytes,
         kes_key: KesSecretKey,
         ocert: OperationalCert,
@@ -211,7 +211,8 @@ class TestForgeEndToEnd:
         result = benchmark.pedantic(
             forge_block,
             args=(
-                leader_proof,
+                1000,  # slot
+                is_leader,
                 100,
                 prev_header_hash,
                 sample_txs,
@@ -229,7 +230,7 @@ class TestForgeEndToEnd:
     def test_forge_block_100_txs(
         self,
         benchmark,
-        leader_proof: LeaderProof,
+        is_leader: PraosIsLeader,
         prev_header_hash: bytes,
         kes_key: KesSecretKey,
         ocert: OperationalCert,
@@ -249,7 +250,8 @@ class TestForgeEndToEnd:
         result = benchmark.pedantic(
             forge_block,
             args=(
-                leader_proof,
+                1000,  # slot
+                is_leader,
                 100,
                 prev_header_hash,
                 txs,
@@ -266,7 +268,7 @@ class TestForgeEndToEnd:
 
     def test_forge_under_200ms(
         self,
-        leader_proof: LeaderProof,
+        is_leader: PraosIsLeader,
         prev_header_hash: bytes,
         kes_key: KesSecretKey,
         ocert: OperationalCert,
@@ -286,7 +288,8 @@ class TestForgeEndToEnd:
         for _ in range(10):
             start = time.perf_counter()
             forge_block(
-                leader_proof,
+                1000,  # slot
+                is_leader,
                 100,
                 prev_header_hash,
                 sample_txs,

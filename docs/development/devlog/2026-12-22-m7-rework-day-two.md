@@ -117,7 +117,7 @@ That is the [Cardano Blueprint](https://cardano-scaling.github.io/cardano-bluepr
 
 ### Memory: the 48 h dry run that lasted 16.5 h (EVID-9)
 
-The EVID-9 dry run (VNODE-473) ran the new memory sampler on the devnet: two Haskell 11.2.4 nodes and one vibe node, 10 s samples, 48 h planned. The devnet host overheated and went offline after **16.5 h** (5,924 samples per node, no torn lines, no sample errors). The host has since been repaired.
+The EVID-9 dry run (VNODE-473) ran the new memory sampler on the devnet: two Haskell 11.2.4 nodes and one vibe node, 10 s samples, 48 h planned. The dry run stopped after **16.5 h** when the devnet host became unavailable (5,924 samples per node, no torn lines, no sample errors).
 
 Cgroup `memory.current` in MiB:
 
@@ -210,7 +210,7 @@ The memory dry run gives clean numbers, and it would be easy to quote them as "v
 | Issue | Cause | Fix / status |
 |---|---|---|
 | Two fork PRs (pycardano #12, uplc #12) never reached main | Merged into their stacked base branches after those had merged | Recovery PRs pycardano #13 and uplc #13; retarget stacked PRs before the lower PR merges |
-| 48 h memory dry run ended after 16.5 h | The devnet host overheated and went offline | Host repaired; the 16.5 h run is accepted as the sampler validation; swap fields follow in 0.13 before the first real soak |
+| 48 h memory dry run ended after 16.5 h | The devnet host became unavailable | The 16.5 h run is accepted as the sampler validation; swap fields follow in 0.13 before the first real soak |
 | Peer-sharing address list framed as definite-length | Our encoder differs from Haskell's indefinite list | Found by the CDDL sidecar (#215); filed for M7.7.5 |
 | LocalStateQuery accepts a point with a non-bytes hash | Decoder too lax compared with Haskell's `decodePoint` | Found by #215; filed for M7.8.2 |
 | Haskell's disk CDDLs fail their own goldens at consensus 5.5.0.0 | Four rules drifted from the encoders | Already fixed in ouroboros-consensus 6.0.0.0; the sidecar patches the rules for 5.5.0.0; nothing filed |

@@ -11,38 +11,64 @@ Covers the test specifications from the database for the storage subsystem:
 - test_ignore_block_equal_to_immutable_tip
 - test_accept_block_one_above_immutable_tip
 - test_immutable_tip_never_rolled_back
+
+Blocks are synthetic Conway disk blocks (:mod:`vibe.cardano.testing.chain_blocks`)
+in the Haskell-format VolatileDB on disk, one block per file so that garbage
+collection (whole files whose blocks all lie below the slot) is visible per
+block. ``make_hash(n)`` is the real hash of the block a test added under the
+number ``n`` (``add_chain``'s ``hash_offset + i``), or ``n`` as 32 bytes for a
+block no test added.
 """
 
 from __future__ import annotations
 
-import struct
-
 import pytest
 
+from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.testing.chain_blocks import ZERO_HASH, SynthBlock, open_volatile_db, synth_block
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
+_BLOCKS: dict[int, SynthBlock] = {}
+
 
 def make_hash(n: int) -> bytes:
-    """Create a deterministic 32-byte block hash from an integer."""
-    return n.to_bytes(32, "big")
+    """The hash of the block added as number ``n``, else ``n`` as 32 bytes."""
+    blk = _BLOCKS.get(n)
+    return blk.hash if blk is not None else n.to_bytes(32, "big")
 
 
-GENESIS_HASH = make_hash(0)
+GENESIS_HASH = ZERO_HASH
 
 
-def make_block_cbor(slot: int, block_number: int) -> bytes:
-    """Create fake CBOR bytes that encode slot and block number.
+def make_block(
+    n: int,
+    slot: int,
+    block_number: int,
+    predecessor: bytes,
+    *,
+    vrf_output: bytes | None = None,
+) -> SynthBlock:
+    """Block number ``n`` (``make_hash(n)`` afterwards)."""
+    blk = synth_block(slot, block_number, predecessor, vrf_output=vrf_output, salt=n)
+    _BLOCKS[n] = blk
+    return blk
 
-    Not real CBOR — just deterministic bytes for round-trip testing.
-    """
-    return struct.pack(">QI", slot, block_number) + b"\x00" * 20
+
+def add_block(chain_db: ChainDB, blk: SynthBlock):
+    return chain_db.add_block(blk.slot, blk.hash, blk.prev_hash, blk.block_no, blk.raw)
+
+
+def in_volatile(chain_db: ChainDB, block_hash: bytes) -> bytes | None:
+    """The block's bytes if the VolatileDB holds it."""
+    from vibe.cardano.storage.immutable_db.api import BlockComponent
+
+    return chain_db.volatile_db.get_block_component(BlockComponent.GET_RAW_BLOCK, block_hash)
 
 
 def add_chain(
@@ -52,8 +78,11 @@ def add_chain(
     start_block_number: int = 1,
     predecessor: bytes | None = None,
     hash_offset: int = 1,
+    tip_vrf: bytes | None = None,
 ) -> list[tuple[int, bytes, bytes, int, bytes]]:
     """Add a linear chain of blocks to the ChainDB.
+
+    ``tip_vrf`` sets the VRF output of the last block.
 
     Returns list of (slot, hash, predecessor_hash, block_number, cbor) tuples.
     """
@@ -62,11 +91,11 @@ def add_chain(
     for i in range(count):
         slot = start_slot + i
         bn = start_block_number + i
-        bh = make_hash(hash_offset + i)
-        cbor = make_block_cbor(slot, bn)
-        chain_db.add_block(slot, bh, pred, bn, cbor)
-        blocks.append((slot, bh, pred, bn, cbor))
-        pred = bh
+        vrf = tip_vrf if i == count - 1 else None
+        blk = make_block(hash_offset + i, slot, bn, pred, vrf_output=vrf)
+        add_block(chain_db, blk)
+        blocks.append((slot, blk.hash, pred, bn, blk.raw))
+        pred = blk.hash
     return blocks
 
 
@@ -79,7 +108,7 @@ def add_chain(
 def chain_db(tmp_path):
     """Create a ChainDB with k=3 for fast testing."""
     imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
-    vol = VolatileDB(db_dir=tmp_path / "volatile")
+    vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=3, snapshot_dir=tmp_path / "ledger")
     db = ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=3)
     db.start_chain_sel_runner()
@@ -91,7 +120,7 @@ def chain_db(tmp_path):
 def chain_db_k10(tmp_path):
     """Create a ChainDB with k=10 for immutable-tip tests."""
     imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
-    vol = VolatileDB(db_dir=tmp_path / "volatile")
+    vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=10, snapshot_dir=tmp_path / "ledger")
     db = ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=10)
     db.start_chain_sel_runner()
@@ -120,13 +149,7 @@ async def test_add_block_updates_tip(chain_db):
 async def test_tip_advances_with_each_block(chain_db):
     """Tip should update after every block with a higher block_number."""
     for i in range(1, 6):
-        chain_db.add_block(
-            slot=i,
-            block_hash=make_hash(i),
-            predecessor_hash=make_hash(i - 1) if i > 1 else GENESIS_HASH,
-            block_number=i,
-            cbor_bytes=make_block_cbor(i, i),
-        )
+        add_block(chain_db, make_block(i, i, i, make_hash(i - 1) if i > 1 else GENESIS_HASH))
         tip = await chain_db.get_tip()
         assert tip is not None
         assert tip[0] == i
@@ -161,20 +184,21 @@ async def test_chain_selection_prefers_higher_block_number(chain_db):
 
 @pytest.mark.asyncio
 async def test_chain_selection_equal_block_number_keeps_existing(chain_db):
-    """When two chains have equal block_number, keep the current tip.
+    """When two chains have equal block_number and the candidate's VRF output
+    is not lower, keep the current tip.
 
     Spec: test_chain_selection_equal_select_view_incomparable
     """
     # Chain A: blocks 1,2,3
-    blocks_a = add_chain(chain_db, start_slot=1, count=3, hash_offset=100)
+    blocks_a = add_chain(chain_db, start_slot=1, count=3, hash_offset=100, tip_vrf=b"\x01" * 64)
 
-    # Chain B (fork from genesis): also blocks 1,2,3 — same height
-    blocks_b = add_chain(chain_db, start_slot=10, count=3, hash_offset=200)
+    # Chain B (fork from genesis): also blocks 1,2,3 — same height, higher VRF
+    add_chain(chain_db, start_slot=10, count=3, hash_offset=200, tip_vrf=b"\x02" * 64)
 
     tip = await chain_db.get_tip()
     assert tip is not None
     # Chain A was added first and has block_number=3, chain B also has 3
-    # Since equal, we keep the first tip (chain A)
+    # Since equal and B's VRF is higher, we keep the first tip (chain A)
     assert tip[1] == blocks_a[2][1]
 
 
@@ -202,10 +226,10 @@ async def test_blocks_promoted_to_immutable_after_k(chain_db):
         result = await chain_db.immutable_db.get_block(bh)
         assert result == cbor, f"Block at slot {slot} missing from immutable"
 
-    # Blocks 5-7 should still be in volatile (or possibly GC'd from volatile
-    # if they were below the GC threshold — but blocks 5-7 are above slot 4)
-    for slot, bh, _, bn, cbor in blocks[4:]:
-        result = chain_db.volatile_db.get_block(bh)
+    # Blocks 4-7 should still be in volatile: GC removes the files whose
+    # blocks all lie strictly below the immutable tip's slot 4
+    for slot, bh, _, bn, cbor in blocks[3:]:
+        result = in_volatile(chain_db, bh)
         assert result == cbor, f"Block at slot {slot} missing from volatile"
 
 
@@ -213,15 +237,17 @@ async def test_blocks_promoted_to_immutable_after_k(chain_db):
 async def test_gc_cleans_volatile_after_promotion(chain_db):
     """After promotion, volatile GC should remove finalized blocks.
 
-    With k=3, after adding blocks 1..7, blocks 1..4 get promoted and
-    GC'd from volatile.
+    With k=3, after adding blocks 1..7, blocks 1..4 get promoted; the
+    VolatileDB files of blocks 1..3 (slots below the immutable tip's slot 4)
+    are garbage-collected. The block at slot 4 stays: GC is strict, as
+    Haskell's ``garbageCollect`` (VolatileDB/Impl.hs:440-505).
     """
     blocks = add_chain(chain_db, start_slot=1, count=7)
 
-    # Blocks at or below immutable slot 4 should be gone from volatile
-    for slot, bh, _, bn, cbor in blocks[:4]:
-        result = chain_db.volatile_db.get_block(bh)
+    for slot, bh, _, bn, cbor in blocks[:3]:
+        result = in_volatile(chain_db, bh)
         assert result is None, f"Block at slot {slot} should have been GC'd from volatile"
+    assert in_volatile(chain_db, blocks[3][1]) == blocks[3][4]
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +288,7 @@ async def test_get_block_fallback_to_immutable(chain_db):
 
     # Slot 1 block: promoted to immutable, GC'd from volatile
     bh = blocks[0][1]
-    assert chain_db.volatile_db.get_block(bh) is None
+    assert in_volatile(chain_db, bh) is None
     assert await chain_db.immutable_db.get_block(bh) is not None
 
     # ChainDB should still find it
@@ -309,18 +335,12 @@ async def test_ignore_block_older_than_immutable_tip(chain_db):
     # Immutable tip is at block_number=4
 
     # Try to add a block with block_number=2 (below immutable tip)
-    old_hash = make_hash(900)
-    vol_count_before = chain_db.volatile_db.block_count
-    chain_db.add_block(
-        slot=50,
-        block_hash=old_hash,
-        predecessor_hash=GENESIS_HASH,
-        block_number=2,
-        cbor_bytes=make_block_cbor(50, 2),
-    )
+    max_slot_before = chain_db.volatile_db.get_max_slot_no()
+    old = make_block(900, 50, 2, GENESIS_HASH)
+    add_block(chain_db, old)
     # Should not have been added to volatile
-    assert chain_db.volatile_db.block_count == vol_count_before
-    assert chain_db.volatile_db.get_block(old_hash) is None
+    assert chain_db.volatile_db.get_max_slot_no() == max_slot_before
+    assert in_volatile(chain_db, old.hash) is None
 
 
 @pytest.mark.asyncio
@@ -332,15 +352,9 @@ async def test_ignore_block_equal_to_immutable_tip(chain_db):
     add_chain(chain_db, start_slot=1, count=7)
     # Immutable tip at block_number=4
 
-    eq_hash = make_hash(901)
-    chain_db.add_block(
-        slot=51,
-        block_hash=eq_hash,
-        predecessor_hash=GENESIS_HASH,
-        block_number=4,
-        cbor_bytes=make_block_cbor(51, 4),
-    )
-    assert chain_db.volatile_db.get_block(eq_hash) is None
+    eq = make_block(901, 51, 4, GENESIS_HASH)
+    add_block(chain_db, eq)
+    assert in_volatile(chain_db, eq.hash) is None
 
 
 @pytest.mark.asyncio
@@ -352,16 +366,10 @@ async def test_accept_block_one_above_immutable_tip(chain_db):
     add_chain(chain_db, start_slot=1, count=7)
     # Immutable tip at block_number=4
 
-    new_hash = make_hash(902)
-    chain_db.add_block(
-        slot=52,
-        block_hash=new_hash,
-        predecessor_hash=make_hash(4),
-        block_number=5,
-        cbor_bytes=make_block_cbor(52, 5),
-    )
+    new = make_block(902, 52, 5, make_hash(4))
+    add_block(chain_db, new)
     # Should be in volatile
-    assert chain_db.volatile_db.get_block(new_hash) is not None
+    assert in_volatile(chain_db, new.hash) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -414,7 +422,7 @@ async def test_advance_immutable_explicit(chain_db):
 
     # All should be in volatile
     for _, bh, _, _, cbor in blocks:
-        assert chain_db.volatile_db.get_block(bh) == cbor
+        assert in_volatile(chain_db, bh) == cbor
 
     # Manually advance immutable to slot 2
     copied = await chain_db.advance_immutable(2)
@@ -424,8 +432,10 @@ async def test_advance_immutable_explicit(chain_db):
     for _, bh, _, _, cbor in blocks[:2]:
         assert await chain_db.immutable_db.get_block(bh) == cbor
 
-    # Block 3 should still be in volatile
-    assert chain_db.volatile_db.get_block(blocks[2][1]) is not None
+    # GC below slot 2 removed block 1's file; blocks 2 and 3 stay in volatile
+    assert in_volatile(chain_db, blocks[0][1]) is None
+    assert in_volatile(chain_db, blocks[1][1]) is not None
+    assert in_volatile(chain_db, blocks[2][1]) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -488,15 +498,9 @@ async def test_fork_blocks_older_than_immutable_ignored(chain_db):
     # Try a competing fork from genesis with block_numbers 1-3
     # These should all be ignored (below immutable tip)
     for i in range(1, 4):
-        fork_hash = make_hash(800 + i)
-        chain_db.add_block(
-            slot=100 + i,
-            block_hash=fork_hash,
-            predecessor_hash=make_hash(800 + i - 1) if i > 1 else GENESIS_HASH,
-            block_number=i,
-            cbor_bytes=make_block_cbor(100 + i, i),
-        )
-        assert chain_db.volatile_db.get_block(fork_hash) is None
+        fork = make_block(800 + i, 100 + i, i, make_hash(800 + i - 1) if i > 1 else GENESIS_HASH)
+        add_block(chain_db, fork)
+        assert in_volatile(chain_db, fork.hash) is None
 
     # Tip should still be the original chain
     tip = await chain_db.get_tip()
@@ -527,20 +531,16 @@ async def test_concurrent_read_during_write(chain_db):
     NUM_BLOCKS = 20
     read_results = []
     write_done = threading.Event()
+    chain = []
+    pred = GENESIS_HASH
+    for i in range(1, NUM_BLOCKS + 1):
+        chain.append(make_block(i, i, i, pred))
+        pred = chain[-1].hash
 
     def writer():
         """Add blocks sequentially via sync add_block."""
-        pred = GENESIS_HASH
-        for i in range(1, NUM_BLOCKS + 1):
-            bh = make_hash(i)
-            chain_db.add_block(
-                slot=i,
-                block_hash=bh,
-                predecessor_hash=pred,
-                block_number=i,
-                cbor_bytes=make_block_cbor(i, i),
-            )
-            pred = bh
+        for blk in chain:
+            add_block(chain_db, blk)
         write_done.set()
 
     async def reader():
@@ -569,7 +569,7 @@ async def test_concurrent_read_during_write(chain_db):
     # All blocks should be retrievable
     for i in range(1, NUM_BLOCKS + 1):
         block = await chain_db.get_block(make_hash(i))
-        assert block is not None, f"Block {i} not found after concurrent write"
+        assert block == chain[i - 1].raw, f"Block {i} not found after concurrent write"
 
     # Reader should have gotten some results (not necessarily all)
     assert len(read_results) > 0, "Reader should have observed at least one state"
@@ -592,24 +592,21 @@ async def test_concurrent_add_blocks(chain_db):
     NUM_CHAINS = 3
     BLOCKS_PER_CHAIN = 5  # Keep small to avoid immutable promotion complexity
 
-    all_hashes: list[list[bytes]] = [[] for _ in range(NUM_CHAINS)]
-
-    def add_fork(chain_id: int):
-        """Add a chain of blocks from a fork."""
+    all_blocks: list[list[SynthBlock]] = [[] for _ in range(NUM_CHAINS)]
+    for chain_id in range(NUM_CHAINS):
         pred = GENESIS_HASH
         base_offset = chain_id * 1000
         bn_offset = chain_id * BLOCKS_PER_CHAIN
         for i in range(1, BLOCKS_PER_CHAIN + 1):
-            bh = make_hash(base_offset + i)
-            all_hashes[chain_id].append(bh)
-            chain_db.add_block(
-                slot=base_offset + i,
-                block_hash=bh,
-                predecessor_hash=pred,
-                block_number=bn_offset + i,
-                cbor_bytes=make_block_cbor(base_offset + i, bn_offset + i),
-            )
-            pred = bh
+            blk = make_block(base_offset + i, base_offset + i, bn_offset + i, pred)
+            all_blocks[chain_id].append(blk)
+            pred = blk.hash
+    all_hashes = [[b.hash for b in blocks] for blocks in all_blocks]
+
+    def add_fork(chain_id: int):
+        """Add a chain of blocks from a fork."""
+        for blk in all_blocks[chain_id]:
+            add_block(chain_db, blk)
 
     # Run all fork writers concurrently in threads
     threads = [threading.Thread(target=add_fork, args=(c,)) for c in range(NUM_CHAINS)]
@@ -659,16 +656,10 @@ async def test_add_future_block_rejected(chain_db):
     add_chain(chain_db, start_slot=1, count=3)
 
     # Add a block at a very high slot — should be accepted by storage
-    future_hash = make_hash(999)
-    chain_db.add_block(
-        slot=999_999,
-        block_hash=future_hash,
-        predecessor_hash=make_hash(3),
-        block_number=4,
-        cbor_bytes=make_block_cbor(999_999, 4),
-    )
+    future = make_block(999, 999_999, 4, make_hash(3))
+    add_block(chain_db, future)
     # Block should be stored in volatile
-    assert chain_db.volatile_db.get_block(future_hash) is not None
+    assert in_volatile(chain_db, future.hash) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -712,12 +703,12 @@ async def test_get_max_slot(chain_db):
 async def test_close_then_reopen(tmp_path):
     """Close ChainDB, reopen, verify state persists.
 
-    The immutable DB state should survive close/reopen because it's
-    disk-backed. The volatile state is lost (in-memory only).
+    Both stores are on disk: the immutable blocks and the volatile blocks
+    survive close/reopen, and initial chain selection restores the tip.
     """
     # Create and populate
     imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
-    vol = VolatileDB(db_dir=tmp_path / "volatile")
+    vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=3, snapshot_dir=tmp_path / "ledger")
     db = ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=3)
     db.start_chain_sel_runner()
@@ -735,7 +726,7 @@ async def test_close_then_reopen(tmp_path):
 
     # Reopen with new sub-stores pointing to same directories
     imm2 = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
-    vol2 = VolatileDB(db_dir=tmp_path / "volatile")
+    vol2 = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led2 = LedgerDB(k=3, snapshot_dir=tmp_path / "ledger")
     db2 = ChainDB(immutable_db=imm2, volatile_db=vol2, ledger_db=led2, k=3)
 
@@ -747,43 +738,11 @@ async def test_close_then_reopen(tmp_path):
         result = await db2.immutable_db.get_block(bh)
         assert result == cbor, f"Block at slot {slot} should persist in immutable"
 
-
-# ---------------------------------------------------------------------------
-# Test: wipe volatile DB
-# test_wipe_volatile_db
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_wipe_volatile_db(chain_db):
-    """Wipe volatile, verify chain reverts to immutable tip.
-
-    After wiping the volatile DB, only immutable blocks should remain
-    accessible and the tip should revert to the immutable tip.
-    """
-    blocks = add_chain(chain_db, start_slot=1, count=7)
-    # Immutable tip at slot 4, volatile has blocks 5-7
-
-    tip_before = await chain_db.get_tip()
-    assert tip_before is not None
-    assert tip_before[0] == 7
-
-    # Wipe volatile
-    await chain_db.wipe_volatile()
-
-    # Tip should revert to immutable tip
-    tip_after = await chain_db.get_tip()
-    assert tip_after is not None
-    assert tip_after[0] == 4  # immutable tip slot
-
-    # Volatile blocks should be gone
-    for slot, bh, _, bn, cbor in blocks[4:]:
-        assert chain_db.volatile_db.get_block(bh) is None
-
-    # Immutable blocks should still be accessible
-    for slot, bh, _, bn, cbor in blocks[:4]:
-        result = await chain_db.immutable_db.get_block(bh)
-        assert result == cbor
+    # Volatile blocks persist and the tip is restored from them
+    for slot, bh, _, bn, cbor in blocks[3:]:
+        assert in_volatile(db2, bh) == cbor, f"Block at slot {slot} should persist in volatile"
+    assert await db2.initial_chain_selection() == 3
+    assert await db2.get_tip() == (7, blocks[-1][1], 7)
 
 
 # ---------------------------------------------------------------------------
@@ -800,19 +759,19 @@ async def test_get_block_after_gc_returns_none(tmp_path):
     abandoned) and then GC'd, it should not be findable via ChainDB.
     """
     imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
-    vol = VolatileDB(db_dir=tmp_path / "volatile")
+    vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=10, snapshot_dir=tmp_path / "ledger")
     db = ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=10)
 
     # Add a fork block directly to volatile (not on the main chain)
-    fork_hash = make_hash(500)
-    vol.add_block(fork_hash, 3, GENESIS_HASH, 1, b"fork_block")
+    fork = make_block(500, 3, 1, GENESIS_HASH)
+    vol.put_block(decode_cardano_disk_block(fork.raw))
 
     # Block should be findable initially
-    assert await db.get_block(fork_hash) is not None
+    assert await db.get_block(fork.hash) is not None
 
-    # GC the volatile DB at slot 5 (removes block at slot 3)
-    vol.gc(immutable_tip_slot=5)
+    # GC the volatile DB below slot 5 (removes the file of the block at slot 3)
+    vol.garbage_collect(5)
 
     # Block should no longer be findable
-    assert await db.get_block(fork_hash) is None
+    assert await db.get_block(fork.hash) is None

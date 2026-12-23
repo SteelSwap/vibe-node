@@ -54,7 +54,7 @@ ledgerView <- forecastFor (ledgerViewForecastAt (configLedger cfg) (ledgerState 
 ```python
 epoch_nonce = node_kernel.epoch_nonce.value  # computed once at startup
 relative_stake = ...  # computed once at startup from genesis
-proof = check_leadership(slot, vrf_sk, ..., relative_stake, active_slot_coeff, epoch_nonce)
+proof = check_leadership(slot, vrf_sk, ..., relative_stake, active_slot_coeff, epoch_nonce)  # before M7.3.6
 ```
 
 ### **BUG 2: Epoch nonce is stale**
@@ -81,23 +81,26 @@ shouldForge <- checkShouldForge blockForging ... cfg currentSlot tickedChainDepS
 ```
 - Calls `checkShouldForge` which first does `updateForgeState` (KES evolution), then `checkIsLeader`
 - The `tickedChainDepState` is the protocol state **ticked to the current slot**
-- VRF input uses `mkSeed seedEta slot eta0` and `mkSeed seedL slot eta0`
+- VRF input is `mkInputVRF slot eta0` (Praos; the `mkSeed seedEta`/`seedL` pair is TPraos, Shelley to Alonzo)
 
-### vibe-node (lines 1001-1012)
+### vibe-node (since M7.3.6)
 ```python
-proof = check_leadership(slot, vrf_sk, pool_vrf_vk, relative_stake, active_slot_coeff, epoch_nonce)
+vrf_proof = vrf_prove(pool_keys.vrf_sk, mk_input_vrf(slot, Nonce(epoch_nonce)))
+rho = CertifiedVRF(output=vrf_proof_to_hash(vrf_proof), proof=vrf_proof)
+if not check_leader_value(vrf_leader_value(rho.output), relative_stake, leader_f):
+    continue
+is_leader = PraosIsLeader(praos_is_leader_vrf_res=rho)
 ```
 
-### **BUG 4: VRF seed construction may differ**
-Our `check_leadership` computes `alpha = epoch_nonce || slot_be64`. The Haskell `mkSeed` computes:
-```haskell
-mkSeed seedEta slot nonce = hashToNonce(certNatMax(VRF.eval(sk, nonce || slot_bytes)))
-```
-Actually `mkSeed` computes `hash(nonce ⊕ slotToSeed slot ⊕ extraEntropy)`. Need to verify our VRF input matches.
-
-**Impact:** If the VRF input differs, the proof is invalid.
-
-**Fix:** Compare `_make_vrf_input` against `mkSeed` byte-for-byte.
+### BUG 4 (resolved in M7.3.6): VRF input and threshold arithmetic
+The old `check_leadership` used the TPraos seeds and a `Decimal` threshold.
+Praos (Babbage onwards) makes **one** VRF evaluation on
+`mkInputVRF slot eta0 = blake2b_256(word64BE slot ‖ eta0)` and decides with
+`checkLeaderNatValue` in 34-digit fixed point. Both are now exact ports
+(`vibe.cardano.consensus.protocol.leader`), checked against the 11.2.4 ledger
+oracle; see [Leader Election](block-production-validation.md#2-leader-election).
+Plan module 3.11 replaces the call above with `check_is_leader` on the ticked
+`PraosState` and forecast ledger view.
 
 ---
 
