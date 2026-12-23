@@ -217,7 +217,7 @@ def _release_held(lock: Any, keep: int) -> None:
 
     Follow-up 5. An asynchronous exception can land right after ``with lock:`` has acquired
     the lock and before the statement's handler covers it (the return check of the
-    ``__enter__`` call), and then nothing releases it: 1.6-1.7% of 1,000 random landings in a
+    ``__enter__`` call), and then nothing releases it: 1.6-2.1% of 1,000 random landings in a
     tight ``with`` loop left the lock held by a thread that had ended (CPython 3.14,
     ``benchmarks/state_store/async_with_probe.py``).
     """

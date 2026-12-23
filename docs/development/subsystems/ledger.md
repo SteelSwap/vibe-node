@@ -1801,7 +1801,10 @@ flowchart TD
     S -- a reader still pins the WAL --> RA[Re-arm: bound measured from the WAL now, a trip undone]
     RA --> A0
     A0 --> G{WAL grown past MAINTENANCE_WAL_GROWTH since the hand-over or the last re-arm?}
-    G -- yes --> A1
+    G -- yes --> L{"Follow-up 5: did the driver pass a checkpoint in the MAINTENANCE_LIVENESS_S before the flush?"}
+    L -- no: stale --> A1
+    L -- yes: healthy --> W[Wake the driver; its next step folds it]
+    W --> S
     A0 --> X[The loop exits: stop, close, an error]
     X --> A1
 ```
@@ -1841,10 +1844,11 @@ flowchart TD
   are re-entrant, so a finaliser on the thread that already holds them releases at once,
   as before. If either lock is held elsewhere, the connection goes into a `deque`.
   `_drain_released` releases it under `_lock` through the existing `_release` (scan lock
-  after `_lock`, the existing order), and the next scan, flush, `checkpoint()`, step or
-  `close()` drains the queue. The explicit release (a scan's own `finally`) is unchanged.
-  Until it is drained, the queued connection keeps its read transaction, as a lease not
-  yet collected does. The step's drain unpins it.
+  after `_lock`, the existing order), and the next scan, flush, `checkpoint()` or
+  `close()` drains the queue (a step drained it too until follow-up 5, which keeps the
+  loop thread away from leases). The explicit release (a scan's own `finally`) is
+  unchanged. Until it is drained, the queued connection keeps its read transaction, as a
+  lease not yet collected does.
 * *Question 28, measured and not done.* Dropping the WAL file's clean pages in the
   partial release's once-per-boundary drop does lower `memory.current` in the window by
   the WAL's size. But tip flushes in the window get slower, the step re-reads the WAL from
@@ -1903,7 +1907,9 @@ Numbers (`benchmarks/state_store/results/linux_maintenance_fu4_q28.json`). The s
 
 Open questions (continuing from 33):
 
-* **34.** *The tip path folds when nothing drives the step.* Until S6 forks
+* **34.** *(The quiet re-run recommends the tip-path fold until S6 wires the loop;
+  follow-up 5 makes the driver API S6 wires stable.)* *The tip path folds when nothing
+  drives the step.* Until S6 forks
   `run_maintenance`, the first tip flush after the reader ends pays the whole copy again
   (0.34-0.80 s here, 3.9-5.7 s in the busier 44 M run). That is bounded, and it is what
   `main` had before follow-up 3, but should S6's LedgerDB wiring (M7.6.3) be a
@@ -1966,7 +1972,8 @@ which is why follow-up 4's own numbers did not show it.
 
 Open questions (continuing from 35):
 
-* **36.** *A reward flush larger than the bound, outside a pin.* A step re-arms the bound
+* **36.** *(Resolved in follow-up 5: the bound is a liveness test.)* *A reward flush
+  larger than the bound, outside a pin.* A step re-arms the bound
   only when it runs. A flush that grows the WAL past 256 MiB on its own, after the hand-over
   and before the loop's next step, still trips it; if no reader pins at that moment, that
   flush folds the backlog itself. The reward-sized stand-in here (306 k entries at 5.2 M)
@@ -2138,7 +2145,8 @@ What the numbers imply. These are recommendations for Elder Millenial, not decis
   is 0.07-0.10 s. Both pass the gate, and the no-driver path releases the backlog's page
   cache sooner. Recommendation: the tip-path fold is acceptable until S6 wires the
   loop, so the wiring is not a precondition for merging. Re-measure on an uncached disk
-  before the claim.
+  before the claim. *Follow-up 5* makes the API S6 wires stable and safe under the
+  registry's cancellation (below).
 * **35.** A tip flush appends 22.3-24.2 MiB of WAL on the 44 M store, the same as on the
   1 M store, and a working step grows the WAL 22-69 MiB (at most 27% of the bound).
   Recommendation: keep 256 MiB as the stuck-driver bound for tip flushes, about 10 of
@@ -2150,6 +2158,8 @@ What the numbers imply. These are recommendations for Elder Millenial, not decis
   loses it to the tip path.
   Recommendation: make the bound a liveness test (growth since the loop's last step
   *started*), not a size test; or have S6 order the reward flush before the builds.
+  *Done in follow-up 5* (below): past the bound the tip path takes the backlog back only
+  from a driver that passed no checkpoint for `MAINTENANCE_LIVENESS_S`.
 * **38 (new).** The reward version's diff held 2.1 GB of anon at 2.6 M and 4.2 GB at 5.2 M
   (about 800 bytes per changed account). At 5.2 M `memory.current` hit the 6 GB limit and the
   flush took 24-25 s under the store lock, against 4.4-4.6 s at 2.6 M (the reclaim at
@@ -2157,6 +2167,197 @@ What the numbers imply. These are recommendations for Elder Millenial, not decis
   4.23 code exists yet. Recommendation: the reward application in 4.15 / 4.23 should
   stream into the store (or be chunked), not build one in-memory diff of every account.
   The LedgerDB would hold such a diff for k blocks.
+
+**Follow-up 5: S6's maintenance driver, safe under registry cancellation** (PR #208
+questions 34 and 36, 2026-12-23). S6's LedgerDB (M7.6.3) will run `run_maintenance` as a
+linked thread of its `ResourceRegistry` (`vibe.core.resource_registry`). Closing the
+registry cancels the thread with `AsyncCancelled`, a `SystemExit` subclass thrown with
+`PyThreadState_SetAsyncExc` (`_throw_to`). CPython raises it at the thread's next
+eval-breaker check: the start of a Python function, the return of a call to a C function,
+or a backward jump. Haskell masks asynchronous exceptions while it acquires and releases;
+CPython cannot (the registry's module docstring). So every one of those points in the loop
+must leave the store consistent, and the API S6 wires must not change under it.
+
+Defects found by reading 952571da, then by a sweep that raises `AsyncCancelled` at each
+of those points in turn (`sys.monitoring`, below):
+
+| Defect | Effect | Fix |
+|---|---|---|
+| The driver's attach ran before the loop's `try` | A cancel landing after the count went up left a driver registered for good: the automatic checkpoint stayed off and no tip flush folded the backlog (question 31's unbounded WAL again). One landing in the detach's PRAGMA left the checkpoint off | The driver is a token in a set, so attach and detach are idempotent. The attach is inside the `try`; the exit is redone if a cancel lands in it |
+| A cancel landing just after `with lock:` acquired the lock, before the statement's handler covers it, leaves it held. The probe measured 1.6-2.1% of 1,000 random landings in a tight loop (`benchmarks/state_store/async_with_probe.py`, two runs, CPython 3.14; `results/async_with_probe.json`). The sweep found it at point 3, the return of `RLock.__enter__` in the attach | Every later `flush` or `close` blocked for good | `maintain` records the lock counts it was entered with and restores them on any exit by exception (`_release_held`). The loop's exit releases any store lock its thread holds; between its sections it holds none. `_maint_lock` is an `RLock`, so an interrupted step can tell whether it holds it |
+| `threading.Event.wait` runs Python code around its condition's lock | A cancel landing there could leave that lock held, and the tip path sets the wake under the store lock | The wake is a plain lock (`_Wake`): every operation is one C call |
+| The exit's cleanup was a helper call in a `finally` (found by the sweep after the first fix) | A cancel landing at the helper's first instruction skipped it: a driver left registered | The redo is written inline in the `finally`, with no instruction that checks before its `try` (the "redo pattern" at the top of `store.py`) |
+| The idle loop waited `_MAINTENANCE_POLL_S` = 1 s in one C call, which a cancel cannot interrupt. `THREAD_CANCEL_GRACE_S` is 1 s too | A cancel that arrived just after a wake took 0.98 s and timed out the grace, so the registry abandoned the thread | The loop waits in 50 ms slices (`_MAINTENANCE_CANCEL_SLICE_S`). Idle, that costs 2.5 ms of CPU per 5 s |
+| `ReaderLease.__del__` (any thread, the loop's included) acquired then entered its `try` | The same window as `with` | It restores the counts it found, inline |
+
+`maintain` also starts without the store lock now, and no longer drains a finaliser's
+queued release: the next flush, scan, `checkpoint()` or `close` does. The loop thread
+touches no lease.
+
+**S6 driver API (stable).** S6 wires exactly this:
+
+```python
+from vibe.cardano.ledger.state_store import StateStore
+
+key, store = registry.allocate(lambda _rid: StateStore.open(state_dir), StateStore.close)
+thread = registry.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
+```
+
+* `StateStore.run_maintenance(stop=None, *, poll=1.0)` is the thread's body. It refuses
+  to start under the store lock. It returns when the store closes, `stop_maintenance()` is
+  called, or `stop` is set. An error in a step goes up, so the linked thread takes the
+  node down.
+* `StateStore.stop_maintenance()` never blocks. Every running loop returns at once, or
+  after its current step; `thread.wait_thread()` waits for it. A loop started afterwards
+  runs normally. Measured idle: the call 0.008-0.025 ms, the loop gone 0.05-0.21 ms after it.
+* `StateStore.close()` stops every loop too, and waits for a step in progress.
+* `StateStore.maintain()` is one step, for a caller that wants one off the tip path
+  (idle time, shutdown). It is a step, not a driver: only a running loop turns the tip
+  path's fold off.
+
+The shutdown is the registry's close (`_release_all_by`, `resource_registry.py:733-752`).
+It cancels the threads first, newest first, within one `THREAD_CANCEL_GRACE_S` (1 s). Then
+it releases the resources, newest first, so `store.close` runs after the loop has been
+cancelled:
+
+```mermaid
+sequenceDiagram
+    participant O as Registry owner (close)
+    participant L as Maintenance loop (linked thread)
+    participant S as StateStore
+    O->>L: cancel_thread: AsyncCancelled thrown (one per thread)
+    alt idle: in a 50 ms wait slice
+        L-->>O: lands at the slice's end; the exit unregisters the driver
+    else inside a step's checkpoint (one C call, up to seconds)
+        Note over O,L: past the 1 s grace the registry abandons the thread
+        O->>S: close: waits for the step (_maint_lock), then closes
+        L-->>S: the cancel lands as the checkpoint returns; the exit sees the store closed
+    end
+    O->>S: close (the resource's release), unless done above
+```
+
+Measured: a registry cancel of an idle loop took 0.17-55 ms (median 24 ms) over 50 runs,
+and S6's recipe shuts down in tens of ms (the test bounds it at 0.25 s).
+
+*Guarantees.* Once the thread has ended, whether by return, an error, or `AsyncCancelled`
+at any point (attach and detach included):
+
+* none of its driver registration is left;
+* the automatic checkpoint matches the state (on, with no driver);
+* it holds no store lock;
+* the next tip flush that finds no reader folds a pending backlog;
+* committed rows are unchanged (a checkpoint never changes committed content);
+* a new loop can attach and complete a step.
+
+A cancel abandoned after the grace still leaves all of that once it lands. Two limits
+apply. These guarantees rely on the registry throwing one `AsyncCancelled` per thread
+(`_OSThread.cancel_thread`). And CPython swallows an exception that lands inside a
+garbage-collector finaliser running on the thread ("Exception ignored in"); the loop then
+ends at `close`.
+
+**Question 36: the bound is a liveness test.** Past `MAINTENANCE_WAL_GROWTH`, a tip flush
+takes the backlog back only from a stale driver. A driver is stale when it passed no
+checkpoint (a PASSIVE pass not refused as busy) in the `MAINTENANCE_LIVENESS_S` (10 s)
+before the flush took the store lock. A healthy driver is woken instead. Reaching the
+bound never refuses or blocks a commit; it only ever leads to a fold attempt, the
+driver's or the tip path's no-wait one.
+
+* *Why.* Conway's NEWEPOCH applies the reward update (`updateRewards`,
+  `applyRUpdFiltered`) before EPOCH, and so before SNAP (cardano-ledger 8af7a3a915,
+  `eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:168-175`, `:207`;
+  `Epoch.hs:290`). The reward flush therefore lands right after the hand-over. A full one
+  appends 250.2 MiB at 2.6 M delegated accounts and 500.3 MiB at 5.2 M (the quiet re-run).
+  As a size test alone, at 5.2 M it handed a healthy driver's 906 MiB backlog to that
+  25 s flush.
+* *Progress is recorded without a lock*, after every pass. A driver therefore stays live
+  while a long flush holds the store lock (the step starts without it). Liveness is
+  judged as of the flush's start, because a driver cannot finish a step while that flush
+  holds the lock.
+* *Why 10 s* (non-decisive). A healthy driver passes a checkpoint at least every `poll`
+  (1 s) plus one pass. A pass took 0.3-2.0 s on the 44 M store, and 5.9 s at most in
+  follow-up 4's slowed WAL-drop runs. A stale driver bounds the WAL at the hand-over size,
+  plus the bound, plus 10 s of flushes. That is about one flush at one flush per block,
+  and more while syncing (question 40).
+* *Unchanged.* No driver → the tip path folds, as before. The stuck-driver test keeps its
+  assertions, with the window pinned to 0. A long reader with a healthy driver → re-arm,
+  not a tip-path fold. The reward flush is still one transaction (splitting it is a
+  separate design, for Elder).
+
+Tests (failing first, e4c0db60; `test_state_store_cancellation.py`, and the question 36
+tests in `test_state_store_maintenance.py`):
+
+* `AsyncCancelled` landing in the attach's or the detach's PRAGMA leaves no driver and the
+  checkpoint on. Before: a driver left registered, or the checkpoint left off.
+* A registry cancel ends an idle loop within a quarter of the grace (before: 0.98 s), and
+  `stop_maintenance` ends one polling at 30 s at once.
+* **The sweep.** `AsyncCancelled` is raised at each eval-breaker point of the loop thread
+  in turn (`sys.monitoring` `PY_START`, `C_RETURN` and `JUMP` in `store.py` and
+  `threading`). The fold path has 95 points and the re-arm path (a reader pinning first)
+  247. After every run the invariants above are checked, and every eighth run (and at the
+  end) adds `integrity_check` and a new driver completing a step. Before the fix it failed
+  at point 3 with a store lock held, and the next `close` hung.
+* **The registry's own cancellation at random delays.** `cancel_thread`, or `_throw_to`
+  directly. Tip flushes run on their own thread every 0-3 ms, a scan pins the WAL for a
+  random time, a backlog is pending, and the poll is 0-20 ms. At least 20 seeds run, for
+  20 s. The same invariants are checked. This test did not catch the defects on 952571da in
+  its 20 s; the sweep is the one that does.
+* A cancel abandoned after the grace (the step inside a 1.5 s checkpoint), with the store
+  left open and with the registry closing it: consistent once the cancel lands, and the
+  reopened store intact.
+* S6's recipe shuts down within 0.25 s, and the reopened store is intact.
+* Question 36: a reward-sized flush past the bound (patched to 1 MiB) with a healthy
+  driver, pinned and not, copies no backlog and wakes the driver, whose step folds it.
+  Before: the flush folded it, or turned the checkpoint back on. A driver stale for longer
+  than the window loses the backlog to the next flush past the bound.
+
+**Numbers (non-decisive).** These are only `maintenance_probe`'s pin and large cases, re-run with `--before` = dd9d1b6a (follow-up 4 plus the quiet re-run) against `after` = this branch. They ran in the Linux container (6 GB cgroup, CPython 3.14.11, SQLite 3.46.1), interleaved before/after.
+
+The host load was 33-79, from other workloads, so the timings only show that nothing moved by an order of magnitude. Each row's container and host load are recorded in `benchmarks/state_store/results/linux_maintenance_fu5_pin.json` and `linux_maintenance_fu5_large.json`.
+
+| Case (cold, 2 runs × 2 reps per tree) | 2.6M before | 2.6M after | 5.2M before | 5.2M after |
+|---|---|---|---|---|
+| Pin: WAL growth since hand-over through 14 pinned tips, MiB | 440-442 | 440-442 | 571-574 | 571-574 |
+| Pin: overflow / automatic checkpoint before the reader's release | no / off | no / off | no / off | no / off |
+| Pin: slowest pinned tip flush, s | 0.31-0.62 | 0.30-0.47 | 0.32-0.39 | 0.16-0.31 |
+| Pin: fold done after the release, s | 0.25-1.06 | 0.57-0.83 | 1.16-13.35 | 1.22-13.32 |
+| Container load (1 min) | 17.3-18.1 | 17.7-18.4 | 16.5-17.7 | 16.9-18.0 |
+
+| Large case (one run per tree, 4 reps) | 2.6M before | 2.6M after | 5.2M before | 5.2M after |
+|---|---|---|---|---|
+| Cold: tip flush with the backlog pending, s | 0.22-0.23 | 0.14-0.16 | 0.23-0.32 | 0.09-0.22 |
+| Cold: `maintain()` step, s | 0.52-0.68 | 0.49-0.59 | 0.99-5.04 | 0.95-7.89 |
+| Cold: peak / after `memory.current`, MiB | 1551-1552 / 134-135 | 1551-1552 / 134 | 2939-2940 / 130-132 | 2923-2940 / 112-133 |
+| Cold: maintain wall with a 325k-entry flush in flight, s | 9.43 | 14.34 | 9.45 | 16.07 |
+| Warm: maintain wall with a 325k-entry flush in flight, s | 5.78 | 9.97 | 18.01 | 14.31 |
+| Container load (1 min) | 17.3-19.1 | 17.6-18.2 | 14.8-18.5 | 14.1-20.8 |
+
+Both trees agree on the pin case: the bound never trips, the checkpoint stays off while the reader pins, there are no loop errors, and the backlog folds after the release. The 13 s folds (one rep in each tree at 5.2M) are the same checkpoint waiting behind the host's I/O. Memory is unchanged.
+
+The one large-case flush-in-flight run per tree spreads 5.8-18 s in both trees, so it does not separate them. The follow-up's own figures are the latencies above: stop call 0.008-0.025 ms; loop gone 0.05-0.21 ms; registry cancel 0.17-55 ms, median 24 ms, over 50 runs at load 25-37; 2.5 ms of CPU per 5 s idle.
+
+Open questions (continuing from 38):
+
+* **39. The same `with` hazard exists wherever an asynchronous exception can land.** The
+  registry owner receives `ExceptionInLinkedThread` there: the node's main thread, which
+  flushes. A landing just after any `with self._lock:` in the store's tip path leaves the
+  lock held by the owner. `_lock` is re-entrant, so the owner's own `close` still works,
+  but a maintenance step then blocks on it until the process ends. The registry's own
+  `_OSThread._run` and `_deliver` use `with self._lock` the same way. This needs a
+  registry-wide answer (the #177 lane). One option: deliver to the owner only at points
+  it polls, as Haskell's `mask` effectively does.
+* **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
+  plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
+  while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
+  (for example 10 flushes) would bound it tighter, but a healthy driver blocked behind a
+  long flush could then look stale. Keep 10 s, or bound by flushes too?
+* **41. A cancel landing in a finaliser is swallowed.** CPython prints it and goes on, so
+  the cancel is lost and the registry abandons the loop after the grace; the loop ends at
+  `close`, which the registry calls next. A lease finaliser on the loop thread could also
+  leave that lease's connection unreleased, pinning the WAL until `close` (it never leaves
+  a lock held). Acceptable, or should the store run its own finalisers' releases on the tip
+  path only?
+
+No other Cardano node implementation was referenced or encountered.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
