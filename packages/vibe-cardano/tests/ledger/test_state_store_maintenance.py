@@ -823,7 +823,10 @@ def test_a_long_reader_with_the_loop_running_leaves_the_backlog_to_the_loop(
     reader then ends on the tip thread, which flushes at once. That flush must not copy the
     backlog (the file must not grow by the boundary's pages); the loop folds it.
     """
-    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
+    # 3 MiB, about 30 of these flushes: the loop's retries (at most 20 ms apart here) re-arm
+    # it many times over, scheduling noise included (measured: up to 14 flushes between two)
+    bound = 3 << 20
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", bound, raising=False)
     rng = random.Random(109)
     store = StateStore.open(tmp_path)
     stop = threading.Event()
@@ -841,14 +844,17 @@ def test_a_long_reader_with_the_loop_running_leaves_the_backlog_to_the_loop(
         m, _big, scan = _boundary_with_a_reader(store, rng, 40_000)
         _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
         base = _size(Path(f"{store.path}-wal"))
-        for _ in range(40):
+        for _ in range(70):
             m = _pinned_tip_flushes(store, m, rng, 1, step=False)
             time.sleep(0.005)  # the loop retries meanwhile, the reader still pinning
-        assert _size(Path(f"{store.path}-wal")) - base > 2 << 20
-        file0 = _size(store.path)
-        assert sum(1 for _ in scan) > 0  # the reader ends; the loop is woken
-        m = _tip(store, m, rng, b"tip-0")  # the tip thread flushes at once
-        grew = _size(store.path) - file0
+        assert _size(Path(f"{store.path}-wal")) - base > 2 * bound
+        # The loop's own copy runs outside the store lock, concurrently with the flush, and
+        # would grow the file too: hold its checkpoint lock so only the tip path can write.
+        with store._maint_lock:
+            file0 = _size(store.path)
+            assert sum(1 for _ in scan) > 0  # the reader ends; the loop is woken
+            m = _tip(store, m, rng, b"tip-0")  # the tip thread flushes at once
+            grew = _size(store.path) - file0
         assert grew < 256 << 10, grew  # that flush did not copy the backlog
         _wait_for(lambda: not store.maintenance_pending, "the loop never folded it")
         assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())

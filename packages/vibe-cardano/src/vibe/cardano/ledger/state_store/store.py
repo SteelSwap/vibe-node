@@ -179,6 +179,10 @@ _MAINTENANCE_POLL_S = 1.0  # ``run_maintenance``: the longest wait between two s
 # step's PASSIVE holds the checkpoint lock (wal_checkpoint_v2.html), and between passes it
 # copies only frames the step has not reached (those runs: no error, tip flushes p50
 # 0.10-0.11 s, max 0.22-0.43 s).
+# Review of follow-up 4: growth while a reader pins the WAL does not count. No checkpoint can
+# fold the backlog then, so a step that finds the WAL pinned re-arms the bound from the WAL's
+# size at that moment (``_rearm_wal_bound``); otherwise a long reader tripped it and the first
+# tip ``COMMIT`` after the reader ended copied the whole backlog with a healthy driver attached.
 MAINTENANCE_WAL_GROWTH = 256 << 20
 _MAINTENANCE_RETRY_S = 0.01  # ``run_maintenance``: the first retry after an incomplete step
 
@@ -214,8 +218,11 @@ def _wal_checkpoint(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
     return int(busy), int(log), int(done)
 
 
-def _passive_until_short(db: sqlite3.Connection) -> bool:
-    """PASSIVE checkpoints until one copies at most ``_TAIL_FRAMES``; ``False`` if a reader stops one.
+def _passive_until_short(db: sqlite3.Connection) -> tuple[bool, bool]:
+    """PASSIVE checkpoints until one copies at most ``_TAIL_FRAMES``: (short, pinned).
+
+    ``short``: the last pass was short. ``pinned``: a pass found frames it could not copy
+    with nothing busy, so a reader pins the WAL (no checkpoint by anyone can fold it then).
 
     Each pass copies the frames in the WAL when it started (``log``; frames committed
     during the pass are the next one's). A pass that copied few frames was short, so few
@@ -229,11 +236,11 @@ def _passive_until_short(db: sqlite3.Connection) -> bool:
     for _ in range(_PASSIVE_PASSES):
         busy, log, done = _wal_checkpoint(db, "PASSIVE")
         if busy or log != done:
-            return False
+            return False, not busy and log != done
         if prev >= 0 and (log - prev if log >= prev else log) <= _TAIL_FRAMES:
-            return True
+            return True, False
         prev = log
-    return False
+    return False, False
 
 
 def _connect_staging(path: Path) -> sqlite3.Connection:
@@ -1036,7 +1043,8 @@ class StateStore:
 
         Follow-up 4 (PR #208 question 31). With a ``run_maintenance`` loop attached the step
         folds the backlog off the tip path and this only checks the bound: past
-        ``MAINTENANCE_WAL_GROWTH`` of WAL growth since the hand-over the tip path takes the
+        ``MAINTENANCE_WAL_GROWTH`` of WAL growth since the hand-over (or since the last step
+        that found a reader pinning the WAL, ``_rearm_wal_bound``) the tip path takes the
         backlog back (the automatic checkpoint on, then the fold below). With no driver it is
         follow-up 2's redone release: a no-wait ``TRUNCATE`` after every flush until one
         completes, then the boundary's page drop. Inside a bulk section the section's end
@@ -1490,6 +1498,24 @@ class StateStore:
         off = self._maint_pending and self._maint_drivers > 0 and not self._maint_overflow
         self._db.execute(f"PRAGMA wal_autocheckpoint={0 if off else _AUTOCHECKPOINT_PAGES}")
 
+    def _rearm_wal_bound(self) -> None:
+        """A step found a reader pinning the WAL (under ``_lock``): measure the bound from now.
+
+        Review of follow-up 4. While a reader pins the WAL no checkpoint can fold the
+        backlog, the step's nor the tip path's (wal.html, "Concurrency"), so the WAL growth
+        meanwhile says nothing about the driver. Counted against ``MAINTENANCE_WAL_GROWTH``
+        it turned the automatic checkpoint back on, and the first tip ``COMMIT`` after the
+        reader ended copied the whole backlog with a healthy driver attached (question 17's
+        stall). So a step that finds the WAL pinned moves the bound's base to the WAL's
+        size now and, if a flush had tripped the bound meanwhile (the boundary's reward
+        flush during the pin), turns the automatic checkpoint back off. A driver that makes
+        no step (stuck) never re-arms it, nor does a step that fails for any other reason.
+        """
+        self._maint_wal_base = self._wal_bytes()
+        if self._maint_overflow:
+            self._maint_overflow = False
+            self._sync_autocheckpoint()
+
     def _attach_maintenance_driver(self) -> None:
         """A ``run_maintenance`` loop starts: the step, not the tip path, folds a backlog."""
         with self._lock:
@@ -1535,7 +1561,8 @@ class StateStore:
            still needs into the database file, without the writer lock (writers only
            append to the WAL, so they run meanwhile, wal.html "Concurrency") and without
            ever waiting: a reader that pins the WAL leaves it partial and the step returns
-           ``False``. This is the long part (seconds at 5.2 M accounts).
+           ``False``, after re-arming the WAL bound (``_rearm_wal_bound``, review of
+           follow-up 4). This is the long part (seconds at 5.2 M accounts).
            PASSIVE runs again until a pass copies at most ``_TAIL_FRAMES`` frames
            (``_passive_until_short``): a large commit that landed during the copy (the
            boundary's reward flush, a second build) is copied by a further pass, still
@@ -1581,10 +1608,14 @@ class StateStore:
         with self._maint_lock:
             if token != self._maint_token:  # the file was replaced or the store closed
                 return True
-            complete = _passive_until_short(db)
+            complete, pinned = _passive_until_short(db)
             if complete:
                 complete = not _wal_checkpoint(db, "TRUNCATE")[0]
         if not complete:
+            if pinned:  # nothing could fold it: re-arm the bound (review of follow-up 4)
+                with self._lock:
+                    if token == self._maint_token and not self._closed and self._maint_pending:
+                        self._rearm_wal_bound()
             return False
         with self._lock:
             if token != self._maint_token or self._closed:
