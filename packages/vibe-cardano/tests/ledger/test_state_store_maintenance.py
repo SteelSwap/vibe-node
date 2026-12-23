@@ -1004,19 +1004,22 @@ def test_a_stale_driver_past_the_bound_hands_the_backlog_back(
 ) -> None:
     """The other side of the liveness test: no progress for ``MAINTENANCE_LIVENESS_S``.
 
-    The driver is attached but has passed no checkpoint since the hand-over, longer ago
-    than the window (patched to 0.2 s): a flush past the bound turns the automatic
-    checkpoint back on and folds the backlog itself, as follow-up 4's stuck driver.
+    The driver is attached but has passed no checkpoint for longer than the window
+    (patched to 0.5 s): a flush past the bound turns the automatic checkpoint back on and
+    folds the backlog itself, as follow-up 4's stuck driver. Liveness is judged as of the
+    flush's start, so the reward-sized flush right after a pass stays the driver's however
+    long the flush itself takes.
     """
     monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
-    monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.2, raising=False)
+    monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.5, raising=False)
     rng = random.Random(173)
     with StateStore.open(tmp_path) as store, _driven(store):
         m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
         assert sum(1 for _ in scan) > 0
+        store._note_progress()  # the driver's last pass
         m = _reward_sized_flush(store, m, rng, 30_000)  # within the window: left to the driver
         assert store.maintenance_pending and _autocheckpoint(store) == 0
-        time.sleep(0.3)  # the driver passes no checkpoint for longer than the window
+        time.sleep(0.6)  # the driver passes no checkpoint for longer than the window
         m = _tip(store, m, rng, b"tip-0")
         assert not store.maintenance_pending  # handed back and folded by that flush
         assert _autocheckpoint(store) == store_mod._AUTOCHECKPOINT_PAGES
