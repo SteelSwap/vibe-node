@@ -35,6 +35,17 @@ Follow-up 4 (PR #208 questions 31 and 28):
   once-per-boundary drop evicts the backlog's cached WAL pages. The plan tag ``waldrop``
   runs this tree with it, ``after`` without.
 
+Review of follow-up 4:
+
+* ``--pin N``: instead of the repetitions above, each repetition keeps the scan open after
+  the boundary through a reward-sized flush (every sampled account's instant stake) and N
+  tip flushes 0.1 s apart, with ``run_maintenance`` on its own thread (S6's linked loop,
+  the default 1 s poll), then ends the scan and flushes at once. Measured: the WAL's growth
+  per flush while pinned, whether the bound tripped (``_maint_overflow``), and the first
+  tip flush after the scan ends (the whole backlog's copy if the tip path folds it). By
+  default that flush follows the scan's end at once; ``--pin-gc`` puts a ``gc.collect()``
+  between them, which gives the loop's step a head start on the checkpoint lock.
+
 Each row records the one-minute load average inside the container at its start and end;
 the driver records the host's. Results: interpreter and SQLite versions only.
 
@@ -86,6 +97,8 @@ def _probe(
     large: bool = False,
     window: int = 1,
     wal_drop: bool = False,
+    pin: int = 0,
+    pin_gc: bool = False,
 ) -> dict[str, Any]:
     import commit_gate as cg
     import commit_gate_review as rv
@@ -272,7 +285,88 @@ def _probe(
             "after": bp.snap(wal),
         }
 
+    def pinned(n_tips: int) -> dict[str, Any]:
+        """The scan stays open past the bound's worth of flushes; the loop runs meanwhile."""
+        nonlocal ist
+        reader = iter(store.anchor_map(INSTANT_STAKE).ordered_items())
+        next(reader)  # a scan's read transaction pins the WAL
+        g = freeze_drep_pulser_inputs(store, acc, ist, store.anchor_map(DREPS))
+        del g
+        gc.collect()
+        store.skip_reap = True
+        try:
+            store.flush([], label=b"boundary")
+        finally:
+            store.skip_reap = False
+        r: dict[str, Any] = {"pending": pending(), "wal_mib": bp.snap(wal).get("wal", 0.0)}
+        w0 = r["wal_mib"]
+        ist = ist.copy()
+        ist.apply_delta({k: CompactCoin(rng.randrange(1, 10**12)) for k in keys})
+        t = time.monotonic()
+        store.flush([ist], label=b"rewards")
+        r["reward_flush"] = {
+            "entries": len(keys),
+            "seconds": round(time.monotonic() - t, 3),
+            "wal_growth_mib": round(bp.snap(wal).get("wal", 0.0) - w0, 1),
+        }
+        stop, errs = threading.Event(), []
+
+        def body() -> None:
+            try:
+                store.run_maintenance(stop)
+            except BaseException as e:
+                errs.append(e)
+
+        th = threading.Thread(target=body)
+        th.start()
+        ts, ws = [], []
+        for j in range(n_tips):
+            time.sleep(0.1)
+            w1 = bp.snap(wal).get("wal", 0.0)
+            ts.append(round(tip(f"pinned-{j}".encode()), 3))
+            ws.append(round(bp.snap(wal).get("wal", 0.0) - w1, 1))
+        r["pinned_tips"] = {"seconds": ts, "wal_growth_mib": ws}
+        r["wal_growth_since_handover_mib"] = round(bp.snap(wal).get("wal", 0.0) - w0, 1)
+        r["overflow_before_release"] = bool(getattr(store, "_maint_overflow", False))
+        with store._lock:
+            r["autocheckpoint_before_release"] = store._db.execute(
+                "PRAGMA wal_autocheckpoint"
+            ).fetchone()[0]
+        db0 = db_path.stat().st_size
+        del reader  # the scan ends (its generator closes: the lease's release wakes the loop)
+        if pin_gc:  # a gap before the tip flush: the loop usually wins the checkpoint lock
+            gc.collect()
+        s1 = tip(b"after-release")
+        r["first_tip_after_release"] = {
+            "seconds": round(s1, 3),
+            "db_grew_mib": round((db_path.stat().st_size - db0) / MIB, 1),
+            "pending_after": pending(),
+        }
+        t = time.monotonic()
+        while pending() and time.monotonic() - t < 60:
+            time.sleep(0.01)
+        r["folded_within_s"] = round(time.monotonic() - t, 3)
+        r["tip_after_fold_s"] = round(tip(b"after-fold"), 3)
+        stop.set()
+        store._maint_wake.set()
+        th.join(30)
+        r["loop_errors"] = [repr(e) for e in errs]
+        r["after"] = bp.snap(wal)
+        return r
+
     res = []
+    if pin:
+        for rep in range(reps):
+            row = {"rep": rep, "loadavg_1m_start": round(os.getloadavg()[0], 2)}
+            row["pinned"] = pinned(pin)
+            row["loadavg_1m_end"] = round(os.getloadavg()[0], 2)
+            res.append(row)
+            print(json.dumps(row), file=sys.stderr, flush=True)
+            drain()
+        out["reps"] = res
+        out["end"] = bp.snap(wal)
+        store.close()
+        return out
     for rep in range(reps + (1 if fixed else 0) + (1 if fixed and large else 0)):
         row: dict[str, Any] = {"rep": rep, "loadavg_1m_start": round(os.getloadavg()[0], 2)}
         row["boundary"] = boundary()
@@ -458,6 +552,8 @@ def main_run(a: argparse.Namespace) -> int:
                         "--window",
                         str(a.window),
                         *(["--wal-drop"] if tag == "waldrop" else []),
+                        *(["--pin", str(a.pin)] if a.pin else []),
+                        *(["--pin-gc"] if a.pin_gc else []),
                     )
                     rows.append({"accounts_requested": n, "tree_tag": tag, **r})
                     bp._sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", run_dir)
@@ -507,6 +603,8 @@ def main() -> int:
     r.add_argument("--reps", type=int, default=3)
     r.add_argument("--aba", action="store_true", help="before, after, before per case")
     r.add_argument("--large", action="store_true", help="add the large-write repetition")
+    r.add_argument("--pin", type=int, default=0, help="tip flushes with the scan kept open")
+    r.add_argument("--pin-gc", action="store_true", help="gc.collect() before the tip flush")
     r.add_argument("--tag", default="vnode596maint")
     r.add_argument("--code", default="", help="the commits measured (recorded in the results)")
     r.add_argument("--name", default="linux_maintenance_probe", help="results file name")
@@ -517,10 +615,12 @@ def main() -> int:
     p.add_argument("--large", action="store_true")
     p.add_argument("--window", type=int, default=1)
     p.add_argument("--wal-drop", action="store_true")
+    p.add_argument("--pin", type=int, default=0)
+    p.add_argument("--pin-gc", action="store_true")
     a = ap.parse_args()
     if a.cmd == "run":
         return main_run(a)
-    row = _probe(Path(a.store), a.case, a.reps, a.large, a.window, a.wal_drop)
+    row = _probe(Path(a.store), a.case, a.reps, a.large, a.window, a.wal_drop, a.pin, a.pin_gc)
     for f in ("memory.max", "memory.swap.max"):
         try:
             row[f"cgroup.{f}"] = (bp.CG / f).read_text().strip()
