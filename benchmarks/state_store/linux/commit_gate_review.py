@@ -19,15 +19,18 @@ its own choices, so a shared mistake would show as a disagreement:
 In the image of ``Dockerfile`` here (6 GB cgroup, no swap), on a store made by
 ``commit_gate.py gen`` and copied with ``boundary_probe.py copy SRC DST 1``::
 
-    python benchmarks/state_store/linux/commit_gate_review.py STORE MODE PROFILE NxREPS,... [pre]
+    python benchmarks/state_store/linux/commit_gate_review.py STORE MODE PROFILE NxREPS,... [pre] [driver]
 
-for example ``/data/s5200000/run warm mainnet 1x100,10x30,100x8 pre``. The last stdout
+for example ``/data/s5200000/run warm mainnet 1x100,10x30,100x8 pre``. ``driver`` (the
+quiet re-run, ``quiet_rerun.py``) runs ``StateStore.run_maintenance`` in a linked thread of a
+``ResourceRegistry`` for the whole run, as S6's LedgerDB will. The last stdout
 line is the run's JSON; ``benchmarks/state_store/results/linux_commit_gate_review.json``
 collects the review's runs (interpreter and SQLite versions only; no hardware).
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import gc
 import json
@@ -93,6 +96,8 @@ def main():
     store_dir, mode, profile = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
     plan = [tuple(map(int, x.split("x"))) for x in sys.argv[4].split(",")]  # N x reps
     preread = "pre" in sys.argv[5:]
+    # quiet re-run: StateStore.run_maintenance in a linked registry thread, as S6 wires it
+    driver = "driver" in sys.argv[5:]
     prof = PROF[profile]
     meta = json.loads((store_dir / "gate-meta.json").read_text())
     rows = int(meta["utxo_rows"])
@@ -106,6 +111,11 @@ def main():
         bp._drop(f)
     base = bp.snap(wal)
     store = RvStore.open(store_dir)
+    drv = contextlib.ExitStack()
+    if driver:
+        from quiet_rerun import _maintenance_driver
+
+        drv.enter_context(_maintenance_driver(store, True))
     acc = store.anchor_map(ACCOUNTS)
     ist = store.anchor_map(INSTANT_STAKE)
     psets = {}
@@ -185,6 +195,7 @@ def main():
         "mode": mode,
         "profile": profile,
         "preread": preread,
+        "driver": driver,
         "accounts": meta["accounts"],
         "utxo_rows": rows,
         "warm_seconds": round(warm_s, 1),
@@ -224,6 +235,7 @@ def main():
                 store.flush([], label=b"drain")
         out["retry"] = res
         out["refill_seconds"] = [round(x, 2) for x in refills]
+        drv.close()
         store.close()
         print(json.dumps(out))
         return
@@ -268,6 +280,7 @@ def main():
         )
         print(json.dumps(out["rows"][-1]), file=sys.stderr, flush=True)
     out["end"] = bp.snap(wal)
+    drv.close()
     store.close()
     for f in (db_path, wal):
         bp._drop(f)
