@@ -41,8 +41,23 @@ devnet block arrives every few seconds, so a node that is one block behind
 may be sampled at a block its peer passed between two rounds; it reports
 the peer's tip a moment later. Without the lookahead those rounds would be
 false divergences. Agreement found only through the lookahead is counted
-separately (``match.lookahead``). A partition is never masked by it: on two
-forks neither node ever reports the other's tip.
+separately (``match.lookahead``).
+
+A match in the history or the lookahead is void when there is fork
+evidence: up to the round, the other node's latest report at the tip's block
+number is a different block. Two blocks at one height are two chains. This
+matters when a short fork resolves within the lookahead: the node that loses
+switches to the winner's chain and then reports the winner's tip, which
+would otherwise score the forked rounds as agreement (devnet run B, the
+partition: four such rounds). Only reports up to the round count as
+evidence, so a node that is merely behind is not judged by the block it
+forges later.
+
+The rule sees sampled tips, not chains. A node that passes its peer's tip
+between two samples, while the peer passes its own (a burst of blocks), is
+reported as diverged although there is one chain. The error is always in
+that direction: the rule can report a divergence that is not there, never
+an agreement for two chains it has seen at one height.
 
 Pairs: vibe against each Haskell node, and the two Haskell nodes against
 each other (the control). A round agrees for vibe only if vibe agrees with
@@ -607,6 +622,11 @@ class Evaluator:
         self.seen: dict[str, dict[tuple[int, int, str], tuple[float, int]]] = {
             n: {} for n in names
         }
+        # node -> block number -> [(seen, tip key)], a new entry each time the
+        # node reports a different block at that height: the fork evidence.
+        self.at_height: dict[str, dict[int, list[tuple[float, tuple[int, int, str]]]]] = {
+            n: {} for n in names
+        }
         self.pending: deque[tuple[Round, int]] = deque()
         self.last_ts: float | None = None
         self.last_slot: dict[str, int] = {}
@@ -632,6 +652,10 @@ class Evaluator:
             if s.tip is not None:
                 self.seen[name].setdefault(s.tip.key, (rnd.ts, s.tip.slot))
                 self.last_slot[name] = s.tip.slot
+                if not s.tip.origin:
+                    at = self.at_height[name].setdefault(s.tip.block, [])
+                    if not at or at[-1][1] != s.tip.key:
+                        at.append((rnd.ts, s.tip.key))
         self.pending.append((rnd, missing))
         out = []
         while self.pending and self.pending[0][0].ts + self.grace_s <= rnd.ts:
@@ -681,7 +705,9 @@ class Evaluator:
                     e = self.seen[other].get(tip.key)
                     if e is not None and e[0] <= limit:
                         found.append("history" if e[0] <= rnd.ts else "lookahead")
-                if found:
+                if found and not (
+                    self._contradicted(ta, b, rnd.ts) or self._contradicted(tb, a, rnd.ts)
+                ):
                     match = "history" if "history" in found else "lookahead"
             if match is None:
                 out[(a, b)] = PairResult(False, "diverged", dist)
@@ -690,6 +716,21 @@ class Evaluator:
             else:
                 out[(a, b)] = PairResult(True, "agree", dist, match)
         return out
+
+    def _contradicted(self, tip: Tip, node: str, t: float) -> bool:
+        """``node``'s latest report, up to ``t``, at ``tip``'s block number is another block.
+
+        Two blocks at one height are two chains: ``node`` was not on ``tip``'s
+        chain at ``t`` (or had left it). Only reports up to the round count,
+        so a node that is merely behind is not judged by the block it forges
+        later.
+        """
+        latest = None
+        for ts, key in self.at_height[node].get(tip.block, ()):
+            if ts > t:
+                break
+            latest = key
+        return latest is not None and latest != tip.key
 
     def _prune(self) -> None:
         for name, seen in self.seen.items():
@@ -706,6 +747,13 @@ class Evaluator:
                 oldest = sorted(seen.items(), key=lambda kv: kv[1][0])
                 for key, _ in oldest[: len(seen) - self.max_history]:
                     del seen[key]
+            heights = self.at_height[name]
+            if slots:
+                for h in [h for h, at in heights.items() if at[-1][1][0] < floor]:
+                    del heights[h]
+            if len(heights) > self.max_history:
+                for h in sorted(heights)[: len(heights) - self.max_history]:
+                    del heights[h]
 
 
 # ---------------------------------------------------------------------------

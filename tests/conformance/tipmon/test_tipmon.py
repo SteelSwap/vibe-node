@@ -573,6 +573,78 @@ def test_recorded_rounds_with_a_lagging_node_and_a_lost_sample():
     assert d["pairs"]["haskell-node-1|haskell-node-2"]["match"]["history"] > 30
 
 
+def test_recorded_partition_fork_is_not_masked_by_the_lookahead():
+    """49 rounds of run B's partition (``recorded/partition-samples.jsonl``).
+
+    haskell-node-2 left the network at 1798042146.433 and rejoined 25.2 s
+    later. Each side forged its own blocks 53 to 55. In rounds 141-144
+    haskell-node-1 had forged 56 on its fork while haskell-node-2 still sat at
+    its own 55. After the reconnect haskell-node-2 switched to haskell-node-1's
+    chain and reported its tip 56, within the 10 s lookahead of those rounds.
+    Without fork evidence they would score as agreement; haskell-node-1's own
+    report of a different block 55 voids the match.
+    """
+    rounds = read_rounds((RECORDED / "partition-samples.jsonl").read_text().splitlines())
+    assert len(rounds) == 49
+    ev = Evaluator(RECORDED_NODES[:2], grace_s=10.0)
+    out = [e for r in rounds for e in ev.ingest(r)] + ev.finish()
+    pair = ("haskell-node-1", "haskell-node-2")
+    by_round = {e.round.index: e.pairs[pair] for e in out}
+    for i in (141, 142, 143, 144):
+        assert by_round[i].kind == "diverged", i
+    diverged = [i for i, r in sorted(by_round.items()) if not r.ok]
+    assert diverged == list(range(diverged[0], 145))  # one span, ending at the switch
+    assert len(diverged) == 18
+    assert by_round[145].ok and by_round[145].match == "same"
+    # With the fork evidence switched off (as before run B), the four rounds
+    # are lookahead matches: the false agreement this rule removes.
+    ev = Evaluator(RECORDED_NODES[:2], grace_s=10.0)
+    ev._contradicted = lambda tip, node, t: False  # type: ignore[method-assign]
+    out = [e for r in rounds for e in ev.ingest(r)] + ev.finish()
+    masked = {e.round.index: e.pairs[pair] for e in out}
+    assert [masked[i].match for i in (141, 142, 143, 144)] == ["lookahead"] * 4
+
+
+def test_a_node_merely_behind_is_not_judged_by_the_block_it_forges_later():
+    """Fork evidence counts only reports up to the round."""
+    t52, t53a, t53b = tip(100, 52, "c"), tip(102, 53, "a"), tip(104, 53, "b")
+    rows = [
+        {"haskell-node-1": ok(t53a), "haskell-node-2": ok(t52)},
+        {"haskell-node-1": ok(t53a), "haskell-node-2": ok(t53b)},
+    ]
+    ev = Evaluator([H1, H2], grace_s=10.0)
+    ev.ingest(Round(0, 0.0, {"haskell-node-1": ok(t52), "haskell-node-2": ok(t52)}))
+    out = [
+        e for i, r in enumerate(rows) for e in ev.ingest(Round(i + 1, i + 1.0, r))
+    ] + ev.finish()
+    kinds = [e.pairs[("haskell-node-1", "haskell-node-2")].kind for e in out]
+    assert kinds == ["agree", "agree", "diverged"]
+
+
+def test_recorded_block_burst_is_reported_diverged_not_agreed():
+    """26 rounds of the 2 h control run around its one diverged round (``recorded/burst-samples.jsonl``).
+
+    Blocks 1973 to 1976 came within 1.5 s (slots 58390-58405). In round 5672,
+    haskell-node-1 was read at 1973 and haskell-node-2 at 1974. Both nodes'
+    ChainDB traces show one chain, 1972 -> 1973 -> 1974 -> 1975 -> 1976, with
+    no fork (``AddedToCurrentChain`` on both). But haskell-node-2 passed 1973
+    between two of its samples, and haskell-node-1 passed 1974, so neither
+    tip is in the other's sampled history. The rule compares sampled tips,
+    not chains, so it reports the round as ``diverged``: a false divergence,
+    never a false agreement, which is the fail-closed direction.
+    """
+    rounds = read_rounds((RECORDED / "burst-samples.jsonl").read_text().splitlines())
+    assert len(rounds) == 26
+    d = replay(rounds, RECORDED_NODES[:2])
+    c = d["classes"]["control"]
+    assert (c["rounds"], c["agreed"], c["failures"]) == (26, 25, {"diverged": 1})
+    (span,) = d["spans"]["control"]
+    burst = next(r for r in rounds if r.index == 5672)
+    assert span["start"] == span["end"] == burst.ts
+    h1, h2 = (burst.samples[n].tip for n in ("haskell-node-1", "haskell-node-2"))
+    assert (h1.block, h2.block) == (1973, 1974)
+
+
 # ---------------------------------------------------------------------------
 # The devnet service
 # ---------------------------------------------------------------------------
