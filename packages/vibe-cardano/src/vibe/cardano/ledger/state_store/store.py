@@ -301,11 +301,12 @@ class StateStore:
         self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
             weakref.WeakValueDictionary()
         )
-        # ``pool_ids`` read back (id -> the pool's ``KeyHash``, one object per pool), for
-        # the file generation in ``_pool_names_gen``; cleared by every rollback, so an id
-        # a rolled-back transaction assigned is never read back as that pool
-        self._pool_names: dict[int, Any] = {}
-        self._pool_names_gen = -1
+        # ``pool_ids`` read back: (file generation, id -> the pool's ``KeyHash``, one
+        # object per pool), one tuple so a reader without the lock never pairs one
+        # file's ids with another's generation. Replaced (never emptied in place: the hit
+        # path takes no lock) by every rollback, so an id a rolled-back transaction
+        # assigned is never read back as that pool.
+        self._pool_names: tuple[int, dict[int, Any]] = (-1, {})
         with self._lock:
             _init_schema(self._db, self._path)
             # groups no version can refer to any more: built after the anchor by versions
@@ -634,8 +635,8 @@ class StateStore:
         try:
             yield
         except BaseException:
+            self._forget_pool_names()
             self._db.execute("ROLLBACK")
-            self._pool_names.clear()
             self._invalidate()
             raise
         else:
@@ -664,7 +665,7 @@ class StateStore:
             sdb.execute("COMMIT")
         except BaseException:
             self._db, self._file_gen = live, live_gen
-            self._pool_names.clear()
+            self._forget_pool_names()
             sdb.close()
             _remove_db_files(stage)
             self._invalidate()
@@ -843,9 +844,9 @@ class StateStore:
                 self._reap(REAP_ROWS)
                 self._db.execute("COMMIT")
             except BaseException:
+                self._forget_pool_names()
                 self._db.execute("ROLLBACK")
                 self._owners.clear()
-                self._pool_names.clear()
                 raise
             # the commit is durable: move the anchors before any housekeeping can raise,
             # or a version older than the new anchor would read its rows through stale
@@ -1073,8 +1074,8 @@ class StateStore:
                     self._db.execute("COMMIT")
             except BaseException:
                 if own:
+                    self._forget_pool_names()
                     self._db.execute("ROLLBACK")
-                    self._pool_names.clear()
                 raise
             self._groups[(self._file_gen, gid)] = g
             if own and release:
@@ -1164,19 +1165,36 @@ class StateStore:
             "INSERT OR IGNORE INTO pool_ids (pool) VALUES (?)", ((bytes(p),) for p in pools)
         )
 
-    def pool_name(self, v: int | bytes) -> Any:
-        """The pool ``KeyHash`` a group's pool column holds (an id, or the hash itself)."""
+    def pool_name(self, v: int | bytes, gen: int | None = None) -> Any:
+        """The pool ``KeyHash`` a group's pool column holds (an id, or the hash itself).
+
+        ``gen``: the file generation of the group the value was read from. An id means a
+        pool of *that* file's ``pool_ids``, and a fresh load starts a new file with its
+        own numbering, so a value of a replaced file raises ``StaleVersionError`` (as the
+        group's other reads do) instead of naming whatever pool the new file gave that id.
+        """
         if not isinstance(v, int):
             return KeyHash(v)
-        names = self._pool_names
-        if self._pool_names_gen != self._file_gen or v not in names:
-            with self._lock:
-                self._check_open()
-                rows = self._db.execute("SELECT id, pool FROM pool_ids").fetchall()
-                old = names if self._pool_names_gen == self._file_gen else {}
-                names = {i: old.get(i) or KeyHash(p) for i, p in rows}
-                self._pool_names, self._pool_names_gen = names, self._file_gen
+        if gen is not None and gen != self._file_gen:
+            raise StaleVersionError("frozen group: the store file was replaced (fresh load)")
+        cached_gen, names = self._pool_names
+        if cached_gen == self._file_gen and (k := names.get(v)) is not None:
+            return k
+        with self._lock:
+            self._check_open()
+            if gen is not None:
+                self.check_group(gen)
+            rows = self._db.execute("SELECT id, pool FROM pool_ids").fetchall()
+            cached_gen, old = self._pool_names
+            if cached_gen != self._file_gen:
+                old = {}
+            names = {i: old.get(i) or KeyHash(p) for i, p in rows}
+            self._pool_names = (self._file_gen, names)
         return names[v]
+
+    def _forget_pool_names(self) -> None:
+        """Drop the ``pool_ids`` cache (a rollback): replaced, never emptied in place."""
+        self._pool_names = (-1, {})
 
     def check_group(self, gen: int) -> None:
         """Raise ``StaleVersionError`` unless a group of file generation ``gen`` is readable."""

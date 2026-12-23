@@ -28,6 +28,9 @@ delegation to an unregistered pool) keeps its hash, so the column is exact eithe
 Reading back (``StateStore.pool_name``) gives one ``KeyHash`` object per pool. The
 dictionary only grows and is never renumbered, so a group (and the anchor's groups after
 a restart) can always resolve its ids; a rolled-back build's ids vanish with its rows.
+An id means a pool of its own file's dictionary: a fresh load starts a new file with its
+own numbering, so a row of a replaced file (the rest of a stream's fetched batch) raises
+``StaleVersionError`` instead of being named through the new file's ids.
 Keys are unchanged (credentials, and pool key hashes in ``pools``), so every map still
 streams in Haskell's ``Ord`` and every byte is Haskell's.
 * ``pulsing_snapshot``: ``psDRepState`` of a completed pulser (``DRComplete``), with
@@ -258,7 +261,9 @@ def _swd_row(s: StakeWithDelegation) -> tuple[Any, ...]:
 
 
 def _swd_value(g: FrozenGroup, _k: bytes, r: tuple[Any, ...]) -> StakeWithDelegation:
-    return StakeWithDelegation(unsafe_non_zero(CompactCoin(to_u64(r[0]))), g.store.pool_name(r[1]))
+    return StakeWithDelegation(
+        unsafe_non_zero(CompactCoin(to_u64(r[0]))), g.store.pool_name(r[1], g.gen)
+    )
 
 
 ACTIVE = GroupTable(
@@ -324,7 +329,7 @@ def _pulser_account_row(s: Any) -> tuple[Any, ...]:
 def _pulser_account_value(g: FrozenGroup, _k: bytes, r: tuple[Any, ...]) -> DRepPulserAccount:
     return DRepPulserAccount(
         CompactCoin(to_u64(r[0])),
-        None if r[1] is None else g.store.pool_name(r[1]),
+        None if r[1] is None else g.store.pool_name(r[1], g.gen),
         _blob_drep(r[2]),
     )
 
@@ -482,7 +487,11 @@ class FrozenMap[K, V](StateMap[K, V]):
         return (k for k, _v in self.ordered_items())
 
     def ordered_rows(self) -> Iterator[tuple[Any, ...]]:
-        """``(key bytes, *columns)`` in key order: the raw rows, for SQL-shaped consumers."""
+        """``(key bytes, *columns)`` in key order: the raw rows, for SQL-shaped consumers.
+
+        Raw: a pool column holds a ``pool_ids`` id (or the hash of a pool the dictionary
+        lacks), not the pool; ``ordered_items`` names it (``StateStore.pool_name``).
+        """
         where, params = self._where()
         sql = f"SELECT key, {self._spec.names()} FROM {self._table()}{where} ORDER BY key"
         return _stream(*_scan(self._group, sql, params))

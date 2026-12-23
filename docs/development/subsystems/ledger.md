@@ -1393,8 +1393,15 @@ target was still missed:
   its hash, so the column is exact either way (`test_snapshot_tables_store_registered_pools_as_small_ids`).
   The dictionary only grows and is never renumbered, so every group, and the anchor's
   groups after a restart, can resolve its ids. An id assigned by a build that rolls back
-  vanishes with that build's rows, and every rollback path clears the store's id → `KeyHash`
-  cache (`test_pool_ids_survive_a_rolled_back_build_and_a_restart`). Keys do not change,
+  vanishes with that build's rows, and every rollback path replaces the store's id →
+  `KeyHash` cache (`test_pool_ids_survive_a_rolled_back_build_and_a_restart`). The cache
+  is one (file generation, dictionary) pair, replaced and never emptied in place, because
+  its hit path takes no lock (`test_a_rollback_never_empties_the_pool_names_a_reader_is_using`).
+  An id names a pool of its own file's dictionary only: a fresh load starts a new file
+  with its own numbering, so a row of the replaced file (the rest of a stream's fetched
+  batch) raises `StaleVersionError` instead of being named through the new file's ids
+  (`test_a_stream_across_a_fresh_load_never_reads_its_pool_ids_in_the_new_file`; found by
+  the follow-up's adversarial review). Keys do not change,
   so every stream is still in Haskell's `Ord`, and every CBOR byte is Haskell's (all
   goldens and both devnet states).
 * *(b) A narrower pulser copy.* The pulser's `accounts` copy keeps only the columns the
