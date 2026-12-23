@@ -4,7 +4,7 @@
 
 The [M7 Haskell-fidelity rework](../rework-plan.md) started on 2026-12-21. Thirteen sessions work in parallel, one per system or lane, and every module must be verified against the Haskell node (golden bytes, Haskell test vectors or a live cardano-node 11.2.4), never against itself. This entry covers the first two days: what merged, what we measured, what we decided, and two process mistakes worth learning from.
 
-All times are UTC. From the kickoff (#155) to #217, **60 PRs merged**. Following the status files on `main`, **42 of the 148 repair modules** are merged, and 7 of those are already marked verified against Haskell.
+All times are UTC. Day two runs until the last merge, #219 at 00:41 UTC on 2026-12-23. From the kickoff (#155) to #219, **60 PRs merged**. Following the status files on `main`, **43 of the 148 repair modules** are merged, and 7 of those are already marked verified against Haskell.
 
 ## Timeline
 
@@ -12,7 +12,7 @@ All times are UTC. From the kickoff (#155) to #217, **60 PRs merged**. Following
 timeline
     title M7 rework, 2026-12-21 → 2026-12-22 (UTC)
     2026-12-21 : Kickoff (#155), test layout (#156), vendor bump to 11.2.4 (#157)
-               : Contract PRs for every system (#161–#176)
+               : Contract PRs for every system (#161–#176, the last two just after midnight)
                : Oracle toolbox (#168), strict binary decoder (#178)
                : cardano-node 11.3.0 published as a pre-release
     2026-12-22 early : Devnet on 11.2.4 (#180), memory sampler (#192), ledger oracle apply-tx (#193)
@@ -23,12 +23,12 @@ timeline
     2026-12-22 evening : vibe-node on the cbor2 fork (#197)
                        : Fork recovery PRs (pycardano #13, uplc #13)
     2026-12-23 after midnight : CDDL sidecar (#215), ChainDB Paths traces (#217, #214)
-                           : CardanoEra index (#212), PraosState (#216)
+                           : CardanoEra index (#212), PraosState (#216), golden corpus (#219)
 ```
 
-## What merged on 2026-12-22
+## What merged on day two (2026-12-22 to 00:41 UTC on 2026-12-23)
 
-The merge flow on the second day, grouped by system. Each box is one PR; arrows show the dependencies that decided the order.
+The merge flow on the second day, grouped by system. The last six rows (#212 to #219) merged between 00:03 and 00:41 UTC on 2026-12-23. Each box is one PR; arrows show the dependencies that decided the order.
 
 ```mermaid
 flowchart LR
@@ -50,6 +50,7 @@ flowchart LR
         R201["#201 UTxO store benchmarks"]
         R215["#215 CDDL sidecar"]
         R217["#217 ChainDB Paths traces"]
+        R219["#219 golden corpus"]
     end
     subgraph S6["m7.6 ChainDB"]
         R214["#214 ChainDiff + Paths"]
@@ -84,6 +85,7 @@ flowchart LR
 | #215 | M7.0.5 (VNODE-451) | CDDL sidecar and CDDL test lane (closes EVID-12) |
 | #216 | M7.3.3 (VNODE-541) | `PraosState` with Haskell's CBOR, tick and reupdate, per-era nonce window |
 | #217 | M7.0.10b (VNODE-545) | Haskell storage-model traces, pass 1: ChainDB `Paths` answers exported from Haskell |
+| #219 | M7.0.4 (VNODE-447) | Golden corpus harness: all 407 vendored Haskell goldens decoded, re-encoded and hash-checked; 21 pass byte-identically, 386 are registered divergences with owners |
 
 Earlier on 2026-12-22 the devnet on 11.2.4 (#180), the memory sampler (#192), the ledger oracle's apply-tx endpoint (#193), the thread supervisor (#177), the libsodium DSIGN port (#179), Conway protocol parameters (#189) and governance types (#190), and the first ImmutableDB and checked-DB modules (#202, #205) also merged.
 
@@ -174,7 +176,7 @@ flowchart TD
 
 Modules are designed so that switching is cheap, but none of them implements 11.3 behaviour. We move when an 11.3.x becomes the stable release.
 
-**One owner per type.** A type is never defined in two toolboxes. Today vibe-node, the pycardano fork and the uplc fork overlap (there are three Plutus Data types). For now, a core-types facade in vibe-node re-exports the one chosen source for each shared type, and a test forbids bypassing it. Plutus Data comes from the uplc fork, because in Haskell `Data` lives in plutus-core. A shared core-types package that the forks inherit is backlog item VNODE-599.
+**One owner per type.** A type is never defined in two toolboxes. Today vibe-node, the pycardano fork and the uplc fork overlap (there are three Plutus Data types). The interim plan is a core-types facade in vibe-node that will re-export the one chosen source for each shared type, with a test that will forbid bypassing it; neither exists yet. Plutus Data comes from the uplc fork, because in Haskell `Data` lives in plutus-core. A shared core-types package that the forks inherit is backlog item VNODE-599.
 
 **The Plutus evaluation layer goes in the uplc fork.** The plumbing that Haskell keeps in `Eval.hs` and `Plutus/Evaluate.hs` moves into the uplc fork, next to the evaluator. A faster CEK machine waits until correctness lands. Mapping the uplc fork against Haskell also found a **critical crash on deeply nested input** (a Python `RecursionError`), which is being fixed now. Haskell decodes such input without failing, so a crash is itself a disagreement.
 
@@ -220,7 +222,7 @@ The memory dry run gives clean numbers, and it would be easy to quote them as "v
 
 ## What's next
 
-- **In flight:** LedgerDB V2 core (#209), LedgerDB V2 storage-model traces (#220), stake snapshots in the sqlite store (#208), MemoBytes and coders (#213), VolatileDB cutover (#218), the golden corpus harness (#219), and the crypto builtins in the uplc fork (uplc #14).
+- **In flight:** LedgerDB V2 core (#209), LedgerDB V2 storage-model traces (#220), stake snapshots in the sqlite store (#208), MemoBytes and coders (#213), VolatileDB cutover (#218), the KES hot key and forge fields (#222), and the crypto builtins in the uplc fork (uplc #14).
 - **Quiet re-run** of the durable-commit gate, then the fold policy for the ChainDB cutover.
 - **0.13 follow-up** (per-sample swap) before the first real soak.
 - **Re-index** the knowledge base at the 11.2.4 component tags.
