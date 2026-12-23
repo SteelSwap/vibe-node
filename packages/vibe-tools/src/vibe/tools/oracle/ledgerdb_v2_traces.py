@@ -329,6 +329,11 @@ def trace_coverage(lines: list[dict[str, Any]]) -> Counter[str]:
             elif resp == "invalid":
                 c["invalid_only_block" if len(blocks) == 1 else "invalid_after_valid_blocks"] += 1
                 c["invalid_with_rollback"] += n > 0
+                # validate's validBlockPoints (Forker.hs:321, 362-366): the blocks
+                # before the Invalid one join prevApplied, so a later push of
+                # them is a ReapplyRef (Forker.hs:345-356).
+                prefix = blocks[: blocks.index(invalid[0])]
+                seen |= {(b["slot"], tuple(b["hash"])) for b in prefix}
             elif not blocks:
                 c["vac_no_blocks"] += 1
             else:

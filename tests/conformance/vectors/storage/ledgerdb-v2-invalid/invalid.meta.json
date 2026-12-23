@@ -12,8 +12,8 @@
     "WipeLedgerDB": "{}: destroySnapshots"
   },
   "coverage": {
-    "blocks_new": 460,
-    "blocks_seen_before": 98,
+    "blocks_new": 418,
+    "blocks_seen_before": 140,
     "cmd_DropAndRestore": 140,
     "cmd_ForceTakeSnapshot": 328,
     "cmd_GetState": 337,
