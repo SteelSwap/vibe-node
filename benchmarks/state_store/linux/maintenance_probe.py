@@ -22,6 +22,19 @@ repetition, on a store made by ``commit_gate.py gen``:
    ``TRUNCATE`` times (it holds the writer lock while it copies what the PASSIVE passes
    did not reach) and the tip flushes' latencies.
 
+Follow-up 4 (PR #208 questions 31 and 28):
+
+* a tree with ``_attach_maintenance_driver`` gets a driver attached first, as S6's linked
+  ``run_maintenance`` thread will be (with none, the first tip flush folds the backlog);
+* ``--window N``: N measured tip flushes between the partial release and the step (each
+  one's seconds, WAL size and ``memory.current``), plus a reading right after the release;
+  the concurrent repetition also samples the WAL's peak growth while a working step runs
+  (the figures ``MAINTENANCE_WAL_GROWTH`` is chosen from);
+* ``--wal-drop`` (question 28, a measurement only): the store's page drop
+  (``store._drop_cached``) also drops the WAL file's clean pages, so the partial release's
+  once-per-boundary drop evicts the backlog's cached WAL pages. The plan tag ``waldrop``
+  runs this tree with it, ``after`` without.
+
 Each row records the one-minute load average inside the container at its start and end;
 the driver records the host's. Results: interpreter and SQLite versions only.
 
@@ -66,7 +79,14 @@ RESULTS = HERE.parent / "results"
 # -- the probe (inside the container) ---------------------------------------------------------
 
 
-def _probe(store_dir: Path, case: str, reps: int, large: bool = False) -> dict[str, Any]:
+def _probe(
+    store_dir: Path,
+    case: str,
+    reps: int,
+    large: bool = False,
+    window: int = 1,
+    wal_drop: bool = False,
+) -> dict[str, Any]:
     import commit_gate as cg
     import commit_gate_review as rv
 
@@ -93,9 +113,25 @@ def _probe(store_dir: Path, case: str, reps: int, large: bool = False) -> dict[s
         bp._drop(f)
     out: dict[str, Any] = {"case": case, "accounts": meta["accounts"], "utxo_rows": rows}
     out["baseline"] = bp.snap(wal)
+    if wal_drop:  # question 28: the page drop also drops the WAL's clean pages
+        from vibe.cardano.ledger.state_store import store as st
+
+        real_drop = st._drop_cached
+
+        def drop_with_wal(path: Path) -> None:
+            real_drop(path)
+            w = Path(f"{path}-wal")
+            if w.exists():
+                real_drop(w)
+
+        st._drop_cached = drop_with_wal
+    out["wal_drop"] = wal_drop
     store = rv.RvStore.open(store_dir)
     fixed = hasattr(store, "maintain")
     out["tree"] = "after" if fixed else "before"
+    if hasattr(store, "_attach_maintenance_driver"):  # follow-up 4: as S6's linked loop
+        store._attach_maintenance_driver()
+        out["driver_attached"] = True
     if case == "warm":
         for t in (ACCOUNTS.name, INSTANT_STAKE.name, POOL_DELEGATORS.name):
             store._db.execute(f"SELECT count(*) FROM {t}").fetchone()
@@ -156,6 +192,9 @@ def _probe(store_dir: Path, case: str, reps: int, large: bool = False) -> dict[s
         }
         del reader  # the scan ends
         gc.collect()
+        r["after_release"] = {
+            k: v for k, v in bp.snap(wal).items() if k in ("memory.current", "anon", "file", "wal")
+        }
         return r
 
     def drain() -> None:
@@ -246,6 +285,19 @@ def _probe(store_dir: Path, case: str, reps: int, large: bool = False) -> dict[s
                 "pending_after": pending(),
                 **{k: v for k, v in bp.snap(wal).items() if k in ("memory.current", "wal")},
             }
+            win = []
+            for j in range(window - 1):  # more tip flushes inside the window
+                sj = tip(f"window-{j}".encode())
+                win.append(
+                    {
+                        "seconds": round(sj, 3),
+                        **{
+                            k: v for k, v in bp.snap(wal).items() if k in ("memory.current", "wal")
+                        },
+                    }
+                )
+            if win:
+                row["window"] = win
             if fixed:
                 with bp.Sampler(wal) as smp:
                     t = time.monotonic()
@@ -276,19 +328,25 @@ def _probe(store_dir: Path, case: str, reps: int, large: bool = False) -> dict[s
                 except BaseException as e:
                     errs.append(e)
 
-            t0 = time.monotonic()
-            th = threading.Thread(target=body)
-            th.start()
-            ts = []
-            while th.is_alive():
-                ts.append(tip(f"during-{len(ts)}".encode()))
-                time.sleep(0.1)
-            th.join()
+            wal0 = bp.snap(wal).get("wal", 0.0)
+            with bp.Sampler(wal) as smp:
+                t0 = time.monotonic()
+                th = threading.Thread(target=body)
+                th.start()
+                ts = []
+                while th.is_alive():
+                    ts.append(tip(f"during-{len(ts)}".encode()))
+                    time.sleep(0.1)
+                th.join()
+                wall = time.monotonic() - t0
             row["concurrent"] = {
-                "maintain_wall_s": round(time.monotonic() - t0, 3),
+                "maintain_wall_s": round(wall, 3),
                 "tip_flushes": len(ts),
                 "tip_p50_s": round(statistics.median(ts), 3) if ts else None,
                 "tip_max_s": round(max(ts), 3) if ts else None,
+                "wal_at_start_mib": wal0,
+                "wal_peak_growth_mib": round(smp.peak.get("wal", 0.0) - wal0, 1),
+                "peak_memory_current_mib": smp.peak.get("memory.current"),
                 "errors": [repr(e) for e in errs],
                 "after": bp.snap(wal),
             }
@@ -311,7 +369,14 @@ def main_run(a: argparse.Namespace) -> int:
     ctx = out / "context"  # an empty build context: nothing from the repository is baked in
     ctx.mkdir(parents=True, exist_ok=True)
     comps = Path(a.components).resolve()
-    after, before = HERE.parents[2], Path(a.before).resolve()
+    after = HERE.parents[2]
+    before = Path(a.before).resolve() if a.before else after
+    if a.plan:
+        plan = a.plan.split(",")
+    else:
+        plan = ["before", "after", "before"][: 3 if a.aba else 2]
+    if "before" in plan and not a.before:
+        raise SystemExit("--before is required for a plan with 'before'")
     log = open(out / "maintenance.log", "a")  # noqa: SIM115
     bp._sh("docker", "build", "-q", "-t", image, "-f", str(HERE / "Dockerfile"), str(ctx))
     bp._sh("docker", "volume", "create", volume)
@@ -367,9 +432,8 @@ def main_run(a: argparse.Namespace) -> int:
                 continue
             bp._sh(*base, "-v", f"{volume}:/data", image, "rm", "-f", f"{w}/components.cbor")
             for case in a.cases.split(","):
-                for tag, tree in (("before", before), ("after", after), ("before", before))[
-                    : 3 if a.aba else 2
-                ]:
+                for tag in plan:
+                    tree = before if tag == "before" else after
                     run_dir = f"{w}/run"
                     bp._sh(
                         *base,
@@ -391,6 +455,9 @@ def main_run(a: argparse.Namespace) -> int:
                         case,
                         str(a.reps),
                         *(["--large"] if a.large else []),
+                        "--window",
+                        str(a.window),
+                        *(["--wal-drop"] if tag == "waldrop" else []),
                     )
                     rows.append({"accounts_requested": n, "tree_tag": tag, **r})
                     bp._sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", run_dir)
@@ -400,9 +467,11 @@ def main_run(a: argparse.Namespace) -> int:
         (RESULTS / f"{a.name}.json").write_text(
             json.dumps(
                 {
-                    "benchmark": "M7.4.4c follow-up 3: the tip flush after a partial boundary"
+                    "benchmark": "M7.4.4c follow-ups 3-4: the tip flush after a partial boundary"
                     " release, before and after the maintenance step"
                     " (benchmarks/state_store/linux/maintenance_probe.py)",
+                    "plan": plan,
+                    "window": a.window,
                     "machine": env,
                     "measured_in": f"Linux container, {LIMIT[:-1]} GB cgroup limit (no swap),"
                     " Docker volume",
@@ -427,7 +496,11 @@ def main() -> int:
     r = sub.add_parser("run")
     r.add_argument("--out", required=True)
     r.add_argument("--components", required=True)
-    r.add_argument("--before", required=True, help="source tree of the commit before the fix")
+    r.add_argument("--before", default="", help="source tree of the commit before the fix")
+    r.add_argument(
+        "--plan", default="", help="comma list of before/after/waldrop runs per case (in order)"
+    )
+    r.add_argument("--window", type=int, default=1, help="tip flushes between release and step")
     r.add_argument("--accounts", default="2600000,5200000")
     r.add_argument("--utxo", type=int, default=1_000_000, help="UTxO rows in the store")
     r.add_argument("--cases", default="cold,warm")
@@ -442,10 +515,12 @@ def main() -> int:
     p.add_argument("case", choices=("cold", "warm"))
     p.add_argument("reps", type=int)
     p.add_argument("--large", action="store_true")
+    p.add_argument("--window", type=int, default=1)
+    p.add_argument("--wal-drop", action="store_true")
     a = ap.parse_args()
     if a.cmd == "run":
         return main_run(a)
-    row = _probe(Path(a.store), a.case, a.reps, a.large)
+    row = _probe(Path(a.store), a.case, a.reps, a.large, a.window, a.wal_drop)
     for f in ("memory.max", "memory.swap.max"):
         try:
             row[f"cgroup.{f}"] = (bp.CG / f).read_text().strip()

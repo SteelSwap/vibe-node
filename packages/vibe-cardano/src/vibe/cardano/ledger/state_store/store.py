@@ -165,12 +165,20 @@ _MAINTENANCE_POLL_S = 1.0  # ``run_maintenance``: the longest wait between two s
 # while a driver is attached but its step has not completed (stuck, or behind a reader that
 # has gone). Past it the tip path takes the backlog back: the automatic checkpoint goes on and
 # that flush folds it, so a driver that never completes still bounds the WAL at the hand-over
-# size plus this plus one flush. 256 MiB, from the Linux harness (``maintenance_probe.py``,
-# 1 M-UTxO store, 2.6 M / 5.2 M accounts): a mainnet-like tip flush appends 22 MiB, and a
-# working driver's step lets 2-3 of them land while it copies (0.5-1.1 s with a tip flush every
-# 0.1 s), so a working driver never gets near it (about 4x margin over 66 MiB); it is 4x
-# ``JOURNAL_SIZE_LIMIT``, and the extra cached WAL it allows is under a quarter of the
-# smallest backlog measured (453 MiB of WAL, 1.1 GB of ``memory.current`` at 2.6 M accounts).
+# size plus this plus one flush. 256 MiB, from the Linux harness (``maintenance_probe.py
+# --window 5``, 1 M-UTxO store, 2.6 M / 5.2 M accounts; linux_maintenance_fu4_q28.json):
+# * a mainnet-like tip flush appends 22.3-24.2 MiB of WAL, so this is about 10 of them (at
+#   one flush per block, minutes; S6's flushes are batched, so longer);
+# * a working step (0.4-1.7 s with a tip flush every 0.1 s) let the WAL grow 45-69 MiB, so a
+#   working driver stays well under it;
+# * the extra cached WAL it allows is under a quarter of the smallest backlog measured
+#   (453 MiB of WAL, 1.06 GB of ``memory.current`` at 2.6 M accounts), and 4x
+#   ``JOURNAL_SIZE_LIMIT``.
+# A slow step can pass it (a step re-reading a dropped WAL took 2.3-5.1 s and the WAL grew
+# 260-539 MiB meanwhile): the tip path's no-wait fold then returns busy at once while the
+# step's PASSIVE holds the checkpoint lock (wal_checkpoint_v2.html), and between passes it
+# copies only frames the step has not reached (those runs: no error, tip flushes p50
+# 0.10-0.11 s, max 0.22-0.43 s).
 MAINTENANCE_WAL_GROWTH = 256 << 20
 _MAINTENANCE_RETRY_S = 0.01  # ``run_maintenance``: the first retry after an incomplete step
 
