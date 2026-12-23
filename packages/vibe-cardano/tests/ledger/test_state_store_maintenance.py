@@ -1,0 +1,366 @@
+"""M7.4.4c follow-up 3 (VNODE-596, PR question 17): the boundary's WAL backlog off the tip path.
+
+A scan open across the epoch boundary's bulk builds makes the boundary's ``TRUNCATE``
+checkpoint partial (it stops at the reader's end mark, https://www.sqlite.org/wal.html,
+"Concurrency"). The whole build (about 929 MiB of WAL at 5.2 M accounts) is then still in
+the WAL when the reader ends, and before this fix the next tip flush checkpointed it: the
+redone release did, and so did SQLite's automatic checkpoint, which runs PASSIVE inside the
+``COMMIT`` that finds the WAL at 1,000 pages or more (wal.html, "Automatic Checkpoint").
+That flush took 3.9-5.7 s instead of about 0.05 s.
+
+The store now hands that backlog to a maintenance step (``StateStore.maintain``, or the
+``run_maintenance`` loop a linked thread runs) on its own connection, outside the store
+lock. These tests check that:
+
+* a tip flush after a partial boundary release does not write the boundary's pages into
+  the database file (the file does not grow), and the maintenance step then does;
+* the step never waits for a reader, returns ``False`` while one pins the WAL, and
+  completes (checkpoint, truncation, the once-per-boundary page drop, the automatic
+  checkpoint restored) once it has gone; tip flushes on another thread run meanwhile;
+* the loop body wakes when the reader ends, and stops when the store closes;
+* a fresh load or a close while the step is pending leaves nothing behind;
+* a SIGKILL inside the step (mid-copy, after the copy, after the truncation) leaves the
+  store exactly at its last commit (criterion 8).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import random
+import sqlite3
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vibe.cardano.ledger.core.coin import CompactCoin
+from vibe.cardano.ledger.state_store import StateStore
+from vibe.cardano.ledger.state_store import store as store_mod
+from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE
+from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
+
+from .test_state_store import _cred
+
+
+def _active(rng: random.Random, n: int) -> dict[Any, Any]:
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
+
+    return {
+        KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
+            unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(rng.randbytes(28))
+        )
+        for _ in range(n)
+    }
+
+
+def _tip(store: StateStore, m: Any, rng: random.Random, label: bytes) -> Any:
+    """One tip flush: a few changed instant-stake entries (a block's worth, small)."""
+    m = m.copy()
+    for _ in range(20):
+        m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+    store.flush([m], label=label)
+    return m
+
+
+def _boundary_with_a_reader(
+    store: StateStore, rng: random.Random, rows: int
+) -> tuple[Any, Any, Any]:
+    """A tip anchor, then a boundary build with a scan open across it (the scan returned)."""
+    m = store.empty_map(INSTANT_STAKE)
+    for _ in range(100):
+        m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+    store.flush([m], label=b"v0")
+    small = _materialize_snap_shot(store, _active(rng, 50), {})
+    scan = small.ss_active_stake.un_active_stake.ordered_rows()
+    next(scan)  # a reader's read transaction pins the WAL
+    with store.bulk_section():
+        big = _materialize_snap_shot(store, _active(rng, rows), {})
+    return m, big, scan
+
+
+def _size(p: Path) -> int:
+    return p.stat().st_size if p.exists() else 0
+
+
+def test_a_tip_flush_after_a_partial_boundary_release_does_not_checkpoint_the_boundary(
+    tmp_path: Path,
+) -> None:
+    """The failing test of question 17: the tip flush carried the boundary's checkpoint.
+
+    The boundary's build is in the WAL only (its pages are not in the database file yet).
+    A flush that checkpoints it writes those pages into the file, so the file grows by
+    about the build's size; a tip flush that does not leaves the file as it is (its own
+    frames stay in the WAL). The maintenance step then writes them.
+    """
+    rng = random.Random(41)
+    with StateStore.open(tmp_path) as store:
+        db, wal = store.path, Path(f"{store.path}-wal")
+        m, big, scan = _boundary_with_a_reader(store, rng, 40_000)
+        backlog = _size(wal)
+        assert backlog > 4 << 20  # the boundary's build, still in the WAL
+        file0 = _size(db)
+        assert sum(1 for _ in scan) > 0  # the reader ends
+        for i in range(3):
+            t0 = time.perf_counter()
+            m = _tip(store, m, rng, f"tip-{i}".encode())
+            assert time.perf_counter() - t0 < 2.0
+        grew = _size(db) - file0
+        assert grew < 256 << 10, grew  # no tip flush wrote the boundary's pages
+        assert store.maintenance_pending
+        assert store.maintain() is True
+        assert not store.maintenance_pending
+        assert _size(db) - file0 > backlog // 2  # the step wrote them
+        assert _size(wal) == 0  # and truncated the WAL
+        assert len(big.ss_active_stake.un_active_stake) == 40_000
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+
+
+def test_maintenance_never_waits_for_a_reader_and_completes_once_it_has_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While a reader pins the WAL the step returns ``False`` at once and changes nothing.
+
+    Once it has gone the step completes: every frame in the file, the WAL truncated, the
+    boundary's page drop done once (the drop the partial release could not finish), and
+    SQLite's automatic checkpoint back on the writer, so later tip flushes keep the WAL
+    small as before.
+    """
+    rng = random.Random(43)
+    drops: list[Path] = []
+    with StateStore.open(tmp_path) as store:
+        wal = Path(f"{store.path}-wal")
+        auto = store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0]
+        assert auto > 0
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(1)
+        store.flush([m], label=b"v0")
+        small = _materialize_snap_shot(store, _active(rng, 50), {})
+        scan = small.ss_active_stake.un_active_stake.ordered_rows()
+        next(scan)
+        monkeypatch.setattr(store_mod, "_drop_cached", drops.append)
+        with store.bulk_section():
+            _materialize_snap_shot(store, _active(rng, 20_000), {})
+        n_drops = len(drops)  # the partial release's own drop (unchanged)
+        assert store.maintenance_pending
+        assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 0
+        m = _tip(store, m, rng, b"tip-0")
+        t0 = time.perf_counter()
+        assert store.maintain() is False  # the reader still pins the WAL
+        assert time.perf_counter() - t0 < 1.0
+        assert store.maintenance_pending and len(drops) == n_drops
+        assert sum(1 for _ in scan) > 0  # the reader ends
+        m = _tip(store, m, rng, b"tip-1")
+        assert store.maintain() is True
+        assert _size(wal) == 0
+        assert drops[n_drops:] == [store.path]  # the boundary's drop, completed once
+        assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == auto
+        assert store.maintain() is True  # nothing pending: a no-op
+        m = _tip(store, m, rng, b"tip-2")
+        assert drops[n_drops:] == [store.path]
+        assert store.label == b"tip-2"
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+
+
+def test_the_maintenance_loop_wakes_when_the_reader_ends_while_tip_flushes_run(
+    tmp_path: Path,
+) -> None:
+    """``run_maintenance``, the body a linked thread runs (S6 forks it in its registry).
+
+    Tip flushes go on, on this thread, while the loop's checkpoint copies the backlog on
+    its own connection: none of them waits for it, every value stays readable, and the
+    loop finishes the backlog soon after the reader ends (it is woken, not left to its
+    poll) and returns when the store closes.
+    """
+    rng = random.Random(47)
+    store = StateStore.open(tmp_path)
+    wal = Path(f"{store.path}-wal")
+    m, _big, scan = _boundary_with_a_reader(store, rng, 40_000)
+    errors: list[BaseException] = []
+
+    def body() -> None:
+        try:
+            store.run_maintenance(poll=30.0)  # a long poll: only a wake ends the wait
+        except BaseException as e:  # pragma: no cover - reported below
+            errors.append(e)
+
+    t = threading.Thread(target=body, name="state-store-maintenance")
+    t.start()
+    try:
+        for i in range(5):
+            m = _tip(store, m, rng, f"before-{i}".encode())
+        assert store.maintenance_pending
+        assert sum(1 for _ in scan) > 0  # the reader ends: the loop is woken
+        deadline = time.monotonic() + 20
+        i = 0
+        while store.maintenance_pending and time.monotonic() < deadline:
+            m = _tip(store, m, rng, f"during-{i}".encode())
+            i += 1
+        assert not store.maintenance_pending
+        m = _tip(store, m, rng, b"after")
+        assert _size(wal) <= store_mod.JOURNAL_SIZE_LIMIT
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        store.close()
+        t.join(10)
+    assert not t.is_alive() and not errors
+
+
+def test_a_fresh_load_or_a_close_with_maintenance_pending_leaves_nothing_behind(
+    tmp_path: Path,
+) -> None:
+    """A fresh load replaces the file (and its WAL): the pending step is dropped with it.
+
+    The new writer has SQLite's automatic checkpoint on, the step is a no-op, and a close
+    with the step pending closes its connection too.
+    """
+    rng = random.Random(53)
+    with StateStore.open(tmp_path / "a") as store:
+        _m, _big, scan = _boundary_with_a_reader(store, rng, 5_000)
+        assert sum(1 for _ in scan) > 0
+        assert store.maintenance_pending
+        with store.loading(fresh=True):
+            pass
+        assert not store.maintenance_pending
+        assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] > 0
+        assert store.maintain() is True
+    with StateStore.open(tmp_path / "b") as store:
+        _m, _big, scan = _boundary_with_a_reader(store, rng, 5_000)
+        assert store.maintain() is False  # opens the step's connection; the reader pins
+    assert store.maintain() is True  # closed: nothing to do
+    del scan
+    with StateStore.open(tmp_path / "b") as store:
+        assert store.label == b"v0"
+
+
+def test_a_maintenance_error_goes_up_from_the_step_and_keeps_it_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An I/O error in the step is raised by it (a linked thread then takes the node down).
+
+    Nothing committed changes, tip flushes go on, and a later step completes the backlog.
+    """
+    rng = random.Random(59)
+    with StateStore.open(tmp_path) as store:
+        m, _big, scan = _boundary_with_a_reader(store, rng, 5_000)
+        assert sum(1 for _ in scan) > 0
+        real = store_mod._wal_checkpoint
+
+        def fail(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+            raise sqlite3.OperationalError("disk I/O error")
+
+        monkeypatch.setattr(store_mod, "_wal_checkpoint", fail)
+        with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+            store.maintain()
+        monkeypatch.setattr(store_mod, "_wal_checkpoint", real)
+        assert store.maintenance_pending
+        m = _tip(store, m, rng, b"tip")
+        assert store.maintain() is True
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+
+
+# -- SIGKILL inside the maintenance step ------------------------------------------------------
+
+_CHILD = textwrap.dedent(
+    """
+    import hashlib, os, random, signal, sys, threading, time
+    from pathlib import Path
+    sys.path.insert(0, sys.argv[3])
+    from ledger.test_state_store_maintenance import _boundary_with_a_reader, _digest, _tip
+    from vibe.cardano.ledger.state_store import StateStore
+    from vibe.cardano.ledger.state_store import store as st
+
+    path, mode = sys.argv[1], sys.argv[2]
+    kill = lambda: os.kill(os.getpid(), signal.SIGKILL)
+    rng = random.Random(61)
+    store = StateStore.open(path)
+    m, big, scan = _boundary_with_a_reader(store, rng, 150_000)
+    sum(1 for _ in scan)  # the reader ends
+    gid = big.ss_active_stake.un_active_stake.group.gid
+    m = _tip(store, m, rng, b"v1")
+    store.flush([], label=b"v1", groups=[gid])
+    print("v1", gid, _digest(store, gid), flush=True)
+    real = st._wal_checkpoint
+    db = Path(store.path)
+
+    def hooked(conn, ckpt):
+        if mode == "copy" and ckpt == "PASSIVE":
+            size0, done = db.stat().st_size, threading.Event()
+
+            def watch():  # SIGKILL once the copy has started writing into the file
+                while not done.is_set():
+                    if db.stat().st_size > size0 + (1 << 20):
+                        print("mid", flush=True)
+                        kill()
+
+            threading.Thread(target=watch, daemon=True).start()
+            out = real(conn, ckpt)
+            done.set()
+            print("late", flush=True)
+            kill()
+        out = real(conn, ckpt)
+        if (mode, ckpt) in (("copied", "PASSIVE"), ("truncated", "TRUNCATE")):
+            kill()
+        return out
+
+    st._wal_checkpoint = hooked
+    store.maintain()
+    print("not killed", flush=True)
+    """
+)
+
+
+def _digest(store: StateStore, gid: int) -> str:
+    from vibe.cardano.ledger.state_store.snapshots import stored_snap_shot
+
+    snap = stored_snap_shot(store.open_group(gid))
+    h = hashlib.sha256()
+    for row in snap.ss_active_stake.un_active_stake.ordered_rows():
+        h.update(repr(row).encode())
+    for kb, v in store.anchor_map(INSTANT_STAKE).ordered_items():
+        h.update(repr((kb, v)).encode())
+    return h.hexdigest()[:24]
+
+
+@pytest.mark.parametrize("mode", ["copy", "copied", "truncated"])
+def test_sigkill_inside_the_maintenance_step_leaves_the_last_commit(
+    tmp_path: Path, mode: str
+) -> None:
+    """The step only checkpoints: a kill at any point of it leaves the store at ``v1``.
+
+    ``copy``: mid-copy (the PASSIVE checkpoint has written part of the backlog into the
+    database file); ``copied``: the copy complete, the WAL not yet reset; ``truncated``:
+    the WAL truncated, the automatic checkpoint not yet restored nor the pages dropped.
+    SQLite's recovery replays the WAL over a partly written file (wal.html: the WAL is
+    synced before content moves into the database, and the database is synced before the
+    WAL is reset), so every committed row and the boundary's group read back as they were.
+    """
+    d = tmp_path / "db"
+    tests_dir = str(Path(__file__).resolve().parents[1])
+    p = subprocess.run(
+        [sys.executable, "-c", _CHILD, str(d), mode, tests_dir],
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert p.returncode == -9, p.stdout[-2000:] + p.stderr[-2000:]
+    lines = p.stdout.split()
+    if mode == "copy":
+        assert "mid" in lines, p.stdout  # the kill landed inside the copy
+    _tag, gid, digest = p.stdout.splitlines()[0].split()
+    with StateStore.open(d) as store:
+        assert store.label == b"v1"
+        assert store.anchor_groups() == [int(gid)]
+        assert _digest(store, int(gid)) == digest
+        assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert not store.maintenance_pending
+        assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] > 0
+    assert os.path.exists(d)
