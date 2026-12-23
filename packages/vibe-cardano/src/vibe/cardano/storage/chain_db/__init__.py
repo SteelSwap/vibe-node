@@ -11,6 +11,11 @@ cardano-node 11.2.4). The contract modules are:
 - :mod:`vibe.cardano.storage.chain_db.chain_diff`: ``ChainDiff``
   (``Ouroboros.Consensus.Fragment.Diff``).
 
+Implementation modules:
+
+- :mod:`vibe.cardano.storage.chain_db.paths`: candidates, iterator paths and
+  reachability through the VolatileDB (``ChainDB.Impl.Paths``).
+
 This ``__init__`` re-exports nothing, so importing a contract never imports an
 implementation (contract layering rule, ``packages/vibe-cardano/CONVENTIONS.md``).
 """

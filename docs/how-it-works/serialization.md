@@ -37,7 +37,35 @@ flowchart LR
 
 If vibe-node re-encoded instead, two differently written copies of one transaction would get the same ID in vibe-node and different IDs in the Haskell node, and the nodes would disagree about which transaction a block contains.
 
-When vibe-node creates a value itself (a block it forges, for example) there are no received bytes, so it writes them with its encoder. The encoder writes exactly the bytes the Haskell node's CBOR library (cborg) writes: the shortest integer heads, the same choice between fixed and open-ended lengths at each protocol version, the same float widths. Both rules are checked against the Haskell node: the encoder against 502 encodings produced by the Haskell libraries and the 468 CBOR golden files shipped with them, and the hashes against transaction IDs the Haskell ledger computes over deliberately non-canonical transactions.
+When vibe-node creates a value itself (a block it forges, for example) there are no received bytes, so it writes them with its encoder. The encoder writes exactly the bytes the Haskell node's CBOR library (cborg) writes: the shortest integer heads, the same choice between fixed and open-ended lengths at each protocol version, the same float widths. Both rules are checked against the Haskell node: the encoder against 507 encodings produced by the Haskell libraries and the 468 CBOR golden files shipped with them, and the hashes against transaction IDs the Haskell ledger computes over deliberately non-canonical transactions.
+
+## Which Era Is This? Two Numbers for One Era
+
+Cardano has had seven eras so far (Byron, Shelley, Allegra, Mary, Alonzo, Babbage, Conway), and every block, header, transaction and query on the wire says which era it belongs to. It does so with one of two numbers, and mixing them up is an easy off-by-one bug:
+
+- The **era index** is an era's position in the list of eras: Byron = 0 … Conway = 6. Headers in chain-sync, transactions in tx-submission, local state queries and era-mismatch errors all carry it.
+- The **block tag** is the first number of a stored or fetched block. Byron has two kinds of block, so it has two tags: 0 for an epoch boundary block (EBB) and 1 for a main block. Every later era gets its era index + 1.
+
+| Era | Era index | Block tag |
+|---|---|---|
+| Byron | 0 | 0 (EBB), 1 (main block) |
+| Shelley | 1 | 2 |
+| Allegra | 2 | 3 |
+| Mary | 3 | 4 |
+| Alonzo | 4 | 5 |
+| Babbage | 5 | 6 |
+| Conway | 6 | 7 |
+| Dijkstra (protocol version 12, not supported yet) | 7 | 8 |
+
+```mermaid
+flowchart LR
+  T["block tag<br/>(disk, block-fetch)"] -->|era_of_block_tag| E["CardanoEra<br/>era index 0..6"]
+  N["era index<br/>(headers, txs, queries)"] -->|era_of_index| E
+  E -->|block_tag_of_era| T
+  E -->|ERA_NAMES| S["era name<br/>(era-mismatch errors)"]
+```
+
+vibe-node keeps exactly one copy of this numbering, in `vibe.cardano.consensus.hardfork.cardano.eras`, and every decoder, the forge and the node-to-client codecs convert through it. A Dijkstra index raises `UnsupportedEra` instead of being treated as Conway (the storage adapter still reads a stored tag-8 block with the Conway layout, a recorded gap until the Dijkstra upgrade), and a Byron block or header raises `ByronBlockNotSupported` instead of being misread, until the Byron codec lands. The numbers are checked against the Haskell node's own golden files and against its live decoders: Haskell rejects exactly the tags and indices that vibe calls unknown.
 
 ## How It Connects
 

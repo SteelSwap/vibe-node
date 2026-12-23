@@ -340,12 +340,13 @@ class TestBlockDecodePipeline:
         block_array = [header, tx_bodies_list, tx_witnesses_list, {}, []]
 
         # Wire format: [era_tag, block_body]
-        return legacy_cbor.dumps([6, block_array])  # era 6 = Babbage
+        return legacy_cbor.dumps([6, block_array])  # disk tag 6 = Babbage
 
     def test_decode_empty_block(self, benchmark):
         """Decode path for a 0-tx Babbage block (most common during sync)."""
+        from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
         from vibe.cardano.serialization import legacy_cbor
-        from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+        from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         block_cbor = self._make_babbage_block(100, num_txs=0)
@@ -354,7 +355,7 @@ class TestBlockDecodePipeline:
             decoded = legacy_cbor.loads(block_cbor)
             era_tag = decoded[0]
             block_body = decoded[1]
-            era = Era(era_tag)
+            era, _is_ebb = era_of_block_tag(era_tag)
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             return hdr, body
@@ -363,8 +364,9 @@ class TestBlockDecodePipeline:
 
     def test_decode_block_14_txs(self, benchmark):
         """Decode path for a 14-tx Babbage block (typical Preview block with txs)."""
+        from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
         from vibe.cardano.serialization import legacy_cbor
-        from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+        from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         block_cbor = self._make_babbage_block(200, num_txs=14)
@@ -373,7 +375,7 @@ class TestBlockDecodePipeline:
             decoded = legacy_cbor.loads(block_cbor)
             era_tag = decoded[0]
             block_body = decoded[1]
-            era = Era(era_tag)
+            era, _is_ebb = era_of_block_tag(era_tag)
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             return hdr, body
@@ -384,8 +386,9 @@ class TestBlockDecodePipeline:
         """Simulate bulk sync: decode + store 1000 empty blocks, measure throughput."""
         import time
 
+        from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
         from vibe.cardano.serialization import legacy_cbor
-        from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+        from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         vol = VolatileDB(db_dir=None)
@@ -403,7 +406,7 @@ class TestBlockDecodePipeline:
             decoded = legacy_cbor.loads(block_cbor)
             era_tag = decoded[0]
             block_body = decoded[1]
-            era = Era(era_tag)
+            era, _is_ebb = era_of_block_tag(era_tag)
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             db.add_block(
@@ -426,8 +429,9 @@ class TestBlockDecodePipeline:
         """Simulate bulk sync: decode + store 100 blocks with 14 txs each."""
         import time
 
+        from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
         from vibe.cardano.serialization import legacy_cbor
-        from vibe.cardano.serialization.block import Era, decode_block_header_from_array
+        from vibe.cardano.serialization.block import decode_block_header_from_array
         from vibe.cardano.serialization.transaction import decode_block_body_from_array
 
         vol = VolatileDB(db_dir=None)
@@ -445,7 +449,7 @@ class TestBlockDecodePipeline:
             decoded = legacy_cbor.loads(block_cbor)
             era_tag = decoded[0]
             block_body = decoded[1]
-            era = Era(era_tag)
+            era, _is_ebb = era_of_block_tag(era_tag)
             hdr = decode_block_header_from_array(block_body, era)
             body = decode_block_body_from_array(block_body, era)
             db.add_block(

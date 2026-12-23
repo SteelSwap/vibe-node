@@ -223,6 +223,11 @@
 {"cbor": "f97e00", "encoder": "double", "id": "double-11", "op": "encode_primitive", "value": "nan", "version": 9}
 {"cbor": "fb7ff0000000000000", "encoder": "double", "id": "double-12", "op": "encode_primitive", "value": "inf", "version": 9}
 {"cbor": "fbfff0000000000000", "encoder": "double", "id": "double-13", "op": "encode_primitive", "value": "-inf", "version": 9}
+{"cbor": "f93c00", "encoder": "half", "id": "half-dr-0", "op": "encode_primitive", "value": 1.0004882812509095, "version": 9}
+{"cbor": "f93c02", "encoder": "half", "id": "half-dr-1", "op": "encode_primitive", "value": 1.0014648437490905, "version": 9}
+{"cbor": "f9bc00", "encoder": "half", "id": "half-dr-2", "op": "encode_primitive", "value": -1.0004882812509095, "version": 9}
+{"cbor": "f90000", "encoder": "half", "id": "half-dr-3", "op": "encode_primitive", "value": 2.9802322388562674e-08, "version": 9}
+{"cbor": "f97c00", "encoder": "half", "id": "half-dr-4", "op": "encode_primitive", "value": 65519.99999999907, "version": 9}
 {"cbor": "c001", "encoder": "tag", "id": "tag-0", "op": "encode_primitive", "value": [0, 1], "version": 9}
 {"cbor": "d701", "encoder": "tag", "id": "tag-23", "op": "encode_primitive", "value": [23, 1], "version": 9}
 {"cbor": "d81801", "encoder": "tag", "id": "tag-24", "op": "encode_primitive", "value": [24, 1], "version": 9}

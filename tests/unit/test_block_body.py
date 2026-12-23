@@ -18,10 +18,14 @@ from pycardano.metadata import AuxiliaryData, Metadata
 from pycardano.transaction import Transaction, TransactionBody
 from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    CardanoEra,
+    UnknownBlockTag,
+    block_tag_of_era,
+)
 from vibe.cardano.serialization.transaction import (
     DecodedBlockBody,
     DecodedTransaction,
-    Era,
     _try_decode_auxiliary_data,
     _try_decode_tx_body,
     _try_decode_witness_set,
@@ -133,7 +137,7 @@ def _make_witness_set_primitive(
 
 
 def _make_block_cbor(
-    era: Era,
+    era: CardanoEra,
     tx_bodies: list[dict] | None = None,
     tx_witnesses: list[dict] | None = None,
     auxiliary_data: dict | None = None,
@@ -144,7 +148,7 @@ def _make_block_cbor(
     block = tag(era, [header, tx_bodies, tx_witnesses, auxiliary_data])
     """
     if header_body is None:
-        if era.value <= Era.ALONZO:
+        if era <= CardanoEra.ALONZO:
             header_body = _make_shelley_header_body()
         else:
             header_body = _make_babbage_header_body()
@@ -161,8 +165,8 @@ def _make_block_cbor(
     block_array = [header, tx_bodies, tx_witnesses, auxiliary_data]
     payload_cbor = cbor2.dumps(block_array)
 
-    # Manually prepend the era tag byte (major type 6, tag 0-7)
-    tag_byte = 0xC0 | era.value
+    # Manually prepend the era's disk tag as a CBOR tag byte (major type 6, tag 0-7)
+    tag_byte = 0xC0 | block_tag_of_era(era)
     return bytes([tag_byte]) + payload_cbor
 
 
@@ -247,26 +251,28 @@ class TestDecodeBlockBodyStructure:
 
     def test_empty_block_shelley(self):
         """Block with zero transactions should decode to empty list."""
-        raw = _make_block_cbor(Era.SHELLEY)
+        raw = _make_block_cbor(CardanoEra.SHELLEY)
         result = decode_block_body(raw)
         assert isinstance(result, DecodedBlockBody)
-        assert result.era == Era.SHELLEY
+        assert result.era == CardanoEra.SHELLEY
         assert result.tx_count == 0
         assert result.transactions == []
 
     def test_empty_block_babbage(self):
-        raw = _make_block_cbor(Era.BABBAGE)
+        raw = _make_block_cbor(CardanoEra.BABBAGE)
         result = decode_block_body(raw)
-        assert result.era == Era.BABBAGE
+        assert result.era == CardanoEra.BABBAGE
         assert result.tx_count == 0
 
     def test_empty_block_conway(self):
-        raw = _make_block_cbor(Era.CONWAY)
+        raw = _make_block_cbor(CardanoEra.CONWAY)
         result = decode_block_body(raw)
-        assert result.era == Era.CONWAY
+        assert result.era == CardanoEra.CONWAY
         assert result.tx_count == 0
 
-    @pytest.mark.parametrize("era", [Era.SHELLEY, Era.ALLEGRA, Era.MARY, Era.ALONZO])
+    @pytest.mark.parametrize(
+        "era", [CardanoEra.SHELLEY, CardanoEra.ALLEGRA, CardanoEra.MARY, CardanoEra.ALONZO]
+    )
     def test_all_shelley_family_eras(self, era):
         body = _make_tx_body_primitive()
         ws = _make_witness_set_primitive()
@@ -275,7 +281,7 @@ class TestDecodeBlockBodyStructure:
         assert result.era == era
         assert result.tx_count == 1
 
-    @pytest.mark.parametrize("era", [Era.BABBAGE, Era.CONWAY])
+    @pytest.mark.parametrize("era", [CardanoEra.BABBAGE, CardanoEra.CONWAY])
     def test_babbage_conway_eras(self, era):
         body = _make_tx_body_primitive()
         ws = _make_witness_set_primitive()
@@ -286,20 +292,20 @@ class TestDecodeBlockBodyStructure:
 
     def test_byron_raises_not_implemented(self):
         payload = cbor2.dumps([[], [], [], {}])
-        tagged = bytes([0xC0]) + payload  # tag 0 = Byron main
+        tagged = bytes([0xC1]) + payload  # tag 1 = Byron main block
         with pytest.raises(NotImplementedError, match="Byron"):
             decode_block_body(tagged)
 
     def test_byron_ebb_raises_not_implemented(self):
         payload = cbor2.dumps([[], [], [], {}])
-        tagged = bytes([0xC1]) + payload  # tag 1 = Byron EBB
+        tagged = bytes([0xC0]) + payload  # tag 0 = Byron EBB
         with pytest.raises(NotImplementedError, match="Byron"):
             decode_block_body(tagged)
 
     def test_unknown_era_raises_value_error(self):
         payload = cbor2.dumps([[], [], [], {}])
         tagged = bytes([0xD8, 42]) + payload  # tag 42 = unknown
-        with pytest.raises(ValueError, match="Unknown era tag"):
+        with pytest.raises(UnknownBlockTag, match="DecoderErrorUnknownTag CardanoBlock 42"):
             decode_block_body(tagged)
 
     def test_malformed_block_not_array(self):
@@ -318,7 +324,7 @@ class TestDecodeBlockBodyStructure:
         """Body count != witness count should raise."""
         body = _make_tx_body_primitive()
         raw = _make_block_cbor(
-            Era.SHELLEY,
+            CardanoEra.SHELLEY,
             tx_bodies=[body, body],
             tx_witnesses=[_make_witness_set_primitive()],
         )
@@ -378,7 +384,7 @@ class TestTransactionBodyDecoding:
             _make_tx_body_primitive(fee=300_000),
         ]
         witnesses = [_make_witness_set_primitive() for _ in bodies]
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=bodies, tx_witnesses=witnesses)
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=bodies, tx_witnesses=witnesses)
         result = decode_block_body(raw)
         assert result.tx_count == 3
         assert all(isinstance(tx, DecodedTransaction) for tx in result.transactions)
@@ -386,14 +392,14 @@ class TestTransactionBodyDecoding:
     def test_transaction_indices_sequential(self):
         bodies = [_make_tx_body_primitive() for _ in range(5)]
         witnesses = [_make_witness_set_primitive() for _ in bodies]
-        raw = _make_block_cbor(Era.SHELLEY, tx_bodies=bodies, tx_witnesses=witnesses)
+        raw = _make_block_cbor(CardanoEra.SHELLEY, tx_bodies=bodies, tx_witnesses=witnesses)
         result = decode_block_body(raw)
         assert [tx.index for tx in result.transactions] == [0, 1, 2, 3, 4]
 
     def test_each_tx_has_unique_hash_when_different(self):
         bodies = [_make_tx_body_primitive(fee=i * 100_000 + 100_000) for i in range(3)]
         witnesses = [_make_witness_set_primitive() for _ in bodies]
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=bodies, tx_witnesses=witnesses)
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=bodies, tx_witnesses=witnesses)
         result = decode_block_body(raw)
         hashes = [tx.tx_hash for tx in result.transactions]
         assert len(set(hashes)) == 3  # all unique
@@ -493,7 +499,7 @@ class TestWitnessSetDecoding:
         sig = b"\x02" * 64
         body = _make_tx_body_primitive()
         ws = {0: [[vkey, sig]]}
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
         result = decode_block_body(raw)
         assert result.tx_count == 1
         tx = result.transactions[0]
@@ -606,7 +612,7 @@ class TestAuxiliaryDataDecoding:
         ws = _make_witness_set_primitive()
         aux_map = {0: metadata_raw}
         raw = _make_block_cbor(
-            Era.BABBAGE,
+            CardanoEra.BABBAGE,
             tx_bodies=[body],
             tx_witnesses=[ws],
             auxiliary_data=aux_map,
@@ -625,7 +631,7 @@ class TestAuxiliaryDataDecoding:
         # Only tx at index 1 has auxiliary data
         aux_map = {1: {42: "only_for_tx1"}}
         raw = _make_block_cbor(
-            Era.BABBAGE,
+            CardanoEra.BABBAGE,
             tx_bodies=bodies,
             tx_witnesses=witnesses,
             auxiliary_data=aux_map,
@@ -663,7 +669,7 @@ class TestTransactionHash:
     def test_tx_hash_in_decoded_transaction(self):
         body = _make_tx_body_primitive()
         ws = _make_witness_set_primitive()
-        raw = _make_block_cbor(Era.SHELLEY, tx_bodies=[body], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.SHELLEY, tx_bodies=[body], tx_witnesses=[ws])
         result = decode_block_body(raw)
         tx = result.transactions[0]
 
@@ -676,8 +682,8 @@ class TestTransactionHash:
         body = _make_tx_body_primitive()
         ws = _make_witness_set_primitive()
 
-        raw_shelley = _make_block_cbor(Era.SHELLEY, tx_bodies=[body], tx_witnesses=[ws])
-        raw_babbage = _make_block_cbor(Era.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
+        raw_shelley = _make_block_cbor(CardanoEra.SHELLEY, tx_bodies=[body], tx_witnesses=[ws])
+        raw_babbage = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
 
         result_s = decode_block_body(raw_shelley)
         result_b = decode_block_body(raw_babbage)
@@ -696,21 +702,21 @@ class TestDecodeBlockTransactions:
         vkey = b"\x01" * 32
         sig = b"\x02" * 64
         ws = {0: [[vkey, sig]]}
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
         result = decode_block_transactions(raw)
         assert len(result) == 1
         # Should be either a Transaction or a dict fallback
         assert isinstance(result[0], (Transaction, dict))
 
     def test_empty_block_returns_empty_list(self):
-        raw = _make_block_cbor(Era.CONWAY)
+        raw = _make_block_cbor(CardanoEra.CONWAY)
         result = decode_block_transactions(raw)
         assert result == []
 
     def test_multiple_transactions(self):
         bodies = [_make_tx_body_primitive(fee=100_000 + i * 10_000) for i in range(4)]
         witnesses = [_make_witness_set_primitive() for _ in bodies]
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=bodies, tx_witnesses=witnesses)
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=bodies, tx_witnesses=witnesses)
         result = decode_block_transactions(raw)
         assert len(result) == 4
 
@@ -759,14 +765,14 @@ class TestValidityFlag:
         """Shelley-Mary blocks don't have explicit validity — default True."""
         body = _make_tx_body_primitive()
         ws = _make_witness_set_primitive()
-        raw = _make_block_cbor(Era.SHELLEY, tx_bodies=[body], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.SHELLEY, tx_bodies=[body], tx_witnesses=[ws])
         result = decode_block_body(raw)
         assert result.transactions[0].valid is True
 
     def test_babbage_transactions_default_valid(self):
         body = _make_tx_body_primitive()
         ws = _make_witness_set_primitive()
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
         result = decode_block_body(raw)
         assert result.transactions[0].valid is True
 
@@ -784,7 +790,7 @@ class TestBodyRawPreservation:
     def test_body_raw_preserved(self):
         body = _make_tx_body_primitive(fee=42_000)
         ws = _make_witness_set_primitive()
-        raw = _make_block_cbor(Era.SHELLEY, tx_bodies=[body], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.SHELLEY, tx_bodies=[body], tx_witnesses=[ws])
         result = decode_block_body(raw)
         tx = result.transactions[0]
         assert tx.body_raw == body
@@ -793,7 +799,7 @@ class TestBodyRawPreservation:
     def test_body_raw_usable_for_hash_recomputation(self):
         body = _make_tx_body_primitive()
         ws = _make_witness_set_primitive()
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
         result = decode_block_body(raw)
         tx = result.transactions[0]
         recomputed = hashlib.blake2b(cbor2.dumps(tx.body_raw), digest_size=32).digest()
@@ -843,7 +849,7 @@ class TestEdgeCases:
             2: 200_000,
         }
         ws = _make_witness_set_primitive()
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
         result = decode_block_body(raw)
         assert result.tx_count == 1
         tx = result.transactions[0]
@@ -1271,7 +1277,7 @@ class TestSerializationDistributivityTx:
         """hash(raw_body_cbor) == tx.tx_hash computed during decode."""
         body = _make_tx_body_primitive(fee=150_000)
         ws = _make_witness_set_primitive()
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=[body], tx_witnesses=[ws])
         result = decode_block_body(raw)
         tx = result.transactions[0]
 
@@ -1283,7 +1289,7 @@ class TestSerializationDistributivityTx:
         """Re-encoding a decoded body and hashing should match the original tx_id."""
         body_prim = _make_tx_body_primitive(fee=250_000)
         ws = _make_witness_set_primitive()
-        raw = _make_block_cbor(Era.BABBAGE, tx_bodies=[body_prim], tx_witnesses=[ws])
+        raw = _make_block_cbor(CardanoEra.BABBAGE, tx_bodies=[body_prim], tx_witnesses=[ws])
         result = decode_block_body(raw)
         tx = result.transactions[0]
 
@@ -1296,7 +1302,7 @@ class TestSerializationDistributivityTx:
         """The distributivity property holds for every tx in a multi-tx block."""
         bodies = [_make_tx_body_primitive(fee=100_000 * (i + 1)) for i in range(5)]
         witnesses = [_make_witness_set_primitive() for _ in bodies]
-        raw = _make_block_cbor(Era.CONWAY, tx_bodies=bodies, tx_witnesses=witnesses)
+        raw = _make_block_cbor(CardanoEra.CONWAY, tx_bodies=bodies, tx_witnesses=witnesses)
         result = decode_block_body(raw)
 
         for i, tx in enumerate(result.transactions):

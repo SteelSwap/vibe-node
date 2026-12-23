@@ -93,8 +93,8 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
     ),
     ImagePin(
         arch="arm64",
-        manifest_digest="sha256:a09fff8135003e2a2b1cfd3481cd43e43e2a0ad66dffe59f63c9c8542cca79ee",
-        config_digest="sha256:4259c4c89a21c5c6d1dfc95919ad36fb5425d4a1761fa715e29c4d8852ae342b",
+        manifest_digest="sha256:2d9f6beccffbb6f984c679bdccac08dd644b86beeb2f6c3b814b894aa2bcd04f",
+        config_digest="sha256:3c1ae9383757969d800a953abea53bb7c03b3e3e0a89002c0338e10cd7b7dad0",
     ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
@@ -480,7 +480,7 @@ class SubprocessLedgerOracle:
     def encode_primitive(self, encoder: str, version: int, value: object) -> bytes:
         """Haskell's ``serialize' version`` of one cardano-ledger-binary encoder.
 
-        ``encoder`` is one of ``encode_primitives`` in :meth:`version`
+        ``encoder`` is one of ``primitive_encoders`` in :meth:`version`
         (``LedgerOracle.Coders.encoders``; module m7.1.3): a primitive
         (``encodeWord8``, ``encodeFloat16``, ``encodeSet``...) or a Coders
         encoder of the ledger-binary test types; ``value`` is its JSON form.

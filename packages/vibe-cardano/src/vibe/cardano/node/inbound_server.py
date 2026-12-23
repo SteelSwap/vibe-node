@@ -16,6 +16,7 @@ import asyncio
 import logging
 from typing import Any
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID, CHAIN_SYNC_N2N_ID
 from vibe.cardano.network.handshake.codec import HANDSHAKE_PROTOCOL_ID
@@ -396,7 +397,8 @@ async def run_n2c_server(
                 if _monitor_snapshot and _monitor_idx < len(_monitor_snapshot.tickets):
                     ticket = _monitor_snapshot.tickets[_monitor_idx]
                     _monitor_idx += 1
-                    return (ticket.validated_tx.tx_size, ticket.validated_tx.tx_cbor)
+                    # (era index, tx): the mempool holds Conway txs only.
+                    return (int(CardanoEra.CONWAY), ticket.validated_tx.tx_cbor)
                 return None
 
             async def _has_tx(tx_id: bytes) -> bool:

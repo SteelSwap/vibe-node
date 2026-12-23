@@ -119,6 +119,17 @@ _I64 = 1 << 63
 _CANONICAL_NAN = b"\xf9\x7e\x00"
 
 
+def _double2float(f: float) -> float:
+    """GHC's ``double2Float`` (``GHC.Float``): round-to-nearest-even to float32.
+
+    A double beyond Float's range becomes ±Infinity.
+    """
+    try:
+        return struct.unpack(">f", struct.pack(">f", f))[0]
+    except OverflowError:
+        return math.copysign(math.inf, f)
+
+
 class Encoder:
     """A token sink at a fixed protocol version: one ``serialize'`` in progress.
 
@@ -296,14 +307,22 @@ class Encoder:
         self._enc.write(bytes((0xE0 + w,)) if w <= 0x17 else bytes((0xF8, w)))
 
     def encode_float16(self, f: float) -> None:
-        """A half float, or canonical NaN. cborg ``halfMP`` (Write.hs:585-587)."""
+        """A half float, or canonical NaN. cborg ``halfMP`` (Write.hs:585-587).
+
+        ``encodeFloat16`` takes a Haskell ``Float``, so a Python float (a
+        double) is first rounded to float32, as GHC's ``double2Float`` does,
+        and only then to half (cborg ``floatToWord16`` = ``Half.toHalf``).
+        Rounding double -> half directly differs by one half ulp for a double
+        just off a half-way point (``half-dr-*`` in the Coders corpus).
+        """
         if math.isnan(f):
             self._enc.write(_CANONICAL_NAN)
             return
+        f32 = _double2float(f)
         try:
-            packed = struct.pack(">e", f)
+            packed = struct.pack(">e", f32)
         except OverflowError:
-            packed = struct.pack(">e", math.copysign(math.inf, f))
+            packed = struct.pack(">e", math.copysign(math.inf, f32))
         self._enc.write(b"\xf9" + packed)
 
     def encode_float(self, f: float) -> None:
@@ -311,13 +330,7 @@ class Encoder:
         if math.isnan(f):
             self._enc.write(_CANONICAL_NAN)
             return
-        try:
-            packed = struct.pack(">f", f)
-        except OverflowError:
-            # A double beyond Float's range is ±Infinity as a Float (GHC's
-            # double2Float, which ``realToFrac`` uses), as for half floats.
-            packed = struct.pack(">f", math.copysign(math.inf, f))
-        self._enc.write(b"\xfa" + packed)
+        self._enc.write(b"\xfa" + struct.pack(">f", _double2float(f)))
 
     def encode_double(self, f: float) -> None:
         """A double float, or canonical NaN. cborg ``doubleMP`` (Write.hs:593-595)."""

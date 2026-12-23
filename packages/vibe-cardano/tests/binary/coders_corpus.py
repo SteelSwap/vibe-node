@@ -140,6 +140,18 @@ def _encode_cases() -> list[EncodeCase]:
     ]
     for kind in ("half", "float", "double"):
         cs += [EncodeCase(f"{kind}-{i}", kind, f) for i, f in enumerate(floats)]
+    # encodeFloat16 takes a Float: the oracle rounds double -> Float -> half
+    # (GHC.Float.double2Float, then cborg's floatToWord16). Each double below
+    # sits just off a half-way point between two halves, so rounding it to
+    # half directly gives the other neighbour.
+    half_double_rounding = [
+        1.0 + 2.0**-11 + 2.0**-40,  # float: the tie 1 + 2^-11, even -> 1.0
+        1.0 + 3 * 2.0**-11 - 2.0**-40,  # float: the tie, even -> 1 + 2^-9
+        -(1.0 + 2.0**-11 + 2.0**-40),
+        2.0**-25 + 2.0**-60,  # subnormal: float is the tie 2^-25, even -> 0
+        65520.0 - 2.0**-30,  # float: 65520, which overflows half to Infinity
+    ]
+    cs += [EncodeCase(f"half-dr-{i}", "half", f) for i, f in enumerate(half_double_rounding)]
     cs += [
         EncodeCase(f"tag-{t}", "tag", [t, 1])
         for t in (0, 23, 24, 255, 256, 65536, 2**32, 2**64 - 1)

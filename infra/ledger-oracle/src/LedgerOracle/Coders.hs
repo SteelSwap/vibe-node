@@ -109,6 +109,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
+import GHC.Float (double2Float)
 import Numeric.Natural (Natural)
 import Prelude hiding (encodeFloat)
 
@@ -400,8 +401,12 @@ encoders =
   , ("undef", \_ _ -> pure encodeUndef)
   , ("simple", const (fmap encodeSimple . A.parseJSON))
   , ("tag", const (\v -> A.parseJSON v >>= \(t, x) -> pure (encodeTag t <> encodeInteger x)))
-  , ("half", const (fmap (encodeFloat16 . realToFrac) . doubleP))
-  , ("float", const (fmap (encodeFloat . realToFrac) . doubleP))
+  , -- double2Float, not realToFrac: realToFrac keeps NaN and -0 only when
+    -- GHC's realToFrac/Double->Float RULE fires (it rewrites to double2Float);
+    -- without it the value goes through Rational. The half reference is
+    -- therefore double -> Float (IEEE round-to-nearest-even) -> cborg's half.
+    ("half", const (fmap (encodeFloat16 . double2Float) . doubleP))
+  , ("float", const (fmap (encodeFloat . double2Float) . doubleP))
   , ("double", const (fmap encodeDouble . doubleP))
   , ("list_len", const (fmap encodeListLen . A.parseJSON))
   , ("map_len", const (fmap encodeMapLen . A.parseJSON))

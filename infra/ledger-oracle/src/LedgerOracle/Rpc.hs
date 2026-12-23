@@ -159,7 +159,7 @@ versionJson =
     , "eras" .= eraNames
     , "primitive_decoders" .= primitiveDecoderNames
     , "encode_types" .= encodeTypeNames
-    , "encode_primitives" .= encodePrimitiveNames
+    , "primitive_encoders" .= encodePrimitiveNames
     , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models"] <> ledgerOps)
     ]
 
