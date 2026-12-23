@@ -270,9 +270,117 @@ def test_trace_lines(batch: Batch) -> None:
                 chain = chain[: len(chain) - ln["n"]]
 
 
+def _dirs(fs: dict[str, int]) -> set[str]:
+    return {p.split("/")[0] for p in fs}
+
+
+@pytest.mark.parametrize("batch", BATCHES, ids=IDS)
+def test_responses_follow_from_the_trace(batch: Batch) -> None:
+    """The traces are lossless enough to replay: each response follows from the lines before it.
+
+    Haskell's answers are not recomputed from a model; this checks that a
+    replayer holding only the trace (the chain it implies, k, the
+    immutable tip and the file listing) can tell what Haskell answered:
+
+    * ``ValidateAndCommit`` with blocks is ``exceeded`` exactly when the
+      rollback is longer than the volatile part (V2's ``rollbackN`` against
+      ``maxRollback`` of the LedgerSeq, V2.hs:656-665, LedgerSeq.hs:352-358),
+      otherwise ``invalid`` when it has an Invalid block and ``ok`` when not;
+      without blocks perform answers ``ok`` without validating
+      (StateMachine.hs:624-626);
+    * ``GetState`` is the immutable and the volatile tip of that chain;
+    * ``ForceTakeSnapshot`` (``takeSnapshotNOW TakeAtImmutableTip``) adds
+      the snapshot named after the immutable tip's slot unless it is there
+      already, none at origin, and removes none;
+    * ``TruncateSnapshots`` empties every snapshot's ``state`` file and
+      keeps the rest (V2.hs:257-261); ``WipeLedgerDB`` leaves no file.
+    """
+    for t in _traces(batch):
+        chain: list[Any] = []
+        imm, k = 0, 0
+        fs: dict[str, int] = {}
+        for i, ln in enumerate(t.lines, 1):
+            where = (t.header["case"], i)
+            cmd = ln["cmd"]
+            if cmd == "Init":
+                k = ln["secParam"]
+            elif cmd == "ValidateAndCommit":
+                n, blocks, resp = ln["rollback"], ln["blocks"], ln["resp"]
+                if not blocks:
+                    assert resp == "ok", where
+                elif n > len(chain) - imm:
+                    assert resp == "exceeded", where
+                elif any(not b["valid"] for b in blocks):
+                    assert resp == "invalid", where
+                else:
+                    assert resp == "ok", where
+                    chain = chain[: len(chain) - n] + blocks
+                    imm = max(imm, len(chain) - k)
+            elif cmd == "GetState":
+                want = {
+                    "imm": "origin" if imm == 0 else point_of(chain[imm - 1]),
+                    "vol": "origin" if not chain else point_of(chain[-1]),
+                }
+                assert ln["resp"] == want, where
+            elif cmd == "DropAndRestore":
+                assert ln["n"] <= len(chain) - imm, where
+                chain = chain[: len(chain) - ln["n"]]
+            elif cmd == "ForceTakeSnapshot":
+                added = _dirs(ln["fs"]) - _dirs(fs)
+                if imm == 0:
+                    assert not added, where
+                else:
+                    name = str(chain[imm - 1]["slot"])
+                    assert added == (set() if name in _dirs(fs) else {name}), where
+                assert _dirs(fs) <= _dirs(ln["fs"]), where
+            elif cmd == "TruncateSnapshots":
+                want_fs = {p: 0 if p.endswith("/state") else s for p, s in fs.items()}
+                assert ln["fs"] == want_fs, where
+            elif cmd == "WipeLedgerDB":
+                assert ln["fs"] == {}, where
+            if "fs" in ln:
+                fs = ln["fs"]
+
+
 # --------------------------------------------------------------------------
 # Coverage: the meta's summary is recomputed, and the branches are there
 # --------------------------------------------------------------------------
+
+
+def _tblock(path: list[int], valid: bool = True) -> dict[str, Any]:
+    parent = "origin" if len(path) == 1 else {"slot": len(path) - 1, "hash": path[1:]}
+    me = {"slot": len(path), "hash": path}
+    return {
+        "slot": len(path),
+        "hash": path,
+        "valid": valid,
+        "tx": {"consumed": parent, "produced": me},
+    }
+
+
+def test_coverage_counts_the_valid_prefix_of_a_refused_command_as_applied() -> None:
+    """Haskell's validate adds the blocks before an Invalid one to prevApplied.
+
+    validBlockPoints (Forker.hs:321, 362-366) keeps them, so the next command
+    that pushes them reapplies them (``ReapplyRef``, Forker.hs:345-356): the
+    tracker must count them as seen before.
+    """
+    h = {"handles": {"ledgerdb": 1, "traced": 1}, "polarity": "+"}
+    b1 = _tblock([0])
+    lines = [
+        {"cmd": "Init", "secParam": 6, **h},
+        {
+            "cmd": "ValidateAndCommit",
+            "rollback": 0,
+            "blocks": [b1, _tblock([7, 0], valid=False)],
+            "resp": "invalid",
+            **h,
+            "polarity": "-",
+        },
+        {"cmd": "ValidateAndCommit", "rollback": 0, "blocks": [b1], "resp": "ok", **h},
+    ]
+    c = coverage([lines])
+    assert c["blocks_seen_before"] == 1 and c.get("blocks_new", 0) == 0
 
 
 @pytest.mark.parametrize("batch", BATCHES, ids=IDS)
