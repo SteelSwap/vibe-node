@@ -1,5 +1,6 @@
 module = "m7.1.7"
 vnode = "VNODE-509"
+pr = 236
 state = "verified"
 closes = []
 summary = "The Cardano HFC envelopes (SerialiseHFC for CardanoEras). serialization/ns.py ports encodeNS/decodeNS; serialization/cardano_block.py ports encodeDiskHfcBlock/decodeDiskHfcBlock, the N2N/N2C CBOR-in-CBOR block (wrapCBORinCBOR, Serialised), the HFC header (dispatchEncoder/Decoder, Byron's GenDepPair nested context), getHfcBinaryBlockInfo, reconstructHfcNestedCtxt and the block framing walker. Era payloads stay as original-byte slices and decode through a per-era registry that m7.1.5, m7.1.12, m7.1.15 and m7.2.13 fill. Every disk, N2N and N2C block, header and Serialised golden decodes to its era and re-encodes byte for byte; 189 envelope mutations get the 11.2.4 node's verdict, error and offset; on the Haskell-written preview ImmutableDB, the header extent equals the secondary index for all 892 blocks."
