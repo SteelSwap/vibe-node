@@ -515,19 +515,62 @@ def test_replay_range_uses_outside_rounds_as_context():
     assert part["classes"]["control"]["agreed"] == 10
 
 
-def test_recorded_devnet_samples_replay():
-    """Rounds from the devnet control run (two 11.2.4 nodes and vibe-uv-standin)."""
-    path = RECORDED / "samples.jsonl"
-    rounds = read_rounds(path.read_text().splitlines())
-    assert len(rounds) >= 60
-    meta = json.loads((RECORDED / "meta.json").read_text())
-    nodes = [NodeSpec.parse(s) for s in meta["nodes"]]
-    d = replay(rounds, nodes, grace_s=meta["grace_s"])
-    assert d["classes"]["control"]["agreed"] == d["classes"]["control"]["rounds"]
-    # The recorded rounds hold real tips: cli and ping hashes of the same blocks.
-    hashes = {s.tip.hash for r in rounds for s in r.samples.values() if s.tip}
-    assert all(h.startswith("0x") for h in hashes)
-    assert d["classes"] == meta["expected_classes"]
+RECORDED_NODES = [
+    NodeSpec.parse("haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket"),
+    NodeSpec.parse("haskell-node-2=haskell:cli:/sockets/haskell-node-2/node.socket"),
+    NodeSpec.parse("vibe-uv-standin=vibe:ping:vibe-uv-standin:3001"),
+]
+
+
+def _recorded():
+    return read_rounds((RECORDED / "samples.jsonl").read_text().splitlines())
+
+
+def test_recorded_devnet_control_rounds():
+    """88 rounds of a devnet run: two 11.2.4 nodes and vibe-uv-standin (``recorded/``).
+
+    The Haskell tips come from ``cardano-cli query tip``. vibe-node's come from
+    ``cardano-cli ping --mode tip``, which printed no tip in every round. vibe's
+    chain-sync server answers ``MsgFindIntersect []`` with ``MsgIntersectFound``
+    at Origin (vibe/cardano/storage/chain_follower.py:101-103), where Haskell
+    answers ``MsgIntersectNotFound``, and ping then ends without printing
+    (Ping.hs:803-808). The monitor must report those rounds as failures.
+    """
+    rounds = _recorded()
+    assert len(rounds) == 88
+    h = tipmon.load_horizon(RECORDED / "shelley-genesis.json")
+    assert (h.security_param, h.stability_window_slots, h.stall_timeout_s) == (5, 300, 60.0)
+    d = replay(rounds, RECORDED_NODES, horizon=h)
+    assert d["classes"]["control"]["agreed"] == 88
+    assert d["pairs"]["haskell-node-1|haskell-node-2"]["match"] == {"same": 88}
+    assert d["classes"]["vibe"]["agreed"] == 0
+    assert d["classes"]["vibe"]["failures"] == {"parse": 88}
+    # Blocks 46 to 86 in 88 s: no Haskell stall; vibe was never observed.
+    assert [t["node"] for t in d["watchdog"]["trips"]] == ["vibe-uv-standin"]
+    assert d["nodes"]["haskell-node-1"]["max_quiet_s"] < h.stall_timeout_s
+    assert d["verdict"] == {
+        "vibe_agreed": False,
+        "control_agreed": True,
+        "watchdog_ok": False,
+        "ok": False,
+    }
+
+
+def test_recorded_rounds_with_a_lagging_node_and_a_lost_sample():
+    """The recorded tips, with haskell-node-2 one round behind and one sample lost."""
+    rounds = _recorded()
+    lagged = []
+    for i, r in enumerate(rounds):
+        samples = dict(r.samples)
+        samples["haskell-node-2"] = rounds[max(0, i - 1)].samples["haskell-node-2"]
+        if i == 40:
+            del samples["haskell-node-1"]
+        lagged.append(Round(r.index, r.ts, samples))
+    d = replay(lagged, RECORDED_NODES[:2], grace_s=0.0)
+    c = d["classes"]["control"]
+    assert c["rounds"] == 88 and c["agreed"] == 87
+    assert c["failures"] == {"missing": 1}
+    assert d["pairs"]["haskell-node-1|haskell-node-2"]["match"]["history"] > 30
 
 
 # ---------------------------------------------------------------------------
