@@ -475,3 +475,167 @@ def test_a_backlog_a_crash_left_is_folded_by_the_open_not_by_the_first_tip_flush
         assert _size(store.path) - file0 < 256 << 10  # the tip flush copied no backlog
         assert len(store.anchor_map(INSTANT_STAKE)) >= n
         assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+# -- follow-up 4 (PR question 31): the WAL stays bounded whether or not a driver runs ---------
+
+
+def _autocheckpoint(store: StateStore) -> int:
+    with store._lock:
+        return int(store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0])
+
+
+def _wait_for(cond: Any, what: str, timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < deadline, what
+        time.sleep(0.005)
+
+
+def test_without_a_driver_the_next_tip_flush_folds_the_backlog_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of follow-up 3, question 31: nothing in the node runs ``run_maintenance`` yet.
+
+    With the automatic checkpoint off and no step to fold the backlog, the WAL kept every
+    tip flush's frames (about 22 MiB per mainnet-like block) and its cached pages until
+    the next boundary. With no driver attached the store keeps follow-up 2's behaviour:
+    the automatic checkpoint stays on and the next tip flush that finds no reader folds
+    the backlog (``TRUNCATE``, then the boundary's page drop, once).
+    """
+    rng = random.Random(83)
+    drops: list[Path] = []
+    with StateStore.open(tmp_path) as store:
+        wal = Path(f"{store.path}-wal")
+        monkeypatch.setattr(store_mod, "_drop_cached", drops.append)
+        m, big, scan = _boundary_with_a_reader(store, rng, 40_000)
+        n_drops = len(drops)
+        assert store.maintenance_pending
+        assert _autocheckpoint(store) == store_mod._AUTOCHECKPOINT_PAGES
+        m = _tip(store, m, rng, b"pinned")  # the reader still pins: nothing can fold
+        assert store.maintenance_pending
+        assert sum(1 for _ in scan) > 0  # the reader ends
+        m = _tip(store, m, rng, b"tip-0")
+        assert not store.maintenance_pending
+        assert _size(wal) == 0  # folded and truncated by that flush
+        assert drops[n_drops:] == [store.path]  # the boundary's drop, once
+        for i in range(1, 20):
+            m = _tip(store, m, rng, f"tip-{i}".encode())
+            assert _size(wal) <= store_mod.JOURNAL_SIZE_LIMIT
+        assert drops[n_drops:] == [store.path]
+        assert len(big.ss_active_stake.un_active_stake) == 40_000
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+
+
+def test_a_stuck_driver_cannot_leave_the_wal_growing_past_the_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A driver is attached but its step never completes (stuck behind something).
+
+    The automatic checkpoint is off while it is attached, so without a bound the WAL grows
+    by every tip flush. Once the WAL has grown past ``MAINTENANCE_WAL_GROWTH`` since the
+    backlog was handed over, the tip path takes the backlog back: the automatic checkpoint
+    goes back on and that flush folds it. After every flush the WAL is at most the bound
+    plus one flush past the hand-over size.
+    """
+    bound = 1 << 20
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", bound, raising=False)
+    rng = random.Random(89)
+    store = StateStore.open(tmp_path)
+    wal = Path(f"{store.path}-wal")
+    real = store_mod._wal_checkpoint
+
+    def stuck(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+        if db is store._maint_db:
+            return 1, -1, -1  # the step never completes
+        return real(db, mode)
+
+    monkeypatch.setattr(store_mod, "_wal_checkpoint", stuck)
+    stop = threading.Event()
+    t = threading.Thread(target=store.run_maintenance, args=(stop,), kwargs={"poll": 0.05})
+    t.start()
+    try:
+        m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+        _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
+        base = _size(wal)
+        assert sum(1 for _ in scan) > 0  # the reader ends; the step still never completes
+        deltas: list[int] = []
+        for i in range(80):
+            w0 = _size(wal)
+            m = m.copy()
+            for _ in range(400):
+                m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+            store.flush([m], label=f"tip-{i}".encode())
+            w1 = _size(wal)
+            if w1 > w0:
+                deltas.append(w1 - w0)
+            assert w1 <= base + bound + max(deltas, default=0), (i, w1 - base, deltas[-3:])
+        assert not store.maintenance_pending  # the tip path folded it past the bound
+        assert _autocheckpoint(store) == store_mod._AUTOCHECKPOINT_PAGES
+        assert _size(wal) <= store_mod.JOURNAL_SIZE_LIMIT
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        stop.set()
+        store._maint_wake.set()
+        t.join(10)
+        store.close()
+    assert not t.is_alive()
+
+
+@pytest.mark.parametrize("how", ["stop", "error"])
+def test_a_driver_that_exits_restores_the_automatic_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """``run_maintenance`` registers itself in a ``try``/``finally``: its exit detaches it.
+
+    A loop stopped (``stop`` set) or raising (an I/O error in the step) leaves the store
+    with no driver, so the automatic checkpoint goes back on and the next tip flush folds
+    the backlog, as with no driver at all.
+    """
+    rng = random.Random(97)
+    store = StateStore.open(tmp_path)
+    wal = Path(f"{store.path}-wal")
+    stop = threading.Event()
+    errors: list[BaseException] = []
+
+    def body() -> None:
+        try:
+            store.run_maintenance(stop, poll=0.05)
+        except BaseException as e:
+            errors.append(e)
+
+    t = threading.Thread(target=body)
+    t.start()
+    try:
+        m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+        _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
+        if how == "stop":
+            stop.set()
+        else:
+            real = store_mod._wal_checkpoint
+
+            def fail(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+                if db is store._maint_db:
+                    raise sqlite3.OperationalError("disk I/O error")
+                return real(db, mode)
+
+            monkeypatch.setattr(store_mod, "_wal_checkpoint", fail)
+        store._maint_wake.set()
+        t.join(10)
+        assert not t.is_alive()
+        if how == "error":
+            assert len(errors) == 1 and "disk I/O error" in str(errors[0])
+        else:
+            assert not errors
+        assert store.maintenance_pending
+        assert _autocheckpoint(store) == store_mod._AUTOCHECKPOINT_PAGES
+        assert sum(1 for _ in scan) > 0  # the reader ends
+        m = _tip(store, m, rng, b"tip")
+        assert not store.maintenance_pending
+        assert _size(wal) == 0
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        stop.set()
+        store._maint_wake.set()
+        t.join(10)
+        store.close()
