@@ -141,16 +141,27 @@ vibe-node ingest code
 # Single repo
 vibe-node ingest code --repo cardano-ledger
 
-# Limit to 3 tags per repo (for testing)
+# At most 3 not-yet-indexed tags per repo, oldest first (for testing)
 vibe-node ingest code --limit 3
+
+# Exactly the refs vendor/pins.toml pins for the node target
+vibe-node ingest code --pinned
+
+# Named tags or commits of one repo
+vibe-node ingest code --repo cardano-node --ref 11.2.4
 ```
+
+`--pinned` and `--ref` bypass the tag patterns and per-repo caps. A pin without
+a tag (cardano-base, formal-ledger-specs) is indexed at its commit, and that
+commit is its `release_tag`. The command checks out each ref inside the
+submodule, so run it in a worktree of its own.
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `src/vibe_node/ingest/code.py` | Pipeline orchestrator |
-| `src/vibe_node/ingest/haskell_parser.py` | tree-sitter-haskell parser |
-| `src/vibe_node/ingest/era_inference.py` | Module/path to era mapping |
-| `src/vibe_node/ingest/config.py` | Repo paths and tag patterns |
+| `packages/vibe-tools/src/vibe/tools/ingest/code.py` | Pipeline orchestrator |
+| `packages/vibe-tools/src/vibe/tools/ingest/haskell_parser.py` | tree-sitter-haskell parser |
+| `packages/vibe-tools/src/vibe/tools/ingest/era_inference.py` | Module/path to era mapping |
+| `packages/vibe-tools/src/vibe/tools/ingest/config.py` | Repo paths and tag patterns |
 | `infra/db/init.sql` | Database schema (`code_chunks` table) |
