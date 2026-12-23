@@ -9,12 +9,9 @@ Run: uv run pytest tests/benchmark/test_bench_cbor.py -v --benchmark-only
 
 from __future__ import annotations
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.serialization import legacy_cbor
-from vibe.cardano.serialization.block import (
-    Era,
-    decode_block_header,
-    detect_era,
-)
+from vibe.cardano.serialization.block import decode_block_header
 
 # ---------------------------------------------------------------------------
 # Benchmark: raw CBOR decode (legacy_cbor.loads — no semantic interpretation)
@@ -94,27 +91,6 @@ class TestRawCBORDecode:
 
 
 # ---------------------------------------------------------------------------
-# Benchmark: era detection (tag parsing)
-# ---------------------------------------------------------------------------
-
-
-class TestEraDetection:
-    """Benchmark detect_era — fast tag parsing without full decode."""
-
-    def test_detect_era_shelley(self, benchmark, shelley_block_cbor: bytes) -> None:
-        result = benchmark.pedantic(detect_era, args=(shelley_block_cbor,), rounds=100)
-        assert result == Era.SHELLEY
-
-    def test_detect_era_babbage(self, benchmark, babbage_block_cbor: bytes) -> None:
-        result = benchmark.pedantic(detect_era, args=(babbage_block_cbor,), rounds=100)
-        assert result == Era.BABBAGE
-
-    def test_detect_era_conway(self, benchmark, conway_block_cbor: bytes) -> None:
-        result = benchmark.pedantic(detect_era, args=(conway_block_cbor,), rounds=100)
-        assert result == Era.CONWAY
-
-
-# ---------------------------------------------------------------------------
 # Benchmark: full block header decode (our decode_block_header)
 # ---------------------------------------------------------------------------
 
@@ -133,7 +109,7 @@ class TestBlockHeaderDecode:
             args=(shelley_block_cbor,),
             rounds=100,
         )
-        assert header.era == Era.SHELLEY
+        assert header.era == CardanoEra.SHELLEY
         assert header.block_number == 100
 
     def test_decode_header_allegra(self, benchmark, allegra_block_cbor: bytes) -> None:
@@ -142,7 +118,7 @@ class TestBlockHeaderDecode:
             args=(allegra_block_cbor,),
             rounds=100,
         )
-        assert header.era == Era.ALLEGRA
+        assert header.era == CardanoEra.ALLEGRA
 
     def test_decode_header_mary(self, benchmark, mary_block_cbor: bytes) -> None:
         header = benchmark.pedantic(
@@ -150,7 +126,7 @@ class TestBlockHeaderDecode:
             args=(mary_block_cbor,),
             rounds=100,
         )
-        assert header.era == Era.MARY
+        assert header.era == CardanoEra.MARY
 
     def test_decode_header_alonzo(self, benchmark, alonzo_block_cbor: bytes) -> None:
         header = benchmark.pedantic(
@@ -158,7 +134,7 @@ class TestBlockHeaderDecode:
             args=(alonzo_block_cbor,),
             rounds=100,
         )
-        assert header.era == Era.ALONZO
+        assert header.era == CardanoEra.ALONZO
 
     def test_decode_header_babbage(self, benchmark, babbage_block_cbor: bytes) -> None:
         header = benchmark.pedantic(
@@ -166,7 +142,7 @@ class TestBlockHeaderDecode:
             args=(babbage_block_cbor,),
             rounds=100,
         )
-        assert header.era == Era.BABBAGE
+        assert header.era == CardanoEra.BABBAGE
         assert header.block_number == 500
 
     def test_decode_header_conway(self, benchmark, conway_block_cbor: bytes) -> None:
@@ -175,7 +151,7 @@ class TestBlockHeaderDecode:
             args=(conway_block_cbor,),
             rounds=100,
         )
-        assert header.era == Era.CONWAY
+        assert header.era == CardanoEra.CONWAY
         assert header.block_number == 600
 
 
