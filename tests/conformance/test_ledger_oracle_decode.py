@@ -34,6 +34,7 @@ from pathlib import Path
 
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import ERA_NAMES
 from vibe.tools.oracle import types
 from vibe.tools.oracle.ledger import (
     DEFAULT_IMAGE,
@@ -55,17 +56,11 @@ N2C = CONSENSUS_GOLDEN / "QueryVersion3/CardanoNodeToClientVersion19"
 LEDGER_ERAS = REPO / "vendor/cardano-ledger/eras"
 
 # HFC era index of each golden suffix (CardanoEras, Ouroboros/Consensus/Cardano/Block.hs:245-258).
-ERA_INDEX = {
+# The goldens are named with Haskell's singleEraName, so the one era index's
+# ERA_NAMES gives the index (m7.3.2).
+ERA_INDEX = {name: index for index, name in enumerate(ERA_NAMES)} | {
     "Byron_EBB": 0,
     "Byron_regular": 0,
-    "Byron": 0,
-    "Shelley": 1,
-    "Allegra": 2,
-    "Mary": 3,
-    "Alonzo": 4,
-    "Babbage": 5,
-    "Conway": 6,
-    "Dijkstra": 7,
 }
 
 # cardano-node 11.2.4 release notes, "Package changelogs" table.

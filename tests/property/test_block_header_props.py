@@ -18,8 +18,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
 from vibe.cardano.serialization.block import (
-    Era,
     block_hash,
     decode_block_header,
 )
@@ -150,7 +150,7 @@ class TestRoundtripHashStability:
         # Build a full tagged block and decode it
         header_body_and_sig = cbor2.loads(header_cbor)
         block_payload = [header_body_and_sig, [], [], {}]
-        full_block = _wrap_tagged_block(Era.BABBAGE, block_payload)
+        full_block = _wrap_tagged_block(block_tag_of_era(CardanoEra.BABBAGE), block_payload)
 
         decoded = decode_block_header(full_block)
 

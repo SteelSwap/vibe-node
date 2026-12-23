@@ -4,7 +4,10 @@ Three encodings matter and must not be confused:
 
 * **Disk** (ImmutableDB / VolatileDB and the ``Serialised`` payloads): a
   two-element list ``[tag, era_block]`` with tag 0 = Byron EBB, 1 = Byron
-  main block, 2 = Shelley, ..., 7 = Conway, 8 = Dijkstra. Shelley-based era
+  main block, 2 = Shelley, ..., 7 = Conway, 8 = Dijkstra. The tags and the
+  ``NS`` indices below are converted only through
+  ``vibe.cardano.consensus.hardfork.cardano.eras`` (``era_of_block_tag``,
+  ``block_tag_of_era``, ``era_of_index``). Shelley-based era
   blocks are decoded at that era's ``eraProtVerLow`` (Conway: 9), not at the
   chain's current protocol version.
 * **Block-fetch (N2N) and local chain-sync (N2C) blocks**: the disk encoding
@@ -39,12 +42,6 @@ from dataclasses import dataclass
 from vibe.cardano.binary.decoding import Decoder
 
 __haskell_api__ = "Ouroboros.Consensus.Cardano.Node"
-
-DISK_TAG_BYRON_EBB = 0
-DISK_TAG_BYRON_MAIN = 1
-DISK_TAG_SHELLEY = 2
-DISK_TAG_CONWAY = 7
-DISK_TAG_DIJKSTRA = 8
 
 RECONSTRUCT_PREFIX_LEN = 2
 """Haskell: ``reconstructHfcPrefixLen _ = PrefixLen 2`` (N:209)."""
