@@ -12,3 +12,7 @@ url = "https://github.com/theeldermillenial/uplc/blob/master/tests/test_ledger_a
 [[evidence]]
 label = "ParamName enums vs vendored V1-V4 ParamName.hs, costModelParamNames golden, Spec/CostModelParams.hs assertions"
 url = "https://github.com/theeldermillenial/uplc/blob/master/tests/test_ledger_api_param_name.py"
+
+[[evidence]]
+label = "vibe drift guard: the fork's plutus 1.71.0.0 snapshot equals vendor/plutus byte for byte; PV names, knownPVs, PlutusLedgerLanguage, ledgerLanguageIntroducedIn and V1-V4 ParamName re-parsed from vendor/plutus against the facade"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/test_ledger_api_haskell_pin.py"

@@ -7,9 +7,9 @@ source, and every vibe module imports it from here. Moving a type to another
 source later (the long-term shared core-types package, Plane VNODE-599)
 changes only this file.
 
-Two tests enforce it (``packages/vibe-cardano/tests/test_core_types.py``):
-no vibe module imports a facade name from anywhere else, and no vibe module
-defines a class with a facade name.
+Tests enforce it (``tests/contracts/test_core_types_facade.py``): no vibe
+module imports a facade name from anywhere else, and no vibe module defines
+a class, function or alias with a facade name.
 
 Plutus ``Data`` and its codec come from the uplc fork, as in Haskell, where
 ``Data`` lives in plutus-core (``PlutusCore.Data``), not in the ledger:

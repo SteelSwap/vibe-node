@@ -174,7 +174,7 @@ class PlutusRunnable:
     ``decoded`` is ``plutusRunnableResult``: either the plutus-ledger-api
     ``ScriptForEvaluation`` or the ``ScriptDecodeError`` that
     ``deserialiseScript`` raised (both defined by module 5.7,
-    ``vibe.cardano.plutus.ledger_api.serialised_script``). It is typed
+    in the uplc fork's ``uplc.ledger_api``, decision of 2026-12-22). It is typed
     ``object`` here because contracts import no implementation module.
     """
 

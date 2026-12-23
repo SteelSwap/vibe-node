@@ -14,7 +14,7 @@ the Conway ``translations.cbor`` goldens and the live 11.2.4 oracle.
 
 Translation results are the plutus-ledger-api values of the language version
 (``PlutusLedgerApi.V<n>.TxInfo`` etc., defined by 5.9a/5.9b under
-``vibe.cardano.plutus.ledger_api``); they are typed ``object`` here because
+the uplc fork's ``uplc.ledger_api``); they are typed ``object`` here because
 contracts import no implementation module. Ledger inputs owned by other
 systems (``Tx``, ``TxBody``, ``UTxO``, ``TxCert``, ``PlutusPurpose``,
 ``VotingProcedures``, ``ProposalProcedure``, ``TxIn``) are typed ``object``
