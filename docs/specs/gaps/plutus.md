@@ -343,7 +343,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Follow Haskell: empty lists encode as `0x80`; out-of-range `Constr` tags encode with cborg's unchunked bignum and are rejected on decode.
 
-**Our status:** Ported in `vibe.cardano.plutus.core.data` (m7.5.2, `encode_data`/`decode_data`). Verified byte-for-byte against plutus-core `test/CBOR/DataStability.hs`, every datum and redeemer in cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` and `golden/translations.cbor` (about 6,900 values), and 106 boundary cases answered by the plutus 1.71.0.0 `uplc` oracle (`packages/vibe-cardano/tests/plutus/core/`).
+**Our status:** Ported (m7.5.2, `encode_data`/`decode_data`), now owned by the uplc fork (`uplc.data_codec`) and imported through `vibe.cardano.core_types` (m7.5.2b). Verified byte-for-byte through the facade against plutus-core `test/CBOR/DataStability.hs`, every datum and redeemer in cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` and `golden/translations.cbor` (about 6,900 values), and 106 boundary cases answered by the plutus 1.71.0.0 `uplc` oracle (`packages/vibe-cardano/tests/plutus/data/`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -379,7 +379,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Match Haskell on both sides; the decoder must check every definite bytestring, including bignum payloads.
 
-**Our status:** Ported in `vibe.cardano.plutus.core.data` (m7.5.2, `encode_data`/`decode_data`). Verified byte-for-byte against plutus-core `test/CBOR/DataStability.hs`, every datum and redeemer in cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` and `golden/translations.cbor` (about 6,900 values), and 106 boundary cases answered by the plutus 1.71.0.0 `uplc` oracle (`packages/vibe-cardano/tests/plutus/core/`).
+**Our status:** Ported (m7.5.2, `encode_data`/`decode_data`), now owned by the uplc fork (`uplc.data_codec`) and imported through `vibe.cardano.core_types` (m7.5.2b). Verified byte-for-byte through the facade against plutus-core `test/CBOR/DataStability.hs`, every datum and redeemer in cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` and `golden/translations.cbor` (about 6,900 values), and 106 boundary cases answered by the plutus 1.71.0.0 `uplc` oracle (`packages/vibe-cardano/tests/plutus/data/`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -577,7 +577,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Decode with cborg's lenient head rules; keep original bytes wherever a hash is taken (ledger `Data era`, module 1.6).
 
-**Our status:** Ported in `vibe.cardano.plutus.core.data` (m7.5.2, `encode_data`/`decode_data`). Verified byte-for-byte against plutus-core `test/CBOR/DataStability.hs`, every datum and redeemer in cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` and `golden/translations.cbor` (about 6,900 values), and 106 boundary cases answered by the plutus 1.71.0.0 `uplc` oracle (`packages/vibe-cardano/tests/plutus/core/`).
+**Our status:** Ported (m7.5.2, `encode_data`/`decode_data`), now owned by the uplc fork (`uplc.data_codec`) and imported through `vibe.cardano.core_types` (m7.5.2b). Verified byte-for-byte through the facade against plutus-core `test/CBOR/DataStability.hs`, every datum and redeemer in cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` and `golden/translations.cbor` (about 6,900 values), and 106 boundary cases answered by the plutus 1.71.0.0 `uplc` oracle (`packages/vibe-cardano/tests/plutus/data/`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -632,7 +632,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Delta:** The spec tables predate van Rossem and omit batch 4b for PlutusV2 at PV 10, batch 6, the retroactive PV 11 extension of PlutusV1/V2 (builtins and Plutus Core 1.1.0) and the PV 11 deserialisation bounds. Read literally, the spec would reject at PV 11 PlutusV1/V2 scripts that Haskell accepts.
 
-**Implications:** Availability is decided by the per-language tables of plutus-ledger-api 1.71, ported table for table in `vibe.cardano.plutus.ledger_api.versions` and checked against the vendored `Versions.hs` and `Spec/Versions.hs`. The major protocol version passed in must be the ledger's current `pvMajor`; a wrong PV flips availability of batch 4b-6, Plutus Core 1.1.0 and the bounds.
+**Implications:** Availability is decided by the per-language tables of plutus-ledger-api 1.71, ported table for table in `uplc.ledger_api.versions` (moved from vibe by m7.5.2b; vibe imports it through `vibe.cardano.core_types`) and checked against the Haskell `Versions.hs` and `Spec/Versions.hs` in the fork's suite. The major protocol version passed in must be the ledger's current `pvMajor`; a wrong PV flips availability of batch 4b-6, Plutus Core 1.1.0 and the bounds.
 
 **Our status:** Tables ported (m7.5.3). They take effect when `deserialiseScript` (m7.5.7) uses them in `checkBuiltin`, `checkConstant` and `checkConstr`.
 
@@ -702,5 +702,25 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept by decision (B7).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Plutus — shared types reach vibe through one facade module, not through each defining package
+
+**Spec reference:** none (packaging). Haskell: each type has one defining module that every user imports, for example `PlutusCore.Data` (plutus-core) for `Data`, `PlutusLedgerApi.Common.Versions` (plutus-ledger-api) for `PlutusLedgerLanguage`, and `Cardano.Ledger.Plutus.Language` (cardano-ledger-core) for the ledger's `Language`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** has one definition per type, enforced by the module system: cardano-ledger imports `Data` from plutus-core and never defines its own.
+
+**Delta:** vibe-node builds on Python forks (uplc, pycardano, cbor2) that grew some of the same types independently. Until a shared core-types package exists (Plane VNODE-599), `vibe.cardano.core_types` re-exports the one chosen source of each shared type, and `tests/contracts/test_core_types_facade.py` fails if vibe imports such a type from anywhere else or defines one with the same name. Plutus `Data`, its codec (`encodeData`/`decodeData`/`sizeData`) and the plutus-ledger-api version and parameter-name tables come from the uplc fork, which mirrors Haskell's split (Data in plutus-core, not in the ledger). The ledger's `Language` and plutus-ledger-api's `PlutusLedgerLanguage` stay two types, as in Haskell. Contracts, which otherwise import only the standard library and other contracts, may import the facade because it imports no vibe module.
+
+**Implications:** none for behaviour: the facade adds no code, only names. Byte-for-byte evidence runs through it (`packages/vibe-cardano/tests/plutus/data/`: DataStability.hs, the cardano-ledger tx and translation goldens, and the plutus 1.71 `uplc` oracle). The types vibe shares with pycardano (34 class names) are still defined twice; the PR for m7.5.2b and VNODE-599 list which source each should come from and which module switches it.
+
+**Status:** kept by decision (Elder, 2026-12-22: "one owner per type"; interim facade).
+
+**Discovered during:** M7 rework, module 5.2b (core-types facade and Plutus Data dedup)
 
 ---

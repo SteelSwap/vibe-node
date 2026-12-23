@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from uplc.ast import (
+from vibe.cardano.core_types import (
     PlutusByteString,
     PlutusConstr,
     PlutusData,

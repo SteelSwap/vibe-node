@@ -25,7 +25,7 @@ from enum import IntEnum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from vibe.cardano.plutus.core.data import Data
+    from vibe.cardano.core_types import PlutusData
 
 __haskell_api__ = "Cardano.Ledger.Plutus.Language"
 
@@ -228,17 +228,17 @@ def is_valid_plutus(pv_major: int, p: Plutus) -> bool:
 class LegacyPlutusArgs2:
     """``LegacyPlutusArgs2 redeemer scriptContext`` (Language.hs:370-375): non-spending V1/V2."""
 
-    redeemer: Data
-    script_context: Data
+    redeemer: PlutusData
+    script_context: PlutusData
 
 
 @dataclass(frozen=True, slots=True)
 class LegacyPlutusArgs3:
     """``LegacyPlutusArgs3 datum redeemer scriptContext`` (Language.hs:376-381): V1/V2 spending."""
 
-    datum: Data
-    redeemer: Data
-    script_context: Data
+    datum: PlutusData
+    redeemer: PlutusData
+    script_context: PlutusData
 
 
 LegacyPlutusArgs = LegacyPlutusArgs2 | LegacyPlutusArgs3
@@ -262,20 +262,20 @@ class PlutusV2Args:
 class PlutusV3Args:
     """``PlutusV3Args { unPlutusV3Args :: PV3.ScriptContext }`` (Language.hs:562): one argument."""
 
-    script_context: Data
+    script_context: PlutusData
 
 
 @dataclass(frozen=True, slots=True)
 class PlutusV4Args:
     """``PlutusV4Args`` (Language.hs:583). Upgrade track only: nothing builds it before PV 12."""
 
-    script_context: Data
+    script_context: PlutusData
 
 
 PlutusArgs = PlutusV1Args | PlutusV2Args | PlutusV3Args | PlutusV4Args
 
 
-def legacy_plutus_args_to_data(args: PlutusArgs) -> tuple[Data, ...]:
+def legacy_plutus_args_to_data(args: PlutusArgs) -> tuple[PlutusData, ...]:
     """The script's argument list, in application order.
 
     Haskell: ``legacyPlutusArgsToData`` (Language.hs:449-452) for V1/V2 and

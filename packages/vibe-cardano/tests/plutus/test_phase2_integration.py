@@ -24,12 +24,12 @@ Haskell references:
 from __future__ import annotations
 
 import cbor2
-from uplc.ast import (
+from uplc.tools import flatten, parse
+
+from vibe.cardano.core_types import (
     PlutusConstr,
     PlutusInteger,
 )
-from uplc.tools import flatten, parse
-
 from vibe.cardano.plutus.context import (
     TxInfoBuilder,
     build_script_context_v2,

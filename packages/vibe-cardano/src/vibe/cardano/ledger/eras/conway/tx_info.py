@@ -27,8 +27,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from vibe.cardano.core_types import PlutusData
     from vibe.cardano.ledger.core.plutus.language import Language, PlutusArgs
-    from vibe.cardano.plutus.core.data import Data
 
 __haskell_api__ = "Cardano.Ledger.Conway.TxInfo"
 
@@ -207,7 +207,7 @@ def to_plutus_args(
     lti: LedgerTxInfo,
     tx_info: object,
     purpose: object,
-    redeemer: Data,
+    redeemer: PlutusData,
 ) -> PlutusArgs | ConwayContextError:
     """The script's arguments: datum (V1/V2 spending), redeemer and ``ScriptContext``.
 

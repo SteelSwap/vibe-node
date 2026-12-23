@@ -1,6 +1,11 @@
-"""``PlutusCore.Data`` CBOR (module 5.2) against Haskell-produced bytes.
+"""Plutus ``Data`` CBOR through :mod:`vibe.cardano.core_types`, against Haskell-produced bytes.
 
-Every expectation here comes from Haskell, never from vibe:
+``Data`` and its codec have one owner, the uplc fork (``uplc.ast`` and
+``uplc.data_codec``, a port of plutus-core 1.71 ``PlutusCore.Data``); vibe
+reaches them only through the core-types facade. The fork's own suite tests
+the codec; these are vibe's integration checks that the facade vibe imports
+gives Haskell's bytes on the ledger's goldens. Every expectation comes from
+Haskell, never from vibe or uplc:
 
 * plutus-core ``test/CBOR/DataStability.hs``: pairs of encodings and the
   ``Data`` both must decode to, read from the vendored source;
@@ -13,6 +18,9 @@ Every expectation here comes from Haskell, never from vibe:
 * ``golden/data_oracle_1.71.0.0.json``: the plutus 1.71.0.0 ``uplc`` oracle's
   answers for the boundary cases of :mod:`vibe.cardano.testing.plutus_data_oracle`
   (recorded with ``python -m vibe.cardano.testing.plutus_data_oracle --record``).
+
+Values are compared with :func:`~vibe.cardano.core_types.data_eq` (Haskell's
+derived ``Eq Data``), as ledger code must.
 """
 
 from __future__ import annotations
@@ -22,8 +30,9 @@ from pathlib import Path
 
 import pytest
 
-from vibe.cardano.plutus.core.data import (
+from vibe.cardano.core_types import (
     DataDecodeError,
+    data_eq,
     decode_data,
     decode_data_at,
     encode_data,
@@ -70,8 +79,8 @@ def test_data_stability_vectors():
     vectors = data_stability_vectors(DATA_STABILITY)
     assert len(vectors) >= 9
     for v in vectors:
-        assert decode_data(v.cbor_old) == v.expected, v.name
-        assert decode_data(v.cbor_new) == v.expected, v.name
+        assert data_eq(decode_data(v.cbor_old), v.expected), v.name
+        assert data_eq(decode_data(v.cbor_new), v.expected), v.name
         assert encode_data(v.expected) == v.cbor_new, v.name
 
 
@@ -222,7 +231,7 @@ def test_ledger_golden_tx_data(era):
     if era != "alonzo":
         assert "inline" in kinds
     for kind, raw in found:
-        assert decode_data(raw) == expected[kind], (era, kind)
+        assert data_eq(decode_data(raw), expected[kind]), (era, kind)
         assert encode_data(expected[kind]) == raw, (era, kind)
 
 
@@ -294,5 +303,6 @@ def test_trailing_bytes_rejected_by_full_decode():
     """
     with pytest.raises(DataDecodeError):
         decode_data(b"\x00\x00")
-    assert decode_data_at(b"\x00\x00") == (decode_data(b"\x00"), 1)
+    value, end = decode_data_at(b"\x00\x00")
+    assert data_eq(value, decode_data(b"\x00")) and end == 1
     assert decode_data_at(b"\xff\x82\x00\x01\xff", 1)[1] == 4
