@@ -1239,6 +1239,46 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — peer sharing runs on every connection, even when the handshake negotiated `PeerSharingDisabled`
+
+**Spec reference:** Haskell: `acceptableVersion` for `NodeToNodeVersionData` (ouroboros-network, `cardano-diffusion/api/lib/Cardano/Network/NodeToNode/Version.hs:129-148`) agrees on `peerSharing local <> peerSharing remote`, and the `Semigroup PeerSharing` instance (`ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing.hs:29-33`) makes `PeerSharingDisabled` win. `nodeToNodeProtocols` (`cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:315-334`) adds mini-protocol 10 to the bundle only when the agreed value is `PeerSharingEnabled`. A block producer's default is `PeerSharingDisabled` (cardano-node `Cardano/Node/Configuration/POM.hs`).
+
+**Era:** all (N2N V14 onwards)
+
+**Spec says:** peer sharing is an optional mini-protocol whose use is agreed in the handshake.
+
+**Haskell does:** with `PeerSharingDisabled` agreed, mini-protocol 10 is not in the mux. If a peer sends on it, the mux fails with `UnknownMiniProtocol (MiniProtocolNum 10)` and the connection is torn down.
+
+**Delta:** `network/handshake_protocol.py` merges `peer_sharing` by taking the server's value, not `local <> remote`. The node then starts the peer-sharing client and server whatever was agreed (`node/peer_manager.py`, `node/inbound_server.py`, `node/miniprotocol_bundle.py`), and the client sends a request every 60 s (`network/peersharing_protocol.py`, `request_interval=60.0`). This is fidelity review NET-4.
+
+**Implications:** this is reachable from a node path, so it is a **defect**. Measured in the M7.3 devnet runs of 2026-12-23: the two Haskell block producers tore down vibe-node's connections 8 times in run `20261223t211054-42ef` and 12 times in run `20261223t213008-5da2`, each with `UnknownMiniProtocol (MiniProtocolNum 10)`. While a connection is down, vibe-node's blocks do not reach Haskell. At slots 68, 69 and 140 of the first run, vibe-node's selected tip differed from both Haskell nodes. vibe-node's own blocks had the lower VRF value and it chose correctly, but those blocks never reached the Haskell nodes. It does not change which blocks vibe-node accepts. It does decide whether vibe-node's blocks propagate at all, and so whether vibe-node and Haskell agree on the tip.
+
+**Status:** defect (node path), fidelity review NET-4; the fix is `acceptableVersion` plus a negotiated mini-protocol set.
+
+**Discovered during:** fidelity review (NET-4); measured in the M7.3.6 devnet runs R2a (2026-12-23).
+
+---
+
+## Networking — the chain-sync server answers an unknown intersection with `IntersectFound(Origin)`
+
+**Spec reference:** Haskell: `handleFindIntersect` (ouroboros-consensus 5.5.0.0, `Ouroboros/Consensus/MiniProtocol/ChainSync/Server.hs:160-166`) sends `MsgIntersectNotFound` when `followerForward` finds none of the client's points, and `MsgIntersectFound` only for a point on the server's chain. The Haskell chain-sync client rejects an `IntersectFound` point that is not on its own fragment with `InvalidIntersection`.
+
+**Era:** all
+
+**Spec says:** the server replies `MsgIntersectFound` with the first client point on its chain, else `MsgIntersectNotFound`.
+
+**Haskell does:** as the spec.
+
+**Delta:** `ChainFollower.find_intersect` (`storage/chain_follower.py`) falls back to `ORIGIN` when none of the points is on vibe-node's fragment, and the server sends `IntersectFound(Origin)`. Once a Haskell node's immutable tip has moved past genesis (k = 5 on the devnet), Origin is not on its fragment and its client raises `InvalidIntersection (Point Origin)`. This is fidelity review NET-9 / LIVE-6.
+
+**Implications:** this is reachable from a node path, so it is a **defect**. Measured in the M7.3 devnet run `20261223t213008-5da2` (2026-12-23): haskell-node-1 logged 20 `ChainSync.Client.Exception InvalidIntersection (Point Origin)` against vibe-node's server, and each one tears down the connection. The Haskell nodes adopted 33 of vibe-node's blocks in that run, against 51 in run `20261223t211054-42ef`, which had none of these exceptions. Forged blocks stop propagating to Haskell, so the nodes can disagree on the tip. It does not change which blocks vibe-node accepts.
+
+**Status:** defect (node path), fidelity review NET-9 / LIVE-6; the fix is the `FollowerState` port.
+
+**Discovered during:** fidelity review (NET-9); measured in the M7.3.6 devnet re-run (2026-12-23).
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).
