@@ -1,7 +1,7 @@
 # Data Structure Benchmark Report — Phase 6 M6.3
 
 **Date:** 2026-03-22
-**Python:** 3.14.3 (Apple Silicon)
+**Python:** 3.14.3
 **Benchmark:** 11-field struct, 1M instantiations, 5M field accesses
 
 ## Hot-Path Data Structures

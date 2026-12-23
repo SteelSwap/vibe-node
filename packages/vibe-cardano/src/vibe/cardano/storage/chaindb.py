@@ -23,34 +23,123 @@ Key invariants maintained:
     2. All blocks in the volatile DB have blockNo > immutable tip blockNo.
     3. The selected chain tip is always the block with the highest blockNo
        among chains reachable from the immutable tip.
-    4. After advancing the immutable tip, blocks at or below the new
-       immutable slot are garbage-collected from the volatile DB.
+    4. After advancing the immutable tip, the VolatileDB files whose blocks
+       all have a slot below the new immutable tip's slot are
+       garbage-collected (whole files, as Haskell's ``garbageCollect``).
     5. Fork switches notify all followers before the chain fragment is
        visible to other coroutines (no await between notification and update).
+
+The VolatileDB is the Haskell-format store of
+:mod:`vibe.cardano.storage.volatile_db` (``blocks-N.dat``, no block bytes in
+RAM). Every read goes through its public API: ``get_block_info`` and
+``filter_by_predecessor`` snapshots, ``get_block_component``,
+``garbage_collect`` and ``get_max_slot_no``. ``put_block`` writes the block
+to disk before chain selection runs (ChainSel.hs:450-457). The VRF value the
+tiebreak and the nonce use is read back from the stored header
+(:func:`header_vrf_output`), not kept in RAM.
+
+Every change of the selected chain can be traced, one event per change, as
+Haskell's ``TraceAddBlockEvent`` ``AddedToCurrentChain`` / ``SwitchedToAFork``
+(:class:`AddedToCurrentChain`, :class:`SwitchedToAFork`; the ChainDB's
+``add_block_tracer``). The node logs them only when ``VIBE_TRACE_ADD_BLOCK=1``
+(:func:`log_add_block_event`); the devnet kill-cycle harness reads them.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    CardanoEra,
+    UnknownBlockTag,
+    UnsupportedEra,
+    era_of_block_tag,
+)
+from vibe.cardano.network.block import GENESIS_HASH, NO_MAX_SLOT_NO, BlockHash, ChainHash
+from vibe.cardano.serialization.block import decode_block_header_raw
+
+from .cardano_disk import CardanoNestedCtxt, decode_cardano_disk_block
 from .immutable import ImmutableDB
+from .immutable_db.api import BlockComponent, tuple_component
 from .ledger import LedgerDB
 from .ledger_seq import LedgerSeq, compute_retention_window
-from .volatile import BlockInfo, VolatileDB
+from .volatile_db.api import BlockInfo, VolatileDB
 
 __all__ = [
+    "ADD_BLOCK_TRACE_ENV",
+    "AddedToCurrentChain",
     "BlockToAdd",
     "ChainDB",
     "ChainSelectionError",
     "ChainSelectionResult",
     "FragmentEntry",
+    "SwitchedToAFork",
+    "TraceAddBlockEvent",
+    "TracePoint",
+    "header_vrf_output",
+    "log_add_block_event",
+    "render_add_block_event",
 ]
 
 logger = logging.getLogger(__name__)
+
+_ZERO_HASH = b"\x00" * 32
+"""The predecessor this module uses for the first block (callers pass it so);
+the VolatileDB's ``BlockInfo`` says ``GENESIS_HASH``."""
+
+
+def _prev_bytes(info: BlockInfo) -> bytes:
+    """``info``'s predecessor as this module's raw hash (zeros for genesis)."""
+    prev = info.prev_hash
+    return prev.hash if isinstance(prev, BlockHash) else _ZERO_HASH
+
+
+def _chain_hash(block_hash: bytes) -> ChainHash:
+    """The ``ChainHash`` the VolatileDB's successor index is keyed by."""
+    return GENESIS_HASH if block_hash == _ZERO_HASH else BlockHash(block_hash)
+
+
+def header_vrf_output(ctxt: object, raw_header: bytes) -> bytes | None:
+    """The VRF output chain selection and the nonce use, from a stored header.
+
+    It is the value the block-fetch path passes to ``add_block`` as
+    ``vrf_output``: the first element of the header body's ``vrf_result``
+    (Babbage, Conway) or ``nonce_vrf`` (Shelley to Alonzo) certificate, read
+    with the same header decoder
+    (:func:`vibe.cardano.serialization.block.decode_block_header_raw`).
+    ``None`` for a Byron header, a context that is not Cardano's, or a header
+    that does not decode.
+
+    Haskell: the tiebreaker view is a function of the header,
+    ``tiebreakerView`` (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Protocol.hs:34-41,
+    ``ptvTieBreakVRF = pTieBreakVRFValue shdr``), so ChainSel reads it from the
+    headers it gets from the VolatileDB rather than from ``BlockInfo``.
+    M7.3.5's ``PraosTiebreakerView`` replaces this with the Haskell view.
+    """
+    if not isinstance(ctxt, CardanoNestedCtxt):
+        return None
+    try:
+        era, _is_ebb = era_of_block_tag(ctxt.disk_tag)
+    except UnknownBlockTag, UnsupportedEra:
+        return None
+    if era is CardanoEra.BYRON:
+        return None
+    try:
+        return decode_block_header_raw(raw_header, era).vrf_output
+    except ValueError, NotImplementedError:
+        return None
+
+
+_GET_VRF_VIEW = tuple_component(BlockComponent.GET_NESTED_CTXT, BlockComponent.GET_RAW_HEADER)
+"""``(,) <$> GetNestedCtxt <*> GetRawHeader``: what :func:`header_vrf_output` needs,
+in one VolatileDB lookup."""
 
 
 class ChainSelectionError(Exception):
@@ -107,6 +196,101 @@ class ChainSelectionResult:
     """Hash of the fork point (common ancestor), or None if no rollback."""
 
 
+@dataclass(frozen=True, slots=True)
+class TracePoint:
+    """A block of the selected chain in a trace event: its point and number."""
+
+    slot: int
+    block_hash: bytes
+    block_number: int
+
+
+@dataclass(frozen=True, slots=True)
+class AddedToCurrentChain:
+    """The selected chain was extended (no rollback).
+
+    ``headers`` are the blocks that became part of the selected chain, oldest
+    first (one for a plain extension, more when a block filled a gap);
+    ``new_tip`` is the last of them. ``prev_hash`` is the predecessor of the
+    first of them: the block the new blocks were added after (all zeros for
+    the first block of the chain).
+
+    Haskell: ``AddedToCurrentChain`` (ChainDB/Impl/Types.hs:945-952), traced by
+    ``switchTo`` when ``getRollback chainDiff == 0`` (ChainSel.hs:967-976);
+    the node's JSON rendering carries ``newtip`` and the added ``headers``
+    (ouroboros-consensus/tracing/Ouroboros/Consensus/Tracing/ChainDB.hs:700-722).
+    """
+
+    new_tip: TracePoint
+    headers: tuple[TracePoint, ...]
+    prev_hash: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class SwitchedToAFork:
+    """The selected chain switched to a fork: ``rollback`` blocks after
+    ``intersection`` left it, ``headers`` (oldest first) joined it;
+    ``prev_hash`` is the predecessor of the first of them.
+
+    Haskell: ``SwitchedToAFork`` (ChainDB/Impl/Types.hs:953-962), traced by
+    ``switchTo`` when the rollback is not 0 (ChainSel.hs:967-976).
+    """
+
+    new_tip: TracePoint
+    headers: tuple[TracePoint, ...]
+    prev_hash: bytes
+    rollback: int
+    intersection: TracePoint | None
+
+
+TraceAddBlockEvent = AddedToCurrentChain | SwitchedToAFork
+"""The ``TraceAddBlockEvent`` constructors this ChainDB traces."""
+
+ADD_BLOCK_TRACE_ENV = "VIBE_TRACE_ADD_BLOCK"
+"""``VIBE_TRACE_ADD_BLOCK=1`` makes the node log every :data:`TraceAddBlockEvent`
+(``node/run.py``). Off by default: during a bulk sync it is one line per block."""
+
+_add_block_logger = logging.getLogger(__name__ + ".trace")
+
+
+def _point_json(p: TracePoint) -> list[Any]:
+    return [p.slot, p.block_hash.hex(), p.block_number]
+
+
+def render_add_block_event(ev: TraceAddBlockEvent) -> str:
+    """One log message per event: ``TraceAddBlockEvent.<kind> <json>``.
+
+    The JSON object has ``kind``, ``newtip`` (``[slot, hash hex, block
+    number]``), ``headers`` (a list of those, oldest first), ``prev`` (the
+    hash the first header follows, hex), ``rollback`` and ``intersection`` (a
+    point, or ``null``). ``vibe.tools.devnet.killcycle``
+    parses it.
+    """
+    if isinstance(ev, SwitchedToAFork):
+        kind, rollback = "SwitchedToAFork", ev.rollback
+        intersection = _point_json(ev.intersection) if ev.intersection is not None else None
+    else:
+        kind, rollback, intersection = "AddedToCurrentChain", 0, None
+    body = {
+        "kind": kind,
+        "newtip": _point_json(ev.new_tip),
+        "headers": [_point_json(h) for h in ev.headers],
+        "prev": ev.prev_hash.hex(),
+        "rollback": rollback,
+        "intersection": intersection,
+    }
+    return f"TraceAddBlockEvent.{kind} {json.dumps(body, separators=(',', ':'))}"
+
+
+def log_add_block_event(ev: TraceAddBlockEvent) -> None:
+    """The node's ``add_block_tracer`` with ``VIBE_TRACE_ADD_BLOCK=1``: log
+    the event at INFO (Haskell traces both constructors at ``Notice``,
+    Tracing/ChainDB.hs:913-922), on the ``vibe.cardano.storage.chaindb.trace``
+    logger.
+    """
+    _add_block_logger.info("%s", render_add_block_event(ev))
+
+
 @dataclass
 class BlockToAdd:
     """Queue entry for the chain selection runner.
@@ -138,20 +322,39 @@ class ChainDB:
 
     Haskell reference:
         Ouroboros.Consensus.Storage.ChainDB.Impl.openDBInternal
+
+    Args:
+        immutable_db: The ImmutableDB.
+        volatile_db: The open VolatileDB
+            (:func:`vibe.cardano.storage.volatile_db.impl.open_db` with the
+            Cardano codec), which the ChainDB closes.
+        ledger_db: The LedgerDB.
+        k: The security parameter.
+        lock: The ChainDB read/write lock (a new ``RWLock`` if ``None``).
+        db_path: The database root, the directory holding ``immutable/`` and
+            ``volatile/``. The Praos state cache is written there; ``None``
+            writes no cache.
+        add_block_tracer: Receives a :data:`TraceAddBlockEvent` each time the
+            selected chain changes (Haskell's ``cdbTracer`` for
+            ``TraceAddBlockEvent``); ``None`` traces nothing and costs nothing.
     """
 
     def __init__(
         self,
         immutable_db: ImmutableDB,
-        volatile_db: VolatileDB,
+        volatile_db: VolatileDB[Any],
         ledger_db: LedgerDB,
         k: int = 2160,
         lock: Any = None,
+        db_path: Path | None = None,
+        add_block_tracer: Callable[[TraceAddBlockEvent], None] | None = None,
     ) -> None:
         self.immutable_db = immutable_db
+        self._add_block_tracer = add_block_tracer
         self.volatile_db = volatile_db
         self.ledger_db = ledger_db
         self._k = k
+        self._db_path = db_path
 
         # Thread-safety: RWLock for concurrent read/exclusive write.
         # If not provided, creates a default instance (transparent in
@@ -289,16 +492,30 @@ class ChainDB:
         VolatileDB predecessor links.
         """
         blocks: list[tuple[int, bytes, bytes, bytes | None]] = []
+        info_of = self.volatile_db.get_block_info()
         h = tip_hash
         while h and h != intersection_hash:
-            info = self.volatile_db._block_info.get(h)
+            info = info_of(h)
             if info is None:
                 break
-            vrf_out = info.vrf_output if info.vrf_output else None
-            blocks.append((info.slot, info.block_hash, info.predecessor_hash, vrf_out))
-            h = info.predecessor_hash
+            vrf_out = self._header_vrf_output(h) or None
+            prev = _prev_bytes(info)
+            blocks.append((info.slot_no, info.hash, prev, vrf_out))
+            h = prev
         blocks.reverse()
         return blocks
+
+    # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
+    def _header_vrf_output(self, block_hash: bytes) -> bytes:
+        """The VRF output of a stored block, from its header on disk
+        (:func:`header_vrf_output`); ``b""`` if the block is not stored or has
+        none (the empty value the comparisons below treat as missing).
+        """
+        got = self.volatile_db.get_block_component(_GET_VRF_VIEW, block_hash)
+        if got is None:
+            return b""
+        ctxt, raw_header = got
+        return header_vrf_output(ctxt, raw_header) or b""
 
     # ------------------------------------------------------------------
     # Initial chain selection (startup)
@@ -319,97 +536,27 @@ class ChainDB:
         Returns:
             Number of blocks in the reconstructed chain fragment.
         """
-        # Step 1: Load volatile blocks from disk
-        from vibe.cardano.serialization.block import decode_block_header
-
-        def _parse_header(cbor_bytes: bytes) -> BlockInfo:
-            """Extract BlockInfo from raw block CBOR."""
-            try:
-                hdr = decode_block_header(cbor_bytes)
-                return BlockInfo(
-                    block_hash=hdr.hash,
-                    slot=hdr.slot,
-                    predecessor_hash=hdr.prev_hash or b"\x00" * 32,
-                    block_number=hdr.block_number,
-                )
-            except NotImplementedError:
-                # Byron blocks — fall back to inline extraction
-                import hashlib
-
-                from vibe.cardano.serialization import legacy_cbor
-
-                decoded = legacy_cbor.loads(cbor_bytes)
-                if hasattr(decoded, "tag"):
-                    block_body = decoded.value
-                elif isinstance(decoded, list) and len(decoded) >= 2:
-                    block_body = decoded[1] if isinstance(decoded[0], int) else decoded
-                else:
-                    block_body = decoded
-                hdr_arr = block_body[0]
-                hdr_body = hdr_arr[0] if isinstance(hdr_arr, list) else hdr_arr
-                block_number = hdr_body[0] if isinstance(hdr_body, list) else 0
-                slot = hdr_body[1] if isinstance(hdr_body, list) else 0
-                prev_hash = hdr_body[2] if isinstance(hdr_body, list) else b"\x00" * 32
-                if not isinstance(prev_hash, bytes):
-                    prev_hash = b"\x00" * 32
-                hdr_cbor = legacy_cbor.dumps(hdr_arr)
-                block_hash = hashlib.blake2b(hdr_cbor, digest_size=32).digest()
-                return BlockInfo(
-                    block_hash=block_hash,
-                    slot=slot,
-                    predecessor_hash=prev_hash,
-                    block_number=block_number,
-                )
-
-        loaded = 0
-        if self.volatile_db._db_dir is not None:
-            loaded = await self.volatile_db.load_from_disk(_parse_header)
-
-        if loaded == 0:
+        # Step 1: the VolatileDB rebuilt its index from its files when it was
+        # opened (VolatileDB/Impl/State.hs:303-450 mkOpenState); nothing to
+        # load. Haskell reads its successor index here
+        # (ChainSel.hs:159-164: getTipAnchor, filterByPredecessor).
+        if self.volatile_db.get_max_slot_no() == NO_MAX_SLOT_NO:
             logger.info("ChainDB: no volatile blocks to restore")
             return 0
+        info_of = self.volatile_db.get_block_info()
+        succ_of = self.volatile_db.filter_by_predecessor()
 
-        # Step 2: Find the anchor (ImmutableDB tip or chain root)
+        # Step 2: Find the anchor: the ImmutableDB tip, or genesis when the
+        # ImmutableDB is empty.
         # Haskell ref: ImmutableDB.getTipAnchor — anchor of the chain fragment
+        # (ChainSel.hs:161), AnchorGenesis for an empty ImmutableDB.
         immutable_tip_hash = self.immutable_db.get_tip_hash()
-        immutable_tip_slot = self.immutable_db.get_tip_slot()
         if immutable_tip_hash is not None:
             anchor_hash = immutable_tip_hash
-            # We don't have block_number from ImmutableDB directly
-            anchor_block_number = -1
         else:
-            # No immutable blocks — find the root of the volatile chain.
-            # The root's predecessor hash is NOT in the volatile DB.
-            # This is the "anchor" that the chain hangs from.
-            roots: list[bytes] = []
-            non_bytes_preds = 0
-            for bh, info in self.volatile_db._block_info.items():
-                pred = info.predecessor_hash
-                if not isinstance(pred, bytes):
-                    non_bytes_preds += 1
-                    continue  # Skip non-bytes predecessor (corrupt/Byron)
-                if pred not in self.volatile_db._block_info:
-                    roots.append(pred)
-            logger.info(
-                "ChainDB: root scan — %d roots found, %d non-bytes predecessors skipped, "
-                "%d total blocks",
-                len(roots),
-                non_bytes_preds,
-                len(self.volatile_db._block_info),
-            )
-            # Deduplicate — all chain roots should share the same predecessor
-            root_set = set(roots)
-            if len(root_set) == 1:
-                anchor_hash = root_set.pop()
-            elif root_set:
-                # Multiple roots — pick the one with the most successors
-                anchor_hash = max(
-                    root_set,
-                    key=lambda h: len(self.volatile_db._successors.get(h, [])),
-                )
-            else:
-                anchor_hash = b"\x00" * 32
-            anchor_block_number = -1
+            anchor_hash = _ZERO_HASH
+        # We don't have block_number from ImmutableDB directly
+        anchor_block_number = -1
 
         # Step 3: Walk successor chains from anchor to find all maximal candidates
         # Haskell ref: Paths.maximalCandidates — DFS through successor map
@@ -419,6 +566,8 @@ class ChainDB:
             Uses iterative traversal instead of recursive DFS to avoid
             stack overflow on long chains (k can be 2160+ on mainnet).
             At each fork, picks the successor with the highest block number.
+            Successors are visited in ascending hash order, the order of
+            Haskell's ``Set (HeaderHash blk)``.
 
             Haskell ref: Paths.maximalCandidates — but simplified to
             pick the best successor at each step (greedy) rather than
@@ -427,40 +576,37 @@ class ChainDB:
             chain: list[BlockInfo] = []
             current = start_hash
             while True:
-                successors = self.volatile_db._successors.get(current, [])
+                successors = sorted(succ_of(_chain_hash(current)))
                 if not successors:
                     break
                 # Pick the best successor (highest block number, then slot)
                 best_succ = None
                 best_info = None
                 for succ_hash in successors:
-                    info = self.volatile_db._block_info.get(succ_hash)
+                    info = info_of(succ_hash)
                     if info is None:
                         continue
                     if best_info is None or (
-                        info.block_number > best_info.block_number
+                        info.block_no > best_info.block_no
                         or (
-                            info.block_number == best_info.block_number
-                            and info.slot > best_info.slot
+                            info.block_no == best_info.block_no
+                            and info.slot_no > best_info.slot_no
                         )
                     ):
                         best_succ = succ_hash
                         best_info = info
-                if best_info is None:
+                if best_info is None or best_succ is None:
                     break
                 chain.append(best_info)
                 current = best_succ
             return chain
 
         chain = _walk_longest_chain(anchor_hash)
-        anchor_repr = (
-            anchor_hash.hex()[:16] if isinstance(anchor_hash, bytes) else repr(anchor_hash)
-        )
         logger.info(
             "ChainDB: chain walk from anchor %s found %d blocks (successors at anchor: %d)",
-            anchor_repr,
+            anchor_hash.hex()[:16],
             len(chain),
-            len(self.volatile_db._successors.get(anchor_hash, [])),
+            len(succ_of(_chain_hash(anchor_hash))),
         )
         # ImmutableDB doesn't track block_number; derive it from the first
         # block on the volatile chain — anchor block_number = chain[0] - 1.
@@ -468,7 +614,7 @@ class ChainDB:
         # _maybe_advance_immutable looks for block #0 in volatile_db
         # forever, so promotion is silently stuck since startup.
         if chain:
-            anchor_block_number = chain[0].block_number - 1
+            anchor_block_number = chain[0].block_no - 1
         candidates = [chain] if chain else []
 
         if not candidates:
@@ -480,8 +626,8 @@ class ChainDB:
         best = max(
             candidates,
             key=lambda chain: (
-                chain[-1].block_number,
-                chain[-1].slot,
+                chain[-1].block_no,
+                chain[-1].slot_no,
             ),
         )
 
@@ -491,14 +637,16 @@ class ChainDB:
 
         fragment: list[FragmentEntry] = []
         for info in best:
-            block_cbor = self.volatile_db._blocks.get(info.block_hash)
+            block_cbor = self.volatile_db.get_block_component(
+                BlockComponent.GET_RAW_BLOCK, info.hash
+            )
             header_cbor_data = self._extract_header_from_block(block_cbor) if block_cbor else None
             fragment.append(
                 FragmentEntry(
-                    slot=info.slot,
-                    block_hash=info.block_hash,
-                    block_number=info.block_number,
-                    predecessor_hash=info.predecessor_hash,
+                    slot=info.slot_no,
+                    block_hash=info.hash,
+                    block_number=info.block_no,
+                    predecessor_hash=_prev_bytes(info),
                     header_cbor=header_cbor_data,
                 )
             )
@@ -508,10 +656,13 @@ class ChainDB:
         self._fragment_index = {e.block_hash: i for i, e in enumerate(fragment)}
 
         tip_entry = fragment[-1]
+        # The restored tip carries its VRF output, read from its stored header,
+        # so the first tiebreak after a restart compares against it.
         self._tip = _ChainTip(
             slot=tip_entry.slot,
             block_hash=tip_entry.block_hash,
             block_number=tip_entry.block_number,
+            vrf_output=self._header_vrf_output(tip_entry.block_hash),
         )
         self._immutable_tip_block_number = anchor_block_number
 
@@ -522,18 +673,18 @@ class ChainDB:
 
         logger.info(
             "ChainDB: initial chain selection — %d blocks, tip at slot %d block #%d "
-            "(from %d volatile blocks, anchor block #%d)",
+            "(from %d chained volatile blocks, anchor block #%d)",
             len(fragment),
             tip_entry.slot,
             tip_entry.block_number,
-            loaded,
+            len(chain),
             anchor_block_number if anchor_block_number >= 0 else 0,
             extra={
                 "event": "chaindb.initial_selection",
                 "fragment_length": len(fragment),
                 "tip_slot": tip_entry.slot,
                 "tip_block": tip_entry.block_number,
-                "volatile_loaded": loaded,
+                "volatile_chained": len(chain),
             },
         )
         return len(fragment)
@@ -671,7 +822,8 @@ class ChainDB:
         must use add_block() or add_block_async().
 
         1. Ignore blocks at or below the immutable tip.
-        2. Store in VolatileDB.
+        2. Store in VolatileDB: ``put_block`` returns once the block is
+           written to disk, before chain selection runs.
         3. Run chain selection — if this block produces a better chain,
            update the tip and chain fragment.
         4. If fork switch: notify followers before returning.
@@ -680,6 +832,8 @@ class ChainDB:
         Haskell reference:
             Ouroboros.Consensus.Storage.ChainDB.Impl.addBlockAsync
             Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel.chainSelSync
+            (ChainSel.hs:450-457: ``VolatileDB.putBlock`` then
+            ``chainSelectionForBlock``)
         """
         t_start = time.monotonic()
 
@@ -702,14 +856,40 @@ class ChainDB:
             return ChainSelectionResult(adopted=False, new_tip=tip_tuple)
 
         # --- Store in VolatileDB ---
-        self.volatile_db.add_block(
-            block_hash=block_hash,
-            slot=slot,
-            predecessor_hash=predecessor_hash,
-            block_number=block_number,
-            cbor_bytes=cbor_bytes,
-            vrf_output=vrf_output or b"",
-        )
+        # Haskell: ChainSel.hs:450-457 (chainSelSync): ``VolatileDB.putBlock``
+        # writes the block synchronously, then ``chainSelectionForBlock``. The
+        # runner thread (or the forge thread, for add_block_inline) blocks on
+        # the write, as Haskell's addBlockRunner does; no event loop waits on
+        # it (add_block_async hands the call to a worker thread).
+        # ``cbor_bytes`` is the disk encoding ``[era_tag, block]``; the block's
+        # own header is authoritative for its hash, slot, number and
+        # predecessor, as in Haskell, where the ChainDB receives the block.
+        blk = decode_cardano_disk_block(cbor_bytes)
+        hdr = blk.header
+        hdr_prev = hdr.prev_hash.hash if isinstance(hdr.prev_hash, BlockHash) else _ZERO_HASH
+        if (hdr.hash, hdr.slot, hdr.block_no, hdr_prev) != (
+            block_hash,
+            slot,
+            block_number,
+            predecessor_hash,
+        ):
+            logger.warning(
+                "ChainDB: add_block arguments disagree with the block's header "
+                "(hash %s/%s slot %d/%d blockNo %d/%d); using the header",
+                block_hash.hex()[:16],
+                hdr.hash.hex()[:16],
+                slot,
+                hdr.slot,
+                block_number,
+                hdr.block_no,
+            )
+            block_hash, slot, block_number, predecessor_hash = (
+                hdr.hash,
+                hdr.slot,
+                hdr.block_no,
+                hdr_prev,
+            )
+        self.volatile_db.put_block(blk)
 
         t_volatile = time.monotonic()
 
@@ -743,9 +923,10 @@ class ChainDB:
             should_switch = True
         elif candidate_bn == old_tip.block_number:
             # VRF tiebreaker: lower VRF output wins (Haskell comparePraos).
-            # Use candidate's VRF from BlockInfo (set by _best_candidate_from).
-            cand_info = self.volatile_db._block_info.get(candidate_hash)
-            cand_vrf = (cand_info.vrf_output if cand_info else b"") or new_vrf
+            # Use the candidate's VRF from its stored header.
+            cand_info = self.volatile_db.get_block_info()(candidate_hash)
+            # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
+            cand_vrf = (self._header_vrf_output(candidate_hash) if cand_info else b"") or new_vrf
             if cand_vrf and old_tip.vrf_output:
                 if cand_vrf < old_tip.vrf_output:
                     should_switch = True
@@ -766,12 +947,18 @@ class ChainDB:
             return ChainSelectionResult(adopted=False, new_tip=tip_tuple)
 
         # Switch to the candidate chain
-        ct_info = self.volatile_db._block_info[candidate_hash]
-        # Always use the VRF output from BlockInfo so tiebreak works
+        info_of = self.volatile_db.get_block_info()
+        ct_info = info_of(candidate_hash)
+        if ct_info is None:
+            raise KeyError(candidate_hash)
+        # Always use the VRF output from the stored header so tiebreak works
         # even when the tip was set via DFS (not the current block).
-        candidate_vrf = ct_info.vrf_output or (new_vrf if candidate_hash == block_hash else b"")
+        # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
+        candidate_vrf = self._header_vrf_output(candidate_hash) or (
+            new_vrf if candidate_hash == block_hash else b""
+        )
         new_tip = _ChainTip(
-            slot=ct_info.slot,
+            slot=ct_info.slot_no,
             block_hash=candidate_hash,
             block_number=candidate_bn,
             vrf_output=candidate_vrf,
@@ -792,9 +979,9 @@ class ChainDB:
         if rollback_depth > 0 and intersection_hash is not None:
             from vibe.cardano.network.chainsync import Point as _Point
 
-            intersection_info = self.volatile_db._block_info.get(intersection_hash)
+            intersection_info = info_of(intersection_hash)
             if intersection_info:
-                ipoint = _Point(slot=intersection_info.slot, hash=intersection_hash)
+                ipoint = _Point(slot=intersection_info.slot_no, hash=intersection_hash)
                 self._notify_fork_switch(removed_hashes, ipoint)
 
         # --- LedgerSeq nonce update BEFORE tip TVar ---
@@ -875,8 +1062,8 @@ class ChainDB:
                 # arriving block, not the chosen tip, and using them would
                 # bake the wrong ``lab_nonce`` into PraosState — the silent
                 # poisoning vector documented in DIAGNOSE B.
-                cand_prev = ct_info.predecessor_hash
-                cand_slot = ct_info.slot
+                cand_prev = _prev_bytes(ct_info)
+                cand_slot = ct_info.slot_no
                 cand_vrf_out = candidate_vrf
                 if cand_vrf_out:
                     self._ledger_seq = self._ledger_seq.extend(
@@ -914,14 +1101,23 @@ class ChainDB:
             # B-2 Step 4: filename is now praos_state.cache.json (v3 format with
             # ``source: 'computed'`` metadata). The legacy praos_state.json
             # oracle is no longer written or read by the boot path.
-            try:
-                from vibe.cardano.consensus.praos_state import PraosState
+            # The cache lives at the database root (the parent of volatile/).
+            # It is written to a temporary file and renamed over the old one,
+            # so a kill mid-write leaves the previous state, never a torn
+            # file. The write-ahead goes away with the LedgerDB V2 port
+            # (M7.6.x).
+            if self._db_path is not None:
+                try:
+                    import os
 
-                self._ledger_seq.tip_state().save(
-                    self.volatile_db._db_dir.parent / PraosState.PERSIST_FILENAME
-                )
-            except Exception:
-                pass  # best-effort persistence
+                    from vibe.cardano.consensus.praos_state import PraosState
+
+                    cache_path = self._db_path / PraosState.PERSIST_FILENAME
+                    tmp_path = cache_path.with_name(cache_path.name + ".tmp")
+                    self._ledger_seq.tip_state().save(tmp_path)
+                    os.replace(tmp_path, cache_path)
+                except Exception:
+                    pass  # best-effort persistence
 
         t_ledger = time.monotonic()
 
@@ -934,17 +1130,20 @@ class ChainDB:
             old_tip is not None
             and rollback_depth == 0
             and candidate_hash == block_hash
-            and ct_info.predecessor_hash == old_tip.block_hash
+            and _prev_bytes(ct_info) == old_tip.block_hash
             and self._chain_fragment
-            and ct_info.slot >= self._chain_fragment[-1].slot
+            and ct_info.slot_no >= self._chain_fragment[-1].slot
         )
 
+        # The fragment's hashes before a rebuild (traced only): empty on the
+        # fast path, which only appends.
+        old_hashes: set[bytes] = set()
         if use_fast_path:
             entry = FragmentEntry(
-                slot=ct_info.slot,
+                slot=ct_info.slot_no,
                 block_hash=candidate_hash,
                 block_number=candidate_bn,
-                predecessor_hash=ct_info.predecessor_hash,
+                predecessor_hash=_prev_bytes(ct_info),
                 header_cbor=header_cbor,
             )
             if self._chain_fragment:
@@ -954,7 +1153,7 @@ class ChainDB:
                         "ChainDB.FastPathGap: prev_bn=%d candidate_bn=%d slot=%d",
                         prev_bn,
                         candidate_bn,
-                        ct_info.slot,
+                        ct_info.slot_no,
                     )
             self._chain_fragment.append(entry)
             self._fragment_index[candidate_hash] = len(self._chain_fragment) - 1
@@ -971,15 +1170,25 @@ class ChainDB:
             self.fragment_tvar._write((list(self._chain_fragment), dict(self._fragment_index)))
         else:
             header_map = {e.block_hash: e.header_cbor for e in self._chain_fragment}
+            if self._add_block_tracer is not None:
+                old_hashes = set(header_map)
             header_map[block_hash] = header_cbor
             self._rebuild_fragment_from_tip(candidate_hash, header_map)
+
+        if self._add_block_tracer is not None:
+            self._trace_selection_change(
+                use_fast_path=bool(use_fast_path),
+                old_hashes=old_hashes,
+                rollback_depth=rollback_depth,
+                intersection_hash=intersection_hash,
+            )
 
         t_chainsel = time.monotonic()
 
         logger.debug(
             "ChainDB: new tip block %s at slot %d, blockNo %d (rollback=%d, fragment=%d)",
             candidate_hash.hex()[:16],
-            ct_info.slot,
+            ct_info.slot_no,
             candidate_bn,
             rollback_depth,
             len(self._chain_fragment),
@@ -993,7 +1202,7 @@ class ChainDB:
             logger.info(
                 "Switched to a fork, new tip: %s at slot %d",
                 full_hash,
-                ct_info.slot,
+                ct_info.slot_no,
             )
         else:
             now = time.monotonic()
@@ -1006,7 +1215,7 @@ class ChainDB:
                 logger.info(
                     "Syncing, block_no=%d slot=%d (%.0f blocks/sec)",
                     candidate_bn,
-                    ct_info.slot,
+                    ct_info.slot_no,
                     bps,
                 )
                 self._block_count_since_log = 0
@@ -1016,7 +1225,7 @@ class ChainDB:
                 logger.info(
                     "Chain extended, new tip: %s at slot %d",
                     full_hash,
-                    ct_info.slot,
+                    ct_info.slot_no,
                 )
                 self._block_count_since_log = 0
                 self._last_progress_log = now
@@ -1024,7 +1233,7 @@ class ChainDB:
                 logger.debug(
                     "Chain extended, new tip: %s at slot %d",
                     full_hash,
-                    ct_info.slot,
+                    ct_info.slot_no,
                 )
 
         self._tip_generation += 1
@@ -1035,11 +1244,65 @@ class ChainDB:
 
         return ChainSelectionResult(
             adopted=True,
-            new_tip=(ct_info.slot, candidate_hash, candidate_bn),
+            new_tip=(ct_info.slot_no, candidate_hash, candidate_bn),
             rollback_depth=rollback_depth,
             removed_hashes=removed_hashes,
             intersection_hash=intersection_hash,
         )
+
+    def _trace_selection_change(
+        self,
+        *,
+        use_fast_path: bool,
+        old_hashes: set[bytes],
+        rollback_depth: int,
+        intersection_hash: bytes | None,
+    ) -> None:
+        """Trace the change of the selected chain ``_process_block`` just made:
+        ``AddedToCurrentChain`` without a rollback, ``SwitchedToAFork`` with
+        one (ChainSel.hs:967-976 ``mkTraceEvent``). The added blocks are the
+        new chain fragment after the intersection; with no intersection on
+        the fragment, the fragment entries that were not on the old one.
+        A failing tracer never fails chain selection.
+        """
+        tracer = self._add_block_tracer
+        if tracer is None:
+            return
+        frag = self._chain_fragment
+        if not frag:
+            return
+        if use_fast_path:
+            added = frag[-1:]
+        else:
+            idx = (
+                self._fragment_index.get(intersection_hash)
+                if intersection_hash is not None
+                else None
+            )
+            if idx is not None:
+                added = frag[idx + 1 :]
+            else:
+                added = [e for e in frag if e.block_hash not in old_hashes]
+        if not added:
+            return
+        headers = tuple(TracePoint(e.slot, e.block_hash, e.block_number) for e in added)
+        prev_hash = added[0].predecessor_hash
+        tip = frag[-1]
+        new_tip = TracePoint(tip.slot, tip.block_hash, tip.block_number)
+        ev: TraceAddBlockEvent
+        if rollback_depth > 0:
+            inter = None
+            if intersection_hash is not None:
+                info = self.volatile_db.get_block_info()(intersection_hash)
+                if info is not None:
+                    inter = TracePoint(info.slot_no, intersection_hash, info.block_no)
+            ev = SwitchedToAFork(new_tip, headers, prev_hash, rollback_depth, inter)
+        else:
+            ev = AddedToCurrentChain(new_tip, headers, prev_hash)
+        try:
+            tracer(ev)
+        except Exception:  # noqa: BLE001 - tracing must not break chain selection
+            logger.exception("ChainDB: add_block_tracer failed")
 
     # ------------------------------------------------------------------
     # Chain selection runner (serialized on dedicated thread)
@@ -1201,7 +1464,7 @@ class ChainDB:
         Haskell reference:
             Ouroboros.Consensus.Storage.ChainDB.API.getBlockComponent
         """
-        result = self.volatile_db.get_block(block_hash)
+        result = self.volatile_db.get_block_component(BlockComponent.GET_RAW_BLOCK, block_hash)
         if result is not None:
             return result
         return await self.immutable_db.get_block(block_hash)
@@ -1244,9 +1507,11 @@ class ChainDB:
         # to collect the path of block hashes from start to end.
         # Haskell ref: computePath / computeReversePath in Paths.hs
         path: list[bytes] = []
+        info_of = self.volatile_db.get_block_info()
         h = end_hash
         while h is not None:
-            if h not in self.volatile_db._block_info:
+            info = info_of(h)
+            if info is None:
                 # Block not in VolatileDB — might be in ImmutableDB.
                 # For now, stop the backward walk here. A full
                 # implementation would switch to ImmutableDB iteration.
@@ -1254,8 +1519,7 @@ class ChainDB:
             path.append(h)
             if start_hash is not None and h == start_hash:
                 break  # Reached the start point
-            info = self.volatile_db._block_info[h]
-            h = info.predecessor_hash
+            h = _prev_bytes(info)
             # Safety: limit to 2*k to avoid infinite loops on corrupt data
             if len(path) > self._k * 2:
                 break
@@ -1289,18 +1553,30 @@ class ChainDB:
 
         Haskell ref: Paths.maximalCandidates — evaluates all forward
         paths from the new block's predecessor's successors.
+
+        Successors are visited in ascending hash order (Haskell's ``Set``).
+        A block's VRF output is read from its stored header only when a
+        tiebreak needs it, once per call.
         """
-        info = self.volatile_db._block_info.get(start_hash)
+        info_of = self.volatile_db.get_block_info()
+        succ_of = self.volatile_db.filter_by_predecessor()
+        info = info_of(start_hash)
         if info is None:
             return (0, start_hash)
 
+        vrf_memo: dict[bytes, bytes] = {}
+
+        def vrf_of(h: bytes) -> bytes:
+            if h not in vrf_memo:
+                vrf_memo[h] = self._header_vrf_output(h)
+            return vrf_memo[h]
+
         # Start from the predecessor's successors (all of them)
-        pred_hash = info.predecessor_hash
-        roots = self.volatile_db._successors.get(pred_hash, [start_hash])
+        pred_hash = _prev_bytes(info)
+        roots = sorted(succ_of(_chain_hash(pred_hash))) or [start_hash]
 
         best_bn = 0
         best_hash = start_hash
-        best_vrf = info.vrf_output
 
         # DFS from each root to find the longest path
         for root in roots:
@@ -1311,19 +1587,18 @@ class ChainDB:
                 if h in visited:
                     continue
                 visited.add(h)
-                bi = self.volatile_db._block_info.get(h)
+                bi = info_of(h)
                 if bi is None:
                     continue
-                if bi.block_number > best_bn:
-                    best_bn = bi.block_number
-                    best_hash = bi.block_hash
-                    best_vrf = bi.vrf_output
-                elif bi.block_number == best_bn and bi.vrf_output and best_vrf:
+                if bi.block_no > best_bn:
+                    best_bn = bi.block_no
+                    best_hash = bi.hash
+                # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
+                elif bi.block_no == best_bn and vrf_of(bi.hash) and vrf_of(best_hash):
                     # VRF tiebreak: lower VRF output wins (Haskell comparePraos)
-                    if bi.vrf_output < best_vrf:
-                        best_hash = bi.block_hash
-                        best_vrf = bi.vrf_output
-                for succ in self.volatile_db._successors.get(h, []):
+                    if vrf_of(bi.hash) < vrf_of(best_hash):
+                        best_hash = bi.hash
+                for succ in sorted(succ_of(BlockHash(h))):
                     stack.append(succ)
 
         return best_bn, best_hash
@@ -1343,6 +1618,7 @@ class ChainDB:
             anchor_hash = self._chain_fragment[0].predecessor_hash
 
         imm_tip_hash = self.immutable_db.get_tip_hash()
+        info_of = self.volatile_db.get_block_info()
 
         h = block_hash
         visited: set[bytes] = set()
@@ -1360,10 +1636,10 @@ class ChainDB:
             if imm_tip_hash is not None and h == imm_tip_hash:
                 return True
             # Walk backward
-            info = self.volatile_db._block_info.get(h)
+            info = info_of(h)
             if info is None:
                 return False
-            h = info.predecessor_hash
+            h = _prev_bytes(info)
         return False
 
     # ------------------------------------------------------------------
@@ -1413,9 +1689,9 @@ class ChainDB:
         incrementally, but we rebuild from VolatileDB predecessors.
         """
         fragment: list[FragmentEntry] = []
+        info_of = self.volatile_db.get_block_info()
         h = tip_hash
-        while h and h in self.volatile_db._block_info and len(fragment) < self._k:
-            info = self.volatile_db._block_info[h]
+        while h and (info := info_of(h)) is not None and len(fragment) < self._k:
             hdr = header_cbor_map.get(h)
             # If header not in map (block from new fork), extract from
             # VolatileDB block bytes.  Missing headers cause chain-sync
@@ -1423,32 +1699,32 @@ class ChainDB:
             # past the None-header entry, but the server treats it as
             # "await", creating a block_number gap).
             if hdr is None:
-                block_cbor = self.volatile_db._blocks.get(h)
+                block_cbor = self.volatile_db.get_block_component(BlockComponent.GET_RAW_BLOCK, h)
                 if block_cbor:
                     hdr = self._extract_header_from_block(block_cbor)
                     if hdr is not None:
                         logger.debug(
                             "ChainDB.RebuildExtract: extracted header for bn=%d hash=%s",
-                            info.block_number,
+                            info.block_no,
                             h.hex()[:16],
                         )
                 if hdr is None:
                     logger.warning(
                         "ChainDB.RebuildMissingHeader: bn=%d hash=%s in_volatile=%s",
-                        info.block_number,
+                        info.block_no,
                         h.hex()[:16],
                         block_cbor is not None,
                     )
             fragment.append(
                 FragmentEntry(
-                    slot=info.slot,
-                    block_hash=info.block_hash,
-                    block_number=info.block_number,
-                    predecessor_hash=info.predecessor_hash,
+                    slot=info.slot_no,
+                    block_hash=info.hash,
+                    block_number=info.block_no,
+                    predecessor_hash=_prev_bytes(info),
                     header_cbor=hdr,
                 )
             )
-            h = info.predecessor_hash
+            h = _prev_bytes(info)
         fragment.reverse()  # oldest first (predecessor chain order)
         # Diagnostic: check for block_no gaps in rebuilt fragment
         for i in range(1, len(fragment)):
@@ -1483,13 +1759,14 @@ class ChainDB:
         current_hashes = {e.block_hash for e in self._chain_fragment}
 
         # Walk new block backward to find intersection
+        info_of = self.volatile_db.get_block_info()
         h = new_block_hash
         intersection: bytes | None = None
-        while h and h in self.volatile_db._block_info:
+        while h and (info := info_of(h)) is not None:
             if h in current_hashes:
                 intersection = h
                 break
-            h = self.volatile_db._block_info[h].predecessor_hash
+            h = _prev_bytes(info)
 
         if intersection is None:
             return (0, set(), None)
@@ -1507,45 +1784,82 @@ class ChainDB:
     # Immutable tip advancement
     # ------------------------------------------------------------------
 
+    def _selected_chain_below_fragment(self, above_block_no: int) -> list[BlockInfo]:
+        """The VolatileDB blocks of the selected chain older than the chain
+        fragment and with a block number above ``above_block_no``, oldest
+        first: the walk back through predecessors from the fragment's anchor
+        (from the tip if the fragment does not end at it) until a block that
+        is not stored or not above ``above_block_no``.
+
+        The VolatileDB has no index by block number or slot (Haskell's has
+        none either), so the blocks to copy to the ImmutableDB are found on
+        the selected chain, which is where Haskell takes them from
+        (Background.hs:171-205 ``copyToImmutableDB``: the oldest blocks of
+        ``cdbChain``).
+        """
+        if self._tip is None:
+            return []
+        info_of = self.volatile_db.get_block_info()
+        frag = self._chain_fragment
+        if frag and frag[-1].block_hash == self._tip.block_hash:
+            h = frag[0].predecessor_hash
+        else:
+            h = self._tip.block_hash
+        out: list[BlockInfo] = []
+        while (info := info_of(h)) is not None and info.block_no > above_block_no:
+            out.append(info)
+            h = _prev_bytes(info)
+        out.reverse()
+        return out
+
     async def advance_immutable(self, new_immutable_slot: int) -> int:
         """Explicitly advance the immutable tip to the given slot.
 
+        Copies the selected chain's VolatileDB blocks with a slot at or
+        below ``new_immutable_slot``, oldest first, then garbage-collects the
+        VolatileDB below that slot.
+
         Haskell reference:
             Ouroboros.Consensus.Storage.ChainDB.Impl.copyToImmutableDB
+            (Background.hs:171-205), garbageCollectBlocks (Background.hs:453-460)
         """
-        # Read internal dict directly — avoid copying the entire dict
-        to_promote: list[BlockInfo] = [
-            info
-            for info in self.volatile_db._block_info.values()
-            if info.slot <= new_immutable_slot
-        ]
-        to_promote.sort(key=lambda bi: bi.slot)
+        info_of = self.volatile_db.get_block_info()
+        chain: list[BlockInfo] = []
+        h = self._tip.block_hash if self._tip is not None else None
+        while h is not None and (info := info_of(h)) is not None:
+            chain.append(info)
+            h = _prev_bytes(info)
+        to_promote = sorted(
+            (info for info in chain if info.slot_no <= new_immutable_slot),
+            key=lambda bi: bi.slot_no,
+        )
 
         copied = 0
         for info in to_promote:
-            cbor_bytes = self.volatile_db.get_block(info.block_hash)
+            cbor_bytes = self.volatile_db.get_block_component(
+                BlockComponent.GET_RAW_BLOCK, info.hash
+            )
             if cbor_bytes is None:
                 continue
             try:
                 await self.immutable_db.append_block(
-                    slot=info.slot,
-                    block_hash=info.block_hash,
+                    slot=info.slot_no,
+                    block_hash=info.hash,
                     cbor_bytes=cbor_bytes,
                 )
                 copied += 1
-                self._immutable_tip_block_number = info.block_number
+                self._immutable_tip_block_number = info.block_no
             except Exception:
                 logger.debug(
                     "ChainDB: skipped promoting block %s (slot %d)",
-                    info.block_hash.hex()[:16],
-                    info.slot,
+                    info.hash.hex()[:16],
+                    info.slot_no,
                     exc_info=True,
                 )
 
-        gc_count = self.volatile_db.gc(new_immutable_slot)
+        self.volatile_db.garbage_collect(new_immutable_slot)
         logger.debug(
-            "ChainDB: GC removed %d volatile blocks at or below slot %d",
-            gc_count,
+            "ChainDB: GC of volatile files below slot %d",
             new_immutable_slot,
         )
         return copied
@@ -1560,13 +1874,24 @@ class ChainDB:
 
         Haskell reference:
             Ouroboros.Consensus.Storage.ChainDB.Impl.copyToImmutableDB
+            (Background.hs:171-205: copies the oldest blocks of the selected
+            chain), then garbageCollectBlocks (Background.hs:453-460) at the
+            new immutable tip's slot.
         """
         if self._tip is None:
             return
 
         imm_bn = self._immutable_tip_block_number
         if imm_bn is None:
-            imm_bn = 0
+            # The ImmutableDB tip is Origin: the first block to copy is the
+            # selected chain's oldest (copyToImmutableDB copies the oldest
+            # blocks of the chain, from the one after the ImmutableDB tip,
+            # Background.hs:171-205), whatever its number: 0 on a chain from
+            # genesis. Taking Origin as block 0 skipped a block 0, which the
+            # VolatileDB GC below then deleted. The same rule as the
+            # restart's anchor (chain[0].block_no - 1).
+            oldest = self._selected_chain_below_fragment(-1)
+            imm_bn = oldest[0].block_no - 1 if oldest else -1
         tip_bn = self._tip.block_number
 
         if tip_bn - imm_bn <= self._k:
@@ -1578,49 +1903,47 @@ class ChainDB:
         max_per_call = 200
         promoted = 0
         last_promoted_slot: int | None = None
+        below_fragment = iter(self._selected_chain_below_fragment(imm_bn))
         while promoted < max_per_call:
             if tip_bn - imm_bn <= self._k:
                 break
 
             next_imm_bn = imm_bn + 1
-            target_block: BlockInfo | None = None
-            # VolatileDB has no by-block-number index; scan _block_info.
-            # This is O(n) per promotion but bounded by k (~432 entries).
-            for info in self.volatile_db._block_info.values():
-                if info.block_number != next_imm_bn:
-                    continue
-                if target_block is None or info.slot > target_block.slot:
-                    target_block = info
-
-            if target_block is None:
+            # The selected chain's block with the next block number.
+            target_block = next(below_fragment, None)
+            if target_block is None or target_block.block_no != next_imm_bn:
                 break
 
-            cbor_bytes = self.volatile_db.get_block(target_block.block_hash)
+            cbor_bytes = self.volatile_db.get_block_component(
+                BlockComponent.GET_RAW_BLOCK, target_block.hash
+            )
             if cbor_bytes is None:
                 break
             try:
                 await self.immutable_db.append_block(
-                    slot=target_block.slot,
-                    block_hash=target_block.block_hash,
+                    slot=target_block.slot_no,
+                    block_hash=target_block.hash,
                     cbor_bytes=cbor_bytes,
                 )
             except Exception:
                 logger.debug(
                     "ChainDB: skipped promoting block %s (slot %d)",
-                    target_block.block_hash.hex()[:16],
-                    target_block.slot,
+                    target_block.hash.hex()[:16],
+                    target_block.slot_no,
                     exc_info=True,
                 )
                 break
 
-            self._immutable_tip_block_number = target_block.block_number
-            imm_bn = target_block.block_number
-            last_promoted_slot = target_block.slot
+            self._immutable_tip_block_number = target_block.block_no
+            imm_bn = target_block.block_no
+            last_promoted_slot = target_block.slot_no
             promoted += 1
 
         if promoted > 0 and last_promoted_slot is not None:
-            # GC up through the last promoted slot in one sweep.
-            self.volatile_db.gc(last_promoted_slot)
+            # GC the volatile files whose blocks all lie below the new
+            # immutable tip's slot, in one sweep (VolatileDB GC is strict:
+            # the block at that slot stays, as Haskell's does).
+            self.volatile_db.garbage_collect(last_promoted_slot)
             if promoted >= max_per_call:
                 logger.info(
                     "ChainDB: immutable promotion catching up — "
@@ -1644,8 +1967,7 @@ class ChainDB:
     def close(self) -> None:
         """Close the ChainDB and its sub-stores."""
         self._closed = True
-        if hasattr(self.volatile_db, "close"):
-            self.volatile_db.close()
+        self.volatile_db.close_db()
         if hasattr(self.immutable_db, "close"):
             self.immutable_db.close()
 
@@ -1653,25 +1975,30 @@ class ChainDB:
     def is_closed(self) -> bool:
         return getattr(self, "_closed", False)
 
-    def set_immutable_tip(self, slot: int, block_hash: bytes) -> None:
+    def set_immutable_tip(
+        self, slot: int, block_hash: bytes, block_number: int | None = None
+    ) -> None:
         """Set the chain tip from an imported immutable tip (e.g. Mithril).
 
         Called after bulk-importing blocks into the ImmutableDB when no
         volatile blocks exist yet. Sets ``_tip`` and updates the tip TVar
         so that chain-sync can find an intersection point.
 
-        The block_number is not available from the import metadata, so we
-        estimate it from the ImmutableDB secondary index count.
+        ``block_number`` is the tip block's number from its header, as in
+        the anchor Haskell's ``ImmutableDB.getTipAnchor`` returns
+        (ChainSel.hs:161). Without it the number is estimated from the
+        ImmutableDB secondary index count.
         """
         padded_hash = block_hash[:32].ljust(32, b"\x00")
 
-        # Estimate block_number from secondary index if possible.
-        # Block numbers are 0-indexed, so the last block_number = count - 1.
-        block_number = 0
-        imm_tip_slot = self.immutable_db.get_tip_slot()
-        if imm_tip_slot is not None:
-            count = len(self.immutable_db._hash_index)
-            block_number = max(0, count - 1)
+        if block_number is None:
+            # Estimate block_number from secondary index if possible.
+            # Block numbers are 0-indexed, so the last block_number = count - 1.
+            block_number = 0
+            imm_tip_slot = self.immutable_db.get_tip_slot()
+            if imm_tip_slot is not None:
+                count = len(self.immutable_db._hash_index)
+                block_number = max(0, count - 1)
 
         self._tip = _ChainTip(
             slot=slot,
@@ -1700,25 +2027,6 @@ class ChainDB:
             block_number,
             padded_hash.hex()[:16],
         )
-
-    async def wipe_volatile(self) -> None:
-        """Wipe the volatile DB, reverting the chain to the immutable tip."""
-        all_info = self.volatile_db.get_all_block_info()
-        for bh in list(all_info.keys()):
-            self.volatile_db.remove_block(bh)
-
-        imm_tip_slot = self.immutable_db.get_tip_slot()
-        imm_tip_hash = self.immutable_db.get_tip_hash()
-        if imm_tip_slot is not None and imm_tip_hash is not None:
-            self._tip = _ChainTip(
-                slot=imm_tip_slot,
-                block_hash=imm_tip_hash,
-                block_number=self._immutable_tip_block_number or 0,
-            )
-        else:
-            self._tip = None
-        self._chain_fragment = []
-        self._fragment_index = {}
 
     def __repr__(self) -> str:
         tip_str = (

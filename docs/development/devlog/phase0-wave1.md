@@ -29,7 +29,7 @@ The full development stack is a single `vibe-node infra up` away.
 
 - **ParadeDB `latest` pulls PG18**, which has breaking volume mount path changes. Pinned to `latest-pg17`.
 - **vLLM replaced with Ollama.** vLLM Docker images are Linux/NVIDIA CUDA only — no Mac M-series support. Ollama works everywhere via Metal/NVIDIA/CPU.
-- **Ollama GPU not available in Docker on Mac.** Docker Desktop runs a Linux VM with no Metal access. Accepted CPU-only for reproducibility over speed.
+- **Ollama GPU not available under Docker Desktop.** Docker Desktop runs a Linux VM with no host-GPU access. Accepted CPU-only for reproducibility over speed.
 - **Community embedding model replaced with official Jina 1.5B GGUF** from HuggingFace, with SHA256 digest verification on every pull.
 - **Mithril needed ancillary verification key** for the `--include-ancillary` flag. Ed25519 signature verification failed without it.
 - **Mithril download path mismatch.** `--download-dir /data/db` creates `/data/db/db/`, but cardano-node expects `--database-path /data/db`. Fixed by downloading to `/data`.

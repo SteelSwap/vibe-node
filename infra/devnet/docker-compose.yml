@@ -191,6 +191,47 @@ services:
       TIPMON_ARGS: ${TIPMON_ARGS:-}
     entrypoint: ["sh", "-c", "exec python3 -m vibe.tools.oracle.tipmon run --genesis /env/shelley-genesis.json --out /out $$TIPMON_ARGS"]
 
+  # A keyless vibe-node relay for scripts/killcycle.sh (M7.2.6): the vibe-node
+  # image and entrypoint, the vibe-node service's `run` flags minus every
+  # --shelley-* key flag, and no key mount (it never forges; the shared env
+  # volume it reads its config from also holds pools-keys/, as for
+  # vibe-uv-standin, but no flag names a key). It follows both
+  # Haskell nodes through VIBE_PEERS until m7.2.10 reads topology.json, on its
+  # own `relay` volume. VIBE_TRACE_ADD_BLOCK=1 logs every change of its
+  # selected chain (TraceAddBlockEvent AddedToCurrentChain / SwitchedToAFork),
+  # which the harness records as the adopted blocks. restart "no": the harness
+  # restarts it after each kill.
+  vibe-relay:
+    profiles: [vibe-relay]
+    build:
+      context: ../..
+      dockerfile: infra/devnet/Dockerfile.vibe-node
+    image: vibe-devnet-vibe-node:local
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    environment:
+      VIBE_PEERS: haskell-node-1:3001,haskell-node-2:3001
+      VIBE_TRACE_ADD_BLOCK: "1"
+    volumes:
+      - env:/env:ro
+      - relay:/data
+    command:
+      - run
+      - --config
+      - /env/configuration.yaml
+      - --topology
+      - /env/node-data/node3/topology.json
+      - --database-path
+      - /data/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
+
   # One-shot helpers (python3 + the toolbox binaries) on the devnet network.
   probe:
     profiles: [probe]
@@ -207,3 +248,4 @@ volumes:
   node3:
   standin:
   tipmon:
+  relay:

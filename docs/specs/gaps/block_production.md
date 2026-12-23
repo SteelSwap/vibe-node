@@ -616,3 +616,21 @@ if slot - tip_val.slot > 10:
 **Status:** kept by decision (kes-agent is a NEW item in the rework plan).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+## Forging — the forge loop's leader check reads sigma and f from interim sources
+
+**Spec reference:** Ouroboros Praos (leader election, `φ_f(σ) = 1 - (1 - f)^σ`). Haskell: `checkIsLeader` (ouroboros-consensus 5.5.0.0, `Ouroboros/Consensus/Protocol/Praos.hs:408-430`) takes `sigma` from the ticked ledger view's `PoolDistr` (`individualPoolStake`, an exact `Rational`) and `f` from `praosLeaderF`, the genesis `activeSlotsCoeff` parsed as a `PositiveUnitInterval`.
+
+**Era:** Babbage onwards (Praos)
+
+**Spec says:** `σ` is the pool's exact share of the active stake; `f` is the genesis active slot coefficient.
+
+**Haskell does:** decides `checkLeaderNatValue (vrfLeaderValue rho) sigma f` on exact rationals, with the `FixedPoint` Taylor comparison of `Cardano.Ledger.NonIntegral`.
+
+**Delta:** the decision itself is the exact port (`vibe.cardano.consensus.protocol.leader`, checked against the 11.2.4 ledger oracle). Its inputs in `node/forge_loop.py` are interim until plan modules 3.7 and 3.11: `f` is rebuilt from the float in `NodeConfig.active_slot_coeff` through its shortest decimal form (`0.05` becomes exactly `1/20`, so the published genesis values give Haskell's `f`), and `sigma` is `Fraction(PoolInfo.relative_stake)`, the exact binary value of a float that was itself computed by a division, not `pool stake / total active stake`. The legacy integer stake map path is exact.
+
+**Implications:** for most VRF values the verdict is the same, but within about 10^-16 of the boundary the float sigma can flip a slot. That affects only whether vibe-node forges; it never accepts or rejects another node's block, which goes through header validation. Module 3.11 replaces the loop's call with `leader.check_is_leader` on the forecast ledger view's `PoolDistr` (the contract function is already implemented and checked against Haskell `checkIsLeader`).
+
+**Status:** interim; owned by plan modules 3.7 (genesis values) and 3.11 (forge loop).
+
+**Discovered during:** M7.3.6 (leader value check)

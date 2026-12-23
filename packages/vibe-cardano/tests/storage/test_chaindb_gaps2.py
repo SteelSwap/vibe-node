@@ -11,6 +11,9 @@ Haskell references:
     Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel
     Test.Ouroboros.Storage.ChainDB (Haskell test suite)
 
+Blocks are synthetic Conway disk blocks (:mod:`vibe.cardano.testing.chain_blocks`)
+in the Haskell-format VolatileDB, in memory.
+
 Antithesis compatibility:
     All tests use deterministic seeds and can be replayed.
     Concurrent tests use asyncio tasks with explicit ordering.
@@ -26,27 +29,23 @@ import pytest
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.testing.chain_blocks import (
+    ZERO_HASH,
+    add,
+    open_volatile_db,
+    synth_block,
+    synth_chain,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def _make_block_hash(n: int) -> bytes:
-    """Create a deterministic 32-byte block hash."""
-    return n.to_bytes(32, "big")
-
-
-def _make_cbor(n: int, size: int = 64) -> bytes:
-    """Create a deterministic fake CBOR payload."""
-    return (n.to_bytes(4, "big") * ((size // 4) + 1))[:size]
-
-
 def _make_chaindb(tmp_path: Path, k: int = 5) -> ChainDB:
     """Create a ChainDB with in-memory volatile, disk-backed immutable."""
     immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
-    volatile = VolatileDB(db_dir=None)  # pure in-memory
+    volatile = open_volatile_db()  # in memory
     ledger = LedgerDB(k=k)
     return ChainDB(
         immutable_db=immutable,
@@ -86,15 +85,7 @@ class TestChainDBTraceEvents:
         cdb_logger.setLevel(logging.DEBUG)
 
         try:
-            genesis_hash = _make_block_hash(0)
-            block_hash = _make_block_hash(1)
-            db.add_block(
-                slot=1,
-                block_hash=block_hash,
-                predecessor_hash=genesis_hash,
-                block_number=1,
-                cbor_bytes=_make_cbor(1),
-            )
+            add(db, synth_block(1, 1, ZERO_HASH))
 
             # Should have a "new tip" log message.
             new_tip_logs = [m for m in log_messages if "new tip" in m.lower()]
@@ -110,18 +101,8 @@ class TestChainDBTraceEvents:
 
         try:
             # Build a chain long enough to advance the immutable tip.
-            genesis_hash = _make_block_hash(0)
-            prev_hash = genesis_hash
-            for i in range(1, 10):
-                bh = _make_block_hash(i)
-                db.add_block(
-                    slot=i,
-                    block_hash=bh,
-                    predecessor_hash=prev_hash,
-                    block_number=i,
-                    cbor_bytes=_make_cbor(i),
-                )
-                prev_hash = bh
+            for b in synth_chain(9):
+                add(db, b)
 
             # The immutable tip should have advanced.
             assert db._immutable_tip_block_number is not None
@@ -135,13 +116,7 @@ class TestChainDBTraceEvents:
             cdb_logger.setLevel(logging.DEBUG)
 
             try:
-                db.add_block(
-                    slot=1,
-                    block_hash=_make_block_hash(999),
-                    predecessor_hash=genesis_hash,
-                    block_number=1,
-                    cbor_bytes=_make_cbor(999),
-                )
+                add(db, synth_block(1, 1, ZERO_HASH, salt=999))
                 ignored_logs = [m for m in log_messages if "ignoring" in m.lower()]
                 assert len(ignored_logs) >= 1
             finally:
@@ -169,26 +144,15 @@ class TestChainDBBetweenCurrentChain:
         db = _make_chaindb(tmp_path)
         db.start_chain_sel_runner()
         try:
-            genesis_hash = _make_block_hash(0)
-            prev_hash = genesis_hash
-            hashes = []
-
-            for i in range(1, 6):
-                bh = _make_block_hash(i)
-                hashes.append(bh)
-                db.add_block(
-                    slot=i,
-                    block_hash=bh,
-                    predecessor_hash=prev_hash,
-                    block_number=i,
-                    cbor_bytes=_make_cbor(i),
-                )
-                prev_hash = bh
+            chain = synth_chain(5)
+            hashes = [b.hash for b in chain]
+            for b in chain:
+                add(db, b)
 
             # All blocks should be in volatile DB and retrievable.
-            for bh in hashes:
-                data = db.get_block(bh)
-                assert data is not None, f"Block {bh.hex()[:8]} not found"
+            for b in chain:
+                data = await db.get_block(b.hash)
+                assert data == b.raw, f"Block {b.hash.hex()[:8]} not found"
 
             # Tip should be the last block.
             tip = await db.get_tip()
@@ -230,28 +194,17 @@ class TestChainDBRegression773:
         db = _make_chaindb(tmp_path, k=100)  # large k to avoid immutable advancement
         db.start_chain_sel_runner()
         try:
-            genesis_hash = _make_block_hash(0)
+            # Fork A: blocks 1..5 at slots 1..5; fork B: blocks 1..5 at slots 11..15
+            fork_a = synth_chain(5, start_slot=1)
+            fork_b = synth_chain(5, start_slot=11)
 
-            # Fork A: blocks 1..5 (hashes 1..5)
-            fork_a_hashes = [_make_block_hash(i) for i in range(1, 6)]
-            # Fork B: blocks 1..5 (hashes 101..105)
-            fork_b_hashes = [_make_block_hash(100 + i) for i in range(1, 6)]
-
-            def add_fork(hashes: list[bytes], offset: int) -> None:
-                prev = genesis_hash
-                for i, bh in enumerate(hashes, 1):
-                    db.add_block(
-                        slot=i + offset,
-                        block_hash=bh,
-                        predecessor_hash=prev,
-                        block_number=i,
-                        cbor_bytes=_make_cbor(i + offset),
-                    )
-                    prev = bh
+            def add_fork(blocks: list) -> None:
+                for b in blocks:
+                    add(db, b)
 
             # Run concurrently via threads.
-            t1 = threading.Thread(target=add_fork, args=(fork_a_hashes, 0))
-            t2 = threading.Thread(target=add_fork, args=(fork_b_hashes, 10))
+            t1 = threading.Thread(target=add_fork, args=(fork_a,))
+            t2 = threading.Thread(target=add_fork, args=(fork_b,))
             t1.start()
             t2.start()
             t1.join()
@@ -262,8 +215,9 @@ class TestChainDBRegression773:
             assert tip is not None
 
             # All blocks from both forks should be in volatile.
-            for bh in fork_a_hashes + fork_b_hashes:
-                assert bh in db.volatile_db._blocks or db.volatile_db._blocks.get(bh) is not None
+            info = db.volatile_db.get_block_info()
+            for b in fork_a + fork_b:
+                assert info(b.hash) is not None
         finally:
             db.stop_chain_sel_runner()
 
@@ -281,33 +235,14 @@ class TestChainDBRegression773:
         db = _make_chaindb(tmp_path, k=100)
         db.start_chain_sel_runner()
         try:
-            genesis_hash = _make_block_hash(0)
 
             def add_fork_a() -> None:
-                prev = genesis_hash
-                for i in range(1, 6):
-                    bh = _make_block_hash(i)
-                    db.add_block(
-                        slot=i,
-                        block_hash=bh,
-                        predecessor_hash=prev,
-                        block_number=i,
-                        cbor_bytes=_make_cbor(i),
-                    )
-                    prev = bh
+                for b in synth_chain(5, start_slot=1):
+                    add(db, b)
 
             def add_fork_b() -> None:
-                prev = genesis_hash
-                for i in range(1, 6):
-                    bh = _make_block_hash(100 + i)
-                    db.add_block(
-                        slot=10 + i,
-                        block_hash=bh,
-                        predecessor_hash=prev,
-                        block_number=i,
-                        cbor_bytes=_make_cbor(100 + i),
-                    )
-                    prev = bh
+                for b in synth_chain(5, start_slot=11):
+                    add(db, b)
 
             t1 = threading.Thread(target=add_fork_a)
             t2 = threading.Thread(target=add_fork_b)

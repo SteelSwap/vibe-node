@@ -487,13 +487,7 @@ class TestRollbackOverflowWarning:
         from vibe.cardano.storage.chaindb import ChainDB
         from vibe.cardano.storage.immutable import ImmutableDB
         from vibe.cardano.storage.ledger import LedgerDB
-        from vibe.cardano.storage.volatile import VolatileDB
-
-        def _bh(n: int) -> bytes:
-            return n.to_bytes(32, "big")
-
-        def _cbor(n: int) -> bytes:
-            return (n.to_bytes(4, "big") * 16)[:64]
+        from vibe.cardano.testing.chain_blocks import ZERO_HASH, add, open_volatile_db, synth_block
 
         def _vrf(n: int) -> bytes:
             return n.to_bytes(8, "big") * 8
@@ -502,7 +496,7 @@ class TestRollbackOverflowWarning:
 
         k = 100
         immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
-        volatile = VolatileDB(db_dir=None)
+        volatile = open_volatile_db()
         ledger = LedgerDB(k=k)
         db = ChainDB(
             immutable_db=immutable,
@@ -521,17 +515,13 @@ class TestRollbackOverflowWarning:
             # Build main chain: 3 blocks from genesis. The middle block (1)
             # is going to be our fork-point intersection — it is a real chain
             # fragment entry, so _compute_chain_diff will recognise it.
-            prev = genesis
+            prev = ZERO_HASH
+            main = []
             for i in range(1, 4):
-                db.add_block(
-                    slot=i,
-                    block_hash=_bh(i),
-                    predecessor_hash=prev,
-                    block_number=i,
-                    cbor_bytes=_cbor(i),
-                    vrf_output=_vrf(i),
-                )
-                prev = _bh(i)
+                b = synth_block(i, i, prev, vrf_output=_vrf(i))
+                add(db, b)
+                main.append(b)
+                prev = b.hash
 
             # Simulate the warm-boot fork-overflow condition by collapsing
             # the LedgerSeq into a checkpoint-less, anchor-only state whose
@@ -554,35 +544,16 @@ class TestRollbackOverflowWarning:
 
             # Trigger a fork switch by adding a longer competing chain
             # rooted at main-chain block #1 (an in-fragment ancestor).
-            # ``_compute_chain_diff`` will return intersection=_bh(1),
+            # ``_compute_chain_diff`` will return intersection=main[0],
             # rollback_depth=2 — but the LedgerSeq has been collapsed, so
-            # rollback_to_hash(_bh(1)) returns None and the WARNING fires.
+            # rollback_to_hash(main[0]) returns None and the WARNING fires.
             caplog.clear()
             with caplog.at_level(logging.WARNING, logger="vibe.cardano.storage.chaindb"):
-                db.add_block(
-                    slot=10,
-                    block_hash=_bh(102),
-                    predecessor_hash=_bh(1),
-                    block_number=2,
-                    cbor_bytes=_cbor(102),
-                    vrf_output=_vrf(102),
-                )
-                db.add_block(
-                    slot=11,
-                    block_hash=_bh(103),
-                    predecessor_hash=_bh(102),
-                    block_number=3,
-                    cbor_bytes=_cbor(103),
-                    vrf_output=_vrf(103),
-                )
-                db.add_block(
-                    slot=12,
-                    block_hash=_bh(104),
-                    predecessor_hash=_bh(103),
-                    block_number=4,
-                    cbor_bytes=_cbor(104),
-                    vrf_output=_vrf(104),
-                )
+                prev = main[0].hash
+                for slot, bn, n in ((10, 2, 102), (11, 3, 103), (12, 4, 104)):
+                    b = synth_block(slot, bn, prev, vrf_output=_vrf(n))
+                    add(db, b)
+                    prev = b.hash
 
             # The structured WARNING must have fired with the expected
             # metadata fields: rollback_depth, seq_len, retention, k.
