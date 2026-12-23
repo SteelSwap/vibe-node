@@ -1,0 +1,381 @@
+"""M7.4.4c follow-up 3 (VNODE-596, PR #208 question 17): the tip flush after a partial release.
+
+Benchmark only (not in CI). A scan open across the boundary's builds makes the boundary's
+WAL checkpoint partial. Before follow-up 3 the next tip flush checkpointed the whole
+backlog (3.9-5.7 s at 5.2 M accounts, ``commit_gate_review.py retry``); after it, the tip
+flush leaves it and ``StateStore.maintain`` checkpoints it off the tip path. Per
+repetition, on a store made by ``commit_gate.py gen``:
+
+1. a scan (``ordered_items`` of the anchor's instant stake) holds its read transaction;
+2. the boundary's DRep pulser copies (``freeze_drep_pulser_inputs``, the build whose WAL
+   the review measured at 929 MiB at 5.2 M) and the boundary's flush;
+3. the scan ends; one measured one-block tip flush (the ``mainnet`` profile of
+   ``commit_gate_review.py``, with its UTxO overlay in the same transaction);
+4. after the fix: ``maintain()`` timed, with a 5 ms sampler of cgroup v2
+   ``memory.current`` / ``memory.stat`` and ``/proc/self/status``; then a second measured
+   tip flush (before the fix: the second tip flush only);
+5. one more repetition (after the fix only) runs ``maintain()`` on another thread while
+   tip flushes go on every 0.1 s: their latencies while the step copies.
+
+Each row records the one-minute load average inside the container at its start and end;
+the driver records the host's. Results: interpreter and SQLite versions only.
+
+One command (Docker required; ``--components``: ``s<N>/components.cbor`` written by
+``tests/benchmark/test_bench_stake_snapshots.py --one gen``, outside the limit)::
+
+    python benchmarks/state_store/linux/maintenance_probe.py run --out SCRATCH \\
+        --components DIR --before TREE [--accounts 2600000,5200000]
+
+``--before``: a ``git archive`` of the commit before the fix. Each tree runs in its own
+fresh container (6 GB cgroup, no swap) on a fresh copy of the store, cold (pages dropped)
+and warm (account tables read through first). The probe itself always comes from this
+tree; only the node's packages come from the tree measured. Containers, the volume and the
+image are removed at the end.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import gc
+import json
+import os
+import random
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import boundary_probe as bp  # noqa: E402
+
+LIMIT = "6g"
+MIB = 1 << 20
+RESULTS = HERE.parent / "results"
+
+
+# -- the probe (inside the container) ---------------------------------------------------------
+
+
+def _probe(store_dir: Path, case: str, reps: int) -> dict[str, Any]:
+    import commit_gate as cg
+    import commit_gate_review as rv
+
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.state_store import FILE_NAME
+    from vibe.cardano.ledger.state_store.rows import (
+        ACCOUNTS,
+        DREPS,
+        INSTANT_STAKE,
+        POOL_DELEGATORS,
+        key_cred,
+    )
+    from vibe.cardano.ledger.state_store.snapshots import freeze_drep_pulser_inputs
+
+    meta = json.loads((store_dir / "gate-meta.json").read_text())
+    rows = int(meta["utxo_rows"])
+    keys = [key_cred(bytes.fromhex(x)) for x in meta["keys"]]
+    db_path, wal = store_dir / FILE_NAME, store_dir / f"{FILE_NAME}-wal"
+    rng = random.Random(4242)
+    spent: set[int] = set()
+    prof = rv.PROF["mainnet"]
+    zero = CompactCoin(0)
+    for f in (db_path, wal):
+        bp._drop(f)
+    out: dict[str, Any] = {"case": case, "accounts": meta["accounts"], "utxo_rows": rows}
+    out["baseline"] = bp.snap(wal)
+    store = rv.RvStore.open(store_dir)
+    fixed = hasattr(store, "maintain")
+    out["tree"] = "after" if fixed else "before"
+    if case == "warm":
+        for t in (ACCOUNTS.name, INSTANT_STAKE.name, POOL_DELEGATORS.name):
+            store._db.execute(f"SELECT count(*) FROM {t}").fetchone()
+    out["after_warm"] = bp.snap(wal)
+    acc, ist = store.anchor_map(ACCOUNTS), store.anchor_map(INSTANT_STAKE)
+
+    def tip(label: bytes) -> float:
+        """One mainnet-like block, flushed with its UTxO overlay: the flush's seconds."""
+        nonlocal acc, ist
+        ad = {}
+        for c in (rng.choice(keys) for _ in range(int(prof["withdrawals"]))):
+            st = acc.get(c)
+            if st is not None:
+                ad[c] = dataclasses.replace(st, balance=zero)
+        acc = acc.copy()
+        acc.apply_delta(ad)
+        ist = ist.copy()
+        ist.apply_delta(
+            {
+                rng.choice(keys): CompactCoin(rng.randrange(1, 10**12))
+                for _ in range(int(prof["instant"]))
+            }
+        )
+        dels, ins = [], []
+        for _ in range(int(2 * prof["txs"])):
+            i = rng.randrange(rows)
+            while i in spent:
+                i = rng.randrange(rows)
+            spent.add(i)
+            dels.append((cg.ukey(i, rows),))
+            ins.append((rng.randbytes(32) + rng.randrange(4).to_bytes(2, "big"), cg.uvalue(rng)))
+        store.overlay = (sorted(dels), sorted(ins))
+        assert store._db.execute("PRAGMA synchronous").fetchone()[0] == 2
+        t = time.monotonic_ns()
+        store.flush([acc, ist], label=label)
+        return (time.monotonic_ns() - t) / 1e9
+
+    def pending() -> bool:
+        return bool(store.maintenance_pending if fixed else store._release_retry)
+
+    def boundary() -> dict[str, Any]:
+        reader = iter(store.anchor_map(INSTANT_STAKE).ordered_items())
+        next(reader)  # a scan's read transaction pins the WAL
+        t = time.monotonic()
+        g = freeze_drep_pulser_inputs(store, acc, ist, store.anchor_map(DREPS))
+        del g
+        gc.collect()
+        store.skip_reap = True
+        try:
+            store.flush([], label=b"boundary")
+        finally:
+            store.skip_reap = False
+        r = {
+            "build_and_flush_s": round(time.monotonic() - t, 2),
+            "pending": pending(),
+            "wal_mib": bp.snap(wal).get("wal", 0.0),
+            "db_mib": round(db_path.stat().st_size / MIB, 1),
+        }
+        del reader  # the scan ends
+        gc.collect()
+        return r
+
+    def drain() -> None:
+        while store.dead_tables():
+            store.flush([], label=b"drain")
+        if fixed:
+            while not store.maintain():
+                time.sleep(0.05)
+
+    res = []
+    for rep in range(reps + (1 if fixed else 0)):
+        row: dict[str, Any] = {"rep": rep, "loadavg_1m_start": round(os.getloadavg()[0], 2)}
+        row["boundary"] = boundary()
+        db0 = db_path.stat().st_size
+        if rep < reps:
+            s1 = tip(b"tip-1")
+            row["tip_flush_1"] = {
+                "seconds": round(s1, 3),
+                "db_grew_mib": round((db_path.stat().st_size - db0) / MIB, 1),
+                "pending_after": pending(),
+                **{k: v for k, v in bp.snap(wal).items() if k in ("memory.current", "wal")},
+            }
+            if fixed:
+                with bp.Sampler(wal) as smp:
+                    t = time.monotonic()
+                    done = store.maintain()
+                    dt = time.monotonic() - t
+                row["maintain"] = {
+                    "seconds": round(dt, 3),
+                    "complete": done,
+                    "db_grew_mib": round((db_path.stat().st_size - db0) / MIB, 1),
+                    "peak": {
+                        k: v
+                        for k, v in smp.peak.items()
+                        if k in ("memory.current", "anon", "file_dirty", "RssAnon", "wal")
+                    },
+                    "after": bp.snap(wal),
+                }
+            s2 = tip(b"tip-2")
+            row["tip_flush_2"] = {"seconds": round(s2, 3), "after": bp.snap(wal)}
+        else:  # the step on another thread while tip flushes go on
+            errs: list[BaseException] = []
+
+            def body() -> None:
+                try:
+                    while not store.maintain():
+                        time.sleep(0.01)
+                except BaseException as e:
+                    errs.append(e)
+
+            t0 = time.monotonic()
+            th = threading.Thread(target=body)
+            th.start()
+            ts = []
+            while th.is_alive():
+                ts.append(tip(f"during-{len(ts)}".encode()))
+                time.sleep(0.1)
+            th.join()
+            row["concurrent"] = {
+                "maintain_wall_s": round(time.monotonic() - t0, 3),
+                "tip_flushes": len(ts),
+                "tip_p50_s": round(statistics.median(ts), 3) if ts else None,
+                "tip_max_s": round(max(ts), 3) if ts else None,
+                "errors": [repr(e) for e in errs],
+                "after": bp.snap(wal),
+            }
+        row["loadavg_1m_end"] = round(os.getloadavg()[0], 2)
+        res.append(row)
+        print(json.dumps(row), file=sys.stderr, flush=True)
+        drain()
+    out["reps"] = res
+    out["end"] = bp.snap(wal)
+    store.close()
+    return out
+
+
+# -- the driver (on the machine running Docker) -------------------------------------------------
+
+
+def main_run(a: argparse.Namespace) -> int:
+    image, volume = f"vibe-maint-linux:{a.tag}", f"vibe-maint-{a.tag}"
+    out = Path(a.out).resolve()
+    ctx = out / "context"  # an empty build context: nothing from the repository is baked in
+    ctx.mkdir(parents=True, exist_ok=True)
+    comps = Path(a.components).resolve()
+    after, before = HERE.parents[2], Path(a.before).resolve()
+    log = open(out / "maintenance.log", "a")  # noqa: SIM115
+    bp._sh("docker", "build", "-q", "-t", image, "-f", str(HERE / "Dockerfile"), str(ctx))
+    bp._sh("docker", "volume", "create", volume)
+    base = ["docker", "run", "--rm", "-e", "PYTHONPYCACHEPREFIX=/tmp/pycache"]
+    limited = [f"--memory={LIMIT}", f"--memory-swap={LIMIT}"]
+    probe = "/probe/benchmarks/state_store/linux"
+
+    def mounts(tree: Path) -> list[str]:
+        return ["-v", f"{volume}:/data", "-v", f"{tree}:/repo:ro", "-v", f"{after}:/probe:ro"]
+
+    def one(name: str, tree: Path, script: str, *args: str) -> dict[str, Any]:
+        cmd = [*base, "--name", name, *limited, *mounts(tree), image, "python", script, *args]
+        t0, host0 = time.time(), os.getloadavg()[0]
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        log.write(f"== {name} exit {p.returncode} {time.time() - t0:.0f}s\n{p.stderr[-8000:]}\n")
+        log.flush()
+        print(f"== {name}: exit {p.returncode}, {time.time() - t0:.0f} s", flush=True)
+        if p.returncode != 0:
+            return {"phase": name, "error": f"exit {p.returncode}", "oom": p.returncode == 137}
+        r = json.loads(p.stdout.strip().splitlines()[-1])
+        r["host_loadavg_1m"] = [round(host0, 2), round(os.getloadavg()[0], 2)]
+        return r  # type: ignore[no-any-return]
+
+    env = json.loads(
+        bp._sh(
+            "docker",
+            "run",
+            "--rm",
+            image,
+            "python",
+            "-c",
+            "import platform, sqlite3, json; print(json.dumps({'python': platform.python_version(),"
+            " 'implementation': platform.python_implementation(), 'sqlite': sqlite3.sqlite_version}))",
+        ).stdout
+    )
+    rows: list[dict[str, Any]] = []
+    try:
+        for n in (int(x) for x in a.accounts.split(",")):
+            w = f"/data/s{n}"
+            bp._sh(
+                *base,
+                *mounts(after),
+                "-v",
+                f"{comps / f's{n}'}:/src:ro",
+                image,
+                "sh",
+                "-c",
+                f"mkdir -p {w} && cp /src/components.cbor {w}/",
+            )
+            g = one(f"vibe-maint-{n}-gen", after, f"{probe}/commit_gate.py", "gen", w, str(a.utxo))
+            rows.append({"accounts_requested": n, **g})
+            if "error" in g:
+                continue
+            bp._sh(*base, "-v", f"{volume}:/data", image, "rm", "-f", f"{w}/components.cbor")
+            for case in a.cases.split(","):
+                for tag, tree in (("before", before), ("after", after), ("before", before))[
+                    : 3 if a.aba else 2
+                ]:
+                    run_dir = f"{w}/run"
+                    bp._sh(
+                        *base,
+                        *mounts(after),
+                        image,
+                        "python",
+                        f"{probe}/boundary_probe.py",
+                        "copy",
+                        f"{w}/master",
+                        run_dir,
+                        "1",
+                    )
+                    r = one(
+                        f"vibe-maint-{n}-{case}-{tag}",
+                        tree,
+                        f"{probe}/maintenance_probe.py",
+                        "probe",
+                        run_dir,
+                        case,
+                        str(a.reps),
+                    )
+                    rows.append({"accounts_requested": n, "tree_tag": tag, **r})
+                    bp._sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", run_dir)
+                    (out / "maintenance_rows.json").write_text(json.dumps(rows, indent=1))
+            bp._sh(*base, "-v", f"{volume}:/data", image, "rm", "-rf", w, check=False)
+        RESULTS.mkdir(parents=True, exist_ok=True)
+        (RESULTS / f"{a.name}.json").write_text(
+            json.dumps(
+                {
+                    "benchmark": "M7.4.4c follow-up 3: the tip flush after a partial boundary"
+                    " release, before and after the maintenance step"
+                    " (benchmarks/state_store/linux/maintenance_probe.py)",
+                    "machine": env,
+                    "measured_in": f"Linux container, {LIMIT[:-1]} GB cgroup limit (no swap),"
+                    " Docker volume",
+                    "code": a.code,
+                    "units": "seconds; MiB (absolute readings)",
+                    "utxo_rows": a.utxo,
+                    "rows": rows,
+                },
+                indent=1,
+            )
+            + "\n"
+        )
+    finally:
+        bp._sh("docker", "volume", "rm", "-f", volume, check=False)
+        bp._sh("docker", "rmi", image, check=False)
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--out", required=True)
+    r.add_argument("--components", required=True)
+    r.add_argument("--before", required=True, help="source tree of the commit before the fix")
+    r.add_argument("--accounts", default="2600000,5200000")
+    r.add_argument("--utxo", type=int, default=1_000_000, help="UTxO rows in the store")
+    r.add_argument("--cases", default="cold,warm")
+    r.add_argument("--reps", type=int, default=3)
+    r.add_argument("--aba", action="store_true", help="before, after, before per case")
+    r.add_argument("--tag", default="vnode596maint")
+    r.add_argument("--code", default="", help="the commits measured (recorded in the results)")
+    r.add_argument("--name", default="linux_maintenance_probe", help="results file name")
+    p = sub.add_parser("probe")
+    p.add_argument("store")
+    p.add_argument("case", choices=("cold", "warm"))
+    p.add_argument("reps", type=int)
+    a = ap.parse_args()
+    if a.cmd == "run":
+        return main_run(a)
+    row = _probe(Path(a.store), a.case, a.reps)
+    for f in ("memory.max", "memory.swap.max"):
+        try:
+            row[f"cgroup.{f}"] = (bp.CG / f).read_text().strip()
+        except OSError:
+            pass
+    print(json.dumps(row))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

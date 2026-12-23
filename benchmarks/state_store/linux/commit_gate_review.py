@@ -197,7 +197,10 @@ def main():
         res = []
         for _ in range(plan[0][1]):
             rd = refill(reader=True)
-            rel_retry = store._release_retry
+            # before follow-up 3: the flag the next flush acted on; after: the step pending
+            rel_retry = getattr(store, "maintenance_pending", None)
+            if rel_retry is None:
+                rel_retry = store._release_retry
             wal_before = bp.snap(wal).get("wal", 0)
             del rd
             gc.collect()
