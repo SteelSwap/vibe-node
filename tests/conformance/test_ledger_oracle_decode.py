@@ -433,8 +433,8 @@ def _mutations(base: bytes, seed: int, count: int) -> list[bytes]:
     return out
 
 
-def _dugite_class_mutations(base: bytes) -> dict[str, bytes]:
-    """Structural mutations of the Conway golden tx, one per Dugite-class defect.
+def _short_signature_class_mutations(base: bytes) -> dict[str, bytes]:
+    """Structural mutations of the Conway golden tx, one per short-signature-class defect.
 
     These are the malformed-input classes the conformance plan names (short
     and long signatures and keys, duplicate map keys, trailing bytes, sets
@@ -492,12 +492,12 @@ def _dugite_class_mutations(base: bytes) -> dict[str, bytes]:
 def test_conway_tx_mutations_agree_with_cardano_cli(
     oracle: SubprocessLedgerOracle, oracle_toolbox: DockerOracleToolbox, tmp_path: Path
 ) -> None:
-    """On the Dugite-class mutations plus 1,000 seeded byte mutations of the
+    """On the short-signature-class mutations plus 1,000 seeded byte mutations of the
     Conway golden tx, the oracle's verdict and txid equal
     ``cardano-cli conway transaction txid`` from the 11.2.4 release.
     """
     base = (LEDGER_ERAS / "conway/impl/golden/tx.cbor").read_bytes()
-    structural = _dugite_class_mutations(base)
+    structural = _short_signature_class_mutations(base)
     seeded = _mutations(base, MUTATION_SEED, MUTATION_COUNT)
     names = ["golden", *structural, *(f"seeded-{i}" for i in range(len(seeded)))]
     cases = [base, *structural.values(), *seeded]

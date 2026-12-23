@@ -15,7 +15,10 @@
 #   <node>.resources.log  the Haskell nodes' own Resources traces (from stdout)
 #   vibe-*.log         the last 2000 lines of the vibe-node log
 #   report.json        mean/p50/p95/max per node and metric, the Haskell
-#                      Resources check (within 1%) and the ps check
+#                      Resources check (within 1%), the ps check, and the tip
+#                      agreement of the same run (tip_agreement)
+#   tipmon/            the m7.0.7 tip monitor's samples.jsonl and summary.json
+#                      (the `tipmon` service, sampling for the whole soak)
 #
 # Settings (environment): SOAK_SECONDS (default 1800), INTERVAL (10),
 # STANDIN=1 adds vibe-uv-standin (`uv run python -m vibe.cardano.node`, the
@@ -71,6 +74,11 @@ if [ "$STANDIN" = 1 ]; then
     services+=(vibe-uv-standin)
 fi
 
+# The tip monitor (m7.0.7) watches the same nodes for the whole soak.
+tip_nodes="haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket,haskell-node-2=haskell:cli:/sockets/haskell-node-2/node.socket"
+[ "$STANDIN" = 1 ] && tip_nodes="$tip_nodes,vibe-uv-standin=vibe:ping:vibe-uv-standin:3001"
+TIPMON_NODES="$tip_nodes" TIPMON_DURATION=$((SOAK_SECONDS + 90)) "${C[@]}" up -d --no-deps tipmon
+
 nodes=()
 for s in "${services[@]}"; do
     kind=haskell
@@ -95,7 +103,13 @@ for s in "${services[@]}"; do
         *) docker logs --tail 2000 "$cid" >"$OUT/$s.log" 2>&1 || true ;;
     esac
 done
+tipmon_cid="$("${C[@]}" ps -aq tipmon)"
+docker wait "$tipmon_cid" >/dev/null || true
+mkdir -p "$OUT/tipmon"
+docker cp "$tipmon_cid:/out/." "$OUT/tipmon/" || echo "memsoak: no tip monitor output"
 "${C[@]}" ps -a >"$OUT/compose-ps.txt"
 
-"${MS[@]}" report --samples "$OUT/samples.jsonl" "${resources[@]}" \
+tip=()
+[ -f "$OUT/tipmon/summary.json" ] && tip=(--tip-summary "$OUT/tipmon/summary.json")
+"${MS[@]}" report --samples "$OUT/samples.jsonl" "${resources[@]}" "${tip[@]}" \
     --snapshot "$OUT/snapshot-start" --snapshot "$OUT/snapshot-end" --out "$OUT/report.json"
