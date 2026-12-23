@@ -1,0 +1,12 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":4707907980181811017,"secParam":1}
+{"cmd":"GetState","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":{"imm":"origin","vol":"origin"}}
+{"blocks":[{"hash":[7],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[7],"slot":1}},"valid":false}],"cmd":"ValidateAndCommit","error":"Unexpected ledger errorExtValidationErrorLedger InvalidBlock on point Point Origin","handles":{"ledgerdb":1,"traced":1},"haskell_model_unchanged":true,"polarity":"-","post":true,"precondition":true,"resp":"invalid","rollback":0}
+{"cmd":"WipeLedgerDB","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"OpenAndCloseForker","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"TruncateSnapshots","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"WipeLedgerDB","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"OpenAndCloseForker","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"blocks":[{"hash":[2],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[2],"slot":1}},"valid":true}],"cmd":"ValidateAndCommit","handles":{"ledgerdb":2,"traced":2},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":2,"traced":2},"polarity":"+","post":true,"precondition":true}
+{"cmd":"DropAndRestore","fs":{},"handles":{"ledgerdb":2,"traced":2},"n":0,"polarity":"+","post":true,"precondition":true,"salt":12846564005298008312}
