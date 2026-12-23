@@ -94,8 +94,10 @@ def _block(b: dict[str, Any], parent: Any) -> TestBlock:
     return TestBlock(path, b["slot"], b.get("valid", True), payload)
 
 
+#: ``perform``'s whole message, anchored, so an exporter change to the error
+#: type cannot still parse as ``InvalidBlock``.
 _ERROR_POINT = re.compile(
-    r"InvalidBlock on point Point (?:(?P<origin>Origin)|\(At \(Block \{blockPointSlot = "
+    r"^Unexpected ledger errorExtValidationErrorLedger InvalidBlock on point Point (?:(?P<origin>Origin)|\(At \(Block \{blockPointSlot = "
     r"SlotNo (?P<slot>\d+), blockPointHash = \(testHashFromList \[(?P<hash>[\d,]*)\]\)\}\)\))$"
 )
 
@@ -107,7 +109,7 @@ def _error_base_point(error: str) -> Any:
     block (StateMachine.hs:647); only the ``InvalidBlock`` ledger error occurs
     in the traces.
     """
-    m = _ERROR_POINT.search(error)
+    m = _ERROR_POINT.fullmatch(error)
     assert m is not None, f"unrecognised Haskell ledger error: {error!r}"
     if m["origin"]:
         return ORIGIN
