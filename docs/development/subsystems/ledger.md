@@ -1460,7 +1460,8 @@ its first "before" boundary took 57 s (22 s in the main run).
   5.2 M (22-31 s cold). Per the decision, work stopped after measuring: option (e), one
   shared boundary table with the mark and the pulser as views, was not started. Option
   (c), attached files, is rejected (one database). Option (d), accepting the pause, is
-  the fallback and is Elder's to choose.
+  the fallback and is Elder's to choose. *(Decided 2026-12-23: option (d); see
+  "Follow-up 6" below.)*
 * *Pool ids save bytes, not time.* The mark's `active` rows shrink by 38% and the
   pulser's `accounts` rows by 32%. The WAL peak drops by 17-19%, the store file by
   12-20%, and a pass over go caches 35-37% less. The `LEFT JOIN pool_ids` costs about as
@@ -2141,6 +2142,7 @@ What the numbers imply. These are recommendations for Elder Millenial, not decis
   lock. Option (e) can save at most the pulser copies' share (3.7-4.0 / 7.6-7.9 s),
   which leaves 5.2 M at SNAP's 9 s. Only spreading the work over the epoch, as Haskell's
   pulsers do, could reach 5 s at 5.2 M. The choice between (d) and (e) is unchanged.
+  *(Decided 2026-12-23: option (d), revisited inside M7.4.15/4.16; see "Follow-up 6".)*
 * **29.** The tip flushes that overlap a step took at most 0.31 s in the probe (p50
   0.13-0.27 s) and 0.27-0.50 s after a full boundary. That is under the gate's 2 s by 4x
   or more.
@@ -2513,12 +2515,15 @@ per row.
 | `memory.current` right after the boundary | 259-281 → 255-284 MiB | 252-281 → 252-281 MiB |
 | Store file after the first boundary | 562 → 595 MiB | 1,119 → 1,187 MiB |
 
-The hash-keyed copy takes less CPU in three of the four cases (7-17% for the pulser
-copies; at 1.3M cold the ranges overlap), as the review's statement A/B predicted (narrow with hashes 0.83-0.85 s against 1.24-1.30 s
-with ids at 2.6M). It writes about 18% more WAL and 6% more store file, and the
+The hash-keyed copy takes less CPU in three of the four cases (by the two runs'
+midpoints 17% at 1.3M warm, 9% at 2.6M cold and 14% at 2.6M warm; at 1.3M cold the ranges
+overlap), as the review's statement A/B predicted (narrow with hashes 0.83-0.85 s against
+1.24-1.30 s with ids at 2.6M). It writes about 18% more WAL and 6% more store file, and the
 boundary's page-cache peak is 60-140 MiB higher. Both are reclaimed by the boundary's page
-drop: anon and `memory.current` after the boundary are unchanged. The load was high, so
-the wall-clock ranges overlap; the 5 s target stays missed, as decided under question 20.
+drop: anon and `memory.current` after the boundary are unchanged. The whole boundary's
+wall-clock ranges overlap at 1.3M cold and 2.6M warm; at 1.3M warm and 2.6M cold the after
+runs were faster, but at host load 26-41 with two runs per cell that is not decisive. The
+5 s target stays missed, as decided under question 20.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

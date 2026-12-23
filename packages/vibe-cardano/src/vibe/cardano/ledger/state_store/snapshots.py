@@ -491,8 +491,9 @@ class FrozenMap[K, V](StateMap[K, V]):
     def ordered_rows(self) -> Iterator[tuple[Any, ...]]:
         """``(key bytes, *columns)`` in key order: the raw rows, for SQL-shaped consumers.
 
-        Raw: a pool column holds a ``pool_ids`` id (or the hash of a pool the dictionary
-        lacks), not the pool; ``ordered_items`` names it (``StateStore.pool_name``).
+        Raw: a pool-id column (``GroupTable.pool``: ``active``'s only) holds a ``pool_ids``
+        id (or the hash of a pool the dictionary lacks), not the pool; ``ordered_items``
+        names it (``StateStore.pool_name``).
         """
         where, params = self._where()
         sql = f"SELECT key, {self._spec.names()} FROM {self._table()}{where} ORDER BY key"
