@@ -10,6 +10,10 @@ The Praos and header-validation contracts: Haskell records and functions at
 their final paths, with stubs until their plan modules land. The module map is
 in [Consensus subsystem](../../../development/subsystems/consensus.md#contracts).
 
+`PraosState`, its CBOR codec, `tick_chain_dep_state`, `reupdate_chain_dep_state`,
+`is_new_epoch` and `mk_praos_params` are implemented (m7.3.3); see
+[PraosState](../../../development/subsystems/consensus.md#praosstate-m733).
+
 ::: vibe.cardano.consensus.protocol.abstract
     options:
       show_source: false
