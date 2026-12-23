@@ -375,7 +375,11 @@ Design:
   and `cabal.project.freeze`, so every package the oracle links resolves to
   the same version and flags. The exporter adds only test libraries the
   11.2.4 plan already pins (QuickCheck 2.18.0.0, tasty 1.5.4,
-  quickcheck-state-machine 0.10.4, `unstable-consensus-testlib`).
+  quickcheck-state-machine 0.10.4, fs-sim 0.5.0.1, `unstable-consensus-testlib`),
+  with one exception for pass 2: quickcheck-dynamic, which the node does not
+  link and the freeze therefore does not pin. `storage-traces.project` pins it
+  to 4.0.1, the newest release in the `^>=4` range that storage-test asks for
+  at the oracle's index-state.
 - **A separate image.** Three Dockerfile stages (`storage-traces-deps`,
   `storage-traces-build`, `storage-traces`) start from the oracle's `deps`
   stage. They come before `runtime`, so the default target and the pinned
@@ -412,10 +416,14 @@ python -m vibe.tools.oracle.storage_traces --check    # regenerate and compare b
 The same `rewrite-timestamp` / `unpack` error as above ends the build after
 the image is named, so compare the image ID, not the exit status. Two builds
 with `--no-cache-filter storage-traces-build,storage-traces` gave the same ID.
+The pin below is the pass-2 build (it replaces pass 1's `sha256:452a1fbc…`;
+the pass-1 vectors regenerate byte for byte, only their metas' image ID
+changes). After this change the default target still builds the pinned
+ledger-oracle image `sha256:cc147188…`.
 
 | Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
 |------|-----------------------------------------------|------------------------------------------|
-| arm64 | `sha256:452a1fbc6f121832e19889b4fdeccbb45d37731aa3185edd078de0c6ebb49e3b` | `sha256:8a46510d2fc62e89933d6482f8717dc4319a187771594e2a9987b3f0ab6e8d2d` |
+| arm64 | `sha256:9ed286a89de766959256e87ea715dc04de34f11f36d3036eca5b6c8691690d43` | `sha256:c1aadbfd1e7d9280399ef89487bea0b5745910ce26f3c257641a7211c3cb4d50` |
 
 `vibe.tools.oracle.storage_traces.PINNED_IMAGES` holds the same values. The
 generator runs the image by its checked ID, with `--network none`, and
@@ -477,6 +485,148 @@ The offline test `tests/conformance/storage/test_chaindb_paths_vectors.py`
 
 It does **not** run vibe's code. The replay of every case against
 `vibe.cardano.storage.chain_db.paths` belongs to module 6.2 (PR #214).
+
+### Pass 2: the LedgerDB V2 state machine
+
+The exporter also compiles storage-test's
+`Test.Ouroboros.Storage.LedgerDB.StateMachine` and its
+`StateMachine/TestBlock.hs` from the same tarball. This is the
+quickcheck-dynamic `StateModel` test of the LedgerDB. The build checks both
+SHA-256s (`LDB_SM_TEST_SHA256`, `LDB_TB_TEST_SHA256`) and the hashes of the
+library modules the traces exercise: `LedgerDB/V2.hs`, `V2/Forker.hs`,
+`V2/InMemory.hs`, `V2/LedgerSeq.hs`, `LedgerDB/Forker.hs`, `LedgerDB/API.hs`
+and the testlib's `Test/Util/TestBlock.hs`. They are byte-identical to
+`vendor/ouroboros-consensus` at `88ae3dbc`. The only edits drop the two export
+lists, and the build fails if anything else would change. The build then
+runs Haskell's own `InMemV2` property (100,000 tests, fixed replay seed).
+
+**Backend: in memory only.** The traces use `inMemV2TestArguments`
+(`V2.InMemory.InMemArgs`) on fs-sim's simulated file system (`simulatedFS`),
+as Haskell's `InMemV2` property does. The test module imports the LSM
+backend, so lsm-tree, blockio and liburing are linked (the image installs
+`liburing2`), but the LSM property is never run and no trace uses it.
+
+**How a trace is made.** Nothing in this repository re-implements the
+model or the LedgerDB. `storage-traces ledgerdb-v2 KIND SEED0 COUNT SIZES`
+runs `app/LedgerDBV2.hs`, which does three things for case `i`
+(seed `SEED0 + i`, size `i mod SIZES`):
+
+1. It takes the command list from quickcheck-dynamic's own generator
+   (`generateActionsWithOptions defaultOptions`, which is
+   `arbitrary :: Gen (Actions Model)`).
+2. It runs Haskell's property `prop_sequential` on that list with
+   `quickCheckWithResult` and records whether it held.
+3. It runs the list again through quickcheck-dynamic's `runSteps` loop with
+   Haskell's `perform`, `nextState` and postconditions, in the environment
+   `prop_sequential` builds. It prints one JSON line per command with
+   Haskell's response.
+
+Each case prints a header line (`case`, `seed`, `size`, `steps`,
+`property_holds`, `postconditions_held`, `handles_balanced`,
+`rejected_by_precondition`), then its command lines.
+`vibe.tools.oracle.ledgerdb_v2_traces` writes one JSONL file per trace and one
+`.meta.json` per batch holding the headers. The V2 replayer of PR #209 replays
+each file as one run from `Init`. The simulated file system is in memory, so
+the runs are deterministic: two runs give identical bytes (`--check`).
+
+The batches:
+
+| Batch | Directory | Cases | Seeds | Commands |
+|---|---|---|---|---|
+| `state_machine` | `ledgerdb-v2/` | 200 | 545300000 + i | Haskell's generator and property, unchanged |
+| `negative` | `ledgerdb-v2/` | 100 | 545310000 + i | the same generator. The `ValidateAndCommit` commands that `arbitraryAction` makes with a rollback past the limit (StateMachine.hs:326-330) fail Haskell's `precondition`. quickcheck-dynamic's default `validFailingAction` is `False`, so Haskell's own runs drop them, and `ValidateExceededRollBack` never happens there. In this batch they run as quickcheck-dynamic negative actions (`XModel`: every other method is Haskell's), checked by Haskell's `postconditionOnFailure` |
+| `forks` | `ledgerdb-v2/` | 100 | 545320000 + i | `negative` plus forks. Haskell's `genBlocks` only makes fork number 0 (TestBlock.hs:313-333), so its runs never switch to *different* blocks: a rollback re-pushes the same blocks. Here, in half of the `ValidateAndCommit` commands, the first new block takes fork number 1–3, by `modifyFork`'s rule and producing its own point's token as `genBlock` does |
+| `invalid` | `ledgerdb-v2-invalid/` | 100 | 545330000 + i | `forks` plus, in half of the `ValidateAndCommit` commands, one more block marked `Invalid` (fork number 7). The command is negative. `perform` calls `error` on `ValidateLedgerError` (StateMachine.hs:647); the exporter catches it and records the message as the response. Haskell's `nextState` keeps the model (`modelUpdateLedger`), and the trace records that |
+
+The `invalid` traces sit in their own directory because they use two
+fields the #209 replayer does not read yet (`"valid": false` and
+`"resp": "invalid"`).
+
+The trace form extends the one PR #209's replayer reads (`Init`,
+`ValidateAndCommit`, `GetState`, `DropAndRestore`, `OpenAndCloseForker`, and
+the snapshot commands `WipeLedgerDB`, `TruncateSnapshots` and
+`ForceTakeSnapshot` as they are). It only adds fields:
+
+- `salt` on `Init` and `DropAndRestore`: the LSM salt, unused in memory;
+- per block, `valid` and `tx` (`consumed`, `produced`), the single
+  transaction of the storage-test `TestBlock`;
+- `resp: "invalid"` and `error` (perform's message, naming the last valid
+  point);
+- `haskell_model_unchanged` on refused `Invalid` commands;
+- on every line, `polarity` (`+`, or `-` for a negative action), `post`
+  (the postcondition), `precondition` (quickcheck-dynamic's
+  `computePrecondition`) and `handles` (`getNumLedgerTablesHandles` and the
+  handle count from the trace events, after the command);
+- `fs`: every file of the simulated file system with its size, after the
+  commands that touch it.
+
+Points are `"origin"` or `{"slot", "hash"}`, the `TestHash` path newest
+first.
+
+**Coverage.** Each batch meta's `coverage` counts the commands by the
+LedgerDB branch they take:
+
+- `ValidateAndCommit`: `ok`, `exceeded` (beyond k, past the immutable tip,
+  beyond the whole chain), `invalid` (the only block or after valid ones,
+  with a rollback), no blocks;
+- the rollback: 0, inside the volatile part, to the immutable tip, exactly
+  k;
+- the immutable tip advancing;
+- a switch to the same or to other blocks, and blocks pushed again after a
+  rollback;
+- `DropAndRestore`: 0, inside the volatile part, to the immutable tip, with
+  an intact, a truncated or no snapshot on disk;
+- snapshots: written, not written at origin, already there;
+- truncate and wipe, with and without snapshots;
+- every k from 1 to 6.
+
+A small tracker follows the chain each trace implies only to classify the
+commands. Every `GetState` checks it against Haskell's answer
+(`tracker_mismatch` is 0 everywhere).
+
+In Haskell's own runs (`state_machine`), every branch has cases except
+`exceeded` and the switch to other blocks. Those are what the
+supplementary batches add. The invalid-block branch exists only in
+`invalid`.
+
+Some LedgerDB branches cannot be reached by any sequence of Haskell's
+commands in this harness, so no batch has them (an independent audit
+found 0 cases for each):
+
+- `initialize`'s `InitFailureTooRecent` (API.hs:579-612). The harness's
+  replay goal is the newest block ever put in `dbBlocks`
+  (StateMachine.hs:537). Every snapshot is taken at the immutable tip,
+  which is one of those blocks, so no snapshot is ahead of the goal.
+- Falling back from a damaged newest snapshot to an intact older one.
+  `TruncateSnapshots` empties the `state` file of every snapshot
+  (V2.hs:257-261), and the immutable tip only moves forward, so any intact
+  snapshot is always newer than the damaged ones. The missing-metadata,
+  wrong-backend and legacy-snapshot cases need files no command writes.
+- Trimming old snapshots. `ForceTakeSnapshot` is `takeSnapshotNOW`
+  (V2.hs:209-218), which takes a snapshot and never trims; only
+  `implTryTakeSnapshot` trims (V2.hs:431).
+
+These need a different harness (a real ImmutableDB, damaged files), not
+more seeds.
+
+The offline test `tests/conformance/storage/test_ledger_db_v2_vectors.py`
+(default CI, no Docker) checks the following:
+
+- the files match the batch metas;
+- every line has the documented form;
+- Haskell's property and postconditions held on every case, with balanced
+  handles after every command;
+- each block extends its parent;
+- an invalid command's error names the block before the `Invalid` one;
+- each response follows from the lines before it: `exceeded` exactly when
+  the rollback is longer than the volatile part, `GetState` the tips of
+  the implied chain, the snapshot files after the snapshot commands. A
+  replayer needs nothing beyond the trace;
+- the coverage minimums;
+- the vendored module hashes and the Dockerfile and README pins.
+
+It does **not** run vibe's code. The replay belongs to PR #209 (module 6.3,
+`tests/conformance/storage/test_ledger_db_v2_haskell_traces.py`).
 
 ## Python client
 
