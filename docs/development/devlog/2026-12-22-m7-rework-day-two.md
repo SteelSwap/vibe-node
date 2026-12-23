@@ -28,7 +28,7 @@ timeline
 
 ## What merged on day two (2026-12-22 to 00:41 UTC on 2026-12-23)
 
-The merge flow on the second day, grouped by system. The last six rows (#212 to #219) merged between 00:03 and 00:41 UTC on 2026-12-23. Each box is one PR; arrows show the dependencies that decided the order.
+34 PRs merged on day two. The diagram and table below follow the 16 module PRs that shaped the day, grouped by system; the other 18 are listed after the table. The last six rows (#212 to #219) merged between 00:03 and 00:41 UTC on 2026-12-23. Each box is one PR; arrows show the dependencies that decided the order.
 
 ```mermaid
 flowchart LR
@@ -87,7 +87,7 @@ flowchart LR
 | #217 | M7.0.10b (VNODE-545) | Haskell storage-model traces, pass 1: ChainDB `Paths` answers exported from Haskell |
 | #219 | M7.0.4 (VNODE-447) | Golden corpus harness: all 407 vendored Haskell goldens decoded, re-encoded and hash-checked; 21 pass byte-identically, 386 are registered divergences with owners |
 
-Earlier on 2026-12-22 the devnet on 11.2.4 (#180), the memory sampler (#192), the ledger oracle's apply-tx endpoint (#193), the thread supervisor (#177), the libsodium DSIGN port (#179), Conway protocol parameters (#189) and governance types (#190), and the first ImmutableDB and checked-DB modules (#202, #205) also merged.
+Earlier on 2026-12-22 the devnet on 11.2.4 (#180), the memory sampler (#192), the ledger oracle's apply-tx endpoint (#193), the thread supervisor (#177), the libsodium DSIGN port (#179), Conway protocol parameters (#189) and governance types (#190), and the first ImmutableDB and checked-DB modules (#202, #205) also merged. So did the mempool, forge and kernel contracts (#170), the HFC and blockchain-time contracts (#176), `RealPoint` (#184) and its use in the storage contracts (#196), the CLAUDE.md note that conformance testing uses the 11.2.4 oracle toolbox (#188), the day's technology decisions (#194), the Dugite case over raw N2C with the pinned oracle image (#195), the value-type and disk-map benchmarks (#198) and a privacy scrub of their results (#199).
 
 Nothing here turns validation on. Until checkpoint C2 the node still never rejects a block, header or transaction on ledger or header grounds ([plan §4.4](../rework-plan.md)). These modules are libraries and storage under the old live path.
 
