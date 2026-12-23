@@ -1,0 +1,1739 @@
+{
+ "meta": {
+  "producer": "vibe.tools.oracle.genesis_oracle",
+  "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)",
+  "image": "vibe-devnet-init:11.2.4",
+  "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1"
+ },
+ "cases": {
+  "env/ok": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/shelley_hash_mismatch": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisHashMismatch \"<cfg>/shelley-genesis.json\" Mismatch (RelEQ) {supplied: \"65027dfc42dfb94757696c84af42e410595a7547972ee7fb7844a8a5a27e9ee0\", expected: \"363498d1024f84bb39d3fa9593ce391483cb40d479b87233f868d6e57c3a400d\"}"
+   ]
+  },
+  "env/byron_hash_mismatch": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: GenesisHashMismatch (GenesisHash {unGenesisHash = 6732d97176f6d7ac1e6f961d1651ee19ee876b979ba7db1d03d970f860d308e2}) 83de1d7302569ad56cf9139a41e2e11346d4cb4a31c00142557b6ab3fa550761"
+   ]
+  },
+  "env/alonzo_hash_mismatch": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisHashMismatch \"<cfg>/alonzo-genesis.json\" Mismatch (RelEQ) {supplied: \"85a49bc3cd692117a21d71316fdd6741f8f1daa1f78f78e774fc1fa614857f4f\", expected: \"7e94a15f55d1e82d10f09203fa1d40f8eede58fd8066542cf6566008068ed874\"}"
+   ]
+  },
+  "env/conway_hash_mismatch": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisHashMismatch \"<cfg>/conway-genesis.json\" Mismatch (RelEQ) {supplied: \"ec264c1b164ea2f0f0826c891145e942741b1aadde172df1c6e14ea43108cae8\", expected: \"9cc5084f02e27210eacba47af0872e3dba8946ad9460b6072d793e1d2f3987ef\"}"
+   ]
+  },
+  "env/shelley_no_hash": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in the main configuration file:",
+    "  Error in $: key \"ShelleyGenesisHash\" not found"
+   ]
+  },
+  "env/byron_no_hash": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in the main configuration file:",
+    "  Error in $: key \"ByronGenesisHash\" not found"
+   ]
+  },
+  "env/shelley_missing": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisFileReadError \"<cfg>/shelley-genesis.json\" <cfg>/shelley-genesis.json: withBinaryFile: does not exist (No such file or directory)"
+   ]
+  },
+  "env/byron_missing": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataIOError <cfg>/byron-genesis.json: withBinaryFile: does not exist (No such file or directory))"
+   ]
+  },
+  "env/alonzo_missing": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisFileReadError \"<cfg>/alonzo-genesis.json\" <cfg>/alonzo-genesis.json: withBinaryFile: does not exist (No such file or directory)"
+   ]
+  },
+  "env/conway_missing": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisFileReadError \"<cfg>/conway-genesis.json\" <cfg>/conway-genesis.json: withBinaryFile: does not exist (No such file or directory)"
+   ]
+  },
+  "env/shelley_k0": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.securityParam: Encountered zero while trying to construct a NonZero value\""
+   ]
+  },
+  "env/shelley_k_neg": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.securityParam: parsing Word64 failed, value is either floating or will cause over or underflow -1.0\""
+   ]
+  },
+  "env/byron_k0": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Zero found while trying to construct a NonZero",
+    "CallStack (from HasCallStack):",
+    "  error, called at ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Conversions.hs:45:71 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Byron.Ledger.Conversions"
+   ]
+  },
+  "env/shelley_no_epochLength": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $: key \\\"epochLength\\\" not found\""
+   ]
+  },
+  "env/shelley_bad_json": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Unexpected end-of-input while parsing string literal\""
+   ]
+  },
+  "env/shelley_asc_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff: Value is outside of bounds: 0 % 1\""
+   ]
+  },
+  "env/shelley_asc_gt1": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff: Value is outside of bounds: 3 % 2\""
+   ]
+  },
+  "env/shelley_slot_len_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/shelley_bad_network": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.networkId: parsing Cardano.Ledger.BaseTypes.Network failed, expected one of the tags [\\\"Testnet\\\",\\\"Mainnet\\\"], but found tag \\\"Foo\\\"\""
+   ]
+  },
+  "env/shelley_network_number": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.networkId: parsing Cardano.Ledger.BaseTypes.Network failed, expected String, but encountered Number\""
+   ]
+  },
+  "env/shelley_magic_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.networkMagic: parsing Word32 failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/shelley_pparams_missing": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams: key \\\"minFeeA\\\" not found\""
+   ]
+  },
+  "env/shelley_pparams_bad_rho": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1\""
+   ]
+  },
+  "env/shelley_extra_entropy_bad": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams: expected Nonce, but encountered Object\""
+   ]
+  },
+  "env/shelley_gendelegs_badkey": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.genDelegs.zz: Hashes are expected in hex encoding\""
+   ]
+  },
+  "env/shelley_gendelegs_shortkey": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.genDelegs.abcd: Hash is the wrong length\""
+   ]
+  },
+  "env/shelley_gendelegs_bad_vrf": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.genDelegs['12b0f443d02861948a0fce9541916b014e8402984c7b83ad70a834ce'].vrf: Hash is the wrong length\""
+   ]
+  },
+  "env/shelley_initialfunds_badhex": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.initialFunds: Addresses are expected in hex encoding for now: \\\"invalid character at offset: 0\\\"\""
+   ]
+  },
+  "env/shelley_initialfunds_badaddr": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.initialFunds: Decoding Hash: Not enough bytes supplied: 0. Expected: 28\""
+   ]
+  },
+  "env/shelley_slot_length_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.slotLength: parsing Fixed failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/shelley_extra_both": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.extraConfig.initialFunds: InjectionData: cannot specify both \\\"file\\\" and \\\"data\\\" fields\""
+   ]
+  },
+  "env/shelley_staking_badkey": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.staking.stake: Hashes are expected in hex encoding\""
+   ]
+  },
+  "env/shelley_system_start_number": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: parsing UTCTime failed, expected String, but encountered Number\""
+   ]
+  },
+  "env/date_not_a_date": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected ''n', expecting -, +, or a digit\""
+   ]
+  },
+  "env/date_no_zone": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected end-of-input, expecting timezone\""
+   ]
+  },
+  "env/date_space": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/date_bad_day": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: invalid day:(2022,2,30)\""
+   ]
+  },
+  "env/date_month1": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected '-', expecting a digit\""
+   ]
+  },
+  "env/date_sep_x": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected 'X', expecting a day separator, T or space\""
+   ]
+  },
+  "env/date_hour1": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected ':', expecting a digit\""
+   ]
+  },
+  "env/date_no_seconds": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/date_tz_compact": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/date_tz_hours": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/date_tz_negative": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/date_tz_bad": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected ':', expecting a digit\""
+   ]
+  },
+  "env/date_fraction": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/date_fraction_empty": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Expecting at least one decimal after a dot\""
+   ]
+  },
+  "env/date_hour25": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Invalid time of day:(25,0,0.000000000000)\""
+   ]
+  },
+  "env/date_minute60": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Invalid time of day:(0,60,0.000000000000)\""
+   ]
+  },
+  "env/date_second60": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/date_second61": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Invalid time of day:(0,0,61.000000000000)\""
+   ]
+  },
+  "env/date_trailing": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected 'j', expecting end-of-input\""
+   ]
+  },
+  "env/date_month13": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: invalid day:(2022,13,1)\""
+   ]
+  },
+  "env/date_empty": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected end-of-input, expecting -, +, or a digit\""
+   ]
+  },
+  "env/date_plus_year": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/date_year5": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/date_year3": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: expected year with at least 4 digits\""
+   ]
+  },
+  "env/date_lowercase": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected 't', expecting a day separator, T or space\""
+   ]
+  },
+  "env/byron_bad_json": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataParseError \"(line 52, column 3):\\nunexpected end of input\\nexpecting space or JSON value\")"
+   ]
+  },
+  "env/byron_no_protocolConsts": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"field protocolConsts\", seActual = Nothing}))"
+   ]
+  },
+  "env/byron_start_time_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"int\", seActual = Just \"string\"}))"
+   ]
+  },
+  "env/byron_k_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"int\", seActual = Just \"string\"}))"
+   ]
+  },
+  "env/byron_slot_duration_number": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"num\"}))"
+   ]
+  },
+  "env/byron_no_boot": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"field \\\"bootStakeholders\\\"\", seActual = Nothing}))"
+   ]
+  },
+  "env/byron_no_k": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"field \\\"k\\\"\", seActual = Nothing}))"
+   ]
+  },
+  "env/byron_no_slot_duration": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"field \\\"slotDuration\\\"\", seActual = Nothing}))"
+   ]
+  },
+  "env/alonzo_no_costmodels": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: key \\\"costModels\\\" not found\""
+   ]
+  },
+  "env/alonzo_v1_list_short": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Number of parameters supplied 165 does not match the expected number of 166\""
+   ]
+  },
+  "env/alonzo_v1_list_ok": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/alonzo_v1_map_missing_param": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Cost model language: PlutusV1\\n  Parameter name missing from cost model: \\\"addInteger-memory-arguments-slope\\\"\\n\""
+   ]
+  },
+  "env/alonzo_v1_map_extra_param": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Number of parameters supplied 167 does not match the expected number of 166\""
+   ]
+  },
+  "env/alonzo_no_v1": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Expected \\\"PlutusV1\\\" cost model to be supplied\""
+   ]
+  },
+  "env/alonzo_bad_costmodel_type": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Expected either an Array or an Object, but got: String \\\"x\\\"\""
+   ]
+  },
+  "env/alonzo_bad_prices": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.executionPrices.prSteps: Value is negative: -1.0\""
+   ]
+  },
+  "env/conway_no_committee": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $: key \\\"committee\\\" not found\""
+   ]
+  },
+  "env/conway_no_min_size": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $: key \\\"committeeMinSize\\\" not found\""
+   ]
+  },
+  "env/conway_v3_short": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $: Number of parameters supplied 250 does not match the expected number of 251\""
+   ]
+  },
+  "env/conway_v3_bad_elem": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $[3]: parsing Int64 failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/conway_bad_threshold": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.poolVotingThresholds.motionNoConfidence: Value is outside of bounds: 2 % 1\""
+   ]
+  },
+  "env/conway_bad_credential": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.committee.members['foo-ab']: Invalid credential: \\\"foo-ab\\\"\""
+   ]
+  },
+  "env/conway_bad_cred_hash": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.committee.members['keyHash-ab']: Invalid hash: \\\"ab\\\"\""
+   ]
+  },
+  "env/conway_bad_url_type": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.constitution.anchor.url: parsing Text failed, expected String, but encountered Number\""
+   ]
+  },
+  "env/dup_shelley_k0_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.securityParam: Encountered zero while trying to construct a NonZero value\""
+   ]
+  },
+  "env/dup_shelley_k0_last": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/dup_shelley_rho_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1\""
+   ]
+  },
+  "env/dup_shelley_rho_last": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/dup_alonzo_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.maxValueSize: parsing Word32 failed, value is either floating or will cause over or underflow -1.0\""
+   ]
+  },
+  "env/dup_conway_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.govActionLifetime: parsing Word32 failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/dup_byron_k0_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Zero found while trying to construct a NonZero",
+    "CallStack (from HasCallStack):",
+    "  error, called at ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Conversions.hs:45:71 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Byron.Ledger.Conversions"
+   ]
+  },
+  "env/sci_shelley_asc_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_shelley_rho_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_alonzo_price_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.executionPrices.prSteps: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_conway_threshold_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.poolVotingThresholds.motionNoConfidence: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_conway_refscript_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.minFeeRefScriptCostPerByte: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_shelley_asc_ratio_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff.numerator: parsing Integer failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_shelley_minfee_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.minFeeA: parsing Word64 failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_conway_drep_deposit_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.dRepDeposit: parsing Integer failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/shelley_epoch_length_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "env/byron_slot_duration_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/zero_byron_sd_and_epoch_len": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "env/zero_epoch_len_and_slot_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "env/zero_byron_sd_and_slot_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/shelley_initialfunds_neg_coin": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Illegal value in TxOut: MaryValue (Coin (-1)) (MultiAsset (fromList []))",
+    "CallStack (from HasCallStack):",
+    "  error, called at src/Cardano/Ledger/Alonzo/TxOut.hs:329:26 in cardano-ledger-alonzo-1.18.0.0-AGDRsPAgaJAJOuNIXzB5De:Cardano.Ledger.Alonzo.TxOut",
+    "  AlonzoTxOut, called at src/Cardano/Ledger/Alonzo/TxOut.hs:340:26 in cardano-ledger-alonzo-1.18.0.0-AGDRsPAgaJAJOuNIXzB5De:Cardano.Ledger.Alonzo.TxOut",
+    "  mkBasicTxOut, called at src/Cardano/Ledger/Shelley/Transition.hs:654:21 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  registerInitialFunds, called at src/Cardano/Ledger/Shelley/Transition.hs:265:3 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  injectInitialFundsAndStaking, called at src/Cardano/Ledger/Shelley/Transition.hs:315:9 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  shelleyRegisterInitialFundsThenStaking, called at src/Cardano/Ledger/Alonzo/Transition.hs:50:5 in cardano-ledger-alonzo-1.18.0.0-AGDRsPAgaJAJOuNIXzB5De:Cardano.Ledger.Alonzo.Transition",
+    "  injectIntoTestState, called at ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:939:9 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Cardano.Node"
+   ]
+  },
+  "env/byron_avvm_bad": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"RedeemVerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Address zz is not base64(url) format\"}))"
+   ]
+  },
+  "env/byron_nonavvm_bad": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Address\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Deserialisation failure while decoding Address.\\nCBOR failed with error: DeserialiseFailure 0 \\\"expected list len\\\"\"}))"
+   ]
+  },
+  "env/byron_heavy_bad": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"AbstractHash Blake2b_224 VerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: invalid character at offset: 0\"}))"
+   ]
+  },
+  "env/byron_sd_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_hex": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_hex_upper": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_hex_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_oct": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_oct_upper": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_bin": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 0b100111000100000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_paren": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_paren2": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_paren_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_paren_unclosed": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString (20000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_paren_neg_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/byron_sd_plus": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString +20000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_neg": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString -1\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_neg_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/byron_sd_neg_space_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/byron_sd_x": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString x\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_exp": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2e4\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_empty": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_fraction": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000.0\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_leading_zero": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_trailing_junk": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000x\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_two_numbers": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000 1\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_tab_newline": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_nbsp": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/byron_sd_nel": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\133\\&20000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_underscore": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2_0000\\nParser failed with error: Prelude.read: no parse\"}))"
+   ]
+  },
+  "env/byron_sd_big": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/ok": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/shelley_hash_mismatch": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisHashMismatch \"268fab2e18bec901765665966f0e15a3a3a6cced58a00eda1ecdf45a9c55baad\" \"f6bb6e9d9b217681180754232470aa936716d62f8e11e944520b97490b100b7c\"))",
+    "cardano-node: Shelley related: Wrong genesis file: the actual hash is \"268fab2e18bec901765665966f0e15a3a3a6cced58a00eda1ecdf45a9c55baad\", but the expected genesis hash given in the node configuration file is \"f6bb6e9d9b217681180754232470aa936716d62f8e11e944520b97490b100b7c\""
+   ]
+  },
+  "leg/byron_hash_mismatch": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisHashMismatch \"8f2eb54387638d07f14fd0863f23685ce9ec8f2c1b766b016889e7e7c1ae7d82\" \"6836b5d0ae3bb7250c318e8906ab2bf8e42e6acfd4483526be948752707ad435\"))",
+    "cardano-node: Wrong Byron genesis file: the actual hash is \"8f2eb54387638d07f14fd0863f23685ce9ec8f2c1b766b016889e7e7c1ae7d82\", but the expected Byron genesis hash given in the node configuration file is \"6836b5d0ae3bb7250c318e8906ab2bf8e42e6acfd4483526be948752707ad435\""
+   ]
+  },
+  "leg/alonzo_hash_mismatch": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisHashMismatch \"482ee5a57578e94850968288e1a5bc46519a537f7bf5edb4db97b406680e0bdf\" \"edb92321b614cfd7dcee3f49eedcde4f559ea9526194ff3cf42cd28a4bf0ad7b\"))",
+    "cardano-node: Alonzo related: Wrong genesis file: the actual hash is \"482ee5a57578e94850968288e1a5bc46519a537f7bf5edb4db97b406680e0bdf\", but the expected genesis hash given in the node configuration file is \"edb92321b614cfd7dcee3f49eedcde4f559ea9526194ff3cf42cd28a4bf0ad7b\""
+   ]
+  },
+  "leg/conway_hash_mismatch": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisHashMismatch \"13e36d4deb2da59aac513e543257a68d76b08e5ba6ea36828107fd43b73465e0\" \"e4cbda3b0a0db8ea984330d0951d280ca490540c97cc6407ecd1011b174d983d\"))",
+    "cardano-node: Conway related : Wrong genesis file: the actual hash is \"13e36d4deb2da59aac513e543257a68d76b08e5ba6ea36828107fd43b73465e0\", but the expected genesis hash given in the node configuration file is \"e4cbda3b0a0db8ea984330d0951d280ca490540c97cc6407ecd1011b174d983d\""
+   ]
+  },
+  "leg/shelley_no_hash": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_no_hash": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/shelley_missing": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisReadFileError \"<cfg>/shelley-genesis.json\" <cfg>/shelley-genesis.json: getFileSize:getFileStatus: does not exist (No such file or directory)))",
+    "cardano-node: Shelley related: There was an error reading the genesis file: \"<cfg>/shelley-genesis.json\" Error: <cfg>/shelley-genesis.json: getFileSize:getFileStatus: does not exist (No such file or directory)"
+   ]
+  },
+  "leg/byron_missing": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataIOError <cfg>/byron-genesis.json: withBinaryFile: does not exist (No such file or directory))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataIOError <cfg>/byron-genesis.json: withBinaryFile: does not exist (No such file or directory)"
+   ]
+  },
+  "leg/alonzo_missing": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisReadFileError \"<cfg>/alonzo-genesis.json\" <cfg>/alonzo-genesis.json: getFileSize:getFileStatus: does not exist (No such file or directory)))",
+    "cardano-node: Alonzo related: There was an error reading the genesis file: \"<cfg>/alonzo-genesis.json\" Error: <cfg>/alonzo-genesis.json: getFileSize:getFileStatus: does not exist (No such file or directory)"
+   ]
+  },
+  "leg/conway_missing": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisReadFileError \"<cfg>/conway-genesis.json\" <cfg>/conway-genesis.json: getFileSize:getFileStatus: does not exist (No such file or directory)))",
+    "cardano-node: Conway related : There was an error reading the genesis file: \"<cfg>/conway-genesis.json\" Error: <cfg>/conway-genesis.json: getFileSize:getFileStatus: does not exist (No such file or directory)"
+   ]
+  },
+  "leg/shelley_k0": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.securityParam: Encountered zero while trying to construct a NonZero value\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.securityParam: Encountered zero while trying to construct a NonZero value\""
+   ]
+  },
+  "leg/shelley_k_neg": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.securityParam: parsing Word64 failed, value is either floating or will cause over or underflow -1.0\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.securityParam: parsing Word64 failed, value is either floating or will cause over or underflow -1.0\""
+   ]
+  },
+  "leg/byron_k0": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Zero found while trying to construct a NonZero",
+    "CallStack (from HasCallStack):",
+    "  error, called at ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Conversions.hs:45:71 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Byron.Ledger.Conversions"
+   ]
+  },
+  "leg/shelley_no_epochLength": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $: key \\\"epochLength\\\" not found\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $: key \\\"epochLength\\\" not found\""
+   ]
+  },
+  "leg/shelley_bad_json": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Unexpected end-of-input, expecting JSON value\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Unexpected end-of-input, expecting JSON value\""
+   ]
+  },
+  "leg/shelley_asc_zero": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff: Value is outside of bounds: 0 % 1\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.activeSlotsCoeff: Value is outside of bounds: 0 % 1\""
+   ]
+  },
+  "leg/shelley_asc_gt1": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff: Value is outside of bounds: 3 % 2\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.activeSlotsCoeff: Value is outside of bounds: 3 % 2\""
+   ]
+  },
+  "leg/shelley_slot_len_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/shelley_bad_network": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.networkId: parsing Cardano.Ledger.BaseTypes.Network failed, expected one of the tags [\\\"Testnet\\\",\\\"Mainnet\\\"], but found tag \\\"Foo\\\"\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.networkId: parsing Cardano.Ledger.BaseTypes.Network failed, expected one of the tags [\\\"Testnet\\\",\\\"Mainnet\\\"], but found tag \\\"Foo\\\"\""
+   ]
+  },
+  "leg/shelley_network_number": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.networkId: parsing Cardano.Ledger.BaseTypes.Network failed, expected String, but encountered Number\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.networkId: parsing Cardano.Ledger.BaseTypes.Network failed, expected String, but encountered Number\""
+   ]
+  },
+  "leg/shelley_magic_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.networkMagic: parsing Word32 failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.networkMagic: parsing Word32 failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/shelley_pparams_missing": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams: key \\\"minFeeA\\\" not found\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.protocolParams: key \\\"minFeeA\\\" not found\""
+   ]
+  },
+  "leg/shelley_pparams_bad_rho": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1\""
+   ]
+  },
+  "leg/shelley_extra_entropy_bad": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams: expected Nonce, but encountered Object\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.protocolParams: expected Nonce, but encountered Object\""
+   ]
+  },
+  "leg/shelley_gendelegs_badkey": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.genDelegs.zz: Hashes are expected in hex encoding\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.genDelegs.zz: Hashes are expected in hex encoding\""
+   ]
+  },
+  "leg/shelley_gendelegs_shortkey": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.genDelegs.abcd: Hash is the wrong length\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.genDelegs.abcd: Hash is the wrong length\""
+   ]
+  },
+  "leg/shelley_gendelegs_bad_vrf": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.genDelegs['00000000000000000000000000000000000000000000000000000000'].vrf: Hash is the wrong length\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.genDelegs['00000000000000000000000000000000000000000000000000000000'].vrf: Hash is the wrong length\""
+   ]
+  },
+  "leg/shelley_initialfunds_badhex": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.initialFunds: Addresses are expected in hex encoding for now: \\\"invalid character at offset: 0\\\"\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.initialFunds: Addresses are expected in hex encoding for now: \\\"invalid character at offset: 0\\\"\""
+   ]
+  },
+  "leg/shelley_initialfunds_badaddr": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.initialFunds: Decoding Hash: Not enough bytes supplied: 0. Expected: 28\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.initialFunds: Decoding Hash: Not enough bytes supplied: 0. Expected: 28\""
+   ]
+  },
+  "leg/shelley_slot_length_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.slotLength: parsing Fixed failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.slotLength: parsing Fixed failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/shelley_extra_both": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.extraConfig.initialFunds: InjectionData: cannot specify both \\\"file\\\" and \\\"data\\\" fields\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.extraConfig.initialFunds: InjectionData: cannot specify both \\\"file\\\" and \\\"data\\\" fields\""
+   ]
+  },
+  "leg/shelley_staking_badkey": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.staking.stake: Hashes are expected in hex encoding\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.staking.stake: Hashes are expected in hex encoding\""
+   ]
+  },
+  "leg/shelley_system_start_number": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: parsing UTCTime failed, expected String, but encountered Number\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: parsing UTCTime failed, expected String, but encountered Number\""
+   ]
+  },
+  "leg/date_not_a_date": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected ''n', expecting -, +, or a digit\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Unexpected ''n', expecting -, +, or a digit\""
+   ]
+  },
+  "leg/date_no_zone": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected end-of-input, expecting timezone\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Unexpected end-of-input, expecting timezone\""
+   ]
+  },
+  "leg/date_space": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/date_bad_day": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: invalid day:(2022,2,30)\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: invalid day:(2022,2,30)\""
+   ]
+  },
+  "leg/date_month1": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected '-', expecting a digit\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Unexpected '-', expecting a digit\""
+   ]
+  },
+  "leg/date_sep_x": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected 'X', expecting a day separator, T or space\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Unexpected 'X', expecting a day separator, T or space\""
+   ]
+  },
+  "leg/date_hour1": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected ':', expecting a digit\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Unexpected ':', expecting a digit\""
+   ]
+  },
+  "leg/date_no_seconds": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/date_tz_compact": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/date_tz_hours": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/date_tz_negative": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/date_tz_bad": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected ':', expecting a digit\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Unexpected ':', expecting a digit\""
+   ]
+  },
+  "leg/date_fraction": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/date_fraction_empty": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Expecting at least one decimal after a dot\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Expecting at least one decimal after a dot\""
+   ]
+  },
+  "leg/date_hour25": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Invalid time of day:(25,0,0.000000000000)\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Invalid time of day:(25,0,0.000000000000)\""
+   ]
+  },
+  "leg/date_minute60": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Invalid time of day:(0,60,0.000000000000)\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Invalid time of day:(0,60,0.000000000000)\""
+   ]
+  },
+  "leg/date_second60": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/date_second61": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Invalid time of day:(0,0,61.000000000000)\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Invalid time of day:(0,0,61.000000000000)\""
+   ]
+  },
+  "leg/date_trailing": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected 'j', expecting end-of-input\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Unexpected 'j', expecting end-of-input\""
+   ]
+  },
+  "leg/date_month13": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: invalid day:(2022,13,1)\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: invalid day:(2022,13,1)\""
+   ]
+  },
+  "leg/date_empty": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected end-of-input, expecting -, +, or a digit\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Unexpected end-of-input, expecting -, +, or a digit\""
+   ]
+  },
+  "leg/date_plus_year": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/date_year5": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/date_year3": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: expected year with at least 4 digits\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: expected year with at least 4 digits\""
+   ]
+  },
+  "leg/date_lowercase": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.systemStart: could not parse date: Unexpected 't', expecting a day separator, T or space\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.systemStart: could not parse date: Unexpected 't', expecting a day separator, T or space\""
+   ]
+  },
+  "leg/byron_bad_json": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataParseError \"(line 16, column 14):\\nunexpected end of input\\nexpecting \\\"\\\\\\\\\\\" or \\\"\\\\\\\"\\\"\")))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataParseError \"(line 16, column 14):\\nunexpected end of input\\nexpecting \\\"\\\\\\\\\\\" or \\\"\\\\\\\"\\\"\""
+   ]
+  },
+  "leg/byron_no_protocolConsts": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"field protocolConsts\", seActual = Nothing}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"field protocolConsts\", seActual = Nothing})"
+   ]
+  },
+  "leg/byron_start_time_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"int\", seActual = Just \"string\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"int\", seActual = Just \"string\"})"
+   ]
+  },
+  "leg/byron_k_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"int\", seActual = Just \"string\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"int\", seActual = Just \"string\"})"
+   ]
+  },
+  "leg/byron_slot_duration_number": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"num\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"num\"})"
+   ]
+  },
+  "leg/byron_no_boot": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"field \\\"bootStakeholders\\\"\", seActual = Nothing}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"field \\\"bootStakeholders\\\"\", seActual = Nothing})"
+   ]
+  },
+  "leg/byron_no_k": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"field \\\"k\\\"\", seActual = Nothing}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"field \\\"k\\\"\", seActual = Nothing})"
+   ]
+  },
+  "leg/byron_no_slot_duration": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"field \\\"slotDuration\\\"\", seActual = Nothing}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"field \\\"slotDuration\\\"\", seActual = Nothing})"
+   ]
+  },
+  "leg/alonzo_no_costmodels": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: key \\\"costModels\\\" not found\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $: key \\\"costModels\\\" not found\""
+   ]
+  },
+  "leg/alonzo_v1_list_short": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Number of parameters supplied 165 does not match the expected number of 166\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $: Number of parameters supplied 165 does not match the expected number of 166\""
+   ]
+  },
+  "leg/alonzo_v1_list_ok": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/alonzo_v1_map_missing_param": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Cost model language: PlutusV1\\n  Parameter name missing from cost model: \\\"addInteger-memory-arguments-slope\\\"\\n\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $: Cost model language: PlutusV1\\n  Parameter name missing from cost model: \\\"addInteger-memory-arguments-slope\\\"\\n\""
+   ]
+  },
+  "leg/alonzo_v1_map_extra_param": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Number of parameters supplied 167 does not match the expected number of 166\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $: Number of parameters supplied 167 does not match the expected number of 166\""
+   ]
+  },
+  "leg/alonzo_no_v1": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Expected \\\"PlutusV1\\\" cost model to be supplied\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $: Expected \\\"PlutusV1\\\" cost model to be supplied\""
+   ]
+  },
+  "leg/alonzo_bad_costmodel_type": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $: Expected either an Array or an Object, but got: String \\\"x\\\"\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $: Expected either an Array or an Object, but got: String \\\"x\\\"\""
+   ]
+  },
+  "leg/alonzo_bad_prices": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.executionPrices.prSteps: Value is negative: -1.0\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $.executionPrices.prSteps: Value is negative: -1.0\""
+   ]
+  },
+  "leg/conway_no_committee": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $: key \\\"committee\\\" not found\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $: key \\\"committee\\\" not found\""
+   ]
+  },
+  "leg/conway_no_min_size": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $: key \\\"committeeMinSize\\\" not found\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $: key \\\"committeeMinSize\\\" not found\""
+   ]
+  },
+  "leg/conway_v3_short": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $: Number of parameters supplied 250 does not match the expected number of 251\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $: Number of parameters supplied 250 does not match the expected number of 251\""
+   ]
+  },
+  "leg/conway_v3_bad_elem": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $[3]: parsing Int64 failed, expected Number, but encountered String\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $[3]: parsing Int64 failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/conway_bad_threshold": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.poolVotingThresholds.motionNoConfidence: Value is outside of bounds: 2 % 1\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.poolVotingThresholds.motionNoConfidence: Value is outside of bounds: 2 % 1\""
+   ]
+  },
+  "leg/conway_bad_credential": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.committee.members['foo-ab']: Invalid credential: \\\"foo-ab\\\"\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.committee.members['foo-ab']: Invalid credential: \\\"foo-ab\\\"\""
+   ]
+  },
+  "leg/conway_bad_cred_hash": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.committee.members['keyHash-ab']: Invalid hash: \\\"ab\\\"\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.committee.members['keyHash-ab']: Invalid hash: \\\"ab\\\"\""
+   ]
+  },
+  "leg/conway_bad_url_type": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.constitution.anchor.url: parsing Text failed, expected String, but encountered Number\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.constitution.anchor.url: parsing Text failed, expected String, but encountered Number\""
+   ]
+  },
+  "leg/dup_shelley_k0_first": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.securityParam: Encountered zero while trying to construct a NonZero value\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.securityParam: Encountered zero while trying to construct a NonZero value\""
+   ]
+  },
+  "leg/dup_shelley_k0_last": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/dup_shelley_rho_first": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1\""
+   ]
+  },
+  "leg/dup_shelley_rho_last": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/dup_alonzo_first": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.maxValueSize: parsing Word32 failed, value is either floating or will cause over or underflow -1.0\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $.maxValueSize: parsing Word32 failed, value is either floating or will cause over or underflow -1.0\""
+   ]
+  },
+  "leg/dup_conway_first": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.govActionLifetime: parsing Word32 failed, expected Number, but encountered String\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.govActionLifetime: parsing Word32 failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/dup_byron_k0_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Zero found while trying to construct a NonZero",
+    "CallStack (from HasCallStack):",
+    "  error, called at ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Conversions.hs:45:71 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Byron.Ledger.Conversions"
+   ]
+  },
+  "leg/sci_shelley_asc_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.activeSlotsCoeff: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_shelley_rho_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.protocolParams.rho: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_alonzo_price_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.executionPrices.prSteps: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $.executionPrices.prSteps: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_conway_threshold_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.poolVotingThresholds.motionNoConfidence: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.poolVotingThresholds.motionNoConfidence: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_conway_refscript_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.minFeeRefScriptCostPerByte: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.minFeeRefScriptCostPerByte: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_shelley_asc_ratio_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff.numerator: parsing Integer failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.activeSlotsCoeff.numerator: parsing Integer failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_shelley_minfee_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.minFeeA: parsing Word64 failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.protocolParams.minFeeA: parsing Word64 failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_conway_drep_deposit_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.dRepDeposit: parsing Integer failed, expected Number, but encountered String\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.dRepDeposit: parsing Integer failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/shelley_epoch_length_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "leg/byron_slot_duration_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/zero_byron_sd_and_epoch_len": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "leg/zero_epoch_len_and_slot_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "leg/zero_byron_sd_and_slot_ns": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/shelley_initialfunds_neg_coin": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Illegal Value in TxOut: MaryValue (Coin (-1)) (MultiAsset (fromList []))",
+    "CallStack (from HasCallStack):",
+    "  error, called at src/Cardano/Ledger/Babbage/TxOut.hs:463:25 in cardano-ledger-babbage-1.15.0.1-JGMMB3xJZX3KqfOqAvCeYO:Cardano.Ledger.Babbage.TxOut",
+    "  mkTxOut, called at src/Cardano/Ledger/Babbage/TxOut.hs:430:44 in cardano-ledger-babbage-1.15.0.1-JGMMB3xJZX3KqfOqAvCeYO:Cardano.Ledger.Babbage.TxOut",
+    "  BabbageTxOut, called at src/Cardano/Ledger/Babbage/TxOut.hs:221:26 in cardano-ledger-babbage-1.15.0.1-JGMMB3xJZX3KqfOqAvCeYO:Cardano.Ledger.Babbage.TxOut",
+    "  mkBasicTxOut, called at src/Cardano/Ledger/Shelley/Transition.hs:654:21 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  registerInitialFunds, called at src/Cardano/Ledger/Shelley/Transition.hs:265:3 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  injectInitialFundsAndStaking, called at src/Cardano/Ledger/Shelley/Transition.hs:315:9 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  shelleyRegisterInitialFundsThenStaking, called at src/Cardano/Ledger/Babbage/Transition.hs:27:5 in cardano-ledger-babbage-1.15.0.1-JGMMB3xJZX3KqfOqAvCeYO:Cardano.Ledger.Babbage.Transition",
+    "  injectIntoTestState, called at ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:939:9 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Cardano.Node"
+   ]
+  },
+  "leg/byron_avvm_bad": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"RedeemVerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Address zz is not base64(url) format\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"RedeemVerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Address zz is not base64(url) format\"})"
+   ]
+  },
+  "leg/byron_nonavvm_bad": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Address\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Deserialisation failure while decoding Address.\\nCBOR failed with error: DeserialiseFailure 0 \\\"expected list len\\\"\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Address\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Deserialisation failure while decoding Address.\\nCBOR failed with error: DeserialiseFailure 0 \\\"expected list len\\\"\"})"
+   ]
+  },
+  "leg/byron_heavy_bad": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"AbstractHash Blake2b_224 VerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: invalid character at offset: 0\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"AbstractHash Blake2b_224 VerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: invalid character at offset: 0\"})"
+   ]
+  },
+  "leg/byron_sd_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_hex": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_hex_upper": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_hex_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_oct": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_oct_upper": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_bin": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 0b100111000100000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 0b100111000100000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_paren": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_paren2": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_paren_spaces": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_paren_unclosed": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString (20000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString (20000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_paren_neg_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/byron_sd_plus": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString +20000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString +20000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_neg": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString -1\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString -1\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_neg_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/byron_sd_neg_space_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/byron_sd_x": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString x\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString x\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_exp": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2e4\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2e4\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_empty": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_fraction": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000.0\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000.0\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_leading_zero": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_trailing_junk": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000x\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000x\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_two_numbers": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000 1\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 20000 1\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_tab_newline": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_nbsp": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/byron_sd_nel": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\133\\&20000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString \\133\\&20000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_underscore": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2_0000\\nParser failed with error: Prelude.read: no parse\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Natural\", seActual = Just \"Failed to parse value from JSString 2_0000\\nParser failed with error: Prelude.read: no parse\"})"
+   ]
+  },
+  "leg/byron_sd_big": {
+   "exit": "running",
+   "lines": []
+  }
+ }
+}

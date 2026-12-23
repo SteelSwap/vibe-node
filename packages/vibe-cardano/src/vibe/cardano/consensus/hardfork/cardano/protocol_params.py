@@ -27,8 +27,12 @@ Haskell:
   triggers from ``TestXHardForkAtEpoch`` else the default version
   :202-260) and ``CardanoProtocolInstantiationError`` (:276-299).
 
-Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.7
-(m7.3.7-protocol-config-genesis).
+Contract module (rework plan §2.2, S3b row), implemented by plan module 3.7
+(m7.3.7-protocol-config-genesis). The genesis files are read and hash-checked
+by ``vibe.cardano.node.protocol.cardano.read_genesis_files`` (the reading half
+of ``mkSomeConsensusProtocolCardano``) and decoded by the typed genesis
+decoders; the errors render as Haskell's ``Show`` and ``prettyError``
+(verified against cardano-node 11.2.4, tests/conformance/vectors/node/genesis/).
 """
 
 from __future__ import annotations
@@ -45,9 +49,14 @@ __haskell_api__ = "Ouroboros.Consensus.Cardano.Node"
 
 # --- Consumed contract types -------------------------------------------------
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
-type ByronGenesisConfig = Any  # Byron Genesis.Config (genesis loading, m7.3.7)
-type TransitionConfig = Any  # Cardano.Ledger TransitionConfig LatestKnownEra (m7.4.x)
-type CheckpointsMap = Any  # block number -> header hash (m7.3.7)
+# ``ByronGenesisConfig`` is ``vibe.cardano.node.protocol.byron.ByronGenesisData``
+# (the fields of Byron's ``Genesis.Config`` the node uses); ``TransitionConfig``
+# is ``vibe.cardano.ledger.eras.conway.transition.ConwayTransitionConfig``
+# (vibe's latest era is Conway); ``CheckpointsMap`` is block number -> header
+# hash (``vibe.cardano.node.protocol.checkpoints``).
+type ByronGenesisConfig = Any
+type TransitionConfig = Any
+type CheckpointsMap = dict[int, bytes]
 type ShelleyLeaderCredentials = Any  # credential loading (m7.2.9)
 
 __all__ = [
@@ -65,7 +74,10 @@ __all__ = [
     "TriggerHardForkAtEpoch",
     "TriggerHardForkAtVersion",
     "TriggerHardForkNotDuringThisExecution",
+    "ByronSecurityParamZero",
+    "ERA_PROT_VER_LOW",
     "cardano_protocol_version",
+    "max_major_prot_ver",
     "read_cardano_protocol_params",
     "to_trigger_hard_fork",
 ]
@@ -185,7 +197,22 @@ def to_trigger_hard_fork(
 
     Haskell: ``toTriggerHardFork`` (Node.hs:366-376).
     """
-    raise NotImplementedError("to_trigger_hard_fork lands in m7.3.7-protocol-config-genesis")
+    if isinstance(trigger, CardanoTriggerHardForkAtEpoch):
+        return TriggerHardForkAtEpoch(trigger.epoch)
+    return TriggerHardForkAtVersion(era_prot_ver_low)
+
+
+ERA_PROT_VER_LOW: dict[str, int] = {
+    "shelley": 2,
+    "allegra": 3,
+    "mary": 4,
+    "alonzo": 5,
+    "babbage": 7,
+    "conway": 9,
+    "dijkstra": 12,
+}
+"""``eraProtVerLow`` of each era's ``Era`` instance (cardano-ledger
+``Cardano.Ledger.<Era>.Era``): the major version the default trigger waits for."""
 
 
 # ---------------------------------------------------------------------------
@@ -244,28 +271,128 @@ class CardanoProtocolParams:
     cardano_protocol_version: ProtVer
 
 
+#: ``prettyError`` prefixes (Protocol/Cardano.hs:301-317): the Shelley-based genesis
+#: errors are prefixed, with Haskell's spacing ("Conway related : ").
+_PRETTY_PREFIX = {
+    "CardanoProtocolInstantiationShelleyGenesisReadError": "Shelley related: ",
+    "CardanoProtocolInstantiationAlonzoGenesisReadError": "Alonzo related: ",
+    "CardanoProtocolInstantiationConwayGenesisReadError": "Conway related : ",
+    "CardanoProtocolInstantiationDijkstraGenesisReadError": "Dijkstra related : ",
+}
+
+
 class CardanoProtocolInstantiationError(Exception):
     """Building the protocol parameters failed (genesis read, hash mismatch, credentials …).
 
     ``kind`` is the Haskell constructor name, e.g.
-    ``"CardanoProtocolInstantiationShelleyGenesisReadError"``.
+    ``"CardanoProtocolInstantiationShelleyGenesisReadError"``; ``detail`` the
+    wrapped error. ``str()`` is ``prettyError`` and :meth:`haskell_show` the
+    derived ``Show``, the two lines cardano-node prints for it.
 
-    Haskell: ``CardanoProtocolInstantiationError`` (Protocol/Cardano.hs:276-299).
+    Haskell: ``CardanoProtocolInstantiationError`` (Protocol/Cardano.hs:276-317).
     """
 
     def __init__(self, kind: str, detail: object) -> None:
-        super().__init__(f"{kind}: {detail!r}")
+        super().__init__(kind, detail)
         self.kind = kind
         self.detail = detail
 
+    def haskell_show(self) -> str:
+        show = getattr(self.detail, "haskell_show", None)
+        inner = show() if show is not None else str(self.detail)
+        return f"CardanoProtocolInstantiationError ({self.kind} ({inner}))"
 
-def read_cardano_protocol_params(npc: NodeProtocolConfiguration) -> CardanoProtocolParams:
+    def __str__(self) -> str:
+        return _PRETTY_PREFIX.get(self.kind, "") + str(self.detail)
+
+
+class ByronSecurityParamZero(Exception):
+    """The Byron genesis's ``k`` is 0.
+
+    Haskell does not reject it while reading: ``fromByronBlockCount`` calls
+    ``error`` when the consensus config is first forced
+    (ouroboros-consensus-cardano src/byron/Ouroboros/Consensus/Byron/Ledger/
+    Conversions.hs:45, ``nonZeroOr k (error …)``), so the node dies after the
+    other genesis files have been read. vibe raises this at the end of
+    :func:`read_cardano_protocol_params`, the same point in the reading order.
+    """
+
+    def __str__(self) -> str:
+        return "Zero found while trying to construct a NonZero"
+
+
+def max_major_prot_ver(params: CardanoProtocolParams) -> int:
+    """``MaxMajorProtVer (pvMajor cardanoProtocolVersion)`` (Node.hs:588).
+
+    Headers whose major protocol version exceeds it are ``ObsoleteNode``.
+    """
+    return params.cardano_protocol_version.major
+
+
+def read_cardano_protocol_params(
+    npc: NodeProtocolConfiguration, files: Any = None
+) -> CardanoProtocolParams:
     """Read the genesis files (checking their hashes) and build :class:`CardanoProtocolParams`.
 
-    Raises :class:`CardanoProtocolInstantiationError`.
+    ``files`` is the command line's ``ProtocolFilepaths`` (leader credentials).
+    Raises :class:`CardanoProtocolInstantiationError` for a read, hash or
+    decode error, then :class:`ByronSecurityParamZero` for a Byron ``k`` of 0.
 
     Haskell: ``mkSomeConsensusProtocolCardano`` (Protocol/Cardano.hs:63-270).
     """
-    raise NotImplementedError(
-        "read_cardano_protocol_params lands in m7.3.7-protocol-config-genesis"
+    from vibe.cardano.node.protocol.cardano import read_genesis_files
+
+    read = read_genesis_files(npc, files)
+    return protocol_params_from_files(npc, read)
+
+
+def protocol_params_from_files(npc: NodeProtocolConfiguration, read: Any) -> CardanoProtocolParams:
+    """The ``CardanoProtocolParams`` record of Protocol/Cardano.hs:160-264 from the read files."""
+    from vibe.cardano.ledger.eras.conway.transition import mk_transition_config
+    from vibe.cardano.node.protocol.shelley import genesis_hash_to_praos_nonce
+
+    hf = npc.hard_fork
+    byron_cfg = npc.byron
+
+    def trigger(epoch: int | None) -> CardanoHardForkTrigger:
+        if epoch is None:
+            return CardanoTriggerHardForkAtDefaultVersion()
+        return CardanoTriggerHardForkAtEpoch(epoch)
+
+    params = CardanoProtocolParams(
+        byron_protocol_params=ProtocolParamsByron(
+            byron_genesis=read.byron,
+            byron_pbft_signature_threshold=byron_cfg.pbft_signature_thresh,
+            byron_protocol_version=(
+                byron_cfg.supported_protocol_version_major,
+                byron_cfg.supported_protocol_version_minor,
+                byron_cfg.supported_protocol_version_alt,
+            ),
+            # ``softwareVersion`` (ouroboros-consensus-cardano Byron/Node.hs:205).
+            byron_software_version=("cardano-sl", 1),
+            byron_leader_credentials=read.byron_credentials,
+        ),
+        shelley_based_protocol_params=ProtocolParamsShelleyBased(
+            shelley_based_initial_nonce=genesis_hash_to_praos_nonce(read.shelley_hash),
+            shelley_based_leader_credentials=read.shelley_leader_credentials,
+        ),
+        cardano_hard_fork_triggers=CardanoHardForkTriggers(
+            shelley=trigger(hf.test_shelley_hard_fork_at_epoch),
+            allegra=trigger(hf.test_allegra_hard_fork_at_epoch),
+            mary=trigger(hf.test_mary_hard_fork_at_epoch),
+            alonzo=trigger(hf.test_alonzo_hard_fork_at_epoch),
+            babbage=trigger(hf.test_babbage_hard_fork_at_epoch),
+            conway=trigger(hf.test_conway_hard_fork_at_epoch),
+            dijkstra=trigger(hf.test_dijkstra_hard_fork_at_epoch),
+        ),
+        # ``mkLatestTransitionConfig shelley alonzo conway dijkstra``: vibe's
+        # latest era is Conway, so the chain stops at Conway's link.
+        cardano_ledger_transition_config=mk_transition_config(
+            read.shelley, read.alonzo, read.conway
+        ),
+        cardano_checkpoints=read.checkpoints,
+        cardano_protocol_version=cardano_protocol_version(hf.experimental_hard_forks_enabled),
     )
+    if read.byron.k == 0:
+        raise ByronSecurityParamZero()
+    return params

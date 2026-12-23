@@ -380,8 +380,8 @@ def test_cost_models_json_named_parameter_form():
     """``parseCostModelAsMap`` (CostModels.hs:248-252, 271-281) on Haskell's Alonzo genesis golden.
 
     PlutusV1 is an object keyed by parameter name (166 ``costModelInitParamNames``),
-    PlutusV2 an array of 175; Haskell parses both. The named form needs m7.5.8's
-    parameter-name tables (registered divergence, ledger-tx.toml).
+    PlutusV2 an array of 175; Haskell parses both (the names are
+    ``costModelParamNames``, cost_models.py).
     """
     genesis = _aeson.loads(
         _require(

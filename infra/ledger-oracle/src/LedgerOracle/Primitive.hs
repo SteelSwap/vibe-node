@@ -24,6 +24,7 @@
 --   'decodeTerm'); 'decodeNestedCbor' is @Decoding.hs:213-226@;
 --   'decodeFixedSized' is cardano-binary 1.9.1.0
 --   @Cardano.Binary.FixedSizeCodec@ through ledger-binary @Decoder.hs:365-366@.
+-- * The Coders decoders of module m7.1.3 (@coders_*@, 'LedgerOracle.Coders').
 --
 -- The JSON form of a decoded value is the corpus's @_json_value@: bytes as
 -- @{"bytes": hex}@, sets as @{"set": [...]}@ (ascending), maps as
@@ -80,6 +81,7 @@ import Cardano.Ledger.Binary (
   mkVersion64,
  )
 import qualified Codec.CBOR.Term as C
+import LedgerOracle.Coders (CoderDecoder (..), codersDecoders)
 import Data.Aeson ((.=))
 import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
@@ -160,6 +162,7 @@ primitives =
   , ("nested_int", Prim (decodeNestedCbor @Int) int)
   , ("term", Prim decodeTerm termJson)
   ]
+    <> map (\(n, c) -> (n, case c of CoderDecoder d j -> Prim d j)) codersDecoders
  where
   int :: Integral i => i -> A.Value
   int = A.toJSON . toInteger
