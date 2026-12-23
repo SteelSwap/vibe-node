@@ -1,9 +1,9 @@
 module = "m7.3.4"
 vnode = "VNODE-507"
 pr = 224
-state = "merged"
+state = "verified"
 closes = ["CPH-6"]
-summary = "Port of Ouroboros.Consensus.HardFork.History: EraParams and SafeZone, Bound/EraEnd/EraSummary/Summary with summarize, mkUpperBound and invariantSummary, the Qry queries with runQueryEraIndexed and PastHorizonException, summaryToEpochInfo, and the Serialise codecs; exact Fraction time. Library only: module 3.17 wires it and deletes slot_arithmetic.py; the invented hfc.py era history is deleted. Not yet checked on the live devnet: a Haskell node's query era-history against the summary vibe builds from the devnet genesis, and query tip's epoch fields against vibe's slotToEpoch (tests/integration/devnet/test_hfc_history_live.py, which runs in the next devnet slot)."
+summary = "Port of Ouroboros.Consensus.HardFork.History: EraParams and SafeZone, Bound/EraEnd/EraSummary/Summary with summarize, mkUpperBound and invariantSummary, the Qry queries with runQueryEraIndexed and PastHorizonException, summaryToEpochInfo, and the Serialise codecs; exact Fraction time. Library only: module 3.17 wires it and deletes slot_arithmetic.py; the invented hfc.py era history is deleted. Verified on the live devnet: a Haskell node's query era-history decodes and re-encodes byte for byte and equals the summary vibe builds from the devnet genesis, and query tip's epoch fields equal vibe's slotToEpoch and epochToSlot (tests/integration/devnet/test_hfc_history_live.py)."
 
 [[evidence]]
 label = "N2C Result_HardFork and LedgerConfig goldens: byte-identical decode and re-encode; summarize of the example shape gives the golden summary"
@@ -16,3 +16,7 @@ url = "https://github.com/SteelSwap/vibe-node/pull/224"
 [[evidence]]
 label = "600 mutated summaries (invariantSummary verdicts and message text) and 77 CBOR inputs (decoder verdict, re-encoding, trailing bytes, deserialiseOrFail) match Haskell"
 url = "https://github.com/SteelSwap/vibe-node/pull/224"
+
+[[evidence]]
+label = "Devnet R1, run 20261223t184408-5c6d (2026-12-23, conway, f 0.5, tip block 1027, 28 query samples): test_hfc_history_live.py passed; era history byte-identical (decode, re-encode, summarize from genesis) and slotToEpoch/epochToSlot equal query tip"
+url = "https://github.com/SteelSwap/vibe-node/pull/239"
