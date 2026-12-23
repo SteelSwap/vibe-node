@@ -1,7 +1,8 @@
 module = "m7.3.4"
 vnode = "VNODE-507"
 pr = 224
-state = "verified"
+state = "merged"
+closes = ["CPH-6"]
 summary = "Port of Ouroboros.Consensus.HardFork.History: EraParams and SafeZone, Bound/EraEnd/EraSummary/Summary with summarize, mkUpperBound and invariantSummary, the Qry queries with runQueryEraIndexed and PastHorizonException, summaryToEpochInfo, and the Serialise codecs; exact Fraction time. Library only: module 3.17 wires it and deletes slot_arithmetic.py; the invented hfc.py era history is deleted."
 
 [[evidence]]

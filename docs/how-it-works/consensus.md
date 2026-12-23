@@ -31,7 +31,7 @@ How long before the end the candidate freezes depends on the era. In Babbage it 
 
 Because slot length and epoch size can change at every hard fork, "which epoch is slot 50,000,000?" has no single formula. The node keeps an **era history**: for each era, where it started (a time, a slot and an epoch), where it ends, and its slot length and epoch size. Converting a slot to an epoch or a clock time means finding the era that contains the slot and counting from that era's start.
 
-The last era's end is the interesting part. Nobody knows when the next hard fork will happen until it is voted in, so the node only trusts the current rules for a **safe zone** past its ledger tip (on mainnet, 3k/f = 129,600 slots, a day and a half). Beyond that point, the **horizon**, a conversion has no answer: the node raises a "past horizon" error and waits, rather than guess. A header from far beyond the horizon cannot be checked yet, so it is not judged at all.
+The last era's end is the interesting part. Nobody knows when the next hard fork will happen until it is voted in, so the node only trusts the current rules for a **safe zone** past its ledger tip (on mainnet, 3k/f = 129,600 slots, a day and a half). Beyond that point, the **horizon**, a conversion has no answer: the node raises a "past horizon" error and waits, rather than guess. A header from beyond the horizon cannot be checked yet, so it is not judged until the node's ledger catches up.
 
 ```mermaid
 flowchart LR
