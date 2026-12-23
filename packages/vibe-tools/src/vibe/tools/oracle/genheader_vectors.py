@@ -13,7 +13,9 @@ in the pinned ledger-oracle image:
    ``b`` with ``S = base_seed + b``. Each batch is one ``genContext`` and
    ``B`` ``genMutatedHeader`` draws; Haskell's ``genMutation`` picks each
    mutation with its weights. Batches run until every mutation has ``N``
-   samples Haskell's ``validate`` calls ``Valid``;
+   samples Haskell's ``validate`` calls ``Valid``. Each batch's parsed
+   samples must re-encode to exactly the bytes ``gen-header-seeded``
+   printed, so what is validated and frozen is Haskell's draw;
 2. Haskell's unchanged ``gen-header validate`` on every batch: ``Valid m``
    means the header is accepted (``NoMutation``) or rejected with the
    constructor ``expectedError m`` requires
@@ -212,7 +214,19 @@ def collect(
         if seed is None:
             short = {m: len(v) for m, v in out.kept.items() if len(v) < per_mutation}
             raise GenHeaderError(f"seeds ran out after {out.batches} batches, short: {short}")
-        samples = client.generate_seeded(seed, batch)
+        raw = client.generate_seeded_raw(seed, batch)
+        samples = genheader.parse_samples(raw)
+        if len(samples) != batch:
+            raise GenHeaderError(
+                f"seed {seed}: gen-header-seeded printed {len(samples)} of {batch}"
+            )
+        # What validate reads and the files hold is our re-encoding; it must
+        # be the bytes Haskell printed, or a lossy parse would pass --check by
+        # agreeing with itself.
+        if genheader.encode_samples(samples) != raw:
+            raise GenHeaderError(
+                f"seed {seed}: the re-encoded samples are not gen-header-seeded's bytes"
+            )
         out.seeds.append(seed)
         results = client.validate(samples)
         bases = {genheader.dumps(_base_context(s)) for s in samples}

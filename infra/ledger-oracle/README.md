@@ -979,7 +979,10 @@ fixture of each, and a live test on both).
 
 1. It runs batch `b` as `gen-header-seeded --seed (base_seed + b) --count
    100` (`base_seed` 0), then Haskell's `validate` on it, until every
-   mutation has 1,000 samples that Haskell calls `Valid`.
+   mutation has 1,000 samples that Haskell calls `Valid`. Every batch's
+   parsed samples must re-encode to exactly the bytes `gen-header-seeded`
+   printed, so what `validate` reads and the files hold is Haskell's draw,
+   not a lossy copy that `--check` would only compare with itself.
 2. It keeps the first 1,000 of each, in generation order, with the expected
    `PraosValidationErr` constructor.
 3. It keeps every `Invalid` sample too, with Haskell's message.
