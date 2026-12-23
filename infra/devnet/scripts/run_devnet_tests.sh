@@ -4,9 +4,16 @@
 #   infra/devnet/devnet-run --purpose "devnet tests" --duration 40m \
 #       -- infra/devnet/scripts/run_devnet_tests.sh
 #
-# The chain-sync gate test reads 1,000 headers, so the environment is generated
-# with --active-slots-coeff 0.2 (cardano-testnet's default is 0.05) to reach
-# that height in minutes; every other parameter is the profile's.
+# The chain-sync gate test reads 1,000 headers, so by default the environment
+# is generated with --active-slots-coeff 0.2 (cardano-testnet's default is 0.05)
+# to reach that height in minutes; every other parameter is the profile's.
+# DEVNET_INIT_ARGS replaces that default (e.g. '--active-slots-coeff 0.5' for a
+# bring-up of about 5 minutes); MIN_BLOCKS sets the height to wait for.
+#
+# While it waits, every 10 s it records haskell-node-1's own answers to
+# `query tip`, `query protocol-state` (CBOR) and `query era-history` into the
+# dump volume (scripts/sample_haskell_queries.sh), which the tests read at
+# /dump next to the generated environment at /env.
 # Extra arguments go to pytest.
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run}"
@@ -19,16 +26,26 @@ C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
 "${C[@]}" --profile tests build devnet-tests
 "${C[@]}" up -d haskell-node-1 haskell-node-2
 
+# One sample of Haskell's answers (never fatal: the tests judge coverage).
+samples=0
+sample() {
+    samples=$((samples + 1))
+    "${C[@]}" exec -T -e N="$(printf '%04d' "$samples")" -e MAGIC="${DEVNET_MAGIC:-42}" \
+        haskell-node-1 sh -s <infra/devnet/scripts/sample_haskell_queries.sh >/dev/null 2>&1 || true
+}
+
 echo "waiting for block >= $MIN_BLOCKS on haskell-node-1 (timeout ${TIMEOUT}s)"
 deadline=$((SECONDS + TIMEOUT))
 while :; do
     block="$("${C[@]}" exec -T haskell-node-1 cardano-cli query tip --testnet-magic "${DEVNET_MAGIC:-42}" \
         --socket-path /data/node.socket 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("block", 0))' 2>/dev/null || echo 0)"
+    [ "$block" -gt 0 ] && sample
     [ "$block" -ge "$MIN_BLOCKS" ] && break
     [ $SECONDS -lt $deadline ] || { echo "timed out at block $block"; exit 1; }
     sleep 10
 done
-echo "tip block $block"
+sample
+echo "tip block $block; $samples query samples in the dump volume"
 
 "${C[@]}" --profile tests run --rm devnet-tests tests/integration/devnet -p no:cacheprovider -ra --require-oracles "$@" \
     | tee "$DEVNET_LOG_DIR/$PROJECT.pytest.txt"
