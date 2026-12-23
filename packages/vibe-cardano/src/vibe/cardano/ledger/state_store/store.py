@@ -507,14 +507,17 @@ class StateStore:
         # Follow-up 5: one token per running loop (a set, so that registering and
         # unregistering are idempotent and can be redone after an asynchronous exception);
         # ``_maint_progress_at``: when a driver last made progress (a checkpoint pass not
-        # refused as busy) or the backlog was handed over, ``time.monotonic()``; a
-        # ``stop_maintenance`` call bumps ``_maint_stop_gen``, which a running loop compares
+        # refused as busy) or the backlog was handed over, ``time.monotonic()``.
+        # Review of follow-up 5: ``_maint_in_step``, the thread id of the step inside its
+        # checkpoint section (0: none), so a driver in a long pass is never judged stale;
+        # ``_maint_stopped``, set for good by ``stop_maintenance`` (sticky, so a loop that
+        # starts after the call returns at once instead of missing it)
         self._maint_drivers: set[object] = set()
         self._maint_wal_base = 0
         self._maint_overflow = False
         self._maint_progress_at = 0.0
-        self._maint_stop_gen = 0
-        self._maint_stop_count = itertools.count(1)
+        self._maint_in_step = 0
+        self._maint_stopped = False
         self._wal_path = Path(f"{self._path}-wal")
         self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
             weakref.WeakValueDictionary()
@@ -1185,11 +1188,22 @@ class StateStore:
         the flush's start, because a driver cannot finish a step while the flush holds the
         store lock. Reaching the bound never refuses or blocks a commit; it only ever leads
         to a fold attempt, the driver's or the no-wait one below.
+
+        Review of follow-up 5: a driver inside its step's checkpoint section
+        (``_maint_in_step``) is live however long the section has run. A pass copies the
+        whole backlog first (906 MiB at 5.2 M accounts) and may take longer than the window
+        on a slow disk; judged by its last completed pass it looked stale mid-copy, and the
+        backlog went back to the tip path for good (``_maint_overflow`` stays set), whose
+        ``COMMIT`` then copied what the driver had not reached whenever it won SQLite's
+        checkpoint lock between two passes. While a pass runs no other connection can
+        checkpoint anyway (it holds that lock), so handing the backlog back gains nothing.
+        A driver that never reaches a checkpoint (blocked outside the section) is still
+        judged by its last pass.
         """
         if self._maint_drivers and not self._maint_overflow:
             if self._wal_bytes() - self._maint_wal_base <= MAINTENANCE_WAL_GROWTH:
                 return False  # the driver's step folds it
-            if started - self._maint_progress_at <= MAINTENANCE_LIVENESS_S:
+            if self._maint_in_step or started - self._maint_progress_at <= MAINTENANCE_LIVENESS_S:
                 self._maint_wake.set()  # a healthy driver: its next step folds it
                 return False
             self._maint_overflow = True
@@ -1693,22 +1707,37 @@ class StateStore:
         """
         _release_held(self._maint_lock, 0)
         _release_held(self._lock, 0)
+        self._leave_step()
         self._detach_maintenance_driver(driver)
+
+    def _leave_step(self) -> None:
+        """This thread's step has left its checkpoint section (``_maint_in_step``).
+
+        Idempotent; it never clears another driver's mark, which may have been set since.
+        """
+        if self._maint_in_step == threading.get_ident():
+            self._maint_in_step = 0
 
     def _note_progress(self) -> None:
         """A driver's checkpoint pass was not refused as busy (no lock: one attribute store)."""
         self._maint_progress_at = time.monotonic()
 
     def stop_maintenance(self) -> None:
-        """Make every ``run_maintenance`` loop of this store return now; never blocks.
+        """End this store's maintenance loops for good; never blocks.
 
-        A loop that is waiting returns at once; one inside a step returns when the step
-        ends (a step is not interrupted: its checkpoint is one C call, up to seconds). It
-        does not wait for the loop: ``Thread.wait_thread`` (or ``join``) does. A loop
-        started afterwards runs normally. ``close`` stops every loop too. With a loop's own
-        ``stop`` event, ``stop.set()`` is seen within ``_MAINTENANCE_CANCEL_SLICE_S``.
+        Every ``run_maintenance`` loop of this store returns: one that is waiting at once,
+        one inside a step when the step ends (a step is not interrupted: its checkpoint is
+        one C call, up to seconds). It does not wait for them: ``Thread.wait_thread`` (or
+        ``join``) does. The stop is sticky (review of follow-up 5): a loop that starts
+        afterwards, including one forked before the call whose thread had not yet reached
+        ``run_maintenance``, returns at once, so ``stop_maintenance(); thread.wait_thread()``
+        never hangs. Follow-up 5's stop was a generation the loop read as it started and
+        such a loop missed it. With no driver left the tip path folds a pending backlog
+        again (``_tip_fold``). ``close`` stops every loop too. A loop that must be stopped
+        and later restarted on the same store takes its own ``stop`` event instead;
+        ``stop.set()`` is seen within ``_MAINTENANCE_CANCEL_SLICE_S``.
         """
-        self._maint_stop_gen = next(self._maint_stop_count)
+        self._maint_stopped = True
         self._maint_wake.set()
 
     def _stop_maintenance(self) -> bool:
@@ -1818,6 +1847,7 @@ class StateStore:
         """``maintain`` left by an exception: the locks as they were, the checkpoint as it should be."""
         _release_held(self._maint_lock, keep_maint)
         _release_held(self._lock, keep)
+        self._leave_step()
         with self._lock:
             with suppress(sqlite3.Error):  # the original error matters more
                 self._sync_autocheckpoint()
@@ -1835,9 +1865,13 @@ class StateStore:
             if self._maint_db is None:
                 self._maint_db = _connect(self._path, _READER_CACHE_KIB)
             db = self._maint_db
+            # live while here (``_tip_fold``); an exception leaving early is cleared by
+            # ``maintain``'s unwind (``_leave_step``)
+            self._maint_in_step = threading.get_ident()
             complete, pinned = _passive_until_short(db, self._note_progress)
             if complete:
                 complete = not _wal_checkpoint(db, "TRUNCATE")[0]
+            self._maint_in_step = 0
         if not complete:
             if pinned:  # nothing could fold it: re-arm the bound (review of follow-up 4)
                 with self._lock:
@@ -1903,7 +1937,6 @@ class StateStore:
         if self._lock._is_owned() or self._maint_lock._is_owned():
             raise RuntimeError("run_maintenance under the store lock")
         driver = object()
-        gen = self._maint_stop_gen
         # Follow-up 4 (question 31): the loop is registered as the store's driver for exactly
         # as long as it runs. While it is, a pending backlog leaves the automatic checkpoint
         # off and the tip path to this loop; once it returns or raises, the next tip flush
@@ -1914,8 +1947,11 @@ class StateStore:
             self._attach_maintenance_driver(driver)
             wait, retry = poll, _MAINTENANCE_RETRY_S
             while True:
-                self._wait_for_wake(wait, stop, gen)
-                if not self._maintenance_runs(stop, gen):
+                self._wait_for_wake(wait, stop)
+                if not self._maintenance_runs(stop):
+                    # pass the wake on: ``_Wake`` wakes one waiter, and every other loop of
+                    # this store must see the stop (or the close) at once too
+                    self._maint_wake.set()
                     return
                 if self.maintain():
                     wait, retry = poll, _MAINTENANCE_RETRY_S
@@ -1936,17 +1972,13 @@ class StateStore:
             if landed is not None:
                 raise landed
 
-    def _maintenance_runs(self, stop: threading.Event | None, gen: int) -> bool:
-        return (
-            not self._closed
-            and gen == self._maint_stop_gen
-            and (stop is None or not stop.is_set())
-        )
+    def _maintenance_runs(self, stop: threading.Event | None) -> bool:
+        return not self._closed and not self._maint_stopped and (stop is None or not stop.is_set())
 
-    def _wait_for_wake(self, wait: float, stop: threading.Event | None, gen: int) -> None:
+    def _wait_for_wake(self, wait: float, stop: threading.Event | None) -> None:
         """Wait at most ``wait`` seconds for a wake, in slices (a cancel lands between them)."""
         end = time.monotonic() + wait
-        while self._maintenance_runs(stop, gen):
+        while self._maintenance_runs(stop):
             left = end - time.monotonic()
             if left <= 0 or self._maint_wake.wait(min(left, _MAINTENANCE_CANCEL_SLICE_S)):
                 return

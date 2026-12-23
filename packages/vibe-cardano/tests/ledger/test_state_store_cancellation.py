@@ -126,6 +126,8 @@ def _assert_consistent(
         assert lk.acquire(timeout=2), "a store lock was left held"
         lk.release()
     assert not store._maint_drivers, "a driver was left registered"
+    # review of follow-up 5: a step mark left set would keep a dead driver live (_tip_fold)
+    assert not store._maint_in_step, "a step was left marked as in its checkpoint section"
     assert _autocheckpoint(store) == _AUTO, "the automatic checkpoint was left off"
     _bounded(store._maint_wake.set, "the wake")
     for scan in scans:
@@ -258,7 +260,9 @@ def test_stop_maintenance_ends_the_loop_at_once(tmp_path: Path) -> None:
     """``stop_maintenance`` is the public stop: it wakes the loop, which returns at once.
 
     It does not wait for the loop (call ``wait_thread`` for that); a step in progress
-    finishes first. A loop started after it runs normally.
+    finishes first. Review of follow-up 5: the stop is sticky, so a loop started after it
+    returns at once (a loop forked just before the call may start after it;
+    ``test_state_store_driver_review.py``).
     """
     rng = random.Random(139)
     store = StateStore.open(tmp_path)
@@ -278,7 +282,12 @@ def test_stop_maintenance_ends_the_loop_at_once(tmp_path: Path) -> None:
         # leave room for a loaded machine (the poll is 30 s)
         assert call < 0.05, call
         assert took < 0.25, took
-        _assert_consistent(store, m, rng)  # a new driver after the stop runs normally
+        _assert_consistent(store, m, rng, new_driver=False)
+        late = threading.Thread(target=store.run_maintenance, kwargs={"poll": 30.0}, daemon=True)
+        late.start()
+        late.join(1)
+        assert not late.is_alive(), "a loop started after the stop ran on"
+        assert not store._maint_drivers
     finally:
         store.close()
 
