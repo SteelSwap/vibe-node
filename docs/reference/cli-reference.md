@@ -117,7 +117,11 @@ The preview compose file's `genesis-init` service makes that copy with `jq`.
 
 The node then decodes each file with a typed decoder that follows the Haskell
 `FromJSON` instance field by field, in the same order and with aeson's error
-paths (`Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1`), and
+paths (`Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1`).
+JSON is read as aeson reads it: every number is an exact `Scientific`, and a key
+repeated in one object keeps its *first* value (Python's `json` would keep the
+last; cardano-node 11.2.4 refuses a Shelley genesis whose first `securityParam`
+is 0 and starts one whose last is 0). The node then
 builds `CardanoProtocolParams` from them as `mkSomeConsensusProtocolCardano`
 does (`vibe.cardano.consensus.hardfork.cardano.protocol_params`):
 
@@ -146,12 +150,17 @@ vibe-node: Error parsing the cardano-node configuration (section "Protocol") in 
   Error in $.ShelleyGenesisFile: GenesisHashMismatch "<dir>/shelley-genesis.json" Mismatch (RelEQ) {supplied: "<actual>", expected: "<expected>"}
 ```
 
+Zero era parameters that Haskell only divides by once its database is open
+(a Byron `slotDuration` of `"0"`, a Shelley `slotLength` below a microsecond,
+a Shelley `epochLength` of 0) stop vibe at start-up with the same text:
+`vibe-node: Ratio has zero denominator` or `vibe-node: divide by zero`.
+
 The goldens of every case (hash mismatch, missing file, `k = 0`, malformed
-fields, malformed dates, both dialects) are in
+fields, malformed dates, repeated keys, zero era parameters, both dialects) are in
 `tests/conformance/vectors/node/genesis/errors.json`, recorded with
 `python -m vibe.tools.oracle.genesis_oracle errors`; the cases whose text still
-differs (JSON syntax errors, malformed `initialFunds` addresses) are listed in the
-gap analysis. The reader keeps the configuration dialects behind
+differs (JSON syntax errors, malformed `initialFunds` addresses and values,
+malformed Byron balances and delegations) are listed in the gap analysis. The reader keeps the configuration dialects behind
 `build_node_configuration`, so cardano-config's format 4 (cardano-node 11.3)
 can be added there without touching the genesis readers.
 

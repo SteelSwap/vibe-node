@@ -501,7 +501,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** a file that is not JSON is a `GenesisDecodeError` with attoparsec's text, e.g. `Unexpected end-of-input, expecting JSON value`.
 
-**Delta:** vibe-node refuses the same files with the same error constructor, but the text is Python's `json` message (`Expecting value: line 47 column 19 (char 1318)`). Every message of a *well-formed* file that does not decode (missing key, wrong type, out-of-range value, bad hash, bad date, cost-model size) is aeson's exact text and path: 158 of the 166 recorded cases match line for line.
+**Delta:** vibe-node refuses the same files with the same error constructor, but the text is Python's `json` message (`Expecting value: line 47 column 19 (char 1318)`). Every message of a *well-formed* file that does not decode (missing key, wrong type, out-of-range value, bad hash, bad date, cost-model size) is aeson's exact text and path, and a repeated key keeps its first value as in aeson: 194 of the 208 recorded cases match line for line (the other 14 are the strict xfails named in this and the next three entries).
 
 **Implications:** start-up only; the node refuses exactly the files Haskell refuses. Registered as strict xfails (`tests/conformance/divergences/consensus.toml`, `*_bad_json`).
 
@@ -539,7 +539,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Delta:** `vibe.cardano.node.protocol.byron.byron_genesis_data` checks every field is present in Haskell's order and types `startTime`, `protocolConsts.k`, `protocolConsts.protocolMagic` and `blockVersionData.slotDuration` (the values the node uses); the contents of the maps and the other protocol parameters are not type-checked. Byron `k = 0` is refused after every file is read (Haskell's `fromByronBlockCount` calls `error` lazily when the consensus config is first forced, after the database opens; the message is the same, GHC's `CallStack` lines are not printed).
 
-**Implications:** a Byron genesis with a well-formed shape but a malformed delegation certificate or balance is accepted by vibe and refused by Haskell. No official network has one; vibe does not validate Byron blocks.
+**Implications:** a Byron genesis with a well-formed shape but a malformed delegation certificate or balance is accepted by vibe and refused by Haskell (`GenesisDataSchemaError (SchemaError {seExpected = "RedeemVerificationKey" | "Address" | "AbstractHash Blake2b_224 VerificationKey", …})`). No official network has one; vibe does not validate Byron blocks. Strict xfails `*/byron_avvm_bad`, `*/byron_nonavvm_bad`, `*/byron_heavy_bad` (owner m7.4.27, the Byron ledger).
 
 **Status:** kept (Byron is deferred).
 
@@ -553,15 +553,33 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Spec says:** nothing.
 
-**Haskell does:** decodes each `initialFunds` key as an address and refuses a malformed one (`Decoding Hash: Not enough bytes supplied: 0. Expected: 28`).
+**Haskell does:** decodes each `initialFunds` key as an address and refuses a malformed one (`Decoding Hash: Not enough bytes supplied: 0. Expected: 28`). A negative `initialFunds` coin decodes, and the node dies when it builds the initial ledger state (`mkBasicTxOut`, Shelley `Transition.hs:654`): `Illegal value in TxOut: MaryValue (Coin (-1)) …` from the Alonzo `TxOut` (a Conway devnet) or `Illegal Value in TxOut: …` from the Babbage one (the legacy compare configuration), each with a `CallStack`.
 
 **Delta:** vibe checks the key is hex (with Haskell's message for bad hex) but cannot decode it: `decodeAddr` is still a stub of m7.1.4. The `staking` pool parameters and Conway's `delegs`/`initialDReps` values are likewise kept as JSON until m7.4.18 injects them (their keys are decoded).
 
-**Implications:** a testnet genesis with a malformed address starts on vibe and not on Haskell. Strict xfails `*/shelley_initialfunds_badaddr`.
+**Implications:** a testnet genesis with a malformed address or a negative coin starts on vibe and not on Haskell. Strict xfails `*/shelley_initialfunds_badaddr`, `*/shelley_initialfunds_neg_coin`.
 
 **Status:** open; owner m7.1.4 (addresses), then m7.4.18 (injection).
 
 **Discovered during:** M7.3.7
+
+### Genesis files — zero era parameters are refused at start-up, not lazily
+
+**Spec reference:** none. Haskell: the hard-fork combinator's time and slot arithmetic (ouroboros-consensus `Ouroboros/Consensus/HardFork/History/Qry.hs`, `EraParams`), forced lazily once the node is running, not while the configuration and genesis files are read.
+
+**Era:** Byron, Shelley (genesis files)
+
+**Spec says:** nothing; the slot length and epoch length are assumed positive.
+
+**Haskell does:** decodes a Byron `blockVersionData.slotDuration` of `"0"`, a Shelley `slotLength` that floors to 0 µs, and a Shelley `epochLength` of 0 without complaint, carries on starting, and dies when the values are first divided by: `cardano-node: Ratio has zero denominator` (the two slot lengths) or `cardano-node: divide by zero` (the epoch length), exit 1, in both configuration dialects.
+
+**Delta:** `vibe.cardano.node.__main__.runtime_config` refuses the same three values with the same text while it builds the runtime configuration. The order between them (Byron slot length, Shelley slot length, Shelley epoch length) is vibe's; Haskell's depends on which query forces first.
+
+**Implications:** none for a valid configuration; a broken one stops on both nodes with the same message (goldens `*/byron_slot_duration_zero`, `*/shelley_slot_len_ns`, `*/shelley_epoch_length_zero`).
+
+**Status:** kept.
+
+**Discovered during:** M7.3.7 (review round 1)
 
 ### Genesis files — `systemStart` below a microsecond, Dijkstra genesis not decoded
 
