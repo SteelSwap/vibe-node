@@ -80,6 +80,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.storage.immutable_db.types import ValidationPolicy
 from vibe.tools.devnet.killcycle import (
     GENESIS_PREV,
     INVARIANT,
@@ -109,18 +110,19 @@ class StorageParams:
     ``epochLength``, ``slotsPerKESPeriod`` (the VolatileDB integrity check)
     and ``securityParam`` (``k``; the ImmutableDB chunks are 10·k slots).
 
-    ``validate_all_chunks``: open the ImmutableDB with ``ValidateAllChunks``,
-    as the node's restart after a kill does (an unclean stop,
-    Node.hs:516-522 ``maybeValidateAll``). Only tests whose fixture database
-    starts at a high chunk without the chunks before it (which
-    ``ValidateAllChunks`` reads as a missing chunk 0, and truncates
-    everything after) turn it off; a node's database always starts at chunk 0.
+    ``imm_validation_policy``: the ImmutableDB's ``ValidationPolicy``
+    (ImmutableDB/API/Types.hs:66-85 at the vendored 88ae3dbc pin). The default
+    is ``ValidateAllChunks``, what the node's restart after a kill uses: the
+    last shutdown was not clean, so ``maybeValidateAll`` applies
+    ``ChainDB.ensureValidateAll`` (Node.hs:516-522). Only tests whose fixture
+    database starts at a high chunk without the chunks before it pass
+    ``ValidateMostRecentChunk``; a node's database always starts at chunk 0.
     """
 
     epoch_length: int
     slots_per_kes_period: int
     security_param: int
-    validate_all_chunks: bool = True
+    imm_validation_policy: ValidationPolicy = ValidationPolicy.VALIDATE_ALL_CHUNKS
 
     @classmethod
     def from_shelley_genesis(cls, path: Path) -> StorageParams:
@@ -188,20 +190,15 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
         NewerThanTip,
         WrongHash,
     )
-    from vibe.cardano.storage.immutable_db.types import ValidationPolicy
     from vibe.cardano.storage.ledger import LedgerDB
     from vibe.cardano.storage.volatile_db.types import InvalidFileNames, Truncate
 
     vol_events: list = []
     # Opened in place as the node's restart after a kill opens it: chunks of
-    # 10·k slots, the Cardano codec and ValidateAllChunks (see StorageParams),
-    # on the writable copy.
+    # 10·k slots, the Cardano codec and params.imm_validation_policy
+    # (ValidateAllChunks unless a test says otherwise), on the writable copy.
     immutable_db = _open_immutable_db(
-        db / "immutable",
-        params.security_param,
-        ValidationPolicy.VALIDATE_ALL_CHUNKS
-        if params.validate_all_chunks
-        else ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK,
+        db / "immutable", params.security_param, params.imm_validation_policy
     )
     volatile_db = _open_volatile(db / "volatile", params.slots_per_kes_period, vol_events)
     chain_db = ChainDB(
