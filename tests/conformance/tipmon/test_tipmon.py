@@ -311,6 +311,24 @@ def test_probe_classifies_every_failure():
         assert (s.tip is None) == (kind is not None)
 
 
+def test_ping_resolves_the_name_first():
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(argv[-1])
+        return subprocess.CompletedProcess([], 0, (TOOLBOX / "ping-tip.json").read_text(), "")
+
+    s = CliProbe(42, run=run, resolve=lambda h, p: f"172.18.0.4:{p}")(V)
+    assert s.tip is not None and seen == ["172.18.0.4:3001"]
+
+    def nxdomain(host, port):
+        raise OSError("Name or service not known")
+
+    s = CliProbe(42, run=run, resolve=nxdomain)(V)
+    assert s.error == "unreachable" and "vibe-uv-standin" in s.detail
+    assert tipmon._resolve("127.0.0.1", 3001) == "127.0.0.1:3001"
+
+
 def test_probe_command_lines():
     p = CliProbe(42)
     assert p.argv(H1) == [

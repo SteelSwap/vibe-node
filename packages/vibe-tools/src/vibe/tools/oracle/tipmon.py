@@ -111,6 +111,7 @@ import json
 import math
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -316,9 +317,17 @@ def read_rounds(lines: Iterable[str]) -> list[Round]:
 # ---------------------------------------------------------------------------
 
 
-def _last_line(text: str) -> str:
-    lines = [x.strip() for x in text.strip().splitlines() if x.strip()]
-    return (lines[-1] if lines else "")[:300]
+def _brief(text: str) -> str:
+    """Non-empty lines of a tool's output joined, at most 300 characters."""
+    return " | ".join(x.strip() for x in text.splitlines() if x.strip())[:300]
+
+
+def _resolve(host: str, port: int) -> str:
+    """``HOST:PORT`` as an address literal ping accepts (``a.b.c.d:p`` or ``[v6]:p``)."""
+    info = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    family, _, _, _, sockaddr = sorted(info, key=lambda i: i[0] != socket.AF_INET)[0]
+    ip = sockaddr[0]
+    return f"[{ip}]:{port}" if family == socket.AF_INET6 else f"{ip}:{port}"
 
 
 class CliProbe:
@@ -331,13 +340,15 @@ class CliProbe:
         cardano_cli: str = "cardano-cli",
         timeout_s: float = PROBE_TIMEOUT_S,
         run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+        resolve: Callable[[str, int], str] | None = None,
     ) -> None:
         self.magic = magic
         self.cardano_cli = cardano_cli
         self.timeout_s = timeout_s
         self._run = run
+        self._resolve = resolve or _resolve
 
-    def argv(self, node: NodeSpec) -> list[str]:
+    def argv(self, node: NodeSpec, address: str | None = None) -> list[str]:
         if node.method == "cli":
             return [
                 self.cardano_cli,
@@ -359,14 +370,24 @@ class CliProbe:
             "1",
             "--network-magic",
             str(self.magic),
-            node.target,
+            address or node.target,
         ]
 
     def __call__(self, node: NodeSpec) -> NodeSample:
         t0 = time.monotonic()
+        address = None
+        if node.method == "ping":
+            # Resolve the name here, with the libc resolver: ping's own DNS
+            # client did not resolve compose service names (devnet shakedown,
+            # 'file path "vibe-uv-standin:3001" does not exist').
+            host, _, port = node.target.rpartition(":")
+            try:
+                address = self._resolve(host.strip("[]"), int(port))
+            except OSError as e:
+                return NodeSample(None, "unreachable", f"cannot resolve {host}: {e}")
         try:
             r = self._run(
-                self.argv(node),
+                self.argv(node, address),
                 capture_output=True,
                 text=True,
                 timeout=self.timeout_s,
@@ -380,7 +401,7 @@ class CliProbe:
             return NodeSample(None, "unreachable", f"cannot run {self.cardano_cli}: {e}")
         lat = time.monotonic() - t0
         if r.returncode != 0:
-            detail = _last_line(r.stderr) or _last_line(r.stdout) or f"exit {r.returncode}"
+            detail = _brief(r.stderr) or _brief(r.stdout) or f"exit {r.returncode}"
             return NodeSample(None, "unreachable", detail, lat)
         try:
             if node.method == "cli":
