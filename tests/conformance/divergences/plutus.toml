@@ -2436,3 +2436,32 @@ note = "builtin/semantics/valueData/single-entry (result): uplc does not know th
 # 1.2.0 and a raw newline inside a string constant now parse as in Haskell:
 # the uplc fork at 659ad08 (theeldermillenial/uplc#12, pinned by m7.1.1c)
 # fixed all three, so their 20 entries were deleted.
+
+# --- m7.0.4 golden corpus (VNODE-447): the ledger translations.cbor goldens (TxInfo translation).
+# Each entry is one vendored golden file (case id in brackets); see
+# docs/development/test-matrix.md for the per-kind table. The owner deletes the
+# entries its PR turns into XPASS.
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/alonzo/impl/golden/translations.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.5.11-txinfo-alonzo-babbage-eras"
+note = "alonzo translations.cbor (GoldenTranslation: TranslationInstance tx/utxo/TxInfo) has no vibe codec; needs the alonzo TxInfo translation (DEFER-LOW)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/babbage/impl/golden/translations.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.5.11-txinfo-alonzo-babbage-eras"
+note = "babbage translations.cbor (GoldenTranslation: TranslationInstance tx/utxo/TxInfo) has no vibe codec; needs the babbage TxInfo translation (DEFER-LOW)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/conway/impl/golden/translations.cbor]"
+finding = "PLU-11"
+owner_branch = "m7.5.9b-txinfo-conway-v3"
+note = "conway translations.cbor (GoldenTranslation, eras/conway/impl/test/Test/Cardano/Ledger/Conway/GoldenTranslation.hs) has no vibe codec; needs Conway TxInfo/ScriptContext translation"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/translations.cbor]"
+finding = "BHFC-13"
+owner_branch = "m7.upgrade-track"
+note = "dijkstra translations.cbor: Dijkstra/PlutusV4 TxInfo is NEW (plan §7.1)"

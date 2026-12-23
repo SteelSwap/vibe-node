@@ -164,6 +164,7 @@ nav:
 hooks:
   - docs/hooks/m7_status.py
   - docs/hooks/divergences.py
+  - docs/hooks/golden_status.py
 
 plugins:
   - search
