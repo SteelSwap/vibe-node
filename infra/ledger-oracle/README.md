@@ -589,6 +589,26 @@ In Haskell's own runs (`state_machine`), every branch has cases except
 supplementary batches add. The invalid-block branch exists only in
 `invalid`.
 
+Some LedgerDB branches cannot be reached by any sequence of Haskell's
+commands in this harness, so no batch has them (an independent audit
+found 0 cases for each):
+
+- `initialize`'s `InitFailureTooRecent` (API.hs:579-612). The harness's
+  replay goal is the newest block ever put in `dbBlocks`
+  (StateMachine.hs:537). Every snapshot is taken at the immutable tip,
+  which is one of those blocks, so no snapshot is ahead of the goal.
+- Falling back from a damaged newest snapshot to an intact older one.
+  `TruncateSnapshots` empties the `state` file of every snapshot
+  (V2.hs:257-261), and the immutable tip only moves forward, so any intact
+  snapshot is always newer than the damaged ones. The missing-metadata,
+  wrong-backend and legacy-snapshot cases need files no command writes.
+- Trimming old snapshots. `ForceTakeSnapshot` is `takeSnapshotNOW`
+  (V2.hs:209-218), which takes a snapshot and never trims; only
+  `implTryTakeSnapshot` trims (V2.hs:431).
+
+These need a different harness (a real ImmutableDB, damaged files), not
+more seeds.
+
 The offline test `tests/conformance/storage/test_ledger_db_v2_vectors.py`
 (default CI, no Docker) checks the following:
 
@@ -598,6 +618,10 @@ The offline test `tests/conformance/storage/test_ledger_db_v2_vectors.py`
   handles after every command;
 - each block extends its parent;
 - an invalid command's error names the block before the `Invalid` one;
+- each response follows from the lines before it: `exceeded` exactly when
+  the rollback is longer than the volatile part, `GetState` the tips of
+  the implied chain, the snapshot files after the snapshot commands. A
+  replayer needs nothing beyond the trace;
 - the coverage minimums;
 - the vendored module hashes and the Dockerfile and README pins.
 
