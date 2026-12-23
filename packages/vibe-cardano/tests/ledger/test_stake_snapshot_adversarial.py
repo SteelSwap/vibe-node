@@ -572,3 +572,89 @@ def test_the_bulk_page_drop_is_a_constructor_switch(
         assert drops == ([store.path] if release else [])
         store.flush([], label=b"after")
         assert drops == ([store.path] if release else [])
+
+
+# -- pool ids under a fresh load and a rollback (follow-up 2 adversarial review) -------------
+
+
+def _pooled_active(pools: list[bytes], n: int, seed: int) -> dict[Any, Any]:
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
+
+    rng = random.Random(seed)
+    return {
+        KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
+            unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(pools[i % len(pools)])
+        )
+        for i in range(n)
+    }
+
+
+def test_a_stream_across_a_fresh_load_never_reads_its_pool_ids_in_the_new_file(
+    tmp_path: Path,
+) -> None:
+    """A group's pool ids mean its own file's ``pool_ids``; a fresh load starts a new one.
+
+    A stream fetched its batch from the old file; the fresh load swaps in a file whose
+    dictionary numbers the pools differently. The rest of the batch must not be decoded
+    through the new dictionary (here pool id 1 is ``a`` in the old file and ``c`` in the
+    new one): the stream yields the old file's pools or fails (``StaleVersionError``,
+    as a group of a replaced file does), never another pool.
+    """
+    from vibe.cardano.ledger.state_store import StaleVersionError
+    from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
+
+    a, b, c = b"\x0a" * 28, b"\x0b" * 28, b"\x0c" * 28
+    active = _pooled_active([a, b, c], 300, 31)
+    want = {bytes(k.key_hash): bytes(v.swd_delegation) for k, v in active.items()}
+    with StateStore.open(tmp_path) as store:
+        snap = _materialize_snap_shot(store, active, {})
+        store.flush([], label=b"v0")
+        assert dict(store._db.execute("SELECT pool, id FROM pool_ids")) == {a: 1, b: 2, c: 3}
+        items = snap.ss_active_stake.un_active_stake.ordered_items()
+        got = [next(items)]
+        with store.loading(fresh=True):  # the new file knows only c, as id 1
+            _materialize_snap_shot(store, _pooled_active([c], 5, 32), {})
+        assert dict(store._db.execute("SELECT pool, id FROM pool_ids")) == {c: 1}
+        try:
+            got.extend(items)
+        except StaleVersionError:
+            pass
+        for k, v in got:
+            assert bytes(v.swd_delegation) == want[bytes(k.key_hash)]
+
+
+def test_a_rollback_never_empties_the_pool_names_a_reader_is_using(tmp_path: Path) -> None:
+    """``pool_name`` on another thread while a failed build rolls back: no ``KeyError``.
+
+    The cache hit path takes no lock; a rollback that emptied the shared dictionary in
+    place between the hit test and the lookup made a reader of a committed group raise
+    ``KeyError`` for a pool id that is in the file. The rollback must replace the cache
+    instead (the reader's dictionary stays whole and right for committed ids).
+    """
+    from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
+
+    a, b = b"\x0a" * 28, b"\x0b" * 28
+    with StateStore.open(tmp_path) as store:
+        snap = _materialize_snap_shot(store, _pooled_active([a, b], 10, 33), {})
+        store.flush([], label=b"v0")
+        assert bytes(store.pool_name(1)) == a
+        names = store._pool_names[1]
+        x, y = b"\x0d" * 28, b"\x0e" * 28
+        with pytest.raises(RuntimeError, match="boom"), store.building("stake", sn.STAKE_DDL):
+            store.assign_pool_ids([x])
+            raise RuntimeError("boom")
+        assert set(names) == {1, 2}  # the reader's dictionary is untouched by the rollback
+        assert bytes(names[1]) == a and bytes(names[2]) == b
+        # an id read back inside a build that rolls back is forgotten with it
+        with pytest.raises(RuntimeError, match="boom"), store.building("stake", sn.STAKE_DDL):
+            store.assign_pool_ids([x])
+            assert bytes(store.pool_name(3)) == x
+            raise RuntimeError("boom")
+        with store.building("stake", sn.STAKE_DDL):
+            store.assign_pool_ids([y])  # SQLite gives y the id x had
+        assert bytes(store.pool_name(3)) == y
+        assert [bytes(v.swd_delegation) for v in snap.ss_active_stake.un_active_stake.values()]
