@@ -793,7 +793,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** A Python implementation must NOT implement SelectView comparison as a simple __lt__/__gt__ on a single comparable value. Instead it must: (1) compare block numbers first, (2) only on block number equality, invoke a protocol-specific tiebreaker mechanism. The tiebreaker mechanism is itself pluggable via the ChainOrder typeclass. The return type carries a reason for switching (Longer vs SelectViewTiebreak) which may need to be modeled. Simply implementing Ord on SelectView would miss the tiebreake
 
-**Our status:** TODO
+**Our status:** Matches Haskell (m7.3.5): `vibe.cardano.consensus.protocol.abstract.prefer_candidate_select_view` compares block numbers, then defers to `praos_common.compare_praos`, and returns `Longer` or `SelectViewTiebreak`; the total `Ord` is a separate `compare_select_view`. Checked on 2,108 Haskell-computed cases (`tests/conformance/consensus/test_chain_order_vectors.py`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1383,3 +1383,23 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept until 2.13 and the upgrade track.
 
 **Discovered during:** M7.3.2 (VNODE-504)
+
+---
+
+## Consensus — ChainDB reads the chain-order view through the legacy header decoder
+
+**Spec reference:** none. Haskell: `selectView` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/SupportsProtocol.hs:53-62`) on the typed `ShelleyHeader`, `tiebreakerView` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Protocol.hs:32-41`).
+
+**Era:** Shelley to Conway
+
+**Spec says:** nothing about the tiebreak inputs.
+
+**Haskell does:** reads block number, slot, issuer, opcert issue number and the tiebreak VRF (`pTieBreakVRFValue`: the leader VRF `bheaderL` for TPraos, `hbVrfRes` for Praos) from the decoded header; across Shelley-based eras it uses the later era's `ChainOrderConfig` (`SameTiebreakerAcrossEras`, `CanHardFork.hs:176-184`, `HardFork/Combinator/Protocol/ChainSel.hs:152-166`), and no tiebreaker between Byron and Shelley.
+
+**Delta:** the chain order is the Haskell one (`compare_praos`, checked case by case against Haskell), and `consensus/shelley/block.py` builds the view from a typed `ShelleyHeader`. That typed header needs the Praos header decoder (module 1.5) and the `ShelleyHeader` wrapper (module 3.8), so ChainDB's two tiebreak sites read the view through `consensus/shelley/select_view_bridge.py`, which uses the legacy `serialization.block.decode_block_header` and reads the TPraos leader VRF from header field 6 itself (the legacy `vrf_output` is the nonce VRF before Babbage). A tip whose header does not decode (Byron, Dijkstra, malformed) gets no view, so an equal-height tie with it keeps the current chain. The cross-era "later era" rule is implemented from the source; the Haskell vectors cover the per-era flavor (`era_flavors`) and single-era comparisons, not an HFC cross-era comparison. ChainDB's startup initial selection (`initial_chain_selection`) still picks among equal-length chains by `(block_number, slot)` and is not changed here.
+
+**Implications:** selection only, so no new rejection before checkpoint C2. The bridge goes when ChainSel moves to typed headers (modules 6.6 and 6.9), which should also take the initial selection through `prefer_candidate_select_view` and add an HFC cross-era vector.
+
+**Status:** interim, until modules 1.5, 3.8 and 6.6.
+
+**Discovered during:** M7.3.5 (VNODE-554)

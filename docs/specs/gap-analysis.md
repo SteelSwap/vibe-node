@@ -76,7 +76,7 @@ These gaps cause our forged blocks to be structurally wrong. They work on devnet
 
 ### No ledger validation in chain selection
 **Status:** MISSING (Storage)
-**Our code:** Purely compares block numbers and VRF tiebreakers
+**Our code:** Compares block numbers, then the Praos chain order (`comparePraos`, since m7.3.5); no ledger validation
 **Haskell:** Validates candidate chains against ExtLedgerState before adoption
 **Impact:** Can adopt chains containing invalid blocks.
 

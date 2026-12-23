@@ -34,8 +34,16 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+from vibe.cardano.consensus.shelley.select_view_bridge import (
+    BlockChainOrderView,
+    chain_order_view_of_block,
+    compare_block_views,
+    prefer_block_view,
+)
 
 from .immutable import ImmutableDB
 from .ledger import LedgerDB
@@ -732,31 +740,23 @@ class ChainDB:
             return ChainSelectionResult(adopted=False, new_tip=tip_tuple)
 
         # Walk successors forward from this block's predecessor's ALL successors
-        candidate_bn, candidate_hash = self._best_candidate_from(block_hash)
+        candidate_bn, candidate_hash = self._best_candidate_from(block_hash, old_tip)
 
         # Determine if the candidate chain is better than current tip
-        should_switch = False
         new_vrf = vrf_output or b""
-        if old_tip is None:
-            should_switch = True
-        elif candidate_bn > old_tip.block_number:
-            should_switch = True
-        elif candidate_bn == old_tip.block_number:
-            # VRF tiebreaker: lower VRF output wins (Haskell comparePraos).
-            # Use candidate's VRF from BlockInfo (set by _best_candidate_from).
-            cand_info = self.volatile_db._block_info.get(candidate_hash)
-            cand_vrf = (cand_info.vrf_output if cand_info else b"") or new_vrf
-            if cand_vrf and old_tip.vrf_output:
-                if cand_vrf < old_tip.vrf_output:
-                    should_switch = True
-                    logger.info(
-                        "ChainDB: VRF tiebreak — switching to block %s at slot %d "
-                        "(cand_vrf=%s < tip_vrf=%s)",
-                        candidate_hash.hex()[:16],
-                        slot,
-                        cand_vrf.hex()[:16],
-                        old_tip.vrf_output.hex()[:16],
-                    )
+        # M7.3.5: preferCandidate (longer, then comparePraos with the era's flavor).
+        should_switch = old_tip is None or prefer_block_view(
+            old_tip.block_number,
+            lambda: self._chain_order_view(old_tip.block_hash),
+            candidate_bn,
+            lambda: self._chain_order_view(candidate_hash),
+        )
+        if should_switch and old_tip is not None and candidate_bn == old_tip.block_number:
+            logger.info(
+                "ChainDB: Praos tiebreak — switching to block %s at blockNo %d",
+                candidate_hash.hex()[:16],
+                candidate_bn,
+            )
 
         if not should_switch:
             await self._maybe_advance_immutable()
@@ -1278,7 +1278,19 @@ class ChainDB:
     # Chain selection helpers (out-of-order safe)
     # ------------------------------------------------------------------
 
-    def _best_candidate_from(self, start_hash: bytes) -> tuple[int, bytes]:
+    # M7.3.5: the chain-order view of a stored block, for the two tiebreak sites.
+    def _chain_order_view(self, block_hash: bytes) -> BlockChainOrderView | None:
+        """The ``SelectView`` (and era) of a VolatileDB block's header, or ``None``.
+
+        Only needed when two tips have the same block number. A tip that is
+        only in the ImmutableDB never ties with a candidate: blocks at or
+        below the immutable tip's block number are ignored.
+        """
+        return chain_order_view_of_block(self.volatile_db.get_block(block_hash))
+
+    def _best_candidate_from(
+        self, start_hash: bytes, old_tip: _ChainTip | None = None
+    ) -> tuple[int, bytes]:
         """Walk successor map forward to find the best reachable chain tip.
 
         Starts from start_hash's predecessor and evaluates ALL successor
@@ -1287,8 +1299,16 @@ class ChainDB:
 
         Returns (block_number, tip_hash) of the best candidate.
 
+        As Haskell's ChainSel does, the candidates preferred over our tip
+        (``preferCandidate``) are tried first, and among them the greatest in
+        the total ``Ord`` of ``SelectView`` wins; ``preferCandidate`` is not
+        transitive, so the ``Ord`` maximum alone could pick a candidate that is
+        not preferred while another one is.
+
         Haskell ref: Paths.maximalCandidates — evaluates all forward
-        paths from the new block's predecessor's successors.
+        paths from the new block's predecessor's successors; ChainSel's
+        chainSelectionForBlock filters them with preferAnchoredCandidate and
+        sorts them with sortCandidates.
         """
         info = self.volatile_db._block_info.get(start_hash)
         if info is None:
@@ -1300,7 +1320,16 @@ class ChainDB:
 
         best_bn = 0
         best_hash = start_hash
-        best_vrf = info.vrf_output
+        best_preferred: bool | None = None
+        views: dict[bytes, BlockChainOrderView | None] = {}
+
+        def view_of(h: bytes) -> Callable[[], BlockChainOrderView | None]:
+            def get() -> BlockChainOrderView | None:
+                if h not in views:
+                    views[h] = self._chain_order_view(h)
+                return views[h]
+
+            return get
 
         # DFS from each root to find the longest path
         for root in roots:
@@ -1314,15 +1343,26 @@ class ChainDB:
                 bi = self.volatile_db._block_info.get(h)
                 if bi is None:
                     continue
-                if bi.block_number > best_bn:
-                    best_bn = bi.block_number
-                    best_hash = bi.block_hash
-                    best_vrf = bi.vrf_output
-                elif bi.block_number == best_bn and bi.vrf_output and best_vrf:
-                    # VRF tiebreak: lower VRF output wins (Haskell comparePraos)
-                    if bi.vrf_output < best_vrf:
-                        best_hash = bi.block_hash
-                        best_vrf = bi.vrf_output
+                # M7.3.5: preferred over our tip first, then the SelectView Ord.
+                preferred = old_tip is None or prefer_block_view(
+                    old_tip.block_number,
+                    view_of(old_tip.block_hash),
+                    bi.block_number,
+                    view_of(h),
+                )
+                if (
+                    best_preferred is None
+                    or (preferred and not best_preferred)
+                    or (
+                        preferred == best_preferred
+                        and compare_block_views(
+                            bi.block_number, view_of(h), best_bn, view_of(best_hash)
+                        )
+                        > 0
+                    )
+                ):
+                    best_preferred = preferred
+                    best_bn, best_hash = bi.block_number, bi.block_hash
                 for succ in self.volatile_db._successors.get(h, []):
                     stack.append(succ)
 
