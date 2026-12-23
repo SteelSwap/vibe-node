@@ -82,7 +82,8 @@ teardown() {
         (cd "$RUN_DIR" && docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" \
             logs --no-color --timestamps >"$LOG_DIR/$PROJECT.log" 2>&1
          docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" \
-            --profile vibe --profile probe --profile tests down -v --remove-orphans >/dev/null 2>&1)
+            --profile vibe --profile probe --profile tests --profile standin --profile monitor \
+            down -v --remove-orphans >/dev/null 2>&1)
     fi
     sweep
     rm -rf "$RUN_DIR"
