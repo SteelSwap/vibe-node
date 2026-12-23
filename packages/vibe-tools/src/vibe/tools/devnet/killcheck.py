@@ -111,7 +111,8 @@ class StorageParams:
     and ``securityParam`` (``k``; the ImmutableDB chunks are 10·k slots).
 
     ``imm_validation_policy``: the ImmutableDB's ``ValidationPolicy``
-    (ImmutableDB/API/Types.hs:66-85 at the vendored 88ae3dbc pin). The default
+    (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ImmutableDB/Impl/Types.hs:65-85
+    at the vendored 88ae3dbc pin). The default
     is ``ValidateAllChunks``, what the node's restart after a kill uses: the
     last shutdown was not clean, so ``maybeValidateAll`` applies
     ``ChainDB.ensureValidateAll`` (Node.hs:516-522). Only tests whose fixture
