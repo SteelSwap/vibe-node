@@ -669,3 +669,94 @@ def test_a_driver_that_exits_restores_the_automatic_checkpoint(
         store._maint_wake.set()
         t.join(10)
         store.close()
+
+
+# -- follow-up 4 (PR question 32): a lease's finaliser never blocks on the store lock ---------
+
+
+def _unstarted_scan(store: StateStore, rng: random.Random) -> list[Any]:
+    """A scan whose generator never started: only its lease holds the read transaction."""
+    m = store.empty_map(INSTANT_STAKE)
+    for _ in range(50):
+        m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+    store.flush([m], label=b"v0")
+    return [store.scan(store.anchor_map(INSTANT_STAKE).node)]
+
+
+def test_a_lease_finalised_by_the_step_while_close_waits_for_it_does_not_deadlock(
+    tmp_path: Path,
+) -> None:
+    """``ReaderLease.__del__`` on a thread that holds ``_maint_lock`` (the step).
+
+    The cyclic GC can run a finaliser on any thread. ``close()`` holds ``_lock`` and waits
+    for ``_maint_lock``; a finaliser that then waited for ``_lock`` on the step's thread
+    would keep ``_maint_lock`` forever. The finaliser now never waits: it queues the
+    release, and the next holder of the lock (here ``close``) drains it.
+    """
+    store = StateStore.open(tmp_path)
+    holder = _unstarted_scan(store, random.Random(101))
+    holds, closing = threading.Event(), threading.Event()
+
+    def step() -> None:  # stands in for ``maintain`` between its checkpoints
+        with store._maint_lock:
+            holds.set()
+            closing.wait(10)
+            time.sleep(0.2)  # ``close`` now holds ``_lock`` and waits for ``_maint_lock``
+            holder.pop()  # the lease is finalised on this thread
+
+    def closer() -> None:
+        closing.set()
+        store.close()
+
+    ts = threading.Thread(target=step, daemon=True)
+    ts.start()
+    assert holds.wait(10)
+    tc = threading.Thread(target=closer, daemon=True)
+    tc.start()
+    ts.join(10)
+    tc.join(10)
+    assert not ts.is_alive() and not tc.is_alive(), "deadlock: finaliser vs close()"
+    assert not store._open_readers  # the queued release was drained: its connection closed
+
+
+def test_a_lease_finalised_inside_a_scan_step_while_a_swap_waits_does_not_deadlock(
+    tmp_path: Path,
+) -> None:
+    """``ReaderLease.__del__`` on a thread that holds another scan's lock (``_fetch``).
+
+    A fresh load's swap holds ``_lock`` and waits for every scan lock (``_close_readers``).
+    A finaliser run inside another scan's step that then waited for ``_lock`` would keep
+    that scan lock forever. The finaliser queues the release instead.
+    """
+    rng = random.Random(103)
+    store = StateStore.open(tmp_path)
+    holder = _unstarted_scan(store, rng)
+    before = set(store._open_readers)
+    other = store.scan(store.anchor_map(INSTANT_STAKE).node)
+    (x_db,) = set(store._open_readers) - before
+    holds, swapping = threading.Event(), threading.Event()
+
+    def scan_step() -> None:  # stands in for ``_fetch`` on the other scan
+        with store._scan_locks[x_db]:
+            holds.set()
+            swapping.wait(10)
+            time.sleep(0.2)  # the swap now holds ``_lock`` and waits for this scan lock
+            holder.pop()  # the lease is finalised on this thread
+
+    def swap() -> None:
+        swapping.set()
+        with store.loading(fresh=True):
+            pass
+
+    ts = threading.Thread(target=scan_step, daemon=True)
+    ts.start()
+    assert holds.wait(10)
+    tw = threading.Thread(target=swap, daemon=True)
+    tw.start()
+    ts.join(10)
+    tw.join(10)
+    assert not ts.is_alive() and not tw.is_alive(), "deadlock: finaliser vs the swap"
+    del other
+    store.flush([], label=b"after")  # the next locked operation drains the queued release
+    assert not store._open_readers
+    store.close()
