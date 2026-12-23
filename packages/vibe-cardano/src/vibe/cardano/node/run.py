@@ -1072,10 +1072,10 @@ def _preimport_modules() -> None:
     try to import the same module simultaneously at startup.
     Pre-importing resolves all lazy imports on the main thread.
     """
+    import vibe.cardano.consensus.protocol.leader  # noqa: F401
     import vibe.cardano.crypto.kes  # noqa: F401
     import vibe.cardano.crypto.vrf  # noqa: F401
     import vibe.cardano.forge.block  # noqa: F401
-    import vibe.cardano.forge.leader  # noqa: F401
     import vibe.cardano.network.blockfetch.codec  # noqa: F401
     import vibe.cardano.network.blockfetch_protocol  # noqa: F401
     import vibe.cardano.network.chainsync  # noqa: F401
