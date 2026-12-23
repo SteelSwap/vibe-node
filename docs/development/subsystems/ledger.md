@@ -1666,7 +1666,9 @@ sequenceDiagram
   `ChainDB/Impl/Background.hs`), so an error in the step takes the node down. The loop is
   woken by a partial release and by a scan's end, and retries an incomplete step after
   10 ms, doubling up to 1 s. Until it is wired, a pending backlog is folded by the next
-  boundary's own release, or by SQLite when the last connection closes.
+  boundary's own release, or by SQLite when the last connection closes. *Review of follow-up 3:* until then the WAL also keeps every tip flush's frames,
+  about 22 MiB per mainnet-like block here, and `memory.current` keeps the backlog's
+  cached WAL pages (open question 31).
 
 Tests (failing first, 5dd806ec; `test_state_store_maintenance.py`):
 
@@ -1717,6 +1719,65 @@ Results are in `benchmarks/state_store/results/linux_maintenance_probe.json`.
   ends, so that window is the scan's own length plus at most one retry.
 * *Tip flushes while the step copies* take 0.14-0.38 s (I/O shared with the copy), not
   the 0.06-0.08 s of an idle store. None waits for the step.
+
+**Review of follow-up 3** (adversarial, 2026-12-23). Verdict: the design holds. No tip
+flush checkpoints the boundary backlog through `flush`, the redone `checkpoint()` or the
+writer's automatic checkpoint. The review tried these and found them sound (probes, not
+all kept as tests):
+
+* a reader opened in the middle of a step;
+* a step racing tip flushes, scans, boundary builds and `checkpoint()` calls on six
+  threads (three 20 s seeds: no error, rows equal, `integrity_check` ok, WAL 0 after the
+  last step);
+* `close()` and a fresh load in the middle of a step. Both wait for the copy (0.5 s with
+  a slowed copy) and end the loop thread cleanly.
+
+It found two paths that still put a large copy on the tip path, each fixed with a failing
+test first:
+
+| Defect | Effect | Fix |
+|---|---|---|
+| The step's `TRUNCATE` copied every frame its single PASSIVE pass had not reached, while holding the writer lock (RESTART and TRUNCATE checkpoint "all frames in the log", [`wal_checkpoint_v2`](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html)) | A large commit that lands during the seconds-long copy, such as the boundary's reward flush or a second build, was copied there. A tip flush waits for that on its 5 s busy handler, under the store lock, and fails with `database is locked` past it. The test measured 6.9 MB written under the lock | `_passive_until_short`: PASSIVE runs again until a pass copies at most 1,000 frames (`_TAIL_FRAMES`), at most 8 passes per step. Only then does the `TRUNCATE` run, so it copies only that short tail |
+| The pending flag is in memory only. After a crash, SQLite rebuilds the WAL index from the WAL ([file format](https://www.sqlite.org/fileformat2.html), 4.6) and copies no frame: the reopened index's backfill count was 0 | With a backlog in the WAL at the crash, the first commit to reach the automatic checkpoint copied it. When the open had nothing to write, that commit was the first tip flush (7.7 MB in the test, the whole backlog in the node) | The open runs the no-wait `TRUNCATE` first, on the boot path. A reader in another process makes it partial, and the open then hands the rest to the step |
+
+Independent numbers (`maintenance_probe.py`, now with `--large`). The setup:
+
+* a fresh container per tree, 6 GB cgroup, no swap, cold, a 1 M-UTxO store;
+* *non-decisive*: one other session's single test process was busy. Host load was
+  3.1-4.4 and container load 0.8-1.7, recorded per row.
+
+| | 2.6 M | 5.2 M |
+|---|---|---|
+| Tip flush after a partial release, 01de61ec → fix (`linux_maintenance_review_q17.json`) | 0.36-0.40 → 0.063-0.070 s | 0.65-0.69 → 0.064-0.071 s |
+| `memory.current` between the partial release and the step | 1,086-1,095 MiB | 2,011-2,022 MiB |
+| `maintain()` / its peak `memory.current` (anon) / after it | 0.29-0.30 s / 1,551 MiB (110-111) / 136-137 MiB | 0.62-0.67 s / 2,939-2,941 MiB (106-107) / 133-136 MiB |
+| Large write during the step: its `TRUNCATE`, 543342ad → fix (`linux_maintenance_review_tail.json`, before-after-before) | 67-70 → 5 ms | 120-122 → 8 ms |
+| The first tip flush after that write, 543342ad → fix | 139-170 → 80 ms | 204-210 → 121 ms |
+
+These confirm the implementer's figures. `memory.current` returns to 133-137 MiB after
+the step. The large-write gap is small at this scale because the stand-in flush is
+300 k entries. It grows with the size of the write that lands during the copy.
+
+Open questions from the review (PR #208, 31-33):
+
+* **31.** *The store relies on its caller.* While a backlog is pending, the writer's
+  automatic checkpoint is off. A mainnet-like tip flush appends about 22 MiB of WAL
+  (measured), so until `run_maintenance` runs the WAL and its cached pages grow by that
+  much per block. Nothing calls it yet, so "folded by the next boundary" means a WAL of
+  hundreds of GB on mainnet. S6 must fork the loop. A store-owned fallback would remove
+  the dependency: a thread that the first partial release starts, whose error is raised
+  by the next `flush`. That fallback needs a decision.
+* **32.** *A finalizer can deadlock on the lock order.* `ReaderLease.__del__` takes
+  `_lock`, and the cyclic GC can run it on any thread, including one that holds
+  `_maint_lock` (the step) or a scan lock (`_fetch`). If another thread holds `_lock`
+  and waits for that lock (`close`, a fresh load's swap), neither moves. This needs a
+  lease in a garbage cycle. The scan-lock case predates follow-up 3. A non-blocking
+  release from `__del__` (try the lock; otherwise queue the connection for the next
+  holder) would remove both.
+* **33.** *`close()` waits for a running copy* (up to the copy's length, 0.6 s here at
+  5.2 M) while it holds the store lock. `Connection.interrupt()` on the step's connection
+  would cut that short, but the step would then have to treat the interrupt as "not
+  done" rather than as an error.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

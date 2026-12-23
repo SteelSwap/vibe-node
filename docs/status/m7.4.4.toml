@@ -108,3 +108,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "m7.4.4c (VNODE-596) follow-up 3 numbers (Linux, 6 GB cgroup, before/after in fresh containers, cold and warm; non-decisive, one other test worker busy, load per row): the tip flush after a partial boundary release 0.34-0.48 -> 0.06-0.12 s at 2.6M and 0.65-0.80 -> 0.07-0.08 s at 5.2M accounts; the maintenance step 0.28-0.29 / 0.58-0.83 s with peak memory.current 1.55 / 2.94 GB (page cache, anon 106-110 MiB) and 134-137 MiB after it, the same as the old in-flush release; tip flushes while the step copies 0.14-0.38 s"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_maintenance_probe.json"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) follow-up 3 adversarial review: design sound (no tip flush checkpoints the backlog through flush, the redone checkpoint or the automatic checkpoint; a reader opened mid-step, close and a fresh load mid-step, and a six-thread race of steps, tip flushes, scans, builds and checkpoint calls all clean); two defects fixed with failing tests first: the step's TRUNCATE copied a large commit that landed during its copy while holding the writer lock (now PASSIVE repeats until a pass copies at most 1,000 frames), and a backlog a crash left was copied by the first tip flush after reopen (now folded by the open)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store_maintenance.py"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) follow-up 3 review numbers (Linux, 6 GB cgroup, cold, fresh container per tree; non-decisive, load per row): tip flush after a partial release 0.36-0.40 -> 0.063-0.070 s at 2.6M and 0.65-0.69 -> 0.064-0.071 s at 5.2M; maintain() 0.29-0.30 / 0.62-0.67 s, peak memory.current 1,551 / 2,940 MiB (anon 106-111), 133-137 MiB after; with a large write during the step its writer-locked TRUNCATE 67-70 -> 5 ms and 120-122 -> 8 ms"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_maintenance_review_tail.json"
