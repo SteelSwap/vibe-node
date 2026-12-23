@@ -42,6 +42,15 @@ No silent skips
     ``importorskip``, a fixture skip...) is reported as a failure, and so is any
     module skipped at collection time (its markers cannot be known, so it might
     be hiding oracle tests).
+
+Nothing to compare (m7.0.4b)
+    ``@pytest.mark.no_haskell_check(reason="...")`` marks a test that has no
+    Haskell check to port, such as a vendored golden file no Haskell test
+    reads. The plugin skips it with ``"no Haskell check: <reason>"``: it is
+    neither a pass nor an xfail, and ``--require-oracles`` keeps it skipped
+    (the oracle is not missing; there is nothing to ask it). The reason is
+    required, and a registry entry for such a test fails the run, so an entry
+    cannot count it as a divergence (nor, once deleted, as a pass).
 """
 
 from __future__ import annotations
@@ -61,6 +70,8 @@ DEFAULT_REGISTRY = "tests/conformance/divergences"
 ENV_VAR = "VIBE_DIVERGENCE_REGISTRY"
 INI_NAME = "divergence_registry"
 ORACLE_MARKERS = frozenset({"conformance", "golden", "oracle", "devnet"})
+NO_CHECK_MARKER = "no_haskell_check"
+"""Marks a test with no Haskell check to port; skipped with its reason (m7.0.4b)."""
 
 _REQUIRED = ("test_id", "finding", "owner_branch", "note")
 _OPTIONAL = ("match",)
@@ -103,6 +114,7 @@ change to this table."""
 
 _NEEDS_MATCH = frozenset({"Failed"})
 _REGISTRY_KEY = pytest.StashKey[dict[str, "Divergence"]]()
+_NO_CHECK_ERROR = pytest.StashKey[str]()
 
 
 class RegistryError(ValueError):
@@ -258,6 +270,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 def pytest_configure(config: pytest.Config) -> None:
     """Load and validate the divergence registry once per session."""
+    config.addinivalue_line(
+        "markers",
+        f"{NO_CHECK_MARKER}(reason): no Haskell check to port (e.g. a golden file no Haskell "
+        "test reads); skipped with the reason, never a pass, never registrable",
+    )
     path, explicit = registry_dir(config)
     if explicit and not path.is_dir():
         raise pytest.UsageError(f"divergence registry directory not found: {path}")
@@ -274,20 +291,33 @@ class UnknownRegistryIds(pytest.Item):
     """A failing item standing for registered test ids that match no collected test.
 
     An item rather than a usage error so the message also survives pytest-xdist,
-    whose workers collect: every worker adds the same item.
+    whose workers collect: every worker adds the same item. ``no_check`` lists
+    the registered ids of ``no_haskell_check`` tests (m7.0.4b), also an error.
     """
 
-    def __init__(self, *, unknown: list[str], **kwargs: object) -> None:
+    def __init__(
+        self, *, unknown: list[str], no_check: list[str] | None = None, **kwargs: object
+    ) -> None:
         super().__init__(**kwargs)
         self.unknown = unknown
+        self.no_check = no_check or []
 
     def runtest(self) -> None:
-        """Fail, listing the unknown ids."""
-        raise RegistryError(
-            f"{len(self.unknown)} registered test id(s) match no collected test (renamed "
-            "or removed test, typo, or missing test data); delete or fix them:\n  "
-            + "\n  ".join(self.unknown)
-        )
+        """Fail, listing the unknown ids and the registered no-check tests."""
+        parts = []
+        if self.unknown:
+            parts.append(
+                f"{len(self.unknown)} registered test id(s) match no collected test (renamed "
+                "or removed test, typo, or missing test data); delete or fix them:\n  "
+                + "\n  ".join(self.unknown)
+            )
+        if self.no_check:
+            parts.append(
+                f"{len(self.no_check)} registered test id(s) are {NO_CHECK_MARKER} tests "
+                "(nothing to compare: skipped, never a pass or a divergence); delete them:\n  "
+                + "\n  ".join(self.no_check)
+            )
+        raise RegistryError("\n".join(parts))
 
     def repr_failure(
         self, excinfo: pytest.ExceptionInfo[BaseException], style: object = None
@@ -321,12 +351,26 @@ def pytest_collection_modifyitems(
     """
     registry = config.stash.get(_REGISTRY_KEY, {})
     unknown: list[str] = []
+    no_check: list[str] = []
+    for item in items:
+        if (mark := item.get_closest_marker(NO_CHECK_MARKER)) is not None:
+            reason = mark.kwargs.get("reason", mark.args[0] if mark.args else "")
+            if not isinstance(reason, str) or not reason.strip():
+                item.stash[_NO_CHECK_ERROR] = (
+                    f"{item.nodeid}: {NO_CHECK_MARKER} needs a non-empty reason"
+                )
+                continue
+            if div := registry.get(item.nodeid):
+                no_check.append(f"{div.system}.toml: {item.nodeid}")
+            item.add_marker(pytest.mark.skip(reason=f"no Haskell check: {reason.strip()}"))
     if registry:
         collected: set[str] = set()
         files: set[Path] = set()
         for item in items:
             collected.add(item.nodeid)
             files.add(item.path.resolve())
+            if item.get_closest_marker(NO_CHECK_MARKER) is not None:
+                continue
             if div := registry.get(item.nodeid):
                 item.add_marker(
                     pytest.mark.xfail(strict=True, reason=div.reason, raises=div.xfail_raises())
@@ -339,10 +383,19 @@ def pytest_collection_modifyitems(
             and (config.rootpath / test_id.split("::", 1)[0]).resolve() in files
         )
     yield
-    if unknown:
+    if unknown or no_check:
         items.append(
-            UnknownRegistryIds.from_parent(session, name="divergence-registry", unknown=unknown)
+            UnknownRegistryIds.from_parent(
+                session, name="divergence-registry", unknown=unknown, no_check=no_check
+            )
         )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Fail a ``no_haskell_check`` test whose marker has no reason."""
+    if (msg := item.stash.get(_NO_CHECK_ERROR, None)) is not None:
+        pytest.fail(msg, pytrace=False)
 
 
 def _skip_reason(longrepr: object) -> str:
@@ -365,6 +418,7 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]):
         report.skipped
         and report.when in ("setup", "call")
         and not hasattr(report, "wasxfail")
+        and item.get_closest_marker(NO_CHECK_MARKER) is None
         and item.config.getoption("require_oracles")
     ):
         markers = sorted(ORACLE_MARKERS.intersection(m.name for m in item.iter_markers()))

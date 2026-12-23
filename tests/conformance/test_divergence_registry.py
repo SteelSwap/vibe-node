@@ -379,7 +379,7 @@ def test_no_haskell_check_needs_a_reason(pytester, registry) -> None:
         test_nc="import pytest\n\n@pytest.mark.no_haskell_check\ndef test_unread():\n    pass\n"
     )
     result = _run(pytester, "test_nc.py")
-    result.assert_outcomes(failed=1, skipped=0, passed=0)
+    result.assert_outcomes(errors=1, skipped=0, passed=0)
     result.stdout.fnmatch_lines(["*no_haskell_check needs a non-empty reason*"])
 
 
@@ -390,5 +390,8 @@ def test_registered_no_haskell_check_test_fails(pytester, registry) -> None:
     result = _run(pytester, "test_nc.py")
     result.assert_outcomes(failed=1, skipped=1)
     result.stdout.fnmatch_lines(
-        ["*serialization.toml: test_nc.py::test_unread*no_haskell_check*delete*"]
+        [
+            "*are no_haskell_check tests*delete them:",
+            "*serialization.toml: test_nc.py::test_unread",
+        ]
     )

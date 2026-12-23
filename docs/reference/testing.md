@@ -83,9 +83,17 @@ Do not edit the allowlist by hand to add a file.
 | `slow` | Large data sets, statistical tests | no |
 | `tcp` | Real localhost sockets; excluded by default (`addopts = -m 'not tcp'`) | no |
 | `requires_immutabledb` | Needs a production ImmutableDB on disk | no |
+| `no_haskell_check(reason=...)` | Nothing to compare: no Haskell check exists to port (a golden file no Haskell test reads). Registered by the divergence plugin | n/a |
 
 `--require-oracles` applies to tests carrying the four oracle markers
 (`golden`, `conformance`, `oracle`, `devnet`).
+
+`no_haskell_check` (M7.0.4b) is the one permitted skip. The plugin skips the
+test with `no Haskell check: <reason>`, so it is neither a pass nor an xfail.
+`--require-oracles` keeps it skipped, because no oracle is missing: there is
+nothing to ask one. The reason is required, and a divergence-registry entry
+for such a test fails the run (`divergence-registry`), so no entry can count
+it as divergent, or as passing once the entry is deleted.
 
 ## CI
 
@@ -250,17 +258,19 @@ copied into the repo.
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | Harness | `packages/vibe-tools/src/vibe/tools/conformance/golden.py` | The vendored roots (`CORPORA`), case ids and kinds (`describe`), the manifest, `iter_golden`/`golden_case` (the `GoldenCase` of `vibe.tools.oracle.types`), the per-case check (`check_codec_case`) and the per-kind table |
-| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 635 at the 11.2.4 pins (407 from m7.0.4's roots, 228 from m7.0.4b's extra roots) |
+| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 635 at the 11.2.4 pins (407 from m7.0.4's roots, 228 from m7.0.4b's extra roots): 25 pass, 20 skipped (unread), 590 divergent |
 | Adapters | `tests/conformance/golden/golden_adapters/<system>.py` | One `CodecAdapter` per kind, wiring vibe's existing codecs (`register_codec`) |
-| Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Per the case's check mode (`check_mode`): decode and re-encode byte-identical (`round-trip`), decode only (`decode`), and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes; `unread` files (no Haskell test reads them) have nothing to check |
+| Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Per the case's check mode (`check_mode`): decode and re-encode byte-identical (`round-trip`), decode only (`decode`), and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes. `unread` files (no Haskell test reads them, `UNREAD`) are SKIPPED with the reason via `no_haskell_check`, never passing; `check_codec_case` raises `UnreadGoldenError` for them |
 | Check modes | `tests/conformance/golden/test_check_modes.py` | Re-derives each extra-root file's check mode, and the unread files, from the Haskell test sources at the pins |
 | Crypto test | `tests/conformance/golden/test_crypto_vectors.py` | cardano-base VRF (`Test.Crypto.VRF`) vectors against `vibe.cardano.crypto`, and the BLS12-381 (`Test.Crypto.EllipticCurve`) vectors through the uplc fork's Plutus BLS builtins (pyblst) |
 | Hash pairs | `tests/conformance/golden/test_hash_pairs.py` | From the golden bytes alone: every hash golden that is a real hash is paired with the file it hashes and the Haskell hash of that file matches; the dummy ones (`mkDummyHash 0`, `serializeCborHash "golden"`) stay unpaired |
+| Unread guard | `tests/conformance/golden/test_unread_goldens.py` | An unread file can never count as passing: its test carries `no_haskell_check` with the reason, `check_codec_case` refuses it, the table counts it as skipped (not pass, not divergent), and a registry entry for one fails `kind_table` and `golden_status --check` |
 | Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table |
 
 A case that vibe cannot pass yet is a registered divergence (strict xfail) in
 its system's registry file, never a skip; each names the finding and owner
-branch that fix it. The pass and divergence counts per kind are on the
+branch that fix it. The only skips are the 20 unread files, which have no
+Haskell check. The pass, skipped and divergent counts per kind are on the
 [Test Matrix](../development/test-matrix.md#golden-corpus-status), generated
 from the registry. Byron and TPraos
 kinds are owned by the DEFER-LOW Byron and TPraos modules; Dijkstra and Leios
@@ -270,7 +280,7 @@ raises `MissingCodecError` (not an `AssertionError`), so a golden entry's
 lands and its bytes differ.
 
 ```bash
-# The lane (682 tests: about 15 s serial, of it 6 s CPU; about 5 s with -n auto)
+# The lane (707 tests: about 15 s serial, of it 6 s CPU; about 5 s with -n auto)
 uv run pytest tests/conformance/golden
 # The per-kind table in the terminal
 uv run python -m vibe.tools.conformance.golden

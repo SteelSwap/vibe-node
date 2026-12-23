@@ -33,6 +33,8 @@ from golden_support import MANIFEST, REPO
 
 from vibe.tools.conformance.golden import (
     BYRON_DECODE_ONLY,
+    DECODE_GAPS,
+    DECODE_ONLY_KINDS,
     UNREAD,
     check_mode,
     describe,
@@ -108,7 +110,7 @@ def test_cardano_binary_goldens_are_unread() -> None:
 
 
 def test_every_unread_case_is_in_the_manifest() -> None:
-    assert UNREAD <= set(MANIFEST)
+    assert set(UNREAD) <= set(MANIFEST)
     assert BYRON_DECODE_ONLY <= set(MANIFEST)
 
 
@@ -159,6 +161,63 @@ def test_shelley_genesis_golden_is_decoded() -> None:
     ).read_text()
     assert 'goldenTestJSON example =<< getDataFileName "test/Golden/ShelleyGenesis"' in text
     assert check_mode("shelley-suite/ShelleyGenesis") == "decode"
+
+
+# Decode-only kinds: where the Haskell test reads the file and what it compares
+# the decoded value with (Elder's decision of 2026-12-23: each one that compares
+# more than vibe's decode is a gap in docs/specs/gap-analysis.md).
+_DECODE_COMPARES = {
+    "byron-ledger/json-genesis": (
+        "eras/byron/ledger/impl/testlib/Test/Cardano/Chain/Genesis/Json.hs",
+        "goldenTestCanonicalJSONDec\n    exampleGenesisData0",
+    ),
+    "byron-crypto/json": (
+        "eras/byron/crypto/testlib/Test/Cardano/Crypto/Json.hs",
+        "goldenTestJSONDec\n    exampleProtocolMagic4",
+    ),
+    "alonzo-suite/genesis-json": (
+        "eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs",
+        "deserialized `shouldBe` Right expectedGenesis",
+    ),
+    "alonzo-suite/min-fee-block": (
+        "eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs",
+        "Coin 1006053 `shouldBe` alonzoMinFeeTx pp firstTx",
+    ),
+    "shelley-suite/genesis-json": (
+        "eras/shelley/test-suite/test/Test/Cardano/Ledger/Shelley/Serialisation/Golden/Genesis.hs",
+        "val @?= expected",
+    ),
+}
+
+
+def test_every_decode_only_kind_is_a_gap_or_matches_haskell() -> None:
+    decode_kinds = {describe(c).kind for c in MANIFEST if check_mode(c) == "decode"}
+    byron_cbor = {describe(c).kind for c in BYRON_DECODE_ONLY}
+    assert decode_kinds == set(DECODE_ONLY_KINDS) | byron_cbor
+    # A gap exactly where the Haskell test compares the decoded value.
+    assert set(DECODE_GAPS) == set(_DECODE_COMPARES)
+    assert set(DECODE_GAPS) | {"ledger/pparams-json"} == set(DECODE_ONLY_KINDS)
+
+
+@pytest.mark.parametrize("kind", sorted(_DECODE_COMPARES))
+def test_decode_gap_haskell_test_compares_the_value(kind: str) -> None:
+    path, comparison = _DECODE_COMPARES[kind]
+    assert comparison in _require(LEDGER / path).read_text(), (kind, path)
+
+
+def test_pparams_json_and_byron_drop_decoders_only_decode() -> None:
+    """The decode-only checks that are not gaps: Haskell compares nothing more."""
+    core = _require(
+        LEDGER / "libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Core/JSON.hs"
+    ).read_text()
+    assert "eitherDecodeFileStrict @(PParams era) >=> expectRightDeepExpr_" in core
+    vintage = _require(
+        LEDGER
+        / "libs/cardano-ledger-binary/testlib/Test/Cardano/Ledger/Binary/Vintage/Helpers"
+        / "GoldenRoundTrip.hs"
+    ).read_text()
+    body = vintage[vintage.index("deprecatedGoldenDecode lbl decoder path =") :]
+    assert "decodeFullDecoder byronProtVer lbl decoder) bs === Just (Right ())" in body[:400]
 
 
 @pytest.mark.parametrize(

@@ -43,7 +43,8 @@ Haskell counterparts (paths under ``vendor/``):
     ``deprecatedGoldenDecode`` (decode only, :177-182) and the
     ``goldenTestJSONDec``/``goldenTestCanonicalJSONDec`` JSON decodes, called
     from ``eras/byron/{ledger/impl,crypto}/testlib/Test/Cardano/{Chain,Crypto}/*``.
-    Fifteen of these files are read by no test at the pin (:data:`UNREAD`).
+    Fifteen of these files are read by no test at the pin (:data:`UNREAD`;
+    their tests are skipped, never counted as passing).
   - ``eras/alonzo/test-suite/golden``: ``Test.Cardano.Ledger.Alonzo.Golden``
     (``eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs:181-262``):
     ``block.cbor`` by ``cborAnnGoldenSpec`` at ``eraProtVerLow`` (5), the JSON
@@ -109,6 +110,7 @@ __all__ = [
     "BYRON_DECODE_ONLY",
     "CHECK_MODES",
     "CRYPTO_TESTS",
+    "DECODE_GAPS",
     "DECODE_ONLY_KINDS",
     "ERA_PROT_VER_HIGH",
     "UNREAD",
@@ -116,6 +118,7 @@ __all__ = [
     "CaseInfo",
     "GoldenCheckError",
     "MissingCodecError",
+    "UnreadGoldenError",
     "check_codec_case",
     "check_mode",
     "describe",
@@ -128,6 +131,7 @@ __all__ = [
     "render_kind_table",
     "scan",
     "test_node_id",
+    "unread_reason",
     "write_manifest",
 ]
 
@@ -223,11 +227,35 @@ DECODE_ONLY_KINDS: Mapping[str, str] = {
     "alonzo-suite/genesis-json": "eitherDecodeFileStrict of the mainnet Alonzo genesis must "
     "equal expectedGenesis (Alonzo/Golden.hs:221-227)",
     "alonzo-suite/min-fee-block": "decodeFullAnnotator at eraProtVerHigh, then alonzoMinFeeTx "
-    "of the first tx must be 1006053 lovelace (Alonzo/Golden.hs:229-262)",
+    "of the first tx must be 1006053 lovelace (Alonzo/Golden.hs:230-268)",
     "shelley-suite/genesis-json": "goldenTestJSON decodes the file and compares it with "
     "exampleShelleyGenesis (Shelley/Serialisation/Golden/Genesis.hs:51-64)",
 }
 """Kinds whose Haskell golden check is a decode, not ``encode example == golden``."""
+
+DECODE_GAPS: Mapping[str, str] = {
+    "byron-ledger/json-genesis": "conformance-the-byron-legacy-genesis-golden-is-decoded-but-"
+    "not-compared-with-the-haskell-example",
+    "byron-crypto/json": "conformance-the-byron-legacy-protocolmagic-goldens-are-decoded-but-"
+    "not-compared-with-the-haskell-examples",
+    "alonzo-suite/genesis-json": "conformance-the-mainnet-alonzo-genesis-golden-is-decoded-but-"
+    "not-compared-with-expectedgenesis",
+    "alonzo-suite/min-fee-block": "conformance-the-alonzo-node-issue-4228-block-is-decoded-but-"
+    "its-minimum-fee-is-not-checked",
+    "shelley-suite/genesis-json": "conformance-the-shelley-genesis-golden-is-decoded-but-not-"
+    "compared-with-exampleshelleygenesis",
+}
+"""Decode-only kinds whose Haskell test does more than decode: it compares the
+decoded value with an example (or, for the min-fee block, computes the fee
+from it), while vibe's ``decode`` check stops at the decode. Each is a gap in
+``docs/specs/gap-analysis.md`` (value: the heading's anchor), to deepen later
+(Elder's decision, 2026-12-23). The other decode-only checks match Haskell's:
+``ledger/pparams-json`` (``goldenJsonPParamsSpec`` decodes and forces the
+value, ``expectRightDeepExpr_``, JSON.hs:70-76) and :data:`BYRON_DECODE_ONLY`
+(``deprecatedGoldenDecode`` decodes with a ``drop*`` decoder and compares with
+``Right ()``, Vintage/Helpers/GoldenRoundTrip.hs:177-182).
+``tests/conformance/golden/test_check_modes.py`` re-derives this split from
+the Haskell sources."""
 
 BYRON_DECODE_ONLY: frozenset[str] = frozenset(
     {
@@ -273,40 +301,80 @@ BYRON_DECODE_ONLY: frozenset[str] = frozenset(
 (Vintage/Helpers/GoldenRoundTrip.hs:177-182) with a ``drop*`` decoder, for the
 SSC payloads, the boundary (EBB) parts and the VSS crypto types."""
 
-UNREAD: frozenset[str] = frozenset(
-    {
-        *(
-            f"byron-ledger/cbor/{n}"
-            for n in (
-                "block/ExtraBodyData",
-                "block/StaticConfig_GCSpec",
-                "common/Address",
-                "update/AttackTarget_NetworkAddressTarget",
-                "update/AttackTarget_PubKeyAddressTarget",
-                "update/BlockHeader_Boundary",
-                "update/CommitmentSignature",
-                "update/HashTx",
-                "update/SharesDistribution",
-                "update/StaticConfig_GCSpec",
-                "update/StaticConfig_GCSrc",
-                "utxo/TxOutList1",
-            )
-        ),
-        *(f"byron-crypto/json/ProtocolMagic{i}_Legacy_HasNetworkMagic" for i in range(3)),
-        *(f"cardano-binary/TestSimpleIndexed{i}" for i in range(1, 6)),
-    }
+_BYRON_LEDGER_UNREAD = (
+    "block/ExtraBodyData",
+    "block/StaticConfig_GCSpec",
+    "common/Address",
+    "update/AttackTarget_NetworkAddressTarget",
+    "update/AttackTarget_PubKeyAddressTarget",
+    "update/BlockHeader_Boundary",
+    "update/CommitmentSignature",
+    "update/HashTx",
+    "update/SharesDistribution",
+    "update/StaticConfig_GCSpec",
+    "update/StaticConfig_GCSrc",
+    "utxo/TxOutList1",
 )
-"""Vendored golden files no Haskell test reads at the pins: listed in the
-packages' ``data-files`` (Byron) or nowhere (cardano-binary), but no test
-source names them. There is nothing to compare, so their case test passes;
-``test_check_modes.py`` re-checks from the Haskell sources that they stay
-unread (a vendor bump that starts reading one fails there)."""
+
+UNREAD: Mapping[str, str] = {
+    **{
+        f"byron-ledger/cbor/{n}": (
+            f"no Haskell test reads golden/cbor/{n} at the 11.2.4 pin: it is listed in "
+            "cardano-ledger-byron.cabal data-files only, and no test source in "
+            "cardano-ledger names it"
+        )
+        for n in _BYRON_LEDGER_UNREAD
+    },
+    **{
+        f"byron-crypto/json/ProtocolMagic{i}_Legacy_HasNetworkMagic": (
+            f"no Haskell test reads golden/json/ProtocolMagic{i}_Legacy_HasNetworkMagic at "
+            "the 11.2.4 pin: it is listed in cardano-crypto-wrapper.cabal data-files only; "
+            "its goldenTestJSONDec reader was removed by cardano-ledger d1674af7de (2019, "
+            "'Revamp ProtocolMagic/Id in Genesis datatypes') and Test/Cardano/Crypto/Json.hs "
+            "reads only the two _NMMustBe* files"
+        )
+        for i in range(3)
+    },
+    **{
+        f"cardano-binary/TestSimpleIndexed{i}": (
+            f"no Haskell test reads cardano-binary/test/golden/TestSimpleIndexed{i} at the "
+            "11.2.4 pin: no cardano-base source or .cabal file names it"
+        )
+        for i in range(1, 6)
+    },
+}
+"""Vendored golden files no Haskell test reads at the pins, with the reason.
+
+Listed in the packages' ``data-files`` (Byron) or nowhere (cardano-binary),
+but no test source names them, so there is nothing to compare. They are
+SKIPPED, never passing (Elder's decision, 2026-12-23): the case test carries
+``no_haskell_check(reason=...)``, which the divergence plugin turns into a
+skip with that reason; :func:`check_codec_case` raises
+:class:`UnreadGoldenError`; the status table counts them as skipped, outside
+the pass and divergent counts; and a registry entry for one is an error
+(:func:`kind_table`). ``test_check_modes.py`` re-checks from the Haskell
+sources that they stay unread (a vendor bump that starts reading one fails
+there)."""
+
+
+def unread_reason(case_id: str) -> str | None:
+    """Why no Haskell test reads ``case_id``, or ``None`` when one does."""
+    return UNREAD.get(case_id)
+
 
 _HEXDUMP_PREFIXES = ("byron-ledger/cbor/", "byron-crypto/", "cardano-binary/")
 
 
 class GoldenCheckError(AssertionError):
     """A golden case failed a check: vibe's bytes or hash differ from Haskell's."""
+
+
+class UnreadGoldenError(Exception):
+    """The case is unread (:data:`UNREAD`): there is no Haskell check to run.
+
+    Raised instead of returning, so no caller can count an unread case as
+    passing. Deliberately not in the registry's ``raises`` vocabulary.
+    """
 
 
 class MissingCodecError(Exception):
@@ -626,6 +694,9 @@ def _adapter(case: GoldenCase):  # type: ignore[no-untyped-def]
 def check_codec_case(case_id: str, root: Path) -> None:
     """Run the golden checks for one codec case; raises :class:`GoldenCheckError`.
 
+    An unread case (:data:`UNREAD`) raises :class:`UnreadGoldenError`: it has
+    no check, so it can neither pass nor fail (its test is skipped).
+
     1. vibe decodes the golden (``CodecAdapter.decode``);
     2. vibe re-encodes the value to exactly the golden bytes (``encode example ==
        golden``, Golden.hs:93-192), except where :func:`check_mode` is
@@ -635,7 +706,7 @@ def check_codec_case(case_id: str, root: Path) -> None:
     """
     mode = check_mode(case_id)
     if mode == "unread":
-        return  # no Haskell check to port; test_check_modes.py proves it unread
+        raise UnreadGoldenError(f"{case_id}: {UNREAD[case_id]}")
     case = golden_case(case_id, root)
     source = hash_source(case_id)
     if case.kind == "ledger/hashtx":
@@ -680,7 +751,11 @@ def _first_diff(a: bytes, b: bytes) -> int:
 
 @dataclass(frozen=True, slots=True)
 class KindRow:
-    """Per-kind totals: files, passing cases and divergences by owner branch."""
+    """Per-kind totals: files, passing, skipped (unread) and divergent cases by owner.
+
+    ``files == passing + skipped + divergent``. An unread case is only ever
+    ``skipped``: never passing, never divergent.
+    """
 
     kind: str
     files: int
@@ -689,19 +764,29 @@ class KindRow:
     findings: tuple[str, ...]
     systems: tuple[str, ...]
     checks: Mapping[str, int] = ()  # type: ignore[assignment]
+    skipped: int = 0
+
+    @property
+    def divergent(self) -> int:
+        """Cases registered as divergences."""
+        return sum(self.owners.values())
 
 
 def kind_table(
     case_ids: Iterable[str], registry: Mapping[str, object]
-) -> tuple[list[KindRow], list[str]]:
+) -> tuple[list[KindRow], list[str], list[str]]:
     """Join the manifest with the divergence registry.
 
     ``registry`` maps pytest node ids to entries with ``owner_branch``,
     ``finding`` and ``system`` attributes
     (:class:`vibe.tools.conformance.divergences.Divergence`). Returns the
-    rows and the golden test ids registered for no manifest case.
+    rows, the golden test ids registered for no manifest case, and the test
+    ids registered for an unread case (an error: such a case is skipped, and
+    an entry must not make it count as divergent, or as passing once deleted).
     """
     files: Counter[str] = Counter()
+    skipped: Counter[str] = Counter()
+    unread_registered: list[str] = []
     checks: dict[str, Counter[str]] = defaultdict(Counter)
     owners: dict[str, Counter[str]] = defaultdict(Counter)
     findings: dict[str, set[str]] = defaultdict(set)
@@ -713,6 +798,11 @@ def kind_table(
         checks[kind][check_mode(cid)] += 1
         node = test_node_id(cid)
         known.add(node)
+        if cid in UNREAD:
+            skipped[kind] += 1
+            if node in registry:
+                unread_registered.append(node)
+            continue
         if (div := registry.get(node)) is not None:
             owners[kind][div.owner_branch] += 1  # type: ignore[attr-defined]
             findings[kind].add(div.finding)  # type: ignore[attr-defined]
@@ -723,15 +813,16 @@ def kind_table(
         KindRow(
             kind=k,
             files=n,
-            passing=n - sum(owners[k].values()),
+            passing=n - sum(owners[k].values()) - skipped[k],
             owners=dict(sorted(owners[k].items())),
             findings=tuple(sorted(findings[k])),
             systems=tuple(sorted(systems[k])),
             checks=dict(sorted(checks[k].items())),
+            skipped=skipped[k],
         )
         for k, n in sorted(files.items())
     ]
-    return rows, stray
+    return rows, stray, sorted(unread_registered)
 
 
 def _checks(r: KindRow, sep: str) -> str:
@@ -743,40 +834,40 @@ def _checks(r: KindRow, sep: str) -> str:
 def render_kind_table(rows: Iterable[KindRow], markdown: bool = True) -> str:
     """The per-kind table as markdown (docs) or plain text (terminal).
 
-    ``unread`` cases pass by construction (there is no Haskell check); the
-    total line counts them apart so the pass figure is not inflated.
+    ``Skipped`` counts the ``unread`` cases (no Haskell test reads the file,
+    :data:`UNREAD`); they are in neither the pass nor the divergent count.
     """
     rows = list(rows)
     total = sum(r.files for r in rows)
     passing = sum(r.passing for r in rows)
-    unread = sum(r.checks.get("unread", 0) for r in rows)
+    skipped = sum(r.skipped for r in rows)
+    divergent = sum(r.divergent for r in rows)
     if markdown:
         out = [
-            "| Kind | Files | Check | Pass | Divergent | Owner branches (files) | Findings |",
-            "|------|------:|-------|-----:|----------:|------------------------|----------|",
+            "| Kind | Files | Check | Pass | Skipped | Divergent | Owner branches (files) "
+            "| Findings |",
+            "|------|------:|-------|-----:|--------:|----------:|------------------------"
+            "|----------|",
         ]
         for r in rows:
             own = "<br>".join(f"`{b}` ({n})" for b, n in r.owners.items()) or "—"
             out.append(
-                f"| `{r.kind}` | {r.files} | {_checks(r, '<br>')} | {r.passing} | "
-                f"{r.files - r.passing} | {own} | {', '.join(r.findings) or '—'} |"
+                f"| `{r.kind}` | {r.files} | {_checks(r, '<br>')} | {r.passing} | {r.skipped} | "
+                f"{r.divergent} | {own} | {', '.join(r.findings) or '—'} |"
             )
         out.append(
-            f"| **Total** | **{total}** | | **{passing}** ({unread} unread) | "
-            f"**{total - passing}** | | |"
+            f"| **Total** | **{total}** | | **{passing}** | **{skipped}** | **{divergent}** | | |"
         )
         return "\n".join(out)
     width = max(len(r.kind) for r in rows)
-    out = [f"{'kind':<{width}}  files  pass  div  check / owners"]
+    out = [f"{'kind':<{width}}  files  pass  skip  div  check / owners"]
     for r in rows:
         own = ", ".join(f"{b}:{n}" for b, n in r.owners.items())
         out.append(
-            f"{r.kind:<{width}}  {r.files:5}  {r.passing:4}  {r.files - r.passing:3}  "
+            f"{r.kind:<{width}}  {r.files:5}  {r.passing:4}  {r.skipped:4}  {r.divergent:3}  "
             f"[{_checks(r, ', ')}] {own}"
         )
-    out.append(
-        f"{'TOTAL':<{width}}  {total:5}  {passing:4}  {total - passing:3}  ({unread} unread)"
-    )
+    out.append(f"{'TOTAL':<{width}}  {total:5}  {passing:4}  {skipped:4}  {divergent:3}")
     return "\n".join(out)
 
 
@@ -792,11 +883,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.write:
         print(f"wrote {write_manifest(root)} cases to {MANIFEST}")
         return 0
-    rows, stray = kind_table(load_manifest(root), load_registry(root / DEFAULT_REGISTRY))
+    rows, stray, unread = kind_table(load_manifest(root), load_registry(root / DEFAULT_REGISTRY))
     print(render_kind_table(rows, markdown=False))
     for t in stray:
         print(f"registered but not in the manifest: {t}", file=sys.stderr)
-    return 1 if stray else 0
+    for t in unread:
+        print(f"registered but unread (it is skipped, delete the entry): {t}", file=sys.stderr)
+    return 1 if stray or unread else 0
 
 
 if __name__ == "__main__":

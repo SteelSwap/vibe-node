@@ -33,6 +33,7 @@ flowchart LR
     A["golden_adapters/<br/>one module per system"] --> T
     T -->|passes| P["passing"]
     T -->|fails| R["divergences/*.toml<br/>strict xfail + owner"]
+    T -->|no Haskell test reads the file| S["skipped (unread)<br/>no_haskell_check"]
     M --> H["docs hook"]
     R --> H
     H --> Tab["table below"]
@@ -67,9 +68,16 @@ test that reads the file (module M7.0.4b): `round-trip` (decode, re-encode the
 same bytes), `round-trip+hash`, `decode` (Haskell only decodes the file),
 `hash`, `vector` (a cardano-base crypto vector), and `unread`: the file ships
 in the repository but no Haskell test reads it at the pin, so there is nothing
-to compare. Unread files pass by construction and are counted apart in the
-total; `tests/conformance/golden/test_check_modes.py` re-checks from the
-Haskell sources that they stay unread.
+to compare. Unread files are **skipped, never passing** (Elder's decision,
+2026-12-23). Their test carries `no_haskell_check(reason=...)`, which the
+divergence plugin turns into a skip naming why the file is unread, and the
+**Skipped** column counts them outside both Pass and Divergent. A registry
+entry for an unread file fails `golden_status --check`, the docs build and
+the accounting test (`tests/conformance/golden/test_unread_goldens.py`).
+`tests/conformance/golden/test_check_modes.py` re-checks from the Haskell
+sources that they stay unread.
+
+At the 11.2.4 pins: **635 files, 25 pass, 20 skipped (unread), 590 divergent**.
 
 Every registered divergence also names the exception it fails with today
 (`raises`, see the [Testing Guide](../reference/testing.md#divergence-registry)).
@@ -95,13 +103,41 @@ any byte difference is a real failure, not a silent XFAIL.
 The last six roots were added by M7.0.4b (228 files). The Byron ones are
 DEFER-LOW with the Byron ledger (`m7.4.27-byron-ledger-pbft`), the Dijkstra
 query goldens are on the 11.3 watch list. Fifteen Byron files and the five
-cardano-binary files are `unread`. Not in the corpus: Plutus' own goldens
+cardano-binary files are `unread`, and skipped: twelve Byron ledger files are
+in `cardano-ledger-byron.cabal`'s `data-files` but no test names them; the
+three `ProtocolMagic{0,1,2}_Legacy_HasNetworkMagic` lost their reader in
+cardano-ledger d1674af7de (2019); no cardano-base source or `.cabal` file
+names the five `TestSimpleIndexed*`. Each skip gives its own reason
+(`UNREAD` in `golden.py`). Not in the corpus: Plutus' own goldens
 (`vendor/plutus/**/golden`: compiler, pretty-printer and type-checker
 outputs, the flat `encoding-stability` and the crypto hash-parity goldens;
 the Plutus conformance suite runs separately), cardano-testnet's CLI goldens,
 the consensus tracing golden (`vendor/ouroboros-consensus/golden/tracing`) and
 the second checkouts (`vendor/cardano-ledger-protocol`, `vendor/cardano-base-leios`),
 which duplicate the files above.
+
+### Decode-only goldens that check less than Haskell
+
+A `decode` case passes when vibe decodes the file. For five kinds (six files)
+the Haskell test does more: it compares the decoded value with an example,
+or computes the minimum fee from it. Each is recorded as a gap, to deepen
+later (Elder's decision, 2026-12-23). All six are strict xfails today
+(`MissingCodecError`), so nothing passes on the weaker check yet.
+
+| Kind | Files | Haskell also checks | Gap |
+|------|------:|---------------------|-----|
+| `byron-ledger/json-genesis` | 1 | `== exampleGenesisData0`, the `RequiresMagic` default (`Chain/Genesis/Json.hs:63-71`) | [Byron legacy genesis](../specs/gap-analysis.md#conformance-the-byron-legacy-genesis-golden-is-decoded-but-not-compared-with-the-haskell-example) |
+| `byron-crypto/json` | 2 | `== exampleProtocolMagic3/4`, the legacy `NMMustBe*` mapping (`Crypto/Json.hs:20-33`) | [Byron legacy ProtocolMagic](../specs/gap-analysis.md#conformance-the-byron-legacy-protocolmagic-goldens-are-decoded-but-not-compared-with-the-haskell-examples) |
+| `alonzo-suite/genesis-json` | 1 | `== Right expectedGenesis` (`Alonzo/Golden.hs:222-228`) | [mainnet Alonzo genesis](../specs/gap-analysis.md#conformance-the-mainnet-alonzo-genesis-golden-is-decoded-but-not-compared-with-expectedgenesis) |
+| `alonzo-suite/min-fee-block` | 1 | `alonzoMinFeeTx` of the first transaction `== 1006053` (`Alonzo/Golden.hs:230-268`) | [node-issue-4228 min fee](../specs/gap-analysis.md#conformance-the-alonzo-node-issue-4228-block-is-decoded-but-its-minimum-fee-is-not-checked) |
+| `shelley-suite/genesis-json` | 1 | decoded file `@?=` the decoded JSON of `exampleShelleyGenesis` (`Serialisation/Golden/Genesis.hs:51-64`) | [Shelley genesis](../specs/gap-analysis.md#conformance-the-shelley-genesis-golden-is-decoded-but-not-compared-with-exampleshelleygenesis) |
+
+The other decode-only checks match Haskell's: `ledger/pparams-json`
+(`goldenJsonPParamsSpec` decodes and forces the value, JSON.hs:70-76) and the
+27 Byron `deprecatedGoldenDecode` files (a `drop*` decoder compared with
+`Right ()`, Vintage/Helpers/GoldenRoundTrip.hs:177-182). `DECODE_GAPS` in
+`golden.py` holds the split, and `test_check_modes.py` re-derives it from the
+Haskell sources.
 
 ### Reading the corpus
 

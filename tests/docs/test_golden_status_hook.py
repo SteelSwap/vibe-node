@@ -87,3 +87,23 @@ def test_status_summary_quotes_the_table_totals(tmp_path: Path) -> None:
         f"{divergent} divergent",
     ):
         assert quoted in summary, (quoted, summary)
+
+
+def test_decode_gaps_are_recorded_and_linked() -> None:
+    """Each decode-only golden that checks less than Haskell is a linked gap entry.
+
+    Elder's decision of 2026-12-23: recorded in gap-analysis.md, linked from the
+    corpus docs (test-matrix.md).
+    """
+    import re
+
+    from markdown.extensions.toc import slugify
+
+    from vibe.tools.conformance.golden import DECODE_GAPS
+
+    gaps = (ROOT / "docs/specs/gap-analysis.md").read_text()
+    anchors = {slugify(m[1], "-") for m in re.finditer(r"^### (.+)$", gaps, re.M)}
+    matrix = (ROOT / "docs/development/test-matrix.md").read_text()
+    for kind, anchor in DECODE_GAPS.items():
+        assert anchor in anchors, (kind, anchor)
+        assert f"../specs/gap-analysis.md#{anchor}" in matrix, kind

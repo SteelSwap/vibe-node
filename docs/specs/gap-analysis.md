@@ -230,6 +230,56 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Implications:** no effect on validity: an uncompressed point never reaches a 11.2.4 builtin. The serde vector stays a strict xfail (`raises = ["NotImplementedError"]`, owner `m7.5.5b-builtins-crypto`) until pyblst (or the fork) gains `blst_p{1,2}_deserialize`; the test checks the compressed cases first, so a regression there fails CI.
 **Discovered during:** M7.0.4b (golden follow-up), re-pointing the BLS vectors at the uplc fork.
 
+### Conformance — the Byron legacy genesis golden is decoded but not compared with the Haskell example
+
+**Spec reference:** none (the genesis file is node configuration, outside the Byron formal specs). Haskell: cardano-ledger `eras/byron/ledger/impl/testlib/Test/Cardano/Chain/Genesis/Json.hs:63-71` (`golden_GenesisData0Dec`), `Test/Cardano/Chain/Genesis/Example.hs:85-96` (`exampleGenesisData0`).
+**Era:** Byron
+**Spec says:** nothing about the legacy canonical-JSON `GenesisData` format.
+**Haskell does:** `goldenTestCanonicalJSONDec exampleGenesisData0 "golden/json/genesis/GenesisData0_Legacy_HasNetworkMagic"` decodes the file and compares the value with `exampleGenesisData0`. The comment at :63-65 gives the reason: on the legacy format the omitted `RequiresNetworkMagic` field must default to `RequiresMagic`. The helper is cardano-prelude-test's `Test.Cardano.Prelude` (not vendored).
+**Delta:** vibe's case (`byron-ledger/json/genesis/GenesisData0_Legacy_HasNetworkMagic`, check mode `decode`) passes on a successful decode and never compares the decoded value, so a wrong default would pass.
+**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.4.27-byron-ledger-pbft`, DEFER-LOW). Deepen later, per Elder's decision of 2026-12-23: when the Byron genesis adapter lands, port `exampleGenesisData0` and compare the decoded value with it, not just the decode.
+**Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
+
+### Conformance — the Byron legacy ProtocolMagic goldens are decoded but not compared with the Haskell examples
+
+**Spec reference:** none (JSON configuration). Haskell: cardano-ledger `eras/byron/crypto/testlib/Test/Cardano/Crypto/Json.hs:20-33` (`goldenProtocolMagic3AesonDec_NMMustBeJust`, `goldenProtocolMagic4AesonDec_NMMustBeNothing`), `Test/Cardano/Crypto/Example.hs:53-59` (`exampleProtocolMagic3`, `exampleProtocolMagic4`).
+**Era:** Byron
+**Spec says:** nothing about the legacy `requiresNetworkMagic` encoding.
+**Haskell does:** `goldenTestJSONDec` decodes each file and compares it with its example: `ProtocolMagic_Legacy_NMMustBeJust` must give `ProtocolMagicId 31337` with `RequiresMagic`, and `ProtocolMagic_Legacy_NMMustBeNothing` must give `ProtocolMagicId 500` with `RequiresNoMagic`. That is, the legacy `"NMMustBeJust"`/`"NMMustBeNothing"` strings map to the two `RequiresNetworkMagic` values. The helper is cardano-prelude-test's (not vendored).
+**Delta:** vibe's two cases (`byron-crypto/json/ProtocolMagic_Legacy_NMMustBe{Just,Nothing}`, check mode `decode`) pass on a successful decode, so a swapped mapping would pass.
+**Implications:** none today: both are strict xfails (`MissingCodecError`, owner `m7.4.27-byron-ledger-pbft`). Deepen later: compare the decoded magic and `RequiresNetworkMagic` with the two examples.
+**Discovered during:** M7.0.4b (golden follow-up), comparing each decode-only golden with the Haskell test that reads it. Elder's list did not name these two.
+
+### Conformance — the mainnet Alonzo genesis golden is decoded but not compared with expectedGenesis
+
+**Spec reference:** none (genesis configuration). Haskell: cardano-ledger `eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs:222-228` (`goldenGenesisSerialization`), `:325` (`expectedGenesis`).
+**Era:** Alonzo
+**Spec says:** the Alonzo genesis supplies the protocol parameters the Alonzo spec adds (`coinsPerUTxOWord`, `prices`, the cost models, ...); the specs define no file format.
+**Haskell does:** `eitherDecodeFileStrict "golden/mainnet-alonzo-genesis.json"` as `AlonzoGenesis`, then `` deserialized `shouldBe` Right expectedGenesis ``: every field is compared, including `CoinPerWord 34482`, the prices 0.0577 / 0.0000721 and the full PlutusV1 cost model.
+**Delta:** vibe's case (`alonzo-suite/mainnet-alonzo-genesis.json`, check mode `decode`) passes on a successful decode, so a misread cost model or price would pass.
+**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.4.18-genesis-initial-state`). Deepen later: port `expectedGenesis` and compare.
+**Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
+
+### Conformance — the Alonzo node-issue-4228 block is decoded but its minimum fee is not checked
+
+**Spec reference:** Alonzo ledger spec, "UTxO Transitions", Figure 1: `minfee n pp tx = a pp · txSize tx + b pp + txscrfee n (prices pp) (txexunits (txbody tx))` ([Alonzo UTxO](transactions/alonzo-utxo.md#utxo-transitions)).
+**Era:** Alonzo
+**Spec says:** the minimum fee is linear in the transaction size plus the script fee for its execution units.
+**Haskell does:** cardano-ledger `eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs:230-268` (`goldenMinFee`): decodes the hex block with `decodeFullAnnotator` at `eraProtVerHigh @AlonzoEra` (:249), takes its first transaction (:252-255), sets `txFeePerByte` 44, `txFeeFixed` 155381 and prices 0.0577 / 0.0000721 (:259-266), and asserts `` Coin 1006053 `shouldBe` alonzoMinFeeTx pp firstTx `` (:268). The comment at :237-242 says nodes with the bug computed 1001829.
+**Delta:** vibe's case (`alonzo-suite/hex-block-node-issue-4228.cbor`, check mode `decode`) passes on a successful decode, and never computes the fee. The fee check, the reason the golden exists, is missing.
+**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.1.15-pre-conway-tx-decoders`, DEFER-LOW). Deepen later: once the pre-Conway decoder lands, compute the Alonzo minimum fee of the first transaction with those parameters (the fee half is m7.4.5's) and assert 1006053.
+**Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
+
+### Conformance — the Shelley genesis golden is decoded but not compared with exampleShelleyGenesis
+
+**Spec reference:** none (genesis configuration). Haskell: cardano-ledger `eras/shelley/test-suite/test/Test/Cardano/Ledger/Shelley/Serialisation/Golden/Genesis.hs:51-64` (`goldenTestJSON`, `golden_json_ShelleyGenesis`), `:192` (`exampleShelleyGenesis`).
+**Era:** Shelley
+**Spec says:** the specs define no genesis file format.
+**Haskell does:** `goldenTestJSON exampleShelleyGenesis "test/Golden/ShelleyGenesis"` encodes the example to JSON and decodes it back as `ShelleyGenesis` (:53-55), decodes the file (:56), and asserts the two values are equal (`val @?= expected`, :57). That checks the file's decode and the example's `ToJSON`.
+**Delta:** vibe's case (`shelley-suite/ShelleyGenesis`, check mode `decode`) passes on a successful decode and compares nothing.
+**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.4.18-genesis-initial-state`). Deepen later: port `exampleShelleyGenesis` and compare the decoded file with it.
+**Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
+
 ## Deliberate deviations found in the 2026-12-21 review
 
 On 2026-12-21 we listed every place where vibe-node is built differently from the Haskell node *on purpose*: either Elder Millenial decided it, or it was kept without being written down. Elder's [technology decisions of 2026-12-22](../development/rework-plan.md#technology-decisions-2026-12-22) then changed some of them. Each deviation is recorded once, in the per-system gap document where one exists and here otherwise. Repeated items from the review are merged.
