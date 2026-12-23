@@ -8,6 +8,14 @@
 #   infra/devnet/devnet-run --purpose "tipmon partition" --duration 20m \
 #       -- env PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition
 #
+# Both in one hold, each on a fresh devnet: TIPMON_SUFFIX=<s> runs on the
+# compose project $PROJECT-<s> and takes it down (volumes too) at the end, so
+# a second invocation starts from a new genesis:
+#
+#   infra/devnet/devnet-run --purpose "tipmon partition, then control, stop vibe, freeze" \
+#       --duration 2h40m -- sh -c 'TIPMON_SUFFIX=p infra/devnet/scripts/tipmon-check.sh partition; \
+#           infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
+#
 # It brings up the two Haskell nodes and vibe-uv-standin (vibe-node as a
 # keyless relay), starts the `tipmon` service, waits WARMUP_SECONDS, then runs
 # the phases in the order given while the one monitor samples throughout:
@@ -26,6 +34,10 @@
 # Results, in $DEVNET_LOG_DIR/$PROJECT.tipmon/: samples.jsonl and summary.json
 # (the whole run), events.json (phase boundaries, epoch seconds),
 # horizon.json, and phase-<name>.summary.json (`tipmon replay` over each phase).
+# While the run lasts, samples.jsonl and summary.json are copied out of the
+# monitor every SNAPSHOT_SECONDS (60) and events.tsv gets each phase boundary
+# as it happens, so a run cut short (a lost SSH session ends it through
+# devnet-run's teardown) still leaves its data up to the last copy.
 set -euo pipefail
 
 : "${PROJECT:?run through infra/devnet/devnet-run}" "${PROFILE:?}" "${DEVNET_LOG_DIR:?}"
@@ -35,9 +47,23 @@ PARTITION_SECONDS="${PARTITION_SECONDS:-180}"
 RECOVER_SECONDS="${RECOVER_SECONDS:-300}"
 AFTER_SECONDS="${AFTER_SECONDS:-300}"
 FREEZE_MARGIN_SECONDS="${FREEZE_MARGIN_SECONDS:-120}"
+SNAPSHOT_SECONDS="${SNAPSHOT_SECONDS:-60}"
+PROJECT="${PROJECT}${TIPMON_SUFFIX:+-$TIPMON_SUFFIX}"
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
 OUT="$DEVNET_LOG_DIR/$PROJECT.tipmon"
 mkdir -p "$OUT"
+snapshot_pid=""
+cleanup() {
+    [ -z "$snapshot_pid" ] || kill "$snapshot_pid" 2>/dev/null || true
+    if [ -n "${TIPMON_SUFFIX:-}" ]; then
+        # A sub-project: devnet-run's teardown saves and removes only its own
+        # $PROJECT, so this one keeps its node logs and goes down here, on
+        # success and failure alike.
+        "${C[@]}" --profile standin --profile monitor logs --no-color --timestamps >"$OUT/compose.log" 2>&1 || true
+        "${C[@]}" --profile standin --profile monitor down -v --remove-orphans >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
 export PYTHONPATH="$PWD/packages/vibe-tools/src"
 TM=(python3 -m vibe.tools.oracle.tipmon)
 python3 -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
@@ -73,9 +99,12 @@ tipmon_cid="$("${C[@]}" ps -aq tipmon)"
 NODES="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tipmon_cid" | sed -n 's/^TIPMON_NODES=//p')"
 export TIPMON_NODES="$NODES"
 
-events=()
 now() { date -u +%s.%N; }
-event() { events+=("$1=$(now)"); echo "tipmon-check: $1 at $(date -u +%H:%M:%S)"; }
+: >"$OUT/events.tsv"
+event() { printf '%s\t%s\n' "$1" "$(now)" >>"$OUT/events.tsv"; echo "tipmon-check: $1 at $(date -u +%H:%M:%S)"; }
+snapshot() { docker cp "$tipmon_cid:/out/." "$OUT/" >/dev/null 2>&1 || true; }
+(while sleep "$SNAPSHOT_SECONDS"; do snapshot; done) &
+snapshot_pid=$!
 cid() { "${C[@]}" ps -aq "$1"; }
 net="${PROJECT}_default"
 
@@ -108,23 +137,26 @@ for p in "$@"; do
 done
 
 docker wait "$tipmon_cid" >/dev/null || true
+kill "$snapshot_pid" 2>/dev/null || true
+wait "$snapshot_pid" 2>/dev/null || true
+snapshot_pid=""
 docker cp "$tipmon_cid:/out/." "$OUT/"
 docker cp "$tipmon_cid:/env/shelley-genesis.json" "$OUT/shelley-genesis.json"
 docker logs "$tipmon_cid" >"$OUT/tipmon.log" 2>&1 || true
 docker logs --tail 3000 "$(cid vibe-uv-standin)" >"$OUT/vibe-uv-standin.log" 2>&1 || true
 "${C[@]}" ps -a >"$OUT/compose-ps.txt"
 
-python3 - "$OUT/events.json" "${events[@]}" <<'EOF'
+python3 - "$OUT/events.tsv" "$OUT/events.json" <<'EOF'
 import json, sys
-out, *pairs = sys.argv[1:]
-json.dump({k: float(v) for k, v in (p.split("=", 1) for p in pairs)}, open(out, "w"), indent=2)
+rows = (line.split("\t") for line in open(sys.argv[1]).read().splitlines() if line)
+json.dump({k: float(v) for k, v in rows}, open(sys.argv[2], "w"), indent=2)
 EOF
 
 for p in "$@"; do
     read -r since until < <(python3 -c 'import json,sys; e=json.load(open(sys.argv[1])); print(e[sys.argv[2]+".start"], e[sys.argv[2]+".end"])' "$OUT/events.json" "$p")
     "${TM[@]}" replay --samples "$OUT/samples.jsonl" --genesis "$OUT/shelley-genesis.json" \
         --since "$since" --until "$until" --out "$OUT/phase-$p.summary.json" >/dev/null || true
-    python3 - "$OUT/phase-$p.summary.json" "$p" <<'EOF'
+    python3 - "$OUT/phase-$p.summary.json" "$p" <<'EOF' || echo "tipmon-check: phase $p: no summary"
 import json, sys
 s = json.load(open(sys.argv[1]))
 c = s["classes"]

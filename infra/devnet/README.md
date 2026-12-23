@@ -231,13 +231,29 @@ infra/devnet/devnet-run --purpose "tipmon partition" --duration 20m \
     -- env PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition
 ```
 
+To do both in one hold of the lock, each on a fresh devnet, give the first
+invocation `TIPMON_SUFFIX`. It then runs on the compose project
+`<project>-<suffix>` and takes that project down, volumes included, when it
+ends, so the second starts from a new genesis:
+
+```bash
+infra/devnet/devnet-run --purpose "tipmon partition, then control, stop vibe, freeze" \
+    --duration 2h40m -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 \
+        infra/devnet/scripts/tipmon-check.sh partition; \
+        infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
+```
+
 A partition longer than about k = 5 blocks on each side cannot heal, because
 neither node may roll back more than k blocks. It then stays a divergence
 for the rest of the run.
 
 Each phase's summary (`phase-<name>.summary.json`), the whole run's summary
 and the phase timestamps (`events.json`) are written to
-`$VIBE_DEVNET_DIR/logs/<project>.tipmon/`. `scripts/memsoak.sh` runs the
+`$VIBE_DEVNET_DIR/logs/<project>.tipmon/`. During the run the script copies
+`samples.jsonl` and `summary.json` there every minute and appends each phase
+boundary to `events.tsv` as it happens. A run that is cut short (a lost SSH
+session ends it through `devnet-run`'s teardown) keeps its data up to the last
+copy, and `tipmon replay` can still score the phases it completed. `scripts/memsoak.sh` runs the
 monitor for the whole soak and puts its result in the soak report
 (`tip_agreement`). The recorded results are in `results/m7.0.7/`.
 
