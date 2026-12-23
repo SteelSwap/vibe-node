@@ -263,7 +263,12 @@ def _int(v: Any) -> int:
 
 
 def meta_for(
-    name: str, data: bytes, c_or_files: Any, iid: str, pinned: bool, version: dict[str, Any]
+    name: str,
+    data: bytes,
+    generation: Mapping[str, Any],
+    iid: str,
+    pinned: bool,
+    version: dict[str, Any],
 ) -> dict[str, Any]:
     """The ``.meta.json`` of one file."""
     rows = [json.loads(line) for line in data.splitlines()]
@@ -290,7 +295,7 @@ def meta_for(
             ),
             "sources": dict(HASKELL_SOURCES),
         },
-        "generation": dict(c_or_files),
+        "generation": dict(generation),
         "sha256": hashlib.sha256(data).hexdigest(),
         "bytes": len(data),
         "fields": FIELDS[name],
