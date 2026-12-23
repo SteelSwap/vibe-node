@@ -1511,6 +1511,95 @@ state at the first slot of the new epoch, keyed on (version, target epoch), and 
 rest of the tick per call. S6's account reads during a boundary tick go through
 VNODE-597's pins.
 
+**Review of follow-up 2 (fidelity and memory, 2026-12-23).** The pool ids and the narrow
+pulser copy were attacked for disagreement with Haskell, and the boundary was re-measured
+with a separate harness.
+
+* *Two defects, failing tests first, fixed.* Both were in the id → `KeyHash` reading, not
+  in the stored bytes. (1) A stream that had fetched a batch before a fresh load named the
+  rest of that batch through the *new* file's `pool_ids`, whose numbering differs, so
+  id 1 could name another pool. Now `StateStore.pool_name` takes the group's file
+  generation and raises `StaleVersionError` for a replaced file. (2) A rollback emptied
+  the shared id cache in place while a reader on another thread was in its lock-free hit
+  path, so the reader got a `KeyError` for an id that is in the file. The cache is now
+  one (file generation, dictionary) pair, replaced on every rollback.
+* *Held up.* Pools registered and retired between boundaries, accounts delegated to
+  unregistered pools, rollbacks across boundaries and a restart, with every version's
+  snapshots encoding as the in-memory reference's and every pulser copy equal to the
+  reference's `dpAccounts` projection, `dpInstantStake` and `dpDRepState`
+  (`test_pool_ids_and_pulser_follow_the_reference_through_pool_churn`, both devnet
+  states, two seeds). Ids are never renumbered. SIGKILL once a fresh load's mark has
+  assigned its ids leaves the old store (`load-pool-ids`). The narrow copy keeps every
+  key, so `done`'s `Map.size` and `pulseM`'s key order are Haskell's. What reads
+  `reAccounts` (`defaultStakePoolVote`, `Governance.hs:573-577`) reads only the DRep
+  delegation, and `RatifyEnv`'s `EncCBOR` (`Governance/Internal.hs:640-652`) is used by
+  the ledger's tests only, never by the node's encoders.
+* *Independent numbers* (`benchmarks/state_store/linux/boundary_review.py`: own clock with
+  wall and CPU time per phase, and its own sampler process reading `memory.current`,
+  `memory.stat`, `/proc/<pid>/status` and the WAL size every 2 ms; Linux container,
+  6 GB cgroup, no swap; two boundaries per run; the commit before follow-up 2, the new
+  code, and the new code with `release_bulk_pages=False`, interleaved per account count
+  and case; with no other test suite or benchmark running, host load 2.4-5.1,
+  container load 1.0-2.4; `benchmarks/state_store/results/linux_boundary_review.json`):
+
+| | 2.6 M before → after | 5.2 M before → after |
+|---|---|---|
+| Whole boundary, cold and warm | 7.80-8.08 → 8.18-8.42 s | 15.23-16.13 → 16.08-16.82 s |
+| SNAP | 4.04-4.30 → 4.34-4.51 s | 8.31-9.02 → 8.49-9.13 s |
+| DRep pulser copies | 3.64-3.73 → 3.80-3.91 s | 6.77-7.02 → 7.49-7.63 s |
+| CPU time of the boundary (parallel readers) | 8.9-9.2 → 9.2-9.4 s | 18.1-21.3 → 18.5-21.4 s |
+| Peak `memory.current` (= `memory.peak`), cold / warm | 2,020-2,024 → 1,793-1,797 / 2,029-2,666 → 1,804-2,295 MiB | 2,956-3,161 → 3,340-3,364 / 3,812-4,550 → 3,348-4,362 MiB |
+| Peak anon (`RssAnon`) during the boundary | 303-306 (285-288) → 303-306 (285-288) MiB | 298-306 (280-288) → 298-306 (280-288) MiB |
+| Anon before the boundary → right after it, old code; new code | 230-252 → 236-265; 231-257 → 242-271 MiB | 230-259 → 235-282; 230-264 → 239-288 MiB |
+| Peak WAL | 456-457 → 376 MiB | 921 → 760 MiB |
+| `memory.current` right after the boundary | 249-278 → 253-282 MiB | 250-297 → 258-305 MiB |
+| WAL 1 s after the boundary's flush | 64 → 64 MiB | 64 → 64 MiB |
+| Store file after the boundary's flush | 1,264-1,893 → 1,119-1,603 MiB | 2,547-3,827 → 2,252-3,236 MiB |
+
+* *The 5 s target is missed* at 2.6 M (8.2-8.4 s) and 5.2 M (16.1-16.8 s), and follow-up 2
+  made the boundary about 6% *slower* (medians 7.86 → 8.31 s and 15.54 → 16.40 s) on a quiet machine, consistently, with no overlap
+  at 2.6 M. The mark-only and pulser-only statements explain it. The harness's
+  `statements` A/B ran each statement alone on a warm, mapped store, three shuffled
+  repetitions, statement plus commit:
+
+| Statement | 2.6 M | 5.2 M | Table |
+|---|---|---|---|
+| Mark `active`, pool hashes | 1.55-1.58 s | 3.44-3.77 s | 188 / 375 MiB |
+| Mark `active`, pool ids (`LEFT JOIN pool_ids`) | 1.82-1.83 s | 4.04-4.15 s | 118 / 235 MiB |
+| Pulser `accounts`, all columns, hashes (before) | 0.92-0.93 s | 1.91-1.93 s | 249 / 497 MiB |
+| Pulser `accounts`, narrow, hashes | 0.83-0.85 s | 1.74-1.77 s | 238 / 475 MiB |
+| Pulser `accounts`, narrow, ids (follow-up 2) | 1.24-1.30 s | 2.67-2.73 s | 169 / 337 MiB |
+
+  The id join costs 0.3-0.6 s on the mark and 0.4-0.9 s on the pulser copy. It
+  shrinks the tables by 29-37%, the WAL peak by 17-18% and the store file by 11-16%.
+  The narrow copy on its own (hashes) is 8-10% faster than the full copy. No measured
+  combination comes near 5 s.
+* *mmap and the parallel readers leave nothing behind.* After every boundary no mapping
+  of the store file is left in `/proc/self/maps`, the eight pooled reader connections
+  are idle, the WAL is back to its 64 MiB `journal_size_limit` after the flush in every
+  run (no reader pins it), and anon is back within 5-25 MiB of its value before the
+  boundary, in both trees alike. Anon peaks at 298-306 MiB during SNAP, 50-75 MiB above
+  the anon before the boundary. The new code's anon after the boundary is about 5 MiB
+  above the old code's.
+* *The page-drop switch behaves as documented.* With `release_bulk_pages=False` the WAL is
+  still checkpointed and truncated (64 MiB) and nothing is dropped. Drop / no drop, new
+  code:
+
+| | 2.6 M drop / no drop | 5.2 M drop / no drop |
+|---|---|---|
+| `memory.current` right after the boundary | 253-282 / 1,389-1,923 MiB | 258-305 / 2,538-3,611 MiB |
+| 1 s after the boundary's flush | 543-596 / 1,468-1,989 MiB | 664-738 / 2,621-3,675 MiB |
+| After the next 100 blocks | 546-600 / 1,467-1,989 MiB | 668-743 / 2,621-3,676 MiB |
+| Anon after the next 100 blocks | 251-271 / 251-271 MiB | 249-287 / 249-287 MiB |
+| Read from storage by the next 100 blocks (1,207-1,213 point reads) | 3.94-3.97 / 0 MiB | 4.15-4.25 / 0 MiB |
+| Time of the next 100 blocks | 0.083-0.094 / 0.056-0.060 s | 0.087-0.093 / 0.055-0.057 s |
+| The boundary's flush | 2.12-2.23 / 1.01-1.16 s | 3.03-3.20 / 1.35-1.50 s |
+| Whole boundary | 8.18-8.42 / 8.14-9.12 s | 16.08-16.82 / 15.93-17.09 s |
+
+  With the drop, the next 100 blocks pay about 0.03 s and 4 MiB of reads, and the
+  boundary's flush pays 1.0-1.7 s. Without it, `memory.current` stays 1.1-3.3 GB higher
+  until the kernel reclaims it.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
