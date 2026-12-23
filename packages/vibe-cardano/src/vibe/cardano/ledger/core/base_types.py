@@ -207,13 +207,17 @@ class ProtVer:
         """
         a = _aeson()
         o = a.with_object("ProtVer", v)
-        major = a.parse_bounded_integral(a.required(o, "major"), 0, _WORD32_MAX, "Word32")
+        major = a.field(
+            o, "major", lambda x: a.parse_bounded_integral(x, 0, _WORD32_MAX, "Word32")
+        )
         if not MIN_VERSION <= major <= MAX_VERSION:
             raise a.JsonParseError(
                 f"Unsupported version value: {major}. "
                 f"Expected value in bounds: [{MIN_VERSION}, {MAX_VERSION}]"
             )
-        minor = a.parse_bounded_integral(a.required(o, "minor"), 0, _WORD32_MAX, "Word32")
+        minor = a.field(
+            o, "minor", lambda x: a.parse_bounded_integral(x, 0, _WORD32_MAX, "Word32")
+        )
         return cls(major, minor)
 
 
@@ -458,18 +462,18 @@ class BoundedRatio:
         else:
             coeff, exp10 = a.scientific(v)
             if coeff < 0:
-                raise a.JsonParseError(f"Value is negative: {v}")
+                raise a.JsonParseError(f"Value is negative: {a.show_scientific(v)}")
             if exp10 <= 0:
                 if exp10 < -_MAX_DECIMALS_WORD64:
-                    raise a.JsonParseError(f"Value is too precise: {v}")
+                    raise a.JsonParseError(f"Value is too precise: {a.show_scientific(v)}")
                 r = Fraction(coeff, 10**-exp10)
             else:
                 if exp10 > _MAX_DECIMALS_WORD64:
-                    raise a.JsonParseError(f"Value is too big: {v}")
+                    raise a.JsonParseError(f"Value is too big: {a.show_scientific(v)}")
                 r = Fraction(coeff * 10**exp10)
         bounded = cls.bound_rational(r)
         if bounded is None:
-            raise a.JsonParseError(f"Value is outside of bounds: {r}")
+            raise a.JsonParseError(f"Value is outside of bounds: {a.show_rational(r)}")
         return bounded
 
 

@@ -6,13 +6,6 @@ Plutus script evaluation: the contract API (data types, languages, cost models, 
 
 The public API other systems code against. Each module mirrors one Haskell module, named in its `__haskell_api__`.
 
-### PlutusCore.Data
-
-::: vibe.cardano.plutus.core.data
-    options:
-      show_source: false
-      members_order: source
-
 ### Cardano.Ledger.Plutus.Language
 
 ::: vibe.cardano.ledger.core.plutus.language
@@ -48,30 +41,14 @@ The public API other systems code against. Each module mirrors one Haskell modul
       show_source: false
       members_order: source
 
-## plutus-ledger-api
+## Shared types: the core-types facade
 
-The port of plutus-ledger-api 1.71 (`PlutusLedgerApi.*`). Module 5.3 provides the version and parameter-name tables; deserialisation, evaluation contexts and evaluation follow in module 5.7.
+Plutus `Data` (`PlutusCore.Data`), its CBOR codec and the plutus-ledger-api version and parameter-name tables (`PlutusLedgerApi.Common.{ProtocolVersions,Versions,ParamName}`) are owned by the uplc fork. vibe imports them only through this facade, which names the source of each.
 
-### PlutusLedgerApi.Common.ProtocolVersions
-
-::: vibe.cardano.plutus.ledger_api.protocol_versions
+::: vibe.cardano.core_types
     options:
       show_source: false
-      members_order: source
-
-### PlutusLedgerApi.Common.Versions
-
-::: vibe.cardano.plutus.ledger_api.versions
-    options:
-      show_source: false
-      members_order: source
-
-### PlutusLedgerApi.Common.ParamName and V1-V4 ParamName
-
-::: vibe.cardano.plutus.ledger_api.param_name
-    options:
-      show_source: false
-      members_order: source
+      members: false
 
 ## Evaluation
 

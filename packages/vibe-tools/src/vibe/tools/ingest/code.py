@@ -13,7 +13,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import subprocess
+import tomllib
 import uuid
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -40,13 +42,72 @@ def _run_git(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[st
     )
 
 
-def _get_release_tags(repo_path: Path, repo_name: str) -> list[str]:
+def _repo_key(url: str) -> str:
+    """Normalise a git URL so two checkouts of one upstream repo compare equal."""
+    return url.strip().removesuffix("/").removesuffix(".git").lower()
+
+
+def pinned_refs(pins_path: Path, repos: Mapping[str, str]) -> dict[str, list[str]]:
+    """Map each indexed repo to the refs ``vendor/pins.toml`` pins for it.
+
+    A pin's ref is its ``tag``, or its ``commit`` when the pin has no tag.
+    A pin whose path is not an indexed repo (a second checkout such as
+    ``vendor/cardano-ledger-protocol``) is indexed through the indexed repo
+    with the same upstream URL. Pins of repos that are not indexed at all
+    are skipped. Refs keep the table's order.
+    """
+    pins = tomllib.loads(pins_path.read_text()).get("pin", [])
+    by_path = {rel: name for name, rel in repos.items()}
+    by_url = {
+        _repo_key(pin["repo"]): by_path[pin["path"]]
+        for pin in pins
+        if pin.get("path") in by_path and pin.get("repo")
+    }
+
+    refs: dict[str, list[str]] = {}
+    for pin in pins:
+        name = by_path.get(pin.get("path", "")) or by_url.get(_repo_key(pin.get("repo", "")))
+        if name is None:
+            continue
+        ref = pin.get("tag") or pin["commit"]
+        if ref not in refs.setdefault(name, []):
+            refs[name].append(ref)
+    return refs
+
+
+def _is_commit(repo_path: Path, ref: str) -> bool:
+    """Whether ``ref`` (a tag, branch or commit) names a commit in the repo."""
+    verify = ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"]
+    return _run_git(verify, cwd=repo_path).returncode == 0
+
+
+def _resolve_refs(repo_path: Path, refs: Iterable[str]) -> list[str]:
+    """Check that every ref names a commit in the repo; keep order, drop repeats."""
+    wanted = list(dict.fromkeys(refs))
+    missing = [ref for ref in wanted if not _is_commit(repo_path, ref)]
+    if missing:
+        raise RuntimeError(
+            f"Refs not found in {repo_path} (fetch them first): {', '.join(missing)}"
+        )
+    return wanted
+
+
+def _get_release_tags(
+    repo_path: Path, repo_name: str, only: Iterable[str] | None = None
+) -> list[str]:
     """List release tags for a repo, filtered and sorted by commit date.
 
     Tags are filtered by TAG_PATTERNS (include) and EXCLUDE_PATTERNS
     (exclude pre-release/test), then sorted by git commit date (oldest
     first) and capped to MAX_TAGS_PER_REPO most recent.
+
+    With ``only``, exactly those refs (tags or commits) are returned, in the
+    given order and without the filters or the cap; a ref the repo does not
+    have is an error.
     """
+    if only is not None:
+        return _resolve_refs(repo_path, only)
+
     result = _run_git(["tag", "--list"], cwd=repo_path)
     if result.returncode != 0:
         logger.warning("Failed to list tags in %s: %s", repo_path, result.stderr)
@@ -157,6 +218,7 @@ class CodeIngestor:
         embed_client: EmbeddingClient,
         limit: int | None = None,
         progress=None,
+        refs: Iterable[str] | None = None,
     ) -> int:
         """Process one submodule: walk its release tags, parse, embed, store.
 
@@ -174,6 +236,9 @@ class CodeIngestor:
             Maximum number of tags to process. ``None`` means all.
         progress:
             Optional Rich ``Progress`` instance for progress bars.
+        refs:
+            Index exactly these refs (tags or commits) instead of the
+            filtered, capped tag selection. ``None`` keeps the selection.
 
         Returns:
         -------
@@ -186,7 +251,7 @@ class CodeIngestor:
             return 0
 
         # Discover tags
-        tags = _get_release_tags(repo_path, repo_name)
+        tags = _get_release_tags(repo_path, repo_name, only=refs)
         if not tags:
             logger.info("No matching release tags in %s", repo_name)
             return 0
@@ -678,6 +743,7 @@ class CodeIngestor:
         repos: dict[str, str] | None = None,
         limit: int | None = None,
         progress=None,
+        refs: Mapping[str, Iterable[str]] | None = None,
     ) -> dict[str, int]:
         """Process all configured submodule repos.
 
@@ -690,6 +756,10 @@ class CodeIngestor:
             Max tags to process per repo.
         progress:
             Optional Rich ``Progress`` instance.
+        refs:
+            ``{repo_name: refs}``: index only these repos, each at exactly
+            these refs (see :func:`pinned_refs`). ``None`` indexes every
+            repo at its tag selection.
 
         Returns:
         -------
@@ -697,6 +767,8 @@ class CodeIngestor:
             Mapping of repo name to number of chunks inserted.
         """
         repos = repos or CODE_REPOS
+        if refs is not None:
+            repos = {name: rel for name, rel in repos.items() if name in refs}
         results: dict[str, int] = {}
 
         for repo_name, rel_path in repos.items():
@@ -716,6 +788,7 @@ class CodeIngestor:
                 embed_client,
                 limit=limit,
                 progress=progress,
+                refs=None if refs is None else refs[repo_name],
             )
 
         return results

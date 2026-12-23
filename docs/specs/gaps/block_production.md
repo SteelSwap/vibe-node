@@ -609,7 +609,7 @@ if slot - tip_val.slot > 10:
 
 **Haskell does:** locks KES secrets in memory, erases each old period's key, and can take keys from a kes-agent or a bulk credentials file.
 
-**Delta:** `crypto/kes.py` and `consensus/protocol/hotkey.py` keep the KES secret as Python `bytes`; evolving drops the reference, and garbage-collected copies may linger. Keys come from a key file only (`--shelley-kes-key` after module 2.9). There is no kes-agent client, no bulk credentials and no mlocking. Evolution and poisoning semantics are ported.
+**Delta:** `crypto/kes.py` and `consensus/protocol/hotkey.py` keep the KES secret as Python `bytes`; evolving drops the reference, and garbage-collected copies may linger. Keys come from a key file only (`--shelley-kes-key` after module 2.9). There is no kes-agent client, no bulk credentials and no mlocking. Evolution and poisoning semantics are ported and checked against the 11.2.4 `HotKey` call by call (`tests/conformance/vectors/consensus/hotkey/hotkey.json`, M7.3.10). One knock-on difference: when `updateKES` fails inside `evolveKey` (only if `maxKESEvolutions` exceeds Sum6KES's 64 periods), Haskell's `modifyMVar` puts back a state whose key was already erased, while vibe's state keeps the unevolved key; both raise `"Could not update KES key"` first.
 
 **Implications:** no effect on validity or bytes. Forward security is weaker (old-period keys may be recoverable from swap or a memory dump). It matters for configuration if the evaluator sets a kes-agent socket instead of a KES key file.
 

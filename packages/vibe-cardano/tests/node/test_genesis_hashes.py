@@ -9,21 +9,19 @@
 
 Every configuration below is an official one: the hashes it names are the
 expected values, so a pass means our hashing agrees with the Haskell node's.
+What the node does with tampered, missing or malformed genesis files is
+checked against cardano-node 11.2.4's own output in
+tests/conformance/test_genesis_oracle_goldens.py.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
-    CardanoProtocolInstantiationError,
-)
 from vibe.cardano.node.configuration import (
     NodeCheckpointsConfiguration,
     make_node_configuration,
@@ -164,30 +162,6 @@ def test_canonical_json_grammar_differs_from_json() -> None:
     assert byron.parse_canonical_json(b"-123456789012345") == -123456789012345
 
 
-def test_byron_network_magic_and_system_start() -> None:
-    _skip_missing(MAINNET)
-    genesis, _ = byron.read_genesis(str(MAINNET.parent / "mainnet-byron-genesis.json"), None)
-    magic, start = byron.network_magic_and_system_start(genesis)
-    assert magic == 764824073
-    assert start.isoformat() == "2017-09-23T21:44:51+00:00"
-    assert (
-        byron.network_magic_and_system_start(
-            {"startTime": 0, "protocolConsts": {"protocolMagic": -1}}
-        )[0]
-        == 2**32 - 1
-    )  # Word32 from fromIntegral wraps
-    for bad in ({}, {"startTime": 0}, {"startTime": "0", "protocolConsts": {"protocolMagic": 1}}):
-        with pytest.raises(ValueError):
-            byron.network_magic_and_system_start(bad)
-
-
-def test_byron_schema_error_is_a_read_error(tmp_path: Path) -> None:
-    path = tmp_path / "byron.json"
-    path.write_bytes(b'{"startTime": 1}')
-    with pytest.raises(byron.GenesisReadError, match="GenesisDataSchemaError"):
-        byron.read_genesis(str(path), None)
-
-
 def test_canonical_json_rejects_non_integers() -> None:
     with pytest.raises(ValueError):
         byron.parse_canonical_json(b'{"a": 1.5}')
@@ -210,53 +184,6 @@ def preview_copy(tmp_path: Path) -> Path:
         if f.is_file():
             shutil.copy(f, tmp_path / f.name)
     return tmp_path
-
-
-def _flip_one_byte(path: Path) -> None:
-    data = bytearray(path.read_bytes())
-    i = data.index(b'"networkMagic"') if b'"networkMagic"' in data else len(data) // 2
-    # Change one digit inside the value so the file stays valid JSON.
-    j = i
-    while not chr(data[j]).isdigit():
-        j += 1
-    data[j] = ord("1") if data[j] != ord("1") else ord("2")
-    path.write_bytes(bytes(data))
-
-
-def test_tampered_shelley_genesis_is_refused_at_config_time(preview_copy: Path) -> None:
-    """The envelope reads and checks every genesis file while parsing the
-    configuration (cardano-config ``parseConfigurationBody``).
-    """
-    _flip_one_byte(preview_copy / "shelley-genesis.json")
-    with pytest.raises(shelley.GenesisHashMismatch) as info:
-        make_node_configuration(["run", "--config", str(preview_copy / "config.json")])
-    assert info.value.expected.hex() == EXPECTED["preview"][1]
-    assert info.value.actual != info.value.expected
-    assert "Wrong genesis file" in str(info.value)
-
-
-def test_tampered_byron_genesis_is_refused(preview_copy: Path) -> None:
-    path = preview_copy / "byron-genesis.json"
-    data = path.read_bytes().replace(b'"k": 432', b'"k": 433', 1)
-    assert data != path.read_bytes()
-    path.write_bytes(data)
-    with pytest.raises(byron.GenesisHashMismatch):
-        make_node_configuration(["run", "--config", str(preview_copy / "config.json")])
-
-
-def test_tampered_genesis_in_legacy_dialect(tmp_path: Path) -> None:
-    """The legacy dialect checks the hashes when the protocol is instantiated:
-    ``CardanoProtocolInstantiationShelleyGenesisReadError (GenesisHashMismatch …)``.
-    """
-    _skip_missing(COMPARE / "config.json")
-    for f in COMPARE.iterdir():
-        shutil.copy(f, tmp_path / f.name)
-    _flip_one_byte(tmp_path / "shelley-genesis.json")
-    nc = make_node_configuration(["run", "--config", str(tmp_path / "config.json")])
-    with pytest.raises(CardanoProtocolInstantiationError) as info:
-        read_genesis_files(nc.protocol_config, nc.protocol_files)
-    assert info.value.kind == "CardanoProtocolInstantiationShelleyGenesisReadError"
-    assert isinstance(info.value.detail, shelley.GenesisHashMismatch)
 
 
 def test_tampered_checkpoints_are_refused(preview_copy: Path) -> None:
@@ -292,51 +219,3 @@ def test_check_expected_genesis_hash() -> None:
     with pytest.raises(shelley.GenesisHashMismatch):
         shelley.check_expected_genesis_hash(data + b" ", h)
     assert shelley.genesis_hash_to_praos_nonce(h).hash == h
-
-
-# ---------------------------------------------------------------------------
-# The Haskell side
-# ---------------------------------------------------------------------------
-
-
-def haskell_node_startup_error(node_bin: str, config: Path, workdir: Path) -> str:
-    """Start ``cardano-node run`` on ``config`` and return what it prints when it
-    stops (it refuses a mismatched genesis file before opening a socket).
-    """
-    proc = subprocess.run(
-        [
-            node_bin,
-            "run",
-            "--config",
-            str(config),
-            "--topology",
-            str(config.parent / "topology.json"),
-            "--database-path",
-            str(workdir / "db"),
-            "--socket-path",
-            str(workdir / "node.socket"),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    return proc.stdout + proc.stderr
-
-
-@pytest.mark.skipif(
-    not os.environ.get("VIBE_HASKELL_NODE_BIN"),
-    reason=(
-        "needs a cardano-node 11.2.4 binary (set VIBE_HASKELL_NODE_BIN, or run it in the "
-        "oracle image): compares the Haskell node's refusal of the same tampered genesis file"
-    ),
-)
-def test_haskell_refuses_the_same_tampered_genesis(preview_copy: Path, tmp_path: Path) -> None:
-    _flip_one_byte(preview_copy / "shelley-genesis.json")
-    with pytest.raises(shelley.GenesisHashMismatch) as info:
-        make_node_configuration(["run", "--config", str(preview_copy / "config.json")])
-    out = haskell_node_startup_error(
-        os.environ["VIBE_HASKELL_NODE_BIN"], preview_copy / "config.json", tmp_path
-    )
-    assert info.value.actual.hex() in out
-    assert info.value.expected.hex() in out
