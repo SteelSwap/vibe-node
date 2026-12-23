@@ -274,8 +274,10 @@ def test_stop_maintenance_ends_the_loop_at_once(tmp_path: Path) -> None:
         t.join(5)
         took = time.monotonic() - t0
         assert not t.is_alive()
-        assert call < 0.01, call
-        assert took < 0.05, took
+        # measured idle (load 25-37): the call 0.008-0.025 ms, the loop gone 0.05-0.21 ms; the bounds
+        # leave room for a loaded machine (the poll is 30 s)
+        assert call < 0.05, call
+        assert took < 0.25, took
         _assert_consistent(store, m, rng)  # a new driver after the stop runs normally
     finally:
         store.close()
