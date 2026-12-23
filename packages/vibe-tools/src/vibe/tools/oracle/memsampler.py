@@ -907,6 +907,16 @@ def _ps_check(snapshot_dir: Path) -> dict[str, object]:
     return out
 
 
+def _tip_agreement(path: Path) -> dict[str, object]:
+    """The criterion-7 part of an m7.0.7 tip-monitor ``summary.json`` (vibe.tools.oracle.tipmon)."""
+    s = json.loads(path.read_text())
+    keys = ("verdict", "classes", "failures_by_kind", "windows", "started", "ended", "interrupted")
+    out: dict[str, object] = {k: s.get(k) for k in keys}
+    out["watchdog_trips"] = s.get("watchdog", {}).get("trip_count")
+    out["source"] = path.name
+    return out
+
+
 def _cmd_report(args: argparse.Namespace) -> int:
     rows = read_rows(args.samples.read_text().splitlines())
     summary = summarize(rows, args.since, args.until)
@@ -921,7 +931,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
             _resources_check(rows, s, args.tolerance) for s in args.resources
         ),
         "ps_check": {d.name: _ps_check(d) for d in args.snapshot},
-        "tip_agreement": None,  # M7.0.7's tip monitor joins here once it lands
+        "tip_agreement": _tip_agreement(args.tip_summary) if args.tip_summary else None,
     }
     text = json.dumps(report, indent=2, sort_keys=True)
     if args.out:
@@ -981,6 +991,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     p.add_argument(
         "--tolerance", type=float, default=0.01, help="Resources check tolerance (default 1%%)"
+    )
+    p.add_argument(
+        "--tip-summary",
+        type=Path,
+        help="summary.json of the tip monitor (vibe.tools.oracle.tipmon), for tip_agreement",
     )
     p.add_argument("--out", type=Path)
     p.set_defaults(func=_cmd_report)

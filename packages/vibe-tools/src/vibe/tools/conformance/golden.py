@@ -72,9 +72,13 @@ registry are updated (``python -m vibe.tools.conformance.golden --write``).
 
 Per codec case the check is Haskell's ``encode example == golden`` turned
 around: vibe decodes the golden, re-encodes the value, and the bytes must be
-the golden's. Where the corpus has a hash golden (Shelley-based ``GenTxId_*``,
-the Byron ``HeaderHash``, ``hashtx.hex``; :func:`hash_source`), the hash vibe
-takes from the **original** bytes of the paired value must equal it. The
+the golden's. Where the Haskell helper also compares the decoded value with
+the Haskell example (``cborGoldenSpec``, ``cborAnnGoldenSpec``,
+``aesonGoldenSpec``, the Byron ``goldenTestCBOR``), vibe cannot: it has no
+example, a gap (:data:`VALUE_GAP_KINDS`). Where the corpus has a hash golden
+(Shelley-based ``GenTxId_*``, the Byron ``HeaderHash``, ``hashtx.hex``;
+:func:`hash_source`), the hash vibe takes from the **original** bytes of the
+paired value must equal it. The
 Shelley-based ``HeaderHash_*`` are not such a pair: they are ``mkDummyHash 0``
 (ouroboros-consensus-cardano
 ``src/unstable-shelley-testlib/Test/Consensus/Shelley/Examples.hs:119,277``
@@ -112,17 +116,21 @@ __all__ = [
     "BYRON_DECODE_ONLY",
     "CHECK_MODES",
     "CRYPTO_TESTS",
+    "BYTES_ONLY_CASES",
     "CHECK_GAPS",
     "DECODE_GAPS",
     "DECODE_ONLY_KINDS",
     "ERA_PROT_VER_HIGH",
     "UNREAD",
     "MANIFEST",
+    "ROUND_TRIP_VALUE_GAP",
+    "VALUE_GAP_KINDS",
     "CaseInfo",
     "GoldenCheckError",
     "MissingCodecError",
     "UnreadGoldenError",
     "check_codec_case",
+    "check_gap",
     "check_mode",
     "describe",
     "golden_case",
@@ -260,20 +268,87 @@ value, ``expectRightDeepExpr_``, JSON.hs:70-76) and :data:`BYRON_DECODE_ONLY`
 ``tests/conformance/golden/test_check_modes.py`` re-derives this split from
 the Haskell sources."""
 
+ROUND_TRIP_VALUE_GAP = (
+    "conformance-round-trip-goldens-are-re-encoded-but-the-decoded-value-is-not-compared-"
+    "with-the-haskell-example"
+)
+"""The anchor of the round-trip decoded-value gap in ``docs/specs/gap-analysis.md``."""
+
+VALUE_GAP_KINDS: Mapping[str, str] = {
+    **{
+        f"byron-ledger/{k}": "goldenTestCBOR (cardano-base GoldenRoundTrip.hs:139-153)"
+        for k in ("common", "delegation", "slotting", "update", "utxo")
+    },
+    "byron-ledger/block": "goldenTestCBOR, goldenTestCBORExplicit "
+    "(Vintage/Helpers/GoldenRoundTrip.hs:111-155)",
+    "byron-ledger/mempoolpayload": "goldenTestCBOR, filledInGoldenTestCBOR "
+    "(Vintage/Helpers/GoldenRoundTrip.hs:111-155, Chain/MempoolPayload/CBOR.hs:66-84)",
+    "byron-crypto/cbor": "goldenTestCBOR (Vintage/Helpers/GoldenRoundTrip.hs:141-155)",
+    "alonzo-suite/block": "cborAnnGoldenSpec (Binary/Golden.hs:204-225, RoundTrip.hs:254-264)",
+    "alonzo-suite/json": "aesonGoldenSpec for ValidityInterval.json and IsValid.json "
+    "(cardano-ledger-core Ledger/Common.hs:224-257)",
+    "ledger/tx": "cborAnnGoldenSpec (Binary/Golden.hs:204-225, RoundTrip.hs:254-264)",
+    "ledger-api/cbor": "cborGoldenSpec (Binary/Golden.hs:179-200, RoundTrip.hs:214-246)",
+    **{
+        f"ledger-binary/Leios{k}": "cborGoldenSpec (Binary/Golden.hs:179-200, RoundTrip.hs:214-246)"
+        for k in ("Cert", "Committee", "Seat")
+    },
+}
+"""Round-trip kinds whose Haskell helper also asserts that the decoded value
+equals the Haskell example (value: the helper). vibe's ``round-trip`` check
+decodes the golden and re-encodes it, but has no Haskell example to compare
+the decoded value with: :data:`ROUND_TRIP_VALUE_GAP`, to deepen later (Elder's
+decision, 2026-12-23). Only the round-trip cases of these kinds are affected
+(the Byron ``deprecatedGoldenDecode`` files are ``decode``), and in
+``alonzo-suite/json`` only the two ``aesonGoldenSpec`` files
+(:data:`BYTES_ONLY_CASES`). The other round-trip kinds match Haskell: the
+consensus ``goldenTestCBOR`` (Golden.hs:93-192) and ``itGoldenToJSON``
+(Ledger/Common.hs:172-221) compare bytes only, and ``goldenJsonPParamsUpdateSpec``
+(Core/JSON.hs:78-87) compares text only. (The consensus helper also validates
+the ``cardano`` N2N ``Block``, ``Header``, ``GenTx`` and ``GenTxId`` goldens
+against their CDDL, ``cddlTestCase``; the CDDL lane, ``tests/conformance/cddl``,
+does that, so it is no gap here.) ``test_check_modes.py`` re-derives
+the affected set from the Haskell sources."""
+
+BYTES_ONLY_CASES: frozenset[str] = frozenset(
+    {"alonzo-suite/FailureDescription.json", "alonzo-suite/TagMismatchDescription.json"}
+)
+"""Cases of a :data:`VALUE_GAP_KINDS` kind whose helper compares bytes only
+(``itGoldenToJSON``, Alonzo/Golden.hs:215-220)."""
+
 CHECK_GAPS: Mapping[str, str] = {
     **DECODE_GAPS,
     "ledger/translations": "conformance-the-ledger-translations-goldens-are-round-tripped-but-"
     "the-txinfo-is-not-recomputed",
+    **dict.fromkeys(VALUE_GAP_KINDS, ROUND_TRIP_VALUE_GAP),
 }
 """Every kind whose Haskell test checks more than vibe's check (value: the
-gap's anchor in ``docs/specs/gap-analysis.md``): :data:`DECODE_GAPS`, plus the
-read ``translations.cbor`` goldens (Alonzo, Babbage, Conway). Their Haskell
-test (``assertTranslationResultsMatchGolden``,
+gap's anchor in ``docs/specs/gap-analysis.md``): :data:`DECODE_GAPS`, the read
+``translations.cbor`` goldens (Alonzo, Babbage, Conway) and
+:data:`VALUE_GAP_KINDS`. The translations' Haskell test
+(``assertTranslationResultsMatchGolden``,
 ``eras/alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/Translation/Golden.hs:46-81``)
 decodes each ``TranslationInstance``, recomputes its TxInfo with
 ``mkPlutusTxInfo`` and compares it with the stored one; vibe's ``round-trip``
 check re-encodes the bytes and never computes a TxInfo. To deepen later, as
-the decode-only gaps (m7.0.4b review)."""
+the decode-only gaps (m7.0.4b review). Per case, see :func:`check_gap`."""
+
+
+def check_gap(case_id: str) -> str | None:
+    """The anchor of the gap ``case_id``'s check falls short of Haskell by, or ``None``.
+
+    A kind in :data:`CHECK_GAPS` names its gap, except for an unread case (no
+    Haskell check), and, for :data:`VALUE_GAP_KINDS`, a case whose check is
+    not a round-trip or that is in :data:`BYTES_ONLY_CASES`.
+    """
+    if case_id in UNREAD:
+        return None
+    kind = describe(case_id).kind
+    if kind in VALUE_GAP_KINDS:
+        rt = check_mode(case_id) in ("round-trip", "round-trip+hash")
+        return ROUND_TRIP_VALUE_GAP if rt and case_id not in BYTES_ONLY_CASES else None
+    return CHECK_GAPS.get(kind)
+
 
 BYRON_DECODE_ONLY: frozenset[str] = frozenset(
     {
