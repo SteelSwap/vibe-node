@@ -564,6 +564,9 @@ def test_a_stuck_driver_cannot_leave_the_wal_growing_past_the_bound(
     """
     bound = 1 << 20
     monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", bound, raising=False)
+    # follow-up 5: the bound is a liveness test; this driver never passes a checkpoint, so
+    # with no liveness window it is stale at once (the window's own test is below)
+    monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.0, raising=False)
     rng = random.Random(89)
     store = StateStore.open(tmp_path)
     wal = Path(f"{store.path}-wal")
@@ -942,3 +945,80 @@ def test_a_queued_release_drained_after_the_file_was_replaced_or_closed(
         assert not store._released
     with pytest.raises(sqlite3.ProgrammingError):
         queued.execute("SELECT 1")  # the queued connection is closed, not leaked
+
+
+# -- follow-up 5 (PR question 36): the bound is a liveness test, not a size test -------------
+
+
+def _reward_sized_flush(store: StateStore, m: Any, rng: random.Random, n: int) -> Any:
+    m = m.copy()
+    for _ in range(n):  # every account's balance, as ``applyRUpd`` credits rewards
+        m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+    store.flush([m], label=b"rewards")
+    return m
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_a_reward_sized_flush_does_not_hand_a_healthy_driver_s_backlog_to_the_tip_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pinned: bool
+) -> None:
+    """Question 36: a single flush past ``MAINTENANCE_WAL_GROWTH`` with a healthy driver.
+
+    Conway's NEWEPOCH applies the reward update (``updateRewards``, ``applyRUpdFiltered``)
+    before EPOCH and so before SNAP (cardano-ledger 8af7a3a915,
+    ``eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:168-175``;
+    ``Epoch.hs:290``), so the reward flush lands right after the hand-over. A full one
+    appends 250.2 MiB of WAL at 2.6 M delegated accounts and 500.3 MiB at 5.2 M (quiet
+    re-run). Counted as size alone it tripped the bound, and with no reader left that
+    flush folded the 906 MiB backlog itself (25.6-27.0 s at 5.2 M). Here the driver passed
+    a checkpoint just before (pinned by the reader, or not yet run), so it is live: the
+    flush wakes it and leaves the backlog alone, and its next step folds it. The bound is
+    patched to 1 MiB; the flush is 30,000 entries (several MiB).
+    """
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
+    rng = random.Random(167 + pinned)
+    with StateStore.open(tmp_path) as store, _driven(store):
+        m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+        base = _size(Path(f"{store.path}-wal"))
+        assert store.maintain() is False  # the driver's step: pinned, it passed a checkpoint
+        if not pinned:
+            assert sum(1 for _ in scan) > 0  # the reader ends before the driver's next step
+        store._maint_wake.clear()
+        file0 = _size(store.path)
+        m = _reward_sized_flush(store, m, rng, 30_000)
+        assert _size(Path(f"{store.path}-wal")) - base > 1 << 20  # past the bound
+        assert _size(store.path) - file0 < 256 << 10  # that flush copied no backlog
+        assert store.maintenance_pending
+        assert _autocheckpoint(store) == 0  # still the driver's
+        assert store._maint_wake.is_set()  # the driver was woken for a fold attempt
+        if pinned:
+            assert sum(1 for _ in scan) > 0
+        m = _tip(store, m, rng, b"tip-0")
+        assert _size(store.path) - file0 < 256 << 10  # nor did the next tip flush
+        assert store.maintain() is True  # the driver's step folds it
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+
+
+def test_a_stale_driver_past_the_bound_hands_the_backlog_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other side of the liveness test: no progress for ``MAINTENANCE_LIVENESS_S``.
+
+    The driver is attached but has passed no checkpoint since the hand-over, longer ago
+    than the window (patched to 0.2 s): a flush past the bound turns the automatic
+    checkpoint back on and folds the backlog itself, as follow-up 4's stuck driver.
+    """
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
+    monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.2, raising=False)
+    rng = random.Random(173)
+    with StateStore.open(tmp_path) as store, _driven(store):
+        m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+        assert sum(1 for _ in scan) > 0
+        m = _reward_sized_flush(store, m, rng, 30_000)  # within the window: left to the driver
+        assert store.maintenance_pending and _autocheckpoint(store) == 0
+        time.sleep(0.3)  # the driver passes no checkpoint for longer than the window
+        m = _tip(store, m, rng, b"tip-0")
+        assert not store.maintenance_pending  # handed back and folded by that flush
+        assert _autocheckpoint(store) == store_mod._AUTOCHECKPOINT_PAGES
+        assert _size(Path(f"{store.path}-wal")) == 0
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
