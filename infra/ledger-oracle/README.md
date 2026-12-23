@@ -66,6 +66,7 @@ build,runtime`) gave the same image ID.
 |------|-----------------------------------------------------|------------------------------------------|
 | arm64 (m7.0.10b) | `sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573` | `sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1` |
 | arm64 (m7.1.3: `encode_primitive`, Coders decoders) | `sha256:2d9f6beccffbb6f984c679bdccac08dd644b86beeb2f6c3b814b894aa2bcd04f` | `sha256:3c1ae9383757969d800a953abea53bb7c03b3e3e0a89002c0338e10cd7b7dad0` |
+| arm64 (m7.3.6: m7.1.3 + `leader_value`, `check_is_leader`) | `sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8` | `sha256:d3546dc3f767e5495a4a60a93a1a8d930140d75a3677ce76b80d594c9760981c` |
 
 The m7.1.3 build answers every frozen vector of the earlier one identically
 (`primitive_table --check`: 904 rows, `encode_vectors --check`: 86,
@@ -78,6 +79,23 @@ vector and is not pinned.) The m7.1.3 cabal change rebuilds the `deps` stage
 the storage-traces exporter builds from; the exporter's ID is unchanged
 (`sha256:452a1fbc…`, two builds) and `storage_traces --check` is identical.
 
+The m7.3.6 build is the m7.1.3 source plus `LedgerOracle.Leader` (the
+`leader_value` and `check_is_leader` endpoints, below) and the
+`non-integral` dependency they need. It answers every frozen vector of the
+two earlier builds identically (`primitive_table --check`: 904 rows,
+`encode_vectors --check`: 86, `coders_table --check`: 585,
+`n2c_vectors --check`: 12 steps, `apply_tx_vectors --check`: 500 vectors,
+`praos_state_vectors --check`: 44) and writes the 12,000 + 600 rows of
+`leader_vectors` (`--check` compares them); two builds, the second with `--no-cache-filter
+build,runtime`, gave the same ID. All three stay pinned: the earlier vectors
+record the earlier IDs. (A draft m7.3.6 build made before m7.1.3 merged,
+`sha256:97c0e7cd…`, answered the same leader tables byte for byte; the
+tables now record the m7.3.6 ID, so no vector records the draft and it is
+not pinned.)
+The m7.3.6 cabal change rebuilds the `deps` stage again; the storage-traces
+and hfc-history exporters built from it keep their pinned IDs
+(`sha256:9ed286a8…`, `sha256:e1e90193…`).
+
 Built with Docker 28.3.2 (BuildKit 0.23.2). `vibe.tools.oracle.ledger.PINNED_IMAGES`
 holds the same values. The Python client refuses any other image
 (`require_pinned`) and then runs the image by the ID it checked, never by the
@@ -87,13 +105,14 @@ cannot answer for 11.2.4. Set `VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1` only
 while developing a new endpoint: such a build answers questions, but every
 generator refuses to write its output (`require_freezable`, before
 `apply_tx_vectors --run`/`--record-image`, `primitive_table`,
-`encode_vectors`, `coders_table` and `n2c_vectors --run` write anything). The generators
+`encode_vectors`, `coders_table`, `leader_vectors` and `n2c_vectors --run` write anything). The generators
 record `oracle.image_id` in every `*.meta.json`, and an offline test checks
 each recorded ID is a pin. Changing anything under
 `infra/ledger-oracle/` changes the image ID: rebuild, add the new ID here and
 in `PINNED_IMAGES`, and re-check the frozen vectors with it
 (`apply_tx_vectors --check --record-image`, `primitive_table --check`,
-`encode_vectors --check`, `coders_table --check`, `n2c_vectors --check`). There is no amd64 pin yet:
+`encode_vectors --check`, `coders_table --check`, `leader_vectors --check`,
+`n2c_vectors --check`). There is no amd64 pin yet:
 the oracle runs on the developer machine, never on the devnet host.
 Distribute like the toolbox: rebuild, or `docker save` / `docker load` and
 compare the ID.
@@ -149,6 +168,8 @@ closed rather than counting it as a rejection.
 | `encode` | Haskell's `serialize' version` of a value given as JSON or CBOR (below) |
 | `encode_primitive` | `serialize' version` of one cardano-ledger-binary encoder or Coders encoder applied to a JSON value (below) |
 | `update_cost_models` | `updateCostModels` of two cost-model maps (below) |
+| `leader_value` | `checkLeaderNatValue` of a bounded natural, a stake and an active slot coefficient, with its intermediate `FixedPoint` values (below) |
+| `check_is_leader` | `checkIsLeader` of `Praos StandardCrypto` on a VRF key, cold key, slot, epoch nonce and pool distribution (below) |
 | `version` | linked package versions, compiler, supported kinds, eras, primitive decoders, encode types, primitive encoders and ops |
 | `ping` | `{"ok": true}` |
 | `gen-header` | not built yet: `ok: false` (planned for m7.0.10b, oracle-extras) |
@@ -837,9 +858,46 @@ checked ID (above); its `image_id` is what the vector generators record. Overrid
 
 This image serves the decode endpoints of m7.0.8, the `decode_primitive`
 and ledger-state endpoints of m7.0.10, the N2C decode kinds and the
-encoders of m7.0.10b, and `encode_primitive` and the Coders decoders of
-m7.1.3. `apply_block` (m7.0.11) and the remaining extras of m7.0.10b
+encoders of m7.0.10b, `encode_primitive` and the Coders decoders of
+m7.1.3, and the leader endpoints of m7.3.6 (below). `apply_block` (m7.0.11) and the remaining extras of m7.0.10b
 (`gen-header`, …) extend this same program; the storage-model traces are
 the separate `storage-traces` image (above);
 a consumer module may add an endpoint here in its own PR. Snapshots are the
 v1 in-memory format; LSM snapshots go through `snapshot-converter` first.
+
+## Leader endpoints (m7.3.6)
+
+`LedgerOracle.Leader` answers the Praos leader lottery with the 11.2.4
+libraries themselves. Rationals are `[numerator, denominator]`; naturals and
+raw `FixedPoint` values (the `Integer` inside `MkFixed`, value × 10^34) are
+JSON integers.
+
+```json
+{"op": "leader_value", "cert_nat": 0, "cert_nat_max": 115792089237316195423570985008687907853269984665640564039457584007913129639936, "sigma": [1, 2], "f": [1, 20]}
+{"ok": true, "leader": true, "f_is_one": false, "active_slot_log": -512932943875505334261962382072846, "recip_q": 10000000000000000000000000000000000, "x": 256466471937752667130981191036423, "taylor": {"result": "BELOW", "approx": 10256466471937752667130981191036423, "iterations": 1}}
+```
+
+* `leader` is `checkLeaderNatValue (assertBoundedNatural cert_nat_max cert_nat)
+  sigma (mkActiveSlotCoeff f)` (cardano-protocol 0.2.0.3,
+  `Cardano/Protocol/TPraos/BlockHeader.hs:377-406`). `f` must be a
+  `PositiveUnitInterval`.
+* `active_slot_log`, `recip_q`, `x` and `taylor` (`taylorExpCmp 3 recip_q x`:
+  `ABOVE`/`BELOW`/`MaxReached`, the sum and the iteration count) are the
+  function's `where` clause, rebuilt with the same library functions, so a
+  disagreement can be traced to one step.
+
+`check_is_leader` takes `vrf_sign_key` (the 64-byte raw `PraosVRF` key),
+`cold_vk` (32 bytes), `slot`, `epoch_nonce` (32-byte hex or `null` for
+`NeutralNonce`), `f`, `pool_distr` (`[[pool key hash, [n, d], vrf key hash],
+...]`) and `total_active_stake`, and runs the `ConsensusProtocol` method
+`checkIsLeader` (ouroboros-consensus 5.5.0.0, `Protocol/Praos.hs:408-430`).
+The config and ticked state carry exactly those values; their other fields
+are ones `checkIsLeader` does not read. The answer has `is_leader`,
+`is_leader_vrf_res` (`[output, proof]` or `null`), `input_vrf`
+(`mkInputVRF`), `vrf_output` and `vrf_proof` (`evalCertified`),
+`leader_value` (`vrfLeaderValue`) and `cold_key_hash`.
+
+`python -m vibe.tools.oracle.leader_vectors` freezes 12,000 `leader_value`
+and 600 `check_is_leader` answers under
+`packages/vibe-cardano/tests/consensus/protocol/golden/`;
+`--check` compares a live run with them.
