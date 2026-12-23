@@ -756,6 +756,21 @@ this: a child process adds a 460-block chain of real preview blocks and is SIGKI
 `immutable/`, and a clean restart selects the chain's last block with the same
 `praos_state.cache.json` as a run without kills.
 
+The same invariant has a devnet acceptance harness: every adopted block survives a process
+kill, because data written before chain selection stays in the page cache (a process kill, not
+a power loss). `infra/devnet/scripts/killcycle.sh`, run through `devnet-run`, kills a keyless
+vibe-node relay (`vibe-relay`) 100 times while it syncs from two Haskell 11.2.4 nodes, at
+seeded random moments. With `VIBE_TRACE_ADD_BLOCK=1` the ChainDB traces every change of the
+selected chain as Haskell's `TraceAddBlockEvent` `AddedToCurrentChain` / `SwitchedToAFork`
+(ChainSel.hs:967-976), and after each kill `vibe.tools.devnet.killcheck` opens a copy of the
+stopped relay's database, mounted read-only, with the node's own storage code and checks that
+every traced block is in `volatile/` or `immutable/` (an empty trace, or a relay that died
+before its kill, fails). After each restart the harness measures how long vibe takes to pass
+the higher of its pre-kill tip and the tip it restored, and at the end it compares vibe's tip
+with both Haskell nodes' tips; `infra/devnet/README.md` ("Kill cycles") has the command and the outputs.
+The power-loss invariant (no corruption, and an ImmutableDB tip that never regresses below what
+was fsynced) is the checker's `--mode power-loss`, left to m7.0.14.
+
 The nonce cache is not part of Haskell's ChainDB (the nonces live in the LedgerDB's ledger
 states), so the boot checks it against the restored chain in `node/run.py`
 `_reconcile_praos_cache`. Its `lab_nonce` is the predecessor of the last block it applied

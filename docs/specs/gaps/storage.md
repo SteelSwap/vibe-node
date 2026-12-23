@@ -576,6 +576,17 @@ Each gap must be matched to Haskell behavior exactly.
 **Status:** temporary; removed by M7.6.7 and the Byron codec.
 **Discovered during:** M7.2.6 (VNODE-470), VolatileDB cutover
 
+## Storage — the ChainDB adoption trace is switched by an environment variable, not `TraceOptions`
+
+**Spec reference:** none. Haskell: `TraceAddBlockEvent` `AddedToCurrentChain` and `SwitchedToAFork` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Types.hs:945-962`), traced by `switchTo` (`.../ChainDB/Impl/ChainSel.hs:967-976`), rendered with `newtip` and the added `headers` and given severity `Notice` (`vendor/ouroboros-consensus/tracing/Ouroboros/Consensus/Tracing/ChainDB.hs:700-722`, `:913-922`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** every change of the selected chain is traced at `Notice`, which the node's default trace configuration prints, and the configuration file's `TraceOptions` can change its severity or silence it (`ChainDB.AddBlockEvent.AddedToCurrentChain`).
+**Delta:** `chaindb.py` builds the same two events (`AddedToCurrentChain`, `SwitchedToAFork`: the new tip, the blocks added, oldest first, their predecessor and, for a fork, the rollback and intersection) and hands them to the ChainDB's `add_block_tracer`. The node passes a tracer only with `VIBE_TRACE_ADD_BLOCK=1`, which logs one `TraceAddBlockEvent.<kind> {json}` line per event at INFO on the `vibe.cardano.storage.chaindb.trace` logger; vibe-node does not read `TraceOptions`. Without the variable the ChainDB keeps its own summary lines (`Chain extended, new tip`, at most one every 10 s during a sync).
+**Implications:** by default vibe-node prints fewer chain-extension lines than Haskell during a sync. The devnet kill-cycle harness (`infra/devnet/scripts/killcycle.sh`, M7.2.6) sets the variable on its `vibe-relay` service and reads the lines as the blocks vibe adopted. The tracing system port maps the events to `TraceOptions` namespaces.
+**Status:** temporary; removed by the tracing port.
+**Discovered during:** M7.2.6 (VNODE-470), devnet kill-cycle harness
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The entry above, on the API shape of the storage contracts, is also a deliberate deviation.

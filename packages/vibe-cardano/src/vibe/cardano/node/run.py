@@ -431,7 +431,9 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
 
     Returns a dict of initialised components for the threading phase.
     """
-    from vibe.cardano.storage.chaindb import ChainDB
+    import os
+
+    from vibe.cardano.storage.chaindb import ADD_BLOCK_TRACE_ENV, ChainDB, log_add_block_event
     from vibe.cardano.storage.immutable import ImmutableDB
     from vibe.cardano.storage.ledger import LedgerDB
 
@@ -470,6 +472,13 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         k=config.security_param,
         lock=chaindb_lock,
         db_path=db_path,
+        # One log line per change of the selected chain, for the devnet
+        # kill-cycle harness (infra/devnet/scripts/killcycle.sh). Haskell
+        # prints these traces by default (Notice); vibe keeps them behind a
+        # flag so a bulk sync does not log every block.
+        add_block_tracer=(
+            log_add_block_event if os.environ.get(ADD_BLOCK_TRACE_ENV) == "1" else None
+        ),
     )
 
     # --- Initial chain selection (recover from previous run) ---
