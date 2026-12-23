@@ -950,7 +950,7 @@ written once in one transaction and registered in `frozen_groups`
 | Group kind | Tables | Haskell |
 |---|---|---|
 | `stake` | `active` (credential → stake, pool as a `pool_ids` id) and `pools` (pool key hash → CBOR of its `StakePoolSnapShot`) | `ssActiveStake`, `ssStakePoolsSnapShot` (`SnapShots.hs:316-327`) |
-| `drep_pulser` | `accounts` (balance, pool id, DRep delegation only), `instant_stake`, `dreps`, `drep_delegators`: copies taken at the boundary | `dpAccounts`, `dpInstantStake`, `dpDRepState` (`DRepPulser.hs:250-284`; set by `setFreshDRepPulsingState`, `Governance.hs:462-520`) |
+| `drep_pulser` | `accounts` (balance, pool key hash, DRep delegation only; follow-up 6), `instant_stake`, `dreps`, `drep_delegators`: copies taken at the boundary | `dpAccounts`, `dpInstantStake`, `dpDRepState` (`DRepPulser.hs:250-284`; set by `setFreshDRepPulsingState`, `Governance.hs:462-520`) |
 | `pulsing_snapshot` | `dreps`, `drep_delegators` | `psDRepState` of a completed pulser (`DRComplete`, `DRepPulser.hs:98-104, 436-440`) |
 
 Keys are the store's: credential bytes in MemPack order, so `ORDER BY key` is Haskell's
@@ -1387,6 +1387,8 @@ target was still missed:
 * *(a) Pool ids.* The pool column of a stake group's `active` table and of the pulser's
   `accounts` copy holds a small integer from a store-wide `pool_ids` dictionary
   (`id INTEGER PRIMARY KEY, pool BLOB UNIQUE`; schema 3) instead of the 28-byte key hash.
+  *(Follow-up 6, Elder's decision of 2026-12-23: ids stay in `active` only; the pulser's
+  `accounts` copy holds the hash again. See "Follow-up 6" below.)*
   The boundary gives the registered pools (`psStakePools`) and the pools its diffs name
   an id first, inside the build's transaction, and the `INSERT ... SELECT` writes
   `coalesce(p.id, a.pool)` through a `LEFT JOIN pool_ids`. A delegation to a pool the
@@ -2011,12 +2013,12 @@ The setup:
   container load 0.6-3.0, recorded per row.
 * *Environment.* Python 3.14.11 (CPython), SQLite 3.46.1. Results are in
   `benchmarks/state_store/results/linux_quiet_rerun_*.json`.
-* *The storage* (`linux_quiet_rerun_io.json`). After the guest's page drop, a random 4 KiB
-  read of the store took 18 µs at p50 and 147-172 µs at p99. A 4 KiB `fdatasync` took
-  0.1 ms at p50. The drop does not reach the host's cache of the VM's disk image, so
-  "cold" reads came mostly from the host's memory. The CPU-bound boundary does not
-  depend on this. The I/O-bound paths do: the commit gate and the WAL folds. On a disk
-  without that cache they are slower, so the I/O figures below are for this storage only.
+* *The storage* (`linux_quiet_rerun_io.json`). After the container's page drop, a random
+  4 KiB read of the store took 18 µs at p50 and 147-172 µs at p99. A 4 KiB `fdatasync`
+  took 0.1 ms at p50. The cold-read figures (18 µs p50) were served from a cache below
+  the container, not from the device, so they hold for this storage only; re-measure on
+  an uncached disk (VNODE-602). The CPU-bound boundary does not depend on this. The
+  I/O-bound paths do: the commit gate and the WAL folds.
 
 *1. The commit gate* (`commit_gate_review.py ... driver`, `linux_quiet_rerun_gate.json` and
 `_gate_reap.json`). The `run_maintenance` loop ran in a `ResourceRegistry` linked thread

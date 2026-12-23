@@ -519,9 +519,9 @@ def phase_io(path: Path, reads: int) -> dict[str, Any]:
     """The storage the runs measured: random 4 KiB reads of the dropped store file, and the
     ``fdatasync`` of a 4 KiB write (``synchronous=FULL`` pays one per commit at least).
 
-    On a Docker VM the guest's page-cache drop does not reach the host's cache of the
-    VM's disk image, so a "cold" read can be served from the host's memory: this records
-    how fast the cold path actually was.
+    The container's page-cache drop does not reach every cache below the container, so a
+    "cold" read may be served from a cache rather than the device: this records how fast
+    the cold path actually was on the storage the runs used.
     """
     import statistics
 
