@@ -2450,6 +2450,76 @@ Open questions (continuing from 41):
   tip's own writes would hang on the same disk. Accept, or add a separate long ceiling
   (for example 10 x the window) for a single section?
 
+**Follow-up 6: pool ids in `active` only, and Elder's decisions on the open questions**
+(2026-12-23). Elder Millenial decided PR #208's open questions on 2026-12-23:
+
+| Question | Decision | Where it stands |
+|---|---|---|
+| 20, the 5 s boundary target | Option (d): accept the boundary pause for now | No code. Spreading the boundary's work across the epoch, as Haskell's pulsers do, is revisited inside M7.4.15 (RUPD) and M7.4.16 (the DRep pulser), not here |
+| 21 and 25, pool ids | Keep the small-int ids only in the `active` stake snapshot tables; the pulser's accounts copy goes back to pool key hashes | Built in this follow-up |
+| 29, tip flushes overlapping the step | Accepted | Unchanged |
+| 33, `close()` waiting for a running copy | Accepted | Unchanged |
+| 34, S6's wiring of `run_maintenance` | #208 may merge before S6 wires it | Unchanged |
+| 35 and 36, the WAL bound | Keep 256 MiB, liveness-style | Already so since follow-up 5: `MAINTENANCE_WAL_GROWTH = 256 << 20` and `MAINTENANCE_LIVENESS_S = 10.0` (`store.py`), a liveness test as described above |
+| 26, 27 and 37 | Tracked in this lane, not blockers | Open, owned by S4 |
+
+*Which tables keep ids.* "Active only", as question 25 put it, means the pool column of
+every `stake` group's `active` table: the mark when SNAP builds it, and so set and go, which
+are earlier marks' groups (rotation renames nothing), plus the `active` tables a decoded
+snapshot streams into. The `stake` group's `pools` table was always keyed by the pool key
+hash. The `drep_pulser` group's `accounts` copy now stores the 28-byte hash, copied as the
+account table stores it (`t.balance, t.pool, t.drep`, with no `LEFT JOIN pool_ids`), and
+reads it back as a `KeyHash` without the dictionary. The read-side fixes of the follow-up 2
+review (an id is read only through its own file generation; a rollback replaces the name
+cache, never empties it) stay where the ids are. The store schema goes to 4: a schema-3
+file's pulser groups hold ids that the new reader would misread, so it is refused rather
+than reinterpreted.
+
+*Fidelity, again* (failing test first, 2e4abf87; the change in 94d2a87e):
+
+* `test_snapshot_tables_store_registered_pools_as_small_ids`: the pulser copy assigns no
+  pool id, its pool column holds only 28-byte blobs or `NULL` (pools both inside and
+  outside the dictionary), its reads never call `pool_name`, and it equals the reference's
+  `dpAccounts` projection. The mark's `active` still holds ids, and hashes for pools the
+  dictionary lacks.
+* `test_pool_ids_and_pulser_follow_the_reference_through_pool_churn`, now on both 11.2.4
+  devnet states (the V2 snapshot and `apply_tx`'s start state) with seeds 41 and 42: pools
+  registered and retired between boundaries, accounts pointed at unregistered pools,
+  rollbacks across boundaries and a restart. Every version's snapshots encode
+  byte-identically to the in-memory reference, pool-keyed maps and key order included. Every
+  pulser copy equals the reference's `dpAccounts` projection, `dpInstantStake` and
+  `dpDRepState` (Governance.hs:500-507), with the accounts and instant-stake keys in
+  Haskell's `Ord`. No pulser copy holds an id, and every mark's `active` does.
+* The SIGKILL mode `pool-ids-pulser` is gone, because the pulser assigns no ids;
+  `pulser-accounts` still kills the process after the hash-keyed copy. All goldens and
+  both devnet states stay byte-identical.
+
+*Numbers* (non-decisive; `benchmarks/state_store/results/linux_boundary_fu6.json`, from
+`boundary_review.py run`). Before is d3fa2bd3 (follow-up 5 with its review), after is
+94d2a87e. The setup: a fresh Linux container (6 GB cgroup, no swap) and a fresh copy of the
+components per run, two boundaries per run, cold and warm, the two trees interleaved. Other
+test suites ran during the series: host load was 26-41 and container load 17-21, recorded
+per row.
+
+| | 1.3M before → after | 2.6M before → after |
+|---|---|---|
+| DRep pulser copies, cold / warm | 3.03-5.40 / 3.16-3.39 → 3.26-3.47 / 2.60-2.67 s | 5.01-5.30 / 5.91-6.71 → 4.94-4.99 / 5.40-5.60 s |
+| Their CPU time, cold / warm | 2.77-4.34 / 2.87-2.95 → 2.84-3.12 / 2.38-2.44 s | 4.54-4.76 / 5.24-5.64 → 4.25-4.26 / 4.66-4.70 s |
+| Whole boundary, cold / warm | 8.21-10.92 / 7.00-7.41 → 7.92-8.49 / 6.12-6.96 s | 12.76-15.22 / 12.56-15.11 → 12.08-12.33 / 12.15-12.91 s |
+| SNAP (unchanged code), cold / warm | 5.14-5.48 / 3.81-3.97 → 4.63-4.96 / 3.48-4.26 s | 7.40-10.15 / 6.54-8.32 → 7.07-7.28 / 6.66-7.21 s |
+| Peak WAL during the pulser copies | 189 → 223 MiB | 376 → 445 MiB |
+| Peak `memory.current` (page cache incl.), cold / warm | 1,041-1,044 / 1,043-1,293 → 1,107-1,110 / 1,115-1,401 MiB | 1,793-1,795 / 1,805-2,237 → 1,934-1,938 / 1,946-2,370 MiB |
+| Peak `RssAnon` | 286-288 → 286-288 MiB | 286-288 → 286-288 MiB |
+| `memory.current` right after the boundary | 259-281 → 255-284 MiB | 252-281 → 252-281 MiB |
+| Store file after the first boundary | 562 → 595 MiB | 1,119 → 1,187 MiB |
+
+The hash-keyed copy takes less CPU in three of the four cases (7-17% for the pulser
+copies; at 1.3M cold the ranges overlap), as the review's statement A/B predicted (narrow with hashes 0.83-0.85 s against 1.24-1.30 s
+with ids at 2.6M). It writes about 18% more WAL and 6% more store file, and the
+boundary's page-cache peak is 60-140 MiB higher. Both are reclaimed by the boundary's page
+drop: anon and `memory.current` after the boundary are unchanged. The load was high, so
+the wall-clock ranges overlap; the 5 s target stays missed, as decided under question 20.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
