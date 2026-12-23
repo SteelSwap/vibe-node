@@ -552,6 +552,153 @@
     "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.constitution.anchor.url: parsing Text failed, expected String, but encountered Number\""
    ]
   },
+  "env/dup_shelley_k0_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.securityParam: Encountered zero while trying to construct a NonZero value\""
+   ]
+  },
+  "env/dup_shelley_k0_last": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/dup_shelley_rho_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1\""
+   ]
+  },
+  "env/dup_shelley_rho_last": {
+   "exit": "running",
+   "lines": []
+  },
+  "env/dup_alonzo_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.maxValueSize: parsing Word32 failed, value is either floating or will cause over or underflow -1.0\""
+   ]
+  },
+  "env/dup_conway_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.govActionLifetime: parsing Word32 failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/dup_byron_k0_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Zero found while trying to construct a NonZero",
+    "CallStack (from HasCallStack):",
+    "  error, called at ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Conversions.hs:45:71 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Byron.Ledger.Conversions"
+   ]
+  },
+  "env/sci_shelley_asc_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_shelley_rho_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_alonzo_price_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/alonzo-genesis.json:",
+    "  Error in $.AlonzoGenesisFile: GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.executionPrices.prSteps: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_conway_threshold_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.poolVotingThresholds.motionNoConfidence: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_conway_refscript_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.minFeeRefScriptCostPerByte: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_shelley_asc_ratio_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff.numerator: parsing Integer failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_shelley_minfee_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/shelley-genesis.json:",
+    "  Error in $.ShelleyGenesisFile: GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.minFeeA: parsing Word64 failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/sci_conway_drep_deposit_string": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/conway-genesis.json:",
+    "  Error in $.ConwayGenesisFile: GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.dRepDeposit: parsing Integer failed, expected Number, but encountered String\""
+   ]
+  },
+  "env/shelley_epoch_length_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "env/byron_slot_duration_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "env/shelley_initialfunds_neg_coin": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Illegal value in TxOut: MaryValue (Coin (-1)) (MultiAsset (fromList []))",
+    "CallStack (from HasCallStack):",
+    "  error, called at src/Cardano/Ledger/Alonzo/TxOut.hs:329:26 in cardano-ledger-alonzo-1.18.0.0-AGDRsPAgaJAJOuNIXzB5De:Cardano.Ledger.Alonzo.TxOut",
+    "  AlonzoTxOut, called at src/Cardano/Ledger/Alonzo/TxOut.hs:340:26 in cardano-ledger-alonzo-1.18.0.0-AGDRsPAgaJAJOuNIXzB5De:Cardano.Ledger.Alonzo.TxOut",
+    "  mkBasicTxOut, called at src/Cardano/Ledger/Shelley/Transition.hs:654:21 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  registerInitialFunds, called at src/Cardano/Ledger/Shelley/Transition.hs:265:3 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  injectInitialFundsAndStaking, called at src/Cardano/Ledger/Shelley/Transition.hs:315:9 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  shelleyRegisterInitialFundsThenStaking, called at src/Cardano/Ledger/Alonzo/Transition.hs:50:5 in cardano-ledger-alonzo-1.18.0.0-AGDRsPAgaJAJOuNIXzB5De:Cardano.Ledger.Alonzo.Transition",
+    "  injectIntoTestState, called at ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:939:9 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Cardano.Node"
+   ]
+  },
+  "env/byron_avvm_bad": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"RedeemVerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Address zz is not base64(url) format\"}))"
+   ]
+  },
+  "env/byron_nonavvm_bad": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"Address\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Deserialisation failure while decoding Address.\\nCBOR failed with error: DeserialiseFailure 0 \\\"expected list len\\\"\"}))"
+   ]
+  },
+  "env/byron_heavy_bad": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Error parsing the cardano-node configuration (section \"Protocol\") in <cfg>/byron-genesis.json:",
+    "  Error in $.ByronGenesisFile: ConfigurationGenesisDataError (GenesisDataSchemaError (SchemaError {seExpected = \"AbstractHash Blake2b_224 VerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: invalid character at offset: 0\"}))"
+   ]
+  },
   "leg/ok": {
    "exit": "running",
    "lines": []
@@ -1092,6 +1239,154 @@
    "lines": [
     "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.constitution.anchor.url: parsing Text failed, expected String, but encountered Number\"))",
     "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.constitution.anchor.url: parsing Text failed, expected String, but encountered Number\""
+   ]
+  },
+  "leg/dup_shelley_k0_first": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.securityParam: Encountered zero while trying to construct a NonZero value\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.securityParam: Encountered zero while trying to construct a NonZero value\""
+   ]
+  },
+  "leg/dup_shelley_k0_last": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/dup_shelley_rho_first": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1\""
+   ]
+  },
+  "leg/dup_shelley_rho_last": {
+   "exit": "running",
+   "lines": []
+  },
+  "leg/dup_alonzo_first": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.maxValueSize: parsing Word32 failed, value is either floating or will cause over or underflow -1.0\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $.maxValueSize: parsing Word32 failed, value is either floating or will cause over or underflow -1.0\""
+   ]
+  },
+  "leg/dup_conway_first": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.govActionLifetime: parsing Word32 failed, expected Number, but encountered String\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.govActionLifetime: parsing Word32 failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/dup_byron_k0_first": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Zero found while trying to construct a NonZero",
+    "CallStack (from HasCallStack):",
+    "  error, called at ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Conversions.hs:45:71 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Byron.Ledger.Conversions"
+   ]
+  },
+  "leg/sci_shelley_asc_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.activeSlotsCoeff: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_shelley_rho_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.rho: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.protocolParams.rho: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_alonzo_price_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationAlonzoGenesisReadError (GenesisDecodeError \"<cfg>/alonzo-genesis.json\" \"Error in $.executionPrices.prSteps: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Alonzo related: There was an error parsing the genesis file: \"<cfg>/alonzo-genesis.json\" Error: \"Error in $.executionPrices.prSteps: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_conway_threshold_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.poolVotingThresholds.motionNoConfidence: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.poolVotingThresholds.motionNoConfidence: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_conway_refscript_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.minFeeRefScriptCostPerByte: parsing Scientific failed, expected Number, but encountered String\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.minFeeRefScriptCostPerByte: parsing Scientific failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_shelley_asc_ratio_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.activeSlotsCoeff.numerator: parsing Integer failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.activeSlotsCoeff.numerator: parsing Integer failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_shelley_minfee_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisDecodeError \"<cfg>/shelley-genesis.json\" \"Error in $.protocolParams.minFeeA: parsing Word64 failed, expected Number, but encountered String\"))",
+    "cardano-node: Shelley related: There was an error parsing the genesis file: \"<cfg>/shelley-genesis.json\" Error: \"Error in $.protocolParams.minFeeA: parsing Word64 failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/sci_conway_drep_deposit_string": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationConwayGenesisReadError (GenesisDecodeError \"<cfg>/conway-genesis.json\" \"Error in $.dRepDeposit: parsing Integer failed, expected Number, but encountered String\"))",
+    "cardano-node: Conway related : There was an error parsing the genesis file: \"<cfg>/conway-genesis.json\" Error: \"Error in $.dRepDeposit: parsing Integer failed, expected Number, but encountered String\""
+   ]
+  },
+  "leg/shelley_epoch_length_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: divide by zero"
+   ]
+  },
+  "leg/byron_slot_duration_zero": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Ratio has zero denominator"
+   ]
+  },
+  "leg/shelley_initialfunds_neg_coin": {
+   "exit": 1,
+   "lines": [
+    "cardano-node: Illegal Value in TxOut: MaryValue (Coin (-1)) (MultiAsset (fromList []))",
+    "CallStack (from HasCallStack):",
+    "  error, called at src/Cardano/Ledger/Babbage/TxOut.hs:463:25 in cardano-ledger-babbage-1.15.0.1-JGMMB3xJZX3KqfOqAvCeYO:Cardano.Ledger.Babbage.TxOut",
+    "  mkTxOut, called at src/Cardano/Ledger/Babbage/TxOut.hs:430:44 in cardano-ledger-babbage-1.15.0.1-JGMMB3xJZX3KqfOqAvCeYO:Cardano.Ledger.Babbage.TxOut",
+    "  BabbageTxOut, called at src/Cardano/Ledger/Babbage/TxOut.hs:221:26 in cardano-ledger-babbage-1.15.0.1-JGMMB3xJZX3KqfOqAvCeYO:Cardano.Ledger.Babbage.TxOut",
+    "  mkBasicTxOut, called at src/Cardano/Ledger/Shelley/Transition.hs:654:21 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  registerInitialFunds, called at src/Cardano/Ledger/Shelley/Transition.hs:265:3 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  injectInitialFundsAndStaking, called at src/Cardano/Ledger/Shelley/Transition.hs:315:9 in cardano-ledger-shelley-1.20.0.1-C1i4r1DhkWy3z2Xw1yTJwT:Cardano.Ledger.Shelley.Transition",
+    "  shelleyRegisterInitialFundsThenStaking, called at src/Cardano/Ledger/Babbage/Transition.hs:27:5 in cardano-ledger-babbage-1.15.0.1-JGMMB3xJZX3KqfOqAvCeYO:Cardano.Ledger.Babbage.Transition",
+    "  injectIntoTestState, called at ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:939:9 in ouroboros-consensus-5.5.0.0-1LV9kEIGAJ176sMl4jL9oN-cardano:Ouroboros.Consensus.Cardano.Node"
+   ]
+  },
+  "leg/byron_avvm_bad": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"RedeemVerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Address zz is not base64(url) format\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"RedeemVerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Address zz is not base64(url) format\"})"
+   ]
+  },
+  "leg/byron_nonavvm_bad": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"Address\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Deserialisation failure while decoding Address.\\nCBOR failed with error: DeserialiseFailure 0 \\\"expected list len\\\"\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"Address\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: Deserialisation failure while decoding Address.\\nCBOR failed with error: DeserialiseFailure 0 \\\"expected list len\\\"\"})"
+   ]
+  },
+  "leg/byron_heavy_bad": {
+   "exit": 1,
+   "lines": [
+    "CardanoProtocolInstantiationError (CardanoProtocolInstantiationErrorByron (GenesisReadError \"<cfg>/byron-genesis.json\" (GenesisDataSchemaError (SchemaError {seExpected = \"AbstractHash Blake2b_224 VerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: invalid character at offset: 0\"}))))",
+    "cardano-node: There was an error parsing the genesis file: \"<cfg>/byron-genesis.json\" Error: GenesisDataSchemaError (SchemaError {seExpected = \"AbstractHash Blake2b_224 VerificationKey\", seActual = Just \"Failed to parse value from JSString zz\\nParser failed with error: invalid character at offset: 0\"})"
    ]
   }
  }

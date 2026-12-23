@@ -205,10 +205,22 @@ def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> Nod
         params = protocol_params_from_files(nc.protocol_config, files)
     network_magic, system_start = files.byron.protocol_magic, files.byron.system_start
     sg = files.shelley
-    if sg.sg_slot_length.micro == 0:
-        # A slotLength below a microsecond floors to 0 (``Micro``); cardano-node
-        # 11.2.4 opens its database and then dies dividing by it.
+    # Era parameters Haskell divides by lazily: cardano-node 11.2.4 opens its
+    # database and then dies with GHC's ArithException text when the
+    # hard-fork combinator's time and slot arithmetic first forces them
+    # (measured, errors.json cases ``byron_slot_duration_zero``,
+    # ``shelley_slot_len_ns``, ``shelley_epoch_length_zero``; gap "Genesis
+    # files: zero era parameters are refused at start-up, not lazily",
+    # docs/specs/gap-analysis.md).
+    if files.byron.slot_duration_ms == 0:
+        # Byron ``ppSlotDuration`` 0 ms: a zero slot length (``Ratio``).
         raise ZeroDivisionError("Ratio has zero denominator")
+    if sg.sg_slot_length.micro == 0:
+        # A slotLength below a microsecond floors to 0 (``Micro``).
+        raise ZeroDivisionError("Ratio has zero denominator")
+    if sg.sg_epoch_length == 0:
+        # Shelley ``epochLength`` 0: ``Word64`` division (``DivideByZero``).
+        raise ZeroDivisionError("divide by zero")
     slot_length = float(sg.sg_slot_length.seconds)
     epoch_length = sg.sg_epoch_length
     security_param = sg.sg_security_param

@@ -13,6 +13,12 @@ decodes and encodes exactly as Haskell's does:
 * Output numbers: an ``int`` prints as an integer; a ``Decimal`` prints as
   aeson prints a ``Scientific``: an integer when the exponent is in
   ``[0, 1024]``, otherwise ``formatScientific Generic Nothing``.
+* A key repeated in one object keeps its *first* value, as aeson's parser
+  does (measured on cardano-node 11.2.4: a Shelley genesis whose first
+  ``securityParam`` is ``0`` is refused, one whose last is ``0`` starts;
+  ``tests/conformance/vectors/node/genesis/errors.json``, the ``dup_*``
+  cases). Python's ``json`` keeps the last; :func:`first_key_wins` is the
+  ``object_pairs_hook`` that keeps the first.
 * Objects keep insertion order. Haskell values built with ``object`` go
   through aeson's ``KeyMap`` and come out in key order, so callers build those
   dicts with sorted keys; values built with ``pairs`` (``KeyValuePairs``) keep
@@ -44,6 +50,7 @@ __all__ = [
     "element",
     "field",
     "field_maybe",
+    "first_key_wins",
     "format_error",
     "format_path",
     "from_rational_repetend_limited",
@@ -98,23 +105,50 @@ def _reject_constant(name: str) -> Any:
     raise JsonParseError(f"not a JSON number: {name}")
 
 
+def first_key_wins(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object from its key/value pairs in text order; a repeated key keeps its first value.
+
+    The ``json`` ``object_pairs_hook`` that reads objects as aeson does: the
+    first occurrence of a key is the one ``.:`` sees (cardano-node 11.2.4,
+    measured; module docstring). The key stays at its first position.
+    """
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k not in out:
+            out[k] = v
+    return out
+
+
 def loads(text: str | bytes) -> Any:
-    """Parse JSON text; numbers become ``int`` or exact ``Decimal`` (``Scientific``)."""
-    return json.loads(text, parse_float=Decimal, parse_int=int, parse_constant=_reject_constant)
+    """Parse JSON text as aeson does: numbers become ``int`` or exact ``Decimal``
+    (``Scientific``), and a repeated object key keeps its first value
+    (:func:`first_key_wins`).
+    """
+    return json.loads(
+        text,
+        parse_float=Decimal,
+        parse_int=int,
+        parse_constant=_reject_constant,
+        object_pairs_hook=first_key_wins,
+    )
 
 
 def _is_number(v: object) -> bool:
     return isinstance(v, (int, Decimal)) and not isinstance(v, bool)
 
 
-def scientific(v: object) -> tuple[int, int]:
-    """The normalised ``(coefficient, base10Exponent)`` of a JSON number.
+def scientific(v: object, name: str = "Scientific") -> tuple[int, int]:
+    """``parseJSON :: Scientific``: the normalised ``(coefficient, base10Exponent)``.
 
     ``Data.Scientific.normalize``: trailing zeros of the coefficient move into
-    the exponent; zero is ``(0, 0)``.
+    the exponent; zero is ``(0, 0)``. A value that is not a number fails as
+    ``withScientific name`` does: ``parsing Scientific failed, expected
+    Number, but encountered String`` (cardano-node 11.2.4, measured on the
+    ``BoundedRatio`` fields, BaseTypes.hs:438-443); ``name`` is the
+    instance's (``Integer``, ``Natural``) for the integral parsers.
     """
     if not _is_number(v):
-        raise JsonParseError(f"expected Number, but encountered {_kind(v)}")
+        raise JsonParseError(f"parsing {name} failed, expected Number, but encountered {_kind(v)}")
     if isinstance(v, int):
         c, e = v, 0
     else:
@@ -438,7 +472,7 @@ def alternative(first: Callable[[], T], second: Callable[[], T]) -> T:
 
 
 def _integral(v: object, name: str) -> int:
-    c, e = scientific(v)
+    c, e = scientific(v, name)
     if e < 0:
         raise JsonParseError(
             f"parsing {name} failed, unexpected floating number {show_scientific(v)}"
@@ -497,8 +531,10 @@ def rational_to_json(r: Fraction) -> dict[str, int]:
 def rational_from_json(v: object) -> Fraction:
     """``parseJSON :: Rational``: ``numerator`` and ``denominator`` integers; zero denominator fails."""
     o = with_object("Rational", v)
-    n = parse_integer(required(o, "numerator"))
-    d = parse_integer(required(o, "denominator"))
+    # ``o .: "numerator"``: a failure inside carries the key in its path
+    # (measured: ``Error in $.activeSlotsCoeff.numerator: parsing Integer failed, ...``).
+    n = field(o, "numerator", parse_integer)
+    d = field(o, "denominator", parse_integer)
     if d == 0:
         raise JsonParseError("Ratio denominator was 0")
     return Fraction(n, d)

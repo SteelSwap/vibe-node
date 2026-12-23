@@ -371,6 +371,55 @@ CASES: dict[str, Edit] = {
         "conway", _set(["committee", "members"], {"keyHash-ab": 1})
     ),
     "conway_bad_url_type": lambda c: c.edit("conway", _set(["constitution", "anchor", "url"], 5)),
+    # A repeated object key: aeson keeps the first value, Python's json the last.
+    "dup_shelley_k0_first": lambda c: c.edit("shelley", _sub(r"\{", '{"securityParam": 0,')),
+    "dup_shelley_k0_last": lambda c: c.edit(
+        "shelley", lambda s: s[: s.rindex("}")] + ',"securityParam": 0}'
+    ),
+    "dup_shelley_rho_first": lambda c: c.edit(
+        "shelley", _sub(r'"rho":\s*([0-9.eE+-]+)', r'"rho": 2, "rho": \1')
+    ),
+    "dup_shelley_rho_last": lambda c: c.edit(
+        "shelley", _sub(r'"rho":\s*([0-9.eE+-]+)', r'"rho": \1, "rho": 2')
+    ),
+    "dup_alonzo_first": lambda c: c.edit("alonzo", _sub(r"\{", '{"maxValueSize": -1,')),
+    "dup_conway_first": lambda c: c.edit("conway", _sub(r"\{", '{"govActionLifetime": "x",')),
+    "dup_byron_k0_first": lambda c: c.edit(
+        "byron", _sub(r'"protocolConsts":\s*\{', '"protocolConsts": {"k": 0,')
+    ),
+    # A non-number where a Scientific (BoundedRatio) or an integral is parsed.
+    "sci_shelley_asc_string": lambda c: c.edit("shelley", _set(["activeSlotsCoeff"], "0.05")),
+    "sci_shelley_rho_string": lambda c: c.edit(
+        "shelley", _set(["protocolParams", "rho"], "0.003")
+    ),
+    "sci_alonzo_price_string": lambda c: c.edit(
+        "alonzo", _set(["executionPrices", "prSteps"], "0.1")
+    ),
+    "sci_conway_threshold_string": lambda c: c.edit(
+        "conway", _set(["poolVotingThresholds", "motionNoConfidence"], "0.5")
+    ),
+    "sci_conway_refscript_string": lambda c: c.edit(
+        "conway", _set(["minFeeRefScriptCostPerByte"], "1")
+    ),
+    "sci_shelley_asc_ratio_string": lambda c: c.edit(
+        "shelley", _set(["activeSlotsCoeff"], {"numerator": "1", "denominator": 20})
+    ),
+    "sci_shelley_minfee_string": lambda c: c.edit(
+        "shelley", _set(["protocolParams", "minFeeA"], "44")
+    ),
+    "sci_conway_drep_deposit_string": lambda c: c.edit("conway", _set(["dRepDeposit"], "1")),
+    # Zero era parameters Haskell divides by after the database opens.
+    "shelley_epoch_length_zero": lambda c: c.edit("shelley", _set(["epochLength"], 0)),
+    "byron_slot_duration_zero": lambda c: c.edit(
+        "byron", _sub(r'"slotDuration":\s*"\d+"', '"slotDuration": "0"')
+    ),
+    # Contents vibe does not decode yet (strict xfails, owners m7.4.18 / Byron).
+    "shelley_initialfunds_neg_coin": lambda c: c.edit(
+        "shelley", _set(["initialFunds"], {"60" + "00" * 28: -1})
+    ),
+    "byron_avvm_bad": lambda c: c.edit("byron", _set(["avvmDistr"], {"zz": "1"})),
+    "byron_nonavvm_bad": lambda c: c.edit("byron", _set(["nonAvvmBalances"], {"zz": "1"})),
+    "byron_heavy_bad": lambda c: c.edit("byron", _set(["heavyDelegation"], {"zz": 1})),
 }
 """Every case: an edit of a copied base configuration directory."""
 

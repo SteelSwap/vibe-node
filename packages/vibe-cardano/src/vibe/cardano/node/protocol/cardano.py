@@ -56,7 +56,9 @@ def decode_shelley_genesis(content: bytes) -> tuple[ShelleyGenesis, dict[str, An
     from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
 
     typed = _aeson.decode_strict(content, shelley_genesis_from_json)
-    return typed, json.loads(content)
+    # The same object the typed record was read from: a repeated key keeps its
+    # first value here too, as in aeson (``_aeson.first_key_wins``).
+    return typed, json.loads(content, object_pairs_hook=_aeson.first_key_wins)
 
 
 def decode_alonzo_genesis(content: bytes) -> AlonzoGenesis:
