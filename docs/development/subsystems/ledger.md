@@ -1668,7 +1668,9 @@ sequenceDiagram
   10 ms, doubling up to 1 s. Until it is wired, a pending backlog is folded by the next
   boundary's own release, or by SQLite when the last connection closes. *Review of follow-up 3:* until then the WAL also keeps every tip flush's frames,
   about 22 MiB per mainnet-like block here, and `memory.current` keeps the backlog's
-  cached WAL pages (open question 31).
+  cached WAL pages (open question 31). *Follow-up 4:* the automatic checkpoint is now off
+  only while `run_maintenance` runs. With no driver the next tip flush folds the backlog,
+  as before follow-up 3, and a hard bound covers a stuck driver (see below).
 
 Tests (failing first, 5dd806ec; `test_state_store_maintenance.py`):
 
@@ -1778,6 +1780,137 @@ Open questions from the review (PR #208, 31-33):
   5.2 M) while it holds the store lock. `Connection.interrupt()` on the step's connection
   would cut that short, but the step would then have to treat the interrupt as "not
   done" rather than as an error.
+
+**Follow-up 4: the WAL is never left unbounded, and a finaliser never waits** (PR #208
+questions 31, 32 and 28, 2026-12-23). Question 31 was a regression that must not reach
+`main` in any merge order: with nothing running `run_maintenance`, follow-up 3 left the
+writer's automatic checkpoint off from a partial release until the next boundary, so the
+WAL and its cached pages kept every tip flush's frames.
+
+```mermaid
+flowchart TD
+    R[Boundary release partial: a scan pins the WAL] --> P[Backlog pending; WAL size at hand-over recorded]
+    P --> D{run_maintenance attached?}
+    D -- no --> A1[Automatic checkpoint stays on]
+    A1 --> F1[Each tip flush: no-wait TRUNCATE after its commit]
+    F1 -- a reader still pins --> F1
+    F1 -- completes --> E[WAL 0 bytes, pending cleared, the boundary's page drop once]
+    D -- yes --> A0[Automatic checkpoint off]
+    A0 --> S[The step folds it off the tip path]
+    S --> E
+    A0 --> G{WAL grown past MAINTENANCE_WAL_GROWTH since the hand-over?}
+    G -- yes --> A1
+    A0 --> X[The loop exits: stop, close, an error]
+    X --> A1
+```
+
+* *Off only while a driver runs.* `run_maintenance` registers itself as the store's
+  driver in its own `try`/`finally` (`_attach_maintenance_driver`,
+  `_detach_maintenance_driver`). The automatic checkpoint is off only while a backlog is
+  pending **and** a driver is attached (`_sync_autocheckpoint`, run when one of those
+  changes, never per flush). No thread is added: a store-owned fallback thread was not
+  built (Elder's call).
+* *No driver: follow-up 2's behaviour.* After each tip flush's commit, `_tip_fold` runs a
+  no-wait `TRUNCATE` until one completes, then the boundary's page drop once, outside the
+  lock. That is the pre-follow-up-3 cost on the first flush after the reader ends
+  (0.34-0.80 s in follow-up 3's measurement). A driver that exits (stop set, the store closed, an error in the
+  step) hands the backlog back to the tip path the same way.
+* *A hard bound with a driver.* Once the WAL has grown `MAINTENANCE_WAL_GROWTH` (256 MiB)
+  past its size at the hand-over, the flush turns the automatic checkpoint back on and
+  folds the backlog itself. A driver that never completes therefore bounds the WAL at the
+  hand-over size plus the bound plus one flush. A reader that pins the WAL still stops
+  every checkpoint (wal.html, "Concurrency"), so no bound holds while one does; removing
+  long-lived reads is VNODE-597's.
+* *Why 256 MiB* (`maintenance_probe.py --window 5`, results below):
+  * a mainnet-like tip flush appends 22.3-24.2 MiB of WAL, so the bound is about 10 of
+    them, minutes at one flush per block;
+  * a working step lets the WAL grow 45-69 MiB (0.4-1.7 s, with a tip flush every 0.1 s),
+    well under the bound;
+  * the extra cached WAL it allows is under a quarter of the smallest backlog measured
+    (453 MiB of WAL, 1.06 GB of `memory.current` at 2.6 M accounts), and it is 4x
+    `JOURNAL_SIZE_LIMIT`.
+  * A slow step can pass it: one re-reading a dropped WAL took 2.3-5.1 s, and the WAL grew
+    260-539 MiB meanwhile. The tip path's no-wait fold then returns busy at once while
+    the step's PASSIVE holds the checkpoint lock
+    ([`wal_checkpoint_v2`](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html)). Those runs
+    had no error, and tip flushes took 0.10-0.11 s at p50 and 0.22-0.43 s at most.
+* *Question 32, a finaliser never waits.* `ReaderLease.__del__` now calls
+  `_release_nowait`. That tries the lease's scan lock and `_lock` without waiting; both
+  are re-entrant, so a finaliser on the thread that already holds them releases at once,
+  as before. If either lock is held elsewhere, the connection goes into a `deque`.
+  `_drain_released` releases it under `_lock` through the existing `_release` (scan lock
+  after `_lock`, the existing order), and the next scan, flush, `checkpoint()`, step or
+  `close()` drains the queue. The explicit release (a scan's own `finally`) is unchanged.
+  Until it is drained, the queued connection keeps its read transaction, as a lease not
+  yet collected does. The step's drain unpins it.
+* *Question 28, measured and not done.* Dropping the WAL file's clean pages in the
+  partial release's once-per-boundary drop does lower `memory.current` in the window by
+  the WAL's size. But tip flushes in the window get slower, the step re-reads the WAL from
+  disk, and tip flushes that overlap the step peak higher, as does `memory.current` during
+  the step. After the step the WAL is truncated to 0 bytes, which drops its cached pages
+  anyway, so a drop there has nothing left to evict.
+
+Tests (failing first: e33651c8 for question 31, 69f6a65f for question 32;
+`test_state_store_maintenance.py`):
+
+* with no driver, the next tip flush that finds no reader folds the backlog, and the
+  page drop runs once;
+* a driver whose step never completes, plus 80 tip flushes, keeps the WAL within the bound
+  plus one flush while the backlog is pending, and the tip path then folds it (the bound
+  patched to 1 MiB);
+* a driver that exits (stop set, or an I/O error in the step) restores the automatic
+  checkpoint, and the next tip flush folds the backlog;
+* a lease finalised on a thread holding `_maint_lock` while `close()` waits for it, and
+  one finalised on a thread holding another scan's lock while a fresh load's swap waits
+  for it: neither deadlocks (10 s bounded), and the queued release is drained;
+* follow-up 3's tests that call `maintain()` themselves attach a driver (`_driven`, the
+  two SIGKILL children), with their assertions unchanged. The SIGKILL with a driver
+  attached and a backlog pending reopens cleanly through the boot path's `TRUNCATE`. The
+  housekeeping-error test gains a `release-driven` case. Its `release` case (no driver)
+  raises again, as it did before follow-up 3.
+
+Numbers (`benchmarks/state_store/results/linux_maintenance_fu4_q28.json`). The setup:
+
+* a fresh container and store copy per run (6 GB cgroup, no swap), cold and warm, in the
+  order after / WAL drop / after, three repetitions plus one concurrent, five tip flushes
+  in the window, a 1 M-UTxO store;
+* *non-decisive*: one other session's single test process was busy. Host load was
+  2.8-9.4 and container load 1.2-1.9, recorded per row. The quiet 44 M re-run comes
+  later.
+
+| | 2.6 M: no drop → WAL drop | 5.2 M: no drop → WAL drop |
+|---|---|---|
+| WAL left by the boundary | 453 MiB | 906-907 MiB |
+| `memory.current` right after the release | 1,062-1,071 → 595-604 MiB | 1,987-1,999 → 1,054-1,065 MiB |
+| WAL per tip flush in the window | 24.0-24.1 MiB | 22.3-24.2 MiB |
+| `memory.current` across the window's five tip flushes | 1,086-1,199 → 642-846 MiB | 2,011-2,125 → 1,100-1,303 MiB |
+| Tip flushes in the window, median (p90) | 0.063-0.065 (0.072-0.076) → 0.073 (0.078-0.079) s | 0.072-0.073 (0.078-0.081) → 0.077-0.083 (0.080-0.088) s |
+| `maintain()` | 0.30-0.43 → 0.41-2.43 s | 0.60-0.74 → 0.81-5.94 s |
+| Peak `memory.current` during the step | 1,655-1,656 → 1,642-1,643 MiB | 3,041-3,044 → 3,016-3,018 MiB |
+| `memory.current` after the step | 136-138 → 137-138 MiB | 133-137 → 136-137 MiB |
+| The step on another thread: wall, tip flushes meanwhile, their max | 0.41-0.42 s, 2, 0.12-0.15 s → 2.35-2.39 s, 11, 0.22-0.23 s | 0.65-1.66 s, 3, 0.16-1.19 s → 5.07-5.13 s, 22-23, 0.38-0.43 s |
+| …WAL growth and peak `memory.current` during it | 46 MiB, 1,579 MiB → 260 MiB, 1,805 MiB | 45-69 MiB, 2,966-2,992 MiB → 520-539 MiB, 3,449-3,470 MiB |
+
+* *The window* holds the backlog's WAL pages: about 1.06 / 1.99 GB, plus about 24 MiB
+  per tip flush. Dropping the WAL nearly halves it, but the condition was "tip flushes
+  no worse". In the window they are 5-16% slower at the median. While the step runs,
+  their maximum rises from 0.12-0.15 s to 0.22-0.23 s at 2.6 M (at 5.2 M one run without
+  the drop had a 1.19 s outlier).
+* *A working driver* keeps the WAL 45-69 MiB past the hand-over, so 256 MiB is never
+  reached when the step runs. A stuck driver is cut off after about 10 tip flushes.
+
+Open questions (continuing from 33):
+
+* **34.** *The tip path folds when nothing drives the step.* Until S6 forks
+  `run_maintenance`, the first tip flush after the reader ends pays the whole copy again
+  (0.34-0.80 s here, 3.9-5.7 s in the busier 44 M run). That is bounded, and it is what
+  `main` had before follow-up 3, but should S6's LedgerDB wiring (M7.6.3) be a
+  precondition for merging the node's use of the boundary, or is the tip-path fold
+  acceptable until then?
+* **35.** *256 MiB is a non-decisive choice.* The quiet 44 M-UTxO re-run should
+  re-measure the WAL per tip flush and a working step's growth at that size. A boundary
+  reward flush that lands while a backlog is pending also counts towards the bound; its
+  size on a mainnet-sized store is not measured yet.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
