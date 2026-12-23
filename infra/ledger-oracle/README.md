@@ -406,7 +406,7 @@ runs them offline. To regenerate:
    original's, and freezes the vectors, the snapshot and the genesis files
    (no keys). `--check` replays the committed fixture instead.
 
-## Raw N2C submission: the Dugite case (m7.0.10b)
+## Raw N2C submission: the short-signature case (m7.0.10b)
 
 `cardano-cli transaction submit` decodes the transaction file before it
 connects and refuses a 63-byte vkey signature, so the seven such transactions
@@ -905,18 +905,59 @@ under `vendor/ouroboros-consensus` at `88ae3dbc`.
   count, and at a count of 100 or more `arbitrary :: Word64` spans the whole
   range. With smaller counts, slots and block numbers are small.
 
+### Seeded exporter (`gen-header-seeded`, ours)
+
+Without a seed, frozen vectors could only be re-validated, never
+regenerated. So the image also carries `/usr/local/bin/gen-header-seeded`,
+built from **our** `gen-header/seeded/Main.hs` (the second executable of
+`gen-header/gen-header.cabal`, Elder's decision of 2026-12-23). It calls
+Haskell's generator and adds no generator logic of its own:
+
+- Haskell's `generate --count N` prints `generateSamples N`, and
+  `generateSamples n = generate (resize n genSample)`
+  (`Praos/Header.hs:127-128`). QuickCheck 2.18.0.0 (the freeze's version)
+  defines `generate (MkGen g) = do r <- newQCGen; return (g r 30)`
+  (`src/Test/QuickCheck/Gen.hs:233-239`, "The size passed to the generator
+  is always 30").
+- `gen-header-seeded --seed S --count N` evaluates `unGen (resize N
+  genSample) (mkQCGen S) 30`. `unGen` is the field of `newtype Gen`
+  (`Gen.hs:66-69`). `mkQCGen n = QCGen (mkSMGen (fromIntegral n))`
+  (`src/Test/QuickCheck/Random.hs:86-91`) makes a splitmix seed. `resize`
+  replaces the size, as in `generateSamples` (`Gen.hs:144-146`). This is
+  `generate` with `newQCGen` replaced by `mkQCGen S`.
+- It prints the `Sample` exactly as `run` does (`LBS.putStr $ Json.encode
+  sample <> "\n"`, `Cardano/Tools/Headers.hs:67-69`), with Haskell's own
+  `ToJSON` instances. So Haskell's unchanged `gen-header validate` reads and
+  judges it.
+- Its dependencies are all in the 11.2.4 freeze file: `aeson`, `bytestring`,
+  `QuickCheck` and `ouroboros-consensus:unstable-protocol-testlib` are
+  already in the oracle's plan, and the rest are gen-header's. The seed's
+  meaning is fixed by those versions (QuickCheck 2.18.0.0, splitmix 0.1.3.2,
+  random 1.3.1).
+- Both executables build with Haskell's `common-exe` options on top of
+  `common-lib`'s ten warnings (`ouroboros-consensus.cabal:87-92`, `:48-61`),
+  `-Wunused-packages` included. Both compile without warnings.
+
+The `gen-header-build` stage checks that the same seed prints the same bytes,
+that another seed prints other bytes, and that `validate` calls all 12
+samples of seed 1 `Valid`. The runtime stage validates seed 0.
+
 ```bash
 # dev build (this PR): everything but the reproducible pin
 docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
-  --output type=image,name=vibe-node/ledger-oracle:11.2.4-m7010c-dev,rewrite-timestamp=true \
+  --output type=image,name=vibe-node/ledger-oracle:11.2.4-m7010c-dev2,rewrite-timestamp=true \
   infra/ledger-oracle
-docker run --rm --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev generate --count 100 \
-  | docker run --rm -i --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev validate
+docker run --rm --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev2 generate --count 100 \
+  | docker run --rm -i --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev2 validate
+docker run --rm --entrypoint gen-header-seeded vibe-node/ledger-oracle:11.2.4-m7010c-dev2 --seed 1 --count 100 \
+  | docker run --rm -i --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev2 validate
 ```
 
+### Python client and vectors
+
 From Python, `vibe.tools.oracle.genheader.GenHeader` runs the image by the ID
-`require_pinned` checked. Its `generate`, `validate` and `version` parse
-Haskell's output strictly. Any of these raises `GenHeaderError`:
+`require_pinned` checked. Its `generate`, `generate_seeded`, `validate` and
+`version` parse the output strictly. Any of these raises `GenHeaderError`:
 
 - an unknown or missing JSON field, or a duplicate key;
 - an unknown `Mutation` constructor;
@@ -924,53 +965,79 @@ Haskell's output strictly. Any of these raises `GenHeaderError`:
 - an `activeSlotCoeff` that is not a decimal number in (0, 1];
 - a `validate` line that is neither form, or that is for another mutation
   than the sample sent;
-- a line count that differs from the sample count.
+- a line count that differs from the sample count;
+- a seed outside 0 to 2^63 - 1 (`mkQCGen` takes a 64-bit `Int`).
 
 The client writes a sample back as Haskell's JSON byte for byte. That
 includes aeson's exponent form for an `activeSlotCoeff` below 0.1 (`3/100`
 is `3.0e-2`, not `0.03`; `formatScientific Generic`), which the review of
 this module caught and pinned with the dev build's text for all 100 values.
+The seeded exporter's output parses exactly as `generate`'s does (a recorded
+fixture of each, and a live test on both).
 
 `vibe.tools.oracle.genheader_vectors` builds module 3.9's vectors:
 
-1. It runs batches of `generate --count 100` and `validate` until every
+1. It runs batch `b` as `gen-header-seeded --seed (base_seed + b) --count
+   100` (`base_seed` 0), then Haskell's `validate` on it, until every
    mutation has 1,000 samples that Haskell calls `Valid`.
 2. It keeps the first 1,000 of each, in generation order, with the expected
    `PraosValidationErr` constructor.
 3. It keeps every `Invalid` sample too, with Haskell's message.
 
 It writes `contexts.jsonl` (one context per batch, without `ocertCounters`),
-`samples.jsonl` and `invalid.jsonl`, each with a `.meta.json`.
+`samples.jsonl.gz` and `invalid.jsonl`, each with a `.meta.json`. The
+samples are gzipped reproducibly: level 9, mtime 0 and no file name, so the
+header is always `1f8b 0800 00000000 02ff` and the same content gives the
+same `.gz` bytes. Every meta records the seed of each batch
+(`generation.seeds`), the SHA-256 of `seeded/Main.hs`, and the SHA-256 and
+size of the content. The samples meta also records them for the `.gz` bytes.
 
 - `--run` refuses an unpinned image, before it generates anything.
-- `--check` re-runs `validate` on every frozen sample and requires identical
-  verdicts. The bytes cannot be regenerated, because the generator is not
-  seedable. It also holds every row to what `--run` writes (exact fields,
+- `--check` regenerates every batch from its recorded seed and re-runs
+  `validate` on it. The three files and the `.gz` must come out byte for
+  byte, with the same generation counts. It then re-runs `validate` on the
+  frozen samples as read back from the files and requires identical
+  verdicts. It also holds every row to what `--run` writes (exact fields,
   lowercase hex, a known batch, and `expected_error` equal to
   `expectedError`'s constructor for the row's mutation), so an edited row
-  fails even when its meta's hash is rewritten too.
+  fails even when its meta's hashes are rewritten too.
 - `--preview DIR` is for dev builds, with
   `VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1`. It writes to a scratch directory
   outside the repository's `tests/` and `packages/`.
 
-**Dev run (m7.0.10c, not pinned).** The dev build above took 86 s on a warm
-cache (`deps` cached; `gen-header-deps` built only with-utf8, and gen-header
-compiled without warnings). A `--preview` run drew 104 batches, 10,400
-headers. Haskell's `validate` called every one `Valid`: all 4,232
-`NoMutation` headers were accepted, and every mutated header was rejected
-with `expectedError`'s constructor (1,002 to 1,056 per mutation).
-`--check` re-validated the 7,000 kept samples with identical verdicts.
-`samples.jsonl` is 13.7 MB (the headers are 851 bytes each, as hex), and
-`contexts.jsonl` is 178 kB.
+`validate` checks only that the expected `PraosValidationErr` **constructor**
+matched (`expectedError`, `Praos/Header.hs:240-260`). The error's fields are
+not compared, so module 3.9 compares constructors only from these vectors.
+Elder accepted this on 2026-12-23. It is recorded in
+`docs/specs/gap-analysis.md`.
 
-**Pinned build pending.** This module's image is a dev build. Three steps
-wait until the m7.3.12 image has merged and been re-pinned (Elder's order),
-and come in a later run:
+**Dev runs (m7.0.10c, not pinned).**
 
-- the reproducible build and its entry in the pin table above and in
-  `PINNED_IMAGES`;
+- The first dev build drew 104 unseeded batches (10,400 headers). Haskell's
+  `validate` called every one `Valid`.
+- `11.2.4-m7010c-dev2` (with the seeded exporter) is
+  `sha256:6dace1ff9ed67b2d28eefcd0e0eddc47233fcdf0a0cca4f6ed01e2d3d3e0d77d`.
+  A second build with `--no-cache-filter gen-header-deps,gen-header-build,runtime`
+  (`-dev2-repro`) gave the same ID.
+- A `--preview` run on dev2 drew 104 seeded batches (seeds 0 to 103, 10,400
+  headers). Haskell's `validate` called every one `Valid`: all 4,111
+  `NoMutation` headers were accepted, and every mutated header was rejected
+  with `expectedError`'s constructor (1,005 to 1,108 per mutation; 1,000 of
+  each kept). `invalid.jsonl` is empty. `samples.jsonl.gz` is 3.76 MB
+  (13.66 MB uncompressed), and `contexts.jsonl` is 178 kB.
+- `--check` against the `-dev2-repro` tag regenerated all 104 batches: the
+  three files and the `.gz` came out byte-identical, and re-validating the
+  7,000 kept samples gave identical verdicts (4 min 28 s).
+
+**Pinned build pending.** This module's image is a dev build. Four steps
+wait until 3.12's image has been re-pinned (Elder's order), and come in a
+later run:
+
+- the pinned reproducible build of this Dockerfile;
+- its rows in `PINNED_IMAGES` and in the pin table above;
 - the `vibe-node/ledger-oracle:11.2.4` retag;
-- the frozen vectors.
+- the frozen vectors (`contexts.jsonl`, `samples.jsonl.gz`, `invalid.jsonl`
+  and their metas), from `--run`, then `--check`.
 
 ## Python client
 

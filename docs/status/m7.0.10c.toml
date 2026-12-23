@@ -1,0 +1,14 @@
+module = "m7.0.10c"
+vnode = "VNODE-545"
+pr = 240
+state = "merged"
+closes = []
+summary = "Draft, in progress (dev builds only): Haskell's own gen-header (ouroboros-consensus 5.5.0.0, compiled unchanged) in the ledger-oracle image, next to our gen-header-seeded, which runs Haskell's genSample from a recorded QuickCheck seed so header-validation vectors regenerate byte for byte; a fail-closed client and the per-Mutation vector generator (samples.jsonl.gz, seeds in the meta, --check regenerates and re-validates). Pending after the 3.12 re-pin: the pinned reproducible build, PINNED_IMAGES and README rows, the 11.2.4 retag and the frozen vectors."
+
+[[evidence]]
+label = "draft PR: gen-header and gen-header-seeded in the ledger-oracle image, client, vector generator, dev-build sample (every NoMutation header accepted, every mutation rejected with expectedError's constructor)"
+url = "https://github.com/SteelSwap/vibe-node/pull/240"
+
+[[evidence]]
+label = "the seeded exporter: Haskell's genSample run as unGen (resize n genSample) (mkQCGen seed) 30"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/gen-header/seeded/Main.hs"

@@ -290,6 +290,16 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Implications:** none today: the three cases are strict xfails (`MissingCodecError`; owners `m7.5.11-txinfo-alonzo-babbage-eras` and `m7.5.9b-txinfo-conway-v3`). Deepen later, as the decode-only gaps: once vibe can decode the instances, compute each TxInfo with vibe's translation and compare it with the stored result. The Dijkstra `translations.cbor` is read by no Haskell test at the pin, so it is skipped (`UNREAD`), not divergent.
 **Discovered during:** M7.0.4b adversarial review, comparing each kind's check with the Haskell test that reads its files.
 
+### Conformance — the gen-header vectors compare the PraosValidationErr constructor, not its fields
+
+**Spec reference:** none (a test tool). Haskell: ouroboros-consensus 5.5.0.0 `ouroboros-consensus-cardano/src/unstable-cardano-tools/Cardano/Tools/Headers.hs:80-86` (`validate`), `ouroboros-consensus-protocol/src/unstable-protocol-testlib/Test/Ouroboros/Consensus/Protocol/Praos/Header.hs:240-260` (`expectedError`), `ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:345-383` (`PraosValidationErr`), all under `vendor/ouroboros-consensus` at 88ae3dbc.
+**Era:** Babbage, Conway (Praos headers)
+**Spec says:** nothing about these vectors.
+**Haskell does:** each `PraosValidationErr` constructor carries the values that failed (`KESBeforeStartOCERT` the certificate's start period and the current one, `CounterTooSmallOCERT` the last and current counters, `InvalidKesSignatureOCERT` the periods, evolutions and the KES error text, ...). gen-header's `validate` runs `doValidateKESSignature` then `doValidateVRFSignature` and answers `Valid m` when the error matches `expectedError m`. Each case of `expectedError` is a record wildcard on one constructor (`KESBeforeStartOCERT{} -> True`), so any field values pass. Only an unexpected error prints its fields (`Invalid m (show err)`).
+**Delta:** the m7.0.10c vectors record, per mutated header, the constructor Haskell rejected it with, never the error's fields. A vibe-node error with the right constructor but a wrong period, counter or message would match them.
+**Implications:** module 3.9 (M7.3.9, Praos header validation) compares constructors only from these vectors; checking the fields would need other evidence. Elder accepted this on 2026-12-23 and asked for no field exporter.
+**Discovered during:** M7.0.10c (Haskell's gen-header in the ledger oracle), the review of what `validate`'s `Valid` verdict proves.
+
 ## Deliberate deviations found in the 2026-12-21 review
 
 On 2026-12-21 we listed every place where vibe-node is built differently from the Haskell node *on purpose*: either Elder Millenial decided it, or it was kept without being written down. Elder's [technology decisions of 2026-12-22](../development/rework-plan.md#technology-decisions-2026-12-22) then changed some of them. Each deviation is recorded once, in the per-system gap document where one exists and here otherwise. Repeated items from the review are merged.

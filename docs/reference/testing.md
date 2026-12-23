@@ -643,29 +643,49 @@ Haskell's names cross over here: `MutateKESPeriod` moves the certificate's
 start period past the current one, and `MutateKESPeriodBefore` moves the slot
 past the key's last period. gen-header has **no seed option and no mutation
 option**. QuickCheck's `generate` draws a fresh seed on every call, and
-`genMutation` picks the mutations.
+`genMutation` picks the mutations. `Valid m` proves the constructor only: the
+error's fields are not compared (a recorded gap, "Conformance — the gen-header
+vectors compare the PraosValidationErr constructor, not its fields" in
+`docs/specs/gap-analysis.md`).
+
+So that vectors can be regenerated, the image also carries
+`gen-header-seeded`, **ours** (`infra/ledger-oracle/gen-header/seeded/Main.hs`).
+`--seed S --count N` evaluates Haskell's own generator as
+`unGen (resize N genSample) (mkQCGen S) 30`: QuickCheck 2.18.0.0's `generate`
+with its fresh seed replaced by `mkQCGen S` (`Test/QuickCheck/Gen.hs:233-239`,
+`Test/QuickCheck/Random.hs:86-91`). It prints the result exactly as
+`generate` does, and Haskell's unchanged `validate` judges it. The same seed
+and count give the same bytes.
 
 From Python, `vibe.tools.oracle.genheader.GenHeader` runs the pinned image by
-its checked ID (`generate`, `validate`, `version`). It parses Haskell's JSON
-and `show` output strictly: an unknown field or constructor, a wrong key size,
-or a verdict for another mutation raises `GenHeaderError`.
-`vibe.tools.oracle.genheader_vectors` builds module 3.9's vectors. It runs
-batches of 100 until every mutation has 1,000 samples that `validate` calls
-`Valid`, and keeps those with their context and expected error.
+its checked ID (`generate`, `generate_seeded`, `validate`, `version`). It
+parses the JSON and `show` output strictly: an unknown field or constructor,
+a wrong key size, a verdict for another mutation or a seed outside 0 to
+2^63 - 1 raises `GenHeaderError`. `vibe.tools.oracle.genheader_vectors`
+builds module 3.9's vectors. Batch `b` is `gen-header-seeded --seed b --count
+100`, judged by `validate`; batches run until every mutation has 1,000
+samples that `validate` calls `Valid`, and those are kept with their context
+and expected error. The samples are written as `samples.jsonl.gz`, gzipped
+reproducibly (level 9, mtime 0, no file name). Every meta records each
+batch's seed, and the SHA-256 of the content (and, for the samples, of the
+`.gz` too).
 
 - `--run` writes `tests/conformance/vectors/consensus/gen-header/`. It works
   only with a pinned image.
-- `--check` re-runs `validate` on every frozen sample. The generator is not
-  seedable, so the bytes cannot be regenerated, but the verdicts can. It also
-  holds every row to what `--run` writes, `expected_error` included.
+- `--check` regenerates every batch from its recorded seed and re-runs
+  `validate`. The files, the `.gz` included, must come out byte for byte. It
+  then re-validates the frozen samples as read back, and holds every row to
+  what `--run` writes, `expected_error` included.
 - `--preview DIR` is for a dev build: it writes to a scratch directory
   outside `tests/`.
 
 The Docker-free tests are `tests/conformance/consensus/test_genheader_client.py`.
-They cover the parsers on recorded dev-build output, the fail-closed paths and
-the refusal to write with an unpinned image. The Docker test is
-`test_genheader_oracle.py` (marked `oracle`). The vectors are not frozen yet:
-they wait for the pinned rebuild of the oracle image.
+They cover the parsers on recorded dev-build output (Haskell's `generate` and
+the seeded exporter's), the fail-closed paths, the seed and meta handling,
+the gzip determinism, `--check`'s regeneration, and the refusal to write with
+an unpinned image. The Docker test is `test_genheader_oracle.py` (marked
+`oracle`). The vectors are not frozen yet: they wait for the pinned rebuild
+of the oracle image.
 
 ## Running Subsets
 
