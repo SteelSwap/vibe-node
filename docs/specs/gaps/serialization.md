@@ -648,12 +648,12 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Spec says:** nothing about the source width.
 
-**Haskell does:** the half-float and single-float encoders take a `Float`; a `Double` reaches them through `realToFrac` (GHC's `double2Float`), which rounds once to single precision and gives ±Infinity beyond its range.
+**Haskell does:** the half-float and single-float encoders take a `Float`; a `Double` reaches them through GHC's `double2Float` (the oracle calls it directly; `realToFrac` is the same only when GHC's rewrite rule fires), which rounds to single precision (nearest, ties to even) and gives ±Infinity beyond its range. A half float is therefore rounded twice: to `Float`, then by `Half.toHalf`.
 
-**Delta:** `Encoder.encode_float16` and `Encoder.encode_float` take a double and round it straight to the target width (`struct.pack`), turning an overflow into ±Infinity as `double2Float` does. For a value that is already a `Float`, the bytes are Haskell's (checked for 14 values at each width, NaN and the signed zeros included). A double that is not a `Float` rounds once in vibe and twice (to `Float`, then to half) in Haskell, so in rare cases the half-float can differ by one unit in the last place.
+**Delta:** only the argument type. `Encoder.encode_float16` and `Encoder.encode_float` take a Python double and first round it to float32 as `double2Float` does (`_double2float`: `struct` round-trip, overflow to ±Infinity); `encode_float16` then rounds that float32 to half, so both round twice, as Haskell does. Checked against the oracle for 14 values at each width (NaN and the signed zeros included) and 5 `half-dr-*` doubles where rounding straight to half would give the other neighbour (the oracle answers the float32 route; an earlier vibe draft rounded straight to half and would have differed on all 5).
 
 **Implications:** no ledger type encodes a float. Plutus `Data` and the ledger have no floats; only generic `Term` re-encoding writes them, and it keeps the width it read.
 
-**Status:** kept, documented here.
+**Status:** kept (argument type only; the bytes match), documented here.
 
-**Discovered during:** M7.1.3 (memobytes-coders), encoder oracle table
+**Discovered during:** M7.1.3 (memobytes-coders), encoder oracle table; the double rounding from the S0a review of #213
