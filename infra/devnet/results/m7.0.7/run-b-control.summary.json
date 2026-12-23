@@ -1,0 +1,233 @@
+{
+  "classes": {
+    "control": {
+      "agreed": 7058,
+      "failures": {
+        "diverged": 1
+      },
+      "match": {},
+      "max_slot_distance": 49,
+      "ratio": 0.9998583368749114,
+      "rounds": 7059
+    },
+    "vibe": {
+      "agreed": 0,
+      "failures": {
+        "parse": 7059
+      },
+      "match": {},
+      "max_slot_distance": null,
+      "ratio": 0.0,
+      "rounds": 7059
+    }
+  },
+  "ended": 1798049903.812,
+  "failures_by_kind": {
+    "diverged": 1,
+    "parse": 7059
+  },
+  "first_round": 1798042704.129,
+  "format": 1,
+  "grace_s": 10.0,
+  "interrupted": false,
+  "interval_s": 1.0,
+  "last_round": 1798049903.115,
+  "nodes": {
+    "haskell-node-1": {
+      "failures": {},
+      "first_tip": {
+        "block": 62,
+        "hash": "0xf3ac7c622916cdb8b493c3374bb18e059f5668a2db85646e1820b2fdd86c5",
+        "slot": 1637
+      },
+      "kind": "haskell",
+      "last_tip": {
+        "block": 2508,
+        "hash": "0xf351bbe26a898f9ecfe8a8564d628c1fa3117d66d5e6deeb590968644e4bed",
+        "slot": 73705
+      },
+      "max_quiet_s": 25.523,
+      "method": "cli",
+      "ok": 7059,
+      "samples": 7059,
+      "target": "/sockets/haskell-node-1/node.socket"
+    },
+    "haskell-node-2": {
+      "failures": {},
+      "first_tip": {
+        "block": 62,
+        "hash": "0xf3ac7c622916cdb8b493c3374bb18e059f5668a2db85646e1820b2fdd86c5",
+        "slot": 1637
+      },
+      "kind": "haskell",
+      "last_tip": {
+        "block": 2508,
+        "hash": "0xf351bbe26a898f9ecfe8a8564d628c1fa3117d66d5e6deeb590968644e4bed",
+        "slot": 73705
+      },
+      "max_quiet_s": 25.523,
+      "method": "cli",
+      "ok": 7059,
+      "samples": 7059,
+      "target": "/sockets/haskell-node-2/node.socket"
+    },
+    "vibe-uv-standin": {
+      "failures": {
+        "parse": 7059
+      },
+      "first_tip": null,
+      "kind": "vibe",
+      "last_tip": null,
+      "max_quiet_s": 7319.37,
+      "method": "ping",
+      "ok": 0,
+      "samples": 7059,
+      "target": "vibe-uv-standin:3001"
+    }
+  },
+  "pairs": {
+    "haskell-node-1|haskell-node-2": {
+      "agreed": 7058,
+      "class": "control",
+      "failures": {
+        "diverged": 1
+      },
+      "match": {
+        "history": 7,
+        "lookahead": 2,
+        "same": 7049
+      },
+      "max_slot_distance": 49,
+      "ratio": 0.9998583368749114,
+      "rounds": 7059
+    },
+    "haskell-node-1|vibe-uv-standin": {
+      "agreed": 0,
+      "class": "vibe",
+      "failures": {
+        "parse": 7059
+      },
+      "match": {},
+      "max_slot_distance": null,
+      "ratio": 0.0,
+      "rounds": 7059
+    },
+    "haskell-node-2|vibe-uv-standin": {
+      "agreed": 0,
+      "class": "vibe",
+      "failures": {
+        "parse": 7059
+      },
+      "match": {},
+      "max_slot_distance": null,
+      "ratio": 0.0,
+      "rounds": 7059
+    }
+  },
+  "probe_timeout_s": 5.0,
+  "spans": {
+    "control": [
+      {
+        "duration_s": 0.0,
+        "end": 1798048368.995,
+        "kinds": {
+          "diverged": 1
+        },
+        "rounds": 1,
+        "start": 1798048368.995
+      }
+    ],
+    "vibe": [
+      {
+        "duration_s": 7198.986,
+        "end": 1798049903.115,
+        "kinds": {
+          "parse": 7059
+        },
+        "rounds": 7059,
+        "start": 1798042704.129
+      }
+    ]
+  },
+  "spans_dropped": {
+    "control": 0,
+    "vibe": 0
+  },
+  "started": 1798042703.804,
+  "tool": "vibe.tools.oracle.tipmon",
+  "verdict": {
+    "control_agreed": false,
+    "ok": false,
+    "vibe_agreed": false,
+    "watchdog_ok": true
+  },
+  "watchdog": {
+    "horizon": {
+      "active_slots_coeff": "1/20",
+      "horizon_s": 30.0,
+      "security_param": 5,
+      "slot_length_s": "1/10",
+      "stability_window_slots": 300,
+      "stall_timeout_s": 60.0,
+      "system_start": 1798042529.0
+    },
+    "trip_count": 0,
+    "trips": []
+  },
+  "window_seconds": 3600.0,
+  "window_slots": 2160,
+  "windows": [
+    {
+      "classes": {
+        "control": {
+          "agreed": 3530,
+          "failures": {},
+          "match": {},
+          "max_slot_distance": 49,
+          "ratio": 1.0,
+          "rounds": 3530
+        },
+        "vibe": {
+          "agreed": 0,
+          "failures": {
+            "parse": 3530
+          },
+          "match": {},
+          "max_slot_distance": null,
+          "ratio": 0.0,
+          "rounds": 3530
+        }
+      },
+      "end": 1798046303.804,
+      "start": 1798042703.804,
+      "watchdog_trips": 0
+    },
+    {
+      "classes": {
+        "control": {
+          "agreed": 3528,
+          "failures": {
+            "diverged": 1
+          },
+          "match": {},
+          "max_slot_distance": 37,
+          "ratio": 0.9997166336072542,
+          "rounds": 3529
+        },
+        "vibe": {
+          "agreed": 0,
+          "failures": {
+            "parse": 3529
+          },
+          "match": {},
+          "max_slot_distance": null,
+          "ratio": 0.0,
+          "rounds": 3529
+        }
+      },
+      "end": 1798049903.804,
+      "start": 1798046303.804,
+      "watchdog_trips": 0
+    }
+  ]
+}

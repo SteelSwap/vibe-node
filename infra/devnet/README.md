@@ -186,10 +186,19 @@ flowchart LR
   2160 slots below its own tip. In a round, two nodes agree when one's tip is
   in the other's history and their slots are at most 2160 apart. The history
   includes tips first seen up to 10 s after the round (`--grace`), so a node
-  that is one block behind is not reported as diverging. The pairs are vibe
-  against each Haskell node, and the two Haskell nodes against each other
-  (the control). A round agrees for vibe only if vibe agrees with both Haskell
-  nodes.
+  that is one block behind is not reported as diverging. A match is void
+  when there is fork evidence: up to the round, the other node's latest
+  report at the tip's block number is a different block (two blocks at one
+  height are two chains). Without it, a short fork that resolves within the
+  lookahead scores as agreement, because the losing node then reports the
+  winner's tip; run B's partition had four such rounds. The rule sees sampled
+  tips, not chains, so its error is one-sided: a burst of blocks that each
+  node passes between samples can be a false divergence (one round in run B's
+  2 h control). A false agreement needs a fork the samples never show at
+  one height: a node that leaves a chain without being sampled at a block
+  of the other chain's height. The pairs are vibe against each
+  Haskell node, and the two Haskell nodes against each other (the control). A
+  round agrees for vibe only if vibe agrees with both Haskell nodes.
 - **Fail closed.** A node that cannot be read is a failure, never agreement:
   `unreachable`, `timeout` (5 s, the watchdog's query timeout), `parse`, or
   `missing` (the monitor fell behind, or a node has no sample in a round).

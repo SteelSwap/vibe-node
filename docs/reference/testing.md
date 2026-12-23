@@ -125,9 +125,11 @@ infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
 infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
     -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
 
-# Tip monitor (criterion 7): 2 h control, then stop vibe, then freeze forging
-infra/devnet/devnet-run --purpose "tip monitor" --duration 2h20m \
-    -- infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze
+# Tip monitor (criterion 7): a partition on a fresh devnet, then on a second
+# one 2 h control, stop vibe and freeze forging
+infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
+    -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition; \
+        infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
 ```
 
 ### Tip monitor (criterion 7)
@@ -148,7 +150,14 @@ f = 0.05, 0.1 s slots: 30 s, so a trip after 60 s). The output is
 `samples.jsonl` plus a `summary.json` that the m7.0.13 soak report embeds.
 The design, the Haskell citations and the phases of `tipmon-check.sh` are in
 `infra/devnet/README.md`, "The tip monitor". The recorded runs are in
-`infra/devnet/results/m7.0.7/`.
+`infra/devnet/results/m7.0.7/`. In the 2 h control the two Haskell nodes
+agreed in 7,058 of 7,059 rounds. The one exception is a false divergence: four
+blocks arrived within 1.5 s, and each node passed the other's sampled tip
+between two of its own samples. The rule compares sampled tips, not chains.
+A match is void when either node was sampled at a different block of the
+other's tip height (fork evidence). That keeps a short fork, which resolves
+within the 10 s lookahead, from scoring as agreement, at the cost of an
+occasional false divergence on a burst of blocks.
 
 The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
 suite) check the agreement rule, every fail-closed path and the watchdog. They
