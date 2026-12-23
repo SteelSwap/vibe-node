@@ -482,11 +482,15 @@ class _FakeGenHeader:
         return parse_samples(_fixture("generate.json"))
 
     def generate_seeded(self, seed: int, count: int) -> tuple[Sample, ...]:
+        return parse_samples(self.generate_seeded_raw(seed, count))
+
+    def generate_seeded_raw(self, seed: int, count: int) -> bytes:
+        """Haskell's JSON of the rotated batch (encode_samples prints it byte for byte)."""
         self.batches += 1
         self.seeds.append(seed)
         recorded = parse_samples(_fixture("generate.json"))
         k = (seed + self.drift) % len(recorded)
-        return recorded[k:] + recorded[:k]
+        return genheader.encode_samples(recorded[k:] + recorded[:k])
 
     def validate(self, samples: Sequence[Sample]) -> tuple[genheader.ValidationResult, ...]:
         return tuple(genheader.ValidationResult(True, s.mutation, None) for s in samples)
@@ -525,6 +529,27 @@ def test_collect_uses_one_seed_per_batch(monkeypatch: pytest.MonkeyPatch) -> Non
     assert c.seeds == fake.seeds == [40, 41, 42, 43][: c.batches]
     with pytest.raises(GenHeaderError, match="seeds ran out"):
         genheader_vectors.collect(_FakeGenHeader(), per_mutation=3, batch=8, seeds=[7])  # type: ignore[arg-type]
+
+
+class _ReformattedGenHeader(_FakeGenHeader):
+    """Prints JSON that parses to the same samples but is not Haskell's bytes."""
+
+    def generate_seeded_raw(self, seed: int, count: int) -> bytes:
+        raw = super().generate_seeded_raw(seed, count)
+        return json.dumps(json.loads(raw), indent=1).encode() + b"\n"
+
+
+def test_collect_requires_haskells_json_byte_for_byte(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What collect validates and freezes must be exactly what Haskell printed.
+
+    The samples sent to validate and written to the files are our
+    re-encoding of gen-header-seeded's JSON; collect checks, per batch, that
+    the re-encoding is Haskell's bytes, so a lossy parse cannot pass
+    --check by being consistent with itself (review of follow-up 1).
+    """
+    monkeypatch.setattr(genheader_vectors, "MUTATIONS", _present())
+    with pytest.raises(GenHeaderError, match="not gen-header-seeded's bytes"):
+        genheader_vectors.collect(_ReformattedGenHeader(), per_mutation=2, batch=8)  # type: ignore[arg-type]
 
 
 def test_gzip_bytes_is_reproducible() -> None:
