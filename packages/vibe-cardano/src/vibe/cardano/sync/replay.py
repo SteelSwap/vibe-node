@@ -292,6 +292,11 @@ async def replay_cred_stakes(
     Returns:
         ReplayResult with timing and counts.
     """
+    from vibe.cardano.consensus.hardfork.cardano.eras import (
+        CardanoEra,
+        block_tag_of_era,
+        era_of_block_tag,
+    )
     from vibe.cardano.ledger.delegation import (
         apply_certs_from_block_body,
     )
@@ -300,7 +305,6 @@ async def replay_cred_stakes(
         extract_stake_credential,
     )
     from vibe.cardano.serialization import legacy_cbor
-    from vibe.cardano.serialization.block import Era
 
     t_start = time.monotonic()
 
@@ -368,12 +372,14 @@ async def replay_cred_stakes(
                 era_tag = decoded.tag
                 block_array = decoded.value
             else:
-                era_tag = 6
+                era_tag = block_tag_of_era(CardanoEra.BABBAGE)
                 block_array = decoded
+            # A bare block or an unknown tag falls back to Babbage, as the
+            # replay always has (``Era(6)`` in the old disk-tag numbering).
             try:
-                era = Era(era_tag)
-            except ValueError, Exception:
-                era = Era(6)
+                era, _is_ebb = era_of_block_tag(era_tag)
+            except Exception:
+                era = CardanoEra.BABBAGE
         except Exception as exc:
             logger.debug("Replay block parse failure: %s", exc)
             continue

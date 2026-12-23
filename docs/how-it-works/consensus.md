@@ -31,6 +31,17 @@ How long before the end the candidate freezes depends on the era. In Babbage it 
 
 Sometimes two pools win the same slot and produce competing blocks. This creates a temporary **fork** — two versions of the chain that diverge at one point. The network resolves forks with a simple rule: **the longest chain wins**. Since each pool builds on the chain it knows about, the fork typically resolves within a few slots as one branch naturally gets more blocks added to it.
 
+To compare a fork with its own chain, the node describes every candidate as a **chain diff**: "roll back *n* blocks of my chain, then add these blocks". The diff starts at the point where the fork and the current chain last agree, its **intersection**, however far back that is. Blocks do not always arrive in order. If B2 and B3 arrive before B1, they wait in the volatile store, connected to nothing. When B1 arrives, the node walks back from B1 to the current chain, then forward through every block already stored after it, so the candidate is B1, B2 and B3 together, not B1 alone. This is the Haskell node's `Ouroboros.Consensus.Fragment.Diff` and `ChainDB.Impl.Paths` (`isReachable`, `extendWithSuccessors`, `maximalCandidates`), ported in `vibe.cardano.storage.chain_db.{chain_diff,paths}` and checked with Haskell's own `prop_isReachable` property and the ChainDB reference model.
+
+```mermaid
+flowchart LR
+  G((genesis)) --> A0[A0] --> A1[A1] --> A2[A2: current tip]
+  A0 --> B1[B1 arrives last] --> B2[B2 arrived first] --> B3[B3 arrived second]
+  B3 -.-> D["candidate diff: roll back 2 (A1, A2), add B1 B2 B3"]
+```
+
+The new chain selection that uses these diffs replaces the current one in the ChainDB cutover (rework module 6.9). Until then the running node still picks forks with its older code.
+
 The **security parameter k** (set to 2160 on mainnet) defines how deep a block needs to be before it's considered final. Once 2160 blocks have been built on top of your transaction's block, it's permanent. No amount of forking can undo it. This gives Cardano strong settlement guarantees — after about 20 minutes, your transaction is set in stone.
 
 ## How It Connects

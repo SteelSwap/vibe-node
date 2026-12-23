@@ -1,0 +1,6 @@
+-- The same Hackage index-state and allow-newer as ouroboros-consensus 5.5's
+-- cuddle tool (vendor/ouroboros-consensus/nix/tools.nix:5,33-37), so the
+-- program and cuddle share one build plan snapshot.
+packages: .
+index-state: hackage.haskell.org 2026-06-18T04:19:00Z
+allow-newer: cborg:base

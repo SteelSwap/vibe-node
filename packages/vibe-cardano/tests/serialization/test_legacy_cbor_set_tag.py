@@ -32,7 +32,7 @@ SEEDS = ("0", "1", "2", "3", "42", "31337")
 _PROBE = r"""
 import hashlib, json
 from vibe.cardano.serialization import legacy_cbor
-from vibe.cardano.serialization.block import Era
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.serialization.legacy_cbor import CBORTag
 from vibe.cardano.serialization.transaction import decode_block_body_from_array
 from vibe.cardano.sync.replay import _extract_outputs_inputs_from_block_body
@@ -44,8 +44,8 @@ body_cbor = legacy_cbor.dumps(body)
 block = legacy_cbor.dumps([[], [body], [{}], {}, []])
 block_array = legacy_cbor.loads(block)
 
-decoded = decode_block_body_from_array(block_array, Era.CONWAY, skip_pycardano=True)
-consumed, created, certs = _extract_outputs_inputs_from_block_body(block_array, Era.CONWAY)
+decoded = decode_block_body_from_array(block_array, CardanoEra.CONWAY, skip_pycardano=True)
+consumed, created, certs = _extract_outputs_inputs_from_block_body(block_array, CardanoEra.CONWAY)
 print(json.dumps({
     "inputs_type": type(block_array[1][0][0]).__name__,
     "tx_hash": decoded.transactions[0].tx_hash.hex(),
