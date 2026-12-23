@@ -34,6 +34,7 @@ import os
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from vibe.cardano.ledger.core._aeson import show_text
 from vibe.cardano.node import pom
 from vibe.cardano.node.configuration import (
     V2LSM,
@@ -63,6 +64,7 @@ from vibe.cardano.node.parsers import RunArgs, parse_run_command
 
 __all__ = [
     "CURRENT_FORMAT_VERSION",
+    "ConfigurationParseError",
     "NodeConfigurationError",
     "ROLE_DEFAULTS",
     "build_node_configuration",
@@ -79,6 +81,26 @@ class NodeConfigurationError(ValueError):
 
     def __str__(self) -> str:
         return f"Error in creating the NodeConfiguration: {self.args[0]}"
+
+
+class ConfigurationParseError(NodeConfigurationError):
+    """cardano-config's ``parseConfigurationFiles`` failure for one section.
+
+    ``where`` is the file the error is in (a genesis file's path, or ``the main
+    configuration file``), ``json_path`` aeson's path of the offending key and
+    ``detail`` the ``Show`` of cardano-config's error. Rendered as cardano-node
+    11.2.4 prints it (goldens in tests/conformance/vectors/node/genesis/).
+    """
+
+    def __init__(self, section: str, where: str, json_path: str, detail: str) -> None:
+        super().__init__(detail)
+        self.section, self.where, self.json_path, self.detail = section, where, json_path, detail
+
+    def __str__(self) -> str:
+        return (
+            f"Error parsing the cardano-node configuration (section {self.section!s}) in "
+            f"{self.where}:\n  Error in {self.json_path}: {self.detail}"
+        )
 
 
 def _role_defaults(block_producer: bool) -> dict[str, Any]:
@@ -295,18 +317,23 @@ def _hashed(
     f, h = protocol.get(file_key), protocol.get(hash_key)
     if f is None and h is None:
         if required:
-            raise NodeConfigurationError(f'Protocol: key "{file_key}" not found')
+            raise _main_file_error(f"key {show_text(file_key)} not found")
         return None
     if f is None:
         raise NodeConfigurationError(f"{hash_key} was given without {file_key}")
     if h is None:
         if required:
-            raise NodeConfigurationError(f'Protocol: key "{hash_key}" not found')
+            raise _main_file_error(f"key {show_text(hash_key)} not found")
         raise NodeConfigurationError(f"{hash_key} is required when {file_key} is provided")
     try:
         return pom._str(file_key, f), pom._hash(hash_key, h)
     except pom.ConfigParseError as exc:
         raise NodeConfigurationError(f"Protocol: {exc}") from exc
+
+
+def _main_file_error(message: str) -> ConfigurationParseError:
+    """An error in the ``Protocol`` section of ``config.json`` itself (aeson path ``$``)."""
+    return ConfigurationParseError('"Protocol"', "the main configuration file", "$", message)
 
 
 def _diffusion_mode(key: str, v: Any) -> DiffusionMode:
@@ -392,20 +419,65 @@ def _read_genesis_files(
     rnm: RequiresNetworkMagic,
     eras: list[tuple[str, str, bytes]],
 ) -> None:
-    """``parseConfigurationBody`` reads every genesis file and checks its hash while
-    parsing the configuration (cardano-config File:303-340). A mismatch is the
-    error itself (``GenesisHashMismatch``), raised here unchanged.
+    """``parseConfigurationBody`` reads every genesis file, checks its hash and decodes
+    it while parsing the configuration (cardano-config File:303-340), Byron first.
+
+    The errors are cardano-config's (``GenesisFileReadError``,
+    ``GenesisHashMismatch`` with a ``Mismatch``, ``GenesisDecodeError``;
+    Byron's ``ConfigurationGenesisDataError`` and ``GenesisHashMismatch``),
+    raised as :class:`ConfigurationParseError` with cardano-node 11.2.4's text.
+    cardano-config reads the file directly (``withBinaryFile``), with no
+    ``getFileSize`` first. The hash is checked before the decode, as
+    ``readGenesisAny`` does (assumed for cardano-config: its sources are not
+    vendored).
     """
     del rnm  # Byron's RequiresNetworkMagic only shapes the decoded config.
+    import hashlib
+
     from vibe.cardano.node.protocol import byron as byron_protocol
     from vibe.cardano.node.protocol import cardano as cardano_protocol
-    from vibe.cardano.node.protocol import shelley
+    from vibe.cardano.node.protocol.shelley import show_io_error
 
-    byron_protocol.read_genesis(os.path.join(root, byron[0]), byron[1])
-    for _key, path, expected in eras:
-        shelley.read_genesis_any(
-            os.path.join(root, path), expected, cardano_protocol._decode_json_object
+    def fail(path: str, key: str, detail: str) -> ConfigurationParseError:
+        return ConfigurationParseError('"Protocol"', path, f"$.{key}", detail)
+
+    path = os.path.join(root, byron[0])
+    try:
+        byron_protocol.read_genesis(path, byron[1])
+    except byron_protocol.GenesisReadError as exc:
+        raise fail(path, "ByronGenesisFile", f"ConfigurationGenesisDataError ({exc.error.show()})")
+    except byron_protocol.GenesisHashMismatch as exc:
+        detail = (
+            f"GenesisHashMismatch (GenesisHash {{unGenesisHash = {exc.actual.hex()}}}) "
+            f"{exc.expected.hex()}"
         )
+        raise fail(path, "ByronGenesisFile", detail) from None
+    decoders = {
+        "ShelleyGenesisFile": cardano_protocol.decode_shelley_genesis,
+        "AlonzoGenesisFile": cardano_protocol.decode_alonzo_genesis,
+        "ConwayGenesisFile": cardano_protocol.decode_conway_genesis,
+        "DijkstraGenesisFile": cardano_protocol.decode_dijkstra_genesis,
+    }
+    for key, rel, expected in eras:
+        path = os.path.join(root, rel)
+        shown = show_text(path)
+        try:
+            with open(path, "rb") as f:
+                content = f.read()
+        except OSError as exc:
+            detail = f"GenesisFileReadError {shown} {show_io_error(path, 'withBinaryFile', exc)}"
+            raise fail(path, key, detail) from None
+        actual = hashlib.blake2b(content, digest_size=32).digest()
+        if actual != expected:
+            detail = (
+                f'GenesisHashMismatch {shown} Mismatch (RelEQ) {{supplied: "{actual.hex()}", '
+                f'expected: "{expected.hex()}"}}'
+            )
+            raise fail(path, key, detail)
+        try:
+            decoders[key](content)
+        except ValueError as exc:
+            raise fail(path, key, f"GenesisDecodeError {shown} {show_text(str(exc))}") from None
 
 
 def _build_from_envelope(args: RunArgs, value: dict[str, Any]) -> NodeConfiguration:

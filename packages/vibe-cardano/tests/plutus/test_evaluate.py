@@ -6,7 +6,6 @@ Tests cover:
     - Script evaluation with mock scripts
     - Budget enforcement (ExUnits compliance)
     - Error handling (deserialization failure, evaluation error)
-    - VNODE-151: Duplicate PlutusMap keys behavior
 
 The tests use simple UPLC programs constructed via the uplc parser
 rather than real on-chain scripts, to keep the test suite self-contained.
@@ -16,17 +15,17 @@ from __future__ import annotations
 
 import cbor2
 import pytest
-from uplc.ast import (
+from uplc.ast import Program
+from uplc.tools import flatten, parse
+
+from vibe.cardano.core_types import (
     PlutusByteString,
     PlutusConstr,
     PlutusData,
     PlutusInteger,
     PlutusList,
     PlutusMap,
-    Program,
 )
-from uplc.tools import flatten, parse
-
 from vibe.cardano.plutus.cost_model import ExUnits, PlutusVersion
 from vibe.cardano.plutus.evaluate import (
     _cbor_tag_to_plutus_data,
@@ -359,68 +358,6 @@ class TestEvaluateScript:
         )
         assert result.success
         assert result.ex_units_consumed.fits_within(budget)
-
-
-# ---------------------------------------------------------------------------
-# VNODE-151: Duplicate PlutusMap keys
-# ---------------------------------------------------------------------------
-
-
-class TestPlutusMapDuplicateKeys:
-    """VNODE-151: Test behavior of PlutusMap with duplicate keys.
-
-    The uplc package uses frozendict internally for PlutusMap, which
-    silently deduplicates keys. This is a known issue (uplc #35) that
-    may cause divergence from the Haskell node, which preserves duplicate
-    keys in Plutus Data maps.
-
-    This test documents the current behavior so we know if/when it changes.
-    """
-
-    def test_duplicate_keys_preserved(self) -> None:
-        """PlutusMap preserves duplicate keys per Haskell Data type.
-
-        The Cardano spec and Haskell implementation allow duplicate keys
-        in Plutus Data maps. PlutusMap now stores a tuple of (key, value)
-        pairs, preserving duplicates. Dict input deduplicates at the
-        Python level before reaching PlutusMap.
-        """
-        key1 = PlutusInteger(1)
-        val_a = PlutusInteger(100)
-        val_b = PlutusInteger(200)
-
-        # Dict input deduplicates (Python semantics)
-        m = PlutusMap({key1: val_a, key1: val_b})  # noqa: F602
-        assert len(m.value) == 1
-
-        # Tuple-of-pairs input preserves duplicates
-        m2 = PlutusMap(((key1, val_a), (key1, val_b)))
-        assert len(m2.value) == 2
-
-    def test_distinct_keys_preserved(self) -> None:
-        """Verify distinct keys are all preserved."""
-        m = PlutusMap(
-            {
-                PlutusInteger(1): PlutusInteger(10),
-                PlutusInteger(2): PlutusInteger(20),
-                PlutusInteger(3): PlutusInteger(30),
-            }
-        )
-        assert len(m.value) == 3
-
-    def test_cbor_round_trip_preserves_entries(self) -> None:
-        """PlutusMap CBOR round-trip preserves entries."""
-        from uplc.ast import data_from_cbor, plutus_cbor_dumps
-
-        key1 = PlutusInteger(1)
-        key2 = PlutusInteger(2)
-        m = PlutusMap(((key1, PlutusInteger(100)), (key2, PlutusInteger(200))))
-        encoded = plutus_cbor_dumps(m)
-        decoded = data_from_cbor(encoded)
-        pairs = list(decoded.items())
-        assert len(pairs) == 2
-        assert pairs[0] == (key1, PlutusInteger(100))
-        assert pairs[1] == (key2, PlutusInteger(200))
 
 
 # ---------------------------------------------------------------------------

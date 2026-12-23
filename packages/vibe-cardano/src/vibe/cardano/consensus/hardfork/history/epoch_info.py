@@ -26,24 +26,34 @@ The ``EpochInfo`` record's fields ``epochInfoSize_`` … ``epochInfoSlotLength_`
 become the methods below. Haskell's monad parameter becomes "may raise
 :class:`PastHorizonException`".
 
-Contract module (rework plan §2.2, S3b row). Implementation of the HFC
-``EpochInfo``: plan module 3.4 (m7.3.4-hfc-history).
+The HFC ``EpochInfo`` is implemented by plan module 3.4 (m7.3.4-hfc-history).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import NoReturn, Protocol
 
 from vibe.cardano.consensus.blockchain_time import RelativeTime, SlotLength
-from vibe.cardano.consensus.hardfork.history.qry import Interpreter
+from vibe.cardano.consensus.hardfork.history.qry import (
+    Interpreter,
+    epoch_to_size,
+    epoch_to_slot_,
+    interpret_query,
+    mk_interpreter,
+    slot_to_epoch_,
+    slot_to_slot_length,
+    slot_to_wallclock,
+)
 from vibe.cardano.consensus.hardfork.history.summary import Summary
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.History.EpochInfo"
 
 __all__ = [
+    "DummyEpochInfo",
     "EpochInfo",
     "FixedEpochInfo",
+    "InterpreterEpochInfo",
     "dummy_epoch_info",
     "epoch_info_range",
     "fixed_epoch_info",
@@ -144,6 +154,40 @@ def fixed_epoch_info(epoch_size: int, slot_length: SlotLength) -> FixedEpochInfo
     return FixedEpochInfo(epoch_size, slot_length)
 
 
+@dataclass(frozen=True, slots=True)
+class InterpreterEpochInfo:
+    """The HFC :class:`EpochInfo` of one :class:`Interpreter` (a ledger-state snapshot).
+
+    Each method runs one query against the summary and raises
+    ``PastHorizonException`` when no era answers.
+
+    Haskell: the record built by ``interpreterToEpochInfo``
+    (HardFork/History/EpochInfo.hs:26-40).
+    """
+
+    interpreter: Interpreter
+
+    def epoch_info_size(self, epoch: int) -> int:
+        """``epochInfoSize_ = interpretQuery' . epochToSize``."""
+        return interpret_query(self.interpreter, epoch_to_size(epoch))
+
+    def epoch_info_first(self, epoch: int) -> int:
+        """``epochInfoFirst_ = interpretQuery' . epochToSlot'``."""
+        return interpret_query(self.interpreter, epoch_to_slot_(epoch))
+
+    def epoch_info_epoch(self, slot: int) -> int:
+        """``epochInfoEpoch_ = interpretQuery' . fmap fst . slotToEpoch'``."""
+        return interpret_query(self.interpreter, slot_to_epoch_(slot))[0]
+
+    def epoch_info_slot_to_relative_time(self, slot: int) -> RelativeTime:
+        """``epochInfoSlotToRelativeTime_ = interpretQuery' . fmap fst . slotToWallclock``."""
+        return interpret_query(self.interpreter, slot_to_wallclock(slot))[0]
+
+    def epoch_info_slot_length(self, slot: int) -> SlotLength:
+        """``epochInfoSlotLength_ = interpretQuery' . slotToSlotLength``."""
+        return interpret_query(self.interpreter, slot_to_slot_length(slot))
+
+
 def interpreter_to_epoch_info(interpreter: Interpreter) -> EpochInfo:
     """``interpreterToEpochInfo``: an :class:`EpochInfo` that answers with the primed queries.
 
@@ -155,7 +199,7 @@ def interpreter_to_epoch_info(interpreter: Interpreter) -> EpochInfo:
 
     Haskell: ``interpreterToEpochInfo`` (HardFork/History/EpochInfo.hs:26-40).
     """
-    raise NotImplementedError("interpreter_to_epoch_info lands in m7.3.4-hfc-history")
+    return InterpreterEpochInfo(interpreter)
 
 
 def summary_to_epoch_info(summary: Summary) -> EpochInfo:
@@ -163,7 +207,26 @@ def summary_to_epoch_info(summary: Summary) -> EpochInfo:
 
     A snapshot of one ledger state's knowledge: do not store it.
     """
-    raise NotImplementedError("summary_to_epoch_info lands in m7.3.4-hfc-history")
+    return interpreter_to_epoch_info(mk_interpreter(summary))
+
+
+class DummyEpochInfo:
+    """``dummyEpochInfo``: every method fails (a placeholder before a summary exists).
+
+    Haskell: ``dummyEpochInfo`` (EpochInfo.hs:45-53), whose fields call
+    ``error "dummyEpochInfo used"``.
+    """
+
+    __slots__ = ()
+
+    def _fail(self, _x: int) -> NoReturn:
+        raise RuntimeError("dummyEpochInfo used")
+
+    epoch_info_size = _fail
+    epoch_info_first = _fail
+    epoch_info_epoch = _fail
+    epoch_info_slot_to_relative_time = _fail
+    epoch_info_slot_length = _fail
 
 
 def dummy_epoch_info() -> EpochInfo:
@@ -171,4 +234,4 @@ def dummy_epoch_info() -> EpochInfo:
 
     Haskell: ``dummyEpochInfo`` (EpochInfo.hs:45-53), which calls ``error``.
     """
-    raise NotImplementedError("dummy_epoch_info lands in m7.3.4-hfc-history")
+    return DummyEpochInfo()  # type: ignore[return-value]

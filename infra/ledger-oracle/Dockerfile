@@ -35,6 +35,12 @@
 #   consensus-traces-build  Haskell's protocol-test SelectView module + the exporter
 #   consensus-traces        a slim image with the exporter
 #
+# Three more build the hfc-history exporter (README.md, "HFC history
+# vectors", m7.3.4); they are only built with --target hfc-history:
+#   hfc-history-deps        the exporter's extra test libraries, on top of deps
+#   hfc-history-build       Haskell's consensus-test HardFork Infra module + the exporter
+#   hfc-history             a slim image with the exporter
+#
 # Where each pin comes from (vendor/cardano-node is cardano-node 11.2.4):
 #   GHC 9.6.7        vendor/cardano-node/nix/haskell.nix:26 (compiler-nix-name
 #                    "ghc967", the compiler of the release binaries) and
@@ -305,6 +311,95 @@ LABEL org.opencontainers.image.title="vibe-node storage-traces" \
       org.opencontainers.image.version="11.2.4"
 
 ENTRYPOINT ["storage-traces"]
+CMD ["--version"]
+
+############################################################################
+# HFC history vectors (m7.3.4, README.md "HFC history vectors"). Not part of
+# the default (runtime) image: build with --target hfc-history. Like the
+# storage-traces stages, these come before `runtime`, so the default target
+# and its pinned image ID stay as they are.
+FROM deps AS hfc-history-deps
+
+# The exporter's plan is the oracle's (hfc-history.project imports
+# cabal.project and the freeze file) plus QuickCheck, which the 11.2.4 plan
+# pins (2.18.0.0) and Infra.hs needs.
+COPY hfc-history.project ./
+COPY hfc-history/hfc-history.cabal ./hfc-history/
+RUN mkdir -p hfc-history/app hfc-history/consensus-test \
+    && cabal build exe:hfc-history --project-file=hfc-history.project \
+         --only-dependencies -j2
+
+############################################################################
+FROM hfc-history-deps AS hfc-history-build
+
+# Haskell's own hard-fork history test generators, from the
+# ouroboros-consensus 5.5.0.0 tarball the library is built from. The deps
+# stage's store already holds the library, so cabal may not have kept the
+# tarball: it is fetched from CHaP when missing and checked against the
+# SHA-256 in CHaP's signed index (01-index.tar, which `cabal update`
+# verified) and against the pin below. Infra.hs is compiled unchanged; its
+# SHA-256 is checked here and, against the vendored file, by
+# tests/conformance/consensus/test_hfc_history_vectors.py.
+ARG CONSENSUS_TARBALL=/root/.cabal/packages/cardano-haskell-packages/ouroboros-consensus/5.5.0.0/ouroboros-consensus-5.5.0.0.tar.gz
+ARG CONSENSUS_TARBALL_SHA256=d0cfbdb5e4ba5608e93d0e54810609be39b0bbaf6a9f4a21fefe9506a1fa3a92
+ARG INFRA_TEST=ouroboros-consensus-5.5.0.0/ouroboros-consensus/test/consensus-test/Test/Consensus/HardFork/Infra.hs
+ARG INFRA_TEST_SHA256=51924c36a4a5a2ef5681768b5b33d917f7eae48e33a221703522140ab37b3785
+RUN index_sha="$(tar -xOf /root/.cabal/packages/cardano-haskell-packages/01-index.tar \
+         ouroboros-consensus/5.5.0.0/package.json \
+       | jq -r '.signed.targets["<repo>/package/ouroboros-consensus-5.5.0.0.tar.gz"].hashes.sha256')" \
+    && test "${index_sha}" = "${CONSENSUS_TARBALL_SHA256}" \
+    && if [ ! -f "${CONSENSUS_TARBALL}" ]; then \
+         mkdir -p "$(dirname "${CONSENSUS_TARBALL}")" \
+         && curl --proto '=https' --tlsv1.2 -fsSL \
+              https://chap.intersectmbo.org/package/ouroboros-consensus-5.5.0.0.tar.gz \
+              -o "${CONSENSUS_TARBALL}"; \
+       fi \
+    && echo "${CONSENSUS_TARBALL_SHA256}  ${CONSENSUS_TARBALL}" | sha256sum -c - \
+    && mkdir -p /tmp/consensus hfc-history/consensus-test/Test/Consensus/HardFork \
+    && tar -xzf "${CONSENSUS_TARBALL}" -C /tmp/consensus "${INFRA_TEST}" \
+    && echo "${INFRA_TEST_SHA256}  /tmp/consensus/${INFRA_TEST}" | sha256sum -c - \
+    && cp "/tmp/consensus/${INFRA_TEST}" hfc-history/consensus-test/Test/Consensus/HardFork/Infra.hs \
+    && rm -rf /tmp/consensus
+COPY hfc-history/app ./hfc-history/app
+RUN cabal build exe:hfc-history --project-file=hfc-history.project -j2 \
+    && mkdir -p /out \
+    && cp "$(cabal list-bin exe:hfc-history --project-file=hfc-history.project)" /out/hfc-history \
+    && strip /out/hfc-history \
+    && /out/hfc-history --version
+
+############################################################################
+FROM ${DEBIAN_IMAGE} AS hfc-history
+
+ARG DEBIAN_SNAPSHOT
+# Every apt package from one snapshot.debian.org timestamp.
+RUN printf '%s\n' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm bookworm-updates' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' '' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm-security' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' \
+      > /etc/apt/sources.list.d/debian.sources
+# What `ldd hfc-history` lists beyond libc (libsodium and secp256k1 are
+# copied from the build stage below).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libgmp10 libstdc++6 zlib1g \
+    && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log \
+         /var/cache/debconf/*-old /var/lib/dpkg/*-old /var/cache/ldconfig/aux-cache
+COPY --from=hfc-history-build /usr/local/lib/libsodium.so* /usr/local/lib/
+COPY --from=hfc-history-build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
+COPY --from=hfc-history-build /out/hfc-history /usr/local/bin/hfc-history
+RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && hfc-history --version
+
+LABEL org.opencontainers.image.title="vibe-node hfc-history" \
+      org.opencontainers.image.description="Exports ouroboros-consensus 5.5.0.0 hard-fork history answers (cardano-node 11.2.4) as JSONL vectors" \
+      org.opencontainers.image.version="11.2.4"
+
+ENTRYPOINT ["hfc-history"]
 CMD ["--version"]
 
 ############################################################################

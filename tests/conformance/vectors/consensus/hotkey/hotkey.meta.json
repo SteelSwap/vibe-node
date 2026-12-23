@@ -1,0 +1,20 @@
+{
+  "deps_image": "vibe-node/ledger-oracle-deps:11.2.4-m7010",
+  "deps_image_id": "sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a",
+  "exporter": "infra/ledger-oracle/hotkey-vectors/app/Main.hs",
+  "exporter_sha256": "09cb49e6a137cbfca2c43ff40ae50a84ee9e821faa3c032131f6115da6f2a257",
+  "file_sha256": "7e8637d066802cdd4e897650eb27c048ac4622e023ee39db84ef0855d63fa692",
+  "fixtures": {
+    "cold.vkey": "af8059713a146b2365d8884bc0bc17a3de79b48f4be263c1c390827fee1dddeb",
+    "throwaway.kes.skey": "9eee9f218c3e0bf363b9840684cc5ee95952b0c306a256ef2daa3ff0a557e2a9",
+    "throwaway.opcert": "0a4dc391af93c37be0186ef0c814ca3eaa8622b60851497732cd8a69582ebaac",
+    "throwaway2.opcert": "705ce6ab8fcb6afd1491d75f3db46d2e4cfaa2ad126d461f4af2612f5ce32cd0"
+  },
+  "freeze_sha256": "ba711ddcec349692c41dbcb45fc2c1caa60c43a5e93e936116c2aebfd4426103",
+  "generator": "infra/ledger-oracle/scripts/gen-hotkey-vectors.sh",
+  "ghc": "9.6.7",
+  "haskell": "ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4): Ouroboros.Consensus.Protocol.Ledger.HotKey, Ouroboros.Consensus.Protocol.Praos",
+  "raw_output_sha256": "a9f57368bb2340a7923632a9224b245a09e8050eacc6982a54212f9691fc8902",
+  "scenarios": 14,
+  "steps": 111
+}

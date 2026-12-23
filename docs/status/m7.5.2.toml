@@ -1,14 +1,18 @@
 module = "m7.5.2"
 vnode = "VNODE-448"
-pr = 182
+pr = [182, 223]
 state = "verified"
 closes = ["PLU-7"]
-summary = "PlutusCore.Data CBOR codec (encodeData/decodeData, serialiseData, memoryUsage), iterative at any depth; byte-for-byte with Haskell on DataStability.hs, the cardano-ledger tx and translation goldens (about 6,900 values) and 106 uplc 1.71 oracle boundary cases. PLU-M3 closes when serialization 1.6 decodes datums and redeemers with it."
+summary = "PlutusCore.Data CBOR codec (encodeData/decodeData, serialiseData, memoryUsage), iterative at any depth; byte-for-byte with Haskell on DataStability.hs, the cardano-ledger tx and translation goldens (about 6,900 values) and 106 uplc 1.71 oracle boundary cases. PLU-M3 closes when serialization 1.6 decodes datums and redeemers with it. Since #223 (m7.5.2b) the codec is the uplc fork's (uplc.data_codec), imported only through vibe.cardano.core_types; the same Haskell checks run through the facade."
 
 [[evidence]]
 label = "DataStability.hs pairs, ledger tx.cbor and translations.cbor goldens, recorded uplc 1.71 oracle corpus"
-url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/core/test_data_golden.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/data/test_data_golden.py"
 
 [[evidence]]
 label = "live uplc 1.71.0.0 oracle differential (decode, encode, memoryUsage)"
-url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/core/test_data_oracle.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/data/test_data_oracle.py"
+
+[[evidence]]
+label = "core-types facade guard: no vibe import bypasses vibe.cardano.core_types, no vibe class shadows a facade type"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_core_types_facade.py"
