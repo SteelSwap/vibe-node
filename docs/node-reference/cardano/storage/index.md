@@ -794,7 +794,7 @@ flowchart LR
   overlay, the anchor's account maps, its stake-snapshot groups and the
   label in one transaction; a pinned base is kept readable by pre-images in
   RAM, never by a held read transaction.
-- **The pin registry.** `PinRegistry` is the shape of f6's shared pin module
+- **The pin registry.** `PinRegistry` is the shape of VNODE-597's shared pin module
   (VNODE-597), used by every table and by the sqlite UTxO backend, which has
   no pre-image code of its own (it takes the reference registry until the
   shared one exists): `capture(new_gen, table, rows)` inside each

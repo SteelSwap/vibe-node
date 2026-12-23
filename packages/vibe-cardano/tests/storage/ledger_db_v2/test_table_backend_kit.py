@@ -9,7 +9,7 @@ tear when a commit lands between their row read and their pre-image lookup,
 no ``TableBase`` read transaction outlives one call, and a fold skipped while
 the store is busy changes nothing. Every check runs over two table groups:
 the node's store (UTxO, accounts, pool delegators) and the account-map and
-delegator-set group VNODE-597 runs with f6's shared registry. The sqlite
+delegator-set group VNODE-597 runs with VNODE-597's shared registry. The sqlite
 UTxO backend (``v2/sqlite_backend.py``, on PR #200's ``StateStore``) runs the
 whole kit over the ledger group through its own harness
 (``vibe.cardano.testing.sqlite_backend_harness``: crash injection on the
@@ -18,7 +18,7 @@ account-map group it waits for VNODE-597, which owns those tables' pins.
 
 Each rule is also run against a deliberately broken store or registry, to
 show the kit catches the failure it exists for: the two-transaction commit
-that f6's seam review of PR #209 warned about, a pin that holds a read
+that the storage lane's seam review of PR #209 warned about, a pin that holds a read
 transaction (a WAL pin), a registry that captures nothing, a registry that
 loses a commit in flight (conditional capture with a pin that does not
 serialise, and unconditional capture with no in-flight drop rule), a base
@@ -95,7 +95,7 @@ def _sqlite(root):
 
 _VNODE_597 = pytest.mark.skip(
     reason="VNODE-597: the account-map and delegator-set tables (#200's typed map and set "
-    "tables) get their pins, pre-images and paged reads from f6's shared module; the sqlite "
+    "tables) get their pins, pre-images and paged reads from VNODE-597's shared module; the sqlite "
     "UTxO backend covers the UTxO group only"
 )
 HARNESSES = [
@@ -133,7 +133,7 @@ REGISTRIES = [
         None,
         id="vnode-597",
         marks=pytest.mark.skip(
-            reason="f6's shared pin module (VNODE-597) is not in this branch; it joins this "
+            reason="VNODE-597's shared pin module is not in this branch; it joins this "
             "parametrisation with its factory and runs the registry kit unchanged"
         ),
     ),
@@ -234,7 +234,7 @@ class _PickledRegistry(ReferencePinRegistry):
 
 
 def test_registry_keeps_typed_values_unencoded():
-    """f6's ``PinRegistry[V]``: typed row tuples with a NULL column come back as the objects captured."""
+    """VNODE-597's ``PinRegistry[V]``: typed row tuples with a NULL column come back as the objects captured."""
     check_registry_typed_values(ReferencePinRegistry)
     with pytest.raises(AssertionError, match="captured at the pin"):
         check_registry_typed_values(_PickledRegistry)
@@ -251,7 +251,7 @@ class _NoCaptureRegistry(ReferencePinRegistry):
 
 
 class _ConditionalCaptureRegistry(ReferencePinRegistry):
-    """f6's spec taken literally: keeps nothing unless an older generation is pinned; ``pin`` does not serialise."""
+    """VNODE-597's spec taken literally: keeps nothing unless an older generation is pinned; ``pin`` does not serialise."""
 
     def capture(self, new_gen, table, rows) -> None:
         with self._lock:
@@ -303,7 +303,7 @@ def _with_registry(cls):
 
 
 class _TwoTransactionStore(ReferenceTableStore):
-    """The mismatch of f6's review: the overlay and the flush (state rows, label) commit separately."""
+    """The mismatch of VNODE-597's review: the overlay and the flush (state rows, label) commit separately."""
 
     def commit(self, base, anchor, overlay_sorted, label):
         rows: collections.Counter[str] = collections.Counter(base.rows)
@@ -322,7 +322,7 @@ class _TwoTransactionStore(ReferenceTableStore):
 
 
 class _HeldReadRegistry(ReferencePinRegistry):
-    """A pin that is a held read transaction (the design f6's review rules out)."""
+    """A pin that is a held read transaction (the design VNODE-597's review rules out)."""
 
     db: TxnDB
 

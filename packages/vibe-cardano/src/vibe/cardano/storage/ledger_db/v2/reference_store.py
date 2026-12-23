@@ -24,7 +24,7 @@ Three parts:
   pre-images, per generation and per key, with a sorted key index per
   table; unconditional capture, a :meth:`~ReferencePinRegistry.pin` that
   takes only the registry's leaf lock, and the newest captured generation
-  kept until a newer one is captured (the in-flight protection). f6's shared
+  kept until a newer one is captured (the in-flight protection). VNODE-597's shared
   module (VNODE-597) is checked against it by the same kit.
 * :class:`ReferenceTableStore` implements the seam on both: one commit writes
   the UTxO overlay, the anchor state's rows, its groups and the label in one
@@ -622,7 +622,7 @@ class ReferenceTableStore:
     """vibe-only: the reference ``TableBackend`` over a :class:`TxnDB` and a :class:`~vibe.cardano.storage.ledger_db.v2.backend.PinRegistry`.
 
     ``make_registry`` builds the registry (default
-    :class:`ReferencePinRegistry`; f6's shared module plugs in here). The
+    :class:`ReferencePinRegistry`; VNODE-597's shared module plugs in here). The
     store keeps no pre-images itself: it counts the pins it handed out (for
     admission and for the superseded-read check) and records the newest
     label. The store lock (#200's ``StateStore._lock``) is held by a commit

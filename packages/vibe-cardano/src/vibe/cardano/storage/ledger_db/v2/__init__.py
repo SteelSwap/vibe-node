@@ -19,7 +19,7 @@ Haskell                                   Python
 The sqlite UTxO backend of the single ledger store (:mod:`.sqlite_backend`)
 implements :class:`.backend.TableBase`, :class:`.backend.PinnedBase` and
 :class:`.backend.TableBackend` on PR #200's ``StateStore``, with the
-reference :class:`.backend.PinRegistry` until f6's shared one (VNODE-597)
+reference :class:`.backend.PinRegistry` until VNODE-597's shared one
 exists, and passes the seam's conformance kit
 (:mod:`vibe.cardano.testing.table_backend_kit`) over the ledger table group.
 Nothing is re-exported, so importing a submodule imports only what it needs.

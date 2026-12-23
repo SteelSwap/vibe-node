@@ -8,7 +8,7 @@ tables and their key kind (a plain map, or a set whose rows are composite
 overlay carries (the UTxO) rather than the anchor state (#200's account maps
 and delegator sets). :data:`LEDGER_TABLES` is the node's store (UTxO,
 accounts, pool delegators); :data:`ACCOUNT_TABLES` is the account-map and
-delegator-set group VNODE-597 runs the kit over, unchanged, with f6's shared
+delegator-set group VNODE-597 runs the kit over, unchanged, with VNODE-597's shared
 registry.
 
 **Backend checks**, run against any backend through a
@@ -35,7 +35,7 @@ registry.
   same window, or with another pin kept, reads the base exactly as
   committed, both inside the window and after the commit returns (or is
   refused, if it landed after the bookkeeping); with another pin kept it
-  is accepted. This is the race the review of the f6 fold reproduced; the
+  is accepted. This is the race the storage lane's review of the pin-registry fold reproduced; the
   seam's :class:`~vibe.cardano.storage.ledger_db.v2.backend.PinRegistry`
   answers it with unconditional capture and the in-flight drop rule, and
   no pin waits for the commit.
@@ -1222,7 +1222,7 @@ def run_kit(h: TableBackendHarness, group: TableGroup = LEDGER_TABLES) -> None:
 
 
 type RegistryFactory = Callable[[], PinRegistry[Any]]
-"""Builds a fresh registry (f6's VNODE-597 module passes its constructor)."""
+"""Builds a fresh registry (VNODE-597's module passes its constructor)."""
 
 
 def _capture(reg: PinRegistry[bytes], gen: int, prev: _Tables, ch: _Changes) -> None:
@@ -1408,7 +1408,7 @@ def check_registry_keeps_in_flight_capture(
 ) -> None:
     """A pin on a commit's base that arrives while the commit is in flight still gets its pre-images.
 
-    The race the review of the f6 fold reproduced, at the registry: commit 1
+    The race the storage lane's review of the pin-registry fold reproduced, at the registry: commit 1
     captures and has not yet recorded its label, so the store still admits a
     pin on generation 0. In ``no-pin`` nothing was pinned when commit 1
     captured; in ``last-pin-closes`` the only pin on 0 closes after the

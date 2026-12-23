@@ -49,7 +49,7 @@ claiming a version only half the store has.
 newer commit is pinned (:meth:`TableBackend.pin`) by keeping, in RAM, the old
 values of the rows each later commit changed; it is never a held sqlite read
 transaction (see :meth:`TableBackend.pin`). The pre-image bookkeeping is one
-:class:`PinRegistry`, the shape of f6's shared pin module (VNODE-597): the
+:class:`PinRegistry`, the shape of VNODE-597's shared pin module: the
 store calls it inside each commit, and its readers call it after each short
 read transaction. The sqlite UTxO backend takes its registry from
 ``make_registry`` (the reference registry until VNODE-597's shared module
@@ -338,7 +338,7 @@ class TableBase(Protocol):
     the ledger CBOR encoder's ``StateMap`` path (``ledger/core/_encoder.py:147-160``),
     so a snapshot's state encoding (minutes) and a whole-state LSQ answer
     each hold one read transaction for their whole pass today. VNODE-597
-    (f6, who owns ``scan``, the views and the encoder) therefore pages
+    (the owner of VNODE-597, who owns ``scan``, the views and the encoder) therefore pages
     ``scan`` by key as :meth:`iter_all` does (one short read transaction per
     batch, ``key > last``, the registry's pre-images merged in). The stated exception that remains is the
     epoch-boundary active-stake pass (#200's ``_active_stake``,
@@ -403,7 +403,7 @@ class PinnedBase(TableBase, Protocol):
         ...
 
 
-# --- The pin registry (f6's shared pin module, VNODE-597) --------------------------
+# --- The pin registry (VNODE-597's shared pin module) --------------------------
 
 
 class Absent(enum.Enum):
@@ -464,7 +464,7 @@ class PinHandle(Protocol):
 
 
 class PinRegistry[V](Protocol):
-    """vibe-only: the pre-images that keep pinned generations readable (f6's shared pin module, VNODE-597).
+    """vibe-only: the pre-images that keep pinned generations readable (VNODE-597's shared pin module).
 
     Generic over the row value ``V`` (keys are always ``bytes``): the UTxO
     and the set tables use ``PinRegistry[bytes]``; #200's map tables keep
@@ -509,9 +509,9 @@ class PinRegistry[V](Protocol):
     pre-image lookup changes nothing.
 
     **Capture is unconditional, and pins never wait (the reconciliation).**
-    f6's spec lets :meth:`capture` keep nothing unless a generation older
+    VNODE-597's spec lets :meth:`capture` keep nothing unless a generation older
     than ``new_gen`` is pinned. That loses pre-images when the store admits
-    a pin while the commit is in flight (the race the review of the f6 fold
+    a pin while the commit is in flight (the race the storage lane's review of the pin-registry fold
     reproduced): with no older pin when the commit captured, or with the
     last one closing between its capture and its bookkeeping, a pin on the
     base the store still records as newest reads the new rows with nothing
@@ -646,7 +646,7 @@ class TableBackend(Protocol):
     any thread.
 
     **One registry for every table.** Its pre-images are one
-    :class:`PinRegistry` (f6's shared module, VNODE-597): the commit calls
+    :class:`PinRegistry` (VNODE-597's shared module): the commit calls
     :meth:`PinRegistry.capture` for the UTxO rows,
     the account rows and the delegator-set rows it rewrites, and every read
     corrects its rows through the same registry. The sqlite UTxO backend
@@ -659,7 +659,7 @@ class TableBackend(Protocol):
     ``state_store/store.py:305-346`` as merged in 7c3a710d) and whose ``scan``
     holds one ``BEGIN`` read transaction for the whole generator
     (``store.py:394-427``, released by its ``ReaderLease``). VNODE-597
-    (f6) moves the point reads onto this seam's read rule before
+    (the owner of VNODE-597) moves the point reads onto this seam's read rule before
     anything on the live path reads a store version: a view whose lineage
     was anchored at generation *g* reads the current rows in a short pooled
     read transaction that reads the label *C*, corrects them with the

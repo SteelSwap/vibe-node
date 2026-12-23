@@ -40,7 +40,7 @@ diffs (handle-style note §3).
 * **Writes.** The old rows of the touched keys are ``SELECT``-ed first
   (``IN`` chunks of #200's ``_IN_CHUNK``, 500), which tells each key's case:
   ``DELETE`` by key for a removed row, ``UPDATE`` for a key on disk,
-  ``INSERT`` for a fresh one (never ``INSERT OR REPLACE``: f6's #200
+  ``INSERT`` for a fresh one (never ``INSERT OR REPLACE``: #200's
   follow-up measured 26 µs against 5.4 µs per row), each an ``executemany``
   in chunks of #200's ``_LOAD_BATCH`` (8,192). The same old rows are the
   commit's pre-images: they go to
@@ -67,7 +67,7 @@ diffs (handle-style note §3).
 Scope: the UTxO group only. #200's map and set views keep their own reads
 (``StateStore.read_value``/``existing_keys`` on the writer connection, and
 ``StateStore.scan``'s one read transaction per pass); moving them onto pins
-and paging ``scan`` is VNODE-597's (f6). Their rows are written by this
+and paging ``scan`` is VNODE-597's. Their rows are written by this
 commit, but their pre-images are not captured here; that is VNODE-597's too.
 The registry is :class:`~vibe.cardano.storage.ledger_db.v2.reference_store.ReferencePinRegistry`
 until VNODE-597's shared module replaces it through ``make_registry``.
@@ -176,7 +176,7 @@ class BlobTable:
 UTXO = BlobTable("utxo", "utxo", "txin", "txout")
 """The UTxO: ``TxInBytes`` keys and ``TxOutBytes`` values (LSM.hs:139-170), opaque here.
 
-The value contract (f6, 2026-12-22): a key is the 34-byte ``TxIn``, the
+The value contract (VNODE-597, 2026-12-22): a key is the 34-byte ``TxIn``, the
 32-byte TxId then the TxIx as a big-endian ``u16``, so the B-tree's byte
 order is ``Ord TxIn``. A value is the raw MemPack ``CompactTxOut`` bytes
 exactly as ``vibe.cardano.ledger.core.mempack`` produces them (#191, checked
