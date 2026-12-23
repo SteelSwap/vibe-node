@@ -339,18 +339,34 @@ vibe-node ingest code [OPTIONS]
 
 Index Haskell and Agda source code from vendor submodules by release tag.
 
+By default each repo is indexed at its most recent release tags (the tag
+patterns and per-repo caps in `vibe.tools.ingest.config`). `--pinned` indexes
+exactly the refs that `vendor/pins.toml` pins for the node target: each pin's
+tag, or its commit when it has no tag. A second checkout of the same upstream
+repo, such as `vendor/cardano-ledger-protocol`, is indexed through that repo.
+`--ref` indexes named tags or commits of one repo. A ref the submodule does not
+have is an error; fetch it first. Indexed refs are skipped on a re-run.
+
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--repo`, `-r` | all 6 repos | Single repo to ingest (e.g. `cardano-ledger`) |
-| `--limit`, `-n` | unlimited | Max tags per repo |
+| `--repo`, `-r` | all 7 repos | Single repo to ingest (e.g. `cardano-ledger`); an unknown name is an error |
+| `--limit`, `-n` | unlimited | Max not-yet-indexed tags per repo, oldest first |
+| `--pinned` | off | Index exactly the `vendor/pins.toml` refs |
+| `--ref` | none | Index exactly this tag or commit; repeatable, needs `--repo` |
 
 ```bash
-# Index everything
+# Index every repo at its recent release tags
 vibe-node ingest code
 
-# Single repo, 2 most recent tags
-vibe-node ingest code --repo cardano-node --limit 2
+# Index the node target's pinned refs only
+vibe-node ingest code --pinned
+
+# Two named tags of one repo
+vibe-node ingest code --repo cardano-node --ref 11.2.4 --ref 11.3.0
 ```
+
+The command checks out each ref inside the submodule, so run it in a worktree
+of its own, not in a checkout other work is using.
 
 ---
 

@@ -86,7 +86,7 @@ values = ["dev", "rel"]
 first_value = 0
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "packages/vibe-cardano/tests", "packages/vibe-core/tests"]
+testpaths = ["tests", "packages/vibe-cardano/tests", "packages/vibe-core/tests", "packages/vibe-tools/tests"]
 asyncio_mode = "auto"
 timeout = 300
 addopts = "-m 'not tcp' --import-mode=importlib"
