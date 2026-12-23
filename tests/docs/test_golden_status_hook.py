@@ -38,7 +38,7 @@ def test_renders_every_manifest_case(tmp_path: Path) -> None:
     table = hook.render(_repo_copy(tmp_path))
     total = table.splitlines()[-1]
     # Elder's decision (2026-12-23): unread goldens are skipped, not passing.
-    assert total == "| **Total** | **635** | | **55** | **21** | **559** | | |", total
+    assert total == "| **Total** | **635** | | **57** | **21** | **557** | | |", total
     assert (
         "`cardano/disk/HeaderHash` | 8 | round-trip (7)<br>round-trip+hash (1) | 7 | 0 | 1 |"
         in table

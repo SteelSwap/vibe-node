@@ -301,7 +301,7 @@ copied into the repo.
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | Harness | `packages/vibe-tools/src/vibe/tools/conformance/golden.py` | The vendored roots (`CORPORA`), case ids and kinds (`describe`), the manifest, `iter_golden`/`golden_case` (the `GoldenCase` of `vibe.tools.oracle.types`), the per-case check (`check_codec_case`) and the per-kind table |
-| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 635 at the 11.2.4 pins (407 from m7.0.4's roots, 228 from m7.0.4b's extra roots): 55 pass, 21 skipped (unread), 559 divergent |
+| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 635 at the 11.2.4 pins (407 from m7.0.4's roots, 228 from m7.0.4b's extra roots): 57 pass, 21 skipped (unread), 557 divergent |
 | Adapters | `tests/conformance/golden/golden_adapters/<system>.py` | One `CodecAdapter` per kind, wiring vibe's existing codecs (`register_codec`) |
 | Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Per the case's check mode (`check_mode`): decode and re-encode byte-identical (`round-trip`), decode only (`decode`), and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes. `unread` files (no Haskell test reads them, `UNREAD`) are SKIPPED with the reason via `no_haskell_check`, never passing; `check_codec_case` raises `UnreadGoldenError` for them |
 | Check modes | `tests/conformance/golden/test_check_modes.py` | Re-derives each extra-root file's check mode, the readers of the `ledger/` era goldens, and the unread files, from the Haskell test sources at the pins |
