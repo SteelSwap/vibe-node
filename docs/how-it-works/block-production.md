@@ -17,6 +17,14 @@ When your pool wins a slot, the node has about one second to forge the block and
 3. **Create the block header** with the slot number, the VRF proof (proving you won the lottery), the hash of the previous block, and other metadata.
 4. **Sign everything** with the node's KES (Key Evolving Signature) key. KES keys evolve over time — each signing period uses a different key, so compromising a key only affects a limited time window.
 
+The header also carries a **protocol version**. It is not the chain's current
+version: it is the version the producing node says it is ready for. The Haskell
+node writes its declared version there, 11.6 (12.0 with
+`ExperimentalHardForksEnabled`), and refuses headers from others whose major
+version is above its own (`ObsoleteNode`). vibe-node computes the same value from
+its configuration (`CardanoProtocolParams.cardano_protocol_version`); the forge
+still writes 11.0 until the forging module switches to it.
+
 The finished block is then broadcast to all connected peers through the [miniprotocols](miniprotocols.md). Other nodes verify the VRF proof and KES signature before accepting it.
 
 ![Block Production](../assets/how-it-works/block-production.svg)

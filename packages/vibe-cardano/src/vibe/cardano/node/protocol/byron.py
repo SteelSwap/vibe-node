@@ -22,11 +22,12 @@ most 15 decimal digits, with no sign on zero, no fraction and no exponent;
 duplicate object keys are kept (sorted stably, all rendered); and anything
 after the first value is ignored (the parser has no ``eof``).
 
-Moves to M7.3.7: the canonical-JSON hash check here, with the typed
-genesis parsers (plan §2.3 #10). M7.3.7 owns the typed Byron ``GenesisData`` decoder (``fromJSON``, the
-``GenesisDataSchemaError`` case). Until then the decoded genesis is plain
-Python data and only the two fields the node needs now are decoded:
-:func:`network_magic_and_system_start`.
+M7.3.7 (plan §2.3 #10) owns this module: :func:`byron_genesis_data` is the
+typed ``fromJSON :: GenesisData`` for the fields the node uses (start time,
+``k``, protocol magic, slot duration), with canonical-json's ``SchemaError``
+messages in Haskell's field order, and the errors render as Haskell's
+``Show`` and ``prettyError`` (goldens from cardano-node 11.2.4 in
+tests/conformance/vectors/node/genesis/).
 """
 
 from __future__ import annotations
@@ -36,15 +37,23 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from vibe.cardano.ledger.core._aeson import show_text
 from vibe.cardano.node.configuration import ProtocolFilepaths
 
 __all__ = [
+    "ByronGenesisData",
     "ByronProtocolInstantiationError",
     "DelegationCertificateFilepathNotSpecified",
+    "GenesisDataError",
+    "GenesisDataIOError",
+    "GenesisDataParseError",
+    "GenesisDataSchemaError",
     "GenesisHashMismatch",
     "GenesisReadError",
     "JSObject",
+    "SchemaError",
     "SigningKeyFilepathNotSpecified",
+    "byron_genesis_data",
     "byron_genesis_hash",
     "network_magic_and_system_start",
     "parse_canonical_json",
@@ -56,38 +65,109 @@ __all__ = [
 
 
 class ByronProtocolInstantiationError(Exception):
-    """Haskell: ``ByronProtocolInstantiationError`` (Byron.hs:154-163)."""
+    """Haskell: ``ByronProtocolInstantiationError`` (Byron.hs:154-163).
+
+    ``haskell_show()`` is the derived ``Show``; ``str()`` is ``prettyError``
+    (Byron.hs:168-190).
+    """
+
+    def haskell_show(self) -> str:
+        return type(self).__name__
+
+
+class GenesisDataError:
+    """cardano-ledger's ``GenesisDataError`` (Genesis/Data.hs:104-108); ``show()`` is its ``Show``."""
+
+    def show(self) -> str:
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class GenesisDataIOError(GenesisDataError):
+    """The file could not be read; ``io_error`` is GHC's ``show :: IOException``."""
+
+    io_error: str
+
+    def show(self) -> str:
+        return f"GenesisDataIOError {self.io_error}"
+
+
+@dataclass(frozen=True)
+class GenesisDataParseError(GenesisDataError):
+    """``parseCanonicalJSON`` failed; ``message`` is the parser's text."""
+
+    message: str
+
+    def show(self) -> str:
+        return f"GenesisDataParseError {show_text(self.message)}"
+
+
+@dataclass(frozen=True)
+class SchemaError:
+    """canonical-json ``SchemaError {seExpected, seActual}`` (``Text.JSON.Canonical.FromJSON``)."""
+
+    expected: str
+    actual: str | None
+
+    def show(self) -> str:
+        actual = "Nothing" if self.actual is None else f"Just {show_text(self.actual)}"
+        return f"SchemaError {{seExpected = {show_text(self.expected)}, seActual = {actual}}}"
+
+
+@dataclass(frozen=True)
+class GenesisDataSchemaError(GenesisDataError):
+    """``fromJSON :: GenesisData`` failed (Genesis/Data.hs:85-102)."""
+
+    error: SchemaError
+
+    def show(self) -> str:
+        return f"GenesisDataSchemaError ({self.error.show()})"
+
+
+class _SchemaFailure(Exception):
+    def __init__(self, error: SchemaError) -> None:
+        super().__init__(error.show())
+        self.error = error
 
 
 @dataclass(eq=False)
 class GenesisHashMismatch(ByronProtocolInstantiationError):
     """The canonical-JSON hash differs from ``ByronGenesisHash``: actual, then
-    expected (Byron.hs:156, message at :170-173).
+    expected (Byron.hs:156, message at :172-175). ``GenesisHash``'s ``Show``
+    is the quoted hex.
     """
 
     actual: bytes
     expected: bytes
 
+    def haskell_show(self) -> str:
+        return f'GenesisHashMismatch "{self.actual.hex()}" "{self.expected.hex()}"'
+
     def __str__(self) -> str:
         return (
-            f"Wrong Byron genesis file: the actual hash is {self.actual.hex()}, but the "
+            f'Wrong Byron genesis file: the actual hash is "{self.actual.hex()}", but the '
             "expected Byron genesis hash given in the node configuration file is "
-            f"{self.expected.hex()}"
+            f'"{self.expected.hex()}"'
         )
 
 
 @dataclass(eq=False)
 class GenesisReadError(ByronProtocolInstantiationError):
     """The file could not be read, is not canonical JSON, or does not decode
-    (Byron.hs:159; the ledger's ``GenesisDataIOError``/``GenesisDataParseError``/
-    ``GenesisDataSchemaError``).
+    (Byron.hs:159, message at :182-184).
     """
 
     path: str
-    message: str
+    error: GenesisDataError
+
+    def haskell_show(self) -> str:
+        return f"GenesisReadError {show_text(self.path)} ({self.error.show()})"
 
     def __str__(self) -> str:
-        return f"There was an error parsing the genesis file: {self.path!r} Error: {self.message}"
+        return (
+            f"There was an error parsing the genesis file: {show_text(self.path)} "
+            f"Error: {self.error.show()}"
+        )
 
 
 class DelegationCertificateFilepathNotSpecified(ByronProtocolInstantiationError):
@@ -330,6 +410,142 @@ def byron_genesis_hash(genesis_bytes: bytes) -> tuple[Any, bytes]:
 
 
 _WORD32 = 2**32
+_WORD64 = 2**64
+
+
+@dataclass(frozen=True, slots=True)
+class ByronGenesisData:
+    """The parts of cardano-ledger's ``GenesisData`` the node uses, typed.
+
+    Haskell: ``Cardano.Chain.Genesis.Data.GenesisData`` (Genesis/Data.hs:52-63).
+    ``start_time`` is ``gdStartTime`` in POSIX seconds; ``k`` is
+    ``gdK :: BlockCount`` (``fromIntegral @Int54``, so it wraps into
+    ``Word64``); ``protocol_magic`` is ``gdProtocolMagicId`` (a ``Word32``,
+    wrapping); ``slot_duration_ms`` is ``ppSlotDuration`` of
+    ``gdProtocolParameters`` (milliseconds). ``document`` is the whole file as
+    plain Python data (:func:`to_python`).
+    """
+
+    start_time: int
+    k: int
+    protocol_magic: int
+    slot_duration_ms: int
+    document: Any
+
+    @property
+    def system_start(self) -> datetime:
+        return datetime.fromtimestamp(self.start_time, tz=UTC)
+
+    @property
+    def epoch_slots(self) -> int:
+        """``kEpochSlots``: ten times ``k`` (Cardano.Chain.Common.BlockCount)."""
+        return 10 * self.k
+
+
+def _describe(v: Any) -> str:
+    """canonical-json's name for a value's type in ``seActual``."""
+    if v is None:
+        return "null"
+    if v is True or v is False:
+        return "bool"
+    if isinstance(v, int):
+        return "num"
+    if isinstance(v, str):
+        return "string"
+    if isinstance(v, list):
+        return "array"
+    return "object"
+
+
+def _object(v: Any) -> dict[str, Any]:
+    if not isinstance(v, dict):
+        raise _SchemaFailure(SchemaError("object", _describe(v)))
+    return v
+
+
+def _field(obj: dict[str, Any], key: str, parse: Any) -> Any:
+    """canonical-json ``fromJSField``: ``field "<key>"`` when absent, else ``fromJSON``."""
+    if key not in obj:
+        raise _SchemaFailure(SchemaError(f"field {show_text(key)}", None))
+    return parse(obj[key])
+
+
+def _int54(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise _SchemaFailure(SchemaError("int", _describe(v)))
+    return v
+
+
+def _natural(v: Any) -> int:
+    """``FromJSON m Natural``: a decimal string (canonical numbers are Int54-only)."""
+    if not isinstance(v, str):
+        raise _SchemaFailure(SchemaError("Natural", _describe(v)))
+    if not v.isascii() or not v.isdigit():
+        raise _SchemaFailure(SchemaError("Natural", v))
+    return int(v)
+
+
+def _any(v: Any) -> Any:
+    return v
+
+
+#: ``FromJSON m ProtocolParameters`` (Update/ProtocolParameters.hs:144-160), in order.
+_PROTOCOL_PARAMETER_FIELDS = (
+    "scriptVersion",
+    "slotDuration",
+    "maxBlockSize",
+    "maxHeaderSize",
+    "maxTxSize",
+    "maxProposalSize",
+    "mpcThd",
+    "heavyDelThd",
+    "updateVoteThd",
+    "updateProposalThd",
+    "updateImplicit",
+    "softforkRule",
+    "txFeePolicy",
+    "unlockStakeEpoch",
+)
+
+
+def _protocol_parameters(v: Any) -> int:
+    """The ``blockVersionData`` object: every field present, in Haskell's order; ``slotDuration``."""
+    obj = _object(v)
+    slot_duration = 0
+    for key in _PROTOCOL_PARAMETER_FIELDS:
+        value = _field(obj, key, _natural if key == "slotDuration" else _any)
+        if key == "slotDuration":
+            slot_duration = value
+    return slot_duration
+
+
+def byron_genesis_data(document: Any) -> ByronGenesisData:
+    """``fromJSON :: GenesisData`` (Genesis/Data.hs:85-102), in Haskell's order.
+
+    ``protocolConsts`` is looked up first (``expected "field protocolConsts"``),
+    then ``bootStakeholders``, ``heavyDelegation``, ``startTime``,
+    ``nonAvvmBalances``, ``blockVersionData``, ``protocolConsts.k``,
+    ``protocolConsts.protocolMagic`` and ``avvmDistr``. Raises
+    :class:`GenesisDataSchemaError`'s :class:`SchemaError` (wrapped by
+    :func:`read_genesis`). The contents of the stakeholder, delegation,
+    balance and AVVM maps and of the other protocol parameters are not
+    type-checked (gap "Byron genesis: only the fields the node uses are
+    schema-checked", docs/specs/gap-analysis.md).
+    """
+    top = _object(document)
+    if "protocolConsts" not in top:
+        raise _SchemaFailure(SchemaError("field protocolConsts", None))
+    consts = top["protocolConsts"]
+    _field(top, "bootStakeholders", _any)
+    _field(top, "heavyDelegation", _any)
+    start = _field(top, "startTime", _int54)
+    _field(top, "nonAvvmBalances", _any)
+    slot_duration = _field(top, "blockVersionData", _protocol_parameters)
+    consts_obj = _object(consts)
+    k = _field(consts_obj, "k", _int54) % _WORD64
+    magic = _field(consts_obj, "protocolMagic", _int54) % _WORD32
+    _field(top, "avvmDistr", _any)
+    return ByronGenesisData(start, k, magic, slot_duration, document)
 
 
 def network_magic_and_system_start(genesis: Any) -> tuple[int, datetime]:
@@ -342,56 +558,41 @@ def network_magic_and_system_start(genesis: Any) -> tuple[int, datetime]:
     equality check is an ``assertWithMsg`` compiled out of release builds,
     Util/Assert.hs:9-13; ``ConfigSupportsNode ByronBlock``,
     ouroboros-consensus-cardano src/byron/Ouroboros/Consensus/Byron/Node.hs:292-302).
-
-    Decoded as cardano-ledger's ``FromJSON GenesisData`` does these two fields
-    (Genesis/Data.hs:85-102): ``protocolMagic`` is a ``Word32`` from a canonical
-    number (cardano-prelude ``fromIntegral``, so it wraps), ``startTime`` an
-    ``Int54`` of POSIX seconds. Raises ``ValueError`` for a schema error
-    (Haskell's ``GenesisDataSchemaError``).
+    ``genesis`` is a :class:`ByronGenesisData` or the plain document.
     """
-    if not isinstance(genesis, dict):
-        raise ValueError("expected an object for GenesisData")
-    consts = genesis.get("protocolConsts")
-    if consts is None:
-        raise ValueError("expected field protocolConsts")
-    if not isinstance(consts, dict):
-        raise ValueError("expected an object for protocolConsts")
-
-    def number(obj: dict[str, Any], name: str) -> int:
-        if name not in obj:
-            raise ValueError(f"field {name} not found")
-        v = obj[name]
-        if isinstance(v, bool) or not isinstance(v, int):
-            raise ValueError(f"expected a number for {name}, got {v!r}")
-        return v
-
-    start = number(genesis, "startTime")
-    magic = number(consts, "protocolMagic")
-    return magic % _WORD32, datetime.fromtimestamp(start, tz=UTC)
+    if not isinstance(genesis, ByronGenesisData):
+        try:
+            genesis = byron_genesis_data(genesis)
+        except _SchemaFailure as exc:
+            raise ValueError(exc.error.show()) from None
+    return genesis.protocol_magic, genesis.system_start
 
 
-def read_genesis(path: str, expected: bytes | None) -> tuple[Any, bytes]:
+def read_genesis(path: str, expected: bytes | None) -> tuple[ByronGenesisData, bytes]:
     """Read the Byron genesis, check its canonical-JSON hash; return it and the hash.
 
     Haskell: ``readGenesis`` (Byron.hs:84-121) over ``readGenesisData``
-    (Genesis/Data.hs:164-181). A file that cannot be read, parsed or decoded
-    (here: the two fields of :func:`network_magic_and_system_start`) is
-    :class:`GenesisReadError`; a hash other than ``expected`` (when given) is
-    :class:`GenesisHashMismatch`.
+    (Genesis/Data.hs:164-181): read (``GenesisDataIOError``), parse
+    (``GenesisDataParseError``), decode (``GenesisDataSchemaError``), all
+    :class:`GenesisReadError`; then the hash, :class:`GenesisHashMismatch`
+    when it is not ``expected`` (when given).
     """
+    from vibe.cardano.node.protocol.shelley import show_io_error
+
     try:
         with open(path, "rb") as f:
             content = f.read()
     except OSError as exc:
-        raise GenesisReadError(path, f"GenesisDataIOError {exc}") from exc
+        err = GenesisDataIOError(show_io_error(path, "withBinaryFile", exc))
+        raise GenesisReadError(path, err) from exc
     try:
-        genesis, actual = byron_genesis_hash(content)
+        document, actual = byron_genesis_hash(content)
     except ValueError as exc:
-        raise GenesisReadError(path, f"GenesisDataParseError {exc}") from exc
+        raise GenesisReadError(path, GenesisDataParseError(str(exc))) from exc
     try:
-        network_magic_and_system_start(genesis)
-    except (ValueError, OverflowError, OSError) as exc:
-        raise GenesisReadError(path, f"GenesisDataSchemaError {exc}") from exc
+        genesis = byron_genesis_data(document)
+    except _SchemaFailure as exc:
+        raise GenesisReadError(path, GenesisDataSchemaError(exc.error)) from None
     if expected is not None and actual != expected:
         raise GenesisHashMismatch(actual, expected)
     return genesis, actual

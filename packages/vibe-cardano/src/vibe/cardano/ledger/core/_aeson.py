@@ -39,7 +39,13 @@ from typing import Any, TypeVar
 __all__ = [
     "JsonParseError",
     "alternative",
+    "decode_strict",
     "dumps",
+    "element",
+    "field",
+    "field_maybe",
+    "format_error",
+    "format_path",
     "from_rational_repetend_limited",
     "loads",
     "optional",
@@ -51,6 +57,11 @@ __all__ = [
     "rational_to_json",
     "required",
     "scientific",
+    "show_rational",
+    "show_scientific",
+    "show_text",
+    "show_value",
+    "under_key",
     "with_array",
     "with_object",
 ]
@@ -63,7 +74,19 @@ _MAX_EXPONENT = 1024
 
 
 class JsonParseError(ValueError):
-    """A failed aeson ``Parser`` (``fail`` / ``typeMismatch``)."""
+    """A failed aeson ``Parser`` (``fail`` / ``typeMismatch``).
+
+    ``path`` is aeson's ``JSONPath`` from the value being parsed to the
+    failure: object keys (``str``) and array indices (``int``). :func:`field`
+    and :func:`element` prepend to it as the error leaves their parser
+    (``<?>``), and :func:`format_error` renders it the way
+    ``eitherDecode`` does.
+    """
+
+    def __init__(self, message: str, path: tuple[str | int, ...] = ()) -> None:
+        super().__init__(message)
+        self.message = message
+        self.path = path
 
 
 # ---------------------------------------------------------------------------
@@ -133,6 +156,18 @@ def _format_generic(c: int, e: int) -> str:
     whole = ds[:ex].ljust(ex, "0")
     frac = ds[ex:]
     return f"{sign}{whole or '0'}.{frac or '0'}"
+
+
+def show_scientific(v: object) -> str:
+    """Haskell's ``show :: Scientific`` (``formatScientific Generic Nothing``): ``-1`` is ``-1.0``."""
+    c, e = scientific(v)
+    return _format_generic(c, e)
+
+
+def show_rational(r: Fraction) -> str:
+    """Haskell's ``show :: Rational``: ``3 % 2``; a negative numerator is parenthesised."""
+    n = str(r.numerator) if r.numerator >= 0 else f"({r.numerator})"
+    return f"{n} % {r.denominator}"
 
 
 def _number_text(v: int | Decimal) -> str:
@@ -223,12 +258,169 @@ def with_array(name: str, v: object) -> list[Any]:
 _MISSING = object()
 
 
+_ASCII_TAB = (
+    "NUL SOH STX ETX EOT ENQ ACK BEL BS HT LF VT FF CR SO SI "
+    "DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN EM SUB ESC FS GS RS US"
+).split()
+
+
+def show_text(s: str) -> str:
+    """Haskell's ``show`` of a ``String``/``Text`` (GHC ``showLitString``/``showLitChar``).
+
+    ``"`` and ``\\`` are backslash-escaped; ``\\a \\b \\t \\n \\v \\f
+    \\r`` keep their mnemonics; other characters below 32 use the ASCII names
+    (``\\NUL``, ``\\SOH``, ..., with ``\\&`` after ``\\SO`` when an ``H``
+    follows); DEL is ``\\DEL``; everything above it is decimal ``\\DDD``, with
+    ``\\&`` before a following digit.
+    """
+    mnemonic = {7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r"}
+    out = ['"']
+    chars = list(s)
+    for i, ch in enumerate(chars):
+        o = ord(ch)
+        nxt = chars[i + 1] if i + 1 < len(chars) else ""
+        if ch == '"':
+            out.append('\\"')
+        elif ch == "\\":
+            out.append("\\\\")
+        elif o > 127:
+            out.append(f"\\{o}" + ("\\&" if nxt.isdigit() and ord(nxt) < 128 else ""))
+        elif o == 127:
+            out.append("\\DEL")
+        elif o >= 32:
+            out.append(ch)
+        elif o in mnemonic:
+            out.append("\\" + mnemonic[o])
+        elif o == 14:
+            out.append("\\SO" + ("\\&" if nxt == "H" else ""))
+        else:
+            out.append("\\" + _ASCII_TAB[o])
+    out.append('"')
+    return "".join(out)
+
+
 def required(o: Mapping[str, Any], key: str) -> Any:
-    """``o .: key``: the value, failing when the key is absent."""
+    """``o .: key``: the value, failing when the key is absent.
+
+    The message is aeson's: ``"key " ++ show key ++ " not found"``.
+    """
     v = o.get(key, _MISSING)
     if v is _MISSING:
-        raise JsonParseError(f"key {key!r} not found")
+        raise JsonParseError(f"key {show_text(key)} not found")
     return v
+
+
+def field(o: Mapping[str, Any], key: str, parse: Callable[[Any], T]) -> T:
+    """``explicitParseField parse o key`` (``o .: key``) with aeson's error path.
+
+    A missing key fails at the object's own path; a failure inside ``parse``
+    gets ``Key key`` prepended (``<?> Key key``).
+    """
+    v = required(o, key)
+    try:
+        return parse(v)
+    except JsonParseError as exc:
+        exc.path = (key, *exc.path)
+        raise
+
+
+def field_maybe(o: Mapping[str, Any], key: str, parse: Callable[[Any], T]) -> T | None:
+    """``o .:? key``: ``None`` when the key is absent or ``null``, else ``parse`` with the path."""
+    v = o.get(key, _MISSING)
+    if v is _MISSING or v is None:
+        return None
+    try:
+        return parse(v)
+    except JsonParseError as exc:
+        exc.path = (key, *exc.path)
+        raise
+
+
+def show_value(v: Any) -> str:
+    """Haskell's ``show :: Value`` (aeson's derived ``Show``), for the shapes error messages print.
+
+    ``String "x"``, ``Number 1.0`` (``Scientific``'s ``show``), ``Bool True``,
+    ``Null``, ``Array [..]`` and ``Object (fromList [..])`` (keys in order).
+    """
+    if v is None:
+        return "Null"
+    if v is True or v is False:
+        return f"Bool {v}"
+    if _is_number(v):
+        c, e = scientific(v)
+        return "Number " + _format_generic(c, e)
+    if isinstance(v, str):
+        return "String " + show_text(v)
+    if isinstance(v, list):
+        return "Array [" + ",".join(show_value(x) for x in v) + "]"
+    if isinstance(v, Mapping):
+        inner = ",".join(f"({show_text(k)},{show_value(v[k])})" for k in sorted(v))
+        return f"Object (fromList [{inner}])"
+    raise TypeError(f"not a JSON value: {type(v).__name__}")
+
+
+def under_key(key: str, v: Any, parse: Callable[[Any], T]) -> T:
+    """``parse v <?> Key key``: a parser run with ``key`` on the error path."""
+    try:
+        return parse(v)
+    except JsonParseError as exc:
+        exc.path = (key, *exc.path)
+        raise
+
+
+def element(index: int, v: Any, parse: Callable[[Any], T]) -> T:
+    """``parse v <?> Index index``: an array element's parser, with its index on the path."""
+    try:
+        return parse(v)
+    except JsonParseError as exc:
+        exc.path = (index, *exc.path)
+        raise
+
+
+def format_path(path: tuple[str | int, ...]) -> str:
+    """``formatPath``: ``$``, then ``.key`` for identifier keys, ``['key']`` otherwise, ``[i]``.
+
+    aeson ``Data.Aeson.Types.Internal.formatRelativePath``: a key is an
+    identifier when it starts with a letter and the rest are letters or
+    digits (``isAlpha``/``isAlphaNum``); other keys are quoted with ``'`` and
+    ``\\`` escaped.
+    """
+    out = ["$"]
+    for seg in path:
+        if isinstance(seg, int):
+            out.append(f"[{seg}]")
+        elif seg and seg[0].isalpha() and all(c.isalnum() for c in seg[1:]):
+            out.append("." + seg)
+        else:
+            esc = seg.replace("\\", "\\\\").replace("'", "\\'")
+            out.append(f"['{esc}']")
+    return "".join(out)
+
+
+def format_error(exc: JsonParseError) -> str:
+    """``formatError path msg``: ``"Error in " ++ formatPath path ++ ": " ++ msg``."""
+    return f"Error in {format_path(exc.path)}: {exc.message}"
+
+
+def decode_strict(content: bytes, parse: Callable[[Any], T]) -> T:
+    """``eitherDecodeStrict'`` for a ``FromJSON`` parser: raise ``ValueError(message)``.
+
+    A parse failure's message is :func:`format_error` of it, exactly as aeson
+    gives it. A syntax error is reported with Python's own parser message:
+    aeson's attoparsec messages ("Unexpected end-of-input, expecting JSON
+    value", ...) are not ported (gap: "Genesis files: JSON syntax error
+    messages", docs/specs/gap-analysis.md).
+    """
+    try:
+        value = loads(content)
+    except JsonParseError:
+        raise
+    except ValueError as exc:  # json.JSONDecodeError, UnicodeDecodeError
+        raise ValueError(str(exc)) from exc
+    try:
+        return parse(value)
+    except JsonParseError as exc:
+        raise ValueError(format_error(exc)) from exc
 
 
 def optional(o: Mapping[str, Any], key: str) -> tuple[bool, Any]:
@@ -248,7 +440,9 @@ def alternative(first: Callable[[], T], second: Callable[[], T]) -> T:
 def _integral(v: object, name: str) -> int:
     c, e = scientific(v)
     if e < 0:
-        raise JsonParseError(f"parsing {name} failed, unexpected floating number {v}")
+        raise JsonParseError(
+            f"parsing {name} failed, unexpected floating number {show_scientific(v)}"
+        )
     if e > _MAX_EXPONENT:
         raise JsonParseError(f"parsing {name} failed, found a number with exponent {e}")
     return c * 10**e
@@ -274,7 +468,8 @@ def parse_bounded_integral(v: object, lo: int, hi: int, name: str) -> int:
     c, e = scientific(v)
     if e < 0 or e > _MAX_EXPONENT or not lo <= c * 10**e <= hi:
         raise JsonParseError(
-            f"parsing {name} failed, value is either floating or will cause over or underflow {v}"
+            f"parsing {name} failed, value is either floating or will cause over or underflow "
+            f"{show_scientific(v)}"
         )
     return c * 10**e
 

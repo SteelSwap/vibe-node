@@ -445,7 +445,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** reads both dialects. A file with a top-level `Configuration` key is an envelope: cardano-config merges it over the relay or block-producer defaults, reads every genesis file and checks its hash while parsing, runs `defaultConfigChecks`, and the adapter turns the result into a `PartialNodeConfiguration` that goes through `makeNodeConfiguration`. Any other file is read by `POM`. Its own test `cardano-config-compare` checks that the 11.2.4 legacy and envelope mainnet files give the same `NodeConfiguration` except the LedgerDB snapshot policy and the Byron protocol-version fields.
 
-**Delta:** `vibe.cardano.node.cardano_config` ports the parts the node uses: classification, the format version (1 and 2; version 1 files are read as version 2 without cardano-config's migration step), role defaults, the deep merge, the hash-checked genesis reads, the CLI socket override, the refusal of node-only flags, the AcceptedConnections and genesis-hash checks of `defaultConfigChecks`, and the adapter. Not ported: the `HermodTracing` section (ignored), the configuration linter, and the version-1 migration. Our comparison test reproduces `cardano-config-compare` and finds the same three differing fields. Typed genesis decoding is left to the HFC module (3.7): today the genesis files are only hash-checked and read as JSON.
+**Delta:** `vibe.cardano.node.cardano_config` ports the parts the node uses: classification, the format version (1 and 2; version 1 files are read as version 2 without cardano-config's migration step), role defaults, the deep merge, the hash-checked genesis reads, the CLI socket override, the refusal of node-only flags, the AcceptedConnections and genesis-hash checks of `defaultConfigChecks`, and the adapter. Not ported: the `HermodTracing` section (ignored), the configuration linter, and the version-1 migration. Our comparison test reproduces `cardano-config-compare` and finds the same three differing fields. The genesis files are decoded by the typed decoders of M7.3.7 and the genesis errors print as cardano-config prints them (goldens in `tests/conformance/vectors/node/genesis/errors.json`); the order hash-then-decode inside cardano-config is assumed from `readGenesisAny`, and a Dijkstra genesis error is reported under the `Protocol` section, both unverified because no recorded case exercises them.
 
 **Implications:** the official 11.2.4 preview, preprod and mainnet files resolve to the same `NodeConfiguration` as in Haskell. A version-1 envelope that needs migration, or a field only the linter rejects, could still be read differently. `cardano-config` should be vendored at the commit cardano-node 11.2.4 pins (2.2.3.0) so the port can be checked line by line.
 
@@ -470,6 +470,114 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 **Status:** kept, documented here.
 
 **Discovered during:** M7.2.9
+
+### Genesis files — JSON syntax error messages
+
+**Spec reference:** none. Haskell: aeson `eitherDecodeStrict'` (attoparsec parser) in `readGenesisAny`, cardano-node `Cardano/Node/Protocol/Shelley.hs:118-138`.
+
+**Era:** Shelley, Alonzo, Conway (genesis files)
+
+**Spec says:** nothing.
+
+**Haskell does:** a file that is not JSON is a `GenesisDecodeError` with attoparsec's text, e.g. `Unexpected end-of-input, expecting JSON value`.
+
+**Delta:** vibe-node refuses the same files with the same error constructor, but the text is Python's `json` message (`Expecting value: line 47 column 19 (char 1318)`). Every message of a *well-formed* file that does not decode (missing key, wrong type, out-of-range value, bad hash, bad date, cost-model size) is aeson's exact text and path: 158 of the 166 recorded cases match line for line.
+
+**Implications:** start-up only; the node refuses exactly the files Haskell refuses. Registered as strict xfails (`tests/conformance/divergences/consensus.toml`, `*_bad_json`).
+
+**Status:** kept; owner m7.4.18 (genesis initial state).
+
+**Discovered during:** M7.3.7
+
+### Byron genesis — canonical-JSON parse error messages
+
+**Spec reference:** none. Haskell: canonical-json `parseCanonicalJSON` (Parsec) in cardano-ledger `Cardano/Chain/Genesis/Data.hs:164-181`.
+
+**Era:** Byron (genesis file)
+
+**Spec says:** nothing.
+
+**Haskell does:** reports `GenesisDataParseError "(line L, column C):\nunexpected …\nexpecting …"`, Parsec's merged expectations.
+
+**Delta:** vibe's canonical-JSON parser accepts and rejects the same bytes (it is a port of the grammar) but reports `byte N: unexpected …; expecting …`. Schema errors (`GenesisDataSchemaError (SchemaError {seExpected = …, seActual = …})`) match exactly.
+
+**Implications:** start-up only. Strict xfails `*/byron_bad_json`.
+
+**Status:** kept; owner m7.4.18.
+
+**Discovered during:** M7.3.7
+
+### Byron genesis — only the fields the node uses are schema-checked
+
+**Spec reference:** none. Haskell: `FromJSON m GenesisData` (cardano-ledger `Cardano/Chain/Genesis/Data.hs:85-102`) and `FromJSON m ProtocolParameters` (`Cardano/Chain/Update/ProtocolParameters.hs:144-160`).
+
+**Era:** Byron
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes the whole document: stakeholders, heavy delegation certificates, non-AVVM balances, the 14 protocol parameters and the AVVM distribution.
+
+**Delta:** `vibe.cardano.node.protocol.byron.byron_genesis_data` checks every field is present in Haskell's order and types `startTime`, `protocolConsts.k`, `protocolConsts.protocolMagic` and `blockVersionData.slotDuration` (the values the node uses); the contents of the maps and the other protocol parameters are not type-checked. Byron `k = 0` is refused after every file is read (Haskell's `fromByronBlockCount` calls `error` lazily when the consensus config is first forced, after the database opens; the message is the same, GHC's `CallStack` lines are not printed).
+
+**Implications:** a Byron genesis with a well-formed shape but a malformed delegation certificate or balance is accepted by vibe and refused by Haskell. No official network has one; vibe does not validate Byron blocks.
+
+**Status:** kept (Byron is deferred).
+
+**Discovered during:** M7.3.7
+
+### Genesis files — `initialFunds` addresses are not decoded
+
+**Spec reference:** none. Haskell: `FromJSONKey Addr` (cardano-ledger-core `Cardano/Ledger/Address.hs`, `decodeAddr`).
+
+**Era:** Shelley (genesis file)
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes each `initialFunds` key as an address and refuses a malformed one (`Decoding Hash: Not enough bytes supplied: 0. Expected: 28`).
+
+**Delta:** vibe checks the key is hex (with Haskell's message for bad hex) but cannot decode it: `decodeAddr` is still a stub of m7.1.4. The `staking` pool parameters and Conway's `delegs`/`initialDReps` values are likewise kept as JSON until m7.4.18 injects them (their keys are decoded).
+
+**Implications:** a testnet genesis with a malformed address starts on vibe and not on Haskell. Strict xfails `*/shelley_initialfunds_badaddr`.
+
+**Status:** open; owner m7.1.4 (addresses), then m7.4.18 (injection).
+
+**Discovered during:** M7.3.7
+
+### Genesis files — `systemStart` below a microsecond, Dijkstra genesis not decoded
+
+**Spec reference:** none. Haskell: aeson `FromJSON UTCTime` (picosecond `UTCTime`); `DijkstraGenesis` `FromJSON` (cardano-ledger `eras/dijkstra`).
+
+**Era:** Shelley; Dijkstra
+
+**Spec says:** nothing.
+
+**Haskell does:** keeps a `systemStart` fraction to the picosecond; decodes a configured Dijkstra genesis.
+
+**Delta:** vibe parses the same date grammar with the same messages (22 recorded date cases match) but keeps the fraction to the microsecond (Python `datetime`), and years outside 1..9999 are refused. A configured Dijkstra genesis is read and hash-checked but decoded only as a JSON object: vibe never enters Dijkstra.
+
+**Implications:** none on any published network (whole-second start times, no Dijkstra genesis outside experimental devnets).
+
+**Status:** kept.
+
+**Discovered during:** M7.3.7
+
+### Node configuration — start-up error output
+
+**Spec reference:** none. Haskell: cardano-node `Cardano/Node/Run.hs` (`runNode`), `Cardano/Node/Protocol/Cardano.hs:276-317` (`prettyError`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** for a genesis error in the legacy dialect prints cardano-config's own attempt (`cardano-config: failed to parse the node configuration (ignored): …`), then the error's `Show`, then `cardano-node: <prettyError>`; an `error` call adds GHC's `CallStack`.
+
+**Delta:** vibe prints the `Show` line and the `prettyError` line with `vibe-node:` as the program name; the ignored cardano-config line and the `CallStack` are not printed.
+
+**Implications:** cosmetic.
+
+**Status:** kept.
+
+**Discovered during:** M7.3.7
 
 ### Node configuration — the node-to-node listener binds one address family
 

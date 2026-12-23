@@ -1,0 +1,13 @@
+module = "m7.3.7"
+vnode = "VNODE-510"
+state = "verified"
+closes = []
+summary = "Protocol configuration and genesis loading as cardano-node 11.2.4 does it. Typed genesis decoders that follow each Haskell FromJSON instance field by field, with aeson's error paths and messages: ShelleyGenesis (ledger/eras/shelley/genesis.py, including text-iso8601's date grammar and NonZero securityParam), AlonzoGenesis (eras/alonzo/genesis.py, parseCostModels with the PlutusV1 parameter names in ParamName order and the six legacy names), ConwayGenesis (eras/conway/genesis.py: upgrade parameters, constitution, committee, credentials, InjectionData), and the Byron fields the node uses with canonical-json's SchemaError order. read_cardano_protocol_params builds CardanoProtocolParams as mkSomeConsensusProtocolCardano: initial nonce from the Shelley genesis hash, per-era triggers (TestXHardForkAtEpoch else eraProtVerLow), declared version 11.6 or 12.0 with ExperimentalHardForksEnabled, max_major_prot_ver, the Conway transition config, Byron k = 0 refused. Takes over M7.2.9's hash checks: errors print as Haskell's Show and prettyError (legacy) or cardano-config's errors (envelope). node/__main__.py reads the typed records instead of the plain Shelley JSON. Verified against cardano-node 11.2.4: 160 of 166 recorded start-up cases (hash mismatch, missing file, k = 0, malformed fields and dates, both dialects) print the same lines; the 6 others differ only in JSON syntax-error text or are a malformed address (gap entries, strict xfails); the Startup trace values of mainnet, preview, preprod, a devnet and the compare config, the initial nonce and the epoch-0 protocol parameters match."
+
+[[evidence]]
+label = "cardano-node 11.2.4 goldens: tests/conformance/test_genesis_oracle_goldens.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.7-protocol-config-genesis/tests/conformance/test_genesis_oracle_goldens.py"
+
+[[evidence]]
+label = "Golden generator: vibe.tools.oracle.genesis_oracle"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.7-protocol-config-genesis/packages/vibe-tools/src/vibe/tools/oracle/genesis_oracle.py"

@@ -115,11 +115,45 @@ The preview compose file's `genesis-init` service makes that copy with `jq`.
 | Shelley, Alonzo, Conway, Dijkstra genesis | blake2b-256 of the file bytes |
 | Checkpoints file | blake2b-256 of the file bytes |
 
-A mismatch stops the node with `Wrong genesis file: the actual hash is …, but the
-expected genesis hash given in the node configuration file is …`. The initial
-Praos nonce is the Shelley genesis hash. The network magic and the system start
-are the Byron genesis's `protocolConsts.protocolMagic` and `startTime`: the
-hard-fork combinator takes both from its first era.
+The node then decodes each file with a typed decoder that follows the Haskell
+`FromJSON` instance field by field, in the same order and with aeson's error
+paths (`Error in $.protocolParams.rho: Value is outside of bounds: 2 % 1`), and
+builds `CardanoProtocolParams` from them as `mkSomeConsensusProtocolCardano`
+does (`vibe.cardano.consensus.hardfork.cardano.protocol_params`):
+
+| Piece | Value |
+|-------|-------|
+| Network magic, system start | the Byron genesis's `protocolConsts.protocolMagic` and `startTime` (the hard-fork combinator takes both from its first era) |
+| Praos parameters | the Shelley genesis: `securityParam` (a `NonZero`: 0 is refused), `activeSlotsCoeff`, `epochLength`, `slotLength` (floored to the microsecond), `slotsPerKESPeriod` |
+| Initial Praos nonce | the Shelley genesis hash |
+| Hard-fork triggers | `Test<Era>HardForkAtEpoch` when set, else the era's first protocol version (Shelley 2, Allegra 3, Mary 4, Alonzo 5, Babbage 7, Conway 9) |
+| Declared protocol version | 11.6, or 12.0 with `ExperimentalHardForksEnabled`; headers above its major are `ObsoleteNode` |
+| Ledger transition config | the Shelley, Alonzo and Conway genesis records |
+
+A bad file stops the node with the lines cardano-node 11.2.4 prints, with
+`vibe-node:` for `cardano-node:`. In the legacy dialect that is the error's
+`Show` and its `prettyError`:
+
+```text
+CardanoProtocolInstantiationError (CardanoProtocolInstantiationShelleyGenesisReadError (GenesisHashMismatch "<actual>" "<expected>"))
+vibe-node: Shelley related: Wrong genesis file: the actual hash is "<actual>", but the expected genesis hash given in the node configuration file is "<expected>"
+```
+
+In the envelope dialect cardano-config reports it while parsing the configuration:
+
+```text
+vibe-node: Error parsing the cardano-node configuration (section "Protocol") in <dir>/shelley-genesis.json:
+  Error in $.ShelleyGenesisFile: GenesisHashMismatch "<dir>/shelley-genesis.json" Mismatch (RelEQ) {supplied: "<actual>", expected: "<expected>"}
+```
+
+The goldens of every case (hash mismatch, missing file, `k = 0`, malformed
+fields, malformed dates, both dialects) are in
+`tests/conformance/vectors/node/genesis/errors.json`, recorded with
+`python -m vibe.tools.oracle.genesis_oracle errors`; the cases whose text still
+differs (JSON syntax errors, malformed `initialFunds` addresses) are listed in the
+gap analysis. The reader keeps the configuration dialects behind
+`build_node_configuration`, so cardano-config's format 4 (cardano-node 11.3)
+can be added there without touching the genesis readers.
 
 ### Environment variables
 
