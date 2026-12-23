@@ -1662,15 +1662,14 @@ sequenceDiagram
   the WAL before content moves into the database, and syncs the database before the WAL
   is reset (wal.html, "Checkpoint"; `synchronous=FULL` on the step's connection too). A
   crash before the reset replays the WAL on the next open.
-* *Who calls it.* Nothing is wired into the node yet. *VNODE-613:* the opener is
-  `state_store.driver.open_with_maintenance(registry, state_dir)`. It allocates the store in
-  the registry, with `close` as its release, and then forks the loop as the linked thread
-  `ledgerdb-maintenance`, as `launchBgTasks` forks `ChainDB.ledgerDbTaskWatcher` in
-  `cdbRegistry` (`ChainDB/Impl/Background.hs:107-115` at 88ae3dbc). The node calls it once it opens the store, in the M7.6.9 wiring.
-  S6's LedgerDB (M7.6.3) runs
-  `run_maintenance` in a linked thread of its `ResourceRegistry` (`fork_linked_thread`,
-  #177), as Haskell's ChainDB runs its background jobs (`launchBgTasks`,
-  `ChainDB/Impl/Background.hs`), so an error in the step takes the node down. The loop is
+* *Who calls it.* `state_store.driver.open_with_maintenance(registry, state_dir)`
+  (VNODE-613). It allocates the store in the LedgerDB's `ResourceRegistry`, with `close` as
+  its release, and then forks `run_maintenance` as the linked thread `ledgerdb-maintenance`
+  (`fork_linked_thread`, #177). Haskell's `launchBgTasks` forks
+  `ChainDB.ledgerDbTaskWatcher` in `cdbRegistry` the same way
+  (`ChainDB/Impl/Background.hs:107-115` at 88ae3dbc), so an error in the step takes the
+  node down. Nothing in the node calls it yet: the node calls it once it opens the store,
+  in the M7.6.9 wiring. The loop is
   woken by a partial release and by a scan's end, and retries an incomplete step after
   10 ms, doubling up to 1 s. Until it is wired, a pending backlog is folded by the next
   boundary's own release, or by SQLite when the last connection closes. *Review of follow-up 3:* until then the WAL also keeps every tip flush's frames,

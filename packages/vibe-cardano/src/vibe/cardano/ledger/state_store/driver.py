@@ -60,7 +60,11 @@ def open_with_maintenance(
 
     If ``StateStore.open`` raises, nothing is forked and the exception
     propagates. The registry has nothing to release either: ``allocate``
-    registers the release only for a value it got.
+    registers the release only for a value it got. If ``fork_linked_thread``
+    raises after the allocate (the registry is closing, or the call is off the
+    owner's thread), the store stays allocated until the registry closes. That
+    matches Haskell, where ``launchBgTasks`` runs after the ChainDB's resources
+    are already in ``cdbRegistry``.
     """
     key, store = registry.allocate(
         lambda _rid: StateStore.open(state_dir, release_bulk_pages=release_bulk_pages),
