@@ -1,0 +1,443 @@
+"""The gen-header client parses Haskell's output exactly and fails closed (no Docker).
+
+m7.0.10c ships ouroboros-consensus 5.5.0.0's own ``gen-header`` in the
+ledger-oracle image (``infra/ledger-oracle/README.md``, "Header generator
+(gen-header)") and a client for it, ``vibe.tools.oracle.genheader``. These
+tests run in default CI without Docker:
+
+* the recorded output of a dev build (``fixtures/gen-header/``: one
+  ``generate --count 8`` and its ``validate`` lines, a ``validate`` run on
+  tampered samples, and the image's ``versions.json``) parses, and the
+  client's re-encoding of the samples parses back to the same values;
+* every parser rejects what Haskell would never print (unknown fields and
+  constructors, bad hex, wrong key sizes, a verdict for another mutation);
+* the client and the vector generator refuse an unpinned image, and nothing
+  is written with one;
+* the Haskell sources the Dockerfile compiles and checks are the vendored
+  ones at the 11.2.4 pin.
+
+The live Docker run is ``test_genheader_oracle.py`` (marked ``oracle``).
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from collections.abc import Sequence
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vibe.tools.oracle import genheader, genheader_vectors, ledger
+from vibe.tools.oracle.genheader import (
+    CONTEXT_FIELDS,
+    EXPECTED_ERROR,
+    HASKELL_SOURCES,
+    MUTATIONS,
+    GenHeader,
+    GenHeaderError,
+    Sample,
+    decode_haskell_string,
+    encode_samples,
+    parse_samples,
+    parse_validation,
+    parse_versions,
+)
+
+pytestmark = pytest.mark.conformance
+
+ROOT = Path(__file__).resolve().parents[3]
+CONSENSUS = ROOT / "vendor" / "ouroboros-consensus"
+FIXTURES = Path(__file__).parent / "fixtures" / "gen-header"
+FAKE_ID = "sha256:" + "ab" * 32
+
+
+def _fixture(name: str) -> bytes:
+    return (FIXTURES / name).read_bytes()
+
+
+@pytest.fixture(scope="module")
+def samples() -> tuple[Sample, ...]:
+    return parse_samples(_fixture("generate.json"))
+
+
+def _raw() -> list[Any]:
+    return json.loads(_fixture("generate.json"))
+
+
+# --------------------------------------------------------------------------
+# Recorded dev-build output
+# --------------------------------------------------------------------------
+
+
+def test_recorded_generate_parses(samples: tuple[Sample, ...]) -> None:
+    raw = _raw()
+    assert len(samples) == len(raw) == 8
+    # One genContext per generate call: samples differ only in ocertCounters
+    # (the two counter mutations, Header.hs:202-214).
+    bases = {genheader.dumps(genheader_vectors._base_context(s)) for s in samples}
+    assert len(bases) == 1
+    for s, (ctx, mh) in zip(samples, raw, strict=True):
+        assert s.header.hex() == mh["header"]
+        assert s.mutation == mh["mutation"]
+        assert s.context.kes_sign_key.hex() == ctx["kesSignKey"]
+        assert s.context.active_slot_coeff == Fraction(str(ctx["activeSlotCoeff"]))
+        assert list(ctx) == sorted(CONTEXT_FIELDS)  # aeson sorts object keys
+
+
+def test_reencoding_parses_back_to_the_same_samples(samples: tuple[Sample, ...]) -> None:
+    again = parse_samples(encode_samples(samples))
+    assert again == samples
+    # The re-encoding is Haskell's own JSON, byte for byte (aeson's compact
+    # form, sorted keys, activeSlotCoeff as its exact decimal).
+    assert encode_samples(samples) == _fixture("generate.json")
+
+
+def test_recorded_validate_parses(samples: tuple[Sample, ...]) -> None:
+    results = parse_validation(_fixture("validate.txt"), samples)
+    assert [r.mutation for r in results] == [s.mutation for s in samples]
+    assert all(r.valid and r.message is None for r in results)
+    assert [r.expected_error for r in results] == [EXPECTED_ERROR[s.mutation] for s in samples]
+
+
+def test_recorded_invalid_lines_parse() -> None:
+    """``validate`` on tampered samples (``fixtures/gen-header/README.md``)."""
+    tampered = parse_samples(_fixture("tampered.json"))
+    results = parse_validation(_fixture("tampered-validate.txt"), tampered)
+    assert results and not any(r.valid for r in results)
+    for r in results:
+        assert r.message
+        if r.mutation == "NoMutation":
+            # Haskell reports the error it found: show of a PraosValidationErr.
+            assert re.match(r"[A-Z][A-Za-z]+OCERT|VRF", r.message), r.message
+        else:
+            assert r.message.startswith(f"Expected error from mutation {r.mutation}") or (
+                re.match(r"[A-Z][A-Za-z]+", r.message)
+            )
+
+
+def test_recorded_versions_parse() -> None:
+    doc = parse_versions(_fixture("versions.json"))
+    assert doc["packages"]["ouroboros-consensus"] == "5.5.0.0"
+    assert doc["compiler"] == "ghc-9.6.7"
+
+
+# --------------------------------------------------------------------------
+# Fail closed
+# --------------------------------------------------------------------------
+
+
+def _bad(raw: list[Any]) -> bytes:
+    return json.dumps(raw).encode()
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        pytest.param(lambda r: r[0][0].update(extra=1), id="unknown-context-field"),
+        pytest.param(lambda r: r[0][0].pop("nonce"), id="missing-context-field"),
+        pytest.param(lambda r: r[0][1].update(extra=1), id="unknown-header-field"),
+        pytest.param(lambda r: r[0][1].update(mutation="MutateEverything"), id="unknown-mutation"),
+        pytest.param(lambda r: r[0][1].update(mutation=3), id="mutation-not-a-string"),
+        pytest.param(lambda r: r[0][1].update(header=r[0][1]["header"].upper()), id="upper-hex"),
+        pytest.param(lambda r: r[0][1].update(header=r[0][1]["header"][:-1]), id="odd-hex"),
+        pytest.param(lambda r: r[0][1].update(header=""), id="empty-header"),
+        pytest.param(
+            lambda r: r[0][0].update(kesSignKey=r[0][0]["kesSignKey"][:-2]), id="short-kes-key"
+        ),
+        pytest.param(lambda r: r[0][0].update(nonce="00" * 31), id="short-nonce"),
+        pytest.param(lambda r: r[0][0].update(praosMaxKESEvo=-1), id="negative-word64"),
+        pytest.param(lambda r: r[0][0].update(praosMaxKESEvo=2**64), id="word64-overflow"),
+        pytest.param(lambda r: r[0][0].update(praosMaxKESEvo=1.5), id="fractional-word64"),
+        pytest.param(lambda r: r[0][0].update(activeSlotCoeff=0), id="zero-coeff"),
+        pytest.param(lambda r: r[0][0].update(activeSlotCoeff=1.01), id="coeff-above-one"),
+        pytest.param(
+            lambda r: r[0][0].update(activeSlotCoeff={"numerator": 1, "denominator": 3}),
+            id="coeff-object",
+        ),
+        pytest.param(
+            lambda r: r[0][0].update(ocertCounters={"ab": 1}), id="short-counter-key-hash"
+        ),
+        pytest.param(lambda r: r.__setitem__(0, r[0][:1]), id="not-a-pair"),
+        pytest.param(lambda r: r.__setitem__(0, {"context": r[0][0]}), id="pair-as-object"),
+    ],
+)
+def test_generate_parser_fails_closed(edit: Any) -> None:
+    raw = copy.deepcopy(_raw())
+    edit(raw)
+    with pytest.raises(GenHeaderError):
+        parse_samples(_bad(raw))
+
+
+def test_generate_parser_rejects_non_json_and_duplicates() -> None:
+    with pytest.raises(GenHeaderError):
+        parse_samples(b"gen-header: error\n")
+    with pytest.raises(GenHeaderError):
+        parse_samples(b'{"sample": []}')
+    with pytest.raises(GenHeaderError):
+        parse_samples(b'[[{"nonce": "00", "nonce": "00"}, {}]]')
+    with pytest.raises(GenHeaderError):
+        parse_samples(b"[NaN]")
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        pytest.param(lambda ls: ls[:-1], id="missing-line"),
+        pytest.param(lambda ls: [*ls, ls[0]], id="extra-line"),
+        pytest.param(lambda ls: ["Valid MutateEverything", *ls[1:]], id="unknown-constructor"),
+        pytest.param(lambda ls: ["valid NoMutation", *ls[1:]], id="lower-case"),
+        pytest.param(lambda ls: [ls[0] + " ", *ls[1:]], id="trailing-space"),
+        pytest.param(lambda ls: [f'Invalid {ls[0].split()[1]} "x', *ls[1:]], id="open-string"),
+        pytest.param(lambda ls: [f'Invalid {ls[0].split()[1]} "\\q"', *ls[1:]], id="bad-escape"),
+        pytest.param(lambda ls: ["Right ()", *ls[1:]], id="not-a-result"),
+    ],
+)
+def test_validate_parser_fails_closed(samples: tuple[Sample, ...], lines: Any) -> None:
+    good = _fixture("validate.txt").decode().splitlines()
+    with pytest.raises(GenHeaderError):
+        parse_validation("\n".join(lines(good)) + "\n", samples)
+
+
+def test_validate_parser_rejects_a_verdict_for_another_mutation(
+    samples: tuple[Sample, ...],
+) -> None:
+    good = _fixture("validate.txt").decode().splitlines()
+    other = next(m for m in MUTATIONS if m != samples[0].mutation)
+    with pytest.raises(GenHeaderError, match="the sample is"):
+        parse_validation("\n".join([f"Valid {other}", *good[1:]]) + "\n", samples)
+
+
+def test_versions_parser_fails_closed() -> None:
+    good = json.loads(_fixture("versions.json"))
+    for doc in (
+        {**good, "compiler": "ghc-9.8.4"},
+        {**good, "extra": 1},
+        {**good, "packages": {**good["packages"], "ouroboros-consensus": "5.4.0.0"}},
+        {**good, "packages": {**good["packages"], "lsm-tree": "1.0"}},
+        {"compiler": good["compiler"]},
+    ):
+        with pytest.raises(GenHeaderError):
+            parse_versions(json.dumps(doc))
+
+
+@pytest.mark.parametrize(
+    ("literal", "text"),
+    [
+        (r'""', ""),
+        (r'"plain text"', "plain text"),
+        (r'"q\"uote and \\ back"', 'q"uote and \\ back'),
+        (r'"\n\t\r\a\b\f\v"', "\n\t\r\a\b\f\v"),
+        (r'"\1234\&5"', "\u04d25"),
+        (r'"\SOH\SO\&H\DEL\NUL"', "\x01\x0eH\x7f\x00"),
+        (r'"\x41\o101\^A"', "AA\x01"),
+        (r'"caf\233"', "caf\u00e9"),
+    ],
+)
+def test_haskell_string_literals(literal: str, text: str) -> None:
+    assert decode_haskell_string(literal) == text
+
+
+@pytest.mark.parametrize("literal", ['"a', 'a"', '"a"b"', r'"\q"', r'"\1114112"', '"\\"'])
+def test_haskell_string_literals_fail_closed(literal: str) -> None:
+    with pytest.raises(GenHeaderError):
+        decode_haskell_string(literal)
+
+
+# --------------------------------------------------------------------------
+# Pinned images only
+# --------------------------------------------------------------------------
+
+
+class _Recorder:
+    """A runner that records argv and answers from the fixtures."""
+
+    def __init__(self, outputs: dict[str, bytes]) -> None:
+        self.calls: list[list[str]] = []
+        self.outputs = outputs
+
+    def __call__(self, argv: Sequence[str], stdin: bytes | None) -> tuple[int, bytes, bytes]:
+        self.calls.append(list(argv))
+        for key, out in self.outputs.items():
+            if key in argv:
+                return 0, out, b""
+        return 1, b"", b"unexpected command"
+
+
+def _fake_image(monkeypatch: pytest.MonkeyPatch, iid: str | None = FAKE_ID) -> None:
+    monkeypatch.setattr(ledger, "image_id", lambda image=ledger.DEFAULT_IMAGE: iid)
+
+
+def test_client_refuses_an_unpinned_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_image(monkeypatch)
+    monkeypatch.delenv(ledger.ALLOW_UNPINNED_ENV, raising=False)
+    with pytest.raises(ledger.LedgerOracleError, match="not a pinned build"):
+        GenHeader(runner=_Recorder({}))
+
+
+def test_client_refuses_a_missing_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_image(monkeypatch, None)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    with pytest.raises(ledger.LedgerOracleError, match="not built"):
+        GenHeader(runner=_Recorder({}))
+
+
+def test_client_runs_the_checked_id_without_network(
+    monkeypatch: pytest.MonkeyPatch, samples: tuple[Sample, ...]
+) -> None:
+    _fake_image(monkeypatch)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    rec = _Recorder(
+        {
+            "generate": _fixture("generate.json"),
+            "validate": _fixture("validate.txt"),
+            "cat": _fixture("versions.json"),
+        }
+    )
+    client = GenHeader(runner=rec)
+    assert client.image_id == FAKE_ID and not client.pinned
+    assert client.generate(8) == samples
+    assert all(r.valid for r in client.validate(samples))
+    assert client.version()["packages"]["with-utf8"] == "1.1.0.0"
+    for argv in rec.calls:
+        assert argv[:5] == ["docker", "run", "--rm", "--network", "none"]
+        assert FAKE_ID in argv and ledger.DEFAULT_IMAGE not in argv
+    with pytest.raises(GenHeaderError, match="8 of 7"):
+        client.generate(7)
+    with pytest.raises(GenHeaderError, match="positive"):
+        client.generate(0)
+
+
+def test_client_raises_on_a_failed_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_image(monkeypatch)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    client = GenHeader(runner=lambda argv, stdin: (1, b"", b"Error in $: boom"))
+    with pytest.raises(GenHeaderError, match="boom"):
+        client.generate(1)
+
+
+def test_vector_run_refuses_an_unpinned_image(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``--run`` refuses before generating, even with ALLOW_UNPINNED set."""
+    _fake_image(monkeypatch)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+
+    def no_client(*_: object, **__: object) -> None:
+        raise AssertionError("an unpinned --run must not start gen-header")
+
+    monkeypatch.setattr(genheader_vectors, "GenHeader", no_client)
+    out = tmp_path / "vectors"
+    assert genheader_vectors.main(["--run", "--out", str(out)]) == 2
+    assert not out.exists()
+
+
+def test_vector_preview_refuses_the_repository_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_image(monkeypatch)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    target = genheader_vectors.OUT_DIR
+    assert genheader_vectors.main(["--preview", str(target)]) == 2
+    assert not target.exists()
+
+
+class _FakeGenHeader:
+    """Serves the recorded batch for every generate call; accepts every sample."""
+
+    image_id = FAKE_ID
+    pinned = False
+
+    def __init__(self, *_: object, **__: object) -> None:
+        self.batches = 0
+
+    def generate(self, count: int) -> tuple[Sample, ...]:
+        self.batches += 1
+        return parse_samples(_fixture("generate.json"))
+
+    def validate(self, samples: Sequence[Sample]) -> tuple[genheader.ValidationResult, ...]:
+        return tuple(genheader.ValidationResult(True, s.mutation, None) for s in samples)
+
+    def version(self) -> dict[str, Any]:
+        return parse_versions(_fixture("versions.json"))
+
+
+def _present() -> tuple[genheader.Mutation, ...]:
+    present = {s.mutation for s in parse_samples(_fixture("generate.json"))}
+    return tuple(m for m in MUTATIONS if m in present)
+
+
+def test_collect_and_render_round_trip(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(genheader_vectors, "MUTATIONS", _present())
+    c = genheader_vectors.collect(_FakeGenHeader(), per_mutation=2, batch=8)  # type: ignore[arg-type]
+    assert {m: len(v) for m, v in c.kept.items()} == dict.fromkeys(_present(), 2)
+    files = genheader_vectors.render(c)
+    kept = sorted((k for v in c.kept.values() for k in v), key=lambda k: k.i)
+    assert genheader_vectors.samples_from_files(files, "samples") == [k.sample for k in kept]
+    assert files["invalid"] == b""
+    assert len(files["contexts"].splitlines()) == c.batches
+    for line in files["samples"].splitlines():
+        row = json.loads(line)
+        assert set(row) == set(genheader_vectors.FIELDS["samples"])
+        assert row["expected_error"] == EXPECTED_ERROR[row["mutation"]]
+
+
+def test_preview_writes_a_scratch_dir_that_checks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_image(monkeypatch)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    monkeypatch.setattr(genheader_vectors, "MUTATIONS", _present())
+    monkeypatch.setattr(genheader_vectors, "GenHeader", _FakeGenHeader)
+    out = tmp_path / "preview"
+    argv = ["--preview", str(out), "--per-mutation", "2", "--batch", "8"]
+    assert genheader_vectors.main(argv) == 0
+    for name in genheader_vectors.FILES:
+        meta = json.loads((out / f"{name}.meta.json").read_text())
+        data = (out / f"{name}.jsonl").read_bytes()
+        assert meta["sha256"] == hashlib.sha256(data).hexdigest()
+        assert meta["exporter"]["pinned"] is False
+        assert meta["exporter"]["image_id"] == FAKE_ID
+    assert genheader_vectors.main(["--check", "--out", str(out)]) == 0
+    (out / "samples.jsonl").write_bytes((out / "samples.jsonl").read_bytes()[:-1] + b" \n")
+    assert genheader_vectors.main(["--check", "--out", str(out)]) == 1
+
+
+def test_collect_stops_when_a_mutation_never_appears(monkeypatch: pytest.MonkeyPatch) -> None:
+    absent = next(m for m in MUTATIONS if m not in _present())
+    monkeypatch.setattr(genheader_vectors, "MUTATIONS", (*_present(), absent))
+    with pytest.raises(GenHeaderError, match="still short"):
+        genheader_vectors.collect(_FakeGenHeader(), per_mutation=1, batch=8, max_batches=3)  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------
+# The Haskell sources
+# --------------------------------------------------------------------------
+
+
+def test_vendored_sources_are_the_compiled_ones() -> None:
+    """The files the Dockerfile compiles and checks are vendor/ouroboros-consensus's."""
+    dockerfile = (ROOT / "infra/ledger-oracle/Dockerfile").read_text()
+    for rel, digest in HASKELL_SOURCES.items():
+        assert f"{digest}  {rel}" in dockerfile, rel
+        path = CONSENSUS / rel
+        if not path.exists():
+            pytest.skip("vendor/ouroboros-consensus not checked out")
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, rel
+
+
+def test_mutation_table_matches_the_haskell_source() -> None:
+    """MUTATIONS and EXPECTED_ERROR are Header.hs's ``data Mutation`` and ``expectedError``."""
+    rel = next(r for r in HASKELL_SOURCES if r.endswith("Praos/Header.hs"))
+    path = CONSENSUS / rel
+    if not path.exists():
+        pytest.skip("vendor/ouroboros-consensus not checked out")
+    src = path.read_text()
+    data = src[src.index("data Mutation") : src.index("deriving (Eq, Show, Generic)")]
+    assert tuple(re.findall(r"^\s+(NoMutation|Mutate\w+)$", data, re.M)) == MUTATIONS
+    body = src[src.index("expectedError = \\case") : src.index("genMutation ::")]
+    pairs = re.findall(r"(\w+) -> \\case\n\s+(\w+)\{\} -> True", body)
+    assert dict(pairs) == {m: e for m, e in EXPECTED_ERROR.items() if e is not None}
+    assert "NoMutation -> const False" in body

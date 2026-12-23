@@ -151,7 +151,7 @@ closed rather than counting it as a rejection.
 | `update_cost_models` | `updateCostModels` of two cost-model maps (below) |
 | `version` | linked package versions, compiler, supported kinds, eras, primitive decoders, encode types, primitive encoders and ops |
 | `ping` | `{"ok": true}` |
-| `gen-header` | not built yet: `ok: false` (planned for m7.0.10b, oracle-extras) |
+| `gen-header` | `ok: false`: gen-header is its own executable in this image (`--entrypoint gen-header`; "Header generator (gen-header)" below) |
 
 ### Decode kinds
 
@@ -823,6 +823,126 @@ selects another tag of the `deps` stage. Two runs gave the same file.
 replays every step against vibe's hot key and requires the same result, error
 message and state.
 
+## Header generator (gen-header, m7.0.10c)
+
+Module 3.9 (Praos header validation) is checked against headers that
+**Haskell's own generator** made and **Haskell's own validator** judged. The
+runtime image carries ouroboros-consensus 5.5.0.0's `executable gen-header`
+(`ouroboros-consensus.cabal:2216-2232`) as `/usr/local/bin/gen-header`, next
+to `ledger-oracle`; run it with `--entrypoint gen-header`. Paths below are
+under `vendor/ouroboros-consensus` at `88ae3dbc`.
+
+- **Same build plan.** `gen-header.project` imports `cabal.project` and
+  `cabal.project.freeze`. gen-header's dependencies (`base`,
+  `cardano-crypto-class`, `optparse-applicative`,
+  `ouroboros-consensus:unstable-cardano-tools`, `with-utf8`; cabal
+  `:2220-2225`) are all in the 11.2.4 freeze file: optparse-applicative
+  0.19.0.0 and with-utf8 1.1.0.0 are the only packages the oracle did not
+  already link. No package outside cardano-node 11.2.4's plan is added.
+- **Haskell's code, unchanged.** Two stages start from `deps`:
+  `gen-header-deps` builds the two extra packages, and `gen-header-build`
+  takes `ouroboros-consensus-cardano/app/gen-header.hs` and
+  `app/GenHeader/Parsers.hs` from the `ouroboros-consensus-5.5.0.0` tarball.
+  As for hfc-history, the tarball is fetched from CHaP when cabal did not keep
+  it, and checked against CHaP's signed index and the pin `d0cfbdb5…`. The
+  stage checks the two files' SHA-256, and those of the library modules whose
+  code answers: `Cardano/Tools/Headers.hs`, the Praos header generators
+  (`unstable-protocol-testlib/.../Praos/Header.hs`) and `Protocol/Praos.hs`.
+  It then compiles the two files with Haskell's `common-exe` options. The only
+  file of ours is `gen-header/app/Paths_ouroboros_consensus.hs`. It stands in
+  for the module cabal generates inside the ouroboros-consensus package: the
+  wrapper package is named `gen-header`, so cabal generates
+  `Paths_gen_header` instead. It gives the same `version`, from cabal's
+  `VERSION_ouroboros_consensus` macro. `gen-header --help` prints `version:
+  5.5.0.0`, and the build fails otherwise.
+  `/usr/local/share/gen-header/versions.json` records the compiler and the
+  versions the plan resolved for ouroboros-consensus, cardano-protocol(-tpraos),
+  cardano-ledger-core/-binary, cardano-crypto-class/-praos, QuickCheck,
+  optparse-applicative and with-utf8. The client checks them.
+- **Commands.** `generate --count N` prints `generateSamples N`
+  (`Praos/Header.hs:127-128`): one `genContext` (`:408-420`) and `N`
+  `genMutatedHeader` pairs (`:150-154`), as a JSON array of `[context,
+  {"header": hex, "mutation": name}]`. `validate` reads such an array on
+  stdin and prints `show` of each `ValidationResult`
+  (`Cardano/Tools/Headers.hs:70-86`): `Valid m`, or `Invalid m "message"`.
+  Validation is `doValidateKESSignature` then `doValidateVRFSignature`
+  (`Protocol/Praos.hs:576-668`). The pool distribution gives the context's
+  cold key all the stake and the context's VRF key (`Headers.hs:97-112`).
+  `Valid m` means the header validated (`NoMutation`), or failed with the
+  error `expectedError m` requires (`Praos/Header.hs:240-260`).
+  `MutateKESKey` expects `InvalidKesSignatureOCERT`, `MutateColdKey`
+  `InvalidSignatureOCERT`, `MutateKESPeriod` `KESBeforeStartOCERT`,
+  `MutateKESPeriodBefore` `KESAfterEndOCERT`, `MutateCounterOver1`
+  `CounterOverIncrementedOCERT` and `MutateCounterUnder`
+  `CounterTooSmallOCERT`.
+- **What Haskell does not expose.** gen-header has no seed option and no
+  mutation option (`GenHeader/Parsers.hs:73-83`: only `--count`). QuickCheck's
+  `generate` draws a fresh seed on every call. `genMutation`
+  (`Praos/Header.hs:262-279`) picks each header's mutation, with weight 4 for
+  `NoMutation` and 1 for each of the others. It draws `MutateCounterOver1`
+  only when the certificate counter is above 10. QuickCheck's size is the
+  count, and at a count of 100 or more `arbitrary :: Word64` spans the whole
+  range. With smaller counts, slots and block numbers are small.
+
+```bash
+# dev build (this PR): everything but the reproducible pin
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --output type=image,name=vibe-node/ledger-oracle:11.2.4-m7010c-dev,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker run --rm --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev generate --count 100 \
+  | docker run --rm -i --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev validate
+```
+
+From Python, `vibe.tools.oracle.genheader.GenHeader` runs the image by the ID
+`require_pinned` checked. Its `generate`, `validate` and `version` parse
+Haskell's output strictly. Any of these raises `GenHeaderError`:
+
+- an unknown or missing JSON field, or a duplicate key;
+- an unknown `Mutation` constructor;
+- upper-case or odd-length hex, or a key of the wrong size;
+- an `activeSlotCoeff` that is not a decimal number in (0, 1];
+- a `validate` line that is neither form, or that is for another mutation
+  than the sample sent;
+- a line count that differs from the sample count.
+
+`vibe.tools.oracle.genheader_vectors` builds module 3.9's vectors:
+
+1. It runs batches of `generate --count 100` and `validate` until every
+   mutation has 1,000 samples that Haskell calls `Valid`.
+2. It keeps the first 1,000 of each, in generation order, with the expected
+   `PraosValidationErr` constructor.
+3. It keeps every `Invalid` sample too, with Haskell's message.
+
+It writes `contexts.jsonl` (one context per batch, without `ocertCounters`),
+`samples.jsonl` and `invalid.jsonl`, each with a `.meta.json`.
+
+- `--run` refuses an unpinned image, before it generates anything.
+- `--check` re-runs `validate` on every frozen sample and requires identical
+  verdicts. The bytes cannot be regenerated, because the generator is not
+  seedable.
+- `--preview DIR` is for dev builds, with
+  `VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1`. It writes to a scratch directory
+  outside the repository's `tests/` and `packages/`.
+
+**Dev run (m7.0.10c, not pinned).** The dev build above took 86 s on a warm
+cache (`deps` cached; `gen-header-deps` built only with-utf8, and gen-header
+compiled without warnings). A `--preview` run drew 104 batches, 10,400
+headers. Haskell's `validate` called every one `Valid`: all 4,232
+`NoMutation` headers were accepted, and every mutated header was rejected
+with `expectedError`'s constructor (1,002 to 1,056 per mutation).
+`--check` re-validated the 7,000 kept samples with identical verdicts.
+`samples.jsonl` is 13.7 MB (the headers are 851 bytes each, as hex), and
+`contexts.jsonl` is 178 kB.
+
+**Pinned build pending.** This module's image is a dev build. Three steps
+wait until the m7.3.12 image has merged and been re-pinned (Elder's order),
+and come in a later run:
+
+- the reproducible build and its entry in the pin table above and in
+  `PINNED_IMAGES`;
+- the `vibe-node/ledger-oracle:11.2.4` retag;
+- the frozen vectors.
+
 ## Python client
 
 `packages/vibe-tools/src/vibe/tools/oracle/ledger.py`
@@ -838,8 +958,9 @@ checked ID (above); its `image_id` is what the vector generators record. Overrid
 This image serves the decode endpoints of m7.0.8, the `decode_primitive`
 and ledger-state endpoints of m7.0.10, the N2C decode kinds and the
 encoders of m7.0.10b, and `encode_primitive` and the Coders decoders of
-m7.1.3. `apply_block` (m7.0.11) and the remaining extras of m7.0.10b
-(`gen-header`, …) extend this same program; the storage-model traces are
+m7.1.3, and Haskell's own `gen-header` executable (m7.0.10c). `apply_block`
+(m7.0.11) and the remaining extras of m7.0.10b extend this same program; the
+storage-model traces are
 the separate `storage-traces` image (above);
 a consumer module may add an endpoint here in its own PR. Snapshots are the
 v1 in-memory format; LSM snapshots go through `snapshot-converter` first.

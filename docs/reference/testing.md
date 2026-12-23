@@ -564,6 +564,61 @@ The trace form extends the one the #209 replayer reads: it only adds fields.
 and the coverage. The offline loader test is
 `tests/conformance/storage/test_ledger_db_v2_vectors.py`.
 
+### Praos header generator: gen-header (m7.0.10c)
+
+Praos header validation (module 3.9) is checked against headers that
+**Haskell's own generator** made and **Haskell's own validator** judged.
+The ledger-oracle image carries ouroboros-consensus 5.5.0.0's
+`executable gen-header` (`ouroboros-consensus.cabal:2216`), compiled
+unchanged against the oracle's frozen 11.2.4 build plan. It is run with
+`--entrypoint gen-header`, and it has two commands:
+
+| Command | Haskell code | Output |
+|---|---|---|
+| `generate --count N` | `generateSamples` (`Test/Ouroboros/Consensus/Protocol/Praos/Header.hs:127`): one `genContext`, `N` headers, each with a `Mutation` drawn by `genMutation` (weights 4 for `NoMutation`, 1 for each of the six mutations) | a JSON array of `[GeneratorContext, {header, mutation}]` |
+| `validate` | `Cardano.Tools.Headers.validate` (`Headers.hs:80-112`): `doValidateKESSignature` then `doValidateVRFSignature` (`Praos.hs:576-668`) | one line per sample: `Valid m`, or `Invalid m "message"` |
+
+`Valid m` means the header was accepted (`NoMutation`) or rejected with the
+`PraosValidationErr` constructor that `expectedError m` (`Header.hs:240-260`)
+requires:
+
+| Mutation | Expected `PraosValidationErr` |
+|---|---|
+| `NoMutation` | none: accepted |
+| `MutateKESKey` | `InvalidKesSignatureOCERT` |
+| `MutateColdKey` | `InvalidSignatureOCERT` |
+| `MutateKESPeriod` | `KESBeforeStartOCERT` |
+| `MutateKESPeriodBefore` | `KESAfterEndOCERT` |
+| `MutateCounterOver1` | `CounterOverIncrementedOCERT` |
+| `MutateCounterUnder` | `CounterTooSmallOCERT` |
+
+Haskell's names cross over here: `MutateKESPeriod` moves the certificate's
+start period past the current one, and `MutateKESPeriodBefore` moves the slot
+past the key's last period. gen-header has **no seed option and no mutation
+option**. QuickCheck's `generate` draws a fresh seed on every call, and
+`genMutation` picks the mutations.
+
+From Python, `vibe.tools.oracle.genheader.GenHeader` runs the pinned image by
+its checked ID (`generate`, `validate`, `version`). It parses Haskell's JSON
+and `show` output strictly: an unknown field or constructor, a wrong key size,
+or a verdict for another mutation raises `GenHeaderError`.
+`vibe.tools.oracle.genheader_vectors` builds module 3.9's vectors. It runs
+batches of 100 until every mutation has 1,000 samples that `validate` calls
+`Valid`, and keeps those with their context and expected error.
+
+- `--run` writes `tests/conformance/vectors/consensus/gen-header/`. It works
+  only with a pinned image.
+- `--check` re-runs `validate` on every frozen sample. The generator is not
+  seedable, so the bytes cannot be regenerated, but the verdicts can.
+- `--preview DIR` is for a dev build: it writes to a scratch directory
+  outside `tests/`.
+
+The Docker-free tests are `tests/conformance/consensus/test_genheader_client.py`.
+They cover the parsers on recorded dev-build output, the fail-closed paths and
+the refusal to write with an unpinned image. The Docker test is
+`test_genheader_oracle.py` (marked `oracle`). The vectors are not frozen yet:
+they wait for the pinned rebuild of the oracle image.
+
 ## Running Subsets
 
 ```bash

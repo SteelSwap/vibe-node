@@ -515,11 +515,6 @@ class SubprocessLedgerOracle:
             "result",
         )
 
-    def gen_header(self, **_: object) -> bytes:
-        """``gen-header`` endpoint: not built yet (m7.0.10b, oracle-extras)."""
-        answer = self.request({"op": "gen-header"})
-        raise LedgerOracleError(str(answer.get("error_text")))
-
     def decode_primitive(
         self, decoder: str, version: int, cbor: bytes, *, label: str | None = None
     ) -> PrimitiveAnswer:

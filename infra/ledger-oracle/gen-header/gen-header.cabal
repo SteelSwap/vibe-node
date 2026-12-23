@@ -1,0 +1,54 @@
+cabal-version: 3.0
+name: gen-header
+version: 0.1.0.0
+synopsis: ouroboros-consensus 5.5.0.0's gen-header, built against the cardano-node 11.2.4 plan
+description:
+  Compiles the sources of ouroboros-consensus 5.5.0.0's `executable gen-header`
+  (ouroboros-consensus.cabal:2216-2232; ouroboros-consensus-cardano/app/gen-header.hs
+  and GenHeader/Parsers.hs, copied unchanged from the released tarball by the
+  Dockerfile) against the ledger oracle's build plan. `generate` writes Praos
+  headers and their generator context as JSON, `validate` checks them with
+  Praos's own doValidateKESSignature and doValidateVRFSignature
+  (Cardano.Tools.Headers). A test oracle for vibe-node, not node code. See
+  ../README.md, "Header generator (gen-header)".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable gen-header
+  -- consensus-app/ is filled by the Dockerfile from the ouroboros-consensus
+  -- 5.5.0.0 tarball; it is not in the repository. app/ holds only the
+  -- stand-in for the Paths module cabal generates inside ouroboros-consensus.
+  hs-source-dirs: consensus-app, app
+  main-is: gen-header.hs
+  other-modules:
+    GenHeader.Parsers
+    Paths_ouroboros_consensus
+
+  default-language: Haskell2010
+  -- Haskell's common-exe stanza (ouroboros-consensus.cabal:87-92) and the
+  -- warnings of common-lib (:46-62) that do not need the package's flags.
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Wincomplete-uni-patterns
+    -Wincomplete-record-updates
+    -Wpartial-fields
+    -Widentities
+    -Wredundant-constraints
+    -Wmissing-export-lists
+    -Wno-unticked-promoted-constructors
+    -threaded
+    -rtsopts
+    "-with-rtsopts=-N -I0 -A16m"
+
+  -- Haskell's build-depends for gen-header (ouroboros-consensus.cabal:2220-2225).
+  -- Versions are pinned by ../cabal.project.freeze (gen-header.project
+  -- imports it), not here.
+  build-depends:
+    base,
+    cardano-crypto-class,
+    optparse-applicative,
+    ouroboros-consensus:unstable-cardano-tools,
+    with-utf8,
