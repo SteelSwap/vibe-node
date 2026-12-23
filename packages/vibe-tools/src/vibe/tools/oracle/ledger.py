@@ -102,10 +102,16 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8",
         config_digest="sha256:d3546dc3f767e5495a4a60a93a1a8d930140d75a3677ce76b80d594c9760981c",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae",
+        config_digest="sha256:3397fc3dfff2388c6901256e7f949d8bfed7afc508f34eeebf99ffd9c897a44e",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
-plus the leader endpoints ``leader_value`` and ``check_is_leader``). Each later
+plus the leader endpoints ``leader_value`` and ``check_is_leader``), then m7.3.12
+(m7.3.6 plus the ``summary`` op: ``hardForkSummary`` of a loaded state). Each later
 build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
@@ -708,6 +714,19 @@ class SubprocessLedgerOracle:
             praos_state_cbor=b("praos_state_cbor"),
             gov_state_sha256=b("gov_state_sha256"),
         )
+
+    def summary(self, state_id: str) -> bytes:
+        """``encode (mkInterpreter (hardForkSummary (configLedger cfg) st))`` of an unticked state.
+
+        The hard fork ``Summary`` of a loaded snapshot, in the ``Serialise``
+        encoding of ``Interpreter`` (HardFork/History/Qry.hs:556-564), which is
+        the bytes a LocalStateQuery ``GetInterpreter`` answer carries
+        (HardFork/Combinator/Ledger/Query.hs:579-581). ``hardForkSummary`` of
+        the hard fork block is ``reconstructSummaryLedger`` of the ledger
+        config and the telescope (HardFork/Combinator/Ledger.hs:325-331).
+        """
+        answer = self._checked({"op": "summary", "state": int(state_id)}, "interpreter_cbor")
+        return bytes.fromhex(str(answer["interpreter_cbor"]))
 
     def drop_state(self, state_id: str) -> None:
         """Free a state held by the oracle."""

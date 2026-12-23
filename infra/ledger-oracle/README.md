@@ -67,6 +67,7 @@ build,runtime`) gave the same image ID.
 | arm64 (m7.0.10b) | `sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573` | `sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1` |
 | arm64 (m7.1.3: `encode_primitive`, Coders decoders) | `sha256:2d9f6beccffbb6f984c679bdccac08dd644b86beeb2f6c3b814b894aa2bcd04f` | `sha256:3c1ae9383757969d800a953abea53bb7c03b3e3e0a89002c0338e10cd7b7dad0` |
 | arm64 (m7.3.6: m7.1.3 + `leader_value`, `check_is_leader`) | `sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8` | `sha256:d3546dc3f767e5495a4a60a93a1a8d930140d75a3677ce76b80d594c9760981c` |
+| arm64 (m7.3.12: m7.3.6 + `summary`) | `sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae` | `sha256:3397fc3dfff2388c6901256e7f949d8bfed7afc508f34eeebf99ffd9c897a44e` |
 
 The m7.1.3 build answers every frozen vector of the earlier one identically
 (`primitive_table --check`: 904 rows, `encode_vectors --check`: 86,
@@ -96,6 +97,18 @@ The m7.3.6 cabal change rebuilds the `deps` stage again; the storage-traces
 and hfc-history exporters built from it keep their pinned IDs
 (`sha256:9ed286a8…`, `sha256:e1e90193…`).
 
+The m7.3.12 build is the m7.3.6 source plus the `summary` op (below). It
+changes only `src/LedgerOracle/Ledger.hs`, not the cabal files, so the `deps`
+stage and every exporter built from it are unchanged. It answers every frozen
+vector of the earlier builds identically (`primitive_table --check`: 904
+rows, `encode_vectors --check`: 86, `coders_table --check`: 585,
+`n2c_vectors --check`: 12 steps, `apply_tx_vectors --check`: 500 vectors,
+`leader_vectors --check`: 12,000 + 600 rows, `praos_state_vectors --check`:
+44) and writes the HFC summary vectors (`hfc_summary_vectors --check`
+compares them); two builds, the second with `--no-cache-filter
+build,runtime`, gave the same ID. All four stay pinned: the earlier vectors
+record the earlier IDs.
+
 Built with Docker 28.3.2 (BuildKit 0.23.2). `vibe.tools.oracle.ledger.PINNED_IMAGES`
 holds the same values. The Python client refuses any other image
 (`require_pinned`) and then runs the image by the ID it checked, never by the
@@ -105,14 +118,15 @@ cannot answer for 11.2.4. Set `VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1` only
 while developing a new endpoint: such a build answers questions, but every
 generator refuses to write its output (`require_freezable`, before
 `apply_tx_vectors --run`/`--record-image`, `primitive_table`,
-`encode_vectors`, `coders_table`, `leader_vectors` and `n2c_vectors --run` write anything). The generators
+`encode_vectors`, `coders_table`, `leader_vectors`, `praos_state_vectors`, `hfc_summary_vectors` and `n2c_vectors --run` write anything). The generators
 record `oracle.image_id` in every `*.meta.json`, and an offline test checks
 each recorded ID is a pin. Changing anything under
 `infra/ledger-oracle/` changes the image ID: rebuild, add the new ID here and
 in `PINNED_IMAGES`, and re-check the frozen vectors with it
 (`apply_tx_vectors --check --record-image`, `primitive_table --check`,
 `encode_vectors --check`, `coders_table --check`, `leader_vectors --check`,
-`n2c_vectors --check`). There is no amd64 pin yet:
+`n2c_vectors --check`, `praos_state_vectors --check`,
+`hfc_summary_vectors --check`). There is no amd64 pin yet:
 the oracle runs on the developer machine, never on the devnet host.
 Distribute like the toolbox: rebuild, or `docker save` / `docker load` and
 compare the ID.
@@ -164,6 +178,7 @@ closed rather than counting it as a rejection.
 | `tick` | that state ticked to a slot, as the mempool ticks: a new state id |
 | `apply_tx` | the mempool's verdict on a transaction; when accepted, a new state id |
 | `digests` | hashes and encodings of a state's ledger |
+| `summary` | `hardForkSummary` of a loaded state, as `GetInterpreter` encodes it (below) |
 | `drop_state` | free a state |
 | `encode` | Haskell's `serialize' version` of a value given as JSON or CBOR (below) |
 | `encode_primitive` | `serialize' version` of one cardano-ledger-binary encoder or Coders encoder applied to a JSON value (below) |
@@ -345,6 +360,7 @@ returns a new id and leaves the old one valid.
 | `{"op": "tick", "state": id, "slot": s?}` | `applyChainTick OmitLedgerEvents` to `s`, default the tip slot + 1: the mempool's `tickLedgerState` (`Mempool/Impl/Common.hs:338-358`) | `{state, slot}` |
 | `{"op": "apply_tx", "state": id, "cbor": hex, "intervene": true?}` | decode as the node does (`decodeFullAnnotator` at the era's `eraProtVerLow`, `mkShelleyTx`), then `pureTryAddTx`'s steps: `txMeasure` phase 1 on the ticked state, `applyMempoolDiffs` of the tx's keys, phase 2, `applyTx` (`Mempool/Update.hs:209-347`, `Mempool/Impl/Common.hs:383-405`). `intervene` is `Intervene` (a local client) or `DoNotIntervene` (a peer) | accepted: `{accepted: true, txid, state}`; rejected: `{accepted: false, stage, err_text, era_err_text, err_cbor, n2c_version}` |
 | `{"op": "digests", "state": id, "nes": false?}` | see below | the digests |
+| `{"op": "summary", "state": id}` | `hardForkSummary (configLedger cfg)` of the unticked state: the HFC instance's `reconstructSummaryLedger` of the config and the telescope (`HardFork/Combinator/Ledger.hs:325-331`), wrapped by `mkInterpreter` and written with `Serialise (Interpreter xs)` (`HardFork/History/Qry.hs:556-564`, `History/Summary.hs:573-632`), the bytes of a LocalStateQuery `GetInterpreter` answer (`HardFork/Combinator/Ledger/Query.hs:579-581`). A ticked state is an error object | `{interpreter_cbor, era, tip_slot, tip_hash}` |
 
 `stage` says where a rejection came from: `decode` (the bytes are not a
 transaction of the era; `err_text` is the `DecoderError`), `txMeasurePhase1`
@@ -380,6 +396,32 @@ each encoded with the ledger's `EncCBOR` at the era's `eraProtVerLow`:
 The Python client (`load_snapshot`, `tick`, `apply_tx_detailed`, `apply_tx`,
 `digests_detailed`, `digests`, `drop_state`) bind-mounts the snapshot and
 config directories read-only into the container (`mounts=`).
+
+## HFC summary vectors (m7.3.12)
+
+`python -m vibe.tools.oracle.hfc_summary_vectors` loads the two db-analyser
+11.2.4 snapshots of the Conway devnet (`tests/conformance/vectors/ledger/devnet-conway*/snapshot`)
+and asks `summary` with each one's own configuration, and with the first
+one's configuration plus `TestDijkstraHardForkAtEpoch` 2, 3, 5 and 1000 (a
+known transition out of Conway, `Cardano/Node/Protocol/Cardano.hs:256-260`;
+db-analyser builds the triggers the same way, `Cardano/Tools/Config.hs:248-287`).
+It freezes the answers in
+`tests/conformance/vectors/consensus/hfc-summary/summary.oracle.jsonl`
+(`--check` compares); `tests/conformance/consensus/test_hfc_summary_vectors.py`
+requires vibe's `encode_interpreter(mk_interpreter(hard_fork_summary(cfg, st)))`
+of the same `state` file and configuration to be the same bytes, offline.
+
+`--preview-state PATH` adds a row for a preview LedgerDB V2 `state` file that
+is not in the repository. The one on the local machine was written before
+cardano-node 10.7: its `meta` has no `tablesCodecVersion`, its tables are
+`tables/tvar`, and its pool state is the pre-ledger-core-1.23 layout. The
+generator offers its `state` byte for byte with an empty `tables` file and a
+recomputed `meta`; 11.2.4 still rejects the `state`
+(`DeserialiseFailure 1026645 "Number of bytes mismatch. Expected 32 number of
+bytes, but got 28"`), and the row freezes that verdict. The offline test, with
+`VIBE_PREVIEW_V2_STATE` set, checks that vibe rejects the same file at the
+same byte for the same reason. A preview summary comparison needs a snapshot
+written by an 11.2.4 node.
 
 ## Ledger-rule vectors (EVID-6)
 

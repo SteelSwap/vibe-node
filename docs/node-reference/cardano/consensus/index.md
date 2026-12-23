@@ -197,6 +197,21 @@ ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4):
 ledger state, and a current Byron (PBFT) or Shelley..Alonzo (TPraos) protocol
 state, are kept as one undecoded term (DEFER-LOW).
 
+`hard_fork_summary` is checked against Haskell on real ledger snapshots:
+the ledger oracle's `summary` op (`infra/ledger-oracle`, README "HFC summary
+vectors") answers `encode (mkInterpreter (hardForkSummary (configLedger cfg)
+st))`, the bytes of a `GetInterpreter` answer, for the two db-analyser 11.2.4
+snapshots of the Conway devnet, with their own configuration and with a
+`TestDijkstraHardForkAtEpoch` of 2, 3, 5 or 1000 (a known transition, so the
+summary gains a Dijkstra era). `tests/conformance/consensus/test_hfc_summary_vectors.py`
+decodes the same `state` file with `serialise_disk`, builds the config from
+the same file, and requires `encode_interpreter` of vibe's summary to be the
+same bytes. The preview snapshot on the local machine was written before
+cardano-node 10.7; 11.2.4 cannot read it, and vibe rejects it at the same
+byte for the same reason (the pool state's layout changed in ledger-core
+1.23), so a preview summary comparison waits for a snapshot an 11.2.4 node
+wrote.
+
 ::: vibe.cardano.consensus.hardfork.combinator.state
     options:
       show_source: false
