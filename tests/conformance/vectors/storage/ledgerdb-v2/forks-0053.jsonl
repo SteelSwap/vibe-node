@@ -1,0 +1,10 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":1547297216001,"secParam":3}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"DropAndRestore","fs":{},"handles":{"ledgerdb":1,"traced":1},"n":0,"polarity":"+","post":true,"precondition":true,"salt":2571037300306}
+{"cmd":"OpenAndCloseForker","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"TruncateSnapshots","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"WipeLedgerDB","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"GetState","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":{"imm":"origin","vol":"origin"}}
+{"cmd":"OpenAndCloseForker","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}

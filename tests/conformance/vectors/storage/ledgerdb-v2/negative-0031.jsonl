@@ -1,0 +1,10 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":3480830,"secParam":1}
+{"cmd":"GetState","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":{"imm":"origin","vol":"origin"}}
+{"blocks":[],"cmd":"ValidateAndCommit","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"TruncateSnapshots","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"blocks":[{"hash":[0],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[0],"slot":1}},"valid":true},{"hash":[0,0],"slot":2,"tx":{"consumed":{"hash":[0],"slot":1},"produced":{"hash":[0,0],"slot":2}},"valid":true}],"cmd":"ValidateAndCommit","handles":{"ledgerdb":3,"traced":3},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}
+{"cmd":"ForceTakeSnapshot","fs":{"1/meta":69,"1/state":35,"1/tables":10},"handles":{"ledgerdb":3,"traced":3},"polarity":"+","post":true,"precondition":true}
+{"cmd":"DropAndRestore","fs":{"1/meta":69,"1/state":35,"1/tables":10},"handles":{"ledgerdb":2,"traced":2},"n":0,"polarity":"+","post":true,"precondition":true,"salt":4950908}
+{"cmd":"GetState","handles":{"ledgerdb":2,"traced":2},"polarity":"+","post":true,"precondition":true,"resp":{"imm":{"hash":[0],"slot":1},"vol":{"hash":[0,0],"slot":2}}}
+{"cmd":"OpenAndCloseForker","handles":{"ledgerdb":2,"traced":2},"polarity":"+","post":true,"precondition":true}

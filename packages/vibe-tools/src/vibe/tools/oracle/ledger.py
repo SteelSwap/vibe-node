@@ -94,15 +94,19 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
     ),
     ImagePin(
         arch="arm64",
-        manifest_digest="sha256:97c0e7cdbf4dd64a3fef1c6762063b41515a4f3280a5e2aaa456c2f6e7cdaed4",
-        config_digest="sha256:16e967d47e2b1e6d49cbf70bb387e0fcb22817bf0c383ffb6b46255845b121a5",
+        manifest_digest="sha256:2d9f6beccffbb6f984c679bdccac08dd644b86beeb2f6c3b814b894aa2bcd04f",
+        config_digest="sha256:3c1ae9383757969d800a953abea53bb7c03b3e3e0a89002c0338e10cd7b7dad0",
+    ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8",
+        config_digest="sha256:d3546dc3f767e5495a4a60a93a1a8d930140d75a3677ce76b80d594c9760981c",
     ),
 )
-"""Reproducible builds of ``infra/ledger-oracle``, as for the toolbox.
-
-The first pin is the m7.0.10b build; the second adds the leader endpoints of
-m7.3.6 (``leader_value``, ``check_is_leader``) and answers everything the
-first does with the same code.
+"""Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
+m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
+plus the leader endpoints ``leader_value`` and ``check_is_leader``). Each later
+build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
 ``config_digest`` under the classic store. The README's "Pinned image" table
@@ -479,6 +483,21 @@ class SubprocessLedgerOracle:
             payload["value"] = value
         a = self._checked(payload, "cbor")
         return EncodeAnswer(cbor=bytes.fromhex(str(a["cbor"])), json=a.get("json"))
+
+    def encode_primitive(self, encoder: str, version: int, value: object) -> bytes:
+        """Haskell's ``serialize' version`` of one cardano-ledger-binary encoder.
+
+        ``encoder`` is one of ``primitive_encoders`` in :meth:`version`
+        (``LedgerOracle.Coders.encoders``; module m7.1.3): a primitive
+        (``encodeWord8``, ``encodeFloat16``, ``encodeSet``...) or a Coders
+        encoder of the ledger-binary test types; ``value`` is its JSON form.
+        A value the encoder cannot take raises :class:`LedgerOracleError`.
+        """
+        a = self._checked(
+            {"op": "encode_primitive", "encoder": encoder, "version": version, "value": value},
+            "cbor",
+        )
+        return bytes.fromhex(str(a["cbor"]))
 
     def update_cost_models(
         self,

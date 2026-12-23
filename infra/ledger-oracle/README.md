@@ -64,8 +64,37 @@ build,runtime`) gave the same image ID.
 
 | Arch | Image ID (containerd image store: manifest digest) | Image ID (classic store: config digest) |
 |------|-----------------------------------------------------|------------------------------------------|
-| arm64 | `sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573` | `sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1` |
-| arm64 (m7.3.6: + `leader_value`, `check_is_leader`) | `sha256:97c0e7cdbf4dd64a3fef1c6762063b41515a4f3280a5e2aaa456c2f6e7cdaed4` | `sha256:16e967d47e2b1e6d49cbf70bb387e0fcb22817bf0c383ffb6b46255845b121a5` |
+| arm64 (m7.0.10b) | `sha256:cc1471885dd7d1aca648e84d304e09314a3afae9350ec95c84a3c3a3c4fec573` | `sha256:ef03a1933eec903c5e68c1df7afff09533431ec6745566c616d603ca217b9ed1` |
+| arm64 (m7.1.3: `encode_primitive`, Coders decoders) | `sha256:2d9f6beccffbb6f984c679bdccac08dd644b86beeb2f6c3b814b894aa2bcd04f` | `sha256:3c1ae9383757969d800a953abea53bb7c03b3e3e0a89002c0338e10cd7b7dad0` |
+| arm64 (m7.3.6: m7.1.3 + `leader_value`, `check_is_leader`) | `sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8` | `sha256:d3546dc3f767e5495a4a60a93a1a8d930140d75a3677ce76b80d594c9760981c` |
+
+The m7.1.3 build answers every frozen vector of the earlier one identically
+(`primitive_table --check`: 904 rows, `encode_vectors --check`: 86,
+`n2c_vectors --check`: 12 steps, `apply_tx_vectors --check`: 500 vectors) and
+writes the 585 rows of `coders_table --check`; two builds, the second with
+`--no-cache-filter build,runtime`, gave the same ID. Both stay pinned: the
+vectors frozen before m7.1.3 record the earlier ID. (A draft m7.1.3 build,
+before `half`/`float` used `double2Float`, was never recorded by a merged
+vector and is not pinned.) The m7.1.3 cabal change rebuilds the `deps` stage
+the storage-traces exporter builds from; the exporter's ID is unchanged
+(`sha256:452a1fbc…`, two builds) and `storage_traces --check` is identical.
+
+The m7.3.6 build is the m7.1.3 source plus `LedgerOracle.Leader` (the
+`leader_value` and `check_is_leader` endpoints, below) and the
+`non-integral` dependency they need. It answers every frozen vector of the
+two earlier builds identically (`primitive_table --check`: 904 rows,
+`encode_vectors --check`: 86, `coders_table --check`: 585,
+`n2c_vectors --check`: 12 steps, `apply_tx_vectors --check`: 500 vectors,
+`praos_state_vectors --check`: 44) and writes the 12,000 + 600 rows of
+`leader_vectors` (`--check` compares them); two builds, the second with `--no-cache-filter
+build,runtime`, gave the same ID. All three stay pinned: the earlier vectors
+record the earlier IDs. (A draft m7.3.6 build made before m7.1.3 merged,
+`sha256:97c0e7cd…`, answered the same leader tables byte for byte; the
+tables now record the m7.3.6 ID, so no vector records the draft and it is
+not pinned.)
+The m7.3.6 cabal change rebuilds the `deps` stage again; the storage-traces
+and hfc-history exporters built from it keep their pinned IDs
+(`sha256:9ed286a8…`, `sha256:e1e90193…`).
 
 Built with Docker 28.3.2 (BuildKit 0.23.2). `vibe.tools.oracle.ledger.PINNED_IMAGES`
 holds the same values. The Python client refuses any other image
@@ -76,13 +105,14 @@ cannot answer for 11.2.4. Set `VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1` only
 while developing a new endpoint: such a build answers questions, but every
 generator refuses to write its output (`require_freezable`, before
 `apply_tx_vectors --run`/`--record-image`, `primitive_table`,
-`encode_vectors` and `n2c_vectors --run` write anything). The generators
+`encode_vectors`, `coders_table`, `leader_vectors` and `n2c_vectors --run` write anything). The generators
 record `oracle.image_id` in every `*.meta.json`, and an offline test checks
 each recorded ID is a pin. Changing anything under
 `infra/ledger-oracle/` changes the image ID: rebuild, add the new ID here and
 in `PINNED_IMAGES`, and re-check the frozen vectors with it
 (`apply_tx_vectors --check --record-image`, `primitive_table --check`,
-`encode_vectors --check`, `n2c_vectors --check`). There is no amd64 pin yet:
+`encode_vectors --check`, `coders_table --check`, `leader_vectors --check`,
+`n2c_vectors --check`). There is no amd64 pin yet:
 the oracle runs on the developer machine, never on the devnet host.
 Distribute like the toolbox: rebuild, or `docker save` / `docker load` and
 compare the ID.
@@ -136,10 +166,11 @@ closed rather than counting it as a rejection.
 | `digests` | hashes and encodings of a state's ledger |
 | `drop_state` | free a state |
 | `encode` | Haskell's `serialize' version` of a value given as JSON or CBOR (below) |
+| `encode_primitive` | `serialize' version` of one cardano-ledger-binary encoder or Coders encoder applied to a JSON value (below) |
 | `update_cost_models` | `updateCostModels` of two cost-model maps (below) |
 | `leader_value` | `checkLeaderNatValue` of a bounded natural, a stake and an active slot coefficient, with its intermediate `FixedPoint` values (below) |
 | `check_is_leader` | `checkIsLeader` of `Praos StandardCrypto` on a VRF key, cold key, slot, epoch nonce and pool distribution (below) |
-| `version` | linked package versions, compiler, supported kinds, eras, primitive decoders, encode types and ops |
+| `version` | linked package versions, compiler, supported kinds, eras, primitive decoders, encode types, primitive encoders and ops |
 | `ping` | `{"ok": true}` |
 | `gen-header` | not built yet: `ok: false` (planned for m7.0.10b, oracle-extras) |
 
@@ -240,10 +271,66 @@ forms of the values are in `src/LedgerOracle/Primitive.hs`. The answer is
 `{"ok": true, "value": …}` or `{"ok": false, "error": {"kind":
 "DeserialiseFailure" | "Leftover", "text": …}}`.
 
+The `coders_*` decoders (module m7.1.3, `src/LedgerOracle/Coders.hs`) are
+Coders decoders (`Decoding/Coders.hs`) of the ledger-binary test suite's types
+(`test/Test/Cardano/Ledger/Binary/Vintage/Coders.hs`: `Two`, `Test`, `Three`,
+`Bigger`, `M` sparse and with virtual constructors) and four more for the
+remaining coders (`fieldGuarded`/`ofield`/`invalidField`, `Summands` and `D`
+as fields, `FromGroup`, `TagD`, `ApplyErr`, `Map`); the next section has their
+encoders.
+
 `python -m vibe.tools.oracle.primitive_table` sends the whole corpus and
 writes `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`
 (`--check` compares instead); `test_decoder_oracle.py` checks the corpus and
 vibe's decoder against that frozen table offline.
+
+## Primitive encoders (`encode_primitive`)
+
+```json
+{"id": 1, "op": "encode_primitive", "encoder": "set", "version": 9, "value": [3, 1, 2]}
+{"id": 1, "ok": true, "encoder": "set", "cbor": "d9010283010203"}
+```
+
+`serialize' (mkVersion64 version)` (cardano-ledger-binary 1.10.1.0,
+`Encoding.hs:56-57`) of one encoder applied to a JSON value, so the bytes are
+cborg 0.2.10.0's. The encoders (`LedgerOracle.Coders.encoders`, listed in
+`version` as `primitive_encoders`): `encodeInteger`, `Natural`, `encodeWord*`,
+`encodeInt*`, `encodeBytes` (hex), `encodeString`, `encodeBool`,
+`encodeNull`, `encodeUndef`, `encodeSimple`, `encodeTag` (`[tag, integer]`),
+`encodeFloat16`, `encodeFloat`, `encodeDouble` (a number, or `"nan"`,
+`"inf"`, `"-inf"`, `"-0"`: a JSON number loses the sign of zero),
+`encodeListLen`, `encodeMapLen`, `encodePreEncoded`, `term` (hex, read with
+`decodeTerm` at `version` and written with `encodeTerm`), the containers
+`encodeList`, `encodeStrictSeq`, `encodeSet`, `encodeMap` (`[[k, v], ...]`),
+`encodeFoldableEncoder`, `encodeFoldableAsDefLenList`,
+`encodeFoldableAsIndefLenList`, `encodeFoldableMapEncoder`, `encodeMaybe`,
+`encodeStrictMaybe`, `encodeNullMaybe`, `encodeNullStrictMaybe`,
+`encodeTuple`, `Rational` (`encodeRatio`), `encodeRatioNoTag`,
+`encodeRatioWithTag`, `encodeVersion`, `encodeIPv4`, `encodeIPv6` (dotted or
+colon strings), `encodeNestedCbor`, and the Coders encoders (`Encoding/Coders.hs`:
+`Rec`, `Sum`, `Keyed`, `Key`, `Omit`, `OmitC`, `Tag`, `ToGroup`, `E`,
+`encodeKeyedStrictMaybe`) of the `coders_*` types. A value the encoder's parser
+refuses (out of range for a bounded type, a zero denominator) is an error
+object.
+
+`half` and `float` take a JSON double, but `encodeFloat16` and `encodeFloat`
+take a Haskell `Float`, so the oracle converts with `GHC.Float.double2Float`
+(IEEE round-to-nearest-even; never `realToFrac`, which keeps NaN and `-0`
+only when GHC's `realToFrac/Double->Float` rewrite rule fires). The `half`
+reference is therefore double -> `Float` -> cborg's `floatToWord16`
+(`Half.toHalf`), and a client must round the same way: double -> float32 ->
+half, not double -> half, or a double just off a half-way point comes out one
+half ulp away. vibe's `Encoder.encode_float16` does this, and the corpus's
+`half-dr-*` cases are doubles where the two routes differ. Add new `half`
+values with this in mind.
+
+`python -m vibe.tools.oracle.coders_table` sends the m7.1.3 corpus
+(`packages/vibe-cardano/tests/binary/coders_corpus.py`: encoder cases, Coders
+decoder cases, and non-canonical Conway transactions for the `decode`
+endpoint's `hash_from_original_bytes`) and writes
+`packages/vibe-cardano/tests/binary/golden/coders.oracle.jsonl` (`--check`
+compares); `test_encoder_oracle.py`, `test_coders_oracle.py` and
+`test_memo_bytes.py` check vibe against it offline.
 
 ## Ledger-state endpoints
 
@@ -378,7 +465,11 @@ Design:
   and `cabal.project.freeze`, so every package the oracle links resolves to
   the same version and flags. The exporter adds only test libraries the
   11.2.4 plan already pins (QuickCheck 2.18.0.0, tasty 1.5.4,
-  quickcheck-state-machine 0.10.4, `unstable-consensus-testlib`).
+  quickcheck-state-machine 0.10.4, fs-sim 0.5.0.1, `unstable-consensus-testlib`),
+  with one exception for pass 2: quickcheck-dynamic, which the node does not
+  link and the freeze therefore does not pin. `storage-traces.project` pins it
+  to 4.0.1, the newest release in the `^>=4` range that storage-test asks for
+  at the oracle's index-state.
 - **A separate image.** Three Dockerfile stages (`storage-traces-deps`,
   `storage-traces-build`, `storage-traces`) start from the oracle's `deps`
   stage. They come before `runtime`, so the default target and the pinned
@@ -415,10 +506,14 @@ python -m vibe.tools.oracle.storage_traces --check    # regenerate and compare b
 The same `rewrite-timestamp` / `unpack` error as above ends the build after
 the image is named, so compare the image ID, not the exit status. Two builds
 with `--no-cache-filter storage-traces-build,storage-traces` gave the same ID.
+The pin below is the pass-2 build (it replaces pass 1's `sha256:452a1fbc…`;
+the pass-1 vectors regenerate byte for byte, only their metas' image ID
+changes). After this change the default target still builds the pinned
+ledger-oracle image `sha256:cc147188…`.
 
 | Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
 |------|-----------------------------------------------|------------------------------------------|
-| arm64 | `sha256:452a1fbc6f121832e19889b4fdeccbb45d37731aa3185edd078de0c6ebb49e3b` | `sha256:8a46510d2fc62e89933d6482f8717dc4319a187771594e2a9987b3f0ab6e8d2d` |
+| arm64 | `sha256:9ed286a89de766959256e87ea715dc04de34f11f36d3036eca5b6c8691690d43` | `sha256:c1aadbfd1e7d9280399ef89487bea0b5745910ce26f3c257641a7211c3cb4d50` |
 
 `vibe.tools.oracle.storage_traces.PINNED_IMAGES` holds the same values. The
 generator runs the image by its checked ID, with `--network none`, and
@@ -481,23 +576,245 @@ The offline test `tests/conformance/storage/test_chaindb_paths_vectors.py`
 It does **not** run vibe's code. The replay of every case against
 `vibe.cardano.storage.chain_db.paths` belongs to module 6.2 (PR #214).
 
+### Pass 2: the LedgerDB V2 state machine
+
+The exporter also compiles storage-test's
+`Test.Ouroboros.Storage.LedgerDB.StateMachine` and its
+`StateMachine/TestBlock.hs` from the same tarball. This is the
+quickcheck-dynamic `StateModel` test of the LedgerDB. The build checks both
+SHA-256s (`LDB_SM_TEST_SHA256`, `LDB_TB_TEST_SHA256`) and the hashes of the
+library modules the traces exercise: `LedgerDB/V2.hs`, `V2/Forker.hs`,
+`V2/InMemory.hs`, `V2/LedgerSeq.hs`, `LedgerDB/Forker.hs`, `LedgerDB/API.hs`
+and the testlib's `Test/Util/TestBlock.hs`. They are byte-identical to
+`vendor/ouroboros-consensus` at `88ae3dbc`. The only edits drop the two export
+lists, and the build fails if anything else would change. The build then
+runs Haskell's own `InMemV2` property (100,000 tests, fixed replay seed).
+
+**Backend: in memory only.** The traces use `inMemV2TestArguments`
+(`V2.InMemory.InMemArgs`) on fs-sim's simulated file system (`simulatedFS`),
+as Haskell's `InMemV2` property does. The test module imports the LSM
+backend, so lsm-tree, blockio and liburing are linked (the image installs
+`liburing2`), but the LSM property is never run and no trace uses it.
+
+**How a trace is made.** Nothing in this repository re-implements the
+model or the LedgerDB. `storage-traces ledgerdb-v2 KIND SEED0 COUNT SIZES`
+runs `app/LedgerDBV2.hs`, which does three things for case `i`
+(seed `SEED0 + i`, size `i mod SIZES`):
+
+1. It takes the command list from quickcheck-dynamic's own generator
+   (`generateActionsWithOptions defaultOptions`, which is
+   `arbitrary :: Gen (Actions Model)`).
+2. It runs Haskell's property `prop_sequential` on that list with
+   `quickCheckWithResult` and records whether it held.
+3. It runs the list again through quickcheck-dynamic's `runSteps` loop with
+   Haskell's `perform`, `nextState` and postconditions, in the environment
+   `prop_sequential` builds. It prints one JSON line per command with
+   Haskell's response.
+
+Each case prints a header line (`case`, `seed`, `size`, `steps`,
+`property_holds`, `postconditions_held`, `handles_balanced`,
+`rejected_by_precondition`), then its command lines.
+`vibe.tools.oracle.ledgerdb_v2_traces` writes one JSONL file per trace and one
+`.meta.json` per batch holding the headers. The V2 replayer of PR #209 replays
+each file as one run from `Init`. The simulated file system is in memory, so
+the runs are deterministic: two runs give identical bytes (`--check`).
+
+The batches:
+
+| Batch | Directory | Cases | Seeds | Commands |
+|---|---|---|---|---|
+| `state_machine` | `ledgerdb-v2/` | 200 | 545300000 + i | Haskell's generator and property, unchanged |
+| `negative` | `ledgerdb-v2/` | 100 | 545310000 + i | the same generator. The `ValidateAndCommit` commands that `arbitraryAction` makes with a rollback past the limit (StateMachine.hs:326-330) fail Haskell's `precondition`. quickcheck-dynamic's default `validFailingAction` is `False`, so Haskell's own runs drop them, and `ValidateExceededRollBack` never happens there. In this batch they run as quickcheck-dynamic negative actions (`XModel`: every other method is Haskell's), checked by Haskell's `postconditionOnFailure` |
+| `forks` | `ledgerdb-v2/` | 100 | 545320000 + i | `negative` plus forks. Haskell's `genBlocks` only makes fork number 0 (TestBlock.hs:313-333), so its runs never switch to *different* blocks: a rollback re-pushes the same blocks. Here, in half of the `ValidateAndCommit` commands, the first new block takes fork number 1–3, by `modifyFork`'s rule and producing its own point's token as `genBlock` does |
+| `invalid` | `ledgerdb-v2-invalid/` | 100 | 545330000 + i | `forks` plus, in half of the `ValidateAndCommit` commands, one more block marked `Invalid` (fork number 7). The command is negative. `perform` calls `error` on `ValidateLedgerError` (StateMachine.hs:647); the exporter catches it and records the message as the response. Haskell's `nextState` keeps the model (`modelUpdateLedger`), and the trace records that |
+
+The `invalid` traces sit in their own directory because they use two
+fields the #209 replayer does not read yet (`"valid": false` and
+`"resp": "invalid"`).
+
+The trace form extends the one PR #209's replayer reads (`Init`,
+`ValidateAndCommit`, `GetState`, `DropAndRestore`, `OpenAndCloseForker`, and
+the snapshot commands `WipeLedgerDB`, `TruncateSnapshots` and
+`ForceTakeSnapshot` as they are). It only adds fields:
+
+- `salt` on `Init` and `DropAndRestore`: the LSM salt, unused in memory;
+- per block, `valid` and `tx` (`consumed`, `produced`), the single
+  transaction of the storage-test `TestBlock`;
+- `resp: "invalid"` and `error` (perform's message, naming the last valid
+  point);
+- `haskell_model_unchanged` on refused `Invalid` commands;
+- on every line, `polarity` (`+`, or `-` for a negative action), `post`
+  (the postcondition), `precondition` (quickcheck-dynamic's
+  `computePrecondition`) and `handles` (`getNumLedgerTablesHandles` and the
+  handle count from the trace events, after the command);
+- `fs`: every file of the simulated file system with its size, after the
+  commands that touch it.
+
+Points are `"origin"` or `{"slot", "hash"}`, the `TestHash` path newest
+first.
+
+**Coverage.** Each batch meta's `coverage` counts the commands by the
+LedgerDB branch they take:
+
+- `ValidateAndCommit`: `ok`, `exceeded` (beyond k, past the immutable tip,
+  beyond the whole chain), `invalid` (the only block or after valid ones,
+  with a rollback), no blocks;
+- the rollback: 0, inside the volatile part, to the immutable tip, exactly
+  k;
+- the immutable tip advancing;
+- a switch to the same or to other blocks, and blocks pushed again after a
+  rollback;
+- `DropAndRestore`: 0, inside the volatile part, to the immutable tip, with
+  an intact, a truncated or no snapshot on disk;
+- snapshots: written, not written at origin, already there;
+- truncate and wipe, with and without snapshots;
+- every k from 1 to 6.
+
+A small tracker follows the chain each trace implies only to classify the
+commands. Every `GetState` checks it against Haskell's answer
+(`tracker_mismatch` is 0 everywhere).
+
+In Haskell's own runs (`state_machine`), every branch has cases except
+`exceeded` and the switch to other blocks. Those are what the
+supplementary batches add. The invalid-block branch exists only in
+`invalid`.
+
+Some LedgerDB branches cannot be reached by any sequence of Haskell's
+commands in this harness, so no batch has them (an independent audit
+found 0 cases for each):
+
+- `initialize`'s `InitFailureTooRecent` (API.hs:579-612). The harness's
+  replay goal is the newest block ever put in `dbBlocks`
+  (StateMachine.hs:537). Every snapshot is taken at the immutable tip,
+  which is one of those blocks, so no snapshot is ahead of the goal.
+- Falling back from a damaged newest snapshot to an intact older one.
+  `TruncateSnapshots` empties the `state` file of every snapshot
+  (V2.hs:257-261), and the immutable tip only moves forward, so any intact
+  snapshot is always newer than the damaged ones. The missing-metadata,
+  wrong-backend and legacy-snapshot cases need files no command writes.
+- Trimming old snapshots. `ForceTakeSnapshot` is `takeSnapshotNOW`
+  (V2.hs:209-218), which takes a snapshot and never trims; only
+  `implTryTakeSnapshot` trims (V2.hs:431).
+
+These need a different harness (a real ImmutableDB, damaged files), not
+more seeds.
+
+The offline test `tests/conformance/storage/test_ledger_db_v2_vectors.py`
+(default CI, no Docker) checks the following:
+
+- the files match the batch metas;
+- every line has the documented form;
+- Haskell's property and postconditions held on every case, with balanced
+  handles after every command;
+- each block extends its parent;
+- an invalid command's error names the block before the `Invalid` one;
+- each response follows from the lines before it: `exceeded` exactly when
+  the rollback is longer than the volatile part, `GetState` the tips of
+  the implied chain, the snapshot files after the snapshot commands. A
+  replayer needs nothing beyond the trace;
+- the coverage minimums;
+- the vendored module hashes and the Dockerfile and README pins.
+
+It does **not** run vibe's code. The replay belongs to PR #209 (module 6.3,
+`tests/conformance/storage/test_ledger_db_v2_haskell_traces.py`).
+
+## HFC history vectors (m7.3.4)
+
+The port of `Ouroboros.Consensus.HardFork.History`
+(`vibe.cardano.consensus.hardfork.history`) is checked against what Haskell
+itself answers. A third program, `hfc-history/` (`exe:hfc-history`), links
+the ouroboros-consensus 5.5.0.0 library and compiles its own
+`Test.Consensus.HardFork.Infra` (consensus-test), the generators of
+Haskell's History and Summary property tests, unchanged. It prints one JSON
+case per line.
+
+Design, as for the storage traces:
+
+- **Same build plan.** `hfc-history.project` imports `cabal.project` and
+  `cabal.project.freeze`. The exporter adds only QuickCheck 2.18.0.0, which
+  the 11.2.4 plan already pins.
+- **A separate image.** Three Dockerfile stages (`hfc-history-deps`,
+  `hfc-history-build`, `hfc-history`) start from the oracle's `deps` stage,
+  before `runtime`: a rebuild of the default target gave the pinned
+  `sha256:cc147188…` again.
+- **Haskell's code, unchanged.** `Infra.hs` comes from the
+  `ouroboros-consensus-5.5.0.0` tarball. The `deps` stage's store already
+  holds the library, so cabal may not have kept the tarball: the build
+  fetches it from CHaP when it is missing, checks its SHA-256 against CHaP's
+  signed index (`01-index.tar`, verified by `cabal update`) and the pin
+  `d0cfbdb5…`, then checks `Infra.hs` (`51924c36…`). The file is
+  byte-identical to `vendor/ouroboros-consensus` at `88ae3dbc`;
+  `tests/conformance/consensus/test_hfc_history_vectors.py` checks the
+  vendored file and the four library modules (`EraParams.hs`, `Summary.hs`,
+  `Qry.hs`, `EpochInfo.hs`) against the hashes in the meta files. Nothing in
+  this repository re-implements a Haskell generator: `app/Main.hs` picks the
+  query arguments, the transitions and ledger tip given to `summarize`, the
+  field moved in a mutated summary, the network-shaped era parameters and
+  the hand-written CBOR inputs, and writes JSON.
+
+```bash
+# from the repository root; reuses the oracle's toolchain/deps layers (a few minutes warm)
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --target hfc-history \
+  --output type=image,name=vibe-node/hfc-history:11.2.4,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/hfc-history:11.2.4   # compare with the pin below
+python -m vibe.tools.oracle.hfc_history            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.hfc_history --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error can end the build after
+the image is named, so compare the image ID, not the exit status. Two builds
+with `--no-cache-filter hfc-history-build,hfc-history` gave the same ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| arm64 | `sha256:e1e9019370ac509e21bdd3f61816b0e0a1055b7ac5be595489397a313ef69587` | `sha256:594ef607e04e9d0ccb2242888826ef36dadda4a33bfe173ffbeeb781b47a901b` |
+
+`vibe.tools.oracle.hfc_history.PINNED_IMAGES` holds the same values. The
+generator runs the image by its checked ID, with `--network none`, and
+writes nothing unless the ID is pinned. `VIBE_HFC_HISTORY_ALLOW_UNPINNED=1`
+allows `--check` against a development build.
+
+`hfc-history (summary|summarize|invariant) SEED0 COUNT SIZES` prints case
+`i` from `unGen gen (mkQCGen (SEED0 + i)) (i mod SIZES)`;
+`hfc-history network` and `hfc-history codec` print fixed cases;
+`hfc-history version --json` gives the linked versions.
+
+The vectors, in `tests/conformance/vectors/consensus/hfc-history/`:
+
+| File | Cases | Seeds | What Haskell computed |
+|---|---|---|---|
+| `summary.jsonl` | 300 | 507000000 + i | a `genSummary` summary (1 to 4 eras, some Peras-enabled), its bytes, `invariantSummary`, and every query at every slot and epoch up to two past the horizon and at each bound time, its picosecond neighbours and 40 random times: `slotToEpoch`, `slotToEpoch'`, `slotToWallclock`, `slotToSlotLength`, `slotToGenesisWindow`, `epochToSlot`, `epochToSlot'`, `epochToSize`, `wallclockToSlot` with `runQueryEraIndexed`'s era index or `PastHorizon`, and the five `summaryToEpochInfo` functions |
+| `summarize.jsonl` | 200 | 507100000 + i | `summarize` of a `genShape` shape, transitions for the first k eras and a ledger tip (Origin in a fifth of the cases), then the same queries |
+| `invariant.jsonl` | 600 | 507200000 + i | a `genSummary` summary with one era's start or end time, slot or epoch, or its epoch size, moved by ±1, ±2 or ±10 (or its end made unbounded or equal to its start), and `invariantSummary`'s verdict and message: 361 hold, 239 fail |
+| `network.jsonl` | 6 | fixed | mainnet-shaped (transitions at epochs 208, 236, 251, 290, 365, 507) and preprod-shaped (4, 5, 6, 7, 12, 163) Byron..Conway summaries from `summarize`, two preprod tips before the transitions are known, and a devnet shape with every era at epoch 0 (whose empty eras `invariantSummary` rejects), with queries around every bound and the horizon |
+| `codec.jsonl` | 77 | fixed | `Bound`, `SafeZone`, `EraParams`, `EraEnd`, `EraSummary` and `Summary` (1, 2 and 7 eras) inputs, valid and malformed: the decoder's verdict, the re-encoding, the trailing bytes, and `deserialiseOrFail`'s verdict on the whole input (it ignores trailing bytes) |
+
+Each `.meta.json` records the exporter image ID, GHC and linked versions,
+the freeze file, the ouroboros-consensus commit, the module hashes, the
+seeds, the case count, the file's SHA-256, a coverage summary and the JSON
+form. Times are integers of picoseconds. The replay is
+`tests/conformance/consensus/test_hfc_history_replay.py`.
+
 ## Python client
 
 `packages/vibe-tools/src/vibe/tools/oracle/ledger.py`
 (`SubprocessLedgerOracle`) starts `docker run -i … serve` and implements
 `LedgerOracle.decode`, `load_snapshot`, `tick`, `apply_tx` and `digests` from
-the oracle contract (`vibe.tools.oracle.types`), plus `encode` and
-`update_cost_models`. It refuses an image that is not pinned and runs the
+the oracle contract (`vibe.tools.oracle.types`), plus `encode`,
+`encode_primitive` and `update_cost_models`. It refuses an image that is not pinned and runs the
 checked ID (above); its `image_id` is what the vector generators record. Override the image with
 `VIBE_LEDGER_ORACLE_IMAGE`.
 
 ## Scope
 
 This image serves the decode endpoints of m7.0.8, the `decode_primitive`
-and ledger-state endpoints of m7.0.10, and the N2C decode kinds and the
-encoders of m7.0.10b. `apply_block` (m7.0.11) and the remaining extras
-of m7.0.10b (`gen-header`, …) extend this same program; the storage-model
-traces are the separate `storage-traces` image (above);
+and ledger-state endpoints of m7.0.10, the N2C decode kinds and the
+encoders of m7.0.10b, `encode_primitive` and the Coders decoders of
+m7.1.3, and the leader endpoints of m7.3.6 (below). `apply_block` (m7.0.11) and the remaining extras of m7.0.10b
+(`gen-header`, …) extend this same program; the storage-model traces are
+the separate `storage-traces` image (above);
 a consumer module may add an endpoint here in its own PR. Snapshots are the
 v1 in-memory format; LSM snapshots go through `snapshot-converter` first.
 

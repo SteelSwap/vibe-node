@@ -253,7 +253,7 @@ The 3-node private devnet (2 Haskell + 1 vibe-node) demonstrates:
 
 ## Phase 6 — Hardening :material-swap-horizontal:
 
-**Status: FOLDED INTO M7.** The 2026-12-20 [Haskell-fidelity review](haskell-fidelity-review.md) found that the node mirrors the Haskell node in names only, so the open Phase 6 items continue inside the [M7 rework](#m7-haskell-fidelity-rework) (soak and memory: `m7.0.13`; power loss: `m7.0.14`; devnet tip agreement: `m7.0.7`; Haskell conformance: the m7.0 oracle lane).
+**Status: FOLDED INTO M7.** The 2026-12-20 [Haskell-fidelity review](haskell-fidelity-review.md) found that the node mirrors the Haskell node in names only, so the open Phase 6 items continue inside the [M7 rework](#m7-haskell-fidelity-rework-material-progress-clock) (soak and memory: `m7.0.13`; power loss: `m7.0.14`; devnet tip agreement: `m7.0.7`; Haskell conformance: the m7.0 oracle lane).
 
 Progress since March 2026 (details in the [2026-06-02](devlog/2026-06-02-first-accepted-forge.md) and [2026-12-20](devlog/2026-12-20-state-of-the-node.md) devlog entries):
 
@@ -275,6 +275,43 @@ Progress since March 2026 (details in the [2026-06-02](devlog/2026-06-02-first-a
 ## M7 — Haskell-Fidelity Rework :material-progress-clock:
 
 **Status: IN PROGRESS** (started 2026-12-21). The [Haskell-fidelity review](haskell-fidelity-review.md) compared every subsystem with cardano-node 11.2.4 and found 289 divergences. M7 repairs each system so that it mirrors the Haskell node's structures and behaviour, and verifies every module against Haskell (golden bytes, Haskell test vectors or a live 11.2.4 node), never against itself. The full plan, with waves, the dependency graph, the validation gate and the checkpoints, is on the [M7 rework plan](rework-plan.md) page. Work items are tracked in Plane (project VNODE, one Plane module per system or lane).
+
+### Node target: 11.2.4, with 11.3 on a watch list
+
+The repair target is **cardano-node 11.2.4**, the latest stable release; the oracle, the goldens and the devnet are pinned to it. cardano-node 11.3.0 was published on 2026-12-21 as a **pre-release** ("not intended to be run on mainnet"). We track it on a watch list (Plane VNODE-598) that maps each change to the modules it touches. Modules are designed so that switching is cheap, but none implements 11.3 behaviour. We move when an 11.3.x becomes the stable release (the upgrade track in the [rework plan](rework-plan.md)).
+
+| 11.3 change | Modules it touches |
+|---|---|
+| Ledger snapshot on-disk format | M7.6.4, Mithril import (M7.2.7, M7.4.19) |
+| Configuration format 4 | M7.2.9, M7.3.7 |
+| Prepared forging | M7.8.15, M7.8.18 |
+| High-throughput mempool | M7.8.7, M7.8.9 |
+| Predicate-failure ordering; `TooManyExUnits` and `BodyRefScriptsSizeTooBig` move to LEDGERS | the M7.4 rule modules, the 0.9/0.10 differentials |
+| Header minor protocol version 11.7 | M7.1.5, M7.3.9, M7.8.15 |
+| Tx-submission V2 | M7.7.6, M7.7.11 |
+| N2N V16/V17 (experimental) | M7.7.4 |
+| N2C V24 (experimental), `DebugChainDepState` encoding | M7.8.1, M7.8.6, M7.8.13, M7.3.3 |
+| Dijkstra era and Leios (testnets only) | M7.3.2, M7.3.15, storage layout, M7.5.5 |
+
+### Snapshot, 2026-12-22
+
+From the kickoff (#155) to #219 (00:41 UTC on 2026-12-23), 60 PRs merged. Following `docs/status/` on `main`, 43 of the 148 repair modules are merged, 7 of them marked verified against Haskell. The generated tables below stay current; this snapshot is the state at the [2026-12-22 devlog entry](devlog/2026-12-22-m7-rework-day-two.md).
+
+| System | Merged / repair modules | Merged modules |
+|---|---|---|
+| m7.0 Conformance | 11 / 17 | 0 kickoff, 1 vendor bump 11.2.4, 2 oracle toolbox, 3 test layout, 4 golden corpus, 5 CDDL sidecar, 6 devnet 11.2.4 (verified), 8 ledger oracle decode, 10 ledger oracle apply-tx, 10b oracle extras, 13 soak memory |
+| m7.1 Serialization & Crypto | 3 / 15 | 0 contracts, 1 binary decoder (on the cbor2 fork), 2 DSIGN libsodium (verified) |
+| m7.2 Storage & Node Runtime | 8 / 13 | 0 contracts, 1 ImmutableDB chunks and index, 2 validate on open, 3 append and cache, 4 iterator, 5 VolatileDB port, 8 checked DB, 9 node config |
+| m7.3 Consensus & HFC | 5 / 19 | 0a/0b contracts, 1 dead-code removal, 2 CardanoEra index (verified), 3 PraosState (verified) |
+| m7.4 Ledger | 6 / 29 | 0a/0b contracts, 1 STS base types, 2 Conway pparams, 3 Conway governance types, 4 ledger state (with the sqlite StateMap, #200) |
+| m7.5 Plutus | 3 / 14 | 0 contracts and oracle sidecar, 2 Plutus Data, 3 versions and param names (all verified) |
+| m7.6 ChainDB & LedgerDB | 2 / 8 | 1 contracts, 2 fragment diff and Paths |
+| m7.7 Network (N2N) | 2 / 14 | 0 contracts, 1 network API types |
+| m7.8 N2C, Mempool, Forge & Kernel | 3 / 19 | 0a/0b contracts, 16 thread supervisor |
+
+**In flight (open PRs, 00:41 UTC on 2026-12-23):** LedgerDB V2 core (#209), LedgerDB V2 storage-model traces (#220), stake snapshots and DRep pulser state in the sqlite store (#208), MemoBytes and coders (#213), VolatileDB cutover (#218), the KES hot key and forge fields (#222), and crypto builtins in the uplc fork (uplc #14).
+
+**Validation is not on yet.** Until checkpoint C2 the node never rejects a block, header or transaction on ledger or header grounds; the merged modules are libraries and storage under the old live path.
 
 The tables below are generated at build time from `docs/status/` (one file per merged module).
 

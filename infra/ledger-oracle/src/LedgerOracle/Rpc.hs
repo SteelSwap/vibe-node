@@ -26,6 +26,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
+import LedgerOracle.Coders (encodePrimitiveNames, encodePrimitiveOp)
 import LedgerOracle.Decode
 import LedgerOracle.Encode
 import LedgerOracle.Leader
@@ -87,6 +88,7 @@ respond rid val = case A.parseEither parseOp val of
         rid
         "gen-header is not built into this image yet (planned for module m7.0.10b, oracle-extras)"
     "encode" -> either (errorObject rid) (withId rid) (encodeOp val)
+    "encode_primitive" -> either (errorObject rid) (withId rid) (encodePrimitiveOp val)
     "update_cost_models" -> either (errorObject rid) (withId rid) (updateCostModelsOp val)
     "leader_value" -> either (errorObject rid) (withId rid) (leaderValueOp val)
     "check_is_leader" -> either (errorObject rid) (withId rid) (checkIsLeaderOp val)
@@ -160,7 +162,8 @@ versionJson =
     , "eras" .= eraNames
     , "primitive_decoders" .= primitiveDecoderNames
     , "encode_types" .= encodeTypeNames
-    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "update_cost_models", "leader_value", "check_is_leader"] <> ledgerOps)
+    , "primitive_encoders" .= encodePrimitiveNames
+    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader"] <> ledgerOps)
     ]
 
 errorObject :: A.Value -> Text -> A.Value
