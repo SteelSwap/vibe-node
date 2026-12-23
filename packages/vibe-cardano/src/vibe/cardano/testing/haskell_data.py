@@ -22,7 +22,14 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from vibe.cardano.plutus.core.data import B, Constr, Data, I, List, Map
+from vibe.cardano.core_types import (
+    PlutusByteString,
+    PlutusConstr,
+    PlutusData,
+    PlutusInteger,
+    PlutusList,
+    PlutusMap,
+)
 
 __all__ = [
     "DataStabilityVector",
@@ -204,7 +211,7 @@ class _Parser:
             if val != ",":
                 raise ValueError(f"expected ',' or ']' before {self.pos}")
 
-    def pair(self) -> tuple[Data, Data]:
+    def pair(self) -> tuple[PlutusData, PlutusData]:
         self.expect("(")
         k = self.data()
         self.expect(",")
@@ -212,7 +219,7 @@ class _Parser:
         self.expect(")")
         return k, v
 
-    def data(self) -> Data:
+    def data(self) -> PlutusData:
         kind, val = self.token()
         if kind == "punct" and val == "(":
             d = self.data()
@@ -222,21 +229,21 @@ class _Parser:
             raise ValueError(f"expected a Data constructor before {self.pos}, got {val!r}")
         if val == "Constr":
             tag = self.integer()
-            return Constr(tag, tuple(self.items(self.data)))
+            return PlutusConstr(tag, self.items(self.data))
         if val == "Map":
-            return Map(tuple(self.items(self.pair)))
+            return PlutusMap(tuple(self.items(self.pair)))
         if val == "List":
-            return List(tuple(self.items(self.data)))
+            return PlutusList(self.items(self.data))
         if val == "I":
-            return I(self.integer())
+            return PlutusInteger(self.integer())
         kind, _ = self.token()
         if kind != "str":
             raise ValueError(f"expected a string literal after B at {self.pos}")
         b, self.pos = parse_haskell_string(self.src, self.pos)
-        return B(b)
+        return PlutusByteString(b)
 
 
-def parse_haskell_data(src: str, pos: int = 0) -> tuple[Data, int]:
+def parse_haskell_data(src: str, pos: int = 0) -> tuple[PlutusData, int]:
     """Parse one Haskell ``Data`` expression at ``src[pos:]``; return it and the end offset."""
     p = _Parser(src, pos)
     d = p.data()
@@ -250,7 +257,7 @@ class DataStabilityVector:
     name: str
     cbor_old: bytes
     cbor_new: bytes
-    expected: Data
+    expected: PlutusData
 
 
 def data_stability_vectors(path: Path) -> list[DataStabilityVector]:
@@ -282,7 +289,7 @@ def data_stability_vectors(path: Path) -> list[DataStabilityVector]:
         )
 
 
-def haskell_data_binding(path: Path, name: str) -> Data:
+def haskell_data_binding(path: Path, name: str) -> PlutusData:
     """The ``Data`` inside ``name = Data (<expr>)`` (or ``name = <expr>``) in a Haskell file.
 
     Also finds a ``where``-bound definition such as ``redeemerData = Data (...)``.

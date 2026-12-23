@@ -26,15 +26,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from uplc.ast import (
-    PlutusByteString,
-    PlutusConstr,
-    PlutusData,
-    PlutusInteger,
-    PlutusList,
-    PlutusMap,
-    Program,
-)
+from uplc.ast import Program
 from uplc.cost_model import (
     Budget,
     BuiltinCostModel,
@@ -49,6 +41,14 @@ from uplc.cost_model import (
 from uplc.machine import ComputationResult, Machine
 from uplc.tools import unflatten
 
+from vibe.cardano.core_types import (
+    PlutusByteString,
+    PlutusConstr,
+    PlutusData,
+    PlutusInteger,
+    PlutusList,
+    PlutusMap,
+)
 from vibe.cardano.plutus.cost_model import CostModel, ExUnits, PlutusVersion
 
 if TYPE_CHECKING:

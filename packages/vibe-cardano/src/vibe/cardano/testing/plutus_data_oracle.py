@@ -28,14 +28,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from vibe.cardano.plutus.core.data import (
-    B,
-    Constr,
-    Data,
+from vibe.cardano.core_types import (
     DataDecodeError,
-    I,
-    List,
-    Map,
+    PlutusByteString,
+    PlutusConstr,
+    PlutusData,
+    PlutusInteger,
+    PlutusList,
+    PlutusMap,
     decode_data,
     decode_data_at,
     encode_data,
@@ -77,7 +77,7 @@ class EncodeCase:
     """A ``Data`` value fed to ``encodeData``."""
 
     name: str
-    build: Callable[[], Data]
+    build: Callable[[], PlutusData]
     why: str
 
 
@@ -180,39 +180,73 @@ DECODE_CASES: tuple[DecodeCase, ...] = (
 )
 
 
-def _deep(depth: int) -> Data:
-    d: Data = I(0)
+def _deep(depth: int) -> PlutusData:
+    d: PlutusData = PlutusInteger(0)
     for _ in range(depth):
-        d = List((d,))
+        d = PlutusList((d,))
     return d
 
 
 ENCODE_CASES: tuple[EncodeCase, ...] = (
-    EncodeCase("b_0", lambda: B(b""), "encodeBs"),
-    EncodeCase("b_64", lambda: B(b"\xab" * 64), "encodeBs: <= 64 definite"),
-    EncodeCase("b_65", lambda: B(b"\xab" * 65), "encodeBs: 64-byte chunks"),
-    EncodeCase("b_128", lambda: B(bytes(range(128))), "two full chunks"),
-    EncodeCase("b_129", lambda: B(bytes(range(129))), "two chunks and one byte"),
-    EncodeCase("i_0", lambda: I(0), "encodeInteger"),
-    EncodeCase("i_23_24", lambda: List((I(23), I(24), I(-24), I(-25))), "head widths"),
-    EncodeCase("i_w64_max", lambda: I(W64), "2^64-1: uint"),
-    EncodeCase("i_2_64", lambda: I(W64 + 1), "2^64: bignum"),
-    EncodeCase("i_2_64_plus_1", lambda: I(W64 + 2), "2^64+1"),
-    EncodeCase("i_neg_2_64", lambda: I(-W64 - 1), "-2^64: nint"),
-    EncodeCase("i_neg_2_64_minus_1", lambda: I(-W64 - 2), "-(2^64+1): bignum"),
-    EncodeCase("i_2_512", lambda: I(1 << 512), "65-byte bignum payload: chunked"),
-    EncodeCase("i_neg_2_520", lambda: I(-(1 << 520)), "66-byte negative payload"),
-    EncodeCase("i_2_1024", lambda: I((1 << 1024) - 1), "128-byte payload"),
-    EncodeCase("constr_0_6_7", lambda: List(tuple(Constr(i, ()) for i in (0, 6, 7))), "tags"),
-    EncodeCase("constr_127_128", lambda: List((Constr(127, ()), Constr(128, ()))), "tags"),
-    EncodeCase("constr_w64_max", lambda: Constr(W64, (I(1),)), "102 form, Word64"),
-    EncodeCase("constr_2_64", lambda: Constr(W64 + 1, ()), "102 form, soft failure"),
-    EncodeCase("constr_neg_1", lambda: Constr(-1, (I(0),)), "102 form, negative"),
-    EncodeCase("constr_2_600", lambda: Constr(1 << 600, ()), "102 form, big bignum"),
-    EncodeCase("list_empty_and_one", lambda: List((List(()), List((I(1),)))), "list forms"),
-    EncodeCase("map_empty", lambda: Map(()), "definite empty map"),
-    EncodeCase("map_dup_keys", lambda: Map(((I(1), I(2)), (I(1), I(3)), (I(0), B(b"")))), "dups"),
-    EncodeCase("map_24_entries", lambda: Map(tuple((I(i), I(i)) for i in range(24))), "len 24"),
+    EncodeCase("b_0", lambda: PlutusByteString(b""), "encodeBs"),
+    EncodeCase("b_64", lambda: PlutusByteString(b"\xab" * 64), "encodeBs: <= 64 definite"),
+    EncodeCase("b_65", lambda: PlutusByteString(b"\xab" * 65), "encodeBs: 64-byte chunks"),
+    EncodeCase("b_128", lambda: PlutusByteString(bytes(range(128))), "two full chunks"),
+    EncodeCase("b_129", lambda: PlutusByteString(bytes(range(129))), "two chunks and one byte"),
+    EncodeCase("i_0", lambda: PlutusInteger(0), "encodeInteger"),
+    EncodeCase(
+        "i_23_24",
+        lambda: PlutusList(
+            (PlutusInteger(23), PlutusInteger(24), PlutusInteger(-24), PlutusInteger(-25))
+        ),
+        "head widths",
+    ),
+    EncodeCase("i_w64_max", lambda: PlutusInteger(W64), "2^64-1: uint"),
+    EncodeCase("i_2_64", lambda: PlutusInteger(W64 + 1), "2^64: bignum"),
+    EncodeCase("i_2_64_plus_1", lambda: PlutusInteger(W64 + 2), "2^64+1"),
+    EncodeCase("i_neg_2_64", lambda: PlutusInteger(-W64 - 1), "-2^64: nint"),
+    EncodeCase("i_neg_2_64_minus_1", lambda: PlutusInteger(-W64 - 2), "-(2^64+1): bignum"),
+    EncodeCase("i_2_512", lambda: PlutusInteger(1 << 512), "65-byte bignum payload: chunked"),
+    EncodeCase("i_neg_2_520", lambda: PlutusInteger(-(1 << 520)), "66-byte negative payload"),
+    EncodeCase("i_2_1024", lambda: PlutusInteger((1 << 1024) - 1), "128-byte payload"),
+    EncodeCase(
+        "constr_0_6_7", lambda: PlutusList(tuple(PlutusConstr(i, ()) for i in (0, 6, 7))), "tags"
+    ),
+    EncodeCase(
+        "constr_127_128",
+        lambda: PlutusList((PlutusConstr(127, ()), PlutusConstr(128, ()))),
+        "tags",
+    ),
+    EncodeCase(
+        "constr_w64_max", lambda: PlutusConstr(W64, (PlutusInteger(1),)), "102 form, Word64"
+    ),
+    EncodeCase("constr_2_64", lambda: PlutusConstr(W64 + 1, ()), "102 form, soft failure"),
+    EncodeCase(
+        "constr_neg_1", lambda: PlutusConstr(-1, (PlutusInteger(0),)), "102 form, negative"
+    ),
+    EncodeCase("constr_2_600", lambda: PlutusConstr(1 << 600, ()), "102 form, big bignum"),
+    EncodeCase(
+        "list_empty_and_one",
+        lambda: PlutusList((PlutusList(()), PlutusList((PlutusInteger(1),)))),
+        "list forms",
+    ),
+    EncodeCase("map_empty", lambda: PlutusMap(()), "definite empty map"),
+    EncodeCase(
+        "map_dup_keys",
+        lambda: PlutusMap(
+            (
+                (PlutusInteger(1), PlutusInteger(2)),
+                (PlutusInteger(1), PlutusInteger(3)),
+                (PlutusInteger(0), PlutusByteString(b"")),
+            )
+        ),
+        "dups",
+    ),
+    EncodeCase(
+        "map_24_entries",
+        lambda: PlutusMap(tuple((PlutusInteger(i), PlutusInteger(i)) for i in range(24))),
+        "len 24",
+    ),
     EncodeCase("deep_list_100k", lambda: _deep(100_000), "depth"),
 )
 
@@ -220,7 +254,7 @@ ENCODE_CASES: tuple[EncodeCase, ...] = (
 # --- talking to the sidecar ----------------------------------------------------------
 
 
-def data_to_uplc_text(d: Data) -> str:
+def data_to_uplc_text(d: PlutusData) -> str:
     """Render ``d`` in UPLC textual ``data`` syntax (``PlutusCore.Parser`` ``conData``), iteratively."""
     out: list[str] = []
     stack: list[object] = [d]
@@ -228,26 +262,32 @@ def data_to_uplc_text(d: Data) -> str:
         x = stack.pop()
         if isinstance(x, str):
             out.append(x)
-        elif isinstance(x, I):
+        elif isinstance(x, PlutusInteger):
             out.append(f"I {x.value}")
-        elif isinstance(x, B):
+        elif isinstance(x, PlutusByteString):
             out.append(f"B #{x.value.hex()}")
-        elif isinstance(x, Constr | List):
-            items = x.fields if isinstance(x, Constr) else x.items
-            out.append(f"Constr {x.tag} [" if isinstance(x, Constr) else "List [")
+        elif isinstance(x, PlutusConstr | PlutusList):
+            if isinstance(x, PlutusConstr):
+                items = x.fields
+                out.append(f"Constr {x.constructor} [")
+            else:
+                items = x.value
+                out.append("List [")
             stack.append("]")
             for j in range(len(items) - 1, -1, -1):
                 stack.append(items[j])
                 if j:
                     stack.append(", ")
-        else:
+        elif isinstance(x, PlutusMap):
             out.append("Map [")
             stack.append("]")
-            for j in range(len(x.entries) - 1, -1, -1):
-                k, v = x.entries[j]
+            for j in range(len(x.value) - 1, -1, -1):
+                k, v = x.value[j]
                 stack.extend([")", v, ", ", k, "("])
                 if j:
                     stack.append(", ")
+        else:
+            raise TypeError(f"not a Plutus Data value: {type(x).__name__}")
     return "".join(out)
 
 
@@ -335,7 +375,7 @@ def ask_encode(oracle, case: EncodeCase) -> dict:
     return _answer(oracle, text=text)
 
 
-def ask_memory_cpu(oracle, d: Data) -> int:
+def ask_memory_cpu(oracle, d: PlutusData) -> int:
     """CPU budget of ``[(builtin equalsData) (con data d) (con data d)]``.
 
     ``equalsData`` costs ``min_size`` (intercept + slope * min of the two
@@ -353,7 +393,7 @@ def ask_memory_cpu(oracle, d: Data) -> int:
 
 
 #: Baseline for :func:`ask_memory_cpu`: ``memoryUsage (I 0)`` is 4 + 1 = 5.
-MEMORY_BASELINE = I(0)
+MEMORY_BASELINE = PlutusInteger(0)
 MEMORY_BASELINE_USAGE = 5
 
 
