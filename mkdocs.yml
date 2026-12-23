@@ -117,6 +117,7 @@ nav:
       - Block Production: development/subsystems/block-production.md
     - Development Log:
       - Journal: development/devlog/index.md
+      - "2026-12-22 — M7 Rework, Day Two": development/devlog/2026-12-22-m7-rework-day-two.md
       - "2026-12-20 — State of the Node": development/devlog/2026-12-20-state-of-the-node.md
       - "2026-06-02 — First Accepted Forge": development/devlog/2026-06-02-first-accepted-forge.md
       - "Phase 5 — Block Production": development/devlog/phase5.md

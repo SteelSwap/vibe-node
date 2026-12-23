@@ -6,6 +6,14 @@ Each entry is organized by phase, with specific module and work item details.
 
 ---
 
+## M7: Haskell-Fidelity Rework
+
+- **[2026-12-22 — M7 rework, day two](2026-12-22-m7-rework-day-two.md)**
+    - 60 PRs merged since the kickoff; 42 of 148 repair modules merged, 7 verified against Haskell
+    - Storage wave (ImmutableDB, VolatileDB, sqlite StateMap), cbor2 fork 6.1.5.post5, PraosState, ChainDB Paths agrees with Haskell on 950 cases
+    - Memory sampler validated in a 16.5 h devnet dry run (not the criterion-6 number)
+    - 11.2.4 stays the target, 11.3 on a watch list; one owner per type; lessons on stacked PRs and source discipline
+
 ## Phase 6: Hardening & Public Testnet
 
 - **[2026-12-20 — State of the node after six months](2026-12-20-state-of-the-node.md)**
