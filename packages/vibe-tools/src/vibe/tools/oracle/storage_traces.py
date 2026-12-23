@@ -1,4 +1,4 @@
-"""Freeze Haskell's own ChainDB ``Paths`` models as JSONL vectors (m7.0.10b).
+"""Freeze Haskell's own storage-test models as JSONL vectors (m7.0.10b).
 
 Plan module 0.10b, "Haskell storage-model traces": vibe's storage code is
 checked against what Haskell's own storage-test generators and functions
@@ -26,6 +26,11 @@ each, and summarises their coverage.
 * ``maximal_candidates``: a chain and up to four forks of it (Haskell's
   ``generateChain`` / ``generateFork``), the successor index, a point and an
   optional size limit, and ``maximalCandidates``' list in Haskell's order.
+
+Pass 2, the LedgerDB V2 state-machine traces under
+``tests/conformance/vectors/storage/ledgerdb-v2/`` (and
+``ledgerdb-v2-invalid/``), is :mod:`vibe.tools.oracle.ledgerdb_v2_traces`;
+:func:`main` writes both passes from the same pinned image.
 
 The replay against vibe's ``storage/chain_db/paths.py`` belongs to the
 consumer (PR #214, module 6.2). The offline loader test
@@ -74,8 +79,8 @@ ALLOW_UNPINNED_ENV = "VIBE_STORAGE_TRACES_ALLOW_UNPINNED"
 PINNED_IMAGES: tuple[ImagePin, ...] = (
     ImagePin(
         arch="arm64",
-        manifest_digest="sha256:452a1fbc6f121832e19889b4fdeccbb45d37731aa3185edd078de0c6ebb49e3b",
-        config_digest="sha256:8a46510d2fc62e89933d6482f8717dc4319a187771594e2a9987b3f0ab6e8d2d",
+        manifest_digest="sha256:9ed286a89de766959256e87ea715dc04de34f11f36d3036eca5b6c8691690d43",
+        config_digest="sha256:c1aadbfd1e7d9280399ef89487bea0b5745910ce26f3c257641a7211c3cb4d50",
     ),
 )
 """Reproducible builds of ``infra/ledger-oracle --target storage-traces``.
@@ -521,10 +526,49 @@ def _dump(meta: dict[str, Any]) -> str:
     return json.dumps(meta, indent=2, sort_keys=True) + "\n"
 
 
+def _ledgerdb_v2(iid: str, *, check: bool, pinned: bool, image: str) -> int:
+    """Pass 2: the LedgerDB V2 state-machine traces (:mod:`.ledgerdb_v2_traces`)."""
+    from vibe.tools.oracle import ledgerdb_v2_traces as l2
+
+    version = json.loads(_docker(iid, "version", "--json", "ledgerdb-v2"))
+    status = 0
+    for batch in l2.BATCHES:
+        cmd = ["ledgerdb-v2", batch.kind, str(batch.seed0), str(batch.count), str(batch.sizes)]
+        traces = l2.split(_docker(iid, *cmd))
+        assert len(traces) == batch.count, (batch.name, len(traces))
+        want = {l2.file_name(batch, t.header["case"]): t.data for t in traces if t.header["steps"]}
+        meta = l2.dump(l2.meta_for(batch, traces, iid, version, image))
+        mpath = l2.meta_path(batch)
+        if check:
+            have = {f.name: f.read_bytes() for f in l2.batch_files(batch)}
+            same = have == want and mpath.exists() and mpath.read_text() == meta
+            print(f"{batch.name}: {len(want)} traces; " + ("identical" if same else "DIFFERENT"))
+            status |= 0 if same else 1
+            continue
+        if not pinned:
+            print(f"{batch.name}: unpinned image, not written", file=sys.stderr)
+            status = 2
+            continue
+        batch.out_dir.mkdir(parents=True, exist_ok=True)
+        for f in l2.batch_files(batch):
+            if f.name not in want:
+                f.unlink()
+        for name, data in want.items():
+            (batch.out_dir / name).write_bytes(data)
+        mpath.write_text(meta)
+        print(f"{batch.name}: {len(want)} traces written to {batch.out_dir.relative_to(REPO)}")
+    return status
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--check", action="store_true", help="regenerate and compare with the files")
     p.add_argument("--image", default=DEFAULT_IMAGE)
+    p.add_argument(
+        "--only",
+        choices=("paths", "ledgerdb-v2"),
+        help="one pass only (default: both)",
+    )
     args = p.parse_args(argv)
 
     iid = image_id(args.image)
@@ -537,6 +581,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     version = json.loads(_docker(iid, "version", "--json"))
     status = 0
+    if args.only != "paths":
+        status |= _ledgerdb_v2(iid, check=args.check, pinned=pinned, image=DEFAULT_IMAGE)
+    if args.only == "ledgerdb-v2":
+        return status
     for spec in SPECS:
         data = _generate(iid, spec)
         meta = _dump(meta_for(spec, data, iid, version))
