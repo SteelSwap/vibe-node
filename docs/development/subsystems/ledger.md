@@ -949,8 +949,8 @@ written once in one transaction and registered in `frozen_groups`
 
 | Group kind | Tables | Haskell |
 |---|---|---|
-| `stake` | `active` (credential → stake, pool) and `pools` (pool id → CBOR of its `StakePoolSnapShot`) | `ssActiveStake`, `ssStakePoolsSnapShot` (`SnapShots.hs:316-327`) |
-| `drep_pulser` | `accounts`, `instant_stake`, `dreps`, `drep_delegators`: copies taken at the boundary | `dpAccounts`, `dpInstantStake`, `dpDRepState` (`DRepPulser.hs:250-284`; set by `setFreshDRepPulsingState`, `Governance.hs:462-520`) |
+| `stake` | `active` (credential → stake, pool as a `pool_ids` id) and `pools` (pool key hash → CBOR of its `StakePoolSnapShot`) | `ssActiveStake`, `ssStakePoolsSnapShot` (`SnapShots.hs:316-327`) |
+| `drep_pulser` | `accounts` (balance, pool id, DRep delegation only), `instant_stake`, `dreps`, `drep_delegators`: copies taken at the boundary | `dpAccounts`, `dpInstantStake`, `dpDRepState` (`DRepPulser.hs:250-284`; set by `setFreshDRepPulsingState`, `Governance.hs:462-520`) |
 | `pulsing_snapshot` | `dreps`, `drep_delegators` | `psDRepState` of a completed pulser (`DRComplete`, `DRepPulser.hs:98-104, 436-440`) |
 
 Keys are the store's: credential bytes in MemPack order, so `ORDER BY key` is Haskell's
@@ -1198,8 +1198,16 @@ it stalled every point read and flush for 5.4 s (the failing test). It now uses 
 release's no-wait checkpoint, returns whether the checkpoint completed, and a partial
 one is redone after each later flush until it completes
 (`test_checkpoint_with_a_reader_open_never_waits_and_is_redone_after_a_flush`).
-`scan()` is store-internal and exempt from #209's rule that no read transaction outlives
-one call; VNODE-597's pinned, paged reads supersede that exemption.
+`scan()` holds one read transaction for a whole scan, and it is *not* exempt from #209's
+rule that no read transaction outlives one call (corrected in follow-up 2, below): view
+iteration (`views.py` `ordered_items` / `ordered`, the only callers of `StateStore.scan`)
+and the ledger CBOR encoder (`core/_encoder.py`: `Enc.map_` and the set encoder stream a
+store view through them) go through it, and VNODE-597's pinned, paged reads (one short
+read transaction per batch, with pre-images) convert them. Only the epoch boundary's
+active-stake pass (`state_store/ledger.py` `_active_stake`, its own reader transaction)
+and SNAP's bounded aggregation readers (`snapshots._read_parallel`) keep one
+transaction by design. The frozen groups' streams (`snapshots._scan`, behind
+`FrozenMap` / `FrozenSet`) also hold one read transaction per stream today.
 
 **Follow-up: the durable-commit latency gate.** Decision 1 puts the UTxO in this file as
 `utxo (k BLOB PRIMARY KEY, v BLOB) WITHOUT ROWID` (34-byte `TxIn` keys, MemPack `TxOut`
@@ -1367,6 +1375,134 @@ blocks). At 2.6 M accounts, N = 10 reached 1.35 s cold and 2.35 s warm.
 * *The harness needed the cbor2 fork.* After main's #197 the node's packages import cbor2,
   so the image of `benchmarks/state_store/linux/Dockerfile` now installs the fork's
   6.1.5.post5 wheel, the one the lock file pins.
+
+**Follow-up 2: the cheap boundary fixes (decided by Elder Millenial, 2026-12-22).** The
+review probe measured the whole boundary at 4.7-5.3 / 8.7-10.0 / 18.5-24.5 s against a
+target of under 5 s at 2.6 M and 5.2 M accounts. Elder chose to build only the cheap
+fixes, without changing the frozen-group layout (the `stake`, `drep_pulser` and
+`pulsing_snapshot` kinds and their tables stay), to re-measure, and to stop there if the
+target was still missed:
+
+* *(a) Pool ids.* The pool column of a stake group's `active` table and of the pulser's
+  `accounts` copy holds a small integer from a store-wide `pool_ids` dictionary
+  (`id INTEGER PRIMARY KEY, pool BLOB UNIQUE`; schema 3) instead of the 28-byte key hash.
+  The boundary gives the registered pools (`psStakePools`) and the pools its diffs name
+  an id first, inside the build's transaction, and the `INSERT ... SELECT` writes
+  `coalesce(p.id, a.pool)` through a `LEFT JOIN pool_ids`. A delegation to a pool the
+  dictionary lacks (an anchor account delegated to a pool that is not registered) keeps
+  its hash, so the column is exact either way (`test_snapshot_tables_store_registered_pools_as_small_ids`).
+  The dictionary only grows and is never renumbered, so every group, and the anchor's
+  groups after a restart, can resolve its ids. An id assigned by a build that rolls back
+  vanishes with that build's rows, and every rollback path clears the store's id → `KeyHash`
+  cache (`test_pool_ids_survive_a_rolled_back_build_and_a_restart`). Keys do not change,
+  so every stream is still in Haskell's `Ord`, and every CBOR byte is Haskell's (all
+  goldens and both devnet states).
+* *(b) A narrower pulser copy.* The pulser's `accounts` copy keeps only the columns the
+  DRep pulser reads: the balance and the DRep delegation (`computeDRepDistr`,
+  `DRepPulser.hs:200-242`), the stake-pool delegation (`computeDRepDistr` with a
+  proposal deposit, and `defaultStakePoolVote` through `reAccounts`,
+  `Governance.hs:564-581`). The deposit is never read, and `DRPulsing` is encoded as the
+  `DRComplete` of `finishDRepPulser` (`DRepPulser.hs:468-472`), so it is not copied. Its
+  rows read back as `DRepPulserAccount` (balance, stake-pool delegation, DRep
+  delegation; `ConwayAccountState`'s field names). `dpInstantStake` and `dpDRepState`
+  keep all their columns. The pulser sees exactly `setFreshDRepPulsingState`'s
+  `dpAccounts` / `dpInstantStake` / `dpDRepState` contents (`Governance.hs:500-507`)
+  projected onto what it reads (`test_drep_pulser_accounts_copy_only_what_the_pulser_reads`).
+  The copies insert their diffs in key order and take the row count from `rowcount`
+  instead of a `count(*)` scan.
+* *Fusion was measured and not built.* Fusing the instant stake into the accounts copy
+  (one pass over `conway_accounts LEFT JOIN instant_stake`) needs a per-row join. On the
+  2.6 M store it took 2.3 s, plus 0.6 s for the instant stake of credentials without an
+  account (Haskell's `InstantStake` keeps them). The two plain copies took about 1.6 s
+  together. Deriving the mark from a fused copy (0.7 s) does not pay for the fused copy.
+  The pulser is set after SNAP, POOLREAP and ENACT, so its version is in general not the
+  mark's. One `INSERT ... SELECT` per table is the minimum.
+
+The re-measure ran the same probe as before (`boundary_probe.py`: Linux container, 6 GB
+cgroup, no swap, cold and warm, four boundaries per run). The commit before the change
+(`git archive` of it, with the new probe in it) and the new code ran side by side,
+interleaved per account count and case, in one session
+(`benchmarks/state_store/results/linux_boundary_probe_pool_ids.json`; container load
+average per row). The machine was busier than in the review: the "before" figures are
+slower than the review's. The 5.2 M warm runs were contended (100-block flushes of
+0.8-2.9 s instead of about 0.4 s), so their times are not used. An interleaved
+before/after/before/after re-run at 5.2 M was stopped: the machine got busier still, and
+its first "before" boundary took 57 s (22 s in the main run).
+
+| | 1.3 M before → after | 2.6 M before → after | 5.2 M (cold) before → after |
+|---|---|---|---|
+| Whole boundary, median cold / warm | 6.9 / 6.7 → 6.1 / 5.5 s | 10.3 / 10.7 → 15.8 / 10.6 s | 22.3 → 31.2 s |
+| Whole boundary, range | 5.5-15.3 → 5.4-6.6 s | 9.6-12.3 → 10.1-24.3 s | 20.8-24.0 → 26.7-53.7 s |
+| SNAP (`rotate_snapshots`), median cold / warm | 3.5 / 3.2 → 3.1 / 2.9 s | 5.1 / 5.1 → 8.0 / 5.4 s | 11.4 → 17.8 s |
+| DRep pulser copies, median cold / warm | 3.4 / 3.4 → 3.0 / 2.6 s | 5.1 / 5.3 → 7.8 / 5.1 s | 10.7 → 14.7 s |
+| Peak `memory.current` (= `memory.peak`) | 1,122-1,780 → 1,038-1,601 MiB | 1,984-2,653 → 1,757-2,564 MiB | 2,157-3,124 → 2,161-3,032 MiB |
+| Peak anon | 286-302 → 286-302 MiB | 286-302 → 286-302 MiB | 281-311 → 281-311 MiB |
+| Peak `file_dirty` | 157-258 → 186-215 MiB | 285-324 → 237-356 MiB | 262-320 → 284-334 MiB |
+| Peak WAL | 232 → 189 MiB | 457 → 376 MiB | 921 → 760 MiB |
+| `memory.current` right after the boundary | 258-302 → 255-304 MiB | 256-319 → 258-302 MiB | 253-310 → 258-321 MiB |
+| Mark `active` table | 90.3 → 56.1 MiB (76.7 → 47.6 B a row) | 175.5 → 110.0 MiB | 363.4 → 227.7 MiB (77.1 → 48.3 B) |
+| Pulser `accounts` table | 122.0 → 82.5 MiB (98.4 → 66.6 B a row) | 246.4 → 166.7 MiB | 495.2 → 335.2 MiB (99.8 → 67.6 B) |
+| Pulser `instant_stake` / `drep_delegators` | 55.6 → 52.2 / 52.7 MiB (unchanged) | 101.7 / 105.3 MiB (unchanged) | 209.5 / 210.6 MiB (unchanged) |
+| Store file after the boundary's flush | 638-1,350 → 562-1,091 MiB | 1,264-2,842 → 1,119-2,342 MiB | 2,547-6,053 → 2,252-4,976 MiB |
+| Idle after a restart (cold, nothing dropped) / after one pass over go | 34 / +95 → 34 / +60 MiB | 37 / +180 → 37 / +114 MiB | 43 / +367 → 37 / +232 MiB |
+
+* *The 5 s target is still missed* at 2.6 M (about 10-11 s on an uncontended run) and
+  5.2 M (22-31 s cold). Per the decision, work stopped after measuring: option (e), one
+  shared boundary table with the mark and the pulser as views, was not started. Option
+  (c), attached files, is rejected (one database). Option (d), accepting the pause, is
+  the fallback and is Elder's to choose.
+* *Pool ids save bytes, not time.* The mark's `active` rows shrink by 38% and the
+  pulser's `accounts` rows by 32%. The WAL peak drops by 17-19%, the store file by
+  12-20%, and a pass over go caches 35-37% less. The `LEFT JOIN pool_ids` costs about as
+  much as the bytes save. In an interleaved A/B of the statements alone on the 2.6 M
+  store (three repetitions, statement plus commit), the mark took 3.1 s with hashes and
+  3.8 s with ids. The pulser's accounts copy took 2.4 s as before (deposit, hash), 2.9 s
+  narrow with ids, and 2.4-3.9 s narrow with hashes. At 1.3 M the boundary was 10-18%
+  faster. At 2.6 M warm it was unchanged and at 2.6 M cold slower. At 5.2 M cold it was
+  slower. Busy-machine noise is the same size as these differences.
+* Anon is unchanged (the boundary overlay is the same). `memory.current` after the
+  boundary is back to 255-321 MiB.
+* *mmap and the parallel readers* (approved by Elder Millenial, 2026-12-22, as
+  store-internal and bounded; `snapshots._read_parallel`, `_mapped_reads`): all the
+  figures above were taken with them on. The pages they map are page cache (`file`), so
+  they appear in `memory.current` and not in anon, which peaked at 311 MiB.
+
+*The once-per-boundary page drop, both ways* (Elder's decision 3: no new drops; the
+existing `StateStore._release_bulk_pages` stays the default, and a store-internal
+constructor switch `StateStore(..., release_bulk_pages=False)` keeps the WAL checkpoint
+and truncation but skips the drop, `test_the_bulk_page_drop_is_a_constructor_switch`).
+New code, same session; the 100 blocks after each boundary and its flush made 1,204-1,213
+point reads into the store:
+
+| | 1.3 M drop / no drop | 2.6 M drop / no drop | 5.2 M drop / no drop |
+|---|---|---|---|
+| `memory.current` right after the boundary | 255-304 / 827-1,415 MiB | 258-302 / 1,392-2,253 MiB | 258-321 / 1,419-2,411 MiB |
+| 1 s after the boundary's flush | 473-542 / 905-1,480 MiB | 541-606 / 1,472-2,318 MiB | 492-738 / 1,552-2,471 MiB |
+| Highest over the next 100 blocks | 477-545 / 906-1,482 MiB | 545-610 / 1,472-2,318 MiB | 501-742 / 1,556-2,472 MiB |
+| Anon after the flush | 252-287 / 255-286 MiB | 249-285 / 258-285 MiB | 250-295 / 239-292 MiB |
+| Read from storage by the next 100 blocks (page-cache misses, read-ahead included) | 2.9-3.3 / 0 MiB | 3.8-4.1 / 0 MiB | 4.2-4.2 / 0-0.05 MiB (cold) |
+| Time of the next 100 blocks | 0.10-0.28 / 0.09-0.14 s | 0.14-1.01 / 0.15-0.27 s | 0.31-1.90 / 0.30-0.36 s (cold) |
+| The boundary's flush | 1.9-2.2 / 1.2-1.5 s | 2.8-16.7 / 1.6-2.8 s | 11-23 / 4.3-8.6 s (cold) |
+| Peak `memory.current` during the boundary | 1,038-1,601 / 1,040-1,610 MiB | 1,757-2,564 / 1,798-2,614 MiB | 2,161-3,032 / 2,264-3,124 MiB |
+
+* With the drop, the next 100 blocks read 3-4 MiB from storage (about 0.6-0.9 of a
+  4 KiB read per point read, read-ahead included). That costs them about 0.1 s in all at
+  1.3 M and 2.6 M. Without it, they read nothing, and the boundary's flush is 0.6-1.3 s
+  faster at 1.3 M and 2.6 M. The cost of not dropping is 0.6-1.7 GB more `memory.current`,
+  held until the kernel reclaims it, and it grows with the store.
+* Decision 3 (Elder Millenial, 2026-12-22) stands: the existing once-per-boundary drop
+  stays as the default, and no other drop is added.
+
+*Docstring correction (Elder, 2026-12-22).* `StateStore.scan()` holds one read
+transaction per scan, and it is not exempt from #209's rule: view iteration and the CBOR
+encoder go through it, and VNODE-597 converts them (above, under the `checkpoint()`
+follow-up; the store module's "Reads" bullet and `scan()`'s docstring say the same).
+
+*Assigned elsewhere (not built here).* The ops review assigned the boundary-tick
+memoization to M7.6.6 ChainSel, M7.8.9 mempool and the forge module: they memoize the
+state at the first slot of the new epoch, keyed on (version, target epoch), and run the
+rest of the tick per call. S6's account reads during a boundary tick go through
+VNODE-597's pins.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

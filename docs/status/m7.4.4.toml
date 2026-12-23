@@ -92,3 +92,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/r
 [[evidence]]
 label = "m7.4.4c (VNODE-596) follow-up review: a post-commit housekeeping error (the redone checkpoint or bulk release) no longer leaves the lineage at the old anchor, where an older version silently read the committed rows; the writer, including the one a fresh load opens, is checked for WAL, synchronous=FULL and journal_size_limit"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store.py"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) follow-up 2 (Elder's 2026-12-22 decisions): stake and pulser tables store pools as small ids from a store-wide pool_ids dictionary (hash kept for an unregistered pool) and the pulser's accounts copy keeps only balance, pool and DRep delegation: mark rows -38%, pulser accounts rows -32%, WAL peak -17-19%, every golden byte-identical; the boundary is not faster (medians 6.9 -> 5.5-6.1 s / 10.3-10.7 -> 10.6-15.8 s / 22.3 -> 31.2 s cold at 1.3M/2.6M/5.2M, busy machine), so the 5 s target is still missed and option (e) was not started; the once-per-boundary page drop stays (without it memory.current is 0.6-1.7 GB higher; with it the next 100 blocks read 3-4 MiB, about 0.1 s)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/benchmarks/state_store/results/linux_boundary_probe_pool_ids.json"
