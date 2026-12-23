@@ -8,6 +8,7 @@ tag (cardano-base, formal-ledger-specs).
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -137,7 +138,12 @@ def test_ingest_code_rejects_bad_ref_arguments(args: list[str], message: str) ->
 
     from vibe_node.cli import app
 
-    result = CliRunner().invoke(app, ["ingest", "code", *args])
+    result = CliRunner().invoke(
+        app, ["ingest", "code", *args], env={"NO_COLOR": "1", "TERM": "dumb"}
+    )
 
+    # Rich may still colour and wrap the usage error (CI forces colour), so
+    # compare the text without escape codes, box borders or line breaks.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     assert result.exit_code == 2
-    assert message in " ".join(result.output.split())
+    assert message in " ".join(plain.replace("│", " ").split())
