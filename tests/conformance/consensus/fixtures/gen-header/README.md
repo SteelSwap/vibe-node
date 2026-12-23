@@ -17,6 +17,7 @@ them.
 | `versions.json` | `cat /usr/local/share/gen-header/versions.json` from the image |
 | `generate-small-coeff.json` | `gen-header generate --count 2`, a draw whose `activeSlotCoeff` is 3/100: aeson prints it `3.0e-2` |
 | `active-slot-coeff.txt` | Haskell's text for every `activeSlotCoeff` `genActiveSlotCoeff` draws (n/100, n = 1..100), from 1,500 `generate --count 1` draws |
+| `generate-seeded.json` | `gen-header-seeded --seed 1 --count 8` (ours, Haskell's generator from a seed) from the `11.2.4-m7010c-dev2` build (`sha256:6dace1ff9ed67b2d28eefcd0e0eddc47233fcdf0a0cca4f6ed01e2d3d3e0d77d`, not pinned). The live test requires every build of the same plan to print these bytes |
 
 With a count of 8, QuickCheck's size is 8, so slots, block numbers and key
 bytes are small; the vector generator uses batches of 100.

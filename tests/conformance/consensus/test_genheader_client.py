@@ -13,6 +13,10 @@ tests run in default CI without Docker:
   constructors, bad hex, wrong key sizes, a verdict for another mutation);
 * the client and the vector generator refuse an unpinned image, and nothing
   is written with one;
+* the seeded exporter (``gen-header-seeded``, ours): its recorded output
+  parses exactly as ``generate``'s does, the client checks seed and count,
+  ``samples.jsonl.gz`` is written reproducibly, the meta's seeds parse
+  strictly, and ``--check`` regenerates every batch from its seed;
 * the Haskell sources the Dockerfile compiles and checks are the vendored
   ones at the 11.2.4 pin.
 
@@ -23,7 +27,9 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import gzip
 import hashlib
+import io
 import json
 import re
 from collections.abc import Sequence
@@ -39,6 +45,7 @@ from vibe.tools.oracle.genheader import (
     EXPECTED_ERROR,
     HASKELL_SOURCES,
     MUTATIONS,
+    SEED_MAX,
     GenHeader,
     GenHeaderError,
     Sample,
@@ -357,6 +364,71 @@ def test_client_runs_the_checked_id_without_network(
         client.generate(0)
 
 
+def test_client_runs_the_seeded_exporter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``generate_seeded`` runs our gen-header-seeded with --seed and --count, nothing else."""
+    _fake_image(monkeypatch)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    rec = _Recorder({"gen-header-seeded": _fixture("generate-seeded.json")})
+    client = GenHeader(runner=rec)
+    samples = client.generate_seeded(1, 8)
+    assert samples == parse_samples(_fixture("generate-seeded.json"))
+    assert rec.calls == [
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--entrypoint",
+            "gen-header-seeded",
+            FAKE_ID,
+            "--seed",
+            "1",
+            "--count",
+            "8",
+        ]
+    ]
+    assert client.generate_seeded_raw(SEED_MAX, 8) == _fixture("generate-seeded.json")
+    with pytest.raises(GenHeaderError, match="8 of 7"):
+        client.generate_seeded(1, 7)
+
+
+@pytest.mark.parametrize("seed", [-1, 2**63, True, 1.0, "1", None])
+def test_client_rejects_a_seed_mkqcgen_cannot_take(
+    monkeypatch: pytest.MonkeyPatch, seed: Any
+) -> None:
+    """``mkQCGen :: Int -> QCGen`` takes a 64-bit Int; seeds are kept non-negative."""
+    _fake_image(monkeypatch)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    rec = _Recorder({"gen-header-seeded": _fixture("generate-seeded.json")})
+    client = GenHeader(runner=rec)
+    with pytest.raises(GenHeaderError, match="seed must be"):
+        client.generate_seeded(seed, 8)
+    with pytest.raises(GenHeaderError, match="count must be"):
+        client.generate_seeded(1, 0)
+    assert rec.calls == []
+
+
+def test_recorded_seeded_output_parses_like_generate() -> None:
+    """gen-header-seeded prints generate's format: same parser, same byte-exact re-encoding.
+
+    ``generate-seeded.json`` is ``gen-header-seeded --seed 1 --count 8`` and
+    ``generate.json`` is Haskell's own ``generate --count 8``; both parse
+    with the strict parser and re-encode to their own bytes, with the same
+    field sets.
+    """
+    seeded_raw = _fixture("generate-seeded.json")
+    plain_raw = _fixture("generate.json")
+    seeded, plain = parse_samples(seeded_raw), parse_samples(plain_raw)
+    assert len(seeded) == len(plain) == 8
+    assert encode_samples(seeded) == seeded_raw
+    assert encode_samples(plain) == plain_raw
+    a, b = json.loads(seeded_raw), json.loads(plain_raw)
+    assert [set(x[0]) for x in a] == [set(x[0]) for x in b]
+    assert [set(x[1]) for x in a] == [set(x[1]) for x in b]
+    assert seeded != plain
+
+
 def test_client_raises_on_a_failed_command(monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_image(monkeypatch)
     monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
@@ -390,17 +462,31 @@ def test_vector_preview_refuses_the_repository_tests(monkeypatch: pytest.MonkeyP
 
 
 class _FakeGenHeader:
-    """Serves the recorded batch for every generate call; accepts every sample."""
+    """Serves the recorded batch for every generate call; accepts every sample.
+
+    ``generate_seeded`` is deterministic in the seed: the recorded samples
+    rotated by ``seed % 8``, so different seeds give different files.
+    """
 
     image_id = FAKE_ID
     pinned = False
+    #: Added to every seed; a test changes it to model a generator that changed.
+    drift = 0
 
     def __init__(self, *_: object, **__: object) -> None:
         self.batches = 0
+        self.seeds: list[int] = []
 
     def generate(self, count: int) -> tuple[Sample, ...]:
         self.batches += 1
         return parse_samples(_fixture("generate.json"))
+
+    def generate_seeded(self, seed: int, count: int) -> tuple[Sample, ...]:
+        self.batches += 1
+        self.seeds.append(seed)
+        recorded = parse_samples(_fixture("generate.json"))
+        k = (seed + self.drift) % len(recorded)
+        return recorded[k:] + recorded[:k]
 
     def validate(self, samples: Sequence[Sample]) -> tuple[genheader.ValidationResult, ...]:
         return tuple(genheader.ValidationResult(True, s.mutation, None) for s in samples)
@@ -429,6 +515,157 @@ def test_collect_and_render_round_trip(monkeypatch: pytest.MonkeyPatch) -> None:
         assert row["expected_error"] == EXPECTED_ERROR[row["mutation"]]
 
 
+def test_collect_uses_one_seed_per_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(genheader_vectors, "MUTATIONS", _present())
+    fake = _FakeGenHeader()
+    c = genheader_vectors.collect(fake, per_mutation=3, batch=8)  # type: ignore[arg-type]
+    assert c.seeds == fake.seeds == list(range(genheader_vectors.BASE_SEED, c.batches))
+    fake = _FakeGenHeader()
+    c = genheader_vectors.collect(fake, per_mutation=3, batch=8, seeds=[40, 41, 42, 43])  # type: ignore[arg-type]
+    assert c.seeds == fake.seeds == [40, 41, 42, 43][: c.batches]
+    with pytest.raises(GenHeaderError, match="seeds ran out"):
+        genheader_vectors.collect(_FakeGenHeader(), per_mutation=3, batch=8, seeds=[7])  # type: ignore[arg-type]
+
+
+def test_gzip_bytes_is_reproducible() -> None:
+    """samples.jsonl.gz: level 9, mtime 0, no file name, so equal content gives equal bytes."""
+    data = _fixture("generate.json") * 3
+    gz = genheader_vectors.gzip_bytes(data)
+    assert gz == genheader_vectors.gzip_bytes(bytes(data))
+    # RFC 1952: ID1 ID2, CM 8 (deflate), FLG 0 (no FNAME), MTIME 0, XFL 2 (level 9), OS 255.
+    assert gz[:10] == bytes.fromhex("1f8b08000000000002ff")
+    assert gzip.decompress(gz) == data
+    assert genheader_vectors.gunzip_bytes(gz) == data
+    assert genheader_vectors.gzip_bytes(data + b"x") != gz
+
+
+def _gzip_file(data: bytes, filename: str, mtime: int) -> bytes:
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename=filename, mode="wb", fileobj=buf, mtime=mtime) as f:
+        f.write(data)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    "gz",
+    [
+        pytest.param(_gzip_file(b"{}\n", "samples.jsonl", 0), id="file-name"),
+        pytest.param(_gzip_file(b"{}\n", "", 1797288911), id="mtime"),
+        pytest.param(gzip.compress(b"{}\n", compresslevel=1, mtime=0), id="level-1-header"),
+        pytest.param(b"{}\n", id="not-gzip"),
+        pytest.param(genheader_vectors.gzip_bytes(b"{}\n")[:-4], id="truncated"),
+    ],
+)
+def test_gunzip_bytes_fails_closed(gz: bytes) -> None:
+    with pytest.raises(GenHeaderError):
+        genheader_vectors.gunzip_bytes(gz)
+
+
+def _generation(**edit: Any) -> dict[str, Any]:
+    gen: dict[str, Any] = {
+        "per_mutation": 2,
+        "batch_size": 8,
+        "batches": 3,
+        "base_seed": 10,
+        "seeds": [10, 11, 12],
+    }
+    gen.update(edit)
+    return gen
+
+
+def test_parse_seeds_reads_the_meta() -> None:
+    assert genheader_vectors.parse_seeds(_generation()) == (2, 8, 10, [10, 11, 12])
+
+
+@pytest.mark.parametrize(
+    "gen",
+    [
+        pytest.param(_generation(seeds=[10, 11]), id="fewer-seeds-than-batches"),
+        pytest.param(_generation(seeds=[10, 12, 13]), id="not-consecutive"),
+        pytest.param(_generation(seeds=[11, 12, 13]), id="not-from-base-seed"),
+        pytest.param(_generation(seeds=[10, 11, True]), id="bool-seed"),
+        pytest.param(_generation(seeds=[10, 11, 12.0]), id="float-seed"),
+        pytest.param(_generation(seeds="10,11,12"), id="not-a-list"),
+        pytest.param(_generation(base_seed=-1, seeds=[-1, 0, 1]), id="negative"),
+        pytest.param(
+            _generation(base_seed=SEED_MAX - 1, seeds=[SEED_MAX - 1, SEED_MAX, SEED_MAX + 1]),
+            id="past-int64",
+        ),
+        pytest.param(_generation(batch_size=0), id="empty-batches"),
+        pytest.param(_generation(per_mutation=True), id="bool-count"),
+        pytest.param([], id="not-an-object"),
+    ],
+)
+def test_parse_seeds_fails_closed(gen: Any) -> None:
+    with pytest.raises(GenHeaderError):
+        genheader_vectors.parse_seeds(gen)
+
+
+def _preview(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    _fake_image(monkeypatch)
+    monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
+    monkeypatch.setattr(genheader_vectors, "MUTATIONS", _present())
+    monkeypatch.setattr(genheader_vectors, "GenHeader", _FakeGenHeader)
+    out = tmp_path / "preview"
+    argv = ["--preview", str(out), "--per-mutation", "2", "--batch", "8", "--base-seed", "5"]
+    assert genheader_vectors.main(argv) == 0
+    return out
+
+
+def test_preview_records_the_seeds_and_check_regenerates(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = _preview(monkeypatch, tmp_path)
+    metas = [json.loads((out / f"{n}.meta.json").read_text()) for n in genheader_vectors.FILES]
+    gen = metas[0]["generation"]
+    assert all(m["generation"] == gen for m in metas)
+    assert gen["base_seed"] == 5 and gen["seeds"] == list(range(5, 5 + gen["batches"]))
+    seeded = metas[0]["exporter"]["seeded_main"]
+    main_hs = ROOT / seeded["path"]
+    assert seeded["sha256"] == hashlib.sha256(main_hs.read_bytes()).hexdigest()
+    capsys.readouterr()
+    assert genheader_vectors.main(["--check", "--out", str(out)]) == 0
+    report = capsys.readouterr().out
+    for name in genheader_vectors.FILES:
+        assert f"{name}: regenerated from {len(gen['seeds'])} seeds; byte-identical" in report
+
+
+def test_check_fails_when_a_recorded_seed_is_changed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A meta whose seeds no longer give the frozen bytes fails, even if consistent."""
+    out = _preview(monkeypatch, tmp_path)
+    for name in genheader_vectors.FILES:
+        path = out / f"{name}.meta.json"
+        meta = json.loads(path.read_text())
+        meta["generation"]["base_seed"] += 1
+        meta["generation"]["seeds"] = [s + 1 for s in meta["generation"]["seeds"]]
+        path.write_text(json.dumps(meta))
+    assert genheader_vectors.main(["--check", "--out", str(out)]) == 1
+
+
+def test_check_fails_when_the_generator_no_longer_reproduces(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Same files and metas, but the image now maps the seeds to other samples."""
+    out = _preview(monkeypatch, tmp_path)
+    monkeypatch.setattr(_FakeGenHeader, "drift", 1)
+    assert genheader_vectors.main(["--check", "--out", str(out)]) == 1
+
+
+def test_check_fails_on_a_gz_that_is_not_gzip_bytes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Same content recompressed at another level: the .gz hash and regeneration both fail."""
+    out = _preview(monkeypatch, tmp_path)
+    gz = out / "samples.jsonl.gz"
+    content = gzip.decompress(gz.read_bytes())
+    other = genheader_vectors._GZIP_HEADER + gzip.compress(content, compresslevel=1, mtime=0)[10:]
+    assert other != gz.read_bytes() and gzip.decompress(other) == content
+    gz.write_bytes(other)
+    assert genheader_vectors.main(["--check", "--out", str(out)]) == 1
+
+
 def test_preview_writes_a_scratch_dir_that_checks(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -439,14 +676,30 @@ def test_preview_writes_a_scratch_dir_that_checks(
     out = tmp_path / "preview"
     argv = ["--preview", str(out), "--per-mutation", "2", "--batch", "8"]
     assert genheader_vectors.main(argv) == 0
+    content, on_disk = genheader_vectors.read_files(out)
     for name in genheader_vectors.FILES:
         meta = json.loads((out / f"{name}.meta.json").read_text())
-        data = (out / f"{name}.jsonl").read_bytes()
-        assert meta["sha256"] == hashlib.sha256(data).hexdigest()
+        assert meta["file"] == genheader_vectors.FILENAMES[name]
+        assert meta["sha256"] == hashlib.sha256(content[name]).hexdigest()
+        assert meta["bytes"] == len(content[name])
         assert meta["exporter"]["pinned"] is False
         assert meta["exporter"]["image_id"] == FAKE_ID
+        assert meta["exporter"]["entrypoint"] == {
+            "generate": "gen-header-seeded",
+            "validate": "gen-header",
+        }
+    assert sorted(p.name for p in out.glob("*.jsonl*")) == [
+        "contexts.jsonl",
+        "invalid.jsonl",
+        "samples.jsonl.gz",
+    ]
+    samples_meta = json.loads((out / "samples.meta.json").read_text())
+    assert samples_meta["gzip"]["sha256"] == hashlib.sha256(on_disk["samples"]).hexdigest()
+    assert samples_meta["gzip"]["bytes"] == len(on_disk["samples"])
+    assert gzip.decompress(on_disk["samples"]) == content["samples"]
     assert genheader_vectors.main(["--check", "--out", str(out)]) == 0
-    (out / "samples.jsonl").write_bytes((out / "samples.jsonl").read_bytes()[:-1] + b" \n")
+    gz = out / "samples.jsonl.gz"
+    gz.write_bytes(genheader_vectors.gzip_bytes(content["samples"][:-1] + b" \n"))
     assert genheader_vectors.main(["--check", "--out", str(out)]) == 1
 
 
@@ -483,17 +736,19 @@ def test_check_fails_on_an_edited_row_even_with_a_rehashed_meta(
     out = tmp_path / "preview"
     argv = ["--preview", str(out), "--per-mutation", "2", "--batch", "8"]
     assert genheader_vectors.main(argv) == 0
-    path = out / "samples.jsonl"
-    lines = path.read_bytes().splitlines()
+    path = out / "samples.jsonl.gz"
+    lines = gzip.decompress(path.read_bytes()).splitlines()
     target = next(i for i, ln in enumerate(lines) if json.loads(ln)["expected_error"] is not None)
     row = json.loads(lines[target])
     edit(row)
     lines[target] = json.dumps(row, separators=(",", ":")).encode()
     data = b"".join(ln + b"\n" for ln in lines)
-    path.write_bytes(data)
+    gz = genheader_vectors.gzip_bytes(data)
+    path.write_bytes(gz)
     meta_path = out / "samples.meta.json"
     meta = json.loads(meta_path.read_text())
     meta["sha256"] = hashlib.sha256(data).hexdigest()
+    meta["gzip"]["sha256"] = hashlib.sha256(gz).hexdigest()
     meta_path.write_text(json.dumps(meta))
     assert genheader_vectors.main(["--check", "--out", str(out)]) == 1
 
@@ -509,7 +764,7 @@ def test_vector_run_writes_nothing_when_the_answering_image_is_unpinned(
     monkeypatch.setattr(genheader_vectors, "MUTATIONS", _present())
     rec = _Recorder(
         {
-            "generate": _fixture("generate.json"),
+            "gen-header-seeded": _fixture("generate.json"),
             "validate": _fixture("validate.txt"),
             "cat": _fixture("versions.json"),
         }
