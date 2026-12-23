@@ -285,3 +285,22 @@ def test_protocol_parameters_from_genesis(name: str) -> None:
         assert _ratio(dvt["treasuryWithdrawal"]) == (
             u.drep_voting_thresholds.dvt_treasury_withdrawal.unbound_rational()
         )
+
+
+@pytest.mark.devnet
+@pytest.mark.skip(reason="needs a devnet slot (coordinator schedules)")
+@pytest.mark.parametrize(
+    ("profile", "expected"), [("conway", (11, 6)), ("conway-experimental", (12, 0))]
+)
+def test_declared_version_is_the_haskell_header_pv(
+    profile: str, expected: tuple[int, int]
+) -> None:
+    """On the M7.0.6 devnet profile, the Haskell nodes' block headers carry the protocol
+    version vibe declares for the same configuration (Protocol/Cardano.hs:192-194).
+
+    Run: start the ``profile`` devnet, read one Haskell-forged header's
+    ``protocolVersion`` over chain-sync, and compare it with
+    ``read_cardano_protocol_params(...).cardano_protocol_version`` for that
+    profile's configuration. The vibe-forged header check follows M7.8.8.
+    """
+    raise AssertionError("needs the devnet")
