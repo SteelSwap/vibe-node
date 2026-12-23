@@ -558,3 +558,39 @@ def test_check_gap_follows_check_gaps() -> None:
             assert golden.check_gap(cid) is None, cid
         elif kind in DECODE_GAPS or kind == "ledger/translations":
             assert golden.check_gap(cid) == golden.CHECK_GAPS[kind], cid
+
+
+def test_byron_helper_is_read_from_the_call_that_reads_each_file() -> None:
+    """Each Byron golden's helper comes from the call that reads it, not from its module.
+
+    The Byron round-trip modules call several helpers: ``goldenTestCBOR``,
+    ``goldenTestCBORExplicit`` (``Chain/Block/CBOR.hs:93-99``) and the local
+    ``filledInGoldenTestCBOR`` (``Chain/MempoolPayload/CBOR.hs:66-84``, a second
+    read of each mempool payload golden). Every one must be a known helper whose
+    value check is verified, so a vendor bump that reads a file through another
+    helper fails here.
+    """
+    assert _round_trip_helpers("byron-ledger/cbor/block/Header") == {
+        "vintage:goldenTestCBORExplicit"
+    }
+    assert _round_trip_helpers("byron-ledger/cbor/mempoolpayload/MempoolPayload1") == {
+        "vintage:goldenTestCBOR",
+        "vintage:filledInGoldenTestCBOR",
+    }
+    assert _round_trip_helpers("byron-ledger/cbor/common/Lovelace") == {
+        "cardano-base:goldenTestCBOR"
+    }
+    used = {
+        h
+        for cid in MANIFEST
+        if cid.startswith(("byron-ledger/", "byron-crypto/"))
+        and check_mode(cid) in _ROUND_TRIP_MODES
+        for h in _round_trip_helpers(cid)
+    }
+    assert used == {
+        "vintage:goldenTestCBOR",
+        "vintage:goldenTestCBORExplicit",
+        "vintage:filledInGoldenTestCBOR",
+        "cardano-base:goldenTestCBOR",
+    }
+    assert used <= set(_VALUE_CHAINS)
