@@ -1,0 +1,546 @@
+"""M7.4.4c, adversarial review of follow-up 5 (VNODE-596): S6's driver API, used hostilely.
+
+Follow-up 5 made ``StateStore.run_maintenance`` the stable body of S6's linked maintenance
+thread (``ResourceRegistry.fork_linked_thread``, ``vibe.core.resource_registry``), with
+``stop_maintenance`` as its public stop. The review drives that API as a careless or hostile
+LedgerDB would and checks what follow-up 5's own tests do not:
+
+* a ``stop_maintenance`` that races the fork (the loop thread has not reached
+  ``run_maintenance`` yet) still stops it: the stop is sticky for the store's life, so
+  ``stop_maintenance(); thread.wait_thread()`` never hangs;
+* with two loops, one stop (or a close) ends both at once, not one per wait slice;
+* two linked drivers, one cancelled through the registry: the other keeps the backlog;
+* an abandoned cancel (``cancel_thread`` timing out) with a replacement driver forked at
+  once: the old one's late exception never unregisters the new one;
+* the wrong order (the loop forked before the store is allocated in the registry, or the
+  store in an inner registry and the loop in an outer one) still shuts down cleanly;
+* the registry closing the store while a scan of the owner's is open;
+* ``stop_maintenance`` racing ``close`` and a fresh load;
+* the liveness bound (question 36): a slow but progressing driver (checkpoint passes longer
+  than ``MAINTENANCE_LIVENESS_S``) with large tip flushes never has its backlog handed to
+  the tip path; a driver that makes no progress outside a checkpoint still does;
+* SIGKILL at the attach, the re-arm, the fold, the page drop and the detach of a real loop
+  thread: the reopened store is at its last commit, ``integrity_check`` ok, nothing pending.
+
+The registry is the real one (``with_registry``, ``fork_linked_thread``) wherever a thread
+is involved, except where a plain thread is the point (a loop started late).
+"""
+
+from __future__ import annotations
+
+import os
+import random
+import sqlite3
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vibe.cardano.ledger.core.coin import CompactCoin
+from vibe.cardano.ledger.state_store import StateStore
+from vibe.cardano.ledger.state_store import store as store_mod
+from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE, cred_key
+from vibe.core.resource_registry import (
+    THREAD_CANCEL_GRACE_S,
+    AsyncCancelled,
+    with_registry,
+)
+
+from .test_state_store import _cred
+from .test_state_store_cancellation import _assert_consistent, _backlog, _bounded, _seed_map
+from .test_state_store_maintenance import (
+    _autocheckpoint,
+    _boundary_with_a_reader,
+    _digest,
+    _reward_sized_flush,
+    _size,
+    _tip,
+    _wait_for,
+)
+
+_AUTO = store_mod._AUTOCHECKPOINT_PAGES
+
+
+def _done(th: Any, timeout: float) -> bool:
+    return bool(th._done.wait(timeout))
+
+
+def _drain_or_error(it: Any) -> int:
+    try:
+        return sum(1 for _ in it)
+    except sqlite3.Error:
+        return -1
+
+
+# -- 1. the stop: sticky, and seen by every loop --------------------------------------------
+
+
+def test_a_stop_that_races_the_fork_still_stops_the_loop(tmp_path: Path) -> None:
+    """``stop_maintenance()`` before the forked loop has reached ``run_maintenance``.
+
+    A LedgerDB that forks the loop and shuts down at once (a failed start) calls
+    ``stop_maintenance()`` and then ``wait_thread()``. The loop thread may not have run a
+    single instruction of ``run_maintenance`` yet (measured before the fix: 2 of 200 forks
+    with ``sys.setswitchinterval(1e-6)``). Follow-up 5's stop was a generation the loop read
+    as it started, so a loop that started after the call missed it and ran on, and
+    ``wait_thread`` hung until something closed the store. Here the late start is made
+    certain: the loop starts only after the stop. It must return at once.
+    """
+    store = StateStore.open(tmp_path)
+    try:
+        go = threading.Event()
+
+        def body() -> None:
+            go.wait(5)  # the OS has not scheduled the loop thread yet
+            store.run_maintenance(poll=30.0)
+
+        with with_registry() as rr:
+            th = rr.fork_linked_thread("ledgerdb-maintenance", body)
+            store.stop_maintenance()  # the LedgerDB's shutdown, right after the fork
+            go.set()
+            stopped = _done(th, 2.0)  # what wait_thread would do, bounded
+        assert stopped, "the loop missed a stop issued before it started"
+        th.wait_thread()  # returned, not cancelled
+        assert not store._maint_drivers
+    finally:
+        store.close()
+
+
+def test_one_stop_or_close_ends_every_loop_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two loops on one store (a LedgerDB that forked the driver twice).
+
+    ``_Wake`` hands one wake to one waiter, so a stop woke one loop and the other saw it
+    only at the end of its wait slice. With the slice patched to 5 s the second loop must
+    still end at once: a loop that returns passes the wake on.
+    """
+    monkeypatch.setattr(store_mod, "_MAINTENANCE_CANCEL_SLICE_S", 5.0, raising=False)
+    for how in ("stop", "close"):
+        store = StateStore.open(tmp_path / how)
+        try:
+            with with_registry() as rr:
+                ths = [
+                    rr.fork_linked_thread(f"m{i}", lambda: store.run_maintenance(poll=30.0))
+                    for i in range(2)
+                ]
+                _wait_for(lambda: len(store._maint_drivers) == 2, "the drivers never attached")
+                time.sleep(0.02)  # both waiting
+                t0 = time.monotonic()
+                store.stop_maintenance() if how == "stop" else store.close()
+                ended = [_done(th, 2.0) for th in ths]
+                took = time.monotonic() - t0
+            assert all(ended), (how, ended)
+            assert took < 1.0, (how, took)  # not one slice per loop
+            for th in ths:
+                th.wait_thread()
+            assert not store._maint_drivers
+        finally:
+            store.close()
+
+
+# -- 2. two drivers, an abandoned cancel and its replacement --------------------------------
+
+
+def test_two_linked_drivers_one_cancelled_the_other_keeps_the_backlog(tmp_path: Path) -> None:
+    rng = random.Random(211)
+    store = StateStore.open(tmp_path)
+    try:
+        m = _seed_map(store, rng)
+        with with_registry() as rr:
+            a = rr.fork_linked_thread("a", lambda: store.run_maintenance(poll=0.02))
+            b = rr.fork_linked_thread("b", lambda: store.run_maintenance(poll=0.02))
+            _wait_for(lambda: len(store._maint_drivers) == 2, "the drivers never attached")
+            _groups, scan = _backlog(store, rng, 2_000)
+            a.cancel_thread()
+            assert _done(a, 0), "the cancel of an idle loop timed out"
+            with pytest.raises(AsyncCancelled):
+                a.wait_thread()
+            assert len(store._maint_drivers) == 1  # b's registration survives
+            assert _autocheckpoint(store) == 0  # the backlog is still the driver's
+            m = _tip(store, m, rng, b"tip-0")
+            assert store.maintenance_pending  # the tip path left it to b
+            sum(1 for _ in scan)
+            _wait_for(lambda: not store.maintenance_pending, "b never folded it")
+            store.stop_maintenance()
+            assert _done(b, 2.0)
+        b.wait_thread()
+        _assert_consistent(store, m, rng, new_driver=False)
+    finally:
+        store.close()
+
+
+def test_an_abandoned_cancel_never_unregisters_its_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``cancel_thread`` times out (the step is in a 1.5 s checkpoint) and the LedgerDB forks
+    a new driver at once, in a new registry. The old loop's exception lands later; its exit
+    must unregister only itself, so the new driver keeps the backlog and folds the next one.
+    """
+    rng = random.Random(223)
+    real = store_mod._wal_checkpoint
+    slow = {"on": False}
+
+    def slow_checkpoint(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+        if slow["on"] and db is store._maint_db:
+            slow["on"] = False
+            time.sleep(1.5)
+        return real(db, mode)
+
+    monkeypatch.setattr(store_mod, "_wal_checkpoint", slow_checkpoint)
+    store = StateStore.open(tmp_path)
+    try:
+        m = _seed_map(store, rng)
+        _groups, scan = _backlog(store, rng, 2_000)
+        sum(1 for _ in scan)
+        with with_registry() as old:
+            slow["on"] = True
+            th = old.fork_linked_thread("old", lambda: store.run_maintenance(poll=30.0))
+            _wait_for(lambda: not slow["on"], "the step never started")
+        assert not _done(th, 0), "the old loop should still be inside its checkpoint"
+        with with_registry() as new:
+            nth = new.fork_linked_thread("new", lambda: store.run_maintenance(poll=0.02))
+            assert _done(th, 5), "the old loop's cancel never landed"
+            with pytest.raises(AsyncCancelled):
+                th.wait_thread()
+            _wait_for(lambda: len(store._maint_drivers) == 1, "the new driver is not alone")
+            _groups, scan = _backlog(store, rng, 2_000)
+            assert _autocheckpoint(store) == 0  # the new driver's backlog
+            sum(1 for _ in scan)
+            _wait_for(lambda: not store.maintenance_pending, "the new driver never folded")
+        assert _done(nth, 0)
+        _assert_consistent(store, m, rng, new_driver=False)
+    finally:
+        store.close()
+
+
+# -- 3. the wrong order, nested registries, and a scan open across the close ----------------
+
+
+@pytest.mark.parametrize("order", ["forked-before-allocated", "store-in-inner-registry"])
+def test_the_wrong_order_still_shuts_down_cleanly(tmp_path: Path, order: str) -> None:
+    """``forked-before-allocated``: the loop forked, then the store allocated (newest first
+    would release the store first, but ``_release_all_by`` cancels every thread before it
+    releases any resource, resource_registry.py:733-752, so the order does not matter).
+    ``store-in-inner-registry``: the inner registry closes the store while the outer one's
+    loop runs; the loop sees the close and returns by itself (no failure is delivered).
+    """
+    rng = random.Random(227)
+    with with_registry() as outer:
+        if order == "forked-before-allocated":
+            store = StateStore.open(tmp_path)
+            th = outer.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
+            outer.allocate(lambda _rid: store, StateStore.close)
+            m = _seed_map(store, rng)
+            _groups, scan = _backlog(store, rng, 2_000)
+            sum(1 for _ in scan)
+            _wait_for(lambda: not store.maintenance_pending, "the loop never folded it")
+            expected = dict(m.items())
+        else:
+            with with_registry() as inner:
+                _k, store = inner.allocate(
+                    lambda _rid: StateStore.open(tmp_path), StateStore.close
+                )
+                th = outer.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
+                m = _seed_map(store, rng)
+                _groups, scan = _backlog(store, rng, 2_000)
+                sum(1 for _ in scan)
+                _wait_for(lambda: not store.maintenance_pending, "the loop never folded it")
+                expected = dict(m.items())
+            assert _done(th, 1.0), "the loop did not return when its store closed"
+            th.wait_thread()  # returned normally: nothing to deliver to the owner
+        t0 = time.monotonic()
+    assert time.monotonic() - t0 < THREAD_CANCEL_GRACE_S
+    assert _done(th, 0)
+    with StateStore.open(tmp_path) as reopened:
+        assert dict(reopened.anchor_map(INSTANT_STAKE).items()) == expected
+        assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_the_registry_closes_the_store_while_a_scan_is_open(tmp_path: Path) -> None:
+    """The owner keeps a scan open (pinning a backlog) across the registry's close.
+
+    The close cancels the loop, then closes the store: neither waits for the scan. The scan
+    keeps its own connection; once it is dropped the connection closes. The reopened store
+    folds the backlog on its boot path and is intact.
+    """
+    rng = random.Random(229)
+    with with_registry() as rr:
+        _k, store = rr.allocate(lambda _rid: StateStore.open(tmp_path), StateStore.close)
+        th = rr.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
+        m = _seed_map(store, rng)
+        _groups, scan = _backlog(store, rng, 2_000)
+        assert store.maintenance_pending
+        expected = dict(m.items())
+        t0 = time.monotonic()
+    assert time.monotonic() - t0 < 0.5 * THREAD_CANCEL_GRACE_S
+    assert _done(th, 0)
+    with pytest.raises(AsyncCancelled):
+        th.wait_thread()
+    # the scan's snapshot is still readable, or it fails cleanly; it must not hang or crash
+    _bounded(lambda s=scan: _drain_or_error(s), "the scan after the close")
+    del scan, _groups
+    with StateStore.open(tmp_path) as reopened:
+        assert not reopened.maintenance_pending
+        assert _size(Path(f"{reopened.path}-wal")) < 1 << 20  # folded by the open
+        assert dict(reopened.anchor_map(INSTANT_STAKE).items()) == expected
+        assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_stop_maintenance_racing_close_and_a_fresh_load(tmp_path: Path) -> None:
+    """``stop_maintenance`` hammered on one thread, a fresh load then ``close`` on another.
+
+    A loop runs meanwhile. Nothing deadlocks, the loop ends, and the store reopens with
+    the loaded state.
+    """
+    rng = random.Random(233)
+    store = StateStore.open(tmp_path)
+    _seed_map(store, rng)
+    _groups, scan = _backlog(store, rng, 2_000)
+    sum(1 for _ in scan)
+    entries = sorted(
+        (cred_key(_cred(rng)), CompactCoin(rng.randrange(1, 1 << 40))) for _ in range(500)
+    )
+    stopping = threading.Event()
+
+    def hammer() -> None:
+        while not stopping.is_set():
+            store.stop_maintenance()
+            time.sleep(0.0005)
+
+    with with_registry() as rr:
+        th = rr.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
+        hm = threading.Thread(target=hammer, daemon=True)
+        hm.start()
+
+        def load_and_close() -> None:
+            with store.loading(fresh=True):
+                store.load_map(INSTANT_STAKE, iter(entries))
+                store.set_label(b"loaded")
+            store.close()
+
+        _bounded(load_and_close, "the fresh load and close", timeout=10)
+        stopping.set()
+        hm.join(5)
+        assert _done(th, 2.0), "the loop did not end"
+    th.wait_thread()
+    with StateStore.open(tmp_path) as reopened:
+        assert reopened.label == b"loaded"
+        assert reopened.count_rows(INSTANT_STAKE, b"") == len(entries)
+        assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+# -- 4. the liveness bound (question 36) ------------------------------------------------------
+
+
+def test_a_slow_but_progressing_driver_keeps_its_backlog_through_large_flushes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each checkpoint pass of the driver takes longer than ``MAINTENANCE_LIVENESS_S``.
+
+    A real first pass copies the whole backlog (906 MiB at 5.2 M accounts; seconds on a
+    fast disk, more on a slow one) and holds SQLite's checkpoint lock throughout, so no
+    other connection can fold anything meanwhile. Follow-up 5 noted progress only when a
+    pass returned, so a flush past the bound in a pass longer than the window judged the
+    driver stale and handed the backlog to the tip path for good (the automatic checkpoint
+    back on: the next tip ``COMMIT`` that won the checkpoint lock between two passes copied
+    what the driver had not yet). A driver inside a checkpoint is working, not stuck: the
+    backlog must stay the driver's, and the driver must fold it. Window 0.25 s, passes
+    0.5 s, bound 1 MiB, a several-MiB tip flush every 20 ms for 2 s.
+    """
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
+    monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.25, raising=False)
+    real = store_mod._wal_checkpoint
+
+    def slow(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+        if "store" in box and db is box["store"]._maint_db and mode == "PASSIVE":
+            time.sleep(0.5)  # a long copy (a C call, as the real one)
+        return real(db, mode)
+
+    monkeypatch.setattr(store_mod, "_wal_checkpoint", slow)
+    rng = random.Random(239)
+    box: dict[str, StateStore] = {}
+    store = box["store"] = StateStore.open(tmp_path)
+    tripped: list[float] = []
+    real_tip_fold = store._tip_fold
+
+    def watched(started: float) -> bool:
+        was = store._maint_pending
+        out = real_tip_fold(started)
+        if store._maint_overflow or (was and not store._maint_pending):  # handed back
+            tripped.append(time.monotonic())
+        return out
+
+    store._tip_fold = watched  # type: ignore[method-assign]
+    try:
+        with with_registry() as rr:
+            th = rr.fork_linked_thread(
+                "ledgerdb-maintenance", lambda: store.run_maintenance(poll=0.05)
+            )
+            m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+            _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
+            sum(1 for _ in scan)  # the reader ends: the driver's passes begin
+            end = time.monotonic() + 2.0
+            i = 0
+            while time.monotonic() < end:
+                m = _reward_sized_flush(store, m, rng, 3_000)
+                i += 1
+                time.sleep(0.02)
+            assert not tripped, f"handed to the tip path after {i} flushes"
+            _wait_for(lambda: not store.maintenance_pending, "the driver never folded it", 20)
+            assert not tripped
+            assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+        assert _done(th, 0)
+    finally:
+        del store._tip_fold
+        store.close()
+
+
+def test_a_driver_making_no_progress_outside_a_checkpoint_is_still_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other side: a driver attached that never gets to a checkpoint.
+
+    Its thread is parked on ``_maint_lock`` (held by the test). Past the window and the
+    bound the tip path takes the backlog back and folds it, as follow-up 4's stuck driver.
+    """
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
+    monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.25, raising=False)
+    rng = random.Random(241)
+    store = StateStore.open(tmp_path)
+    try:
+        with with_registry() as rr:
+            th = rr.fork_linked_thread(
+                "ledgerdb-maintenance", lambda: store.run_maintenance(poll=0.05)
+            )
+            m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+            _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
+            held = threading.Event()
+            release = threading.Event()
+
+            def park() -> None:
+                with store._maint_lock:
+                    held.set()
+                    release.wait(10)
+
+            pt = threading.Thread(target=park, daemon=True)
+            pt.start()
+            held.wait(5)
+            sum(1 for _ in scan)
+            time.sleep(0.4)  # longer than the window: no pass since the hand-over
+            m = _reward_sized_flush(store, m, rng, 30_000)
+            m = _tip(store, m, rng, b"tip-0")
+            assert not store.maintenance_pending, "a stuck driver kept the backlog"
+            assert _autocheckpoint(store) == _AUTO
+            release.set()
+            pt.join(5)
+            assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+        assert _done(th, 0)
+    finally:
+        store.close()
+
+
+# -- 5. SIGKILL at each phase of a real loop thread -------------------------------------------
+
+_CHILD = textwrap.dedent(
+    """
+    import os, random, signal, sys, threading
+    sys.path.insert(0, sys.argv[3])
+    from ledger.test_state_store_maintenance import _boundary_with_a_reader, _digest, _tip
+    from vibe.cardano.ledger.state_store import StateStore
+    from vibe.cardano.ledger.state_store import store as st
+    from vibe.core.resource_registry import with_registry
+
+    path, point = sys.argv[1], sys.argv[2]
+    kill = lambda: os.kill(os.getpid(), signal.SIGKILL)
+    loop = []
+    S = st.StateStore
+
+    def on_loop():
+        return loop and threading.get_ident() == loop[0]
+
+    def hook(name, after=True):
+        real = getattr(S, name)
+
+        def wrapped(self, *a, **k):
+            if on_loop() and not after:
+                kill()
+            out = real(self, *a, **k)
+            if on_loop():
+                kill()
+            return out
+
+        setattr(S, name, wrapped)
+
+    rng = random.Random(251)
+    store = StateStore.open(path)
+    m, big, scan = _boundary_with_a_reader(store, rng, 60_000)
+    gid = big.ss_active_stake.un_active_stake.group.gid
+    m = _tip(store, m, rng, b"v1")
+    store.flush([], label=b"v1", groups=[gid])
+    print("v1", gid, _digest(store, gid), flush=True)
+    if point == "attach":
+        hook("_attach_maintenance_driver")
+    elif point == "rearm":
+        hook("_rearm_wal_bound")
+    elif point == "fold":
+        hook("_end_maintenance")
+    elif point == "drop":
+        real_drop = st._drop_cached
+        def drop(p):
+            real_drop(p)
+            if on_loop():
+                kill()
+        st._drop_cached = drop
+    elif point == "detach":
+        hook("_detach_maintenance_driver", after=False)
+
+    def body():
+        loop.append(threading.get_ident())
+        store.run_maintenance(poll=0.02)
+
+    with with_registry() as rr:
+        th = rr.fork_linked_thread("ledgerdb-maintenance", body)
+        if point == "rearm":
+            import time; time.sleep(0.3)  # pinned steps re-arm
+        sum(1 for _ in scan)  # the reader ends: the loop folds
+        import time
+        deadline = time.monotonic() + 30
+        while store.maintenance_pending and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if point == "detach":
+            store.stop_maintenance()
+            th._done.wait(5)
+    print("not killed", flush=True)
+    """
+)
+
+
+@pytest.mark.parametrize("point", ["attach", "rearm", "fold", "drop", "detach"])
+def test_sigkill_at_each_phase_of_the_loop_leaves_the_last_commit(
+    tmp_path: Path, point: str
+) -> None:
+    d = tmp_path / "db"
+    tests_dir = str(Path(__file__).resolve().parents[1])
+    p = subprocess.run(
+        [sys.executable, "-c", _CHILD, str(d), point, tests_dir],
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert p.returncode == -9, p.stdout[-2000:] + p.stderr[-2000:]
+    _tag, gid, digest = p.stdout.splitlines()[0].split()
+    with StateStore.open(d) as store:
+        assert store.label == b"v1"
+        assert store.anchor_groups() == [int(gid)]
+        assert _digest(store, int(gid)) == digest
+        assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert not store.maintenance_pending
+        assert _autocheckpoint(store) == _AUTO
+        assert _size(Path(f"{store.path}-wal")) < 1 << 20  # folded by the open
+    assert os.path.exists(d)
