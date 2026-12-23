@@ -420,7 +420,7 @@ def _parse_utc(text: str) -> float:
         t = t[:-1] + "+00:00"
     dt = datetime.fromisoformat(t)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)  # noqa: UP017 - datetime.UTC needs 3.11
+        dt = dt.replace(tzinfo=timezone.utc)
     return dt.timestamp()
 
 
