@@ -10,3 +10,10 @@ import: cabal.project
 import: cabal.project.freeze
 
 packages: storage-traces
+
+-- Pass 2 (LedgerDB V2 state machine): quickcheck-dynamic is the one library
+-- storage-test links that the 11.2.4 freeze does not pin (the node does not
+-- link it). ouroboros-consensus.cabal (5.5.0.0, test-suite storage-test)
+-- asks for ^>=4; 4.0.1 is the newest 4.x on Hackage at the oracle's
+-- index-state (uploaded 2025-07-14), so the solver would pick it anyway.
+constraints: quickcheck-dynamic ==4.0.1

@@ -1,0 +1,20 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":47268782193,"secParam":1}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"TruncateSnapshots","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"TruncateSnapshots","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"blocks":[{"hash":[0],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[0],"slot":1}},"valid":true},{"hash":[0,0],"slot":2,"tx":{"consumed":{"hash":[0],"slot":1},"produced":{"hash":[0,0],"slot":2}},"valid":true}],"cmd":"ValidateAndCommit","handles":{"ledgerdb":1,"traced":1},"polarity":"-","post":true,"precondition":true,"resp":"exceeded","rollback":2}
+{"cmd":"GetState","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":{"imm":"origin","vol":"origin"}}
+{"blocks":[{"hash":[0],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[0],"slot":1}},"valid":true},{"hash":[0,0],"slot":2,"tx":{"consumed":{"hash":[0],"slot":1},"produced":{"hash":[0,0],"slot":2}},"valid":true},{"hash":[0,0,0],"slot":3,"tx":{"consumed":{"hash":[0,0],"slot":2},"produced":{"hash":[0,0,0],"slot":3}},"valid":true},{"hash":[7,0,0,0],"slot":4,"tx":{"consumed":{"hash":[0,0,0],"slot":3},"produced":{"hash":[7,0,0,0],"slot":4}},"valid":false}],"cmd":"ValidateAndCommit","handles":{"ledgerdb":1,"traced":1},"haskell_model_unchanged":true,"polarity":"-","post":true,"precondition":true,"resp":"exceeded","rollback":2}
+{"cmd":"WipeLedgerDB","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"WipeLedgerDB","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"blocks":[{"hash":[2],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[2],"slot":1}},"valid":true},{"hash":[0,2],"slot":2,"tx":{"consumed":{"hash":[2],"slot":1},"produced":{"hash":[0,2],"slot":2}},"valid":true},{"hash":[7,0,2],"slot":3,"tx":{"consumed":{"hash":[0,2],"slot":2},"produced":{"hash":[7,0,2],"slot":3}},"valid":false}],"cmd":"ValidateAndCommit","error":"Unexpected ledger errorExtValidationErrorLedger InvalidBlock on point Point (At (Block {blockPointSlot = SlotNo 2, blockPointHash = (testHashFromList [2,0])}))","handles":{"ledgerdb":1,"traced":1},"haskell_model_unchanged":true,"polarity":"-","post":true,"precondition":true,"resp":"invalid","rollback":0}
+{"cmd":"OpenAndCloseForker","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"OpenAndCloseForker","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"DropAndRestore","fs":{},"handles":{"ledgerdb":1,"traced":1},"n":0,"polarity":"+","post":true,"precondition":true,"salt":12944823653}
+{"blocks":[],"cmd":"ValidateAndCommit","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}
+{"blocks":[],"cmd":"ValidateAndCommit","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}
+{"cmd":"GetState","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":{"imm":"origin","vol":"origin"}}
+{"cmd":"OpenAndCloseForker","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
+{"cmd":"WipeLedgerDB","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true}
