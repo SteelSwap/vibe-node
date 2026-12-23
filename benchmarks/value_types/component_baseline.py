@@ -6,8 +6,8 @@ with ``vibe.tools.memprof``:
 
 * ImmutableDB index: ``storage.immutable.ImmutableDB._hash_index`` (one
   ``_SecondaryEntry`` per block, the dict decision A4 replaces with mmap'd index files);
-* VolatileDB: ``storage.volatile.VolatileDB`` holding the newest k = 2160 blocks in RAM
-  (what A5 replaces with Haskell's ``blocks-N.dat`` files);
+* VolatileDB: ``storage.volatile_db`` (A5, Haskell's ``blocks-N.dat`` files) holding
+  the newest k = 2160 blocks on disk, with only its index maps in RAM;
 * LedgerDB: ``storage.ledger.LedgerDB`` Arrow table plus its TxIn -> row dict, loaded
   with the snapshot's whole UTxO (what A1 replaces);
 * Ledger state: ``ledger.shelley_delegation.DelegationState`` rewards, delegations and
@@ -42,9 +42,10 @@ def build(db: Path, trace: bool) -> dict:
 
     from vibe.cardano.ledger.shelley_delegation import DelegationState
     from vibe.cardano.serialization import legacy_cbor
+    from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
     from vibe.cardano.storage.immutable import ImmutableDB, _SecondaryEntry
     from vibe.cardano.storage.ledger import LedgerDB
-    from vibe.cardano.storage.volatile import VolatileDB
+    from vibe.cardano.testing.chain_blocks import open_volatile_db
     from vibe.tools.memprof import ComponentProfiler
 
     tmp = tempfile.TemporaryDirectory(prefix="vibe-membase-")
@@ -66,7 +67,10 @@ def build(db: Path, trace: bool) -> dict:
     prof.register("ImmutableDB index", imm)
 
     with prof.step("VolatileDB"):
-        vol = VolatileDB()
+        # The node's VolatileDB keeps blocks in blocks-N.dat files and only
+        # its index maps in memory (VolatileDB/Impl/State.hs), so it is opened
+        # on a real directory.
+        vol = open_volatile_db(Path(tmp.name) / "vol")
         newest: list[tuple[bytes, bytes]] = []
         for c in reversed(chunks):
             sec = (db / "immutable" / f"{c:05d}.secondary").read_bytes()
@@ -74,10 +78,10 @@ def build(db: Path, trace: bool) -> dict:
             newest[:0] = list(zip(hashes, iter_chunk_blocks(db, c), strict=True))
             if len(newest) >= K:
                 break
-        for h, raw in newest[-K:]:
-            _era, blk = legacy_cbor.loads(raw)
-            hb = blk[0][0]
-            vol.add_block(h, hb[1], hb[2] or b"", hb[0], raw)
+        volatile_blocks = 0
+        for _h, raw in newest[-K:]:
+            vol.put_block(decode_cardano_disk_block(raw))
+            volatile_blocks += 1
         del newest
     prof.register("VolatileDB", vol)
 
@@ -120,7 +124,7 @@ def build(db: Path, trace: bool) -> dict:
     rep = prof.report()
     rep["counts"] = {
         "immutable_blocks": len(imm._hash_index),
-        "volatile_blocks": len(vol._blocks),
+        "volatile_blocks": volatile_blocks,
         "utxo_entries": len(ldb),
         "accounts": len(deleg.rewards),
         "pools": len(deleg.pools),

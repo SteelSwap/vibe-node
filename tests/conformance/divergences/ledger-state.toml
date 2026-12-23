@@ -4,20 +4,24 @@
 # node. The test runs as xfail(strict=True): if it starts passing (XPASS) the
 # suite fails, so the PR that fixes the divergence must delete its entry here.
 # (Haskell analogue: tasty's expectFailBecause.) Only the ledger-state system edits
-# this file. Format, all keys required and non-empty:
+# this file. Format, all keys but `match` required and non-empty:
 #
 # [[divergence]]
 # test_id = "tests/conformance/golden/test_consensus_golden.py::test_decode[disk/Block_Conway]"
 # finding = "SER-1"                       # finding ID from the M7 review
-# owner_branch = "m7.1.1-binary-decoder"  # branch that will fix it (starts with m7.)
+# owner_branch = "m7.1.1-binary-decoder"  # m7.* branch that fixes it, or "upgrade-track (VNODE-598)"
+# raises = ["NotImplementedError"]        # what it fails with today (--runxfail); closed vocabulary
 # note = "header hash recomputed from re-encoding"
 #
+# An optional `match` regex narrows `raises` to a message; it is required
+# with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py::test_utxo_state_accepts_cbor_tx_out"
 finding = "CDB-16"
 owner_branch = "m7.1.8-value-txout"
+raises = ["NotImplementedError"]
 note = "UTxOState entries in CBOR TxOut form (pre-MemPack snapshots) need m7.1.8's BabbageTxOut decoder"
 
 # m7.4.3: the typed governance-state golden round trips need leaf decoders that are
@@ -29,18 +33,21 @@ note = "UTxOState entries in CBOR TxOut form (pre-MemPack snapshots) need m7.1.8
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py::test_golden_roundtrip[queryProposals]"
 finding = "EPOCH-01"
 owner_branch = "m7.1.9-certs-governance"
+raises = ["NotImplementedError"]
 note = "GovActionState holds ProposalProcedure (decode_proposal_procedure stub, m7.1.9; PParamsUpdate m7.4.2) and credential vote keys (decode_credential stub, m7.1.4)"
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py::test_golden_roundtrip[queryRatifyState]"
 finding = "EPOCH-01"
 owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
 note = "EnactState holds credentials (decode_credential stub, m7.1.4) and enacted ProposalProcedures (m7.1.9); ConwayPParams decodes since #189"
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py::test_golden_roundtrip[queryGovState]"
 finding = "EPOCH-01"
 owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
 note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1.4); ConwayPParams decodes since #189"
 
 # --- m7.0.4 golden corpus (VNODE-447): pre-Conway PParams JSON (m7.4.18), LeiosCert and Dijkstra PParams (upgrade track).
@@ -51,59 +58,760 @@ note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-binary/LeiosCertPV12.cbor]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "LeiosCert (PV12+) has no vibe codec; Leios is NEW (plan §7.1); ledger-binary GoldenSpec.hs exampleLeiosCert"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-binary/LeiosCertPV13.cbor]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
 note = "LeiosCert (PV12+) has no vibe codec; Leios is NEW (plan §7.1); ledger-binary GoldenSpec.hs exampleLeiosCert"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/alonzo/impl/golden/pparams.json]"
 finding = "EVID-5"
 owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["NotImplementedError"]
 note = "alonzo pparams.json (decode only, JSON.hs:70-76): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/babbage/impl/golden/pparams.json]"
 finding = "EVID-5"
 owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["NotImplementedError"]
 note = "babbage pparams.json (decode only, JSON.hs:70-76): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/pparams.json]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["NotImplementedError"]
 note = "dijkstra pparams.json (decode only, JSON.hs:70-76): Dijkstra PParams are NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/shelley/impl/golden/pparams.json]"
 finding = "EVID-5"
 owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["NotImplementedError"]
 note = "shelley pparams.json (decode only, JSON.hs:70-76): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/alonzo/impl/golden/pparams-update.json]"
 finding = "EVID-5"
 owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["NotImplementedError"]
 note = "alonzo pparams-update.json (encodePretty, JSON.hs:78-87): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/babbage/impl/golden/pparams-update.json]"
 finding = "EVID-5"
 owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["NotImplementedError"]
 note = "babbage pparams-update.json (encodePretty, JSON.hs:78-87): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/pparams-update.json]"
 finding = "BHFC-13"
-owner_branch = "m7.upgrade-track"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["NotImplementedError"]
 note = "dijkstra pparams-update.json (encodePretty, JSON.hs:78-87): Dijkstra PParams are NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/shelley/impl/golden/pparams-update.json]"
 finding = "EVID-5"
 owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["NotImplementedError"]
 note = "shelley pparams-update.json (encodePretty, JSON.hs:78-87): vibe has typed PParams JSON for Conway only; pre-Conway PParams JSON is read by the Shelley genesis (sgProtocolParams)"
+
+# --- m7.0.4b golden corpus extra roots (VNODE-447): the cardano-ledger-api query goldens, the Alonzo and Shelley genesis goldens.
+# Each entry is one vendored golden file (case id in brackets); see
+# docs/development/test-matrix.md for the per-kind table. The owner deletes the
+# entries its PR turns into XPASS.
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/mainnet-alonzo-genesis.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["MissingCodecError"]
+note = "eitherDecodeFileStrict as AlonzoGenesis must equal expectedGenesis (Alonzo/Golden.hs:221-227): no AlonzoGenesis JSON adapter"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryAccountsDeposits.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryAccountsDeposits (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryChainAccountState.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryChainAccountState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryCommitteeMembersState.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryCommitteeMembersState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryConstitution.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryConstitution (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryConstitutionHash.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryConstitutionHash (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryCurrentEpochNo.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryCurrentEpochNo (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryCurrentPParams.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryCurrentPParams (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryDRepDelegatees.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryDRepDelegatees (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryDRepDelegations.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryDRepDelegations (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryDRepStakeDistr.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryDRepStakeDistr (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryDRepState.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryDRepState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryFuturePParams.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryFuturePParams (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryGovState.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryGovState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryPoolParameters.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryPoolParameters (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryPoolState.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryPoolState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryProposals.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryProposals (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryRatifyState.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryRatifyState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryRegisteredDRepStakeDistr.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryRegisteredDRepStakeDistr (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/querySPOStakeDistr.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway querySPOStakeDistr (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/querySetSnapshotStakePoolDistr.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway querySetSnapshotStakePoolDistr (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryStakePoolDefaultVote.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryStakePoolDefaultVote (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryStakePoolDelegsAndRewards.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryStakePoolDelegsAndRewards (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryStakePoolRelays.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryStakePoolRelays (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryStakeSnapshots.cbor]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryStakeSnapshots (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryAccountsDeposits.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryAccountsDeposits (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryChainAccountState.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryChainAccountState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryCommitteeMembersState.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryCommitteeMembersState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryConstitution.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryConstitution (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryConstitutionHash.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryConstitutionHash (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryCurrentEpochNo.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryCurrentEpochNo (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryCurrentPParams.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryCurrentPParams (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryDRepDelegatees.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryDRepDelegatees (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryDRepDelegations.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryDRepDelegations (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryDRepStakeDistr.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryDRepStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryDRepState.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryDRepState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryFuturePParams.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryFuturePParams (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryGovState.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryGovState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryPoolParameters.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryPoolParameters (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryPoolState.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryPoolState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryProposals.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryProposals (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryRatifyState.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryRatifyState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryRegisteredDRepStakeDistr.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryRegisteredDRepStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/querySPOStakeDistr.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway querySPOStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/querySetSnapshotStakePoolDistr.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway querySetSnapshotStakePoolDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryStakePoolDefaultVote.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryStakePoolDefaultVote (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryStakePoolDelegsAndRewards.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryStakePoolDelegsAndRewards (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryStakePoolRelays.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryStakePoolRelays (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryStakeSnapshots.json]"
+finding = "EVID-5"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["MissingCodecError"]
+note = "ledger-api conway queryStakeSnapshots (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryAccountsDeposits.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryAccountsDeposits (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryChainAccountState.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryChainAccountState (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryCommitteeMembersState.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryCommitteeMembersState (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryConstitution.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryConstitution (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryConstitutionHash.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryConstitutionHash (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryCurrentEpochNo.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryCurrentEpochNo (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryCurrentPParams.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryCurrentPParams (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryDRepDelegatees.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryDRepDelegatees (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryDRepDelegations.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryDRepDelegations (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryDRepStakeDistr.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryDRepStakeDistr (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryDRepState.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryDRepState (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryFuturePParams.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryFuturePParams (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryGovState.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryGovState (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryPoolParameters.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryPoolParameters (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryPoolState.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryPoolState (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryProposals.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryProposals (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryRatifyState.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryRatifyState (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryRegisteredDRepStakeDistr.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryRegisteredDRepStakeDistr (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/querySPOStakeDistr.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra querySPOStakeDistr (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/querySetSnapshotStakePoolDistr.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra querySetSnapshotStakePoolDistr (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryStakePoolDefaultVote.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryStakePoolDefaultVote (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryStakePoolDelegsAndRewards.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryStakePoolDelegsAndRewards (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryStakePoolRelays.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryStakePoolRelays (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryStakeSnapshots.cbor]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryStakeSnapshots (cborGoldenSpec at eraProtVerHigh 12, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryAccountsDeposits.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryAccountsDeposits (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryChainAccountState.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryChainAccountState (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryCommitteeMembersState.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryCommitteeMembersState (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryConstitution.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryConstitution (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryConstitutionHash.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryConstitutionHash (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryCurrentEpochNo.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryCurrentEpochNo (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryCurrentPParams.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryCurrentPParams (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryDRepDelegatees.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryDRepDelegatees (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryDRepDelegations.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryDRepDelegations (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryDRepStakeDistr.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryDRepStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryDRepState.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryDRepState (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryFuturePParams.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryFuturePParams (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryGovState.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryGovState (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryPoolParameters.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryPoolParameters (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryPoolState.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryPoolState (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryProposals.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryProposals (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryRatifyState.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryRatifyState (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryRegisteredDRepStakeDistr.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryRegisteredDRepStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/querySPOStakeDistr.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra querySPOStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/querySetSnapshotStakePoolDistr.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra querySetSnapshotStakePoolDistr (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryStakePoolDefaultVote.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryStakePoolDefaultVote (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryStakePoolDelegsAndRewards.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryStakePoolDelegsAndRewards (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryStakePoolRelays.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryStakePoolRelays (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/json/queryStakeSnapshots.json]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["MissingCodecError"]
+note = "ledger-api dijkstra queryStakeSnapshots (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+[[divergence]]
+test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley-suite/ShelleyGenesis]"
+finding = "EVID-5"
+owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["MissingCodecError"]
+note = "goldenTestJSON: the file decoded as ShelleyGenesis must equal exampleShelleyGenesis (Shelley/Serialisation/Golden/Genesis.hs:51-64): no ShelleyGenesis JSON adapter"

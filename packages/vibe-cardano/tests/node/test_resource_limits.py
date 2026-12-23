@@ -20,7 +20,8 @@ from vibe.cardano.node.resource_limits import (
     MemoryMonitor,
     VolatilePruner,
 )
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
+from vibe.cardano.testing.chain_blocks import open_volatile_db, synth_block, synth_chain
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -157,72 +158,62 @@ class TestFDTracker:
 
 
 class TestVolatilePruner:
-    """Tests for VolatilePruner."""
+    """Tests for VolatilePruner over the Haskell-format VolatileDB.
+
+    Garbage collection removes whole ``blocks-N.dat`` files whose blocks all
+    have a slot below the threshold, never the file being written
+    (VolatileDB/Impl.hs:440-505), so these tests use 5 blocks per file.
+    """
 
     @pytest.mark.asyncio
     async def test_volatile_pruner_removes_old_blocks(self) -> None:
-        """VolatilePruner removes blocks older than (tip_slot - k)."""
-        vdb = VolatileDB()
+        """VolatilePruner removes the files older than (max_slot - k)."""
+        vdb = open_volatile_db(max_blocks_per_file=5)
 
-        # Add blocks at slots 0..19 (20 blocks total)
+        # Blocks at slots 0, 10, ..., 190 (20 blocks, 4 files of 5)
+        prev = None
+        blocks = []
         for i in range(20):
-            block_hash = i.to_bytes(32, "big")
-            pred_hash = (i - 1).to_bytes(32, "big") if i > 0 else b"\x00" * 32
-            vdb.add_block(
-                block_hash=block_hash,
-                slot=i * 10,  # slots 0, 10, 20, ..., 190
-                predecessor_hash=pred_hash,
-                block_number=i,
-                cbor_bytes=b"block-" + str(i).encode(),
-            )
+            b = synth_block(i * 10, i, prev)
+            blocks.append(b)
+            prev = b.hash
+        for b in blocks:
+            vdb.put_block(decode_cardano_disk_block(b.raw))
 
-        assert vdb.block_count == 20
-
-        # Prune with k=5: immutable_slot = 190 - 5 = 185
-        # Blocks with slot <= 185 should be removed (slots 0..180 = 19 blocks)
-        # Only slot 190 (block 19) survives
+        # Prune with k=5: threshold = 190 - 5 = 185. Files 0-2 (slots 0..140)
+        # lie wholly below it; file 3 (slots 150..190) is the current file.
         pruner = VolatilePruner(vdb, k=5)
-        removed = await pruner.prune()
+        gc_slot = await pruner.prune()
 
-        assert removed == 19
-        assert vdb.block_count == 1
+        assert gc_slot == 185
+        info = vdb.get_block_info()
+        assert [info(b.hash) is not None for b in blocks] == [False] * 15 + [True] * 5
 
     @pytest.mark.asyncio
     async def test_volatile_pruner_noop_when_empty(self) -> None:
         """VolatilePruner does nothing on an empty VolatileDB."""
-        vdb = VolatileDB()
+        vdb = open_volatile_db()
         pruner = VolatilePruner(vdb, k=10)
-        removed = await pruner.prune()
-        assert removed == 0
+        assert await pruner.prune() is None
 
     @pytest.mark.asyncio
     async def test_volatile_pruner_noop_when_within_k(self) -> None:
         """VolatilePruner does nothing when all blocks are within k of tip."""
-        vdb = VolatileDB()
+        vdb = open_volatile_db(max_blocks_per_file=1)
+        blocks = synth_chain(3, start_slot=0)
+        for b in blocks:
+            vdb.put_block(decode_cardano_disk_block(b.raw))
 
-        # Add 3 blocks at slots 0, 1, 2
-        for i in range(3):
-            block_hash = i.to_bytes(32, "big")
-            pred_hash = (i - 1).to_bytes(32, "big") if i > 0 else b"\x00" * 32
-            vdb.add_block(
-                block_hash=block_hash,
-                slot=i,
-                predecessor_hash=pred_hash,
-                block_number=i,
-                cbor_bytes=b"block",
-            )
-
-        # k=100 means immutable_slot = 2 - 100 = -98 < 0 => no pruning
+        # k=100 means the threshold 2 - 100 is below slot 0 => no pruning
         pruner = VolatilePruner(vdb, k=100)
-        removed = await pruner.prune()
-        assert removed == 0
-        assert vdb.block_count == 3
+        assert await pruner.prune() is None
+        info = vdb.get_block_info()
+        assert all(info(b.hash) is not None for b in blocks)
 
     @pytest.mark.asyncio
     async def test_volatile_pruner_callable(self) -> None:
         """VolatilePruner works as a callable via __call__."""
-        vdb = VolatileDB()
+        vdb = open_volatile_db()
         pruner = VolatilePruner(vdb, k=10)
-        # Should be callable and return 0 for empty DB
-        result = await pruner()
-        assert result == 0
+        # Should be callable and return None for an empty DB
+        assert await pruner() is None
