@@ -1,0 +1,18 @@
+module = "m7.3.12"
+vnode = "VNODE-512"
+pr = 235
+state = "merged"
+closes = ["CPH-5", "BHFC-4"]
+summary = "Port of the HFC telescope (Ouroboros.Consensus.HardFork.Combinator.State): encodeTelescope/decodeTelescope, mostRecentTransitionInfo, reconstructSummary/reconstructSummaryLedger (hardForkSummary), epochInfoLedger, extendToSlot and the WrongEra match; the Cardano disk codecs of the LedgerState and ChainDepState telescopes (SerialiseDisk.hs); ShelleyLedgerState with its disk codec, shelleyEraParams, pparamsUpdate, shelleyTransition and singleEraTransition (consensus/shelley/ledger.py); byronEraParams and the trigger out of Byron (consensus/byron/ledger.py); the eight-era HardForkLedgerConfig of protocolInfoCardano. Library only: era translations are 3.15 (crossing raises EraTranslationNotAvailable), wiring is 3.17/6.9. Conway's next-epoch pparams are read by projection from the undecoded ConwayGovState; pre-Conway and Byron version triggers raise typed errors (gap entries). consensus/hfc.py deleted. The ledger-oracle summary op is a follow-up (waits for PR #225)."
+
+[[evidence]]
+label = "ouroboros-consensus-cardano disk goldens: LedgerState_{Shelley..Conway}, ChainDepState_{Babbage,Conway}, shelley/disk/LedgerState decode and re-encode byte for byte"
+url = "https://github.com/SteelSwap/vibe-node/pull/235"
+
+[[evidence]]
+label = "Devnet db-analyser V2 snapshot telescopes re-encode byte for byte; preview past bounds written by a Haskell node match mkUpperBound of the preview era params"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.12-hfc-telescope/tests/conformance/vectors/consensus/hfc-telescope/preview-past-bounds.json"
+
+[[evidence]]
+label = "Result_HardFork golden equals reconstructSummary of the golden shape; reconstructSummary reproduces the hfc-history exporter's Haskell summaries (6 network cases, the mappable summarize cases)"
+url = "https://github.com/SteelSwap/vibe-node/pull/235"
