@@ -5,14 +5,17 @@ their modules land (their ``NotImplementedError`` names the module):
 
 * ``cardano/{disk,n2n,n2c}/Block``: ``vibe.cardano.serialization.cardano_block``
   ``decode_*_block``/``encode_*_block`` (``encodeDiskHfcBlock``,
-  Cardano/Node.hs:159-207; N2N/N2C ``wrapCBORinCBOR``);
+  Cardano/Node.hs:159-207; N2N/N2C ``wrapCBORinCBOR``); a block's hash is
+  ``blockHash`` (``vibe.cardano.network.block.block_hash``), which must equal
+  ``HeaderHash_Byron`` for ``Block_Byron_regular`` (Byron/Examples.hs:259-260);
 * ``cardano/n2n/Header``: ``decode_n2n_header``/``encode_n2n_header``
   (``dispatchEncoder``/``dispatchDecoder``, SerialiseNodeToNode.hs);
 * ``cardano/{n2n,n2c}/GenTx`` and ``GenTxId``: ``vibe.cardano.serialization.gentx``
   (Shelley/Ledger/Mempool.hs:241-290); a GenTx's hash is its ``tx_id``, taken
   from the original body bytes (``txIdTx``), and must equal ``GenTxId_*``;
 * ``ledger/tx``: ``decode_conway_tx`` (Conway only; ``cborAnnGoldenSpec`` at
-  ``eraProtVerLow`` = 9), hashed by ``ConwayTx.tx_id``.
+  ``eraProtVerLow`` = 9). Its hash is the one ``hashtx.hex`` holds: Dijkstra's
+  ``hashTx`` (:func:`_hash_tx`), not ``txId``.
 
 "Decode" means the full strict decode, payload included: an envelope that
 passes the era's payload through as opaque bytes would make the re-encoding
@@ -24,6 +27,7 @@ from __future__ import annotations
 from golden_adapters._base import Adapter
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx
+from vibe.cardano.network.block import block_hash
 from vibe.cardano.serialization import cardano_block as cb
 from vibe.cardano.serialization import gentx as gt
 from vibe.tools.oracle.types import GoldenCase, register_codec
@@ -47,6 +51,7 @@ for _kind, (_dec, _enc) in _BLOCK.items():
             kinds=frozenset({_kind}),
             dec=lambda case, _d=_dec: _full("CardanoBlock", _d, case),
             enc=lambda value, _case, _e=_enc: _e(value),
+            hsh=lambda value: bytes(block_hash(value)),  # type: ignore[arg-type]
         )
     )
 
@@ -88,11 +93,18 @@ def _enc_tx(_value: object, _case: GoldenCase) -> bytes:
     raise NotImplementedError("ConwayTx has no encoder or original bytes (m7.1.11 conway-tx)")
 
 
-register_codec(
-    Adapter(
-        kinds=frozenset({"ledger/tx"}),
-        dec=_dec_tx,
-        enc=_enc_tx,
-        hsh=lambda value: bytes(value.tx_id()),  # type: ignore[attr-defined]
-    )
-)
+def _hash_tx(value: object) -> bytes:
+    """``hashTx`` (``DijkstraEraTx``, eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs:444-470).
+
+    Blake2b-256 of the body, witness-set and (if present) auxiliary-data
+    hashes, each over its memoized original bytes, followed by the CBOR of
+    the is-valid flag. It is not ``txIdTx`` (the body hash alone), which is
+    what ``hashtx.hex`` would be compared with if this were ``tx_id``.
+    """
+    hash_tx = getattr(value, "hash_tx", None)
+    if hash_tx is None:
+        raise NotImplementedError("no vibe hashTx (DijkstraEraTx): Dijkstra is upgrade track")
+    return bytes(hash_tx())
+
+
+register_codec(Adapter(kinds=frozenset({"ledger/tx"}), dec=_dec_tx, enc=_enc_tx, hsh=_hash_tx))

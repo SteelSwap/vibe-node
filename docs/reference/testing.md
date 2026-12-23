@@ -219,13 +219,16 @@ copied into the repo.
 | Harness | `packages/vibe-tools/src/vibe/tools/conformance/golden.py` | The vendored roots (`CORPORA`), case ids and kinds (`describe`), the manifest, `iter_golden`/`golden_case` (the `GoldenCase` of `vibe.tools.oracle.types`), the per-case check (`check_codec_case`) and the per-kind table |
 | Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 407 at the 11.2.4 pins |
 | Adapters | `tests/conformance/golden/golden_adapters/<system>.py` | One `CodecAdapter` per kind, wiring vibe's existing codecs (`register_codec`) |
-| Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Decode, re-encode byte-identical, and for `GenTxId_*`/`hashtx.hex` the hash from the paired value's original bytes |
+| Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Decode, re-encode byte-identical, and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes |
 | Crypto test | `tests/conformance/golden/test_crypto_vectors.py` | cardano-base VRF (`Test.Crypto.VRF`) and BLS12-381 (`Test.Crypto.EllipticCurve`) vectors against `vibe.cardano.crypto` |
+| Hash pairs | `tests/conformance/golden/test_hash_pairs.py` | From the golden bytes alone: every hash golden that is a real hash is paired with the file it hashes and the Haskell hash of that file matches; the dummy ones (`mkDummyHash 0`, `serializeCborHash "golden"`) stay unpaired |
 | Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table |
 
 A case that vibe cannot pass yet is a registered divergence (strict xfail) in
-its system's registry file, never a skip: 23 of 407 cases pass today, and the
-other 384 name the finding and owner branch that fix them. Byron and TPraos
+its system's registry file, never a skip; each names the finding and owner
+branch that fix it. The pass and divergence counts per kind are on the
+[Test Matrix](../development/test-matrix.md#golden-corpus-status), generated
+from the registry. Byron and TPraos
 kinds are owned by the DEFER-LOW Byron and TPraos modules; Dijkstra and Leios
 kinds by the upgrade track (`m7.upgrade-track`).
 

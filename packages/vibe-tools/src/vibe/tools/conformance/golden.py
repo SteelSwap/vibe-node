@@ -41,14 +41,16 @@ registry are updated (``python -m vibe.tools.conformance.golden --write``).
 
 Per codec case the check is Haskell's ``encode example == golden`` turned
 around: vibe decodes the golden, re-encodes the value, and the bytes must be
-the golden's. Where the corpus has a hash golden (``GenTxId_*``,
-``hashtx.hex``), the hash vibe takes from the **original** bytes of the
-paired value must equal it. ``HeaderHash_*`` is not such a pair: it is
-``mkDummyHash 0`` (ouroboros-consensus-cardano
+the golden's. Where the corpus has a hash golden (Shelley-based ``GenTxId_*``,
+the Byron ``HeaderHash``, ``hashtx.hex``; :func:`hash_source`), the hash vibe
+takes from the **original** bytes of the paired value must equal it. The
+Shelley-based ``HeaderHash_*`` are not such a pair: they are ``mkDummyHash 0``
+(ouroboros-consensus-cardano
 ``src/unstable-shelley-testlib/Test/Consensus/Shelley/Examples.hs:119,277``
-over ``exampleHashHeader``, cardano-ledger-protocol
-``libs/cardano-protocol-tpraos/testlib/Test/Cardano/Protocol/TPraos/Examples.hs:118``),
-not the hash of ``Block_*``, so it is a plain codec case.
+over ``exampleHashHeader``, cardano-ledger
+``libs/cardano-protocol-tpraos/testlib/Test/Cardano/Protocol/TPraos/Examples.hs:117-118``),
+not the hash of ``Block_*``, so they are plain codec cases; nor is the Byron
+``GenTxId`` (a dummy hash, see :func:`hash_source`).
 
 A kind with no registered :class:`~vibe.tools.oracle.types.CodecAdapter` fails
 (never skips); the divergence registry turns that failure into a strict xfail
@@ -324,16 +326,33 @@ def _find_root() -> Path:
 def hash_source(case_id: str) -> str | None:
     """The case whose original-bytes hash the hash golden ``case_id`` holds, if any.
 
-    ``GenTxId_<label>`` is ``txId`` of ``GenTx_<label>`` in the same directory
-    (``exampleGenTxId = unlabelled $ txId tx``, Shelley/Examples.hs:104-105,
-    240-241); ``ledger/dijkstra/hashtx.hex`` is ``hashTx`` of that era's
-    ``exampleTx`` (``tx.cbor``).
+    * Shelley-based ``GenTxId_<label>`` is ``txId`` of ``GenTx_<label>`` in the
+      same directory (``exampleGenTxId = unlabelled $ txId tx``,
+      Shelley/Examples.hs:104-105, 240-241). The Byron ``GenTxId`` is not: it
+      is ``ByronTxId CC.exampleTxId`` (Byron/Examples.hs:265-266), the dummy
+      ``serializeCborHash "golden"`` (cardano-ledger
+      ``eras/byron/ledger/impl/testlib/Test/Cardano/Chain/UTxO/Example.hs:78-79,147-148``),
+      so it is a plain codec case.
+    * The Byron ``HeaderHash`` is ``blockHash exampleBlock``
+      (Byron/Examples.hs:259-260), the hash of ``Block_regular`` (cardano:
+      ``Block_Byron_regular``) in the ``disk`` directory. The Shelley-based
+      ones are ``mkDummyHash 0`` and unpaired.
+    * ``ledger/dijkstra/hashtx.hex`` is ``hashTx`` (not ``txId``) of that
+      era's ``exampleTx`` (``tx.cbor``).
+
+    ``tests/conformance/golden/test_hash_pairs.py`` checks this table against
+    the golden bytes.
     """
     head, _, name = case_id.rpartition("/")
+    byron = case_id.startswith("byron/") or name.endswith("_Byron")
     if name == "hashtx.hex":
         return f"{head}/tx.cbor"
-    if name == "GenTxId" or name.startswith("GenTxId_"):
+    if (name == "GenTxId" or name.startswith("GenTxId_")) and not byron:
         return f"{head}/GenTx{name.removeprefix('GenTxId')}"
+    if name == "HeaderHash" and case_id.startswith("byron/"):
+        return f"{head}/Block_regular"
+    if name == "HeaderHash_Byron":
+        return f"{head}/Block_Byron_regular"
     return None
 
 

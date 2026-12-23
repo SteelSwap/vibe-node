@@ -3,4 +3,4 @@ vnode = "VNODE-447"
 pr = 219
 state = "merged"
 closes = ["EVID-5", "EVID-16"]
-summary = "Golden corpus lane: all 407 vendored Haskell goldens (consensus, ledger, cardano-base VRF/BLS) decoded, re-encoded byte-identically and hash-checked through vibe codec adapters; 23 pass, 384 registered divergences with owners; per-kind table generated on the Test Matrix page."
+summary = "Golden corpus lane: all 407 vendored Haskell goldens (consensus, ledger, cardano-base VRF/BLS) decoded, re-encoded byte-identically and hash-checked through vibe codec adapters; 21 pass, 386 registered divergences with owners; per-kind table generated on the Test Matrix page."

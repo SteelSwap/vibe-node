@@ -44,9 +44,11 @@ writes `encode example` and compares it with the file
 `Test/Util/Serialisation/Golden.hs:93-192`; cardano-ledger
 `cborGoldenSpec`/`cborAnnGoldenSpec`, `Test/Cardano/Ledger/Binary/Golden.hs:179-225`).
 vibe-node decodes the file, re-encodes the value, and must produce the same
-bytes. For a hash golden (`GenTxId_*`, the Dijkstra `hashtx.hex`) the hash
-vibe-node takes from the **original bytes** of the paired value (`GenTx_*`,
-`tx.cbor`) must equal it. `pparams.json` is decode-only, as in Haskell
+bytes. For a hash golden (the Shelley-based `GenTxId_*`, the Byron
+`HeaderHash`, the Dijkstra `hashtx.hex`) the hash vibe-node takes from the
+**original bytes** of the paired value (`GenTx_*`, Byron `Block_regular`,
+`tx.cbor`) must equal it. Which goldens are hashes of which files is itself
+tested from the bytes alone (`tests/conformance/golden/test_hash_pairs.py`). `pparams.json` is decode-only, as in Haskell
 (`goldenJsonPParamsSpec`, `Test/Cardano/Ledger/Core/JSON.hs:70-76`). The
 cardano-base VRF and BLS12-381 vectors run the checks of `Test.Crypto.VRF`
 and `Test.Crypto.EllipticCurve` against `vibe.cardano.crypto`.
@@ -75,13 +77,29 @@ and cardano-binary's own `test/golden`.
 
 ### Reading the corpus
 
-- `HeaderHash_*` is not the hash of `Block_*`. Every Shelley-based example
-  uses `exampleHashHeader = mkDummyHash 0`
-  (cardano-ledger `libs/cardano-protocol-tpraos/testlib/Test/Cardano/Protocol/TPraos/Examples.hs:118`,
+- The Shelley-based `HeaderHash_*` are not the hash of `Block_*`. Every
+  Shelley-based example uses `exampleHashHeader = mkDummyHash 0`
+  (cardano-ledger `libs/cardano-protocol-tpraos/testlib/Test/Cardano/Protocol/TPraos/Examples.hs:117-118`,
   used at ouroboros-consensus-cardano
   `src/unstable-shelley-testlib/Test/Consensus/Shelley/Examples.hs:119,277`),
-  so it is a plain codec case; block hashes are checked against real chain
-  data instead.
+  so they are plain codec cases; Shelley-based block hashes are checked
+  against real chain data instead.
+- The Byron `HeaderHash` (`byron/disk/HeaderHash`, `cardano/disk/HeaderHash_Byron`)
+  *is* a real hash: `exampleHeaderHash = blockHash exampleBlock`
+  (`src/unstable-byron-testlib/Test/Consensus/Byron/Examples.hs:259-260`), the
+  Blake2b-256 of `0x82 0x01` followed by the header bytes of `Block_regular`
+  (`wrapHeaderBytes`, cardano-ledger
+  `eras/byron/ledger/impl/src/Cardano/Chain/Block/Header.hs:489-500`). It is
+  hash-checked against that block.
+- The Byron `GenTxId` is not the hash of the Byron `GenTx`: it is
+  `ByronTxId CC.exampleTxId` (Byron/Examples.hs:265-266), the dummy
+  `serializeCborHash "golden"` (cardano-ledger
+  `eras/byron/ledger/impl/testlib/Test/Cardano/Chain/UTxO/Example.hs:78-79,147-148`),
+  so it is a plain codec case.
+- `hashtx.hex` is Dijkstra's `hashTx`, the Blake2b-256 of the body, witness
+  and auxiliary-data hashes and the is-valid flag
+  (`eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs:444-470`), not
+  `txId`.
 - Haskell writes no `Block_Dijkstra` (Golden.hs:217-219,
   `TODO(dijkstra_serialisation)`), so the Cardano disk and N2N `Block` kinds
   have eight files, not nine.

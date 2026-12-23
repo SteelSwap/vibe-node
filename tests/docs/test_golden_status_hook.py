@@ -38,7 +38,7 @@ def test_renders_every_manifest_case(tmp_path: Path) -> None:
     table = hook.render(_repo_copy(tmp_path))
     total = table.splitlines()[-1]
     assert total.startswith("| **Total** | **407** |"), total
-    assert "`cardano/disk/HeaderHash` | 8 | 8 | 0 |" in table
+    assert "`cardano/disk/HeaderHash` | 8 | 7 | 1 |" in table
 
 
 def test_substitutes_only_the_marker_line(tmp_path: Path) -> None:
