@@ -519,8 +519,50 @@ python -m vibe.tools.oracle.storage_traces          # writes the files (pinned i
 python -m vibe.tools.oracle.storage_traces --check  # byte-for-byte comparison
 ```
 
-Pass 2 adds the LedgerDB V2 state-machine traces for the V2 LedgerDB
-replayer. They will live in `tests/conformance/vectors/storage/ledgerdb-v2/`.
+#### Pass 2: LedgerDB V2 state-machine traces
+
+Pass 2 runs storage-test's `Test.Ouroboros.Storage.LedgerDB.StateMachine`, a
+quickcheck-dynamic `StateModel`. It uses the in-memory V2 backend on fs-sim's
+simulated file system, as Haskell's `InMemV2` property does; the LSM backend
+is never run. The command lists come from quickcheck-dynamic's own generator
+over Haskell's `Model`. Each command runs through Haskell's `perform`, and
+Haskell's postconditions check every response. Haskell's property
+`prop_sequential` runs on the same list and held on every case. The
+exporter only logs: one JSON line per command, with Haskell's response.
+
+```mermaid
+sequenceDiagram
+  participant G as quickcheck-dynamic generator<br/>(Haskell's Model)
+  participant P as Haskell's perform<br/>(in-memory V2 LedgerDB)
+  participant J as JSONL trace
+  participant R as PR #209 replayer<br/>(vibe's V2 LedgerDB)
+  G->>P: Init, ValidateAndCommit, GetState, DropAndRestore, ...
+  P->>P: postcondition / postconditionOnFailure
+  P->>J: command + response (+ handles, files)
+  J->>R: same command, same response expected
+```
+
+| Vectors | What Haskell ran | Replayed against vibe by |
+|---|---|---|
+| `ledgerdb-v2/state_machine-*.jsonl` (186 traces of 200 cases; 14 cases generate no command) | Haskell's generator and property, unchanged | module 6.3 (PR #209) |
+| `ledgerdb-v2/negative-*.jsonl` (97 of 100) | the same generator, with the rollbacks past the limit that Haskell's precondition drops run as negative actions: `ValidateExceededRollBack`, which Haskell's own runs never reach | module 6.3 |
+| `ledgerdb-v2/forks-*.jsonl` (93 of 100) | `negative` plus forks to *different* blocks (Haskell's `genBlocks` only makes fork 0) | module 6.3 |
+| `ledgerdb-v2-invalid/invalid-*.jsonl` (94 of 100) | `forks` plus blocks marked `Invalid`: the command is refused, and the model and the LedgerDB keep their state | module 6.3, once the replayer reads `valid` / `"invalid"` |
+
+Each batch has one `.meta.json`. It records:
+
+- Haskell's per-case verdicts (property, postconditions, handle balance);
+- every file's SHA-256;
+- the seeds and the image ID;
+- the linked versions and the module hashes;
+- a coverage summary that counts commands per LedgerDB branch (the kinds of
+  rollback, exceeded and invalid commands, reopening with or without a
+  snapshot, the snapshot commands).
+
+The trace form extends the one the #209 replayer reads: it only adds fields.
+`infra/ledger-oracle/README.md` ("Pass 2") documents the form, the batches
+and the coverage. The offline loader test is
+`tests/conformance/storage/test_ledger_db_v2_vectors.py`.
 
 ## Running Subsets
 
