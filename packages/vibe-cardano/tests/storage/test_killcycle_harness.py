@@ -143,6 +143,378 @@ def test_aborted_run_writes_a_failing_report(tmp_path: Path) -> None:
     assert any("aborted" in f["reason"] for f in report["failures"])
 
 
+@pytest.mark.parametrize(
+    "service", ["vibe-node", "haskell-node-1", "haskell-node-2", "probe", "vibe-relay "]
+)
+@pytest.mark.parametrize("dry_run", ["1", "0"])
+def test_only_the_keyless_services_may_be_killed(
+    tmp_path: Path, service: str, dry_run: str
+) -> None:
+    """vibe-node is the keyed producer and haskell-node-* the oracle: SERVICE
+    naming either (or anything but the two keyless relays) exits 2 before any
+    docker call, dry run or not.
+    """
+    proc = _dry_run(
+        tmp_path,
+        SERVICE=service,
+        DRY_RUN=dry_run,
+        SEED="1",
+        CYCLES="1",
+        PROJECT="vibe-devnet-test",
+        PROFILE="conway",
+        DEVNET_LOG_DIR=str(tmp_path / "logs"),
+    )
+    assert proc.returncode == 2, proc.stderr
+    assert f"SERVICE={service} is not allowed" in proc.stderr
+    assert "vibe-relay or vibe-uv-standin" in proc.stderr
+    assert proc.stdout == ""
+    assert not (tmp_path / "logs").exists()  # stopped before the output directory
+
+
+def test_dry_run_names_the_profile_and_the_forge_guard(tmp_path: Path) -> None:
+    out = _dry_run(tmp_path, SEED="1", CYCLES="1").stdout
+    compose = "docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet-dryrun"
+    assert f"+ {compose} --profile vibe-relay build devnet-init vibe-relay" in out
+    assert f"+ {compose} --profile vibe-relay up -d --no-deps haskell-node-1 haskell-node-2" in out
+    assert f"+ {compose} --profile vibe-relay up --no-start --no-deps vibe-relay" in out
+    assert "require no --shelley- --bulk-credentials-file" in out
+    assert "never 'Node started: receive, serve, forge and chainsel threads'" in out
+    # The argv guard comes before vibe's first start, the startup-line guard
+    # after it, and both before the first kill.
+    argv_guard = out.index("require no --shelley-")
+    first_start = out.index("+ docker start <vibe-relay container>")
+    assert argv_guard < first_start < out.index("require the startup line")
+    assert out.index("require the startup line") < out.index("docker kill")
+    standin = _dry_run(tmp_path, SEED="1", CYCLES="1", SERVICE="vibe-uv-standin").stdout
+    assert (
+        f"+ {compose} --profile vibe-relay --profile standin up --no-start --no-deps"
+        " vibe-uv-standin" in standin
+    )
+
+
+@pytest.mark.parametrize("dry_run", ["true", "yes", "2", "1 "])
+def test_dry_run_must_be_0_or_1(tmp_path: Path, dry_run: str) -> None:
+    """DRY_RUN=true must not mean a real run: anything but 0 or 1 (unset is 0)
+    exits 2 before any docker call.
+    """
+    proc = _dry_run(
+        tmp_path,
+        DRY_RUN=dry_run,
+        SEED="1",
+        CYCLES="1",
+        PROJECT="vibe-devnet-test",
+        PROFILE="conway",
+        DEVNET_LOG_DIR=str(tmp_path / "logs"),
+    )
+    assert proc.returncode == 2, proc.stderr
+    assert f"DRY_RUN must be 0 or 1, not '{dry_run}'" in proc.stderr
+    assert proc.stdout == ""
+    assert not (tmp_path / "logs").exists()
+
+
+# ---- forge guard, through a fake docker -----------------------------------
+
+# The relay's argv as docker resolves it: the image's entrypoint
+# (Config.Entrypoint, whose first word is Path) and the service's command
+# (Config.Cmd; Args is the rest of the entrypoint and then the command).
+_RELAY_ENTRYPOINT = ["/app/.venv/bin/python", "-m", "vibe.cardano.node"]
+_RELAY_ARGV = [
+    "run",
+    "--config",
+    "/env/configuration.yaml",
+    "--topology",
+    "/env/node-data/node3/topology.json",
+    "--database-path",
+    "/data/db",
+    "--socket-path",
+    "/data/node.socket",
+    "--host-addr",
+    "0.0.0.0",
+    "--port",
+    "3001",
+]
+_RELAY_LOG = (
+    "2026-12-22 00:00:00,000 vibe.cardano.node.__main__ INFO vibe-node starting "
+    "(magic=42, 0.0.0.0:3001, 2 peers, producer=False)\n"
+    "2026-12-22 00:00:01,000 vibe.cardano.node.run INFO "
+    "Node started: receive, serve and chainsel threads\n"
+)
+_FORGE_LOG = _RELAY_LOG.replace("serve and chainsel", "serve, forge and chainsel")
+# The same startup line with VIBE_LOG_FORMAT=json (logging_config.JsonFormatter).
+_RELAY_JSON_LOG = (
+    json.dumps(
+        {
+            "timestamp": "2026-12-22T00:00:01+00:00",
+            "level": "INFO",
+            "logger": "vibe.cardano.node.run",
+            "message": "Node started: receive, serve and chainsel threads",
+        }
+    )
+    + "\n"
+)
+_ARGV_FORMAT = "{{json .Path}} {{json .Args}} {{json .Config.Entrypoint}} {{json .Config.Cmd}}"
+
+# Answers every docker call killcycle.sh makes up to the first kill, from the
+# FAKE_* variables; records each call (one JSON argv per line) in FAKE_CALLS.
+# An inspect format of {{json .X}} fields gets only the fields it names, from
+# FAKE_FIELDS (a JSON object keyed by field); FAKE_ARGV_RC=1 makes that
+# inspect fail.
+_FAKE_DOCKER = """\
+import json, os, re, sys
+a = sys.argv[1:]
+with open(os.environ["FAKE_CALLS"], "a") as f:
+    f.write(json.dumps(a) + "\\n")
+def out(s):
+    sys.stdout.write(s)
+    sys.exit(0)
+if a[:1] == ["compose"]:
+    if "cat" in a and "/env/devnet.json" in a:
+        out(json.dumps({"testnet_magic": 42}) + "\\n")
+    if "/opt/devnet/probe_tip.py" in a:
+        tip = {"slot": 300, "hash": "ab" * 32, "block_no": 30}
+        out(json.dumps({"tips": {"haskell-node-1": tip, "haskell-node-2": tip}}) + "\\n")
+    if "ps" in a:
+        out("fakecid\\n")
+    sys.exit(0)
+if a[:1] == ["inspect"]:
+    fmt = a[a.index("-f") + 1]
+    if ".Config.Env" in fmt:
+        out("VIBE_TRACE_ADD_BLOCK=1\\n")
+    names = re.findall(r"[{][{]json [.]([A-Za-z.]+)[}][}]", fmt)
+    if names:
+        if os.environ.get("FAKE_ARGV_RC") == "1":
+            sys.stderr.write("Error: No such object\\n")
+            sys.exit(1)
+        fields = json.loads(os.environ["FAKE_FIELDS"])
+        out(" ".join(json.dumps(fields[n]) for n in names) + "\\n")
+    if '"/data"' in fmt:
+        out("datavol\\n")
+    if '"/env"' in fmt:
+        out("envvol\\n")
+    if ".Image" in fmt:
+        out("sha256:fake\\n")
+    if ".State.Running" in fmt:
+        out("true\\n")
+    sys.exit(1)
+if a[:1] == ["logs"]:
+    out(os.environ["FAKE_LOG"])
+if a[:1] in (["start"], ["rm"]):
+    sys.exit(0)
+sys.exit(1)  # docker kill, docker run (the checker): never reached by these tests
+"""
+
+
+def _fields(entrypoint: list[str], cmd: list[str]) -> dict[str, object]:
+    """The four argv fields docker inspect reports for ENTRYPOINT + CMD."""
+    return {
+        "Path": entrypoint[0],
+        "Args": [*entrypoint[1:], *cmd],
+        "Config.Entrypoint": entrypoint,
+        "Config.Cmd": cmd,
+    }
+
+
+def _guarded_run(
+    tmp_path: Path,
+    argv: list[str],
+    log: str,
+    fields: dict[str, object] | None = None,
+    **extra: str,
+) -> tuple[subprocess.CompletedProcess[str], dict, list[list[str]]]:
+    """killcycle.sh against the fake docker, up to the end of the first sync
+    (RESTART_TIMEOUT_S=0: no block is ever adopted, so a run that passes the
+    guard ends at "adopted no block before the first kill").
+    """
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "docker").write_text(f"#!{sys.executable}\n{_FAKE_DOCKER}")
+    (fake / "docker").chmod(0o755)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    calls = tmp_path / "calls.jsonl"
+    env = {
+        "PATH": f"{fake}:/usr/bin:/bin",
+        "PYTHON": sys.executable,
+        "PROJECT": "vibe-devnet-test",
+        "PROFILE": "conway",
+        "DEVNET_LOG_DIR": str(logs),
+        "SEED": "3",
+        "CYCLES": "2",
+        "POLL_S": "0",
+        "RESTART_TIMEOUT_S": "0",
+        "STARTUP_TIMEOUT_S": "0",
+        "FAKE_CALLS": str(calls),
+        "FAKE_FIELDS": json.dumps(fields or _fields(_RELAY_ENTRYPOINT, argv)),
+        "FAKE_LOG": log,
+        **extra,
+    }
+    proc = subprocess.run(
+        ["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120
+    )
+    report = json.loads((logs / "vibe-devnet-test.killcycle/report.json").read_text())
+    return proc, report, [json.loads(line) for line in calls.read_text().splitlines()]
+
+
+def _abort_reasons(report: dict) -> list[str]:
+    return [f["reason"] for f in report["failures"] if "aborted" in f["reason"]]
+
+
+def test_a_keyless_relay_passes_the_forge_guard(tmp_path: Path) -> None:
+    proc, report, calls = _guarded_run(tmp_path, _RELAY_ARGV, _RELAY_LOG)
+    assert proc.returncode == 1
+    assert "adopted no block in 0s; no cycles run" in proc.stderr  # past the guard
+    assert "forge" not in proc.stderr and "names --" not in proc.stderr
+    assert report["ok"] is False and _abort_reasons(report) == []
+    assert report["final_tips"]["reason"] == "vibe adopted no block before the first kill"
+    assert not any(c[:1] == ["kill"] for c in calls)
+    # Every compose call names the vibe-relay profile.
+    compose = [c for c in calls if c[:1] == ["compose"]]
+    assert compose and all(c[c.index("--profile") + 1] == "vibe-relay" for c in compose)
+    assert ["compose", "-f", "infra/devnet/docker-compose.yml", "-p", "vibe-devnet-test"] + [
+        "--profile",
+        "vibe-relay",
+        "up",
+        "-d",
+        "--no-deps",
+        "haskell-node-1",
+        "haskell-node-2",
+    ] in calls
+    # The container is created, not started, and its whole argv (all four
+    # fields, this exact format) is inspected before its first start; the
+    # environment after it.
+    assert ["inspect", "-f", _ARGV_FORMAT, "fakecid"] in calls
+    up = calls.index(
+        ["compose", "-f", "infra/devnet/docker-compose.yml", "-p", "vibe-devnet-test"]
+        + ["--profile", "vibe-relay", "up", "--no-start", "--no-deps", "vibe-relay"]
+    )
+    argv_at = calls.index(["inspect", "-f", _ARGV_FORMAT, "fakecid"])
+    start_at = calls.index(["start", "fakecid"])
+    env_at = next(i for i, c in enumerate(calls) if c[:1] == ["inspect"] and ".Config.Env" in c[2])
+    assert up < argv_at < start_at < env_at
+    # vibe is never started by compose (no "up -d" of it).
+    assert not any(c[:1] == ["compose"] and "-d" in c and c[-1] == "vibe-relay" for c in calls)
+
+
+@pytest.mark.parametrize(
+    ("extra", "flag"),
+    [
+        (["--shelley-kes-key", "/env/pools-keys/pool3/kes.skey"], "--shelley-"),
+        (["--shelley-vrf-key", "/env/pools-keys/pool3/vrf.skey"], "--shelley-"),
+        (["--shelley-operational-certificate", "/env/pools-keys/pool3/opcert.cert"], "--shelley-"),
+        (["--bulk-credentials-file", "/env/bulk.json"], "--bulk-credentials-file"),
+    ],
+)
+def test_a_key_flag_in_the_argv_aborts_before_any_kill(
+    tmp_path: Path, extra: list[str], flag: str
+) -> None:
+    proc, report, calls = _guarded_run(tmp_path, [*_RELAY_ARGV, *extra], _RELAY_LOG)
+    assert proc.returncode == 1
+    assert f"argv names {flag}" in proc.stderr
+    assert report["ok"] is False
+    (reason,) = _abort_reasons(report)
+    assert reason.startswith("the harness aborted (exit 1): ") and f"names {flag}" in reason
+    assert f"names {flag}" in report["final_tips"]["reason"]
+    assert not any(c[:1] == ["kill"] for c in calls)
+    assert not any(c[:1] == ["logs"] and "--since" in c for c in calls)  # no sync was awaited
+    assert ["start", "fakecid"] not in calls  # vibe was never started
+    assert ["rm", "-f", "fakecid"] in calls  # the EXIT trap removed the container
+
+
+@pytest.mark.parametrize("field", ["Path", "Args", "Config.Entrypoint", "Config.Cmd"])
+@pytest.mark.parametrize("flag", ["--shelley-kes-key", "--bulk-credentials-file=/env/b.json"])
+def test_a_key_flag_in_any_one_argv_field_aborts(tmp_path: Path, field: str, flag: str) -> None:
+    """The flag sits in exactly one of the four fields; each must be checked."""
+    fields = _fields(_RELAY_ENTRYPOINT, _RELAY_ARGV)
+    value = fields[field]
+    fields[field] = f"{value} {flag}" if isinstance(value, str) else [*value, flag]
+    proc, report, calls = _guarded_run(tmp_path, _RELAY_ARGV, _RELAY_LOG, fields=fields)
+    prefix = "--shelley-" if flag.startswith("--shelley-") else "--bulk-credentials-file"
+    assert proc.returncode == 1 and f"argv names {prefix}" in proc.stderr
+    assert len(_abort_reasons(report)) == 1 and report["ok"] is False
+    assert ["start", "fakecid"] not in calls
+    assert not any(c[:1] == ["kill"] for c in calls)
+
+
+def test_a_failing_argv_inspect_aborts(tmp_path: Path) -> None:
+    """If docker cannot report the argv the run stops: vibe is never started
+    and never killed, and the report is an aborted, failing one.
+    """
+    proc, report, calls = _guarded_run(tmp_path, _RELAY_ARGV, _RELAY_LOG, FAKE_ARGV_RC="1")
+    assert proc.returncode == 1
+    assert "cannot inspect vibe-relay's argv" in proc.stderr
+    (reason,) = _abort_reasons(report)
+    assert "cannot confirm it does not forge" in reason and report["ok"] is False
+    assert ["start", "fakecid"] not in calls
+    assert not any(c[:1] == ["kill"] for c in calls)
+    assert ["rm", "-f", "fakecid"] in calls
+
+
+def test_the_forge_startup_line_aborts_before_any_kill(tmp_path: Path) -> None:
+    proc, report, calls = _guarded_run(tmp_path, _RELAY_ARGV, _FORGE_LOG)
+    assert proc.returncode == 1
+    assert "started the forge thread" in proc.stderr
+    (reason,) = _abort_reasons(report)
+    assert "Node started: receive, serve, forge and chainsel threads" in reason
+    assert report["ok"] is False
+    assert not any(c[:1] == ["kill"] for c in calls)
+
+
+def test_the_forge_marker_is_matched_whole(tmp_path: Path) -> None:
+    """Only the startup line counts: another line saying "forge" does not
+    abort, and no startup line at all does (the relay cannot be confirmed).
+    """
+    noisy = _RELAY_LOG + "x vibe.cardano.node.run INFO forge loop not started (no pool keys)\n"
+    proc, report, _calls = _guarded_run(tmp_path, _RELAY_ARGV, noisy)
+    assert "adopted no block" in proc.stderr and _abort_reasons(report) == []
+    silent = tmp_path / "silent"
+    silent.mkdir()
+    proc, report, _calls = _guarded_run(silent, _RELAY_ARGV, "starting\n")
+    assert proc.returncode == 1 and "printed no startup line in 0s" in proc.stderr
+    assert len(_abort_reasons(report)) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "x vibe.cardano.node.run INFO Node started: receive, serve and chainsel threads (no)",
+        "x vibe.cardano.node.run INFO Node started",
+        "x some.logger INFO quoting: Node started: receive, serve and chainsel threads",
+        'x INFO {"note": "Node started: receive, serve and chainsel threads"}',
+    ],
+)
+def test_the_keyless_line_must_be_a_whole_message(tmp_path: Path, line: str) -> None:
+    """Only the keyless startup line itself passes: a longer message, a
+    shorter one, or the string quoted inside another message does not.
+    """
+    proc, report, calls = _guarded_run(tmp_path, _RELAY_ARGV, line + "\n")
+    assert proc.returncode == 1 and "printed no startup line in 0s" in proc.stderr
+    assert len(_abort_reasons(report)) == 1
+    assert not any(c[:1] == ["kill"] for c in calls)
+
+
+def test_the_keyless_line_passes_in_the_json_log_format(tmp_path: Path) -> None:
+    proc, report, _calls = _guarded_run(tmp_path, _RELAY_ARGV, _RELAY_JSON_LOG)
+    assert "adopted no block" in proc.stderr and _abort_reasons(report) == []
+    forge = _RELAY_JSON_LOG.replace("serve and chainsel", "serve, forge and chainsel")
+    forged = tmp_path / "forge"
+    forged.mkdir()
+    proc, report, _calls = _guarded_run(forged, _RELAY_ARGV, forge)
+    assert "started the forge thread" in proc.stderr and len(_abort_reasons(report)) == 1
+
+
+def test_the_startup_line_matches_run_py() -> None:
+    """The script's two startup lines are the format string in run.py with
+    and without its ", forge" argument.
+    """
+    run_py = (REPO / "packages/vibe-cardano/src/vibe/cardano/node/run.py").read_text()
+    assert '"Node started: receive, serve%s and chainsel threads",' in run_py
+    assert '", forge" if config.is_block_producer else "",' in run_py
+    script = SCRIPT.read_text()
+    fmt = "Node started: receive, serve%s and chainsel threads"
+    assert f"STARTED_RELAY='{fmt % ''}'" in script
+    assert f"STARTED_FORGE='{fmt % ', forge'}'" in script
+
+
 def test_script_requires_devnet_run_outside_dry_run(tmp_path: Path) -> None:
     proc = subprocess.run(
         ["bash", str(SCRIPT)],
