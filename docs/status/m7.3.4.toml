@@ -1,0 +1,17 @@
+module = "m7.3.4"
+vnode = "VNODE-507"
+pr = 224
+state = "verified"
+summary = "Port of Ouroboros.Consensus.HardFork.History: EraParams and SafeZone, Bound/EraEnd/EraSummary/Summary with summarize, mkUpperBound and invariantSummary, the Qry queries with runQueryEraIndexed and PastHorizonException, summaryToEpochInfo, and the Serialise codecs; exact Fraction time. Library only: module 3.17 wires it and deletes slot_arithmetic.py; the invented hfc.py era history is deleted."
+
+[[evidence]]
+label = "N2C Result_HardFork and LedgerConfig goldens: byte-identical decode and re-encode; summarize of the example shape gives the golden summary"
+url = "https://github.com/SteelSwap/vibe-node/pull/224"
+
+[[evidence]]
+label = "hfc-history exporter (Haskell's own Infra generators, pinned reproducible image): 300 genSummary and 200 summarize cases, every query answer, era index and PastHorizon boundary replayed identically"
+url = "https://github.com/SteelSwap/vibe-node/pull/224"
+
+[[evidence]]
+label = "600 mutated summaries (invariantSummary verdicts and message text) and 77 CBOR inputs (decoder verdict, re-encoding, trailing bytes, deserialiseOrFail) match Haskell"
+url = "https://github.com/SteelSwap/vibe-node/pull/224"
