@@ -1,0 +1,2 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":1153431760371,"secParam":3}
+{"blocks":[],"cmd":"ValidateAndCommit","handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}

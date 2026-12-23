@@ -1,0 +1,5 @@
+{"cmd":"Init","fs":{},"handles":{"ledgerdb":1,"traced":1},"polarity":"+","post":true,"precondition":true,"salt":15872790435093940,"secParam":4}
+{"blocks":[{"hash":[0],"slot":1,"tx":{"consumed":"origin","produced":{"hash":[0],"slot":1}},"valid":true}],"cmd":"ValidateAndCommit","handles":{"ledgerdb":2,"traced":2},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":2,"traced":2},"polarity":"+","post":true,"precondition":true}
+{"cmd":"ForceTakeSnapshot","fs":{},"handles":{"ledgerdb":2,"traced":2},"polarity":"+","post":true,"precondition":true}
+{"blocks":[{"hash":[3,0],"slot":2,"tx":{"consumed":{"hash":[0],"slot":1},"produced":{"hash":[3,0],"slot":2}},"valid":true},{"hash":[0,3,0],"slot":3,"tx":{"consumed":{"hash":[3,0],"slot":2},"produced":{"hash":[0,3,0],"slot":3}},"valid":true}],"cmd":"ValidateAndCommit","handles":{"ledgerdb":4,"traced":4},"polarity":"+","post":true,"precondition":true,"resp":"ok","rollback":0}
