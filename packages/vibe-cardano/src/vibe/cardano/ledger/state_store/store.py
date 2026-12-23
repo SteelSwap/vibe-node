@@ -112,6 +112,7 @@ import os
 import sqlite3
 import threading
 import weakref
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
@@ -351,6 +352,10 @@ class StateStore:
         # per scan connection: held while its scan thread steps or ends it, so a swap
         # on another thread never closes a cursor in the middle of a step
         self._scan_locks: dict[sqlite3.Connection, threading.RLock] = {}
+        # follow-up 4 (question 32): scan connections whose lease was finalised while a lock
+        # its release needs was held elsewhere (``_release_nowait``); the next holder of
+        # ``_lock`` releases them (``_drain_released``). A deque: appends need no lock.
+        self._released: deque[sqlite3.Connection] = deque()
         self._staging = False  # a fresh load is writing the staging file
         self._staged_rows = 0  # rows since the staging file's last commit
         # a fresh load's input progress: where the decoder is (set by the streaming
@@ -599,6 +604,7 @@ class StateStore:
         table = lin.table
         with self._lock:
             self._check_open()
+            self._drain_released()
             over = sorted(lin.cumulative(n).items())
             if lin.fresh:
                 return _merge(iter(()), over, None, self, None)
@@ -653,6 +659,45 @@ class StateStore:
                 self._readers.append(db)
             if self._maint_pending:  # this reader may have been the one pinning the WAL
                 self._maint_wake.set()
+
+    def _release_nowait(self, db: sqlite3.Connection) -> None:
+        """A lease's finaliser: release ``db`` now only if no lock has to be waited for.
+
+        Follow-up 4 (PR #208 question 32). The cyclic GC runs ``ReaderLease.__del__`` on
+        whatever thread it is collecting on, which may hold ``_maint_lock`` (the step) or
+        another scan's lock (``_fetch``) while a thread holding ``_lock`` waits for that lock
+        (``close``, a fresh load's swap: the order is ``_lock`` -> ``_maint_lock`` and
+        ``_lock`` -> scan lock). Waiting for ``_lock`` there would deadlock both, so this
+        only tries the scan lock and ``_lock``; if either is held elsewhere the connection
+        is queued and the next holder of ``_lock`` releases it (``_drain_released``). Both
+        locks are re-entrant, so a finaliser run on the thread that holds them releases at
+        once, as before. Until then the queued connection keeps its read transaction, as a
+        lease not yet collected does.
+        """
+        slock = self._scan_locks.get(db)
+        if slock is not None and not slock.acquire(blocking=False):
+            self._released.append(db)
+            return
+        try:
+            if not self._lock.acquire(blocking=False):
+                self._released.append(db)
+                return
+            try:
+                self._release(db)
+            finally:
+                self._lock.release()
+        finally:
+            if slock is not None:
+                slock.release()
+
+    def _drain_released(self) -> None:
+        """Release the connections finalised leases queued (under ``_lock``)."""
+        while self._released:
+            try:
+                db = self._released.popleft()
+            except IndexError:  # another holder drained it meanwhile
+                return
+            self._release(db)  # takes the scan lock after ``_lock``: the lock order
 
     def _close_readers(self) -> None:
         """Close every scan connection, idle or leased (a leased scan then fails).
@@ -926,6 +971,7 @@ class StateStore:
             self._check_open()
             if self._in_load:
                 raise RuntimeError("flush during a load")
+            self._drain_released()
             done: list[_Done] = []
             self._db.execute("BEGIN IMMEDIATE")
             try:
@@ -1372,6 +1418,7 @@ class StateStore:
         with self._lock:
             if self._closed or self._in_load:
                 return False
+            self._drain_released()  # a queued lease may be the reader pinning the WAL
             done = self._checkpoint_nowait()
             self._checkpoint_retry = not done
             drop = done and self._maint_pending and self._drop_bulk_pages
@@ -1519,6 +1566,7 @@ class StateStore:
         with self._lock:
             if self._closed or not self._maint_pending:
                 return True
+            self._drain_released()  # a queued lease may be the reader pinning the WAL
             if self._maint_db is None:
                 self._maint_db = _connect(self._path, _READER_CACHE_KIB)
             db, token, seq = self._maint_db, self._maint_token, self._maint_seq
@@ -1596,6 +1644,7 @@ class StateStore:
             self._closed = True
             self._epoch += 1
             self._stop_maintenance()  # wakes ``run_maintenance``, which then returns
+            self._drain_released()  # closed now: each queued connection is closed
             for db in self._readers:
                 db.close()
             self._readers.clear()
@@ -1617,7 +1666,9 @@ class ReaderLease:
     A generator's ``finally`` never runs if the generator is dropped before its first
     ``next`` (``zip`` over an empty map and a store map does that), which would leave
     the connection in its read transaction, pinning the WAL, until the garbage
-    collector closed it. The lease also gives it back when it is collected.
+    collector closed it. The lease also gives it back when it is collected; that path
+    never waits for a lock (``StateStore._release_nowait``, follow-up 4), while an explicit
+    ``release`` (the scan's own ``finally``) does, as before.
     """
 
     __slots__ = ("_db", "_store")
@@ -1632,7 +1683,9 @@ class ReaderLease:
             self._store._release(db)
 
     def __del__(self) -> None:
-        self.release()
+        db, self._db = self._db, None
+        if db is not None:
+            self._store._release_nowait(db)
 
 
 def _rows(first: list[Any], fetch: Callable[[], list[Any]]) -> Iterator[Any]:
