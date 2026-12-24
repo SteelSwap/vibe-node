@@ -37,7 +37,7 @@ vibe-tools = { workspace = true }
 cbor2 = { index = "cbor2-fork" }
 # pycardano fork on cbor2 6 (theeldermillenial/pycardano#12, stacked on #11).
 # TEMPORARY git pin until those PRs are merged and released.
-pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "2b507cbac6740c20589abac85c10a60020887dce" }
+pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "a3a181e189cbebdd1c4a4d7c39b1413f3a72c644" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
 # theeldermillenial/uplc#13 merge: plutus 1.71 core, PlutusCore.Data codec,
 # plutus-ledger-api versions and param names, all on cbor2 6). vibe reaches its
