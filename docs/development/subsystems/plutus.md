@@ -180,6 +180,19 @@ Result (5 runs each, on a development workstation with Python 3.14, not the devn
 
 The machine-bound script, which spends the memory budget on about 140,000 CEK steps, takes 2.6 to 3.4 times the whole-tx gate for Plutus alone, before phase 1 and the script context. The builtin-bound scripts are within the gate. Today's evaluator therefore cannot meet the timing gate. Module 5.6 (the new CEK machine) repeats this measurement on the devnet host. If it still fails there, module 5.12 (a faster implementation of the same machine) starts the same day (decision D4).
 
+**Module 5.6 (the new CEK machine).** The uplc fork carries the measurement now, so it no longer needs vibe's evaluator (theeldermillenial/uplc#20, draft). Its `tests/oracle/max_budget_cases.py` ports the four workloads above. The plutus 1.71.0.0 `uplc` fits the iteration counts and records the results and budgets in `tests/golden/max_budget.golden.json`: at `n` and `n + 1`, in counting mode, and in restricting mode at the transaction budget, where `n + 1` runs out at Haskell's exact point. The fork's `tests/test_max_budget.py` checks the machine against them, and `benchmarks/cek_max_budget.py` times it. The counts equal the table above.
+
+Fork master's iterative CEK (theeldermillenial/uplc#16), on a development workstation (20 runs, not the devnet host):
+
+| Workload | Iterations | Budget matches Haskell | Median | p99 | Max |
+|---|---|---|---|---|---|
+| `loop` | 4,819 | yes | 87 ms | 198 ms | 198 ms |
+| `sha2-10KiB` | 333 | yes | 8 ms | 19 ms | 19 ms |
+| `ed25519` | 184 | yes | 4 ms | 12 ms | 12 ms |
+| `bls-miller-loop` | 26 | yes | 7 ms | 7 ms | 7 ms |
+
+The Plutus share of the worst case now fits inside 250 ms, but the gate is set on the whole `applyTx`, phase 1 included. These are workstation numbers, so neither gate item is decided yet: devnet verification pending. The new machine reaches vibe's `vendor/uplc` pin with module 5.10.
+
 ## Test Strategy
 
 - **CEK machine and conformance corpus (5.6):** `packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py` (markers `golden`, `conformance`) runs the plutus 1.71.0.0 corpus from `vendor/plutus/plutus-conformance/test-cases/uplc/evaluation` through the uplc fork's CEK machine as plutus-conformance's `haskell/Spec.hs` runs Haskell's (`mkCekEvaluator runCekNoEmit`, `PlutusConformance.CekEvaluator`): counting mode, semantics variant G (`def` = `maxBound`), cost model E (`defaultCostModelParamsForTesting`) and `defaultCaserBuiltinFor newestPV`. Each case runs from its `.uplc` text and from its `.flat` bytes, with an evaluation test (alpha-equivalent to `.uplc.expected` or `.flat.expected`, failure markers exactly) and a budget test (the printed budget or the failure marker exactly equal to `.budget.expected`), following `PlutusConformance.Common` (`discoverTests`, `getInputProg`, `getTestedValue`, `compareAlphaEq`, `decodeFlatExpected`). A free variable is a decode error, as `mkCekEvaluator` makes it, and only the parser's, the de Bruijn pass's and the flat decoder's rejection exceptions count as a parse/decode error; any other exception fails the test. A further tier checks that the flat encoder reproduces Haskell's `.flat` and `.flat.expected` bytes. As in `Spec.hs` (`failingEvaluationTests = []`, `failingBudgetTests = []`) nothing is skipped or expected to fail: at the `vendor/uplc` pin every case passes in every tier. The fork's own suite runs the same corpus (`tests/test_plutus_conformance.py`), and fork master adds typed evaluation errors and deep-term goldens (theeldermillenial/uplc#16), which reach vibe with 5.10.
