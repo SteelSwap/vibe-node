@@ -124,3 +124,13 @@ Module 6.2 is implemented: `chain_db/chain_diff.py` (all of `Fragment.Diff`) and
 They are not called on the live path until ChainSel (6.6) and the cutover (6.9), which
 deletes the legacy `ChainDB._compute_chain_diff`, `_walk_chain`, `_best_candidate_from`
 and `_is_reachable_from_chain`.
+
+Module 6.4 part a (VNODE-651) is implemented: `ledger_db/snapshots.py` reads and
+writes the `ledger/<slot>[_<suffix>]/` container exactly as 11.2.4 does (names and
+listing, `meta`, `crcOfConcat`, the `encodeL` envelope, `readIncremental`, the
+`tables` wrapper, and `loadSnapshot`'s checks and `implTakeSnapshot`'s writes in
+Haskell's order), with the ledger codecs behind a `SnapshotCodec` seam. It is
+checked against the pinned ledger oracle's own `loadSnapshot` on 72 damaged
+snapshots (`tests/conformance/storage/test_ledger_snapshot_container.py`); see
+[Ledger Database](../../specs/storage/ledgerdb.md#vibe-node-the-snapshot-container-m764a).
+The `StateRef` operations, `initialize` and replay (part 2) wait for 6.3.

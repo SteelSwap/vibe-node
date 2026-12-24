@@ -52,6 +52,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
+from vibe.cardano.storage.ledger_db.snapshots import crc_of_concat
 from vibe.tools.oracle.ledger import (
     DEFAULT_IMAGE,
     LedgerOracleError,
@@ -130,7 +131,7 @@ def offered_snapshot(state: Path, work: Path) -> Path:
     tables = bytes([0x81, 0xA0])
     (d / "state").write_bytes(data)
     (d / "tables").write_bytes(tables)
-    crc = zlib.crc32(f"{zlib.crc32(data)}{zlib.crc32(tables)}".encode())
+    crc = crc_of_concat(zlib.crc32(data), zlib.crc32(tables))
     (d / "meta").write_text(
         json.dumps({"backend": "utxohd-mem", "checksum": crc, "tablesCodecVersion": 1})
     )
