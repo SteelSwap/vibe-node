@@ -241,7 +241,7 @@ def forge_loop(
             # ticks the chain-dependent state and forecasts the ledger view
             # across the boundary. This loop has neither, as its stake snapshot
             # and nonce are the tip epoch's, so forging past the boundary
-            # could make an invalid block. M7.8.15's forge port deletes this.
+            # could make an invalid block. M7.8.15's forge port (VNODE-579) deletes this.
             # Epoch boundary guard: if the forge slot is in a newer epoch
             # than the tip AND the nonce hasn't been updated yet, the
             # epoch boundary block is still queued. Skip this slot.
