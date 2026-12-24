@@ -762,6 +762,25 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
+## Storage — the UTxO table key is a big-endian `TxIn`, not the ledger's `MemPack TxIn`
+
+**Spec reference:** none (the ledger specs define `TxIn` abstractly; the CDDL `transaction_input` is `[txid, uint .size 2]`). Haskell: ouroboros-consensus-cardano 88ae3dbc `src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:329-356` (`BigEndianTxIn`, `BigEndianTxIx`; `type instance TxIn (ShelleyBlock proto era) = BigEndianTxIn`), `src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Ledger.hs:65-101` (`CanonicalTxIn` wraps it); cardano-ledger 8af7a3a9 `libs/cardano-ledger-core/src/Cardano/Ledger/TxIn.hs:73-80` (the ledger's `MemPack TxIn`).
+
+**Era:** Shelley onwards (the LedgerDB UTxO table of any Shelley-based era)
+
+**Spec says:** nothing about the table's bytes.
+
+**Haskell does:** Haskell has two MemPack layouts for a `TxIn`. The ledger's packs the 32-byte `TxId` and then the `Word16` index in host (little-endian) order. Consensus keys its UTxO table with `BigEndianTxIn`, whose index goes through `byteSwap16`, so that the packed keys sort as `Ord TxIn` does (the Haskell comment says so and points at cardano-ledger#5336). Both the snapshot `tables` file and the on-disk backends use the consensus layout.
+
+**Delta:** none now. m7.4.19's table codec packs and unpacks `BigEndianTxIn`. Its first draft used the ledger's `pack_tx_in`/`unpack_tx_in`, which read index 1 as 256. The devnet snapshots only hold index 0, so their round trip passed. The preview snapshot's re-encode differed at byte 1,711,571, the first index above 0, and that found it.
+
+**Implications:** any code that writes or reads LedgerDB table keys (the V2 `tables` file, a future on-disk backend, the Mithril boot) must use the big-endian layout, not `tx_out.pack_tx_in`. `consensus.ledger.tables.iter_tables` already notes the sort-order trap. `test_tables_key_index_is_big_endian` pins the bytes, and the preview round trip checks a real file.
+
+**Status:** matches Haskell (m7.4.19).
+
+**Discovered during:** M7.4.19 (VNODE-568), the preview round trip
+
+---
 
 ## Storage — the clean-shutdown marker is written after the ChainDB closes
 

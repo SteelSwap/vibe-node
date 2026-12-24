@@ -65,6 +65,7 @@ run it with stand-ins for those leaves. The default stays undecoded.
 from __future__ import annotations
 
 import mmap
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -102,12 +103,12 @@ from vibe.cardano.consensus.shelley.ledger import (
     era_codec,
 )
 from vibe.cardano.ledger.core.state_codec import UndecodedTerm
+from vibe.cardano.ledger.core.tx_in import TxIn
 from vibe.cardano.ledger.core.tx_out import CompactTxOut, MemPackError, TxOutEra, unpack_tx_in
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 
 if TYPE_CHECKING:
     from vibe.cardano.consensus.ledger.tables import UTxOTables
-    from vibe.cardano.ledger.core.tx_in import TxIn
     from vibe.cardano.ledger.eras.shelley.ledger_state import NewEpochState
 
 __all__ = [
@@ -320,7 +321,8 @@ def snapshot_encoding_version(data: bytes | mmap.mmap) -> int | None:
     :class:`UnknownSnapshotEncodingVersion` (an 11.3 v2 snapshot does); a file
     that starts otherwise raises :class:`InvalidSnapshotStart`.
     """
-    return _envelope(VersionedDecoder(data, _DISK_VERSION))
+    d = VersionedDecoder(data, _DISK_VERSION)
+    return _as_read_failure(d, _envelope)
 
 
 def _decode_ledger_telescope(d: Decoder, store: Any, typed_gov: bool) -> HardForkLedgerState:
@@ -367,7 +369,7 @@ def decode_snapshot_state(
     ``DecoderErrorLeftover`` (``TrailingBytes``, Util/CBOR.hs:198-226).
     """
     d = VersionedDecoder(data, _DISK_VERSION)
-    _envelope(d)
+    _as_read_failure(d, _envelope)
     if store is None:
         return _decode_rest(d, store, typed_gov)
     # One atomic load: a failure after the NewEpochState (header state, Peras
@@ -383,16 +385,26 @@ def _decode_rest(d: VersionedDecoder, store: Any, typed_gov: bool) -> SnapshotEx
     every offset is the file's, and with ``readIncremental``'s empty label
     (``ReadFailed (DecoderErrorDeserialiseFailure "" err)``, Util/CBOR.hs:198-226).
     """
-    label = ""
-    try:
-        ext = _decode_ext_ledger_state(d, store, typed_gov)
-    except DecoderErrorDeserialiseFailure as e:
-        raise DecoderErrorDeserialiseFailure(label, e.offset, e.message) from e
-    except DecoderError as e:
-        raise DecoderErrorDeserialiseFailure(label, d.offset(), str(e)) from e
+    ext = _as_read_failure(d, lambda d: _decode_ext_ledger_state(d, store, typed_gov))
     if not d.at_end():
-        raise DecoderErrorLeftover(label, bytes(d._data[d.offset() :]))
+        raise DecoderErrorLeftover("", bytes(d._data[d.offset() :]))
     return ext
+
+
+def _as_read_failure[A](d: VersionedDecoder, f: Callable[[Decoder], A]) -> A:
+    """Run ``f``; any decoder failure becomes a ``DecoderErrorDeserialiseFailure``.
+
+    The label is ``readIncremental``'s empty one and the offset the reader's, the
+    file's. The typed envelope errors pass through as they are.
+    """
+    try:
+        return f(d)
+    except UnknownSnapshotEncodingVersion, InvalidSnapshotStart:
+        raise
+    except DecoderErrorDeserialiseFailure as e:
+        raise DecoderErrorDeserialiseFailure("", e.offset, e.message) from e
+    except DecoderError as e:
+        raise DecoderErrorDeserialiseFailure("", d.offset(), str(e)) from e
 
 
 def _encode_ledger_telescope(buf: bytearray, st: HardForkLedgerState) -> None:
@@ -429,17 +441,38 @@ def encode_snapshot_state(st: SnapshotExtLedgerState) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def _dec_mem_pack_tx_in(d: Decoder) -> TxIn:
-    """``decodeMemPack`` of a ``TxIn``: ``unpackMonadFail`` of a byte string (Decoding.hs:275-276).
+def _swap16(ix: int) -> int:
+    """``byteSwap16``."""
+    return ((ix & 0xFF) << 8) | (ix >> 8)
 
-    Only MemPack: unlike ``DecShareCBOR TxIn`` inside ``UTxOState``, the table
-    decoder has no CBOR ``[txid, ix]`` alternative.
+
+def _pack_big_endian_tx_in(txin: TxIn) -> bytes:
+    """``packM`` of a ``BigEndianTxIn``: the 32 hash bytes, then the index big-endian.
+
+    The table key is consensus's ``BigEndianTxIn`` (``type instance TxIn
+    (ShelleyBlock proto era) = BigEndianTxIn``), whose ``BigEndianTxIx`` packs
+    ``byteSwap16`` of the ``Word16`` so that the packed bytes sort as ``Ord TxIn``
+    does (ouroboros-consensus-cardano Shelley/Ledger/Ledger.hs:329-356). It is not
+    the ledger's ``MemPack TxIn`` (``tx_out.pack_tx_in``, little-endian).
+    """
+    return bytes(txin.tx_id) + txin.index.to_bytes(2, "big")
+
+
+def _dec_mem_pack_tx_in(d: Decoder) -> TxIn:
+    """``decodeMemPack`` of a ``BigEndianTxIn``: ``unpackMonadFail`` of a byte string.
+
+    The bytes are the ledger's ``TxIn`` layout (34 bytes, checked by
+    ``unpack_tx_in`` exactly as ``unpackM`` checks them) with the index read through
+    ``byteSwap16`` (Shelley/Ledger/Ledger.hs:341-354; Decoding.hs:275-276). Only
+    MemPack: unlike ``DecShareCBOR TxIn`` inside ``UTxOState``, the table decoder has
+    no CBOR ``[txid, ix]`` alternative.
     """
     raw = d.decode_byte_array()  # type: ignore[attr-defined]
     try:
-        return unpack_tx_in(raw)
+        le = unpack_tx_in(raw)
     except MemPackError as err:
         d.fail(f"TxIn: {err}")
+    return TxIn(le.tx_id, _swap16(le.index))
 
 
 def _dec_tx_out(d: Decoder, era: TxOutEra) -> CompactTxOut:
@@ -502,14 +535,13 @@ def encode_snapshot_tables(ledger: HardForkLedgerState, tables: UTxOTables) -> b
     Shelley-based era ``toPlainEncoding (eraProtVerLow @era) (encodeMap
     encodeMemPack encodeMemPack tbs)``: ``encodeMap`` is
     ``variableMapLenEncoding`` from version 2 (definite up to 23 entries,
-    Encoder.hs:397-408, :436-443), each key and value ``encodeMemPack`` (a
-    byte string of the packed bytes, Encoding.hs:109-110).
+    Encoder.hs:397-408, :436-443), each key (a ``BigEndianTxIn``) and value
+    ``encodeMemPack`` (a byte string of the packed bytes, Encoding.hs:109-110).
 
     Haskell: Tables.hs:276-282; Cardano/Ledger.hs:191-211.
     """
     from vibe.cardano.binary.encoder import variable_map_len_encoding
     from vibe.cardano.consensus.ledger.tables import iter_tables
-    from vibe.cardano.ledger.core.tx_out import pack_tx_in
 
     era = ledger.era
     e = Encoder(_DISK_VERSION if era == CardanoEra.BYRON else Version(era_codec(era).version))
@@ -522,7 +554,7 @@ def encode_snapshot_tables(ledger: HardForkLedgerState, tables: UTxOTables) -> b
     def contents(e: Encoder) -> None:
         count = 0
         for k, v in iter_tables(tables):
-            e.encode_bytes(pack_tx_in(k))
+            e.encode_bytes(_pack_big_endian_tx_in(k))
             e.encode_bytes(v.mempack())
             count += 1
         if count != n:

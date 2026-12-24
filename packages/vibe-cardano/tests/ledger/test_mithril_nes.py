@@ -42,14 +42,14 @@ from vibe.cardano.binary.decoding import (
 )
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hardfork.combinator.state import Current, HardForkState
-from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables
+from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables, iter_tables
 from vibe.cardano.consensus.protocol.praos import encode_praos_state
 from vibe.cardano.consensus.shelley import snapshot_codec as sc
 from vibe.cardano.consensus.shelley.ledger import GovStateNotDecoded
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import dec_credential, enc_pool_distr
 from vibe.cardano.ledger.core.tx_in import TxId, TxIn
-from vibe.cardano.ledger.core.tx_out import CompactTxOut, TxOutEra, pack_tx_in
+from vibe.cardano.ledger.core.tx_out import CompactTxOut, TxOutEra
 from vibe.cardano.ledger.eras.conway.governance import _wire
 from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
 from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
@@ -353,6 +353,30 @@ def test_old_format_is_read_and_re_encoded_as_version_1() -> None:
         assert sc.encode_snapshot_state(sc.decode_snapshot_state(old)) == state
 
 
+@pytest.mark.parametrize(
+    "start",
+    [
+        b"\x83\x82\x01\x02",  # WithOrigin of two elements (decodeMaybe's unknown tag)
+        b"\x83\x81\x83\x01\x02\x03",  # a RealPoint of three fields
+        b"\x83\x80\x40",  # a chain length that is not a Word64
+        b"\x82\x19\x01\x00",  # a version that is not a Word8
+    ],
+)
+def test_a_broken_envelope_is_a_read_failure(start: bytes) -> None:
+    """Every other envelope failure is a ``DeserialiseFailure`` with the file offset.
+
+    In Haskell they are ``fail``/``cborError`` inside the snapshot decoder, so
+    ``readIncremental`` returns ``ReadFailed (DecoderErrorDeserialiseFailure "" err)``
+    (``ReadSnapshotFailed``), never an exception of another kind.
+    """
+    for f in (sc.snapshot_encoding_version, sc.decode_snapshot_state):
+        with pytest.raises(DecoderErrorDeserialiseFailure) as err:
+            f(start)  # type: ignore[operator]
+        assert type(err.value) is DecoderErrorDeserialiseFailure
+        assert err.value.label == ""
+        assert 0 < err.value.offset <= len(start)
+
+
 def test_trailing_bytes_are_an_error() -> None:
     """``readIncremental``'s ``TrailingBytes`` (Util/CBOR.hs:198-226)."""
     state, _ = _files("devnet-1349")
@@ -443,6 +467,28 @@ def test_tables_key_is_mem_pack_only() -> None:
         sc.decode_snapshot_tables(ledger, short_key)  # type: ignore[arg-type]
 
 
+def test_tables_key_index_is_big_endian() -> None:
+    """The table key is consensus's ``BigEndianTxIn``, not the ledger's ``MemPack TxIn``.
+
+    ``packM (BigEndianTxIx (TxIx w)) = packM (byteSwap16 w)`` so that the packed
+    bytes sort as ``Ord TxIn`` does (ouroboros-consensus-cardano
+    Shelley/Ledger/Ledger.hs:329-354; ``type instance TxIn (ShelleyBlock proto era)
+    = BigEndianTxIn``, :356). The ledger's own ``MemPack TxIn`` (``pack_tx_in``) is
+    little-endian. Index 1 is ``00 01``, index 256 ``01 00``, and in a file
+    ``(t, 1)`` comes before ``(t, 256)``.
+    """
+    ledger = _conway_ledger()
+    one, other = _preview_tx_outs()[:2]
+    t = b"\x22" * 32
+    data = (
+        b"\x81\xa2" + _bstr(t + b"\x00\x01") + _bstr(one) + _bstr(t + b"\x01\x00") + _bstr(other)
+    )
+    utxo = sc.decode_snapshot_tables(ledger, data)  # type: ignore[arg-type]
+    got = [(bytes(k.tx_id), k.index, v.mempack()) for k, v in iter_tables(utxo)]
+    assert got == [(t, 1, one), (t, 256, other)]
+    assert sc.encode_snapshot_tables(ledger, utxo) == data  # type: ignore[arg-type]
+
+
 def test_tables_reject_a_duplicate_key_at_conway() -> None:
     """``decodeMap`` at Conway's ``eraProtVerLow`` 9 rejects a repeated key (Decoder.hs:810, 824-846)."""
     ledger = _conway_ledger()
@@ -511,7 +557,8 @@ def test_tables_round_trip_any_utxo(entries: dict[tuple[bytes, int], int]) -> No
     for _ in range(n):
         written.append(d.decode_bytes())
         d.decode_bytes()
-    assert written == [pack_tx_in(k) for k in sorted(utxo)]
+    assert written == [bytes(k.tx_id) + k.index.to_bytes(2, "big") for k in sorted(utxo)]
+    assert written == sorted(written)  # big-endian keys sort as Ord TxIn
     back = sc.decode_snapshot_tables(ledger, data)  # type: ignore[arg-type]
     assert back.read(utxo) == utxo and back.tables_size == n
     assert sc.encode_snapshot_tables(ledger, back) == data  # type: ignore[arg-type]

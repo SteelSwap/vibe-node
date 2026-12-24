@@ -251,7 +251,7 @@ flowchart LR
         E --> H["HeaderState<br/>[AnnTip, ChainDepState telescope]"]
     end
     subgraph tables["tables file"]
-        M["[map]<br/>MemPack TxIn → MemPack TxOut"]
+        M["[map]<br/>BigEndianTxIn → MemPack TxOut"]
     end
     N -. "era picks the TxOut codec<br/>(valuesMKDecoder hint)" .-> M
     M --> U["UTxOTables<br/>(LedgerDB table, A2)"]
@@ -277,6 +277,12 @@ Four behaviours to know:
   snapshot, written before cardano-node 10.7, is rejected by 11.2.4 and by us at the
   same byte (m7.3.12's check); seeding needs a snapshot written by an 11.2.4 node, or a
   replay.
+* **A table key is not the ledger's `MemPack TxIn`.** Consensus keys the table with
+  `BigEndianTxIn` (ouroboros-consensus-cardano Shelley/Ledger/Ledger.hs:329-356): the
+  index is written big-endian (`byteSwap16`) so that the packed keys sort as `Ord TxIn`.
+  The ledger's `MemPack TxIn` (`tx_out.pack_tx_in`) is little-endian. Read with the
+  ledger's layout, index 1 comes out as 256. The devnet tables only hold index 0, so the
+  preview snapshot is what caught it.
 * **The tables decoder is stricter than the state decoder.** Inside `UTxOState` a
   `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
   is accepted (`decodeMemPack`). A Byron tip has an empty map.
@@ -284,6 +290,9 @@ Four behaviours to know:
   Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder. Three
   leaves are still stubs (credentials m7.1.4, `DRepState` m7.1.0b, proposal procedures
   m7.1.9), so on a real snapshot the typed decode is a strict xfail until they land.
+  The devnet tests use stand-ins for them. On preview, which has live proposals, that
+  does not work: `mkProposals` reads each proposal's purpose from its `GovAction`, so
+  the typed preview decode needs m7.1.9 itself.
 
 **Verification** (`packages/vibe-cardano/tests/ledger/test_mithril_nes.py`). The two
 db-analyser 11.2.4 snapshots of the Conway devnet decode and re-encode byte for byte,
@@ -294,12 +303,19 @@ governance-state hash and (typed) current protocol parameters are Haskell's. The
 tests cover each encoding-version case, both `ExtLedgerState` lengths and the order of
 the length check, trailing bytes, and the table key, duplicate and wrapper rules.
 Hypothesis round-trips random UTxO tables of Haskell-written outputs, up to 60
-entries, so both map headers and the `Ord TxIn` key order are exercised. A preview
-snapshot written by an 11.2.4 node is checked the same way when
-`VIBE_PREVIEW_SNAPSHOT` names its directory. The `cardano-cli` query comparison on
-preview (`GetCurrentPParams`, `GetStakeSnapshots`, `GetStakeDistribution2`,
-`GetGovState`, `GetChainAccountState`, `GetUTxOWhole`, `GetPoolState`) waits for that
-snapshot.
+entries, any index up to 65535, so both map headers and the `Ord TxIn` key order are
+exercised. A pinned two-entry table checks the big-endian index directly.
+
+On preview (run 2026-12-23, with `VIBE_PREVIEW_SNAPSHOT` naming the snapshot directory,
+which is not in the repository), we used the post-10.7 relay snapshot at slot 131397079,
+the one the 11.2.4 ledger oracle loads in m7.3.12's evidence
+([consensus gaps](../../specs/gaps/consensus.md)). Its `state` (50,420,608 bytes) and
+`tables` (673,564,115 bytes, 3,205,496 entries) decode and re-encode byte for byte, in
+about 26 s and 4.5 GB peak memory, with the table read through a read-only `mmap`.
+The `state` re-encoding is the file Haskell itself writes back. The `cardano-cli` query
+comparison on preview (`GetCurrentPParams`, `GetStakeSnapshots`,
+`GetStakeDistribution2`, `GetGovState`, `GetChainAccountState`, `GetUTxOWhole`,
+`GetPoolState`) is not run here: the N2C answers for those queries are module 4.20's.
 
 ### Where the state lives (decisions A2 and A3)
 
