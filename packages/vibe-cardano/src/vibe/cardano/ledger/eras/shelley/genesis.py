@@ -14,15 +14,21 @@ refuse files Haskell accepts.
 :func:`shelley_genesis_from_json` mirrors the ``FromJSON`` instance field by
 field, in the same order, with the same aeson messages and paths, so a file
 Haskell refuses is refused here with the text cardano-node 11.2.4 prints
-(goldens: tests/conformance/vectors/node/genesis/). Two parts are kept as
-JSON values, not decoded, until their owners land (gap "Genesis files:
-injection payloads are not schema-checked", docs/specs/gap-analysis.md):
-the address keys of ``initialFunds`` are checked as hex only (``decodeAddr``
-is m7.1.4's) and the stake-pool parameters of ``staking.pools`` and
-``extraConfig.stakePools`` stay raw (``StakePoolParams`` JSON, m7.4.18).
+(goldens: tests/conformance/vectors/node/genesis/). The stake pool
+parameters of ``staking.pools`` and ``extraConfig.stakePools`` are typed
+``StakePoolParams`` (``vibe.cardano.ledger.core._ledger_json``). One part is
+still checked only partly until its owner lands (gap "Genesis files:
+initialFunds addresses are not decoded", docs/specs/gap-analysis.md): the
+address keys of ``initialFunds`` are checked as hex only and kept as the
+address bytes (``decodeAddr`` is m7.1.4's).
+
+The typed values equal Haskell's ``exampleShelleyGenesis`` for the Shelley
+genesis golden (Shelley/Serialisation/Golden/Genesis.hs:192-285;
+packages/vibe-cardano/tests/ledger/eras/test_genesis_examples.py).
 
 Created by plan module m7.3.7 (rework plan §2.3 #10); m7.4.18 owns it
-afterwards and adds the injection into the initial ledger state.
+afterwards and injects it into the initial ledger state
+(``vibe.cardano.ledger.eras.shelley.transition``).
 """
 
 from __future__ import annotations
@@ -44,6 +50,8 @@ from vibe.cardano.ledger.core.base_types import (
     mk_active_slot_coeff,
 )
 from vibe.cardano.ledger.core.coin import Coin, CoinPerByte, CompactCoin
+from vibe.cardano.ledger.core.keys import GenDelegPair, KeyHash
+from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams
 
 __haskell_api__ = "Cardano.Ledger.Shelley.Genesis"
 
@@ -141,35 +149,18 @@ class ShelleyGenesisPParams:
 
 
 @dataclass(frozen=True, slots=True)
-class GenDelegPair:
-    """``GenDelegPair {genDelegKeyHash, genDelegVrfHash}``: a genesis delegate.
-
-    Haskell: ``Cardano.Ledger.Hashes.GenDelegPair``; JSON ``delegate`` and
-    ``vrf`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Hashes.hs:267-272).
-    """
-
-    delegate: bytes
-    vrf: bytes
-
-    @classmethod
-    def from_json(cls, v: object) -> GenDelegPair:
-        from vibe.cardano.ledger.eras.shelley._genesis_json import gen_deleg_pair_from_json
-
-        return gen_deleg_pair_from_json(v)
-
-
-@dataclass(frozen=True, slots=True)
 class ShelleyGenesisStaking:
     """Genesis stake pools and delegations (test networks).
 
-    ``pools`` maps the pool key hash to its ``StakePoolParams`` (kept as JSON),
-    ``stake`` a staking key hash to the pool key hash; both in key order.
+    ``sgs_pools`` maps the pool key hash to its ``StakePoolParams``,
+    ``sgs_stake`` a staking key hash to the pool key hash; both ``ListMap``s,
+    in key order.
 
     Haskell: ``ShelleyGenesisStaking`` (Genesis.hs:170-188, 526-531).
     """
 
-    pools: tuple[tuple[bytes, object], ...]
-    stake: tuple[tuple[bytes, bytes], ...]
+    sgs_pools: tuple[tuple[KeyHash, StakePoolParams], ...]
+    sgs_stake: tuple[tuple[KeyHash, KeyHash], ...]
 
     @classmethod
     def from_json(cls, v: object) -> ShelleyGenesisStaking:
@@ -187,9 +178,9 @@ class ShelleyExtraConfig:
     Haskell: Genesis.hs:212-260 (each field ``.:? ... .!= NoInjection``).
     """
 
-    initial_funds: InjectionData
-    stake_pools: InjectionData
-    stake_credentials: InjectionData
+    sec_initial_funds: InjectionData
+    sec_stake_pools: InjectionData
+    sec_stake_credentials: InjectionData
 
     @classmethod
     def from_json(cls, v: object) -> ShelleyExtraConfig:
@@ -248,7 +239,7 @@ class ShelleyGenesis:
     sg_update_quorum: int
     sg_max_lovelace_supply: int
     sg_protocol_params: ShelleyGenesisPParams
-    sg_gen_delegs: dict[bytes, GenDelegPair]
+    sg_gen_delegs: dict[KeyHash, GenDelegPair]
     sg_initial_funds: tuple[tuple[bytes, Coin], ...]
     sg_staking: ShelleyGenesisStaking
     sg_extra_config: ShelleyExtraConfig | None

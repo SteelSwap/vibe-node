@@ -20,7 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from vibe.cardano.binary.decoding import DecoderError
+from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.encoder import Encoder, serialize_encoding
 from vibe.cardano.consensus.blockchain_time import SlotLength
 from vibe.cardano.consensus.byron.ledger import (
     ByronLedgerNotDecoded,
@@ -50,7 +51,6 @@ from vibe.cardano.consensus.shelley.ledger import (
     pparams_update,
     shelley_transition,
 )
-from vibe.cardano.ledger.core._cbor import enc_list_len, enc_uint
 from vibe.cardano.ledger.core.base_types import ProtVer
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
@@ -246,8 +246,14 @@ def _with_definite_update(st: ShelleyLedgerState, major: int) -> ShelleyLedgerSt
         terms.append(bytes(raw))
     cur = ConwayPParams.from_cbor(terms[3], 9)
     pp = dataclasses.replace(cur, cpp_protocol_version=ProtVer(major, 0))
-    terms[5] = enc_list_len(2) + enc_uint(1) + pp.to_cbor()  # Sum tag 1: DefinitePParamsUpdate
-    raw = enc_list_len(7) + b"".join(terms)
+
+    def definite_update(e: Encoder) -> None:  # Sum tag 1: DefinitePParamsUpdate
+        e.encode_list_len(2)
+        e.encode_word(1)
+        pp.enc_cbor(e)
+
+    terms[5] = serialize_encoding(Version(9), definite_update)
+    raw = serialize_encoding(Version(9), lambda e: e.encode_list_len(7)) + b"".join(terms)
     utxo = dataclasses.replace(
         st.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state,
         utxos_gov_state=nes_codec.UndecodedGovState(gov.owner, raw),

@@ -1,0 +1,182 @@
+{
+ "benchmark": "M7.4.4c decisive quiet re-run: the storage under the runs (benchmarks/state_store/linux/quiet_rerun.py probe-io)",
+ "machine": {
+  "python": "3.14.11",
+  "implementation": "CPython",
+  "sqlite": "3.46.1"
+ },
+ "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume; a fresh copy of each 44M-UTxO store, its pages dropped (posix_fadvise DONTNEED) before 20,000 random 4 KiB preads; then 300 fdatasyncs of a 4 KiB write",
+ "note": "The cold-read figures (a median 'cold' random read of about 18 us) were served from a cache below the container, not from the device, so they hold for this storage only; re-measure on an uncached disk (VNODE-602). The cold cases of every series ran on this storage; a disk without that cache (and without power-loss protection, for fdatasync) is slower on the I/O-bound paths (the commit gate, the WAL folds), not on the CPU-bound boundary.",
+ "code": "952571da (head of #208)",
+ "units": "microseconds (reads), milliseconds (fdatasync); host_loadavg: the machine running Docker (1/5/15 min)",
+ "rows": [
+  {
+   "accounts": 2600000,
+   "rep": 1,
+   "host_loadavg": [
+    2.67,
+    2.55,
+    2.54
+   ],
+   "row": {
+    "phase": "io",
+    "file_mib": 8720,
+    "random_4k_read_us": {
+     "n": 20000,
+     "p50": 17.8,
+     "p99": 147.2,
+     "max": 396.8
+    },
+    "fdatasync_4k_ms": {
+     "n": 300,
+     "p50": 0.1,
+     "p99": 1.5,
+     "max": 1.8
+    },
+    "cgroup.memory.max": "6442450944",
+    "cgroup.memory.swap.max": "0",
+    "loadavg_1m_end": 1.89
+   }
+  },
+  {
+   "accounts": 2600000,
+   "rep": 2,
+   "host_loadavg": [
+    2.63,
+    2.55,
+    2.54
+   ],
+   "row": {
+    "phase": "io",
+    "file_mib": 8720,
+    "random_4k_read_us": {
+     "n": 20000,
+     "p50": 17.7,
+     "p99": 147.1,
+     "max": 1624.3
+    },
+    "fdatasync_4k_ms": {
+     "n": 300,
+     "p50": 0.1,
+     "p99": 0.4,
+     "max": 1.7
+    },
+    "cgroup.memory.max": "6442450944",
+    "cgroup.memory.swap.max": "0",
+    "loadavg_1m_end": 1.9
+   }
+  },
+  {
+   "accounts": 2600000,
+   "rep": 3,
+   "host_loadavg": [
+    2.5,
+    2.52,
+    2.53
+   ],
+   "row": {
+    "phase": "io",
+    "file_mib": 8720,
+    "random_4k_read_us": {
+     "n": 20000,
+     "p50": 17.8,
+     "p99": 146.5,
+     "max": 398.6
+    },
+    "fdatasync_4k_ms": {
+     "n": 300,
+     "p50": 0.1,
+     "p99": 0.4,
+     "max": 2.0
+    },
+    "cgroup.memory.max": "6442450944",
+    "cgroup.memory.swap.max": "0",
+    "loadavg_1m_end": 1.92
+   }
+  },
+  {
+   "accounts": 5200000,
+   "rep": 1,
+   "host_loadavg": [
+    2.65,
+    2.56,
+    2.55
+   ],
+   "row": {
+    "phase": "io",
+    "file_mib": 9354,
+    "random_4k_read_us": {
+     "n": 20000,
+     "p50": 18.0,
+     "p99": 152.8,
+     "max": 927.2
+    },
+    "fdatasync_4k_ms": {
+     "n": 300,
+     "p50": 0.1,
+     "p99": 0.4,
+     "max": 2.0
+    },
+    "cgroup.memory.max": "6442450944",
+    "cgroup.memory.swap.max": "0",
+    "loadavg_1m_end": 2.01
+   }
+  },
+  {
+   "accounts": 5200000,
+   "rep": 2,
+   "host_loadavg": [
+    2.6,
+    2.55,
+    2.54
+   ],
+   "row": {
+    "phase": "io",
+    "file_mib": 9354,
+    "random_4k_read_us": {
+     "n": 20000,
+     "p50": 17.8,
+     "p99": 166.6,
+     "max": 266.8
+    },
+    "fdatasync_4k_ms": {
+     "n": 300,
+     "p50": 0.1,
+     "p99": 1.3,
+     "max": 1.5
+    },
+    "cgroup.memory.max": "6442450944",
+    "cgroup.memory.swap.max": "0",
+    "loadavg_1m_end": 2.52
+   }
+  },
+  {
+   "accounts": 5200000,
+   "rep": 3,
+   "host_loadavg": [
+    2.5,
+    2.53,
+    2.54
+   ],
+   "row": {
+    "phase": "io",
+    "file_mib": 9354,
+    "random_4k_read_us": {
+     "n": 20000,
+     "p50": 17.7,
+     "p99": 171.5,
+     "max": 1552.2
+    },
+    "fdatasync_4k_ms": {
+     "n": 300,
+     "p50": 0.0,
+     "p99": 1.5,
+     "max": 1.9
+    },
+    "cgroup.memory.max": "6442450944",
+    "cgroup.memory.swap.max": "0",
+    "loadavg_1m_end": 2.51
+   }
+  }
+ ]
+}

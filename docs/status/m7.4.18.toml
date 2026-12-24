@@ -1,0 +1,17 @@
+module = "m7.4.18"
+vnode = "VNODE-559"
+state = "merged"
+closes = []
+summary = "Genesis initial state, ported from Cardano.Ledger.Shelley.Transition and Cardano.Ledger.Conway.Transition (cardano-ledger 8af7a3a9). The genesis payloads are typed with the ledger's own types: StakePoolParams (relays, metadata, BLS key), credentials, Delegatee, DRep, DRepState, Committee, Constitution, GenDelegPair, each FromJSON ported field by field with its fail texts (ledger/core/_ledger_json.py). The decoded Shelley, Alonzo and Conway test files equal Haskell's exampleShelleyGenesis, expectedGenesis and expectedConwayGenesis, ported value for value; the two golden-corpus cases now pass with that comparison (two decode-only gaps closed). Ported: tcInitialPParamsG (Shelley parameters upgraded through Alonzo, Babbage and Conway), createInitialState with protectMainnet and validateProtVerBounds, resolveInjectionSource, foldInjectionData (embedded, and file sources streamed in 64 KiB chunks with the Blake2b-256 check), registerInitialFunds, injectStakePools, Conway injectStakeCredentials, injectDRepsThenDelegs with processDelegation, alonzoInjectCostModels, resetStakeDistribution and conwayInjectIntoTestState. On the devnet genesis the injection gives the six funds, three accounts delegated to the three pools, the pools' delegators, three DReps with their delegations, and instant stake for the three base addresses. Not yet end to end: emptySnapShots and snapShotFromInstantStake are m7.4.13 stubs (strict xfails), the era translations (m7.3.15) and start-up (m7.3.16) are separate modules, so EPOCH-16 (sigma = 0 at epoch 0) closes when those land; the oracle check against the Haskell DebugNewEpochState waits for them and for the NES codec (m7.4.19). Measured against the 11.2.4 ledger packages in GHCi (vibe.tools.oracle.genesis_payload_oracle): 1,712 payload decodes (iproute's IP Read, base16-bytestring and BLS point checks ported to match) and 39 createInitialState plus injectIntoTestState cases, equal up to resetStakeDistribution."
+
+[[evidence]]
+label = "Haskell examples, ported: tests/conformance/genesis_examples.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.4.18-genesis-initial-state/tests/conformance/genesis_examples.py"
+
+[[evidence]]
+label = "Initial-state and injection tests: packages/vibe-cardano/tests/genesis/"
+url = "https://github.com/SteelSwap/vibe-node/tree/m7.4.18-genesis-initial-state/packages/vibe-cardano/tests/genesis"
+
+[[evidence]]
+label = "Haskell-ledger goldens: payloads and injection (tests/conformance/test_genesis_payload_goldens.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.4.18-genesis-initial-state/tests/conformance/test_genesis_payload_goldens.py"

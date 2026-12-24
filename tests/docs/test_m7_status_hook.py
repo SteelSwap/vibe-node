@@ -71,7 +71,11 @@ def test_registry_matches_plan_totals():
 
 
 def test_findings_per_session_match_plan():
-    # rework-plan §8: findings closed per session (DEFER-LOW modules included)
+    # rework-plan §8: findings closed per session (DEFER-LOW modules included).
+    # Reconciled 2026-12-24 by the registry owner: CRYPTO-15 closes with
+    # m7.8.15 (S8b, which deletes the forge fallback; m7.1.2 was its library
+    # half) and PLU-M3 with m7.1.11 (S1, the tx decoder that calls the strict Data
+    # decode at the decode site), not m7.5.2 (S5).
     expected = {
         "S0a": 2,
         "S0b": 12,
@@ -81,11 +85,11 @@ def test_findings_per_session_match_plan():
         "S3b": 20,
         "S4a": 23,
         "S4b": 20,
-        "S5": 18,
+        "S5": 17,
         "S6": 36,
         "S7": 27,
         "S8a": 26,
-        "S8b": 27,
+        "S8b": 28,
     }
     report = hook.load()
     got: dict[str, int] = {}
@@ -107,7 +111,7 @@ def test_status_file_counts(status_dir: Path):
     )
     report = hook.load(status_dir)
     summary = hook.render_summary(report)
-    assert "| m7.0 Conformance | 1 / 18 | 1 | 1 / 14 |" in summary
+    assert "| m7.0 Conformance | 1 / 19 | 1 | 1 / 14 |" in summary
     table = hook.render_modules(report)
     assert "[#7](https://github.com/SteelSwap/vibe-node/pull/7)" in table
 

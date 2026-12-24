@@ -19,7 +19,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** A Python implementation must: (1) implement a wrapper around responder execution that catches only synchronous/recoverable errors; (2) on clean termination, automatically restart the responder and update the STM-like tracking state; (3) on error, trigger a MuxTerminated-equivalent path that forgets the connection; (4) NOT notify the connection manager when a responder mini-protocol terminates. The restart loop and error-vs-termination branching must be implemented at a higher level than the sing
 
-**Our status:** TODO
+**Our status:** partly repaired in M7.7.4 (VNODE-460). The Haskell restart is at `InboundGovernor.hs:433-475` (ouroboros-network f4bf3dd0): `Right ()` runs the responder again (`TrResponderRestarted`), and `Left e` leaves the mux to stop. `launch_responder_bundle` (`node/miniprotocol_bundle.py`) now runs every responder again after a clean exit (the peer sent `MsgDone`), and chain-sync gets a fresh follower per run. This matters for real: on the f = 1 devnet run `20261224t023229-0a43` (2026-12-24) each Haskell node ended its chain-sync with vibe-node, promoted it again about two minutes later, and timed out after 10 s in `StIntersect` because the server was gone. Still open: an error in one responder ends only that responder instead of stopping the mux, a server that rejects an unexpected message returns as if it ended cleanly, and there is no inbound governor state (NET-15).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1253,7 +1253,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** this is reachable from a node path, so it is a **defect**. Measured in the M7.3 devnet runs of 2026-12-23: the two Haskell block producers tore down vibe-node's connections 8 times in run `20261223t211054-42ef` and 6 times in run `20261223t213008-5da2` (16 and 12 trace lines: each teardown logs one MuxErrored and one ConnectionHandler.Error line), each with `UnknownMiniProtocol (MiniProtocolNum 10)`. While a connection is down, vibe-node's blocks do not reach Haskell. At slots 68, 69 and 140 of the first run, vibe-node's selected tip differed from both Haskell nodes. vibe-node's own blocks had the lower VRF value and it chose correctly, but those blocks never reached the Haskell nodes. It does not change which blocks vibe-node accepts. It does decide whether vibe-node's blocks propagate at all, and so whether vibe-node and Haskell agree on the tip.
 
-**Status:** defect (node path), fidelity review NET-4; the fix is `acceptableVersion` plus a negotiated mini-protocol set.
+**Status:** repaired in M7.7.4 (VNODE-460); devnet verification pending. `accept_n2n_version_data` (`network/handshake_protocol.py`) ports `acceptableVersion`: `peerSharing local <> remote`, `query local || remote`, the initiator-only mode if either side asks for it, and a refusal on a magic mismatch. The server applies it to the client's proposal and the client applies it again to the server's accepted data (`Handshake/Client.hs:161-172`), rejecting a version it did not propose. Both ends offer the node's `PeerSharing` setting (`ncPeerSharing`) instead of a hard-coded `PeerSharingEnabled`. The peer-sharing responder starts only when the agreed value is `PeerSharingEnabled`. No peer-sharing client runs, because Haskell's client sends a request only when the peer-selection governor asks (`peerSharingClient`, `ouroboros-network/lib/Ouroboros/Network/PeerSharing.hs:112-133`) and vibe-node has no governor. On an agreed initiator-only connection, the inbound side starts no initiators and the outbound side starts no responders. The rest of M7.7.4 (one protocol-set builder, `n2n_apps.py`, the per-connection `TaskGroup`) is still open.
 
 **Discovered during:** fidelity review (NET-4); measured in the M7.3.6 devnet runs R2a (2026-12-23).
 
@@ -1273,9 +1273,29 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** this is reachable from a node path, so it is a **defect**. Measured in the M7.3 devnet run `20261223t213008-5da2` (2026-12-23): the two Haskell nodes logged 20 `ChainSync.Client.Exception InvalidIntersection (Point Origin)` (10 each) against vibe-node's server, and each one tears down the connection. The Haskell nodes adopted 33 of vibe-node's blocks in that run, against 51 in run `20261223t211054-42ef`, which had none of these exceptions. Forged blocks stop propagating to Haskell, so the nodes can disagree on the tip. It does not change which blocks vibe-node accepts.
 
-**Status:** defect (node path), fidelity review NET-9 / LIVE-6; the fix is the `FollowerState` port.
+**Status:** interim repair in M7.7.7 (VNODE-484, LIVE-6); devnet verification pending. `ChainFollower.find_intersect` now does what Haskell's `forward` does (`ChainDB/Impl/Follower.hs:444-489`, `findM checkIfPointOnChain`). It answers with the first offered point that is on vibe-node's chain, where a point matches on both slot and hash, or with Origin when the client offered it. Otherwise it returns `MsgIntersectNotFound` and leaves the follower where it was. The interim follower sees only the in-memory fragment, so a point older than the fragment is still not found; Haskell would find it in the ImmutableDB. The `FollowerState` port (M7.6.5) and the new servers (rest of M7.7.7) close that. The same branch cancels each inbound connection's waiter on the shutdown event, which used to leak one task per reconnect.
 
 **Discovered during:** fidelity review (NET-9); measured in the M7.3.6 devnet re-run (2026-12-23).
+
+---
+
+## Networking — the block-fetch client can request a range whose ends are on two forks
+
+**Spec reference:** Haskell: `blockFetchClient` sends one `MsgRequestRange (ChainRange (blockPoint lower) (blockPoint upper))` per `AnchoredFragment` of the `FetchRequest`, with `lower` and `upper` the first and last block of that fragment of the peer's candidate (ouroboros-network f4bf3dd0, `Ouroboros/Network/BlockFetch/Client.hs:163-168`, `ClientState.hs:326-335`). A server whose `StreamTo` block is not a descendant of the `StreamFrom` block answers `InvalidIteratorRange`.
+
+**Era:** all
+
+**Spec says:** a range request names a contiguous chain segment.
+
+**Haskell does:** as the spec: ranges come from fragments of one candidate, and adjacent fragments are merged.
+
+**Delta:** `PeerManager`'s range builder (`node/peer_manager.py`) batched every header queued from chain-sync into one range `(first, last)` and ignored `MsgRollBackward`. Headers from a fork the peer had just rolled back stayed in the batch, so a range could start on the old fork and end on the new one. On the f = 1 devnet run `20261224t023229-0a43` (2026-12-24) a Haskell node received StreamFromInclusive (slot 70, `b23852c1…`) to StreamToInclusive (slot 70, `48612e8a…`), raised `InvalidIteratorRange` and closed the connection. Part of fidelity review NET-6.
+
+**Implications:** a defect on a node path: fetches fail and connections close whenever a peer rolls back while headers are queued, which happens at every fork switch. It does not change which blocks vibe-node accepts.
+
+**Status:** repaired in M7.7.9 (VNODE-536). The rollback is queued as a marker, and headers after its point are dropped from the batch, so every range lies on the peer's current candidate (`_fetch_ranges`). The rest of M7.7.9 (`blockMatchesHeader`, order and count checks) and the fetch decision of M7.7.10 are still open.
+
+**Discovered during:** M7.7 wave D devnet verification (2026-12-24).
 
 ---
 

@@ -275,6 +275,7 @@ def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> Nod
         initial_pool_stakes=initial_pool_stakes(files.shelley_json),
         cardano_protocol_params=params,
         mithril_snapshot_path=Path(mithril) if mithril else None,
+        peer_sharing=nc.peer_sharing,
     )
 
 

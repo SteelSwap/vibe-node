@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import Any
 
 from vibe.cardano.binary.decoding import Decoder, DecoderErrorCustom, TokenType
 from vibe.cardano.consensus.blockchain_time import RelativeTime, SlotLength
@@ -33,13 +34,14 @@ from vibe.cardano.consensus.hardfork.history.era_params import (
     UNSAFE_INDEFINITE_SAFE_ZONE,
     EraParams,
     StandardSafeZone,
+    _serialise,
     decode_era_params_from,
     deserialise_or_fail,
     encode_era_params_into,
 )
 
-# The codecs import the interim encoders (vibe.cardano.ledger.core._cbor), not
-# a contract module, when they run (plan §2.1).
+# The codecs write through the binary ``Encoder`` (vibe.cardano.binary.encoder),
+# not a contract module, which ``_serialise`` imports when it runs (plan §2.1).
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.History.Summary"
 
@@ -316,12 +318,10 @@ def encode_relative_time_into(buf: bytearray, t: RelativeTime) -> None:
     ``encodeInteger`` writes them. ``NominalDiffTime`` cannot hold a finer
     value, so a time that is not a whole number of picoseconds is a bug here.
     """
-    from vibe.cardano.ledger.core._cbor import enc_integer
-
     ps = t.seconds * _PICO
     if ps.denominator != 1:
         raise ValueError(f"RelativeTime {t.seconds} is not a whole number of picoseconds")
-    buf += enc_integer(ps.numerator)
+    buf += _serialise(lambda e: e.encode_integer(ps.numerator))
 
 
 def decode_relative_time_from(r: Decoder) -> RelativeTime:
@@ -331,11 +331,15 @@ def decode_relative_time_from(r: Decoder) -> RelativeTime:
 
 def encode_bound_into(buf: bytearray, b: Bound) -> None:
     """``Serialise Bound`` encode: ``[time, slot, epoch, nextPerasRound]`` (Summary.hs:573-581)."""
-    from vibe.cardano.ledger.core._cbor import enc_list_len, enc_uint
 
-    buf += enc_list_len(4)
+    def tail(e: Any) -> None:
+        e.encode_word64(b.bound_slot)
+        e.encode_word64(b.bound_epoch)
+        e.encode_word64(b.bound_next_peras_round)
+
+    buf += _serialise(lambda e: e.encode_list_len(4))
     encode_relative_time_into(buf, b.bound_time)
-    buf += enc_uint(b.bound_slot) + enc_uint(b.bound_epoch) + enc_uint(b.bound_next_peras_round)
+    buf += _serialise(tail)
 
 
 def decode_bound_from(r: Decoder) -> Bound:
@@ -361,7 +365,7 @@ def decode_bound_from(r: Decoder) -> Bound:
 def encode_era_end_into(buf: bytearray, end: EraEnd) -> None:
     """``Serialise EraEnd``: ``null`` for ``EraUnbounded``, else the bound (Summary.hs:603-605)."""
     if end is None:
-        buf += b"\xf6"
+        buf += _serialise(lambda e: e.encode_null())
     else:
         encode_bound_into(buf, end)
 
@@ -376,9 +380,7 @@ def decode_era_end_from(r: Decoder) -> EraEnd:
 
 def encode_era_summary_into(buf: bytearray, s: EraSummary) -> None:
     """``Serialise EraSummary`` encode: ``[start, end, params]`` (Summary.hs:614-621)."""
-    from vibe.cardano.ledger.core._cbor import enc_list_len
-
-    buf += enc_list_len(3)
+    buf += _serialise(lambda e: e.encode_list_len(3))
     encode_bound_into(buf, s.era_start)
     encode_era_end_into(buf, s.era_end)
     encode_era_params_into(buf, s.era_params)
@@ -401,12 +403,10 @@ def encode_summary_into(buf: bytearray, summary: Summary) -> None:
     list as an *indefinite* array (``0x9f`` … ``0xff``); a summary is never
     empty. Checked against the ``Result_HardFork`` golden.
     """
-    from vibe.cardano.ledger.core._cbor import enc_break, enc_list_len_indef
-
-    buf += enc_list_len_indef()
+    buf += _serialise(lambda e: e.encode_list_len_indef())
     for era in summary.eras:
         encode_era_summary_into(buf, era)
-    buf += enc_break()
+    buf += _serialise(lambda e: e.encode_break())
 
 
 def decode_summary_from(r: Decoder, n_eras: int) -> Summary:

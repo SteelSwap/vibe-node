@@ -85,22 +85,36 @@ class ChainFollower:
     ) -> tuple[PointOrOrigin | None, Tip]:
         """Find intersection and update follower position.
 
-        Haskell ref: followerForward
+        Haskell ref: ``forward`` (``followerForward``),
+        ChainDB/Impl/Follower.hs:444-489 at ouroboros-consensus 88ae3dbc:
+        ``findM checkIfPointOnChain`` over the client's points, so the answer
+        is the first offered point that is on our chain, and ``None``
+        (``MsgIntersectNotFound``) when none is. The follower moves only
+        when a point is found.
+
+        LIVE-6 / NET-9 interim: this follower sees only the in-memory
+        fragment, so a point that is on our chain but older than the
+        fragment is not found here (Haskell would find it in the
+        ImmutableDB). Before, an unmatched list was answered with
+        ``IntersectFound Origin`` even when the client had not offered
+        Origin, which Haskell's chain-sync client rejects as
+        ``InvalidIntersection``. The M7.6.5 Follower replaces this.
         """
         tip = self._chain_db.get_tip_as_tip()
-        _fragment, fragment_index = self._chain_db.fragment_tvar.value
+        fragment, fragment_index = self._chain_db.fragment_tvar.value
         for point in points:
             if point is ORIGIN or point == ORIGIN:
+                # Genesis is on every chain.
                 self.client_point = ORIGIN
                 self._pending_rollback = None
                 return ORIGIN, tip
-            if isinstance(point, Point) and point.hash in fragment_index:
-                self.client_point = point
-                self._pending_rollback = None
-                return point, tip
-        self.client_point = ORIGIN
-        self._pending_rollback = None
-        return ORIGIN, tip
+            if isinstance(point, Point):
+                idx = fragment_index.get(point.hash)
+                if idx is not None and fragment[idx].slot == point.slot:
+                    self.client_point = point
+                    self._pending_rollback = None
+                    return point, tip
+        return None, tip
 
     def _try_advance(
         self,

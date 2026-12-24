@@ -29,14 +29,10 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.binary.decoder import VersionedDecoder
+from vibe.cardano.binary.decoding import DecoderError, Version, decode_full_decoder
+from vibe.cardano.binary.encoder import serialize_encoding
 from vibe.cardano.ledger.core import _aeson
-from vibe.cardano.ledger.core._cbor import (
-    CborDecodeError,
-    Reader,
-    enc_list_len,
-    enc_map_len,
-    enc_uint,
-)
 from vibe.cardano.ledger.core.base_types import EpochInterval, ProtVer, UnitInterval
 from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
@@ -79,26 +75,44 @@ def _compact(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
+def _enc(write) -> bytes:  # type: ignore[no-untyped-def]
+    return serialize_encoding(Version(9), write)
+
+
+def enc_list_len(n: int) -> bytes:
+    return _enc(lambda e: e.encode_list_len(n))
+
+
+def enc_map_len(n: int) -> bytes:
+    return _enc(lambda e: e.encode_map_len(n))
+
+
+def enc_uint(n: int) -> bytes:
+    return _enc(lambda e: e.encode_word(n))
+
+
 def _decode_query_pparams(data: bytes, version: int) -> list[ConwayPParams]:
-    r = Reader(data, version)
-    n = r.decode_list_len_or_indef()
-    assert n is not None
-    out = [ConwayPParams.decode(r) for _ in range(n)]
-    r.finish()
-    return out
+    def body(r: VersionedDecoder) -> list[ConwayPParams]:
+        n = r.decode_list_len_or_indef()
+        assert n is not None
+        return [ConwayPParams.decode(r) for _ in range(n)]
+
+    return decode_full_decoder(Version(version), "[PParams]", body, data)
 
 
 def _decode_future_pparams(data: bytes, version: int) -> list[ConwayPParams | None]:
     """``[Maybe (PParams era)]``: ``Maybe`` is a 0- or 1-element list (``encodeMaybe``)."""
-    r = Reader(data, version)
-    n = r.decode_list_len_or_indef()
-    assert n is not None
-    out: list[ConwayPParams | None] = []
-    for _ in range(n):
-        m = r.decode_list_len_or_indef()
-        out.append(ConwayPParams.decode(r) if m == 1 else None)
-    r.finish()
-    return out
+
+    def body(r: VersionedDecoder) -> list[ConwayPParams | None]:
+        n = r.decode_list_len_or_indef()
+        assert n is not None
+        out: list[ConwayPParams | None] = []
+        for _ in range(n):
+            m = r.decode_list_len_or_indef()
+            out.append(ConwayPParams.decode(r) if m == 1 else None)
+        return out
+
+    return decode_full_decoder(Version(version), "[Maybe PParams]", body, data)
 
 
 def _tx_parameter_change_ppu(data: bytes) -> tuple[int, int]:
@@ -108,29 +122,29 @@ def _tx_parameter_change_ppu(data: bytes) -> tuple[int, int]:
     address, gov action, anchor]`` and ``ParameterChange`` is ``[0, prev id,
     ppu, policy hash]`` (Conway CDDL ``parameter_change_action``).
     """
-    r = Reader(data, 9)
+    r = VersionedDecoder(data, Version(9))
     r.decode_list_len_or_indef()
     n = r.decode_map_len_or_indef()
     assert n is not None
     for _ in range(n):
         if r.decode_word() != 20:
-            r.skip()
+            r.skip_term()
             continue
         assert r.decode_tag() == 258
         for _ in range(r.decode_list_len_or_indef() or 0):
             r.decode_list_len_or_indef()
-            r.skip()
-            r.skip()
+            r.skip_term()
+            r.skip_term()
             arity = r.decode_list_len_or_indef()
             assert arity is not None
             if r.decode_word() == 0:
-                r.skip()
-                start = r.pos
-                r.skip()
-                return start, r.pos
+                r.skip_term()
+                start = r.offset()
+                r.skip_term()
+                return start, r.offset()
             for _ in range(arity - 1):
-                r.skip()
-            r.skip()
+                r.skip_term()
+            r.skip_term()
     raise AssertionError("no ParameterChange proposal in the golden tx")
 
 
@@ -177,7 +191,7 @@ def test_tx_parameter_change_ppu_cbor_roundtrip():
     ],
 )
 def test_ppu_decode_rejects_duplicate_and_invalid_keys(hex_bytes: str):
-    with pytest.raises(CborDecodeError):
+    with pytest.raises(DecoderError):
         PParamsUpdate.from_cbor(bytes.fromhex(hex_bytes), 11)
 
 
@@ -205,7 +219,8 @@ def test_ppu_indefinite_record_fields_match_oracle(tag: int):
     for p in ERA_PPARAMS:
         if p.tag is None:
             continue
-        enc = p.codec.enc(getattr(ppu, p.attr))
+        value = getattr(ppu, p.attr)
+        enc = _enc(lambda e, p=p, value=value: p.codec.enc(e, value))
         if p.tag == tag:
             assert enc[0] in (0x82, 0x8A)  # a definite 2- or 10-element array
             enc = b"\x9f" + enc[1:] + b"\xff"
@@ -216,7 +231,7 @@ def test_ppu_indefinite_record_fields_match_oracle(tag: int):
         if accepts:
             assert PParamsUpdate.from_cbor(mutated, v) == ppu
         else:
-            with pytest.raises(CborDecodeError):
+            with pytest.raises(DecoderError):
                 PParamsUpdate.from_cbor(mutated, v)
 
 

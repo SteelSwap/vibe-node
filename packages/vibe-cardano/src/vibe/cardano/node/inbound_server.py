@@ -111,6 +111,23 @@ def setup_n2c_mux(bearer: Bearer) -> Multiplexer:
     return mux
 
 
+async def _wait_mux_or_shutdown(
+    mux_task: asyncio.Task[None], shutdown_event: asyncio.Event
+) -> None:
+    """Wait until the connection's mux ends or the node shuts down.
+
+    The waiter on the node-long ``shutdown_event`` is cancelled on the way
+    out. Left pending, one waiter per connection piled up for the life of
+    the node: a relay that reconnected after every rejected intersection
+    leaked one task per retry (LIVE-6).
+    """
+    shutdown_wait = asyncio.create_task(shutdown_event.wait(), name="conn-shutdown-wait")
+    try:
+        await asyncio.wait([mux_task, shutdown_wait], return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        shutdown_wait.cancel()
+
+
 async def run_n2n_server(
     host: str,
     port: int,
@@ -119,6 +136,8 @@ async def run_n2n_server(
     mempool: Any,
     shutdown_event: asyncio.Event,
     chain_db: Any = None,
+    *,
+    peer_sharing: bool = True,
 ) -> None:
     """Run the TCP listener for inbound N2N peer connections.
 
@@ -137,11 +156,18 @@ async def run_n2n_server(
         port: Bind port.
         network_magic: Network magic for handshake negotiation.
         shutdown_event: Set when the node is shutting down.
+        peer_sharing: The node's ``PeerSharing`` setting, offered in the
+            handshake. The PeerSharing responder runs on a connection only
+            when the agreed value is ``PeerSharingEnabled``.
     """
+    from vibe.cardano.network.handshake.codec import PeerSharing
     from vibe.cardano.network.handshake_protocol import (
         HandshakeError,
+        peer_sharing_enabled,
         run_handshake_server,
     )
+
+    offered = PeerSharing.ENABLED if peer_sharing else PeerSharing.DISABLED
 
     conn_tasks: list[asyncio.Task[None]] = []
 
@@ -198,7 +224,7 @@ async def run_n2n_server(
         try:
             # Run handshake responder on channel 0.
             hs_channel = resp_channels[HANDSHAKE_PROTOCOL_ID]
-            result = await run_handshake_server(hs_channel, network_magic)
+            result = await run_handshake_server(hs_channel, network_magic, peer_sharing=offered)
             logger.info(
                 "Peer %s handshake accepted (inbound, v%d)",
                 peer_info,
@@ -212,21 +238,28 @@ async def run_n2n_server(
             )
 
             # Launch responder bundle (chain-sync server, block-fetch server,
-            # keep-alive server, tx-submission server).
+            # keep-alive server, tx-submission server, and the peer-sharing
+            # server only when the handshake agreed PeerSharingEnabled).
             await launch_responder_bundle(
-                resp_channels, chain_db, mempool, stop, peer_info=str(peer_info)
+                resp_channels,
+                chain_db,
+                mempool,
+                stop,
+                peer_info=str(peer_info),
+                peer_sharing=peer_sharing_enabled(result.version_data),
             )
 
             # Launch initiator bundle (keep-alive client, tx-submission client).
             # Provides initiator-direction traffic so Haskell's inbound governor
             # keeps the connection warm instead of demoting to Cold after 5s.
-            await launch_initiator_bundle(init_channels, stop, peer_info=str(peer_info))
+            # An initiator-only remote runs no responders, so on an agreed
+            # InitiatorOnlyDiffusionMode connection we start no initiators
+            # (Haskell: min diffusionMode, NodeToNode/Version.hs:136).
+            if not result.version_data.initiator_only_diffusion_mode:
+                await launch_initiator_bundle(init_channels, stop, peer_info=str(peer_info))
 
             # Wait for mux to end (peer disconnect) or shutdown.
-            done, _ = await asyncio.wait(
-                [mux_task, asyncio.create_task(shutdown_event.wait())],
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            await _wait_mux_or_shutdown(mux_task, shutdown_event)
 
         except (HandshakeError, ConnectionError, MuxClosedError) as exc:
             logger.info("N2N inbound %s: %s (%s)", peer_info, exc, type(exc).__name__)
@@ -423,10 +456,7 @@ async def run_n2c_server(
             )
 
             # Wait for mux to end (client disconnect) or shutdown.
-            done, _ = await asyncio.wait(
-                [mux_task, asyncio.create_task(shutdown_event.wait())],
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            await _wait_mux_or_shutdown(mux_task, shutdown_event)
 
         except (HandshakeError, ConnectionError, MuxClosedError) as exc:
             logger.debug("N2C connection ended: %s", exc)

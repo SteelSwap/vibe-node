@@ -275,24 +275,32 @@ def encode_shelley_ledger_state_into(
     with the UTxO streamed from ``shelley_ledger_tables`` when the state has
     them (a stowed write); the transition is ``encodeWord32``.
     """
-    from vibe.cardano.ledger.core._cbor import enc_bytes, enc_list_len, enc_uint
+    from vibe.cardano.binary.encoder import Encoder
 
-    buf += enc_list_len(2) + enc_uint(SERIALISATION_FORMAT_VERSION2) + enc_list_len(3)
+    codec = era_codec(era)
+    head = Encoder(Version(codec.version))
+    head.encode_list_len(2)  # encodeVersion SERIALISATION_FORMAT_VERSION2
+    head.encode_word(SERIALISATION_FORMAT_VERSION2)
+    head.encode_list_len(3)
     tip = st.shelley_ledger_tip
     if tip is None:
-        buf += enc_list_len(0)
+        head.encode_list_len(0)
     else:
-        buf += enc_list_len(1) + enc_list_len(3)
-        buf += enc_uint(tip.shelley_tip_slot_no) + enc_uint(tip.shelley_tip_block_no)
-        buf += enc_bytes(tip.shelley_tip_hash)
-    codec = era_codec(era)
+        head.encode_list_len(1)
+        head.encode_list_len(3)
+        head.encode_word64(tip.shelley_tip_slot_no)
+        head.encode_word64(tip.shelley_tip_block_no)
+        head.encode_bytes(tip.shelley_tip_hash)
+    buf += head.result()
     e = Enc(codec.version)
     nes_codec.enc_new_epoch_state(e, st.shelley_ledger_state, codec, st.shelley_ledger_tables)
     buf += e.result()
     after = st.shelley_ledger_transition.shelley_after_voting
     if not 0 <= after < 2**32:
         raise ValueError(f"shelleyAfterVoting {after} is not a Word32")
-    buf += enc_uint(after)
+    tail = Encoder(Version(codec.version))
+    tail.encode_word32(after)
+    buf += tail.result()
 
 
 def encode_shelley_ledger_state(era: CardanoEra, st: ShelleyLedgerState) -> bytes:

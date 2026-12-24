@@ -329,8 +329,11 @@ def _unhex(value: object) -> bytes | None:
 class SubprocessLedgerOracle:
     """``LedgerOracle`` backed by one long-running oracle process.
 
-    Requests are serialised: one JSON line out, one JSON line back. Use it as
-    a context manager, or call :meth:`close`.
+    Requests are serialised: one JSON line out, one JSON line back, matched by
+    the request ``id``. After an interrupted request the next one
+    resynchronises: it ends any half-written line and drops every answer (or
+    fragment) that is not its own, so a timeout in one test never hands its
+    answer to the next. Use it as a context manager, or call :meth:`close`.
     """
 
     def __init__(
@@ -365,6 +368,13 @@ class SubprocessLedgerOracle:
         )
         self._lock = threading.Lock()
         self._next_id = 0
+        # Set while a request is between its write and its answer. If it is
+        # still set when the next request starts, that request was interrupted
+        # (pytest-timeout's SIGALRM, KeyboardInterrupt): the oracle may hold
+        # half a request line, and the pipe its answer or half of one.
+        self._dirty = False
+        #: Lines dropped while resynchronising after an interrupted request.
+        self.discarded = 0
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -392,20 +402,46 @@ class SubprocessLedgerOracle:
         """Send one request object and return the response object."""
         with self._lock:
             self._next_id += 1
+            rid = self._next_id
             body = dict(payload)
-            body["id"] = self._next_id
+            body["id"] = rid
             stdin, stdout = self._proc.stdin, self._proc.stdout
             if stdin is None or stdout is None or self._proc.poll() is not None:
                 raise LedgerOracleError(f"oracle is not running: {self._stderr_tail()}")
+            # The process is kept, not restarted: it holds state (load_snapshot
+            # and tick return state ids, LedgerOracle.Ledger's envStates).
+            resync = self._dirty
+            self._dirty = True
+            if resync:
+                # End any half-written request line. The oracle answers it (or
+                # the empty line) with an error whose id is null
+                # (LedgerOracle.Rpc.handleLine), which is dropped below.
+                stdin.write(b"\n")
             stdin.write(json.dumps(body).encode() + b"\n")
             stdin.flush()
-            line = stdout.readline()
-            if not line:
-                raise LedgerOracleError(f"oracle closed its output: {self._stderr_tail()}")
-            answer = json.loads(line)
-            if answer.get("id") != body["id"]:
-                raise LedgerOracleError(f"out-of-order answer {answer!r} for request {body['id']}")
-            return answer
+            while True:
+                line = stdout.readline()
+                if not line:
+                    raise LedgerOracleError(f"oracle closed its output: {self._stderr_tail()}")
+                try:
+                    answer = json.loads(line)
+                except ValueError:
+                    if not resync:
+                        raise
+                    answer = None  # the rest of a line an interrupted read began
+                aid = answer.get("id") if isinstance(answer, dict) else None
+                if aid == rid and not isinstance(aid, bool):
+                    self._dirty = False
+                    return answer
+                stale = aid is None or (
+                    isinstance(aid, int) and not isinstance(aid, bool) and aid < rid
+                )
+                if resync and stale:
+                    # Ids only grow, so a null or smaller id is never this
+                    # request's answer: it belongs to an interrupted request.
+                    self.discarded += 1
+                    continue
+                raise LedgerOracleError(f"out-of-order answer {answer!r} for request {rid}")
 
     def _stderr_tail(self) -> str:
         if self._proc.poll() is None or self._proc.stderr is None:

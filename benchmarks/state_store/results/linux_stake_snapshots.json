@@ -1,0 +1,3217 @@
+{
+ "benchmark": "stake snapshots in the store (tests/benchmark/test_bench_stake_snapshots.py)",
+ "machine": {
+  "python": "3.14.11",
+  "implementation": "CPython",
+  "sqlite": "3.46.1"
+ },
+ "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume",
+ "k": 2160,
+ "blocks_per_epoch": 2660,
+ "units": "seconds; MiB; footprint_mib = VmRSS growth over the phase's start; proc.* and cgroup.* absolute",
+ "rows": [
+  {
+   "accounts": 1300000,
+   "instant_stake": 1200000,
+   "pool_delegators": 1235000,
+   "drep_delegators": 754000,
+   "bytes": 230940021,
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 1.66,
+   "revision": "final"
+  },
+  {
+   "accounts": 1300000,
+   "phase": "epoch",
+   "case": "cold",
+   "blocks_per_epoch": 2660,
+   "k": 2160,
+   "rotate_seconds_median": 2.92,
+   "boundary_seconds_max": 5.84,
+   "epochs": [
+    {
+     "epoch": 1,
+     "blocks_seconds": 2.7,
+     "dirty_keys": 168680,
+     "rotate_seconds": 2.85,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 1.9,
+     "release_seconds": 0.03,
+     "boundary_seconds": 5.59,
+     "block_flush_ms_median": 133.1,
+     "block_flush_ms_max": 212.6,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [],
+     "after_builds": {
+      "at": "epoch 1: after the boundary's builds",
+      "footprint_mib": 167.0,
+      "proc.VmHWM": 1074.5,
+      "proc.RssAnon": 242.4,
+      "proc.RssFile": 12.0,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 252.7,
+      "cgroup.anon": 242.7,
+      "cgroup.file": 7.2,
+      "cgroup.inactive_file": 7.2,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.38,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 2.71,
+     "active": 1234161,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      2
+     ],
+     "before": {
+      "at": "epoch 1: before the boundary",
+      "footprint_mib": 135.9,
+      "proc.VmHWM": 227.8,
+      "proc.RssAnon": 211.5,
+      "proc.RssFile": 11.8,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 247.3,
+      "cgroup.anon": 211.8,
+      "cgroup.file": 33.2,
+      "cgroup.inactive_file": 33.2,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 1.99,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.292,
+      "_fill_active_stake": 2.364,
+      "_total_active_stake": 0.106,
+      "_read_parallel": 0.126,
+      "_pool_sums": 0.19,
+      "_reset_stake_pools_snap_shot": 0.205,
+      "_write_pools": 0.017,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.248,
+      "_copy_map": 2.117,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.029,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 986.6,
+      "wal_file_mib": 90.8,
+      "proc.RssAnon": 284.6,
+      "proc.RssFile": 822.0,
+      "cgroup.current": 716.1,
+      "cgroup.anon": 285.1,
+      "cgroup.file": 452.7
+     },
+     "pulser_peak": {
+      "footprint_mib": 422.5,
+      "wal_file_mib": 232.2,
+      "proc.RssAnon": 261.0,
+      "proc.RssFile": 248.9,
+      "cgroup.current": 1158.7,
+      "cgroup.anon": 261.3,
+      "cgroup.file": 877.6
+     },
+     "flush_peak": {
+      "footprint_mib": 176.3,
+      "wal_file_mib": 118.6,
+      "proc.RssAnon": 251.7,
+      "proc.RssFile": 12.0,
+      "cgroup.current": 530.3,
+      "cgroup.anon": 252.0,
+      "cgroup.file": 268.8
+     }
+    },
+    {
+     "epoch": 2,
+     "blocks_seconds": 2.4,
+     "dirty_keys": 168253,
+     "rotate_seconds": 2.88,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 2.09,
+     "release_seconds": 0.03,
+     "boundary_seconds": 5.58,
+     "block_flush_ms_median": 138.6,
+     "block_flush_ms_max": 139.8,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g2_accounts",
+      "g2_drep_delegators",
+      "g2_dreps",
+      "g2_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 2: after the boundary's builds",
+      "footprint_mib": 187.3,
+      "proc.VmHWM": 1074.5,
+      "proc.RssAnon": 262.8,
+      "proc.RssFile": 12.1,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 273.4,
+      "cgroup.anon": 263.4,
+      "cgroup.file": 7.2,
+      "cgroup.inactive_file": 7.2,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.63,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 2.67,
+     "active": 1234325,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      4
+     ],
+     "before": {
+      "at": "epoch 2: before the boundary",
+      "footprint_mib": 165.6,
+      "proc.VmHWM": 1074.5,
+      "proc.RssAnon": 241.1,
+      "proc.RssFile": 12.0,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 373.0,
+      "cgroup.anon": 241.3,
+      "cgroup.file": 125.8,
+      "cgroup.inactive_file": 125.8,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.38,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.281,
+      "_fill_active_stake": 2.412,
+      "_total_active_stake": 0.118,
+      "_read_parallel": 0.12,
+      "_pool_sums": 0.183,
+      "_reset_stake_pools_snap_shot": 0.198,
+      "_write_pools": 0.017,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.233,
+      "_copy_map": 2.071,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.028,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 981.5,
+      "wal_file_mib": 118.6,
+      "proc.RssAnon": 286.9,
+      "proc.RssFile": 822.7,
+      "cgroup.current": 738.6,
+      "cgroup.anon": 287.2,
+      "cgroup.file": 481.0
+     },
+     "pulser_peak": {
+      "footprint_mib": 424.2,
+      "wal_file_mib": 232.1,
+      "proc.RssAnon": 262.8,
+      "proc.RssFile": 249.0,
+      "cgroup.current": 1160.7,
+      "cgroup.anon": 263.4,
+      "cgroup.file": 877.7
+     },
+     "flush_peak": {
+      "footprint_mib": 186.4,
+      "wal_file_mib": 141.0,
+      "proc.RssAnon": 261.8,
+      "proc.RssFile": 12.1,
+      "cgroup.current": 610.5,
+      "cgroup.anon": 263.4,
+      "cgroup.file": 336.4
+     }
+    },
+    {
+     "epoch": 3,
+     "blocks_seconds": 3.0,
+     "dirty_keys": 168397,
+     "rotate_seconds": 2.96,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 2.39,
+     "release_seconds": 0.03,
+     "boundary_seconds": 5.45,
+     "block_flush_ms_median": 217.7,
+     "block_flush_ms_max": 227.7,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g2_instant_stake",
+      "g4_accounts",
+      "g4_drep_delegators",
+      "g4_dreps",
+      "g4_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 3: after the boundary's builds",
+      "footprint_mib": 199.9,
+      "proc.VmHWM": 1079.8,
+      "proc.RssAnon": 275.1,
+      "proc.RssFile": 12.2,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 287.4,
+      "cgroup.anon": 275.9,
+      "cgroup.file": 7.2,
+      "cgroup.inactive_file": 7.2,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.68,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 2.46,
+     "active": 1234587,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      5,
+      6
+     ],
+     "before": {
+      "at": "epoch 3: before the boundary",
+      "footprint_mib": 185.4,
+      "proc.VmHWM": 1074.5,
+      "proc.RssAnon": 260.8,
+      "proc.RssFile": 12.1,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 416.0,
+      "cgroup.anon": 261.4,
+      "cgroup.file": 148.2,
+      "cgroup.inactive_file": 148.2,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.66,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.284,
+      "_fill_active_stake": 2.477,
+      "_total_active_stake": 0.116,
+      "_read_parallel": 0.149,
+      "_pool_sums": 0.211,
+      "_reset_stake_pools_snap_shot": 0.228,
+      "_write_pools": 0.016,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.203,
+      "_copy_map": 1.841,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.027,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 992.3,
+      "wal_file_mib": 141.0,
+      "proc.RssAnon": 296.6,
+      "proc.RssFile": 822.1,
+      "cgroup.current": 775.1,
+      "cgroup.anon": 297.3,
+      "cgroup.file": 503.3
+     },
+     "pulser_peak": {
+      "footprint_mib": 437.6,
+      "wal_file_mib": 232.1,
+      "proc.RssAnon": 275.1,
+      "proc.RssFile": 249.9,
+      "cgroup.current": 1173.7,
+      "cgroup.anon": 275.9,
+      "cgroup.file": 877.7
+     },
+     "flush_peak": {
+      "footprint_mib": 199.9,
+      "wal_file_mib": 136.0,
+      "proc.RssAnon": 275.1,
+      "proc.RssFile": 12.2,
+      "cgroup.current": 588.1,
+      "cgroup.anon": 275.9,
+      "cgroup.file": 318.4
+     }
+    },
+    {
+     "epoch": 4,
+     "blocks_seconds": 3.1,
+     "dirty_keys": 168579,
+     "rotate_seconds": 3.07,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 2.09,
+     "release_seconds": 0.03,
+     "boundary_seconds": 5.84,
+     "block_flush_ms_median": 228.3,
+     "block_flush_ms_max": 245.4,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g1_active",
+      "g1_pools",
+      "g4_accounts",
+      "g4_drep_delegators",
+      "g4_dreps",
+      "g4_instant_stake",
+      "g6_accounts",
+      "g6_drep_delegators",
+      "g6_dreps",
+      "g6_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 4: after the boundary's builds",
+      "footprint_mib": 199.3,
+      "proc.VmHWM": 1085.0,
+      "proc.RssAnon": 275.0,
+      "proc.RssFile": 11.8,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 286.2,
+      "cgroup.anon": 275.8,
+      "cgroup.file": 7.2,
+      "cgroup.inactive_file": 7.2,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.74,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 2.74,
+     "active": 1234768,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      3,
+      5,
+      7,
+      8
+     ],
+     "before": {
+      "at": "epoch 4: before the boundary",
+      "footprint_mib": 186.2,
+      "proc.VmHWM": 1079.8,
+      "proc.RssAnon": 261.4,
+      "proc.RssFile": 12.2,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 411.3,
+      "cgroup.anon": 262.1,
+      "cgroup.file": 143.2,
+      "cgroup.inactive_file": 143.2,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.63,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.307,
+      "_fill_active_stake": 2.574,
+      "_total_active_stake": 0.121,
+      "_read_parallel": 0.125,
+      "_pool_sums": 0.2,
+      "_reset_stake_pools_snap_shot": 0.217,
+      "_write_pools": 0.017,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.232,
+      "_copy_map": 2.141,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.03,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 997.5,
+      "wal_file_mib": 136.0,
+      "proc.RssAnon": 300.0,
+      "proc.RssFile": 822.8,
+      "cgroup.current": 775.4,
+      "cgroup.anon": 300.7,
+      "cgroup.file": 498.4
+     },
+     "pulser_peak": {
+      "footprint_mib": 436.4,
+      "wal_file_mib": 232.2,
+      "proc.RssAnon": 275.0,
+      "proc.RssFile": 248.9,
+      "cgroup.current": 1173.7,
+      "cgroup.anon": 275.8,
+      "cgroup.file": 878.0
+     },
+     "flush_peak": {
+      "footprint_mib": 199.3,
+      "wal_file_mib": 141.6,
+      "proc.RssAnon": 275.0,
+      "proc.RssFile": 11.8,
+      "cgroup.current": 620.1,
+      "cgroup.anon": 275.8,
+      "cgroup.file": 333.8
+     }
+    }
+   ],
+   "disk_mib": 1492.3,
+   "samples": [
+    {
+     "at": "loaded, before the first epoch",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 87.5,
+     "proc.RssAnon": 75.6,
+     "proc.RssFile": 11.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 202.6,
+     "cgroup.anon": 75.9,
+     "cgroup.file": 125.3,
+     "cgroup.inactive_file": 125.3,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 1.99,
+     "db_page_cache_mib": 124.6
+    },
+    {
+     "at": "end: mark, set, go and the pulser copies in the store",
+     "footprint_mib": 169.9,
+     "proc.VmHWM": 1085.0,
+     "proc.RssAnon": 245.5,
+     "proc.RssFile": 11.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 591.5,
+     "cgroup.anon": 246.2,
+     "cgroup.file": 333.8,
+     "cgroup.inactive_file": 333.8,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.74,
+     "db_page_cache_mib": 185.0
+    },
+    {
+     "at": "end, store file dropped from the page cache",
+     "footprint_mib": 169.9,
+     "proc.VmHWM": 1085.0,
+     "proc.RssAnon": 245.5,
+     "proc.RssFile": 11.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 401.5,
+     "cgroup.anon": 246.2,
+     "cgroup.file": 148.8,
+     "cgroup.inactive_file": 148.8,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.74,
+     "db_page_cache_mib": 0.0
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.74,
+   "revision": "final"
+  },
+  {
+   "accounts": 1300000,
+   "phase": "epoch",
+   "case": "warm",
+   "blocks_per_epoch": 2660,
+   "k": 2160,
+   "rotate_seconds_median": 2.71,
+   "boundary_seconds_max": 5.57,
+   "epochs": [
+    {
+     "epoch": 1,
+     "blocks_seconds": 2.4,
+     "dirty_keys": 168680,
+     "rotate_seconds": 2.82,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 1.6,
+     "release_seconds": 0.03,
+     "boundary_seconds": 5.57,
+     "block_flush_ms_median": 131.7,
+     "block_flush_ms_max": 199.1,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [],
+     "after_builds": {
+      "at": "epoch 1: after the boundary's builds",
+      "footprint_mib": 188.8,
+      "proc.VmHWM": 1088.7,
+      "proc.RssAnon": 264.0,
+      "proc.RssFile": 12.3,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 276.2,
+      "cgroup.anon": 264.2,
+      "cgroup.file": 7.3,
+      "cgroup.inactive_file": 7.3,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.86,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 2.72,
+     "active": 1234161,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      2
+     ],
+     "before": {
+      "at": "epoch 1: before the boundary",
+      "footprint_mib": 152.0,
+      "proc.VmHWM": 239.6,
+      "proc.RssAnon": 227.6,
+      "proc.RssFile": 12.0,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 583.2,
+      "cgroup.anon": 227.8,
+      "cgroup.file": 350.4,
+      "cgroup.inactive_file": 350.4,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.76,
+      "db_page_cache_mib": 317.2
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.261,
+      "_fill_active_stake": 2.322,
+      "_total_active_stake": 0.105,
+      "_read_parallel": 0.145,
+      "_pool_sums": 0.196,
+      "_reset_stake_pools_snap_shot": 0.21,
+      "_write_pools": 0.016,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.248,
+      "_copy_map": 2.168,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.03,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1001.0,
+      "wal_file_mib": 90.8,
+      "proc.RssAnon": 284.8,
+      "proc.RssFile": 822.6,
+      "cgroup.current": 784.8,
+      "cgroup.anon": 285.1,
+      "cgroup.file": 505.3
+     },
+     "pulser_peak": {
+      "footprint_mib": 425.8,
+      "wal_file_mib": 232.2,
+      "proc.RssAnon": 264.0,
+      "proc.RssFile": 249.3,
+      "cgroup.current": 1163.6,
+      "cgroup.anon": 264.3,
+      "cgroup.file": 877.7
+     },
+     "flush_peak": {
+      "footprint_mib": 188.8,
+      "wal_file_mib": 118.6,
+      "proc.RssAnon": 264.0,
+      "proc.RssFile": 12.3,
+      "cgroup.current": 541.6,
+      "cgroup.anon": 264.2,
+      "cgroup.file": 268.8
+     }
+    },
+    {
+     "epoch": 2,
+     "blocks_seconds": 2.4,
+     "dirty_keys": 168253,
+     "rotate_seconds": 2.52,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 1.78,
+     "release_seconds": 0.04,
+     "boundary_seconds": 4.82,
+     "block_flush_ms_median": 130.0,
+     "block_flush_ms_max": 147.2,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g2_accounts",
+      "g2_drep_delegators",
+      "g2_dreps",
+      "g2_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 2: after the boundary's builds",
+      "footprint_mib": 195.6,
+      "proc.VmHWM": 1093.8,
+      "proc.RssAnon": 270.9,
+      "proc.RssFile": 12.2,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 284.1,
+      "cgroup.anon": 271.3,
+      "cgroup.file": 7.3,
+      "cgroup.inactive_file": 7.3,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.88,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 2.27,
+     "active": 1234325,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      4
+     ],
+     "before": {
+      "at": "epoch 2: before the boundary",
+      "footprint_mib": 178.1,
+      "proc.VmHWM": 1088.7,
+      "proc.RssAnon": 253.3,
+      "proc.RssFile": 12.3,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 1028.8,
+      "cgroup.anon": 253.6,
+      "cgroup.file": 764.2,
+      "cgroup.inactive_file": 764.1,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.87,
+      "db_page_cache_mib": 638.3
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.234,
+      "_fill_active_stake": 2.093,
+      "_total_active_stake": 0.102,
+      "_read_parallel": 0.114,
+      "_pool_sums": 0.161,
+      "_reset_stake_pools_snap_shot": 0.174,
+      "_write_pools": 0.015,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.203,
+      "_copy_map": 1.84,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.038,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1006.2,
+      "wal_file_mib": 118.6,
+      "proc.RssAnon": 286.9,
+      "proc.RssFile": 822.8,
+      "cgroup.current": 1141.7,
+      "cgroup.anon": 287.2,
+      "cgroup.file": 854.5
+     },
+     "pulser_peak": {
+      "footprint_mib": 432.6,
+      "wal_file_mib": 232.1,
+      "proc.RssAnon": 270.9,
+      "proc.RssFile": 249.2,
+      "cgroup.current": 1494.4,
+      "cgroup.anon": 271.4,
+      "cgroup.file": 1198.7
+     },
+     "flush_peak": {
+      "footprint_mib": 195.6,
+      "wal_file_mib": 141.0,
+      "proc.RssAnon": 270.9,
+      "proc.RssFile": 12.2,
+      "cgroup.current": 619.7,
+      "cgroup.anon": 271.4,
+      "cgroup.file": 336.5
+     }
+    },
+    {
+     "epoch": 3,
+     "blocks_seconds": 2.8,
+     "dirty_keys": 168397,
+     "rotate_seconds": 2.89,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 1.83,
+     "release_seconds": 0.04,
+     "boundary_seconds": 5.4,
+     "block_flush_ms_median": 205.2,
+     "block_flush_ms_max": 213.5,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g2_instant_stake",
+      "g4_accounts",
+      "g4_drep_delegators",
+      "g4_dreps",
+      "g4_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 3: after the boundary's builds",
+      "footprint_mib": 209.1,
+      "proc.VmHWM": 1110.6,
+      "proc.RssAnon": 284.5,
+      "proc.RssFile": 12.2,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 299.1,
+      "cgroup.anon": 285.0,
+      "cgroup.file": 7.3,
+      "cgroup.inactive_file": 7.3,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.74,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 2.47,
+     "active": 1234587,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      5,
+      6
+     ],
+     "before": {
+      "at": "epoch 3: before the boundary",
+      "footprint_mib": 195.6,
+      "proc.VmHWM": 1093.8,
+      "proc.RssAnon": 270.9,
+      "proc.RssFile": 12.2,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 1395.7,
+      "cgroup.anon": 271.4,
+      "cgroup.file": 1107.6,
+      "cgroup.inactive_file": 1107.5,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.81,
+      "db_page_cache_mib": 959.4
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.251,
+      "_fill_active_stake": 2.41,
+      "_total_active_stake": 0.103,
+      "_read_parallel": 0.124,
+      "_pool_sums": 0.198,
+      "_reset_stake_pools_snap_shot": 0.214,
+      "_write_pools": 0.015,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.205,
+      "_copy_map": 1.913,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.041,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1023.1,
+      "wal_file_mib": 141.0,
+      "proc.RssAnon": 297.4,
+      "proc.RssFile": 826.1,
+      "cgroup.current": 1428.3,
+      "cgroup.anon": 297.9,
+      "cgroup.file": 1113.4
+     },
+     "pulser_peak": {
+      "footprint_mib": 446.9,
+      "wal_file_mib": 232.1,
+      "proc.RssAnon": 284.5,
+      "proc.RssFile": 250.0,
+      "cgroup.current": 1676.3,
+      "cgroup.anon": 285.0,
+      "cgroup.file": 1366.0
+     },
+     "flush_peak": {
+      "footprint_mib": 209.1,
+      "wal_file_mib": 136.0,
+      "proc.RssAnon": 284.5,
+      "proc.RssFile": 12.2,
+      "cgroup.current": 612.6,
+      "cgroup.anon": 285.0,
+      "cgroup.file": 318.5
+     }
+    },
+    {
+     "epoch": 4,
+     "blocks_seconds": 2.8,
+     "dirty_keys": 168579,
+     "rotate_seconds": 2.6,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 1.76,
+     "release_seconds": 0.05,
+     "boundary_seconds": 4.99,
+     "block_flush_ms_median": 191.5,
+     "block_flush_ms_max": 234.0,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g1_active",
+      "g1_pools",
+      "g4_accounts",
+      "g4_drep_delegators",
+      "g4_dreps",
+      "g4_instant_stake",
+      "g6_accounts",
+      "g6_drep_delegators",
+      "g6_dreps",
+      "g6_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 4: after the boundary's builds",
+      "footprint_mib": 208.8,
+      "proc.VmHWM": 1112.3,
+      "proc.RssAnon": 284.1,
+      "proc.RssFile": 12.2,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 299.4,
+      "cgroup.anon": 284.8,
+      "cgroup.file": 7.3,
+      "cgroup.inactive_file": 7.3,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.72,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 2.34,
+     "active": 1234768,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      3,
+      5,
+      7,
+      8
+     ],
+     "before": {
+      "at": "epoch 4: before the boundary",
+      "footprint_mib": 206.7,
+      "proc.VmHWM": 1110.6,
+      "proc.RssAnon": 282.0,
+      "proc.RssFile": 12.2,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 1568.4,
+      "cgroup.anon": 282.6,
+      "cgroup.file": 1269.9,
+      "cgroup.inactive_file": 1269.9,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.6,
+      "db_page_cache_mib": 1126.6
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.251,
+      "_fill_active_stake": 2.174,
+      "_total_active_stake": 0.105,
+      "_read_parallel": 0.122,
+      "_pool_sums": 0.17,
+      "_reset_stake_pools_snap_shot": 0.184,
+      "_write_pools": 0.014,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.195,
+      "_copy_map": 1.833,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.047,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1024.6,
+      "wal_file_mib": 136.0,
+      "proc.RssAnon": 300.0,
+      "proc.RssFile": 828.0,
+      "cgroup.current": 1593.1,
+      "cgroup.anon": 300.7,
+      "cgroup.file": 1275.7
+     },
+     "pulser_peak": {
+      "footprint_mib": 446.0,
+      "wal_file_mib": 232.2,
+      "proc.RssAnon": 284.1,
+      "proc.RssFile": 249.4,
+      "cgroup.current": 1900.4,
+      "cgroup.anon": 284.8,
+      "cgroup.file": 1589.7
+     },
+     "flush_peak": {
+      "footprint_mib": 208.8,
+      "wal_file_mib": 141.6,
+      "proc.RssAnon": 284.1,
+      "proc.RssFile": 12.2,
+      "cgroup.current": 631.2,
+      "cgroup.anon": 284.8,
+      "cgroup.file": 333.9
+     }
+    }
+   ],
+   "disk_mib": 1492.3,
+   "samples": [
+    {
+     "at": "loaded, before the first epoch",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 87.5,
+     "proc.RssAnon": 75.6,
+     "proc.RssFile": 11.9,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 202.7,
+     "cgroup.anon": 75.9,
+     "cgroup.file": 125.3,
+     "cgroup.inactive_file": 125.3,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.82,
+     "db_page_cache_mib": 124.6
+    },
+    {
+     "at": "end: mark, set, go and the pulser copies in the store",
+     "footprint_mib": 176.9,
+     "proc.VmHWM": 1112.3,
+     "proc.RssAnon": 252.2,
+     "proc.RssFile": 12.2,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 599.4,
+     "cgroup.anon": 252.9,
+     "cgroup.file": 333.9,
+     "cgroup.inactive_file": 333.9,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.72,
+     "db_page_cache_mib": 185.0
+    },
+    {
+     "at": "end, store file dropped from the page cache",
+     "footprint_mib": 176.9,
+     "proc.VmHWM": 1112.3,
+     "proc.RssAnon": 252.2,
+     "proc.RssFile": 12.2,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 409.1,
+     "cgroup.anon": 252.9,
+     "cgroup.file": 148.9,
+     "cgroup.inactive_file": 148.9,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.72,
+     "db_page_cache_mib": 0.0
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.72,
+   "revision": "final"
+  },
+  {
+   "accounts": 1300000,
+   "phase": "idle",
+   "groups": [
+    3,
+    5,
+    7,
+    8
+   ],
+   "snapshots": 3,
+   "pool_distr_pools": [
+    3000,
+    3000,
+    3000
+   ],
+   "stream_rows": 1234325,
+   "stream_seconds": 0.4,
+   "idle_footprint_mib": 23.8,
+   "disk_mib": 1350.3,
+   "db_file_mib": 1350.2,
+   "samples": [
+    {
+     "at": "before open",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 31.8,
+     "proc.RssAnon": 20.4,
+     "proc.RssFile": 11.4,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 22.0,
+     "cgroup.anon": 20.5,
+     "cgroup.file": 0.6,
+     "cgroup.inactive_file": 0.6,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.72,
+     "db_page_cache_mib": 0.0
+    },
+    {
+     "at": "mark, set, go reattached, PoolDistr computed",
+     "footprint_mib": 23.5,
+     "proc.VmHWM": 55.3,
+     "proc.RssAnon": 43.4,
+     "proc.RssFile": 11.9,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 319.3,
+     "cgroup.anon": 43.6,
+     "cgroup.file": 273.7,
+     "cgroup.inactive_file": 273.7,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.66,
+     "db_page_cache_mib": 273.1
+    },
+    {
+     "at": "idle, store file dropped from the page cache",
+     "footprint_mib": 23.8,
+     "proc.VmHWM": 56.0,
+     "proc.RssAnon": 43.6,
+     "proc.RssFile": 11.9,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 46.3,
+     "cgroup.anon": 43.7,
+     "cgroup.file": 0.6,
+     "cgroup.inactive_file": 0.6,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.66,
+     "db_page_cache_mib": 0.0
+    },
+    {
+     "at": "after one streaming pass over a snapshot",
+     "footprint_mib": 28.9,
+     "proc.VmHWM": 60.6,
+     "proc.RssAnon": 48.8,
+     "proc.RssFile": 11.9,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 141.5,
+     "cgroup.anon": 48.9,
+     "cgroup.file": 91.2,
+     "cgroup.inactive_file": 91.1,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.66,
+     "db_page_cache_mib": 90.6
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.66,
+   "revision": "final"
+  },
+  {
+   "accounts": 1300000,
+   "phase": "memory",
+   "active": 1235000,
+   "resolve_seconds": 2.45,
+   "three_snapshots_mib": 806.5,
+   "samples": [
+    {
+     "at": "components in RAM",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 1352.2,
+     "proc.RssAnon": 801.2,
+     "proc.RssFile": 10.3,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 1024.9,
+     "cgroup.anon": 801.3,
+     "cgroup.file": 220.7,
+     "cgroup.inactive_file": 220.7,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.46
+    },
+    {
+     "at": "one ActiveStake held",
+     "footprint_mib": 281.2,
+     "proc.VmHWM": 1352.2,
+     "proc.RssAnon": 1081.4,
+     "proc.RssFile": 11.3,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 1305.9,
+     "cgroup.anon": 1081.5,
+     "cgroup.file": 220.8,
+     "cgroup.inactive_file": 220.8,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.46
+    },
+    {
+     "at": "three ActiveStake held (mark, set, go)",
+     "footprint_mib": 806.5,
+     "proc.VmHWM": 1658.0,
+     "proc.RssAnon": 1606.7,
+     "proc.RssFile": 11.3,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 1832.3,
+     "cgroup.anon": 1606.8,
+     "cgroup.file": 220.8,
+     "cgroup.inactive_file": 220.8,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.31
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.31,
+   "revision": "final"
+  },
+  {
+   "accounts": 2600000,
+   "instant_stake": 2400000,
+   "pool_delegators": 2470000,
+   "drep_delegators": 1508000,
+   "bytes": 461481916,
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 1.99,
+   "revision": "final"
+  },
+  {
+   "accounts": 2600000,
+   "phase": "epoch",
+   "case": "cold",
+   "blocks_per_epoch": 2660,
+   "k": 2160,
+   "rotate_seconds_median": 4.74,
+   "boundary_seconds_max": 9.95,
+   "epochs": [
+    {
+     "epoch": 1,
+     "blocks_seconds": 3.0,
+     "dirty_keys": 168680,
+     "rotate_seconds": 4.6,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 2.39,
+     "release_seconds": 0.05,
+     "boundary_seconds": 9.12,
+     "block_flush_ms_median": 173.1,
+     "block_flush_ms_max": 338.6,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [],
+     "after_builds": {
+      "at": "epoch 1: after the boundary's builds",
+      "footprint_mib": 164.4,
+      "proc.VmHWM": 1840.5,
+      "proc.RssAnon": 239.5,
+      "proc.RssFile": 12.6,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 253.5,
+      "cgroup.anon": 239.7,
+      "cgroup.file": 7.7,
+      "cgroup.inactive_file": 7.7,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 1.71,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 4.46,
+     "active": 2469187,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      2
+     ],
+     "before": {
+      "at": "epoch 1: before the boundary",
+      "footprint_mib": 135.9,
+      "proc.VmHWM": 228.1,
+      "proc.RssAnon": 211.6,
+      "proc.RssFile": 12.0,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 253.2,
+      "cgroup.anon": 211.8,
+      "cgroup.file": 38.6,
+      "cgroup.inactive_file": 38.6,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 1.66,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.257,
+      "_fill_active_stake": 3.587,
+      "_total_active_stake": 0.191,
+      "_read_parallel": 0.287,
+      "_pool_sums": 0.418,
+      "_reset_stake_pools_snap_shot": 0.431,
+      "_write_pools": 0.015,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.205,
+      "_copy_map": 3.048,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.051,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1752.3,
+      "wal_file_mib": 176.5,
+      "proc.RssAnon": 284.9,
+      "proc.RssFile": 1589.9,
+      "cgroup.current": 1158.0,
+      "cgroup.anon": 285.1,
+      "cgroup.file": 888.3
+     },
+     "pulser_peak": {
+      "footprint_mib": 650.8,
+      "wal_file_mib": 456.4,
+      "proc.RssAnon": 258.0,
+      "proc.RssFile": 480.4,
+      "cgroup.current": 2023.0,
+      "cgroup.anon": 258.3,
+      "cgroup.file": 1727.7
+     },
+     "flush_peak": {
+      "footprint_mib": 174.6,
+      "wal_file_mib": 183.7,
+      "proc.RssAnon": 249.6,
+      "proc.RssFile": 12.6,
+      "cgroup.current": 662.7,
+      "cgroup.anon": 250.0,
+      "cgroup.file": 399.4
+     }
+    },
+    {
+     "epoch": 2,
+     "blocks_seconds": 3.0,
+     "dirty_keys": 168253,
+     "rotate_seconds": 5.09,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 3.44,
+     "release_seconds": 0.05,
+     "boundary_seconds": 9.95,
+     "block_flush_ms_median": 185.7,
+     "block_flush_ms_max": 188.7,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g2_accounts",
+      "g2_drep_delegators",
+      "g2_dreps",
+      "g2_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 2: after the boundary's builds",
+      "footprint_mib": 186.5,
+      "proc.VmHWM": 1840.5,
+      "proc.RssAnon": 261.8,
+      "proc.RssFile": 12.3,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 277.2,
+      "cgroup.anon": 262.3,
+      "cgroup.file": 7.7,
+      "cgroup.inactive_file": 7.7,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 1.77,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 4.81,
+     "active": 2469336,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      4
+     ],
+     "before": {
+      "at": "epoch 2: before the boundary",
+      "footprint_mib": 162.7,
+      "proc.VmHWM": 1840.5,
+      "proc.RssAnon": 237.8,
+      "proc.RssFile": 12.6,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 437.2,
+      "cgroup.anon": 238.1,
+      "cgroup.file": 191.4,
+      "cgroup.inactive_file": 191.4,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 1.73,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.243,
+      "_fill_active_stake": 3.801,
+      "_total_active_stake": 0.234,
+      "_read_parallel": 0.332,
+      "_pool_sums": 0.508,
+      "_reset_stake_pools_snap_shot": 0.531,
+      "_write_pools": 0.017,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.205,
+      "_copy_map": 3.279,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.052,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1748.1,
+      "wal_file_mib": 183.7,
+      "proc.RssAnon": 286.8,
+      "proc.RssFile": 1590.5,
+      "cgroup.current": 1160.7,
+      "cgroup.anon": 287.2,
+      "cgroup.file": 896.1
+     },
+     "pulser_peak": {
+      "footprint_mib": 654.3,
+      "wal_file_mib": 456.7,
+      "proc.RssAnon": 261.8,
+      "proc.RssFile": 480.2,
+      "cgroup.current": 2027.5,
+      "cgroup.anon": 262.3,
+      "cgroup.file": 1728.2
+     },
+     "flush_peak": {
+      "footprint_mib": 186.5,
+      "wal_file_mib": 205.4,
+      "proc.RssAnon": 261.8,
+      "proc.RssFile": 12.3,
+      "cgroup.current": 742.6,
+      "cgroup.anon": 262.3,
+      "cgroup.file": 466.4
+     }
+    },
+    {
+     "epoch": 3,
+     "blocks_seconds": 3.6,
+     "dirty_keys": 168397,
+     "rotate_seconds": 4.57,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 2.57,
+     "release_seconds": 0.05,
+     "boundary_seconds": 9.13,
+     "block_flush_ms_median": 268.3,
+     "block_flush_ms_max": 272.4,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g2_accounts",
+      "g2_drep_delegators",
+      "g2_dreps",
+      "g2_instant_stake",
+      "g4_accounts",
+      "g4_drep_delegators",
+      "g4_dreps",
+      "g4_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 3: after the boundary's builds",
+      "footprint_mib": 199.2,
+      "proc.VmHWM": 1847.9,
+      "proc.RssAnon": 274.4,
+      "proc.RssFile": 12.4,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 291.5,
+      "cgroup.anon": 275.1,
+      "cgroup.file": 7.7,
+      "cgroup.inactive_file": 7.7,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 1.85,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 4.5,
+     "active": 2469571,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      5,
+      6
+     ],
+     "before": {
+      "at": "epoch 3: before the boundary",
+      "footprint_mib": 184.5,
+      "proc.VmHWM": 1840.5,
+      "proc.RssAnon": 259.9,
+      "proc.RssFile": 12.3,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 481.4,
+      "cgroup.anon": 260.3,
+      "cgroup.file": 213.1,
+      "cgroup.inactive_file": 213.1,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 1.73,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.253,
+      "_fill_active_stake": 3.679,
+      "_total_active_stake": 0.205,
+      "_read_parallel": 0.273,
+      "_pool_sums": 0.411,
+      "_reset_stake_pools_snap_shot": 0.428,
+      "_write_pools": 0.015,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.206,
+      "_copy_map": 3.054,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.053,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1759.1,
+      "wal_file_mib": 205.4,
+      "proc.RssAnon": 296.9,
+      "proc.RssFile": 1589.8,
+      "cgroup.current": 1196.2,
+      "cgroup.anon": 297.5,
+      "cgroup.file": 918.0
+     },
+     "pulser_peak": {
+      "footprint_mib": 667.1,
+      "wal_file_mib": 456.7,
+      "proc.RssAnon": 274.4,
+      "proc.RssFile": 480.3,
+      "cgroup.current": 2042.8,
+      "cgroup.anon": 275.1,
+      "cgroup.file": 1728.3
+     },
+     "flush_peak": {
+      "footprint_mib": 199.2,
+      "wal_file_mib": 206.9,
+      "proc.RssAnon": 274.4,
+      "proc.RssFile": 12.4,
+      "cgroup.current": 740.9,
+      "cgroup.anon": 275.1,
+      "cgroup.file": 468.7
+     }
+    },
+    {
+     "epoch": 4,
+     "blocks_seconds": 3.4,
+     "dirty_keys": 168579,
+     "rotate_seconds": 4.88,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 3.64,
+     "release_seconds": 0.06,
+     "boundary_seconds": 9.66,
+     "block_flush_ms_median": 253.1,
+     "block_flush_ms_max": 264.2,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g1_active",
+      "g1_pools",
+      "g2_drep_delegators",
+      "g2_dreps",
+      "g2_instant_stake",
+      "g4_accounts",
+      "g4_drep_delegators",
+      "g4_dreps",
+      "g4_instant_stake",
+      "g6_accounts",
+      "g6_drep_delegators",
+      "g6_dreps",
+      "g6_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 4: after the boundary's builds",
+      "footprint_mib": 219.9,
+      "proc.VmHWM": 1847.9,
+      "proc.RssAnon": 294.9,
+      "proc.RssFile": 12.7,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 308.2,
+      "cgroup.anon": 295.8,
+      "cgroup.file": 7.7,
+      "cgroup.inactive_file": 7.7,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 1.96,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 4.73,
+     "active": 2469764,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      3,
+      5,
+      7,
+      8
+     ],
+     "before": {
+      "at": "epoch 4: before the boundary",
+      "footprint_mib": 187.3,
+      "proc.VmHWM": 1847.9,
+      "proc.RssAnon": 262.6,
+      "proc.RssFile": 12.4,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 487.1,
+      "cgroup.anon": 263.2,
+      "cgroup.file": 214.6,
+      "cgroup.inactive_file": 214.6,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 1.86,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.243,
+      "_fill_active_stake": 3.843,
+      "_total_active_stake": 0.23,
+      "_read_parallel": 0.385,
+      "_pool_sums": 0.525,
+      "_reset_stake_pools_snap_shot": 0.541,
+      "_write_pools": 0.017,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.242,
+      "_copy_map": 3.422,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.057,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1534.6,
+      "wal_file_mib": 206.9,
+      "proc.RssAnon": 300.2,
+      "proc.RssFile": 1340.1,
+      "cgroup.current": 1223.2,
+      "cgroup.anon": 300.8,
+      "cgroup.file": 919.7
+     },
+     "pulser_peak": {
+      "footprint_mib": 687.9,
+      "wal_file_mib": 456.6,
+      "proc.RssAnon": 294.9,
+      "proc.RssFile": 480.6,
+      "cgroup.current": 2062.7,
+      "cgroup.anon": 295.8,
+      "cgroup.file": 1728.5
+     },
+     "flush_peak": {
+      "footprint_mib": 219.9,
+      "wal_file_mib": 199.5,
+      "proc.RssAnon": 294.9,
+      "proc.RssFile": 12.7,
+      "cgroup.current": 759.5,
+      "cgroup.anon": 295.8,
+      "cgroup.file": 450.0
+     }
+    }
+   ],
+   "disk_mib": 3042.8,
+   "samples": [
+    {
+     "at": "loaded, before the first epoch",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 87.7,
+     "proc.RssAnon": 75.7,
+     "proc.RssFile": 12.0,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 327.2,
+     "cgroup.anon": 75.9,
+     "cgroup.file": 249.7,
+     "cgroup.inactive_file": 249.7,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 1.66,
+     "db_page_cache_mib": 249.0
+    },
+    {
+     "at": "end: mark, set, go and the pulser copies in the store",
+     "footprint_mib": 190.1,
+     "proc.VmHWM": 1847.9,
+     "proc.RssAnon": 265.1,
+     "proc.RssFile": 12.7,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 731.3,
+     "cgroup.anon": 265.9,
+     "cgroup.file": 450.0,
+     "cgroup.inactive_file": 449.8,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 1.96,
+     "db_page_cache_mib": 242.7
+    },
+    {
+     "at": "end, store file dropped from the page cache",
+     "footprint_mib": 190.1,
+     "proc.VmHWM": 1847.9,
+     "proc.RssAnon": 265.1,
+     "proc.RssFile": 12.7,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 481.8,
+     "cgroup.anon": 265.9,
+     "cgroup.file": 207.2,
+     "cgroup.inactive_file": 207.2,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 1.96,
+     "db_page_cache_mib": 0.0
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 1.96,
+   "revision": "final"
+  },
+  {
+   "accounts": 2600000,
+   "phase": "epoch",
+   "case": "warm",
+   "blocks_per_epoch": 2660,
+   "k": 2160,
+   "rotate_seconds_median": 5.03,
+   "boundary_seconds_max": 10.31,
+   "epochs": [
+    {
+     "epoch": 1,
+     "blocks_seconds": 3.3,
+     "dirty_keys": 168680,
+     "rotate_seconds": 4.86,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 2.63,
+     "release_seconds": 0.06,
+     "boundary_seconds": 9.26,
+     "block_flush_ms_median": 188.4,
+     "block_flush_ms_max": 324.7,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [],
+     "after_builds": {
+      "at": "epoch 1: after the boundary's builds",
+      "footprint_mib": 193.0,
+      "proc.VmHWM": 1860.0,
+      "proc.RssAnon": 267.7,
+      "proc.RssFile": 12.6,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 279.2,
+      "cgroup.anon": 268.2,
+      "cgroup.file": 7.6,
+      "cgroup.inactive_file": 7.6,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.48,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 4.34,
+     "active": 2469187,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      2
+     ],
+     "before": {
+      "at": "epoch 1: before the boundary",
+      "footprint_mib": 151.9,
+      "proc.VmHWM": 239.2,
+      "proc.RssAnon": 227.4,
+      "proc.RssFile": 11.9,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 908.0,
+      "cgroup.anon": 227.8,
+      "cgroup.file": 672.8,
+      "cgroup.inactive_file": 672.8,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.2,
+      "db_page_cache_mib": 634.3
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.27,
+      "_fill_active_stake": 3.954,
+      "_total_active_stake": 0.223,
+      "_read_parallel": 0.272,
+      "_pool_sums": 0.38,
+      "_reset_stake_pools_snap_shot": 0.396,
+      "_write_pools": 0.017,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.237,
+      "_copy_map": 3.313,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.056,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1772.0,
+      "wal_file_mib": 176.5,
+      "proc.RssAnon": 284.4,
+      "proc.RssFile": 1589.6,
+      "cgroup.current": 1285.7,
+      "cgroup.anon": 285.1,
+      "cgroup.file": 993.4
+     },
+     "pulser_peak": {
+      "footprint_mib": 660.8,
+      "wal_file_mib": 456.4,
+      "proc.RssAnon": 267.7,
+      "proc.RssFile": 480.4,
+      "cgroup.current": 2035.9,
+      "cgroup.anon": 268.2,
+      "cgroup.file": 1727.6
+     },
+     "flush_peak": {
+      "footprint_mib": 193.0,
+      "wal_file_mib": 183.7,
+      "proc.RssAnon": 267.7,
+      "proc.RssFile": 12.6,
+      "cgroup.current": 680.4,
+      "cgroup.anon": 268.2,
+      "cgroup.file": 399.3
+     }
+    },
+    {
+     "epoch": 2,
+     "blocks_seconds": 3.2,
+     "dirty_keys": 168253,
+     "rotate_seconds": 5.01,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 3.18,
+     "release_seconds": 0.08,
+     "boundary_seconds": 10.05,
+     "block_flush_ms_median": 196.6,
+     "block_flush_ms_max": 200.5,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g2_accounts",
+      "g2_drep_delegators",
+      "g2_dreps",
+      "g2_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 2: after the boundary's builds",
+      "footprint_mib": 195.9,
+      "proc.VmHWM": 1861.5,
+      "proc.RssAnon": 270.6,
+      "proc.RssFile": 12.5,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 281.9,
+      "cgroup.anon": 271.3,
+      "cgroup.file": 7.1,
+      "cgroup.inactive_file": 7.1,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.82,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 4.97,
+     "active": 2469336,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      4
+     ],
+     "before": {
+      "at": "epoch 2: before the boundary",
+      "footprint_mib": 182.3,
+      "proc.VmHWM": 1860.0,
+      "proc.RssAnon": 257.0,
+      "proc.RssFile": 12.6,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 1728.3,
+      "cgroup.anon": 257.6,
+      "cgroup.file": 1454.8,
+      "cgroup.inactive_file": 1454.7,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.52,
+      "db_page_cache_mib": 1263.5
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.269,
+      "_fill_active_stake": 4.062,
+      "_total_active_stake": 0.229,
+      "_read_parallel": 0.322,
+      "_pool_sums": 0.427,
+      "_reset_stake_pools_snap_shot": 0.443,
+      "_write_pools": 0.015,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.22,
+      "_copy_map": 3.537,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.079,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1774.3,
+      "wal_file_mib": 183.7,
+      "proc.RssAnon": 286.5,
+      "proc.RssFile": 1590.9,
+      "cgroup.current": 1927.1,
+      "cgroup.anon": 287.2,
+      "cgroup.file": 1630.3
+     },
+     "pulser_peak": {
+      "footprint_mib": 663.7,
+      "wal_file_mib": 456.7,
+      "proc.RssAnon": 270.6,
+      "proc.RssFile": 480.4,
+      "cgroup.current": 2671.7,
+      "cgroup.anon": 271.3,
+      "cgroup.file": 2356.8
+     },
+     "flush_peak": {
+      "footprint_mib": 195.9,
+      "wal_file_mib": 205.4,
+      "proc.RssAnon": 270.6,
+      "proc.RssFile": 12.5,
+      "cgroup.current": 750.6,
+      "cgroup.anon": 271.3,
+      "cgroup.file": 465.8
+     }
+    },
+    {
+     "epoch": 3,
+     "blocks_seconds": 3.8,
+     "dirty_keys": 168397,
+     "rotate_seconds": 5.04,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 2.95,
+     "release_seconds": 0.09,
+     "boundary_seconds": 9.87,
+     "block_flush_ms_median": 291.4,
+     "block_flush_ms_max": 305.4,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g2_accounts",
+      "g2_drep_delegators",
+      "g2_dreps",
+      "g2_instant_stake",
+      "g4_accounts",
+      "g4_drep_delegators",
+      "g4_dreps",
+      "g4_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 3: after the boundary's builds",
+      "footprint_mib": 207.6,
+      "proc.VmHWM": 1874.8,
+      "proc.RssAnon": 282.3,
+      "proc.RssFile": 12.5,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 293.5,
+      "cgroup.anon": 283.2,
+      "cgroup.file": 7.1,
+      "cgroup.inactive_file": 7.1,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.87,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 4.73,
+     "active": 2469571,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      5,
+      6
+     ],
+     "before": {
+      "at": "epoch 3: before the boundary",
+      "footprint_mib": 193.8,
+      "proc.VmHWM": 1861.5,
+      "proc.RssAnon": 268.6,
+      "proc.RssFile": 12.5,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 2397.1,
+      "cgroup.anon": 269.4,
+      "cgroup.file": 2105.6,
+      "cgroup.inactive_file": 2105.6,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.84,
+      "db_page_cache_mib": 1893.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.295,
+      "_fill_active_stake": 4.13,
+      "_total_active_stake": 0.223,
+      "_read_parallel": 0.291,
+      "_pool_sums": 0.398,
+      "_reset_stake_pools_snap_shot": 0.415,
+      "_write_pools": 0.017,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.23,
+      "_copy_map": 3.367,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.093,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1787.6,
+      "wal_file_mib": 205.4,
+      "proc.RssAnon": 297.2,
+      "proc.RssFile": 1592.5,
+      "cgroup.current": 2433.4,
+      "cgroup.anon": 298.1,
+      "cgroup.file": 2115.7
+     },
+     "pulser_peak": {
+      "footprint_mib": 675.5,
+      "wal_file_mib": 456.7,
+      "proc.RssAnon": 282.3,
+      "proc.RssFile": 480.4,
+      "cgroup.current": 3149.2,
+      "cgroup.anon": 283.2,
+      "cgroup.file": 2820.9
+     },
+     "flush_peak": {
+      "footprint_mib": 207.6,
+      "wal_file_mib": 206.9,
+      "proc.RssAnon": 282.3,
+      "proc.RssFile": 12.5,
+      "cgroup.current": 767.1,
+      "cgroup.anon": 283.2,
+      "cgroup.file": 468.2
+     }
+    },
+    {
+     "epoch": 4,
+     "blocks_seconds": 3.7,
+     "dirty_keys": 168579,
+     "rotate_seconds": 5.47,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 2.92,
+     "release_seconds": 0.1,
+     "boundary_seconds": 10.31,
+     "block_flush_ms_median": 273.4,
+     "block_flush_ms_max": 287.4,
+     "block_flushes": 5,
+     "dead_tables_after_boundary_flush": [
+      "g1_active",
+      "g1_pools",
+      "g2_drep_delegators",
+      "g2_dreps",
+      "g2_instant_stake",
+      "g4_accounts",
+      "g4_drep_delegators",
+      "g4_dreps",
+      "g4_instant_stake",
+      "g6_accounts",
+      "g6_drep_delegators",
+      "g6_dreps",
+      "g6_instant_stake"
+     ],
+     "after_builds": {
+      "at": "epoch 4: after the boundary's builds",
+      "footprint_mib": 230.8,
+      "proc.VmHWM": 1874.8,
+      "proc.RssAnon": 305.6,
+      "proc.RssFile": 12.5,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 316.9,
+      "cgroup.anon": 306.4,
+      "cgroup.file": 7.0,
+      "cgroup.inactive_file": 0.0,
+      "cgroup.active_file": 7.0,
+      "loadavg_1m": 2.88,
+      "db_page_cache_mib": 0.0
+     },
+     "pulser_copy_seconds": 4.74,
+     "active": 2469764,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      3,
+      5,
+      7,
+      8
+     ],
+     "before": {
+      "at": "epoch 4: before the boundary",
+      "footprint_mib": 207.6,
+      "proc.VmHWM": 1874.8,
+      "proc.RssAnon": 282.3,
+      "proc.RssFile": 12.5,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 2877.1,
+      "cgroup.anon": 283.2,
+      "cgroup.file": 2571.1,
+      "cgroup.inactive_file": 2571.1,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.96,
+      "db_page_cache_mib": 2357.1
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.26,
+      "_fill_active_stake": 4.084,
+      "_total_active_stake": 0.255,
+      "_read_parallel": 0.393,
+      "_pool_sums": 0.559,
+      "_reset_stake_pools_snap_shot": 0.592,
+      "_write_pools": 0.019,
+      "_release_bulk_pages": 0.0
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.233,
+      "_copy_map": 3.569,
+      "_release_bulk_pages": 0.0
+     },
+     "flush_steps": {
+      "_release_bulk_pages": 0.103,
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 1561.4,
+      "wal_file_mib": 206.9,
+      "proc.RssAnon": 305.6,
+      "proc.RssFile": 1343.1,
+      "cgroup.current": 2937.1,
+      "cgroup.anon": 306.5,
+      "cgroup.file": 2602.5
+     },
+     "pulser_peak": {
+      "footprint_mib": 698.7,
+      "wal_file_mib": 456.6,
+      "proc.RssAnon": 305.6,
+      "proc.RssFile": 480.4,
+      "cgroup.current": 3330.2,
+      "cgroup.anon": 306.4,
+      "cgroup.file": 2987.4
+     },
+     "flush_peak": {
+      "footprint_mib": 230.8,
+      "wal_file_mib": 199.5,
+      "proc.RssAnon": 305.6,
+      "proc.RssFile": 12.5,
+      "cgroup.current": 770.8,
+      "cgroup.anon": 306.4,
+      "cgroup.file": 449.2
+     }
+    }
+   ],
+   "disk_mib": 3042.8,
+   "samples": [
+    {
+     "at": "loaded, before the first epoch",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 87.3,
+     "proc.RssAnon": 75.6,
+     "proc.RssFile": 11.7,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 327.2,
+     "cgroup.anon": 75.9,
+     "cgroup.file": 249.6,
+     "cgroup.inactive_file": 249.6,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.2,
+     "db_page_cache_mib": 249.0
+    },
+    {
+     "at": "end: mark, set, go and the pulser copies in the store",
+     "footprint_mib": 228.7,
+     "proc.VmHWM": 1874.8,
+     "proc.RssAnon": 303.5,
+     "proc.RssFile": 12.5,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 768.5,
+     "cgroup.anon": 304.4,
+     "cgroup.file": 449.2,
+     "cgroup.inactive_file": 442.2,
+     "cgroup.active_file": 7.0,
+     "loadavg_1m": 2.89,
+     "db_page_cache_mib": 242.7
+    },
+    {
+     "at": "end, store file dropped from the page cache",
+     "footprint_mib": 228.7,
+     "proc.VmHWM": 1874.8,
+     "proc.RssAnon": 303.5,
+     "proc.RssFile": 12.5,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 519.1,
+     "cgroup.anon": 304.4,
+     "cgroup.file": 206.5,
+     "cgroup.inactive_file": 199.5,
+     "cgroup.active_file": 7.0,
+     "loadavg_1m": 2.89,
+     "db_page_cache_mib": 0.0
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.89,
+   "revision": "final"
+  },
+  {
+   "accounts": 2600000,
+   "phase": "idle",
+   "groups": [
+    3,
+    5,
+    7,
+    8
+   ],
+   "snapshots": 3,
+   "pool_distr_pools": [
+    3000,
+    3000,
+    3000
+   ],
+   "stream_rows": 2469336,
+   "stream_seconds": 0.95,
+   "idle_footprint_mib": 23.7,
+   "disk_mib": 2842.5,
+   "db_file_mib": 2842.4,
+   "samples": [
+    {
+     "at": "before open",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 31.6,
+     "proc.RssAnon": 20.3,
+     "proc.RssFile": 11.4,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 25.1,
+     "cgroup.anon": 20.5,
+     "cgroup.file": 2.8,
+     "cgroup.inactive_file": 2.7,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.89,
+     "db_page_cache_mib": 0.0
+    },
+    {
+     "at": "mark, set, go reattached, PoolDistr computed",
+     "footprint_mib": 23.5,
+     "proc.VmHWM": 55.2,
+     "proc.RssAnon": 43.4,
+     "proc.RssFile": 11.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 577.3,
+     "cgroup.anon": 43.6,
+     "cgroup.file": 531.5,
+     "cgroup.inactive_file": 531.5,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.82,
+     "db_page_cache_mib": 528.7
+    },
+    {
+     "at": "idle, store file dropped from the page cache",
+     "footprint_mib": 23.7,
+     "proc.VmHWM": 56.6,
+     "proc.RssAnon": 43.5,
+     "proc.RssFile": 11.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 48.9,
+     "cgroup.anon": 43.7,
+     "cgroup.file": 2.8,
+     "cgroup.inactive_file": 2.8,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.82,
+     "db_page_cache_mib": 0.0
+    },
+    {
+     "at": "after one streaming pass over a snapshot",
+     "footprint_mib": 28.8,
+     "proc.VmHWM": 60.5,
+     "proc.RssAnon": 48.6,
+     "proc.RssFile": 11.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 228.9,
+     "cgroup.anon": 48.9,
+     "cgroup.file": 178.5,
+     "cgroup.inactive_file": 178.5,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.82,
+     "db_page_cache_mib": 175.7
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.82,
+   "revision": "final"
+  },
+  {
+   "accounts": 2600000,
+   "phase": "memory",
+   "active": 2470000,
+   "resolve_seconds": 6.39,
+   "three_snapshots_mib": 1575.1,
+   "samples": [
+    {
+     "at": "components in RAM",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 2675.3,
+     "proc.RssAnon": 1523.2,
+     "proc.RssFile": 10.3,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 1968.9,
+     "cgroup.anon": 1523.6,
+     "cgroup.file": 440.3,
+     "cgroup.inactive_file": 440.3,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.76
+    },
+    {
+     "at": "one ActiveStake held",
+     "footprint_mib": 524.5,
+     "proc.VmHWM": 2675.3,
+     "proc.RssAnon": 2046.7,
+     "proc.RssFile": 11.3,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 2493.7,
+     "cgroup.anon": 2047.1,
+     "cgroup.file": 440.4,
+     "cgroup.inactive_file": 440.4,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.78
+    },
+    {
+     "at": "three ActiveStake held (mark, set, go)",
+     "footprint_mib": 1575.1,
+     "proc.VmHWM": 3286.0,
+     "proc.RssAnon": 3097.3,
+     "proc.RssFile": 11.3,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 3153.2,
+     "cgroup.anon": 3097.6,
+     "cgroup.file": 47.4,
+     "cgroup.inactive_file": 47.4,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.91
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.91,
+   "revision": "final"
+  },
+  {
+   "accounts": 5200000,
+   "error": "exit 137",
+   "oom_killed": true,
+   "revision": "final"
+  },
+  {
+   "accounts": 5200000,
+   "error": "exit 1",
+   "oom_killed": false,
+   "revision": "final"
+  },
+  {
+   "accounts": 5200000,
+   "error": "exit 1",
+   "oom_killed": false,
+   "revision": "final"
+  },
+  {
+   "accounts": 5200000,
+   "error": "exit 1",
+   "oom_killed": false,
+   "revision": "final"
+  },
+  {
+   "accounts": 5200000,
+   "instant_stake": 4800000,
+   "pool_delegators": 4940000,
+   "drep_delegators": 3016000,
+   "bytes": 922567786,
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 1.32,
+   "revision": "first revision: group drops inside one flush, a page release after each build"
+  },
+  {
+   "accounts": 5200000,
+   "phase": "epoch",
+   "case": "cold",
+   "blocks_per_epoch": 2660,
+   "k": 2160,
+   "rotate_seconds_median": 9.71,
+   "boundary_seconds_max": 26.41,
+   "epochs": [
+    {
+     "epoch": 1,
+     "blocks_seconds": 22.2,
+     "dirty_keys": 165281,
+     "rotate_seconds": 24.21,
+     "pool_distr_seconds": 0.003,
+     "boundary_flush_seconds": 2.2,
+     "boundary_seconds": 26.41,
+     "pulser_copy_seconds": 21.06,
+     "active": 4939205,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      2
+     ],
+     "before": {
+      "at": "epoch 1: before the boundary",
+      "footprint_mib": 137.1,
+      "proc.VmHWM": 227.1,
+      "proc.RssAnon": 210.6,
+      "proc.RssFile": 11.8,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 265.6,
+      "cgroup.anon": 211.0,
+      "cgroup.file": 51.9,
+      "cgroup.inactive_file": 43.9,
+      "cgroup.active_file": 8.0,
+      "loadavg_1m": 1.51,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.711,
+      "_fill_active_stake": 19.382,
+      "_total_active_stake": 0.57,
+      "_read_parallel": 1.459,
+      "_pool_sums": 2.333,
+      "_reset_stake_pools_snap_shot": 2.547,
+      "_write_pools": 0.106,
+      "_release_bulk_pages": 0.229
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.463,
+      "_copy_map": 17.693,
+      "_release_bulk_pages": 0.093
+     },
+     "flush_steps": {
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 3409.6,
+      "wal_file_mib": 365.5,
+      "proc.RssAnon": 282.1,
+      "proc.RssFile": 3266.3,
+      "cgroup.current": 2067.8,
+      "cgroup.anon": 282.6,
+      "cgroup.file": 1804.9
+     },
+     "pulser_peak": {
+      "footprint_mib": 1094.4,
+      "wal_file_mib": 920.5,
+      "proc.RssAnon": 236.9,
+      "proc.RssFile": 942.8,
+      "cgroup.current": 3077.0,
+      "cgroup.anon": 237.3,
+      "cgroup.file": 2778.1
+     },
+     "flush_peak": {
+      "footprint_mib": 156.6,
+      "wal_file_mib": 293.9,
+      "proc.RssAnon": 228.5,
+      "proc.RssFile": 13.4,
+      "cgroup.current": 1489.1,
+      "cgroup.anon": 228.9,
+      "cgroup.file": 1238.1
+     }
+    },
+    {
+     "epoch": 2,
+     "blocks_seconds": 3.0,
+     "dirty_keys": 164850,
+     "rotate_seconds": 9.59,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 5.57,
+     "boundary_seconds": 15.16,
+     "pulser_copy_seconds": 7.86,
+     "active": 4939360,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      4
+     ],
+     "before": {
+      "at": "epoch 2: before the boundary",
+      "footprint_mib": 157.2,
+      "proc.VmHWM": 3494.9,
+      "proc.RssAnon": 229.2,
+      "proc.RssFile": 13.4,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 553.8,
+      "cgroup.anon": 229.5,
+      "cgroup.file": 312.8,
+      "cgroup.inactive_file": 304.8,
+      "cgroup.active_file": 8.0,
+      "loadavg_1m": 1.71,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.246,
+      "_fill_active_stake": 7.204,
+      "_total_active_stake": 0.42,
+      "_read_parallel": 1.036,
+      "_pool_sums": 1.295,
+      "_reset_stake_pools_snap_shot": 1.309,
+      "_write_pools": 0.015,
+      "_release_bulk_pages": 0.055
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.205,
+      "_copy_map": 5.518,
+      "_release_bulk_pages": 0.07
+     },
+     "flush_steps": {
+      "_collect_groups": 1.652,
+      "_release_bulk_pages": 0.098
+     },
+     "rotate_peak": {
+      "footprint_mib": 934.2,
+      "wal_file_mib": 365.5,
+      "proc.RssAnon": 287.4,
+      "proc.RssFile": 732.1,
+      "cgroup.current": 2102.5,
+      "cgroup.anon": 287.9,
+      "cgroup.file": 1806.0
+     },
+     "pulser_peak": {
+      "footprint_mib": 1131.6,
+      "wal_file_mib": 920.7,
+      "proc.RssAnon": 274.1,
+      "proc.RssFile": 942.8,
+      "cgroup.current": 3114.4,
+      "cgroup.anon": 274.5,
+      "cgroup.file": 2778.4
+     },
+     "flush_peak": {
+      "footprint_mib": 194.0,
+      "wal_file_mib": 1213.7,
+      "proc.RssAnon": 265.5,
+      "proc.RssFile": 13.8,
+      "cgroup.current": 3908.5,
+      "cgroup.anon": 265.9,
+      "cgroup.file": 3583.6
+     }
+    },
+    {
+     "epoch": 3,
+     "blocks_seconds": 5.7,
+     "dirty_keys": 165389,
+     "rotate_seconds": 9.84,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 4.86,
+     "boundary_seconds": 14.7,
+     "pulser_copy_seconds": 7.93,
+     "active": 4939609,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      5,
+      6
+     ],
+     "before": {
+      "at": "epoch 3: before the boundary",
+      "footprint_mib": 187.3,
+      "proc.VmHWM": 3494.9,
+      "proc.RssAnon": 258.7,
+      "proc.RssFile": 13.8,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 323.2,
+      "cgroup.anon": 259.1,
+      "cgroup.file": 59.7,
+      "cgroup.inactive_file": 51.8,
+      "cgroup.active_file": 8.0,
+      "loadavg_1m": 2.24,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.25,
+      "_fill_active_stake": 7.245,
+      "_total_active_stake": 0.411,
+      "_read_parallel": 1.066,
+      "_pool_sums": 1.37,
+      "_reset_stake_pools_snap_shot": 1.385,
+      "_write_pools": 0.015,
+      "_release_bulk_pages": 0.058
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.205,
+      "_copy_map": 5.862,
+      "_release_bulk_pages": 0.075
+     },
+     "flush_steps": {
+      "_collect_groups": 1.609,
+      "_release_bulk_pages": 0.094
+     },
+     "rotate_peak": {
+      "footprint_mib": 952.0,
+      "wal_file_mib": 365.5,
+      "proc.RssAnon": 304.6,
+      "proc.RssFile": 732.7,
+      "cgroup.current": 2102.1,
+      "cgroup.anon": 305.1,
+      "cgroup.file": 1806.4
+     },
+     "pulser_peak": {
+      "footprint_mib": 1143.4,
+      "wal_file_mib": 920.6,
+      "proc.RssAnon": 278.9,
+      "proc.RssFile": 949.8,
+      "cgroup.current": 3120.2,
+      "cgroup.anon": 279.2,
+      "cgroup.file": 2779.1
+     },
+     "flush_peak": {
+      "footprint_mib": 207.5,
+      "wal_file_mib": 1212.5,
+      "proc.RssAnon": 278.9,
+      "proc.RssFile": 13.9,
+      "cgroup.current": 3926.7,
+      "cgroup.anon": 279.2,
+      "cgroup.file": 3588.7
+     }
+    },
+    {
+     "epoch": 4,
+     "blocks_seconds": 4.8,
+     "dirty_keys": 165275,
+     "rotate_seconds": 9.43,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 9.71,
+     "boundary_seconds": 19.14,
+     "pulser_copy_seconds": 7.51,
+     "active": 4939799,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      3,
+      5,
+      7,
+      8
+     ],
+     "before": {
+      "at": "epoch 4: before the boundary",
+      "footprint_mib": 198.5,
+      "proc.VmHWM": 3494.9,
+      "proc.RssAnon": 269.9,
+      "proc.RssFile": 13.9,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 333.7,
+      "cgroup.anon": 270.2,
+      "cgroup.file": 59.5,
+      "cgroup.inactive_file": 51.5,
+      "cgroup.active_file": 8.0,
+      "loadavg_1m": 2.18,
+      "db_page_cache_mib": 0.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.243,
+      "_fill_active_stake": 7.233,
+      "_total_active_stake": 0.4,
+      "_read_parallel": 1.003,
+      "_pool_sums": 1.289,
+      "_reset_stake_pools_snap_shot": 1.304,
+      "_write_pools": 0.015,
+      "_release_bulk_pages": 0.053
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.203,
+      "_copy_map": 5.735,
+      "_release_bulk_pages": 0.071
+     },
+     "flush_steps": {
+      "_collect_groups": 5.99,
+      "_release_bulk_pages": 0.131
+     },
+     "rotate_peak": {
+      "footprint_mib": 957.4,
+      "wal_file_mib": 365.5,
+      "proc.RssAnon": 310.0,
+      "proc.RssFile": 732.7,
+      "cgroup.current": 2104.0,
+      "cgroup.anon": 310.5,
+      "cgroup.file": 1806.5
+     },
+     "pulser_peak": {
+      "footprint_mib": 1143.0,
+      "wal_file_mib": 920.6,
+      "proc.RssAnon": 285.0,
+      "proc.RssFile": 943.3,
+      "cgroup.current": 3126.7,
+      "cgroup.anon": 285.6,
+      "cgroup.file": 2779.0
+     },
+     "flush_peak": {
+      "footprint_mib": 213.5,
+      "wal_file_mib": 1211.6,
+      "proc.RssAnon": 285.0,
+      "proc.RssFile": 13.8,
+      "cgroup.current": 3926.4,
+      "cgroup.anon": 285.6,
+      "cgroup.file": 3581.6
+     }
+    }
+   ],
+   "disk_mib": 4556.8,
+   "samples": [
+    {
+     "at": "loaded, before the first epoch",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 85.3,
+     "proc.RssAnon": 73.5,
+     "proc.RssFile": 11.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 584.2,
+     "cgroup.anon": 73.7,
+     "cgroup.file": 508.1,
+     "cgroup.inactive_file": 500.7,
+     "cgroup.active_file": 7.3,
+     "loadavg_1m": 1.33,
+     "db_page_cache_mib": 497.7
+    },
+    {
+     "at": "end: mark, set, go and the pulser copies in the store",
+     "footprint_mib": 174.3,
+     "proc.VmHWM": 3494.9,
+     "proc.RssAnon": 245.9,
+     "proc.RssFile": 13.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 269.0,
+     "cgroup.anon": 246.4,
+     "cgroup.file": 19.4,
+     "cgroup.inactive_file": 11.4,
+     "cgroup.active_file": 8.0,
+     "loadavg_1m": 2.26,
+     "db_page_cache_mib": 0.0
+    },
+    {
+     "at": "end, store file dropped from the page cache",
+     "footprint_mib": 174.3,
+     "proc.VmHWM": 3494.9,
+     "proc.RssAnon": 245.9,
+     "proc.RssFile": 13.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 269.1,
+     "cgroup.anon": 246.4,
+     "cgroup.file": 19.4,
+     "cgroup.inactive_file": 11.4,
+     "cgroup.active_file": 8.0,
+     "loadavg_1m": 2.26,
+     "db_page_cache_mib": 0.0
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.26,
+   "revision": "first revision: group drops inside one flush, a page release after each build"
+  },
+  {
+   "accounts": 5200000,
+   "phase": "epoch",
+   "case": "warm",
+   "blocks_per_epoch": 2660,
+   "k": 2160,
+   "rotate_seconds_median": 13.5,
+   "boundary_seconds_max": 47.89,
+   "epochs": [
+    {
+     "epoch": 1,
+     "blocks_seconds": 4.5,
+     "dirty_keys": 165281,
+     "rotate_seconds": 8.88,
+     "pool_distr_seconds": 0.001,
+     "boundary_flush_seconds": 2.34,
+     "boundary_seconds": 11.22,
+     "pulser_copy_seconds": 8.3,
+     "active": 4939205,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      2
+     ],
+     "before": {
+      "at": "epoch 1: before the boundary",
+      "footprint_mib": 153.4,
+      "proc.VmHWM": 239.0,
+      "proc.RssAnon": 226.8,
+      "proc.RssFile": 12.0,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 1546.7,
+      "cgroup.anon": 227.1,
+      "cgroup.file": 1310.0,
+      "cgroup.inactive_file": 1309.9,
+      "cgroup.active_file": 0.0,
+      "loadavg_1m": 2.01,
+      "db_page_cache_mib": 1268.4
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.251,
+      "_fill_active_stake": 6.826,
+      "_total_active_stake": 0.398,
+      "_read_parallel": 0.669,
+      "_pool_sums": 0.871,
+      "_reset_stake_pools_snap_shot": 0.887,
+      "_write_pools": 0.016,
+      "_release_bulk_pages": 0.068
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.211,
+      "_copy_map": 5.623,
+      "_release_bulk_pages": 0.073
+     },
+     "flush_steps": {
+      "_collect_groups": 0.0
+     },
+     "rotate_peak": {
+      "footprint_mib": 3444.9,
+      "wal_file_mib": 365.5,
+      "proc.RssAnon": 282.3,
+      "proc.RssFile": 3265.8,
+      "cgroup.current": 2309.4,
+      "cgroup.anon": 282.6,
+      "cgroup.file": 2004.7
+     },
+     "pulser_peak": {
+      "footprint_mib": 1117.9,
+      "wal_file_mib": 920.5,
+      "proc.RssAnon": 262.5,
+      "proc.RssFile": 942.9,
+      "cgroup.current": 3089.3,
+      "cgroup.anon": 262.8,
+      "cgroup.file": 2767.7
+     },
+     "flush_peak": {
+      "footprint_mib": 188.5,
+      "wal_file_mib": 293.9,
+      "proc.RssAnon": 260.5,
+      "proc.RssFile": 13.4,
+      "cgroup.current": 1509.4,
+      "cgroup.anon": 260.8,
+      "cgroup.file": 1227.7
+     }
+    },
+    {
+     "epoch": 2,
+     "blocks_seconds": 3.6,
+     "dirty_keys": 164850,
+     "rotate_seconds": 16.94,
+     "pool_distr_seconds": 0.002,
+     "boundary_flush_seconds": 9.98,
+     "boundary_seconds": 26.92,
+     "pulser_copy_seconds": 12.89,
+     "active": 4939360,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      4
+     ],
+     "before": {
+      "at": "epoch 2: before the boundary",
+      "footprint_mib": 186.5,
+      "proc.VmHWM": 3530.4,
+      "proc.RssAnon": 258.5,
+      "proc.RssFile": 13.4,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 3133.8,
+      "cgroup.anon": 258.8,
+      "cgroup.file": 2849.8,
+      "cgroup.inactive_file": 1926.2,
+      "cgroup.active_file": 923.5,
+      "loadavg_1m": 2.26,
+      "db_page_cache_mib": 2547.4
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.34,
+      "_fill_active_stake": 12.53,
+      "_total_active_stake": 0.87,
+      "_read_parallel": 1.87,
+      "_pool_sums": 2.402,
+      "_reset_stake_pools_snap_shot": 2.467,
+      "_write_pools": 0.044,
+      "_release_bulk_pages": 0.148
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.3,
+      "_copy_map": 8.719,
+      "_release_bulk_pages": 0.093
+     },
+     "flush_steps": {
+      "_collect_groups": 3.282,
+      "_release_bulk_pages": 0.16
+     },
+     "rotate_peak": {
+      "footprint_mib": 934.6,
+      "wal_file_mib": 365.5,
+      "proc.RssAnon": 287.9,
+      "proc.RssFile": 732.2,
+      "cgroup.current": 3611.3,
+      "cgroup.anon": 288.4,
+      "cgroup.file": 3284.2
+     },
+     "pulser_peak": {
+      "footprint_mib": 1142.6,
+      "wal_file_mib": 920.7,
+      "proc.RssAnon": 285.0,
+      "proc.RssFile": 943.0,
+      "cgroup.current": 3114.2,
+      "cgroup.anon": 285.4,
+      "cgroup.file": 2767.4
+     },
+     "flush_peak": {
+      "footprint_mib": 213.6,
+      "wal_file_mib": 1213.7,
+      "proc.RssAnon": 285.0,
+      "proc.RssFile": 14.0,
+      "cgroup.current": 3916.2,
+      "cgroup.anon": 285.4,
+      "cgroup.file": 3572.6
+     }
+    },
+    {
+     "epoch": 3,
+     "blocks_seconds": 12.0,
+     "dirty_keys": 165389,
+     "rotate_seconds": 11.52,
+     "pool_distr_seconds": 0.002,
+     "boundary_flush_seconds": 8.6,
+     "boundary_seconds": 20.12,
+     "pulser_copy_seconds": 15.28,
+     "active": 4939609,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      1,
+      3,
+      5,
+      6
+     ],
+     "before": {
+      "at": "epoch 3: before the boundary",
+      "footprint_mib": 202.5,
+      "proc.VmHWM": 3530.4,
+      "proc.RssAnon": 273.9,
+      "proc.RssFile": 14.0,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 4165.8,
+      "cgroup.anon": 274.4,
+      "cgroup.file": 3875.3,
+      "cgroup.inactive_file": 3868.4,
+      "cgroup.active_file": 6.7,
+      "loadavg_1m": 2.35,
+      "db_page_cache_mib": 3826.6
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.267,
+      "_fill_active_stake": 7.948,
+      "_total_active_stake": 0.412,
+      "_read_parallel": 1.794,
+      "_pool_sums": 2.028,
+      "_reset_stake_pools_snap_shot": 2.403,
+      "_write_pools": 0.04,
+      "_release_bulk_pages": 0.164
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.274,
+      "_copy_map": 10.453,
+      "_release_bulk_pages": 0.106
+     },
+     "flush_steps": {
+      "_collect_groups": 2.714,
+      "_release_bulk_pages": 0.179
+     },
+     "rotate_peak": {
+      "footprint_mib": 952.4,
+      "wal_file_mib": 365.5,
+      "proc.RssAnon": 304.9,
+      "proc.RssFile": 733.0,
+      "cgroup.current": 4507.7,
+      "cgroup.anon": 305.4,
+      "cgroup.file": 4175.5
+     },
+     "pulser_peak": {
+      "footprint_mib": 1149.5,
+      "wal_file_mib": 920.6,
+      "proc.RssAnon": 285.2,
+      "proc.RssFile": 949.8,
+      "cgroup.current": 3114.7,
+      "cgroup.anon": 285.5,
+      "cgroup.file": 2768.1
+     },
+     "flush_peak": {
+      "footprint_mib": 213.7,
+      "wal_file_mib": 1212.5,
+      "proc.RssAnon": 285.2,
+      "proc.RssFile": 13.9,
+      "cgroup.current": 3921.8,
+      "cgroup.anon": 285.5,
+      "cgroup.file": 3577.7
+     }
+    },
+    {
+     "epoch": 4,
+     "blocks_seconds": 7.3,
+     "dirty_keys": 165275,
+     "rotate_seconds": 15.48,
+     "pool_distr_seconds": 0.005,
+     "boundary_flush_seconds": 32.41,
+     "boundary_seconds": 47.89,
+     "pulser_copy_seconds": 17.38,
+     "active": 4939799,
+     "pools": 3000,
+     "pool_distr": 3000,
+     "groups": [
+      3,
+      5,
+      7,
+      8
+     ],
+     "before": {
+      "at": "epoch 4: before the boundary",
+      "footprint_mib": 211.6,
+      "proc.VmHWM": 3530.4,
+      "proc.RssAnon": 283.2,
+      "proc.RssFile": 13.9,
+      "proc.RssShmem": 0.0,
+      "proc.VmSwap": 0.0,
+      "cgroup.current": 4470.0,
+      "cgroup.anon": 283.5,
+      "cgroup.file": 4169.5,
+      "cgroup.inactive_file": 3800.0,
+      "cgroup.active_file": 369.5,
+      "loadavg_1m": 2.23,
+      "db_page_cache_mib": 4121.0
+     },
+     "rotate_steps": {
+      "_dirty_table": 0.364,
+      "_fill_active_stake": 11.478,
+      "_total_active_stake": 0.474,
+      "_read_parallel": 1.711,
+      "_pool_sums": 2.178,
+      "_reset_stake_pools_snap_shot": 2.26,
+      "_write_pools": 0.04,
+      "_release_bulk_pages": 0.248
+     },
+     "pulser_steps": {
+      "_dirty_table": 0.343,
+      "_copy_map": 12.156,
+      "_release_bulk_pages": 0.199
+     },
+     "flush_steps": {
+      "_collect_groups": 23.692,
+      "_release_bulk_pages": 0.163
+     },
+     "rotate_peak": {
+      "footprint_mib": 957.5,
+      "wal_file_mib": 365.5,
+      "proc.RssAnon": 310.3,
+      "proc.RssFile": 732.7,
+      "cgroup.current": 4508.9,
+      "cgroup.anon": 310.8,
+      "cgroup.file": 4202.3
+     },
+     "pulser_peak": {
+      "footprint_mib": 1150.5,
+      "wal_file_mib": 920.6,
+      "proc.RssAnon": 292.7,
+      "proc.RssFile": 943.2,
+      "cgroup.current": 3122.1,
+      "cgroup.anon": 293.2,
+      "cgroup.file": 2768.0
+     },
+     "flush_peak": {
+      "footprint_mib": 221.0,
+      "wal_file_mib": 1211.6,
+      "proc.RssAnon": 292.7,
+      "proc.RssFile": 13.8,
+      "cgroup.current": 3922.1,
+      "cgroup.anon": 293.2,
+      "cgroup.file": 3570.6
+     }
+    }
+   ],
+   "disk_mib": 4556.8,
+   "samples": [
+    {
+     "at": "loaded, before the first epoch",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 85.4,
+     "proc.RssAnon": 73.6,
+     "proc.RssFile": 11.9,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 574.4,
+     "cgroup.anon": 73.7,
+     "cgroup.file": 498.4,
+     "cgroup.inactive_file": 498.4,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 1.84,
+     "db_page_cache_mib": 497.7
+    },
+    {
+     "at": "end: mark, set, go and the pulser copies in the store",
+     "footprint_mib": 175.6,
+     "proc.VmHWM": 3530.4,
+     "proc.RssAnon": 247.3,
+     "proc.RssFile": 13.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 259.4,
+     "cgroup.anon": 247.8,
+     "cgroup.file": 8.4,
+     "cgroup.inactive_file": 0.5,
+     "cgroup.active_file": 7.9,
+     "loadavg_1m": 2.31,
+     "db_page_cache_mib": 0.0
+    },
+    {
+     "at": "end, store file dropped from the page cache",
+     "footprint_mib": 175.6,
+     "proc.VmHWM": 3530.4,
+     "proc.RssAnon": 247.3,
+     "proc.RssFile": 13.8,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 259.5,
+     "cgroup.anon": 247.8,
+     "cgroup.file": 8.4,
+     "cgroup.inactive_file": 0.5,
+     "cgroup.active_file": 7.9,
+     "loadavg_1m": 2.31,
+     "db_page_cache_mib": 0.0
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.31,
+   "revision": "first revision: group drops inside one flush, a page release after each build"
+  },
+  {
+   "accounts": 5200000,
+   "phase": "idle",
+   "groups": [
+    3,
+    5,
+    7,
+    8
+   ],
+   "snapshots": 3,
+   "pool_distr_pools": [
+    3000,
+    3000,
+    3000
+   ],
+   "stream_rows": 4939360,
+   "stream_seconds": 1.89,
+   "idle_footprint_mib": 24.0,
+   "disk_mib": 4554.4,
+   "db_file_mib": 4554.4,
+   "samples": [
+    {
+     "at": "before open",
+     "footprint_mib": 0.0,
+     "proc.VmHWM": 31.7,
+     "proc.RssAnon": 20.2,
+     "proc.RssFile": 11.4,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 24.4,
+     "cgroup.anon": 20.4,
+     "cgroup.file": 2.8,
+     "cgroup.inactive_file": 2.8,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.31,
+     "db_page_cache_mib": 0.0
+    },
+    {
+     "at": "mark, set, go reattached, PoolDistr computed",
+     "footprint_mib": 23.8,
+     "proc.VmHWM": 55.4,
+     "proc.RssAnon": 43.5,
+     "proc.RssFile": 11.9,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 1142.6,
+     "cgroup.anon": 43.8,
+     "cgroup.file": 1094.9,
+     "cgroup.inactive_file": 1094.9,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.27,
+     "db_page_cache_mib": 1092.0
+    },
+    {
+     "at": "idle, store file dropped from the page cache",
+     "footprint_mib": 24.0,
+     "proc.VmHWM": 57.7,
+     "proc.RssAnon": 43.8,
+     "proc.RssFile": 11.9,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 50.6,
+     "cgroup.anon": 43.9,
+     "cgroup.file": 2.9,
+     "cgroup.inactive_file": 2.9,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.27,
+     "db_page_cache_mib": 0.0
+    },
+    {
+     "at": "after one streaming pass over a snapshot",
+     "footprint_mib": 28.9,
+     "proc.VmHWM": 60.5,
+     "proc.RssAnon": 48.6,
+     "proc.RssFile": 11.9,
+     "proc.RssShmem": 0.0,
+     "proc.VmSwap": 0.0,
+     "cgroup.current": 417.7,
+     "cgroup.anon": 48.8,
+     "cgroup.file": 366.5,
+     "cgroup.inactive_file": 366.5,
+     "cgroup.active_file": 0.0,
+     "loadavg_1m": 2.27,
+     "db_page_cache_mib": 363.6
+    }
+   ],
+   "cgroup.memory.max": 6144.0,
+   "cgroup.memory.swap.max": 0.0,
+   "loadavg_1m_end": 2.27,
+   "revision": "first revision: group drops inside one flush, a page release after each build"
+  }
+ ],
+ "notes": "1.3 M and 2.6 M rows: the final code. 5.2 M rows: the first revision (the same aggregation; whole-table DROP in the flush and a page release after each build instead of the amortised reaping and one release per boundary); two re-runs of the 5.2 M generator, which holds the whole synthetic state in RAM, were OOM-killed in the 6 GB container before the node code ran."
+}

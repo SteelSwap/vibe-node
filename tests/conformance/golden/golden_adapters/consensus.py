@@ -5,8 +5,13 @@
   Haskell ``encodeDiskExtLedgerState``/``decodeDiskExtLedgerState``,
   Ledger/Extended.hs:440-453, 507-520), stubs until m7.3.14.
 * ``shelley/disk/AnnTip``: ``encode_ann_tip``/``decode_ann_tip``
-  (``defaultEncodeAnnTip``/``defaultDecodeAnnTip``, HeaderValidation.hs:672-693),
-  stubs until m7.3.8.
+  (``defaultEncodeAnnTip``/``defaultDecodeAnnTip``, HeaderValidation.hs:672-693;
+  m7.3.8a).
+* ``cardano/disk/AnnTip``: the NS-wrapped hard fork ``AnnTip``
+  (``serialise_disk.encode_disk_ann_tip``/``decode_disk_ann_tip``; Haskell
+  SerialiseDisk.hs:100-120, ``distribAnnTip``/``undistribAnnTip``; m7.3.8a).
+  Byron's ``TipInfoIsEBB`` tip raises ``ByronBlockNotSupported`` (DEFER-LOW,
+  byron-deferred.toml) and Dijkstra ``UnsupportedEra``.
 
 * ``cardano/disk/LedgerState`` and ``cardano/disk/ChainDepState``: the HFC
   telescopes (``vibe.cardano.consensus.hardfork.combinator.serialise_disk``,
@@ -17,9 +22,6 @@
   byte copy as a codec (byron-deferred.toml keeps them).
 * ``shelley/disk/LedgerState``: the Shelley-era ``ShelleyLedgerState`` codec
   (``vibe.cardano.consensus.shelley.ledger``, m7.3.12; Shelley/Ledger/Ledger.hs:836-868).
-
-The NS-wrapped Cardano ``AnnTip_*`` has no single entry point in the contracts
-yet, so it has no adapter.
 """
 
 from __future__ import annotations
@@ -69,6 +71,13 @@ register_codec(
         kinds=frozenset({"shelley/disk/AnnTip"}),
         dec=lambda case: decode_ann_tip(case.data),
         enc=lambda value, _case: encode_ann_tip(value),  # type: ignore[arg-type]
+    )
+)
+register_codec(
+    Adapter(
+        kinds=frozenset({"cardano/disk/AnnTip"}),
+        dec=lambda case: sd.decode_disk_ann_tip(case.data),
+        enc=lambda value, _case: sd.encode_disk_ann_tip(value),  # type: ignore[arg-type]
     )
 )
 register_codec(

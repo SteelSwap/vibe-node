@@ -43,6 +43,7 @@ from .handshake.codec import (
     MsgRefuse,
     NodeToClientVersionData,
     NodeToNodeVersionData,
+    PeerSharing,
     RefuseReasonVersionMismatch,
     _decode_n2c_version_data,
     build_n2c_version_table,
@@ -61,6 +62,9 @@ __all__ = [
     "MsgProposeVersionsMsg",
     "MsgAcceptVersionMsg",
     "MsgRefuseMsg",
+    "accept_n2n_version_data",
+    "negotiate_version",
+    "peer_sharing_enabled",
     "run_handshake_client",
     "run_handshake_server",
     "run_handshake_server_n2c",
@@ -230,9 +234,9 @@ def negotiate_version(
     is taken from the server's perspective (the server's version data
     for the negotiated version number).
 
-    For N2N, the ``acceptVersion`` function in the Haskell implementation
-    checks that network magic matches and merges diffusion mode / peer
-    sharing settings. We enforce network magic equality here.
+    The server's version data is the ``local`` argument of
+    :func:`accept_n2n_version_data` and the client's is ``remote``, as in
+    the Haskell server (``acceptOrRefuse``, Handshake/Server.hs).
 
     Args:
         client_versions: Client's proposed version table.
@@ -249,30 +253,48 @@ def negotiate_version(
     # Highest common version (Map.toDescList picks the first = highest)
     best = max(common)
 
-    client_data = client_versions[best]
-    server_data = server_versions[best]
-
-    # Network magic must match (Haskell's acceptVersion checks this)
-    if client_data.network_magic != server_data.network_magic:
+    agreed = accept_n2n_version_data(server_versions[best], client_versions[best])
+    if agreed is None:
         return None
+    return MsgAcceptVersion(version_number=best, version_data=agreed)
 
-    # Merge version data following Haskell's nodeToNodeVersionDataCodec:
-    # - network_magic: must be equal (checked above), use server's
-    # - initiator_only: OR of both (if either is initiator-only, connection
-    #   is unidirectional)
-    # - peer_sharing: use server's preference (server decides)
-    # - query: use client's (client is the one requesting query mode)
 
-    merged_data = NodeToNodeVersionData(
-        network_magic=server_data.network_magic,
-        initiator_only_diffusion_mode=(
-            client_data.initiator_only_diffusion_mode or server_data.initiator_only_diffusion_mode
-        ),
-        peer_sharing=server_data.peer_sharing,
-        query=client_data.query,
+def accept_n2n_version_data(
+    local: NodeToNodeVersionData, remote: NodeToNodeVersionData
+) -> NodeToNodeVersionData | None:
+    """``acceptableVersion`` for ``NodeToNodeVersionData``.
+
+    Haskell: ``instance Acceptable NodeToNodeVersionData``
+    (cardano-diffusion/api/lib/Cardano/Network/NodeToNode/Version.hs:129-148
+    at ouroboros-network f4bf3dd0). Both sides must use the same network
+    magic (``None`` here is Haskell's ``Refuse``). Then:
+
+    - ``diffusionMode = min local remote``: ``InitiatorOnlyDiffusionMode``
+      sorts first, so the connection is initiator-only if either side is;
+    - ``peerSharing = local <> remote``: the ``PeerSharing`` semigroup
+      (PeerSelection/PeerSharing.hs:29-33) gives ``PeerSharingEnabled``
+      only when both sides enable it;
+    - ``query = local || remote``;
+    - ``networkMagic`` is the local one.
+
+    Peer sharing runs on a connection only when the agreed value is
+    ``PeerSharingEnabled``. The server applies this to the client's proposal;
+    the client applies it again to the server's accepted data
+    (Handshake/Client.hs:161-172), so both ends hold the same value.
+    """
+    if local.network_magic != remote.network_magic:
+        return None
+    both_enabled = (
+        local.peer_sharing == PeerSharing.ENABLED and remote.peer_sharing == PeerSharing.ENABLED
     )
-
-    return MsgAcceptVersion(version_number=best, version_data=merged_data)
+    return NodeToNodeVersionData(
+        network_magic=local.network_magic,
+        initiator_only_diffusion_mode=(
+            local.initiator_only_diffusion_mode or remote.initiator_only_diffusion_mode
+        ),
+        peer_sharing=PeerSharing.ENABLED if both_enabled else PeerSharing.DISABLED,
+        query=local.query or remote.query,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -284,6 +306,7 @@ async def run_handshake_client(
     channel: Channel,
     network_magic: int,
     *,
+    peer_sharing: PeerSharing = PeerSharing.ENABLED,
     timeout: float = HANDSHAKE_TIMEOUT_S,
 ) -> MsgAcceptVersion:
     """Run the client side of the handshake miniprotocol.
@@ -292,7 +315,9 @@ async def run_handshake_client(
     1. Builds a version table for the given network magic
     2. Encodes and sends MsgProposeVersions
     3. Receives and decodes the server response
-    4. Returns MsgAcceptVersion on success, raises on Refuse
+    4. On MsgAcceptVersion, checks that the version is one we proposed and
+       applies :func:`accept_n2n_version_data` to our data and the server's
+       (Handshake/Client.hs:147-172); raises on Refuse
 
     The entire exchange must complete within ``timeout`` seconds
     (spec-mandated 10 s for the handshake miniprotocol).
@@ -300,20 +325,25 @@ async def run_handshake_client(
     Args:
         channel: Async byte-level channel (wraps multiplexer sub-channel).
         network_magic: Network discriminator (e.g. 764824073 for mainnet).
+        peer_sharing: Our ``PeerSharing`` setting (the node's
+            ``PeerSharing`` configuration).
         timeout: Maximum time for the handshake (default: 10 s per spec).
 
     Returns:
-        ``MsgAcceptVersion`` with the negotiated version and parameters.
+        ``MsgAcceptVersion`` with the negotiated version and the agreed
+        version data.
 
     Raises:
         HandshakeRefusedError: If the server sends MsgRefuse.
         HandshakeTimeoutError: If the handshake exceeds the timeout.
-        HandshakeError: For unexpected protocol errors.
+        HandshakeError: For unexpected protocol errors, a version we did not
+            propose (``NotRecognisedVersion``) or version data we cannot
+            accept (``InvalidServerSelection``).
     """
     # Build version table with InitiatorAndResponder (the default).
     # Our mux now supports dual channels per protocol, so we can serve
     # responder-side traffic on outbound connections.
-    version_table = build_version_table(network_magic)
+    version_table = build_version_table(network_magic, peer_sharing=peer_sharing)
 
     # Encode MsgProposeVersions
     propose_bytes = encode_propose_versions(version_table)
@@ -332,11 +362,33 @@ async def run_handshake_client(
     response: HandshakeResponse = decode_handshake_response(response_bytes)
 
     if isinstance(response, MsgAcceptVersion):
-        return response
+        ours = version_table.get(response.version_number)
+        if ours is None:
+            raise HandshakeError(f"NotRecognisedVersion {response.version_number}")
+        agreed = accept_n2n_version_data(ours, response.version_data)
+        if agreed is None:
+            raise HandshakeError(
+                f"InvalidServerSelection {response.version_number}: "
+                f"version data mismatch: {ours} /= {response.version_data}"
+            )
+        return MsgAcceptVersion(version_number=response.version_number, version_data=agreed)
     elif isinstance(response, MsgRefuse):
         raise HandshakeRefusedError(response)
     else:
         raise HandshakeError(f"Unexpected handshake response: {response!r}")
+
+
+def peer_sharing_enabled(version_data: NodeToNodeVersionData) -> bool:
+    """Whether the PeerSharing mini-protocol runs on this connection.
+
+    Haskell builds the PeerSharing initiator and responder only when the
+    agreed ``peerSharing`` is ``PeerSharingEnabled``
+    (Ouroboros/Consensus/Network/NodeToNode.hs ``mkApps`` and
+    cardano-diffusion ``nodeToNodeProtocols``). Sending on protocol 10 when
+    it was not agreed makes the remote mux fail with
+    ``UnknownMiniProtocol 10`` and tear the connection down.
+    """
+    return version_data.peer_sharing == PeerSharing.ENABLED
 
 
 # ---------------------------------------------------------------------------
@@ -348,6 +400,7 @@ async def run_handshake_server(
     channel: Channel,
     network_magic: int,
     *,
+    peer_sharing: PeerSharing = PeerSharing.ENABLED,
     timeout: float = HANDSHAKE_TIMEOUT_S,
 ) -> MsgAcceptVersion:
     """Run the server side of the handshake miniprotocol.
@@ -362,10 +415,13 @@ async def run_handshake_server(
     Args:
         channel: Async byte-level channel (wraps multiplexer sub-channel).
         network_magic: Our network magic for version negotiation.
+        peer_sharing: Our ``PeerSharing`` setting (the node's
+            ``PeerSharing`` configuration).
         timeout: Maximum time for the handshake (default: 10 s per spec).
 
     Returns:
-        ``MsgAcceptVersion`` with the negotiated version and parameters.
+        ``MsgAcceptVersion`` with the negotiated version and the agreed
+        version data (:func:`accept_n2n_version_data`).
 
     Raises:
         HandshakeRefusedError: If no common version exists.
@@ -373,7 +429,7 @@ async def run_handshake_server(
         HandshakeError: For unexpected protocol errors.
     """
     # Build our version table with InitiatorAndResponder (the default).
-    server_versions = build_version_table(network_magic)
+    server_versions = build_version_table(network_magic, peer_sharing=peer_sharing)
 
     try:
         async with asyncio.timeout(timeout):
@@ -393,7 +449,6 @@ async def run_handshake_server(
         raise HandshakeError(f"Invalid MsgProposeVersions: {proposal!r}")
 
     version_map = proposal[1]
-    from .handshake.codec import PeerSharing
 
     client_versions: dict[int, NodeToNodeVersionData] = {}
     for ver_num, ver_data in version_map.items():

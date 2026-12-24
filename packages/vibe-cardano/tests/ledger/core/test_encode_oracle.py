@@ -18,10 +18,10 @@ Checked here, offline:
 * ``BlocksMade.to_cbor`` (m7.4.1, on main) equals Haskell's bytes for every
   size and version.
 
-The PParams, PParamsUpdate, governance-map, cost-model and
-``updateCostModels`` rows are for the Conway PParams (m7.4.2) and governance
-(m7.4.3) modules: their encoders are not on main yet, so they take these rows
-into their own tests.
+The PParams, PParamsUpdate and vote-map rows are checked against vibe's
+encoders in ``tests/ledger/eras/test_conway_encode_oracle.py``; the cost-model
+and ``updateCostModels`` rows in ``tests/plutus/test_cost_models_haskell.py``.
+The ``voting_procedures`` rows wait for m7.4.3's ``VotingProcedures`` encoder.
 """
 
 from __future__ import annotations
