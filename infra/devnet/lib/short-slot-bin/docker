@@ -9,6 +9,14 @@
 # * so are docker tag, load, import and commit (and their image/container
 #   forms): they make or rename an image, such as a per-commit tag or :local
 #   that another run then trusts;
+# * so are removals, prunes and scaling (m7.0.6b follow-ups): docker rmi and
+#   image rm/remove, every prune (image, system, container, volume, network,
+#   builder, buildx), compose scale, --scale on compose up/create, and
+#   compose down --rmi. Images and the build cache belong to every run, and
+#   the run's own containers, volumes and networks go with compose down and
+#   docker rm, which still work. These are found past docker's and compose's
+#   own options (docker --context x rmi ..., compose -f F -p P up --scale
+#   ...), so the refusal names the subcommand;
 # * docker run/create (and docker container run/create) get --pull=never, so
 #   a missing image fails instead of being pulled; with
 #   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 every argument that names a repo-built
@@ -41,6 +49,66 @@ no() {
     echo "devnet-run (short slot): $*. The short slot uses only images already on the host;" \
          "builds and pulls go through a long-slot run." >&2
     exit 3
+}
+# nochange WHAT: refuse a removal, prune or scaling, naming it.
+nochange() {
+    echo "devnet-run (short slot): docker $*: the short slot cannot remove, prune or scale." \
+         "Images, the build cache and other runs' resources are shared, and each service runs once;" \
+         "compose down and docker rm of the run's own containers still work." >&2
+    exit 3
+}
+# docker's global options that take a value as the next argument.
+global_valued() {
+    case "$1" in -c | --context | -H | --host | -l | --log-level | --config | --tlscacert | --tlscert | --tlskey) return 0 ;; esac
+    return 1
+}
+# compose's own options that take a value as the next argument.
+compose_valued() {
+    case "$1" in -f | --file | -p | --project-name | --profile | --env-file | --project-directory | --ansi | --progress | --parallel) return 0 ;; esac
+    return 1
+}
+# no_changes ARGS...: refuse docker ARGS if it removes an image, prunes or
+# scales a compose service. ARGS are docker's own, global options included.
+no_changes() {
+    local a sub
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -*) global_valued "$1" && [ $# -ge 2 ] && shift; shift ;;
+            *) break ;;
+        esac
+    done
+    case "${1:-}" in
+        rmi) nochange rmi ;;
+        image) case "${2:-}" in rm | remove | prune) nochange "image $2" ;; esac ;;
+        system | container | volume | network | builder | buildx)
+            [ "${2:-}" != prune ] || nochange "$1 prune" ;;
+        compose)
+            shift
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    -*) compose_valued "$1" && [ $# -ge 2 ] && shift; shift ;;
+                    *) break ;;
+                esac
+            done
+            [ $# -gt 0 ] || return 0
+            sub="$1"
+            shift
+            case "$sub" in
+                scale) nochange "compose scale" ;;
+                up | create)
+                    for a; do
+                        case "$a" in --scale | --scale=*) nochange "compose $sub --scale" ;; esac
+                    done
+                    ;;
+                down)
+                    for a; do
+                        case "$a" in --rmi | --rmi=*) nochange "compose down --rmi" ;; esac
+                    done
+                    ;;
+            esac
+            ;;
+    esac
+    return 0
 }
 
 # never_pull ARGS...: refuse a pull policy other than never in docker run/create.
@@ -110,6 +178,7 @@ run_create() {
     exec "$real" "${head[@]}" --pull=never ${name:+--name "$name"} "$@"
 }
 
+no_changes "$@"
 case "${1:-}" in
     --version | -v | --help | -h | "") exec "$real" "$@" ;;
     -*) no "docker global option $1 is not allowed" ;;

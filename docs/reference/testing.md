@@ -123,13 +123,16 @@ takes the lock and runs a command there. The lock has two slots (m7.0.6b):
 the long slot (the default) runs one devnet at a time with no time limit; the
 short slot (`--slot short`) runs one more next to it, for checks of at most
 15 minutes that use only images already on the host (a larger `--duration`
-is refused and the command is stopped at the limit). `--exclusive` takes
+is refused and the command is stopped at the limit; its docker wrapper also
+refuses image removals, prunes and compose scaling). `--exclusive` takes
 both slots, long first, for runs whose numbers must be quiet, such as memory
 soaks and benchmarks. Each slot sweeps and tears down only its own resources
 (`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one). A
-long run labels the vibe-node and test images it builds with the shipped
-commit and tags them `<repo>:<commit12>` too (the 5 newest such tags per
-image are kept); every run prints the revision of the images it uses, and a
+long run labels the vibe-node, test and init images it builds with the
+shipped commit and tags them `<repo>:<commit12>` too (the 5 newest such tags
+per image are kept; the init image keeps `vibe-devnet-init:11.2.4` as well);
+no program the lock script starts, the command included, inherits a lock
+descriptor; every run prints the revision of the images it uses, and a
 short run with `--require-image-commit` uses only the images of its own
 commit, refusing at once when a long run of that commit has not built them.
 The details, which descriptors a run's children inherit, and which run uses

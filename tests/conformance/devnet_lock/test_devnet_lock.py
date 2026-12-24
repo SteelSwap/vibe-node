@@ -28,7 +28,13 @@ machine has none). Checked:
 * adversarial review: the label check follows a repo-built image however it
   is named and through plain ``docker run``; the short slot cannot tag, load,
   import or commit; a queued run is always named in QUEUE or HOLDER; a
-  refused untag changes nothing else; docker clients hold no QUEUE.lock.
+  refused untag changes nothing else; docker clients hold no QUEUE.lock;
+* follow-ups part 2: no long-slot command, docker client or other program
+  host-run.sh starts holds a lock descriptor (only its own shell does), so a
+  process a long command leaves behind does not keep the long slot; the
+  init image is labelled, tagged ``:<commit12>`` and trimmed like the other
+  two, keeping ``:11.2.4``; the short slot cannot remove images, prune or
+  scale.
 """
 
 from __future__ import annotations
@@ -374,7 +380,6 @@ def shim(host: Host, *args: str) -> subprocess.CompletedProcess[str]:
     [
         ["build", "."],
         ["buildx", "build", "."],
-        ["builder", "prune"],
         ["pull", "busybox"],
         ["image", "pull", "busybox"],
         ["image", "build", "."],
@@ -506,11 +511,22 @@ def image_read(call: list[str]) -> bool:
 
 def test_default_long_run_matches_m7_0_6(tmp_path: Path):
     """The same docker calls, HOLDER and QUEUE lines as main's host-run.sh."""
-    seen = []
+    seen, fd9 = [], {}
+    # The command notes, off the console and outside docker, whether it got
+    # the long lock's descriptor.
+    command = [
+        "sh",
+        "-c",
+        'if { true >&9; } 2>/dev/null; then touch "$SIGNALS/$PROJECT.fd9"; fi'
+        ' && docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" up -d haskell-node-1'
+        ' && touch "$SIGNALS/$PROJECT.started"'
+        ' && while [ ! -e "$SIGNALS/$PROJECT.release" ]; do sleep 0.05; done',
+    ]
     for name, script, legacy in (("legacy", LEGACY_HOST_RUN, True), ("new", HOST_RUN, False)):
         host = Host(tmp_path / name)
-        first = host.start("long", host_run=script, legacy=legacy)
+        first = host.start("long", host_run=script, legacy=legacy, command=command)
         first.wait_started()
+        fd9[name] = (host.signals / f"{first.project}.fd9").exists()
         holder = normalise(host.holder("long"), first.project, host.root)
         second = host.start("long", host_run=script, legacy=legacy, command=["true"])
         wait_for(lambda h=host, p=second.project: queued(h, "long", p), "queue")
@@ -531,6 +547,9 @@ def test_default_long_run_matches_m7_0_6(tmp_path: Path):
         out1 = out1.replace("logs in $VIBE_DEVNET_DIR/", f"logs in {host.dir}/")
         seen.append((holder, queue, calls, normalise(out1, first.project, host.root)))
     assert seen[0] == seen[1]
+    # The one change in what the command gets (follow-ups part 2, decision A):
+    # main's long command inherits the long lock (fd 9); this one does not.
+    assert fd9 == {"legacy": True, "new": False}
 
 
 def make_repo(root: Path, devnet_run: Path) -> Path:
@@ -1066,18 +1085,20 @@ def test_a_daemon_left_by_an_exclusive_run_does_not_keep_the_short_slot(
         kill_pid_file(pid_file)
 
 
-def test_an_exclusive_command_keeps_the_long_descriptor_only(host: Host):
-    """The short lock (fd 7) is closed for an exclusive run's command; fd 9
-    (the long lock) is still inherited, as by every long-slot command on main.
+@pytest.mark.parametrize("exclusive", [False, True])
+def test_a_long_command_inherits_no_lock_descriptor(host: Host, exclusive: bool):
+    """Neither the long lock (fd 9) nor the short lock (fd 7) nor a QUEUE.lock
+    (fd 8) reaches a long-slot command, plain or exclusive (decision A of the
+    follow-ups, part 2; on main the command still inherits fd 9).
     """
-    probe = (
-        'if { true >&7; } 2>/dev/null; then echo "fd 7 open"; else echo "fd 7 closed"; fi;'
-        ' if { true >&9; } 2>/dev/null; then echo "fd 9 open"; else echo "fd 9 closed"; fi'
+    probe = "; ".join(
+        f'if {{ true >&{fd}; }} 2>/dev/null; then echo "fd {fd} open"; else echo "fd {fd} closed"; fi'
+        for fd in (7, 8, 9)
     )
-    run = host.start("long", exclusive=True, command=["bash", "-c", probe])
+    run = host.start("long", exclusive=exclusive, command=["bash", "-c", probe])
     out = run.finish()
     assert run.rc == 0, out
-    assert "fd 7 closed" in out and "fd 9 open" in out, out
+    assert "fd 7 closed" in out and "fd 8 closed" in out and "fd 9 closed" in out, out
 
 
 @pytest.mark.parametrize("slot", ["exclusive", "short"])
@@ -1850,3 +1871,293 @@ def test_host_run_docker_calls_do_not_hold_a_queue_lock(host: Host, slot: str):
         assert "untagged" in out
     seen = host.fds()
     assert seen and all(not c["fds"]["8"] for c in seen), [c for c in seen if c["fds"]["8"]]
+
+
+# -- follow-ups part 2: no child keeps a lock -----------------------------------
+
+
+def test_a_process_left_by_a_long_run_does_not_keep_the_long_slot(host: Host, tmp_path: Path):
+    """A long command that leaves a process outside its process group, with
+    every descriptor the command got: once the run is over, the next long run
+    takes the long lock at once (on main that process keeps it locked until
+    it exits).
+    """
+    pid_file = tmp_path / "daemon.pid"
+    run = host.start("long", command=spawn_daemon(pid_file))
+    try:
+        out = run.finish()
+        assert run.rc == 0, out
+        assert pid_file.exists()
+        nxt = host.start("long", command=["true"], nowait=True)
+        out = nxt.finish()
+        assert nxt.rc == 0, out
+        assert "--no-wait: giving up" not in out
+    finally:
+        kill_pid_file(pid_file)
+
+
+def old_tags(host: Host, repo: str, base: int) -> None:
+    """Six older per-commit tags of ``repo`` (retention then has work to do)."""
+    for n in range(1, 7):
+        host.add_image(f"{repo}:{tag_of(n)}", ident(base + n), created(n), rev_of(n))
+
+
+INIT_BUILD = [
+    "sh",
+    "-c",
+    "docker compose -f infra/devnet/docker-compose.yml build devnet-init && " + " ".join(BUILD),
+]
+
+
+@pytest.mark.parametrize("slot", ["long", "exclusive", "short"])
+def test_host_run_docker_clients_hold_no_lock_descriptor(host: Host, slot: str):
+    """Every docker client host-run.sh starts (sweeps, image checks and reads,
+    tags, retention, the teardown) holds none of the lock files, on fds 7, 8
+    and 9 or at any other number (on main a long run's clients hold fd 9).
+    """
+    for n, repo in enumerate(REPOS, 1):
+        host.add_image(f"{repo}:{REV12}", ident(n), created(n), REV)
+    for base, repo in enumerate((*REPOS, "vibe-devnet-init"), 1):
+        old_tags(host, repo, 10 * base)
+    if slot == "short":
+        run = host.start("short", command=["true"], env=REQUIRE)
+    else:
+        run = host.start(
+            "long",
+            exclusive=slot == "exclusive",
+            command=INIT_BUILD,
+            env={"VIBE_DEVNET_REVISION": REV},
+        )
+    out = run.finish()
+    assert run.rc == 0, out
+    if slot != "short":
+        assert "untagged" in out
+    seen = host.fds()
+    assert seen
+    bad = [c for c in seen if any(c["fds"].values()) or c["locks"]]
+    assert not bad, bad
+
+
+@pytest.mark.parametrize("slot", ["long", "exclusive", "short"])
+def test_no_program_host_run_starts_holds_a_lock_descriptor(host: Host, slot: str):
+    """Only host-run.sh's own shell keeps the lock descriptors. Every program
+    it starts, through a queued wait, the preflight, the command, the image
+    tags, retention and the teardown, holds none of fds 7, 8 and 9, except
+    flock, which holds exactly the one descriptor it locks.
+    """
+    host.probe()
+    for base, repo in enumerate((*REPOS, "vibe-devnet-init"), 1):
+        old_tags(host, repo, 10 * base)
+    first = host.start("short" if slot == "short" else "long")
+    first.wait_started()
+    env = {"VIBE_DEVNET_REVISION": REV, "VIBE_DEVNET_PREFLIGHT": "date >/dev/null"}
+    if slot == "short":
+        second = host.start("short", command=["sh", "-c", "date; touch x"], env=env)
+        sd = host.dir / "short"
+    else:
+        second = host.start("long", exclusive=slot == "exclusive", command=INIT_BUILD, env=env)
+        sd = host.dir
+    wait_for(lambda: f" project={second.project}\n" in (sd / "QUEUE").read_text(), "the queue")
+    first.release()
+    out1, out2 = first.finish(), second.finish()
+    assert first.rc == 0 and second.rc == 0, (out1, out2)
+    if slot != "short":
+        assert "untagged" in out2
+    seen = host.probed()
+    names = {name for name, _, _ in seen}
+    assert {"flock", "date", "grep", "mv", "cat"} <= names, names
+    if slot != "short":
+        assert {"sort", "cut", "tr", "sed", "mkdir"} <= names, names
+    bad = []
+    for name, fds, args in seen:
+        allowed = (
+            {int(a) for a in args.split() if a in ("7", "8", "9")} if name == "flock" else set()
+        )
+        if fds - allowed:
+            bad.append((name, sorted(fds), args))
+    assert not bad, bad
+    # The waits really happened through flock on the lock's own descriptor.
+    waited = "7" if slot == "short" else "9"
+    assert any(n == "flock" and a == waited for n, _, a in seen), seen
+
+
+# -- follow-ups part 2: the init image's label and per-commit tag ----------------
+
+INIT = "vibe-devnet-init"
+
+
+def compose_services() -> dict[str, str]:
+    text = (REPO / "infra/devnet/docker-compose.yml").read_text()
+    blocks = re.split(r"\n  (?=[a-z][a-z0-9-]*:\n)", text.split("\nservices:\n", 1)[1])
+    return {b.split(":", 1)[0].strip(): b for b in blocks}
+
+
+def test_compose_labels_the_init_image_and_keeps_its_tag():
+    """devnet-init's build carries the revision label; the image keeps its one
+    name vibe-devnet-init:11.2.4 for every service that uses it, so every
+    caller, and main's host-run.sh, finds it where it always was.
+    """
+    services = compose_services()
+    init = services["devnet-init"]
+    assert (
+        "\n      labels:\n        org.opencontainers.image.revision:"
+        " ${VIBE_DEVNET_REVISION:-}\n" in init
+    ), init
+    users = {
+        name: m.group(1)
+        for name, block in services.items()
+        if (m := re.search(rf"\n    image: ({INIT}:\S+)", block))
+    }
+    assert set(users.values()) == {f"{INIT}:11.2.4"}, users
+    assert {"devnet-init", "probe"} <= set(users), users
+
+
+def test_a_long_build_labels_and_tags_the_init_image(host: Host):
+    run = host.start("long", command=INIT_BUILD, env={"VIBE_DEVNET_REVISION": REV})
+    out = run.finish()
+    assert run.rc == 0, out
+    images, meta = host.images(), host.meta()
+    init = images[f"{INIT}:11.2.4"]
+    assert meta[init]["revision"] == REV
+    assert images[f"{INIT}:{REV12}"] == init
+    assert ["tag", f"{INIT}:11.2.4", f"{INIT}:{REV12}"] in host.calls()
+    assert f"tagged {INIT}:{REV12} (revision {REV})" in out
+    for repo in REPOS:
+        assert images[f"{repo}:{REV12}"] == images[f"{repo}:local"]
+    assert out.index(f"tagged {INIT}") < out.index("released the lock")
+
+
+@pytest.mark.parametrize("revision", ["", OTHER_REV])
+def test_an_init_image_of_another_commit_is_not_tagged(host: Host, revision: str):
+    """Only an init image that carries the shipped commit gets its tag, as for
+    the other two: a run that did not build it leaves the tags alone.
+    """
+    host.add_image(f"{INIT}:11.2.4", ident(5), created(5), revision)
+    run = host.start("long", command=["true"], env={"VIBE_DEVNET_REVISION": REV})
+    out = run.finish()
+    assert run.rc == 0, out
+    assert not any(c[:1] == ["tag"] for c in host.calls())
+    assert host.images()[f"{INIT}:11.2.4"] == ident(5)
+
+
+def test_retention_covers_the_init_image(host: Host):
+    """Six older init tags plus the new build: the five newest stay, plus a
+    tag a queued run names; :11.2.4 and every other tag stay; a plain image rm.
+    """
+    old_tags(host, INIT, 0)
+    host.add_image(f"{INIT}:debug", ident(20), created(1))
+    (host.dir / "short").mkdir()
+    (host.dir / "short" / "QUEUE").write_text(
+        f'session=s branch=b@x purpose="p" start=t duration=5m slot=short'
+        f" image={tag_of(1)} project=vibe-devshort-s-1\n"
+    )
+    command = [
+        "docker",
+        "compose",
+        "-f",
+        "infra/devnet/docker-compose.yml",
+        "build",
+        "devnet-init",
+    ]
+    run = host.start("long", command=command, env={"VIBE_DEVNET_REVISION": REV})
+    out = run.finish()
+    assert run.rc == 0, out
+    images = host.images()
+    kept = sorted(t.rpartition(":")[2] for t in images if t.startswith(f"{INIT}:"))
+    assert kept == sorted([REV12, "11.2.4", "debug", *(tag_of(n) for n in (1, 3, 4, 5, 6))])
+    removes = [c for c in host.calls() if c[:2] == ["image", "rm"]]
+    assert removes == [["image", "rm", f"{INIT}:{tag_of(2)}"]]
+    assert f"kept {INIT}:{tag_of(1)} (in use" in out
+    flat = [a for c in host.calls() for a in c]
+    assert "--force" not in flat and not any("prune" in a for a in flat)
+
+
+def test_require_image_commit_still_checks_the_two_images_only(host: Host):
+    """The init image is not part of --require-image-commit: an unlabelled
+    vibe-devnet-init:11.2.4 does not refuse a run whose two images match.
+    """
+    for n, repo in enumerate(REPOS, 1):
+        host.add_image(f"{repo}:{REV12}", ident(n), created(n), REV)
+    run = host.start("short", command=["docker", "compose", "build", "devnet-init"], env=REQUIRE)
+    out = run.finish()
+    assert run.rc == 0, out
+    assert f"{INIT}:11.2.4 = sha256:{'cd' * 32}" in out
+
+
+# -- follow-ups part 2: the short slot cannot remove, prune or scale ------------
+
+P = ["-p", "vibe-devshort-x"]
+
+
+@pytest.mark.parametrize(
+    ("args", "named"),
+    [
+        (["rmi", "busybox"], "rmi"),
+        (["rmi", "-f", "vibe-devnet-tests:local"], "rmi"),
+        (["image", "rm", "vibe-devnet-tests:local"], "image rm"),
+        (["image", "remove", "vibe-devnet-tests:local"], "image remove"),
+        (["image", "prune", "-af"], "image prune"),
+        (["system", "prune", "-f"], "system prune"),
+        (["container", "prune", "-f"], "container prune"),
+        (["volume", "prune", "-f"], "volume prune"),
+        (["network", "prune", "-f"], "network prune"),
+        (["builder", "prune", "-af"], "builder prune"),
+        (["buildx", "prune", "-f"], "buildx prune"),
+        # docker's global options before the subcommand.
+        (["--context", "other", "rmi", "busybox"], "rmi"),
+        (["-H", "unix:///x.sock", "image", "prune"], "image prune"),
+        (["--log-level=debug", "system", "prune"], "system prune"),
+        (["-D", "--config", "/x", "volume", "prune"], "volume prune"),
+        # Compose scaling, and compose down's image removal.
+        (["compose", *P, "scale", "haskell-node-1=2"], "compose scale"),
+        (["compose", *P, "up", "-d", "--scale", "haskell-node-1=2"], "compose up --scale"),
+        (["compose", *P, "up", "--scale=haskell-node-1=2", "-d"], "compose up --scale"),
+        (["compose", *P, "create", "--scale", "haskell-node-1=2"], "compose create --scale"),
+        (
+            ["compose", "-f", "f.yml", "-p", "p", "up", "--scale", "x=2", "-d"],
+            "compose up --scale",
+        ),
+        (["compose", "--profile", "vibe", "up", "--scale", "x=2"], "compose up --scale"),
+        (["compose", *P, "down", "--rmi", "all"], "compose down --rmi"),
+        (["compose", "down", "-v", "--rmi=local"], "compose down --rmi"),
+        (["--context", "x", "compose", *P, "up", "--scale", "x=2"], "compose up --scale"),
+    ],
+)
+def test_short_slot_docker_refuses_removals_prunes_and_scaling(
+    host: Host, args: list[str], named: str
+):
+    r = shim(host, *args)
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert f"docker {named}:" in r.stderr, r.stderr
+    assert "the short slot cannot remove, prune or scale" in r.stderr, r.stderr
+    assert host.calls() == []
+
+
+def test_short_slot_docker_still_tears_down_and_reads(host: Host):
+    """What the wrapper still passes: compose up/down/ps/logs/exec of the
+    run's own project, container removal, image reads and a checked docker run.
+    """
+    ok = [
+        ["compose", *P, "up", "-d", "haskell-node-1"],
+        ["compose", *P, "ps"],
+        ["compose", *P, "logs", "--no-color"],
+        ["compose", *P, "exec", "-T", "haskell-node-1", "true"],
+        ["compose", *P, "rm", "-f"],
+        ["compose", *P, "down", "-v", "--remove-orphans"],
+        ["rm", "-f", "vibe-devshort-x-a"],
+        ["container", "rm", "vibe-devshort-x-a"],
+        ["image", "inspect", "vibe-devnet-init:11.2.4"],
+        ["image", "ls", "--format", "{{.Repository}}", "vibe-devnet-tests"],
+        ["volume", "ls"],
+        ["run", "--rm", "vibe-devnet-init:11.2.4", "true"],
+    ]
+    for args in ok:
+        r = shim(host, *args)
+        assert r.returncode == 0, (args, r.stderr)
+    calls = host.calls()
+    for args in (
+        ["compose", *P, "down", "-v", "--remove-orphans"],
+        ["rm", "-f", "vibe-devshort-x-a"],
+    ):
+        assert args in calls, calls
+    assert ["container", "rm", "vibe-devshort-x-a"] in calls
