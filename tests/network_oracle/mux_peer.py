@@ -182,14 +182,14 @@ class AdversarialPeer:
                 return Teardown(False, "open", time.monotonic() - start, received)
             except asyncio.IncompleteReadError:
                 return Teardown(True, "eof", time.monotonic() - start, received)
-            except ConnectionResetError, BrokenPipeError:
+            except (ConnectionResetError, BrokenPipeError):
                 return Teardown(True, "reset", time.monotonic() - start, received)
 
     async def close(self) -> None:
         self.writer.close()
         try:
             await self.writer.wait_closed()
-        except ConnectionError, OSError:
+        except (ConnectionError, OSError):
             pass
 
 
