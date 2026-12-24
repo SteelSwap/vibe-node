@@ -272,6 +272,44 @@ Other issues to verify and contribute back:
 | **Per-era base cost model TODO** | Medium | Code has a TODO about version-specific base models; audit impact |
 | **`ConsByteString` byte truncation** | Low | Verify values outside 0-255 truncate to low 8 bits (matching Haskell) |
 
+#### Plutus crypto bindings
+
+The signature-verification and BLS12-381 builtins are computed in C, as in
+Haskell, where plutus-core's `PlutusCore.Crypto.{Ed25519,Secp256k1,BLS12_381.*}`
+call cardano-crypto-class's FFI. The bindings are **dependencies of the uplc
+fork, not of vibe-node**: vibe-node gets them by depending on uplc, and none of
+them is a direct vibe-node dependency.
+
+| Binding | C library | cardano-node 11.2.4 links | Pin (decision B7) |
+|---|---|---|---|
+| python-secp256k1-cardano (`pysecp256k1`, ctypes) | system libsecp256k1 | libsecp256k1 0.3.2 (`acf5c55a`, iohk-nix) | fork master's `install_secp256k1.sh` builds 0.3.2 with the iohk-nix flags (theeldermillenial/uplc#14) |
+| pyblst | blst compiled into the wheel | blst 0.3.15 | open: the fork's lock has pyblst 0.3.14, which bundles blst 0.3.16 (approved follow-up on VNODE-467) |
+| PyNaCl | libsodium bundled in the wheel | IOG libsodium `dbb48cce` | open: decision B4 allows PyNaCl only if its verdicts match Haskell's (follow-up on VNODE-467) |
+
+- **Size checks before the C call.** The fork checks every argument size
+  before it calls the library, in Haskell's order and with Haskell's messages:
+  ECDSA keys of 33 bytes (a 65-byte uncompressed key is rejected), 64-byte
+  signatures and 32-byte messages (`PlutusCore/Crypto/Secp256k1.hs:44-106`,
+  sizes from cardano-crypto-class `SECP256K1/Constants.hsc`); Schnorr 32-byte
+  x-only keys and 64-byte signatures; Ed25519 32-byte keys and 64-byte
+  signatures (`PlutusCore/Crypto/Ed25519.hs`); BLS12-381 uncompress inputs of
+  exactly 48 or 96 bytes (`blsUncompress`, cardano-crypto-class
+  `BLS12_381/Internal.hs:949-963`) and a hash-to-group DST of at most 255
+  bytes (`PlutusCore/Crypto/BLS12_381/G1.hs:177-179` and its G2 twin). These checks are on fork master (#14); the secp256k1 and Ed25519
+  boundaries are checked against goldens from the Haskell plutus 1.71.0.0
+  `uplc` under semantics variants E and G, and the BLS12-381 ones by the
+  plutus-conformance corpus.
+- **Fail fast at import.** Haskell links these libraries, so a node never runs
+  without them. Fork master (#14) mirrors that: `import uplc` raises
+  `CryptoLibraryError` when libsecp256k1 or pyblst is missing or too old. The
+  uplc commit vibe-node pins predates #14 and still turns a missing library
+  into a script failure; the fix reaches vibe-node with the uplc pin bump
+  (module 5.10). Until then this is a recorded gap
+  ([plutus gaps](../specs/gaps/plutus.md#plutus-the-pinned-uplc-turns-a-missing-crypto-library-into-a-script-failure)).
+- **Locating libsecp256k1.** `PYSECP_SO`, or else the default loader search.
+  vibe-node's test setup no longer guesses install paths
+  ([testing guide](../reference/testing.md#crypto-libraries-for-the-plutus-builtins)).
+
 #### Performance Acceleration Plan
 
 Pure Python CEK machine will be **10-100x slower than Haskell** for compute-heavy scripts. For a syncing node processing thousands of scripts per block, this is a likely bottleneck. Our acceleration roadmap:
