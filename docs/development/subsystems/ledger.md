@@ -2379,9 +2379,10 @@ at any point (attach and detach included):
 A cancel abandoned after the grace still leaves all of that once it lands. Two limits
 apply. These guarantees rely on the registry throwing one `AsyncCancelled` per thread
 (`_OSThread.cancel_thread`). And CPython swallows an exception that lands inside a
-garbage-collector finaliser running on the thread ("Exception ignored in"); the loop then
-ends at `close`, and a scan lease finalised there may keep its connection leased past the
-close (follow-up 7, question 41, below).
+garbage-collector finaliser running on the thread ("Exception ignored in"); since m7.8.16b
+the registry throws it again after the finaliser, so the loop still ends cancelled, but a
+scan lease finalised there may keep its connection leased past the close (follow-up 7,
+question 41, below).
 
 **Question 36: the bound is a liveness test.** Past `MAINTENANCE_WAL_GROWTH`, a tip flush
 takes the backlog back only from a stale driver. A driver is stale when it passed no
@@ -2711,8 +2712,15 @@ holds the store lock the step needs to finish, while the flushes queued behind i
 
 *Question 41, the consequence exactly.* The cyclic garbage collector runs finalisers on
 whatever thread it collects on, the loop's included. CPython swallows an exception raised
-in one ("Exception ignored in", `sys.unraisablehook`), so a registry cancel that lands
-there is lost:
+in one ("Exception ignored in", `sys.unraisablehook`). Until m7.8.16b a registry cancel
+that landed there was lost, as Elder accepted on 2026-12-23. **Superseded (m7.8.16b,
+VNODE-641):** the registry now throws a swallowed throw to its target again, from a helper
+thread, after the callback, as GHC never loses a `throwTo`. The loop ends with
+`AsyncCancelled`: inside the grace before the registry would give up on it, or, if the
+finaliser is still in a C call when the grace runs out, after the registry has abandoned
+it and closed the store (the cancel arrived, so it is the thread's outcome even if the
+loop returns first). Nothing is reported as ignored. What follows is the record before
+m7.8.16b; the first two bullets no longer hold, the third does:
 
 * the registry abandons the loop after `THREAD_CANCEL_GRACE_S` (1 s) and then releases the
   store (`close`);
@@ -2794,7 +2802,8 @@ Tests (failing first, 09b51270; the change in 2e03ef3c):
   then `stop_maintenance()` is final, a later loop returns at once with or without a fresh
   event, and the tip path folds again.
 * `test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close` (question 41): the
-  consequence above, through the real registry.
+  consequence above, through the real registry; since m7.8.16b, with the finaliser inside
+  and past the grace, the loop ends cancelled and the WAL pin is unchanged.
 * The injection sweep's runaway budget went from 120 s to 600 s. In the first round of
   the three loaded runs (host load about 90) the re-arm sweep ran out of it at k = 248,
   past its last point, with every point's checks passed. Interleaved and run alone at

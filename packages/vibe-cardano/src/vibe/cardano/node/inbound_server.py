@@ -112,20 +112,29 @@ def setup_n2c_mux(bearer: Bearer) -> Multiplexer:
 
 
 async def _wait_mux_or_shutdown(
-    mux_task: asyncio.Task[None], shutdown_event: asyncio.Event
+    mux_task: asyncio.Task[None],
+    shutdown_event: asyncio.Event,
+    failed: asyncio.Event | None = None,
 ) -> None:
-    """Wait until the connection's mux ends or the node shuts down.
+    """Wait until the connection's mux ends, a mini-protocol fails, or the node shuts down.
 
-    The waiter on the node-long ``shutdown_event`` is cancelled on the way
-    out. Left pending, one waiter per connection piled up for the life of
-    the node: a relay that reconnected after every rejected intersection
-    leaked one task per retry (LIVE-6).
+    ``failed`` is set by ``run_miniprotocol`` when a mini-protocol of the
+    connection throws; Haskell's mux then stops and the connection closes
+    (network-mux ``Network/Mux.hs:614-621``).
+
+    The waiters on the node-long ``shutdown_event`` and on ``failed`` are
+    cancelled on the way out. Left pending, one waiter per connection piled
+    up for the life of the node: a relay that reconnected after every
+    rejected intersection leaked one task per retry (LIVE-6).
     """
-    shutdown_wait = asyncio.create_task(shutdown_event.wait(), name="conn-shutdown-wait")
+    waiters = [asyncio.create_task(shutdown_event.wait(), name="conn-shutdown-wait")]
+    if failed is not None:
+        waiters.append(asyncio.create_task(failed.wait(), name="conn-failed-wait"))
     try:
-        await asyncio.wait([mux_task, shutdown_wait], return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait([mux_task, *waiters], return_when=asyncio.FIRST_COMPLETED)
     finally:
-        shutdown_wait.cancel()
+        for w in waiters:
+            w.cancel()
 
 
 async def run_n2n_server(
@@ -220,6 +229,8 @@ async def run_n2n_server(
         # Start the mux in background.
         mux_task = asyncio.create_task(mux.run(), name=f"mux-inbound-{peer_info}")
         stop = asyncio.Event()
+        # Set when a mini-protocol fails; the connection is then torn down.
+        failed = asyncio.Event()
 
         try:
             # Run handshake responder on channel 0.
@@ -247,6 +258,7 @@ async def run_n2n_server(
                 stop,
                 peer_info=str(peer_info),
                 peer_sharing=peer_sharing_enabled(result.version_data),
+                failed=failed,
             )
 
             # Launch initiator bundle (keep-alive client, tx-submission client).
@@ -256,10 +268,13 @@ async def run_n2n_server(
             # InitiatorOnlyDiffusionMode connection we start no initiators
             # (Haskell: min diffusionMode, NodeToNode/Version.hs:136).
             if not result.version_data.initiator_only_diffusion_mode:
-                await launch_initiator_bundle(init_channels, stop, peer_info=str(peer_info))
+                await launch_initiator_bundle(
+                    init_channels, stop, peer_info=str(peer_info), failed=failed
+                )
 
-            # Wait for mux to end (peer disconnect) or shutdown.
-            await _wait_mux_or_shutdown(mux_task, shutdown_event)
+            # Wait for mux to end (peer disconnect), a mini-protocol to
+            # fail, or shutdown.
+            await _wait_mux_or_shutdown(mux_task, shutdown_event, failed)
 
         except (HandshakeError, ConnectionError, MuxClosedError) as exc:
             logger.info("N2N inbound %s: %s (%s)", peer_info, exc, type(exc).__name__)

@@ -634,20 +634,28 @@ def test_the_s6_recipe_shuts_down_cleanly(tmp_path: Path) -> None:
 # -- 7. a cancel that lands in a finaliser (question 41) ---------------------------------------
 
 
+@pytest.mark.parametrize("finaliser_s", [0.3, 1.5], ids=["inside-the-grace", "past-the-grace"])
 def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, finaliser_s: float
 ) -> None:
-    """Question 41 (Elder, 2026-12-23: accepted). The consequence, pinned exactly.
+    """Question 41, pinned exactly (superseded by m7.8.16b: the cancel is no longer lost).
 
     The cyclic garbage collector runs finalisers on whatever thread it collects on, the
     maintenance loop's included. CPython swallows an exception raised in a finaliser
-    ("Exception ignored in", ``sys.unraisablehook``), so a registry cancel that lands there
-    is lost: the registry abandons the loop after ``THREAD_CANCEL_GRACE_S`` and releases the
-    store, and the loop returns at its next check, which sees the store closed. The thread
-    ends normally (nothing for ``wait_thread`` to raise), holding no store lock, with no
-    driver left. Here the finaliser is a scan's ``ReaderLease`` (a scan never started, in a
-    reference cycle, collected on the loop thread), slowed so that the cancel lands inside
-    it before it releases the connection. That lease's connection is then never released:
+    ("Exception ignored in", ``sys.unraisablehook``). Elder accepted on 2026-12-23 that a
+    registry cancel landing there was lost. Since m7.8.16b the registry throws a swallowed
+    throw to its target again, after the finaliser, as GHC never loses a ``throwTo``: the
+    loop ends with ``AsyncCancelled`` inside ``THREAD_CANCEL_GRACE_S``, nothing is
+    reported as ignored, it holds no store lock and leaves no driver, and then the
+    registry releases the store. The finaliser itself is still cut off. Here it is a
+    scan's ``ReaderLease`` (a scan never started, in a reference cycle, collected on the
+    loop thread), slowed by a C call so that the cancel lands at its return, inside it,
+    before it releases the connection. Two lengths: inside the grace, the loop ends
+    before the registry would give up on it; past the grace (``past-the-grace``), the
+    registry abandons it first, as any thread blocked in C, and the cancel still
+    arrives: it is the thread's outcome even if the loop returns at its closed-store
+    check before it lands again (it did arrive; only CPython swallowed it). That
+    lease's connection is then never released:
     it stays leased, in its read transaction, and ``close`` (which closes only idle
     connections) leaves it so. It pins the WAL past ``close``: a ``TRUNCATE`` checkpoint by
     another connection is refused as busy, and a reopen of the file in the same process
@@ -675,7 +683,7 @@ def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
 
             def release_slowly(db: sqlite3.Connection) -> None:
                 entered.set()
-                time.sleep(1.5)  # a C call: the cancel lands at its return, in the finaliser
+                time.sleep(finaliser_s)  # a C call: the cancel lands at its return, in it
                 real_release(db)
 
             store._maintenance_runs = runs  # type: ignore[method-assign]
@@ -694,12 +702,19 @@ def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
             go.set()
             assert entered.wait(5), "the finaliser never ran on the loop thread"
             t0 = time.monotonic()
-        # leaving the registry: the cancel (lost in the finaliser), then ``store.close``
-        abandoned_after = time.monotonic() - t0
-        assert th._done.wait(5), "the loop did not end at close"  # type: ignore[attr-defined]
-        th.wait_thread()  # returned: the cancel was swallowed, not delivered
-        assert abandoned_after >= 0.9 * THREAD_CANCEL_GRACE_S  # the registry waited the grace
-        assert swallowed == [AsyncCancelled]
+        # leaving the registry: the cancel (swallowed in the finaliser, thrown again after
+        # it), then ``store.close``
+        ended_after = time.monotonic() - t0
+        assert th._done.wait(5), "the loop did not end"  # type: ignore[attr-defined]
+        with pytest.raises(AsyncCancelled):
+            th.wait_thread()  # the cancel was delivered after the finaliser
+        if finaliser_s < THREAD_CANCEL_GRACE_S:
+            # Delivered, not abandoned at >= 1.0 x grace; the slack over the 0.3 s C call
+            # keeps it from flaking on a loaded machine.
+            assert ended_after < 0.9 * THREAD_CANCEL_GRACE_S
+        else:
+            assert ended_after >= 0.9 * THREAD_CANCEL_GRACE_S  # abandoned after the grace
+        assert swallowed == []  # nothing reported as ignored
         assert store._closed and not store._maint_drivers and not store._maint_in_step
         for lk in (store._lock, store._maint_lock):
             assert lk.acquire(timeout=2), "a store lock was left held"

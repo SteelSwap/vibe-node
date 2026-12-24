@@ -205,12 +205,28 @@ def test_vibe_ext_ledger_state_validates(cddl: CddlOracle, path: Path) -> None:
     assert v.valid, v.message[:1500]
 
 
-def test_vibe_snapshot_state_file_validates(cddl: CddlOracle) -> None:
+def test_vibe_snapshot_state_file_validates(cddl: CddlOracle, tmp_path: Path) -> None:
     """A ledger snapshot ``state`` file vibe writes is a ``ledgerStateSnapshot``.
 
     Haskell writes ``[1, extLedgerState]``: ``writeExtLedgerState`` encodes
     with ``encodeL = encodeVersion snapshotEncodingVersion1 . encodeLedger``
     (ouroboros-consensus src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Snapshots.hs:401-414, 463-469).
-    vibe has no snapshot writer yet.
+    vibe's writer (``storage.ledger_db.snapshots.write_ext_ledger_state``, m7.6.4a)
+    writes each disk ``ExtLedgerState`` golden through the opaque codec (its
+    items as Haskell's bytes; the typed ``ExtLedgerState`` codec is m7.3.14's).
     """
-    raise NotImplementedError("vibe has no LedgerDB snapshot writer (m7.6.4, EVID-13)")
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.storage.fs.api import mk_fs_path
+    from vibe.cardano.storage.ledger_db import snapshots
+
+    fs = io_has_fs(MountPoint(str(tmp_path)))
+    codec = snapshots.opaque_codec(lambda _st: None)
+    for path in EXT_STATES:
+        golden = path.read_bytes()
+        st = codec.decode_ext_ledger_state(VersionedDecoder(golden, Version(2)))
+        snapshots.write_ext_ledger_state(fs, codec, mk_fs_path([path.name]), st)
+        data = (tmp_path / path.name).read_bytes()
+        assert data == b"\x82\x01" + golden
+        v = cddl.check("consensus/disk-state-file", data, "ledgerStateSnapshot")
+        assert v.valid, f"{path.name}: {v.message[:1500]}"

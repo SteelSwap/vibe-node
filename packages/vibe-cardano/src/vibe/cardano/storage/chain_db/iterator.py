@@ -11,7 +11,9 @@ Haskell type ``IteratorResult blk b`` is spelled
 ``IteratorResult`` is its middle constructor.
 
 Contract module: imports only the standard library and other contract modules.
-Implementation: plan module 6.5 (``Impl/Iterator.hs``).
+Implementation: :mod:`vibe.cardano.storage.chain_db.iterator_impl`
+(``Impl/Iterator.hs``, plan module 6.5); ``ChainDB.stream`` reaches it once
+plan module 6.7 opens the ChainDB.
 """
 
 from __future__ import annotations
@@ -21,11 +23,9 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.storage.immutable_db.api import StreamFrom
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.ChainDB.API"
-
-# --- Consumed contract types (see ledger_db/api.py for the convention) -------
-type StreamFrom = Any  # Ouroboros.Consensus.Storage.Common.StreamFrom (m7.2.0)
 
 __all__ = [
     "ForkTooOld",

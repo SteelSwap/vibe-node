@@ -13,9 +13,11 @@ Spec reference:
     Section 1.1 "Wire Format", Table 1.1 (segment header layout).
     Source: IntersectMBO/ouroboros-network, docs/network-spec/mux.tex
 
-Haskell reference:
-    Network.Mux.Codec.encodeSDU / decodeSDUHeader
-    InitiatorDir → M=0, ResponderDir → M=0x8000
+Haskell reference (ouroboros-network f4bf3dd0,
+vendor/ouroboros-network/network-mux/src/Network/Mux/Codec.hs):
+    encodeSDU (:39-53): InitiatorDir → M=0, ResponderDir → M=0x8000.
+    decodeSDUHeader (:70-99): fewer than 8 bytes is ``SDUDecodeError "not
+    enough bytes"``, a zero payload length is ``SDUDecodeError "short SDU"``.
 """
 
 from __future__ import annotations
@@ -23,15 +25,17 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
+from vibe.core.multiplexer.errors import SDUDecodeError
+
 # Header: 4 (timestamp) + 2 (mode|protocol_id) + 2 (payload length) = 8 bytes
 SEGMENT_HEADER_SIZE: int = 8
 
 # Maximum payload per the wire format (uint16 max).
 MAX_PAYLOAD_SIZE: int = 65535
 
-# Node-to-node SDU maximum size (12 KiB).
-# Haskell reference: Network.Mux.Types.sduSize = 12288
-# The Haskell mux splits any message larger than this into multiple segments.
+# The socket bearer's SDU size (``SDUSize 12_288``, Bearer.hs:79-87): the
+# egress splits every message at this size (Egress.hs:299-304). Also
+# :data:`vibe.core.multiplexer.egress.SDU_SIZE`.
 N2N_SDU_MAX_SIZE: int = 12288
 
 # Timeout constants for the multiplexer (seconds).
@@ -94,6 +98,26 @@ def encode_segment(segment: MuxSegment) -> bytes:
     return header + segment.payload
 
 
+def decode_sdu_header(header: bytes) -> tuple[int, int, bool, int]:
+    """Decode an 8-byte SDU header into (timestamp, protocol_id, is_initiator, length).
+
+    Haskell: ``decodeSDUHeader`` (Codec.hs:70-99); bytes after the first 8 are
+    ignored.
+
+    Raises:
+        SDUDecodeError: Fewer than 8 bytes ("not enough bytes"), or a zero
+            payload length ("short SDU").
+    """
+    if len(header) < SEGMENT_HEADER_SIZE:
+        raise SDUDecodeError(
+            f"not enough bytes: need {SEGMENT_HEADER_SIZE} for a header, got {len(header)}"
+        )
+    timestamp, proto_word, payload_len = _HEADER_STRUCT.unpack_from(header)
+    if payload_len == 0:
+        raise SDUDecodeError("short SDU")
+    return timestamp, proto_word & _PROTOCOL_MASK, (proto_word & _MODE_BIT) == 0, payload_len
+
+
 def decode_segment(data: bytes) -> tuple[MuxSegment, int]:
     """Decode a MuxSegment from a bytes buffer.
 
@@ -105,19 +129,15 @@ def decode_segment(data: bytes) -> tuple[MuxSegment, int]:
         A tuple of (decoded MuxSegment, total bytes consumed).
 
     Raises:
-        ValueError: If the buffer is too short for the header or payload.
+        SDUDecodeError: If the header does not decode (:func:`decode_sdu_header`).
+        ValueError: If the buffer is too short for the payload.
     """
-    if len(data) < SEGMENT_HEADER_SIZE:
-        raise ValueError(f"need at least {SEGMENT_HEADER_SIZE} bytes for header, got {len(data)}")
-
-    timestamp, proto_word, payload_len = _HEADER_STRUCT.unpack_from(data)
+    timestamp, protocol_id, is_initiator, payload_len = decode_sdu_header(data)
 
     total = SEGMENT_HEADER_SIZE + payload_len
     if len(data) < total:
         raise ValueError(f"need {total} bytes (header + payload), got {len(data)}")
 
-    is_initiator = (proto_word & _MODE_BIT) == 0
-    protocol_id = proto_word & _PROTOCOL_MASK
     payload = data[SEGMENT_HEADER_SIZE:total]
 
     segment = MuxSegment(

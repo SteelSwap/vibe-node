@@ -52,7 +52,7 @@ from vibe.cardano.network.handshake_protocol import (
     negotiate_version,
     run_handshake_client,
 )
-from vibe.core.protocols import Agency, Peer, PeerRole, ProtocolError
+from vibe.core.protocols import Agency, PeerRole, ProtocolError, ProtocolRunner
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -149,22 +149,68 @@ class TestHandshakeProtocol:
 
 
 # ---------------------------------------------------------------------------
-# State transition tests (via Peer)
+# State transition tests (via ProtocolRunner)
 # ---------------------------------------------------------------------------
+
+
+class _ByReference:
+    """Codec passing the typed message by reference (CBOR index into a list).
+
+    These tests check state transitions only; the wire format is tested below.
+    """
+
+    def __init__(self) -> None:
+        self._sent: list = []
+
+    def encode(self, message):
+        self._sent.append(message)
+        return cbor2.dumps(len(self._sent) - 1)
+
+    def decode(self, data: bytes):
+        return self._sent[cbor2.loads(data)]
+
+
+class _Pipe:
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue[bytes] = asyncio.Queue()
+
+
+class _End:
+    def __init__(self, out: _Pipe, inp: _Pipe) -> None:
+        self._out, self._inp = out, inp
+
+    async def send(self, data: bytes) -> None:
+        self._out.queue.put_nowait(data)
+
+    async def recv(self) -> bytes:
+        return await self._inp.queue.get()
+
+
+class _RunnerPeer:
+    """send/receive over a ProtocolRunner (the deleted vibe.core Peer's API)."""
+
+    def __init__(self, runner: ProtocolRunner) -> None:
+        self._runner = runner
+        self.send = runner.send_message
+        self.receive = runner.recv_message
+
+    @property
+    def state(self):
+        return self._runner.state
 
 
 def _make_peers():
     """Create connected Initiator/Responder peer pair for handshake."""
     proto = HandshakeProtocol()
-    q_c2s: asyncio.Queue = asyncio.Queue()
-    q_s2c: asyncio.Queue = asyncio.Queue()
-    client = Peer(PeerRole.Initiator, proto, send_queue=q_c2s, recv_queue=q_s2c)
-    server = Peer(PeerRole.Responder, proto, send_queue=q_s2c, recv_queue=q_c2s)
-    return client, server
+    codec = _ByReference()
+    c2s, s2c = _Pipe(), _Pipe()
+    client = ProtocolRunner(PeerRole.Initiator, proto, codec, _End(c2s, s2c))
+    server = ProtocolRunner(PeerRole.Responder, proto, codec, _End(s2c, c2s))
+    return _RunnerPeer(client), _RunnerPeer(server)
 
 
 class TestHandshakeTransitions:
-    """Test valid and invalid state transitions through the Peer."""
+    """Test valid and invalid state transitions through the ProtocolRunner."""
 
     @pytest.mark.asyncio
     async def test_propose_then_accept(self) -> None:

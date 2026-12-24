@@ -133,3 +133,101 @@ To remember which blocks have been successfully applied in the past, we store th
 [^3]: Unless the on-disk database has been tampered with, but this is not an attack we intend to protect against, as this would mean the machine has already been compromised.
 
 [^4]: In the past, we had similar modules for the `VolatileDB` and `ImmutableDB`, i.e., `VolDB` and `ImmDB`. The former were agnostic of the `blk` type and the latter instantiated the former with the `blk` type. However, in hindsight, unifying the two proved to be simpler and was thus done. The reason why a separate `LgrDB` still exists is mainly because it needs to wrap the pure `LedgerDB` in a `StrictTVar`.
+
+## vibe-node: the snapshot container (M7.6.4a)
+
+`vibe.cardano.storage.ledger_db.snapshots` ports the file side of
+`Ouroboros.Consensus.Storage.LedgerDB.Snapshots` and of the V2 in-memory backend
+(`LedgerDB.V2.InMemory`) at the 11.2.4 pins: everything that reads or writes a
+snapshot directory without looking inside the ledger state. The ledger state
+itself comes from a `SnapshotCodec` (Haskell's `CodecConfig` codecs); the opaque
+codec keeps the `ExtLedgerState` items and the UTxO entries as Haskell's bytes,
+and the typed codecs (M7.4.19's `snapshot_codec`, then M7.3.14) plug into the
+same seam. Part 2 (VNODE-535: `loadSnapshot`/`implTakeSnapshot` on a `StateRef`,
+`initialize`, replay) needs module 6.3.
+
+A snapshot directory, as cardano-node 11.2.4 writes it:
+
+| File | Contents | Haskell |
+|---|---|---|
+| `ledger/<slot>[_<suffix>]/` | the name; a suffix makes it permanent | `snapshotFromPath`, `snapshotToDirName` (Snapshots.hs:305-315, :438-444) |
+| `state` | `[1, [ledgerState, headerState, perasState]]` | `encodeL`, `writeExtLedgerState` (:400-414, :465-469) |
+| `tables` | `[{bytes(BigEndianTxIn) => bytes(MemPack TxOut)}]` | `valuesMKEncoder`, Cardano `encodeTablesWithHint` (Tables.hs:276-282, Cardano/Ledger.hs:191-211) |
+| `meta` | `{"backend":"utxohd-mem","checksum":C,"tablesCodecVersion":1}` | `ToJSON SnapshotMetadata` (:236-242) |
+
+`C` is `crcOfConcat (crc32 state) (crc32 tables)`: the CRC-32 of the *decimal
+text* of the two CRCs, not of the files' bytes (Util/CRC.hs:20-26). For the
+committed 1349 devnet snapshot that is 3018017333.
+
+```mermaid
+flowchart TD
+    A[ledger/name] -->|is a file| L[ReadSnapshotIsLegacy]
+    A -->|directory| M{meta}
+    M -->|no file| MF[ReadMetadataError path MetadataFileDoesNotExist]
+    M -->|bad JSON / key / version| MI[ReadMetadataError path MetadataInvalid]
+    M -->|backend is not utxohd-mem| MB[ReadMetadataError path MetadataBackendMismatch]
+    M -->|ok| S{state: readIncremental of decodeLBackwardsCompatible}
+    S -->|ReadFailed / TrailingBytes| SF[ReadSnapshotFailed]
+    S -->|tip is Origin| G[InitFailureGenesis]
+    S -->|ok| T{tables: readIncremental of valuesMKDecoder}
+    T -->|ReadFailed / TrailingBytes| SF
+    T -->|ok| C{crcOfConcat = meta checksum?}
+    C -->|no| DC[ReadSnapshotDataCorruption]
+    C -->|yes| OK[loaded: state, tables, tip]
+```
+
+Writes go the other way round: the directory, `state` (`MustBeNew`), `tables`
+(`MustBeNew`), and `meta` last (`MustBeNew`), between a `TookSnapshot`
+`RisingEdge` and `FallingEdgeWith` trace; a name that is already listed is
+skipped (V2/InMemory.hs:189-227). Nothing is fsynced, as in Haskell. A write cut
+short by a SIGKILL at any file operation leaves a snapshot that fails with
+`ReadMetadataError` until `meta` is complete
+(`packages/vibe-cardano/tests/storage/ledger_db_snapshots/test_snapshot_sigkill.py`).
+
+### What was measured against Haskell
+
+`tests/conformance/storage/test_ledger_snapshot_container.py` opens 72 snapshot
+directories with both the pinned ledger oracle (`openStateRefFromSnapshot`, the
+node's own `loadSnapshot`) and vibe, and requires the same outcome. Three
+behaviours are not visible in the consensus source and were found this way:
+
+- **Names are read with GHC's `Read Word64`.** `snapshotFromPath` uses
+  `readMaybe`, which allows surrounding spaces and parentheses, `0x`/`0o`
+  prefixes and a minus sign, and wraps modulo 2^64: `-1_x` is snapshot
+  18446744073709551615, `0x10_x` is snapshot 16, and because the path is rebuilt
+  with `show`, `0x10_x` is then looked up as `16_x/`.
+- **Aeson keeps the first of two equal keys in `meta`**, and reads numbers as
+  `Scientific`, so `"checksum":3018017333.0` and `3.018017333e9` are valid.
+- **`readIncremental` stops at the end of the chunk the decoder finished in.**
+  It reads 32752-byte chunks (`defaultChunkSize`); leftover bytes in the last
+  chunk are `TrailingBytes` (only that chunk's rest), but when the value ends
+  exactly at a chunk boundary the rest of the file is never read and its CRC
+  never computed. A `tables` file of exactly 32752 bytes followed by junk loads
+  if `meta`'s checksum covers only the first 32752 bytes.
+
+### Gaps
+
+#### Storage — LedgerDB snapshot container checks the container, not the ledger codecs
+
+**Spec reference:** none (the consensus report's "On-disk" section describes the
+V1 format); Haskell: Snapshots.hs, V2/InMemory.hs:154-275 at 88ae3dbc.
+**Era:** all (snapshot format of cardano-node 11.2.4).
+**Spec says:** —
+**Haskell does:** `loadSnapshot` decodes the `state` with
+`decodeDiskExtLedgerState` and the `tables` with the era's
+`decodeTablesWithHint` (MemPack `TxIn`/`TxOut`, duplicate keys refused from
+Conway).
+**Delta:** `storage.ledger_db.snapshots` takes those decoders from a
+`SnapshotCodec`. Its opaque codec checks only the shapes: a 2- or 3-item
+`ExtLedgerState` and a map of byte strings with no repeated key. With the opaque
+codec, a well-formed snapshot whose ledger fields or MemPack bytes Haskell
+rejects reads as a success (or as `ReadSnapshotDataCorruption` when the CRC is
+also wrong), where Haskell reports `ReadSnapshotFailed`. The texts inside
+`ReadSnapshotFailed` and `MetadataInvalid` are vibe's, not Haskell's `show`;
+the constructors are Haskell's.
+**Implications:** the opaque codec is for the container's own tests and for
+copying snapshots byte for byte; the node must load through the typed codecs
+(part 2 wires them). The oracle differential keeps every ledger field and MemPack
+value well-formed for that reason. `InitFailureGenesis` is not covered by the
+differential: no committed snapshot is at Origin.
+**Discovered during:** M7.6.4a (VNODE-651).
