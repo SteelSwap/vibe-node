@@ -1,0 +1,21 @@
+module = "m7.5.6"
+vnode = "VNODE-479"
+state = "merged"
+closes = ["PLU-14"]
+summary = "A strict plutus-conformance 1.71.0.0 runner replaces the lenient one: packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py runs the whole vendor/plutus corpus through the uplc fork's CEK machine at the vendor/uplc pin as plutus-conformance's haskell/Spec.hs runs Haskell's (mkCekEvaluator runCekNoEmit: counting mode, variant G, cost model E, defaultCaserBuiltinFor newestPV; PlutusConformance.Common's discovery, failure markers, alpha-equivalence and exact budget text), from both the .uplc and the .flat inputs, plus a flat re-encoding tier. Every case passes, with no skips and no divergence entries, as Spec.hs lists no failing tests; the old runner, its VIBE_NODE_ROOT lookup and its 399 strict-xfail entries are deleted (PLU-14). PLU-13 (typed evaluation errors, no blanket exception capture, deep terms) is fixed on fork master by theeldermillenial/uplc#16 and closes when 5.10 bumps the vendor/uplc pin. Still owed by the card: the random-term differential against the 1.71 sidecar under E and G, and the timing-gate measurement of the new machine on the devnet host (devnet verification pending). The fork carries that benchmark and its Haskell budgets (theeldermillenial/uplc#20, draft): at a whole transaction's budget, master's CEK matches the plutus 1.71.0.0 uplc's counting and restricting budgets on the four m7.5.0 workloads. On a development workstation the machine-bound loop takes 87 ms median and 198 ms max, against 840 ms on the old evaluator."
+
+[[evidence]]
+label = "strict plutus 1.71.0.0 conformance runner: textual and flat inputs, result and budget, at variant G with cost model E; no skips, no xfails"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py"
+
+[[evidence]]
+label = "fork master (uplc#16): typed evaluation errors, each corpus case's error class recorded from Haskell (PLU-13, arrives with 5.10)"
+url = "https://github.com/theeldermillenial/uplc/blob/cf918915c563a20e195c485d18e2378f3c5a5e76/tests/test_cek_errors.py"
+
+[[evidence]]
+label = "fork master (uplc#16): deep-term goldens recorded from plutus 1.71.0.0 uplc"
+url = "https://github.com/theeldermillenial/uplc/blob/cf918915c563a20e195c485d18e2378f3c5a5e76/tests/golden/deep_terms.golden.json"
+
+[[evidence]]
+label = "whole-transaction-budget goldens recorded from plutus 1.71.0.0 uplc (counting and restricting at n and n + 1), checked against master's CEK (uplc#20, draft)"
+url = "https://github.com/theeldermillenial/uplc/blob/94680bbd52a655c81a9dafe28e3bf8a4612742ca/tests/test_max_budget.py"

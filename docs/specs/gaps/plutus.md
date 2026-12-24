@@ -37,7 +37,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must ensure that encountering an (error) term in compute mode immediately produces the error state ◆, regardless of what is on the stack or in the environment. No further reduction steps should occur — the error must not be caught, wrapped, or deferred.
 
-**Our status:** TODO
+**Our status:** Haskell 1.71: `computeCek _ _ (Error _)` throws `OperationalError CekEvaluationFailure` (`UntypedPlutusCore/Evaluation/Machine/Cek/Internal.hs`:874-875). The uplc fork's CEK machine at the `vendor/uplc` pin passes the whole plutus 1.71.0.0 conformance corpus under vibe's strict runner (`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, m7.5.6: textual and flat, result and budget, variant G with cost model E, no skips and no expected failures). Fork master's iterative machine with typed evaluation errors (theeldermillenial/uplc#16) reaches vibe's pin with module 5.10.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -181,7 +181,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must decide whether to include a step/budget counter in the Compute state. If the goal is conformance testing against the spec, the counter is an implementation detail. However, for faithful reimplementation of the Haskell CEK machine (which enforces budget limits), this counter must be included. The counter affects only the Compute state, not Return/Halt/Error states.
 
-**Our status:** TODO
+**Our status:** Haskell 1.71's CEK has no counter in its states: it counts steps per `StepKind` in a mutable step counter and spends them every `?cekSlippage` steps (`stepAndMaybeSpend`, `UntypedPlutusCore/Evaluation/Machine/Cek/Internal.hs`:1029-1042; Note [Cost slippage], :350-420). The uplc fork's CEK machine at the `vendor/uplc` pin passes the whole plutus 1.71.0.0 conformance corpus under vibe's strict runner (`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, m7.5.6: textual and flat, result and budget, variant G with cost model E, no skips and no expected failures). Fork master's iterative machine with typed evaluation errors (theeldermillenial/uplc#16) reaches vibe's pin with module 5.10.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -451,7 +451,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must correctly handle this specific transition: when the last expected argument for a builtin is delivered via the return path, the builtin must be immediately evaluated with all accumulated arguments. The condition ι ∈ Uni# ∪ * distinguishes this final-argument rule from the non-final-argument accumulation rule. Getting this wrong could cause builtins to never execute or to execute with incomplete arguments.
 
-**Our status:** TODO
+**Our status:** Haskell 1.71: `returnCek (FrameAwaitArg fun ctx)` then `applyEvaluate` of a `VBuiltin` (`UntypedPlutusCore/Evaluation/Machine/Cek/Internal.hs`:903, :995). The uplc fork's CEK machine at the `vendor/uplc` pin passes the whole plutus 1.71.0.0 conformance corpus under vibe's strict runner (`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, m7.5.6: textual and flat, result and budget, variant G with cost model E, no skips and no expected failures). Fork master's iterative machine with typed evaluation errors (theeldermillenial/uplc#16) reaches vibe's pin with module 5.10.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -469,7 +469,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation should follow the spec, not this Haskell code. The Haskell code appears to be from an older or simplified CEK machine variant (possibly the untyped or typed lambda calculus subset without sums-of-products). For our Python implementation: (1) We must implement all 6 spec frame types including force, constr, and case. (2) We should NOT implement FrameTyInstArg, FrameUnwrap, or FrameWrap unless required by a different spec rule for the typed variant. (3) The distinction be
 
-**Our status:** TODO
+**Our status:** Haskell 1.71's untyped `Context` has the spec's frames: `FrameAwaitArg`, `FrameAwaitFunTerm`, `FrameAwaitFunConN`, `FrameAwaitFunValueN`, `FrameForce`, `FrameConstr`, `FrameCases` and `NoFrame` (`UntypedPlutusCore/Evaluation/Machine/Cek/Internal.hs`:724-745); the Haskell column above was read from the typed machine. The uplc fork's CEK machine at the `vendor/uplc` pin passes the whole plutus 1.71.0.0 conformance corpus under vibe's strict runner (`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, m7.5.6: textual and flat, result and budget, variant G with cost model E, no skips and no expected failures). Fork master's iterative machine with typed evaluation errors (theeldermillenial/uplc#16) reaches vibe's pin with module 5.10.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -505,7 +505,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must: (1) correctly invoke the builtin evaluator, (2) handle error results by transitioning to the CekError state, (3) on success with extra values, push AppLeftFrames in the correct order (V'_m on top down to V'_1), and (4) transition to the Return state with the primary value V'. The frame ordering is critical — V'_1 is applied first to V', then V'_2 to that result, etc.
 
-**Our status:** TODO
+**Our status:** Haskell 1.71: `evalBuiltinApp` (`UntypedPlutusCore/Evaluation/Machine/Cek/Internal.hs`:1052). The uplc fork's CEK machine at the `vendor/uplc` pin passes the whole plutus 1.71.0.0 conformance corpus under vibe's strict runner (`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, m7.5.6: textual and flat, result and budget, variant G with cost model E, no skips and no expected failures). Fork master's iterative machine with typed evaluation errors (theeldermillenial/uplc#16) reaches vibe's pin with module 5.10.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -595,7 +595,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must: (1) implement Unload as iterated substitution over all environment bindings, (2) ensure rightmost-first substitution order (which matters if the environment has shadowed bindings or if substitution order affects capture-avoidance), (3) recursively call unload on each CEK value before substituting, (4) use proper capture-avoiding substitution (alpha-renaming bound variables as needed to avoid capture).
 
-**Our status:** TODO
+**Our status:** Haskell 1.71: `dischargeCekValue` (`UntypedPlutusCore/Evaluation/Machine/Cek/Internal.hs`:657). The uplc fork's CEK machine at the `vendor/uplc` pin passes the whole plutus 1.71.0.0 conformance corpus under vibe's strict runner (`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, m7.5.6: textual and flat, result and budget, variant G with cost model E, no skips and no expected failures). Fork master's iterative machine with typed evaluation errors (theeldermillenial/uplc#16) reaches vibe's pin with module 5.10.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -613,7 +613,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must: (1) correctly distinguish QVar (type/polymorphic) arguments from term arguments in the expected args list of VBuiltin, (2) only drop the head of expected args without modifying accumulated values V̄, (3) transition to return state (not compute) after consuming the type arg, (4) handle the case where force is applied to a non-QVar head as an error rather than silently consuming it.
 
-**Our status:** TODO
+**Our status:** Haskell 1.71: `forceEvaluate` of a `VBuiltin` (`UntypedPlutusCore/Evaluation/Machine/Cek/Internal.hs`:963). The uplc fork's CEK machine at the `vendor/uplc` pin passes the whole plutus 1.71.0.0 conformance corpus under vibe's strict runner (`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, m7.5.6: textual and flat, result and budget, variant G with cost model E, no skips and no expected failures). Fork master's iterative machine with typed evaluation errors (theeldermillenial/uplc#16) reaches vibe's pin with module 5.10.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
