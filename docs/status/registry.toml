@@ -71,6 +71,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.10c"
+slug = "oracle-gen-header"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.9"
 slug = "tx-differential"
 session = "S0a"

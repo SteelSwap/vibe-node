@@ -522,7 +522,7 @@ unsupported protocol version) raises `LedgerOracleError`, so a differential
 test never counts it as agreement. The oracle's own verification (it decodes
 every consensus and ledger golden, its GenTxId hashes equal the goldens, its
 `--version` matches the 11.2.4 release notes, and its verdicts on 17
-short-signature and 1,000 seeded byte mutations of the Conway golden transaction
+short-signature-class and 1,000 seeded byte mutations of the Conway golden transaction
 equal `cardano-cli 11.2.4`) is
 `tests/conformance/test_ledger_oracle_decode.py`. Since m7.0.10 the oracle
 also loads real ledger snapshots and applies transactions on the mempool's
@@ -548,6 +548,7 @@ repository as `golden` vectors, each with the command that regenerates it:
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
 | `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the short-signature case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
 | `packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl` + meta: 86 Haskell encodings around the 23-entry threshold (`BlocksMade` at versions 1/2/9/10, `PParams`, `PParamsUpdate`, committee and DRep vote maps, `VotingProcedures`, `CostModels`, `updateCostModels` cases) | `encode`, `update_cost_models` | `packages/vibe-cardano/tests/ledger/core/test_encode_oracle.py` (`BlocksMade`; the rest wait for m7.4.2 and m7.4.3) | `python -m vibe.tools.oracle.encode_vectors` (`--check` to compare) |
+| `tests/conformance/vectors/consensus/gen-header/` (`contexts.jsonl`, `samples.jsonl.gz`, `invalid.jsonl`, each with a meta): 7,000 Praos headers, 1,000 per `Mutation`, drawn by Haskell's `genSample` from seeds 0 to 103 (104 batches of 100), with the context each was made in and Haskell's verdict: every `NoMutation` header accepted, every mutated one rejected with `expectedError`'s `PraosValidationErr` constructor, none `Invalid` | the pinned oracle image `11.2.4-m7010c` (`sha256:df7a7c36…`): `gen-header-seeded`, then Haskell's `gen-header validate` | `tests/conformance/consensus/test_genheader_vectors.py` (files, metas, pin, seeds and verdicts; vibe's header decode of all 7,000 passes; vibe's header checks: strict xfail, CPH-1, m7.3.9) | `python -m vibe.tools.oracle.genheader_vectors --run` (`--check` regenerates from the seeds and re-validates) |
 
 The ledger-rule vectors follow the formal spec's shape: environment (the
 snapshot, the slot), state (the ticked `NewEpochState` in
@@ -557,7 +558,7 @@ valid spends, chained spends of mempool-only outputs, and rejections for a
 low fee, unbalanced value, flipped, missing and wrong-key signatures,
 validity intervals, unknown and double-spent inputs, outputs below the
 minimum, the wrong network, oversized transactions, resubmissions, and
-63-byte signatures (the first evaluated entry's failure: Haskell fails the decode). vibe's
+63-byte signatures (the short-signature case: Haskell fails the decode). vibe's
 side of these checks is registered as strict-xfail entries in
 `tests/conformance/divergences/ledger-tx.toml`, owned by the modules that
 implement the Conway transaction decoder and the mempool rule.
@@ -662,6 +663,95 @@ The trace form extends the one the #209 replayer reads: it only adds fields.
 `infra/ledger-oracle/README.md` ("Pass 2") documents the form, the batches
 and the coverage. The offline loader test is
 `tests/conformance/storage/test_ledger_db_v2_vectors.py`.
+
+### Praos header generator: gen-header (m7.0.10c)
+
+Praos header validation (module 3.9) is checked against headers that
+**Haskell's own generator** made and **Haskell's own validator** judged.
+The ledger-oracle image carries ouroboros-consensus 5.5.0.0's
+`executable gen-header` (`ouroboros-consensus.cabal:2216`), compiled
+unchanged against the oracle's frozen 11.2.4 build plan. It is run with
+`--entrypoint gen-header`, and it has two commands:
+
+| Command | Haskell code | Output |
+|---|---|---|
+| `generate --count N` | `generateSamples` (`Test/Ouroboros/Consensus/Protocol/Praos/Header.hs:127`): one `genContext`, `N` headers, each with a `Mutation` drawn by `genMutation` (weights 4 for `NoMutation`, 1 for each of the six mutations) | a JSON array of `[GeneratorContext, {header, mutation}]` |
+| `validate` | `Cardano.Tools.Headers.validate` (`Headers.hs:80-112`): `doValidateKESSignature` then `doValidateVRFSignature` (`Praos.hs:576-668`) | one line per sample: `Valid m`, or `Invalid m "message"` |
+
+`Valid m` means the header was accepted (`NoMutation`) or rejected with the
+`PraosValidationErr` constructor that `expectedError m` (`Header.hs:240-260`)
+requires:
+
+| Mutation | Expected `PraosValidationErr` |
+|---|---|
+| `NoMutation` | none: accepted |
+| `MutateKESKey` | `InvalidKesSignatureOCERT` |
+| `MutateColdKey` | `InvalidSignatureOCERT` |
+| `MutateKESPeriod` | `KESBeforeStartOCERT` |
+| `MutateKESPeriodBefore` | `KESAfterEndOCERT` |
+| `MutateCounterOver1` | `CounterOverIncrementedOCERT` |
+| `MutateCounterUnder` | `CounterTooSmallOCERT` |
+
+Haskell's names cross over here: `MutateKESPeriod` moves the certificate's
+start period past the current one, and `MutateKESPeriodBefore` moves the slot
+past the key's last period. gen-header has **no seed option and no mutation
+option**. QuickCheck's `generate` draws a fresh seed on every call, and
+`genMutation` picks the mutations. `Valid m` proves the constructor only: the
+error's fields are not compared (a recorded gap, "Conformance — the gen-header
+vectors compare the PraosValidationErr constructor, not its fields" in
+`docs/specs/gap-analysis.md`).
+
+So that vectors can be regenerated, the image also carries
+`gen-header-seeded`, **ours** (`infra/ledger-oracle/gen-header/seeded/Main.hs`).
+`--seed S --count N` evaluates Haskell's own generator as
+`unGen (resize N genSample) (mkQCGen S) 30`: QuickCheck 2.18.0.0's `generate`
+with its fresh seed replaced by `mkQCGen S` (`Test/QuickCheck/Gen.hs:233-239`,
+`Test/QuickCheck/Random.hs:86-91`). It prints the result exactly as
+`generate` does, and Haskell's unchanged `validate` judges it. The same seed
+and count give the same bytes.
+
+From Python, `vibe.tools.oracle.genheader.GenHeader` runs the pinned image by
+its checked ID (`generate`, `generate_seeded`, `validate`, `version`). It
+parses the JSON and `show` output strictly: an unknown field or constructor,
+a wrong key size, a verdict for another mutation or a seed outside 0 to
+2^63 - 1 raises `GenHeaderError`. `vibe.tools.oracle.genheader_vectors`
+builds module 3.9's vectors. Batch `b` is `gen-header-seeded --seed b --count
+100`, judged by `validate`; batches run until every mutation has 1,000
+samples that `validate` calls `Valid`, and those are kept with their context
+and expected error. The samples are written as `samples.jsonl.gz`, gzipped
+reproducibly (level 9, mtime 0, no file name). Every meta records each
+batch's seed, and the SHA-256 of the content (and, for the samples, of the
+`.gz` too).
+
+- `--run` writes `tests/conformance/vectors/consensus/gen-header/`. It works
+  only with a pinned image.
+- `--check` regenerates every batch from its recorded seed and re-runs
+  `validate`. The files, the `.gz` included, must come out byte for byte. It
+  then re-validates the frozen samples as read back, and holds every row to
+  what `--run` writes, `expected_error` included.
+- `--preview DIR` is for a dev build: it writes to a scratch directory
+  outside `tests/`.
+
+The Docker-free tests are `tests/conformance/consensus/test_genheader_client.py`.
+They cover the parsers on recorded dev-build output (Haskell's `generate` and
+the seeded exporter's), the fail-closed paths, the seed and meta handling,
+the gzip determinism, `--check`'s regeneration, and the refusal to write with
+an unpinned image. The Docker test is `test_genheader_oracle.py` (marked
+`oracle`).
+
+The vectors are frozen from the pinned image `11.2.4-m7010c`
+(`sha256:df7a7c36…`; "Frozen oracle output" above).
+`tests/conformance/consensus/test_genheader_vectors.py` reads them without
+Docker or Haskell. It checks every file against its meta (content and `.gz`
+SHA-256 and size, and the `.gz` equal to `gzip_bytes` of the content), the
+pin, the seeds and counts, a strict parse of every row, and Haskell's
+verdict on every row. A single flipped byte in the `.gz`, in its header, in
+the uncompressed text (re-gzipped) or in `contexts.jsonl` fails it. vibe's
+side runs `Headers.hs`'s `validate` with vibe's functions and requires
+Haskell's verdict on all 7,000 headers. vibe's header decoder (m7.1.5)
+already reads all of them; the envelope, view and checks are still stubs, so
+that test is a strict xfail (CPH-1, owner `m7.3.9-praos-header-checks`). It
+calls the checks directly and changes nothing on the live path.
 
 ## Running Subsets
 

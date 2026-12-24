@@ -320,6 +320,16 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Implications:** none today: the three cases are strict xfails (`MissingCodecError`; owners `m7.5.11-txinfo-alonzo-babbage-eras` and `m7.5.9b-txinfo-conway-v3`). Deepen later, as the decode-only gaps: once vibe can decode the instances, compute each TxInfo with vibe's translation and compare it with the stored result. The Dijkstra `translations.cbor` is read by no Haskell test at the pin, so it is skipped (`UNREAD`), not divergent.
 **Discovered during:** M7.0.4b adversarial review, comparing each kind's check with the Haskell test that reads its files.
 
+### Conformance — the gen-header vectors compare the PraosValidationErr constructor, not its fields
+
+**Spec reference:** none (a test tool). Haskell: ouroboros-consensus 5.5.0.0 `ouroboros-consensus-cardano/src/unstable-cardano-tools/Cardano/Tools/Headers.hs:80-86` (`validate`), `ouroboros-consensus-protocol/src/unstable-protocol-testlib/Test/Ouroboros/Consensus/Protocol/Praos/Header.hs:240-260` (`expectedError`), `ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:345-383` (`PraosValidationErr`), all under `vendor/ouroboros-consensus` at 88ae3dbc.
+**Era:** Babbage, Conway (Praos headers)
+**Spec says:** nothing about these vectors.
+**Haskell does:** each `PraosValidationErr` constructor carries the values that failed (`KESBeforeStartOCERT` the certificate's start period and the current one, `CounterTooSmallOCERT` the last and current counters, `InvalidKesSignatureOCERT` the periods, evolutions and the KES error text, ...). gen-header's `validate` runs `doValidateKESSignature` then `doValidateVRFSignature` and answers `Valid m` when the error matches `expectedError m`. Each case of `expectedError` is a record wildcard on one constructor (`KESBeforeStartOCERT{} -> True`), so any field values pass. Only an unexpected error prints its fields (`Invalid m (show err)`).
+**Delta:** the m7.0.10c vectors record, per mutated header, the constructor Haskell rejected it with, never the error's fields. A vibe-node error with the right constructor but a wrong period, counter or message would match them.
+**Implications:** module 3.9 (M7.3.9, Praos header validation) compares constructors only from these vectors; checking the fields would need other evidence. Elder accepted this on 2026-12-23 and asked for no field exporter.
+**Discovered during:** M7.0.10c (Haskell's gen-header in the ledger oracle), the review of what `validate`'s `Valid` verdict proves.
+
 ### Conformance — round-trip goldens are re-encoded but the decoded value is not compared with the Haskell example
 
 **Spec reference:** none (test methodology). Haskell, at the 11.2.4 pins: cardano-ledger (8af7a3a9) `libs/cardano-ledger-binary/testlib/Test/Cardano/Ledger/Binary/Golden.hs:179-200` (`cborGoldenSpec`) and `:204-225` (`cborAnnGoldenSpec`), `RoundTrip.hs:214-228` and `:254-264`; `libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Common.hs:224-257` (`aesonGoldenSpec`, `roundTripAesonProperty`); `libs/cardano-ledger-binary/testlib/Test/Cardano/Ledger/Binary/Vintage/Helpers/GoldenRoundTrip.hs:141-155` and cardano-base (c42ce806) `cardano-binary/testlib/Test/Cardano/Binary/Helpers/GoldenRoundTrip.hs:139-153` (`goldenTestExplicit`, behind the Byron `goldenTestCBOR`).
