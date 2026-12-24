@@ -1642,7 +1642,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 ---
 
-## Consensus — the cross-era forecasts wait for the ledger-view forecast of m7.3.11 and m7.4.24
+## Consensus — the cross-era forecasts wait for the TPraos forecast, the later-slot forecast and the Babbage gov state
 
 **Spec reference:** none (consensus). Haskell: `crossEraForecastByronToShelleyWrapper` (`Cardano/CanHardFork.hs:419-475`), `forecastAcrossShelley` (`Shelley/ShelleyHFC.hs:300-345`), `crossEraForecastBound` (`HardFork/Combinator/Forecast.hs`).
 
@@ -1652,10 +1652,10 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Haskell does:** forecasts a ledger view across a boundary. Inside the bound (`boundSlot + stabilityWindow` from Byron, `crossEraForecastBound` otherwise) it takes the source era's forecast, translated (TPraos → Praos at Alonzo → Babbage). At or past the bound it returns `OutsideForecastRange`.
 
-**Delta:** `consensus.hardfork.cardano.can_hard_fork.forecast_byron_to_shelley` and `forecast_across_shelley` port the bounds, the error and the translation. The forecast itself is `ledgerViewForecastAt` and `crossEraForecastBound` (stubs of m7.3.11 in `consensus.forecast`) and, from Byron, `mkInitialShelleyForecast` (m7.4.24), so inside the bound they raise `NotImplementedError`. Only the `OutsideForecastRange` path is tested.
+**Delta:** `consensus.hardfork.cardano.can_hard_fork.forecast_byron_to_shelley` and `forecast_across_shelley` port the bounds, the error and the translation. `crossEraForecastBound` and the Praos `ledgerViewForecastAt` are ported (m7.3.11a, `consensus.forecast`), so `forecast_across_shelley` now runs the source era's forecast inside the bound, with three limits: (1) out of Shelley … Alonzo `ledgerViewForecastAt` is the TPraos instance (`forecastToTPraosLedgerView`, plan module 3.18), so those eras raise `NotImplementedError` naming m7.3.18 rather than answer with a Praos-shaped view; (2) a slot after the tip takes the ledger's `futureForecast` (TICKF), m7.4.24's stub (plan module 3.11b); (3) out of Babbage the forecast reads the gov state through the Conway record layout (the 3.11a entry above), so the Babbage golden ledger state fails to decode. From Byron the forecast is `mkInitialShelleyForecast` (m7.4.24), so inside the bound it raises `NotImplementedError`. Haskell turns a failure of the inner forecast into `error`; vibe lets the inner `OutsideForecastRange` through, which Haskell says cannot happen (`futureLedgerView`'s bounds are never below `maxFor`). Tested: `OutsideForecastRange` from Byron and across Shelley-based eras, and the 3.18 refusal out of the Shelley, Mary and Alonzo golden ledger states.
 
 **Implications:** header validation across an era boundary from a node in the earlier era cannot use a forecast yet. A Conway node has no later era to forecast into.
 
-**Status:** open; closes with m7.3.11 and m7.4.24.
+**Status:** open; closes with m7.3.18 (TPraos forecast), m7.3.11b and m7.4.24 (TICKF), and the typed pre-Conway gov state in the ledger view.
 
 **Discovered during:** M7.3.15 (VNODE-530)

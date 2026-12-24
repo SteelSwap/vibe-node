@@ -345,8 +345,10 @@ in `hardfork.cardano.node` builds the eight-era `HardForkLedgerConfig` as
   within TPraos and within Praos, and `TranslateProto TPraos Praos` at
   Alonzo → Babbage (`consensus.protocol.praos`).
 - `forecast_byron_to_shelley`, `forecast_across_shelley`: the cross-era
-  forecast bounds and `OutsideForecastRange`. The forecast inside the bound
-  waits for m7.3.11 and m7.4.24 (docs/specs/gaps/consensus.md).
+  forecast bounds and `OutsideForecastRange`. Inside the bound
+  `forecast_across_shelley` runs the Praos `ledgerViewForecastAt` (m7.3.11a);
+  out of a TPraos era it waits for m7.3.18, a later slot for m7.4.24's TICKF,
+  and the Byron forecast for m7.4.24 (docs/specs/gaps/consensus.md).
 
 The pre-Conway parameter records (`ShelleyPParams`, `AlonzoPParams`,
 `BabbagePParams`) and `ShelleyGovState` live in the ledger

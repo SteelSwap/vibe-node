@@ -1,4 +1,4 @@
-"""The TPraos protocol state and ledger view: types and CBOR only (no TPraos validation).
+"""The TPraos protocol state: types and CBOR only (no TPraos validation).
 
 Shelley, Allegra, Mary and Alonzo run the transitional Praos protocol
 (``TPraos``). vibe does not validate TPraos headers (plan module 3.18,
@@ -19,8 +19,9 @@ Haskell:
   ``PrtclState`` = ``[opcert counters, evolving nonce, candidate nonce]``
   (.../TPraos/Rules/Prtcl.hs, ``data PrtclState`` and its ``EncCBOR``/``DecCBOR``);
   ``TicknState`` = ``[epoch nonce, previous hash nonce]`` (.../TPraos/Rules/Tickn.hs:31-51);
-* ``TPraosLedgerView`` (API.hs:277-285), consumed by the translation of the
-  ledger view across the Alonzo/Babbage boundary.
+
+The TPraos ledger view (``TPraosLedgerView``) is
+:mod:`vibe.cardano.protocol.tpraos.api`'s, the module of its Haskell home.
 
 The inner records are cardano-ledger codecs read at the Shelley protocol
 version (``fromEraCBOR @ShelleyEra``; ``toPlainEncoding shelleyProtVer``).
@@ -48,17 +49,12 @@ from vibe.cardano.network.block import ORIGIN, Origin, WithOrigin
 
 if TYPE_CHECKING:
     from vibe.cardano.binary.encoder import Encoder
-    from vibe.cardano.ledger.core.base_types import UnitInterval
-    from vibe.cardano.ledger.core.keys import GenDelegs
-    from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
-    from vibe.cardano.ledger.eras.shelley.api.validation import ChainChecksPParams
 
 
 __all__ = [
     "ChainDepState",
     "PrtclState",
     "SERIALISATION_FORMAT_VERSION1",
-    "TPraosLedgerView",
     "TPraosState",
     "TicknState",
     "decode_tpraos_state",
@@ -123,21 +119,6 @@ class TPraosState:
 
     tpraos_state_last_slot: WithOrigin[int]
     tpraos_state_chain_dep_state: ChainDepState
-
-
-@dataclass(frozen=True, slots=True)
-class TPraosLedgerView:
-    """``LedgerView (TPraos c)``: what TPraos reads from the ledger.
-
-    Haskell: ``TPraosLedgerView { tplvD, tplvExtraEntropy, tplvPoolDistr,
-    tplvGenDelegs, tplvChainChecks }`` (API.hs:277-285).
-    """
-
-    tplv_d: UnitInterval
-    tplv_extra_entropy: Nonce
-    tplv_pool_distr: PoolDistr
-    tplv_gen_delegs: GenDelegs
-    tplv_chain_checks: ChainChecksPParams
 
 
 # ---------------------------------------------------------------------------

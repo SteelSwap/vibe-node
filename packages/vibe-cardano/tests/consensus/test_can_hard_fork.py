@@ -246,6 +246,43 @@ def test_forecast_byron_to_shelley_refuses_an_undecoded_byron_tip() -> None:
         chf.forecast_byron_to_shelley(shelley, 100, 100 + window, undecoded)
 
 
+@pytest.mark.parametrize(
+    ("era", "index"),
+    [("Shelley", CardanoEra.SHELLEY), ("Mary", CardanoEra.MARY), ("Alonzo", CardanoEra.ALONZO)],
+)
+def test_forecast_across_shelley_out_of_a_tpraos_era_waits_for_3_18(
+    era: str, index: CardanoEra
+) -> None:
+    """Inside the bound, ``ledgerViewForecastAt`` is the TPraos instance (ShelleyHFC.hs:315-336).
+
+    Only the Praos instance is ported (3.11a). Out of a TPraos era the forecast
+    names its owner rather than answer with a Praos-shaped view.
+    """
+    cfg = _cfg()
+    st = _ledger(era)
+    tip = st.ledger_tip_slot()
+    assert tip is not None
+    with pytest.raises(NotImplementedError, match="m7.3.18-tpraos-validation"):
+        chf.forecast_across_shelley(
+            cfg.per_era[index], cfg.per_era[index + 1], index, tip + 1, tip, st
+        )
+
+
+def test_forecast_across_shelley_outside_the_range() -> None:
+    """At or past ``crossEraForecastBound`` the answer is ``OutsideForecastRange`` (ShelleyHFC.hs:317-324)."""
+    cfg = _cfg()
+    st = _ledger("Alonzo")
+    tip = st.ledger_tip_slot()
+    assert tip is not None
+    frm, to = cfg.per_era[CardanoEra.ALONZO], cfg.per_era[CardanoEra.BABBAGE]
+    window_to = to.shelley_ledger_config.shelley_ledger_globals.stability_window
+    transition = tip + 1
+    max_for = transition + window_to  # succ(tip) is not before the transition
+    with pytest.raises(OutsideForecastRange) as info:
+        chf.forecast_across_shelley(frm, to, CardanoEra.ALONZO, transition, max_for, st)
+    assert info.value == OutsideForecastRange(tip, max_for, max_for)
+
+
 @pytest.mark.xfail(
     raises=NotImplementedError,
     strict=True,

@@ -364,6 +364,12 @@ def forecast_across_shelley(
     (``translateLedgerView``: TPraos to Praos from Alonzo); at or above it
     ``OutsideForecastRange``. The bound and the forecast are plan module
     3.11's (``consensus.forecast``).
+
+    ``ledgerViewForecastAt`` is the source era's protocol's instance. Only
+    the Praos one is ported (3.11a): out of Shelley … Alonzo it is TPraos's
+    (``forecastToTPraosLedgerView``, plan module 3.18), so inside the bound
+    those eras raise ``NotImplementedError`` naming it rather than return a
+    Praos view.
     """
     from vibe.cardano.consensus.forecast import cross_era_forecast_bound, ledger_view_forecast_at
     from vibe.cardano.network.block import ORIGIN
@@ -378,6 +384,10 @@ def forecast_across_shelley(
     )
     if not forecast_for < max_for:
         raise OutsideForecastRange(at, max_for, forecast_for)
+    if from_era <= CardanoEra.ALONZO:
+        raise NotImplementedError(
+            "m7.3.18-tpraos-validation: ledgerViewForecastAt (TPraos) / forecastToTPraosLedgerView"
+        )
     view = ledger_view_forecast_at(cfg_from.shelley_ledger_config, ledger_state_from).forecast_for(
         forecast_for
     )
