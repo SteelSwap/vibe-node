@@ -14,9 +14,15 @@ from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 
 from vibe.cardano.ledger.core import _aeson as a
+from vibe.cardano.ledger.core._ledger_json import (
+    parse_key_hash,
+    parse_key_hash_key,
+    parse_network,
+    parse_stake_pool_params,
+    parse_vrf_key_hash,
+)
 from vibe.cardano.ledger.core.base_types import (
     EpochInterval,
-    Network,
     Nonce,
     NonNegativeInterval,
     NonZero,
@@ -27,14 +33,13 @@ from vibe.cardano.ledger.core.base_types import (
 from vibe.cardano.ledger.core.coin import Coin, CoinPerByte, CompactCoin
 from vibe.cardano.ledger.core.genesis_json import (
     parse_hash,
-    parse_hash_key,
     parse_injection_data,
     parse_list_map,
     parse_map,
     parse_word,
 )
+from vibe.cardano.ledger.core.keys import GenDelegPair
 from vibe.cardano.ledger.eras.shelley.genesis import (
-    GenDelegPair,
     NoInjection,
     NominalDiffTimeMicro,
     ShelleyExtraConfig,
@@ -42,12 +47,6 @@ from vibe.cardano.ledger.eras.shelley.genesis import (
     ShelleyGenesisPParams,
     ShelleyGenesisStaking,
 )
-
-_KEY_HASH = 28
-
-
-_VRF_KEY_HASH = 32
-
 
 _WORD64 = parse_word(64)
 
@@ -216,26 +215,6 @@ def parse_utc_time(v: object) -> datetime:
         raise a.JsonParseError(f"could not parse date: {exc}") from None
 
 
-def _network(v: object) -> Network:
-    """``parseJSON :: Network``: the generic instance over ``Testnet | Mainnet``.
-
-    All-nullary constructors are string tags (aeson ``allNullaryToStringTag``).
-    """
-    name = "Cardano.Ledger.BaseTypes.Network"
-    if not isinstance(v, str):
-        raise a.JsonParseError(
-            f"parsing {name} failed, expected String, but encountered {a._kind(v)}"
-        )
-    if v == "Testnet":
-        return Network.TESTNET
-    if v == "Mainnet":
-        return Network.MAINNET
-    raise a.JsonParseError(
-        f'parsing {name} failed, expected one of the tags ["Testnet","Mainnet"], but found tag '
-        f"{a.show_text(v)}"
-    )
-
-
 def _non_zero_word64(v: object) -> int:
     """``parseJSON :: NonZero Word64`` (NonZero.hs:108-109): zero is refused."""
     return NonZero.from_json(v, _WORD64).un_non_zero
@@ -303,14 +282,15 @@ def _or[T](x: T | None, default: T) -> T:
 
 
 def gen_deleg_pair_from_json(v: object) -> GenDelegPair:
+    """``parseJSON :: GenDelegPair``: ``delegate``, then ``vrf`` (Hashes.hs:267-272)."""
     o = a.with_object("GenDelegPair", v)
     return GenDelegPair(
-        delegate=a.field(o, "delegate", parse_hash(_KEY_HASH)),
-        vrf=a.field(o, "vrf", parse_hash(_VRF_KEY_HASH)),
+        key_hash=a.field(o, "delegate", parse_key_hash),
+        vrf_hash=a.field(o, "vrf", parse_vrf_key_hash),
     )
 
 
-def _addr_key(text: str) -> bytes:
+def parse_addr_key(text: str) -> bytes:
     """``FromJSONKey Addr`` = ``parseAddr`` (Address.hs:244-262): hex, then ``decodeAddr``.
 
     Only the hex step is checked here; ``decodeAddr`` is m7.1.4's (see the
@@ -331,31 +311,26 @@ def _b16_error(text: str) -> str:
     return "invalid bytestring size"
 
 
-def _raw(v: object) -> object:
-    """A JSON value kept undecoded (see the module docstring)."""
-    return v
-
-
-_KEY_HASH_KEY = parse_hash_key(_KEY_HASH)
+_KEY_HASH_KEY = parse_key_hash_key
 
 
 def shelley_genesis_staking_from_json(v: object) -> ShelleyGenesisStaking:
     o = a.with_object("ShelleyGenesisStaking", v)
     return ShelleyGenesisStaking(
-        pools=a.field(o, "pools", parse_list_map(_KEY_HASH_KEY, _raw)),
-        stake=a.field(o, "stake", parse_list_map(_KEY_HASH_KEY, parse_hash(_KEY_HASH))),
+        sgs_pools=a.field(o, "pools", parse_list_map(_KEY_HASH_KEY, parse_stake_pool_params)),
+        sgs_stake=a.field(o, "stake", parse_list_map(_KEY_HASH_KEY, parse_key_hash)),
     )
 
 
 def shelley_extra_config_from_json(v: object) -> ShelleyExtraConfig:
     o = a.with_object("ShelleyExtraConfig", v)
-    funds = parse_injection_data(_addr_key, Coin.from_json)
-    pools = parse_injection_data(_KEY_HASH_KEY, _raw)
-    creds = parse_injection_data(_KEY_HASH_KEY, parse_hash(_KEY_HASH))
+    funds = parse_injection_data(parse_addr_key, Coin.from_json)
+    pools = parse_injection_data(_KEY_HASH_KEY, parse_stake_pool_params)
+    creds = parse_injection_data(_KEY_HASH_KEY, parse_key_hash)
     return ShelleyExtraConfig(
-        initial_funds=_or(a.field_maybe(o, "initialFunds", funds), NoInjection()),
-        stake_pools=_or(a.field_maybe(o, "stakePools", pools), NoInjection()),
-        stake_credentials=_or(a.field_maybe(o, "stakeCredentials", creds), NoInjection()),
+        sec_initial_funds=_or(a.field_maybe(o, "initialFunds", funds), NoInjection()),
+        sec_stake_pools=_or(a.field_maybe(o, "stakePools", pools), NoInjection()),
+        sec_stake_credentials=_or(a.field_maybe(o, "stakeCredentials", creds), NoInjection()),
     )
 
 
@@ -371,7 +346,7 @@ def shelley_genesis_from_json(v: object) -> ShelleyGenesis:
     return ShelleyGenesis(
         sg_system_start=f(o, "systemStart", parse_utc_time),
         sg_network_magic=f(o, "networkMagic", _WORD32),
-        sg_network_id=f(o, "networkId", _network),
+        sg_network_id=f(o, "networkId", parse_network),
         sg_active_slots_coeff=f(o, "activeSlotsCoeff", PositiveUnitInterval.from_json),
         sg_security_param=f(o, "securityParam", _non_zero_word64),
         sg_epoch_length=f(o, "epochLength", _WORD64),
@@ -381,8 +356,8 @@ def shelley_genesis_from_json(v: object) -> ShelleyGenesis:
         sg_update_quorum=f(o, "updateQuorum", _WORD64),
         sg_max_lovelace_supply=f(o, "maxLovelaceSupply", _WORD64),
         sg_protocol_params=f(o, "protocolParams", ShelleyGenesisPParams.from_json),
-        sg_gen_delegs=f(o, "genDelegs", parse_map(_KEY_HASH_KEY, GenDelegPair.from_json)),
-        sg_initial_funds=f(o, "initialFunds", parse_list_map(_addr_key, Coin.from_json)),
+        sg_gen_delegs=f(o, "genDelegs", parse_map(_KEY_HASH_KEY, gen_deleg_pair_from_json)),
+        sg_initial_funds=f(o, "initialFunds", parse_list_map(parse_addr_key, Coin.from_json)),
         sg_staking=_or(
             a.field_maybe(o, "staking", ShelleyGenesisStaking.from_json),
             ShelleyGenesisStaking((), ()),

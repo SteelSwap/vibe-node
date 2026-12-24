@@ -57,6 +57,41 @@ about 1 GiB out of RAM, and the epoch-boundary stake calculation takes under a s
 longer. The ledger state itself keeps exactly the Haskell node's shape and bytes. Only
 where its big maps are stored differs.
 
+## The First Ledger State: Genesis
+
+A chain starts from its **genesis files**: one each for Shelley, Alonzo and Conway
+(plus Byron). They fix the network id, the maximum ADA supply, the starting protocol
+parameters, the constitution and committee and, on a test network, the funds, stake
+pools, stake keys, DReps and delegations that exist before the first block. The node
+reads each file with a decoder that follows the Haskell node's JSON rules field by
+field, so it accepts exactly the files Haskell accepts and refuses the others with the
+same message. For three files the Haskell test suite has an expected value; vibe
+decodes those files to exactly those values.
+
+From those files the node builds the epoch-0 ledger state the way the Haskell ledger
+does (`Cardano.Ledger.Shelley.Transition` and its Conway counterpart):
+
+```mermaid
+flowchart LR
+    G["Shelley + Alonzo + Conway genesis"] --> P["Starting protocol parameters<br/>(Shelley's, upgraded era by era)"]
+    P --> S["Empty state at epoch 0<br/>all ADA in the reserves"]
+    S --> C["Alonzo extra cost models"]
+    C --> F["Initial funds<br/>(UTxO, taken from the reserves)"]
+    F --> K["Stake pools, then stake keys<br/>(registered and delegated)"]
+    K --> D["DReps, then delegations"]
+    D --> R["Stake distribution reset<br/>(the pools can make blocks)"]
+```
+
+Injected funds, pools and delegations are allowed only on a test network. On mainnet
+each step stops with Haskell's error. The data can sit in the genesis file or in a
+separate file named in it. A separate file is read in 64 KiB pieces, so it never has
+to fit in memory, and its Blake2b-256 hash must match the one the genesis gives.
+
+The last step matters for a devnet: it gives the genesis pools their stake. Until it
+runs, the pools have zero stake and no node elects them to make blocks. The last step
+uses the stake-snapshot code, which is still being written (M7.4.13). Until that lands,
+this step stops with an error that names the module.
+
 ## How It Connects
 
 - The ledger validates transactions arriving from the [**mempool**](mempool.md) and blocks arriving from [**consensus**](consensus.md).

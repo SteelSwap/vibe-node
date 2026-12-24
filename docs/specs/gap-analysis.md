@@ -286,8 +286,9 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Era:** Alonzo
 **Spec says:** the Alonzo genesis supplies the protocol parameters the Alonzo spec adds (`coinsPerUTxOWord`, `prices`, the cost models, ...); the specs define no file format.
 **Haskell does:** `eitherDecodeFileStrict "golden/mainnet-alonzo-genesis.json"` as `AlonzoGenesis`, then `` deserialized `shouldBe` Right expectedGenesis ``: every field is compared, including `CoinPerWord 34482`, the prices 0.0577 / 0.0000721 and the full PlutusV1 cost model.
-**Delta:** vibe's case (`alonzo-suite/mainnet-alonzo-genesis.json`, check mode `decode`) passes on a successful decode, so a misread cost model or price would pass.
-**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.4.18-genesis-initial-state`). Deepen later: port `expectedGenesis` and compare.
+**Delta:** none since M7.4.18. vibe's adapter (`tests/conformance/golden/golden_adapters/genesis.py`) decodes the file and compares the value with `expectedGenesis`, ported field by field with the 166 `expectedPParams` (`tests/conformance/genesis_examples.py`). Before M7.4.18 the case (check mode `decode`) passed on a successful decode alone.
+**Implications:** none: the case passes, and a misread cost model or price fails it.
+**Status:** closed (M7.4.18); kept as the record of the deepened check.
 **Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
 
 ### Conformance — the Alonzo node-issue-4228 block is decoded but its minimum fee is not checked
@@ -306,8 +307,9 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Era:** Shelley
 **Spec says:** the specs define no genesis file format.
 **Haskell does:** `goldenTestJSON exampleShelleyGenesis "test/Golden/ShelleyGenesis"` encodes the example to JSON and decodes it back as `ShelleyGenesis` (:53-55), decodes the file (:56), and asserts the two values are equal (`val @?= expected`, :57). That checks the file's decode and the example's `ToJSON`.
-**Delta:** vibe's case (`shelley-suite/ShelleyGenesis`, check mode `decode`) passes on a successful decode and compares nothing.
-**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.4.18-genesis-initial-state`). Deepen later: port `exampleShelleyGenesis` and compare the decoded file with it.
+**Delta:** since M7.4.18 vibe's adapter decodes the file and compares the value with `exampleShelleyGenesis`, ported in `tests/conformance/genesis_examples.py`. The values Haskell derives from key seeds (pool id, VRF hash, reward account, owner) are copied from the same module's `expectedTokens` (:79-175), not from the file under test. One difference remains. Haskell compares the file with the decoded `toJSON` of the example. vibe has no `ToJSON` for `ShelleyGenesis`, so it compares the file with the example itself. The two checks agree whenever `toJSON` then `parseJSON` gives back the example, which is what the Haskell golden asserts. The example's `ToJSON` is not checked.
+**Implications:** none for decoding: the case passes, and any misread field fails it. Port `ToJSON` when vibe needs to write genesis files.
+**Status:** closed for the decode (M7.4.18); `ToJSON` not ported.
 **Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
 
 ### Conformance — the ledger translations goldens are round-tripped but the TxInfo is not recomputed
@@ -666,13 +668,67 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** decodes each `initialFunds` key as an address and refuses a malformed one (`Decoding Hash: Not enough bytes supplied: 0. Expected: 28`). A negative `initialFunds` coin decodes, and the node dies when it builds the initial ledger state (`mkBasicTxOut`, Shelley `Transition.hs:654`): `Illegal value in TxOut: MaryValue (Coin (-1)) …` from the Alonzo `TxOut` (a Conway devnet) or `Illegal Value in TxOut: …` from the Babbage one (the legacy compare configuration), each with a `CallStack`.
 
-**Delta:** vibe checks the key is hex (with Haskell's message for bad hex) but cannot decode it: `decodeAddr` is still a stub of m7.1.4. The `staking` pool parameters and Conway's `delegs`/`initialDReps` values are likewise kept as JSON until m7.4.18 injects them (their keys are decoded).
+**Delta:** vibe checks the key is hex (with Haskell's message for bad hex) but cannot decode it: `decodeAddr` is still a stub of m7.1.4. The funds are injected with the address bytes as given. For a canonical address those bytes are what `serialiseAddr` gives back, so the pseudo input (`initialFundsPseudoTxIn`, the Blake2b-256 of `serialiseAddr addr`) and the output are the same as Haskell's. A non-canonical address would get a different pseudo input. Haskell decodes the address and re-serialises it, which normalises it (for example, a pointer address with oversized pointer fields). Since M7.4.18 the `staking` pool parameters and Conway's `delegs`/`initialDReps` values are typed (`StakePoolParams`, `Delegatee`, `DRepState`). A negative coin is refused when the funds are injected (`register_initial_funds`, a `ValueError` from `mk_tx_out`, not Haskell's `Illegal value in TxOut` text). vibe's start-up does not build the initial ledger state yet (`protocol_info_cardano`, m7.3.16), so the node still starts.
 
-**Implications:** a testnet genesis with a malformed address or a negative coin starts on vibe and not on Haskell. Strict xfails `*/shelley_initialfunds_badaddr`, `*/shelley_initialfunds_neg_coin`.
+**Implications:** a testnet genesis with a malformed address or a negative coin starts on vibe and not on Haskell. Strict xfails `*/shelley_initialfunds_badaddr` (m7.1.4) and `*/shelley_initialfunds_neg_coin` (m7.3.16, which builds the initial state at start-up).
 
-**Status:** open; owner m7.1.4 (addresses), then m7.4.18 (injection).
+**Status:** open; owners m7.1.4 (addresses) and m7.3.16 (start-up).
 
 **Discovered during:** M7.3.7
+
+### Genesis files — injection payload errors are not all checked against the node
+
+**Spec reference:** none. Haskell: the `FromJSON` instances of `StakePoolParams`, `StakePoolRelay`, `PoolMetadata`, `BlsKey` (cardano-ledger-core `Cardano/Ledger/State/StakePool.hs:345-394, 502-515, 589-604`), `Credential` (`Credential.hs:159-190`), `DRep` and `DRepState` (`DRep.hs:142-155, 213-221`), Conway `Delegatee` (`Conway/TxCert.hs:401-409`); cardano-base `Cardano.Base.IP` (`IP.hs:63-67, 96-100`).
+
+**Era:** Shelley, Conway (genesis files)
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes each payload field by field. Three parts use code vibe does not port exactly. A relay or an object credential is an `asum` of alternatives, so when none parses the error is aeson's `empty`. An IP address is read with iproute's `Read` instance. A BLS key goes through `rawDecodeFixedSized`, which also checks that the bytes are a valid curve point.
+
+**Delta:** vibe ports the field order and every `fail` text in these instances (`vibe.cardano.ledger.core._ledger_json`). It reports `empty` for a failed `asum`, as aeson's `Parser` does (not measured against the 11.2.4 node). It reads IP addresses with Python's `ipaddress`, whose grammar may accept or refuse different spellings (leading zeros, an IPv4 suffix in an IPv6 address). It checks BLS keys for size only (96 and 48 bytes), not for a valid curve point.
+
+**Implications:** start-up only, and only for test networks: on mainnet the injection is refused whatever the payload. A genesis with an unusual IP spelling or an invalid BLS point may start on one node and not the other. No devnet the evaluator runs has either.
+
+**Status:** open; owner m7.4.18 (measure with the genesis oracle when the start-up path builds the initial state, m7.3.16).
+
+**Discovered during:** M7.4.18
+
+### Genesis files — injection file parse errors are not json-stream's
+
+**Spec reference:** none. Haskell: `foldInjectionData` (cardano-ledger `eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:874-937`), json-stream `objectItems value`.
+
+**Era:** Shelley, Conway (genesis files)
+
+**Spec says:** nothing.
+
+**Haskell does:** streams an `InjectionFromFile` source in 64 KiB chunks, hashes each chunk with Blake2b-256 and parses the object's items one at a time with json-stream. Bad JSON is `InjectionParseError fp ("JSON parse error: " <> err)` with json-stream's text. A bad key or value gets aeson's text (`Failed to parse key from text: …`, `Failed to parse value for key …`). The hash is compared after the fold, and only covers the chunks read before the parser finished.
+
+**Delta:** vibe streams the same chunks, hashes the same bytes and folds the same pairs in file order (`vibe.cardano.ledger.eras.shelley._injection`). The key and value errors, the hash mismatch and the other `InjectionError` texts are Haskell's. For bad JSON vibe prints its own text after `JSON parse error: `, not json-stream's. A value json-stream reads differently from aeson (a repeated key inside an item) is read the aeson way.
+
+**Implications:** start-up only, test networks only; a broken injection file stops both nodes, with a different message.
+
+**Status:** kept.
+
+**Discovered during:** M7.4.18
+
+### Genesis initial state — the devnet epoch-0 state comes from the era translations, not createInitialState alone
+
+**Spec reference:** none. Haskell: ouroboros-consensus `Ouroboros/Consensus/Cardano/Node.hs:883-958` (`mkInitExtLedgerStateCardano`), `:398-411` (`seedInitialStakeSnapshots`); cardano-ledger `eras/conway/impl/src/Cardano/Ledger/Conway/Translation.hs:160-175` (`translateGovState`).
+
+**Era:** Conway (devnet start-up)
+
+**Spec says:** nothing about how a test network's first state is built.
+
+**Haskell does:** a devnet node starts from the Byron genesis state, translates it through every era at epoch 0 (Conway's `translateGovState` sets the committee and the constitution), runs `injectIntoTestState` on the Conway state, and then seeds the set and go snapshots from the mark (`seedInitialStakeSnapshots`). The ledger's `createInitialState`, which the ledger's tests and benchmarks use, builds the state directly from the genesis and leaves the committee empty and the constitution at its default.
+
+**Delta:** M7.4.18 ports `createInitialState` and the whole injection (`vibe.cardano.ledger.eras.conway._transition`). The translation chain is m7.3.15's and the start-up path m7.3.16's. Until they land, vibe can build the state Haskell's ledger tooling builds, but not yet the devnet node's: that state has the committee and constitution from the Conway genesis, the set and go snapshots, and the Byron-translated parts. `resetStakeDistribution` and `emptySnapShots` are stubs of m7.4.13, so the injection stops at that step (strict xfails in `packages/vibe-cardano/tests/genesis/`).
+
+**Implications:** the devnet's sigma = 0 at epoch 0 (EPOCH-16) is fixed only once m7.4.13, m7.3.15 and m7.3.16 land on top of this module. The oracle check, our epoch-0 state equal to the Haskell `DebugNewEpochState` at an empty first block, waits for them and for the NES codec (m7.4.19).
+
+**Status:** open; owners m7.4.13, m7.3.15, m7.3.16.
+
+**Discovered during:** M7.4.18
 
 ### Genesis files — zero era parameters are refused at start-up, not lazily
 
