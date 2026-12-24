@@ -227,15 +227,3 @@ finding = "VNODE-510"
 owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["AssertionError"]
 note = "Byron genesis contents are not schema-checked: Haskell refuses malformed heavyDelegation keys (AbstractHash Blake2b_224 VerificationKey) with GenesisDataSchemaError, vibe starts (gap 'Byron genesis: only the fields the node uses are schema-checked')"
-
-# --- m7.0.10c gen-header vectors (VNODE-545): 7,000 Praos headers from Haskell's
-# genSample with Haskell's validate verdicts (tests/conformance/vectors/consensus/gen-header/).
-# vibe's header envelope, view and checks are stubs (the decode landed with m7.1.5); m7.3.9 (VNODE-576) deletes this
-# entry when every verdict matches.
-
-[[divergence]]
-test_id = "tests/conformance/consensus/test_genheader_vectors.py::test_vibe_validates_the_headers_like_haskell"
-finding = "CPH-1"
-owner_branch = "m7.3.9-praos-header-checks"
-raises = ["NotImplementedError"]
-note = "vibe cannot validate a Praos header yet: decode_header (m7.1.5) reads every frozen header (test_vibe_decodes_every_header_like_haskell), but mk_shelley_header (m7.3.8) and validate_view (m7.3.5) are stubs, and so are do_validate_kes_signature and do_validate_vrf_signature (Praos.hs:576-606, :626-671), so no gen-header verdict (Headers.hs:80-112) is compared"

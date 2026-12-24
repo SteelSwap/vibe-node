@@ -125,6 +125,12 @@ oracle case.
 - A module that depends on another module of the same wave is merged into the
   integration branch after its dependency. A module that must land alone, such
   as an urgent fix, can still get its own PR.
+- **Module splits** (Elder Millenial, 2026-12-24). A module may be split into
+  parts (`m7.<sys>.<k>a`, `m7.<sys>.<k>b`, ...), each one checkable against
+  Haskell on its own and each with its own Plane card. The module is done only
+  when every part is. Parts get no `docs/status/registry.toml` row and no status
+  file: the parent module's status file and docs are written when its last part
+  lands. The parent's gap entries or docs notes record which part covers what.
 
 ## 6. Commits and PRs
 
@@ -138,7 +144,7 @@ oracle case.
   module's id and Plane id.
 - Every module adds exactly one status file, `docs/status/m7.<sys>.<k>.toml`
   (format in `docs/hooks/m7_status.py`), and nothing else in the status
-  plumbing. The docs site generates the M7 tables from these files.
+  plumbing. A split module adds it with its last part (section 5). The docs site generates the M7 tables from these files.
 - Update the docs pages your system owns in the same PR, in place. Do not add
   per-revision narratives.
 - At most 3 open PRs per session.

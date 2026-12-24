@@ -196,6 +196,20 @@ pool state match Haskell's value for value and byte for byte, with no tolerance
 The reward update, governance and the rest of NEWEPOCH are separate modules (M7.4.14 to
 M7.4.23).
 
+## Rules Belong to an Era
+
+The rules above are Conway's; every earlier era had its own. A block is always judged by
+the rules of its own era, and only against a ledger state of that same era: a block from
+another era is rejected as **WrongEra**, naming both eras, exactly as the Haskell node
+reports it. Transactions get one more chance. When a transaction tagged with another era
+arrives, the Haskell node 11.2.4 first tries to read its bytes as a transaction of the
+ledger's current era (a Babbage-tagged transaction on a Conway chain is read as a Conway
+one), and applies it with that era's rules if it reads cleanly. Only a transaction that
+cannot be read that way, such as a Shelley-era transaction while the chain is still in
+Byron, is **WrongEra**. See
+[wrong-era blocks, headers and transactions](consensus.md#blocks-headers-and-transactions-from-the-wrong-era)
+for how the hard fork combinator decides it.
+
 ## How It Connects
 
 - The ledger validates transactions arriving from the [**mempool**](mempool.md) and blocks arriving from [**consensus**](consensus.md).

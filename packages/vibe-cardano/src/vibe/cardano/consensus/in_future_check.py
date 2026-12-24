@@ -12,8 +12,9 @@ Ouroboros/Consensus/MiniProtocol/ChainSync/Client/InFutureCheck.hs):
 ``realHeaderInFutureCheck`` (:134-176), ``ClockSkew`` (:200-201),
 ``defaultClockSkew`` (:206-207), ``clockSkewInSeconds`` (:210-211).
 
-Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.17
-(m7.3.17-hardfork-time-wiring); the ChainSync client wires it in plan system 7.
+Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.17,
+part 3.17a (m7.3.17a-hardfork-time-library); the ChainSync client wires it in
+plan system 7.
 It is a peer-disconnect decision, so it goes live only at checkpoint C2 (§4.4).
 """
 
@@ -24,13 +25,13 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Protocol
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.consensus.blockchain_time import RelativeTime, SystemTime
 
 __haskell_api__ = "Ouroboros.Consensus.MiniProtocol.ChainSync.Client.InFutureCheck"
 
 # --- Consumed contract types -------------------------------------------------
 # Defined once by their owners (plan §2.2); typing.Any until those merge.
-type RealPoint = Any  # vibe.cardano.network.block.RealPoint (m7.7.0)
 type Header = Any  # Header (CardanoBlock): vibe.cardano.serialization.cardano_block (m7.1.0)
 type LedgerConfig = Any  # HardForkLedgerConfig (consensus.hardfork.combinator.state)
 type LedgerState = Any  # HardForkLedgerState (consensus.hardfork.combinator.state)
@@ -126,13 +127,96 @@ class HeaderInFutureCheck[Arrival, Judgment](Protocol):
     handle_header_arrival: Callable[[Judgment], Awaitable[RelativeTime]]
 
 
+@dataclass(frozen=True, slots=True)
+class _RealHeaderInFutureCheck:
+    """The record :func:`real_header_in_future_check` returns.
+
+    Haskell: the ``HeaderInFutureCheck`` value built by ``realHeaderInFutureCheck``
+    (InFutureCheck.hs:143-176). ``arrival`` is ``(RealPoint, RelativeTime)``;
+    ``judgment`` is ``(RealPoint, RelativeTime, RelativeTime)``, the arrival
+    with the slot onset.
+    """
+
+    record_header_arrival: Callable[[Header], Awaitable[tuple[RealPoint, RelativeTime]]]
+    judge_header_arrival: Callable[
+        [LedgerConfig, LedgerState, tuple[RealPoint, RelativeTime]],
+        tuple[RealPoint, RelativeTime, RelativeTime],
+    ]
+    handle_header_arrival: Callable[
+        [tuple[RealPoint, RelativeTime, RelativeTime]], Awaitable[RelativeTime]
+    ]
+
+
 def real_header_in_future_check(
     skew: ClockSkew, system_time: SystemTime
 ) -> HeaderInFutureCheck[Any, Any]:
     """The real check: onset from the ledger's ``hardForkSummary``, delay or reject.
 
-    ``too_early = skew < -(arrival - onset)``; otherwise wait until onset.
+    * ``record_header_arrival hdr``: ``(headerRealPoint hdr, now)``; call it as
+      soon as the header arrives.
+    * ``judge_header_arrival lcfg lst (p, arrival)``: the slot onset
+      ``slotToWallclock (realPointSlot p)`` against ``hardForkSummary lcfg
+      lst``; raises ``hardfork.history.PastHorizonException`` when the ledger
+      cannot place the slot yet (the client waits for its selection to move).
+    * ``handle_header_arrival (p, arrival, onset)``: ``ageUponArrival = arrival
+      - onset`` (the *arrival* time, not the time of judging); too early when
+      ``skew < -ageUponArrival``. Too early raises
+      :class:`FarFutureHeaderException` without waiting. Otherwise it sleeps
+      until the onset (``onset - now``; no sleep if the onset has passed) and
+      returns the onset.
+
+    ``hardForkSummary`` is the hard fork block's
+    (``vibe.cardano.consensus.hardfork.combinator.ledger.hard_fork_summary``),
+    the one ``HasHardForkHistory`` instance vibe has (Cardano blocks). The
+    delay is ``asyncio.sleep``, the Python ``threadDelay``; only its length is
+    a float, the judgement is exact.
 
     Haskell: ``realHeaderInFutureCheck`` (InFutureCheck.hs:134-176).
     """
-    raise NotImplementedError("real_header_in_future_check lands in m7.3.17-hardfork-time-wiring")
+    import asyncio
+
+    from vibe.cardano.consensus.block.real_point import header_real_point, real_point_slot
+    from vibe.cardano.consensus.blockchain_time import diff_rel_time
+
+    async def record_header_arrival(hdr: Header) -> tuple[RealPoint, RelativeTime]:
+        return header_real_point(hdr), await system_time.system_time_current()
+
+    def judge_header_arrival(
+        lcfg: LedgerConfig, lst: LedgerState, arrival: tuple[RealPoint, RelativeTime]
+    ) -> tuple[RealPoint, RelativeTime, RelativeTime]:
+        from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
+        from vibe.cardano.consensus.hardfork.history.qry import run_query, slot_to_wallclock
+
+        p, arrival_time = arrival
+        onset, _slot_length = run_query(
+            slot_to_wallclock(real_point_slot(p)), hard_fork_summary(lcfg, lst)
+        )
+        return p, arrival_time, onset
+
+    async def handle_header_arrival(
+        judgment: tuple[RealPoint, RelativeTime, RelativeTime],
+    ) -> RelativeTime:
+        p, arrival_time, onset = judgment
+        age_upon_arrival = diff_rel_time(arrival_time, onset)
+        too_early = skew.seconds < -age_upon_arrival
+        # this delay is the simple part of Ouroboros Chronos
+        if not too_early:
+            now = await system_time.system_time_current()
+            synthetic_delay = -diff_rel_time(now, onset)
+            if synthetic_delay > 0:
+                await asyncio.sleep(float(synthetic_delay))
+        if too_early:
+            raise FarFutureHeaderException(
+                age_upon_arrival=age_upon_arrival,
+                arrived_point=p,
+                arrival_time=arrival_time,
+                tolerable_clock_skew=skew.seconds,
+            )
+        # no exception if within skew
+        return onset
+
+    return _RealHeaderInFutureCheck(
+        record_header_arrival=record_header_arrival,
+        judge_header_arrival=judge_header_arrival,
+        handle_header_arrival=handle_header_arrival,
+    )

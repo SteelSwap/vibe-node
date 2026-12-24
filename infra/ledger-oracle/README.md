@@ -243,12 +243,18 @@ closed rather than counting it as a rejection.
 | `apply_tx` | the mempool's verdict on a transaction; when accepted, a new state id |
 | `digests` | hashes and encodings of a state's ledger |
 | `summary` | `hardForkSummary` of a loaded state, as `GetInterpreter` encodes it (below) |
+| `ledger_view_forecast` | `ledgerViewForecastAt` of a loaded state at given slots: the ledger view or `OutsideForecastRange` (below; not in a pinned image yet) |
+| `protocol_ledger_view` | `protocolLedgerView` of a ticked state (below; not in a pinned image yet) |
 | `drop_state` | free a state |
+| `translate_era` | `translateLedgerStateWith` of `hardForkEraTranslation` out of a disk-encoded Cardano ledger state's era ("Era translation" below; not built yet) |
+| `translate_chain_dep_state` | `translateWith` of `translateChainDepState hardForkEraTranslation` out of a disk-encoded chain-dependent state's era (not built yet) |
 | `encode` | Haskell's `serialize' version` of a value given as JSON or CBOR (below) |
 | `encode_primitive` | `serialize' version` of one cardano-ledger-binary encoder or Coders encoder applied to a JSON value (below) |
 | `update_cost_models` | `updateCostModels` of two cost-model maps (below) |
 | `leader_value` | `checkLeaderNatValue` of a bounded natural, a stake and an active slot coefficient, with its intermediate `FixedPoint` values (below) |
 | `check_is_leader` | `checkIsLeader` of `Praos StandardCrypto` on a VRF key, cold key, slot, epoch nonce and pool distribution (below) |
+| `envelope_checks` | the Praos `envelopeChecks` of a header against a `MaxMajorProtVer` and a ledger view's protocol version and size limits (below; m7.3.8b, not yet in a pinned image) |
+| `verify_header_integrity` | the Praos `verifyHeaderIntegrity` (the header's KES signature) of a header (below; m7.3.8b, not yet in a pinned image) |
 | `plutus.deserialise_script` | plutus-ledger-api 1.71.0.0 `deserialiseScript` of a script at a ledger language and protocol version (below) |
 | `plutus.mk_evaluation_context` | `V<n>.mkEvaluationContext` of a cost-model parameter list: its warnings or error (below) |
 | `plutus.evaluate_script` | `evaluateScriptRestricting` / `evaluateScriptCounting` of a script on `Data` arguments: logs, budget, `EvaluationError` (below) |
@@ -430,6 +436,8 @@ returns a new id and leaves the old one valid.
 | `{"op": "apply_tx", "state": id, "cbor": hex, "intervene": true?}` | decode as the node does (`decodeFullAnnotator` at the era's `eraProtVerLow`, `mkShelleyTx`), then `pureTryAddTx`'s steps: `txMeasure` phase 1 on the ticked state, `applyMempoolDiffs` of the tx's keys, phase 2, `applyTx` (`Mempool/Update.hs:209-347`, `Mempool/Impl/Common.hs:383-405`). `intervene` is `Intervene` (a local client) or `DoNotIntervene` (a peer) | accepted: `{accepted: true, txid, state}`; rejected: `{accepted: false, stage, err_text, era_err_text, err_cbor, n2c_version}` |
 | `{"op": "digests", "state": id, "nes": false?}` | see below | the digests |
 | `{"op": "summary", "state": id}` | `hardForkSummary (configLedger cfg)` of the unticked state: the HFC instance's `reconstructSummaryLedger` of the config and the telescope (`HardFork/Combinator/Ledger.hs:326-331`), wrapped by `mkInterpreter` and written with `Serialise (Interpreter xs)` (`HardFork/History/Qry.hs:558-564`, `History/Summary.hs:573-632`), the bytes of a LocalStateQuery `GetInterpreter` answer (`HardFork/Combinator/Ledger/Query.hs:577-581`). A ticked state is an error object | `{interpreter_cbor, era, tip_slot, tip_hash}` |
+| `{"op": "ledger_view_forecast", "state": id, "slots": [s, ...]}` | `ledgerViewForecastAt (configLedger cfg)` of the unticked state (the HFC instance, `HardFork/Combinator/Ledger.hs:475-520`: per era `ledgerViewForecastAt`, `ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/SupportsProtocol.hs:51-77,100-127`, through `mkHardForkForecast`), then `forecastFor` at each slot (what ChainSync runs on a candidate header). A ticked state is an error object. Added for plan module 3.11a; **not in a pinned image yet** (image queue: 5.7, 3.8a, then 3.11) | `{forecast_at, views}`; each view `{slot, ok: true, era, protocol, pool_distr_cbor, max_header_size, max_body_size, protocol_version}` (TPraos eras add `d`, `extra_entropy_cbor`, `gen_delegs_cbor`) or `{slot, ok: false, outside: {at, max_for, for}}`, the fields of `OutsideForecastRange` (`Forecast.hs:78-89`; `at` null for Origin) |
+| `{"op": "protocol_ledger_view", "state": id}` | `protocolLedgerView (configLedger cfg)` of a ticked state (`tick`'s): `HardFork/Combinator/Ledger.hs:450-473`, per era `SupportsProtocol.hs:46-47,86-98`. An unticked state is an error object. Plan module 3.11a; **not in a pinned image yet** | `{slot, era, protocol, pool_distr_cbor, max_header_size, max_body_size, protocol_version}` as in `ledger_view_forecast` |
 
 `stage` says where a rejection came from: `decode` (the bytes are not a
 transaction of the era; `err_text` is the `DecoderError`), `txMeasurePhase1`
@@ -462,9 +470,73 @@ each encoded with the ledger's `EncCBOR` at the era's `eraProtVerLow`:
 | `gov_state_sha256` | SHA-256 of the era's `GovState` |
 | `nes_cbor` | only with `"nes": true`: the whole `NewEpochState` |
 
+`pool_distr_cbor` in the two ledger-view answers is the view's `PoolDistr`
+encoded as `digests` encodes `nesPd` (`EncCBOR` at the era's `eraProtVerLow`).
+Their vectors are frozen by `python -m vibe.tools.oracle.ledger_view_forecast_vectors`
+into `tests/conformance/vectors/consensus/ledger-view-forecast/`; until the image
+exists `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` skips.
+
 The Python client (`load_snapshot`, `tick`, `apply_tx_detailed`, `apply_tx`,
 `digests_detailed`, `digests`, `drop_state`) bind-mounts the snapshot and
 config directories read-only into the container (`mounts=`).
+
+## Era translation (`translate_era`, `translate_chain_dep_state`; m7.3.15)
+
+**Status: source only, not built.** The ops are in `src/LedgerOracle/Translate.hs`
+and dispatched from `Rpc.hs`. No image has these ops yet. They are built after
+the images already queued, and the pin is then recorded here.
+
+Both ops run the Cardano `CanHardFork` instance's own `hardForkEraTranslation`
+(`Ouroboros/Consensus/Cardano/CanHardFork.hs:139-174`) for the boundary out of
+the current era of the input. Each op builds both eras' configs the way the HFC
+does: `InPairs.requiringBoth` of the completed per-era configs. Nothing here
+re-implements a translation.
+
+| Request | Haskell code path | Answer |
+|---|---|---|
+| `{"op": "translate_era", "config": CONFIG, "cbor": HEX, "epoch": N}` | `decodeDisk` of `LedgerState (CardanoBlock StandardCrypto) EmptyMK` under the config's codec config. Then `translateLedgerStateWith` at epoch `N` of the pair out of the current era. The pairs are `requiringBoth (completeLedgerConfig'' (epochInfoLedger cfg st)) (translateLedgerState hardForkEraTranslation)`, which is `extendToSlot`'s `translateLS` (`HardFork/Combinator/State.hs:327-330`). | `{from_era, to_era, ledger_state_cbor, nes_cbor, diff_inserts, diff_deletes}` |
+| `{"op": "translate_chain_dep_state", "config": CONFIG, "cbor": HEX, "epoch": N}` | `decodeDisk` of `HardForkChainDepState (CardanoEras StandardCrypto)`. Then `translateWith` at `N` of `requiringBoth (completeConsensusConfig'' ei) (translateChainDepState hardForkEraTranslation)`, which is `translateConsensus` (`HardFork/Combinator/Protocol.hs:426-436`). No chain-dep translation reads `ei`, so a fixed epoch info stands in for it. | `{from_era, to_era, chain_dep_state_cbor}` |
+
+The answer fields:
+
+- **`CONFIG`** is a node `configuration.yaml`, read the way `load_snapshot`
+  reads it (`mkProtocolInfo`). The translation contexts come from its genesis
+  files: the Alonzo genesis for Mary→Alonzo, the Conway genesis for
+  Babbage→Conway, and the Shelley genesis and `tpraosInitialNonce` for
+  Byron→Shelley.
+- **`HEX`** is the hard-fork value in its disk encoding: the bytes of the golden
+  files `ouroboros-consensus-cardano/golden/cardano/disk/LedgerState_<Era>` and
+  `ChainDepState_<Era>`.
+- **`ledger_state_cbor`** is `encodeShelleyLedgerState` of the translated
+  per-era state after `forgetLedgerTables`.
+- **`nes_cbor`** is the `NewEpochState` at the new era's `eraProtVerLow`.
+- **`diff_inserts` and `diff_deletes`** count the translation's own UTxO table
+  diff. Byron→Shelley gives the inserts. Shelley→Allegra gives the AVVM
+  deletes. Every other boundary has no diff (`noNewTickingDiffs`).
+- **`chain_dep_state_cbor`** is the `Serialise` encoding of the translated
+  per-era `TPraosState` or `PraosState`, the bytes inside the disk telescope.
+
+Vectors to freeze once the image is built, written to
+`tests/conformance/vectors/consensus/era-translation/vectors.json`:
+
+- every golden `LedgerState_{Shelley,Allegra,Mary,Alonzo,Babbage}` through
+  `translate_era` at epoch `nes_el + 1`, under
+  `tests/conformance/vectors/ledger/devnet-conway/env/configuration.yaml`;
+- every golden `ChainDepState_{Byron,Shelley,Allegra,Mary,Alonzo,Babbage}`
+  through `translate_chain_dep_state` under the same configuration.
+
+`tests/conformance/test_era_translation_vectors.py` compares vibe's
+`cardano_ledger_translations` and `cardano_chain_dep_state_translations`
+byte for byte against these vectors. Until the file exists, the test skips
+with the reason "translate_era oracle vectors not frozen".
+
+Inputs that cannot be checked with these ops:
+
+- **A non-empty Byron UTxO.** The golden `LedgerState_Byron` has one. vibe
+  raises `ByronUTxONotTranslated` (DEFER-LOW, m7.4.27), and the vector records
+  Haskell's answer as a divergence.
+- **Conway→Dijkstra.** This is the upgrade track (decision D1): vibe raises
+  `UnsupportedEra`.
 
 ## HFC summary vectors (m7.3.12)
 
@@ -1258,8 +1330,41 @@ already match: the VRF key hash vibe derives from every context is the
 every header too (`test_vibe_decodes_every_header_like_haskell`): it
 memoizes exactly the frozen bytes, the issuer and VRF keys hash to the
 context's, and the canonical re-encoding of the body (the KES message) is
-the body's own bytes; the strict xfail now stops at `mk_shelley_header`
-(m7.3.8).
+the body's own bytes. `mk_shelley_header` landed with m7.3.8a and the two
+checks with m7.3.9a, so the strict xfail now stops only at `validate_view`
+(m7.3.5). `test_praos_checks_give_haskells_verdicts` runs the same
+comparison through a test-side `protocolHeaderView` and passes on all 7,000.
+
+**Haskell's errors with their fields (m7.3.9a, pinned).** `Valid m` names
+only the constructor, and no mutation reaches the VRF checks.
+`vibe.tools.oracle.genheader_crafted` asks the same `gen-header validate`
+for the rest: it labels every sample `NoMutation`, so a rejection is printed
+as `Invalid NoMutation "<show err>"` (Headers.hs:85), the error with all its
+fields. Its samples are built deterministically from the frozen ones
+(`EDITS`): the 6,000 mutated samples relabelled, and each of the 1,000
+`NoMutation` samples with one edit to its context (another cold key, with
+the counter following it or not; no counters; another VRF key; another
+nonce; `activeSlotCoeff` 1/100 and 1; `maxKESEvo` 0 and `2^64 - c0`, which
+wraps `c0 + maxKESEvo` to 0 as a `Word`; `slotsPerKESPeriod` 1, `2^64 - 1`
+and one less, with `maxKESEvo` widened, for a KES evolution far from 0) or
+to its header bytes (the first byte of the leaf Ed25519 signature, the last
+byte of the KES signature, the first byte of the opcert signature), or
+re-issued under a new opcert with counter `2^64 - 1`, signed by the
+context's cold key and a fresh KES key, with the last counter seen `2^64 - 1`
+(`m + 1` wraps to 0 as a `Word64`: `CounterOverIncrementedOCERT`) or one
+less (accepted).
+`--run --image vibe-node/ledger-oracle:11.2.4-m7010c` wrote
+`tests/conformance/vectors/consensus/gen-header-crafted/verdicts.jsonl.gz`
+(23,000 rows; content 6,177,791 bytes, SHA-256
+`1639c33fa947ace0bdcbffde18b679749edc3112fb0c9dded0d70aac9c7f3164`; `.gz`
+1,569,466 bytes, SHA-256
+`d77f1d3db711362eb0ccb58a15ca4cdf50e6c5d3c3a7e7cd13c6dc5a295e3ada`) and
+its meta, whose `coverage` gives Haskell's tally per edit. Each row records
+the SHA-256 of the exact JSON `validate` read. `--check` rebuilds every
+sample, re-validates, and requires the file byte for byte (it did, 47 s).
+`test_praos_checks_give_haskells_errors_field_for_field` rebuilds each
+sample, checks its SHA-256, runs vibe's checks, and requires Haskell's
+`show` of the error, rendered from vibe's error value, on every row.
 
 ## Python client
 
@@ -1329,6 +1434,50 @@ are ones `checkIsLeader` does not read. The answer has `is_leader`,
 and 600 `check_is_leader` answers under
 `packages/vibe-cardano/tests/consensus/protocol/golden/`;
 `--check` compares a live run with them.
+
+## Envelope endpoints (m7.3.8b)
+
+**Not built yet.** The source is on the m7.3.8b branch; the image that
+carries it waits in Elder's image order (5.7, then 3.8a, then 3.11) and is
+not pinned. Until it exists, the tests that need it skip with that reason
+(`tests/conformance/consensus/test_envelope_oracle.py`).
+
+`LedgerOracle.Envelope` answers the two Praos header checks of plan module
+3.8b with the 11.2.4 libraries. Both decode `header` (hex) as the node does,
+`decodeFullAnnotator` at `header_version` (default 9, Conway's
+`eraProtVerLow`); a header that does not decode is an error object, not a
+verdict.
+
+```json
+{"op": "envelope_checks", "header": "828a…", "max_major_pv": 11, "ledger_protocol_version": [12, 0], "max_header_size": 1100, "max_body_size": 65536}
+{"ok": true, "accepted": false, "error": {"constructor": "ObsoleteNode", "fields": [12, 11]}, "show": "ObsoleteNode …"}
+{"op": "verify_header_integrity", "header": "828a…", "slots_per_kes_period": 129600}
+{"ok": true, "valid": true}
+```
+
+* `envelope_checks` runs the class method `envelopeChecks` of
+  `ProtocolHeaderSupportsEnvelope (Praos StandardCrypto)`
+  (`ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/Praos.hs:58-75`
+  at ouroboros-consensus 88ae3dbc), the body of the Shelley block's
+  `additionalEnvelopeChecks` (`Shelley/Ledger/Ledger.hs:746-752`). The
+  `PraosConfig` carries `max_major_pv` as `praosMaxMajorPV`; the
+  `PraosLedgerView` carries `ledger_protocol_version`, `max_header_size`
+  (`Word16`) and `max_body_size` (`Word32`) and an empty pool distribution.
+  Every other field is one `envelopeChecks` never reads. `accepted` is
+  `Right ()`; otherwise `error` is the `EnvelopeError`
+  (`Shelley/Protocol/EnvelopeChecks.hs:19-63`): `ObsoleteNode` with the
+  ledger major and the max, `HeaderSizeTooLarge` with the header's original
+  byte length and `max_header_size`, `BlockSizeTooLarge` with the header's
+  `hbBodySize` and `max_body_size`. `show` is Haskell's `show`.
+* `verify_header_integrity` runs the class method `verifyHeaderIntegrity` of
+  `ProtocolHeaderSupportsKES (Praos StandardCrypto)` (`Praos.hs:80-96`),
+  which `Shelley/Ledger/Integrity.hs` re-exports: `verifySignedKES` of the
+  body's `SignableRepresentation` with the opcert's hot key, at
+  `slot div slots_per_kes_period - ocertKESPeriod` (0 when negative).
+  `slots_per_kes_period` must be positive (Haskell's `div` would raise).
+
+The requests the tests send are the ones in "Envelope oracle requests" of
+`tests/conformance/consensus/test_envelope_oracle.py`.
 
 ## Plutus ledger-API endpoints (m7.5.7)
 

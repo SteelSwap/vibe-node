@@ -8,7 +8,8 @@
 {-# LANGUAGE TypeApplications #-}
 
 -- | The ledger-state endpoints: @load_snapshot@, @tick@, @apply_tx@,
--- @digests@ (module m7.0.10), @summary@ (module m7.3.12).
+-- @digests@ (module m7.0.10), @summary@ (module m7.3.12),
+-- @ledger_view_forecast@ and @protocol_ledger_view@ (module m7.3.11a).
 --
 -- The oracle keeps ledger states in memory under small integer ids. Each
 -- step reuses the 11.2.4 code path the node itself runs; nothing here
@@ -43,6 +44,16 @@
 --   (@.../HardFork/History/Qry.hs:558-564@, @History/Summary.hs:573-632@):
 --   the bytes a LocalStateQuery @GetInterpreter@ answer carries
 --   (@HardFork/Combinator/Ledger/Query.hs:577-581@ 'encodeQueryHardForkResult').
+-- * @ledger_view_forecast@: 'ledgerViewForecastAt' of the hard fork block
+--   (@.../HardFork/Combinator/Ledger.hs:475-520@: the per-era
+--   'ledgerViewForecastAt', @ouroboros-consensus-cardano/src/shelley/.../Shelley/Ledger/SupportsProtocol.hs:51-77,100-127@,
+--   through 'mkHardForkForecast') of a loaded (unticked) state, asked for
+--   each requested slot: the forecast ledger view, or Haskell's
+--   'OutsideForecastRange'. This is what ChainSync runs on a candidate's
+--   header (@MiniProtocol/ChainSync/Client.hs@ 'forecastFor').
+-- * @protocol_ledger_view@: 'protocolLedgerView' of a ticked state (the
+--   @tick@ op's): @.../HardFork/Combinator/Ledger.hs:450-473@, per era
+--   @Shelley/Ledger/SupportsProtocol.hs:46-47,86-98@.
 module LedgerOracle.Ledger (
   LedgerEnv,
   newLedgerEnv,
@@ -51,7 +62,10 @@ module LedgerOracle.Ledger (
 ) where
 
 import qualified Cardano.Crypto.Hash as Hash
+import Cardano.Ledger.Allegra (AllegraEra)
+import Cardano.Ledger.Alonzo (AlonzoEra)
 import Cardano.Ledger.Babbage (BabbageEra)
+import Cardano.Ledger.BaseTypes (ProtVer (..), unboundRational)
 import Cardano.Ledger.Binary (
   Annotator,
   DecCBOR,
@@ -59,14 +73,19 @@ import Cardano.Ledger.Binary (
   EncCBOR,
   decCBOR,
   decodeFullAnnotator,
+  getVersion64,
   serialize',
  )
+import Cardano.Ledger.Chain (ChainChecksPParams (..))
 import Cardano.Ledger.Conway (ConwayEra)
-import Cardano.Ledger.Core (Tx, TxLevel (TopTx), eraProtVerLow)
+import Cardano.Ledger.Core (Era, Tx, TxLevel (TopTx), eraProtVerLow)
 import Cardano.Ledger.Dijkstra (DijkstraEra)
+import Cardano.Ledger.Mary (MaryEra)
+import Cardano.Ledger.Shelley (ShelleyEra)
 import qualified Cardano.Ledger.Shelley.LedgerState as SL
 import Cardano.Ledger.State (UTxO (..), utxoL)
 import Cardano.Protocol.Crypto (StandardCrypto)
+import qualified Cardano.Protocol.TPraos.API as TP
 import Cardano.Slotting.Slot (EpochNo (..), WithOrigin (..), withOriginToMaybe)
 import qualified Cardano.Tools.DBAnalyser.Block.Cardano as DBA
 import Cardano.Tools.DBAnalyser.HasAnalysis (mkProtocolInfo)
@@ -93,6 +112,7 @@ import Data.SOP.Strict (NS (..))
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import Data.Ratio (denominator, numerator)
 import Data.Word (Word64)
 import Lens.Micro ((^.))
 import LedgerOracle.Decode (genTxIdRaw)
@@ -117,6 +137,7 @@ import Ouroboros.Consensus.Cardano.Block (
  )
 import Ouroboros.Consensus.Cardano.Node (pattern CardanoNodeToClientVersion19)
 import Ouroboros.Consensus.Config (TopLevelConfig, configCodec, configLedger)
+import Ouroboros.Consensus.Forecast (Forecast (..), OutsideForecastRange (..))
 import Ouroboros.Consensus.HardFork.Abstract (hardForkSummary)
 import Ouroboros.Consensus.HardFork.Combinator (OneEraHash (..))
 import qualified Ouroboros.Consensus.HardFork.History as History
@@ -125,6 +146,7 @@ import Ouroboros.Consensus.HardFork.Combinator.Ledger (
   FlipTickedLedgerState (..),
   Ticked (TickedHardForkLedgerState),
  )
+import Ouroboros.Consensus.HardFork.Combinator.Protocol.LedgerView (HardForkLedgerView_ (..))
 import qualified Ouroboros.Consensus.HardFork.Combinator.State as State
 import Ouroboros.Consensus.HeaderValidation (HeaderState (..))
 import Ouroboros.Consensus.Ledger.Abstract (
@@ -133,6 +155,7 @@ import Ouroboros.Consensus.Ledger.Abstract (
   getTip,
  )
 import Ouroboros.Consensus.Ledger.Extended (ExtLedgerState (..), encodeDiskExtLedgerState)
+import Ouroboros.Consensus.Ledger.SupportsProtocol (LedgerSupportsProtocol (..))
 import Ouroboros.Consensus.Ledger.SupportsMempool (
   ApplyTxErr,
   WhetherToIntervene (..),
@@ -158,6 +181,7 @@ import Ouroboros.Consensus.Ledger.Tables.Utils (forgetLedgerTables, ltprj, restr
 import Ouroboros.Consensus.Node.ProtocolInfo (ProtocolInfo (..))
 import Ouroboros.Consensus.Node.Serialisation (encodeNodeToClient)
 import Ouroboros.Consensus.Protocol.Abstract (ChainDepState)
+import qualified Ouroboros.Consensus.Protocol.Praos.Views as Praos
 import Ouroboros.Consensus.Block (BlockProtocol)
 import Ouroboros.Consensus.Shelley.Ledger (
   LedgerState (..),
@@ -170,7 +194,7 @@ import Ouroboros.Consensus.Storage.LedgerDB.Snapshots (encodeL, snapshotFromPath
 import Ouroboros.Consensus.Storage.LedgerDB.V2.Backend (Backend (..))
 import qualified Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory as InMemory
 import qualified Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq as LS
-import Ouroboros.Consensus.TypeFamilyWrappers (WrapChainDepState (..))
+import Ouroboros.Consensus.TypeFamilyWrappers (WrapChainDepState (..), WrapLedgerView (..))
 import System.FS.API (SomeHasFS (..))
 import System.FS.API.Types (MountPoint (..))
 import System.FS.IO (ioHasFS)
@@ -208,7 +232,16 @@ newLedgerEnv = LedgerEnv <$> newIORef Map.empty <*> newIORef Map.empty <*> newIO
 
 -- | The ops this module answers.
 ledgerOps :: [Text]
-ledgerOps = ["load_snapshot", "tick", "apply_tx", "digests", "summary", "drop_state"]
+ledgerOps =
+  [ "load_snapshot"
+  , "tick"
+  , "apply_tx"
+  , "digests"
+  , "summary"
+  , "ledger_view_forecast"
+  , "protocol_ledger_view"
+  , "drop_state"
+  ]
 
 -- | Answer one ledger op. 'Left' is an error the RPC layer reports as an
 -- error object; ledger verdicts (a rejected transaction) are 'Right'.
@@ -221,6 +254,9 @@ ledgerOp env op val = do
     "digests" -> withParsed parseDigests $ \(sid, wantNes) ->
       fmap (fmap (dropNes wantNes)) (digestsOp env sid)
     "summary" -> withParsed (A.withObject "summary" (.: "state")) (summaryOp env)
+    "ledger_view_forecast" -> withParsed parseForecast (forecastOp env)
+    "protocol_ledger_view" ->
+      withParsed (A.withObject "protocol_ledger_view" (.: "state")) (protocolLedgerViewOp env)
     "drop_state" -> withParsed (A.withObject "drop_state" (.: "state")) $ \sid -> do
       modifyIORef' (envStates env) (Map.delete sid)
       pure (Right (A.object ["ok" .= True]))
@@ -569,6 +605,116 @@ summaryOp env sid =
         , "era" .= eraName (ledgerEraIndex (ledgerState ext))
         ]
           <> pointJson (castPoint (getTip ext))
+
+{-------------------------------------------------------------------------------
+  ledger_view_forecast, protocol_ledger_view
+-------------------------------------------------------------------------------}
+
+-- | @{"state": id, "slots": [s, ...]}@.
+parseForecast :: A.Value -> A.Parser (Int, [Word64])
+parseForecast = A.withObject "ledger_view_forecast" $ \o -> (,) <$> o .: "state" <*> o .: "slots"
+
+-- | 'ledgerViewForecastAt' ('configLedger' cfg) of an unticked state, then
+-- 'forecastFor' at every requested slot. The answer is
+-- @{forecast_at, views}@; each view is @{slot, ok: true, era, ...}@ (see
+-- 'ledgerViewJson') or @{slot, ok: false, outside: {at, max_for, for}}@,
+-- the fields of Haskell's 'OutsideForecastRange' (@at@ null for Origin).
+-- The forecast is a function of the ledger config and the 'LedgerState'
+-- only, so a ticked state is refused.
+forecastOp :: LedgerEnv -> (Int, [Word64]) -> IO (Either Text A.Value)
+forecastOp env (sid, slots) =
+  lookupState env sid >>= \case
+    Left e -> pure (Left e)
+    Right TickedSt{} -> pure (Left "ledger_view_forecast needs an unticked state (load_snapshot)")
+    Right (Unticked top ext _values) -> do
+      let fc = ledgerViewForecastAt (configLedger top) (ledgerState ext)
+          one s = case runExcept (forecastFor fc (SlotNo s)) of
+            Left OutsideForecastRange{outsideForecastAt, outsideForecastMaxFor, outsideForecastFor} ->
+              A.object
+                [ "slot" .= s
+                , "ok" .= False
+                , "outside"
+                    .= A.object
+                      [ "at" .= fmap unSlotNo (withOriginToMaybe outsideForecastAt)
+                      , "max_for" .= unSlotNo outsideForecastMaxFor
+                      , "for" .= unSlotNo outsideForecastFor
+                      ]
+                ]
+            Right view ->
+              A.object (["slot" .= s, "ok" .= True] <> ledgerViewJson (State.tip (hardForkLedgerViewPerEra view)))
+          answer =
+            A.object
+              [ "ok" .= True
+              , "forecast_at" .= fmap unSlotNo (withOriginToMaybe (forecastAt fc))
+              , "views" .= map one slots
+              ]
+      _ <- evaluate (BSL.length (A.encode answer))
+      pure (Right answer)
+
+-- | 'protocolLedgerView' ('configLedger' cfg) of a ticked state (the @tick@
+-- op's, with the transactions applied since): @{slot, era, ...}@ as in
+-- 'ledgerViewJson'.
+protocolLedgerViewOp :: LedgerEnv -> Int -> IO (Either Text A.Value)
+protocolLedgerViewOp env sid =
+  lookupState env sid >>= \case
+    Left e -> pure (Left e)
+    Right Unticked{} -> pure (Left "protocol_ledger_view needs a ticked state (tick)")
+    Right (TickedSt top _ext _values slot ticked _n) -> do
+      let view = protocolLedgerView (configLedger top) ticked
+          answer =
+            A.object
+              ( ["ok" .= True, "slot" .= unSlotNo slot]
+                  <> ledgerViewJson (State.tip (hardForkLedgerViewPerEra view))
+              )
+      _ <- evaluate (BSL.length (A.encode answer))
+      pure (Right answer)
+
+-- | One era's ledger view. Praos eras ('Praos.PraosLedgerView',
+-- @Protocol/Praos/Views.hs:46-56@): @pool_distr_cbor@ (the 'PoolDistr',
+-- 'EncCBOR' at the era's 'eraProtVerLow', as @digests@ writes it),
+-- @max_header_size@, @max_body_size@, @protocol_version@ [major, minor].
+-- TPraos eras ('TP.TPraosLedgerView', cardano-protocol-tpraos
+-- @Cardano/Protocol/TPraos/API.hs:276-285@): the same four from
+-- 'tplvPoolDistr' and 'tplvChainChecks', plus @d@ [num, den],
+-- @extra_entropy_cbor@ and @gen_delegs_cbor@. Byron: the era name only.
+ledgerViewJson :: NS WrapLedgerView (CardanoEras StandardCrypto) -> [A.Pair]
+ledgerViewJson = \case
+  Z _ -> ["era" .= ("byron" :: Text)]
+  S (Z (WrapLedgerView v)) -> tpraos @ShelleyEra "shelley" v
+  S (S (Z (WrapLedgerView v))) -> tpraos @AllegraEra "allegra" v
+  S (S (S (Z (WrapLedgerView v)))) -> tpraos @MaryEra "mary" v
+  S (S (S (S (Z (WrapLedgerView v))))) -> tpraos @AlonzoEra "alonzo" v
+  S (S (S (S (S (Z (WrapLedgerView v)))))) -> praos @BabbageEra "babbage" v
+  S (S (S (S (S (S (Z (WrapLedgerView v))))))) -> praos @ConwayEra "conway" v
+  S (S (S (S (S (S (S (Z (WrapLedgerView v)))))))) -> praos @DijkstraEra "dijkstra" v
+ where
+  pv :: ProtVer -> [Word64]
+  pv (ProtVer major minor) = [getVersion64 major, fromIntegral minor]
+
+  praos :: forall era. Era era => Text -> Praos.PraosLedgerView -> [A.Pair]
+  praos n v =
+    [ "era" .= n
+    , "protocol" .= ("praos" :: Text)
+    , "pool_distr_cbor" .= hex (serialize' (eraProtVerLow @era) (Praos.plvPoolDistr v))
+    , "max_header_size" .= Praos.plvMaxHeaderSize v
+    , "max_body_size" .= Praos.plvMaxBodySize v
+    , "protocol_version" .= pv (Praos.plvProtocolVersion v)
+    ]
+
+  tpraos :: forall era. Era era => Text -> TP.TPraosLedgerView -> [A.Pair]
+  tpraos n v =
+    let cc = TP.tplvChainChecks v
+        d = unboundRational (TP.tplvD v)
+     in [ "era" .= n
+        , "protocol" .= ("tpraos" :: Text)
+        , "pool_distr_cbor" .= hex (serialize' (eraProtVerLow @era) (TP.tplvPoolDistr v))
+        , "max_header_size" .= ccMaxBHSize cc
+        , "max_body_size" .= ccMaxBBSize cc
+        , "protocol_version" .= pv (ccProtocolVersion cc)
+        , "d" .= [numerator d, denominator d]
+        , "extra_entropy_cbor" .= hex (serialize' (eraProtVerLow @era) (TP.tplvExtraEntropy v))
+        , "gen_delegs_cbor" .= hex (serialize' (eraProtVerLow @era) (TP.tplvGenDelegs v))
+        ]
 
 {-------------------------------------------------------------------------------
   Helpers
