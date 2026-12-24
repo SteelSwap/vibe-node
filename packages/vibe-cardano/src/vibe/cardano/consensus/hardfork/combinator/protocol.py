@@ -29,8 +29,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import (
+    DIJKSTRA_ERA_INDEX,
     ByronBlockNotSupported,
     CardanoEra,
+    UnsupportedEra,
     era_name,
 )
 from vibe.cardano.consensus.hardfork.combinator.state import (
@@ -166,10 +168,13 @@ def _complete_consensus_config(era: CardanoEra, partial_cfg: Any, ei: EpochInfo)
 
     Haskell: ``HasPartialConsensusConfig (Praos c)`` (ouroboros-consensus-cardano
     Shelley/ShelleyHFC.hs:258-263). The TPraos eras (Shelley..Alonzo) are
-    DEFER-LOW (plan module 3.18); Byron's PBFT is DEFER-LOW.
+    DEFER-LOW (plan module 3.18); Byron's PBFT is DEFER-LOW. Dijkstra is a
+    Praos era in Haskell but is the upgrade track here: :class:`UnsupportedEra`.
     """
     if era in _PRAOS_ERAS:
         return PraosConfig(partial_cfg, ei)
+    if era == DIJKSTRA_ERA_INDEX:
+        raise UnsupportedEra("Dijkstra")
     if era == CardanoEra.BYRON:
         raise ByronBlockNotSupported("header (PBFT updateChainDepState)")
     raise NotImplementedError(

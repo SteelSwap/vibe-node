@@ -60,12 +60,15 @@ vibe-node's telescope is a port of `Ouroboros.Consensus.HardFork.Combinator.Stat
 
 ### Blocks, headers and transactions from the wrong era
 
-Every block, header and transaction carries the index of its era. Before any of the era's own rules run, the combinator compares that index with the era of the state it is applied to (after ticking to the block's slot, so a block in the first slot of a new era meets a state that has already crossed into that era). If they differ, the answer is **WrongEra**, naming both eras: a Babbage-tagged block on a Conway ledger is `HardForkLedgerErrorWrongEra`, a Babbage header on a Conway protocol state is `HardForkValidationErrWrongEra`, and a Shelley transaction submitted to a Byron ledger is `HardForkApplyTxErrWrongEra`. A wallet sees the last one in its LocalTxSubmission rejection, encoded as the two era names: `[[1, "Shelley"], [0, "Byron"]]`.
+Every block, header and transaction carries the index of its era. Before any of the era's own rules run, the combinator compares that index with the era of the state it is applied to (after ticking to the block's slot, so a block in the first slot of a new era meets a state that has already crossed into that era). If they differ, the answer is **WrongEra**, naming both eras: a Babbage-tagged block on a Conway ledger is `HardForkLedgerErrorWrongEra` and a Babbage header on a Conway protocol state is `HardForkValidationErrWrongEra`. A transaction from another era is first decoded again as a transaction of the ledger's era (`matchTx`, `HardFork/Combinator/InjectTxs.hs`); only if those bytes do not decode is it `HardForkApplyTxErrWrongEra`. A Shelley transaction submitted to a Byron ledger can never decode as a Byron one, so a wallet sees that rejection in LocalTxSubmission, encoded as the two era names: `[[1, "Shelley"], [0, "Byron"]]`. A Babbage-tagged transaction on a Conway ledger usually decodes as Conway and is then judged by Conway's rules. vibe-node ports this, but decoding between two Shelley-based eras needs the transaction codecs of module 1.13, so until then that case stops with an explicit "not implemented" instead of a verdict.
 
 ```mermaid
 flowchart LR
   X["block / header / tx<br/>era index i"] --> M{"i = era of the<br/>ticked state?"}
-  M -->|no| W["WrongEra (era i, ledger era)"]
+  M -->|"no (block, header)"| W["WrongEra (era i, ledger era)"]
+  M -->|"no (tx)"| D{"tx bytes decode as<br/>the ledger's era?"}
+  D -->|no| W
+  D -->|yes| R
   M -->|yes| R["that era's own rules<br/>(errors wrapped as FromEra)"]
 ```
 

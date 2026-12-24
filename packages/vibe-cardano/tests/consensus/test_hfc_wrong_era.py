@@ -5,7 +5,8 @@ Every check compares vibe with bytes the Haskell node or its test suite wrote:
 * ``ApplyTxErr_WrongEraByron``/``ApplyTxErr_WrongEraShelley`` (the N2C goldens
   of ouroboros-consensus-cardano, ``CardanoNodeToClientVersion19``): HFC
   ``apply_tx`` on the Haskell ``LedgerState_Byron``/``LedgerState_Shelley``
-  telescopes with a tx of the other era raises the ``WrongEra`` error whose
+  telescopes with a tx of the other era (which ``matchTx`` cannot decode
+  again across the Byron/Shelley boundary) raises the ``WrongEra`` error whose
   ``encodeEitherMismatch`` is the golden byte for byte. Haskell's encoder is
   ``dispatchEncoderErr . hardForkApplyTxErrToEither``
   (Serialisation/SerialiseNodeToClient.hs:385-388); its ``FromEra`` half needs
@@ -41,8 +42,10 @@ from vibe.cardano.binary.decoding import DecoderError, Version
 from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.consensus.blockchain_time import SlotLength
 from vibe.cardano.consensus.hardfork.cardano.eras import (
+    DIJKSTRA_ERA_INDEX,
     ByronBlockNotSupported,
     CardanoEra,
+    UnsupportedEra,
 )
 from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
 from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
@@ -182,6 +185,42 @@ def test_apply_tx_matched_era_runs_the_era_and_wraps_its_error(
     assert new.transition == st.transition
     assert new.per_era.past == st.per_era.past
     assert new.per_era.current == Current(st.per_era.current.current_start, "st'")
+
+
+def test_apply_tx_of_another_shelley_based_era_is_decoded_again_not_wrong_era(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``matchTx`` (InjectTxs.hs:215-247): a Babbage tx on a Conway ledger is
+    decoded again as a Conway tx; it is ``WrongEra`` only if that decode fails.
+    """
+    st = _ticked_ledger("Conway")
+    with pytest.raises(NotImplementedError, match="m7.1.13"):
+        hfm.apply_tx(_cfg(), None, 0, _tx(5), st)
+
+    monkeypatch.setattr(hfm, "_redecode_in_era", lambda _era, _tx: None)
+    with pytest.raises(hfm.HardForkApplyTxErrWrongEra) as ei:
+        hfm.apply_tx(_cfg(), None, 0, _tx(5), st)
+    assert ei.value.mismatch == _mismatch(5, 6)
+
+    conway_tx = _tx(6)
+    seen: list[Any] = []
+
+    def era_apply(
+        era: CardanoEra, _c: Any, _ei: Any, _w: Any, _s: Any, tx: GenTx, _st: Any
+    ) -> Any:
+        seen.append((era, tx))
+        return "st'", "vtx"
+
+    monkeypatch.setattr(hfm, "_redecode_in_era", lambda _era, _tx: conway_tx)
+    monkeypatch.setattr(hfm, "_era_apply_tx", era_apply)
+    _new, vtx = hfm.apply_tx(_cfg(), None, 0, _tx(5), st)
+    assert vtx == "vtx"
+    assert seen == [(CardanoEra.CONWAY, conway_tx)]
+
+
+def test_dijkstra_header_era_is_unsupported_not_tpraos() -> None:
+    with pytest.raises(UnsupportedEra):
+        hfp._complete_consensus_config(DIJKSTRA_ERA_INDEX, _praos_params(), PREVIEW_EI)  # type: ignore[arg-type]
 
 
 def test_either_mismatch_codec_rejects_what_haskell_rejects() -> None:
