@@ -598,6 +598,7 @@ def forge_loop(
                         forged_slot=forged.block.slot,
                         forged_cbor=forged.cbor,
                         epoch_length=config.epoch_length,
+                        rollback_depth=result.rollback_depth,
                     ) -> None:
                         from vibe.cardano.serialization import legacy_cbor
 
@@ -650,7 +651,15 @@ def forge_loop(
                                 body=None,
                                 track_certs=True,
                                 near_tip=True,
-                                rollback_depth=0,
+                                # Adopting a sibling forged in the tip's slot
+                                # (the EQ branch of mkCurrentBlockContext) is
+                                # a fork switch: unwind the rolled-back tip
+                                # first, as ChainSel's validateCandidate /
+                                # switchTo roll the LedgerDB back by
+                                # getRollback chainDiff (ChainDB/Impl/
+                                # ChainSel.hs:903-958, 1303-1309) and as the
+                                # peer path does with result.rollback_depth.
+                                rollback_depth=rollback_depth,
                                 path_label="forge_self",
                                 require_block_on_chain_hash=forged_hash,
                             )

@@ -270,7 +270,18 @@ class _Trailing:
         return SimpleNamespace(value=(entries, {}))
 
 
-def _run_loop(lag: int, seconds: float = 0.6) -> list[dict[str, Any]]:
+def _run_loop(
+    lag: int,
+    seconds: float = 0.6,
+    *,
+    result: Any = None,
+    receive_loop: asyncio.AbstractEventLoop | None = None,
+) -> list[dict[str, Any]]:
+    """Run the forge loop for ``seconds`` against a ChainDB whose tip trails the
+    wall clock by ``lag`` slots; every block it forges is recorded and answered
+    with ``result`` (default: not adopted). ``receive_loop`` is the kernel's
+    receive-thread loop, where the adopted-block apply runs.
+    """
     keys = _make_pool_keys()
     start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
     config = NodeConfig(
@@ -289,11 +300,13 @@ def _run_loop(lag: int, seconds: float = 0.6) -> list[dict[str, Any]]:
         stake_distribution={pool_id: 1},
         stake_tvar=SimpleNamespace(value={}),
     )
+    if receive_loop is not None:
+        kernel._receive_loop = receive_loop
     added: list[dict[str, Any]] = []
 
-    def _add_block_inline(**kw: Any) -> SimpleNamespace:
+    def _add_block_inline(**kw: Any) -> Any:
         added.append(kw)
-        return SimpleNamespace(adopted=False)
+        return SimpleNamespace(adopted=False) if result is None else result
 
     trailing = _Trailing(sc, lag)
 
@@ -303,6 +316,7 @@ def _run_loop(lag: int, seconds: float = 0.6) -> list[dict[str, Any]]:
         immutable_db = SimpleNamespace(get_tip_hash=lambda: None, get_tip_slot=lambda: None)
         _lock = _Lock()
         _tip = None
+        ledger_db = None
         add_block_inline = staticmethod(_add_block_inline)
 
         @property
@@ -361,6 +375,78 @@ def test_loop_tip_before_the_forge_slot_builds_on_it() -> None:
 def test_loop_tip_from_the_future_forges_nothing() -> None:
     """GT branch (Forge.hs:226-250): ``TraceBlockFromFuture``, exit early."""
     assert _run_loop(-1) == []
+
+
+def test_chaindb_adopting_a_forged_sibling_is_a_depth_one_switch(tmp_path: Path) -> None:
+    """A sibling forged in the tip's slot (the EQ branch) that wins the Praos
+    tiebreak is a fork switch: chain selection rolls the tip back and adopts the
+    sibling, ``getRollback chainDiff == 1``. Haskell validates the candidate on
+    a LedgerDB fork rolled back by that much (``validateCandidate`` passes
+    ``rollback`` to ``LedgerDB.validateFork``, ChainDB/Impl/ChainSel.hs:1303-1309
+    at 88ae3dbc) and commits it in ``switchTo`` (ChainSel.hs:903-958), so no
+    ledger state of the old tip survives.
+    """
+    chain_db, _ = _chain_db(tmp_path, 432)
+    parent = synth_block(10, 1, None, salt="p")
+    tip = synth_block(11, 2, parent.hash, salt="t", vrf_output=b"\xff" * 64)
+    assert add_inline(chain_db, parent).adopted
+    assert add_inline(chain_db, tip).adopted
+    assert get_block_context(chain_db, 11) == BlockContext(2, Point(10, parent.hash))
+
+    # The lowest VRF output wins the tiebreak against the tip's highest one.
+    sibling = synth_block(11, 2, parent.hash, salt="s", vrf_output=b"\x00" * 64)
+    res = add_inline(chain_db, sibling)
+    assert res.adopted
+    assert res.new_tip == (11, sibling.hash, 2)
+    assert res.rollback_depth == 1
+    assert res.removed_hashes == {tip.hash}
+    chain_db.close()
+
+
+def test_loop_applies_an_adopted_sibling_with_the_switchs_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The forged block goes through chain selection like any other
+    (``addBlockToChainDB`` -> ``ChainDB.addBlockAsync``, NodeKernel/Forge.hs:
+    149, 274-286), so when adopting the sibling switches forks, the ledger
+    bookkeeping of the adopted block unwinds the rolled-back tip first, as the
+    peer path does with ``result.rollback_depth``. Before the fix the forge
+    passed ``rollback_depth=0`` and the old tip's journal entry stayed applied.
+    """
+    from vibe.cardano.node import ledger_updater
+    from vibe.cardano.storage.chaindb import ChainSelectionResult
+
+    applied: list[dict[str, Any]] = []
+
+    async def _record(**kw: Any) -> None:
+        applied.append(kw)
+
+    monkeypatch.setattr(ledger_updater, "apply_adopted_block", _record)
+
+    loop = asyncio.new_event_loop()
+    runner = threading.Thread(target=loop.run_forever, daemon=True)
+    runner.start()
+    try:
+        switch = ChainSelectionResult(
+            adopted=True,
+            new_tip=(0, b"\x12" * 32, 7),
+            rollback_depth=1,
+            removed_hashes={TIP},
+            intersection_hash=PARENT,
+        )
+        added = _run_loop(0, result=switch, receive_loop=loop)
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        runner.join(5)
+        loop.close()
+
+    assert added
+    assert len(applied) == len(added)
+    for kw, blk in zip(applied, added, strict=True):
+        assert kw["path_label"] == "forge_self"
+        assert kw["require_block_on_chain_hash"] == blk["block_hash"]
+        assert kw["slot"] == blk["slot"]
+        assert kw["rollback_depth"] == 1
 
 
 # ---------------------------------------------------------------------------
