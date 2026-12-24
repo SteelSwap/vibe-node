@@ -1,4 +1,4 @@
-"""Disk codecs of the Cardano ``HardForkState`` telescopes: ledger state and ChainDepState.
+"""Disk codecs of the Cardano hard fork block: the ``HardForkState`` telescopes and the ``AnnTip``.
 
 Haskell: the ``EncodeDisk``/``DecodeDisk`` instances of ``HardForkBlock xs``
 for ``LedgerState`` and ``HardForkChainDepState``
@@ -20,7 +20,14 @@ Past eras carry only their bounds, so only a *current* Byron or TPraos era is
 held undecoded. These are what the LedgerDB snapshot ``state`` file and the
 ``ExtLedgerState`` disk codec (plan module 3.14) put around the per-era states.
 
-Created by plan module 3.12 (m7.3.12-hfc-telescope).
+The ``AnnTip`` of the hard fork block is an ``NS`` of the era's own ``AnnTip``
+(SerialiseDisk.hs:100-120: ``encodeNS`` after ``distribAnnTip``,
+``undistribAnnTip`` after ``decodeNS``); each Shelley-based era writes
+``encodeShelleyAnnTip`` = ``defaultEncodeAnnTip toCBOR``. Byron's 4-field
+``TipInfoIsEBB`` codec is DEFER-LOW (m7.4.27).
+
+Created by plan module 3.12 (m7.3.12-hfc-telescope); the ``AnnTip`` codec by
+3.8a (m7.3.8a-header-validation).
 """
 
 from __future__ import annotations
@@ -29,13 +36,23 @@ from typing import Any
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import Decoder, Version
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    ByronBlockNotSupported,
+    CardanoEra,
+    era_of_index,
+)
+from vibe.cardano.consensus.hardfork.combinator.block import (
+    OneEraTipInfo,
+    distrib_ann_tip,
+    undistrib_ann_tip,
+)
 from vibe.cardano.consensus.hardfork.combinator.state import (
     HardForkChainDepState,
     HardForkLedgerState,
     decode_telescope_from,
     encode_telescope_into,
 )
+from vibe.cardano.consensus.header_validation import AnnTip, encode_ann_tip, read_ann_tip
 from vibe.cardano.consensus.protocol.praos import (
     PraosState,
     decode_praos_state_cbor,
@@ -47,14 +64,18 @@ from vibe.cardano.consensus.shelley.ledger import (
     encode_shelley_ledger_state_into,
 )
 from vibe.cardano.ledger.core.state_codec import UndecodedTerm
+from vibe.cardano.serialization.ns import decode_ns, encode_ns
 
 __all__ = [
     "BYRON_OWNER",
     "TPRAOS_OWNER",
+    "decode_disk_ann_tip",
+    "decode_disk_ann_tip_from",
     "decode_disk_chain_dep_state",
     "decode_disk_chain_dep_state_from",
     "decode_disk_ledger_state",
     "decode_disk_ledger_state_from",
+    "encode_disk_ann_tip",
     "encode_disk_chain_dep_state",
     "encode_disk_chain_dep_state_into",
     "encode_disk_ledger_state",
@@ -180,3 +201,43 @@ def decode_disk_chain_dep_state(data: bytes) -> HardForkChainDepState:
     return decode_full(
         _DISK_VERSION, "HardForkChainDepState", decode_disk_chain_dep_state_from, data
     )
+
+
+# ---------------------------------------------------------------------------
+# AnnTip
+# ---------------------------------------------------------------------------
+
+
+def _shelley_based(era_index: int) -> CardanoEra:
+    """The era at ``era_index`` if it has the default ``AnnTip`` codec (Shelley..Conway)."""
+    era = era_of_index(era_index)
+    if era == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("AnnTip (TipInfoIsEBB)")
+    return era
+
+
+def encode_disk_ann_tip(tip: AnnTip[OneEraTipInfo]) -> bytes:
+    """``encodeDisk`` of ``AnnTip (HardForkBlock xs)``: ``encodeNS`` of the era's
+    ``encodeShelleyAnnTip`` after ``distribAnnTip`` (SerialiseDisk.hs:100-109).
+    """
+    era_index, era_tip = distrib_ann_tip(tip)
+    _shelley_based(era_index)
+    return encode_ns(era_index, encode_ann_tip(era_tip))
+
+
+def decode_disk_ann_tip_from(d: Decoder) -> AnnTip[OneEraTipInfo]:
+    """``decodeDisk`` of ``AnnTip (HardForkBlock xs)`` from an open decoder:
+    ``undistribAnnTip`` of ``decodeNS`` (SerialiseDisk.hs:111-120).
+    """
+
+    def era_tip(era_index: int, d: Decoder) -> AnnTip[bytes]:
+        _shelley_based(era_index)
+        return read_ann_tip(d)
+
+    era_index, tip = decode_ns(d, era_tip)
+    return undistrib_ann_tip(era_index, tip)
+
+
+def decode_disk_ann_tip(data: bytes) -> AnnTip[OneEraTipInfo]:
+    """:func:`decode_disk_ann_tip_from` over all of ``data`` (SerialiseDisk.hs:111-120)."""
+    return decode_full(_DISK_VERSION, "AnnTip", decode_disk_ann_tip_from, data)

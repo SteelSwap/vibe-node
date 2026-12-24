@@ -1336,13 +1336,33 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** runs the GSM in every mode, and Genesis components when `ConsensusMode: GenesisMode`. The official mainnet configuration sets `GenesisMode`; the `cardano-testnet` template keeps `PraosMode`. Peras weights are empty in 11.2.4.
 
-**Delta:** vibe-node implements Praos mode only. There is no GSM, no `LedgerStateJudgement`, no `gsm/` directory, no LoE, no tentative headers and no checkpoint enforcement. Only the `PerasState` placeholder of `ExtLedgerState` and its CBOR exist.
+**Delta:** vibe-node implements Praos mode only. There is no GSM, no `LedgerStateJudgement`, no `gsm/` directory, no LoE, no tentative headers and no checkpoint enforcement in the running node: the checkpoints file is read into `TopLevelConfig.checkpoints`, and `header_validation.validate_envelope` checks it (`validateIfCheckpoint`, m7.3.8a), but no live call site validates headers before m7.3.8b and the ChainDB cutover. Only the `PerasState` placeholder of `ExtLedgerState` and its CBOR exist.
 
 **Implications:** steady-state Praos chain selection, which is what a Praos-mode devnet tests, is unchanged. Catch-up behaviour next to Genesis-mode peers differs (LoE, GDD/LoP disconnections). Per D1, a configuration that asks for `GenesisMode` is **refused loudly**, never silently run as Praos. Recheck if a release flips a default before the claim.
 
 **Status:** kept by decision (NEW items in the rework plan); loud refusal required by D1.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Consensus — header validation has no Byron `TipInfoIsEBB` rules, and the block-specific envelope checks wait for m7.3.8b
+
+**Spec reference:** none (consensus). Haskell: `validateEnvelope` and `validateHeader` (ouroboros-consensus `HeaderValidation.hs:369-413`, `:562-585`), `BasicEnvelopeValidation (HardForkBlock xs)` (`HardFork/Combinator/Block.hs:237-279`), `ValidateEnvelope (HardForkBlock xs)` (`HardFork/Combinator/Ledger.hs:392-440`), Byron's `BasicEnvelopeValidation ByronBlock` (ouroboros-consensus-cardano `Byron/Ledger/HeaderValidation.hs:38-52`) and the Shelley `envelopeChecks` (`Shelley/Protocol/Praos.hs`, `Shelley/Ledger/Protocol.hs`).
+
+**Era:** Byron (EBB rules); Shelley … Conway (block-specific checks)
+
+**Spec says:** nothing; the envelope is a consensus construction.
+
+**Haskell does:** within Byron, an EBB shares its block number with its predecessor and its slot with its successor (`TipInfoIsEBB`). Within every era, `additionalEnvelopeChecks` runs the era's own checks after the generic block-number, slot, previous-hash and checkpoint checks: for the Shelley-based eras, the major protocol version against `MaxMajorProtVer`, the header size and the block body size.
+
+**Delta:** `consensus.header_validation` ports the generic checks, `validateHeader`/`revalidateHeader` and `HeaderStateHistory` in full, and the hard fork block's instances (`OneEraTipInfo`, `distribAnnTip`, the cross-era `succ` rule, `HardForkEnvelopeErrWrongEra`/`FromEra`). Two pieces are not there yet. First, the Byron `TipInfoIsEBB` rules: a Byron tip followed by a Byron header raises `ByronBlockNotSupported` instead of a verdict, and the Byron `AnnTip` disk codec is refused. A Byron tip followed by a Shelley header needs no Byron code, because Haskell expects `succ` across an era boundary. Second, the per-era hook: `distribTopLevelConfig` and the Shelley `envelopeChecks` are m7.3.8b, and until then a header whose era matches the ledger view raises `NotImplementedError`, which `validate_envelope` does not turn into a verdict. The Haskell-computed verdicts for crafted envelope mutations are the ledger oracle's `validate_header` op, which waits in the oracle image queue. Until it runs, the crafted-mutation tests are supporting evidence only (the golden bytes and the real Haskell-adopted chain are not).
+
+**Implications:** none for a node started from a Conway Mithril snapshot once m7.3.8b lands. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before m7.3.8b and the ChainDB cutover.
+
+**Status:** Byron EBB paths kept (DEFER-LOW). Block-specific checks: open, m7.3.8b (VNODE-570).
+
+**Discovered during:** M7.3.8a (VNODE-570)
 
 ---
 
