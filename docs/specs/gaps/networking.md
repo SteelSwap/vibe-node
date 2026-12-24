@@ -649,7 +649,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python multiplexer implementation must implement round-robin scheduling with the 4 specified properties. Tests must verify interleaving of segments from multiple mini-protocols, especially when payloads are uneven in size, to ensure no starvation occurs.
 
-**Our status:** TODO
+**Our status:** repaired in M7.7.2 (VNODE-446). The scheduler is in `network-mux/src/Network/Mux/Egress.hs` (ouroboros-network f4bf3dd0): `processSingleWanton` (:288-325) takes at most `sduSize` bytes of a protocol's Wanton per turn and puts the demand back at the end of the queue while bytes remain, and `muxChannel` (`Mux.hs`:868-890) queues a demand only when the Wanton was empty. `vibe.core.multiplexer.egress` ports both. `test_egress.py` transcribes `prop_mux_starvation` (`network-mux/test/Test/Mux.hs`:1102-1250) at an SDU size of 1,280 and checks the exact SDU order.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1296,6 +1296,38 @@ Each gap must be matched to Haskell behavior exactly.
 **Status:** repaired in M7.7.9 (VNODE-536). The rollback is queued as a marker, and headers after its point are dropped from the batch, so every range lies on the peer's current candidate (`_fetch_ranges`). The rest of M7.7.9 (`blockMatchesHeader`, order and count checks) and the fetch decision of M7.7.10 are still open.
 
 **Discovered during:** M7.7 wave D devnet verification (2026-12-24).
+
+---
+
+## Networking — M7.7.2: mux pieces not yet ported
+
+**Spec reference:** Haskell: `network-mux` at ouroboros-network f4bf3dd0. `Mux.hs` `miniProtocolJob` (:321-433), `monitor` (:490-700); `Bearer/Socket.hs` (:460-521); `Trace.hs` (:57-105). Fidelity review NET-2 and NET-12.
+
+**Era:** all
+
+**Spec says:** the network spec describes the mux framing, the per-protocol ingress limit and the fair egress, but not the job and monitor structure.
+
+**Haskell does:** besides the egress and ingress that M7.7.2 ports, the mux:
+
+- runs every mini-protocol as a job under a monitor. An eagerly started responder that ends with bytes still queued fails with `UnexpectedIngress`; bytes left over after a clean end are pushed back for the next run (`pushBackIngressQueue`, `Mux.hs`:370-393);
+- fails the mux on a peer close (`BearerClosed`) read while any mini-protocol runs, and stops normally only when none runs (`Mux.hs`:637-660);
+- reads and writes SDUs with timeouts and fails with `SDUReadTimeout` and `SDUWriteTimeout` (`Bearer/Socket.hs`:460-521);
+- counts mini-protocol, muxer and demuxer failures.
+
+**Delta:** `vibe.core.multiplexer` ports the egress (`Egress.hs`, `muxChannel` send), the demuxer (`Ingress.hs` `demuxer`, all its branches), the SDU codec and the socket bearer sizes. The rest is not ported:
+
+- the protocol runner owns starting and restarting; the mux only records each channel's `MiniProtocolStatus`, which the runner sets with `mark_running`, `mark_idle` and `kill`. There is no end-of-run `UnexpectedIngress` check and no push-back: bytes left in a channel stay there, and the next run of that responder reads them;
+- the mux does not own the mini-protocol tasks, so it cannot cancel them as `withJobPool` does when the mux stops or fails (`Mux.hs`:280-290). Instead closing a channel (which `Multiplexer.run` and `Multiplexer.close` do to every channel) wakes a `send` blocked at the 0x3ffff soft limit, and it raises `MuxClosedError`, so the send never outlives the mux, as in Haskell, where the `retry` (`Mux.hs`:887-893) runs inside the cancelled job;
+- `recv` returns one SDU payload per call rather than all queued bytes at once. The byte count is Haskell's: the first read of a batch empties the counter, as `takeIngressQueue` does;
+- a peer close or a socket error ends `Multiplexer.run` normally, whether or not a protocol runs;
+- no SDU read or write timeouts, and no failure counters;
+- the ingress limit is set per channel when it is registered. The node's registrations (`node/inbound_server.py`, `node/peer_manager.py`) set none yet, so ingress is unlimited until M7.7.4 registers the `nodeToNodeProtocols` budgets (`cardano-diffusion/lib/Cardano/Network/NodeToNode.hs`:343-517).
+
+**Implications:** a peer that floods a mini-protocol is not disconnected until M7.7.4 sets the budgets. A strict xfail in `tests/conformance/divergences/network.toml` tracks the keep-alive case. A stalled peer is not dropped. A peer that leaves mid-protocol is cleaned up like a normal close, so the connection still ends, but it is not counted as a failure. Valid traffic is unaffected: the bytes on the wire, the SDU order and the teardown on bad SDUs match Haskell.
+
+**Status:** open. M7.7.3 (the protocol runner) owns the job structure, the end-of-run checks and push-back. M7.7.4 owns the ingress budgets. The SDU timeouts and the treatment of a peer close are for the connection-manager work (NET-15). Devnet verification of the M7.7.2 part is pending: the pcap check (`tests/network_oracle/pcap_sdus.py`), a message over 65,535 bytes to a Haskell 11.2.4 node, and the teardown vectors (`tests/network_oracle/capture_mux_teardown.py`).
+
+**Discovered during:** M7.7.2 mux egress and ingress (VNODE-446).
 
 ---
 
