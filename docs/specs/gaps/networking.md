@@ -1329,6 +1329,64 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Discovered during:** M7.7.2 mux egress and ingress (VNODE-446).
 
+## Networking — peer-sharing IPv4 addresses were byte-reversed and the peer list framed definite-length
+
+**Spec reference:** `peerAddress = [0, base.word32, portNumber] / [1, base.word32, base.word32, base.word32, base.word32, portNumber]`, `peerAddresses = [* peerAddress]` (ouroboros-network f4bf3dd0, `cardano-diffusion/protocols/cddl/specs/peer-sharing-v14.cddl`). Haskell: `encodeRemoteAddress`/`decodeRemoteAddress` (`ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:29-65`) and `codecPeerSharing` with `encodeListWith` (`ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:50-53, 81-84`).
+
+**Era:** all (N2N V14 onwards)
+
+**Spec says:** an IPv4 peer is a `word32` and a port; the list is any CBOR array. The CDDL does not fix a byte order, and both list encodings are valid.
+
+**Haskell does:** writes the `HostAddress` of `SockAddrInet` with `encodeWord32`. `HostAddress` is the address bytes in network order read as a host-order `Word32`, so on the little-endian hosts the node runs on, 127.0.0.1 is `0x0100007f`. IPv6 writes the four `HostAddress6` words, each four address bytes big-endian. A non-empty list is written indefinite-length, an empty one as `80`. The decoders read with `decodeListLen`, `decodeWord32` and `decodeWord16`, so they reject an indefinite address list, a bignum and an out-of-range word.
+
+**Delta:** `network/peersharing.py` packed IPv4 with `struct` `'!I'` both ways, so every IPv4 address was byte-reversed in both directions (LIVE-5, NET-16). It wrote the peer list definite-length, decoded `cbor2` objects (accepting bignums, an indefinite address list and ports above 65535), and its `inet_aton` encoder also accepted shorthand forms such as `127.1`. The client truncated a reply with more peers than requested; Haskell's `peerSharingClient` throws `PeerSharingProtocolViolation` (`ouroboros-network/lib/Ouroboros/Network/PeerSharing.hs:126-130`). A topology hostname in the peer registry made the encoder fail and stopped the peer-sharing responder.
+
+**Implications:** a Haskell node asking vibe-node for peers got wrong addresses, and the addresses vibe-node learned were wrong too. It does not change block or transaction validity.
+
+**Status:** repaired in M7.7.5a (VNODE-653); devnet verification pending. Both codecs are ported token by token onto `binary.Encoder`/`binary.CborReader`. vibe writes the little-endian word on every host. Haskell's own output depends on its host's byte order, so a Haskell node on a big-endian host would write network order; no supported platform is big-endian. The server leaves out entries that are not IP literals (Haskell's server can only hold `SockAddr`s). The 7 strict xfails in `tests/conformance/divergences/network.toml` pass against the sidecar's Haskell-encoded vectors and are deleted. The responder that shares only advertisable peers waits for M7.2.10.
+
+**Discovered during:** fidelity review (NET-16), the preview deployment (LIVE-5), and the m7.0.5 CDDL lane.
+
+---
+
+## Networking — peer-sharing decoders and leftover bytes
+
+**Spec reference:** Haskell: `codecPeerSharing.decodeMsg` (`ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:62-63`) and `decodeRemoteAddress` (`ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:51`) begin with `_ <- CBOR.decodeListLen`; the typed-protocols driver keeps what a decoder leaves unread as the start of the next message (`mkCodecCborLazyBS`).
+
+**Era:** all (N2N V14 onwards)
+
+**Spec says:** each message is one CBOR array of the listed shape.
+
+**Haskell does:** reads the fields the key calls for, whatever list length was declared. `81 00 05` (a one-element list, then the amount) decodes as `MsgShareRequest 5`. In `83 00 05 81 02`, `MsgShareRequest 5` is followed by `MsgDone`, because the declared third element is left for the next decode.
+
+**Delta:** `vibe.cardano.network.peersharing.decode_message` also ignores the declared lengths, so on a whole buffer `81 00 05` decodes as Haskell decodes it. But `ProtocolRunner` frames the stream by CBOR items, not by what the decoder consumed. It hands the codec `81 00` alone, which fails, and it treats `83 00 05 81 02` as one item, which `decode_message` rejects for its leftover bytes. Keep-alive is not affected: `codecKeepAlive_v2` checks the length (`Codec.hs:63-72`).
+
+**Implications:** only a peer that sends malformed peer-sharing messages sees a difference: vibe disconnects where Haskell would read on. Haskell nodes never send such bytes.
+
+**Status:** open. It needs the driver to frame by decoder consumption (m7.7.3, `vibe.core.protocols.runner`). Then the codec can return the bytes it consumed, as `mkCodecCborLazyBS` does.
+
+**Discovered during:** M7.7.5a (VNODE-653), porting `decodeMsg`.
+
+---
+
+## Networking — the keep-alive responder starts its StClient timer on demand
+
+**Spec reference:** Haskell: `timeLimitsKeepAlive` (`ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/KeepAlive/Codec.hs:108-116`, StClient `Just 97`), applied by `runPeerWithLimits` inside the protocol thread; the keep-alive responder is `StartOnDemandAny` (`cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:318-321`, `ouroboros-network/framework/lib/Ouroboros/Network/Mux.hs:314-317`); the mux forks an on-demand thread only once ingress data arrives (`network-mux/src/Network/Mux.hs:592-605, 750-770`), and the inbound governor restarts a finished responder the same way (`ouroboros-network/framework/lib/Ouroboros/Network/InboundGovernor.hs:466`).
+
+**Era:** all
+
+**Spec says:** the keep-alive state machine and its per-state limits; the spec does not say when the responder's clock starts.
+
+**Haskell does:** an inbound or duplex connection on which no responder data has arrived runs no keep-alive thread and so no 97 s timer. The thread, and its timer, start on the first ingress data for keep-alive or for any other `StartOnDemand` responder (chain-sync, block-fetch, tx-submission, peer-sharing). After `MsgDone` the responder is restarted on demand and is idle again.
+
+**Delta:** the M7.7.5a runner first armed the 97 s limit on its very first wait and again on every restart, so an idle or restarted responder raised `ExceededTimeLimit` after 97 s and was gone while the connection stayed open. A Haskell peer that later promoted the connection to warm got no echo and timed out after 60 s. Now `run_keep_alive_server` waits for the first message of each run with no limit and applies StClient only after it. One difference remains: vibe starts the clock on keep-alive's own first message, where `StartOnDemandAny` also starts it on data for another responder. vibe is the more lenient side: it never times out where Haskell would not.
+
+**Implications:** without the fix, an idle duplex connection lost its keep-alive responder and Haskell then dropped the connection, which breaks the devnet criterion of zero keep-alive timeouts. The remaining difference affects only a peer that sends other responder traffic but no keep-alive ping for 97 s; Haskell's own keep-alive client pings as soon as it starts.
+
+**Status:** repaired in M7.7.5a (VNODE-653), with the residual difference open until the vibe mux has an on-demand start mode (m7.7.2). A responder timeout ends the protocol but not yet the connection (m7.7.4).
+
+**Discovered during:** M7.7.5a (VNODE-653) adversarial review.
+
 ---
 
 ## Deliberate deviations (vibe-node vs Haskell)

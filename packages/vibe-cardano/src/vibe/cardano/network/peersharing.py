@@ -1,70 +1,122 @@
-"""Peer-Sharing miniprotocol CBOR message types (N2N protocol ID 10).
+"""Peer-Sharing mini-protocol (N2N mini-protocol 10): type, codec and limits.
 
-Implements the peer-sharing miniprotocol defined in the Ouroboros
-network specification and the Haskell reference implementation:
+One module for what Haskell splits over ``Type.hs``, ``Codec.hs`` and the
+address codec; the client and server runners are in
+:mod:`vibe.cardano.network.peersharing_protocol`.
 
-* **MsgShareRequest(amount)** — client requests up to N peer addresses
-* **MsgSharePeers(peers)** — server responds with a list of peer addresses
-* **MsgDone** — client terminates the protocol
+Haskell counterparts (ouroboros-network at the pin, ``vendor/ouroboros-network``):
 
-Wire format references:
-    - ``codecPeerSharing`` in ``Ouroboros.Network.Protocol.PeerSharing.Codec``
-    - ``PeerSharing`` protocol type in ``Ouroboros.Network.Protocol.PeerSharing.Type``
+* ``Ouroboros.Network.Protocol.PeerSharing.Type``
+  (ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Type.hs):
+  ``PeerSharingAmount`` (a ``Word8``, :29-31), the states
+  ``StIdle``/``StBusy``/``StDone`` and the messages.
+* ``Ouroboros.Network.Protocol.PeerSharing.Codec``
+  (ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs):
+  ``codecPeerSharing`` (:32-93) with ``encodeListWith``/``decodeListWith``
+  (:79-93), ``byteLimitsPeerSharing`` (:123-142) and ``timeLimitsPeerSharing``
+  (:145-164).
+* ``Ouroboros.Network.PeerSelection.PeerSharing.Codec``
+  (ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:15-65):
+  ``encodeRemoteAddress``/``decodeRemoteAddress``, the codec the node plugs in
+  (cardano-diffusion's ``peerSharingCodec``).
 
-CBOR encoding:
-    MsgShareRequest  [0, amount :: word8]
-    MsgSharePeers    [1, [* peerAddress]]
+Wire format (``peer-sharing-v14.cddl``, cardano-diffusion/protocols/cddl/specs)::
+
+    MsgShareRequest  [0, word8]
+    MsgSharePeers    [1, peerAddresses]      ; indefinite list unless empty
     MsgDone          [2]
+    peerAddress      [0, word32, word16]                         ; IPv4
+                   / [1, word32, word32, word32, word32, word16] ; IPv6
 
-peerAddress:
-    IPv4  [0, word32, word16]                         -- tag + 32-bit IP + port
-    IPv6  [1, word32, word32, word32, word32, word16]  -- tag + 4x32-bit + port
+The IPv4 ``word32`` is the ``HostAddress`` as the ``network`` package holds
+it: the address bytes in network order read as a host-order ``Word32``. The
+Haskell node runs on little-endian hosts, so 127.0.0.1 goes on the wire as
+``0x0100007f``; vibe writes and reads that byte order on any host (see the
+peer-sharing gap entry in docs/specs/gaps/networking.md). The IPv6 words are
+the ``HostAddress6`` tuple: each group of four address bytes big-endian.
 """
 
 from __future__ import annotations
 
-import socket
-import struct
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+import enum
+import ipaddress
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Protocol as TypingProtocol
 from typing import Union
 
-from vibe.cardano.serialization import legacy_cbor
+from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.encoder import Encoder
+from vibe.cardano.binary.reader import CborReader
+from vibe.cardano.network.mux.api import LONG_WAIT, WAIT_FOREVER
+from vibe.core.protocols.agency import Agency, Message, Protocol, ProtocolError
+from vibe.core.protocols.codec import CodecError
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
+__all__ = [
+    "AMOUNT_MAX",
+    "AMOUNT_MIN",
+    "PEER_SHARING_BYTE_LIMITS",
+    "PEER_SHARING_PROTOCOL_ID",
+    "PEER_SHARING_TIME_LIMITS",
+    "ClientMessage",
+    "MsgDone",
+    "MsgSharePeers",
+    "MsgShareRequest",
+    "PeerAddress",
+    "PeerSharingByteLimits",
+    "PeerSharingCodec",
+    "PeerSharingMessage",
+    "PeerSharingProtocol",
+    "PeerSharingState",
+    "PeerSharingTimeLimits",
+    "PsMsgDone",
+    "PsMsgSharePeers",
+    "PsMsgShareRequest",
+    "ServerMessage",
+    "decode_client_message",
+    "decode_message",
+    "decode_peer_address",
+    "decode_server_message",
+    "encode_done",
+    "encode_message",
+    "encode_peer_address",
+    "encode_share_peers",
+    "encode_share_request",
+    "is_ip_literal",
+]
 
 PEER_SHARING_PROTOCOL_ID: int = 10
-"""Peer-sharing is miniprotocol number 10 (N2N)."""
+"""Peer sharing is mini-protocol 10 on the N2N mux."""
 
-# CBOR message tags (first element of the outer list).
 _MSG_SHARE_REQUEST: int = 0
 _MSG_SHARE_PEERS: int = 1
 _MSG_DONE: int = 2
 
-# Amount range: word8 (0..255)
+#: ``PeerSharingAmount`` wraps a ``Word8`` (Type.hs:29-31).
 AMOUNT_MIN: int = 0
-AMOUNT_MAX: int = 255
+AMOUNT_MAX: int = 0xFF
 
-# Peer address tags
-_PEER_ADDR_IPV4: int = 0
-_PEER_ADDR_IPV6: int = 1
+_ADDR_IPV4: int = 0
+_ADDR_IPV6: int = 1
+
+#: The network codecs are unversioned; the ledger-binary ``Encoder`` wants a
+#: version, which plain tokens never read.
+_PLAIN = Version(0)
 
 
 # ---------------------------------------------------------------------------
-# Peer address dataclass
+# Addresses (PeerSelection/PeerSharing/Codec.hs)
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class PeerAddress:
-    """A peer's network address (IPv4 or IPv6).
+    """A peer's socket address: Haskell's ``SockAddrInet``/``SockAddrInet6``.
 
-    Attributes:
-        ip: The IP address as a string (e.g., ``"192.168.1.1"`` or ``"::1"``).
-        port: The TCP port number (0..65535).
-        is_ipv6: Whether this is an IPv6 address.
+    ``ip`` is an IP literal. ``is_ipv6`` mirrors the constructor; the encoder
+    takes the family from the literal itself, as a ``SockAddr`` carries it.
+    The IPv6 flow info and scope id are not on the wire (the decoder sets them
+    to 0, Codec.hs:64), so they are not kept.
     """
 
     ip: str
@@ -72,284 +124,388 @@ class PeerAddress:
     is_ipv6: bool = False
 
 
+class _Addressable(TypingProtocol):
+    ip: str
+    port: int
+
+
+def is_ip_literal(ip: str) -> bool:
+    """Whether ``ip`` is an IPv4 or IPv6 literal (something a ``SockAddr`` can hold)."""
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return True
+
+
+def _write_peer_address(e: Encoder, addr: _Addressable) -> None:
+    """``encodeRemoteAddress`` (Codec.hs:29-42).
+
+    Raises ``ValueError`` for anything that is not a ``SockAddrInet``/``SockAddrInet6``:
+    a hostname or shorthand form (``127.1``), or a port outside ``Word16``.
+    """
+    ip = ipaddress.ip_address(addr.ip)  # strict literal; raises ValueError
+    port = addr.port
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 <= port <= 0xFFFF:
+        raise ValueError(f"port must be a word16 (PortNumber), got {port!r}")
+    if isinstance(ip, ipaddress.IPv4Address):
+        # SockAddrInet pn w: encodeWord32 w, with w the HostAddress (host order).
+        e.encode_list_len(3)
+        e.encode_word(_ADDR_IPV4)
+        e.encode_word32(int.from_bytes(ip.packed, "little"))
+        e.encode_word16(port)
+    else:
+        # SockAddrInet6 pn _ (w1, w2, w3, w4) _: the four HostAddress6 words.
+        packed = ip.packed
+        e.encode_list_len(6)
+        e.encode_word(_ADDR_IPV6)
+        for i in range(0, 16, 4):
+            e.encode_word32(int.from_bytes(packed[i : i + 4], "big"))
+        e.encode_word16(port)
+
+
+def _read_peer_address(d: CborReader) -> PeerAddress:
+    """``decodeRemoteAddress`` (Codec.hs:49-65): the list length read is ignored."""
+    d.decode_list_len()
+    tok = d.decode_word()
+    if tok == _ADDR_IPV4:
+        w = d.decode_word32()
+        port = d.decode_word16()
+        return PeerAddress(str(ipaddress.IPv4Address(w.to_bytes(4, "little"))), port)
+    if tok == _ADDR_IPV6:
+        words = [d.decode_word32() for _ in range(4)]
+        port = d.decode_word16()
+        packed = b"".join(w.to_bytes(4, "big") for w in words)
+        return PeerAddress(str(ipaddress.IPv6Address(packed)), port, is_ipv6=True)
+    d.fail(f"Serialise.decode.SockAddr unexpected tok {tok}")
+
+
+def encode_peer_address(addr: _Addressable) -> bytes:
+    """The bytes of one ``peerAddress`` (``encodeRemoteAddress``)."""
+    e = Encoder(_PLAIN)
+    _write_peer_address(e, addr)
+    return e.result()
+
+
+def decode_peer_address(data: bytes) -> PeerAddress:
+    """Decode exactly one ``peerAddress`` (``decodeRemoteAddress``).
+
+    Raises:
+        ValueError: on a decoder failure or leftover input.
+    """
+    d = CborReader(data)
+    try:
+        addr = _read_peer_address(d)
+    except DecoderError as exc:
+        raise ValueError(f"peer address: {exc}") from exc
+    if not d.at_end():
+        raise ValueError(f"peer address: {d.peek_available()} bytes left over")
+    return addr
+
+
 # ---------------------------------------------------------------------------
-# Message dataclasses
+# Type.hs
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class MsgShareRequest:
-    """Client -> Server: request up to N peer addresses.
+class PeerSharingState(enum.Enum):
+    """``data PeerSharing peerAddress where StIdle | StBusy | StDone`` (Type.hs)."""
 
-    Wire format: ``[0, amount]``
+    StIdle = "idle"
+    """The client has agency: it sends ``MsgShareRequest`` or ``MsgDone``."""
 
-    The amount is a word8 (0..255) indicating the maximum number of
-    peer addresses the client would like to receive.
-    """
+    StBusy = "busy"
+    """The server has agency: it answers ``MsgSharePeers``."""
 
-    amount: int
-    msg_id: int = field(default=_MSG_SHARE_REQUEST, init=False)
-
-
-@dataclass(frozen=True, slots=True)
-class MsgSharePeers:
-    """Server -> Client: respond with a list of peer addresses.
-
-    Wire format: ``[1, [* peerAddress]]``
-
-    The peer list may be empty, and may contain fewer peers than
-    requested. Each entry is a ``PeerAddress``.
-    """
-
-    peers: tuple[PeerAddress, ...]
-    msg_id: int = field(default=_MSG_SHARE_PEERS, init=False)
+    StDone = "done"
+    """Terminal state; nobody has agency."""
 
 
-@dataclass(frozen=True, slots=True)
-class MsgDone:
-    """Client -> Server: terminate the peer-sharing protocol.
-
-    Wire format: ``[2]``
-    """
-
-    msg_id: int = field(default=_MSG_DONE, init=False)
+def _check_amount(amount: int) -> int:
+    if isinstance(amount, bool) or not isinstance(amount, int):
+        raise ValueError(f"amount must be a word8, got {amount!r}")
+    if not AMOUNT_MIN <= amount <= AMOUNT_MAX:
+        raise ValueError(f"amount must be a word8 (0..255), got {amount}")
+    return amount
 
 
-#: Union of all client-to-server message types.
+class MsgShareRequest(Message[PeerSharingState]):
+    """``MsgShareRequest :: PeerSharingAmount -> Message (PeerSharing peerAddress) StIdle StBusy``."""
+
+    __slots__ = ("amount",)
+    msg_id = _MSG_SHARE_REQUEST
+
+    def __init__(self, amount: int) -> None:
+        super().__init__(PeerSharingState.StIdle, PeerSharingState.StBusy)
+        self.amount = _check_amount(amount)
+
+    def __eq__(self, other: object) -> bool:
+        return type(other) is type(self) and other.amount == self.amount  # type: ignore[attr-defined]
+
+    def __hash__(self) -> int:
+        return hash((self.msg_id, self.amount))
+
+    def __repr__(self) -> str:
+        return f"MsgShareRequest(amount={self.amount})"
+
+
+class MsgSharePeers(Message[PeerSharingState]):
+    """``MsgSharePeers :: [peerAddress] -> Message (PeerSharing peerAddress) StBusy StIdle``."""
+
+    __slots__ = ("peers",)
+    msg_id = _MSG_SHARE_PEERS
+
+    def __init__(self, peers: Iterable[PeerAddress]) -> None:
+        super().__init__(PeerSharingState.StBusy, PeerSharingState.StIdle)
+        self.peers: tuple[PeerAddress, ...] = tuple(peers)
+
+    def __eq__(self, other: object) -> bool:
+        return type(other) is type(self) and other.peers == self.peers  # type: ignore[attr-defined]
+
+    def __hash__(self) -> int:
+        return hash((self.msg_id, self.peers))
+
+    def __repr__(self) -> str:
+        return f"MsgSharePeers(peers={self.peers!r})"
+
+
+class MsgDone(Message[PeerSharingState]):
+    """``MsgDone :: Message (PeerSharing peerAddress) StIdle StDone``."""
+
+    __slots__ = ()
+    msg_id = _MSG_DONE
+
+    def __init__(self) -> None:
+        super().__init__(PeerSharingState.StIdle, PeerSharingState.StDone)
+
+    def __eq__(self, other: object) -> bool:
+        return type(other) is type(self)
+
+    def __hash__(self) -> int:
+        return hash(self.msg_id)
+
+    def __repr__(self) -> str:
+        return "MsgDone()"
+
+
+# The typed-message names the runners and older tests use; the same classes.
+PsMsgShareRequest = MsgShareRequest
+PsMsgSharePeers = MsgSharePeers
+PsMsgDone = MsgDone
+
+#: Messages the client sends.
 ClientMessage = Union[MsgShareRequest, MsgDone]
-
-#: Union of all server-to-client message types.
+#: Messages the server sends.
 ServerMessage = MsgSharePeers
-
-#: Union of all peer-sharing message types.
+#: All peer-sharing messages.
 PeerSharingMessage = Union[MsgShareRequest, MsgSharePeers, MsgDone]
 
 
-# ---------------------------------------------------------------------------
-# Peer address encode / decode
-# ---------------------------------------------------------------------------
+class PeerSharingProtocol(Protocol[PeerSharingState]):
+    """``instance Protocol (PeerSharing peerAddress)`` (Type.hs): the agency of each state."""
 
+    _AGENCY = {
+        PeerSharingState.StIdle: Agency.Client,
+        PeerSharingState.StBusy: Agency.Server,
+        PeerSharingState.StDone: Agency.Nobody,
+    }
+    _VALID: dict[PeerSharingState, frozenset[type[Message[PeerSharingState]]]] = {
+        PeerSharingState.StIdle: frozenset({MsgShareRequest, MsgDone}),
+        PeerSharingState.StBusy: frozenset({MsgSharePeers}),
+        PeerSharingState.StDone: frozenset(),
+    }
 
-def encode_peer_address(addr: PeerAddress) -> list:
-    """Encode a PeerAddress to a CBOR-compatible list.
+    def initial_state(self) -> PeerSharingState:
+        return PeerSharingState.StIdle
 
-    IPv4: ``[0, word32, word16]`` where word32 is the IP packed as big-endian.
-    IPv6: ``[1, word32, word32, word32, word32, word16]`` where the IP is
-    packed as four big-endian 32-bit words.
-
-    Args:
-        addr: The peer address to encode.
-
-    Returns:
-        A list suitable for inclusion in a CBOR-encoded MsgSharePeers.
-
-    Raises:
-        ValueError: If the address cannot be packed.
-    """
-    if addr.is_ipv6:
-        packed = socket.inet_pton(socket.AF_INET6, addr.ip)
-        w0, w1, w2, w3 = struct.unpack("!IIII", packed)
-        return [_PEER_ADDR_IPV6, w0, w1, w2, w3, addr.port]
-    else:
-        packed = socket.inet_aton(addr.ip)
-        (w,) = struct.unpack("!I", packed)
-        return [_PEER_ADDR_IPV4, w, addr.port]
-
-
-def decode_peer_address(term: list) -> PeerAddress:
-    """Decode a CBOR-decoded list into a PeerAddress.
-
-    Args:
-        term: A list in one of the wire formats:
-            - ``[0, word32, word16]`` for IPv4
-            - ``[1, word32, word32, word32, word32, word16]`` for IPv6
-
-    Returns:
-        A PeerAddress instance.
-
-    Raises:
-        ValueError: If the term does not match a valid peer address format.
-    """
-    # Accept both list and indefinite-length CBOR sequences.
-    if not isinstance(term, (list, tuple)):
+    def agency(self, state: PeerSharingState) -> Agency:
         try:
-            term = list(term)
-        except TypeError:
-            raise ValueError(f"Expected peer address list, got: {term!r}")
-    if len(term) < 1:
-        raise ValueError(f"Expected peer address list, got: {term!r}")
+            return self._AGENCY[state]
+        except KeyError:
+            raise ProtocolError(f"Unknown peer-sharing state: {state!r}") from None
 
-    tag = term[0]
+    def valid_messages(
+        self, state: PeerSharingState
+    ) -> frozenset[type[Message[PeerSharingState]]]:
+        try:
+            return self._VALID[state]
+        except KeyError:
+            raise ProtocolError(f"Unknown peer-sharing state: {state!r}") from None
 
-    if tag == _PEER_ADDR_IPV4:
-        if len(term) != 3:
-            raise ValueError(f"IPv4 peer address: expected 3 elements, got {len(term)}")
-        w = term[1]
-        port = term[2]
-        if not isinstance(w, int) or not isinstance(port, int):
-            raise ValueError(f"IPv4 peer address: expected integers, got {term!r}")
-        packed = struct.pack("!I", w)
-        ip = socket.inet_ntoa(packed)
-        return PeerAddress(ip=ip, port=port, is_ipv6=False)
 
-    elif tag == _PEER_ADDR_IPV6:
-        if len(term) != 6:
-            raise ValueError(f"IPv6 peer address: expected 6 elements, got {len(term)}")
-        w0, w1, w2, w3, port = term[1], term[2], term[3], term[4], term[5]
-        if not all(isinstance(v, int) for v in (w0, w1, w2, w3, port)):
-            raise ValueError(f"IPv6 peer address: expected integers, got {term!r}")
-        packed = struct.pack("!IIII", w0, w1, w2, w3)
-        ip = socket.inet_ntop(socket.AF_INET6, packed)
-        return PeerAddress(ip=ip, port=port, is_ipv6=True)
+# ---------------------------------------------------------------------------
+# Codec.hs: codecPeerSharing (encodeRemoteAddress, decodeRemoteAddress)
+# ---------------------------------------------------------------------------
 
+
+def encode_message(msg: PeerSharingMessage) -> bytes:
+    """``encodeMsg`` of ``codecPeerSharing`` (Codec.hs:44-56, 81-84).
+
+    Raises ``ValueError`` when an address is not an IP literal with a word16 port.
+    """
+    e = Encoder(_PLAIN)
+    if isinstance(msg, MsgShareRequest):
+        e.encode_list_len(2)
+        e.encode_word(_MSG_SHARE_REQUEST)
+        e.encode_word8(msg.amount)  # CBOR.encode on Word8 is encodeWord8
+    elif isinstance(msg, MsgSharePeers):
+        e.encode_list_len(2)
+        e.encode_word(_MSG_SHARE_PEERS)
+        # encodeListWith: [] is encodeListLen 0; otherwise indefinite, then a break.
+        if not msg.peers:
+            e.encode_list_len(0)
+        else:
+            e.encode_list_len_indef()
+            for p in msg.peers:
+                _write_peer_address(e, p)
+            e.encode_break()
+    elif isinstance(msg, MsgDone):
+        e.encode_list_len(1)
+        e.encode_word(_MSG_DONE)
     else:
-        raise ValueError(f"Unknown peer address tag: {tag}")
-
-
-# ---------------------------------------------------------------------------
-# Encode
-# ---------------------------------------------------------------------------
+        raise ValueError(f"not a peer-sharing message: {msg!r}")
+    return e.result()
 
 
 def encode_share_request(amount: int) -> bytes:
-    """Encode MsgShareRequest: ``[0, amount]``.
-
-    Args:
-        amount: Number of peers to request (0..255).
-
-    Returns:
-        CBOR-encoded bytes ready for the multiplexer.
-
-    Raises:
-        ValueError: If the amount is out of the word8 range.
-    """
-    if not (AMOUNT_MIN <= amount <= AMOUNT_MAX):
-        raise ValueError(f"Amount must be word8 (0..255), got: {amount}")
-    return legacy_cbor.dumps([_MSG_SHARE_REQUEST, amount])
+    """``[0, amount]`` (Codec.hs:46-49). Raises ``ValueError`` outside word8."""
+    return encode_message(MsgShareRequest(amount))
 
 
-def encode_share_peers(peers: Sequence[PeerAddress]) -> bytes:
-    """Encode MsgSharePeers: ``[1, [* peerAddress]]``.
-
-    Args:
-        peers: Sequence of PeerAddress instances to encode.
-
-    Returns:
-        CBOR-encoded bytes ready for the multiplexer.
-    """
-    return legacy_cbor.dumps([_MSG_SHARE_PEERS, [encode_peer_address(p) for p in peers]])
+def encode_share_peers(peers: Iterable[_Addressable]) -> bytes:
+    """``[1, peerAddresses]`` (Codec.hs:50-53), framed by ``encodeListWith``."""
+    return encode_message(MsgSharePeers(peers))  # type: ignore[arg-type]
 
 
 def encode_done() -> bytes:
-    """Encode MsgDone: ``[2]``.
-
-    Returns:
-        CBOR-encoded bytes ready for the multiplexer.
-    """
-    return legacy_cbor.dumps([_MSG_DONE])
+    """``[2]`` (Codec.hs:54-56)."""
+    return encode_message(MsgDone())
 
 
-# ---------------------------------------------------------------------------
-# Decode
-# ---------------------------------------------------------------------------
+def _read_peer_list(d: CborReader) -> tuple[PeerAddress, ...]:
+    """``decodeListWith decodeRemoteAddress`` (Codec.hs:88-93)."""
+    n = d.decode_list_len_or_indef()
+    if n is None:  # decodeSequenceLenIndef: elements until a break
+        out = []
+        while not d.decode_break_or():
+            out.append(_read_peer_address(d))
+        return tuple(out)
+    return tuple(_read_peer_address(d) for _ in range(n))  # decodeSequenceLenN
 
 
-def decode_message(cbor_bytes: bytes) -> PeerSharingMessage:
-    """Decode any peer-sharing message from CBOR bytes.
+#: The state of the agent that sends each key, for a decode given no state.
+_SENDER_STATE = {
+    _MSG_SHARE_REQUEST: PeerSharingState.StIdle,
+    _MSG_SHARE_PEERS: PeerSharingState.StBusy,
+    _MSG_DONE: PeerSharingState.StIdle,
+}
 
-    Handles all three message types: MsgShareRequest, MsgSharePeers,
-    and MsgDone.
 
-    Args:
-        cbor_bytes: Raw CBOR payload (one complete message).
+def _decode_msg(d: CborReader, state: PeerSharingState | None) -> PeerSharingMessage:
+    """``decodeMsg stok`` of ``codecPeerSharing`` (Codec.hs:58-77), every case."""
+    d.decode_list_len()  # _ <- CBOR.decodeListLen: the length is not checked
+    key = d.decode_word()
+    st = _SENDER_STATE.get(key, PeerSharingState.StIdle) if state is None else state
+    if st is PeerSharingState.StDone:
+        d.fail("codecPeerSharing: StDone is not an active state")  # notActiveState
+    if (st, key) == (PeerSharingState.StIdle, _MSG_SHARE_REQUEST):
+        return MsgShareRequest(d.decode_word8())
+    if (st, key) == (PeerSharingState.StBusy, _MSG_SHARE_PEERS):
+        return MsgSharePeers(_read_peer_list(d))
+    if (st, key) == (PeerSharingState.StIdle, _MSG_DONE):
+        return MsgDone()
+    d.fail(f"codecPeerSharing.{st.name}: unexpected key: {key}")
 
-    Returns:
-        One of: MsgShareRequest, MsgSharePeers, MsgDone.
+
+def decode_message(cbor_bytes: bytes, state: PeerSharingState | None = None) -> PeerSharingMessage:
+    """Decode one peer-sharing message, as ``codecPeerSharing`` does.
+
+    ``state`` is the state the message is received in (Haskell's ``stok``);
+    ``None`` reads it in the state of the agent that sends its key. The
+    declared list lengths are ignored, as in Haskell. The input must be
+    exactly one message: leftover bytes raise, where Haskell would read them
+    as the start of the next message (see the gap entry).
 
     Raises:
-        ValueError: If the message ID is unknown or the payload is invalid.
+        ValueError: on every failure Haskell's decoder reports, and on leftover input.
     """
-    msg = legacy_cbor.loads(cbor_bytes)
-
-    # A definite-length array only: Haskell reads the message with decodeListLen,
-    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
-    # (The peer list inside MsgSharePeers is a separate matter; see below.)
-    if type(msg) is not list or len(msg) < 1:
-        raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
-
-    msg_id = msg[0]
-
-    if msg_id == _MSG_SHARE_REQUEST:
-        if len(msg) != 2:
-            raise ValueError(f"MsgShareRequest: expected 2 elements, got {len(msg)}")
-        amount = msg[1]
-        if not isinstance(amount, int) or isinstance(amount, bool):
-            raise ValueError(f"Amount must be an integer, got: {amount!r}")
-        if not (AMOUNT_MIN <= amount <= AMOUNT_MAX):
-            raise ValueError(f"Amount must be word8 (0..255), got: {amount}")
-        return MsgShareRequest(amount=amount)
-
-    elif msg_id == _MSG_SHARE_PEERS:
-        if len(msg) != 2:
-            raise ValueError(f"MsgSharePeers: expected 2 elements, got {len(msg)}")
-        peer_list = msg[1]
-        # Accept both definite (list) and indefinite-length CBOR lists.
-        # Haskell encodes peer addresses with indefinite-length encoding
-        # which cbor2 decodes as IndefiniteFrozenList, not plain list.
-        try:
-            peers = tuple(decode_peer_address(p) for p in peer_list)
-        except TypeError:
-            raise ValueError(
-                f"MsgSharePeers: expected iterable of peers, got {type(peer_list).__name__}"
-            )
-        return MsgSharePeers(peers=peers)
-
-    elif msg_id == _MSG_DONE:
-        if len(msg) != 1:
-            raise ValueError(f"MsgDone: expected 1 element, got {len(msg)}")
-        return MsgDone()
-
-    else:
-        raise ValueError(f"Unknown peer-sharing message ID: {msg_id}")
+    d = CborReader(cbor_bytes)
+    try:
+        msg = _decode_msg(d, state)
+    except DecoderError as exc:
+        raise ValueError(f"peer-sharing: {exc}") from exc
+    if not d.at_end():
+        raise ValueError(f"peer-sharing: {d.peek_available()} bytes left after the message")
+    return msg
 
 
 def decode_server_message(cbor_bytes: bytes) -> ServerMessage:
-    """Decode a server-to-client peer-sharing message from CBOR bytes.
-
-    The only server message is MsgSharePeers.
-
-    Args:
-        cbor_bytes: Raw CBOR payload.
-
-    Returns:
-        MsgSharePeers.
-
-    Raises:
-        ValueError: If the message is not a valid server message.
-    """
-    msg = decode_message(cbor_bytes)
-    if not isinstance(msg, MsgSharePeers):
-        raise ValueError(f"Expected server message (MsgSharePeers), got: {type(msg).__name__}")
-    return msg
+    """Decode a message received in ``StBusy`` (``MsgSharePeers``)."""
+    return decode_message(cbor_bytes, PeerSharingState.StBusy)  # type: ignore[return-value]
 
 
 def decode_client_message(cbor_bytes: bytes) -> ClientMessage:
-    """Decode a client-to-server peer-sharing message from CBOR bytes.
+    """Decode a message received in ``StIdle`` (``MsgShareRequest`` or ``MsgDone``)."""
+    return decode_message(cbor_bytes, PeerSharingState.StIdle)  # type: ignore[return-value]
 
-    Client messages are MsgShareRequest and MsgDone.
 
-    Args:
-        cbor_bytes: Raw CBOR payload.
+class PeerSharingCodec:
+    """``codecPeerSharing encodeRemoteAddress decodeRemoteAddress`` for ``ProtocolRunner``.
 
-    Returns:
-        One of: MsgShareRequest, MsgDone.
-
-    Raises:
-        ValueError: If the message is not a valid client message.
+    The runner's ``decode`` is given no state, so this decodes in the
+    sender's state and the runner checks the agency.
     """
-    msg = decode_message(cbor_bytes)
-    if not isinstance(msg, (MsgShareRequest, MsgDone)):
-        raise ValueError(
-            f"Expected client message (MsgShareRequest or MsgDone), got: {type(msg).__name__}"
-        )
-    return msg
+
+    def encode(self, message: Message[PeerSharingState]) -> bytes:
+        try:
+            return encode_message(message)  # type: ignore[arg-type]
+        except ValueError as exc:
+            raise CodecError(str(exc)) from exc
+
+    def decode(self, data: bytes) -> Message[PeerSharingState]:
+        try:
+            return decode_message(data)
+        except ValueError as exc:
+            raise CodecError(str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Codec.hs: byteLimitsPeerSharing, timeLimitsPeerSharing
+# ---------------------------------------------------------------------------
+
+#: ``maxTransmissionUnit = 4 * 1440 - 8`` (Codec.hs:129-130): one request and
+#: its reply fit a TCP initial window with the 8-byte mux header.
+MAX_TRANSMISSION_UNIT: int = 4 * 1440 - 8
+
+
+def _require_active(state: PeerSharingState) -> None:
+    """``notActiveState``: no limit is asked for in ``StDone``."""
+    if state is PeerSharingState.StDone:
+        raise ProtocolError("peer-sharing: StDone is not an active state")
+
+
+class PeerSharingByteLimits:
+    """``byteLimitsPeerSharing`` (Codec.hs:132-142): 5752 bytes in both active states.
+
+    Satisfies ``vibe.cardano.network.mux.api.ProtocolSizeLimits``; the driver
+    (m7.7.3) enforces it.
+    """
+
+    def size_limit_for_state(self, state: PeerSharingState) -> int:
+        _require_active(state)
+        return MAX_TRANSMISSION_UNIT
+
+    def data_size(self, data: bytes) -> int:
+        return len(data)
+
+
+class PeerSharingTimeLimits:
+    """``timeLimitsPeerSharing`` (Codec.hs:145-164): StIdle ``waitForever``, StBusy ``longWait``."""
+
+    def time_limit_for_state(self, state: PeerSharingState) -> float | None:
+        _require_active(state)
+        return WAIT_FOREVER if state is PeerSharingState.StIdle else LONG_WAIT
+
+
+PEER_SHARING_BYTE_LIMITS = PeerSharingByteLimits()
+PEER_SHARING_TIME_LIMITS = PeerSharingTimeLimits()

@@ -1,265 +1,99 @@
-"""Keep-Alive miniprotocol — typed protocol FSM, codec, and client.
+"""Keep-Alive mini-protocol: the client and server runners.
 
-Implements the keep-alive miniprotocol as a typed state machine following
-the Ouroboros typed-protocols pattern. The protocol is a simple ping/pong
-used to detect dead connections:
+The protocol type, codec and limits are in :mod:`vibe.cardano.network.keepalive`
+and are re-exported here, so the import path the node uses keeps working.
 
-    StClient  — Client has agency (sends MsgKeepAlive or MsgDone)
-    StServer  — Server has agency (sends MsgKeepAliveResponse)
-    StDone    — Nobody has agency (terminal)
+Haskell counterparts (ouroboros-network at the pin, ``vendor/ouroboros-network``):
 
-Haskell reference:
-    Ouroboros/Network/Protocol/KeepAlive/Type.hs   (KeepAlive protocol type)
-    Ouroboros/Network/Protocol/KeepAlive/Client.hs  (KeepAliveClient)
-    Ouroboros/Network/Protocol/KeepAlive/Codec.hs   (codecKeepAlive)
-
-Spec reference:
-    Ouroboros network spec, "Keep-Alive Mini-Protocol"
+* ``keepAliveClientPeer``
+  (ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/KeepAlive/Client.hs:33-53):
+  send a ping, wait for the echo, fail with ``KeepAliveCookieMissmatch`` when
+  it differs.
+* ``keepAliveClient`` (ouroboros-network/lib/Ouroboros/Network/KeepAlive.hs:42-103):
+  ping at once, fold each round trip into the peer's ``PeerGSV`` and trace
+  ``AddSample``, wait ``keepAliveInterval``, then ping again or send
+  ``MsgDone`` on ``Terminate``. The node runs it with ``KeepAliveInterval 10``
+  (ouroboros-consensus ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/
+  Ouroboros/Consensus/Network/NodeToNode.hs:1107).
+* ``keepAliveServer`` (KeepAlive.hs:106-116): echo every ping until ``MsgDone``.
+* the driver runs both under ``timeLimitsKeepAlive``: a peer silent past the
+  state's limit is ``ExceededTimeLimit``
+  (ouroboros-network/framework/lib/Ouroboros/Network/Driver/Limits.hs). Until
+  the shared driver takes limits (m7.7.3) the runners here apply the receive
+  time limit themselves; the byte limit waits for the driver.
 """
 
 from __future__ import annotations
 
 import asyncio
-import enum
 import logging
 import random
-import time
+from collections.abc import Hashable
 
 from vibe.cardano.network.keepalive import (
     COOKIE_MAX,
     COOKIE_MIN,
-    MsgDone,
-    MsgKeepAlive,
-    MsgKeepAliveResponse,
-    decode_message,
-    encode_done,
-    encode_keep_alive,
-    encode_keep_alive_response,
+    KEEP_ALIVE_TIME_LIMITS,
+    KaMsgDone,
+    KaMsgKeepAlive,
+    KaMsgKeepAliveResponse,
+    KeepAliveCodec,
+    KeepAliveCookieMismatch,
+    KeepAliveProtocol,
+    KeepAliveState,
 )
-from vibe.core.protocols.agency import (
-    Agency,
-    Message,
-    PeerRole,
-    Protocol,
-    ProtocolError,
-)
-from vibe.core.protocols.codec import CodecError
+from vibe.cardano.network.mux.api import ExceededTimeLimit, ProtocolTimeLimits
+from vibe.cardano.network.peer_gsv import PeerGSVRegistry, monotonic_time
+from vibe.core.protocols.agency import Message, PeerRole, ProtocolError
 from vibe.core.protocols.runner import ProtocolRunner
 
 __all__ = [
-    "KeepAliveState",
-    "KeepAliveProtocol",
-    "KeepAliveCodec",
-    "KeepAliveClient",
+    "KaMsgDone",
     "KaMsgKeepAlive",
     "KaMsgKeepAliveResponse",
-    "KaMsgDone",
+    "KeepAliveClient",
+    "KeepAliveCodec",
+    "KeepAliveProtocol",
+    "KeepAliveState",
     "run_keep_alive_client",
     "run_keep_alive_server",
 ]
 
 logger = logging.getLogger(__name__)
 
-
-# ---------------------------------------------------------------------------
-# Protocol states
-# ---------------------------------------------------------------------------
+#: ``KeepAliveInterval 10`` (NodeToNode.hs:1107).
+KEEP_ALIVE_INTERVAL: float = 10.0
 
 
-class KeepAliveState(enum.Enum):
-    """States of the keep-alive miniprotocol state machine.
-
-    Haskell reference: KeepAlive type, with constructors
-        StClient, StServer, StDone.
-    """
-
-    StClient = "client"
-    """Client has agency — sends MsgKeepAlive or MsgDone."""
-
-    StServer = "server"
-    """Server has agency — sends MsgKeepAliveResponse."""
-
-    StDone = "done"
-    """Terminal state. Nobody has agency. Protocol complete."""
-
-
-# ---------------------------------------------------------------------------
-# Typed messages (Message wrappers with state transitions)
-# ---------------------------------------------------------------------------
-
-
-class KaMsgKeepAlive(Message[KeepAliveState]):
-    """Client -> Server: ping with a cookie.
-
-    Transition: StClient -> StServer
-    """
-
-    __slots__ = ("inner",)
-
-    def __init__(self, cookie: int) -> None:
-        super().__init__(
-            from_state=KeepAliveState.StClient,
-            to_state=KeepAliveState.StServer,
-        )
-        self.inner = MsgKeepAlive(cookie=cookie)
-
-    @property
-    def cookie(self) -> int:
-        return self.inner.cookie
-
-
-class KaMsgKeepAliveResponse(Message[KeepAliveState]):
-    """Server -> Client: pong echoing the cookie.
-
-    Transition: StServer -> StClient
-    """
-
-    __slots__ = ("inner",)
-
-    def __init__(self, cookie: int) -> None:
-        super().__init__(
-            from_state=KeepAliveState.StServer,
-            to_state=KeepAliveState.StClient,
-        )
-        self.inner = MsgKeepAliveResponse(cookie=cookie)
-
-    @property
-    def cookie(self) -> int:
-        return self.inner.cookie
-
-
-class KaMsgDone(Message[KeepAliveState]):
-    """Client -> Server: terminate the protocol.
-
-    Transition: StClient -> StDone
-    """
-
-    __slots__ = ("inner",)
-
-    def __init__(self) -> None:
-        super().__init__(
-            from_state=KeepAliveState.StClient,
-            to_state=KeepAliveState.StDone,
-        )
-        self.inner = MsgDone()
-
-
-# ---------------------------------------------------------------------------
-# Protocol definition
-# ---------------------------------------------------------------------------
-
-# Pre-computed frozen sets for valid_messages.
-_CLIENT_MESSAGES: frozenset[type[Message[KeepAliveState]]] = frozenset({KaMsgKeepAlive, KaMsgDone})
-_SERVER_MESSAGES: frozenset[type[Message[KeepAliveState]]] = frozenset({KaMsgKeepAliveResponse})
-_DONE_MESSAGES: frozenset[type[Message[KeepAliveState]]] = frozenset()
-
-
-class KeepAliveProtocol(Protocol[KeepAliveState]):
-    """Keep-alive miniprotocol state machine definition.
-
-    Agency map:
-        StClient -> Client (Initiator sends MsgKeepAlive or MsgDone)
-        StServer -> Server (Responder sends MsgKeepAliveResponse)
-        StDone   -> Nobody (terminal)
-
-    Haskell reference:
-        instance Protocol KeepAlive where
-            type ClientHasAgency st = st ~ 'StClient
-            type ServerHasAgency st = st ~ 'StServer
-            type NobodyHasAgency st = st ~ 'StDone
-    """
-
-    _AGENCY_MAP = {
-        KeepAliveState.StClient: Agency.Client,
-        KeepAliveState.StServer: Agency.Server,
-        KeepAliveState.StDone: Agency.Nobody,
-    }
-
-    _VALID_MESSAGES = {
-        KeepAliveState.StClient: _CLIENT_MESSAGES,
-        KeepAliveState.StServer: _SERVER_MESSAGES,
-        KeepAliveState.StDone: _DONE_MESSAGES,
-    }
-
-    def initial_state(self) -> KeepAliveState:
-        return KeepAliveState.StClient
-
-    def agency(self, state: KeepAliveState) -> Agency:
-        try:
-            return self._AGENCY_MAP[state]
-        except KeyError:
-            raise ProtocolError(f"Unknown keep-alive state: {state!r}")
-
-    def valid_messages(self, state: KeepAliveState) -> frozenset[type[Message[KeepAliveState]]]:
-        try:
-            return self._VALID_MESSAGES[state]
-        except KeyError:
-            raise ProtocolError(f"Unknown keep-alive state: {state!r}")
-
-
-# ---------------------------------------------------------------------------
-# Codec
-# ---------------------------------------------------------------------------
-
-
-class KeepAliveCodec:
-    """CBOR codec for keep-alive miniprotocol messages.
-
-    Wraps the encode/decode functions from keepalive.py, translating
-    between typed Message wrappers (KaMsg*) and raw CBOR bytes.
-
-    Implements the Codec protocol (structural typing).
-    """
-
-    def encode(self, message: Message[KeepAliveState]) -> bytes:
-        """Encode a typed keep-alive message to CBOR bytes."""
-        if isinstance(message, KaMsgKeepAlive):
-            return encode_keep_alive(message.cookie)
-        elif isinstance(message, KaMsgKeepAliveResponse):
-            return encode_keep_alive_response(message.cookie)
-        elif isinstance(message, KaMsgDone):
-            return encode_done()
-        else:
-            raise CodecError(f"Unknown keep-alive message type: {type(message).__name__}")
-
-    def decode(self, data: bytes) -> Message[KeepAliveState]:
-        """Decode CBOR bytes into a typed keep-alive message."""
-        try:
-            msg = decode_message(data)
-        except ValueError as exc:
-            raise CodecError(str(exc)) from exc
-
-        if isinstance(msg, MsgKeepAlive):
-            return KaMsgKeepAlive(cookie=msg.cookie)
-        elif isinstance(msg, MsgKeepAliveResponse):
-            return KaMsgKeepAliveResponse(cookie=msg.cookie)
-        elif isinstance(msg, MsgDone):
-            return KaMsgDone()
-        else:
-            raise CodecError(f"Failed to decode keep-alive message ({len(data)} bytes)")
-
-
-# ---------------------------------------------------------------------------
-# High-level client
-# ---------------------------------------------------------------------------
+async def _recv_within(
+    runner: ProtocolRunner[KeepAliveState], limit: float | None
+) -> Message[KeepAliveState]:
+    """Receive one message, failing with ``ExceededTimeLimit`` past ``limit`` seconds."""
+    state = runner.state
+    if limit is None:
+        return await runner.recv_message()
+    try:
+        async with asyncio.timeout(limit):
+            return await runner.recv_message()
+    except TimeoutError:
+        raise ExceededTimeLimit(state) from None
 
 
 class KeepAliveClient:
-    """High-level keep-alive client that uses ProtocolRunner.
+    """A keep-alive client over a :class:`ProtocolRunner` (``keepAliveClientPeer``).
 
-    Provides ergonomic async methods for sending pings and receiving pongs.
-
-    Parameters
-    ----------
-    runner : ProtocolRunner[KeepAliveState]
-        A protocol runner already set up with KeepAliveProtocol, codec,
-        and a connected mux channel.
+    ``response_timeout`` is the ``StServer`` time limit, ``None`` for none.
     """
 
-    __slots__ = ("_runner",)
+    __slots__ = ("_response_timeout", "_runner")
 
-    def __init__(self, runner: ProtocolRunner[KeepAliveState]) -> None:
+    def __init__(
+        self,
+        runner: ProtocolRunner[KeepAliveState],
+        response_timeout: float | None = None,
+    ) -> None:
         self._runner = runner
+        self._response_timeout = response_timeout
 
     @property
     def state(self) -> KeepAliveState:
@@ -272,126 +106,90 @@ class KeepAliveClient:
         return self._runner.is_done
 
     async def ping(self, cookie: int | None = None) -> int:
-        """Send a keep-alive ping and wait for the pong.
-
-        Parameters
-        ----------
-        cookie : int | None
-            The cookie to send. If None, a random uint16 is generated.
-
-        Returns:
-        -------
-        int
-            The cookie echoed by the server.
+        """``SendMsgKeepAlive``: send a ping, wait for its echo (Client.hs:49-53).
 
         Raises:
-        ------
-        ProtocolError
-            If not in StClient state, or if the server sends an
-            unexpected message, or if the echoed cookie doesn't match.
+            KeepAliveCookieMismatch: the echoed cookie differs.
+            ExceededTimeLimit: no reply within the ``StServer`` limit.
+            ProtocolError: any other message.
         """
         if cookie is None:
             cookie = random.randint(COOKIE_MIN, COOKIE_MAX)
-
         await self._runner.send_message(KaMsgKeepAlive(cookie))
-        response = await self._runner.recv_message()
-
+        response = await _recv_within(self._runner, self._response_timeout)
         if not isinstance(response, KaMsgKeepAliveResponse):
             raise ProtocolError(f"Expected MsgKeepAliveResponse, got: {type(response).__name__}")
-
         if response.cookie != cookie:
-            raise ProtocolError(f"Cookie mismatch: sent {cookie}, got {response.cookie}")
-
+            raise KeepAliveCookieMismatch(cookie, response.cookie)
         return response.cookie
 
     async def done(self) -> None:
-        """Send MsgDone to terminate the protocol.
-
-        After calling this, no further messages can be sent or received.
-        """
+        """``SendMsgDone``: terminate the protocol."""
         await self._runner.send_message(KaMsgDone())
-
-
-# ---------------------------------------------------------------------------
-# High-level keep-alive loop
-# ---------------------------------------------------------------------------
 
 
 async def run_keep_alive_client(
     channel: object,
     *,
-    interval: float = 90.0,
-    timeout: float = 30.0,
+    interval: float = KEEP_ALIVE_INTERVAL,
+    timeout: float | None = KEEP_ALIVE_TIME_LIMITS.SERVER,
     stop_event: asyncio.Event | None = None,
     peer_info: str = "unknown",
+    gsv_registry: PeerGSVRegistry | None = None,
+    gsv_peer: Hashable | None = None,
 ) -> None:
-    """Run a keep-alive ping loop on the given channel.
+    """``keepAliveClient`` (KeepAlive.hs:42-103) on a mux channel.
 
-    Sends periodic MsgKeepAlive pings at the specified interval and
-    validates that the server echoes the correct cookie. Terminates
-    gracefully when stop_event is set.
-
-    The default interval of 90 seconds follows the Haskell node's
-    default keep-alive frequency. The timeout is the maximum time
-    to wait for a pong response.
+    Pings at once, even when ``stop_event`` is already set, then every
+    ``interval`` seconds after each echo, and sends ``MsgDone`` once
+    ``stop_event`` is set (Haskell's ``Terminate``, read only after a pong).
 
     Parameters
     ----------
-    channel : MiniProtocolChannel
-        The mux channel for the keep-alive miniprotocol.
     interval : float
-        Seconds between pings (default: 90).
-    timeout : float
-        Seconds to wait for each pong response (default: 30).
-    stop_event : asyncio.Event | None
-        If provided, the loop exits when this event is set.
+        ``keepAliveInterval``, 10 s in the node (NodeToNode.hs:1107).
+    timeout : float | None
+        The ``StServer`` time limit, 60 s (``timeLimitsKeepAlive``).
+    gsv_registry, gsv_peer
+        When both are given, each round trip updates ``gsv_peer``'s entry
+        (KeepAlive.hs:79-91); the peer must be registered
+        (``bracketKeepAliveClient``). Not wired in the node yet.
 
     Raises:
     ------
-    asyncio.TimeoutError
-        If a pong is not received within ``timeout`` seconds.
-    ProtocolError
-        If the server sends an unexpected message or wrong cookie.
+    ExceededTimeLimit
+        No echo within ``timeout`` (state ``StServer``).
+    KeepAliveCookieMismatch
+        The echoed cookie differs.
     """
-    protocol = KeepAliveProtocol()
-    codec = KeepAliveCodec()
     runner = ProtocolRunner(
         role=PeerRole.Initiator,
-        protocol=protocol,
-        codec=codec,
+        protocol=KeepAliveProtocol(),
+        codec=KeepAliveCodec(),
         channel=channel,
     )
-    client = KeepAliveClient(runner)
+    client = KeepAliveClient(runner, response_timeout=timeout)
 
+    # The first ping goes out unconditionally (KeepAlive.hs:55-59);
+    # ``Terminate`` is only consulted after each pong (:94-103).
     while True:
-        if stop_event is not None and stop_event.is_set():
-            logger.debug("Keep-alive stop requested, sending MsgDone")
-            break
-
         cookie = random.randint(COOKIE_MIN, COOKIE_MAX)
-        logger.debug("Sending keep-alive ping, cookie=%d", cookie)
+        start = monotonic_time()
+        await client.ping(cookie)
+        end = monotonic_time()
+        rtt = (end - start) / 1e12
 
-        t0 = time.monotonic()
-        async with asyncio.timeout(timeout):
-            echoed = await client.ping(cookie)
-        rtt = time.monotonic() - t0
+        if gsv_registry is not None and gsv_peer is not None:
+            gsv = gsv_registry.add_sample(gsv_peer, start, end)
+            logger.debug("KeepAlive.Client.AddSample: peer=%s gsv=%s", peer_info, gsv)
+        # Haskell's TraceKeepAliveClient AddSample, for log correlation.
+        logger.info("KeepAlive.Client.AddSample: peer=%s rtt=%.6fs", peer_info, rtt)
 
-        logger.debug("Keep-alive pong received, cookie=%d", echoed)
-        # Haskell-matching keep-alive event for log correlation
-        logger.info(
-            "KeepAlive.Client.AddSample: peer=%s rtt=%.6fs",
-            peer_info,
-            rtt,
-        )
-
-        # Wait for the next interval, but exit early if stop is requested.
         if stop_event is not None:
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=interval)
-                logger.debug("Keep-alive stop requested during wait")
                 break
             except TimeoutError:
-                # Normal — interval elapsed without stop, send next ping.
                 continue
         else:
             await asyncio.sleep(interval)
@@ -399,61 +197,46 @@ async def run_keep_alive_client(
     await client.done()
 
 
-# ---------------------------------------------------------------------------
-# Server-side keep-alive runner
-# ---------------------------------------------------------------------------
-
-
 async def run_keep_alive_server(
     channel: object,
     *,
     stop_event: asyncio.Event | None = None,
+    time_limits: ProtocolTimeLimits[KeepAliveState] = KEEP_ALIVE_TIME_LIMITS,
 ) -> None:
-    """Run the server side of the keep-alive miniprotocol.
+    """``keepAliveServer`` (KeepAlive.hs:106-116): echo each ping until ``MsgDone``.
 
-    Receives MsgKeepAlive pings from the client and echoes the cookie
-    back as MsgKeepAliveResponse. Runs until the client sends MsgDone
-    or the stop_event is set.
+    The first wait of a run has no limit. Haskell starts the keep-alive
+    responder ``StartOnDemandAny`` (cardano-diffusion
+    Cardano/Network/NodeToNode.hs:318-321, framework
+    Ouroboros/Network/Mux.hs:314-317): the mux forks the protocol thread, and
+    with it ``runPeerWithLimits``'s timer, only when ingress data arrives
+    (network-mux Network/Mux.hs:592-605, 750-770), and the inbound governor
+    restarts it the same way after ``MsgDone`` (InboundGovernor.hs:466). So an
+    idle responder runs no timer. That first unlimited wait stands in for the
+    mux's on-demand start until the vibe mux has one (m7.7.2); it waits for
+    this protocol's own data, where ``StartOnDemandAny`` also starts on data
+    for any other on-demand responder.
 
-    Haskell ref:
-        ``Ouroboros.Network.Protocol.KeepAlive.Server``
-
-    Parameters
-    ----------
-    channel : MiniProtocolChannel
-        The mux channel for keep-alive (responder direction).
-    stop_event : asyncio.Event | None
-        If provided, the server exits when this event is set.
+    Every later wait in ``StClient`` is limited by ``time_limits`` (97 s in
+    Haskell); a silent client is ``ExceededTimeLimit``. ``stop_event`` is
+    checked before each wait.
     """
-    protocol = KeepAliveProtocol()
-    codec = KeepAliveCodec()
     runner = ProtocolRunner(
         role=PeerRole.Responder,
-        protocol=protocol,
-        codec=codec,
+        protocol=KeepAliveProtocol(),
+        codec=KeepAliveCodec(),
         channel=channel,
     )
-
-    logger.debug("Keep-alive server started")
-
+    started = False
     while True:
         if stop_event is not None and stop_event.is_set():
             return
-
-        msg = await runner.recv_message()
-
+        limit = time_limits.time_limit_for_state(runner.state) if started else None
+        msg = await _recv_within(runner, limit)
+        started = True
         if isinstance(msg, KaMsgKeepAlive):
-            # Echo the cookie back
-            await runner.send_message(KaMsgKeepAliveResponse(cookie=msg.cookie))
-            logger.debug("Keep-alive server: echoed cookie %d", msg.cookie)
-
+            await runner.send_message(KaMsgKeepAliveResponse(msg.cookie))
         elif isinstance(msg, KaMsgDone):
-            logger.debug("Keep-alive server: client sent Done")
             return
-
-        else:
-            logger.warning(
-                "Keep-alive server: unexpected message %s",
-                type(msg).__name__,
-            )
-            return
+        else:  # unreachable: the runner admits only StClient's messages
+            raise ProtocolError(f"Keep-alive server: unexpected {type(msg).__name__}")

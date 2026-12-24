@@ -63,7 +63,9 @@ def test_codec_rejects_indefinite_message_array(module: str, func: str, hex_msg:
     decode = getattr(importlib.import_module(f"vibe.cardano.network.{module}"), func)
     definite = bytes.fromhex(hex_msg)
     decode(definite)  # the definite form is a valid message
-    with pytest.raises(ValueError, match="IndefiniteArray"):
+    # The legacy cbor2 guards name ``IndefiniteArray``; the cborg-token codecs
+    # (keep-alive, peer sharing) fail in ``decodeListLen`` itself.
+    with pytest.raises(ValueError, match="IndefiniteArray|expected list len"):
         decode(_indefinite(definite))
 
 
