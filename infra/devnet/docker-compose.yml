@@ -8,6 +8,13 @@
 # PROFILE selects the environment profile: conway (default),
 # conway-experimental or testnet-default (infra/devnet/scripts/init_env.py).
 # No host ports are published: everything talks on the compose network.
+#
+# The two repo-built images, vibe-devnet-vibe-node and vibe-devnet-tests, are
+# tagged ${VIBE_DEVNET_IMAGE_TAG:-local} and labelled
+# org.opencontainers.image.revision=$VIBE_DEVNET_REVISION (empty outside
+# devnet-run). A long run's teardown also tags them <repo>:<commit12>; a short
+# run with --require-image-commit sets VIBE_DEVNET_IMAGE_TAG to that tag
+# (infra/devnet/README.md, "Image tags and --require-image-commit").
 
 x-haskell-node: &haskell-node
   image: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
@@ -83,7 +90,9 @@ services:
     build:
       context: ../..
       dockerfile: infra/devnet/Dockerfile.vibe-node
-    image: vibe-devnet-vibe-node:local
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}
     restart: "no"
     depends_on:
       devnet-init:
@@ -124,7 +133,9 @@ services:
       context: ../..
       dockerfile: infra/devnet/Dockerfile.vibe-node
       target: devnet-tests
-    image: vibe-devnet-tests:local
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-tests:${VIBE_DEVNET_IMAGE_TAG:-local}
     restart: "no"
     volumes:
       - env:/env:ro
@@ -149,7 +160,9 @@ services:
       context: ../..
       dockerfile: infra/devnet/Dockerfile.vibe-node
       target: devnet-tests
-    image: vibe-devnet-tests:local
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-tests:${VIBE_DEVNET_IMAGE_TAG:-local}
     restart: "no"
     depends_on:
       devnet-init:
@@ -219,7 +232,9 @@ services:
     build:
       context: ../..
       dockerfile: infra/devnet/Dockerfile.vibe-node
-    image: vibe-devnet-vibe-node:local
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}
     restart: "no"
     depends_on:
       devnet-init:

@@ -5,11 +5,19 @@ with stubs first on PATH:
 
 * ``docker`` keeps its containers, volumes, networks and images in plain files
   under ``STUB_DOCKER_STATE`` (one exclusive file lock per call, since two
-  runs call it at once) and appends every call's argv to ``calls.jsonl``.
-  ``compose up``/``create`` make the project's container, volume and network;
-  ``compose down`` removes every name the project owns; ``run -d`` and
-  ``create`` with ``--name`` make that container; ``compose build`` and
-  ``buildx`` are only recorded.
+  runs call it at once) and appends every call's argv to ``calls.jsonl``, and
+  to ``fds.jsonl`` whether descriptors 7 and 9 (the two lock descriptors) were
+  open in it. ``compose up``/``create`` make the project's container, volume
+  and network; ``compose down`` removes every name the project owns; ``run
+  -d`` and ``create`` with ``--name`` make that container. ``compose build``
+  of a repo-built service (vibe-node, vibe-relay, devnet-tests,
+  vibe-uv-standin) makes a new image under ``<repo>:$VIBE_DEVNET_IMAGE_TAG``
+  (default ``local``) labelled with ``$VIBE_DEVNET_REVISION``, as the compose
+  file's ``build.labels`` does; other builds and ``buildx`` are only
+  recorded. ``tag``, ``image ls REPO`` and ``image rm`` work on the image
+  file; ``image inspect -f`` fills in ``{{.Id}}``, ``{{.Created}}`` and the
+  revision label (``image-meta.json`` holds each image ID's creation time
+  and label).
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
 * ``flock`` and ``timeout``, only where the machine lacks them (CI has the
   util-linux and coreutils programs the devnet host has), with the same
@@ -43,15 +51,26 @@ ORACLE_ID = "sha256:" + "ab" * 32
 ORACLE_IMAGE = "vibe-node/haskell-oracle:11.2.4"
 
 DOCKER = r"""
-import fcntl, json, os, sys
+import datetime, fcntl, hashlib, json, os, re, sys, time
 from pathlib import Path
 
 state = Path(os.environ["STUB_DOCKER_STATE"])
 argv = sys.argv[1:]
+
+def is_open(fd):
+    try:
+        os.fstat(fd)
+        return True
+    except OSError:
+        return False
+
+fds = {str(fd): is_open(fd) for fd in (7, 9)}
 lock = open(state / ".lock", "a")
 fcntl.flock(lock, fcntl.LOCK_EX)
 with open(state / "calls.jsonl", "a") as fh:
     fh.write(json.dumps(argv) + "\n")
+with open(state / "fds.jsonl", "a") as fh:
+    fh.write(json.dumps({"argv": argv, "fds": fds}) + "\n")
 
 def names(kind):
     p = state / kind
@@ -67,14 +86,51 @@ def images():
         out[name] = ident
     return out
 
+def put_images(table):
+    put("images", [f"{n} {i}" for n, i in table.items()])
+
+def meta():
+    p = state / "image-meta.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+LABEL = "org.opencontainers.image.revision"
+TAG = os.environ.get("VIBE_DEVNET_IMAGE_TAG") or "local"
+# The compose file's repo-built services and their repositories.
+REPO_SERVICES = {
+    "vibe-node": "vibe-devnet-vibe-node",
+    "vibe-relay": "vibe-devnet-vibe-node",
+    "devnet-tests": "vibe-devnet-tests",
+    "vibe-uv-standin": "vibe-devnet-tests",
+}
 IMAGES = {
     "devnet-init": "vibe-devnet-init:11.2.4",
     "probe": "vibe-devnet-init:11.2.4",
     "haskell-node-1": "vibe-node/haskell-oracle:11.2.4",
     "haskell-node-2": "vibe-node/haskell-oracle:11.2.4",
-    "vibe-node": "vibe-devnet-vibe-node:local",
-    "devnet-tests": "vibe-devnet-tests:local",
+    **{svc: f"{repo}:{TAG}" for svc, repo in REPO_SERVICES.items()},
 }
+
+def build(services):
+    table, m = images(), meta()
+    for svc in services:
+        repo = REPO_SERVICES.get(svc)
+        if repo is None:
+            continue
+        revision = os.environ.get("VIBE_DEVNET_REVISION", "")
+        ident = "sha256:" + hashlib.sha256(f"{repo} {revision} {time.time_ns()}".encode()).hexdigest()
+        created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        table[f"{repo}:{TAG}"] = ident
+        m[ident] = {"created": created, "revision": revision}
+    put_images(table)
+    (state / "image-meta.json").write_text(json.dumps(m))
+
+# The subset of Go templates host-run.sh and the short-slot docker use.
+WITH_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{index \. \"([^\"]+)\"\}\}\{\{end\}\}\{\{end\}\}")
+
+def render(fmt, ident):
+    info = meta().get(ident, {})
+    out = fmt.replace("{{.Id}}", ident).replace("{{.Created}}", info.get("created", "2026-12-23T00:00:00Z"))
+    return WITH_LABEL.sub(lambda mo: info.get("revision", "") if mo.group(1) == LABEL else "", out)
 VALUED = {"-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"}
 
 def compose(args):
@@ -93,7 +149,9 @@ def compose(args):
             skip = True
         elif not a.startswith("-"):
             services.append(a)
-    if sub == "config" and "--images" in rest:
+    if sub == "build":
+        build(services)
+    elif sub == "config" and "--images" in rest:
         svcs = services or ["devnet-init", "haskell-node-1", "haskell-node-2"]
         print("\n".join(sorted({IMAGES[s] for s in svcs})))
     elif sub in ("up", "create"):
@@ -126,7 +184,31 @@ elif cmd == "image" and argv[1] == "inspect":
     if img is None:
         print(f"Error: No such image: {argv[-1]}", file=sys.stderr)
         sys.exit(1)
-    print(f"{img} created 2026-12-23T00:00:00Z" if "Created" in argv[3] else img)
+    print(render(argv[3], img) if argv[2] == "-f" else img)
+elif cmd == "tag":
+    table = images()
+    if argv[1] not in table:
+        print(f"Error: No such image: {argv[1]}", file=sys.stderr)
+        sys.exit(1)
+    table[argv[2]] = table[argv[1]]
+    put_images(table)
+elif cmd == "image" and argv[1] in ("ls", "list"):
+    repo = argv[-1]
+    fmt = argv[argv.index("--format") + 1]
+    for name in images():
+        r, _, t = name.rpartition(":")
+        if r == repo:
+            print(fmt.replace("{{.Repository}}", r).replace("{{.Tag}}", t))
+elif cmd == "image" and argv[1] == "rm":
+    table = images()
+    gone = [a for a in argv[2:] if not a.startswith("-")]
+    missing = [g for g in gone if g not in table]
+    for g in gone:
+        table.pop(g, None)
+    put_images(table)
+    if missing:
+        print(f"Error: No such image: {missing[0]}", file=sys.stderr)
+        sys.exit(1)
 elif cmd == "compose":
     compose(argv[1:])
 elif cmd in ("run", "create") and "--name" in argv and ("-d" in argv or cmd == "create"):
@@ -302,6 +384,33 @@ class Host:
             ]
             for k in ("containers", "volumes", "networks")
         }
+
+    def images(self) -> dict[str, str]:
+        """Image name -> image ID."""
+        out = {}
+        for line in self.names("images"):
+            name, _, ident = line.partition(" ")
+            out[name] = ident
+        return out
+
+    def meta(self) -> dict[str, dict[str, str]]:
+        p = self.state / "image-meta.json"
+        return json.loads(p.read_text()) if p.exists() else {}
+
+    def add_image(self, name: str, ident: str, created: str, revision: str = "") -> None:
+        """An image under ``name`` with a creation time and a revision label
+        (empty: unlabelled).
+        """
+        table = self.images()
+        table[name] = ident
+        self.put("images", [f"{n} {i}" for n, i in table.items()])
+        m = self.meta()
+        m[ident] = {"created": created, "revision": revision}
+        (self.state / "image-meta.json").write_text(json.dumps(m))
+
+    def fds(self) -> list[dict]:
+        p = self.state / "fds.jsonl"
+        return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
 
     def calls(self) -> list[list[str]]:
         p = self.state / "calls.jsonl"

@@ -16,10 +16,16 @@
 #   other slot's devnet or leave resources the teardown misses;
 # * docker compose build SERVICE... checks that each service's image is
 #   already on the host and builds nothing;
+# * that check names each image's ID and creation time and, for the
+#   repo-built images ($VIBE_DEVNET_REPO_IMAGES), its revision label; with
+#   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 a repo-built image whose label is not
+#   the shipped commit ($VIBE_DEVNET_REVISION) is refused, whatever tag the
+#   command points compose at;
 # * docker compose up/create/run refuse --build, --pull and --watch, check the
 #   images of the services they name (dependencies included), and get --pull
 #   never (up/create also --no-build); docker compose watch is refused;
-# * everything else goes to the real docker unchanged.
+# * everything else goes to the real docker unchanged, docker image inspect
+#   (and its label read) included.
 # It guards against a check that would build by accident; it is not a sandbox.
 set -euo pipefail
 
@@ -107,19 +113,32 @@ done
 sub="$1"
 shift
 
-# present SERVICE...: each image the services use must already be on the host.
+# present SERVICE...: each image the services use must already be on the host
+# and, with VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1, a repo-built one must carry
+# the shipped commit.
+label='{{with .Config}}{{with .Labels}}{{index . "org.opencontainers.image.revision"}}{{end}}{{end}}'
 present() {
-    local imgs img id missing=""
+    local imgs img id rev missing="" wrong=""
     imgs="$("$real" compose ${g[@]+"${g[@]}"} config --images "$@")" \
         || no "cannot resolve the images of: ${*:-the active services}"
     for img in $imgs; do
-        if id="$("$real" image inspect -f '{{.Id}} created {{.Created}}' "$img" 2>/dev/null)"; then
-            echo "devnet-run (short slot): $img = $id (on the host; not rebuilt)" >&2
-        else
+        if ! id="$("$real" image inspect -f '{{.Id}} created {{.Created}}' "$img" 2>/dev/null)"; then
             missing="$missing $img"
+            continue
         fi
+        case " ${VIBE_DEVNET_REPO_IMAGES:-} " in
+            *" ${img%:*} "*)
+                rev="$("$real" image inspect -f "$label" "$img" 2>/dev/null)" || rev=""
+                id="$id revision ${rev:-unlabelled}"
+                if [ "${VIBE_DEVNET_REQUIRE_IMAGE_COMMIT:-0}" = 1 ] && [ "$rev" != "${VIBE_DEVNET_REVISION:-}" ]; then
+                    wrong="$wrong $img carries revision ${rev:-unlabelled}"
+                fi
+                ;;
+        esac
+        echo "devnet-run (short slot): $img = $id (on the host; not rebuilt)" >&2
     done
     [ -z "$missing" ] || no "image(s) not on the host:$missing"
+    [ -z "$wrong" ] || no "--require-image-commit: not the shipped commit ${VIBE_DEVNET_REVISION:0:12}:$wrong"
 }
 
 # Positional arguments of compose up/create (services) or run (the service
