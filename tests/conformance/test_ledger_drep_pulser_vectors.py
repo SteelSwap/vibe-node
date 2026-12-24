@@ -42,6 +42,7 @@ from vibe.cardano.ledger.eras.conway.governance import _wire as w
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRComplete,
     DRPulsing,
+    complete_drep_pulsing_state,
     drep_pulse_size,
     finish_pulsing_snapshot,
     fresh_drep_pulser,
@@ -283,4 +284,37 @@ def test_pulser_matches_haskell_over_the_store(row: dict[str, Any], tmp_path: Pa
             ),
         )
         assert gid in ledger_state_groups(running)
+        # the completed pulser's psDRepState is that group's dreps table: still anchored
+        done = complete_drep_pulsing_state(
+            DRPulsing(dataclasses.replace(p, dp_ratify=lambda g, e, rs, s: rs))
+        )
+        assert isinstance(done, DRComplete)
+        assert isinstance(done.snapshot.ps_drep_state, FrozenMap)
+        gov_done = SimpleNamespace(cgs_drep_pulsing_state=done)
+        completed = dataclasses.replace(
+            running,
+            nes_es=SimpleNamespace(
+                es_snapshots=nes.nes_es.es_snapshots,
+                es_l_state=SimpleNamespace(
+                    ls_utxo_state=SimpleNamespace(utxos_gov_state=gov_done)
+                ),
+            ),
+        )
+        assert gid in ledger_state_groups(completed)
+        _check_pulses(nes, hs)
+
+
+@pytest.mark.parametrize("row", ROWS, ids=[r["case"] for r in ROWS])
+def test_finish_over_the_store_reads_many_pages(
+    row: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``finishDRepPulser``'s ``Map.drop dpIndex`` read one account per page from the cursor."""
+    from vibe.cardano.ledger.eras.conway.governance import drep_pulser
+
+    monkeypatch.setattr(drep_pulser, "_FINISH_PAGE", 1)
+    raw = bytes.fromhex(row["nes_cbor"])
+    with StateStore.open(tmp_path) as store:
+        nes = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY, store)
+        gov_raw = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY).nes_es.es_l_state
+        hs = _haskell_pulser_parts(gov_raw.ls_utxo_state.utxos_gov_state.raw)
         _check_pulses(nes, hs)

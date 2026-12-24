@@ -558,7 +558,7 @@ def ps_drep_distr_g(state: DRepPulsingState) -> Mapping[DRep, CompactCoin]:
 
 
 def drep_pulse_size(num_accounts: int, security_parameter: int) -> int:
-    """``floor (max 1 (fromIntegral numAccounts %. (4 * k)))`` (Governance.hs:497, 502).
+    """``floor (max 1 (fromIntegral numAccounts %. (4 * k)))`` (Governance.hs:495, 502).
 
     About ``4k`` blocks are made in the ``4k/f`` slots Haskell spreads the work over
     (Governance.hs:474-482); on mainnet (k = 2160) the accounts are covered in about

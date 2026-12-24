@@ -1494,9 +1494,16 @@ def ledger_state_groups(nes: Any) -> list[int]:
     pulser = getattr(gov, "drep_pulser_inputs", None)
     if isinstance(pulser, DRepPulserInputs):
         gids.append(pulser.group.gid)
-    # a running DRep pulser (m7.4.16) reads its boundary copies all epoch
-    running = getattr(getattr(gov, "cgs_drep_pulsing_state", None), "pulser", None)
-    accounts = getattr(running, "dp_accounts", None)
-    if isinstance(accounts, FrozenMap) and accounts.group.gid not in gids:
-        gids.append(accounts.group.gid)
+    # a running DRep pulser (m7.4.16) reads its boundary copies all epoch; once it is
+    # complete, its snapshot's psDRepState is still that copy's dreps table
+    # (finishDRepPulser keeps dpDRepState, DRepPulser.hs:393-400)
+    pulsing = getattr(gov, "cgs_drep_pulsing_state", None)
+    running = getattr(pulsing, "pulser", None)
+    snapshot = getattr(pulsing, "snapshot", None)
+    for m in (
+        getattr(running, "dp_accounts", None),
+        getattr(snapshot, "ps_drep_state", None),
+    ):
+        if isinstance(m, FrozenMap) and m.group.gid not in gids:
+            gids.append(m.group.gid)
     return gids
