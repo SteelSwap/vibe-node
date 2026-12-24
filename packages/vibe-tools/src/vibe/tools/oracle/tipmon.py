@@ -119,7 +119,9 @@ produced something. A run with nothing to disagree with is not agreement:
   ``vibe_agreed`` are true and neither the control nor the watchdog failed.
   A run with no vibe node, no judged vibe round or no vibe tip past genesis
   fails closed. For a control run, ``control_agreed`` and ``watchdog_ok``
-  are true; it says nothing about vibe;
+  are true; it says nothing about vibe. In both kinds of run every Haskell
+  node must also report a tip past genesis in a judged round (two nodes at
+  genesis agree with each other, and without a horizon no watchdog runs);
 * ``reasons``: why ``ok`` is false, one line per failed condition (empty when
   ``ok``).
 
@@ -1076,6 +1078,19 @@ class Summary:
         watchdog_ok = self.trip_count == 0
         if not watchdog_ok:
             reasons.append(f"watchdog: {self.trip_count} stall trip(s)")
+        # A Haskell node that never left genesis agrees with every tip through
+        # genesis, so agreement alone does not show the devnet produced a chain;
+        # without a horizon no watchdog catches it either. Every Haskell node
+        # must report a tip past genesis, in a control run and a vibe run alike.
+        haskell_silent = [
+            n.name
+            for n in self.ev.nodes
+            if n.kind == "haskell" and self.node_tally[n.name].past_genesis == 0
+        ]
+        if haskell_silent:
+            reasons.append(
+                f"control: {', '.join(haskell_silent)} reported no tip past genesis in a judged round"
+            )
         observed: bool | None
         if self.run == RUN_HASKELL_CONTROL:
             observed = None

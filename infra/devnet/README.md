@@ -324,7 +324,9 @@ flowchart LR
   without vibe only when it says so: `--haskell-control` (for the service,
   `TIPMON_ARGS=--haskell-control`; for a replay, the same flag). Its verdict
   is labelled `run: haskell-control`, its `vibe_*` fields are `null`, and it
-  is ok when the two Haskell nodes agreed and no watchdog tripped. A control
+  is ok when the two Haskell nodes agreed and no watchdog tripped. In
+  both kinds of run every Haskell node must also report a tip past genesis
+  (two nodes still at genesis agree with each other). A control
   run refuses a vibe node. The exit status of `tipmon run` and `tipmon
   replay` follows `ok`.
 - **Stall watchdog.** Per node, a port of cardano-testnet's

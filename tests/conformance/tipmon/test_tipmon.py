@@ -615,6 +615,34 @@ def test_a_declared_haskell_control_run_is_ok_without_vibe_and_labelled():
     assert replay(rounds, [H1, H2], grace_s=2.0)["verdict"]["ok"] is False
 
 
+def test_a_haskell_control_run_whose_nodes_never_leave_genesis_is_not_ok():
+    """Two Haskell nodes at genesis agree with each other in every round, but nothing was produced.
+
+    Without a horizon no watchdog runs, so only the past-genesis check stops this
+    control from passing on a devnet that never forged.
+    """
+    rows = [{"haskell-node-1": ok(GENESIS_TIP), "haskell-node-2": ok(GENESIS_TIP)}] * 20
+    mon, _ = _run_fake(rows, nodes=[H1, H2], grace_s=2.0, haskell_control=True)
+    v = mon.summary.to_dict(1020.0)["verdict"]
+    assert v["control_agreed"] is True  # every round agrees through genesis
+    assert v["ok"] is False
+    assert v["reasons"] == [
+        "control: haskell-node-1, haskell-node-2 reported no tip past genesis in a judged round"
+    ]
+
+
+def test_a_vibe_run_with_a_haskell_node_stuck_at_genesis_is_not_ok():
+    """One Haskell node never leaves genesis while vibe and the other follow the chain."""
+    rows = _chain_rows(20, lambda i, t: ok(t))
+    for r in rows:
+        r["haskell-node-2"] = ok(GENESIS_TIP)
+    mon, _ = _run_fake(rows, grace_s=2.0)
+    v = mon.summary.to_dict(1020.0)["verdict"]
+    assert v["vibe_observed"] is True
+    assert v["ok"] is False
+    assert "control: haskell-node-2 reported no tip past genesis in a judged round" in v["reasons"]
+
+
 def test_a_haskell_control_run_still_fails_on_a_haskell_divergence():
     rows = _chain_rows(10)
     rows[5]["haskell-node-2"] = ok(tip(110, 10, "b"))

@@ -69,7 +69,7 @@ this is the direction its error takes on a burst: a false divergence. The
 `tests/conformance/tipmon/recorded/burst-samples.jsonl`.
 
 Run A, the first attempt at the 2 h control, recorded nothing usable: the
-SSH session that held the run dropped after about 2 h, and its samples lived
+run was interrupted after about 2 h, and its samples lived
 only in the monitor's volume, which the teardown removed. `tipmon-check.sh`
 now copies them out every minute (5dfe7f9f).
 
