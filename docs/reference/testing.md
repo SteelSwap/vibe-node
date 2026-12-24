@@ -111,6 +111,35 @@ libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for
 nothing if a working build is present and fails unless
 `vibe.cardano.crypto._sodium` imports.
 
+### Crypto libraries for the Plutus builtins
+
+The Plutus crypto builtins live in the uplc fork (`vendor/uplc`), which brings
+its own bindings: python-secp256k1-cardano over a system libsecp256k1, pyblst
+(blst compiled into the wheel) and PyNaCl (libsodium bundled). Only
+libsecp256k1 has to be installed separately.
+
+- **Version.** cardano-node 11.2.4 links libsecp256k1 **0.3.2** (tag `v0.3.2`,
+  commit `acf5c55a`, built by its iohk-nix pin). The fork's
+  `install_secp256k1.sh` on fork master (since theeldermillenial/uplc#14)
+  builds that version with the same configure flags; the copy at the current
+  `vendor/uplc` pin still builds an older commit (`ac83be33`), so take the
+  script from fork master until the pin bump. A distribution package
+  or a newer release may answer some inputs differently; see the gap entry
+  [CI and images use the distribution libsecp256k1](../specs/gaps/plutus.md#plutus-ci-and-the-node-images-use-the-distributions-libsecp256k1-not-the-pinned-032).
+- **Location.** python-secp256k1-cardano loads the library from the path in
+  `PYSECP_SO`, or else from what the default loader search finds
+  (`ctypes.util.find_library("secp256k1")`). Nothing in the test setup searches
+  for it any more: when the library is installed under a prefix the loader
+  does not search, for example a package manager's own prefix, set
+  `PYSECP_SO` to the full path of the shared library before running pytest.
+  CI sets it in `tests.yml`.
+- **When it is missing.** At the current `vendor/uplc` pin the fork still
+  tolerates a missing library and turns a secp256k1 builtin call into a
+  script failure, so tests that evaluate such builtins fail rather than skip.
+  Fork master fails `import uplc` instead (`uplc.crypto_libs`); that reaches
+  vibe-node with the uplc pin bump (module 5.10). See the gap entry
+  [the pinned uplc swallows a missing crypto library](../specs/gaps/plutus.md#plutus-the-pinned-uplc-turns-a-missing-crypto-library-into-a-script-failure).
+
 To run one system locally, pass its test paths (CONVENTIONS §7 has the table),
 for example `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.
 
@@ -575,7 +604,8 @@ repository as `golden` vectors, each with the command that regenerates it:
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
 | `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the short-signature case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
 | `packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl` + meta: 86 Haskell encodings around the 23-entry threshold (`BlocksMade` at versions 1/2/9/10, `PParams`, `PParamsUpdate`, committee and DRep vote maps, `VotingProcedures`, `CostModels`, `updateCostModels` cases) | `encode`, `update_cost_models` | `packages/vibe-cardano/tests/ledger/core/test_encode_oracle.py` (`BlocksMade`; the rest wait for m7.4.2 and m7.4.3) | `python -m vibe.tools.oracle.encode_vectors` (`--check` to compare) |
-| `tests/conformance/vectors/consensus/gen-header/` (`contexts.jsonl`, `samples.jsonl.gz`, `invalid.jsonl`, each with a meta): 7,000 Praos headers, 1,000 per `Mutation`, drawn by Haskell's `genSample` from seeds 0 to 103 (104 batches of 100), with the context each was made in and Haskell's verdict: every `NoMutation` header accepted, every mutated one rejected with `expectedError`'s `PraosValidationErr` constructor, none `Invalid` | the pinned oracle image `11.2.4-m7010c` (`sha256:df7a7c36…`): `gen-header-seeded`, then Haskell's `gen-header validate` | `tests/conformance/consensus/test_genheader_vectors.py` (files, metas, pin, seeds and verdicts; vibe's header decode of all 7,000 passes; vibe's header checks: strict xfail, CPH-1, m7.3.9) | `python -m vibe.tools.oracle.genheader_vectors --run` (`--check` regenerates from the seeds and re-validates) |
+| `tests/conformance/vectors/consensus/gen-header/` (`contexts.jsonl`, `samples.jsonl.gz`, `invalid.jsonl`, each with a meta): 7,000 Praos headers, 1,000 per `Mutation`, drawn by Haskell's `genSample` from seeds 0 to 103 (104 batches of 100), with the context each was made in and Haskell's verdict: every `NoMutation` header accepted, every mutated one rejected with `expectedError`'s `PraosValidationErr` constructor, none `Invalid` | the pinned oracle image `11.2.4-m7010c` (`sha256:df7a7c36…`): `gen-header-seeded`, then Haskell's `gen-header validate` | `tests/conformance/consensus/test_genheader_vectors.py` (files, metas, pin, seeds and verdicts; vibe's header decode of all 7,000 passes; vibe's Praos checks (m7.3.9a) give all 7,000 Haskell's verdict through the product `validate_view` (m7.3.5)) | `python -m vibe.tools.oracle.genheader_vectors --run` (`--check` regenerates from the seeds and re-validates) |
+| `tests/conformance/vectors/consensus/gen-header-crafted/` (`verdicts.jsonl.gz` + meta): 23,000 edits of the frozen gen-header samples, each labelled `NoMutation`, with Haskell's verdict and its `show` of every rejection (all eleven `PraosValidationErr` constructors with their fields) | the same pinned image: Haskell's `gen-header validate` on the samples `vibe.tools.oracle.genheader_crafted` builds | `tests/conformance/consensus/test_genheader_vectors.py` (meta, the SHA-256 of every rebuilt sample, and vibe's error rendered as Haskell's `show`, equal on every row) | `python -m vibe.tools.oracle.genheader_crafted --run` (`--check` rebuilds, re-validates, compares) |
 
 The ledger-rule vectors follow the formal spec's shape: environment (the
 snapshot, the slot), state (the ticked `NewEpochState` in
@@ -776,9 +806,10 @@ verdict on every row. A single flipped byte in the `.gz`, in its header, in
 the uncompressed text (re-gzipped) or in `contexts.jsonl` fails it. vibe's
 side runs `Headers.hs`'s `validate` with vibe's functions and requires
 Haskell's verdict on all 7,000 headers. vibe's header decoder (m7.1.5)
-already reads all of them; the envelope, view and checks are still stubs, so
-that test is a strict xfail (CPH-1, owner `m7.3.9-praos-header-checks`). It
-calls the checks directly and changes nothing on the live path.
+reads all of them and vibe's Praos checks (m7.3.9a) give every one Haskell's verdict, read through the product `validate_view` (m7.3.5's `validateView` / `protocolHeaderView`). The crafted set
+(`gen-header-crafted/`) adds Haskell's errors with their fields, and vibe's
+error, rendered as Haskell's `show`, equals each one. The tests call the
+checks directly and change nothing on the live path.
 
 ## Running Subsets
 

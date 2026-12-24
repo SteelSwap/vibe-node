@@ -47,8 +47,9 @@ flowchart TD
         wits["tx_wits.py (AlonzoTxWits)"]
         tx["tx.py (AlonzoTx)"]
     end
-    subgraph protocol["protocol/praos (cardano-protocol)"]
-        hdr["header.py<br/>Cardano.Protocol.Praos.BlockHeader"]
+    subgraph protocol["protocol (cardano-protocol)"]
+        hdr["praos/header.py<br/>Cardano.Protocol.Praos.BlockHeader"]
+        thdr["tpraos/header.py<br/>Cardano.Protocol.TPraos.BlockHeader"]
     end
     subgraph ser["serialization (ouroboros-consensus HFC)"]
         ns["ns.py<br/>NS envelope"]
@@ -70,6 +71,10 @@ flowchart TD
     wits --> tx
     vrf --> hdr
     memo --> hdr
+    vrf --> thdr
+    memo --> thdr
+    thdr -->|"PrevHash"| hdr
+    hdr -->|"OCert"| thdr
     txin --> gentx
     dec --> ns
     dec --> blk
@@ -84,6 +89,7 @@ flowchart TD
 | `crypto/vrf.py` | `Cardano.Crypto.VRF.Class` (PraosVRF) | implemented (native extension, loaded on first use); 1.2 fills the new stubs |
 | `ledger/core/{keys,credential,address,tx_in}.py` | `Cardano.Ledger.{Keys,Credential,Address,TxIn}` | 1.4 ledger-core-types |
 | `protocol/praos/header.py` | `Cardano.Protocol.Praos.BlockHeader`, `Cardano.Protocol.TPraos.OCert` | 1.5 shelley-headers |
+| `protocol/tpraos/header.py` | `Cardano.Protocol.TPraos.BlockHeader` | 1.5b tpraos-headers |
 | `serialization/{ns,cardano_block}.py` | `O.C.HardFork.Combinator.AcrossEras`, `O.C.Cardano.Node` (`SerialiseHFC`) | 1.7 cardano-envelope-codecs |
 | `ledger/eras/conway/tx_out.py` | `Cardano.Ledger.Babbage.TxOut` | 1.8 value-txout |
 | `ledger/eras/conway/{tx_cert,governance/procedures}.py` | `Cardano.Ledger.Conway.{TxCert,Governance.Procedures}` | 1.9 certs-governance |
@@ -167,7 +173,7 @@ The legacy `serialization/block.py` and `serialization/transaction.py` decoders 
 
 ### The legacy codec
 
-Module 1.1c removed `cbor2pure`. The legacy modules (network codecs, `serialization/`, forge, node, storage, sync, the legacy ledger and Plutus glue, about 29 files) now import `vibe.cardano.serialization.legacy_cbor`, which reproduces on the cbor2 6.x fork what they saw at runtime. That is `cbor2pure` 5.8 *as patched by pycardano 0.19.2*, which the node always imported: tag 258 stays `CBORTag(258, [...])` in wire order, indefinite maps and strings keep their framing and chunks, `raw_tags` works, decoding has no nesting limit, and errors are still `ValueError`/`EOFError`. It does change some behaviour, each change pinned with its count by `packages/vibe-cardano/tests/serialization/test_legacy_cbor.py` against a 6,433-row golden recorded in `main`'s environment with pycardano imported: an indefinite array is now `IndefiniteArray`, a `list` subclass, where `main` had `IndefiniteFrozenList` (not a list), so the codecs check `type(msg) is list` to keep rejecting a message sent as an indefinite array, as Haskell's `decodeListLen` does; such arrays now re-encode indefinite, where `main` could not encode them and the tx-hash fallbacks wrote them definite; and a few malformed inputs change verdict or error class. Encoding recurses on the C stack, so the node runs its threads on 64 MiB stacks and `dumps` retries an overflow on a 256 MiB thread (preview carries metadata 16,053 levels deep; an 8 MB stack holds about 7,000 to 10,000 in the arm64 builds measured). The full list, and which module removes each user, is in the [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork). It is a bridge, not Haskell's semantics: the typed codecs of the rework modules replace it.
+Module 1.1c removed `cbor2pure`. The legacy modules (network codecs, `serialization/`, forge, node, storage, sync, the legacy ledger and Plutus glue, about 29 files) now import `vibe.cardano.serialization.legacy_cbor`, which reproduces on the cbor2 6.x fork what they saw at runtime. That is `cbor2pure` 5.8 *as patched by pycardano 0.19.2*, which the node always imported: tag 258 stays `CBORTag(258, [...])` in wire order, indefinite maps and strings keep their framing and chunks, `raw_tags` works, decoding has no nesting limit, and errors are still `ValueError`/`EOFError`. It does change some behaviour, each change pinned with its count by `packages/vibe-cardano/tests/serialization/test_legacy_cbor.py` against a 6,433-row golden recorded in `main`'s environment with pycardano imported: an indefinite array is now `IndefiniteArray`, a `list` subclass, where `main` had `IndefiniteFrozenList` (not a list), so the codecs check `type(msg) is list` to keep rejecting a message sent as an indefinite array, as Haskell's `decodeListLen` does; such arrays now re-encode indefinite, where `main` could not encode them and the tx-hash fallbacks wrote them definite; and a few malformed inputs change verdict or error class. Encoding recurses on the C stack, so the node runs its threads on 64 MiB stacks and `dumps` retries an overflow on a 256 MiB thread (preview carries metadata 16,053 levels deep; an 8 MB stack holds about 7,000 to 10,000, depending on the build). The full list, and which module removes each user, is in the [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork). It is a bridge, not Haskell's semantics: the typed codecs of the rework modules replace it.
 
 ## Test Strategy
 Every codec is checked against bytes the Haskell node produced or accepted (the golden corpus and the oracle toolbox of the conformance system), never against a vibe round-trip alone. The contract layer itself is checked by `tests/contracts/test_api_layering.py`: each planned contract path must exist, carry `__haskell_api__` and import only the standard library and other contracts.

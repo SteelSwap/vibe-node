@@ -15,7 +15,8 @@ These are the conversations happening between every pair of connected nodes:
 - **Chain-Sync** — "What blocks do you have that I don't?" One node follows the other's chain tip, asking for new block headers as they appear. This is how nodes stay up to date.
 - **Block-Fetch** — "Send me the full contents of these blocks." After chain-sync identifies new blocks, block-fetch downloads the actual block data.
 - **Tx-Submission** — "I have a new transaction. Want it?" Nodes share unconfirmed transactions with each other so they spread across the network before being included in a block.
-- **Keep-Alive** — A periodic heartbeat that keeps connections from timing out during quiet periods.
+- **Keep-Alive** — A periodic heartbeat that keeps connections from timing out during quiet periods. Every 10 seconds one side sends a random number and the other echoes it back. The Haskell node disconnects a peer that stays silent too long: 60 seconds for an echo, or 97 seconds for the next ping once the first one has arrived (an idle connection that has not started pinging runs no clock). Our node applies the same limits; closing the whole connection when one runs out is still to come. The round-trip time is also a measurement: half of it is the node's running estimate of how far away that peer is, which block-fetch uses to decide whom to ask for blocks.
+- **Peer-Sharing** — "Who else do you know?" A node can ask a peer for up to 255 addresses of other nodes, if both sides agreed to it in the handshake. Each address travels as numbers exactly as the Haskell node lays them out in memory, so an IPv4 address goes on the wire with its bytes in reverse order. Get that wrong and every shared address points somewhere else.
 
 ## Node-to-Client Protocols
 

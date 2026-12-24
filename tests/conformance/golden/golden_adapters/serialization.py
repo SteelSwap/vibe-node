@@ -15,8 +15,14 @@ their modules land (their ``NotImplementedError`` names the module):
   SerialiseNodeToNode.hs), which runs the era header's decoder inside
   ``fromSerialised``, as Haskell does. The Praos header of m7.1.5
   (``vibe.cardano.protocol.praos.header.decode_header``) is registered here
-  for Babbage and Conway (:func:`_register_praos_headers`); the TPraos eras
-  (m7.1.5b) and Byron (m7.2.13) still fail with their owner's name;
+  for Babbage and Conway and the TPraos header of m7.1.5b
+  (``vibe.cardano.protocol.tpraos.header.decode_bheader``) for Shelley,
+  Allegra, Mary and Alonzo (:func:`_register_shelley_headers`); Byron
+  (m7.2.13) still fails with its owner's name;
+* ``shelley/n2n/Header``: the Shelley-only block's header codec,
+  ``wrapCBORinCBOR encodeShelleyHeader`` / ``unwrapCBORinCBOR
+  decodeShelleyHeader`` (SS:206-212): the TPraos header inside tag 24,
+  decoded at Shelley's ``eraProtVerLow`` (2);
 * ``{cardano,shelley}/{n2n,n2c}/SerialisedBlock`` and
   ``shelley/n2n/SerialisedHeader``: ``Serialised``, the bytes inside tag 24
   and nothing more (``instance Serialise (Serialised a)``,
@@ -42,10 +48,12 @@ from __future__ import annotations
 
 from golden_adapters._base import Adapter
 from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_name
 from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx
 from vibe.cardano.network.block import block_hash
 from vibe.cardano.protocol.praos.header import decode_header
+from vibe.cardano.protocol.tpraos.header import decode_bheader
 from vibe.cardano.serialization import cardano_block as cb
 from vibe.cardano.serialization import gentx as gt
 from vibe.tools.oracle.types import GoldenCase, register_codec
@@ -94,21 +102,50 @@ def _praos_header(d, _ctxt):  # type: ignore[no-untyped-def]
     return decode_header(d)
 
 
-def _register_praos_headers() -> None:
-    """Install the Praos header decoder for the Praos eras, once per process.
+def _tpraos_header(d, _ctxt):  # type: ignore[no-untyped-def]
+    return decode_bheader(d)
+
+
+def _register_shelley_headers() -> None:
+    """Install the header decoder of every Shelley-based era, once per process.
 
     Haskell: ``decodeShelleyHeader`` (Shelley/Ledger/Block.hs), ``eraDecoder
-    @era`` over ``DecCBOR (Annotator (Header crypto))``; the registry runs it
-    at the era's ``eraProtVerLow`` (Babbage 7, Conway 9). The node's own
-    wiring of the strict codecs (m7.1.12, m7.3.9) takes this registration
-    over when it lands; until then only this adapter uses them.
+    @era`` over ``DecCBOR (Annotator (ShelleyProtocolHeader proto))``: the
+    TPraos ``BHeader`` for Shelley to Alonzo and the Praos ``Header`` for
+    Babbage and Conway (``ProtocolHeader``, Shelley/Protocol/{TPraos,Praos}.hs).
+    The registry runs it at the era's ``eraProtVerLow`` (Shelley 2, Allegra
+    3, Mary 4, Alonzo 5, Babbage 7, Conway 9). The node's own wiring of the
+    strict codecs (m7.1.12, m7.3.9) takes this registration over when it
+    lands; until then only this adapter uses them.
     """
-    for era in (CardanoEra.BABBAGE, CardanoEra.CONWAY):
+    eras = {
+        CardanoEra.SHELLEY: _tpraos_header,
+        CardanoEra.ALLEGRA: _tpraos_header,
+        CardanoEra.MARY: _tpraos_header,
+        CardanoEra.ALONZO: _tpraos_header,
+        CardanoEra.BABBAGE: _praos_header,
+        CardanoEra.CONWAY: _praos_header,
+    }
+    for era, dec in eras.items():
         if cb._HEADER_DECODERS[era] is cb._DEFAULT_HEADER_DECODERS[era]:
-            cb.register_header_decoder(era, _praos_header)
+            cb.register_header_decoder(era, dec)
 
 
-_register_praos_headers()
+_register_shelley_headers()
+
+
+def _shelley_n2n_header(case: GoldenCase) -> object:
+    inner = _full("Header", cb.decode_serialised, case)
+    return decode_full(ERA_PROT_VER_LOW["Shelley"], "BHeader", decode_bheader, inner)  # type: ignore[arg-type]
+
+
+register_codec(
+    Adapter(
+        kinds=frozenset({"shelley/n2n/Header"}),
+        dec=_shelley_n2n_header,
+        enc=lambda value, _case: cb.encode_serialised(value.memo.original_bytes),  # type: ignore[attr-defined]
+    )
+)
 
 register_codec(
     Adapter(

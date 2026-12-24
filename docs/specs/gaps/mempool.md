@@ -1,6 +1,6 @@
 # Mempool — Critical Gap Analysis
 
-**10 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**11 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -188,6 +188,26 @@ Each gap must be matched to Haskell behavior exactly.
 ---
 
 
+## 11. Capacity: twice a block body less the overhead, in every dimension
+
+**Spec reference:** *The Cardano Consensus and Storage Layer* (consensus report), §13.4 "Capacity" (a TODO: "dynamic capacity, based on twice the max block (body?) size in the protocol parameters"); `docs/specs/consensus/mempool.md`, section "Capacity". Haskell: ouroboros-consensus `Mempool/Capacity.hs:56-90` (`computeMempoolCapacity`), `Shelley/Ledger/Mempool.hs:183-205, 414-439, 593-617, 622-633, 732-753, 887-903` (`fixedBlockBodyOverhead`, `perTxOverhead`, `txsMaxBytes`, `txInBlockSize`, `AlonzoMeasure`, `RefScriptSize`, the Conway `TxLimits`), cardano-ledger `Conway/PParams.hs:982-983`.
+
+**Era:** Conway (the same shape from Alonzo, with a trivial phase-2 measure before Conway)
+
+**Spec says:** the capacity is about twice the maximum block (body) size from the protocol parameters, in bytes; the report leaves the details open.
+
+**Haskell does:** the unit is `blockCapacityTxMeasure` of the ticked ledger state: `maxBlockBodySize - 1024` bytes (a `Word32` subtraction), `maxBlockExUnits`, and 1 MiB of reference scripts (`ppMaxRefScriptSizePerBlockG`, a constant). Each tx counts as its size plus 4 bytes. Without an override the capacity is 2 units in every dimension. `MempoolCapacityBytesOverride x` gives `max 1 (ceiling (x / unit bytes))` units, computed at `Word32`: when `x + unit bytes` overflows it rounds down instead. Byte sizes add modulo 2^32. A live 11.2.4 node reports `capacityInBytes = 2 × (maxBlockBodySize − 1024)`: 178176 at preview's 90112, 129024 at the devnet profile's 65536.
+
+**Delta:** the spec's "twice the max block size" leaves out the 1024-byte reservation, the per-tx 4 bytes, the ExUnits and reference-script dimensions, the override's rounding to whole units and its overflow case. The pre-M7 vibe mempool used a flat `2 × 90112 = 180224` bytes (finding MEMP-6).
+
+**Implications:** `vibe.cardano.mempool.capacity` and `vibe.cardano.consensus.shelley.mempool` follow Haskell, and the byte capacity is checked against a live node (`tests/conformance/vectors/mempool/capacity.json`). The ExUnits and reference-script components are checked against the formula only until LocalTxMonitor `GetMeasures` (M7.8.2) can read them from the node. The running node keeps the flat 180224 bytes until M7.8.7 replaces the pre-M7 mempool.
+
+**Our status:** library done (M7.8.3); live in the node with M7.8.7.
+
+**Discovered during:** M7.8.3 (TxSeq and capacity)
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
@@ -222,9 +242,9 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** O(log n) splits and lookups by ticket number and by cumulative size.
 
-**Delta:** module 8.3 uses an ordered structure with cumulative measures (`vibe.cardano.mempool.txseq`).
+**Delta:** module 8.3 keeps the tickets in an immutable tuple with the cached `TxSeqMeasure` of the whole sequence (`vibe.cardano.mempool.txseq`). Each operation evaluates the finger tree's `split` or `search` definition left to right, including its checks on the whole sequence first.
 
-**Implications:** the same order, the same splits and the same capacity decisions. Splits may cost O(n), which only matters over about two blocks of transactions.
+**Implications:** the same order, the same splits and the same lookups whenever the split predicate is monotone along the sequence, which holds for ascending tickets (the mempool's invariant; Haskell does not check it either, `TxSeq.hs:166`) and for sizes whose running sum does not wrap at `Word32`. For a non-monotone predicate the finger tree's answer depends on its shape, and vibe's is the first match from the left. Appends, views and splits cost O(n) instead of O(1) and O(log n), which only matters over about two blocks of transactions.
 
 **Status:** kept by decision.
 

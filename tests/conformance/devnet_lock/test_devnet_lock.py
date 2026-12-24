@@ -1026,6 +1026,45 @@ def test_exclusive_dying_while_it_waits_frees_the_long_lock(host: Host, sig: int
     assert short_run.finish() and short_run.rc == 0
 
 
+def test_a_signal_after_the_waiting_flock_died_still_leaves_the_queue(host: Host):
+    """A TERM to the whole process group can kill the waiting flock before bash
+    acts on its own TERM. ``leave_queue`` then finds that job already dead, and
+    its ``kill`` fails. Under ``set -e`` that failure must not end the run
+    before it leaves the queue, frees the long lock and removes its run dir.
+    (CI hit this through ``killpg``; here the order is forced: the run is
+    stopped, its flock killed, then TERM and CONT.)
+    """
+    short_run = host.start("short")
+    short_run.wait_started()
+    excl = host.start("long", exclusive=True)
+    wait_for(lambda: queued(host, "short", excl.project), "the exclusive run to queue")
+    wait_for(lambda: waiting_flock(excl), "the exclusive run to wait on the short lock")
+    time.sleep(0.3)  # into bash's wait, past the fork
+    out = subprocess.run(
+        ["ps", "-ww", "-o", "pid=,args=", "-g", str(excl.proc.pid)], capture_output=True, text=True
+    ).stdout
+    flock_pid = next(
+        int(line.split()[0]) for line in out.splitlines() if re.search(r"flock 7$", line.strip())
+    )
+    os.kill(excl.proc.pid, signal.SIGSTOP)
+    try:
+        os.kill(flock_pid, signal.SIGKILL)
+        time.sleep(0.2)
+        os.kill(excl.proc.pid, signal.SIGTERM)
+    finally:
+        os.kill(excl.proc.pid, signal.SIGCONT)
+    excl.proc.wait(timeout=10)
+    nxt = host.start("long", command=["true"], nowait=True)
+    out = nxt.finish()
+    assert nxt.rc == 0, out
+    assert excl.proc.returncode == 130
+    assert not queued(host, "short", excl.project)
+    assert not excl.run_dir.exists()
+    assert held(host, "short", short_run.project)
+    short_run.release()
+    assert short_run.finish() and short_run.rc == 0
+
+
 def test_a_detached_container_of_a_short_run_is_torn_down(host: Host):
     """A `docker run -d` from a short-slot command: the wrapper names it after the
     project, so the teardown's sweep removes it with the run's devnet.

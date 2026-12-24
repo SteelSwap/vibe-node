@@ -41,6 +41,24 @@ flowchart LR
 
 vibe-node's era history is a port of the Haskell node's `Ouroboros.Consensus.HardFork.History`: the same era summaries, the same boundary rules down to the picosecond, and the same bytes on the wire when a wallet asks for the history (`GetInterpreter`). It is checked against answers computed by the Haskell code itself, for thousands of slots, epochs and times around every era boundary and the horizon. Until module 3.17 wires it in, the running node still uses the older single-era arithmetic.
 
+### The node's clock
+
+The node needs one answer over and over: *which slot is it now?* The Haskell node's **blockchain time** answers it from the era history of its ledger tip. Once per slot it reads the wall clock, finds the slot that time falls in and how long is left until the next one, publishes the slot and sleeps until then. If the clock is past the horizon (the node is still syncing and its tip is days behind), the current slot is **unknown**: the node does not forge, waits a minute and asks again. The slot never goes backwards. If the system clock is set back a little (an NTP correction), the node keeps the slot it had and waits; if it is set back by more than 20 seconds, the node stops with an error rather than reuse slots.
+
+### Headers from the future
+
+A peer may send a header for a slot that has not started yet on our clock. Clocks are never perfectly in step, so the node tolerates a **clock skew** of 2 seconds: a header that arrived at most 2 seconds before its slot began is held until the slot begins and then processed. A header that arrived earlier than that is a protocol violation and the peer is disconnected. The judgement uses the time the header *arrived*, not the time the node got round to checking it, so a slow node does not excuse an early peer.
+
+```mermaid
+flowchart LR
+    A["header arrives<br/>at time t"] --> O["onset of its slot<br/>(era history)"]
+    O --> Q{"t earlier than<br/>onset − 2 s?"}
+    Q -->|yes| R["reject: far-future header,<br/>disconnect the peer"]
+    Q -->|no| W["wait until the onset,<br/>then process"]
+```
+
+Both are ports of the Haskell node (`hardForkBlockchainTime` and `realHeaderInFutureCheck`), with exact time: no floating-point rounding, so a 0.1 s devnet slot boundary falls exactly where the Haskell node puts it. They are checked against the same Haskell-computed era-history answers and against real devnet ledger states (module 3.17a). Module 3.17b replaces the running node's old clock with them; the ChainSync client gains the in-future check in the networking work.
+
 ## Eras and the Hard Fork Combinator
 
 Cardano has changed its rules seven times without restarting the chain: Byron, Shelley, Allegra, Mary, Alonzo, Babbage and Conway. The Haskell node handles this with the **hard fork combinator**, and vibe-node copies its shape. The node's ledger state is not "the Conway state"; it is a **telescope**: one small entry for every era the chain has already left (just where that era started and ended) and the full state of the era it is in now. The length of the telescope tells you the era: seven entries means Conway. The node's protocol state (the nonces and the counters Praos keeps) is a second telescope of the same shape.
@@ -56,7 +74,40 @@ flowchart LR
 
 Two questions the telescope answers are where the era history comes from and when the next hard fork happens. The past entries give the history up to the current era. The current era ends either at a fixed epoch from the node's configuration (test networks start at epoch 0 this way) or when the ledger has *adopted* the next era's protocol version: next epoch's parameters carry the new major version, and at least k blocks were added after that epoch's voting deadline, so the vote cannot be rolled back. Until then the era's end is a safe zone past the ledger tip, which is the horizon described above. When a slot reaches a known boundary, the node closes the current era (it becomes a past entry) and translates its state into the next era.
 
-vibe-node's telescope is a port of `Ouroboros.Consensus.HardFork.Combinator.State` and the Shelley era's `ShelleyHFC`. It reads and writes the ledger snapshots of the Haskell node byte for byte (checked against the Haskell node's own golden files and against snapshots a Haskell node wrote on a devnet). On preview only the past-era bounds are checked so far: cut from a snapshot a Haskell node wrote, they decode to the same era ends Haskell's era parameters give. That older snapshot writes each bound with 3 fields, so vibe's re-encoding is not the same bytes: like Haskell's `Serialise Bound` (`HardFork/History/Summary.hs:573-581`), vibe always writes 4. The era history it implies, the summary a wallet gets from the `GetInterpreter` query, is the same bytes the Haskell node computes for the same devnet snapshot, including with a hard fork to the next era scheduled. The translations from one era's state to the next are module 3.15; a node started from a Mithril snapshot is already in Conway and has no boundary left to cross.
+vibe-node's telescope is a port of `Ouroboros.Consensus.HardFork.Combinator.State` and the Shelley era's `ShelleyHFC`. It reads and writes the ledger snapshots of the Haskell node byte for byte (checked against the Haskell node's own golden files and against snapshots a Haskell node wrote on a devnet). On preview only the past-era bounds are checked so far: cut from a snapshot a Haskell node wrote, they decode to the same era ends Haskell's era parameters give. That older snapshot writes each bound with 3 fields, so vibe's re-encoding is not the same bytes: like Haskell's `Serialise Bound` (`HardFork/History/Summary.hs:573-581`), vibe always writes 4. The era history it implies, the summary a wallet gets from the `GetInterpreter` query, is the same bytes the Haskell node computes for the same devnet snapshot, including with a hard fork to the next era scheduled. At each boundary the state is translated into the next era as Haskell's `CanHardFork` does it (module 3.15, `consensus.hardfork.cardano.can_hard_fork`):
+
+- **The ledger state.** Byron → Shelley builds the first Shelley state from the Byron UTxO and the Shelley genesis. After that, each era's ledger `translateEra` runs. Allegra returns the redeem addresses' coin to the reserves. Alonzo takes the Alonzo genesis's script parameters, and Babbage turns coins per word into coins per byte. Conway takes the committee, the constitution and the governance parameters from the Conway genesis, adds the PlutusV3 cost model, gives every stake account an empty DRep delegation, and drops the pointer stake.
+- **The protocol state.** The PBFT state becomes the first TPraos state: its last signed slot, with the Shelley genesis hash as every nonce. At Alonzo → Babbage the TPraos state becomes a Praos state.
+
+A node started from a Mithril snapshot is already in Conway and has no boundary left to cross.
+
+```mermaid
+flowchart LR
+  B[Byron<br/>PBftState] -->|translateToShelleyLedgerState<br/>initial nonce| S[Shelley<br/>TPraosState]
+  S -->|AVVM to reserves| A[Allegra]
+  A -->|coerce| M[Mary]
+  M -->|Alonzo genesis| AL[Alonzo]
+  AL -->|coins per byte<br/>TPraos to Praos| BA[Babbage<br/>PraosState]
+  BA -->|Conway genesis| C[Conway]
+```
+
+### Blocks, headers and transactions from the wrong era
+
+Every block, header and transaction carries the index of its era. Before any of the era's own rules run, the combinator compares that index with the era of the state it is applied to (after ticking to the block's slot, so a block in the first slot of a new era meets a state that has already crossed into that era). If they differ, the answer is **WrongEra**, naming both eras: a Babbage-tagged block on a Conway ledger is `HardForkLedgerErrorWrongEra` and a Babbage header on a Conway protocol state is `HardForkValidationErrWrongEra`. A transaction from another era is first decoded again as a transaction of the ledger's era (`matchTx`, `HardFork/Combinator/InjectTxs.hs`); only if those bytes do not decode is it `HardForkApplyTxErrWrongEra`. A Shelley transaction submitted to a Byron ledger can never decode as a Byron one, so a wallet sees that rejection in LocalTxSubmission, encoded as the two era names: `[[1, "Shelley"], [0, "Byron"]]`. A Babbage-tagged transaction on a Conway ledger usually decodes as Conway and is then judged by Conway's rules. vibe-node ports this, but decoding between two Shelley-based eras needs the transaction codecs of module 1.13, so until then that case stops with an explicit "not implemented" instead of a verdict.
+
+```mermaid
+flowchart LR
+  X["block / header / tx<br/>era index i"] --> M{"i = era of the<br/>ticked state?"}
+  M -->|"no (block, header)"| W["WrongEra (era i, ledger era)"]
+  M -->|"no (tx)"| D{"tx bytes decode as<br/>the ledger's era?"}
+  D -->|no| W
+  D -->|yes| R
+  M -->|yes| R["that era's own rules<br/>(errors wrapped as FromEra)"]
+```
+
+Re-applying a block or header that was already validated cannot meet the wrong era, so there it is a bug, not a verdict (Haskell calls `error`). This is a port of `Ouroboros.Consensus.HardFork.Combinator.{Ledger,Protocol,Mempool}` (module 3.13a). The two rejection messages of the Haskell node's golden files (`ApplyTxErr_WrongEraByron`, `ApplyTxErr_WrongEraShelley`) come out byte for byte, and wrong-era blocks and headers built from the Haskell golden blocks and states give the same era pair as Haskell's `EraMismatch` goldens. The era's own rules behind the match are still to come: Conway's block rules (module 4.25), its mempool rules (module 8.9) and the Praos header checks (module 3.9). Re-applying headers already works: the combinator replays real preview headers to the Praos state a Haskell node wrote. Nothing in the running node calls this code yet.
+
+The extended ledger state also has a third, **Peras** part, for a future protocol extension that no Cardano era enables in node 11.2.4. Only its placeholder and its bytes exist: vibe decodes and re-encodes it from every Haskell `ExtLedgerState` golden.
 
 ## Checking a Header
 
@@ -74,7 +125,41 @@ The first four checks are the same for every era. Across a hard fork they still 
 
 The node also keeps a short **history** of header states, one per header back to the last k blocks. When a peer rolls back, the node rewinds to the state it had at the rollback point instead of recomputing it.
 
-This is a port of the Haskell node's `Ouroboros.Consensus.HeaderValidation` and `HeaderStateHistory`, together with the hard fork combinator's versions for blocks of any era (module 3.8a). The header states it writes are byte-identical to the ones in the Haskell node's golden files and in a ledger snapshot a Haskell node wrote. It also accepts all 460 headers of three chunks of preview chain that a Haskell node stored. The era-specific checks (module 3.8b) and the Byron "epoch boundary block" rules are still to come, and nothing in the running node calls this code yet.
+This is a port of the Haskell node's `Ouroboros.Consensus.HeaderValidation` and `HeaderStateHistory`, together with the hard fork combinator's versions for blocks of any era (module 3.8a). The header states it writes are byte-identical to the ones in the Haskell node's golden files and in a ledger snapshot a Haskell node wrote. It also accepts all 460 headers of three chunks of preview chain that a Haskell node stored. The era checks of Shelley and later (module 3.8b) are a port of the Haskell node's Praos `envelopeChecks`. One detail matters: the protocol version the node compares with the highest it supports is the **ledger's** version, not the one the header announces. A header that announces a newer version is still accepted while the ledger has not moved to it. Once the ledger itself moves past what the node supports, every new header fails with `ObsoleteNode`, and the operator has to upgrade. The header size is the length of the header's bytes as received, and the body size is the one the header claims, so both are checked before the body is downloaded. The same module checks the header's KES signature on its own (`verifyHeaderIntegrity`), which the storage layer uses to find corrupt blocks. The Byron "epoch boundary block" rules are still to come, and nothing in the running node calls this code yet.
+
+### What the Praos Checks Prove
+
+The protocol checks answer two questions about the pool that signed the header. First, **is it really that pool?** Second, **did it win this slot?** Praos answers the first with the KES checks and the second with the VRF checks, in that order, and stops at the first failure:
+
+```mermaid
+flowchart LR
+  H[header] --> P1["KES period:<br/>certificate started,<br/>not yet expired"] --> P2["cold key signed<br/>the certificate"] --> P3["hot key signed<br/>the header body"] --> P4["certificate counter:<br/>same or +1"] --> V1["pool registered<br/>with stake"] --> V2["VRF key is<br/>the registered one"] --> V3["VRF proof is valid<br/>for slot + epoch nonce"] --> V4["VRF value below<br/>the pool's threshold"] --> OK[update the<br/>nonces and counters]
+```
+
+- **The operational certificate.** A pool keeps its **cold key** offline. The cold key signs a certificate for a **hot key** (a KES key) that the node keeps online, valid from a start period for a limited number of periods. The header must fall inside that window, the cold signature must verify, and the hot key must have signed the header body. A KES key **evolves**: each period it signs with a new key derived from the old one and forgets the old one, so a key stolen later cannot sign for earlier slots.
+- **The counter.** Each new certificate carries an issue number. The node remembers the last one it saw per pool; a header may use the same number or one more, never less (that would be an old, possibly leaked, key) and never more than one more. A pool the node has not seen yet starts at 0 if it is registered with stake; a pool that is neither counted nor staked is rejected.
+- **The lottery ticket.** The header carries the pool's VRF output and its proof for this slot and the epoch nonce. The proof must verify with the VRF key the pool registered, and the output must fall below the threshold the pool's stake gives it.
+
+When every check passes, the node folds the header into its protocol state: the new nonces and the pool's counter.
+
+This is the Haskell node's `Ouroboros.Consensus.Protocol.Praos` (`updateChainDepState`, `doValidateKESSignature`, `doValidateVRFSignature`), ported in `vibe.cardano.consensus.protocol.praos` (module 3.9a). Each failure is one of Haskell's eleven error constructors with the same fields. They are checked against the Haskell node's own answers: 7,000 headers made by Haskell's header generator (1,000 valid, 1,000 for each of six ways of breaking one), and 23,000 edited copies of them that reach the checks the generator does not (an unknown pool, a wrong VRF key or nonce, a smaller active-slot coefficient, flipped signature bytes, KES limits and the certificate counter at their edges). On every one, vibe-node gives the same verdict, and for every rejection the same error with the same fields that Haskell printed. Still to come (module 3.9b): the same checks over every header of several recent preview epochs, compared with the Haskell node's protocol state, and wiring them into the running node.
+
+## How Far Ahead a Node Can Check
+
+The protocol checks need a few facts from the ledger: which pools have stake and how much (the **pool distribution**), the largest header and body allowed, and the protocol version. Together they are the **ledger view**. A peer's headers usually run ahead of the node's own ledger, because the bodies arrive later. So the node asks the ledger for a **forecast**: the ledger view at a slot after its tip.
+
+A forecast is safe only as far as no block the node has not seen yet can change the answer. Changes on Cardano take effect late on purpose: the stake a pool leads with is the stake of two epochs ago, and parameter changes start at an epoch boundary. A block in a slot after the tip can change the ledger view only from **3k/f slots** later on (the **stability window**: 300 slots on the devnet, 129,600 slots, 36 hours, on mainnet). So the forecast covers the tip and every slot before *tip + 1 + 3k/f*, and that bound is exclusive. A header in a slot past it gets "outside the forecast range" back, and the chain-sync client waits for the ledger to catch up instead of guessing.
+
+```mermaid
+flowchart LR
+  T["ledger tip<br/>(slot t)"] --> C["slot t: the current view<br/>(pool distribution, sizes, version)"]
+  T --> F["slots t+1 … t+3k/f: the view<br/>after ticking to that slot"]
+  T --> O["slot t+1+3k/f and later:<br/>OutsideForecastRange"]
+```
+
+Sigma, a pool's share of the stake, stays an exact fraction from the ledger's pool distribution all the way into the leader check; it is never a floating-point number.
+
+This is the Praos instance of the Haskell node's `LedgerSupportsProtocol` (`Ouroboros.Consensus.Shelley.Ledger.SupportsProtocol`) and `Ouroboros.Consensus.Forecast` (module 3.11a). The ledger view it reads from a ledger snapshot a Haskell node wrote is the same as the pool distribution and parameters the Haskell node reports for that snapshot, and its stability window is the one in the Haskell node's era history. The view at a later slot needs the ledger's own tick across epoch boundaries and the pool-distribution calculation, which come with module 3.11b. Haskell's own answers at the edge of the range are waiting for a new oracle build. Nothing in the running node calls this code yet.
 
 ## Forks and Chain Selection
 
@@ -89,7 +174,37 @@ flowchart LR
   B3 -.-> D["candidate diff: roll back 2 (A1, A2), add B1 B2 B3"]
 ```
 
-The new chain selection that uses these diffs replaces the current one in the ChainDB cutover (rework module 6.9). Until then the running node still picks forks with its older code.
+The new chain selection that uses these diffs replaces the current one in the ChainDB cutover (rework module 6.9). Until then the running node still walks fork candidates with its older code, although the equal-length tiebreak below is already Haskell's.
+
+### When Two Forks Are Equally Long
+
+Forks of the same length are common: two pools win nearby slots and neither block has a child yet. Every node has to pick the same one, or the network stays split until the next block. The Haskell node settles it with **Praos chain order** (`Ouroboros.Consensus.Protocol.Praos.Common.comparePraos`), and vibe-node now uses the same rule (`vibe.cardano.consensus.protocol.praos_common.compare_praos`):
+
+1. **Longer wins.** A candidate with a higher block number is always preferred; a shorter one never is.
+2. **Same pool, same slot: the newer key wins.** If both tips were made by the same pool in the same slot, the one whose operational certificate has the higher issue number wins. A pool that rotated its hot key after a compromise keeps its new blocks, not the leaked key's.
+3. **Otherwise, the lower VRF wins, if the tips are close.** Each block header carries a VRF output that nobody can choose. The lower one wins. From Conway the comparison only applies when the two tips are at most **5 slots** apart; further apart, the node keeps the chain it already has. Before Conway the distance did not matter. This rule is per era: the node asks the era of the newer tip.
+
+```mermaid
+flowchart TD
+  S["candidate vs our tip"] --> L{"block numbers?"}
+  L -->|"candidate higher"| Y["switch"]
+  L -->|"candidate lower"| N["stay"]
+  L -->|"equal"| I{"same pool<br/>and same slot?"}
+  I -->|"yes, candidate issue no. higher"| Y
+  I -->|"yes, candidate issue no. lower"| N
+  I -->|"no, or issue no. equal"| W{"VRF compared?<br/>(before Conway: always;<br/>from Conway: slots at most 5 apart)"}
+  W -->|"no"| N
+  W -->|"yes"| V{"candidate VRF lower?"}
+  V -->|"yes"| Y
+  V -->|"no"| N
+```
+
+Two details matter for agreeing with the Haskell node:
+
+- **Which VRF.** Shelley to Alonzo headers carry two VRF outputs, one for the epoch nonce and one for leader election. The tiebreak uses the **leader** one. From Babbage there is only one.
+- **The rule is not transitive.** Take three tips of the same length at slots 0, 3 and 6, with VRFs 3, 2 and 1. From Conway, the tip at slot 3 beats the one at slot 0, the one at slot 6 beats the one at slot 3, but the one at slot 6 does not beat the one at slot 0: they are 6 slots apart, so their VRFs are never compared. So "pick the best of all candidates, then decide" can give a different answer from Haskell. The Haskell node first keeps only the candidates it prefers over its own tip, and only then sorts them; vibe-node's ChainDB does the same. The Haskell source spells this example out (`Praos/Common.hs`, lines 213 to 228).
+
+The answers are checked against Haskell's own code, not a port of it: a small exporter built from ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4) runs Haskell's chain-order test generator and writes 2,108 comparisons, including the non-transitive example above, and vibe-node gives the same answer on every one (`tests/conformance/consensus/test_chain_order_vectors.py`). The running ChainDB reads each tip's view through the older header decoder until chain selection moves to typed headers (rework modules 3.14 and 6.9).
 
 The **security parameter k** (set to 2160 on mainnet) defines how deep a block needs to be before it's considered final. Once 2160 blocks have been built on top of your transaction's block, it's permanent. No amount of forking can undo it. This gives Cardano strong settlement guarantees — after about 20 minutes, your transaction is set in stone.
 

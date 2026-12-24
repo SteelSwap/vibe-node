@@ -1,0 +1,56 @@
+cabal-version: 3.0
+name: consensus-traces
+version: 0.1.0.0
+synopsis: Exports Haskell's own consensus-protocol answers as JSONL vectors (cardano-node 11.2.4)
+description:
+  Runs the generators of ouroboros-consensus 5.5.0.0's protocol-test
+  (Test.Consensus.Protocol.Praos.SelectView, compiled from the released
+  package) with fixed seeds and writes, for each case, what the library's
+  comparePraos, preferCandidate and Ord instances answer, as one JSON line.
+  A test oracle for vibe-node, not node code. See ../README.md,
+  "Consensus traces".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable consensus-traces
+  -- protocol-test/ is filled by the Dockerfile from the ouroboros-consensus
+  -- 5.5.0.0 tarball (the one the library is built from); it is not in the
+  -- repository.
+  hs-source-dirs: app, protocol-test
+  main-is: Main.hs
+  other-modules:
+    Test.Cardano.Ledger.Core.Arbitrary
+    Test.Consensus.Protocol.Praos.SelectView
+  -- protocol-test's own settings (ouroboros-consensus.cabal, common-test).
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (consensus-traces.project
+  -- imports it), not here.
+  build-depends:
+    aeson,
+    base,
+    base16-bytestring,
+    bytestring,
+    cardano-binary,
+    cardano-crypto-class:{cardano-crypto-class, testlib},
+    cardano-ledger-allegra,
+    cardano-ledger-alonzo,
+    cardano-ledger-babbage,
+    cardano-ledger-conway,
+    cardano-ledger-core,
+    cardano-ledger-dijkstra,
+    cardano-ledger-mary,
+    cardano-ledger-shelley,
+    cardano-protocol,
+    cardano-protocol-tpraos,
+    cardano-slotting:{cardano-slotting, testlib},
+    containers,
+    ouroboros-consensus:{ouroboros-consensus, protocol, cardano, unstable-consensus-testlib},
+    QuickCheck,
+    serialise,
+    splitmix,
+    tasty,
+    tasty-quickcheck,
+    text,

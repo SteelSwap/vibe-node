@@ -4,8 +4,8 @@ Plan module 4.19 (m7.4.19-nes-mithril-decode): decode a real 11.2.4
 (Mithril or LedgerDB V2 in-memory) snapshot into our ``NewEpochState`` and
 UTxO table, detect the snapshot encoding version, and re-encode both files
 byte for byte. Codec and check only: the snapshot directory, ``meta``, CRC,
-naming and restore order are the LedgerDB's (plan module 6.4), the boot wiring
-is 6.4/6.9.
+naming, restore order and the ``encodeL`` envelope are the LedgerDB's
+(``storage.ledger_db.snapshots``, plan module 6.4), the boot wiring is 6.4/6.9.
 
 Haskell (paths under ``vendor/ouroboros-consensus/`` at 88ae3dbc; ``OC`` is
 ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus``, ``OCC`` is
@@ -78,7 +78,6 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorCustom,
     DecoderErrorDeserialiseFailure,
     DecoderErrorLeftover,
-    DecoderErrorUnknownTag,
     TokenType,
     Version,
 )
@@ -108,6 +107,12 @@ from vibe.cardano.ledger.core.state_codec import UndecodedTerm
 from vibe.cardano.ledger.core.tx_in import TxIn
 from vibe.cardano.ledger.core.tx_out import CompactTxOut, MemPackError, TxOutEra, unpack_tx_in
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
+from vibe.cardano.storage.ledger_db.snapshots import (
+    SNAPSHOT_ENCODING_VERSION1,
+    InvalidSnapshotStart,
+    UnknownSnapshotEncodingVersion,
+    decode_l_envelope,
+)
 
 if TYPE_CHECKING:
     from vibe.cardano.consensus.ledger.tables import UTxOTables
@@ -129,9 +134,6 @@ __all__ = [
     "with_undecoded_gov_state",
 ]
 
-SNAPSHOT_ENCODING_VERSION1 = 1
-"""``snapshotEncodingVersion1`` (Snapshots.hs:461-464): the only version 11.2.4 writes and reads."""
-
 _DISK_VERSION = Version(2)
 """The consensus envelopes are plain cborg (``Serialise``); the version only matters to
 the ``NewEpochState`` inside, which is read at its era's ``eraProtVerLow``."""
@@ -139,41 +141,6 @@ the ``NewEpochState`` inside, which is read at its era's ``eraProtVerLow``."""
 _DEFAULT_PERAS_STATE_CBOR = bytes.fromhex("828301808080")
 """``encodePerasState defaultPerasState`` (``consensus.ledger.extended.DEFAULT_PERAS_STATE_CBOR``):
 what Haskell writes for a state it read without a ``PerasState``."""
-
-
-# ---------------------------------------------------------------------------
-# Errors
-# ---------------------------------------------------------------------------
-
-
-class UnknownSnapshotEncodingVersion(DecoderErrorDeserialiseFailure):
-    """The ``state`` file is versioned with a version 11.2.4 does not read.
-
-    11.3's snapshot encoding v2 lands here: decoding never guesses at a layout
-    it does not know (rework plan R6). The message is Haskell's
-    (``fail $ show $ UnknownVersion vn``, Versioned.hs:156-162, with the
-    newtype-derived ``Show`` of ``VersionNumber``, :32-33), at the offset
-    after the version byte, as cborg reports a ``fail``.
-    """
-
-    def __init__(self, offset: int, version: int) -> None:
-        super().__init__("", offset, f"UnknownVersion {version}")
-        self.version = version
-
-
-class InvalidSnapshotStart(DecoderErrorDeserialiseFailure):
-    """The ``state`` file starts with neither a 2-list (versioned) nor a 3-list (old format).
-
-    Haskell: ``decodeOldFormat`` for any other start, ``fail $
-    "decodeSnapshotBackwardsCompatible: invalid start " <> show mbListLen``
-    (Snapshots.hs:508-511); ``mbListLen`` is ``Nothing`` when the first token
-    is not a definite list header.
-    """
-
-    def __init__(self, offset: int, list_len: int | None) -> None:
-        shown = "Nothing" if list_len is None else f"Just {list_len}"
-        super().__init__("", offset, f"decodeSnapshotBackwardsCompatible: invalid start {shown}")
-        self.list_len = list_len
 
 
 # ---------------------------------------------------------------------------
@@ -267,13 +234,25 @@ def with_undecoded_gov_state(st: ShelleyLedgerState) -> ShelleyLedgerState:
 
     The bytes are ``encode_conway_gov_state`` (``EncCBOR (ConwayGovState era)``,
     Governance.hs:358-373), the term ``ledger_state_codec`` writes verbatim.
+
+    Haskell has one ``ConwayGovState`` and one ``EncCBOR`` for it. Here it has three
+    forms, and only the typed one needs writing back: an undecoded term is already
+    its bytes, and a ``StoredPulserGovState`` (a state decoded into the
+    ``StateStore``, whose pulser's ``psDRepState`` lives in the store) is written by
+    ``ledger_state_codec``'s own ``GovState`` encoder (``enc_stored_gov_state``:
+    the record's bytes around ``psDRepState``, streamed from the store), which
+    writes the same ``EncCBOR`` bytes. Any other form is left to that encoder,
+    which refuses it.
     """
+    from vibe.cardano.ledger.eras.conway.governance.state import (
+        ConwayGovState,
+        encode_conway_gov_state,
+    )
+
     nes = st.shelley_ledger_state
     gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    if isinstance(gov, UndecodedTerm):
+    if not isinstance(gov, ConwayGovState):
         return st
-    from vibe.cardano.ledger.eras.conway.governance.state import encode_conway_gov_state
-
     raw = encode_conway_gov_state(gov)
     return replace(
         st, shelley_ledger_state=_with_gov(nes, nes_codec.UndecodedGovState(_GOV_OWNER, raw))
@@ -288,34 +267,11 @@ def with_undecoded_gov_state(st: ShelleyLedgerState) -> ShelleyLedgerState:
 def _envelope(d: Decoder) -> int | None:
     """``decodeVersionWithHook decodeOldFormat [(1, …)]`` up to the ledger state.
 
-    Returns 1 (``[1, l]``, the reader now at ``l``) or ``None`` (the old
-    ``[tip, chainLength, l]``, tip and chain length read and dropped, as Haskell
-    does). Raises :class:`UnknownSnapshotEncodingVersion` or
-    :class:`InvalidSnapshotStart`.
-
-    Haskell: Versioned.hs:134-162, Snapshots.hs:486-511.
+    The LedgerDB's envelope (``storage.ledger_db.snapshots.decode_l_envelope``,
+    Snapshots.hs:486-511) with the Cardano header hash: ``HeaderHash
+    (CardanoBlock c)`` is ``OneEraHash``, a ``ShortByteString``.
     """
-    if d.peek_token_type() not in (TokenType.LIST_LEN, TokenType.LIST_LEN64):
-        raise InvalidSnapshotStart(d.offset(), None)
-    n = d.decode_list_len()
-    if n == 2:
-        version = d.decode_word8()  # Serialise VersionNumber = decodeWord8 (Versioned.hs:35-37)
-        if version != SNAPSHOT_ENCODING_VERSION1:
-            raise UnknownSnapshotEncodingVersion(d.offset(), version)
-        return SNAPSHOT_ENCODING_VERSION1
-    if n != 3:
-        raise InvalidSnapshotStart(d.offset(), n)
-    # decodeOldFormat (Just 3): WithOrigin (RealPoint blk), then a Word64 (Snapshots.hs:502-507).
-    # decodeWithOrigin = cardano-binary decodeMaybe: a definite [] or [x] (Util/CBOR.hs:347-348).
-    n = d.decode_list_len()
-    if n == 1:
-        enforce_size(d, "RealPoint", 2)  # decodeRealPoint (Block/RealPoint.hs:88-93)
-        d.decode_word64()  # SlotNo
-        d.decode_bytes()  # HeaderHash (CardanoBlock c) = OneEraHash, a ShortByteString
-    elif n != 0:
-        raise DecoderErrorUnknownTag("Maybe", n)
-    d.decode_word64()  # the chain length
-    return None
+    return decode_l_envelope(d, lambda d: d.decode_bytes())
 
 
 def snapshot_encoding_version(data: bytes | mmap.mmap) -> int | None:

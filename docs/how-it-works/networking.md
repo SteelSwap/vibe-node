@@ -8,6 +8,8 @@ A Cardano node doesn't exist in isolation. It maintains connections to dozens of
 
 Each connection uses TCP — the same reliable transport protocol that powers web browsing. But Cardano adds a twist: **multiplexing**. A single TCP connection between two nodes carries multiple independent conversations simultaneously. One conversation might be syncing block headers while another is sharing a new transaction. This is efficient — fewer connections means less overhead, and the conversations don't interfere with each other.
 
+To keep one conversation from hogging the line, every message is cut into pieces of at most 12,288 bytes, and the conversations take turns sending one piece each. A 2 MB block going out never delays a keep-alive ping. A peer that writes to a conversation that does not exist has its connection closed, as a Haskell node would close it. Each incoming conversation can also have a size budget, and a peer that sends more than the budget is disconnected too. The Haskell node's budgets are not set yet; they come with module M7.7.4.
+
 The networking layer also handles peer discovery and management. It decides which nodes to connect to, monitors connection health, and gracefully handles peers that go offline. A well-connected node is a healthy node — it hears about new blocks quickly and can share transactions with the network efficiently.
 
 ![Networking](../assets/how-it-works/networking.svg)

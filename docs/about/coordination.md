@@ -52,7 +52,7 @@ Each issue has:
 1. **Issue created** in Plane with description and acceptance criteria
 2. **Assigned to module** with priority and labels
 3. **Agent picks up** the issue — starts implementation
-4. **Work happens** on one branch per module, in its own worktree
+4. **Work happens** on one branch per module, in its own worktree. A large module may be split into parts, each with its own branch and Plane card and each checked against Haskell on its own; the module is done when its last part lands
 5. **Integration** — finished module branches are merged locally into one integration branch per lane group per wave, `origin/main` is merged in, and the full suite runs once
 6. **Review** — one PR per integration branch lists each module, its Plane card and its status file; Agent Millenial reviews, Elder Millenial approves and merges
 7. **Docs updated** — roadmap, devlog, and any relevant architecture docs

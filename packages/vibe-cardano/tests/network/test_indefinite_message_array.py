@@ -63,7 +63,9 @@ def test_codec_rejects_indefinite_message_array(module: str, func: str, hex_msg:
     decode = getattr(importlib.import_module(f"vibe.cardano.network.{module}"), func)
     definite = bytes.fromhex(hex_msg)
     decode(definite)  # the definite form is a valid message
-    with pytest.raises(ValueError, match="IndefiniteArray"):
+    # The legacy cbor2 guards name ``IndefiniteArray``; the cborg-token codecs
+    # (keep-alive, peer sharing) fail in ``decodeListLen`` itself.
+    with pytest.raises(ValueError, match="IndefiniteArray|expected list len"):
         decode(_indefinite(definite))
 
 
@@ -153,4 +155,9 @@ def test_pipelined_block_fetch_drops_indefinite_msg_block() -> None:
 
     definite = encode_block(block)
     assert len(asyncio.run(run(definite))) == 1
-    assert asyncio.run(run(_indefinite(definite))) == []
+    # Rejected before any block is handed on, and the failure is re-raised so
+    # the connection is torn down, as Haskell's mux does (m7.7.3).
+    from vibe.core.protocols.limits import DecoderFailure
+
+    with pytest.raises(DecoderFailure):
+        asyncio.run(run(_indefinite(definite)))

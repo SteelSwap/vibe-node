@@ -10,7 +10,7 @@ Haskell (ouroboros-consensus-cardano 11.2.4; paths relative to
   ``TickedShelleyLedgerState`` (:518-528) and the disk codec
   ``encodeShelleyLedgerState``/``decodeShelleyLedgerState`` (:773-868:
   ``serialisationFormatVersion2``, ``encodeShelleyTip``,
-  ``encodeShelleyTransition``);
+  ``encodeShelleyTransition``), ``getPParams`` (:758-759);
 * ``Ledger/Inspect.hs`` (``LI``): ``pparamsUpdate`` (:51-60);
 * ``ShelleyHFC.hs`` (``HFC``): ``shelleyTransition`` (:193-228) and the
   ``SingleEraBlock`` instance's ``singleEraTransition`` (:230-251);
@@ -81,6 +81,7 @@ __all__ = [
     "encode_shelley_ledger_state",
     "encode_shelley_ledger_state_into",
     "era_codec",
+    "get_pparams",
     "mk_shelley_ledger_config",
     "pparams_update",
     "shelley_era_params",
@@ -400,62 +401,33 @@ class ShelleyUpdatedPParams:
     epoch: int
 
 
-_future_cache: tuple[bytes, Any] | None = None
+def get_pparams(nes: NewEpochState) -> Any:
+    """The protocol parameters in force in a ``NewEpochState``.
 
-
-def _conway_future_pparams(raw: bytes) -> Any:
-    """``cgsFuturePParams`` of an undecoded ``ConwayGovState`` term.
-
-    The ``NewEpochState`` codec (S4b) keeps the gov state as one undecoded
-    term until m7.4.3's typed hook lands in it; Elder chose to read it here,
-    read-only, without changing that codec (2026-12-23, route (b)). The term
-    is the 7-field ``decodeRecordNamedT "ConwayGovState"`` record
-    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:341-356);
-    this reads its sixth field, the ``FuturePParams``, with the ledger's own
-    decoder (``decode_future_pparams`` over ``ConwayPParams.from_cbor``) and
-    skips the other six terms whole. A full ``decode_conway_gov_state`` would
-    also type the proposals, committee and DRep pulser, whose credential
-    decoder (m7.1.4) has not landed. The decoded term was already accepted by
-    the snapshot load, so the projection gives the same pparams Haskell reads.
-    The last answer is cached: every summary asks for it.
+    Haskell: ``getPParams = view $ SL.newEpochStateGovStateL .
+    SL.curPParamsGovStateL`` (LL:758-759).
     """
-    global _future_cache
-    if _future_cache is not None and _future_cache[0] is raw:
-        return _future_cache[1]
-    from vibe.cardano.ledger.core.state.governance import decode_future_pparams
-    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
 
-    def dec_pp(d: Decoder) -> Any:
-        _, term = d.with_slice(lambda d: d.skip_term())  # type: ignore[attr-defined]
-        return ConwayPParams.from_cbor(bytes(term), d.version)
-
-    def body(d: Decoder) -> Any:
-        enforce_size(d, "ConwayGovState", 7)
-        for _ in range(5):  # proposals, committee, constitution, cur and prev pparams
-            d.skip_term()  # type: ignore[attr-defined]
-        future = decode_future_pparams(d, dec_pp)
-        d.skip_term()  # type: ignore[attr-defined]  # the DRep pulsing state
-        return future
-
-    future = decode_full(nes_codec.CONWAY.version, "ConwayGovState", body, raw)
-    _future_cache = (raw, future)
-    return future
+    return cur_pparams_epoch_state(nes.nes_es)
 
 
 def _next_epoch_updated_pparams(era: CardanoEra, nes: NewEpochState) -> Any:
     """``nextEpochUpdatedPParams (nes ^. newEpochStateGovStateL)`` = ``knownFuturePParams``.
 
+    Only Conway's gov state is read (``future_pparams_epoch_state``, which reads
+    an undecoded ``ConwayGovState`` term read-only, Elder's route (b) of
+    2026-12-23); before Conway there is no ``ShelleyGovState`` decoder.
+
     Haskell: ``Cardano.Ledger.State.Governance.nextEpochUpdatedPParams``
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Governance.hs:125-133).
     """
     from vibe.cardano.ledger.core.state.governance import known_future_pparams
+    from vibe.cardano.ledger.eras.shelley.ledger_state import future_pparams_epoch_state
 
     if era != CardanoEra.CONWAY:
         raise GovStateNotDecoded(era)
-    gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    if isinstance(gov, nes_codec.UndecodedGovState):
-        return known_future_pparams(_conway_future_pparams(gov.raw))
-    return known_future_pparams(gov.cgs_future_pparams)
+    return known_future_pparams(future_pparams_epoch_state(nes.nes_es))
 
 
 def pparams_update(era: CardanoEra, st: ShelleyLedgerState) -> ShelleyUpdatedPParams:

@@ -84,6 +84,13 @@ commit = "15b60af624de190ad6c27841377a31dd227d0ec6"
 packages = {}
 note = "No releases exist; master on 2026-12-18."
 
+[[pin]]
+path = "vendor/typed-protocols"
+repo = "https://github.com/IntersectMBO/typed-protocols.git"
+commit = "4493962e3f79e2b0b0024fd055cc308c6fcc729f"
+packages = { "typed-protocols/typed-protocols.cabal" = "1.2.2.0" }
+note = "Read-only reference for the protocol drivers (Network.TypedProtocol.Peer, .Driver, .Codec). The 11.2.4 freeze has typed-protocols ==1.2.2.0 from Hackage (index-state 2026-09-29), not CHaP. No release tag: this is the commit that sets 1.2.2.0, and its typed-protocols/ tree matches the Hackage 1.2.2.0 sdist (which adds a README and leaves out stateful/Network/TypedProtocol.hs)."
+
 # Not Haskell sources; kept as they are.
 [[unpinned]]
 path = "vendor/libsodium-iog"

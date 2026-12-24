@@ -39,7 +39,6 @@ from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
 from vibe.cardano.consensus.hardfork.combinator.state import (
     TRANSITION_IMPOSSIBLE,
     Current,
-    EraTranslationNotAvailable,
     HardForkLedgerConfig,
     HardForkState,
     Past,
@@ -379,11 +378,13 @@ def test_extend_to_slot_crosses_known_boundaries() -> None:
     assert one.current == Current(byron_end, _State(1, 5))
 
 
-def test_extend_to_slot_without_era_translations_raises() -> None:
-    """Plan module 3.15 lands the translations; until then a crossing is refused."""
+def test_extend_to_slot_uses_the_cardano_table() -> None:
+    """The default table is ``CanHardFork``'s: Byron -> Shelley needs a ``ByronLedgerState``."""
+    from vibe.cardano.ledger.eras.shelley.api.byron_translation import ByronUTxONotTranslated
+
     cfg = _cfg([0, None, None, None, None, None, None, None])
     st = HardForkState((), Current(INIT_BOUND, _State(0)))
-    with pytest.raises(EraTranslationNotAvailable):
+    with pytest.raises(ByronUTxONotTranslated):
         extend_to_slot(cfg, 0, st)
 
 

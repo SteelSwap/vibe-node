@@ -58,6 +58,145 @@ flowchart LR
 `ORIGIN` its `GenesisPoint`. The codecs for block-fetch and tx-submission live
 in `network/blockfetch/codec.py` and `network/txsubmission/codec.py`.
 
+## Driver limits (m7.7.3)
+
+Every N2N mini-protocol runs under per-state byte and time limits, as consensus
+runs them with `runPeerWithLimits` and its pipelined and `Rnd` variants
+(ouroboros-consensus `Network/NodeToNode.hs:835-971`). A peer that grows a
+message past its state's byte limit, or stays silent past its time limit, is
+disconnected with `ExceededSizeLimit` or `ExceededTimeLimit`. Malformed CBOR, and
+any token the state's Haskell decoder rejects (a wrong key, a wrong field type),
+is a `DecoderFailure` as soon as that token arrives, as `cborg`'s incremental
+decoder fails it: the codecs' prefix checks follow the `case (key, len, stok)` of
+each `Codec.hs`. Any of these failures ends the whole connection, not just the
+mini-protocol, as Haskell's mux does (network-mux `Network/Mux.hs:614-621`), and
+the peer manager reconnects. The driver itself (framing, prefix checks,
+accounting, pipelining and teardown) is described in
+[Protocols](../../node-reference/core/protocols.md).
+
+```mermaid
+sequenceDiagram
+    participant P as peer
+    participant R as ChannelReader
+    participant C as prefix check (Codec.hs decode)
+    participant M as connection
+    P->>R: 82 05 (then silence)
+    R->>C: head: array, length 2
+    R->>C: head: uint 5
+    C-->>R: fail: unexpected key (5, 2)
+    R-->>M: DecoderFailure (state token)
+    M->>M: failure event: tear down bearer, mux, every mini-protocol
+```
+
+| Protocol | State token | Byte limit | Time limit | Haskell |
+|---|---|---|---|---|
+| chain-sync | `StIdle` | 65535 | idle timeout (3373 s; none if configured 0) | ChainSync/Codec.hs:39-51, TimeLimits.hs:43-87 |
+| | `StIntersect` | 65535 | 10 s | |
+| | `StNext StCanAwait` | 65535 | 10 s | |
+| | `StNext StMustReply` | 65535 | untrusted: uniform 601-911 s; trusted: none | |
+| block-fetch | `BFIdle` | 65535 | none | BlockFetch/Codec.hs:34-68 |
+| | `BFBusy` | 65535 | 60 s | |
+| | `BFStreaming` | 2500000 | 60 s | |
+| tx-submission | `StInit` | 65535 | none | TxSubmission2/Codec.hs:46-88 |
+| | `StIdle` | 65535 | none | |
+| | `StTxIds StBlocking` | 2500000 | none | |
+| | `StTxIds StNonBlocking` | 2500000 | 10 s | |
+| | `StTxs` | 2500000 | 10 s | |
+
+Messages of the 65535-byte states that cannot grow (block-fetch `BFBusy`'s
+`[2]` and `[3]`, tx-submission `StInit`'s `[6]`) can never reach the size limit:
+anything longer fails to decode first, in Haskell and in vibe.
+
+The tx-submission encoders write the lists of `MsgReplyTxIds`, `MsgRequestTxs`
+and `MsgReplyTxs` with indefinite length, as Haskell's `encodeTxSubmission2` does
+(`TxSubmission2/Codec.hs:329-356`). They used to write definite-length lists,
+which Haskell's `decodeListLenIndef` rejects.
+
+Keep-alive and peer sharing have their own tables (m7.7.5a, below) and still
+enforce their time limits in their runners, not through this driver; moving
+them onto it is the rest of m7.7.5. Node-to-client protocols
+run without limits, as Haskell runs them with `runPeer`
+(ouroboros-consensus `Network/NodeToClient.hs:448-487`).
+
+The chain-sync server always treats its peer as untrusted (`IsNotTrustable`,
+NodeToNode.hs:875-880). The client takes `peer_trustable` from its caller. The
+topology plumbing that sets it is not wired yet, so every peer is untrusted for
+now. The tables are checked against the vendored Haskell sources line by line in
+`packages/vibe-cardano/tests/network/test_n2n_driver_limits.py`, which also ports
+the five chain-sync time-limit properties of
+`Cardano.Network.Protocol.ChainSync.Codec.TimeLimits.Test`.
+
+## Keep-alive and peer sharing (M7.7.5a, VNODE-653)
+
+Each protocol is one type-and-codec module plus a runners module, so the
+import paths stay as they were:
+
+| vibe module | Haskell |
+|---|---|
+| `network/keepalive.py` | `Protocol.KeepAlive.Type`, `Protocol.KeepAlive.Codec` (`codecKeepAlive_v2`, `byteLimitsKeepAlive`, `timeLimitsKeepAlive`) |
+| `network/keepalive_protocol.py` | `Protocol.KeepAlive.Client` (`keepAliveClientPeer`), `Network.KeepAlive` (`keepAliveClient`, `keepAliveServer`) |
+| `network/peersharing.py` | `Protocol.PeerSharing.Type`, `Protocol.PeerSharing.Codec` (`codecPeerSharing`, limits), `PeerSelection.PeerSharing.Codec` (`encodeRemoteAddress`, `decodeRemoteAddress`) |
+| `network/peersharing_protocol.py` | `Network.PeerSharing` (`peerSharingClient`, `peerSharingServer`, `PeerSharingProtocolViolation`) |
+| `network/peer_gsv.py` | `Network.DeltaQ` (`GSV`, `PeerGSV`, `defaultGSV`, `fromSample`, `gsvRequestResponseDuration`), `Network.KeepAlive.Registry` (`dqRegistry` half) |
+
+What the build changed:
+
+- **Bytes.** Both codecs write and read cborg tokens (`binary.Encoder`,
+  `binary.CborReader`), not `cbor2` objects. An IPv4 peer is the
+  `HostAddress` word as the Haskell node holds it: 127.0.0.1 goes on the wire
+  as `0x0100007f`. A non-empty peer list is indefinite-length (`encodeListWith`),
+  the empty one `80`. The decoders follow Haskell case by case: keep-alive
+  checks the list length and reads the cookie with `decodeWord16`, peer sharing
+  ignores the declared lengths. So a bignum cookie, an indefinite address
+  list or a port above 65535 now fail, as they do in Haskell. The encoder takes IP
+  literals only: the old `inet_aton` path also accepted forms such as `127.1`.
+  The server leaves out a peer that is not an IP literal, such as a topology
+  hostname, so a hostname can no longer stop the responder (NET-16).
+- **Limits.** `KEEP_ALIVE_TIME_LIMITS` (StClient 97 s, StServer 60 s),
+  `KEEP_ALIVE_BYTE_LIMITS` (65535), `PEER_SHARING_TIME_LIMITS` (StIdle
+  forever, StBusy 60 s) and `PEER_SHARING_BYTE_LIMITS` (5752) satisfy the
+  `mux.api` `ProtocolTimeLimits`/`ProtocolSizeLimits` protocols. The runners
+  enforce the receive time limit themselves and raise `ExceededTimeLimit`;
+  moving them onto the m7.7.3 driver, which also brings the byte limits, is
+  the rest of m7.7.5. The keep-alive server's first wait in each run has no limit: Haskell
+  starts the responder `StartOnDemandAny` (cardano-diffusion
+  `NodeToNode.hs:318-321`), so its thread and `runPeerWithLimits` timer exist
+  only once ingress data arrives (network-mux `Mux.hs:592-605, 750-770`), and
+  the inbound governor restarts it the same way after `MsgDone`. An idle or
+  restarted responder therefore never times out. The unlimited first wait stands
+  in for the mux's on-demand start (m7.7.2); it waits for keep-alive's own data,
+  where Haskell also starts it on data for any other on-demand responder. A
+  timeout fails the whole connection, as any mini-protocol failure does
+  (`run_miniprotocol`, m7.7.3; network-mux `Mux.hs:607-621`).
+- **Client.** The keep-alive interval defaults to Haskell's 10 s and the pong
+  wait to 60 s. The first ping goes out even when the stop event is already
+  set, as `keepAliveClient` opens with `SendMsgKeepAlive` and reads
+  `Terminate` only after a pong (`KeepAlive.hs:55-59, 94-103`). A peer-sharing reply with more peers than requested is
+  `PeerSharingProtocolViolation`, where it used to be truncated silently.
+- **PeerGSV.** Each keep-alive round trip can feed a `PeerGSVRegistry`
+  (`gsv_registry=`, `gsv_peer=`). The arithmetic is Haskell's `Pico` arithmetic
+  in whole picoseconds, with the 1000 s EWMA. Nothing in the node passes a
+  registry yet; the block-fetch decision logic is its consumer.
+
+```mermaid
+sequenceDiagram
+    participant C as keep-alive client
+    participant S as keep-alive server
+    participant R as PeerGSVRegistry
+    C->>S: MsgKeepAlive cookie (StClient to StServer)
+    Note over C: waits at most 60 s (StServer)
+    S->>C: MsgKeepAliveResponse cookie
+    C->>R: add_sample(start, end): G = rtt / 2, EWMA over 1000 s
+    Note over C: sleeps 10 s (KeepAliveInterval)
+    Note over S: no timer before the first ping (StartOnDemandAny), then at most 97 s for the next (StClient)
+    C->>S: MsgDone on stop
+```
+
+The gap entries "peer-sharing IPv4 addresses were byte-reversed" and
+"peer-sharing decoders and leftover bytes" in
+[the networking gaps](../../specs/gaps/networking.md) record what is fixed and
+what is still open.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

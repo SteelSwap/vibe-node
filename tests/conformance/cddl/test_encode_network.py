@@ -24,18 +24,24 @@ import cbor2
 import pytest
 from cddl_helpers import cardano_overrides
 
+from vibe.cardano.binary.decoding import MIN_VERSION
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.network import (
     chainsync,
     keepalive,
     local_chainsync,
-    local_statequery,
-    local_txmonitor,
-    local_txsubmission,
     peersharing,
 )
-from vibe.cardano.network.block import ORIGIN, Point, Tip
+from vibe.cardano.network.block import ORIGIN, Point, Tip, encode_point, read_point
 from vibe.cardano.network.blockfetch import codec as blockfetch
 from vibe.cardano.network.handshake import codec as handshake
+from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
+from vibe.cardano.network.node_to_client.local_state_query import type as lsq
+from vibe.cardano.network.node_to_client.local_tx_monitor import codec as ltm_codec
+from vibe.cardano.network.node_to_client.local_tx_monitor import type as ltm
+from vibe.cardano.network.node_to_client.local_tx_submission import codec as lts_codec
+from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
+from vibe.cardano.network.node_to_client.version import NodeToClientVersion
 from vibe.cardano.network.txsubmission import codec as txsubmission
 from vibe.tools.oracle.cddl import CddlOracle
 
@@ -72,8 +78,39 @@ N2C_TABLE = handshake.build_n2c_version_table(handshake.PREVIEW_NETWORK_MAGIC)
 N2C_VERSION = max(N2C_TABLE)
 
 
-def _lsq_point() -> local_statequery.Point:
-    return local_statequery.Point(slot=123_456_789, block_hash=HASH)
+def _raw(b: bytes) -> bytes:
+    """An opaque payload: the bytes of one CBOR term (Haskell's ``Any``)."""
+    return b
+
+
+def _no_decoder(_d: object) -> object:
+    raise AssertionError("the encode lane never decodes")
+
+
+def _int(n: int) -> bytes:
+    """``Serialise Int`` (the CDDL suite's ``Reject``) and ``Serialise SlotNo``."""
+    e = Encoder(MIN_VERSION)
+    e.encode_int(n)
+    return e.result()
+
+
+# The N2C codecs as the CDDL suite instantiates them (Codec/CDDL.hs in
+# ouroboros-network/protocols/tests-lib): opaque txs, tx ids, queries and results,
+# an Int reject, a word64 slot, the Cardano point; the node's LocalTxMonitor and
+# LocalStateQuery wrappers at NodeToClientV_23.
+LTS_CODEC = lts_codec.codec_local_tx_submission(_raw, _no_decoder, _int, _no_decoder)
+LTM_CODEC = ltm_codec.cardano_codec_local_tx_monitor(
+    NodeToClientVersion.NodeToClientV_23, _raw, _no_decoder, _raw, _no_decoder, _int, _no_decoder
+)
+LSQ_CODEC = lsq_codec.cardano_codec_local_state_query(
+    NodeToClientVersion.NodeToClientV_23,
+    encode_point,
+    read_point,
+    _raw,
+    _no_decoder,
+    lambda _q, r: r,
+    lambda _q, _d: _no_decoder(_d),
+)
 
 
 HS_N2N = "network/handshake-node-to-node-v14"
@@ -266,121 +303,160 @@ CASES: dict[str, tuple[str, str, Callable[[], bytes]]] = {
     "local-tx-submission/submit-tx": (
         LTS,
         "msgSubmitTx",
-        lambda: local_txsubmission.encode_submit_tx(6, TX),
+        lambda: LTS_CODEC.encode(lts.MsgSubmitTx(TX)),
     ),
-    "local-tx-submission/accept-tx": (LTS, "msgAcceptTx", local_txsubmission.encode_accept_tx),
+    "local-tx-submission/accept-tx": (
+        LTS,
+        "msgAcceptTx",
+        lambda: LTS_CODEC.encode(lts.MsgAcceptTx()),
+    ),
     "local-tx-submission/reject-tx": (
         LTS,
         "msgRejectTx",
-        lambda: local_txsubmission.encode_reject_tx(cbor2.dumps(1)),
+        lambda: LTS_CODEC.encode(lts.MsgRejectTx(1)),
     ),
-    "local-tx-submission/done": (LTS, "ltMsgDone", local_txsubmission.encode_done),
+    "local-tx-submission/done": (LTS, "ltMsgDone", lambda: LTS_CODEC.encode(lts.MsgDone())),
     # Local tx-monitor, Main.hs:192-193
-    "local-tx-monitor/acquire": (LTM, "msgAcquire", local_txmonitor.encode_acquire),
+    "local-tx-monitor/acquire": (LTM, "msgAcquire", lambda: LTM_CODEC.encode(ltm.MsgAcquire())),
     "local-tx-monitor/acquired": (
         LTM,
         "msgAcquired",
-        lambda: local_txmonitor.encode_acquired(123_456_789),
+        lambda: LTM_CODEC.encode(ltm.MsgAcquired(123_456_789)),
     ),
     "local-tx-monitor/await-acquire": (
         LTM,
         "msgAwaitAcquire",
-        local_txmonitor.encode_await_acquire,
+        lambda: LTM_CODEC.encode(ltm.MsgAwaitAcquire()),
     ),
-    "local-tx-monitor/release": (LTM, "msgRelease", local_txmonitor.encode_release),
-    "local-tx-monitor/next-tx": (LTM, "msgNextTx", local_txmonitor.encode_next_tx),
+    "local-tx-monitor/release": (LTM, "msgRelease", lambda: LTM_CODEC.encode(ltm.MsgRelease())),
+    "local-tx-monitor/next-tx": (LTM, "msgNextTx", lambda: LTM_CODEC.encode(ltm.MsgNextTx())),
     "local-tx-monitor/reply-next-tx-nothing": (
         LTM,
         "msgReplyNextTx",
-        lambda: local_txmonitor.encode_reply_next_tx(None),
+        lambda: LTM_CODEC.encode(ltm.MsgReplyNextTx(None)),
     ),
     "local-tx-monitor/reply-next-tx-just": (
         LTM,
         "msgReplyNextTx",
-        lambda: local_txmonitor.encode_reply_next_tx((6, TX)),
+        lambda: LTM_CODEC.encode(ltm.MsgReplyNextTx(TX)),
     ),
-    "local-tx-monitor/has-tx": (LTM, "msgHasTx", lambda: local_txmonitor.encode_has_tx(TXID)),
+    "local-tx-monitor/has-tx": (
+        LTM,
+        "msgHasTx",
+        lambda: LTM_CODEC.encode(ltm.MsgHasTx(cbor2.dumps(TXID))),
+    ),
     "local-tx-monitor/reply-has-tx": (
         LTM,
         "msgReplyHasTx",
-        lambda: local_txmonitor.encode_reply_has_tx(True),
+        lambda: LTM_CODEC.encode(ltm.MsgReplyHasTx(True)),
     ),
-    "local-tx-monitor/get-sizes": (LTM, "msgGetSizes", local_txmonitor.encode_get_sizes),
+    "local-tx-monitor/get-sizes": (
+        LTM,
+        "msgGetSizes",
+        lambda: LTM_CODEC.encode(ltm.MsgGetSizes()),
+    ),
     "local-tx-monitor/reply-get-sizes": (
         LTM,
         "msgReplyGetSizes",
-        lambda: local_txmonitor.encode_reply_get_sizes(3, 90_000, 1_200),
+        lambda: LTM_CODEC.encode(
+            ltm.MsgReplyGetSizes(ltm.MempoolSizeAndCapacity(90_000, 1_200, 3))
+        ),
     ),
     "local-tx-monitor/get-measures": (
         LTM,
         "msgGetMeasures",
-        missing("LocalTxMonitor MsgGetMeasures"),
+        lambda: LTM_CODEC.encode(ltm.MsgGetMeasures()),
     ),
     "local-tx-monitor/reply-get-measures": (
         LTM,
         "msgReplyGetMeasures",
-        missing("LocalTxMonitor MsgReplyGetMeasures"),
+        lambda: LTM_CODEC.encode(
+            ltm.MsgReplyGetMeasures(
+                ltm.MempoolMeasures(
+                    3,
+                    {
+                        ltm.MeasureName("transaction_bytes"): ltm.SizeAndCapacity(1_200, 90_000),
+                        ltm.MeasureName("ex_units_steps"): ltm.SizeAndCapacity(0, 1 << 70),
+                    },
+                )
+            )
+        ),
     ),
-    "local-tx-monitor/done": (LTM, "msgDone", local_txmonitor.encode_done),
+    "local-tx-monitor/done": (LTM, "msgDone", lambda: LTM_CODEC.encode(ltm.MsgDone())),
     # Local state-query, Main.hs:194-195
     "local-state-query/acquire-point": (
         LSQ,
         "msgAcquire",
-        lambda: local_statequery.encode_acquire(_lsq_point()),
+        lambda: LSQ_CODEC.encode(lsq.STATE_IDLE, lsq.MsgAcquire(lsq.SpecificPoint(POINT))),
     ),
     "local-state-query/acquire-origin": (
         LSQ,
         "msgAcquire",
-        lambda: local_statequery.encode_acquire(None),
+        lambda: LSQ_CODEC.encode(lsq.STATE_IDLE, lsq.MsgAcquire(lsq.SpecificPoint(ORIGIN))),
     ),
     "local-state-query/acquire-volatile-tip": (
         LSQ,
         "msgAcquire",
-        missing("LocalStateQuery MsgAcquire VolatileTip"),
+        lambda: LSQ_CODEC.encode(lsq.STATE_IDLE, lsq.MsgAcquire(lsq.VOLATILE_TIP)),
     ),
     "local-state-query/acquire-immutable-tip": (
         LSQ,
         "msgAcquire",
-        missing("LocalStateQuery MsgAcquire ImmutableTip"),
+        lambda: LSQ_CODEC.encode(lsq.STATE_IDLE, lsq.MsgAcquire(lsq.IMMUTABLE_TIP)),
     ),
-    "local-state-query/acquired": (LSQ, "msgAcquired", local_statequery.encode_acquired),
+    "local-state-query/acquired": (
+        LSQ,
+        "msgAcquired",
+        lambda: LSQ_CODEC.encode(lsq.STATE_ACQUIRING, lsq.MsgAcquired()),
+    ),
     "local-state-query/failure": (
         LSQ,
         "msgFailure",
-        lambda: local_statequery.encode_failure(
-            local_statequery.AcquireFailureReason.AcquireFailurePointNotOnChain
+        lambda: LSQ_CODEC.encode(
+            lsq.STATE_ACQUIRING,
+            lsq.MsgFailure(lsq.AcquireFailure.AcquireFailurePointNotOnChain),
         ),
     ),
     "local-state-query/query": (
         LSQ,
         "msgQuery",
-        lambda: local_statequery.encode_query(
-            local_statequery.Query(local_statequery.QueryType.LedgerTip)
-        ),
+        lambda: LSQ_CODEC.encode(lsq.STATE_ACQUIRED, lsq.MsgQuery(cbor2.dumps([0, [2, [1]]]))),
     ),
-    "local-state-query/result": (LSQ, "msgResult", lambda: local_statequery.encode_result([1, 2])),
-    "local-state-query/release": (LSQ, "msgRelease", local_statequery.encode_release),
+    "local-state-query/result": (
+        LSQ,
+        "msgResult",
+        lambda: LSQ_CODEC.encode(lsq.StateQuerying(b"\x80"), lsq.MsgResult(cbor2.dumps([1, 2]))),
+    ),
+    "local-state-query/release": (
+        LSQ,
+        "msgRelease",
+        lambda: LSQ_CODEC.encode(lsq.STATE_ACQUIRED, lsq.MsgRelease()),
+    ),
     "local-state-query/reacquire-point": (
         LSQ,
         "msgReAcquire",
-        lambda: local_statequery.encode_reacquire(_lsq_point()),
+        lambda: LSQ_CODEC.encode(lsq.STATE_ACQUIRED, lsq.MsgReAcquire(lsq.SpecificPoint(POINT))),
     ),
     "local-state-query/reacquire-origin": (
         LSQ,
         "msgReAcquire",
-        lambda: local_statequery.encode_reacquire(None),
+        lambda: LSQ_CODEC.encode(lsq.STATE_ACQUIRED, lsq.MsgReAcquire(lsq.SpecificPoint(ORIGIN))),
     ),
     "local-state-query/reacquire-volatile-tip": (
         LSQ,
         "msgReAcquire",
-        missing("LocalStateQuery MsgReAcquire VolatileTip"),
+        lambda: LSQ_CODEC.encode(lsq.STATE_ACQUIRED, lsq.MsgReAcquire(lsq.VOLATILE_TIP)),
     ),
     "local-state-query/reacquire-immutable-tip": (
         LSQ,
         "msgReAcquire",
-        missing("LocalStateQuery MsgReAcquire ImmutableTip"),
+        lambda: LSQ_CODEC.encode(lsq.STATE_ACQUIRED, lsq.MsgReAcquire(lsq.IMMUTABLE_TIP)),
     ),
-    "local-state-query/done": (LSQ, "lsqMsgDone", local_statequery.encode_done),
+    "local-state-query/done": (
+        LSQ,
+        "lsqMsgDone",
+        lambda: LSQ_CODEC.encode(lsq.STATE_IDLE, lsq.MsgDone()),
+    ),
 }
 
 

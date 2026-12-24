@@ -69,8 +69,6 @@ tests/unit/test_mithril_import.py
 tests/unit/test_multi_peer_blockfetch.py
 tests/unit/test_mux.py
 tests/unit/test_mux_timeout.py
-tests/unit/test_plutus_evaluate.py
-tests/unit/test_protocol_framework.py
 tests/unit/test_protocol_runner.py
 tests/unit/test_search.py
 tests/unit/test_segment.py

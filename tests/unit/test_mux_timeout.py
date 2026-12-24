@@ -58,6 +58,11 @@ class HungBearer:
     def buffer_segment(self, segment: MuxSegment) -> None:
         pass  # Hung — buffer is a no-op
 
+    async def write_many(self, segments: list[MuxSegment]) -> None:
+        for segment in segments:
+            self.buffer_segment(segment)
+        await self.flush()
+
     async def flush(self) -> None:
         await self._hung_event.wait()
         raise RuntimeError("unreachable")
@@ -91,6 +96,11 @@ class SlowBearer:
     def buffer_segment(self, segment: MuxSegment) -> None:
         pass
 
+    async def write_many(self, segments: list[MuxSegment]) -> None:
+        for segment in segments:
+            self.buffer_segment(segment)
+        await self.flush()
+
     async def flush(self) -> None:
         await asyncio.sleep(self._delay)
 
@@ -117,6 +127,11 @@ class FastBearer:
 
     def buffer_segment(self, segment: MuxSegment) -> None:
         self._written.append(segment)
+
+    async def write_many(self, segments: list[MuxSegment]) -> None:
+        for segment in segments:
+            self.buffer_segment(segment)
+        await self.flush()
 
     async def flush(self) -> None:
         pass
@@ -179,7 +194,7 @@ class TestNoTimeout:
     async def test_channel_recv_with_data_no_timeout(self) -> None:
         """Channel recv() succeeds when data is already queued."""
         channel = MiniProtocolChannel(protocol_id=0, is_initiator=True)
-        channel._inbound.put_nowait(b"hello")
+        channel.ingress.queue(b"hello", 8 + 5)
 
         result = await asyncio.wait_for(channel.recv(), timeout=1.0)
         assert result == b"hello"
@@ -278,18 +293,7 @@ class TestTimeoutDuringMuxRead:
     async def test_mux_run_with_hung_bearer_times_out(self) -> None:
         """Multiplexer.run() on a hung bearer can be timed out externally."""
         bearer = HungBearer()
-        # We need a real Bearer-like object, so we use our HungBearer duck type
-        mux = Multiplexer.__new__(Multiplexer)
-        mux._bearer = bearer  # type: ignore[assignment]
-        mux._is_initiator = True
-        mux._channels = {}
-        mux._sender_task = None
-        mux._receiver_task = None
-        mux._running = False
-        mux._closed = False
-        mux._stop_event = asyncio.Event()
-        mux._data_available = asyncio.Event()
-
+        mux = Multiplexer(bearer, is_initiator=True)  # type: ignore[arg-type]
         mux.add_protocol(0)
 
         with pytest.raises(TimeoutError):

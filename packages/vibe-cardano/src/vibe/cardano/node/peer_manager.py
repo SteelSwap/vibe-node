@@ -45,6 +45,9 @@ class _PeerConnection:
     mux_task: asyncio.Task[None] | None = None
     task: asyncio.Task[None] | None = None
     stop_event: asyncio.Event | None = None
+    # Set by run_miniprotocol when a mini-protocol of the connection fails;
+    # _peer_loop then tears the connection down and reconnects.
+    failed: asyncio.Event | None = None
     reconnect_delay: float = 1.0
     reconnect_attempt: int = 0
     connected: bool = False
@@ -122,6 +125,25 @@ async def _run_range_builder(
                 break
         for fetch_range in _fetch_ranges(items):
             await range_queue.put(fetch_range)
+
+
+async def _wait_mux_or_failure(mux_task: asyncio.Task[None], failed: asyncio.Event | None) -> bool:
+    """Wait for the connection's mux to end (True) or a mini-protocol to fail (False).
+
+    A mux that ends with an exception re-raises it, as ``await mux_task`` did.
+    """
+    if failed is None:
+        await mux_task
+        return True
+    waiter = asyncio.create_task(failed.wait(), name="conn-failed-wait")
+    try:
+        await asyncio.wait([mux_task, waiter], return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        waiter.cancel()
+    if mux_task.done():
+        mux_task.result()
+        return True
+    return False
 
 
 class _RangeTracker:
@@ -326,10 +348,17 @@ class PeerManager:
                 )
 
                 # Mux is already running (started in _connect_peer after
-                # handshake). Await the mux task until disconnect.
+                # handshake). Await the mux task until disconnect, or until a
+                # mini-protocol fails: Haskell's mux then stops and the
+                # connection closes (network-mux Network/Mux.hs:614-621).
                 if peer.mux_task is not None:
-                    await peer.mux_task
-                    logger.info("DEBUG Peer %s: mux_task completed", peer.address)
+                    if await _wait_mux_or_failure(peer.mux_task, peer.failed):
+                        logger.info("DEBUG Peer %s: mux_task completed", peer.address)
+                    else:
+                        logger.info(
+                            "Peer %s: a mini-protocol failed, closing the connection",
+                            peer.address,
+                        )
 
             except (MuxClosedError, BearerClosedError) as exc:
                 # Multiplexer or bearer closed -- normal disconnect path.
@@ -535,18 +564,27 @@ class PeerManager:
 
         stop_event = asyncio.Event()
         peer.stop_event = stop_event
+        failed = asyncio.Event()
+        peer.failed = failed
         peer.protocol_tasks = []  # clear from previous connection
 
-        async def _safe_run(coro, name: str) -> None:
-            """Run a miniprotocol coroutine, suppressing MuxClosedError on shutdown."""
-            try:
-                await coro
-            except MuxClosedError:
-                logger.debug("Peer %s: %s channel closed", peer.address, name)
-            except asyncio.CancelledError:
-                pass
-            except Exception as exc:
-                logger.warning("Peer %s: %s error: %s", peer.address, name, exc)
+        from vibe.cardano.node.miniprotocol_bundle import run_miniprotocol
+
+        async def _safe_run(coro, name: str, *, miniprotocol: bool = True) -> None:
+            """Run a task of this connection (:func:`run_miniprotocol`).
+
+            A mini-protocol that fails fails the connection, as Haskell's mux
+            does. The node-side helpers (``miniprotocol=False``: the range
+            builder, the shared block processor) are not mini-protocols and
+            only log.
+            """
+            await run_miniprotocol(
+                coro,
+                name,
+                str(peer.address),
+                role="Initiator",
+                failed=failed if miniprotocol else None,
+            )
 
         # --- Multi-peer sync pipeline ---
         # Chain-sync runs on the FIRST connected peer only.
@@ -732,7 +770,7 @@ class PeerManager:
 
             peer.protocol_tasks.append(
                 asyncio.create_task(
-                    _safe_run(_range_builder(), "range-builder"),
+                    _safe_run(_range_builder(), "range-builder", miniprotocol=False),
                     name=f"range-builder-{peer.address}",
                 )
             )
@@ -745,6 +783,7 @@ class PeerManager:
                     _safe_run(
                         self._shared_block_processor(stop_event),
                         "block-processor",
+                        miniprotocol=False,
                     ),
                     name="shared-block-processor",
                 )
@@ -794,6 +833,7 @@ class PeerManager:
                     peer_info=peer_addr,
                     peer_registry=self._peer_registry,
                     peer_sharing=ps_enabled,
+                    failed=failed,
                 )
                 for t in resp_tasks:
                     peer.protocol_tasks.append(t)
@@ -836,8 +876,6 @@ class PeerManager:
                         max_in_flight=20,
                         block_queue_size=500,
                     )
-                except Exception as exc:
-                    logger.warning("Peer %s: block-fetch error: %s", peer.address, exc)
                 finally:
                     if tracker is not None:
                         tracker.on_peer_disconnect(peer_addr)
@@ -855,8 +893,6 @@ class PeerManager:
                         on_range_sent=_on_range_sent,
                         on_range_complete=_on_range_complete,
                     )
-                except Exception as exc:
-                    logger.warning("Peer %s: block-fetch error: %s", peer.address, exc)
                 finally:
                     if tracker is not None:
                         tracker.on_peer_disconnect(peer_addr)
@@ -935,6 +971,7 @@ class PeerManager:
                 peer_info=peer_addr,
                 peer_registry=self._peer_registry,
                 peer_sharing=ps_enabled,
+                failed=failed,
             )
             for t in resp_tasks:
                 peer.protocol_tasks.append(t)
