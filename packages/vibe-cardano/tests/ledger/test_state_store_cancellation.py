@@ -409,6 +409,10 @@ def _injected_run(
     return inj.fired, (errors[0] if errors else None), reader
 
 
+# CI's per-test ``--timeout=60`` cut the re-arm sweep short on the runner (from 1c80175c
+# on), and the timeout's exception, raised inside the sweep, failed later tests on the same
+# worker; the sweep's own budget below is its runaway guard (follow-up 7)
+@pytest.mark.timeout(600)
 @pytest.mark.parametrize("pinned", [False, True])
 def test_an_asynchronous_exception_at_every_point_of_the_loop_leaves_the_store_consistent(
     tmp_path: Path, pinned: bool

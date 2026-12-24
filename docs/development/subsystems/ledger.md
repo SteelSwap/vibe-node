@@ -2612,14 +2612,20 @@ driver. No ceiling takes it away: the hung call holds SQLite's checkpoint lock, 
 could fold around it, and the tip's own writes would wait on the same disk.
 
 * `MAINTENANCE_STALL_WARN_S = 10 * MAINTENANCE_LIVENESS_S` (100 s).
-* `_maint_pass_at` is the time the section started or a pass last returned without being
-  refused as busy (`_note_progress`).
+* `_maint_marks` is a progress mark, bumped when a step enters its checkpoint section and
+  after each pass that was not refused as busy (`_note_progress`). A counter bump is not a
+  point an asynchronous exception can land at, so the injection sweep's points are
+  unchanged (108 on the fold path, before and after). A first version timed the section
+  with a `time.monotonic()` call at its entry, which added one (2e03ef3c; replaced in the
+  CI-fix commit below).
 * The stall watch (`_watch_for_stalls`) is a daemon thread of the store, started at its
   first hand-over. It ends within one slice of the store's close, or when the store is
   collected. Every slice (a tenth of the ceiling, at most 1 s) it reads `_maint_in_step` and
-  `_maint_pass_at` without a lock. Past the ceiling it logs one warning
+  `_maint_marks` without a lock. It times a stall from the slice that first saw the current
+  mark, so a stall is never overstated and the warning comes at most one slice after the
+  ceiling. Past the ceiling it logs one warning
   (`logging.getLogger("vibe.cardano.ledger.state_store.store")`, the package's
-  convention) for that stall. A section that progresses and then stalls again warns again.
+  convention) for that mark. A section that progresses and then stalls again warns again.
 * It never runs on the tip path and takes no lock; the hung thread could not run it. It
   writes nothing that `_tip_fold` reads.
 * A single pass that takes longer than the ceiling and then returns is indistinguishable
@@ -2628,10 +2634,10 @@ could fold around it, and the tip's own writes would wait on the same disk.
 
 ```mermaid
 flowchart LR
-    S["step enters its checkpoint section: _maint_pass_at = now, _maint_in_step = thread"] --> P{"a pass returns, not busy?"}
-    P -- yes --> N["_note_progress: _maint_progress_at = _maint_pass_at = now"] --> P
-    P -- "no: the call hangs" --> W["stall watch, every slice: in a section and now - _maint_pass_at > MAINTENANCE_STALL_WARN_S?"]
-    W -- "yes, first time for this _maint_pass_at" --> L["one warning; nothing else changes"]
+    S["step enters its checkpoint section: _maint_marks += 1, _maint_in_step = thread"] --> P{"a pass returns, not busy?"}
+    P -- yes --> N["_note_progress: _maint_progress_at = now, _maint_marks += 1"] --> P
+    P -- "no: the call hangs" --> W["stall watch, every slice: in a section, and the same mark for over MAINTENANCE_STALL_WARN_S?"]
+    W -- "yes, first time for this mark" --> L["one warning; nothing else changes"]
     W -- no --> W
     T["tip flush past the bound (_tip_fold)"] --> D{"_maint_in_step set?"}
     D -- yes --> K["live: wake the driver, keep the backlog"]
@@ -2664,6 +2670,12 @@ Tests (failing first, 09b51270; the change in 2e03ef3c):
   past its last point, with every point's checks passed. Interleaved and run alone at
   host load 38-67, the sweep took the same time before and after this change
   (28.1-54.0 s before, 28.4-49.5 s after).
+* CI: `tests.yml` runs every test with `--timeout=60`. On the runner the re-arm sweep has
+  overrun it since 1c80175c (follow-up 6's merge of `origin/main`, before this follow-up).
+  The timeout's exception, raised inside the sweep, then failed later tests on the same
+  worker: a `ROLLBACK` with no transaction, a SIGKILL child that was not killed, and the
+  stale-driver test. The sweep now carries `@pytest.mark.timeout(600)`, as
+  `test_chaindb_sigkill.py` does; the workflow is unchanged.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

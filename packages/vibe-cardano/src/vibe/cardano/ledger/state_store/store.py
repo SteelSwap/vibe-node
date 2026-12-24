@@ -229,8 +229,8 @@ MAINTENANCE_LIVENESS_S = 10.0
 # checkpoint call that never returns (an I/O hang) keeps the backlog the driver's for good,
 # and no ceiling takes it away: the hung call holds SQLite's checkpoint lock, so nothing could
 # fold around it anyway, and the tip's own writes would wait on the same disk. Once one
-# section has made no checkpoint progress (no pass returned, ``_maint_pass_at``) for this
-# long, the store logs one warning per stall. The check runs on a thread of its own
+# section has made no checkpoint progress (no pass returned, ``_maint_marks`` unchanged) for
+# this long, the store logs one warning per stall. The check runs on a thread of its own
 # (``_watch_for_stalls``), never on the tip path, and takes no lock: the hung thread cannot
 # run it. It reads and changes no state a decision uses.
 MAINTENANCE_STALL_WARN_S = 10 * MAINTENANCE_LIVENESS_S
@@ -244,29 +244,37 @@ def _watch_for_stalls(ref: weakref.ReferenceType[StateStore]) -> None:
     thread; it ends within one slice of the store's close, or once the store is collected.
     Every slice (a tenth of ``MAINTENANCE_STALL_WARN_S``, at most ``_MAINTENANCE_POLL_S``) it
     reads, without a lock, whether a step is inside its checkpoint section
-    (``_maint_in_step``) and since when it has made no progress (``_maint_pass_at``: the
-    section's start or its last pass). Past the ceiling it logs a warning, once for that
-    stall: a section that progresses and stalls again warns again. Store-internal, no
-    Haskell counterpart (Haskell's maps are in RAM; docs/specs/gaps/ledger.md, "sqlite under
-    the account maps"). It only logs: liveness (``_tip_fold``) reads neither its state nor
+    (``_maint_in_step``) and the section's progress mark (``_maint_marks``: bumped when a
+    section starts and after each pass that was not refused as busy). The stall is timed
+    from the slice that first saw the current mark, so it is never overstated, and the
+    warning comes at most one slice after the ceiling. Past the ceiling it logs a warning,
+    once for that mark: a section that progresses and stalls again warns again. The step
+    makes no extra call for this (a counter bump is not a point an asynchronous exception
+    can land at; the injection sweep's points are unchanged). Store-internal, no Haskell
+    counterpart (Haskell's maps are in RAM; docs/specs/gaps/ledger.md, "sqlite under the
+    account maps"). It only logs: liveness (``_tip_fold``) reads neither its state nor
     anything it writes.
     """
-    warned = -1.0
+    seen, since, warned = -1, 0.0, -1
     while True:
         ceiling = MAINTENANCE_STALL_WARN_S
         time.sleep(min(_MAINTENANCE_POLL_S, ceiling / 10))
         store = ref()
         if store is None or store._closed:
             return
-        in_step, since = store._maint_in_step, store._maint_pass_at
-        stalled = time.monotonic() - since
-        if in_step and stalled > ceiling and since != warned:
-            warned = since
+        in_step, mark = store._maint_in_step, store._maint_marks
+        now = time.monotonic()
+        if not in_step:
+            seen = -1
+        elif mark != seen:
+            seen, since = mark, now
+        elif now - since > ceiling and mark != warned:
+            warned = mark
             logger.warning(
                 "%r: a maintenance checkpoint section has made no progress for %.1f s "
                 "(warning ceiling %.1f s); its driver stays live and keeps the backlog",
                 store,
-                stalled,
+                now - since,
                 ceiling,
             )
         del store
@@ -578,10 +586,10 @@ class StateStore:
         self._maint_progress_at = 0.0
         self._maint_in_step = 0
         self._maint_stopped = False
-        # Follow-up 7 (question 43): when the step inside its checkpoint section entered it or
-        # last made progress, ``time.monotonic()``, and the store's stall watch
+        # Follow-up 7 (question 43): a progress mark, bumped when a step enters its checkpoint
+        # section and after each pass not refused as busy, and the store's stall watch
         # (``_watch_for_stalls``), started at the first hand-over. Read by the watch only.
-        self._maint_pass_at = 0.0
+        self._maint_marks = 0
         self._maint_watch: threading.Thread | None = None
         self._wal_path = Path(f"{self._path}-wal")
         self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
@@ -1794,10 +1802,11 @@ class StateStore:
     def _note_progress(self) -> None:
         """A driver's checkpoint pass was not refused as busy (no lock: attribute stores only).
 
-        ``_maint_pass_at`` is the stall watch's (follow-up 7); liveness reads only
+        ``_maint_marks`` is the stall watch's (follow-up 7); liveness reads only
         ``_maint_progress_at``.
         """
-        self._maint_progress_at = self._maint_pass_at = time.monotonic()
+        self._maint_progress_at = time.monotonic()
+        self._maint_marks += 1
 
     def stop_maintenance(self) -> None:
         """End this store's maintenance loops for good; never blocks.
@@ -1949,10 +1958,10 @@ class StateStore:
                 self._maint_db = _connect(self._path, _READER_CACHE_KIB)
             db = self._maint_db
             # live while here (``_tip_fold``); an exception leaving early is cleared by
-            # ``maintain``'s unwind (``_leave_step``). The section's start for the stall watch
-            # first (follow-up 7, question 43), so the watch never pairs this mark with an
-            # older section's time
-            self._maint_pass_at = time.monotonic()
+            # ``maintain``'s unwind (``_leave_step``). The stall watch's mark first (follow-up 7,
+            # question 43; a counter, no call), so the watch never takes this section for an
+            # older one
+            self._maint_marks += 1
             self._maint_in_step = threading.get_ident()
             complete, pinned = _passive_until_short(db, self._note_progress)
             if complete:
