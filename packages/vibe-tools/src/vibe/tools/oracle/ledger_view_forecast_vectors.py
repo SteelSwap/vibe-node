@@ -1,7 +1,7 @@
 """Freeze Haskell's ledger-view forecast of real ledger snapshots (plan module m7.3.11a).
 
 Two ledger-oracle ops (infra/ledger-oracle/README.md, "Ledger view and
-forecast"), neither in a pinned image yet (image queue: 5.7, 3.8a, then 3.11):
+forecast"), both first in the pinned e3 image:
 
 * ``ledger_view_forecast``: ``ledgerViewForecastAt (configLedger cfg) st`` of
   a state loaded with ``load_snapshot``, then ``forecastFor`` at each slot of

@@ -9,8 +9,10 @@ configuration. Each row's bytes must equal vibe's
 ``cardano_ledger_translations`` / ``cardano_chain_dep_state_translations``
 output under the same configuration.
 
-The ops are written but the image is not built yet, so the vector file does
-not exist and the test skips.
+The ops are in the pinned e3 image, and
+``python -m vibe.tools.oracle.era_translation_vectors`` writes the file. It is
+not frozen yet: vibe disagrees with Haskell on the ``LedgerState_Babbage`` row
+(infra/ledger-oracle/README.md, "Era translation"), so the test skips.
 """
 
 from __future__ import annotations
@@ -29,8 +31,8 @@ CONFIG = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env/configuratio
 def _rows() -> list[dict]:
     if not VECTORS.exists():
         pytest.skip(
-            "translate_era oracle vectors not frozen: the ledger-oracle ops are written "
-            "(infra/ledger-oracle/src/LedgerOracle/Translate.hs) but the image is not built"
+            "translate_era oracle vectors not frozen: the pinned e3 image has the ops; "
+            "vibe disagrees on the LedgerState_Babbage row (infra/ledger-oracle/README.md)"
         )
     return json.loads(VECTORS.read_text())["rows"]
 

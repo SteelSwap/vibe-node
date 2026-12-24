@@ -3,10 +3,9 @@
 ``tests/conformance/vectors/consensus/ledger-view-forecast/forecast.oracle.jsonl``
 holds the ledger oracle's ``ledger_view_forecast`` and ``protocol_ledger_view``
 answers (generator: ``python -m vibe.tools.oracle.ledger_view_forecast_vectors``)
-for the db-analyser 11.2.4 V2 snapshots of the Conway devnet. The ops are
-written (infra/ledger-oracle/src/LedgerOracle/Ledger.hs) but their image is not
-built yet (image queue: 5.7, 3.8a, then 3.11), so until the vectors are frozen
-every test here skips.
+for the db-analyser 11.2.4 V2 snapshots of the Conway devnet, written with the
+pinned e3 image (infra/ledger-oracle/README.md, "Pinned image"). Without the
+vector file every test here skips.
 
 Checked by plan module 3.11a: ``forecast_at``; every ``OutsideForecastRange``
 (``at``, ``max_for``, ``for``); the view at the tip; ``protocolLedgerView`` of
@@ -44,8 +43,8 @@ from vibe.tools.oracle.ledger_view_forecast_vectors import OUT, VECTORS
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 PENDING = (
-    "ledger-view-forecast vectors not frozen: the ledger oracle's ledger_view_forecast "
-    "and protocol_ledger_view ops need a new pinned image (image queue: 5.7, 3.8a, then 3.11)"
+    "ledger-view-forecast vectors not frozen: run "
+    "python -m vibe.tools.oracle.ledger_view_forecast_vectors with the pinned e3 image"
 )
 ROWS: list[dict[str, Any]] = (
     [json.loads(line) for line in OUT.read_text().splitlines()] if OUT.exists() else []
