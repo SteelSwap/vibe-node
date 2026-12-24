@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from vibe.cardano.ledger.core.state.cert_state import CommitteeState
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolState
     from vibe.cardano.ledger.eras.conway.governance.state import Committee
+    from vibe.cardano.ledger.state_store.snapshots import DRepPulserAccount
 
 __haskell_api__ = "Cardano.Ledger.Conway.Governance.Internal"
 
@@ -140,6 +141,11 @@ class VotingStakePoolDistr:
 class RatifyEnv:
     """RATIFY's environment, assembled by the DRep pulser when it completes.
 
+    ``re_accounts`` is the pulser's ``dpAccounts``: the ``DRepPulserAccount`` projection
+    (balance, pool and DRep delegation) of each account, in ``Ord`` (Q26, 2026-12-23).
+    Haskell reads ``reAccounts`` only in ``defaultStakePoolVote``, through the DRep
+    delegation (Governance.hs:564-581).
+
     Haskell: Cardano.Ledger.Conway.Governance.Internal.RatifyEnv
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/Internal.hs:560-570).
     """
@@ -150,7 +156,7 @@ class RatifyEnv:
     re_drep_state: Mapping[Credential, DRepState]
     re_current_epoch: int
     re_committee_state: CommitteeState
-    re_accounts: ConwayAccounts
+    re_accounts: Mapping[Credential, DRepPulserAccount]
     re_stake_pools: Mapping[KeyHash, StakePoolState]
 
 
