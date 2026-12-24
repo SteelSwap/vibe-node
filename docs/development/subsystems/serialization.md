@@ -169,6 +169,20 @@ Two Coders rules are easy to get wrong and are checked against the oracle. `RecD
 | Block-fetch (N2N), local chain-sync (N2C) | the disk encoding wrapped in CBOR-in-CBOR (tag 24) | `wrapCBORinCBOR (encodeDiskHfcBlock ccfg)` |
 | Chain-sync headers, tx-submission (N2N and N2C) | `NS`: `[era_index, payload]`, 0 = Byron ... 6 = Conway, 7 = Dijkstra; Shelley-based headers and transactions are CBOR-in-CBOR inside | `encodeNS` via `dispatchEncoder` |
 
+### Byron blocks (m7.2.13a)
+
+The Byron block decoders are ported module by module, outside the contract table (they carry no `__haskell_api__`):
+
+| vibe module | Haskell counterpart (cardano-ledger `eras/byron/ledger/impl`, ouroboros-consensus-cardano `src/byron`) |
+|---|---|
+| `ledger/eras/byron/binary.py` | `Cardano.Ledger.Binary.Decoding.Drop`, `decodeNestedCbor*`, the canonical primitives, `Cardano.Chain.Common.CBOR` (`decodeCrcProtected`), `Buildable DecoderError` |
+| `ledger/eras/byron/crypto.py` | `Cardano.Crypto.Hashing` (`AbstractHash`), `Cardano.Crypto.Signing` (keys and signatures, redeem keys), `ProtocolMagicId` |
+| `ledger/eras/byron/chain/{common,slotting,utxo,delegation,update,ssc}.py` | `Cardano.Chain.{Common,Slotting,UTxO,Delegation,Update,Ssc}` |
+| `ledger/eras/byron/chain/block/{header,body,proof,boundary,block}.py` | `Cardano.Chain.Block.{Header,Body,Proof,Boundary,Block}` (`decCBORAHeader`, `decCBORABoundaryHeader`, `decCBORABlock`, `decCBORABoundaryBlock`, `decCBORABlockOrBoundary`) |
+| `consensus/byron/serialisation.py` | `Ouroboros.Consensus.Byron.Ledger.{Block,Serialisation}`, `Byron.Node.Serialisation`, `Storage.Serialisation` (`GenDepPair`) |
+
+They run at `byronProtVer` (1) and check structure only: no signature, witness or body proof is verified, as in Haskell. `register_byron_codecs(ByronCodecConfig(epoch_slots))` installs them in the strict codecs; the node registers its genesis's epoch size in part b, and the storage adapter decodes Byron when it is given `byron_epoch_slots`. Evidence: the Byron consensus goldens round-trip with the example's slot, block number and hash; the Byron ledger goldens of every block part decode in full; all 101 Byron rows of the envelope oracle table give the 11.2.4 node's verdict through the strict codecs (`packages/vibe-cardano/tests/{consensus/test_byron_serialisation.py,ledger/eras/byron/test_chain_block.py,serialization/test_cardano_envelopes.py}`). The open points (unverified failure texts, the process-wide epoch size) are in the [gap analysis](../../specs/gaps/serialization.md).
+
 The legacy `serialization/block.py` and `serialization/transaction.py` decoders stay until module 1.14 (legacy-serialization-removal) deletes them; new code imports the contracts above.
 
 ### The legacy codec

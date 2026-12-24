@@ -749,3 +749,57 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** open; owned by the binary decoder (module 1.1, `binary/decoding.py`).
 
 **Discovered during:** M7 docs bookkeeping, the review of m7.1.1's verification evidence (2026-12-24)
+
+## Serialization — Byron block decoders need the epoch size, which the HFC codec registry takes once per process
+
+**Spec reference:** byron.cddl (`block`, `mainblock`, `ebblock`) gives the shapes only. Haskell: ouroboros-consensus-cardano `Ouroboros.Consensus.Byron.Ledger.Config` (`CodecConfig ByronBlock = ByronCodecConfig { getByronEpochSlots }`, Config.hs:72-81), `Ouroboros.Consensus.Byron.Ledger.Serialisation` (`decodeByronRegularBlock`/`decodeByronBoundaryBlock epochSlots`, Serialisation.hs:209-242), `Ouroboros.Consensus.Cardano.Node` (`decodeDiskHfcBlock`, Node.hs:181-207).
+
+**Era:** byron
+
+**Spec says:** nothing about the slot of a block; a main block carries `[epoch, slot in epoch]` and an EBB only its epoch.
+
+**Haskell does:** every Byron block and header decoder takes the epoch size from the `CodecConfig` passed to each call (`CardanoCodecConfig` holds Byron's), and turns the encoded `EpochAndSlotCount` into a flat `SlotNumber` (`toSlotNumber`) and an EBB's epoch into its slot (`boundaryBlockSlot`) as it decodes.
+
+**Delta:** `vibe.cardano.consensus.byron.serialisation` takes a `ByronCodecConfig(epoch_slots)` on every decoder, as Haskell does, but the HFC's strict codecs (`vibe.cardano.serialization.cardano_block`) dispatch through a process-wide registry with no codec config, so `register_byron_codecs(cfg)` installs the Byron decoders bound to one epoch size, once. The storage adapter (`storage/cardano_disk.py`) takes the epoch size as a keyword argument (`byron_epoch_slots`) and, without it, still raises `ByronBlockNotSupported` for a Byron block. Until the node registers its Byron genesis's epoch size (part b of m7.2.13), the node's paths keep refusing Byron blocks.
+
+**Implications:** a process that served two networks with different Byron epoch sizes would need two registries; the node serves one. The golden adapter and tests register the goldens' epoch size (100, `dummyK = 10`).
+
+**Status:** kept, documented here; the node call site is part b of m7.2.13.
+
+**Discovered during:** M7.2.13a (byron-block-decode)
+
+## Serialization — Byron's header offset is 3 even when the block's list head is not one byte
+
+**Spec reference:** none (the ImmutableDB's secondary index is not specified). Haskell: `byronBinaryBlockInfo` (ouroboros-consensus-cardano `Byron/Ledger/Serialisation.hs:280-291`), `getHfcBinaryBlockInfo` (`Cardano/Node.hs:224-248`, no shift for Byron).
+
+**Era:** byron
+
+**Spec says:** nothing.
+
+**Haskell does:** `headerOffset = 1 + 1 + 1` (the envelope's list head, the tag, the block's list head), computed, not measured, and `headerSize` is the length of the header's annotation. Byron writes the block's annotation, the bytes it read, so a block received with a non-shortest list head (`0x98 0x03`, which `enforceSize` accepts at `byronProtVer`; the 11.2.4 oracle accepts `disk/Byron_*/era_list_len_nonshortest`) keeps that head when stored, and its header starts at byte 4, not 3.
+
+**Delta:** none: vibe's `byron_binary_block_info` and the storage adapter give 3 and the annotation's length, as Haskell does.
+
+**Implications:** for such a block the ImmutableDB's header slice is off by one byte in Haskell and in vibe alike; a Haskell-written chain never has one (every Byron block on mainnet was written by a canonical encoder). The secondary index must keep Haskell's value to stay byte-compatible.
+
+**Status:** matches Haskell; documented here.
+
+**Discovered during:** M7.2.13a (byron-block-decode)
+
+## Serialization — Byron failure texts from cardano-crypto and cborg are not verified
+
+**Spec reference:** none. Haskell: cardano-ledger `Cardano.Crypto.Signing.VerificationKey`/`Signature` (`fromCBORXPub`, `CC.xpub`, `CC.xsignature` from cardano-crypto's `Cardano.Crypto.Wallet`, not vendored), cborg `Codec.CBOR.Read` (`decodeWord8Canonical`, `decodeWord32Canonical`, `decodeBytesCanonical`, not vendored), cardano-ledger `Cardano.Chain.Common.CBOR.decodeCrcProtected` (the `typeOf (Proxy :: Proxy a)` label, CBOR.hs:120-140).
+
+**Era:** byron
+
+**Spec says:** nothing.
+
+**Haskell does:** a verification key or signature that is not 64 bytes fails with cardano-crypto's error text; a non-canonical `Word8`/`Word32`/byte string where Byron asks for the canonical form fails with cborg's text; a nested-CBOR failure inside `decodeCrcProtected` is labelled with GHC's `typeOf` rendering of the payload type.
+
+**Delta:** vibe gives the same verdict (the length and canonicity checks are ported) but its text for these failures (`error: xpub need to be 64 bytes: got N bytes`, `error: xsignature need to be 64 bytes`, the canonical-primitive messages, `decodeCrcProtected: Proxy * (AbstractHash Blake2b_224 Address',Attributes AddrAttributes,AddrType)`) is written from memory of the libraries' conventions and has not been compared with source or the oracle.
+
+**Implications:** no verdict or offset depends on it; the text matters only where a Byron decoder error is shown or compared. Confirm against the oracle (a Byron block with a 63-byte key, a non-canonical address type) before Byron decoding is marked Haskell-verified.
+
+**Status:** open; owned by m7.2.13 (part b or a follow-up).
+
+**Discovered during:** M7.2.13a (byron-block-decode)

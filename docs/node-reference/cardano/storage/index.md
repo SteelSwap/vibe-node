@@ -263,7 +263,11 @@ adapter shared with the VolatileDB. It reads the disk encoding `[tag, era_block]
 token-level CBOR reader, keeps the block bytes as they are, and finds the header's extent and
 its block number, slot and previous hash. It handles every well-formed Shelley-based block;
 behind a Byron tag, a list of other than 3 items fails to decode as the Byron decoder does,
-and a 3-item list raises `ByronBlockNotSupported` (a `NotImplementedError`), also when validation meets one. The rest of the
+and a 3-item list raises `ByronBlockNotSupported` (a `NotImplementedError`), also when validation meets one,
+unless the caller passes the Byron epoch size (`byron_epoch_slots`, M7.2.13a): then the block is
+decoded in full by Byron's decoders, with Haskell's header offset 3, the header's annotation,
+its wrapped hash, the chain difficulty as block number and `headerIsEBB`. No node path passes it
+yet (part b). The rest of the
 header and the body are skipped as CBOR terms, not decoded, so a block the era decoder would
 reject is not reported as a `ParseError` until M7.1.7 (see the gap analysis).
 
