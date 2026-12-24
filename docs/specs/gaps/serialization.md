@@ -580,41 +580,61 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
-## Serialization — maps keyed by a CBOR `Term` keep wire order, not `Ord Term` order
+## Serialization — maps keyed by a CBOR `Term` kept wire order, not `Ord Term` order
 
-**Spec reference:** none. Haskell: `Data.Map` ordered by the key type's derived `Ord` instance, including cborg's `Term`.
+**Spec reference:** none. Haskell: `Data.Map` ordered by the key type's derived `Ord` instance, including cborg's `Term` (cborg-0.2.10.0 `src/Codec/CBOR/Term.hs:64-82`, `deriving (Eq, Ord, Show, Read)`).
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** a decoded map always iterates in key order.
+**Haskell does:** a decoded map always iterates in key order. For `Term` the order is the derived one: constructors by declaration order (`TInt` first, `TDouble` last), then the fields left to right, lists and maps lexicographically, lazy strings by content. GHC derives only `compare` for a type of more than three constructors (`GHC.Tc.Deriv.Generate.gen_Ord_binds`), so `<` and `>` are the class defaults over `compare`, and a NaN float compares `GT` to everything.
 
-**Delta:** `binary/decoder.py` `_map_from_list` keeps first-occurrence order for `Term` keys until `Ord Term` is ported. Every other key type iterates in ascending order, as `Data.Map` does.
+**Delta:** until VNODE-624, `binary/decoder.py` `_map_from_list` kept first-occurrence order for `Term` keys, because `Term` had no ordering. Every other key type iterated in ascending order, as `Data.Map` does.
 
-**Implications:** no ledger decoder uses `Term` keys today. It matters only if a future codec re-encodes or folds over such a map; that codec must port `Ord Term` first.
+**Implications:** no ledger decoder uses `Term` keys. A codec that re-encodes or folds over such a map needed the order first.
 
-**Status:** kept, documented here (no owning module yet).
+**Status:** repaired in M7.1.1 (VNODE-624). `Term` carries the derived `Eq` and `Ord` (`binary/term.py`: `compare_term`, `_term_eq`, and the rich comparisons built on them), and `_map_from_list` no longer falls back to wire order. `tests/binary/term_ord_corpus.py` holds 25 cases (`map_term`, `set_term`) whose expectations come from the cborg and ledger-binary source; vibe passes all of them (`test_term_ord.py`). The ledger-oracle op that answers them (`decode_primitive` decoders `map_term`, `set_term` in `LedgerOracle.Primitive`) is written but not in the pinned image, so the oracle half of `test_term_ord.py` skips until the image is rebuilt. A NaN key at version 2 or later is a separate entry below.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ---
 
-## Serialization — `Term` keeps an indefinite-length string as one chunk
+## Serialization — a `Term`-keyed map with a NaN key: order and duplicates differ from `Data.Map`'s tree
 
-**Spec reference:** RFC 8949 §3.2.3 (indefinite-length strings); Haskell: cborg `Codec.CBOR.Term` (`TBytesI`, `TStringI` hold lazy strings; `encodeTerm` writes each chunk), cborg 0.2.10.0.
+**Spec reference:** none. Haskell: `Data.Map.Strict.fromList` and `Data.Set.fromList` (containers 0.6.7) over cborg's `Ord Term`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `compare` answers `GT` whenever either side holds a NaN float (GHC.Classes `instance Ord Double`/`Float`), so `Ord Term` is not a total order. `Map.fromList` then places a NaN key wherever the comparisons along its insertion path send it, which depends on the balanced tree's shape and on whether `fromList` takes its ascending fast path. A NaN node also sends every later key to its right (`insert`, Data/Map/Strict/Internal.hs:516-525), so once a rotation (`balanceR`, Data/Map/Internal.hs:4105-4114) has put an earlier key in a NaN node's left subtree, a later equal key no longer meets it and is inserted a second time. Traced by hand from the containers-0.6.7 source: the map `{1.0: 0, NaN: 1, 5.0: 2, 1.0: 3}` (`TDouble` keys, in that wire order) builds `NaN` as the root with the first `1.0` on its left, so the second `1.0` lands under `5.0`. The `Map` then has 4 entries (`1.0`, `NaN`, `1.0`, `5.0` in `toAscList`), and at version 9 the size check passes.
+
+**Delta:** `_map_from_list` (and `_set_from_list`) sort the keys with Python's stable sort over the same `compare`. Without a NaN key the result is the `Data.Map` order. With one, the order can differ, and so can the duplicate collapse: vibe's `dict` and `frozenset` always merge equal non-NaN keys, while `Data.Map` and `Data.Set` can keep both, as in the example above. So the size can differ at versions 2 to 8, and the verdict can differ from version 9: vibe fails the example with "Final number of elements: 3 does not match the total count that was decoded: 4", where Haskell accepts it. Below version 2 there is no difference: `decodeMapSkel` keeps the wire order and its `>` test accepts a NaN, and vibe does the same (corpus cases `nan-after-one-v1`, `one-after-nan-v1`, `nan-after-nan-v1`).
+
+**Implications:** none today: no ledger decoder uses `Term` keys, and a NaN map key in CBOR is legal but has no ledger use. The Haskell trace above has not been run through the oracle: the corpus leaves NaN keys out at version 2 and later. Matching it exactly would mean porting `Data.Map`'s `insert`, `link` and `fromList` balancing.
+
+**Status:** kept, documented here (VNODE-624 found it).
+
+**Discovered during:** M7.1.1 (VNODE-624), porting `Ord Term`
+
+---
+
+## Serialization — `Term` kept an indefinite-length string as one chunk
+
+**Spec reference:** RFC 8949 §3.2.3 (indefinite-length strings); Haskell: cborg `Codec.CBOR.Term` (`TBytesI`, `TStringI` hold lazy strings; `encodeTerm` writes each chunk), cborg-0.2.10.0 `src/Codec/CBOR/Term.hs:95-102, 203-217`.
 
 **Era:** all
 
 **Spec says:** an indefinite-length string is a sequence of definite chunks; the chunking carries no meaning.
 
-**Haskell does:** `decodeTerm` builds `TBytesI`/`TStringI` from the chunks as a lazy string, which keeps the chunk boundaries (empty chunks dropped), and `encodeTerm` writes the same chunks back. `decodeTerm` then `encodeTerm` of `5f 41 01 41 02 ff` gives back `5f 41 01 41 02 ff`.
+**Haskell does:** `decodeTerm` builds `TBytesI`/`TStringI` from the chunks as a lazy string (`LBS.fromChunks`, `LT.fromChunks`), which keeps the chunk boundaries and drops empty chunks, and `encodeTerm` writes the same chunks back. `decodeTerm` then `encodeTerm` of `5f 41 01 41 02 ff` gives back `5f 41 01 41 02 ff`, and of `5f 41 01 40 ff` gives `5f 41 01 ff`.
 
-**Delta:** `vibe.cardano.binary.term` concatenates the chunks, and `encoder.encode_term` writes one chunk: `5f 42 01 02 ff`. The m7.1.3 encoder table has the case as a strict xfail (`term-8-5f41014102ff`).
+**Delta:** until VNODE-624, `vibe.cardano.binary.term` concatenated the chunks, and `encoder.encode_term` wrote one chunk: `5f 42 01 02 ff`. The m7.1.3 encoder table had the case as a strict xfail (`term-8-5f41014102ff`).
 
-**Implications:** none for the ledger: no ledger hash is taken over a re-encoded `Term`, and `MemoBytes` keeps the original bytes in any case. A codec that re-encodes a generic `Term` and must match Haskell's bytes needs the chunk list kept.
+**Implications:** none for the ledger: no ledger hash is taken over a re-encoded `Term`, and `MemoBytes` keeps the original bytes in any case. A codec that re-encodes a generic `Term` needed the chunk list.
 
-**Status:** open; owned by the binary decoder (module 1.1, `binary/term.py`).
+**Status:** repaired in M7.1.1 (VNODE-624). A `TBytesI`/`TStringI` `Term` holds the tuple of its non-empty chunks, `encode_term` writes them one by one, and equality, hashing and order use the content, as a lazy string's do. The xfail is gone. The encoder table (`golden/coders.oracle.jsonl`) gained six `term` cases (empty chunks, empty strings, nested chunked strings), recorded with the pinned ledger-oracle image, and vibe writes the same bytes for all 519 `encode_primitive` rows.
 
 **Discovered during:** M7.1.3 (memobytes-coders), encoder oracle table
 

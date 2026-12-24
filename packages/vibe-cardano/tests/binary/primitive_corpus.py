@@ -500,8 +500,8 @@ CASES: list[Case] = [
         "term",
         ALL,
         "5f41014102ff",
-        _t(TermKind.BYTES_I, b"\x01\x02"),
-        f"{CBORG}: TBytesI",
+        _t(TermKind.BYTES_I, (b"\x01", b"\x02")),
+        f"{CBORG}: TBytesI keeps the chunks (the oracle's JSON shows their content)",
     ),
     Case("term-list-indef", "term", ALL, "9f01ff", _t(TermKind.LIST_I, (_1,)), f"{CBORG}: TListI"),
     Case(
@@ -634,7 +634,11 @@ def _json_value(v: object) -> object:
     if isinstance(v, Fraction):
         return {"rational": [v.numerator, v.denominator]}
     if isinstance(v, Term):
-        return {"term": v.kind.value, "value": _json_value(v.value)}
+        value = v.value
+        if v.kind is TermKind.BYTES_I or v.kind is TermKind.STRING_I:
+            # The oracle's termJson shows a lazy string's content (BSL.toStrict).
+            value = (b"" if v.kind is TermKind.BYTES_I else "").join(value)  # type: ignore[arg-type]
+        return {"term": v.kind.value, "value": _json_value(value)}
     if isinstance(v, tuple | list):
         return [_json_value(x) for x in v]
     if isinstance(v, float) and v in (float("inf"), float("-inf")):

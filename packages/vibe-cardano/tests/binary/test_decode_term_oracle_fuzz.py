@@ -39,7 +39,7 @@ from vibe.cardano.binary.decoding import (
     Version,
     decode_full_decoder,
 )
-from vibe.cardano.binary.term import Term
+from vibe.cardano.binary.term import Term, TermKind
 from vibe.tools.oracle.ledger import DEFAULT_IMAGE, default_command, image_available
 
 pytestmark = [pytest.mark.serialization, pytest.mark.oracle]
@@ -63,7 +63,11 @@ FAIL, LEFTOVER = "DeserialiseFailure", "Leftover"
 
 def _json(v: object) -> object:
     if isinstance(v, Term):
-        return {"term": v.kind.value, "value": _json(v.value)}
+        value = v.value
+        if v.kind is TermKind.BYTES_I or v.kind is TermKind.STRING_I:
+            # termJson shows a lazy string's content (BSL.toStrict), not its chunks.
+            value = (b"" if v.kind is TermKind.BYTES_I else "").join(value)  # type: ignore[arg-type]
+        return {"term": v.kind.value, "value": _json(value)}
     if isinstance(v, bytes):
         return {"bytes": v.hex()}
     if isinstance(v, tuple | list):
