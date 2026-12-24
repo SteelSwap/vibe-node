@@ -1,0 +1,8 @@
+{
+  "oracle": {
+    "image_id": "sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+    "target": "cardano-node 11.2.4"
+  },
+  "regenerate": "python -m vibe.tools.oracle.header_vectors --protocol tpraos",
+  "rows": 310
+}

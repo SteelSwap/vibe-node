@@ -17,7 +17,10 @@ plutus-core). These checks keep it that way:
   (two Haskell types) keep the same constructors in the same order, which is
   what lets them convert by ``int``;
 * ``Data`` equality and hashing are Haskell's derived instances (iterative
-  ``data_eq``/``data_hash``), also when a record holding ``Data`` is compared.
+  ``data_eq``/``data_hash``), also when a record holding ``Data`` is compared;
+* pycardano is imported only in ``core_types.py`` (Elder's rule, 2026-12-23,
+  decision 1). The legacy importers are named in ``PYCARDANO_LEGACY``, each with
+  the plan module that removes it; that list may only shrink.
 
 Scanned: every ``*.py`` under ``src``, ``packages``, ``tests``, ``scripts``,
 ``infra`` and ``benchmarks``, including imports inside functions. Imports are
@@ -63,6 +66,84 @@ OWNED_MODULES = ("uplc.data_codec", "uplc.ledger_api")
 #: Known imports of a facade *name* from another package, each with its reason.
 #: Keys are (repo-relative path, module, name).
 ALLOWED: dict[tuple[str, str, str], str] = {}
+
+# --- the pycardano legacy allowlist (the one place to edit) ---------------------------
+#
+# Elder Millenial's rule (2026-12-23, decision 1): the pycardano fork owns the shared
+# wire/state types and reaches vibe only through the facade, so pycardano may be
+# imported only in core_types.py. The files below predate the rule. Each one is
+# deleted, or moved onto the facade, by the module named, and no other PR edits it
+# to satisfy this guard. The list may only shrink:
+#
+# * a file that imports pycardano and is not listed here fails the guard;
+# * an entry whose file is gone or no longer imports pycardano fails (delete it);
+# * an entry whose owning module has merged (its docs/status/<module>.toml exists)
+#   while the file still imports pycardano fails;
+# * the list's length must equal PYCARDANO_LEGACY_CEILING: lower the ceiling in the
+#   same change that removes an entry, so adding one needs a visible raise (never do).
+#
+# Keys are repo-relative paths; values are the registry id of the module that
+# removes the pycardano import (rework plan §6, the global cleanup ledger).
+_VC = "packages/vibe-cardano/src/vibe/cardano"
+_VT = "packages/vibe-cardano/tests"
+PYCARDANO_LEGACY: dict[str, str] = {
+    # The flat pycardano tx validators; deleted function by function, the files
+    # gone by conway-ledger-mempool (rework plan, cleanup ledger).
+    f"{_VC}/ledger/allegra_mary.py": "m7.4.21",
+    f"{_VC}/ledger/alonzo.py": "m7.4.21",
+    f"{_VC}/ledger/babbage.py": "m7.4.21",
+    f"{_VC}/ledger/shelley.py": "m7.4.21",
+    # The Byron ledger belongs to the byron-genesis system (byron-ledger-pbft, which
+    # is DEFER-LOW), not to the Shelley-family legacy removal.
+    f"{_VC}/ledger/byron.py": "m7.4.27",
+    # The live legacy ledger state; ledger-legacy-removal deletes it.
+    f"{_VC}/ledger/delegation.py": "m7.4.26",
+    f"{_VC}/ledger/shelley_delegation.py": "m7.4.26",
+    f"{_VC}/ledger/stake_credential.py": "m7.4.26",
+    f"{_VC}/consensus/epoch_boundary.py": "m7.4.26",
+    f"{_VC}/consensus/snap.py": "m7.4.26",
+    # The positional ledger decoders of the Mithril bootstrap (PoolParams).
+    f"{_VC}/sync/mithril.py": "m7.4.26",
+    # The replay crutch; chaindb-cutover deletes it.
+    f"{_VC}/sync/replay.py": "m7.6.9",
+    # The pycardano mempool decode; ledger-supports-mempool deletes it.
+    f"{_VC}/mempool/validator.py": "m7.8.9",
+    # The legacy block/transaction decode path.
+    f"{_VC}/serialization/transaction.py": "m7.1.14",
+    # Tests of the legacy files above, deleted with them. A test that imports a flat
+    # validator (ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py) must be gone
+    # when that file is, so it carries m7.4.21 even where an earlier module deletes it.
+    f"{_VT}/ledger/test_conway_certs.py": "m7.4.26",
+    f"{_VT}/ledger/test_delegation_state.py": "m7.4.26",
+    f"{_VT}/ledger/test_ledger_parity.py": "m7.4.21",
+    f"{_VT}/ledger/test_stake_credential.py": "m7.4.26",
+    f"{_VT}/sync/test_mithril_pool_params.py": "m7.4.26",
+    f"{_VT}/mempool/test_mempool_validation.py": "m7.8.9",
+    "tests/property/test_era_type_roundtrips.py": "m7.4.21",
+    "tests/property/test_ledger_props.py": "m7.4.21",
+    "tests/unit/test_allegra_mary.py": "m7.4.21",
+    "tests/unit/test_allegra_mary_gaps.py": "m7.4.21",
+    "tests/unit/test_alonzo.py": "m7.4.21",
+    "tests/unit/test_alonzo_audit.py": "m7.4.21",
+    "tests/unit/test_alonzo_utxow_failures.py": "m7.4.21",
+    "tests/unit/test_alonzo_valid_bbody.py": "m7.4.21",
+    "tests/unit/test_babbage.py": "m7.4.21",
+    "tests/unit/test_babbage_audit.py": "m7.4.21",
+    "tests/unit/test_byron_rules.py": "m7.4.27",
+    "tests/unit/test_byron_types.py": "m7.4.27",
+    # deleg-pool deletes it (ledger-rules brief, module 10).
+    "tests/unit/test_shelley_delegation.py": "m7.4.10",
+    "tests/unit/test_shelley_pool_lifecycle.py": "m7.4.21",
+    "tests/unit/test_shelley_rules.py": "m7.4.21",
+    "tests/unit/test_shelley_witness_gaps.py": "m7.4.21",
+    "tests/unit/test_block_body.py": "m7.1.14",
+    "tests/property/test_cbor_roundtrip.py": "m7.1.14",
+    # Records main's pre-m7.1.1c legacy CBOR baseline in the old environment.
+    f"{_VT}/serialization/golden/record_legacy_cbor_baseline.py": "m7.1.14",
+    # Measures pycardano's own value types; the facade swap points it at the facade.
+    "benchmarks/value_types/value_types.py": "m7.1.4",
+}
+PYCARDANO_LEGACY_CEILING = 40
 
 
 def _facade_sources() -> dict[str, str]:
@@ -340,6 +421,98 @@ def test_the_scanner_ignores_non_uplc_names():
         "m = importlib.import_module('uplc.tools')\n"
     )
     assert _import_violations("tests/contracts/probe.py", src) == []
+
+
+# --- pycardano is imported only by the facade -----------------------------------------
+
+REGISTRY = ROOT / "docs/status/registry.toml"
+STATUS_DIR = ROOT / "docs/status"
+
+
+def _pycardano_import_lines(src: str, rel: str) -> list[int]:
+    """Lines of every import of pycardano: ``import``, ``from``, or a constant dynamic import."""
+    lines = []
+    for node in ast.walk(ast.parse(src, filename=rel)):
+        if isinstance(node, ast.Import):
+            lines += [node.lineno for a in node.names if a.name.split(".")[0] == "pycardano"]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module and node.module.split(".")[0] == "pycardano":
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Call):
+            target = _import_target(node)
+            if target and target.split(".")[0] == "pycardano":
+                lines.append(node.lineno)
+    return lines
+
+
+def _pycardano_importers() -> dict[str, list[int]]:
+    out = {}
+    for f in [*FILES, ROOT / "conftest.py"]:
+        rel, src = _rel_src(f)
+        if lines := _pycardano_import_lines(src, rel):
+            out[rel] = lines
+    return out
+
+
+PYCARDANO_IMPORTERS = _pycardano_importers()
+
+
+def test_pycardano_is_imported_only_by_the_facade():
+    """Elder's rule (decision 1): pycardano is imported only in ``core_types.py``."""
+    bad = [
+        f"{rel}:{lines}"
+        for rel, lines in sorted(PYCARDANO_IMPORTERS.items())
+        if rel not in PYCARDANO_LEGACY
+    ]
+    assert not bad, (
+        "pycardano may be imported only in vibe.cardano.core_types; re-export what "
+        "you need there and import it from the facade: " + "; ".join(bad)
+    )
+
+
+def test_pycardano_legacy_list_only_shrinks():
+    """Every legacy entry still imports pycardano, and the list never grows."""
+    assert len(PYCARDANO_LEGACY) <= PYCARDANO_LEGACY_CEILING, (
+        "the pycardano legacy allowlist may only shrink; import through the facade"
+    )
+    assert len(PYCARDANO_LEGACY) == PYCARDANO_LEGACY_CEILING, (
+        f"lower PYCARDANO_LEGACY_CEILING to {len(PYCARDANO_LEGACY)} with the removed entries"
+    )
+    stale = sorted(set(PYCARDANO_LEGACY) - set(PYCARDANO_IMPORTERS))
+    assert not stale, f"no longer import pycardano; delete their entries: {stale}"
+
+
+def test_pycardano_legacy_owners_have_not_merged():
+    """Each entry names a plan module that has not merged yet (no status file)."""
+    import tomllib
+
+    modules = {m["id"] for m in tomllib.loads(REGISTRY.read_text())["module"]}
+    unknown = sorted({o for o in PYCARDANO_LEGACY.values() if o not in modules})
+    assert not unknown, f"not registry modules: {unknown}"
+    overdue = sorted(
+        rel for rel, owner in PYCARDANO_LEGACY.items() if (STATUS_DIR / f"{owner}.toml").exists()
+    )
+    assert not overdue, f"their owning module merged but they still import pycardano: {overdue}"
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "import pycardano\n",
+        "import pycardano.hash as h\n",
+        "from pycardano import Address\n",
+        "def f():\n    from pycardano.certificate import PoolParams\n",
+        "import importlib\nm = importlib.import_module('pycardano.address')\n",
+        "m = __import__('pycardano')\n",
+    ],
+)
+def test_the_scanner_sees_a_pycardano_import(src):
+    assert len(_pycardano_import_lines(src, "tests/contracts/probe.py")) == 1, src
+
+
+def test_the_scanner_ignores_other_pycardano_mentions():
+    src = "import pycardano_extra\nx = 'pycardano'\n# import pycardano\nfrom . import pycardano\n"
+    assert _pycardano_import_lines(src, "tests/contracts/probe.py") == []
 
 
 # --- two Haskell enums, one ordering --------------------------------------------------

@@ -91,9 +91,31 @@ flowchart LR
     O -->|"vk_hot ‖ word64BE n ‖ word64BE c0<br/>ocert_signable"| C["cold-key Ed25519 signature"]
 ```
 
-Below decoder version 12 the header and its body are `RecD` records: a definite list of exactly 2 (10) items, never an indefinite list. The OCert and the protocol version are `groupRecord`s, which accept either. From version 12 every record accepts an indefinite list. The oracle table `packages/vibe-cardano/tests/protocol/golden/praos_header.oracle.jsonl` (132 rows) records Haskell's verdict for each of these rules. `TPraos` headers (Shelley to Alonzo) are module m7.1.5b.
+Below decoder version 12 the header and its body are `RecD` records: a definite list of exactly 2 (10) items, never an indefinite list. The OCert and the protocol version are `groupRecord`s, which accept either. From version 12 every record accepts an indefinite list. The oracle table `packages/vibe-cardano/tests/protocol/golden/praos_header.oracle.jsonl` (132 rows) records Haskell's verdict for each of these rules. `TPraos` headers (Shelley to Alonzo) are below.
 
 ::: vibe.cardano.protocol.praos.header
+    options:
+      show_source: false
+      members_order: source
+
+### TPraos block headers
+
+The Shelley, Allegra, Mary and Alonzo header (`Cardano.Protocol.TPraos.BlockHeader`), module m7.1.5b. It is memoized like the Praos header, with the same `OCert`, but its body is one flat list of 15 items (the OCert's four fields and the protocol version's two are written inline, as CBOR groups) and it carries two VRF results: the nonce contribution (`eta`) and the leader value (`leader`), each proved over its own seed.
+
+```mermaid
+flowchart LR
+    W["header bytes as received<br/>[header_body, kes_signature]"] -->|"decode_bheader<br/>(eraProtVerLow: Shelley 2, Allegra 3,<br/>Mary 4, Alonzo 5)"| H["BHeader<br/>MemoBytes of BHeaderRaw"]
+    W -->|"Blake2b-256 of the original bytes<br/>bh_hash"| HH["header hash"]
+    H --> B["BHBody: 9 fields +<br/>4 OCert fields + 2 ProtVer fields"]
+    B -->|"serialize' pvMajor body<br/>signable_representation"| S["canonical body bytes"]
+    S -->|"verifySignedKES hot_vk (kesPeriod slot - c0)"| K["448-byte KES signature"]
+    B --> E["eta: VRF over mk_seed(SEED_ETA, slot, epoch nonce)"]
+    B --> L["leader: VRF over mk_seed(SEED_L, slot, epoch nonce)"]
+```
+
+The body and the header are `decodeRecordNamed` records at every decoder version: an indefinite list is accepted, and a definite list's length is checked after its fields are read, so a list one item short fails on the item that follows it. There is no `RecD` path and no version-12 switch. The oracle table `packages/vibe-cardano/tests/protocol/golden/tpraos_header.oracle.jsonl` (310 rows, versions 2 to 6) records Haskell's verdict for each rule; the first 432 headers of preview (ImmutableDB chunks 00000 and 00001) decode to their secondary-index hashes, and their KES, OCert and both VRF proofs verify. Validating a TPraos header (the nonce and leader checks, the overlay schedule) is module m7.3.18.
+
+::: vibe.cardano.protocol.tpraos.header
     options:
       show_source: false
       members_order: source
