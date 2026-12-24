@@ -327,6 +327,27 @@ in `hardfork.cardano.node` builds the eight-era `HardForkLedgerConfig` as
       show_source: false
       members_order: source
 
+### The Byron block and header (M7.2.13a)
+
+`vibe.cardano.consensus.byron.serialisation` is `Ouroboros.Consensus.Byron.Ledger.Block`
+and the block and header codecs of `Byron.Ledger.Serialisation` and `Byron.Node.Serialisation`:
+`ByronBlock` (the annotated block, its slot and its header hash, `mkByronBlock`),
+`ByronHeader` (`getHeader`: the size hint is the block's length plus 9),
+`decode_byron_block`/`decode_byron_regular_block`/`decode_byron_boundary_block`,
+`byron_binary_block_info` (offset 3, the header annotation's length), the nested-context
+codecs (`decodeDiskDepIx`, `decodeDiskDep`, the `GenDepPair`) and the N2N block and header
+codecs. Every decoder takes a `ByronCodecConfig(epoch_slots)` (`CodecConfig ByronBlock`).
+`register_byron_codecs(cfg)` installs the decoders for disk tags 0 and 1 and the Byron
+header in the HFC's strict codecs (`serialization.cardano_block`); the node does that with
+its Byron genesis's epoch size in part b, so until then the node still refuses Byron blocks.
+The ledger-side decoders are `vibe.cardano.ledger.eras.byron.chain` (`Cardano.Chain.Block`,
+`.Common`, `.Delegation`, `.Slotting`, `.Ssc`, `.Update`, `.UTxO`).
+
+::: vibe.cardano.consensus.byron.serialisation
+    options:
+      show_source: false
+      members_order: source
+
 ### The era translations (M7.3.15)
 
 `vibe.cardano.consensus.hardfork.cardano.can_hard_fork` is
