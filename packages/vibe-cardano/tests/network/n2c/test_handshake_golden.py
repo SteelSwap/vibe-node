@@ -303,14 +303,17 @@ def test_supported_node_to_client_versions():
     import re
 
     haskell = re.findall(r"\((NodeToClientV_\d+), (CardanoNodeToClientVersion\d+)\)", rows)
-    vibe = [(v.name, b.name) for v, b in n2cv.supported_node_to_client_versions().items()]
+    v19 = n2cv.CARDANO_NODE_TO_CLIENT_VERSION_19
+    names = {v19: "CardanoNodeToClientVersion19"}
+    vibe = [(v.name, names[b]) for v, b in n2cv.supported_node_to_client_versions().items()]
     assert vibe == haskell == [("NodeToClientV_23", "CardanoNodeToClientVersion19")]
     latest = re.search(r"latestReleasedNodeVersion _prx = \(Just \w+, Just (\w+)\)", src)
     assert latest.group(1) == n2cv.LATEST_RELEASED_NODE_TO_CLIENT_VERSION.name
     pattern = src.split("pattern CardanoNodeToClientVersion19 =", 1)[1].split("Nil", 1)[0]
     assert "HardForkSpecificNodeToClientVersion3" in pattern
+    assert v19.hfc_version.name == "HardForkSpecificNodeToClientVersion3"
     eras = re.findall(r"EraNodeToClientEnabled (\w+)", pattern)
-    assert eras == [v for _, v in n2cv.CARDANO_NODE_TO_CLIENT_VERSION_19_ERAS]
+    assert eras == [e.version.name for e in v19.era_versions]
 
 
 def test_limit_to_latest_released_version():
@@ -333,7 +336,7 @@ def test_local_responder_versions():
     agreed = n2c.NodeToClientVersionData(MAGIC, True)
     assert version.version_application(agreed) == (
         V23,
-        n2cv.CardanoNodeToClientVersion.CardanoNodeToClientVersion19,
+        n2cv.CARDANO_NODE_TO_CLIENT_VERSION_19,
         agreed,
     )
 

@@ -6,10 +6,13 @@ Haskell builds the local responder's version table in two steps:
    ``BlockNodeToClientVersion`` of the block type. For ``CardanoBlock`` at the
    11.2.4 pins that is one row, ``NodeToClientV_23 ->
    CardanoNodeToClientVersion19``
-   (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:327-349),
-   cut to ``latestReleasedNodeVersion`` unless in-development versions are
-   enabled (``limitToLatestReleasedVersion``,
+   (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:327-349).
+   The table is cut to ``latestReleasedNodeVersion`` unless in-development
+   versions are enabled (``limitToLatestReleasedVersion``,
    vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs:1134-1137,1188-1199).
+   The table and ``CardanoNodeToClientVersion19`` are defined once, typed, in
+   :mod:`vibe.cardano.consensus.hardfork.cardano.node_to_client_versions` (the
+   ``Ouroboros.Consensus.Cardano.Node`` counterpart) and re-exported here.
 2. ``daLocalResponderApplication = combineVersions [simpleSingletonVersions
    version llrnVersionDataNTC app | (version, blockVersion) <- Map.toList
    llrnNodeToClientVersions]`` with ``llrnVersionDataNTC = stdVersionDataNTC
@@ -18,9 +21,15 @@ Haskell builds the local responder's version table in two steps:
 
 from __future__ import annotations
 
-import enum
 from collections.abc import Callable, Mapping
 
+from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
+    CARDANO_NODE_TO_CLIENT_VERSION_19,
+    supported_node_to_client_versions,
+)
+from vibe.cardano.consensus.hardfork.combinator.network_version import (
+    HardForkNodeToClientVersion,
+)
 from vibe.cardano.network.handshake.api import (
     Versions,
     combine_versions,
@@ -32,9 +41,8 @@ from vibe.cardano.network.node_to_client.version import (
 )
 
 __all__ = [
-    "CARDANO_NODE_TO_CLIENT_VERSION_19_ERAS",
+    "CARDANO_NODE_TO_CLIENT_VERSION_19",
     "LATEST_RELEASED_NODE_TO_CLIENT_VERSION",
-    "CardanoNodeToClientVersion",
     "limit_to_latest_released_version",
     "local_responder_versions",
     "std_version_data_ntc",
@@ -42,44 +50,8 @@ __all__ = [
 ]
 
 
-class CardanoNodeToClientVersion(enum.IntEnum):
-    """The ``BlockNodeToClientVersion (CardanoBlock c)`` patterns 11.2.4 still uses.
-
-    Haskell: ``pattern CardanoNodeToClientVersion19``
-    (.../Ouroboros/Consensus/Cardano/Node.hs:303-316), which is
-    ``HardForkNodeToClientEnabled HardForkSpecificNodeToClientVersion3`` with
-    the per-era versions in :data:`CARDANO_NODE_TO_CLIENT_VERSION_19_ERAS`.
-    """
-
-    CardanoNodeToClientVersion19 = 19
-
-
-CARDANO_NODE_TO_CLIENT_VERSION_19_ERAS: tuple[tuple[str, str], ...] = (
-    ("Byron", "ByronNodeToClientVersion1"),
-    ("Shelley", "ShelleyNodeToClientVersion15"),
-    ("Allegra", "ShelleyNodeToClientVersion15"),
-    ("Mary", "ShelleyNodeToClientVersion15"),
-    ("Alonzo", "ShelleyNodeToClientVersion15"),
-    ("Babbage", "ShelleyNodeToClientVersion15"),
-    ("Conway", "ShelleyNodeToClientVersion15"),
-    ("Dijkstra", "ShelleyNodeToClientVersion15"),
-)
-"""``EraNodeToClientEnabled`` per era of ``CardanoNodeToClientVersion19``,
-with ``HardForkSpecificNodeToClientVersion3`` (Node.hs:303-316)."""
-
 LATEST_RELEASED_NODE_TO_CLIENT_VERSION: NodeToClientVersion = NodeToClientVersion.NodeToClientV_23
 """``snd (latestReleasedNodeVersion _prx) = Just NodeToClientV_23`` (Cardano/Node.hs:349)."""
-
-
-def supported_node_to_client_versions() -> Mapping[
-    NodeToClientVersion, CardanoNodeToClientVersion
-]:
-    """Haskell: ``supportedNodeToClientVersions`` for ``CardanoBlock``
-    (.../Ouroboros/Consensus/Cardano/Node.hs:344-347).
-    """
-    return {
-        NodeToClientVersion.NodeToClientV_23: CardanoNodeToClientVersion.CardanoNodeToClientVersion19
-    }
 
 
 def limit_to_latest_released_version[V](
@@ -106,7 +78,7 @@ def std_version_data_ntc(network_magic: int) -> NodeToClientVersionData:
 def local_responder_versions[R](
     network_magic: int,
     application: Callable[
-        [NodeToClientVersion, CardanoNodeToClientVersion, NodeToClientVersionData], R
+        [NodeToClientVersion, HardForkNodeToClientVersion, NodeToClientVersionData], R
     ],
     *,
     enable_in_development_versions: bool = False,

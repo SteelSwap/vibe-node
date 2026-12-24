@@ -1383,7 +1383,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** without the fix, an idle duplex connection lost its keep-alive responder and Haskell then dropped the connection, which breaks the devnet criterion of zero keep-alive timeouts. The remaining difference affects only a peer that sends other responder traffic but no keep-alive ping for 97 s; Haskell's own keep-alive client pings as soon as it starts.
 
-**Status:** repaired in M7.7.5a (VNODE-653), with the residual difference open until the vibe mux has an on-demand start mode (m7.7.2). A responder timeout ends the protocol but not yet the connection (m7.7.4).
+**Status:** repaired in M7.7.5a (VNODE-653), with the residual difference open until the vibe mux has an on-demand start mode (m7.7.2). A responder timeout now fails the whole connection, as any mini-protocol failure does (`run_miniprotocol`, M7.7.3; network-mux `Mux.hs:607-621`).
 
 **Discovered during:** M7.7.5a (VNODE-653) adversarial review.
 

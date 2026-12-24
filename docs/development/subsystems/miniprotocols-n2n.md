@@ -112,7 +112,9 @@ and `MsgReplyTxs` with indefinite length, as Haskell's `encodeTxSubmission2` doe
 (`TxSubmission2/Codec.hs:329-356`). They used to write definite-length lists,
 which Haskell's `decodeListLenIndef` rejects.
 
-Keep-alive and peer-sharing get their tables in m7.7.5. Node-to-client protocols
+Keep-alive and peer sharing have their own tables (m7.7.5a, below) and still
+enforce their time limits in their runners, not through this driver; moving
+them onto it is the rest of m7.7.5. Node-to-client protocols
 run without limits, as Haskell runs them with `runPeer`
 (ouroboros-consensus `Network/NodeToClient.hs:448-487`).
 
@@ -154,9 +156,9 @@ What the build changed:
   `KEEP_ALIVE_BYTE_LIMITS` (65535), `PEER_SHARING_TIME_LIMITS` (StIdle
   forever, StBusy 60 s) and `PEER_SHARING_BYTE_LIMITS` (5752) satisfy the
   `mux.api` `ProtocolTimeLimits`/`ProtocolSizeLimits` protocols. The runners
-  enforce the receive time limit themselves and raise `ExceededTimeLimit`
-  until the shared driver takes limits (m7.7.3). The byte limits wait for that
-  driver. The keep-alive server's first wait in each run has no limit: Haskell
+  enforce the receive time limit themselves and raise `ExceededTimeLimit`;
+  moving them onto the m7.7.3 driver, which also brings the byte limits, is
+  the rest of m7.7.5. The keep-alive server's first wait in each run has no limit: Haskell
   starts the responder `StartOnDemandAny` (cardano-diffusion
   `NodeToNode.hs:318-321`), so its thread and `runPeerWithLimits` timer exist
   only once ingress data arrives (network-mux `Mux.hs:592-605, 750-770`), and
@@ -164,7 +166,8 @@ What the build changed:
   restarted responder therefore never times out. The unlimited first wait stands
   in for the mux's on-demand start (m7.7.2); it waits for keep-alive's own data,
   where Haskell also starts it on data for any other on-demand responder. A
-  timeout ends the protocol but not yet the connection (m7.7.4).
+  timeout fails the whole connection, as any mini-protocol failure does
+  (`run_miniprotocol`, m7.7.3; network-mux `Mux.hs:607-621`).
 - **Client.** The keep-alive interval defaults to Haskell's 10 s and the pong
   wait to 60 s. The first ping goes out even when the stop event is already
   set, as `keepAliveClient` opens with `SendMsgKeepAlive` and reads

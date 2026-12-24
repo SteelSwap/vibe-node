@@ -1303,6 +1303,14 @@ findings = ["KERN-1"]
 labels = []
 
 [[module]]
+id = "m7.8.16b"
+slug = "registry-masked-locks"
+session = "S8b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.8.18"
 slug = "node-kernel-record"
 session = "S8b"

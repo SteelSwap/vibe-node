@@ -1,0 +1,5 @@
+module = "m7.8.16b"
+vnode = "VNODE-641"
+state = "merged"
+closes = []
+summary = "Masked delivery of linked-thread failures. vibe.core.resource_registry keeps a per-thread mask depth that its own throwTo honours, as GHC's mask does: a failure thrown to a masked thread is deferred and raised by that thread at its next unmasked point, instead of landing just after a bare lock acquire and leaving the lock held. New MaskedLock: `with lock:` is withMVar / RAWLock.withWriteAccess (acquire masked and interruptible, body at the caller's masking state, release without a gap), and `with lock.masked():` is withMVarMasked, which the registry's own locks now use. Fault-injection tests: a linked failure while the owner waits for, holds or releases a MaskedLock, on the main thread or a worker, always raises ExceptionInLinkedThread within 2 s and leaves the lock free; the registry-lock stress (150 runs x 3 seeds) that hung on two seeds before now exits 1 every time. Still open on VNODE-641: the ledger store's locks move to MaskedLock and the #208 store-lock case is rerun (Q39), and allocate does not yet run its alloc masked."
