@@ -1124,7 +1124,12 @@ a strict xfail (CPH-1, owner `m7.3.9-praos-header-checks`,
 `tests/conformance/divergences/consensus.toml`). It calls the checks
 directly; nothing here changes what the node accepts. vibe's pool keys
 already match: the VRF key hash vibe derives from every context is the
-`vrfVKeyHash` Haskell printed.
+`vrfVKeyHash` Haskell printed. vibe's header decoder (m7.1.5) already reads
+every header too (`test_vibe_decodes_every_header_like_haskell`): it
+memoizes exactly the frozen bytes, the issuer and VRF keys hash to the
+context's, and the canonical re-encoding of the body (the KES message) is
+the body's own bytes; the strict xfail now stops at `mk_shelley_header`
+(m7.3.8).
 
 ## Python client
 

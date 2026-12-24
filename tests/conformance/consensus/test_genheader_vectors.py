@@ -17,9 +17,10 @@ Haskell's bytes (infra/ledger-oracle/README.md, "Header generator
   every frozen verdict is Haskell's ``Valid`` with ``expectedError``'s
   constructor (``Praos/Header.hs:240-260``);
 * vibe's side: the pool keys vibe derives from each context equal what
-  Haskell printed, and vibe's Praos header checks must give every sample the
-  verdict Haskell gave it. The checks are stubs today, so that test is a
-  strict xfail registered in ``tests/conformance/divergences/consensus.toml``
+  Haskell printed, vibe's header decoder (m7.1.5) reads every header Haskell
+  read, and vibe's Praos header checks must give every sample the verdict
+  Haskell gave it. The header envelope, view and checks are stubs today, so
+  that last test is a strict xfail registered in ``tests/conformance/divergences/consensus.toml``
   (CPH-1, owner ``m7.3.9-praos-header-checks``). It calls the checks
   directly; nothing here touches the live path.
 
@@ -54,7 +55,11 @@ from vibe.cardano.ledger.core.base_types import (
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.keys import KeyHash, VKey, VRFVerKeyHash, hash_key
 from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake
-from vibe.cardano.protocol.praos.header import decode_header
+from vibe.cardano.protocol.praos.header import (
+    decode_header,
+    header_size,
+    signable_representation,
+)
 from vibe.tools.oracle import ledger
 from vibe.tools.oracle.genheader import (
     CONSENSUS_COMMIT,
@@ -94,6 +99,16 @@ M7010C_PIN = ledger.ImagePin(
     config_digest="sha256:e5118f0f8faa6f4a578aad0fd3071d90696e30e324c7b43a7f23dda516b3a47c",
 )
 
+#: SHA-256 of each file's content as the m7.0.10c build froze it (re-collected
+#: byte for byte from a third build with the same ID). The metas carry the same
+#: digests; pinning them here as well means data and meta cannot be rewritten
+#: together without this test changing too.
+FROZEN_SHA256 = {
+    "contexts": "d32120dfe9d07d1cb9f8eb97512fe90ea9c1544c70087a3989febf8c97139c76",
+    "samples": "f52c0a9d3f8d69518ddfcab81d9a1bbbe38be022019044736440da650906165f",
+    "invalid": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+}
+
 CONTENT, ON_DISK = read_files(OUT_DIR)
 METAS: dict[str, dict[str, Any]] = {
     n: json.loads((OUT_DIR / f"{n}.meta.json").read_text()) for n in FILES
@@ -115,6 +130,7 @@ def _sha(data: bytes) -> str:
 def test_file_matches_its_meta(name: str) -> None:
     meta = METAS[name]
     assert meta["file"] == FILENAMES[name]
+    assert _sha(CONTENT[name]) == FROZEN_SHA256[name]
     assert meta["sha256"] == _sha(CONTENT[name])
     assert meta["bytes"] == len(CONTENT[name])
     assert meta["fields"] == FIELDS[name]
@@ -260,6 +276,34 @@ def test_vibe_derives_the_pool_keys_like_haskell() -> None:
         # genContext keys the counter map by the pool's cold key hash (Header.hs:417-418);
         # the counter mutations only change its value (Header.hs:202-214).
         assert [k for k, _ in ctx.ocert_counters] == [_cold_key_hash(ctx)]
+
+
+def test_vibe_decodes_every_header_like_haskell() -> None:
+    """The m7.1.5 Praos header decoder reads all 7,000 headers Haskell's ``validate`` read.
+
+    Haskell decodes each with ``decodeFullAnnotator testVersion "Header" decCBOR``
+    (Header.hs:303-307) before it judges it, and judged every one, so each must
+    decode in vibe too, memoizing exactly the bytes it was read from
+    (``Mem`` ``DecCBOR (Annotator (Header c))``, BlockHeader.hs:253-258). No
+    mutation changes ``hbVk`` or ``hbVrfVk`` (Header.hs:163-214), so the issuer
+    key hashes to the context's pool id and the VRF key to its ``vrfVKeyHash``.
+    The KES message is the canonical re-encoding of the body
+    (``getSignableRepresentation``, BlockHeader.hs:118-122); Haskell's
+    ``serialize'`` wrote the body canonically, so it is the body's own bytes.
+    """
+    wrong = []
+    for row, s in zip(ROWS, SAMPLES, strict=True):
+        h = decode_full_decoder(MAX_VERSION, "Header", decode_header, s.header)
+        ok = (
+            h.memo.original_bytes == s.header
+            and header_size(h) == len(s.header)
+            and hash_key(h.body.issuer_vk) == _cold_key_hash(s.context)
+            and hash_vrf_vkey(h.body.vrf_vk) == s.context.vrf_vkey_hash
+            and s.header.startswith(b"\x82" + signable_representation(h.body))
+        )
+        if not ok:
+            wrong.append((row["i"], s.mutation))
+    assert not wrong, f"{len(wrong)} of {len(ROWS)} headers, first: {wrong[:5]}"
 
 
 def test_vibe_validates_the_headers_like_haskell() -> None:
