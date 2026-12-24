@@ -78,6 +78,30 @@ ALLOWED_DEFINITIONS: dict[tuple[str, str], str] = {
         "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/mempool.py",
         "Tx",
     ): "the tx type variable of ouroboros-network's TxSubmissionMempoolReader txid tx idx m",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/codec.py",
+        "TxId",
+    ): "the txid type variable of codecLocalTxMonitor (LocalTxMonitor txid tx slot)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/codec.py",
+        "Tx",
+    ): "the tx type variable of codecLocalTxMonitor (LocalTxMonitor txid tx slot)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/type.py",
+        "TxId",
+    ): "the txid type variable of LocalTxMonitor txid tx slot",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/type.py",
+        "Tx",
+    ): "the tx type variable of LocalTxMonitor txid tx slot",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_submission/codec.py",
+        "Tx",
+    ): "the tx type variable of codecLocalTxSubmission (LocalTxSubmission tx reject)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_submission/type.py",
+        "Tx",
+    ): "the tx type variable of LocalTxSubmission tx reject",
 }
 
 # --- the pycardano legacy allowlist (the one place to edit) ---------------------------
