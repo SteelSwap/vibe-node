@@ -38,6 +38,7 @@ functions give that order for keys that have no Python ordering.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from typing import Any, TypeVar
 
@@ -112,11 +113,16 @@ def _pre_encoded(parts: Sequence[bytes]) -> Callable[[Encoder], None]:
     return contents
 
 
+# The constructor heads take only the constant arguments written at their call
+# sites, so each is encoded once (a fresh ``Encoder`` per head made these codecs
+# several times slower than the byte helpers they replace).
+@functools.cache
 def _list_len(n: int) -> bytes:
     """``encodeListLen n``."""
     return _encode(lambda e: e.encode_list_len(n))
 
 
+@functools.cache
 def _sum_head(n: int, tag: int) -> bytes:
     """``encodeListLen n <> encodeWord tag``: the header of a ``Sum`` constructor (Coders.hs)."""
 
