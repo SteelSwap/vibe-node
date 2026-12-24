@@ -48,3 +48,21 @@ The same properties, plus the m7.0.6 `host-run.sh` that older branches ship,
 the `--exclusive` ordering and the preflight hook, are covered without Docker
 by `tests/conformance/devnet_lock/`. `--exclusive` and `VIBE_DEVNET_PREFLIGHT`
 were not run live in this check.
+
+## Re-check after the adversarial review
+
+The review (commit `a0537dd0c367`) changed the short-slot docker wrapper, the
+queue wait, which descriptors a command inherits and the preflight's output.
+One more short-slot run checked the wrapper against the real compose file and
+`smoke.sh` on the devnet host, on 2026-12-24 (UTC), with both locks free at
+the start (`run-review-recheck.log`; image creation times are left out of
+the excerpt):
+
+| Time (UTC) | Run | Slot | Result |
+|---|---|---|---|
+| 04:42:55 to 04:44:17 | a command that checks it holds no lock descriptor, starts a detached `docker run -d` container without a name, tries `docker compose -p vibe-devnet-recheck`, then runs `smoke.sh` with `TIMEOUT=420` | short | no lock descriptor in the command; the container was named `<project>-run-...`; the other project was refused; smoke ok, all five checks; exit 0 |
+
+**Leftovers.** At 04:44:39 the host had no container, volume or network
+named `vibe-devnet-*` or `vibe-devshort-*` (the detached container was
+removed by the teardown's sweep), both `HOLDER` and `QUEUE` files were empty
+and both run directories were empty.
