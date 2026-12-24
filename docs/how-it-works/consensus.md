@@ -76,6 +76,23 @@ The node also keeps a short **history** of header states, one per header back to
 
 This is a port of the Haskell node's `Ouroboros.Consensus.HeaderValidation` and `HeaderStateHistory`, together with the hard fork combinator's versions for blocks of any era (module 3.8a). The header states it writes are byte-identical to the ones in the Haskell node's golden files and in a ledger snapshot a Haskell node wrote. It also accepts all 460 headers of three chunks of preview chain that a Haskell node stored. The era-specific checks (module 3.8b) and the Byron "epoch boundary block" rules are still to come, and nothing in the running node calls this code yet.
 
+## How Far Ahead a Node Can Check
+
+The protocol checks need a few facts from the ledger: which pools have stake and how much (the **pool distribution**), the largest header and body allowed, and the protocol version. Together they are the **ledger view**. A peer's headers usually run ahead of the node's own ledger, because the bodies arrive later. So the node asks the ledger for a **forecast**: the ledger view at a slot after its tip.
+
+A forecast is safe only as far as no block the node has not seen yet can change the answer. Changes on Cardano take effect late on purpose: the stake a pool leads with is the stake of two epochs ago, and parameter changes start at an epoch boundary. A block in a slot after the tip can change the ledger view only from **3k/f slots** later on (the **stability window**: 300 slots on the devnet, 129,600 slots, 36 hours, on mainnet). So the forecast covers the tip and every slot before *tip + 1 + 3k/f*, and that bound is exclusive. A header in a slot past it gets "outside the forecast range" back, and the chain-sync client waits for the ledger to catch up instead of guessing.
+
+```mermaid
+flowchart LR
+  T["ledger tip<br/>(slot t)"] --> C["slot t: the current view<br/>(pool distribution, sizes, version)"]
+  T --> F["slots t+1 … t+3k/f: the view<br/>after ticking to that slot"]
+  T --> O["slot t+1+3k/f and later:<br/>OutsideForecastRange"]
+```
+
+Sigma, a pool's share of the stake, stays an exact fraction from the ledger's pool distribution all the way into the leader check; it is never a floating-point number.
+
+This is the Praos instance of the Haskell node's `LedgerSupportsProtocol` (`Ouroboros.Consensus.Shelley.Ledger.SupportsProtocol`) and `Ouroboros.Consensus.Forecast` (module 3.11a). The ledger view it reads from a ledger snapshot a Haskell node wrote is the same as the pool distribution and parameters the Haskell node reports for that snapshot, and its stability window is the one in the Haskell node's era history. The view at a later slot needs the ledger's own tick across epoch boundaries and the pool-distribution calculation, which come with module 3.11b. Haskell's own answers at the edge of the range are waiting for a new oracle build. Nothing in the running node calls this code yet.
+
 ## Forks and Chain Selection
 
 Sometimes two pools win the same slot and produce competing blocks. This creates a temporary **fork** — two versions of the chain that diverge at one point. The network resolves forks with a simple rule: **the longest chain wins**. Since each pool builds on the chain it knows about, the fork typically resolves within a few slots as one branch naturally gets more blocks added to it.

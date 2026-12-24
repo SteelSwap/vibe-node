@@ -196,6 +196,8 @@ closed rather than counting it as a rejection.
 | `apply_tx` | the mempool's verdict on a transaction; when accepted, a new state id |
 | `digests` | hashes and encodings of a state's ledger |
 | `summary` | `hardForkSummary` of a loaded state, as `GetInterpreter` encodes it (below) |
+| `ledger_view_forecast` | `ledgerViewForecastAt` of a loaded state at given slots: the ledger view or `OutsideForecastRange` (below; not in a pinned image yet) |
+| `protocol_ledger_view` | `protocolLedgerView` of a ticked state (below; not in a pinned image yet) |
 | `drop_state` | free a state |
 | `encode` | Haskell's `serialize' version` of a value given as JSON or CBOR (below) |
 | `encode_primitive` | `serialize' version` of one cardano-ledger-binary encoder or Coders encoder applied to a JSON value (below) |
@@ -378,6 +380,8 @@ returns a new id and leaves the old one valid.
 | `{"op": "apply_tx", "state": id, "cbor": hex, "intervene": true?}` | decode as the node does (`decodeFullAnnotator` at the era's `eraProtVerLow`, `mkShelleyTx`), then `pureTryAddTx`'s steps: `txMeasure` phase 1 on the ticked state, `applyMempoolDiffs` of the tx's keys, phase 2, `applyTx` (`Mempool/Update.hs:209-347`, `Mempool/Impl/Common.hs:383-405`). `intervene` is `Intervene` (a local client) or `DoNotIntervene` (a peer) | accepted: `{accepted: true, txid, state}`; rejected: `{accepted: false, stage, err_text, era_err_text, err_cbor, n2c_version}` |
 | `{"op": "digests", "state": id, "nes": false?}` | see below | the digests |
 | `{"op": "summary", "state": id}` | `hardForkSummary (configLedger cfg)` of the unticked state: the HFC instance's `reconstructSummaryLedger` of the config and the telescope (`HardFork/Combinator/Ledger.hs:326-331`), wrapped by `mkInterpreter` and written with `Serialise (Interpreter xs)` (`HardFork/History/Qry.hs:558-564`, `History/Summary.hs:573-632`), the bytes of a LocalStateQuery `GetInterpreter` answer (`HardFork/Combinator/Ledger/Query.hs:579-581`). A ticked state is an error object | `{interpreter_cbor, era, tip_slot, tip_hash}` |
+| `{"op": "ledger_view_forecast", "state": id, "slots": [s, ...]}` | `ledgerViewForecastAt (configLedger cfg)` of the unticked state (the HFC instance, `HardFork/Combinator/Ledger.hs:475-520`: per era `ledgerViewForecastAt`, `ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/SupportsProtocol.hs:51-77,100-127`, through `mkHardForkForecast`), then `forecastFor` at each slot (what ChainSync runs on a candidate header). A ticked state is an error object. Added for plan module 3.11a; **not in a pinned image yet** (image queue: 5.7, 3.8a, then 3.11) | `{forecast_at, views}`; each view `{slot, ok: true, era, protocol, pool_distr_cbor, max_header_size, max_body_size, protocol_version}` (TPraos eras add `d`, `extra_entropy_cbor`, `gen_delegs_cbor`) or `{slot, ok: false, outside: {at, max_for, for}}`, the fields of `OutsideForecastRange` (`Forecast.hs:78-89`; `at` null for Origin) |
+| `{"op": "protocol_ledger_view", "state": id}` | `protocolLedgerView (configLedger cfg)` of a ticked state (`tick`'s): `HardFork/Combinator/Ledger.hs:450-473`, per era `SupportsProtocol.hs:46-47,86-98`. An unticked state is an error object. Plan module 3.11a; **not in a pinned image yet** | `{slot, era, protocol, pool_distr_cbor, max_header_size, max_body_size, protocol_version}` as in `ledger_view_forecast` |
 
 `stage` says where a rejection came from: `decode` (the bytes are not a
 transaction of the era; `err_text` is the `DecoderError`), `txMeasurePhase1`
@@ -409,6 +413,12 @@ each encoded with the ledger's `EncCBOR` at the era's `eraProtVerLow`:
 | `praos_state_cbor` | the chain-dependent protocol state (`PraosState`/`TPraosState`), its `Serialise` encoding; null for a ticked state |
 | `gov_state_sha256` | SHA-256 of the era's `GovState` |
 | `nes_cbor` | only with `"nes": true`: the whole `NewEpochState` |
+
+`pool_distr_cbor` in the two ledger-view answers is the view's `PoolDistr`
+encoded as `digests` encodes `nesPd` (`EncCBOR` at the era's `eraProtVerLow`).
+Their vectors are frozen by `python -m vibe.tools.oracle.ledger_view_forecast_vectors`
+into `tests/conformance/vectors/consensus/ledger-view-forecast/`; until the image
+exists `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` skips.
 
 The Python client (`load_snapshot`, `tick`, `apply_tx_detailed`, `apply_tx`,
 `digests_detailed`, `digests`, `drop_state`) bind-mounts the snapshot and

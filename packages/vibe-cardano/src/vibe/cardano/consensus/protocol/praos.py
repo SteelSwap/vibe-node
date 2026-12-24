@@ -36,15 +36,17 @@ annotations only): ``ProtVer`` (m7.4.0a ``ledger.core.base_types``);
 ``ledger.eras.shelley.api.forecast``); ``PoolDistr``, ``IndividualPoolStake``
 (m7.4.0b ``ledger.core.state.pool_distr``); ``OCert``, ``HeaderBody`` (m7.1.0
 ``protocol.praos.header``); ``EpochInfo`` (m7.3.0b
-``consensus.hardfork.history``); ``TPraosState``, ``TPraosLedgerView``
-(plan module 3.15, ``consensus/protocol/tpraos_state.py``). ``PrevHash`` is a
+``consensus.hardfork.history``); ``TPraosState`` (plan module 3.15,
+``consensus/protocol/tpraos_state.py``); ``TPraosLedgerView`` (plan module
+3.11a, ``protocol.tpraos.api``, not a contract). ``PrevHash`` is a
 32-byte hash or ``None`` for ``GenesisHash``.
 
 Filled in by plan modules 3.3 (``m7.3.3-praos-state``: state, CBOR, tick,
 reupdate), 3.9 (``m7.3.9-praos-header-checks``: update and the KES/VRF checks),
-3.10 (``m7.3.10-hotkey``: forging fields, ``praosCheckCanForge``: done), 3.11
-(``m7.3.11-ledger-view-forecast``: ``forecastToPraosLedgerView``) and 3.15
-(``m7.3.15-hfc-era-translations``: TPraos → Praos).
+3.10 (``m7.3.10-hotkey``: forging fields, ``praosCheckCanForge``: done), 3.11a
+(``forecastToPraosLedgerView`` and the TPraos → Praos ``translateLedgerView``:
+done) and 3.15 (``m7.3.15-hfc-era-translations``: the TPraos → Praos
+``translateChainDepState``).
 """
 
 # ruff: noqa: F821
@@ -94,7 +96,6 @@ _SHELLEY_VERSION = Version(2)  # eraProtVerLow @ShelleyEra: fromEraCBOR @Shelley
 _WORD64_MAX = 2**64 - 1
 _KEY_HASH_SIZE = 28  # Blake2b_224
 _CHECKS = "m7.3.9-praos-header-checks"
-_FORECAST = "m7.3.11-ledger-view-forecast"
 _TRANSLATE = "m7.3.15-hfc-era-translations"
 
 __all__ = [
@@ -201,9 +202,21 @@ class PraosLedgerView:
 def forecast_to_praos_ledger_view(forecast: BabbageForecast) -> PraosLedgerView:
     """Build a ``PraosLedgerView`` from a ledger forecast.
 
+    The pool distribution as it is (sigma stays an exact ``Fraction``), and the
+    forecast's ``ChainChecksPParams``: ``ccMaxBHSize``, ``ccMaxBBSize``,
+    ``ccProtocolVersion``.
+
     Haskell: ``forecastToPraosLedgerView`` (V:59-72).
     """
-    raise NotImplementedError(_FORECAST)
+    from vibe.cardano.ledger.eras.shelley.api.forecast import forecast_chain_checks
+
+    cc = forecast_chain_checks(forecast)
+    return PraosLedgerView(
+        plv_pool_distr=forecast.bf_pool_distr,
+        plv_max_header_size=cc.cc_max_b_h_size,
+        plv_max_body_size=cc.cc_max_b_b_size,
+        plv_protocol_version=cc.cc_protocol_version,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -987,8 +1000,20 @@ def get_op_cert_counters(state: PraosState) -> Mapping[KeyHash, int]:
 
 
 def translate_ledger_view_from_tpraos(view: TPraosLedgerView) -> PraosLedgerView:
-    """Haskell: ``translateLedgerView`` of ``instance TranslateProto (TPraos c) (Praos c)`` (P:761-767)."""
-    raise NotImplementedError(_TRANSLATE)
+    """The Praos ledger view of a TPraos one: the pool distribution and the chain checks.
+
+    ``tplvD``, ``tplvExtraEntropy`` and ``tplvGenDelegs`` are dropped (Praos
+    has no overlay schedule and no extra entropy).
+
+    Haskell: ``translateLedgerView`` of ``instance TranslateProto (TPraos c) (Praos c)`` (P:761-767).
+    """
+    cc = view.tplv_chain_checks
+    return PraosLedgerView(
+        plv_pool_distr=view.tplv_pool_distr,
+        plv_max_header_size=cc.cc_max_b_h_size,
+        plv_max_body_size=cc.cc_max_b_b_size,
+        plv_protocol_version=cc.cc_protocol_version,
+    )
 
 
 def translate_chain_dep_state_from_tpraos(state: TPraosState) -> PraosState:
