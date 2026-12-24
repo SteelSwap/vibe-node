@@ -20,11 +20,8 @@ Haskell's bytes (infra/ledger-oracle/README.md, "Header generator
   Haskell printed, vibe's header decoder (m7.1.5) reads every header Haskell
   read, and vibe's Praos header checks (m7.3.9a: ``doValidateKESSignature``,
   ``doValidateVRFSignature``, ``updateChainDepState``) give every sample the
-  verdict Haskell gave it. Through the product ``validate_view`` (a stub until
-  m7.3.5) that comparison is a strict xfail registered in
-  ``tests/conformance/divergences/consensus.toml`` (CPH-1, owner
-  ``m7.3.9-praos-header-checks``); through :func:`protocol_header_view`, the
-  same eight field reads done here, it passes.
+  verdict Haskell gave it, read through the product ``validate_view``
+  (m7.3.5: ``validateView`` / ``protocolHeaderView``, Praos.hs:123-133).
 * Haskell's errors with their fields (``gen-header-crafted/``,
   :mod:`vibe.tools.oracle.genheader_crafted`): 23,000 edits of the frozen
   samples, every one labelled ``NoMutation``, so Haskell's ``validate``
@@ -270,29 +267,6 @@ def _validate_view(header: Header) -> HeaderView:
     return validate_view(mk_shelley_header(header))
 
 
-def protocol_header_view(header: Header) -> HeaderView:
-    """``protocolHeaderView`` of a decoded Praos header, field for field (test-side).
-
-    Haskell: ``instance ProtocolHeaderSupportsProtocol (Praos c)``
-    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/Praos.hs:123-133).
-    The product version, ``validate_view``, is plan module 3.5's
-    (``m7.3.5-praos-chain-order``); until it lands the Praos checks are
-    compared through this copy of the eight field reads, and
-    :func:`test_vibe_validates_the_headers_like_haskell` stays a strict xfail.
-    """
-    body = header.body
-    return HeaderView(
-        hv_prev_hash=body.prev_hash,
-        hv_vk=body.issuer_vk,
-        hv_vrf_vk=body.vrf_vk,
-        hv_vrf_res=body.vrf_res,
-        hv_ocert=body.ocert,
-        hv_slot_no=body.slot_no,
-        hv_signed=body,
-        hv_signature=header.sig,
-    )
-
-
 def vibe_check(
     sample: Sample, view_of: Callable[[Header], HeaderView] = _validate_view
 ) -> PraosValidationErr | None:
@@ -393,8 +367,7 @@ def test_praos_checks_give_haskells_verdicts(mutation: str) -> None:
     """The Praos KES and VRF checks (m7.3.9a) give the 1,000 headers of each mutation Haskell's verdict.
 
     The same comparison as :func:`test_vibe_validates_the_headers_like_haskell`,
-    with the header view read by :func:`protocol_header_view` instead of the
-    stubbed ``validate_view``: every ``NoMutation`` header passes both checks
+    split by mutation: every ``NoMutation`` header passes both checks
     (the VRF proof, the registered VRF key and the leader value included), and
     each mutation is rejected with ``expectedError``'s constructor.
     """
@@ -404,7 +377,7 @@ def test_praos_checks_give_haskells_verdicts(mutation: str) -> None:
         if sample.mutation != mutation:
             continue
         n += 1
-        ours = _vibe_verdict(sample, protocol_header_view)
+        ours = _vibe_verdict(sample, _validate_view)
         if ours != EXPECTED_ERROR[sample.mutation]:
             wrong.append((row["i"], sample.mutation, EXPECTED_ERROR[sample.mutation], ours))
     assert n == PER_MUTATION
@@ -599,7 +572,7 @@ def test_praos_checks_give_haskells_errors_field_for_field(edit: str, source: st
     for c, row in zip(_crafted(), CRAFTED_ROWS, strict=True):
         if c.edit != edit or by_i[c.i].mutation != source:
             continue
-        err = vibe_check(c.sample, protocol_header_view)
+        err = vibe_check(c.sample, _validate_view)
         ours = None if err is None else show_praos_validation_err(err)
         by["Valid" if err is None else type(err).__name__] += 1
         if ours != row["message"]:
@@ -677,7 +650,7 @@ def test_update_chain_dep_state_gives_haskells_verdicts() -> None:
     for row, sample in zip(ROWS, SAMPLES, strict=True):
         cfg, ticked = _praos_setup(sample.context)
         header = decode_full_decoder(MAX_VERSION, "Header", decode_header, sample.header)
-        view = protocol_header_view(header)
+        view = _validate_view(header)
         slot = view.hv_slot_no
         try:
             got = P.update_chain_dep_state(cfg, view, slot, ticked)
