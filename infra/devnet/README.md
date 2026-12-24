@@ -236,14 +236,16 @@ check their services' images (dependencies included) and run with
 `commit` (and their `image`/`container` forms) are refused too: they make or
 rename an image, such as a per-commit tag or `:local` that another run then
 trusts. Removals, prunes and scaling are refused as well: `docker rmi`,
-`image rm`/`image remove`, every prune (`image`, `system`, `container`,
+`image rm`/`image remove`/`image rmi` (docker's aliases of one command),
+every prune (`image`, `system`, `container`,
 `volume`, `network`, `builder` and `buildx prune`), `compose scale`,
 `--scale` on `compose up`/`create`, and `compose down --rmi`. The message
 names the subcommand and says the short slot cannot remove, prune or scale:
 images and the build cache are shared by every run, and each service runs
 once. The wrapper finds the subcommand past docker's and compose's own
 options (`docker --context x rmi ...`, `docker compose -f F -p P up --scale
-x=2`). `compose down` (`-v`, `--remove-orphans`) and `docker rm`/`container
+x=2`, compose's hidden, deprecated `--workdir DIR` included, which also
+counts for the build and project checks). `compose down` (`-v`, `--remove-orphans`) and `docker rm`/`container
 rm` of the run's own containers still work, as do image reads. docker's
 global options (`--context`, `-H`, ...) are refused. Compose runs only as the run's own
 project: a `-p` or `COMPOSE_PROJECT_NAME` naming another is refused, so a

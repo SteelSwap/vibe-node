@@ -915,6 +915,11 @@ def project_shim(host: Host, *args: str, **env: str) -> subprocess.CompletedProc
         (["compose", "-p", "vibe-devnet-other", "up", "-d", "haskell-node-1"], {}),
         (["compose", "--project-name=other", "up", "-d", "haskell-node-1"], {}),
         (["compose", "up", "-d", "haskell-node-1"], {"COMPOSE_PROJECT_NAME": "other"}),
+        # compose's hidden --workdir takes a value: past it, the subcommand
+        # and the project are still found.
+        (["compose", "--workdir", ".", "up", "--build", "-d"], {}),
+        (["compose", "--workdir", ".", "-p", "other", "up", "-d", "haskell-node-1"], {}),
+        (["compose", "--workdir", ".", "watch"], {}),
         # A container outside the project outlives the limit and the teardown.
         (["run", "-d", "--name", "free", "vibe-devnet-init:11.2.4", "sleep", "1d"], {}),
         (["run", "-d", "--name=vibe-devnet-x", "vibe-devnet-init:11.2.4", "true"], {}),
@@ -2096,6 +2101,9 @@ P = ["-p", "vibe-devshort-x"]
         (["rmi", "-f", "vibe-devnet-tests:local"], "rmi"),
         (["image", "rm", "vibe-devnet-tests:local"], "image rm"),
         (["image", "remove", "vibe-devnet-tests:local"], "image remove"),
+        # docker image rm's third alias (docker image rmi), as docker's own
+        # help lists it: "docker image rm, docker image remove, docker rmi".
+        (["image", "rmi", "vibe-devnet-tests:local"], "image rmi"),
         (["image", "prune", "-af"], "image prune"),
         (["system", "prune", "-f"], "system prune"),
         (["container", "prune", "-f"], "container prune"),
@@ -2121,6 +2129,11 @@ P = ["-p", "vibe-devshort-x"]
         (["compose", *P, "down", "--rmi", "all"], "compose down --rmi"),
         (["compose", "down", "-v", "--rmi=local"], "compose down --rmi"),
         (["--context", "x", "compose", *P, "up", "--scale", "x=2"], "compose up --scale"),
+        # compose's hidden, deprecated --workdir (an alias of
+        # --project-directory) takes a value too.
+        (["compose", "--workdir", ".", "up", "--scale", "x=2"], "compose up --scale"),
+        (["compose", "--workdir", ".", *P, "scale", "x=2"], "compose scale"),
+        (["compose", "--workdir", ".", "down", "--rmi", "all"], "compose down --rmi"),
     ],
 )
 def test_short_slot_docker_refuses_removals_prunes_and_scaling(
@@ -2144,6 +2157,7 @@ def test_short_slot_docker_still_tears_down_and_reads(host: Host):
         ["compose", *P, "exec", "-T", "haskell-node-1", "true"],
         ["compose", *P, "rm", "-f"],
         ["compose", *P, "down", "-v", "--remove-orphans"],
+        ["compose", "--workdir", ".", *P, "down", "-v"],
         ["rm", "-f", "vibe-devshort-x-a"],
         ["container", "rm", "vibe-devshort-x-a"],
         ["image", "inspect", "vibe-devnet-init:11.2.4"],
