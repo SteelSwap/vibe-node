@@ -1,0 +1,13 @@
+module = "m7.0.7b"
+vnode = "VNODE-643"
+state = "merged"
+closes = []
+summary = "The tip monitor follows every node's chain over node-to-node chain-sync as a Haskell client does (handshake V14/V15 initiator-only, MsgFindIntersect with its points as the Haskell client's encodeList writes them, MsgRequestNext with RollForward/RollBackward/AwaitReply, keep-alive), keeps each followed chain as hashed headers bounded to 2160 slots, and judges criterion 7 by exact ancestry: the same block or an ancestor within 2160 slots agrees, a fork is diverged while it lasts with its proof recorded (same_slot, fork or unknown), a burst never is, every fork the monitor received is listed even if no round saw it, and a vibe head must reach a Haskell node's followed chain within 10 s. MsgAwaitReply counts as at the tip only when the announced tip is on the followed chain, and a header's era never goes back along the chain. It keeps fail-closed, the #246 verdict and the watchdog; summary format 2 adds rule and head_moves, and format-1 samples still replay with the sampled rule. All CBOR is one strict standard-library module (tipmon_cbor, Elder's option (a)). Recorded cardano-node 11.2.4 transcripts replay byte for byte, and the followed head hash equals cardano-cli query tip's. The live acceptance phases (2 h control, partition, stop-vibe, freeze) are prepared in tipmon-check.sh and run after a fresh smoke with a vibe built from main."
+
+[[evidence]]
+label = "257 Docker-free tip-monitor tests, including the recorded 11.2.4 chain-sync transcripts replayed byte for byte and the CBOR module checked against cbor2 (tests/conformance/tipmon/)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/tipmon"
+
+[[evidence]]
+label = "Devnet capture through devnet-run: both Haskell nodes followed for 74 blocks with no failures, including a rollback after a two-block slot; it found that Haskell serves its tentative chain with its selected tip (handled in the follower)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/tipmon/recorded"

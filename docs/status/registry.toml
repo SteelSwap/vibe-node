@@ -159,6 +159,14 @@ findings = ["EVID-8"]
 labels = []
 
 [[module]]
+id = "m7.0.7b"
+slug = "tip-monitor-chain-sync-follower"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.12"
 slug = "devnet-scenarios"
 session = "S0b"
