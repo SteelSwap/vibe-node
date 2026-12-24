@@ -50,6 +50,24 @@ owner_branch = "m7.1.4-ledger-core-types"
 raises = ["NotImplementedError"]
 note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1.4); ConwayPParams decodes since #189"
 
+# m7.4.19: the typed GovState of a real 11.2.4 snapshot needs the same stub leaves
+# (credentials m7.1.4, DRepState m7.1.0b, proposal procedures m7.1.9). The same
+# snapshots pass today with those leaves by stand-ins (test_typed_gov_state_round_trips).
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_typed_gov_state_without_stand_ins[devnet-1349]"
+finding = "EPOCH-10"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "The DRep pulser's DRep-state map is keyed by credentials (decode_credential stub, m7.1.4), its values are DRepState (m7.1.0b); proposals would need m7.1.9"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_typed_gov_state_without_stand_ins[devnet-1358]"
+finding = "EPOCH-10"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "The DRep pulser's DRep-state map is keyed by credentials (decode_credential stub, m7.1.4), its values are DRepState (m7.1.0b); proposals would need m7.1.9"
+
 # --- m7.0.4 golden corpus (VNODE-447): pre-Conway PParams JSON (m7.4.18), LeiosCert and Dijkstra PParams (upgrade track).
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the

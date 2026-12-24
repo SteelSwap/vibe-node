@@ -732,13 +732,33 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** 11.2.4 reads and writes snapshot encoding v1. 11.3 writes v2.
 
-**Delta:** the snapshot reader (module 6.4) reads v1 only and fails loudly on v2.
+**Delta:** the snapshot reader (module 6.4) reads v1 only and fails loudly on v2. The `state` codec it calls (m7.4.19, `vibe.cardano.consensus.shelley.snapshot_codec`) checks the envelope first, as 11.2.4's `decodeLBackwardsCompatible` does (`Snapshots.hs:461-512`), and raises `UnknownSnapshotEncodingVersion` with Haskell's `UnknownVersion <n>` text for any version but 1, before reading anything else.
 
 **Implications:** a Mithril snapshot taken by an 11.3 or later node cannot be restored; vibe-node would have to replay. The upgrade track must add v2 before the claim if the claim targets 11.3 or later.
 
-**Status:** kept by decision until the upgrade track.
+**Status:** kept by decision until the upgrade track. The typed refusal is tested (`packages/vibe-cardano/tests/ledger/test_mithril_nes.py`).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Storage — a ledger snapshot written before ledger-core 1.23 cannot be read by 11.2.4
+
+**Spec reference:** none (the ledger specs define the ledger state abstractly, with no on-disk form). Haskell: cardano-ledger-core `CHANGELOG.md:89-94` at 8af7a3a9 (`SnapShots` now holds `MarkSnapShot`, `SetSnapShot` with the Leios committee, and `GoSnapShot`: "The on-disk ledger state format changes and requires replay"); ouroboros-consensus 88ae3dbc `Storage/LedgerDB/Snapshots.hs:461-512` (encoding v1 has no version for the ledger layout inside it).
+
+**Era:** all (the layout of the current era's `NewEpochState`)
+
+**Spec says:** nothing.
+
+**Haskell does:** 11.2.4 reads a snapshot `state` file whose `NewEpochState` has the ledger-core 1.23 layout. A file written by an older node has the same envelope (`[1, ExtLedgerState]`) and fails inside the ledger state with a `DeserialiseFailure` (`InitFailureRead (ReadSnapshotFailed …)`), so the LedgerDB does not restore from it. Its `meta` can also lack `tablesCodecVersion`, which 11.2.4 requires.
+
+**Delta:** none in behaviour: vibe-node's codec (m7.4.19) reads the same layout and fails on the same byte. The local preview snapshot, written before cardano-node 10.7, is rejected by 11.2.4 and by vibe at byte 1026645 (`Number of bytes mismatch. Expected 32 number of bytes, but got 28`; m7.3.12's check, infra/ledger-oracle/README.md).
+
+**Implications:** the Mithril boot and the 4.19 acceptance on preview need a snapshot written by an 11.2.4 node; a snapshot from an older node cannot seed vibe-node, exactly as it cannot seed 11.2.4. Nothing in the envelope says which layout the ledger state has, so this is detected only by the decode failing.
+
+**Status:** matches Haskell.
+
+**Discovered during:** M7.4.19 (VNODE-568)
 
 ---
 

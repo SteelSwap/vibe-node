@@ -233,6 +233,74 @@ unpacks and re-packs to the same bytes and is rebuilt byte for byte by `mk_tx_ou
 One vector per shape is frozen in `packages/vibe-cardano/tests/ledger/golden/tx_out_mempack_preview.json`.
 `test_instant_stake.py` transcribes Haskell's `InstantStakeIncludesRewards` property.
 
+### Ledger state encoding: the snapshot `state` and `tables` files (m7.4.19)
+
+A cardano-node 11.2.4 LedgerDB snapshot, the one a Mithril snapshot ships, holds two
+CBOR files. `vibe.cardano.consensus.shelley.snapshot_codec` decodes both into our types
+and writes the same bytes back. It is the codec and the check only: the snapshot
+directory, its `meta` file, the CRC and the restore order at boot are the LedgerDB's
+(module 6.4, [storage](../../specs/gaps/storage.md)).
+
+```mermaid
+flowchart LR
+    subgraph state["state file"]
+        V["[1, …] encoding v1<br/>(encodeL)"] --> E["ExtLedgerState<br/>[ledger, headerState, perasState]"]
+        E --> T["HFC telescope<br/>past bounds + current era"]
+        T --> S["ShelleyLedgerState<br/>[2, [tip, NewEpochState, transition]]"]
+        S --> N["NewEpochState<br/>(m7.4.4 codec, UTxO empty)"]
+        E --> H["HeaderState<br/>[AnnTip, ChainDepState telescope]"]
+    end
+    subgraph tables["tables file"]
+        M["[map]<br/>MemPack TxIn → MemPack TxOut"]
+    end
+    N -. "era picks the TxOut codec<br/>(valuesMKDecoder hint)" .-> M
+    M --> U["UTxOTables<br/>(LedgerDB table, A2)"]
+```
+
+| Part | Python | Haskell (ouroboros-consensus 88ae3dbc) |
+|---|---|---|
+| Encoding version: `[1, l]`, the old `[tip, chainLength, l]`, anything else fails | `snapshot_encoding_version`, `UnknownSnapshotEncodingVersion`, `InvalidSnapshotStart` | `encodeL`, `decodeLBackwardsCompatible` (Storage/LedgerDB/Snapshots.hs:461-512); `decodeVersionWithHook` (Util/Versioned.hs:134-162) |
+| `ExtLedgerState`, 2 or 3 fields | `decode_snapshot_state`, `encode_snapshot_state` (a strip until 3.14) | `encodeExtLedgerState`, `decodeExtLedgerState` (Ledger/Extended.hs:411-505); `encodeHeaderState` (HeaderValidation.hs:728-750) |
+| The telescope and `ShelleyLedgerState` | m7.3.12's `serialise_disk`, `consensus.shelley.ledger` | SerialiseDisk.hs; Shelley/Ledger/Ledger.hs:773-868 |
+| `NewEpochState` | m7.4.4's `ledger_state_codec` | `Cardano.Ledger.Shelley.LedgerState.Types` |
+| The `tables` file | `decode_snapshot_tables`, `encode_snapshot_tables` | `valuesMKEncoder`/`valuesMKDecoder` (Ledger/Tables.hs:276-292); Cardano `SerializeTablesWithHint` (Cardano/Ledger.hs:187-255) |
+| Typed Conway `GovState` (`typed_gov=True`) | `with_typed_gov_state`, m7.4.3's `decode_conway_gov_state` | `DecCBOR (ConwayGovState era)` (Conway/Governance.hs:341-373) |
+
+Four behaviours to know:
+
+* **A version other than 1 fails loudly.** cardano-node 11.3 is expected to write
+  snapshot encoding v2 (rework plan, risk R6). 11.2.4 rejects it with `UnknownVersion 2`;
+  so do we, with a typed error, before anything else is read. We never guess at a layout we do not know.
+* **A snapshot written before ledger-core 1.23 cannot be read.** The on-disk ledger
+  state changed shape (among others `SnapShots`: mark, set and go with the Leios
+  committee; cardano-ledger-core CHANGELOG, "requires replay"). The local preview
+  snapshot, written before cardano-node 10.7, is rejected by 11.2.4 and by us at the
+  same byte (m7.3.12's check); seeding needs a snapshot written by an 11.2.4 node, or a
+  replay.
+* **The tables decoder is stricter than the state decoder.** Inside `UTxOState` a
+  `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
+  is accepted (`decodeMemPack`). A Byron tip has an empty map.
+* **The governance state stays undecoded by default.** `typed_gov=True` decodes the
+  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder. Three
+  leaves are still stubs (credentials m7.1.4, `DRepState` m7.1.0b, proposal procedures
+  m7.1.9), so on a real snapshot the typed decode is a strict xfail until they land.
+
+**Verification** (`packages/vibe-cardano/tests/ledger/test_mithril_nes.py`). The two
+db-analyser 11.2.4 snapshots of the Conway devnet decode and re-encode byte for byte,
+`state` and `tables`, from bytes and from a read-only `mmap`. Against the 11.2.4 ledger
+oracle's frozen `digests` of the first one: the re-encoded `state` has Haskell's
+`ext_ledger_state_sha256`, and the tip, epoch, UTxO size, `nesPd`, Praos state,
+governance-state hash and (typed) current protocol parameters are Haskell's. The other
+tests cover each encoding-version case, both `ExtLedgerState` lengths and the order of
+the length check, trailing bytes, and the table key, duplicate and wrapper rules.
+Hypothesis round-trips random UTxO tables of Haskell-written outputs, up to 60
+entries, so both map headers and the `Ord TxIn` key order are exercised. A preview
+snapshot written by an 11.2.4 node is checked the same way when
+`VIBE_PREVIEW_SNAPSHOT` names its directory. The `cardano-cli` query comparison on
+preview (`GetCurrentPParams`, `GetStakeSnapshots`, `GetStakeDistribution2`,
+`GetGovState`, `GetChainAccountState`, `GetUTxOWhole`, `GetPoolState`) waits for that
+snapshot.
+
 ### Where the state lives (decisions A2 and A3)
 
 **The UTxO is a table, not part of the state (A2).** Haskell's LedgerDB V2 keeps, for
