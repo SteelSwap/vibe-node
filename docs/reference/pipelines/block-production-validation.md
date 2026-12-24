@@ -357,8 +357,8 @@ consensus fields of the header in this order, stopping at the first failure
    `"Verification failed"` when the leaf Ed25519 signature fails)
 4. **Opcert counter** — the last counter seen for the issuer, or 0 for a pool
    in the stake distribution, else `NoCounterForKeyHashOCERT`; then
-   `m <= n` (`CounterTooSmallOCERT m n`) and `n <= m + 1`
-   (`CounterOverIncrementedOCERT m n`)
+   `m <= n` (`CounterTooSmallOCERT m n`) and `n <= m + 1`, a `Word64` sum
+   that wraps (`CounterOverIncrementedOCERT m n`)
 5. **Pool registered** — the issuer is in the pool distribution, else `VRFKeyUnknown`
 6. **VRF key** — `hashVerKeyVRF vrfVK` is the pool's registered VRF key hash,
    else `VRFKeyWrongVRFKey`
@@ -374,7 +374,7 @@ consensus fields of the header in this order, stopping at the first failure
 (`Praos.hs:470-538, 563-671`, ouroboros-consensus 5.5.0.0). vibe-node:
 `vibe.cardano.consensus.protocol.praos` (`update_chain_dep_state`,
 `do_validate_kes_signature`, `do_validate_vrf_signature`; module 3.9a),
-checked against Haskell's verdicts and printed errors on 28,000 gen-header
+checked against Haskell's verdicts and printed errors on 30,000 gen-header
 samples (`tests/conformance/consensus/test_genheader_vectors.py`). Shelley to
 Alonzo headers use TPraos (`Cardano.Protocol.TPraos.Rules.Prtcl`), plan
 module 3.18.

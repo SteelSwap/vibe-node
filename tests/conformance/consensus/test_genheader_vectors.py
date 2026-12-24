@@ -26,7 +26,7 @@ Haskell's bytes (infra/ledger-oracle/README.md, "Header generator
   ``m7.3.9-praos-header-checks``); through :func:`protocol_header_view`, the
   same eight field reads done here, it passes.
 * Haskell's errors with their fields (``gen-header-crafted/``,
-  :mod:`vibe.tools.oracle.genheader_crafted`): 21,000 edits of the frozen
+  :mod:`vibe.tools.oracle.genheader_crafted`): 23,000 edits of the frozen
   samples, every one labelled ``NoMutation``, so Haskell's ``validate``
   printed ``show`` of each rejection. vibe raises the same error, field for
   field, on every one.
@@ -558,7 +558,7 @@ def test_crafted_rows_are_the_edits_of_the_frozen_samples() -> None:
     Its SHA-256 is the JSON Haskell's ``validate`` read; the coverage is recomputed.
     """
     crafted = list(genheader_crafted.crafted_samples())
-    assert len(crafted) == len(CRAFTED_ROWS) == 6 * PER_MUTATION + 15 * PER_MUTATION
+    assert len(crafted) == len(CRAFTED_ROWS) == 6 * PER_MUTATION + 17 * PER_MUTATION
     for c, row in zip(crafted, CRAFTED_ROWS, strict=True):
         assert list(row) == list(genheader_crafted.FIELDS)
         assert (row["i"], row["edit"]) == (c.i, c.edit)
@@ -589,7 +589,8 @@ def test_praos_checks_give_haskells_errors_field_for_field(edit: str, source: st
     lookup (an issuer neither counted nor staked: ``NoCounterForKeyHashOCERT``;
     a pool in the distribution with no counter starts at 0), all four VRF
     errors, ``f = 1`` (always a leader), the ``Word`` wrap of ``c0 +
-    maxKESEvo``, and a KES evolution far from 0. The per-edit tally is the
+    maxKESEvo``, a KES evolution far from 0, and the ``Word64`` wrap of
+    ``m + 1`` in the counter rule. The per-edit tally is the
     meta's coverage.
     """
     by_i = dict(zip((r["i"] for r in ROWS), SAMPLES, strict=True))

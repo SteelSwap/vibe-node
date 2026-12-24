@@ -1,5 +1,5 @@
 {
-  "bytes": 5795673,
+  "bytes": 6177791,
   "check": "python -m vibe.tools.oracle.genheader_crafted --check",
   "coverage": {
     "by_edit": {
@@ -15,6 +15,12 @@
       },
       "cold_key_other_counter_other": {
         "NoCounterForKeyHashOCERT": 1000
+      },
+      "counter_word_max": {
+        "CounterOverIncrementedOCERT": 1000
+      },
+      "counter_word_max_minus_1": {
+        "Valid": 1000
       },
       "counters_empty": {
         "CounterOverIncrementedOCERT": 1000
@@ -58,7 +64,7 @@
         "VRFKeyWrongVRFKey": 1000
       }
     },
-    "rows": 21000
+    "rows": 23000
   },
   "exporter": {
     "compiler": "ghc-9.6.7",
@@ -91,11 +97,11 @@
   },
   "file": "verdicts.jsonl.gz",
   "gzip": {
-    "bytes": 1482105,
+    "bytes": 1569466,
     "filename": null,
     "level": 9,
     "mtime": 0,
-    "sha256": "a1b4620d6dd2cbc41888eff9dd6064dd183f9483a50c7e67d3276be724b20736"
+    "sha256": "d77f1d3db711362eb0ccb58a15ca4cdf50e6c5d3c3a7e7cd13c6dc5a295e3ada"
   },
   "haskell": {
     "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
@@ -111,7 +117,7 @@
     "validate": "Cardano.Tools.Headers.validate (Headers.hs:80-112): doValidateKESSignature then doValidateVRFSignature (Praos.hs:576-671); every sample is labelled NoMutation, so a rejection prints Invalid NoMutation (show err) (Headers.hs:85)"
   },
   "regenerate": "python -m vibe.tools.oracle.genheader_crafted --run",
-  "sha256": "07c11d0c09fa9f3c7f52de973c33cfa421cbdf7e164cdb9ffc23cfbbef95f519",
+  "sha256": "1639c33fa947ace0bdcbffde18b679749edc3112fb0c9dded0d70aac9c7f3164",
   "source": {
     "file": "tests/conformance/vectors/consensus/gen-header/samples.jsonl.gz",
     "sha256": "f52c0a9d3f8d69518ddfcab81d9a1bbbe38be022019044736440da650906165f"

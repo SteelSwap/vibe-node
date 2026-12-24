@@ -1351,9 +1351,9 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Haskell does:** `doValidateKESSignature` (Praos.hs:626-671) also requires `n <= m + 1` (`CounterOverIncrementedOCERT m n`), and its counter lookup falls back to 0 for a pool in the ledger view's `PoolDistr` (the pools in the epoch's stake distribution), with no genesis-delegate case. The check order is the KES window, the opcert signature, the KES signature, then the counter.
 
-**Delta:** a header whose opcert counter is two or more above the last one seen is valid in the spec and invalid in Haskell. A first header from a key in `stpools` or `genDelegs` but not in `PoolDistr` gets `NoCounterForKeyHashOCERT` in Haskell (the VRF check would reject it anyway, with `VRFKeyUnknown`, but the KES check runs first).
+**Delta:** a header whose opcert counter is two or more above the last one seen is valid in the spec and invalid in Haskell. Haskell's `m + 1` is a `Word64` sum, so a last counter of `2^64 - 1` rejects even `n = 2^64 - 1`; the spec's naturals have no such case. A first header from a key in `stpools` or `genDelegs` but not in `PoolDistr` gets `NoCounterForKeyHashOCERT` in Haskell (the VRF check would reject it anyway, with `VRFKeyUnknown`, but the KES check runs first).
 
-**Implications:** vibe-node implements Haskell's rule and lookup (`do_validate_kes_signature`). Haskell's `CounterOverIncrementedOCERT` verdicts on 2,000 gen-header samples (the `MutateCounterOver1` mutation and the `counters_empty` edit, where the pool starts at 0 and the certificate's counter is at least 10) agree, field for field.
+**Implications:** vibe-node implements Haskell's rule and lookup (`do_validate_kes_signature`). Haskell's `CounterOverIncrementedOCERT` verdicts on 2,000 gen-header samples (the `MutateCounterOver1` mutation and the `counters_empty` edit, where the pool starts at 0 and the certificate's counter is at least 10) agree, field for field, and so do its verdicts on 2,000 re-issued headers with counter `2^64 - 1` (`counter_word_max`: rejected; `counter_word_max_minus_1`: accepted).
 
 **Our status:** Matches Haskell (m7.3.9a).
 

@@ -981,7 +981,8 @@ def do_validate_kes_signature(
     5. the counter: ``ocert_counters``'s entry for ``hashKey hvVK``; failing
        that, a pool in the stake distribution starts from 0; otherwise
        ``NoCounterForKeyHashOCERT``. Then ``m <= n`` (``CounterTooSmallOCERT
-       m n``) and ``n <= m + 1`` (``CounterOverIncrementedOCERT m n``).
+       m n``) and ``n <= m + 1``, a ``Word64`` sum that wraps
+       (``CounterOverIncrementedOCERT m n``).
 
     ``msg`` is the ``Left`` of ``verifyDSIGN``/``verifyKES``.
 
@@ -1029,7 +1030,9 @@ def do_validate_kes_signature(
     m = current_issue_no
     if not m <= n:
         raise CounterTooSmallOCERT(m, n)
-    if not n <= m + 1:
+    # ``m + 1`` is a Word64 sum (Praos.hs:653), so it wraps: a last counter
+    # of 2^64 - 1 rejects even n = 2^64 - 1.
+    if not n <= (m + 1) & _WORD64_MAX:
         raise CounterOverIncrementedOCERT(m, n)
 
 

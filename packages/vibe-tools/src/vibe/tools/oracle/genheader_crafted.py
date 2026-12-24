@@ -19,7 +19,9 @@ The samples are built from the frozen ones, deterministically (:data:`EDITS`):
   counter and no stake, an issuer with a counter but no stake, a pool in the
   stake distribution without a counter, another VRF key, another nonce, other
   active slot coefficients, other KES parameters including a ``Word`` wrap
-  and an evolution far from 0, and flipped bytes in the KES signature and the opcert signature).
+  and an evolution far from 0, flipped bytes in the KES signature and the
+  opcert signature, and the header re-issued with opcert counter ``2^64 - 1``
+  for the ``Word64`` wrap of ``m + 1`` in the counter rule).
 
 File (``tests/conformance/vectors/consensus/gen-header-crafted/``):
 ``verdicts.jsonl.gz`` (gzipped as :func:`genheader_vectors.gzip_bytes` does)
@@ -168,6 +170,48 @@ def _kes_evolution_far(s: Sample) -> Sample:
     )
 
 
+def _counter_resigned(s: Sample, m: int, n: int) -> Sample:
+    """The header re-issued under a new opcert with counter ``n``, and ``m`` the last counter seen.
+
+    A fresh KES key (Sum6KES, from a seed derived from the context's KES key)
+    gets an opcert ``OCert vk_hot n c0`` signed by the context's cold key; the
+    header body carries it, and the new KES key signs the body at evolution
+    ``kp - c0``. Slot, VRF fields and the rest are unchanged, so the KES window,
+    both signatures and the VRF checks pass and only the counter rule
+    (Praos.hs:650-653) decides. ``validate`` does not read ``kesSignKey``
+    (Headers.hs:88-112).
+    """
+    from vibe.cardano.binary.decoding import MAX_VERSION, Version, decode_full_decoder
+    from vibe.cardano.binary.encoder import serialize
+    from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_sign
+    from vibe.cardano.crypto.kes import (
+        CARDANO_KES_DEPTH,
+        kes_derive_vk,
+        kes_keygen_from_seed,
+        kes_sign,
+    )
+    from vibe.cardano.protocol.praos.header import (
+        HeaderRaw,
+        OCert,
+        decode_header,
+        ocert_signable,
+        signable_representation,
+    )
+
+    ctx = s.context
+    h = decode_full_decoder(MAX_VERSION, "Header", decode_header, s.header)
+    c0 = h.body.ocert.kes_period
+    t = h.body.slot_no // ctx.praos_slots_per_kes_period - c0
+    kes_sk = kes_keygen_from_seed(_other_seed(ctx.kes_sign_key), CARDANO_KES_DEPTH)
+    vk_hot = kes_derive_vk(kes_sk)
+    sigma = bytes(ed25519_sign(SignKeyDSIGN(ctx.cold_sign_key), ocert_signable(vk_hot, n, c0)))
+    body = dataclasses.replace(h.body, ocert=OCert(vk_hot=vk_hot, n=n, kes_period=c0, sigma=sigma))
+    sig = kes_sign(kes_sk, t, signable_representation(body))
+    header = serialize(Version(body.prot_ver.major), HeaderRaw(body, sig))
+    counters = ((_cold_key_hash(ctx.cold_sign_key), m),)
+    return Sample(dataclasses.replace(ctx, ocert_counters=counters), header, "NoMutation")
+
+
 #: ``edit -> (sources, function)``; ``sources`` is ``"mutated"`` (the 6,000
 #: mutated samples) or ``"accepted"`` (the 1,000 ``NoMutation`` ones).
 EDITS: dict[str, tuple[str, Callable[[Sample], Sample]]] = {
@@ -193,6 +237,15 @@ EDITS: dict[str, tuple[str, Callable[[Sample], Sample]]] = {
     ),
     "kes_sig_root_flip": ("accepted", lambda s: _hdr(s, _flip(s.header, len(s.header) - 1))),
     "ocert_sigma_flip": ("accepted", _ocert_sigma_flip),
+    # ``n <= m + 1`` is a Word64 sum: m = 2^64 - 1 wraps it to 0 (Praos.hs:653).
+    "counter_word_max": (
+        "accepted",
+        lambda s: _counter_resigned(s, _WORD64_MAX, _WORD64_MAX),
+    ),
+    "counter_word_max_minus_1": (
+        "accepted",
+        lambda s: _counter_resigned(s, _WORD64_MAX - 1, _WORD64_MAX),
+    ),
 }
 
 

@@ -1147,13 +1147,17 @@ nonce; `activeSlotCoeff` 1/100 and 1; `maxKESEvo` 0 and `2^64 - c0`, which
 wraps `c0 + maxKESEvo` to 0 as a `Word`; `slotsPerKESPeriod` 1, `2^64 - 1`
 and one less, with `maxKESEvo` widened, for a KES evolution far from 0) or
 to its header bytes (the first byte of the leaf Ed25519 signature, the last
-byte of the KES signature, the first byte of the opcert signature).
+byte of the KES signature, the first byte of the opcert signature), or
+re-issued under a new opcert with counter `2^64 - 1`, signed by the
+context's cold key and a fresh KES key, with the last counter seen `2^64 - 1`
+(`m + 1` wraps to 0 as a `Word64`: `CounterOverIncrementedOCERT`) or one
+less (accepted).
 `--run --image vibe-node/ledger-oracle:11.2.4-m7010c` wrote
 `tests/conformance/vectors/consensus/gen-header-crafted/verdicts.jsonl.gz`
-(21,000 rows; content 5,795,673 bytes, SHA-256
-`07c11d0c09fa9f3c7f52de973c33cfa421cbdf7e164cdb9ffc23cfbbef95f519`; `.gz`
-1,482,105 bytes, SHA-256
-`a1b4620d6dd2cbc41888eff9dd6064dd183f9483a50c7e67d3276be724b20736`) and
+(23,000 rows; content 6,177,791 bytes, SHA-256
+`1639c33fa947ace0bdcbffde18b679749edc3112fb0c9dded0d70aac9c7f3164`; `.gz`
+1,569,466 bytes, SHA-256
+`d77f1d3db711362eb0ccb58a15ca4cdf50e6c5d3c3a7e7cd13c6dc5a295e3ada`) and
 its meta, whose `coverage` gives Haskell's tally per edit. Each row records
 the SHA-256 of the exact JSON `validate` read. `--check` rebuilds every
 sample, re-validates, and requires the file byte for byte (it did, 47 s).
