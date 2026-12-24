@@ -36,11 +36,27 @@
 #                         modules + the exporter
 #   storage-traces        a slim image with the exporter
 #
+# Three more build the consensus-traces exporter (README.md, "Consensus
+# traces", m7.3.5); they are only built with --target consensus-traces and
+# change neither image above:
+#   consensus-traces-deps   the exporter's extra test libraries, on top of deps
+#   consensus-traces-build  Haskell's protocol-test SelectView module + the exporter
+#   consensus-traces        a slim image with the exporter
+#
+# Three more build the hfc-history exporter (README.md, "HFC history
+# vectors", m7.3.4); they are only built with --target hfc-history:
+#   hfc-history-deps        the exporter's extra test libraries, on top of deps
+#   hfc-history-build       Haskell's consensus-test HardFork Infra module + the exporter
+#   hfc-history             a slim image with the exporter
+#
 # Where each pin comes from (vendor/cardano-node is cardano-node 11.2.4):
 #   GHC 9.6.7        vendor/cardano-node/nix/haskell.nix:26 (compiler-nix-name
 #                    "ghc967", the compiler of the release binaries) and
 #                    .github/workflows/haskell.yml:44 (ghc-stable "9.6.7")
 #   cabal 3.16.1.0   vendor/cardano-node/.github/workflows/haskell.yml:45
+#   ghcup 0.2.7.1    the installer only (not a node pin): the release the
+#                    unversioned download served for the earlier builds,
+#                    pinned by URL and SHA-256 since m7.5.7
 #   libsodium        IOG fork, rev dbb48cce: vendor/cardano-node/flake.lock
 #                    node "sodium_2" (input of the root iohkNix pin)
 #   secp256k1        v0.3.2, rev acf5c55a: flake.lock node "secp256k1_2"
@@ -62,6 +78,9 @@ ARG DEBIAN_SNAPSHOT
 
 ARG GHC_VERSION=9.6.7
 ARG CABAL_VERSION=3.16.1.0
+ARG GHCUP_VERSION=0.2.7.1
+ARG GHCUP_SHA256_AARCH64=0b0645c5b5008e1ee86b1f4cf416b4439521694ab79dd80e871b7fc7affd9c76
+ARG GHCUP_SHA256_X86_64=d083ff040b5113d65189f2ee1e86d71ce6561c12d270cddb225a4d788a79d0cc
 ARG LIBSODIUM_REV=dbb48cce5429cb6585c9034f002568964f1ce567
 ARG SECP256K1_REV=acf5c55ae6a94e5ca847e07def40427547876101
 ARG BLST_REV=6d960cd05d6fe2b5bc9ba161edf0c1a131b87c4c
@@ -128,10 +147,18 @@ RUN git clone https://github.com/supranational/blst /src/blst \
     && rm -rf /src/blst && ldconfig
 
 # GHC and cabal-install through ghcup (native aarch64 or x86_64 bindists).
+# ghcup itself is pinned: the versioned download and its SHA-256, from
+# https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/SHA256SUMS.
 RUN arch="$(uname -m)" \
+    && case "${arch}" in \
+         aarch64) ghcup_sha256="${GHCUP_SHA256_AARCH64}" ;; \
+         x86_64) ghcup_sha256="${GHCUP_SHA256_X86_64}" ;; \
+         *) echo "no pinned ghcup for ${arch}" >&2; exit 1 ;; \
+       esac \
     && curl --proto '=https' --tlsv1.2 -fsSL \
-         "https://downloads.haskell.org/~ghcup/${arch}-linux-ghcup" \
+         "https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/${arch}-linux-ghcup-${GHCUP_VERSION}" \
          -o /usr/local/bin/ghcup \
+    && echo "${ghcup_sha256}  /usr/local/bin/ghcup" | sha256sum -c - \
     && chmod +x /usr/local/bin/ghcup \
     && ghcup install ghc ${GHC_VERSION} --set \
     && ghcup install cabal ${CABAL_VERSION} --set \
@@ -395,6 +422,84 @@ LABEL org.opencontainers.image.title="vibe-node hfc-history" \
       org.opencontainers.image.version="11.2.4"
 
 ENTRYPOINT ["hfc-history"]
+CMD ["--version"]
+
+############################################################################
+# Consensus traces (m7.3.5, README.md "Consensus traces"). Not part of the
+# default (runtime) image: build with --target consensus-traces. Like the
+# storage-traces stages, these come before `runtime` so the default target
+# and its image ID stay as pinned.
+FROM deps AS consensus-traces-deps
+
+# The exporter's plan is the oracle's (consensus-traces.project imports
+# cabal.project and the freeze file) plus the test libraries protocol-test's
+# SelectView module needs: unstable-consensus-testlib, the testlibs of
+# cardano-crypto-class and cardano-slotting (the Arbitrary instances of the
+# issuer keys and of SlotNo), QuickCheck, tasty.
+COPY consensus-traces.project ./
+COPY consensus-traces/consensus-traces.cabal ./consensus-traces/
+RUN mkdir -p consensus-traces/app consensus-traces/protocol-test \
+    && cabal build exe:consensus-traces --project-file=consensus-traces.project \
+         --only-dependencies -j2
+
+############################################################################
+FROM consensus-traces-deps AS consensus-traces-build
+
+# Haskell's own protocol-test module, from the ouroboros-consensus 5.5.0.0
+# tarball that `cabal update` / the deps stage fetched from CHaP (the index
+# signature covers its hash) and the library is built from. It is compiled
+# unchanged: the SHA-256 is checked here and, against the vendored file, by
+# tests/conformance/consensus/test_chain_order_vectors.py. The exporter only
+# imports its `tests` tree and its Arbitrary instances.
+ARG CONSENSUS_TARBALL=/root/.cabal/packages/cardano-haskell-packages/ouroboros-consensus/5.5.0.0/ouroboros-consensus-5.5.0.0.tar.gz
+ARG SELECT_VIEW_TEST=ouroboros-consensus-5.5.0.0/ouroboros-consensus-protocol/test/protocol-test/Test/Consensus/Protocol/Praos/SelectView.hs
+ARG SELECT_VIEW_TEST_SHA256=c0ca2a939198f556eb813e874155f74f4d20d3e46f837e17d2ccf49af75f235f
+RUN mkdir -p /tmp/consensus consensus-traces/protocol-test/Test/Consensus/Protocol/Praos \
+    && tar -xzf "${CONSENSUS_TARBALL}" -C /tmp/consensus "${SELECT_VIEW_TEST}" \
+    && echo "${SELECT_VIEW_TEST_SHA256}  /tmp/consensus/${SELECT_VIEW_TEST}" | sha256sum -c - \
+    && cp "/tmp/consensus/${SELECT_VIEW_TEST}" consensus-traces/protocol-test/Test/Consensus/Protocol/Praos/SelectView.hs \
+    && rm -rf /tmp/consensus
+COPY consensus-traces/app ./consensus-traces/app
+RUN cabal build exe:consensus-traces --project-file=consensus-traces.project -j2 \
+    && mkdir -p /out \
+    && cp "$(cabal list-bin exe:consensus-traces --project-file=consensus-traces.project)" /out/consensus-traces \
+    && strip /out/consensus-traces \
+    && /out/consensus-traces --version \
+    && /out/consensus-traces tasty --quickcheck-tests 1000 --quickcheck-replay 20261222
+
+############################################################################
+FROM ${DEBIAN_IMAGE} AS consensus-traces
+
+ARG DEBIAN_SNAPSHOT
+# Every apt package from one snapshot.debian.org timestamp.
+RUN printf '%s\n' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm bookworm-updates' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' '' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm-security' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' \
+      > /etc/apt/sources.list.d/debian.sources
+# What `ldd consensus-traces` lists beyond libc (libsodium and secp256k1 are
+# copied from the build stage below).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libgmp10 libstdc++6 zlib1g \
+    && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log \
+         /var/cache/debconf/*-old /var/lib/dpkg/*-old /var/cache/ldconfig/aux-cache
+COPY --from=consensus-traces-build /usr/local/lib/libsodium.so* /usr/local/lib/
+COPY --from=consensus-traces-build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
+COPY --from=consensus-traces-build /out/consensus-traces /usr/local/bin/consensus-traces
+RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && consensus-traces --version
+
+LABEL org.opencontainers.image.title="vibe-node consensus-traces" \
+      org.opencontainers.image.description="Exports ouroboros-consensus 5.5.0.0 Praos chain-order answers (cardano-node 11.2.4) as JSONL vectors" \
+      org.opencontainers.image.version="11.2.4"
+
+ENTRYPOINT ["consensus-traces"]
 CMD ["--version"]
 
 ############################################################################

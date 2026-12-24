@@ -35,8 +35,9 @@ Types named only in annotations are imported under ``TYPE_CHECKING``:
 (``ledger.eras.shelley.api.validation``) and ``TopLevelConfig``
 (``consensus.ledger.extended``).
 
-Filled in by plan modules 3.5 (``m7.3.5-praos-chain-order``: views) and 3.8,
-which Elder split into three parts (2026-12-24):
+The Praos views are implemented by plan module 3.5
+(``m7.3.5-praos-chain-order``). Plan module 3.8 fills the rest; Elder split it
+into three parts (2026-12-24):
 
 * 3.8a (``m7.3.8a-header-validation``): the header accessors and the
   ``HasHeader``/``GetPrevHash``/``HasAnnTip`` fields;
@@ -57,7 +58,9 @@ from vibe.cardano.consensus.header_validation import BasicEnvelopeValidationDefa
 from vibe.cardano.consensus.protocol.abstract import SelectView
 from vibe.cardano.consensus.protocol.praos import HeaderView, PraosConfig, PraosLedgerView
 from vibe.cardano.consensus.protocol.praos_common import (
+    UNRESTRICTED_VRF_TIEBREAKER,
     PraosTiebreakerView,
+    RestrictedVRFTiebreaker,
     VRFTiebreakerFlavor,
 )
 
@@ -69,7 +72,6 @@ if TYPE_CHECKING:
 
 __haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Block"
 
-_VIEWS = "m7.3.5-praos-chain-order"
 _BLOCK = "m7.3.8c-block-integrity"
 
 __all__ = [
@@ -289,7 +291,18 @@ def header_prev_hash(hdr: ShelleyHeader) -> ChainHash:
 
 def protocol_header_view(raw: Header) -> HeaderView:
     """Haskell: ``protocolHeaderView`` of ``instance ProtocolHeaderSupportsProtocol (Praos c)`` (PP:123-133)."""
-    raise NotImplementedError(_VIEWS)
+    raw_header = raw.memo.raw_type
+    body = raw_header.body
+    return HeaderView(
+        hv_prev_hash=body.prev_hash,
+        hv_vk=body.issuer_vk,
+        hv_vrf_vk=body.vrf_vk,
+        hv_vrf_res=body.vrf_res,
+        hv_ocert=body.ocert,
+        hv_slot_no=body.slot_no,
+        hv_signed=body,
+        hv_signature=raw_header.sig,
+    )
 
 
 def p_tie_break_vrf_value(raw: Header) -> bytes:
@@ -297,20 +310,31 @@ def p_tie_break_vrf_value(raw: Header) -> bytes:
 
     Haskell: ``pTieBreakVRFValue`` (PP:137-142).
     """
-    raise NotImplementedError(_VIEWS)
+    return raw.memo.raw_type.body.vrf_res.output
 
 
 def validate_view(hdr: ShelleyHeader) -> HeaderView:
     """Haskell: ``validateView`` of ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:29-30)."""
-    raise NotImplementedError(_VIEWS)
+    return protocol_header_view(hdr.shelley_header_raw)
 
 
 def tiebreaker_view(hdr: ShelleyHeader) -> PraosTiebreakerView:
     """Slot, issuer, opcert issue number and tiebreak VRF of the header.
 
+    ``ptvSlotNo = blockSlot hdr`` (``hbSlotNo``), ``ptvIssuer = pHeaderIssuer``
+    (``hbVk``, PP:134), ``ptvIssueNo = pHeaderIssueNo`` (``ocertN . hbOCert``,
+    PP:135), ``ptvTieBreakVRF = pTieBreakVRFValue`` (PP:142).
+
     Haskell: ``tiebreakerView`` of ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:32-41).
     """
-    raise NotImplementedError(_VIEWS)
+    raw = hdr.shelley_header_raw
+    body = raw.memo.raw_type.body
+    return PraosTiebreakerView(
+        ptv_slot_no=body.slot_no,
+        ptv_issuer=body.issuer_vk,
+        ptv_issue_no=body.ocert.n,
+        ptv_tie_break_vrf=p_tie_break_vrf_value(raw),
+    )
 
 
 def select_view(hdr: ShelleyHeader) -> SelectView[PraosTiebreakerView]:
@@ -318,16 +342,24 @@ def select_view(hdr: ShelleyHeader) -> SelectView[PraosTiebreakerView]:
 
     Haskell: ``selectView`` (SP:53-62).
     """
-    raise NotImplementedError(_VIEWS)
+    return SelectView(
+        sv_block_no=hdr.shelley_header_raw.memo.raw_type.body.block_no,
+        sv_tiebreaker_view=tiebreaker_view(hdr),
+    )
 
 
 def shelley_vrf_tiebreaker_flavor(is_before_conway: bool) -> VRFTiebreakerFlavor:
     """``UnrestrictedVRFTiebreaker`` before Conway, ``RestrictedVRFTiebreaker 5`` from Conway.
 
     Haskell: ``projectChainOrderConfig = shelleyVRFTiebreakerFlavor`` (LP:43);
-    ``shelleyVRFTiebreakerFlavor`` (LC:86-93).
+    ``shelleyVRFTiebreakerFlavor`` (LC:86-93). ``is_before_conway`` is
+    ``isBeforeConway (Proxy @era)``: the era's lowest protocol version is
+    below Conway's
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Eras.hs:150-152).
     """
-    raise NotImplementedError(_VIEWS)
+    if is_before_conway:
+        return UNRESTRICTED_VRF_TIEBREAKER
+    return RestrictedVRFTiebreaker(max_dist=5)
 
 
 # ---------------------------------------------------------------------------

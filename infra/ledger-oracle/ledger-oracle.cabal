@@ -32,6 +32,7 @@ library
     LedgerOracle.Envelope
     LedgerOracle.Leader
     LedgerOracle.Ledger
+    LedgerOracle.Plutus
     LedgerOracle.Primitive
     LedgerOracle.Rpc
     LedgerOracle.Translate
@@ -77,6 +78,7 @@ library
     ouroboros-network:api,
     plutus-core,
     plutus-ledger-api,
+    prettyprinter,
     serialise,
     sop-core,
     sop-extras,

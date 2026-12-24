@@ -18,9 +18,10 @@ Not mirrored, with the reason: ``PraosCredentialsAgent`` (C:296-297) and the
 ``KESAgentContext`` path of ``instantiatePraosCredentials`` (C:327-330): the
 KES agent is NEW (plan §7.2, kes-agent).
 
-Python representation: ``OutputVRF`` is ``bytes`` (the VRF output, compared as
-an unsigned big-endian number, i.e. byte-lexicographically, as
-``Ord (OutputVRF v)`` does); ``Ordering`` is ``-1``/``0``/``1``.
+Python representation: ``OutputVRF`` is ``bytes`` (the VRF output, compared
+length first and then byte by byte, as ``Ord (OutputVRF v)`` does through
+``ByteArray``; for the fixed 64-byte outputs that is big-endian
+numeric order); ``Ordering`` is ``-1``/``0``/``1``.
 
 Forward references (contracts not on this PR's base; named in annotations only,
 never imported until the branch is rebased onto them): ``Version`` (an ``int`` major protocol version) and ``Nonce`` (m7.4.0a
@@ -29,8 +30,11 @@ never imported until the branch is rebased onto them): ``Version`` (an ``int`` m
 ``KesSecretKey`` (m7.1.0 ``crypto.kes``). The VRF signing key is ``bytes``, as
 in m7.1.0 ``crypto.vrf``.
 
-Filled in by plan modules 3.5 (``m7.3.5-praos-chain-order``: chain order) and
-3.10 (``m7.3.10-hotkey``: ``instantiate_praos_credentials``: done).
+The chain order is implemented by plan module 3.5
+(``m7.3.5-praos-chain-order``) and checked against Haskell's own answers in
+tests/conformance/vectors/consensus/chain-order/ (infra/ledger-oracle
+README, "Consensus traces"). Plan module 3.10 (``m7.3.10-hotkey``) filled
+``instantiate_praos_credentials``.
 """
 
 # ruff: noqa: F821
@@ -41,19 +45,24 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vibe.cardano.consensus.protocol.abstract import Comparing, ShouldSwitchOutcome
+from vibe.cardano.consensus.protocol.abstract import (
+    Comparing,
+    ShouldNotSwitch,
+    ShouldSwitch,
+    ShouldSwitchOutcome,
+)
 
 if TYPE_CHECKING:
     from vibe.cardano.consensus.protocol.hotkey import HotKey
 
 __haskell_api__ = "Ouroboros.Consensus.Protocol.Praos.Common"
 
-_CHAIN_ORDER = "m7.3.5-praos-chain-order"
-
 __all__ = [
     "HigherOCert",
     "MaxMajorProtVer",
     "OpCertCounters",
+    "PRAOS_CHAIN_ORDER",
+    "PraosChainOrder",
     "PraosCanBeLeader",
     "PraosCredentialsSource",
     "PraosCredentialsUnsound",
@@ -158,6 +167,19 @@ UNRESTRICTED_VRF_TIEBREAKER = UnrestrictedVRFTiebreaker()
 """The single value of the nullary constructor ``UnrestrictedVRFTiebreaker`` (C:98-103)."""
 
 
+def _compare_output_vrf(a: bytes, b: bytes) -> int:
+    """``compare`` of two ``OutputVRF`` values.
+
+    ``OutputVRF`` derives ``Ord`` from its ``ByteArray``
+    (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/VRF/Class.hs:253-254),
+    whose ``Ord`` (GHC base ``Data.Array.Byte``) compares the lengths first and
+    then the bytes (``compareByteArrays``). Decoded outputs are always 64 bytes,
+    so in practice it is the byte order, i.e. big-endian numeric order.
+    """
+    ka, kb = (len(a), a), (len(b), b)
+    return -1 if ka < kb else (1 if ka > kb else 0)
+
+
 def compare_praos(
     flavor: VRFTiebreakerFlavor, ours: PraosTiebreakerView, cand: PraosTiebreakerView
 ) -> ShouldSwitchOutcome[PraosReasonForSwitch]:
@@ -169,9 +191,35 @@ def compare_praos(
     ``RestrictedVRFTiebreaker`` the VRFs are compared only when the slots are
     at most ``max_dist`` apart; with no comparison it is ``ShouldNotSwitch EQ``.
 
+    The issue-number comparison is armed only for the same issuer **and** the
+    same slot; it runs first. When it is not armed, or the issue numbers are
+    equal, the VRF comparison decides if it is armed (always under
+    ``UnrestrictedVRFTiebreaker``; under ``RestrictedVRFTiebreaker`` only when
+    the slots are at most ``max_dist`` apart), else ``ShouldNotSwitch EQ``.
+    The case table follows C:131-151 line by line.
+
     Haskell: ``comparePraos`` (C:125-168).
     """
-    raise NotImplementedError(_CHAIN_ORDER)
+    issue_no_armed = ours.ptv_slot_no == cand.ptv_slot_no and ours.ptv_issuer == cand.ptv_issuer
+    if issue_no_armed and ours.ptv_issue_no < cand.ptv_issue_no:
+        return ShouldSwitch(HigherOCert(Comparing(ours.ptv_issue_no, cand.ptv_issue_no)))
+    if issue_no_armed and ours.ptv_issue_no > cand.ptv_issue_no:
+        return ShouldNotSwitch(1)
+    # Issue numbers not armed, or armed and equal (C:139-151).
+    if isinstance(flavor, RestrictedVRFTiebreaker):
+        # slotDist (C:162-166): slot numbers are unsigned; abs is the same.
+        vrf_armed = abs(ours.ptv_slot_no - cand.ptv_slot_no) <= flavor.max_dist
+    else:
+        vrf_armed = True
+    if not vrf_armed:
+        return ShouldNotSwitch(0)
+    # (compare `on` Down . ptvTieBreakVRF) ours cand: GT when ours is lower.
+    vrf_order = _compare_output_vrf(ours.ptv_tie_break_vrf, cand.ptv_tie_break_vrf)
+    if vrf_order < 0:
+        return ShouldNotSwitch(1)
+    if vrf_order == 0:
+        return ShouldNotSwitch(0)
+    return ShouldSwitch(VRFTiebreak(Comparing(ours.ptv_tie_break_vrf, cand.ptv_tie_break_vrf)))
 
 
 def compare_tiebreaker_views(a: PraosTiebreakerView, b: PraosTiebreakerView) -> int:
@@ -181,7 +229,8 @@ def compare_tiebreaker_views(a: PraosTiebreakerView, b: PraosTiebreakerView) -> 
 
     Haskell: ``instance Ord (PraosTiebreakerView c)`` (C:181-185).
     """
-    raise NotImplementedError(_CHAIN_ORDER)
+    outcome = compare_praos(UNRESTRICTED_VRF_TIEBREAKER, a, b)
+    return -1 if isinstance(outcome, ShouldSwitch) else outcome.ordering
 
 
 def prefer_candidate(
@@ -193,7 +242,33 @@ def prefer_candidate(
 
     Haskell: ``instance ChainOrder (PraosTiebreakerView c)`` (C:267-270).
     """
-    raise NotImplementedError(_CHAIN_ORDER)
+    return compare_praos(flavor, ours, cand)
+
+
+class PraosChainOrder:
+    """The ``ChainOrder (PraosTiebreakerView c)`` instance as a value.
+
+    Pass :data:`PRAOS_CHAIN_ORDER` to
+    :func:`vibe.cardano.consensus.protocol.abstract.prefer_candidate_select_view`
+    to get ``preferCandidate`` on ``SelectView (Praos c)``.
+
+    Haskell: ``instance ChainOrder (PraosTiebreakerView c)`` (C:267-270).
+    """
+
+    __slots__ = ()
+
+    def prefer_candidate(
+        self, cfg: VRFTiebreakerFlavor, ours: PraosTiebreakerView, cand: PraosTiebreakerView
+    ) -> ShouldSwitchOutcome[PraosReasonForSwitch]:
+        """Haskell: ``preferCandidate cfg ours cand = comparePraos cfg ours cand`` (C:270)."""
+        return compare_praos(cfg, ours, cand)
+
+
+PRAOS_CHAIN_ORDER = PraosChainOrder()
+"""The single :class:`PraosChainOrder`.
+
+Haskell: ``instance ChainOrder (PraosTiebreakerView c)`` (C:267-270).
+"""
 
 
 @dataclass(frozen=True, slots=True)

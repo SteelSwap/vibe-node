@@ -1,0 +1,25 @@
+module = "m7.5.5b"
+vnode = "VNODE-467"
+pr = 252
+state = "merged"
+summary = "The crypto builtins are fixed in the uplc fork, which owns the Plutus evaluation layer: theeldermillenial/uplc#14 (fork master 458566f) loads libsecp256k1 and pyblst at import and fails with CryptoLibraryError when either is missing (plutus-core's with-crypto build; UPLC_WITHOUT_CRYPTO is a tooling-only opt-out that never becomes a script failure), runs the size checks before the C call in Haskell's order and with its messages (PlutusCore/Crypto/Secp256k1.hs:44-106: 33-byte ECDSA keys with 65-byte keys rejected, 64-byte signatures, 32-byte messages; 32-byte x-only Schnorr keys; Ed25519 32/64 bytes; BLS uncompress of exactly 48/96 bytes, cardano-crypto-class BLS12_381/Internal.hs:949-963; hashToGroup DST of at most 255 bytes, BLS12_381/G1.hs:177-179), and makes install_secp256k1.sh build libsecp256k1 v0.3.2 (acf5c55a), the version cardano-node 11.2.4's iohk-nix pin builds. The bindings stay uplc fork dependencies, not direct vibe-node ones. vibe-node's pin (f334fd9) predates #14; the change reaches vibe with 5.10's pin bump, which also closes CRYPTO-9 and PLU-10. vibe side (this module): the root conftest.py no longer guesses a libsecp256k1 path (PYSECP_SO or the default loader path decides), the testing guide and README say how to get 0.3.2, the library audit records the bindings and their pins, and two gaps are recorded: the pinned uplc turns a missing library into a script failure, and CI and the node images use the distribution libsecp256k1 (0.2.0 on the Ubuntu 24.04 runner, 0.5.0 in the Debian trixie images), not 0.3.2. Haskell evidence: 49 secp256k1 and Ed25519 boundary programs recorded from plutus 1.71.0.0 uplc under semantics variants E and G; the BLS12-381 boundaries (empty, 255- and 256-byte DST; off-curve, out-of-group, too-short and too-long points) are plutus-conformance corpus cases, answered by Haskell under A-F in the fork's corpus_variants golden and at G by the corpus, and all 44 of their vibe eval and budget tests pass at the pin. Not yet covered: the pyblst pin to blst 0.3.15, a PyNaCl Ed25519 verdict differential, and blsDeserialize for the cardano-base serde vectors (strict xfail)."
+
+[[evidence]]
+label = "boundary and fail-fast tests: every golden program under E and G, and subprocess imports with libsecp256k1, schnorrsig, the 0.2.0+ API or pyblst missing"
+url = "https://github.com/theeldermillenial/uplc/blob/458566f23cafb325c3deb151558b705bb86e4821/tests/test_crypto_builtins.py"
+
+[[evidence]]
+label = "49 ECDSA, Schnorr and Ed25519 boundary programs (31-34-byte keys, 63/65-byte signatures, 31/33-byte messages, a 65-byte uncompressed ECDSA key, off-curve and x >= p keys, r or s = n, high s, small-order and s + L Ed25519) recorded from plutus 1.71.0.0 uplc under E and G, budgets included"
+url = "https://github.com/theeldermillenial/uplc/blob/458566f23cafb325c3deb151558b705bb86e4821/tests/golden/crypto_boundaries.golden.json"
+
+[[evidence]]
+label = "fail-fast loading of libsecp256k1 and pyblst, and the library versions cardano-node 11.2.4 links"
+url = "https://github.com/theeldermillenial/uplc/blob/458566f23cafb325c3deb151558b705bb86e4821/uplc/crypto_libs.py"
+
+[[evidence]]
+label = "install_secp256k1.sh: libsecp256k1 v0.3.2 (acf5c55a) with the iohk-nix configure flags"
+url = "https://github.com/theeldermillenial/uplc/blob/458566f23cafb325c3deb151558b705bb86e4821/install_secp256k1.sh"
+
+[[evidence]]
+label = "BLS12-381 uncompress and hashToGroup corpus boundaries (DST 255/256/empty, off-curve, out-of-group, too short, too long) answered by plutus 1.71.0.0 uplc under A-F"
+url = "https://github.com/theeldermillenial/uplc/blob/f334fd9581bf68b40b77223f448cafbee077486a/tests/golden/corpus_variants.golden.json"

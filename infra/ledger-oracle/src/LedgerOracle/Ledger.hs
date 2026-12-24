@@ -43,7 +43,7 @@
 --   'History.mkInterpreter' and written with its 'Serialise' instance
 --   (@.../HardFork/History/Qry.hs:558-564@, @History/Summary.hs:573-632@):
 --   the bytes a LocalStateQuery @GetInterpreter@ answer carries
---   (@HardFork/Combinator/Ledger/Query.hs:579-581@ 'encodeQueryHardForkResult').
+--   (@HardFork/Combinator/Ledger/Query.hs:577-581@ 'encodeQueryHardForkResult').
 -- * @ledger_view_forecast@: 'ledgerViewForecastAt' of the hard fork block
 --   (@.../HardFork/Combinator/Ledger.hs:475-520@: the per-era
 --   'ledgerViewForecastAt', @ouroboros-consensus-cardano/src/shelley/.../Shelley/Ledger/SupportsProtocol.hs:51-77,100-127@,

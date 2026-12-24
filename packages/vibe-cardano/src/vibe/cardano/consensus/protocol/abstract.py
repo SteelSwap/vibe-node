@@ -25,7 +25,10 @@ Not mirrored, with the reason:
 Forward references (contracts not on this PR's base; named in annotations only,
 never imported until the branch is rebased onto them): ``WithOrigin``, ``BlockNo`` (m7.7.0 ``network.block``).
 
-Filled in by plan module 3.5 (``m7.3.5-praos-chain-order``).
+Chain order implemented by plan module 3.5 (``m7.3.5-praos-chain-order``),
+checked against Haskell's own answers in
+tests/conformance/vectors/consensus/chain-order/ (README of
+infra/ledger-oracle, "Consensus traces").
 """
 
 # ruff: noqa: F821
@@ -37,8 +40,6 @@ from dataclasses import dataclass
 from typing import Protocol
 
 __haskell_api__ = "Ouroboros.Consensus.Protocol.Abstract"
-
-_OWNER = "m7.3.5-praos-chain-order"
 
 __all__ = [
     "ChainOrder",
@@ -216,7 +217,7 @@ def should_switch(outcome: ShouldSwitchOutcome[object]) -> bool:
 
     Haskell: ``shouldSwitch`` (A:283-285).
     """
-    raise NotImplementedError(_OWNER)
+    return isinstance(outcome, ShouldSwitch)
 
 
 def should_switch_to_maybe[R](outcome: ShouldSwitchOutcome[R]) -> R | None:
@@ -224,7 +225,7 @@ def should_switch_to_maybe[R](outcome: ShouldSwitchOutcome[R]) -> R | None:
 
     Haskell: ``shouldSwitchToMaybe`` (A:287-289).
     """
-    raise NotImplementedError(_OWNER)
+    return outcome.reason if isinstance(outcome, ShouldSwitch) else None
 
 
 class ChainOrder[SV, Cfg, Reason](Protocol):
@@ -301,7 +302,9 @@ def compare_select_view[TV](
 
     Haskell: ``instance Ord (TiebreakerView p) => Ord (SelectView p)``, ``compare`` (A:358-363).
     """
-    raise NotImplementedError(_OWNER)
+    if a.sv_block_no != b.sv_block_no:
+        return -1 if a.sv_block_no < b.sv_block_no else 1
+    return compare_tiebreaker(a.sv_tiebreaker_view, b.sv_tiebreaker_view)
 
 
 type SelectViewReasonForSwitch[R] = Longer | SelectViewTiebreak[R]
@@ -319,4 +322,13 @@ def prefer_candidate_select_view[TV, Cfg, R](
     Haskell: ``instance ChainOrder (TiebreakerView p) => ChainOrder (SelectView p)``,
     ``preferCandidate`` (A:376-385).
     """
-    raise NotImplementedError(_OWNER)
+    if ours.sv_block_no < cand.sv_block_no:
+        return ShouldSwitch(Longer(Comparing(ours.sv_block_no, cand.sv_block_no)))
+    if ours.sv_block_no > cand.sv_block_no:
+        return ShouldNotSwitch(1)
+    outcome = tiebreaker_order.prefer_candidate(
+        cfg, ours.sv_tiebreaker_view, cand.sv_tiebreaker_view
+    )
+    if isinstance(outcome, ShouldSwitch):
+        return ShouldSwitch(SelectViewTiebreak(outcome.reason))
+    return outcome

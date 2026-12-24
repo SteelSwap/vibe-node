@@ -1,0 +1,7 @@
+{"era":"Shelley","flavor":{"tag":"UnrestrictedVRFTiebreaker"}}
+{"era":"Allegra","flavor":{"tag":"UnrestrictedVRFTiebreaker"}}
+{"era":"Mary","flavor":{"tag":"UnrestrictedVRFTiebreaker"}}
+{"era":"Alonzo","flavor":{"tag":"UnrestrictedVRFTiebreaker"}}
+{"era":"Babbage","flavor":{"tag":"UnrestrictedVRFTiebreaker"}}
+{"era":"Conway","flavor":{"max_dist":5,"tag":"RestrictedVRFTiebreaker"}}
+{"era":"Dijkstra","flavor":{"max_dist":5,"tag":"RestrictedVRFTiebreaker"}}

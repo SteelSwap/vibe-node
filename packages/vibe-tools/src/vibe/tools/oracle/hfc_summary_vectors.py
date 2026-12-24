@@ -8,7 +8,7 @@ The ledger oracle's ``summary`` op answers ``encode (mkInterpreter
 and the ``Serialise`` encoding of ``Interpreter`` is the CBOR list of era
 summaries (HardFork/History/Qry.hs:558-564, History/Summary.hs:573-632), the
 bytes a LocalStateQuery ``GetInterpreter`` answer carries
-(HardFork/Combinator/Ledger/Query.hs:579-581).
+(HardFork/Combinator/Ledger/Query.hs:577-581).
 
 Cases:
 

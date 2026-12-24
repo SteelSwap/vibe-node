@@ -47,8 +47,9 @@ flowchart TD
         wits["tx_wits.py (AlonzoTxWits)"]
         tx["tx.py (AlonzoTx)"]
     end
-    subgraph protocol["protocol/praos (cardano-protocol)"]
-        hdr["header.py<br/>Cardano.Protocol.Praos.BlockHeader"]
+    subgraph protocol["protocol (cardano-protocol)"]
+        hdr["praos/header.py<br/>Cardano.Protocol.Praos.BlockHeader"]
+        thdr["tpraos/header.py<br/>Cardano.Protocol.TPraos.BlockHeader"]
     end
     subgraph ser["serialization (ouroboros-consensus HFC)"]
         ns["ns.py<br/>NS envelope"]
@@ -70,6 +71,10 @@ flowchart TD
     wits --> tx
     vrf --> hdr
     memo --> hdr
+    vrf --> thdr
+    memo --> thdr
+    thdr -->|"PrevHash"| hdr
+    hdr -->|"OCert"| thdr
     txin --> gentx
     dec --> ns
     dec --> blk
@@ -84,6 +89,7 @@ flowchart TD
 | `crypto/vrf.py` | `Cardano.Crypto.VRF.Class` (PraosVRF) | implemented (native extension, loaded on first use); 1.2 fills the new stubs |
 | `ledger/core/{keys,credential,address,tx_in}.py` | `Cardano.Ledger.{Keys,Credential,Address,TxIn}` | 1.4 ledger-core-types |
 | `protocol/praos/header.py` | `Cardano.Protocol.Praos.BlockHeader`, `Cardano.Protocol.TPraos.OCert` | 1.5 shelley-headers |
+| `protocol/tpraos/header.py` | `Cardano.Protocol.TPraos.BlockHeader` | 1.5b tpraos-headers |
 | `serialization/{ns,cardano_block}.py` | `O.C.HardFork.Combinator.AcrossEras`, `O.C.Cardano.Node` (`SerialiseHFC`) | 1.7 cardano-envelope-codecs |
 | `ledger/eras/conway/tx_out.py` | `Cardano.Ledger.Babbage.TxOut` | 1.8 value-txout |
 | `ledger/eras/conway/{tx_cert,governance/procedures}.py` | `Cardano.Ledger.Conway.{TxCert,Governance.Procedures}` | 1.9 certs-governance |

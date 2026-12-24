@@ -135,11 +135,14 @@ release_holders() {
     for s in $HELD; do : >"$(slot_dir "$s")/HOLDER"; done
 }
 # A signal while queued: leave the queue, stop the waiting flock (by job, as
-# the signal may have come before its PID was known), free what is held.
+# the signal may have come before its PID was known), free what is held. A
+# signal to the whole process group may have killed the flock already, and a
+# job that is dead but not yet reported is still listed: its kill fails, which
+# under set -e would end the run here, before it frees anything.
 leave_queue() {
     local j
     dequeue "$WAITING"
-    for j in $(jobs -p); do kill "$j" 2>/dev/null; done
+    for j in $(jobs -p); do kill "$j" 2>/dev/null || true; done
     release_holders
     rm -rf "$RUN_DIR"
     exit 130
