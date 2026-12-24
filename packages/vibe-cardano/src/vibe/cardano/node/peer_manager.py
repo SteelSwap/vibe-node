@@ -55,6 +55,75 @@ class _PeerConnection:
             self.protocol_tasks = []
 
 
+@dataclass(frozen=True)
+class _RolledBack:
+    """A chain-sync MsgRollBackward, queued between the headers it separates.
+
+    ``point`` is the peer's new candidate tip (a Point, or Origin). Headers
+    queued before the marker with a later slot were rolled back: they are no
+    longer on the peer's candidate fragment.
+    """
+
+    point: Any
+
+
+def _fetch_ranges(items: list[Any]) -> list[tuple[Any, Any]]:
+    """Split one peer's queued chain-sync events into block-fetch ranges.
+
+    Haskell requests blocks only along the peer's candidate fragment: each
+    MsgRequestRange is ``ChainRange (blockPoint lower) (blockPoint upper)``
+    of one ``AnchoredFragment`` of the FetchRequest (ouroboros-network
+    f4bf3dd0, BlockFetch/Client.hs:163-168, ClientState.hs:326). So both
+    ends of a range are on one chain. Without the rollback markers a batch
+    could start on the old fork and end on the new one, and Haskell answers
+    such a range with InvalidIteratorRange (two blocks of slot 70, devnet
+    run 2026-12-24).
+
+    Headers before a rollback marker that are after its point are dropped:
+    they left the candidate. The headers kept end at or before the rollback
+    point and the ones after the marker start at its child, so together they
+    are still one run of the new candidate and stay in one range (Haskell
+    also merges adjacent fragments into one request, ClientState.hs:330-335).
+    """
+    ranges: list[tuple[Any, Any]] = []
+    batch: list[Any] = []
+    for item in items:
+        if isinstance(item, _RolledBack):
+            keep_to = getattr(item.point, "slot", None)
+            batch = [] if keep_to is None else [p for p in batch if p.slot <= keep_to]
+        else:
+            batch.append(item)
+    if batch:
+        ranges.append((batch[0], batch[-1]))
+    return ranges
+
+
+async def _run_range_builder(
+    fetch_queue: asyncio.Queue[Any],
+    range_queue: asyncio.Queue[Any],
+    stop_event: asyncio.Event,
+) -> None:
+    """Drain one peer's chain-sync events into block-fetch ranges.
+
+    One range per run of headers on the peer's candidate fragment; see
+    _fetch_ranges.
+    """
+    while not stop_event.is_set():
+        try:
+            item = await asyncio.wait_for(fetch_queue.get(), timeout=0.5)
+        except TimeoutError:
+            continue
+        items: list[Any] = [item]
+        # Drain any additional events already queued
+        while len(items) < 500:
+            try:
+                items.append(fetch_queue.get_nowait())
+            except asyncio.QueueEmpty:
+                break
+        for fetch_range in _fetch_ranges(items):
+            await range_queue.put(fetch_range)
+
+
 class _RangeTracker:
     """Track in-flight ranges per peer for re-enqueue on disconnect."""
 
@@ -497,7 +566,7 @@ class PeerManager:
             self._chain_sync_peer = peer_addr
 
         if peer_addr == self._chain_sync_peer:
-            fetch_queue: asyncio.Queue[Point] = asyncio.Queue(maxsize=1000)
+            fetch_queue: asyncio.Queue[Point | _RolledBack] = asyncio.Queue(maxsize=1000)
             _headers_received = 0
 
             async def _on_roll_forward(header: object, tip: object) -> None:
@@ -617,6 +686,9 @@ class PeerManager:
                     logger.warning("Peer %s: header parse error: %s", peer.address, exc)
 
             async def _on_roll_backward(point: object, tip: object) -> None:
+                # Mark the rollback for the range builder, so no fetch range
+                # spans the old and the new fork (see _fetch_ranges).
+                await fetch_queue.put(_RolledBack(point))
                 logger.info(
                     "Chain rollback to %s (tip=%s) from %s",
                     point,
@@ -655,23 +727,8 @@ class PeerManager:
             # of _connect_peer (NET-1: they used to be started here too, so two
             # servers read the same responder channel).
 
-            # Range builder: drain fetch_queue Points into shared range_queue
             async def _range_builder() -> None:
-                while not stop_event.is_set():
-                    batch: list[Point] = []
-                    try:
-                        point = await asyncio.wait_for(fetch_queue.get(), timeout=0.5)
-                    except TimeoutError:
-                        continue
-                    batch.append(point)
-                    # Drain any additional points already queued
-                    while len(batch) < 500:
-                        try:
-                            batch.append(fetch_queue.get_nowait())
-                        except asyncio.QueueEmpty:
-                            break
-                    if batch:
-                        await shared_range_queue.put((batch[0], batch[-1]))
+                await _run_range_builder(fetch_queue, shared_range_queue, stop_event)
 
             peer.protocol_tasks.append(
                 asyncio.create_task(

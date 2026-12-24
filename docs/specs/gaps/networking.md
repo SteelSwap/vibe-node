@@ -1279,6 +1279,26 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — the block-fetch client can request a range whose ends are on two forks
+
+**Spec reference:** Haskell: `blockFetchClient` sends one `MsgRequestRange (ChainRange (blockPoint lower) (blockPoint upper))` per `AnchoredFragment` of the `FetchRequest`, with `lower` and `upper` the first and last block of that fragment of the peer's candidate (ouroboros-network f4bf3dd0, `Ouroboros/Network/BlockFetch/Client.hs:163-168`, `ClientState.hs:326-335`). A server whose `StreamTo` block is not a descendant of the `StreamFrom` block answers `InvalidIteratorRange`.
+
+**Era:** all
+
+**Spec says:** a range request names a contiguous chain segment.
+
+**Haskell does:** as the spec: ranges come from fragments of one candidate, and adjacent fragments are merged.
+
+**Delta:** `PeerManager`'s range builder (`node/peer_manager.py`) batched every header queued from chain-sync into one range `(first, last)` and ignored `MsgRollBackward`. Headers from a fork the peer had just rolled back stayed in the batch, so a range could start on the old fork and end on the new one. On the f = 1 devnet run `20261224t023229-0a43` (2026-12-24) a Haskell node received StreamFromInclusive (slot 70, `b23852c1…`) to StreamToInclusive (slot 70, `48612e8a…`), raised `InvalidIteratorRange` and closed the connection. Part of fidelity review NET-6.
+
+**Implications:** a defect on a node path: fetches fail and connections close whenever a peer rolls back while headers are queued, which happens at every fork switch. It does not change which blocks vibe-node accepts.
+
+**Status:** repaired in M7.7.9 (VNODE-536). The rollback is queued as a marker, and headers after its point are dropped from the batch, so every range lies on the peer's current candidate (`_fetch_ranges`). The rest of M7.7.9 (`blockMatchesHeader`, order and count checks) and the fetch decision of M7.7.10 are still open.
+
+**Discovered during:** M7.7 wave D devnet verification (2026-12-24).
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).

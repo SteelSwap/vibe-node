@@ -52,10 +52,11 @@ Each issue has:
 1. **Issue created** in Plane with description and acceptance criteria
 2. **Assigned to module** with priority and labels
 3. **Agent picks up** the issue — starts implementation
-4. **Work happens** in an isolated worktree (for parallel work) or main branch (for sequential)
-5. **Review and integration** — Agent Millenial reviews, Elder Millenial approves
-6. **Docs updated** — roadmap, devlog, and any relevant architecture docs
-7. **Issue closed** in Plane
+4. **Work happens** on one branch per module, in its own worktree
+5. **Integration** — finished module branches are merged locally into one integration branch per lane group per wave, `origin/main` is merged in, and the full suite runs once
+6. **Review** — one PR per integration branch lists each module, its Plane card and its status file; Agent Millenial reviews, Elder Millenial approves and merges
+7. **Docs updated** — roadmap, devlog, and any relevant architecture docs
+8. **Issue closed** in Plane
 
 ## Transparency Bridge
 

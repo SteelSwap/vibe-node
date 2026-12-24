@@ -86,7 +86,7 @@ respond rid val = case A.parseEither parseOp val of
     "gen-header" ->
       errorObject
         rid
-        "gen-header is not built into this image yet (planned for module m7.0.10b, oracle-extras)"
+        "gen-header is its own executable in this image: docker run --entrypoint gen-header (README.md, \"Header generator (gen-header)\")"
     "encode" -> either (errorObject rid) (withId rid) (encodeOp val)
     "encode_primitive" -> either (errorObject rid) (withId rid) (encodePrimitiveOp val)
     "update_cost_models" -> either (errorObject rid) (withId rid) (updateCostModelsOp val)

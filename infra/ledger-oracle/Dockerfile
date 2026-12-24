@@ -20,6 +20,14 @@
 #   build      compiles the oracle itself
 #   runtime    a slim image with the binary and its shared libraries
 #
+# Two stages build Haskell's own gen-header (README.md, "Header generator
+# (gen-header)") and our seeded exporter of its generator; the runtime image
+# carries both next to ledger-oracle, run with --entrypoint gen-header or
+# --entrypoint gen-header-seeded:
+#   gen-header-deps   gen-header's two extra libraries, on top of deps
+#   gen-header-build  ouroboros-consensus 5.5.0.0's gen-header sources,
+#                     compiled unchanged, and gen-header/seeded/Main.hs
+#
 # Three more stages build the storage-traces exporter (README.md,
 # "Storage-model traces"); they are only built with --target storage-traces
 # and do not change the runtime image:
@@ -390,6 +398,94 @@ ENTRYPOINT ["hfc-history"]
 CMD ["--version"]
 
 ############################################################################
+# Header generator (m7.0.10c, README.md "Header generator (gen-header)").
+# Haskell's own `executable gen-header` (ouroboros-consensus.cabal:2216-2232),
+# built against this plan and copied into the runtime image below.
+FROM deps AS gen-header-deps
+
+# gen-header's plan is the oracle's (gen-header.project imports cabal.project
+# and the freeze file) plus its two extra libraries, optparse-applicative
+# 0.19.0.0 and with-utf8 1.1.0.0, both pinned by the 11.2.4 freeze file.
+COPY gen-header.project ./
+COPY gen-header/gen-header.cabal ./gen-header/
+RUN mkdir -p gen-header/app gen-header/consensus-app gen-header/seeded \
+    && cabal build exe:gen-header exe:gen-header-seeded --project-file=gen-header.project \
+         --only-dependencies -j2
+
+############################################################################
+FROM gen-header-deps AS gen-header-build
+
+# gen-header's two source files, from the ouroboros-consensus 5.5.0.0 tarball
+# the library is built from (fetched from CHaP when cabal did not keep it,
+# and checked against the SHA-256 in CHaP's signed index, as in
+# hfc-history-build). They are compiled unchanged; their SHA-256 is checked
+# here and, against the vendored files, by
+# tests/conformance/consensus/test_genheader_client.py. The library modules
+# whose code answers (Cardano.Tools.Headers: run and validate; the Praos
+# header generators, Mutation and expectedError; Praos's
+# doValidateKESSignature and doValidateVRFSignature) are checked too: they
+# are the sources the library in the store was built from.
+ARG CONSENSUS_TARBALL=/root/.cabal/packages/cardano-haskell-packages/ouroboros-consensus/5.5.0.0/ouroboros-consensus-5.5.0.0.tar.gz
+ARG CONSENSUS_TARBALL_SHA256=d0cfbdb5e4ba5608e93d0e54810609be39b0bbaf6a9f4a21fefe9506a1fa3a92
+ARG GEN_HEADER_APP=ouroboros-consensus-5.5.0.0/ouroboros-consensus-cardano/app
+RUN index_sha="$(tar -xOf /root/.cabal/packages/cardano-haskell-packages/01-index.tar \
+         ouroboros-consensus/5.5.0.0/package.json \
+       | jq -r '.signed.targets["<repo>/package/ouroboros-consensus-5.5.0.0.tar.gz"].hashes.sha256')" \
+    && test "${index_sha}" = "${CONSENSUS_TARBALL_SHA256}" \
+    && if [ ! -f "${CONSENSUS_TARBALL}" ]; then \
+         mkdir -p "$(dirname "${CONSENSUS_TARBALL}")" \
+         && curl --proto '=https' --tlsv1.2 -fsSL \
+              https://chap.intersectmbo.org/package/ouroboros-consensus-5.5.0.0.tar.gz \
+              -o "${CONSENSUS_TARBALL}"; \
+       fi \
+    && echo "${CONSENSUS_TARBALL_SHA256}  ${CONSENSUS_TARBALL}" | sha256sum -c - \
+    && mkdir -p /tmp/consensus gen-header/consensus-app/GenHeader \
+    && tar -xzf "${CONSENSUS_TARBALL}" -C /tmp/consensus ouroboros-consensus-5.5.0.0 \
+    && cd /tmp/consensus/ouroboros-consensus-5.5.0.0 \
+    && printf '%s\n' \
+         'b3c99ee113a65291396d859d7d6c9741b512245cbbdb8123f43f737a7fe5939c  ouroboros-consensus-cardano/app/gen-header.hs' \
+         '8445e3368e1f377e0922f9b19fa9cfa5ab69588822a72908b601dc887e19f4ee  ouroboros-consensus-cardano/app/GenHeader/Parsers.hs' \
+         '21187f3b0dc09ed7b68a23ad1ddaaef168859093667a81acb43e57d0c1caf93a  ouroboros-consensus-cardano/src/unstable-cardano-tools/Cardano/Tools/Headers.hs' \
+         '2fbc765f87da316cb5d5a8508da13307a2fca66208995fc11bb39c04ebcef3aa  ouroboros-consensus-protocol/src/unstable-protocol-testlib/Test/Ouroboros/Consensus/Protocol/Praos/Header.hs' \
+         '762e9bf1525402c759ad57f498dda8347b89d88ff5e7c14a9989042c0b908e6f  ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs' \
+       | sha256sum -c - \
+    && cd /oracle \
+    && cp /tmp/consensus/${GEN_HEADER_APP}/gen-header.hs gen-header/consensus-app/gen-header.hs \
+    && cp /tmp/consensus/${GEN_HEADER_APP}/GenHeader/Parsers.hs gen-header/consensus-app/GenHeader/Parsers.hs \
+    && rm -rf /tmp/consensus
+COPY gen-header/app ./gen-header/app
+COPY gen-header/seeded ./gen-header/seeded
+# --help prints Haskell's progDesc with the linked ouroboros-consensus
+# version (optparse-applicative reflows it, hence the tr); gen-header.versions.json records the versions the plan resolved
+# (the Python client reads it, vibe.tools.oracle.genheader.version).
+# gen-header-seeded must print the same bytes for the same seed, different
+# bytes for another seed, and output Haskell's validate calls Valid.
+RUN cabal build exe:gen-header exe:gen-header-seeded --project-file=gen-header.project -j2 \
+    && mkdir -p /out \
+    && cp "$(cabal list-bin exe:gen-header --project-file=gen-header.project)" /out/gen-header \
+    && cp "$(cabal list-bin exe:gen-header-seeded --project-file=gen-header.project)" /out/gen-header-seeded \
+    && strip /out/gen-header /out/gen-header-seeded \
+    && /out/gen-header --help | tr -s ' \n' '  ' | grep -q 'version: 5\.5\.0\.0' \
+    && jq -S '{compiler: ."compiler-id", \
+               packages: ([."install-plan"[] \
+                           | select(."pkg-name" == ("ouroboros-consensus", "cardano-protocol", \
+                                    "cardano-protocol-tpraos", "cardano-ledger-core", \
+                                    "cardano-ledger-binary", "cardano-crypto-class", \
+                                    "cardano-crypto-praos", "QuickCheck", \
+                                    "optparse-applicative", "with-utf8")) \
+                           | {(."pkg-name"): ."pkg-version"}] | add)}' \
+         dist-newstyle/cache/plan.json > /out/gen-header.versions.json \
+    && cat /out/gen-header.versions.json \
+    && test "$(/out/gen-header generate --count 12 | /out/gen-header validate | wc -l)" = 12 \
+    && /out/gen-header-seeded --seed 1 --count 12 > /tmp/seed1a.json \
+    && /out/gen-header-seeded --seed 1 --count 12 > /tmp/seed1b.json \
+    && /out/gen-header-seeded --seed 2 --count 12 > /tmp/seed2.json \
+    && cmp /tmp/seed1a.json /tmp/seed1b.json \
+    && ! cmp -s /tmp/seed1a.json /tmp/seed2.json \
+    && test "$(/out/gen-header validate < /tmp/seed1a.json | grep -c '^Valid ')" = 12 \
+    && rm /tmp/seed1a.json /tmp/seed1b.json /tmp/seed2.json
+
+############################################################################
 FROM ${DEBIAN_IMAGE} AS runtime
 
 ARG DEBIAN_SNAPSHOT
@@ -418,7 +514,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=build /usr/local/lib/libsodium.so* /usr/local/lib/
 COPY --from=build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
 COPY --from=build /out/ledger-oracle /usr/local/bin/ledger-oracle
-RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && ledger-oracle --version
+COPY --from=gen-header-build /out/gen-header /usr/local/bin/gen-header
+COPY --from=gen-header-build /out/gen-header-seeded /usr/local/bin/gen-header-seeded
+COPY --from=gen-header-build /out/gen-header.versions.json /usr/local/share/gen-header/versions.json
+RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && ledger-oracle --version \
+    && gen-header --help | tr -s ' \n' '  ' | grep -q 'version: 5\.5\.0\.0' \
+    && gen-header-seeded --seed 0 --count 1 | gen-header validate | grep -q '^Valid '
 
 LABEL org.opencontainers.image.title="vibe-node ledger-oracle" \
       org.opencontainers.image.description="Decode and ledger-state oracle linking the cardano-node 11.2.4 ledger and consensus libraries" \

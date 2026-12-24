@@ -13,6 +13,21 @@ run's `samples.jsonl`, from `<phase>.start` to `<phase>.end` in
 `<run>.events.json` (epoch seconds). Rounds before and after the phase are
 used only as history and lookahead. Nothing here records the host.
 
+## The verdict rule
+
+These summaries were written before the verdict needed vibe, so their
+`verdict` has only `vibe_agreed`, `control_agreed`, `watchdog_ok` and `ok`.
+They are kept as recorded. The monitor now also writes `run`,
+`vibe_observed` and `reasons` (`infra/devnet/README.md`, "The verdict needs
+vibe"): `ok` is true only if a vibe node is monitored and every vibe node
+reported a tip past genesis and agreed in every judged round, unless the run
+is declared a Haskell-only control (`--haskell-control`, labelled `run: haskell-control`).
+Every summary here is `ok: false` under both rules: vibe never answered with
+a tip (`parse` or `unreachable` in every round), so under the current rule
+each also fails with `vibe_observed: false`. None of these runs was a
+Haskell-only control. Their `control` class is the Haskell pair, and the
+`control` phase is normal running with vibe present.
+
 ## Run B: the verification run
 
 One hold of the devnet lock, sampling with the monitor at commit `5dfe7f9f`:
@@ -54,7 +69,7 @@ this is the direction its error takes on a burst: a false divergence. The
 `tests/conformance/tipmon/recorded/burst-samples.jsonl`.
 
 Run A, the first attempt at the 2 h control, recorded nothing usable: the
-SSH session that held the run dropped after about 2 h, and its samples lived
+run was interrupted after about 2 h, and its samples lived
 only in the monitor's volume, which the teardown removed. `tipmon-check.sh`
 now copies them out every minute (5dfe7f9f).
 
