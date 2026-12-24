@@ -13,7 +13,8 @@ APIs that every mini-protocol (N2N and N2C) is run through:
 * ``Ouroboros.Network.Driver.Limits``: the driver that runs a protocol peer
   over a channel under those limits, here :class:`ProtocolRunner`
   (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/Driver/Limits.hs).
-  Implemented by m7.7.3.
+  Implemented by m7.7.3: ``vibe.core.protocols.runner.ProtocolRunner``, with
+  the limits and failures of ``vibe.core.protocols.limits``.
 
 The existing ``vibe.core.multiplexer`` and ``vibe.core.protocols.runner``
 are the implementations being repaired onto this contract.
@@ -30,15 +31,15 @@ from typing import NewType, Protocol, TypeVar
 __haskell_api__ = "Network.Mux"
 
 __all__ = [
-    "LARGE_BYTE_LIMIT",
-    "LONG_WAIT",
-    "SHORT_WAIT",
-    "SMALL_BYTE_LIMIT",
-    "WAIT_FOREVER",
+    "LARGE_BYTE_LIMIT",  # noqa: F822 (module __getattr__)
+    "LONG_WAIT",  # noqa: F822 (module __getattr__)
+    "SHORT_WAIT",  # noqa: F822 (module __getattr__)
+    "SMALL_BYTE_LIMIT",  # noqa: F822 (module __getattr__)
+    "WAIT_FOREVER",  # noqa: F822 (module __getattr__)
     "ByteChannel",
-    "DecoderFailure",
-    "ExceededSizeLimit",
-    "ExceededTimeLimit",
+    "DecoderFailure",  # noqa: F822 (module __getattr__)
+    "ExceededSizeLimit",  # noqa: F822 (module __getattr__)
+    "ExceededTimeLimit",  # noqa: F822 (module __getattr__)
     "MiniProtocolDir",
     "MiniProtocolDirection",
     "MiniProtocolInfo",
@@ -46,7 +47,7 @@ __all__ = [
     "MiniProtocolNum",
     "Mode",
     "Mux",
-    "ProtocolLimitFailure",
+    "ProtocolLimitFailure",  # noqa: F822 (module __getattr__)
     "ProtocolRunner",
     "ProtocolSizeLimits",
     "ProtocolTimeLimits",
@@ -222,16 +223,15 @@ class Mux(Protocol):
 # Ouroboros.Network.Protocol.Limits
 # ---------------------------------------------------------------------------
 
-#: Haskell: ``largeByteLimit = 2500000`` (Limits.hs:105-106).
-LARGE_BYTE_LIMIT: int = 2_500_000
-#: Haskell: ``smallByteLimit = 0xffff`` (Limits.hs:108-109).
-SMALL_BYTE_LIMIT: int = 0xFFFF
-#: Haskell: ``shortWait = Just 10`` seconds (Limits.hs:111-112).
-SHORT_WAIT: float | None = 10.0
-#: Haskell: ``longWait = Just 60`` seconds (Limits.hs:114-115).
-LONG_WAIT: float | None = 60.0
-#: Haskell: ``waitForever = Nothing`` (Limits.hs:117-118).
-WAIT_FOREVER: float | None = None
+# The constants and the limit failures are defined once, in
+# ``vibe.core.protocols.limits`` (the driver raises them; m7.7.3), and
+# re-exported here, lazily through the module ``__getattr__`` below (a
+# contract imports only contracts at import time, plan §2.1), so both names
+# are the same objects:
+# ``largeByteLimit``/``smallByteLimit``/``shortWait``/``longWait``/``waitForever``
+# (Limits.hs:105-118), ``ExceededSizeLimit``/``ExceededTimeLimit``
+# (Limits.hs:42-56) and ``Ouroboros.Network.Driver.Simple.DecoderFailure``
+# (Simple.hs:92-101).
 
 
 class ProtocolSizeLimits(Protocol[St_contra]):
@@ -265,7 +265,9 @@ class ProtocolTimeLimitsWithRnd(Protocol[St_contra]):
     """Per-state time limit drawn with a pseudorandom generator.
 
     N2N chain-sync uses this form: in ``StNext StMustReply`` an untrusted
-    peer's timeout is drawn uniformly from 135-269 s
+    peer's timeout is drawn uniformly from ``minChainSyncTimeout`` 601 s to
+    ``maxChainSyncTimeout`` 911 s (ChainSync/Codec.hs:56-63; the comment in
+    TimeLimits.hs still says 135-269 s)
     (``Cardano.Network.Protocol.ChainSync.Codec.TimeLimits.timeLimitsChainSync``,
     vendor/ouroboros-network/cardano-diffusion/protocols/lib/Cardano/Network/Protocol/ChainSync/Codec/TimeLimits.hs).
     The generator is threaded through: the call returns the limit and the
@@ -279,38 +281,6 @@ class ProtocolTimeLimitsWithRnd(Protocol[St_contra]):
     ) -> tuple[float | None, random.Random]:
         """``timeLimitForStateWithRnd``: the limit in seconds and the next generator."""
         ...
-
-
-class ProtocolLimitFailure(Exception):
-    """A peer broke a size or time limit; the connection is torn down.
-
-    Haskell: ``Ouroboros.Network.Protocol.Limits.ProtocolLimitFailure`` (Limits.hs:42-56).
-    """
-
-    def __init__(self, state: object) -> None:
-        super().__init__(state)
-        self.state = state
-
-
-class ExceededSizeLimit(ProtocolLimitFailure):
-    """``ExceededSizeLimit (StateToken st)`` (Limits.hs:43-49)."""
-
-
-class ExceededTimeLimit(ProtocolLimitFailure):
-    """``ExceededTimeLimit (StateToken st)`` (Limits.hs:50-56)."""
-
-
-class DecoderFailure(Exception):
-    """The codec failed to decode a message in ``state``.
-
-    Haskell: ``Ouroboros.Network.Driver.Simple.DecoderFailure``
-    (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/Driver/Simple.hs:92-101).
-    """
-
-    def __init__(self, state: object, failure: object) -> None:
-        super().__init__(state, failure)
-        self.state = state
-        self.failure = failure
 
 
 # ---------------------------------------------------------------------------
@@ -364,3 +334,27 @@ class ProtocolRunner(Protocol[St, Msg]):
     def outstanding(self) -> int:
         """Number of pipelined sends not yet collected."""
         ...
+
+
+_LIMITS_REEXPORTS = frozenset(
+    {
+        "LARGE_BYTE_LIMIT",
+        "LONG_WAIT",
+        "SHORT_WAIT",
+        "SMALL_BYTE_LIMIT",
+        "WAIT_FOREVER",
+        "DecoderFailure",
+        "ExceededSizeLimit",
+        "ExceededTimeLimit",
+        "ProtocolLimitFailure",
+    }
+)
+
+
+def __getattr__(name: str) -> object:
+    """The re-exports of ``vibe.core.protocols.limits``, imported on first use (PEP 562)."""
+    if name in _LIMITS_REEXPORTS:
+        from vibe.core.protocols import limits
+
+        return getattr(limits, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

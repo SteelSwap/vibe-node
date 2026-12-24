@@ -36,8 +36,7 @@
 11. `txsubmission_protocol.py:610` — tx-submission MsgDone
 
 ### Add `isEnabledFor` guards (14 hot-path call sites)
-- `vibe-core/protocols/runner.py:177, :269` — every protocol send/recv
-- `vibe-core/protocols/pipelining.py:178, :217` — every pipelined send/recv
+- `vibe-core/protocols/runner.py` `send_message`/`_recv_in` — every protocol send/recv, pipelined or not (m7.7.3 deleted `pipelining.py`)
 - `storage/volatile.py:230` — every block add
 - `storage/chaindb.py:150, :178, :272, :280, :290` — per-block chain ops
 - `node/kernel.py:323` — every block added to kernel

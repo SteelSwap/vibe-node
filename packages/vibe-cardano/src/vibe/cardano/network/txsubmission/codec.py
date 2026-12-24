@@ -169,11 +169,24 @@ def encode_init() -> bytes:
     return legacy_cbor.dumps([MSG_INIT])
 
 
+def _indefinite(key: int, items: list[bytes]) -> bytes:
+    """``encodeListLen 2 <> encodeWord key <> encodeListLenIndef <> items <> encodeBreak``.
+
+    Haskell writes every list of ``MsgReplyTxIds``, ``MsgRequestTxs`` and
+    ``MsgReplyTxs`` with indefinite length, and its decoder reads them with
+    ``decodeListLenIndef``, which fails on a definite-length list
+    (ouroboros-network f4bf3dd0,
+    ``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/TxSubmission2/Codec.hs:329-356``
+    and ``:405-438``). ``key`` is below 24, so its head is one byte.
+    """
+    return bytes((0x82, key, 0x9F)) + b"".join(items) + b"\xff"
+
+
 def encode_reply_tx_ids(txids: list[tuple[bytes, int]]) -> bytes:
     """Encode MsgReplyTxIds: ``[1, [_ [txid, size], ...]]``.
 
-    The inner list uses indefinite-length encoding to match the Haskell
-    wire format (encodeListLenIndef + encodeBreak).
+    The inner list is indefinite-length, as Haskell's ``encodeTxSubmission2``
+    writes it (TxSubmission2/Codec.hs:329-343); see :func:`_indefinite`.
 
     Parameters
     ----------
@@ -182,28 +195,11 @@ def encode_reply_tx_ids(txids: list[tuple[bytes, int]]) -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    # Build the indefinite-length inner list manually.
-    # Each element is a 2-element definite-length list [txid, size].
-    inner_items = [[txid, size] for txid, size in txids]
-    # cbor2 will encode a regular list as definite-length by default.
-    # The Haskell codec uses indefinite-length, but definite-length is
-    # also valid CBOR and decoders must accept both. We use a CBORTag
-    # workaround or just encode definite -- the Haskell decoder accepts
-    # definite-length lists too. Let's match Haskell exactly with
-    # indefinite-length encoding.
-    inner = legacy_cbor.CBORTag(
-        tag=0xFFFF,  # placeholder, we'll do manual encoding
-        value=inner_items,
-    )
-    # Actually, cbor2 doesn't have a clean indefinite-length list API.
-    # The Haskell decoder uses decodeListLenIndef which accepts both
-    # definite and indefinite length. We'll use definite-length encoding
-    # which is fully interoperable.
-    return legacy_cbor.dumps([MSG_REPLY_TX_IDS, inner_items])
+    return _indefinite(MSG_REPLY_TX_IDS, [legacy_cbor.dumps([txid, size]) for txid, size in txids])
 
 
 def encode_reply_txs(txs: list[bytes]) -> bytes:
-    """Encode MsgReplyTxs: ``[3, [_ tx, ...]]``.
+    """Encode MsgReplyTxs: ``[3, [_ tx, ...]]``, indefinite-length (Codec.hs:352-356).
 
     Parameters
     ----------
@@ -212,7 +208,7 @@ def encode_reply_txs(txs: list[bytes]) -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return legacy_cbor.dumps([MSG_REPLY_TXS, txs])
+    return _indefinite(MSG_REPLY_TXS, [legacy_cbor.dumps(tx) for tx in txs])
 
 
 def encode_done() -> bytes:
@@ -246,7 +242,7 @@ def encode_request_tx_ids(blocking: bool, ack_count: int, req_count: int) -> byt
 
 
 def encode_request_txs(txids: list[bytes]) -> bytes:
-    """Encode MsgRequestTxs: ``[2, [_ txid, ...]]``.
+    """Encode MsgRequestTxs: ``[2, [_ txid, ...]]``, indefinite-length (Codec.hs:346-350).
 
     Parameters
     ----------
@@ -255,7 +251,7 @@ def encode_request_txs(txids: list[bytes]) -> bytes:
 
     Returns CBOR bytes ready for the multiplexer.
     """
-    return legacy_cbor.dumps([MSG_REQUEST_TXS, txids])
+    return _indefinite(MSG_REQUEST_TXS, [legacy_cbor.dumps(txid) for txid in txids])
 
 
 # ---------------------------------------------------------------------------
