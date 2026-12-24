@@ -37,6 +37,18 @@ def _rows() -> list[dict]:
     return json.loads(VECTORS.read_text())["rows"]
 
 
+def test_vectors_record_a_pinned_image() -> None:
+    """The frozen answers name the pinned image that wrote them (README, "Pinned image")."""
+    from vibe.tools.oracle.ledger import PINNED_IMAGES
+
+    _rows()
+    oracle = json.loads(VECTORS.read_text())["oracle"]
+    pins = {d for p in PINNED_IMAGES for d in (p.manifest_digest, p.config_digest)}
+    assert oracle["image_id"] in pins
+    assert oracle["target"] == "cardano-node 11.2.4"
+    assert oracle["ops"] == ["translate_era", "translate_chain_dep_state"]
+
+
 def test_era_translations_match_haskell() -> None:
     from vibe.cardano.consensus.hardfork.cardano import can_hard_fork as chf
     from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra

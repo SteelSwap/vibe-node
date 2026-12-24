@@ -38,7 +38,8 @@ from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node.cardano_config import build_node_configuration
-from vibe.tools.oracle.ledger_view_forecast_vectors import OUT, VECTORS
+from vibe.tools.oracle.ledger import PINNED_IMAGES
+from vibe.tools.oracle.ledger_view_forecast_vectors import META, OUT, VECTORS
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
@@ -51,6 +52,18 @@ ROWS: list[dict[str, Any]] = (
 )
 CONWAY = 6
 EPOCH_LENGTH = 500  # the devnet's shelley-genesis epochLength
+
+
+def test_meta_records_a_pinned_image() -> None:
+    """The frozen answers name the pinned image that wrote them (README, "Pinned image")."""
+    if not META.exists():
+        pytest.skip(PENDING)
+    meta = json.loads(META.read_text())
+    pins = {d for p in PINNED_IMAGES for d in (p.manifest_digest, p.config_digest)}
+    assert meta["oracle"]["image_id"] in pins
+    assert meta["oracle"]["target"] == "cardano-node 11.2.4"
+    assert meta["oracle"]["ops"] == ["ledger_view_forecast", "protocol_ledger_view"]
+    assert meta["cases"] == len(ROWS)
 
 
 def _rows() -> list[Any]:
