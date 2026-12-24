@@ -424,3 +424,80 @@ def test_the_stored_m7_0_7_samples_still_replay_with_the_sampled_rule():
     ]
     d = replay(rounds, nodes)
     assert d["rule"] == "sampled" and d["classes"]["control"]["agreed"] == 88
+
+
+# ---------------------------------------------------------------------------
+# The m7.0.7b review
+# ---------------------------------------------------------------------------
+
+
+def test_the_window_boundary_is_inclusive_at_2160_slots_on_a_chain_and_from_genesis():
+    c = blocks(2, step=2161)  # slots 1 and 2162
+    run = Run(nodes=[H1, H2])
+    run.round({"haskell-node-1": c[1], "haskell-node-2": c[0]})  # 2161 apart
+    run.round({"haskell-node-1": Blk(9, 2160, None), "haskell-node-2": None})  # genesis, 2160
+    run.round({"haskell-node-1": Blk(9, 2161, None), "haskell-node-2": None})  # genesis, 2161
+    assert kinds(run.finish(), PAIRS[0]) == ["slot_distance", "agree", "slot_distance"]
+
+
+def test_a_divergence_says_what_proves_it():
+    """``evidence``: same_slot, fork (the walk passed the lower head) or unknown (a header missing)."""
+    c = blocks(4)
+    x, y = Blk(4, c[3].slot + 3, c[3], "x"), Blk(4, c[3].slot + 3, c[3], "y")
+    z = Blk(4, c[3].slot + 5, c[3], "z")
+    run = Run(nodes=[H1, H2])
+    run.round({"haskell-node-1": x, "haskell-node-2": y})
+    run.round({"haskell-node-1": x, "haskell-node-2": z})
+    gap = blocks(3, start=z, fork="g")
+    run.published.add(gap[1].hash)  # no follower delivered it
+    run.round({"haskell-node-1": c[3], "haskell-node-2": gap[2]})
+    out = run.finish()
+    assert [e.pairs[PAIRS[0]].evidence for e in out] == ["same_slot", "fork", "unknown"]
+    mon = TipMon([H1, H2], lambda n: None, rule="ancestry", clock=lambda: 0.0, started=1000.0)
+    for r in run.rounds:
+        mon.ingest(r)
+    mon.finish()
+    d = mon.summary.to_dict(2000.0)
+    assert d["classes"]["control"]["diverged_evidence"] == {
+        "fork": 1,
+        "same_slot": 1,
+        "unknown": 1,
+    }
+    assert d["pairs"]["haskell-node-1|haskell-node-2"]["diverged_evidence"]["unknown"] == 1
+
+
+def test_a_fork_that_heals_between_two_rounds_is_recorded_though_no_round_diverged():
+    """A slot battle that resolves within one round interval.
+
+    No round sees two heads on two chains, so every round agrees (criterion
+    7 is about tips), but both blocks reached the monitor: the summary lists
+    the fork (two headers at one block number).
+    """
+    c = blocks(3)
+    lost = Blk(3, c[2].slot + 4, c[2], "lost")
+    won = Blk(3, c[2].slot + 4, c[2], "won")
+    nxt = Blk(4, won.slot + 20, won, "won")
+    run = Run(nodes=[H1, H2])
+    run.round({"haskell-node-1": c[2], "haskell-node-2": c[2]})
+    # Between the rounds node 2 forged `lost`, then adopted `won` and `nxt`.
+    r = Round(
+        1,
+        run.t,
+        {"haskell-node-1": NodeSample(nxt.tip), "haskell-node-2": NodeSample(nxt.tip)},
+        False,
+        2,
+        (lost.row, won.row, nxt.row),
+    )
+    run.rounds.append(r)
+    run.out.extend(run.ev.ingest(r))
+    out = run.finish()
+    assert kinds(out, PAIRS[0]) == ["agree", "agree"]
+    assert [(f["block"], sorted(f["hashes"])) for f in run.ev.forks] == [
+        (3, sorted([lost.hash, won.hash]))
+    ]
+    mon = TipMon([H1, H2], lambda n: None, rule="ancestry", clock=lambda: 0.0, started=1000.0)
+    for rr in run.rounds:
+        mon.ingest(rr)
+    mon.finish()
+    forks = mon.summary.to_dict(2000.0)["forks"]
+    assert forks["count"] == 1 and forks["listed"][0]["block"] == 3

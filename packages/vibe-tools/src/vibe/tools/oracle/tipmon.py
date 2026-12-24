@@ -34,6 +34,9 @@ chain) or its failure, and the headers it added since the last round.
   meets a header the monitor never received (no follower delivered it);
 * ``|slot(a) - slot(b)| > window_slots`` (2160) with no proof of two chains
   is ``slot_distance``;
+* each ``diverged`` pair records its proof, ``evidence``: ``same_slot``,
+  ``fork`` (the walk passed the lower slot) or ``unknown`` (a header on the
+  walk never arrived), counted as ``diverged_evidence``;
 * vibe is the node under test, so a vibe head must also be on a Haskell
   node's followed chain: some Haskell node's head, in a round up to ``grace``
   seconds after this one (default 10 s), is that block or descends from it.
@@ -48,7 +51,10 @@ This is exact ancestry of the followed chains: one node a few blocks behind
 another is on its chain (agreement), a burst of blocks is never a
 divergence (each follower holds every header, whatever the round timing),
 and a fork (two blocks at one height, or a partition) is ``diverged`` for as
-long as each node's head is not on the other's chain. A follower lags its
+long as each node's head is not on the other's chain. Rounds see heads, so
+a fork settled between two rounds (a slot battle resolved within a second)
+diverges no round; the summary's ``forks`` lists every block number at which
+the monitor received two headers, whether a round saw the fork or not. A follower lags its
 node only by the time a header takes to arrive; one whose node announces a
 tip that is not on the followed chain for longer than ``--probe-timeout`` is
 ``lagging``. A Haskell node's head may run one pipelined (tentative) header
@@ -788,7 +794,12 @@ class PairResult:
     ok: bool
     kind: str  # "agree" or a FAILURE_KINDS entry
     slot_distance: int | None = None
-    match: str | None = None  # same | history | lookahead | origin
+    match: str | None = None  # same | history | lookahead | origin | ancestor
+    #: The ancestry rule's proof of a ``diverged`` pair: ``same_slot`` (two
+    #: heads in one slot), ``fork`` (the walk down the higher head's parents
+    #: passed the lower head's slot) or ``unknown`` (a header on the walk never
+    #: reached the monitor, so no ancestry is shown).
+    evidence: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1037,10 +1048,24 @@ class AncestryEvaluator(Evaluator):
         #: A bound on memory: a devnet adds a few headers a minute.
         self.max_headers = 64 * max(64, self.window_slots)
         self._rounds_since_prune = 0
+        # block number -> the header hashes the monitor received at it; two
+        # or more are a fork, whether or not a round ever saw it (a slot
+        # battle can resolve between two rounds).
+        self.by_height: dict[int, set[str]] = {}
+        self.forks: list[dict[str, object]] = []
+        self.fork_count = 0
 
     def _record(self, rnd: Round) -> None:
         for h, slot, block, prev in rnd.headers:
-            self.headers.setdefault(h, (slot, block, prev))
+            if h in self.headers:
+                continue
+            self.headers[h] = (slot, block, prev)
+            at = self.by_height.setdefault(block, set())
+            at.add(h)
+            if len(at) == 2:
+                self.fork_count += 1
+                if len(self.forks) < _MAX_LISTED:
+                    self.forks.append({"block": block, "ts": round(rnd.ts, 3), "hashes": at})
         for name, s in rnd.samples.items():
             t = s.tip
             if t is None:
@@ -1108,19 +1133,21 @@ class AncestryEvaluator(Evaluator):
             ta, tb = sa.tip, sb.tip
             dist = abs(ta.slot - tb.slot)
             rel: bool | None
+            evidence = None
             if ta.key == tb.key:
                 rel, match = True, "same"
             elif ta.origin or tb.origin:
                 rel, match = True, "origin"
             elif ta.slot == tb.slot:
-                rel, match = False, None  # two blocks in one slot
+                rel, match, evidence = False, None, "same_slot"  # two blocks in one slot
             else:
                 lo, hi = (ta, tb) if ta.slot < tb.slot else (tb, ta)
                 rel, match = self.is_ancestor(lo, hi), "ancestor"
+                evidence = {False: "fork", None: "unknown"}.get(rel)  # type: ignore[arg-type]
             if rel is not True and dist <= window:
-                out[(a, b)] = PairResult(False, "diverged", dist)
+                out[(a, b)] = PairResult(False, "diverged", dist, evidence=evidence)
             elif rel is False:
-                out[(a, b)] = PairResult(False, "diverged", dist)
+                out[(a, b)] = PairResult(False, "diverged", dist, evidence=evidence)
             elif dist > window:
                 out[(a, b)] = PairResult(False, "slot_distance", dist, match)
             elif not (self._confirmed(ta, a, limit) and self._confirmed(tb, b, limit)):
@@ -1148,6 +1175,8 @@ class AncestryEvaluator(Evaluator):
             keep = sorted(self.headers.items(), key=lambda kv: kv[1][0])[-self.max_headers :]
             self.headers = dict(keep)
         self.on_haskell = {h: v for h, v in self.on_haskell.items() if h in self.headers}
+        heights = {v[1] for v in self.headers.values()}
+        self.by_height = {b: at for b, at in self.by_height.items() if b in heights}
 
 
 def make_evaluator(nodes: Sequence[NodeSpec], rule: str, **kw: float) -> Evaluator:
@@ -1175,6 +1204,11 @@ class _Tally:
     max_slot_distance: int | None = None
     failures: dict[str, int] = field(default_factory=dict)
     match: dict[str, int] = field(default_factory=dict)
+    evidence: dict[str, int] = field(default_factory=dict)
+
+    def add_evidence(self, evidence: Iterable[str]) -> None:
+        for k in set(evidence):
+            self.evidence[k] = self.evidence.get(k, 0) + 1
 
     def add(self, ok: bool, kinds: Iterable[str], dist: int | None, match: str | None) -> None:
         self.rounds += 1
@@ -1189,7 +1223,7 @@ class _Tally:
             self.match[match] = self.match.get(match, 0) + 1
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        d: dict[str, object] = {
             "rounds": self.rounds,
             "agreed": self.agreed,
             "ratio": _ratio(self.agreed, self.rounds),
@@ -1197,6 +1231,10 @@ class _Tally:
             "failures": dict(sorted(self.failures.items())),
             "match": dict(sorted(self.match.items())),
         }
+        if self.evidence:
+            # The ancestry rule: what proved each diverged round (PairResult).
+            d["diverged_evidence"] = dict(sorted(self.evidence.items()))
+        return d
 
 
 @dataclass(slots=True)
@@ -1304,12 +1342,15 @@ class Summary:
         per_class: dict[str, list[tuple[tuple[str, str], PairResult]]] = {}
         for p, r in e.pairs.items():
             self.pair_tally[p].add(r.ok, [r.kind], r.slot_distance, r.match)
+            if r.evidence is not None:
+                self.pair_tally[p].add_evidence([r.evidence])
             per_class.setdefault(self.ev.pair_class(p), []).append((p, r))
         for c, results in per_class.items():
             ok = all(r.ok for _, r in results)
             kinds = [r.kind for _, r in results if not r.ok]
             dists = [r.slot_distance for _, r in results if r.slot_distance is not None]
             self._class_round(c, w, ts, ok, kinds, max(dists) if dists else None)
+            self.class_tally[c].add_evidence(r.evidence for _, r in results if r.evidence)
 
     def _class_round(
         self, c: str, w: dict[str, object], ts: float, ok: bool, kinds: list[str], dist: int | None
@@ -1485,6 +1526,19 @@ class Summary:
                 }
                 for _, w in sorted(self.windows.items())
             ],
+            **(
+                {
+                    "forks": {
+                        "count": ev.fork_count,
+                        "listed": [
+                            {**f, "hashes": sorted(f["hashes"])}  # type: ignore[call-overload]
+                            for f in ev.forks
+                        ],
+                    }
+                }
+                if isinstance(ev, AncestryEvaluator)
+                else {}
+            ),
             "watchdog": {
                 "horizon": None if self.horizon is None else self.horizon.to_dict(),
                 "trip_count": self.trip_count,

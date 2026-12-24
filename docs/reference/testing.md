@@ -153,7 +153,10 @@ every header extends it and every rollback lands on it. Every second the
 monitor judges each pair by exact ancestry: two heads agree when they are the
 same block, or the lower one is an ancestor of the other, within 2160 slots.
 A burst of blocks is therefore never a divergence, and a fork (two blocks at
-one height, a partition) is one for as long as it lasts. A vibe head must
+one height, a partition) is one for as long as it lasts; each diverged pair
+records its proof (`same_slot`, `fork` or `unknown`), and the summary lists
+every fork the monitor received (`forks`), including one settled between two
+rounds. A vibe head must
 also reach a Haskell node's followed chain within 10 s (`unconfirmed`
 otherwise), so a vibe chain no Haskell node adopts never agrees. vibe is
 checked against each Haskell node, and the two Haskell nodes against each
@@ -189,8 +192,10 @@ Haskell-only run is judged without vibe only when it is declared a control
 
 The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
 suite) check the CBOR module against cbor2, the follower's state machine
-against a scripted fake node (agency, every message, `MsgAwaitReply`,
-rollbacks past the window, garbage, closed and stalled connections), the
+against a scripted fake node (agency, every message, `MsgAwaitReply`
+with and without the announced tip on the chain, rollbacks past the window,
+split and coalesced SDUs, garbage, flooding, closed and stalled
+connections), the
 follower on transcripts recorded from a Haskell 11.2.4 node and from vibe on
 the devnet, the ancestry rule (identical chains, a node behind, a burst, a
 fork at one height, a partition that heals, vibe heads no Haskell node

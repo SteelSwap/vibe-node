@@ -282,7 +282,7 @@ stateDiagram-v2
     Idle --> CanAwait: MsgRequestNext
     CanAwait --> Idle: MsgRollForward (header extends the chain)
     CanAwait --> Idle: MsgRollBackward (point on the chain)
-    CanAwait --> MustReply: MsgAwaitReply (at the node's tip)
+    CanAwait --> MustReply: MsgAwaitReply (at the tip if the announced tip is on the chain)
     MustReply --> Idle: MsgRollForward / MsgRollBackward
     CanAwait --> Failed: anything else, bad header, rollback off the chain, 10 s
     Failed --> [*]: classified failure, reconnect after 1 s
@@ -299,7 +299,9 @@ stateDiagram-v2
   `node-to-node-version-data-v14.cddl`). Then chain-sync as a Haskell client
   runs it: `MsgFindIntersect [Origin]`, `MsgRequestNext`, `MsgRollForward`,
   `MsgRollBackward`, `MsgAwaitReply` (`ChainSync/Type.hs:34-180`,
-  `Codec.hs:106-178`, `chain-sync.cddl`), and the keep-alive client
+  `Codec.hs:106-178`, `chain-sync.cddl`), with the points of
+  `MsgFindIntersect` in an indefinite-length array as the Haskell client's
+  `encodeList` writes them (`Codec.hs:204-207`), and the keep-alive client
   (`KeepAlive/Codec.hs:37-116`), which a Haskell responder needs within 97 s.
   Mux SDU framing per `network-mux` `Codec.hs:17-99`. The module docstring
   cites every wire format.
@@ -310,8 +312,11 @@ stateDiagram-v2
   requires (`HeaderValidation.hs:367-395`: prev hash, block number + 1, a
   later slot), and a `MsgRollBackward` must land on the chain. The chain keeps
   2160 slots of headers below its head. The follower is at the node's tip
-  when the node answers `MsgAwaitReply`, or when the tip in its last message
-  is on the followed chain. The tip is not the head: with diffusion
+  when the tip in the node's last message is on the followed chain; a
+  `MsgAwaitReply` counts only on that condition, since a Haskell server
+  answers it only after every header up to the tip it announced
+  (`ChainSync/Server.hs:126-142`), and one with the announced tip off the
+  chain is `syncing`, or `lagging` after 5 s. The tip is not the head: with diffusion
   pipelining a Haskell node serves its tentative chain
   (`ChainDB.TentativeChain`, ouroboros-consensus-diffusion
   `NodeToNode.hs:869`) but announces its selected tip
@@ -326,7 +331,13 @@ stateDiagram-v2
   slot), and their slots are at most 2160 apart. Two heads in one slot, or a
   walk that passes the lower slot without meeting the lower head, are
   `diverged`; on one chain but more than 2160 slots apart is
-  `slot_distance`. A node a few blocks behind is on its peer's chain, so a
+  `slot_distance`. Every `diverged` pair carries its proof (`evidence`:
+  `same_slot`, `fork`, or `unknown` when a header on the walk never reached
+  the monitor), counted per pair and class as `diverged_evidence`. Rounds
+  see heads, so a fork that resolves between two rounds (a slot battle
+  settled in under a second) diverges no round; the summary's `forks` lists
+  every block number at which the monitor received two headers, seen by a
+  round or not. A node a few blocks behind is on its peer's chain, so a
   burst of blocks is never a divergence (the m7.0.7 rule's one false
   divergence in run B), and a fork (two blocks at one height, a partition)
   is a divergence for as long as neither head is on the other's chain.
@@ -425,10 +436,22 @@ network for a while, an approximation of the m7.0.12 netem partition; the
 monitor keeps following it on its own network and sees both sides' forks),
 `stop-vibe` and `freeze` (both Haskell nodes paused until the watchdog must
 trip). It ends with `acceptance.json`, the m7.0.7b checks of each phase that
-ran: the control agreed in every round and saw block bursts, the partition
-was reported diverged (and whether it healed), stopped vibe was
-`unreachable`/`timeout` with no agreed round, the freeze tripped the
-watchdog.
+ran:
+
+- `control`: no false divergence. Every control round that did not agree is
+  `diverged` with a proof of two chains (`same_slot` or `fork`, a real fork
+  such as a slot battle; the recorded capture had one in 120 s), none is
+  unproven or another failure, and no fork span lasts over
+  `SHORT_FORK_SECONDS` (30). `strict` says whether every control round
+  agreed. The head moves show the block bursts.
+- `short-fork/<phase>` (control, partition): the forks the monitor received
+  and whether a round reported one as proven divergence; "not observed" when
+  no fork happened, since a slot battle cannot be forced.
+- `partition`: diverged control rounds while haskell-node-2 was cut off, and
+  whether it healed.
+- `stop-vibe`: vibe agreed in some round before the stop, and from 10 s after
+  it no vibe round agreed and its failures are `unreachable` or `timeout`.
+- `freeze`: the watchdog tripped.
 
 ```bash
 infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \

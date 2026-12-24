@@ -172,14 +172,25 @@ print(f"  watchdog trips: {[(t['node'], t['elapsed_s']) for t in s['watchdog']['
 EOF
 done
 # The m7.0.7b acceptance (VNODE-643), per phase that ran:
-#   control    the two Haskell nodes agreed in every round (no false
-#              divergence), and the followed heads show the block bursts the
-#              window held (rounds whose head advanced more than one block);
+#   control    no false divergence: every control round that did not agree
+#              is `diverged` with a proof of two chains (evidence same_slot
+#              or fork: a real fork, e.g. a slot battle), none is unproven
+#              (evidence unknown) or another failure kind, and no fork span
+#              lasts more than SHORT_FORK_SECONDS (30). `strict` says whether
+#              every control round agreed (question 6 for Elder: is a slot
+#              battle caught by a round acceptable in the control?). The
+#              followed heads show the block bursts the window held (rounds
+#              whose head advanced more than one block);
+#   short-fork (reported with control and partition) the forks the monitor
+#              received (two headers at one block number) and whether any
+#              round reported one as proven divergence; null when no fork
+#              happened (a slot battle cannot be forced on the devnet);
 #   partition  diverged control rounds while haskell-node-2 was cut off, and
 #              whether every control round agreed in the second half of the
 #              recovery (a partition longer than k blocks a side cannot heal);
-#   stop-vibe  from 10 s after the stop, no vibe round agreed and the vibe
-#              failures are unreachable or timeout;
+#   stop-vibe  vibe agreed in some round before the stop (else the check
+#              proves nothing), and from 10 s after the stop no vibe round
+#              agreed and the vibe failures are unreachable or timeout;
 #   freeze     the watchdog tripped.
 window() {  # NAME FROM-EVENT TO-EVENT: replay a sub-window of a phase
     local range
@@ -195,11 +206,13 @@ if a in e and b in e:
         --since "$since" --until "$until" --out "$OUT/window-$1.summary.json" >/dev/null || true
 }
 window partition-heal partition.reconnected partition.end
+window stop-vibe-before start stop-vibe.stopped
 window stop-vibe-after stop-vibe.stopped stop-vibe.end
-python3 - "$OUT" "$@" <<'EOF' || echo "tipmon-check: no acceptance summary"
-import json, sys
+SHORT_FORK_SECONDS="${SHORT_FORK_SECONDS:-30}" python3 - "$OUT" "$@" <<'EOF' || echo "tipmon-check: no acceptance summary"
+import json, os, sys
 from pathlib import Path
 out, phases = Path(sys.argv[1]), sys.argv[2:]
+short_fork_s = float(os.environ["SHORT_FORK_SECONDS"])
 def load(name):
     p = out / name
     return json.loads(p.read_text()) if p.exists() else None
@@ -212,10 +225,29 @@ for p in phases:
     ctl = s["classes"].get("control", {})
     vib = s["classes"].get("vibe", {})
     moves = {n: d.get("head_moves") for n, d in s["nodes"].items()}
+    forks = s.get("forks", {"count": 0, "listed": []})
+    proven = sum(n for k, n in ctl.get("diverged_evidence", {}).items() if k != "unknown")
+    if p in ("control", "partition"):
+        acc[f"short-fork/{p}"] = {
+            "ok": None if forks["count"] == 0 else proven > 0,
+            "forks_received": forks["count"],
+            "proven_diverged_rounds": proven,
+            "forks": forks["listed"][:20],
+        }
     if p == "control":
-        ok = ctl.get("rounds", 0) > 0 and ctl["agreed"] == ctl["rounds"]
+        rounds = ctl.get("rounds", 0)
+        failures = ctl.get("failures", {})
+        evidence = ctl.get("diverged_evidence", {})
+        spans = s.get("spans", {}).get("control", [])
+        longest = max((sp["duration_s"] for sp in spans), default=0.0)
+        false_div = evidence.get("unknown", 0) + sum(
+            n for k, n in failures.items() if k != "diverged"
+        )
+        ok = rounds > 0 and false_div == 0 and longest <= short_fork_s
         bursts = sum((m or {}).get("advance_multi", 0) for m in moves.values())
-        acc[p] = {"ok": ok, "control": ctl, "bursts": bursts, "head_moves": moves, "vibe": vib}
+        acc[p] = {"ok": ok, "strict": rounds > 0 and ctl["agreed"] == rounds,
+                  "false_divergence_rounds": false_div, "longest_span_s": longest,
+                  "control": ctl, "bursts": bursts, "head_moves": moves, "vibe": vib}
     elif p == "partition":
         heal = load("window-partition-heal.summary.json")
         hc = heal["classes"]["control"] if heal else {}
@@ -224,15 +256,21 @@ for p in phases:
         acc[p] = {"ok": diverged > 0, "diverged_rounds": diverged, "healed": healed,
                   "control": ctl, "heal_window": hc}
     elif p == "stop-vibe":
+        before = load("window-stop-vibe-before.summary.json")
+        vb = before["classes"]["vibe"] if before else {}
         w = load("window-stop-vibe-after.summary.json")
         v = w["classes"]["vibe"] if w else {}
         kinds = set(v.get("failures", {}))
-        ok = bool(v) and v["rounds"] > 0 and v["agreed"] == 0 and kinds <= {"unreachable", "timeout"}
-        acc[p] = {"ok": ok, "vibe_after_stop": v}
+        agreed_before = vb.get("agreed", 0) > 0
+        ok = (agreed_before and bool(v) and v["rounds"] > 0 and v["agreed"] == 0
+              and kinds <= {"unreachable", "timeout"})
+        acc[p] = {"ok": ok, "vibe_agreed_before_stop": agreed_before,
+                  "vibe_before_stop": vb, "vibe_after_stop": v}
     elif p == "freeze":
         acc[p] = {"ok": s["watchdog"]["trip_count"] > 0, "trips": s["watchdog"]["trips"]}
 (out / "acceptance.json").write_text(json.dumps(acc, indent=2, sort_keys=True) + "\n")
 for p, a in acc.items():
-    print(f"tipmon-check: acceptance {p}: {'ok' if a['ok'] else 'NOT ok'}")
+    verdict = "not observed" if a["ok"] is None else ("ok" if a["ok"] else "NOT ok")
+    print(f"tipmon-check: acceptance {p}: {verdict}")
 EOF
 echo "tipmon-check: results in $OUT"
