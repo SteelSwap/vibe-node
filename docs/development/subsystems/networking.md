@@ -41,7 +41,7 @@ The ingress limits are per channel, and stay unlimited until M7.7.4 registers th
 
 ### Adversarial-peer harness
 
-`tests/network_oracle/` holds a raw N2N peer (`mux_peer.py`, standard library
+`tests/conformance/network_oracle/` holds a raw N2N peer (`mux_peer.py`, standard library
 only) that handshakes and then writes any SDU bytes. The same scripts run
 against vibe-node's real listener and against a Haskell node:
 

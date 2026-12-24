@@ -5,7 +5,7 @@ For the devnet check that vibe-node's egress is what a Haskell peer expects:
 capture vibe-node's node-to-node traffic to a Haskell node (``tcpdump -w``,
 classic pcap), then::
 
-    python3 tests/network_oracle/pcap_sdus.py capture.pcap --dst-port <haskell-port>
+    python3 tests/conformance/network_oracle/pcap_sdus.py capture.pcap --dst-port <haskell-port>
 
 It reassembles the TCP byte stream sent to ``--dst-port`` and walks it SDU by
 SDU with the rules of ``decodeSDUHeader`` (ouroboros-network f4bf3dd0,

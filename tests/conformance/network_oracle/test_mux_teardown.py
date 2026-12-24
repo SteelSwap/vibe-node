@@ -8,8 +8,9 @@ the connection. What Haskell must do is read off its mux
   ``UnknownMiniProtocol`` (Ingress.hs:130);
 * an SDU that takes a mini-protocol's ingress queue past its
   ``maximumIngressQueue`` is ``IngressQueueOverRun`` (Ingress.hs:146-161);
-  keep-alive's budget is 1,416 bytes (cardano-diffusion NodeToNode.hs:498-501),
-  so one 4,096-byte SDU overruns it;
+  keep-alive's budget is 1,416 bytes (cardano-diffusion NodeToNode.hs:497-500),
+  so one 4,098-byte SDU of valid pings overruns it (valid, so that only the
+  budget, not a decoder failure, can end the connection);
 * a zero-length SDU is ``SDUDecodeError "short SDU"`` (Codec.hs:75-83);
 
 and each fails the whole mux (Mux.hs:637-660), after which the connection

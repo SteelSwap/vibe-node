@@ -10,10 +10,10 @@ outcomes with this file, and skips while it is absent.
 Standard library only; runs on the devnet host's own python3 (3.11+), under
 the devnet lock, against one of the devnet's Haskell 11.2.4 nodes::
 
-    python3 tests/network_oracle/capture_mux_teardown.py \\
+    python3 tests/conformance/network_oracle/capture_mux_teardown.py \\
         --target <haskell-host>:<n2n-port> --magic <devnet-magic> \\
         --node-version 11.2.4 \\
-        --out tests/network_oracle/vectors/mux_teardown.json
+        --out tests/conformance/network_oracle/vectors/mux_teardown.json
 
 The Haskell node's own trace should show one ``MuxErrored`` (or
 ``ConnectionHandler`` error) line per torn-down script, naming the mux error:
