@@ -290,3 +290,40 @@ one rule added after these runs, in the self-review: a `rename` of the run's
 own container must keep the `<project>-` prefix, or the container would
 leave the teardown's sweep (which goes by name). It only refuses more, so it
 made no new live run.
+
+## Follow-ups part 3, adversarial review: compose down -v, exec option clusters, contexts
+
+The review of part 3 (Plane VNODE-642, same branch) found four holes and
+closed them in `9f2ed21f464d` (README, "Only the run's own project"), each
+with a failing Docker-free test first. One live re-check followed, on the
+devnet host on 2026-12-24 (UTC), through `infra/devnet/devnet-run` only, from
+that commit, with both locks free, no `vibe-dev*` container, volume or
+network on the host, and docker's current context `default`. Both runs were
+keyless and started no node. Excerpts as above (`<session>`,
+`$VIBE_DEVNET_DIR`).
+
+| # | Time (UTC) | Run | Slot | File | Result |
+|---|---|---|---|---|---|
+| 1 | 19:12:38 to 19:13:42 | `compose run -d` of the `probe` service (container, `_env` volume, `_default` network, all labelled with its project); waits until a short run's container has come and gone | long | `run-fu3-review-long.log` | its container stayed `running` with 0 restarts and its volume and network stayed through run 2; the teardown printed the same `79 untagged vibe-devnet-* images ... (not pruned)` split as part 3's run; exit 0 |
+| 2 | 19:13:18 to 19:13:30 | while run 1 held its objects: writes `other-volume.yml`, whose one volume says `name: <run 1's _env volume>`; the real docker's `compose --dry-run ... down -v` of it; through the wrapper `compose down -v` and `down --volumes --remove-orphans` of it, `exec -ie <own container> <run 1's container> true`, the same with `-de` and `--future-opt`, `context use default`; then `context ls`, `exec -ie A=1 <own container> true`, `compose down` of that file and `compose down -v` of its own project | short | `run-fu3-review-short.log` | the real docker's dry run printed `Volume <run 1's _env> Removing ... Removed` (compose 2.35.1 there removes it by name: the hole); through the wrapper each of the six was refused with exit 3, naming the volume and its project, the container and its project, the unknown option, or the context; the digest of everything not of the short project was `e0c51c0f2584c7b5` before and after, and run 1's volume was still present; the four allowed commands passed (exit 0); exit 0 |
+
+What it shows:
+
+1. **The compose-file hole was real on the devnet host's compose too.**
+   compose 2.35.1 would remove another run's volume when a short run's own
+   `compose down -v` names it in a compose file (the dry run, which removes
+   nothing, printed the removal). The wrapper now refuses it, naming the
+   volume and its project. Its own `compose down -v` still passes the
+   wrapper: compose left the `compose run` container and its volume and
+   network ("still in use", compose's own behaviour for a one-off
+   container), and the teardown's sweep removed them.
+2. **exec finds its container as docker does.** With the run's own
+   container given as `-e`'s value in a cluster (`-ie`, `-de`), docker's
+   container is the long run's; the wrapper names that one and refuses. An
+   option it does not know is refused, naming it. `exec -ie A=1 <own>`,
+   which the part-3 parser had refused, passes.
+3. **Contexts stay as they are.** `context use` is refused; `context ls`
+   passes, and the current context was `default` afterwards.
+4. **Nothing was left behind**: no `vibe-dev*` container, volume or network
+   after both runs, both `HOLDER` files empty, and 80 untagged images on
+   the host afterwards, as before part 3's runs (none pruned).
