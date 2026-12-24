@@ -634,7 +634,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Availability is decided by the per-language tables of plutus-ledger-api 1.71, ported table for table in `uplc.ledger_api.versions` (moved from vibe by m7.5.2b; vibe imports it through `vibe.cardano.core_types`) and checked against the Haskell `Versions.hs` and `Spec/Versions.hs` in the fork's suite; vibe's `tests/plutus/test_ledger_api_haskell_pin.py` checks that the fork's frozen sources equal vibe's `vendor/plutus` byte for byte and re-parses the enums and PV names from it. The major protocol version passed in must be the ledger's current `pvMajor`; a wrong PV flips availability of batch 4b-6, Plutus Core 1.1.0 and the bounds.
 
-**Our status:** Tables ported (m7.5.3). They take effect when `deserialiseScript` (m7.5.7) uses them in `checkBuiltin`, `checkConstant` and `checkConstr`. Batch 6 (m7.5.5c): at the vendor/uplc pin the fork's `deserialiseScript` (`unflatten(script, ledger_language=, protocol_version=)`, re-exported by `vibe.cardano.core_types`) rejects flat tags 87-100 for PlutusV1, V2 and V3 at protocol version 10 with `CBORDeserialiseError` and accepts them at 11 (the fork's `tests/test_batch6_builtins.py`); batch 7 (tags 101-105, `futurePV`) is rejected at each protocol version tested: 9, 10, 11, 12 and 1000. Checking the PV 10 rejection against the ledger oracle is left to 5.7.
+**Our status:** Tables ported (m7.5.3). They take effect when `deserialiseScript` (m7.5.7) uses them in `checkBuiltin`, `checkConstant` and `checkConstr`. Batch 6 (m7.5.5c): at the vendor/uplc pin the fork's `deserialiseScript` (then `unflatten(script, ledger_language=, protocol_version=)`, re-exported by `vibe.cardano.core_types`) rejects flat tags 87-100 for PlutusV1, V2 and V3 at protocol version 10 with `CBORDeserialiseError` and accepts them at 11 (the fork's `tests/test_batch6_builtins.py`); batch 7 (tags 101-105, `futurePV`) is rejected at each protocol version tested: 9, 10, 11, 12 and 1000. Since module 5.7b the facade's `deserialiseScript` is `deserialise_script` (`uplc.ledger_api.serialised_script`), and the PV 10 rejection is checked against the ledger oracle: in the uplc fork's `ledger_api_1.71.0.0.golden.json` corpus rows, the 528 PlutusV1-V3 cases of the batch-6 builtin files are rejected at protocol versions 9 and 10 and accepted at 11, and `packages/vibe-cardano/tests/plutus/test_ledger_api_eval_haskell.py` runs `decode_plutus_runnable` on every corpus row.
 
 **Discovered during:** M7 rework, module 5.3 (versions and parameter names)
 
@@ -669,13 +669,13 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Spec says:** A cost model assigns a value to every parameter of its language.
 
-**Haskell does:** `mkCostModel` (`CostModels.hs:107-165`) calls `mkEvaluationContext`, whose `tagWithParamNames` (plutus 1.71, `ParamName.hs`) only records `CMTooFewParamsWarn` or `CMTooManyParamsWarn`: missing parameters are filled with `maxBound :: Int64` and extra ones are dropped. A `CostModelApplyError` can come only from `applyCostModelParams`. The counts are enforced elsewhere: `decodeCostModelLegacy` before protocol version 9 (exactly 166 for PlutusV1, 175 for PlutusV2, `CostModels.hs:391-409`), and `costModelFromMap`/`validateCostModel` for the JSON form.
+**Haskell does:** `mkCostModel` (`CostModels.hs:344-359`, through `mkCostModelLazy`) calls `mkEvaluationContext`, whose `tagWithParamNames` (plutus 1.71, `ParamName.hs`) only records `CMTooFewParamsWarn` or `CMTooManyParamsWarn`: missing parameters are filled with `maxBound :: Int64` and extra ones are dropped. A `CostModelApplyError` can come only from `applyCostModelParams`. The counts are enforced elsewhere: `decodeCostModelLegacy` before protocol version 9 (exactly 166 for PlutusV1, 175 for PlutusV2, `CostModels.hs:391-409`), and `costModelFromMap`/`validateCostModel` for the JSON form.
 
 **Delta:** The m7.5.8 brief said to validate a cost model "by its parameter count only". In 1.71 the count never fails the evaluation context. A 166-value PlutusV1 model (the on-chain size; 1.71 has 351 names) is valid and carries a warning.
 
-**Implications:** `mk_cost_model` rejects only values outside Int64 and keeps the 1.71 warnings in a `PendingEvaluationContext`. The real evaluation context, and the only `CostModelApplyError`, come with module 5.7. The pre-9 exact counts are in `decode_cost_models_failing`, checked against the oracle's messages ("Expected array with 166 entries, but encoded array has 165 entries.").
+**Implications:** `mk_cost_model` rejects values outside Int64 itself; everything else is plutus-ledger-api's `mkEvaluationContext`, the uplc fork's `mk_evaluation_context` (module 5.7b, through `vibe.cardano.core_types`), whose warnings the ledger drops (`fst <$> runWriterT`) and whose `CostModelApplyError` (the fork's class) is the only other rejection. The pre-9 exact counts are in `decode_cost_models_failing`, checked against the oracle's messages ("Expected array with 166 entries, but encoded array has 165 entries.").
 
-**Our status:** Ported (m7.5.8); evaluation context pending 5.7.
+**Our status:** Ported (m7.5.8); the evaluation context is plutus-ledger-api's since module 5.7b.
 
 **Discovered during:** M7 rework, module 5.8 (cost models and language views)
 
@@ -702,7 +702,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Follow Haskell, not the spec. From protocol version 11, PlutusV1 and PlutusV2 scripts run under D and PlutusV3 scripts under E. Both bound integer arguments, so a script that computes an integer past 2^262143 and passes it to an integer builtin fails there, where the spec says it succeeds.
 
-**Our status:** Ported in the uplc fork (m7.5.5a, theeldermillenial/uplc#12): `uplc.semantics`, `uplc.builtin_semantics`, and the variant selection in `uplc.ledger_api.machine_parameters`. It is checked against 213 builtin cases recorded from plutus 1.71.0.0 `uplc` under each of A to G, and against the 945 corpus cases under A to F. Re-exporting it through `vibe.cardano.core_types` is left to 5.7.
+**Our status:** Ported in the uplc fork (m7.5.5a, theeldermillenial/uplc#12): `uplc.semantics`, `uplc.builtin_semantics`, and the variant selection in `uplc.ledger_api.machine_parameters`. It is checked against 213 builtin cases recorded from plutus 1.71.0.0 `uplc` under each of A to G, and against the 945 corpus cases under A to F. Since module 5.7b vibe reaches it through `vibe.cardano.core_types`: the facade's `mk_evaluation_context` builds the variant caches and `evaluate_script_restricting` / `evaluate_script_counting` pick the variant by protocol version.
 
 **Discovered during:** M7 rework, module 5.5a review (builtins-core-variants)
 
@@ -767,7 +767,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** exact if ported faithfully; the corpus budgets catch mistakes. CPython bigints are slower than GMP on huge operands, which adds to the timing-gate risk.
 
-**Status:** kept by decision. The integer builtins, with the `ensurableInteger` bounds of semantics variants D and E, are in the uplc fork since m7.5.5a (theeldermillenial/uplc#12): the plutus 1.71.0.0 conformance corpus passes eval 1009/0 and budget 1009/0 at variant G with cost model E, and the integer cases recorded from plutus 1.71.0.0 `uplc` under variants A-G match in result, and in budget where Haskell succeeds. The variant bounds are gap 38. The budget side (`SatInt` saturation in Haskell's order, the `ExMemoryUsage` size streams including `maxBound` for pairs and 100-character chunks for strings, element-wise `CostStream` spending, the 1.71 cost models A-E): ported in the uplc fork (m7.5.4, master 9f95730); not yet in vibe's pin, arrives with 5.10.
+**Status:** kept by decision. The integer builtins, with the `ensurableInteger` bounds of semantics variants D and E, are in the uplc fork since m7.5.5a (theeldermillenial/uplc#12): the plutus 1.71.0.0 conformance corpus passes eval 1009/0 and budget 1009/0 at variant G with cost model E, and the integer cases recorded from plutus 1.71.0.0 `uplc` under variants A-G match in result, and in budget where Haskell succeeds. The variant bounds are gap 38. The budget side (`SatInt` saturation in Haskell's order, the `ExMemoryUsage` size streams including `maxBound` for pairs and 100-character chunks for strings, element-wise `CostStream` spending, the 1.71 cost models A-E): ported in the uplc fork (m7.5.4, master 9f95730); in vibe's pin since module 5.7b moved it to the uplc#18 merge (b683ab15).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
