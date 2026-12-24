@@ -1389,6 +1389,26 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — topology file: aeson's JSON syntax error texts
+
+**Spec reference:** none. Haskell: `readTopologyFile` (`cardano-node/src/Cardano/Node/Configuration/TopologyP2P.hs:59-61`, `first handlerJSON (eitherDecode bs)`), whose syntax errors come from aeson's own parser.
+
+**Era:** all (node start-up)
+
+**Spec says:** nothing.
+
+**Haskell does:** a `topology.json` that is not JSON is refused with `handlerJSON`'s text followed by aeson's parser message: measured on 11.2.4, `Unexpected end-of-input, expecting JSON value or ]`, `Unexpected ",}", expecting key literal`, `Unexpected "NaN}", expecting JSON value`, `Unexpected end-of-input, expecting JSON value`, `Trailing garbage`, and `Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream` (tests/conformance/vectors/node/topology/network_config.json).
+
+**Delta:** `vibe.cardano.node.topology.read_topology_file` refuses the same files with the same `handlerJSON` text. It ports the empty-input, trailing-garbage and invalid-UTF-8 messages. Any other syntax error ends with Python's `json` message (`Expecting value: line 1 column 17 (char 16)`). A file with invalid UTF-8 always gets the UTF-8 message, even where aeson would first report a syntax error earlier in the file. Every error in a well-formed file that does not decode (missing key, wrong type, bad address, bad valency) matches aeson's text and path exactly: 47 of the 50 recorded refusals match character for character.
+
+**Implications:** start-up only. The node refuses exactly the files Haskell refuses, and only the explanatory tail differs. The three cases are strict xfails (`tests/conformance/divergences/runtime.toml`, `test_refusal_matches_haskell[syntax-*]`). This is the same unported parser as [Genesis files: JSON syntax error messages](../gap-analysis.md#genesis-files-json-syntax-error-messages).
+
+**Status:** kept. Porting aeson's parser messages in `vibe.cardano.ledger.core._aeson` would close both entries.
+
+**Discovered during:** M7.2.10a (VNODE-665).
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).
