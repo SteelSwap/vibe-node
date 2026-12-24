@@ -234,13 +234,25 @@ def with_undecoded_gov_state(st: ShelleyLedgerState) -> ShelleyLedgerState:
 
     The bytes are ``encode_conway_gov_state`` (``EncCBOR (ConwayGovState era)``,
     Governance.hs:358-373), the term ``ledger_state_codec`` writes verbatim.
+
+    Haskell has one ``ConwayGovState`` and one ``EncCBOR`` for it. Here it has three
+    forms, and only the typed one needs writing back: an undecoded term is already
+    its bytes, and a ``StoredPulserGovState`` (a state decoded into the
+    ``StateStore``, whose pulser's ``psDRepState`` lives in the store) is written by
+    ``ledger_state_codec``'s own ``GovState`` encoder (``enc_stored_gov_state``:
+    the record's bytes around ``psDRepState``, streamed from the store), which
+    writes the same ``EncCBOR`` bytes. Any other form is left to that encoder,
+    which refuses it.
     """
+    from vibe.cardano.ledger.eras.conway.governance.state import (
+        ConwayGovState,
+        encode_conway_gov_state,
+    )
+
     nes = st.shelley_ledger_state
     gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    if isinstance(gov, UndecodedTerm):
+    if not isinstance(gov, ConwayGovState):
         return st
-    from vibe.cardano.ledger.eras.conway.governance.state import encode_conway_gov_state
-
     raw = encode_conway_gov_state(gov)
     return replace(
         st, shelley_ledger_state=_with_gov(nes, nes_codec.UndecodedGovState(_GOV_OWNER, raw))
