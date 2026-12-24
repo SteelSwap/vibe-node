@@ -225,8 +225,10 @@ pull` are refused; `docker compose build SERVICE` only checks that the image
 is on the host; `compose up`/`create`/`run` refuse `--build` and `--pull`,
 check their services' images (dependencies included) and run with
 `--no-build --pull never`; `compose watch` and `up --watch` are refused;
-`docker run`/`create` get `--pull=never`. docker's global options
-(`--context`, `-H`, ...) are refused. Compose runs only as the run's own
+`docker run`/`create` get `--pull=never`. `docker tag`, `load`, `import` and
+`commit` (and their `image`/`container` forms) are refused too: they make or
+rename an image, such as a per-commit tag or `:local` that another run then
+trusts. docker's global options (`--context`, `-H`, ...) are refused. Compose runs only as the run's own
 project: a `-p` or `COMPOSE_PROJECT_NAME` naming another is refused, so a
 short run cannot reach the long slot's devnet. A `docker run`/`create`
 container is named `<project>-run-...` (a `--name` must start with
@@ -267,10 +269,12 @@ services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
   tells the caller to run a long-slot build of that commit first. The check
   runs again once the run holds the lock, and the short-slot docker checks
   the label of every repo-built image compose resolves for `build`, `up`,
-  `create` and `run`, so the image checked is the image that runs, whatever
-  tag the command asks for. Without the opt-in a short run is unchanged
-  apart from the printed line. A `docker run` of a repo-built image by name,
-  outside compose, is not checked.
+  `create` and `run`, and of every argument of a plain `docker run`/`create`
+  that names one, so the image checked is the image that runs, whatever tag
+  the command asks for and however it names the image (`docker.io/library/`,
+  a digest after the tag). Without the opt-in a short run is unchanged apart
+  from the printed line. An image named only by its ID is not checked: the
+  wrapper is not a sandbox.
 - *Why the per-commit tag, not `:local`.* `:local` is rebuilt by whichever
   long run builds next, including runs of branches that predate the labels,
   and the long slot runs beside the short one: a short run that checked
@@ -285,7 +289,11 @@ services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
   never prunes. It spares the tag it just made and every tag a queued or
   running short run uses: such a run records `image=<commit12>` in its
   `QUEUE` and `HOLDER` lines, written under the short slot's `QUEUE.lock`,
-  which retention holds while it reads them and removes tags. If an image's
+  which retention holds while it reads them and removes tags. A queued run
+  leaves `QUEUE` and writes `HOLDER` in one edit under that lock, so
+  retention never sees it in neither (it would otherwise untag the run's
+  images in between, and the run's second check would refuse it after its
+  wait). If an image's
   creation time cannot be read, retention leaves that repository alone. A
   `docker image rm` that docker refuses (an image a container still uses) is
   reported and the tag kept.
@@ -302,20 +310,26 @@ services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
 built from the tree too, but keeps its single tag for now.
 
 **Which descriptors a child inherits.** `host-run.sh` holds the long lock on
-fd 9 and the short lock on fd 7, and a lock lasts as long as any process
-holds a descriptor of it. A child that outlives the run (a process that left
+fd 9 and the short lock on fd 7, and, while it edits a queue, checks images
+or trims tags, that slot's `QUEUE.lock` on fd 8. A lock lasts as long as any
+process holds a descriptor of it. A child that outlives the run (a process that left
 the command's process group, which the teardown's group kill does not
 reach) would keep the lock held after the run ended. So:
 
-| Child | fd 7 (short lock) | fd 9 (long lock) |
-|---|---|---|
-| a short-slot command (under `timeout`) | closed | not open in a short run |
-| an exclusive run's command | closed | inherited, as by every long-slot command |
-| a plain long run's command | not open | inherited (as in m7.0.6) |
-| the preflight | closed | closed |
-| every `docker` client of `host-run.sh` (sweeps, image reads and tags, teardown, the oracle build) | closed | inherited |
-| the waiting `flock` | the descriptor it waits on | closed while it waits for fd 7 |
-| queue edits, `HOLDER` writes and other short-lived helpers (`sed`, `grep`, `date`) | inherited | inherited |
+| Child | fd 7 (short lock) | fd 8 (`QUEUE.lock`) | fd 9 (long lock) |
+|---|---|---|---|
+| a short-slot command (under `timeout`) | closed | not open | not open in a short run |
+| an exclusive run's command | closed | not open | inherited, as by every long-slot command |
+| a plain long run's command | not open | not open | inherited (as in m7.0.6) |
+| the preflight | closed | not open | closed |
+| every `docker` client of `host-run.sh` (sweeps, image reads and tags, retention, teardown, the oracle build) | closed | closed | inherited |
+| the waiting `flock` | the descriptor it waits on | not open | closed while it waits for fd 7 |
+| queue edits, `HOLDER` writes and other short-lived helpers (`sed`, `grep`, `date`, the subshells that hold `QUEUE.lock`) | inherited | inherited inside a queue edit | inherited |
+
+Measured with `lsof` against the stub host of `tests/conformance/devnet_lock`
+during an exclusive run: the command and a process it left behind held fd 9
+only; in the teardown, the `docker` clients held fd 9 only, and the shell and
+its subshells held fds 7 and 9 (and 8 during retention) until they exited.
 
 The helpers in the last row run in the foreground and exit before the run
 does, so they never outlive it. Whether a long-slot command should also lose

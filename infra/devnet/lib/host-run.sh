@@ -113,9 +113,11 @@ seconds() {
 }
 is_count() { case "$1" in "" | *[!0-9]*) return 1 ;; *) [ "$((10#$1))" -gt 0 ] ;; esac; }
 
-# Every docker client this script starts runs without fd 7 (the short lock):
-# one left behind by a killed run must not keep the short slot locked.
-dk() { docker "$@" 7>&-; }
+# Every docker client this script starts runs without fd 7 (the short lock)
+# and fd 8 (a QUEUE.lock, held while the image checks and retention run): one
+# left behind by a killed run must not keep the short slot locked, or stop
+# every short run from queueing. The lock stays with the shell that took it.
+dk() { docker "$@" 7>&- 8>&-; }
 # A bare {{index . "label"}} prints "<no value>" for a missing label; inside
 # {{with}} an absent or empty label prints nothing.
 IMAGE_FMT="{{.Id}} {{.Created}} {{json .Metadata.LastTagTime}} {{with .Config}}{{with .Labels}}{{with index . \"$REVISION_LABEL\"}}{{.}}{{end}}{{end}}{{end}}"
@@ -209,6 +211,9 @@ drop_line() {
 }
 dequeue() { queue_edit "$1" drop_line "$1"; }
 write_holder() { entry >"$1/HOLDER"; }
+# A queued short run leaves the queue and becomes HOLDER in one edit, so
+# retention (which reads both under the same lock) always sees its tag.
+queue_to_holder() { drop_line "$1"; write_holder "$1"; }
 
 HELD=""     # the slots whose lock this run holds, in the order taken
 WAITING=""  # the slot directory whose QUEUE names this run
@@ -228,7 +233,7 @@ leave_queue() {
 }
 # acquire SLOT FD WHAT: take the slot's lock on FD, queueing while it is held.
 acquire() {
-    local slot="$1" fd="$2" what="$3" sd
+    local slot="$1" fd="$2" what="$3" sd queued=0
     sd="$(slot_dir "$slot")"
     if ! flock -n "$fd"; then
         echo "$what is held by:"
@@ -253,12 +258,17 @@ acquire() {
         if [ "$fd" = 7 ]; then flock 7 9>&- & else flock "$fd" & fi
         wait $!
         trap - INT TERM HUP
-        dequeue "$sd"
-        WAITING=""
+        if [ "$slot" = short ]; then queue_edit "$sd" queue_to_holder "$sd"; else dequeue "$sd"; fi
+        WAITING="" queued=1
     fi
     # The short HOLDER is written under the short QUEUE.lock, which the
-    # retention of per-commit tags holds while it reads which tags are in use.
-    if [ "$slot" = short ]; then queue_edit "$sd" write_holder "$sd"; else entry >"$sd/HOLDER"; fi
+    # retention of per-commit tags holds while it reads which tags are in use
+    # (a queued run's was written as it left the queue, above).
+    if [ "$slot" = long ]; then
+        entry >"$sd/HOLDER"
+    elif [ "$queued" = 0 ]; then
+        queue_edit "$sd" write_holder "$sd"
+    fi
     HELD="$HELD $slot"
     echo "$what acquired: $(cat "$sd/HOLDER")"
 }

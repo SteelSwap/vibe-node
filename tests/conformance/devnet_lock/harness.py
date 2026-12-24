@@ -6,8 +6,8 @@ with stubs first on PATH:
 * ``docker`` keeps its containers, volumes, networks and images in plain files
   under ``STUB_DOCKER_STATE`` (one exclusive file lock per call, since two
   runs call it at once) and appends every call's argv to ``calls.jsonl``, and
-  to ``fds.jsonl`` whether descriptors 7 and 9 (the two lock descriptors) were
-  open in it. ``compose up``/``create`` make the project's container, volume
+  to ``fds.jsonl`` whether descriptors 7 and 9 (the two lock descriptors) and
+  8 (a QUEUE.lock) were open in it. ``compose up``/``create`` make the project's container, volume
   and network; ``compose down`` removes every name the project owns; ``run
   -d`` and ``create`` with ``--name`` make that container. ``compose build``
   of a repo-built service (vibe-node, vibe-relay, devnet-tests,
@@ -18,7 +18,12 @@ with stubs first on PATH:
   file; ``image inspect -f`` fills in ``{{.Id}}``, ``{{.Created}}``,
   ``{{json .Metadata.LastTagTime}}`` and the revision label
   (``image-meta.json`` holds each image ID's creation time, label and last
-  tag time; a build or ``tag`` sets the tag time to now).
+  tag time; a build or ``tag`` sets the tag time to now). ``image inspect``
+  resolves ``docker.io/library/NAME`` and ``NAME@DIGEST`` to ``NAME``, as
+  docker does; ``image rm`` refuses the names in ``STUB_RM_REFUSE`` with
+  docker's conflict error (an image a stopped container uses), and
+  ``STUB_REPO_REF`` (a format with ``{repo}`` and ``{tag}``) is how a compose
+  file names the repo-built images (default ``{repo}:{tag}``).
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
 * ``flock`` and ``timeout``, only where the machine lacks them (CI has the
   util-linux and coreutils programs the devnet host has), with the same
@@ -65,7 +70,7 @@ def is_open(fd):
     except OSError:
         return False
 
-fds = {str(fd): is_open(fd) for fd in (7, 9)}
+fds = {str(fd): is_open(fd) for fd in (7, 8, 9)}
 lock = open(state / ".lock", "a")
 fcntl.flock(lock, fcntl.LOCK_EX)
 with open(state / "calls.jsonl", "a") as fh:
@@ -108,8 +113,17 @@ IMAGES = {
     "probe": "vibe-devnet-init:11.2.4",
     "haskell-node-1": "vibe-node/haskell-oracle:11.2.4",
     "haskell-node-2": "vibe-node/haskell-oracle:11.2.4",
-    **{svc: f"{repo}:{TAG}" for svc, repo in REPO_SERVICES.items()},
+    **{
+        svc: os.environ.get("STUB_REPO_REF", "{repo}:{tag}").format(repo=repo, tag=TAG)
+        for svc, repo in REPO_SERVICES.items()
+    },
 }
+
+def resolve(name):
+    # docker's own normalisation: the default registry and namespace, and a
+    # digest after the name, name the same image.
+    name = name.removeprefix("docker.io/").removeprefix("library/")
+    return name.split("@", 1)[0]
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -193,7 +207,7 @@ elif cmd in ("volume", "network") and argv[1] == "rm":
     gone = set(argv[2:])
     put(cmd + "s", [n for n in names(cmd + "s") if n not in gone])
 elif cmd == "image" and argv[1] == "inspect":
-    img = images().get(argv[-1])
+    img = images().get(resolve(argv[-1]))
     if img is None:
         print(f"Error: No such image: {argv[-1]}", file=sys.stderr)
         sys.exit(1)
@@ -218,6 +232,15 @@ elif cmd == "image" and argv[1] in ("ls", "list"):
 elif cmd == "image" and argv[1] == "rm":
     table = images()
     gone = [a for a in argv[2:] if not a.startswith("-")]
+    refuse = set(os.environ.get("STUB_RM_REFUSE", "").split())
+    held = [g for g in gone if g in refuse]
+    if held:
+        print(
+            f'Error response from daemon: conflict: unable to remove repository reference "{held[0]}"'
+            " (must force) - container 0123456789ab is using its referenced image",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     missing = [g for g in gone if g not in table]
     for g in gone:
         table.pop(g, None)

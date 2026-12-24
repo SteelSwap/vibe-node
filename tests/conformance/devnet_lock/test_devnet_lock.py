@@ -24,7 +24,11 @@ machine has none). Checked:
   not inherit the short lock (fd 7); a long build tags ``<repo>:<commit12>``
   and labels the revision; ``--require-image-commit`` refuses a short run
   whose images do not carry the shipped commit; retention keeps the 5 newest
-  per-commit tags and nothing else is touched.
+  per-commit tags and nothing else is touched;
+* adversarial review: the label check follows a repo-built image however it
+  is named and through plain ``docker run``; the short slot cannot tag, load,
+  import or commit; a queued run is always named in QUEUE or HOLDER; a
+  refused untag changes nothing else; docker clients hold no QUEUE.lock.
 """
 
 from __future__ import annotations
@@ -1621,3 +1625,187 @@ def test_devnet_run_opt_in_needs_a_tree_that_has_it(tmp_path: Path):
     )
     assert r.returncode == 2 and "predates --require-image-commit" in r.stderr, r.stderr
     assert not (root / "ssh.jsonl").exists()
+
+
+# -- adversarial review of the follow-ups ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "ref",
+    ["docker.io/library/{repo}:local", "{repo}:local@sha256:" + "ee" * 32],
+    ids=["qualified", "digest"],
+)
+def test_the_wrapper_checks_a_repo_built_image_however_it_is_named(host: Host, ref: str):
+    """A compose file may name a repo-built image with docker's default
+    registry and namespace, or with a digest after the tag: it is still that
+    image, and with the opt-in its label is checked.
+    """
+    for n, repo in enumerate(REPOS, 1):
+        host.add_image(f"{repo}:{REV12}", ident(n), created(n), REV)
+    host.add_image("vibe-devnet-vibe-node:local", ident(9), created(9), OTHER_REV)
+    command = ["sh", "-c", SHOW_IMAGES[2].split(" && ")[1]]
+    run = host.start("short", command=command, env={**REQUIRE, "STUB_REPO_REF": ref})
+    out = run.finish()
+    assert run.rc == 3, out
+    assert f"carries revision {OTHER_REV}" in out
+    assert not any(c[:1] == ["compose"] and "up" in c for c in host.calls())
+
+
+@pytest.mark.parametrize(
+    ("image", "rc"),
+    [("vibe-devnet-vibe-node:local", 3), (f"vibe-devnet-vibe-node:{REV12}", 0)],
+)
+@pytest.mark.parametrize("head", [["run"], ["create"], ["container", "run"]])
+def test_the_wrapper_checks_a_repo_built_image_of_docker_run(
+    host: Host, image: str, rc: int, head: list[str]
+):
+    """A plain docker run/create of a repo-built image, not only compose, runs
+    only the shipped commit's image when the run requires it.
+    """
+    for n, repo in enumerate(REPOS, 1):
+        host.add_image(f"{repo}:{REV12}", ident(n), created(n), REV)
+    host.add_image("vibe-devnet-vibe-node:local", ident(9), created(9), OTHER_REV)
+    command = ["docker", *head, "--rm", "-e", "X=1", image, "true"]
+    run = host.start("short", command=command, env=REQUIRE)
+    out = run.finish()
+    assert run.rc == rc, out
+    ran = [c for c in host.calls() if c[: len(head)] == head]
+    if rc:
+        assert f"{image} carries revision {OTHER_REV}" in out
+        assert ran == []
+    else:
+        assert len(ran) == 1
+
+
+def test_without_the_opt_in_docker_run_is_unchanged(host: Host):
+    host.add_image("vibe-devnet-vibe-node:local", ident(9), created(9), OTHER_REV)
+    run = host.start(
+        "short",
+        command=["docker", "run", "--rm", "vibe-devnet-vibe-node:local", "true"],
+        env={"VIBE_DEVNET_REVISION": REV},
+    )
+    out = run.finish()
+    assert run.rc == 0, out
+    assert [c for c in host.calls() if c[:1] == ["run"]][0][-2:] == [
+        "vibe-devnet-vibe-node:local",
+        "true",
+    ]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["tag", "vibe-devnet-vibe-node:local", f"vibe-devnet-vibe-node:{REV12}"],
+        ["image", "tag", "busybox", "vibe-devnet-tests:local"],
+        ["load", "-i", "x.tar"],
+        ["image", "load", "-i", "x.tar"],
+        ["import", "x.tar", "vibe-devnet-tests:local"],
+        ["image", "import", "x.tar"],
+        ["commit", "c", "vibe-devnet-tests:local"],
+        ["container", "commit", "c", "vibe-devnet-tests:local"],
+    ],
+)
+def test_short_slot_docker_refuses_making_or_renaming_images(host: Host, args: list[str]):
+    """The short slot uses images as they are: no tag, load, import or
+    commit, which would make or rename an image (a per-commit tag, or :local,
+    that another run then trusts).
+    """
+    r = shim(host, *args)
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert (
+        f"docker {' '.join(args[:2] if args[0] in ('image', 'container') else args[:1])}"
+        in r.stderr
+    )
+    assert host.calls() == []
+
+
+def test_a_queued_run_s_tag_is_never_unnamed_while_it_takes_the_lock(host: Host):
+    """Retention reads QUEUE and HOLDER under the short QUEUE.lock. A queued
+    run that requires its images must be named in one of them at every
+    moment: leaving the queue and writing HOLDER are one edit, or retention
+    could untag its images in between and the run would be refused after
+    its wait.
+    """
+    import fcntl
+    import threading
+
+    for n, repo in enumerate(REPOS, 1):
+        host.add_image(f"{repo}:{REV12}", ident(n), created(n), REV)
+    first = host.start("short")
+    first.wait_started()
+    queued = host.start("short", env=REQUIRE)
+    sd = host.dir / "short"
+    wait_for(lambda: f" image={REV12} " in host.queue("short"), "the queued line")
+    seen: list[bool] = []
+    stop = threading.Event()
+
+    def poll() -> None:
+        with open(sd / "QUEUE.lock", "a") as lock:
+            while not stop.is_set():
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                try:
+                    text = host.queue("short") + host.holder("short")
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                seen.append(f" image={REV12} project={queued.project}" in text)
+                time.sleep(0.001)
+
+    t = threading.Thread(target=poll)
+    t.start()
+    try:
+        first.release()
+        assert first.finish() and first.rc == 0
+        queued.wait_started()
+    finally:
+        stop.set()
+        t.join()
+    queued.release()
+    out = queued.finish()
+    assert queued.rc == 0, out
+    assert seen and all(seen), f"{seen.count(False)} of {len(seen)} reads named neither"
+
+
+def test_a_refused_untag_is_reported_and_changes_nothing_else(host: Host):
+    """When docker image rm refuses a tag whose image a stopped container uses, the
+    tag is kept and reported, the other old tags still go, and the run's exit
+    status and lock release are as without retention.
+    """
+    repo = "vibe-devnet-vibe-node"
+    for n in range(1, 7):
+        host.add_image(f"{repo}:{tag_of(n)}", ident(n), created(n), rev_of(n))
+    command = ["sh", "-c", " ".join(BUILD[:-1]) + "; exit 3"]
+    run = host.start(
+        "long",
+        command=command,
+        env={"VIBE_DEVNET_REVISION": REV, "STUB_RM_REFUSE": f"{repo}:{tag_of(1)}"},
+    )
+    out = run.finish()
+    assert run.rc == 3, out
+    assert f"kept {repo}:{tag_of(1)} (docker image rm refused: Error response from daemon:" in out
+    images = host.images()
+    assert f"{repo}:{tag_of(1)}" in images and f"{repo}:{tag_of(2)}" not in images
+    assert "released the lock" in out and host.holder("long").strip() == ""
+    nxt = host.start("long", command=["true"], nowait=True)
+    assert nxt.finish() and nxt.rc == 0
+
+
+@pytest.mark.parametrize("slot", ["long", "short"])
+def test_host_run_docker_calls_do_not_hold_a_queue_lock(host: Host, slot: str):
+    """The image checks and retention run under the short QUEUE.lock (fd 8);
+    the docker clients they start do not inherit it, so one left behind by a
+    killed run cannot stop every short run from queueing.
+    """
+    for n, repo in enumerate(REPOS, 1):
+        host.add_image(f"{repo}:{REV12}", ident(n), created(n), REV)
+    for n in range(1, 7):
+        host.add_image(f"vibe-devnet-vibe-node:{tag_of(n)}", ident(10 + n), created(n), rev_of(n))
+    if slot == "long":
+        run = host.start("long", command=BUILD, env={"VIBE_DEVNET_REVISION": REV})
+    else:
+        run = host.start("short", command=["true"], env=REQUIRE)
+    out = run.finish()
+    assert run.rc == 0, out
+    if slot == "long":
+        assert "untagged" in out
+    seen = host.fds()
+    assert seen and all(not c["fds"]["8"] for c in seen), [c for c in seen if c["fds"]["8"]]

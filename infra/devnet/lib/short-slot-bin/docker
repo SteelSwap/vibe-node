@@ -6,8 +6,13 @@
 # * docker build, buildx, builder and pull, and docker image build/pull, are
 #   refused (exit 3), and so are docker's global options (--context, -H, ...:
 #   another daemon, or a way past this check), except --version and --help;
+# * so are docker tag, load, import and commit (and their image/container
+#   forms): they make or rename an image, such as a per-commit tag or :local
+#   that another run then trusts;
 # * docker run/create (and docker container run/create) get --pull=never, so
-#   a missing image fails instead of being pulled. Their container is named
+#   a missing image fails instead of being pulled; with
+#   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 every argument that names a repo-built
+#   image must carry the shipped commit, as in compose (below). Their container is named
 #   after the run's project ($PROJECT-run-..., unless --name already starts
 #   with "$PROJECT-"), so the teardown's sweep removes it even if it was
 #   started detached: no container outlives the run's limit;
@@ -20,7 +25,8 @@
 #   repo-built images ($VIBE_DEVNET_REPO_IMAGES), its revision label; with
 #   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 a repo-built image whose label is not
 #   the shipped commit ($VIBE_DEVNET_REVISION) is refused, whatever tag the
-#   command points compose at;
+#   command points compose at and however it names the image (docker.io/,
+#   library/, a digest);
 # * docker compose up/create/run refuse --build, --pull and --watch, check the
 #   images of the services they name (dependencies included), and get --pull
 #   never (up/create also --no-build); docker compose watch is refused;
@@ -69,9 +75,37 @@ own_name() {
     done
     [ "$named" = 1 ] || echo "$project-run-$$-$RANDOM"
 }
+# repo_of IMAGE: the repository IMAGE names, as docker normalises it: no
+# digest, no tag, no default registry or namespace.
+repo_of() {
+    local n="${1%%@*}"
+    case "${n##*/}" in *:*) n="${n%:*}" ;; esac
+    n="${n#docker.io/}"
+    echo "${n#library/}"
+}
+# A repo-built image ($VIBE_DEVNET_REPO_IMAGES), by any name.
+repo_built() { case " ${VIBE_DEVNET_REPO_IMAGES:-} " in *" $(repo_of "$1") "*) return 0 ;; *) return 1 ;; esac; }
+label='{{with .Config}}{{with .Labels}}{{with index . "org.opencontainers.image.revision"}}{{.}}{{end}}{{end}}{{end}}'
+# revision IMAGE: its revision label (empty if unlabelled or absent).
+revision() { "$real" image inspect -f "$label" "$1" 2>/dev/null || true; }
+required() { [ "${VIBE_DEVNET_REQUIRE_IMAGE_COMMIT:-0}" = 1 ]; }
+# run_images ARGS...: with the opt-in, each argument of docker run/create that
+# names a repo-built image must carry the shipped commit (scanned through
+# every argument, so it errs on the side of refusing).
+run_images() {
+    local a rev wrong=""
+    required || return 0
+    for a; do
+        repo_built "$a" || continue
+        rev="$(revision "$a")"
+        [ "$rev" = "${VIBE_DEVNET_REVISION:-}" ] || wrong="$wrong $a carries revision ${rev:-unlabelled}"
+    done
+    [ -z "$wrong" ] || no "--require-image-commit: not the shipped commit ${VIBE_DEVNET_REVISION:0:12}:$wrong"
+}
 run_create() {
     local name
     never_pull "$@"
+    run_images "$@"
     name="$(own_name "$@")"
     exec "$real" "${head[@]}" --pull=never ${name:+--name "$name"} "$@"
 }
@@ -79,12 +113,13 @@ run_create() {
 case "${1:-}" in
     --version | -v | --help | -h | "") exec "$real" "$@" ;;
     -*) no "docker global option $1 is not allowed" ;;
-    build | buildx | builder | pull) no "docker $1 is not allowed" ;;
-    image) case "${2:-}" in build | pull) no "docker image $2 is not allowed" ;; esac ;;
+    build | buildx | builder | pull | tag | load | import | commit) no "docker $1 is not allowed" ;;
+    image) case "${2:-}" in build | pull | tag | load | import) no "docker image $2 is not allowed" ;; esac ;;
     run | create) head=("$1"); shift; run_create "$@" ;;
     container)
         case "${2:-}" in
             run | create) head=(container "$2"); shift 2; run_create "$@" ;;
+            commit) no "docker container commit is not allowed" ;;
         esac
         ;;
     compose) ;;
@@ -116,8 +151,7 @@ shift
 # present SERVICE...: each image the services use must already be on the host
 # and, with VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1, a repo-built one must carry
 # the shipped commit.
-# (inside {{with}}, an absent label prints nothing, not "<no value>")
-label='{{with .Config}}{{with .Labels}}{{with index . "org.opencontainers.image.revision"}}{{.}}{{end}}{{end}}{{end}}'
+# (label, above: inside {{with}}, an absent label prints nothing, not "<no value>")
 present() {
     local imgs img id rev missing="" wrong=""
     imgs="$("$real" compose ${g[@]+"${g[@]}"} config --images "$@")" \
@@ -127,15 +161,13 @@ present() {
             missing="$missing $img"
             continue
         fi
-        case " ${VIBE_DEVNET_REPO_IMAGES:-} " in
-            *" ${img%:*} "*)
-                rev="$("$real" image inspect -f "$label" "$img" 2>/dev/null)" || rev=""
-                id="$id revision ${rev:-unlabelled}"
-                if [ "${VIBE_DEVNET_REQUIRE_IMAGE_COMMIT:-0}" = 1 ] && [ "$rev" != "${VIBE_DEVNET_REVISION:-}" ]; then
-                    wrong="$wrong $img carries revision ${rev:-unlabelled}"
-                fi
-                ;;
-        esac
+        if repo_built "$img"; then
+            rev="$(revision "$img")"
+            id="$id revision ${rev:-unlabelled}"
+            if required && [ "$rev" != "${VIBE_DEVNET_REVISION:-}" ]; then
+                wrong="$wrong $img carries revision ${rev:-unlabelled}"
+            fi
+        fi
         echo "devnet-run (short slot): $img = $id (on the host; not rebuilt)" >&2
     done
     [ -z "$missing" ] || no "image(s) not on the host:$missing"
