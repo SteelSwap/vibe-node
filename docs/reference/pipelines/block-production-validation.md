@@ -292,11 +292,53 @@ flowchart TB
 
 ### 5a. Header Validation
 
-Basic structural checks before fetching the full block body:
+`validateHeader` (`Ouroboros.Consensus.HeaderValidation`, ported in
+`vibe.cardano.consensus.header_validation`, m7.3.8a) checks the header against
+the tip of the `HeaderState` (an `AnnTip`: slot, block number, hash), before
+the body is fetched. The checks run in this order, and the first failure is
+the verdict:
 
-1. **Slot progression** — slot must be > previous block's slot
-2. **Block number progression** — must be exactly previous + 1
-3. **Protocol envelope** — header size within limits, VRF/KES field sizes correct
+1. **Block number** — `expectedNextBlockNo`: exactly the tip's + 1 (from
+   `Origin`, `expectedFirstBlockNo`, which is 0); else `UnexpectedBlockNo`
+2. **Slot** — `minimumNextSlotNo`: at least the tip's + 1, so never the same
+   slot (from `Origin`, `minimumPossibleSlotNo`, 0); else `UnexpectedSlotNo`
+3. **Previous hash** — the tip's hash, or `GenesisHash` from `Origin`; else
+   `UnexpectedPrevHash`
+4. **Checkpoint** — if the configuration has a checkpoint at this block
+   number, the hash must match it; else `CheckpointMismatch`
+5. **Block-specific envelope checks** (`additionalEnvelopeChecks`, wrapped as
+   `OtherHeaderEnvelopeError`). For the hard fork block, the header's era must
+   be the ledger view's era (`HardForkEnvelopeErrWrongEra`), then the era's own
+   checks run (`HardForkEnvelopeErrFromEra`). For Shelley … Conway those are
+   `envelopeChecks`: the ledger view's major protocol version within
+   `MaxMajorProtVer`, header size within `maxBHSize`, declared body size
+   within `maxBBSize` (m7.3.8b)
+6. **Protocol** — `updateChainDepState` (section 5b), wrapped as
+   `HeaderProtocolError`
+
+Steps 1-4 always compare with the tip, across an era boundary too: between
+eras the hard fork block expects `succ` of the tip's block number and slot.
+Byron's EBB rules (an EBB shares its predecessor's block number and its
+successor's slot) are not ported (DEFER-LOW). The header's own protocol
+version (`HeaderProtVerTooHigh`, Conway's BBODY) is a ledger rule, checked with
+the body (section 5c, module 4.22), not here.
+
+```mermaid
+flowchart TD
+  H[header + ticked HeaderState] --> B{block number<br/>= tip + 1?}
+  B -- no --> EB[UnexpectedBlockNo]
+  B -- yes --> S{slot<br/>> tip slot?}
+  S -- no --> ES[UnexpectedSlotNo]
+  S -- yes --> P{prev hash<br/>= tip hash?}
+  P -- no --> EP[UnexpectedPrevHash]
+  P -- yes --> C{checkpoint at<br/>this block no?}
+  C -- mismatch --> EC[CheckpointMismatch]
+  C -- none / match --> O{era + envelopeChecks}
+  O -- fail --> EO[OtherHeaderEnvelopeError]
+  O -- ok --> U{updateChainDepState}
+  U -- fail --> EU[HeaderProtocolError]
+  U -- ok --> N[new HeaderState: AnnTip of header]
+```
 
 ### 5b. Protocol State Transition (PRTCL Rule)
 
