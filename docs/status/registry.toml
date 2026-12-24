@@ -235,7 +235,7 @@ id = "m7.1.6"
 slug = "plutus-data-scripts"
 session = "S1"
 kind = "repair"
-findings = ["PLU-M3"]
+findings = []
 labels = []
 
 [[module]]
@@ -275,7 +275,7 @@ id = "m7.1.11"
 slug = "conway-tx"
 session = "S1"
 kind = "repair"
-findings = ["SER-10"]
+findings = ["SER-10", "PLU-M3"]
 labels = []
 
 [[module]]
