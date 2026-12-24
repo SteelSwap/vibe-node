@@ -732,16 +732,75 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** 11.2.4 reads and writes snapshot encoding v1. 11.3 writes v2.
 
-**Delta:** the snapshot reader (module 6.4) reads v1 only and fails loudly on v2.
+**Delta:** the snapshot reader (module 6.4) reads v1 only and fails loudly on v2. The `state` codec it calls (m7.4.19, `vibe.cardano.consensus.shelley.snapshot_codec`) checks the envelope first, as 11.2.4's `decodeLBackwardsCompatible` does (`Snapshots.hs:461-512`), and raises `UnknownSnapshotEncodingVersion` with Haskell's `UnknownVersion <n>` text for any version but 1, before reading anything else.
 
 **Implications:** a Mithril snapshot taken by an 11.3 or later node cannot be restored; vibe-node would have to replay. The upgrade track must add v2 before the claim if the claim targets 11.3 or later.
 
-**Status:** kept by decision until the upgrade track.
+**Status:** kept by decision until the upgrade track. The typed refusal is tested (`packages/vibe-cardano/tests/ledger/test_mithril_nes.py`).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ---
 
+## Storage — a ledger snapshot written before ledger-core 1.23 cannot be read by 11.2.4
+
+**Spec reference:** none (the ledger specs define the ledger state abstractly, with no on-disk form). Haskell: cardano-ledger-core `CHANGELOG.md:89-94` at 8af7a3a9 (`SnapShots` now holds `MarkSnapShot`, `SetSnapShot` with the Leios committee, and `GoSnapShot`: "The on-disk ledger state format changes and requires replay"); ouroboros-consensus 88ae3dbc `Storage/LedgerDB/Snapshots.hs:461-512` (encoding v1 has no version for the ledger layout inside it).
+
+**Era:** all (the layout of the current era's `NewEpochState`)
+
+**Spec says:** nothing.
+
+**Haskell does:** 11.2.4 reads a snapshot `state` file whose `NewEpochState` has the ledger-core 1.23 layout. A file written by an older node has the same envelope (`[1, ExtLedgerState]`) and fails inside the ledger state with a `DeserialiseFailure` (`InitFailureRead (ReadSnapshotFailed …)`), so the LedgerDB does not restore from it. Its `meta` can also lack `tablesCodecVersion`, which 11.2.4 requires.
+
+**Delta:** none in behaviour: vibe-node's codec (m7.4.19) reads the same layout and fails on the same byte. The local preview snapshot, written before cardano-node 10.7, is rejected by 11.2.4 and by vibe at byte 1026645 (`Number of bytes mismatch. Expected 32 number of bytes, but got 28`; m7.3.12's check, infra/ledger-oracle/README.md).
+
+**Implications:** the Mithril boot and the 4.19 acceptance on preview need a snapshot with the ledger-core 1.23 layout, written by an 11.2.4 node or by any node 11.2.4 can read (the preview snapshot used for 4.19 was written after cardano-node 10.7, and 11.2.4 loads it); a snapshot from an older node cannot seed vibe-node, exactly as it cannot seed 11.2.4. Nothing in the envelope says which layout the ledger state has, so this is detected only by the decode failing.
+
+**Status:** matches Haskell.
+
+**Discovered during:** M7.4.19 (VNODE-568)
+
+---
+
+## Storage — the UTxO table key is a big-endian `TxIn`, not the ledger's `MemPack TxIn`
+
+**Spec reference:** none (the ledger specs define `TxIn` abstractly; the CDDL `transaction_input` is `[txid, uint .size 2]`). Haskell: ouroboros-consensus-cardano 88ae3dbc `src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:329-356` (`BigEndianTxIn`, `BigEndianTxIx`; `type instance TxIn (ShelleyBlock proto era) = BigEndianTxIn`), `src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Ledger.hs:65-101` (`CanonicalTxIn` wraps it); cardano-ledger 8af7a3a9 `libs/cardano-ledger-core/src/Cardano/Ledger/TxIn.hs:73-80` (the ledger's `MemPack TxIn`).
+
+**Era:** Shelley onwards (the LedgerDB UTxO table of any Shelley-based era)
+
+**Spec says:** nothing about the table's bytes.
+
+**Haskell does:** Haskell has two MemPack layouts for a `TxIn`. The ledger's packs the 32-byte `TxId` and then the `Word16` index in host (little-endian) order. Consensus keys its UTxO table with `BigEndianTxIn`, whose index goes through `byteSwap16`, so that the packed keys sort as `Ord TxIn` does (the Haskell comment says so and points at cardano-ledger#5336). Both the snapshot `tables` file and the on-disk backends use the consensus layout.
+
+**Delta:** none now. m7.4.19's table codec packs and unpacks `BigEndianTxIn`. Its first draft used the ledger's `pack_tx_in`/`unpack_tx_in`, which read index 1 as 256. The devnet snapshots only hold index 0, so their round trip passed. The preview snapshot's re-encode differed at byte 1,711,571, the first index above 0, and that found it.
+
+**Implications:** any code that writes or reads LedgerDB table keys (the V2 `tables` file, a future on-disk backend, the Mithril boot) must use the big-endian layout, not `tx_out.pack_tx_in`. `consensus.ledger.tables.iter_tables` already notes the sort-order trap. `test_tables_key_index_is_big_endian` pins the bytes, and the preview round trip checks a real file.
+
+**Status:** matches Haskell (m7.4.19).
+
+**Discovered during:** M7.4.19 (VNODE-568), the preview round trip
+
+---
+
+## Storage — the snapshot `state` codec reads the AnnTip, the PerasState and the default GovState as opaque terms
+
+**Spec reference:** none (the specs define no on-disk ledger snapshot). Haskell: ouroboros-consensus 88ae3dbc `ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:684-750` (`defaultDecodeAnnTip`, `decodeAnnTipIsEBB`, `decodeHeaderState` with `decodeWithOrigin`), `Ouroboros/Consensus/Ledger/Peras.hs:90-101` (`decodePerasState`); cardano-ledger 8af7a3a9 `eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:341-356` (`DecShareCBOR (ConwayGovState era)`).
+
+**Era:** all (Conway for the GovState)
+
+**Spec says:** nothing.
+
+**Haskell does:** `readExtLedgerState` decodes every part of the `state` file with its typed decoder. A `WithOrigin AnnTip` that is not `[]` or `[x]`, an `AnnTip` of the wrong length, a `PerasState` that is not a 2-list, or a `GovState` that is not the 7-field `ConwayGovState` record fails the read (`ReadSnapshotFailed`), and the LedgerDB does not restore from that snapshot.
+
+**Delta:** until module 3.14 lands, m7.4.19's `vibe.cardano.consensus.shelley.snapshot_codec` keeps the `WithOrigin AnnTip` and the `PerasState` as their exact bytes. It accepts any well-formed CBOR term in those two places. By default the `GovState` is also one undecoded term (m7.4.4's `ledger_state_codec`). With `typed_gov=True` the Conway `GovState` is decoded with m7.4.3's types and refuses a malformed record as Haskell does. The re-encoding writes those bytes back unchanged. Also, a typed `GovState` failure reports its offset within the `GovState` term, not within the file.
+
+**Implications:** a `state` file that is malformed in exactly those positions decodes here and fails in 11.2.4. Haskell writes only well-formed files, so such a file comes only from damage on disk or a hand-made snapshot, and the codec is not on the live accept/reject path. Module 3.14's typed `HeaderState` and `PerasState` decoders replace the strip. The typed `GovState` becomes the default once its stub leaves (m7.1.4, m7.1.0b, m7.1.9) land. `test_a_malformed_ann_tip_is_refused` and `test_a_malformed_peras_state_is_refused` are strict xfails registered in `tests/conformance/divergences/ledger-state.toml` (owner m7.3.14), and `test_typed_gov_refuses_a_malformed_gov_state` pins the typed refusal.
+
+**Status:** open until 3.14 (AnnTip, PerasState) and the typed-gov default.
+
+**Discovered during:** M7.4.19 (VNODE-568), adversarial review
+
+---
 
 ## Storage — the clean-shutdown marker is written after the ChainDB closes
 
