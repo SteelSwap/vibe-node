@@ -173,8 +173,8 @@ def forge_loop(
     # it syncs as soon as any peer connects. vibe-node syncs only over its
     # own outbound connections; without this gate it forged alone for more
     # than k slots on the 2026-12-24 f = 1 devnet run and could never
-    # rejoin Haskell's chain. Remove it once duplex reuse lands (NET-15,
-    # card pending). Gap entry: docs/specs/gaps/block_production.md ("the
+    # rejoin Haskell's chain. Remove it once duplex reuse lands (NET-15a,
+    # VNODE-644). Gap entry: docs/specs/gaps/block_production.md ("the
     # forge loop skips slots that Haskell's forge loop checks").
     if peer_tip_tvar is not None and chain_db is not None:
         logger.info("Forge loop waiting for initial peer sync...")
