@@ -49,6 +49,7 @@ from vibe.cardano.ledger.core.address import (
     ShelleyAddr,
     decode_account_address,
     decode_addr,
+    from_cbor_both_addr,
     get_network,
     serialise_account_address,
     serialise_addr,
@@ -72,7 +73,7 @@ from vibe.cardano.ledger.core.keys import bootstrap_wit_key_hash
 from vibe.cardano.ledger.core.tx_in import decode_tx_in, tx_in_id_bytes
 from vibe.cardano.ledger.eras.conway.governance import _wire
 
-pytestmark = [pytest.mark.unit, pytest.mark.ledger]
+pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[5]
 PKG_TESTS = Path(__file__).resolve().parents[2]
@@ -344,6 +345,39 @@ def test_decode_addr_refuses(hexs: str, message: str | None) -> None:
         decode_addr(bytes.fromhex(hexs))
     if message is not None:
         assert e.value.message == message
+
+
+def _cbor_bytes(raw: bytes) -> bytes:
+    assert len(raw) < 256
+    return (bytes((0x40 + len(raw),)) if len(raw) < 24 else bytes((0x58, len(raw)))) + raw
+
+
+@pytest.mark.parametrize("version", [2, 6])
+@pytest.mark.parametrize(
+    ("hexs", "consumed"),
+    [("00" + _KH.hex() + _KH.hex() + "dead", 57), ("60" + _KH.hex() + "00", 29)],
+    ids=["base+2", "enterprise+1"],
+)
+def test_backwards_addr_compact_bytes_drop_the_garbage(
+    version: int, hexs: str, consumed: int
+) -> None:
+    """Below version 7 trailing bytes are accepted and cropped from the compact form.
+
+    ``fromCborBackwardsBothAddr`` keeps ``BS.take bytesConsumed sbs`` (Address.hs:495-502).
+    """
+    raw = bytes.fromhex(hexs)
+    addr, compact = decode_full(version, "Addr", from_cbor_both_addr, _cbor_bytes(raw))
+    assert compact == raw[:consumed]
+    assert addr == decode_addr(raw[:consumed])
+    for rigorous in (7, 9):
+        with pytest.raises(DecoderError):
+            decode_full(rigorous, "Addr", from_cbor_both_addr, _cbor_bytes(raw))
+
+
+def test_addr_compact_bytes_keep_the_wire_bytes() -> None:
+    raw = bytes.fromhex("00" + _KH.hex() + _KH.hex())
+    for version in (6, 7, 9):
+        assert decode_full(version, "Addr", from_cbor_both_addr, _cbor_bytes(raw))[1] == raw
 
 
 def test_decode_account_address_refuses() -> None:

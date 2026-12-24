@@ -201,14 +201,20 @@ def from_cbor_both_addr(d: Decoder) -> tuple[Addr, bytes]:
     rigorous with pointers normalised, below 7 the backwards-compatible decoder
     (the fork's ``_decode_shelley_address_cbor`` follows the same gates). A
     normalised pointer address re-serialises (``cAddrNormalized``, A:468-475).
+    Below 7 the compact bytes are the consumed prefix only: the trailing garbage
+    the backwards decoder accepts is dropped (``sbsCropped``,
+    ``fromCborBackwardsBothAddr``, A:495-502). For a Shelley address that prefix is
+    ``serialiseAddr`` of the decoded value; a Byron address consumes its whole
+    buffer (``decodeBootstrapAddress``, A:700-703).
 
     Haskell: ``fromCborBothAddr`` (A:459-476); ``DecCBOR Addr`` = ``fromCborAddr``
     (A:379-381, 447-449).
     """
     raw = d.decode_bytes()
+    version = int(d.version)
     # The fork decodes versions 2-11; its gates are at 7 and 9, so clamping is exact.
-    addr = _decode(raw, min(max(int(d.version), 2), 11))
-    if isinstance(addr, ShelleyAddr) and isinstance(addr.stake, StakeRefPtr):
+    addr = _decode(raw, min(max(version, 2), 11))
+    if isinstance(addr, ShelleyAddr) and (isinstance(addr.stake, StakeRefPtr) or version < 7):
         return addr, serialise_addr(addr)
     return addr, raw
 
