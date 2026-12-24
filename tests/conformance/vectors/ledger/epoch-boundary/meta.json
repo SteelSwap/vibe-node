@@ -1,0 +1,73 @@
+{
+  "oracle": {
+    "image_id": "sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+    "target": "cardano-node 11.2.4"
+  },
+  "cases": [
+    {
+      "name": "devnet-conway-e2",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "epoch": 2,
+      "tick_slot": 1500,
+      "sha256": {
+        "pre.nes.cbor": "7fe4b00174f97f94594c2e3a155e3b9fe0b31681850bf7c2489cbf199f752f95",
+        "post.nes.cbor": "4c0b084f6a13987ac40fbcdbb123beb6746f1da28eb3c10456d412c4ab9e0fdf",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "devnet-conway-n2c-e2",
+      "fixture": "devnet-conway-n2c",
+      "snapshot": "1358_db-analyser",
+      "tip_slot": 1358,
+      "epoch": 2,
+      "tick_slot": 1500,
+      "sha256": {
+        "pre.nes.cbor": "1cffe4a13a9488d46d26c1f8ca415da4893f9a0f247a993f95eb02f679025580",
+        "post.nes.cbor": "65e9e370adef863eed0b41d4be4108163e7a05459008e2067a1a143a3a5616fb",
+        "post.pd.cbor": "ee3cca1a73550d1cc1addcb916c6828957f8834fa91e15591b7044388836fafb"
+      }
+    },
+    {
+      "name": "chain-e1",
+      "fixture": "epoch-boundary/chain",
+      "epoch": 1,
+      "tip_slot": 873,
+      "snapshot": "873_db-analyser",
+      "tick_slot": 1000,
+      "sha256": {
+        "pre.nes.cbor": "58830c7f137ed685972afa9a4fdff32e75b79c82e659349948ebb6e05fa5b974",
+        "post.nes.cbor": "38a5512203d4cc457960bdcee72d6fd71bfc527ed59dd8dea4ec5c541d151c31",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e2",
+      "fixture": "epoch-boundary/chain",
+      "epoch": 2,
+      "tip_slot": 1348,
+      "snapshot": "1348_db-analyser",
+      "tick_slot": 1500,
+      "sha256": {
+        "pre.nes.cbor": "a728bfddc4bc2eb01f36eb4f219ab066c382e0f3995f56cf46cb8dab476d9f19",
+        "post.nes.cbor": "82a5fa05338856456e4e72eb6b49dc81dfc77ca0838fde838172f5b72b63f79b",
+        "post.pd.cbor": "bedc6154d543f980c8551c625cf6b76c1ee004c03415a48931f324043a6ea32f"
+      }
+    },
+    {
+      "name": "chain-e3",
+      "fixture": "epoch-boundary/chain",
+      "epoch": 3,
+      "tip_slot": 1898,
+      "snapshot": "1898_db-analyser",
+      "tick_slot": 2000,
+      "sha256": {
+        "pre.nes.cbor": "4ae182f922e2f64bb65f242474bc642c9bb9020d86158c5dce4ba6b4212f407b",
+        "post.nes.cbor": "0442b9aaf294e11d4f26e6af559f4e97ba15b36b98a570e9b2a23a99da3c74ea",
+        "post.pd.cbor": "427c6f3897ac07c5681b0b06fce011a5c420889c1d6c8051070287804d79e862"
+      }
+    }
+  ]
+}
