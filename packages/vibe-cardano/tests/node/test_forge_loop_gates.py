@@ -57,7 +57,9 @@ class _Lock:
         return None
 
 
-def _forged_with_lag(lag: int, seconds: float = 0.6) -> list[int]:
+def _forged_with_lag(
+    lag: int, seconds: float = 0.6, peer_tip_block_no: int | None = None
+) -> list[int]:
     keys = _make_pool_keys()
     start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
     config = NodeConfig(
@@ -94,7 +96,13 @@ def _forged_with_lag(lag: int, seconds: float = 0.6) -> list[int]:
     t = threading.Thread(
         target=forge_loop,
         args=(config, sc, shutdown, threading.Event()),
-        kwargs={"chain_db": chain_db, "node_kernel": kernel},
+        kwargs={
+            "chain_db": chain_db,
+            "node_kernel": kernel,
+            "peer_tip_tvar": (
+                None if peer_tip_block_no is None else SimpleNamespace(value=peer_tip_block_no)
+            ),
+        },
         daemon=True,
     )
     t.start()
@@ -120,3 +128,20 @@ def test_the_last_slot_inside_the_forecast_range_is_forged() -> None:
 def test_a_slot_past_the_forecast_bound_is_not_forged() -> None:
     """Tip 5 slots back: maxFor = slot, and ``for < maxFor`` fails (TraceNoLedgerView)."""
     assert _forged_with_lag(5) == []
+
+
+# FORGE-6 gate 1 is kept for now (an interim deviation, see the gap entry):
+# no leadership check until a peer has announced a block and our tip has
+# reached it. The fake tip is at block 7.
+
+
+def test_gate_1_waits_while_a_peer_is_ahead() -> None:
+    assert _forged_with_lag(3, peer_tip_block_no=8) == []
+
+
+def test_gate_1_waits_until_a_peer_has_announced_a_block() -> None:
+    assert _forged_with_lag(3, peer_tip_block_no=0) == []
+
+
+def test_gate_1_opens_once_our_tip_reaches_the_peer() -> None:
+    assert _forged_with_lag(3, peer_tip_block_no=7)
