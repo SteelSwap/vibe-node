@@ -24,6 +24,10 @@ Forward references (not on ``main`` yet; named in annotations only, never import
 ``ledger.core.keys``); ``SafeHash`` (m7.1.0 ``ledger.core.hashes``); ``DRep``,
 ``DRepState`` (m7.1.0 ``ledger.core``); ``Anchor``, ``Constitution``,
 ``GovActionId`` (m7.1.0 ``ledger.eras.conway.governance.procedures``).
+
+Non-contract names (annotations only, never imported, so this contract imports
+no implementation module): ``PulsingSnapshot`` (m7.4.16
+``ledger.eras.conway.governance.drep_pulser``).
 """
 
 # ruff: noqa: F821
@@ -41,7 +45,6 @@ from vibe.cardano.ledger.core.state.stake_pool import BlsKey
 if TYPE_CHECKING:
     from vibe.cardano.ledger.core.state.chain_account import ChainAccountState
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams, StakePoolRelay
-    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import PulsingSnapshot
     from vibe.cardano.ledger.eras.conway.governance.enact import RatifyState
     from vibe.cardano.ledger.eras.conway.governance.proposals import GovActionState
     from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState, DefaultVote
