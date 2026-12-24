@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from vibe.cardano.binary.decoder import (
     VersionedDecoder,
     decode_map,
+    decode_rec_d,
     decode_record_named,
     decode_set,
     decode_strict_maybe,
@@ -79,7 +80,8 @@ class VState:
 def dec_drep_state(
     d: VersionedDecoder, ix: Interns | None = None, owner: bytes | None = None
 ) -> DRepState:
-    """``DecShareCBOR DRepState``: ``RecD DRepState`` of 4 fields (DRep.hs:183-191).
+    """``DecShareCBOR DRepState``: ``RecD DRepState`` of 4 fields (DRep.hs:183-191),
+    definite length only (``decode_rec_d``).
 
     With a store in ``ix`` and the DRep's key bytes (``owner``), the delegators stream
     into the store's ``drep_delegators`` rows of that DRep.
@@ -101,7 +103,7 @@ def dec_drep_state(
             delegs(d),
         )
 
-    return decode_record_named(d, "DRepState", lambda _s: 4, body)
+    return decode_rec_d(d, 4, body)
 
 
 def enc_drep_state(e: Enc, s: DRepState) -> None:

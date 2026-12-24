@@ -4,10 +4,11 @@ Shelley to Babbage keep a pointer for every registered account and count stake b
 pointer addresses; Conway dropped both. The four credential/pointer maps are
 ``StateMap``s (``ledger.core.state.state_map``), as the Conway ones are. These types decode the pre-Conway ledger
 states (the Shelley consensus golden, and the instant stake of a Babbage state that
-Conway reads back).
+Conway reads back), and SNAP resolves their instant stake, pointer stake included
+(``ShelleyInstantStake.resolve_instant_stake``).
 
 Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/State/
-(``Account.hs`` :42-124, ``Stake.hs`` :57-78, ``CertState.hs`` :77-140).
+(``Account.hs`` :42-124, ``Stake.hs`` :57-78, 104-106, 147-172, ``CertState.hs`` :77-140).
 """
 
 from __future__ import annotations
@@ -21,10 +22,12 @@ from vibe.cardano.binary.decoder import (
     decode_record_named,
 )
 from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import Credential, Ptr
 from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.state.cert_state import DState, Obligations, PState
+from vibe.cardano.ledger.core.state.stake import ActiveStake, StakeWithDelegation
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
@@ -43,6 +46,8 @@ from vibe.cardano.ledger.core.state_codec import (
     enc_ptr,
     ptr_ord,
 )
+
+_WORD64 = 1 << 64
 
 __all__ = [
     "ShelleyAccountState",
@@ -90,6 +95,51 @@ class ShelleyInstantStake:
             self, "sis_credential_stake", as_state_map(self.sis_credential_stake, cred_ord)
         )
         object.__setattr__(self, "sis_ptr_stake", as_state_map(self.sis_ptr_stake, ptr_ord))
+
+    @property
+    def instant_stake_credentials(self) -> StateMap[Credential, CompactCoin]:
+        """``shelleyInstantStakeCredentialsL`` (Shelley/State/Stake.hs:104-106)."""
+        return self.sis_credential_stake
+
+    def resolve_instant_stake(self, accounts: ShelleyAccounts) -> ActiveStake:
+        """``resolveShelleyInstantStake`` (Shelley/State/Stake.hs:147-172).
+
+        ``resolveActiveInstantStakeCredentials`` (core Stake.hs:220-246) first: a
+        registered credential delegated to a pool contributes its instant stake plus its
+        balance, or its balance alone when non-zero (whether the pool is registered does
+        not matter). Then each pointer's stake goes to the credential its pointer names
+        (``saPtrs``), when that credential is registered and delegated to a pool, even
+        if it had no stake so far. Sums are ``Word64`` (``CompactForm Coin``).
+        """
+        states = accounts.sa_states
+        stake = self.sis_credential_stake
+        out: dict[Credential, tuple[int, KeyHash]] = {}
+        for cred, state in states.items():
+            pool = state.stake_pool_delegation
+            if pool is None:
+                continue
+            bal = state.balance.un_compact_coin
+            inst = stake.get(cred)
+            if inst is not None:
+                out[cred] = ((inst.un_compact_coin + bal) % _WORD64, pool)
+            elif bal != 0:
+                out[cred] = (bal, pool)
+        for ptr, coin in self.sis_ptr_stake.items():  # addPtrStake (Stake.hs:162-172)
+            cred = accounts.sa_ptrs.get(ptr)
+            if cred is None:
+                continue
+            state = states.get(cred)
+            if state is None or state.stake_pool_delegation is None:
+                continue
+            old = out.get(cred)
+            c = coin.un_compact_coin
+            out[cred] = (c if old is None else (old[0] + c) % _WORD64, state.stake_pool_delegation)
+        return ActiveStake(
+            {
+                k: StakeWithDelegation(unsafe_non_zero(CompactCoin(out[k][0])), out[k][1])
+                for k in sorted(out, key=cred_ord)
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)

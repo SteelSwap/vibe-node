@@ -1805,3 +1805,126 @@ def test_a_scan_dropped_before_its_first_item_gives_its_connection_back(tmp_path
         assert len(store._readers) == 1 and not store._readers[0].in_transaction
         busy = store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
         assert busy == 0  # no reader pins the WAL
+
+
+def test_checkpoint_with_a_reader_open_never_waits_and_is_redone_after_a_flush(
+    tmp_path: Path,
+) -> None:
+    """``checkpoint`` holds the store lock: a reader pinning the WAL must not make it wait.
+
+    The ``TRUNCATE`` checkpoint waits for readers through the connection's busy handler
+    (5 s); under the store's lock every point read and flush on another thread waits with
+    it (memory review, open question 12). It must return at once, partial, and be redone
+    after a later flush once the reader has gone, as the bulk release is (66737c16).
+    """
+    import time
+
+    rng = random.Random(23)
+    with StateStore.open(tmp_path) as store:
+        wal = Path(f"{store.path}-wal")
+        m = store.empty_map(INSTANT_STAKE)
+        for _ in range(200):
+            m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+        store.flush([m])
+        m = m.copy()
+        m[_cred(rng)] = CompactCoin(2)
+        store.flush([m])  # frames in the WAL, which the reader's snapshot will include
+        rows = store.anchor_map(INSTANT_STAKE).ordered_items()
+        first = next(rows)  # a scan's read transaction pins the WAL
+        m = m.copy()
+        m[_cred(rng)] = CompactCoin(3)
+        store.flush([m])  # frames after the reader's snapshot
+        t0 = time.perf_counter()
+        done = store.checkpoint()
+        waited = time.perf_counter() - t0
+        assert waited < 1.0, waited  # no busy wait under the store lock
+        assert done is False and wal.stat().st_size > 0  # partial: the reader pins the WAL
+        assert [first, *rows][-1] is not None  # the reader ends
+        m = m.copy()
+        m[_cred(rng)] = CompactCoin(4)
+        store.flush([m])
+        assert wal.stat().st_size == 0  # redone after the flush: the WAL is truncated
+        assert store.checkpoint() is True
+
+
+@pytest.mark.parametrize("pending", ["checkpoint", "release", "release-driven"])
+def test_a_housekeeping_error_after_the_commit_still_advances_the_anchor(
+    tmp_path: Path, pending: str
+) -> None:
+    """A flush's commit is durable before its WAL housekeeping runs.
+
+    A redone checkpoint (``_checkpoint_retry``) runs after ``COMMIT``. If it raises (an
+    I/O error, a full disk while checkpointing), the error goes up, but the anchor must
+    already have moved: otherwise a version older than the committed one reads the new
+    rows through its stale diffs and yields a value it never had, silently, instead of
+    raising ``StaleVersionError``. ``release``: a boundary backlog is pending as well and
+    no maintenance driver is attached, so the flush folds it (follow-up 4, as before
+    follow-up 3) and the error goes up the same way. ``release-driven``: a driver is
+    attached, so the flush leaves the backlog (and the redone checkpoint) to
+    ``StateStore.maintain``, runs no checkpoint and nothing raises.
+    """
+    rng = random.Random(29)
+    with StateStore.open(tmp_path) as store:
+        a, b = _cred(rng), _cred(rng)
+        m = store.empty_map(INSTANT_STAKE)
+        m[a] = CompactCoin(1)
+        store.flush([m])
+        older = m.copy()
+        older[a] = CompactCoin(2)  # a version between the anchor and the flushed one
+        newer = older.copy()
+        newer[b] = CompactCoin(3)  # ``b`` only ever exists in ``newer``
+        store._checkpoint_retry = True
+        if pending.startswith("release"):
+            store._maint_pending = True
+        driver = object()
+        if pending == "release-driven":
+            store._maint_drivers.add(driver)  # registered without its PRAGMA, as before
+
+        def fail() -> bool:
+            raise sqlite3.OperationalError("disk I/O error")
+
+        store._checkpoint_nowait = fail  # type: ignore[method-assign]
+        if pending == "release-driven":
+            store.flush([newer])  # no checkpoint on the tip path
+        else:
+            with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+                store.flush([newer])
+        del store._checkpoint_nowait
+        store._maint_pending = False
+        store._maint_drivers.discard(driver)
+        assert store.read_value(INSTANT_STAKE, INSTANT_STAKE.key_blob(b)) == CompactCoin(3)
+        with pytest.raises(StaleVersionError):
+            older.get(b)  # older than the committed anchor: unreadable, never ``newer``'s row
+        assert newer[b] == CompactCoin(3)
+
+
+def test_every_committing_connection_is_wal_and_synchronous_full(tmp_path: Path) -> None:
+    """The durability the commit gate measured (VNODE-596) is the store's, on every writer.
+
+    A flush is durable once it returns only under WAL with ``synchronous=FULL``; the
+    gate's latencies assume it. The writer connection is replaced when a fresh load
+    swaps the file in (``_swap_in``), so the pragmas are checked on the replacement
+    too, and the reader connections must never write.
+    """
+
+    def pragmas(db: sqlite3.Connection) -> tuple[Any, ...]:
+        return (
+            db.execute("PRAGMA journal_mode").fetchone()[0],
+            db.execute("PRAGMA synchronous").fetchone()[0],
+            db.execute("PRAGMA journal_size_limit").fetchone()[0],
+        )
+
+    want = ("wal", 2, store_mod.JOURNAL_SIZE_LIMIT)
+    rng = random.Random(31)
+    with StateStore.open(tmp_path) as store:
+        assert pragmas(store._db) == want
+        m = store.empty_map(INSTANT_STAKE)
+        m[_cred(rng)] = CompactCoin(1)
+        store.flush([m])
+        with store.loading(fresh=True):
+            store.load_map(INSTANT_STAKE, iter(()))
+        assert pragmas(store._db) == want  # the connection a fresh load opened
+        rows = store.anchor_map(INSTANT_STAKE).ordered_items()
+        list(rows)
+        (reader,) = store._readers
+        assert reader.execute("PRAGMA query_only").fetchone()[0] == 1
