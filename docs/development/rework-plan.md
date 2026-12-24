@@ -19,7 +19,7 @@ Elder Millenial's rules bind every session:
 1. **Repair, don't extend.** Restructuring into Haskell's design is repair. Capabilities the node never had come after the rework: the upgrade track to the latest release first, then NEW items.
 2. **Clean up as you go.** Each module deletes the dead code, duplicates, crutches and obsolete tests named for it (see [Cleanup ledger](#cleanup-ledger)).
 3. **Docs updated in place, in the same PR.** No per-revision narratives.
-4. **One session per system, one branch per module.** Lanes run as separate sessions (D6). Branches are named `m7.<sys>.<k>-<slug>`; PRs only; each module gets its own worktree; files are never copied between worktrees. Elder Millenial merges.
+4. **One session per system, one branch per module.** Lanes run as separate sessions (D6). Branches are named `m7.<sys>.<k>-<slug>`; each module gets its own worktree; files are never copied between worktrees. Module branches are merged locally (merge commits, no squash, no rebase) into one integration branch per lane group per wave, named from the wave and lane labels (for example `m7-wave-d-s1-s3-s5`). `origin/main` is merged into it, the full suite runs once, and one PR lists each module with its Plane card and status file. A module that must land alone, such as an urgent fix, can still get its own PR. Elder Millenial merges.
 5. **Maximize parallelism.**
 6. **Done = verified against Haskell** (golden bytes, Haskell test vectors or a live 11.2.4 oracle). Self round-trips, and Python ports of Haskell test models, never count.
 

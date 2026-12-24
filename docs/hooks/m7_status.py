@@ -5,8 +5,8 @@ An mkdocs hook (``hooks:`` in ``mkdocs.yml``). It joins two inputs:
 * ``docs/status/registry.toml``: every module of the M7 rework plan, its
   session, kind and the review findings it is planned to close. Owned by the
   conformance devnet/harness session (module m7.0.0); module PRs never edit it.
-* ``docs/status/m7.<sys>.<k>.toml``: one file per module, added by that
-  module's own PR. Because the file lands with the merge, its presence on
+* ``docs/status/m7.<sys>.<k>.toml``: one file per module, added by the PR
+  that lands the module (usually a wave's integration PR). Because the file lands with the merge, its presence on
   ``main`` means the module is merged.
 
 It replaces two markers in any page:
