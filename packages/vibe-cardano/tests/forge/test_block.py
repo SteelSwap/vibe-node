@@ -3,7 +3,10 @@
 Tests cover:
     * Block body: txs are CBOR-encoded, size within limit
     * Block body: empty block (no mempool txs)
-    * Block construction: correct block_number, slot, prev_hash
+    * Block construction: the header's block number and previous hash come
+      from the ``BlockContext`` (``fbCurrentBlockNo`` and the tip of the
+      ledger state at ``bcPrevPoint``), checked against the 460 blocks an
+      11.2.4 node forged in the ImmutableDB fixture chunks 30380-30382
     * Block header: KES signature verifies
     * Block body: size limit enforcement
     * Full forge_block round-trip
@@ -19,13 +22,22 @@ import hashlib
 
 import cbor2
 
+from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
 from vibe.cardano.consensus.protocol.praos import PraosIsLeader
+from vibe.cardano.consensus.shelley.block import (
+    ShelleyHeader,
+    header_block_no,
+    header_prev_hash,
+    mk_shelley_header,
+)
 from vibe.cardano.crypto.kes import (
     kes_derive_vk,
     kes_keygen,
     kes_verify,
 )
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
+from vibe.cardano.forge.api import BlockContext
 from vibe.cardano.forge.block import (
     Block,
     ForgedBlock,
@@ -33,7 +45,10 @@ from vibe.cardano.forge.block import (
     _build_header_body,
     forge_block,
 )
-from vibe.cardano.protocol.praos.header import OCert
+from vibe.cardano.network.block import ORIGIN, BlockHash, GenesisHash, Point
+from vibe.cardano.protocol.praos.header import OCert, decode_header
+
+from .test_block_context import chain  # noqa: F401  (the Haskell-written fixture chain)
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -45,6 +60,12 @@ def _is_leader() -> PraosIsLeader:
     return PraosIsLeader(
         CertifiedVRF(output=b"\x22" * VRF_OUTPUT_SIZE, proof=b"\x11" * VRF_PROOF_SIZE)
     )
+
+
+def _ctx(block_no: int, prev_hash: bytes | None, prev_slot: int = 0) -> BlockContext:
+    """``BlockContext block_no prev``: ``GenesisPoint`` when ``prev_hash`` is ``None``."""
+    prev = ORIGIN if prev_hash is None else Point(slot=prev_slot, hash=prev_hash)
+    return BlockContext(bc_block_no=block_no, bc_prev_point=prev)
 
 
 def _make_ocert() -> OCert:
@@ -250,8 +271,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=500,
             is_leader=_is_leader(),
-            prev_block_number=41,
-            prev_header_hash=prev_hash,
+            block_context=_ctx(42, prev_hash),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -267,8 +287,11 @@ class TestForgeBlock:
         assert result.block.slot == 500
         assert len(result.block.block_hash) == 32
 
-    def test_block_number_increment(self) -> None:
-        """Block number is prev + 1."""
+    def test_block_number_is_the_contexts(self) -> None:
+        """The header's block number is ``bcBlockNo`` (``fbCurrentBlockNo``,
+        Forge.hs:124), not the predecessor's plus one: for a sibling of a
+        tip in the forge slot it equals the tip's own number (Forge.hs:251-261).
+        """
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
         ocert = OCert(
             vk_hot=kes_vk,
@@ -280,8 +303,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=100,
             is_leader=_is_leader(),
-            prev_block_number=99,
-            prev_header_hash=b"\x00" * 32,
+            block_context=_ctx(100, b"\x0a" * 32, prev_slot=90),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -305,8 +327,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=7777,
             is_leader=_is_leader(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            block_context=_ctx(0, None),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -331,8 +352,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=200,
             is_leader=_is_leader(),
-            prev_block_number=10,
-            prev_header_hash=b"\xdd" * 32,
+            block_context=_ctx(11, b"\xdd" * 32),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -368,8 +388,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=200,
             is_leader=_is_leader(),
-            prev_block_number=10,
-            prev_header_hash=b"\xdd" * 32,
+            block_context=_ctx(11, b"\xdd" * 32),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -399,8 +418,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=300,
             is_leader=_is_leader(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            block_context=_ctx(0, None),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -427,8 +445,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=400,
             is_leader=_is_leader(),
-            prev_block_number=5,
-            prev_header_hash=b"\xee" * 32,
+            block_context=_ctx(6, b"\xee" * 32),
             mempool_txs=txs,
             kes_sk=kes_sk,
             kes_period=0,
@@ -465,8 +482,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=600,
             is_leader=_is_leader(),
-            prev_block_number=10,
-            prev_header_hash=b"\xff" * 32,
+            block_context=_ctx(11, b"\xff" * 32),
             mempool_txs=txs,
             kes_sk=kes_sk,
             kes_period=0,
@@ -495,8 +511,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=700,
             is_leader=_is_leader(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            block_context=_ctx(0, None),
             mempool_txs=[_make_sample_tx(50)],
             kes_sk=kes_sk,
             kes_period=0,
@@ -517,7 +532,10 @@ class TestForgeBlock:
         assert len(block_inner[0]) == 2
 
     def test_prev_hash_none_genesis(self) -> None:
-        """prev_hash=None for first block is encoded as CBOR null in header."""
+        """On ``GenesisPoint`` the previous hash is CBOR null: ``toShelleyPrevHash
+        GenesisHash = SL.GenesisHash`` (vendor/ouroboros-consensus/
+        ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:274-277).
+        """
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
         ocert = OCert(
             vk_hot=kes_vk,
@@ -529,8 +547,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=1,
             is_leader=_is_leader(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            block_context=_ctx(0, None),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -558,8 +575,7 @@ class TestForgeBlock:
         result = forge_block(
             slot=2,
             is_leader=_is_leader(),
-            prev_block_number=1,
-            prev_header_hash=prev_hash,
+            block_context=_ctx(2, prev_hash),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -572,3 +588,78 @@ class TestForgeBlock:
         header_array = cbor2.loads(result.block.header_cbor)
         header_body = header_array[0]
         assert header_body[2] == prev_hash
+
+
+# ---------------------------------------------------------------------------
+# The header Haskell forged, from the block context (Haskell-written chain)
+# ---------------------------------------------------------------------------
+
+
+def _decode(raw_header: bytes) -> ShelleyHeader:
+    """The Conway header decoder (``decCBOR @(Header (ShelleyBlock ...))``)."""
+    return mk_shelley_header(
+        decode_full(ERA_PROT_VER_LOW["Conway"], "Header", decode_header, raw_header)
+    )
+
+
+def test_forged_header_carries_haskells_block_no_and_prev_hash(
+    chain: list[ShelleyHeader],  # noqa: F811
+) -> None:
+    """``forgeShelleyBlock`` (vendor/ouroboros-consensus/ouroboros-consensus-cardano/
+    src/shelley/Ouroboros/Consensus/Shelley/Ledger/Forge.hs:48-86) writes
+    ``fbCurrentSlotNo``, ``fbCurrentBlockNo`` (the context's ``bcBlockNo``,
+    NodeKernel/Forge.hs:124) and ``prevHash = toShelleyPrevHash . castHash .
+    getTipHash`` of the ledger state at ``bcPrevPoint``.
+
+    For each block ``B`` with parent ``P`` that the 11.2.4 node forged in the
+    ImmutableDB fixture chunks, forging in ``slot(B)`` with ``B``'s context
+    (``BlockContext (blockNo B) (headerPoint P)``) gives a header whose decoded
+    slot, block number and previous hash are ``B``'s.
+    """
+    depth = 6  # Conway's header decoder takes the 448-byte Sum6KES signature
+    kes_sk = kes_keygen(depth)
+    ocert = OCert(vk_hot=kes_derive_vk(kes_sk), n=0, kes_period=0, sigma=b"\x44" * 64)
+    checked = 0
+    for parent, hdr in zip(chain, chain[1:], strict=False):
+        p = parent.get_header_fields()
+        f = hdr.get_header_fields()
+        forged = forge_block(
+            slot=f.slot,
+            is_leader=_is_leader(),
+            block_context=BlockContext(header_block_no(hdr), Point(p.slot, p.hash)),
+            mempool_txs=[],
+            kes_sk=kes_sk,
+            kes_period=0,
+            ocert=ocert,
+            pool_vk=b"\xbb" * 32,
+            vrf_vk=b"\xcc" * 32,
+            kes_depth=depth,
+        )
+        got = _decode(forged.block.header_cbor)
+        assert got.get_header_fields().slot == f.slot
+        assert header_block_no(got) == header_block_no(hdr) == forged.block.block_number
+        assert header_prev_hash(got) == header_prev_hash(hdr) == BlockHash(p.hash)
+        checked += 1
+    assert checked == 459
+
+
+def test_forged_header_on_genesis_has_genesis_prev_hash() -> None:
+    """``GenesisPoint`` decodes back as ``GenesisHash`` (Block.hs:274-277)."""
+    depth = 6
+    kes_sk = kes_keygen(depth)
+    ocert = OCert(vk_hot=kes_derive_vk(kes_sk), n=0, kes_period=0, sigma=b"\x44" * 64)
+    forged = forge_block(
+        slot=3,
+        is_leader=_is_leader(),
+        block_context=_ctx(0, None),
+        mempool_txs=[],
+        kes_sk=kes_sk,
+        kes_period=0,
+        ocert=ocert,
+        pool_vk=b"\xbb" * 32,
+        vrf_vk=b"\xcc" * 32,
+        kes_depth=depth,
+    )
+    got = _decode(forged.block.header_cbor)
+    assert header_block_no(got) == 0
+    assert isinstance(header_prev_hash(got), GenesisHash)

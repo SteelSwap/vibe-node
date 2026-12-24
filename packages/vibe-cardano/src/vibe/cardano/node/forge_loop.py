@@ -5,8 +5,9 @@ and block arrival notification. Acquires RWLock on ChainDB and
 NodeKernel for thread-safe access to shared state.
 
 Haskell references:
-    - Ouroboros.Consensus.Node (forgeBlock)
-    - Ouroboros.Consensus.Shelley.Node.Forging (forgeShelleyBlock)
+    - Ouroboros.Consensus.NodeKernel.Forge (forge, getBlockContext,
+      mkCurrentBlockContext)
+    - Ouroboros.Consensus.Shelley.Ledger.Forge (forgeShelleyBlock)
     - The Haskell forge thread blocks on blockProcessed TMVar.
 
 Spec references:
@@ -24,11 +25,167 @@ from datetime import UTC, datetime
 from fractions import Fraction
 from typing import Any
 
+from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported, CardanoEra
+from vibe.cardano.forge.api import BlockContext, TraceBlockFromFuture, TraceSlotIsImmutable
+from vibe.cardano.forge.block_context import mk_current_block_context
+from vibe.cardano.network.anchored_fragment import (
+    ANCHOR_GENESIS,
+    Anchor,
+    AnchoredFragment,
+    AnchorOrGenesis,
+)
+from vibe.cardano.network.block import HeaderFields, Point
+
 from .config import NodeConfig
 
-__all__ = ["forge_loop"]
+__all__ = ["current_chain", "forge_loop", "get_block_context"]
 
 logger = logging.getLogger(__name__)
+
+#: The predecessor hash the ChainDB records for the first block of a chain
+#: (``chaindb._ZERO_HASH``): genesis.
+_GENESIS_PREDECESSOR = b"\x00" * 32
+
+
+class _EntryHeader:
+    """A ChainDB fragment entry as the header ``mkCurrentBlockContext`` reads.
+
+    ``HasHeader`` (``getHeaderFields``) from the entry's slot, block number and
+    hash, and ``headerIsEBB`` (Block/Abstract.hs:173): ``Nothing`` for every
+    Shelley-based era (Shelley/Ledger/Block.hs:226). A Byron-era entry (hard
+    fork era tag 0) raises :class:`ByronBlockNotSupported`, as every Byron
+    header does in vibe-node (DEFER-LOW, the same restriction as
+    :func:`vibe.cardano.forge.block_context.header_is_ebb`).
+    """
+
+    __slots__ = ("_entry",)
+
+    def __init__(self, entry: Any) -> None:
+        self._entry = entry
+
+    def get_header_fields(self) -> HeaderFields:
+        e = self._entry
+        return HeaderFields(slot=e.slot, block_no=e.block_number, hash=e.block_hash)
+
+    def header_is_ebb(self) -> int | None:
+        hdr = self._entry.header_cbor
+        if isinstance(hdr, list) and hdr and hdr[0] == CardanoEra.BYRON:
+            raise ByronBlockNotSupported("header (headerIsEBB)")
+        return None
+
+
+def _entry_anchor(entry: Any) -> Anchor:
+    return Anchor(slot=entry.slot, hash=entry.block_hash, block_no=entry.block_number)
+
+
+def _predecessor_anchor(chain_db: Any, entry: Any) -> AnchorOrGenesis | None:
+    """The anchor before ``entry``, the oldest block of the fragment: genesis, the
+    ImmutableDB tip, or a VolatileDB block; ``None`` if it is in neither store.
+    """
+    pred = entry.predecessor_hash
+    if pred == _GENESIS_PREDECESSOR:
+        return ANCHOR_GENESIS
+    imm = chain_db.immutable_db
+    if pred == imm.get_tip_hash():
+        return Anchor(slot=imm.get_tip_slot(), hash=pred, block_no=entry.block_number - 1)
+    info = chain_db.volatile_db.get_block_info()(pred)
+    if info is None:
+        return None
+    return Anchor(slot=info.slot_no, hash=pred, block_no=info.block_no)
+
+
+def current_chain(chain_db: Any) -> AnchoredFragment[Any]:
+    """``ChainDB.getCurrentChain`` as far as ``mkCurrentBlockContext`` reads it.
+
+    Haskell's current chain is the selected chain's newest ``k`` headers,
+    anchored at the ImmutableDB tip or ``k`` blocks back
+    (ChainDB/API.hs:207-240). The ChainDB the node runs keeps a list of fragment
+    entries (``fragment_tvar``) with no anchor, and a ``set_immutable_tip``
+    entry for the ImmutableDB tip itself. This adapter gives the same answer
+    to ``mkCurrentBlockContext``, which reads only the chain's head and the
+    point before it (Forge.hs:212-261), so it returns ``AF.anchorNewest 1`` of
+    the current chain:
+
+    * no entries: ``Empty`` at the ChainDB tip (the ImmutableDB tip), or
+      ``Empty AnchorGenesis`` when there is none;
+    * the newest entry is the ImmutableDB tip: ``Empty`` at it, since Haskell's
+      current chain never holds the ImmutableDB tip as a header;
+    * two or more entries: the newest, anchored at the one before it;
+    * one entry: anchored at its predecessor, read from the ImmutableDB tip or
+      the VolatileDB (genesis for block 0). If the predecessor is in neither,
+      the entry itself is taken as the anchor, so a forge in its slot traces
+      ``TraceSlotIsImmutable`` and makes no block rather than guess a predecessor.
+
+    ``None`` (no ChainDB) is the empty chain at genesis.
+
+    Haskell: ``ChainDB.getCurrentChain`` (ChainDB/API.hs:207-240), read by
+    ``getBlockContext`` (Forge.hs:166-182); ``AF.anchorNewest``.
+    """
+    if chain_db is None:
+        return AnchoredFragment(ANCHOR_GENESIS)
+    entries, _index = chain_db.fragment_tvar.value
+    if not entries:
+        tip = chain_db.tip_tvar.value
+        if tip is None:
+            return AnchoredFragment(ANCHOR_GENESIS)
+        return AnchoredFragment(
+            Anchor(slot=tip.slot, hash=tip.block_hash, block_no=tip.block_number)
+        )
+    head = entries[-1]
+    if head.block_hash == chain_db.immutable_db.get_tip_hash():
+        return AnchoredFragment(_entry_anchor(head))
+    if len(entries) >= 2:
+        return AnchoredFragment(_entry_anchor(entries[-2]), (_EntryHeader(head),))
+    anchor = _predecessor_anchor(chain_db, head)
+    if anchor is None:
+        logger.warning(
+            "Forge.Loop.UnknownAnchor: the predecessor %s of the only fragment block is "
+            "in neither the ImmutableDB nor the VolatileDB",
+            head.predecessor_hash.hex()[:16],
+        )
+        return AnchoredFragment(_entry_anchor(head))
+    return AnchoredFragment(anchor, (_EntryHeader(head),))
+
+
+def get_block_context(
+    chain_db: Any, current_slot: int
+) -> BlockContext | TraceSlotIsImmutable | TraceBlockFromFuture:
+    """``mkCurrentBlockContext currentSlot <$> ChainDB.getCurrentChain chainDB``.
+
+    The caller traces a ``TraceSlotIsImmutable`` or ``TraceBlockFromFuture``
+    result and forges nothing in the slot (``exitEarly``).
+
+    Haskell: ``getBlockContext`` (Forge.hs:166-182).
+    """
+    return mk_current_block_context(current_slot, current_chain(chain_db))
+
+
+def _trace_no_block_context(event: TraceSlotIsImmutable | TraceBlockFromFuture) -> None:
+    """Log ``event`` with Haskell's text and severity (``Error``).
+
+    Haskell: ``forHuman`` and ``severityFor`` of ``TraceForgeEvent``
+    (vendor/ouroboros-consensus/tracing/Ouroboros/Consensus/Tracing/Consensus.hs:
+    1562-1575, 1740-1741).
+    """
+    if isinstance(event, TraceSlotIsImmutable):
+        p = event.immutable_tip_point
+        logger.error(
+            "Couldn't forge block because current slot is immutable: immutable tip: "
+            "%s at slot %d, immutable tip block no: %d, current slot: %d",
+            p.hash.hex(),
+            p.slot,
+            event.immutable_tip_block_no,
+            event.current_slot,
+            extra={"event": "forge.slot_is_immutable", "slot": event.current_slot},
+        )
+    else:
+        logger.error(
+            "Couldn't forge block because current tip is in the future: "
+            "current tip slot: %d, current slot: %d",
+            event.tip_slot,
+            event.current_slot,
+            extra={"event": "forge.block_from_future", "slot": event.current_slot},
+        )
 
 
 def forge_loop(
@@ -56,7 +213,6 @@ def forge_loop(
 
     import hashlib
 
-    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.consensus.protocol.leader import check_leader_value, mk_input_vrf
     from vibe.cardano.consensus.protocol.praos import PraosIsLeader
     from vibe.cardano.consensus.slot_arithmetic import (
@@ -136,15 +292,6 @@ def forge_loop(
             kes_sk = evolved
 
     _current_kes_period = current_kes_period
-
-    # Read initial tip
-    prev_block_number = 0
-    prev_header_hash: bytes | None = None
-    if chain_db is not None:
-        with chain_db._lock.read():
-            if chain_db._tip is not None:
-                prev_header_hash = chain_db._tip.block_hash
-                prev_block_number = chain_db._tip.block_number
 
     blocks_forged = 0
     last_checked_slot = -1  # Track last slot we checked to avoid duplicates
@@ -241,13 +388,32 @@ def forge_loop(
                 kes_sk = evolved
             _current_kes_period = new_kes_period
 
+        # getBlockContext (Forge.hs:81, 166-182): which block to build on. A
+        # tip in this slot gives a sibling of it; an immutable slot or a tip
+        # from the future traces and forges nothing (exitEarly).
+        block_context = get_block_context(chain_db, slot)
+        if not isinstance(block_context, BlockContext):
+            _trace_no_block_context(block_context)
+            continue
+        prev_point = block_context.bc_prev_point
+        logger.debug(
+            "New block will fit onto: tip: %s, tip block no: %d, current slot: %d",
+            prev_point,
+            block_context.bc_block_no,
+            slot,
+            extra={"event": "forge.block_context", "slot": slot},
+        )
+
         # --- Read shared state via TVar.value (no STM overhead) ---
         # These are read-only, non-transactional reads. The chain
         # selection thread serializes all writes, so the values are
         # always internally consistent. Direct .value reads avoid
         # the 7 lock acquisitions of a full STM transaction.
         tip_snap = chain_db.tip_tvar.value if chain_db is not None else None
-        max_for = stability_window + (tip_snap.slot + 1 if tip_snap is not None else 0)
+        # The ledger view is forecast from the ledger state at bcPrevPoint
+        # (getLedgerView on the forker at bcPrevPoint, Forge.hs:91-100, 327-356),
+        # whose tip slot is bcPrevPoint's.
+        max_for = stability_window + (prev_point.slot + 1 if isinstance(prev_point, Point) else 0)
         if slot >= max_for:
             continue  # TraceNoLedgerView: outside the forecast range
         if tip_snap is not None:
@@ -284,9 +450,6 @@ def forge_loop(
                     tip_epoch,
                 )
                 continue
-
-            prev_header_hash = tip_snap.block_hash
-            prev_block_number = tip_snap.block_number
 
         # Prefer the full PraosState TVar so the forge loop can pick the
         # correct nonce across an epoch boundary: when the forge slot is
@@ -368,8 +531,7 @@ def forge_loop(
             forged = forge_block(
                 slot=slot,
                 is_leader=is_leader,
-                prev_block_number=prev_block_number,
-                prev_header_hash=prev_header_hash,
+                block_context=block_context,
                 mempool_txs=[],
                 kes_sk=kes_sk,
                 kes_period=_current_kes_period,
@@ -381,7 +543,9 @@ def forge_loop(
             t_forge_done = time.monotonic()
 
             blocks_forged += 1
-            forged_predecessor = prev_header_hash or b"\x00" * 32
+            forged_predecessor = (
+                prev_point.hash if isinstance(prev_point, Point) else _GENESIS_PREDECESSOR
+            )
 
             # --- Store forged block ---
             if chain_db is not None:
@@ -517,9 +681,6 @@ def forge_loop(
                             forged.block.slot,
                             apply_error[0],
                         )
-
-            prev_block_number = forged.block.block_number
-            prev_header_hash = forged.block.block_hash
 
             tx_count = (
                 len(forged.block.transactions) if hasattr(forged.block, "transactions") else 0
