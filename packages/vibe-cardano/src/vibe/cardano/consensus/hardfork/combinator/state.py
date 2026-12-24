@@ -578,15 +578,18 @@ def encode_either_mismatch_into[A](
 
     Haskell: ``encodeEitherMismatch`` (Serialisation/Common.hs:534-560).
     """
-    from vibe.cardano.ledger.core._cbor import enc_list_len, enc_text
+    from vibe.cardano.consensus.hardfork.history.era_params import _serialise
     from vibe.cardano.serialization.ns import encode_ns
 
+    def text(name: str) -> bytes:
+        return _serialise(lambda e: e.encode_string(name))
+
     if isinstance(ma, MismatchEraInfo):
-        buf += enc_list_len(2)
-        buf += encode_ns(ma.other_era_index, enc_text(ma.other_era.single_era_name))
-        buf += encode_ns(ma.ledger_era_index, enc_text(ma.ledger_era.single_era_name))
+        buf += _serialise(lambda e: e.encode_list_len(2))
+        buf += encode_ns(ma.other_era_index, text(ma.other_era.single_era_name))
+        buf += encode_ns(ma.ledger_era_index, text(ma.ledger_era.single_era_name))
         return
-    buf += enc_list_len(1)
+    buf += _serialise(lambda e: e.encode_list_len(1))
     encode_a(buf, ma)
 
 

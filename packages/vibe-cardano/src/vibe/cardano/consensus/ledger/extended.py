@@ -439,15 +439,28 @@ def _encode_resolver_into(
     low 8 bits); the window is ``[1, curr, prev]``, each ``NoPerasEnabled`` the
     empty list (``encodeMaybe Nothing``, Peras/Params.hs:248-251).
     """
-    from vibe.cardano.ledger.core import _cbor as c
+    from vibe.cardano.consensus.hardfork.history.era_params import _serialise
 
     if isinstance(r, PerasEpochContextResolverError):
-        buf += c.enc_list_len(2) + c.enc_uint(0)
-        buf += c.enc_bytes(bytes(ord(ch) & 0xFF for ch in r.reason))
+        reason = bytes(ord(ch) & 0xFF for ch in r.reason)
+
+        def enc_error(e) -> None:  # noqa: ANN001
+            e.encode_list_len(2)
+            e.encode_word(0)
+            e.encode_bytes(reason)
+
+        buf += _serialise(enc_error)
         return
     if r.current is not None or r.previous is not None:
         raise PerasEnabledNotSupported("encode PerasEpochContextResolver")
-    buf += c.enc_list_len(3) + c.enc_uint(1) + c.enc_list_len(0) + c.enc_list_len(0)
+
+    def enc_window(e) -> None:  # noqa: ANN001
+        e.encode_list_len(3)
+        e.encode_word(1)
+        e.encode_list_len(0)
+        e.encode_list_len(0)
+
+    buf += _serialise(enc_window)
 
 
 def encode_peras_state_into(buf: bytearray, st: PerasState) -> None:
@@ -460,17 +473,22 @@ def encode_peras_state_into(buf: bytearray, st: PerasState) -> None:
 
     Haskell: ``encodePerasState`` (Ledger/Peras.hs:76-88).
     """
-    from vibe.cardano.ledger.core import _cbor as c
+    from vibe.cardano.consensus.hardfork.history.era_params import _serialise
 
-    buf += c.enc_list_len(2)
+    buf += _serialise(lambda e: e.encode_list_len(2))
     _encode_resolver_into(buf, st.peras_epoch_context_resolver)
     rnd = st.latest_peras_cert_on_chain_round
     if rnd is None:
-        buf += c.enc_list_len(0)
+        buf += _serialise(lambda e: e.encode_list_len(0))
         return
     if not 0 <= rnd < 1 << 64:
         raise ValueError(f"PerasRoundNo {rnd} is not a Word64")
-    buf += c.enc_list_len(1) + c.enc_uint(rnd)
+
+    def enc_round(e) -> None:  # noqa: ANN001
+        e.encode_list_len(1)
+        e.encode_word64(rnd)
+
+    buf += _serialise(enc_round)
 
 
 def encode_peras_state(st: PerasState) -> bytes:
