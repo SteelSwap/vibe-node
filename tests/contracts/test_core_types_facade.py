@@ -79,21 +79,25 @@ ALLOWED: dict[tuple[str, str, str], str] = {}
 # * an entry whose file is gone or no longer imports pycardano fails (delete it);
 # * an entry whose owning module has merged (its docs/status/<module>.toml exists)
 #   while the file still imports pycardano fails;
-# * the list may not grow past PYCARDANO_LEGACY_CEILING. Lower the ceiling when
-#   entries go; never raise it.
+# * the list's length must equal PYCARDANO_LEGACY_CEILING: lower the ceiling in the
+#   same change that removes an entry, so adding one needs a visible raise (never do).
 #
 # Keys are repo-relative paths; values are the registry id of the module that
-# removes the pycardano import (rework plan, legacy file table).
+# removes the pycardano import (rework plan §6, the global cleanup ledger).
 _VC = "packages/vibe-cardano/src/vibe/cardano"
 _VT = "packages/vibe-cardano/tests"
 PYCARDANO_LEGACY: dict[str, str] = {
-    # Legacy ledger rules and their state; ledger-legacy-removal deletes them.
-    f"{_VC}/ledger/allegra_mary.py": "m7.4.26",
-    f"{_VC}/ledger/alonzo.py": "m7.4.26",
-    f"{_VC}/ledger/babbage.py": "m7.4.26",
-    f"{_VC}/ledger/byron.py": "m7.4.26",
+    # The flat pycardano tx validators; deleted function by function, the files
+    # gone by conway-ledger-mempool (rework plan, cleanup ledger).
+    f"{_VC}/ledger/allegra_mary.py": "m7.4.21",
+    f"{_VC}/ledger/alonzo.py": "m7.4.21",
+    f"{_VC}/ledger/babbage.py": "m7.4.21",
+    f"{_VC}/ledger/shelley.py": "m7.4.21",
+    # The Byron ledger belongs to the byron-genesis system (byron-ledger-pbft, which
+    # is DEFER-LOW), not to the Shelley-family legacy removal.
+    f"{_VC}/ledger/byron.py": "m7.4.27",
+    # The live legacy ledger state; ledger-legacy-removal deletes it.
     f"{_VC}/ledger/delegation.py": "m7.4.26",
-    f"{_VC}/ledger/shelley.py": "m7.4.26",
     f"{_VC}/ledger/shelley_delegation.py": "m7.4.26",
     f"{_VC}/ledger/stake_credential.py": "m7.4.26",
     f"{_VC}/consensus/epoch_boundary.py": "m7.4.26",
@@ -106,29 +110,32 @@ PYCARDANO_LEGACY: dict[str, str] = {
     f"{_VC}/mempool/validator.py": "m7.8.9",
     # The legacy block/transaction decode path.
     f"{_VC}/serialization/transaction.py": "m7.1.14",
-    # Tests of the legacy files above, deleted with them.
+    # Tests of the legacy files above, deleted with them. A test that imports a flat
+    # validator (ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py) must be gone
+    # when that file is, so it carries m7.4.21 even where an earlier module deletes it.
     f"{_VT}/ledger/test_conway_certs.py": "m7.4.26",
     f"{_VT}/ledger/test_delegation_state.py": "m7.4.26",
-    f"{_VT}/ledger/test_ledger_parity.py": "m7.4.26",
+    f"{_VT}/ledger/test_ledger_parity.py": "m7.4.21",
     f"{_VT}/ledger/test_stake_credential.py": "m7.4.26",
     f"{_VT}/sync/test_mithril_pool_params.py": "m7.4.26",
     f"{_VT}/mempool/test_mempool_validation.py": "m7.8.9",
-    "tests/property/test_era_type_roundtrips.py": "m7.4.26",
-    "tests/property/test_ledger_props.py": "m7.4.26",
-    "tests/unit/test_allegra_mary.py": "m7.4.26",
-    "tests/unit/test_allegra_mary_gaps.py": "m7.4.26",
-    "tests/unit/test_alonzo.py": "m7.4.26",
-    "tests/unit/test_alonzo_audit.py": "m7.4.26",
-    "tests/unit/test_alonzo_utxow_failures.py": "m7.4.26",
-    "tests/unit/test_alonzo_valid_bbody.py": "m7.4.26",
-    "tests/unit/test_babbage.py": "m7.4.26",
-    "tests/unit/test_babbage_audit.py": "m7.4.26",
-    "tests/unit/test_byron_rules.py": "m7.4.26",
-    "tests/unit/test_byron_types.py": "m7.4.26",
-    "tests/unit/test_shelley_delegation.py": "m7.4.26",
-    "tests/unit/test_shelley_pool_lifecycle.py": "m7.4.26",
-    "tests/unit/test_shelley_rules.py": "m7.4.26",
-    "tests/unit/test_shelley_witness_gaps.py": "m7.4.26",
+    "tests/property/test_era_type_roundtrips.py": "m7.4.21",
+    "tests/property/test_ledger_props.py": "m7.4.21",
+    "tests/unit/test_allegra_mary.py": "m7.4.21",
+    "tests/unit/test_allegra_mary_gaps.py": "m7.4.21",
+    "tests/unit/test_alonzo.py": "m7.4.21",
+    "tests/unit/test_alonzo_audit.py": "m7.4.21",
+    "tests/unit/test_alonzo_utxow_failures.py": "m7.4.21",
+    "tests/unit/test_alonzo_valid_bbody.py": "m7.4.21",
+    "tests/unit/test_babbage.py": "m7.4.21",
+    "tests/unit/test_babbage_audit.py": "m7.4.21",
+    "tests/unit/test_byron_rules.py": "m7.4.27",
+    "tests/unit/test_byron_types.py": "m7.4.27",
+    # deleg-pool deletes it (ledger-rules brief, module 10).
+    "tests/unit/test_shelley_delegation.py": "m7.4.10",
+    "tests/unit/test_shelley_pool_lifecycle.py": "m7.4.21",
+    "tests/unit/test_shelley_rules.py": "m7.4.21",
+    "tests/unit/test_shelley_witness_gaps.py": "m7.4.21",
     "tests/unit/test_block_body.py": "m7.1.14",
     "tests/property/test_cbor_roundtrip.py": "m7.1.14",
     # Records main's pre-m7.1.1c legacy CBOR baseline in the old environment.
@@ -467,6 +474,9 @@ def test_pycardano_legacy_list_only_shrinks():
     """Every legacy entry still imports pycardano, and the list never grows."""
     assert len(PYCARDANO_LEGACY) <= PYCARDANO_LEGACY_CEILING, (
         "the pycardano legacy allowlist may only shrink; import through the facade"
+    )
+    assert len(PYCARDANO_LEGACY) == PYCARDANO_LEGACY_CEILING, (
+        f"lower PYCARDANO_LEGACY_CEILING to {len(PYCARDANO_LEGACY)} with the removed entries"
     )
     stale = sorted(set(PYCARDANO_LEGACY) - set(PYCARDANO_IMPORTERS))
     assert not stale, f"no longer import pycardano; delete their entries: {stale}"
