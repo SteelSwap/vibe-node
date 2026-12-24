@@ -21,20 +21,6 @@
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
 
 [[divergence]]
-test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2n/refuse-decode-error]"
-finding = "N2C-M1"
-owner_branch = "m7.8.1-n2c-handshake-v23"
-raises = ["NameError"]
-note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonHandshakeDecodeError; Haskell encodes [2, [1|2, versionNumber, tstr]] (handshake-node-to-node-v14.cddl, Handshake/Codec.hs encodeRefuseReason)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2n/refuse-refused]"
-finding = "N2C-M1"
-owner_branch = "m7.8.1-n2c-handshake-v23"
-raises = ["NameError"]
-note = "encode_refuse raises NameError (RefuseReasonDecodeError is undefined) for RefuseReasonRefused; Haskell encodes [2, [1|2, versionNumber, tstr]] (handshake-node-to-node-v14.cddl, Handshake/Codec.hs encodeRefuseReason)"
-
-[[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2n/query-reply]"
 finding = "N2C-14"
 owner_branch = "m7.8.1-n2c-handshake-v23"
