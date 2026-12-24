@@ -118,6 +118,14 @@ infra/devnet/devnet-run --purpose "smoke after #NNN" --duration 25m --profile co
 infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
     -- env TIMEOUT=420 infra/devnet/scripts/smoke.sh
 
+# A short check of this commit's vibe-node and test images: first a long run of
+# the same commit that builds them, then the short run that requires them.
+infra/devnet/devnet-run --purpose "build images" --duration 30m \
+    -- docker compose -f infra/devnet/docker-compose.yml --profile vibe --profile tests \
+       build vibe-node devnet-tests
+infra/devnet/devnet-run --slot short --require-image-commit --purpose "quick tests" \
+    --duration 15m -- env MIN_BLOCKS=50 TIMEOUT=600 infra/devnet/scripts/run_devnet_tests.sh -k handshake
+
 # The live N2N tests (tests/integration/devnet):
 infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
     -- infra/devnet/scripts/run_devnet_tests.sh
@@ -144,8 +152,10 @@ sequenceDiagram
     H->>D: remove the slot's stale containers, volumes, networks
     H->>H: VIBE_DEVNET_PREFLIGHT, if set (non-zero: refuse)
     H->>D: long: build vibe-node/haskell-oracle:11.2.4 if needed; short: never build. Refuse unless the image ID is pinned
+    H->>D: print the revision of each repo-built image the run uses
     H->>D: COMMAND (long: vibe-devnet-<session>-<run-id>; short: vibe-devshort-<session>-<run-id>, under timeout)
     H->>D: trap EXIT/INT/TERM/HUP: save logs, compose down -v
+    H->>D: long: tag each :local of the shipped commit <repo>:<commit12>, keep the 5 newest such tags
     H->>H: clear HOLDER, release the lock(s)
 ```
 
@@ -159,7 +169,7 @@ slot.
 | Run directories, logs | `DIR/runs/`, `DIR/logs/` | `DIR/short/runs/`, `DIR/short/logs/` |
 | Compose project | `vibe-devnet-<session>-<run-id>` | `vibe-devshort-<session>-<run-id>` |
 | Time limit | none (`--duration` is informational) | `VIBE_DEVNET_SHORT_MAX`, default and ceiling 900 s: a larger `--duration` is refused, and the command is stopped at the limit |
-| Images | builds what it needs (the pinned oracle image, the compose images) | only images already on the host; any build or pull fails fast |
+| Images | builds what it needs (the pinned oracle image, the compose images); tags the repo-built images of the shipped commit `<repo>:<commit12>` | only images already on the host; any build or pull fails fast; with `--require-image-commit`, only `<repo>:<commit12>` of the shipped commit |
 
 The lock follows the rework plan §1, "Devnet host and lock", in each slot:
 
@@ -178,7 +188,9 @@ The lock follows the rework plan §1, "Devnet host and lock", in each slot:
   the slot's run directories of dead runs. On exit, whatever the cause, it
   saves the compose logs to `SD/logs/<project>.log`, tears down its compose
   project and removes the slot's remaining resources.
-- It touches nothing else on the host: no prune, no sudo.
+- It touches nothing else on the host: no prune, no sudo. The only images it
+  removes are old per-commit tags of its own two repositories (see "Image
+  tags" below).
 
 **Slot-scoped sweeps, safe against older trees.** `devnet-run` ships the tree
 of the caller's ref, so a branch made before the short slot still runs the
@@ -201,11 +213,10 @@ VIBE_DEVNET_SHORT_GRACE VIBE_DEVNET_SHORT_MAX` (grace default and ceiling
 the limit its whole process group gets `TERM`, and `KILL` after the grace.
 The normal teardown then runs. The limit counts from the start of the
 command, so queueing does not use it up. Neither the command nor the
-preflight inherits a lock descriptor, so a process that leaves the command's
-process group and outlives the run cannot keep the short slot locked; the
-teardown's sweep removes the run's containers, detached ones included (see
-below). Scripts with a wait of their own should keep
-it inside the limit (`smoke.sh`'s `TIMEOUT` defaults to 900 s, hence
+preflight inherits a lock descriptor (see "Which descriptors a child
+inherits" below); the teardown's sweep removes the run's containers,
+detached ones included (see below). Scripts with a wait of their own should
+keep it inside the limit (`smoke.sh`'s `TIMEOUT` defaults to 900 s, hence
 `TIMEOUT=420` above).
 
 **No builds in the short slot.** The command sees `docker` through
@@ -222,13 +233,87 @@ container is named `<project>-run-...` (a `--name` must start with
 `<project>-`), so even a detached one is removed by the teardown's sweep
 instead of outliving the limit. The wrapper stops accidental builds and
 escapes; it is not a sandbox. If the pinned oracle image is not on the
-host, a short run stops at once with a message instead of building it. The
-images the short slot uses are whatever the last long-slot build left under
-their tags (`vibe-devnet-init:11.2.4`, `vibe-devnet-vibe-node:local`,
+host, a short run stops at once with a message instead of building it. By
+default the images the short slot uses are whatever the last long-slot build
+left under their tags (`vibe-devnet-init:11.2.4`, `vibe-devnet-vibe-node:local`,
 `vibe-devnet-tests:local`), possibly from another branch, and the run log
-names each image's ID and creation time. A check of this branch's vibe-node
-or test code therefore belongs in the long slot, unless a long run of the
-same commit has just built those images.
+names each image's ID, creation time and revision. A short check of this
+commit's vibe-node or test code needs `--require-image-commit` (next).
+
+**Image tags and `--require-image-commit`.** Two images are built from the
+repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
+services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
+
+- *Labels.* `devnet-run` passes the full ID of the commit it ships to the host
+  as `VIBE_DEVNET_REVISION`. The compose file labels every build of those two
+  images `org.opencontainers.image.revision=$VIBE_DEVNET_REVISION` (empty
+  outside `devnet-run`, shown as "unlabelled").
+- *Per-commit tags.* At the end of a long run (in its teardown, still under
+  the long lock), each `<repo>:local` whose label is the shipped commit is
+  tagged `<repo>:<commit12>` as well (the first 12 digits of the commit). A
+  long run that built nothing leaves the tags as they were. `:local` keeps
+  working as before for every caller and every compose file.
+- *The printed line.* Every run, in both slots, prints after the pinned-image
+  line the image ID and revision of each repo-built image it uses, and
+  whether that is the shipped commit, or that the image is not on the host.
+  In a long run that line is from before the run's own builds; the teardown
+  then prints the tags it made.
+- *The opt-in.* `devnet-run --slot short --require-image-commit` (or
+  `VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1`, which only short runs read) makes a
+  short run use `<repo>:<commit12>` of the shipped commit instead of `:local`
+  (compose reads the tag from `VIBE_DEVNET_IMAGE_TAG`), and refuse at once,
+  before it takes or queues for the lock, unless both images are on the host
+  under that tag with that label. The message names what is missing and
+  tells the caller to run a long-slot build of that commit first. The check
+  runs again once the run holds the lock, and the short-slot docker checks
+  the label of every repo-built image compose resolves for `build`, `up`,
+  `create` and `run`, so the image checked is the image that runs, whatever
+  tag the command asks for. Without the opt-in a short run is unchanged
+  apart from the printed line. A `docker run` of a repo-built image by name,
+  outside compose, is not checked.
+- *Why the per-commit tag, not `:local`.* `:local` is rebuilt by whichever
+  long run builds next, including runs of branches that predate the labels,
+  and the long slot runs beside the short one: a short run that checked
+  `:local` could start one image and then use another. Only a long run of
+  this code makes `<repo>:<commit12>`, always from an image labelled with
+  that commit, so the tag the check reads is the image compose starts.
+- *Retention.* After tagging, a long run keeps the 5 newest `<commit12>`
+  tags of each of the two repositories, by image creation time, and untags
+  the older ones with a plain `docker image rm <repo>:<tag>` (the image goes
+  when its last tag does). It never removes `:local` or any tag that is not
+  12 hex digits, never touches another repository, never uses `--force` and
+  never prunes. It spares the tag it just made and every tag a queued or
+  running short run uses: such a run records `image=<commit12>` in its
+  `QUEUE` and `HOLDER` lines, written under the short slot's `QUEUE.lock`,
+  which retention holds while it reads them and removes tags. If an image's
+  creation time cannot be read, retention leaves that repository alone. A
+  `docker image rm` that docker refuses (an image a container still uses) is
+  reported and the tag kept.
+
+`vibe-devnet-init:11.2.4` (Dockerfile.init and `scripts/init_env.py`) is
+built from the tree too, but keeps its single tag for now.
+
+**Which descriptors a child inherits.** `host-run.sh` holds the long lock on
+fd 9 and the short lock on fd 7, and a lock lasts as long as any process
+holds a descriptor of it. A child that outlives the run (a process that left
+the command's process group, which the teardown's group kill does not
+reach) would keep the lock held after the run ended. So:
+
+| Child | fd 7 (short lock) | fd 9 (long lock) |
+|---|---|---|
+| a short-slot command (under `timeout`) | closed | not open in a short run |
+| an exclusive run's command | closed | inherited, as by every long-slot command |
+| a plain long run's command | not open | inherited (as in m7.0.6) |
+| the preflight | closed | closed |
+| every `docker` client of `host-run.sh` (sweeps, image reads and tags, teardown, the oracle build) | closed | inherited |
+| the waiting `flock` | the descriptor it waits on | closed while it waits for fd 7 |
+| queue edits, `HOLDER` writes and other short-lived helpers (`sed`, `grep`, `date`) | inherited | inherited |
+
+The helpers in the last row run in the foreground and exit before the run
+does, so they never outlive it. Whether a long-slot command should also lose
+fd 9 is an open question for the lock's owner; until then a long-slot
+command that starts a process in a session of its own (`setsid`, a daemon)
+keeps the long slot locked until that process exits.
 
 **`--exclusive`.** A long run that also takes the short slot, so that nothing
 else runs on the devnet host. It takes the long lock first, then the short
@@ -245,7 +330,8 @@ and the tip-monitor partition phases.
 
 **Which slot.** Short: quick checks of at most 15 minutes on existing images,
 such as a smoke on one profile, or `run_devnet_tests.sh -k ...` with a small
-`MIN_BLOCKS` once a long run of the same commit has built `devnet-tests`.
+`MIN_BLOCKS` with `--require-image-commit` once a long run of the same commit
+has built `devnet-tests`.
 Long: everything else, including the ledger-oracle devnet runs
 (`infra/ledger-oracle/scripts/*_devnet.sh`, 20 minutes). Exclusive: the quiet
 runs above.
@@ -273,8 +359,8 @@ name is under the compose project. Log files are named after the project and
 kept under the slot's lock directory.
 
 `VIBE_DEVNET_HOST` is the host's SSH target, and `VIBE_DEVNET_DIR` is the lock
-directory there (default `$HOME/.vibe-devnet`). They, `VIBE_DEVNET_PREFLIGHT`
-and the short-slot settings are read from the environment or from
+directory there (default `$HOME/.vibe-devnet`). They, `VIBE_DEVNET_PREFLIGHT`,
+`VIBE_DEVNET_REQUIRE_IMAGE_COMMIT` and the short-slot settings are read from the environment or from
 `infra/devnet/devnet.local.env`, and the real values are never committed.
 
 The Docker-free tests of both slots (`tests/conformance/devnet_lock/`, in the
