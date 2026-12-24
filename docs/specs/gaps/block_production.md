@@ -655,6 +655,10 @@ if slot - tip_val.slot > 10:
 
 **Implications:** all five are on the running node's forge path, so they are **defects**, not gaps. They only stop vibe-node from forging; they never change which blocks it accepts. A vibe-node that is the only producer on a chain never forges, because gate 1 waits for a peer. Gate 4 drops the first slots of every epoch that starts after the tip. Gate 5 trusts an unvalidated, monotonic peer tip, so a peer that announces an inflated tip stops forging. The f = 1 devnet check (M7.3.6) stays inside epoch 0, so it exercises only gate 1. Plan module M7.8.15 replaces `forge_loop.py` with a port of `forkBlockForging` and `forge`, which deletes all five.
 
-**Status:** defect (node path); owned by M7.8.15 (forge loop port), fidelity review FORGE-6.
+**Status:** partly repaired in M7.8.15 (VNODE-579); devnet verification pending.
+
+- Gates 1 and 5 are deleted. The loop checks leadership in every slot from the first one, and it no longer reads a peer's tip (`forge_loop` has no `peer_tip_tvar` parameter).
+- Gate 2 is now exactly Shelley's forecast bound, and that includes a chain at Origin, which used to skip every slot above 10. A slot is skipped only when `slot >= swindow + succWithOrigin(tip slot)` (`ouroboros-consensus-cardano` `Shelley/Ledger/SupportsProtocol.hs:76-77`), with `swindow = ceiling(3k/f)` (`computeStabilityWindow`, cardano-ledger `Shelley/StabilityWindow.hs:18-21`).
+- Gates 3 and 4 remain, as a deliberate interim deviation. Past an epoch boundary the loop has no forecast of the next epoch's ledger view. Its stake snapshot is still the tip epoch's, and its next-epoch nonce is the candidate nonce alone rather than Haskell's tick. Forging there could produce a block that Haskell rejects. The rest of M7.8.15 replaces the loop with a port of `forge`, which uses `tickChainDepState` and `ledgerViewForecastAt` at the predecessor, and then deletes them.
 
 **Discovered during:** M7.3.6 devnet run R2a (2026-12-23), review of the run's forge-loop log

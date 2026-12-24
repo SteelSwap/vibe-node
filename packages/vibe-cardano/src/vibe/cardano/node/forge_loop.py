@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
 from datetime import UTC, datetime
@@ -38,7 +39,6 @@ def forge_loop(
     chain_db: Any = None,
     node_kernel: Any = None,
     mempool: Any = None,
-    peer_tip_tvar: Any = None,
 ) -> None:
     """Slot-by-slot leader check and block forging loop.
 
@@ -167,39 +167,21 @@ def forge_loop(
         },
     )
 
-    # ---------------------------------------------------------------
-    # Wait for initial peer sync before forging
-    # ---------------------------------------------------------------
-    # NOT in Haskell. forkBlockForging (NodeKernel.hs:539-564) runs
-    # forge on knownSlotWatcher for every slot; knownSlotWatcher waits
-    # only for the wall clock, never for a peer or for sync. This gate
-    # waits until a peer has announced a block number above 0 and ours
-    # has reached it, so a sole producer never forges. Defect FORGE-6,
-    # recorded in docs/specs/gaps/block_production.md ("the forge loop
-    # skips slots that Haskell's forge loop checks"); M7.8.15 deletes it
-    # together with the other skips below.
-    if peer_tip_tvar is not None and chain_db is not None:
-        logger.info("Forge loop waiting for initial peer sync...")
-        while not shutdown_event.is_set():
-            peer_bn = peer_tip_tvar.value
-            our_tip = chain_db.tip_tvar.value
-            our_bn = our_tip.block_number if our_tip is not None else 0
-            if peer_bn > 0 and our_bn >= peer_bn:
-                logger.info(
-                    "Forge loop: synced with peers (our_bn=%d peer_bn=%d), starting",
-                    our_bn,
-                    peer_bn,
-                )
-                break
-            if peer_bn > 0 and our_bn < peer_bn:
-                logger.debug(
-                    "Forge loop: syncing (our_bn=%d peer_bn=%d)",
-                    our_bn,
-                    peer_bn,
-                )
-            # Check every 200ms — block-fetch brings us up to speed
-            block_received_event.wait(timeout=0.2)
-            block_received_event.clear()
+    # No wait for a peer or for sync before the first leadership check:
+    # forkBlockForging (NodeKernel.hs:539-564) runs forge on
+    # knownSlotWatcher for every slot, and knownSlotWatcher waits only for
+    # the wall clock. FORGE-6 gate 1 (a peer-sync gate that kept a sole
+    # producer from ever forging) is deleted.
+
+    # TraceNoLedgerView bound: Shelley's ledgerViewForecastAt forecasts only
+    # slots below maxFor = swindow + succWithOrigin(tip slot)
+    # (ouroboros-consensus-cardano src/shelley/Ouroboros/Consensus/Shelley/
+    # Ledger/SupportsProtocol.hs:76-77 at 88ae3dbc), with swindow =
+    # ceiling(3k / f) (computeStabilityWindow,
+    # cardano-ledger Shelley/StabilityWindow.hs:18-21).
+    stability_window = math.ceil(
+        3 * config.security_param / Fraction(str(config.active_slot_coeff))
+    )
 
     # ---------------------------------------------------------------
     # Main forge loop — runs until shutdown
@@ -251,13 +233,15 @@ def forge_loop(
         # always internally consistent. Direct .value reads avoid
         # the 7 lock acquisitions of a full STM transaction.
         tip_snap = chain_db.tip_tvar.value if chain_db is not None else None
+        max_for = stability_window + (tip_snap.slot + 1 if tip_snap is not None else 0)
+        if slot >= max_for:
+            continue  # TraceNoLedgerView: outside the forecast range
         if tip_snap is not None:
-            max_behind = int(3 * config.security_param / config.active_slot_coeff)
-            if slot - tip_snap.slot > max_behind:
-                continue  # Still syncing
-        elif slot > 10:
-            continue
-        if tip_snap is not None:
+            # NOT in Haskell (FORGE-6 gates 3 and 4, kept on purpose): Haskell
+            # ticks the chain-dependent state and forecasts the ledger view
+            # across the boundary. This loop has neither, as its stake snapshot
+            # and nonce are the tip epoch's, so forging past the boundary
+            # could make an invalid block. M7.8.15's forge port deletes this.
             # Epoch boundary guard: if the forge slot is in a newer epoch
             # than the tip AND the nonce hasn't been updated yet, the
             # epoch boundary block is still queued. Skip this slot.
@@ -360,20 +344,9 @@ def forge_loop(
             extra={"event": "forge.elected", "slot": slot},
         )
 
-        # --- Check if behind peer tip — skip forge if clearly orphaned ---
-        # Only skip if the peer is MORE than 1 block ahead. At the same
-        # height (peer_bn == prev_block_number + 1), our block could win
-        # via VRF tiebreak (lower VRF output wins in Praos comparePraos).
-        if peer_tip_tvar is not None:
-            peer_bn = peer_tip_tvar.value
-            if peer_bn > prev_block_number + 1:
-                logger.info(
-                    "Skipping forge at slot %d — peer tip block_no %d > ours %d",
-                    slot,
-                    peer_bn,
-                    prev_block_number,
-                )
-                continue
+        # No peer-tip check: Haskell's forge never reads a peer's tip; a block
+        # forged on a shorter chain simply loses chain selection. FORGE-6
+        # gate 5 (skip when an unvalidated peer tip was ahead) is deleted.
 
         # --- Forge block (pure computation, no shared state) ---
         t_forge_start = time.monotonic()

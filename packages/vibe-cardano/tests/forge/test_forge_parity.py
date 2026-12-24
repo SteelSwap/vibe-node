@@ -723,11 +723,24 @@ class TestBlockNumberEdgeCases:
     """Block numbering edge cases."""
 
     def test_first_block_after_genesis(self) -> None:
-        """Block number 1 is produced from prev_block_number=0."""
+        """The first block after genesis is block 0: mkCurrentBlockContext
+        gives ``expectedFirstBlockNo`` (BlockNo 0, HeaderValidation.hs:312-313)
+        for an empty chain anchored at genesis (NodeKernel/Forge.hs:212-215).
+        It used to be numbered 1, which Haskell's header validation rejects.
+        """
         result = _forge_helper(prev_block_number=0, prev_header_hash=None)
-        assert result.block.block_number == 1
+        assert result.block.block_number == 0
         header_body = cbor2.loads(result.block.header_cbor)[0]
-        assert header_body[0] == 1
+        assert header_body[0] == 0
+
+    def test_block_after_block_zero_is_block_one(self) -> None:
+        first = _forge_helper(prev_block_number=0, prev_header_hash=None)
+        second = _forge_helper(
+            slot=first.block.slot + 1,
+            prev_block_number=first.block.block_number,
+            prev_header_hash=first.block.block_hash,
+        )
+        assert second.block.block_number == 1
 
     def test_large_block_number(self) -> None:
         """Large block numbers are handled correctly."""
