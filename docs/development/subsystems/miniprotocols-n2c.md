@@ -108,6 +108,49 @@ Verification:
   until `infra/ledger-oracle/scripts/n2c_handshake_devnet.sh` has been run under the devnet lock and its output
   copied to `tests/conformance/vectors/network/`.
 
+## Protocol types and codecs (m7.8.2a)
+
+LocalTxSubmission, LocalTxMonitor and LocalStateQuery each have a `type` module (states, agency, messages) and a
+`codec` module, ported from `Ouroboros.Network.Protocol.<Name>.{Type,Codec}` at the 11.2.4 pins. As in Haskell the
+codecs are parametric: the transaction, tx id, slot, rejection, point, query and result payloads are encoder and
+decoder parameters, so no ledger or HFC code is involved. The consensus layer fills them in (`GenTx`, `ApplyTxErr`,
+`GenTxId`, `SlotNo`, the HFC query codecs of m7.8.6) when the servers of m7.8.10-12 are built.
+
+```mermaid
+flowchart LR
+  subgraph pkg["network/node_to_client/"]
+    LTS["local_tx_submission/<br/>type.py, codec.py"]
+    LTM["local_tx_monitor/<br/>type.py, codec.py"]
+    LSQ["local_state_query/<br/>type.py, codec.py"]
+    DRV["_cbor_codec.py<br/>mkCodecCborLazyBS"]
+  end
+  PT["network/block.py<br/>encode_point / read_point"] --> LSQ
+  BIN["binary/ reader + encoder<br/>(cborg rules)"] --> DRV
+  DRV --> LTS & LTM & LSQ
+  LTS -.-> S10["LTS server (m7.8.10)"]
+  LTM -.-> S11["LTM server (m7.8.11)"]
+  LSQ -.-> S12["LSQ server (m7.8.12)"]
+  Q86["HFC query codecs (m7.8.6)"] -.-> LSQ
+```
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/network/node_to_client/…`) | Haskell counterpart (11.2.4 pins) | Wire format |
+|---|---|---|
+| `local_tx_submission/type.py`, `codec.py` (`codec_local_tx_submission`) | `Ouroboros.Network.Protocol.LocalTxSubmission.{Type,Codec}` (`Codec.hs:101-175, 241-292`) | `[0, tx]`, `[1]`, `[2, reject]`, `[3]` |
+| `local_tx_monitor/type.py`, `codec.py` (`codec_local_tx_monitor`, `cardano_codec_local_tx_monitor`) | `Ouroboros.Network.Protocol.LocalTxMonitor.{Type,Codec}` (`Codec.hs:37-215`); `Cardano.Network.Protocol.LocalTxMonitor.Codec` (always `LocalTxMonitor_V2`) | tags 0-12; `MsgAcquire`/`MsgAwaitAcquire` share `[1]`; `MsgReplyGetSizes` is `[10, [w32, w32, w32]]`; `MsgGetMeasures`/`MsgReplyGetMeasures` `[11]`/`[12, w32, map]` |
+| `local_state_query/type.py`, `codec.py` (`codec_local_state_query`, `cardano_codec_local_state_query`) | `Ouroboros.Network.Protocol.LocalStateQuery.{Type,Codec}` (`Codec.hs:41-213`, a stateful codec); `Cardano.Network.Protocol.LocalStateQuery.Codec` (always `LocalStateQuery_V2`) | Acquire `[0, pt]`/`[8]`/`[10]`, Acquired `[1]`, Failure `[2, 0\|1]`, Query `[3, q]`, Result `[4, r]`, Release `[5]`, ReAcquire `[6, pt]`/`[9]`/`[11]`, Done `[7]` |
+| `_cbor_codec.py` | `Network.TypedProtocol.Codec.CBOR.mkCodecCborLazyBS` (typed-protocols) | decodes one message, returns it with the bytes after it |
+
+Each codec's `decode(state, data)` (LocalStateQuery: `decode(state, protocol_state, data)`) mirrors Haskell's
+state-indexed decoder: the list length and the key are read first, then matched against the state, and a message
+decodes only in the state Haskell's `case` gives it. Decoding uses the cborg-rules reader, so non-canonical heads are
+accepted and indefinite lengths rejected exactly as cborg does. The LocalTxMonitor version gates only the encoder.
+
+N2C has no per-state byte or time limits in Haskell (the servers run under `runPeer`, not `runPeerWithLimits`), and
+the mux ingress limit is `0xffffffff` bytes per protocol; see the [N2C gap entries](../../specs/gaps/miniprotocols_n2c.md).
+
+The flat pre-M7 modules `network/local_txsubmission*.py`, `local_txmonitor*.py` and `local_statequery*.py` still back
+the running servers; the server modules m7.8.10-12 switch to the new codecs and delete them.
+
 ## Module Decomposition
 - Handshake (shared framework with N2N) and the N2C version
 - Local chain-sync
@@ -120,7 +163,14 @@ Verification:
 
 ## Test Strategy
 Contract types are checked field by field against the vendored Haskell definitions and the handshake CDDL
-(`packages/vibe-cardano/tests/network/n2c/test_n2c_contracts.py`). Codec and server modules are verified on the
+(`packages/vibe-cardano/tests/network/n2c/test_n2c_contracts.py`). The protocol codecs are checked three ways:
+every constructor's bytes and the full state-by-message decode table transcribed from each `Codec.hs`, with the
+consensus N2C goldens (`GenTx`, `GenTxId`, `ApplyTxErr`, `SlotNo`, `Query`, `Result`) as payloads
+(`packages/vibe-cardano/tests/network/node_to_client/test_n2c_protocol_codecs.py`); the CDDL lane, which validates
+every vibe-encoded message against the Haskell CDDL and decodes seeded generated instances at every agency
+(`tests/conformance/cddl/test_{encode,decode}_network.py`); and raw sessions against a live 11.2.4 node, frozen in
+`tests/conformance/vectors/network/n2c_sessions.jsonl` by `infra/ledger-oracle/scripts/n2c_session_capture.py` and
+replayed by `tests/conformance/test_n2c_session_vectors.py` (skips until the vectors are captured on the devnet). Codec and server modules are verified on the
 `CardanoNodeToClientVersion19` golden corpus, the CDDL specs and byte diffs against a live 11.2.4 socket.
 
 ## Phase Assignment
