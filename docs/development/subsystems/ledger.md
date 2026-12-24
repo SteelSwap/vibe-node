@@ -2920,6 +2920,22 @@ ring. Its own boundary processing is deleted, along with its tests.
   case found a real disagreement: vibe subtracted the unbounded sum; it now wraps as
   `fromCompact (unclaimed <> refunded)` does (PoolReap.hs:219).
 
+**Wave F decisions (Elder, 2026-12-24).** M7.4.13, M7.4.14 and M7.4.16a, each at the lane's pick.
+
+| Question | Decision |
+|---|---|
+| Is M7.4.13's evidence (11.2.4 ledger-oracle ticks of `db-synthesizer` chains and edited states, not `GetStakeDistribution2` on a live devnet) enough? | Yes, for the module. The live LSQ comparison belongs with the LSQ codec modules. |
+| EPOCH-12 | Split. The ledger half (`calculatePoolDistr`, `nesPd`) closes here. The live sigma half, while consensus still reads `consensus/snap.py`, closes with M7.3.11b. |
+| EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. |
+| Leios committee selection with a non-zero size (Dijkstra only, BLS proof-of-possession) | Rolled into the 11.3 watch-list card (VNODE-598), for the Dijkstra planning pass. |
+| M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | Waits for M7.4.15's end-to-end reward balances; no new oracle op. |
+| PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20. |
+| M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
+| Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. |
+| A deposit pot above 2^64 | A one-line note in gap entry 106. |
+| Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the next S4 wave, as housekeeping. |
+| A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Rolled into M7.4.3, the typed gov-state codec. |
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

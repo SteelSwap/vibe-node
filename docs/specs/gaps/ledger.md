@@ -1915,6 +1915,8 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Our status:** matches Haskell (m7.4.13). This is checked three ways. Nine 11.2.4 ledger-oracle epoch boundaries match exactly (tests/conformance/test_epoch_boundary_matches_haskell.py): five from devnet chains and four from edited pre-states that make POOLREAP retire, promote and refund and give `calculatePoolDistr` zero-stake and zero-delegator pools. All 17 genesis `resetStakeDistribution` cases match, including a per-pool `Word64` wrap (tests/conformance/test_genesis_payload_goldens.py). The Shelley `PoolLifetime` and Conway Imp `SnapSpec` transcriptions pass.
 
+**Note:** Haskell writes a `Coin` with its `Integer` encoder but reads it back with `decodeWord64` (libs/cardano-ledger-core/src/Cardano/Ledger/Coin.hs:109-110). So a deposit pot above 2^64, which only an edited state can hold, is written as a CBOR bignum that Haskell's own decoder rejects. Recorded only (Elder, 2026-12-24): a valid chain cannot hold such a pot, since the whole supply (45 × 10^15 lovelace) is below 2^64.
+
 **Discovered during:** M7.4.13 (VNODE-527)
 
 ---
