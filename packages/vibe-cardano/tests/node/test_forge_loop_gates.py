@@ -1,0 +1,122 @@
+"""FORGE-6: the forge loop checks leadership in every slot Haskell's does.
+
+Haskell's ``forge`` (Ouroboros/Consensus/NodeKernel/Forge.hs) never reads a
+peer's tip and never waits for sync; for a slot outside the ledger view's
+forecast range it traces ``TraceNoLedgerView`` and skips. The forecast range
+of a Shelley-based ledger state is the slots below
+``maxFor = swindow + succWithOrigin(tip slot)`` (SupportsProtocol.hs:76-77).
+
+The loop runs for real on short slots, as a sole producer with all the stake
+and ``f = 0.999``, so it is elected in almost every slot it checks
+(``f = 1`` itself is FORGE-9). ``swindow = ceiling(3 * 1 / 0.999) = 4``; a
+truncated ``3k/f`` would give 3. The fake ChainDB's
+tip trails the wall clock by a fixed number of slots, and the test counts the
+blocks handed to ``add_block_inline``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slot
+from vibe.cardano.node.config import NodeConfig
+from vibe.cardano.node.forge_loop import forge_loop
+
+from .test_node import _make_pool_keys
+
+SLOT = 0.05
+K = 1
+F = 0.999  # swindow = ceiling(3 * K / F) = 4 slots
+
+
+class _TrailingTip:
+    """A tip ``lag`` slots behind the wall-clock slot, re-read on every access."""
+
+    def __init__(self, slot_config: SlotConfig, lag: int) -> None:
+        self._sc = slot_config
+        self._lag = lag
+
+    @property
+    def value(self) -> SimpleNamespace:
+        slot = wall_clock_to_slot(datetime.now(UTC), self._sc) - self._lag
+        return SimpleNamespace(slot=slot, block_hash=b"\x11" * 32, block_number=7)
+
+
+class _Lock:
+    def read(self) -> _Lock:
+        return self
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+
+def _forged_with_lag(lag: int, seconds: float = 0.6) -> list[int]:
+    keys = _make_pool_keys()
+    start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
+    config = NodeConfig(
+        network_magic=42,
+        pool_keys=keys,
+        slot_length=SLOT,
+        epoch_length=10_000,
+        security_param=K,
+        active_slot_coeff=F,
+        system_start=start,
+    )
+    sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
+    pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
+    kernel = SimpleNamespace(
+        epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
+        stake_distribution={pool_id: 1},
+        stake_tvar=SimpleNamespace(value={}),
+    )
+    forged: list[int] = []
+
+    def _add_block_inline(**kw: object) -> SimpleNamespace:
+        forged.append(int(kw["slot"]))  # type: ignore[call-overload]
+        return SimpleNamespace(adopted=False)
+
+    chain_db = SimpleNamespace(
+        tip_tvar=_TrailingTip(sc, lag),
+        praos_nonce_tvar=SimpleNamespace(value=b"\x00" * 32),
+        praos_state_tvar=None,
+        _lock=_Lock(),
+        _tip=None,
+        add_block_inline=_add_block_inline,
+    )
+    shutdown = threading.Event()
+    t = threading.Thread(
+        target=forge_loop,
+        args=(config, sc, shutdown, threading.Event()),
+        kwargs={"chain_db": chain_db, "node_kernel": kernel},
+        daemon=True,
+    )
+    t.start()
+    time.sleep(seconds)
+    shutdown.set()
+    t.join(5)
+    assert not t.is_alive()
+    return forged
+
+
+def test_a_slot_inside_the_forecast_range_is_forged() -> None:
+    """Tip 3 slots back: maxFor = 4 + tip + 1 = slot + 2, so the slot is in range."""
+    assert _forged_with_lag(3)
+
+
+def test_the_last_slot_inside_the_forecast_range_is_forged() -> None:
+    """Tip 4 slots back: maxFor = slot + 1, the last slot in range. A truncated
+    stability window (3) would skip it.
+    """
+    assert _forged_with_lag(4)
+
+
+def test_a_slot_past_the_forecast_bound_is_not_forged() -> None:
+    """Tip 5 slots back: maxFor = slot, and ``for < maxFor`` fails (TraceNoLedgerView)."""
+    assert _forged_with_lag(5) == []
