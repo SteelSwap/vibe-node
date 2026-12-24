@@ -82,7 +82,7 @@ def test_reads_cardano_cli_files(vrf_skey: str) -> None:
     assert source.ocert.vk_hot == kes_derive_vk(source.sign_key)
     keys = PoolKeys.from_leader_credentials(cred)
     assert keys.cold_vk == cold_vk
-    assert keys.ocert.kes_period_start == 7
+    assert keys.ocert.kes_period == 7
     assert keys.vrf_vk == keys.vrf_sk[32:]
 
 

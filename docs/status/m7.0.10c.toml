@@ -1,0 +1,18 @@
+module = "m7.0.10c"
+vnode = "VNODE-545"
+pr = 240
+state = "merged"
+closes = []
+summary = "Haskell's own gen-header (ouroboros-consensus 5.5.0.0, compiled unchanged) in the ledger-oracle image, next to our gen-header-seeded, which runs Haskell's genSample from a recorded QuickCheck seed. Pinned reproducible build sha256:df7a7c36 (two builds, the second with the build, gen-header-deps, gen-header-build and runtime stages uncached, gave the same ID), added to PINNED_IMAGES; every earlier frozen oracle vector re-checked identical. Frozen vectors: 7,000 Praos headers, 1,000 per Mutation, from 104 seeded batches, every one Valid in Haskell's validate (samples.jsonl.gz, contexts.jsonl, invalid.jsonl, seeds in the metas; --check regenerates and re-validates byte for byte). An offline loader test checks files, metas and verdicts; vibe's header checks are a strict xfail (CPH-1, m7.3.9)."
+
+[[evidence]]
+label = "PR: gen-header and gen-header-seeded in the pinned ledger-oracle image, client, vector generator, frozen vectors (every NoMutation header accepted, every mutation rejected with expectedError's constructor)"
+url = "https://github.com/SteelSwap/vibe-node/pull/240"
+
+[[evidence]]
+label = "the frozen gen-header vectors and their offline loader test"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/consensus/test_genheader_vectors.py"
+
+[[evidence]]
+label = "the seeded exporter: Haskell's genSample run as unGen (resize n genSample) (mkQCGen seed) 30"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/gen-header/seeded/Main.hs"

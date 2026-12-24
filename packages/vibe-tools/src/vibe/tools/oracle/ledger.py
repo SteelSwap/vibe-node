@@ -102,11 +102,25 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8",
         config_digest="sha256:d3546dc3f767e5495a4a60a93a1a8d930140d75a3677ce76b80d594c9760981c",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae",
+        config_digest="sha256:3397fc3dfff2388c6901256e7f949d8bfed7afc508f34eeebf99ffd9c897a44e",
+    ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+        config_digest="sha256:e5118f0f8faa6f4a578aad0fd3071d90696e30e324c7b43a7f23dda516b3a47c",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
-plus the leader endpoints ``leader_value`` and ``check_is_leader``). Each later
-build answers every earlier frozen vector identically, re-checked with it.
+plus the leader endpoints ``leader_value`` and ``check_is_leader``), then m7.3.12
+(m7.3.6 plus the ``summary`` op: ``hardForkSummary`` of a loaded state), then m7.0.10c
+(m7.3.12 plus Haskell's ``gen-header`` and our ``gen-header-seeded``, built as
+``vibe-node/ledger-oracle:11.2.4-m7010c`` and, from uncached ``build``,
+``gen-header-deps``, ``gen-header-build`` and ``runtime`` stages, ``11.2.4-m7010c-b``).
+Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
 ``config_digest`` under the classic store. The README's "Pinned image" table
@@ -522,11 +536,6 @@ class SubprocessLedgerOracle:
             "result",
         )
 
-    def gen_header(self, **_: object) -> bytes:
-        """``gen-header`` endpoint: not built yet (m7.0.10b, oracle-extras)."""
-        answer = self.request({"op": "gen-header"})
-        raise LedgerOracleError(str(answer.get("error_text")))
-
     def decode_primitive(
         self, decoder: str, version: int, cbor: bytes, *, label: str | None = None
     ) -> PrimitiveAnswer:
@@ -708,6 +717,28 @@ class SubprocessLedgerOracle:
             praos_state_cbor=b("praos_state_cbor"),
             gov_state_sha256=b("gov_state_sha256"),
         )
+
+    def summary(self, state_id: str) -> bytes:
+        """``encode (mkInterpreter (hardForkSummary (configLedger cfg) st))`` of an unticked state.
+
+        The hard fork ``Summary`` of a loaded snapshot, in the ``Serialise``
+        encoding of ``Interpreter`` (HardFork/History/Qry.hs:558-564), which is
+        the bytes a LocalStateQuery ``GetInterpreter`` answer carries
+        (HardFork/Combinator/Ledger/Query.hs:579-581). ``hardForkSummary`` of
+        the hard fork block is ``reconstructSummaryLedger`` of the ledger
+        config and the telescope (HardFork/Combinator/Ledger.hs:326-331).
+
+        These are the node's own answer bytes (ouroboros-consensus 88ae3dbc):
+        the node answers ``GetInterpreter`` in ``interpretQueryHardFork`` with
+        ``History.mkInterpreter $ hardForkSummary cfg st``
+        (HardFork/Combinator/Ledger/Query.hs:540-551, the case at :548-549),
+        and ``encodeBlockQueryResult _ _ (QueryHardFork qry)`` ignores both
+        version arguments
+        (HardFork/Combinator/Serialisation/SerialiseNodeToClient.hs:512), so
+        the bytes do not depend on the N2C version.
+        """
+        answer = self._checked({"op": "summary", "state": int(state_id)}, "interpreter_cbor")
+        return bytes.fromhex(str(answer["interpreter_cbor"]))
 
     def drop_state(self, state_id: str) -> None:
         """Free a state held by the oracle."""

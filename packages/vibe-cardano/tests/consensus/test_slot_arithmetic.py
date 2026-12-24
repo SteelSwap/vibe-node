@@ -20,7 +20,6 @@ from vibe.cardano.consensus.slot_arithmetic import (
     BYRON_CONFIG,
     BYRON_EPOCH_LENGTH,
     BYRON_SLOT_LENGTH,
-    MAINNET_SLOTS_PER_KES_PERIOD,
     MAINNET_SYSTEM_START,
     SHELLEY_CONFIG,
     SHELLEY_EPOCH_LENGTH,
@@ -28,7 +27,6 @@ from vibe.cardano.consensus.slot_arithmetic import (
     SlotConfig,
     epoch_to_first_slot,
     slot_to_epoch,
-    slot_to_kes_period,
     slot_to_wall_clock,
     wall_clock_to_slot,
 )
@@ -214,33 +212,6 @@ class TestWallClockRoundTrip:
 
 
 # ---------------------------------------------------------------------------
-# Slot -> KES period
-# ---------------------------------------------------------------------------
-
-
-class TestSlotToKesPeriod:
-    def test_slot_zero(self) -> None:
-        assert slot_to_kes_period(0) == 0
-
-    def test_just_before_first_period(self) -> None:
-        assert slot_to_kes_period(MAINNET_SLOTS_PER_KES_PERIOD - 1) == 0
-
-    def test_first_period_boundary(self) -> None:
-        assert slot_to_kes_period(MAINNET_SLOTS_PER_KES_PERIOD) == 1
-
-    def test_custom_period_length(self) -> None:
-        assert slot_to_kes_period(100, slots_per_kes_period=50) == 2
-
-    def test_negative_slot_raises(self) -> None:
-        with pytest.raises(ValueError, match="non-negative"):
-            slot_to_kes_period(-1)
-
-    def test_zero_period_length_raises(self) -> None:
-        with pytest.raises(ValueError, match="positive"):
-            slot_to_kes_period(100, slots_per_kes_period=0)
-
-
-# ---------------------------------------------------------------------------
 # Monotonicity property (Hypothesis)
 # ---------------------------------------------------------------------------
 
@@ -265,15 +236,6 @@ class TestMonotonicity:
     def test_slot_to_wall_clock_monotonic(self, a: int, b: int) -> None:
         if a <= b:
             assert slot_to_wall_clock(a, SHELLEY_CONFIG) <= slot_to_wall_clock(b, SHELLEY_CONFIG)
-
-    @given(
-        a=st.integers(min_value=0, max_value=100_000_000),
-        b=st.integers(min_value=0, max_value=100_000_000),
-    )
-    @settings(max_examples=200)
-    def test_slot_to_kes_period_monotonic(self, a: int, b: int) -> None:
-        if a <= b:
-            assert slot_to_kes_period(a) <= slot_to_kes_period(b)
 
 
 # ---------------------------------------------------------------------------

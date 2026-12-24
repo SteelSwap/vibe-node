@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Send transactions to a live cardano-node 11.2.4 as raw N2C MsgSubmitTx bytes.
 
-The "Dugite case" (the public description of the attack on another node:
-a vkey witness signature shortened by one byte, submitted over node-to-client)
+The short-signature case (a vkey witness signature shortened by one byte, to
+63 bytes, which Haskell rejects at decode, submitted over node-to-client)
 cannot be reproduced with ``cardano-cli transaction submit``: the CLI decodes
 the transaction file itself and refuses a 63-byte signature before it opens a
 connection. This script skips the CLI and speaks the wire protocol itself, so

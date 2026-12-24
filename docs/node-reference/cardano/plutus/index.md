@@ -50,15 +50,6 @@ Plutus `Data` (`PlutusCore.Data`), its CBOR codec and the plutus-ledger-api vers
       show_source: false
       members: false
 
-## Evaluation
-
-The evaluator in use today: deserialize, evaluate, check budget. It is replaced by module 5.10.
-
-::: vibe.cardano.plutus.evaluate
-    options:
-      show_source: false
-      members_order: source
-
 ## Test support
 
 ### Plutus oracle client

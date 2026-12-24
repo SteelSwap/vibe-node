@@ -558,7 +558,6 @@ block-beta
 | **VRF/KES custom implementation bugs** | Medium | Critical | Test every VRF proof and KES signature from 10,000 mainnet block headers; compare bit-for-bit with Haskell |
 | **uplc issue #35 (duplicate map keys)** | Certain | Critical | Fix upstream before Phase 4; add regression test; verify against Haskell on affected mainnet scripts |
 | **Hard fork combinator complexity** | High | High | Study ouroboros-consensus HFC closely; implement incrementally era-by-era; test with known hard fork boundaries |
-| **Timeline pressure (Amaru/Dingo)** | Medium | Medium | Phase 2-3 is the critical path; sync capability is the proof point; ship incrementally |
 
 ---
 

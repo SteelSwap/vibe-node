@@ -1,0 +1,10 @@
+module = "m7.0.7"
+vnode = "VNODE-462"
+pr = 228
+state = "merged"
+closes = ["EVID-8"]
+summary = "The devnet tip monitor (vibe.tools.oracle.tipmon) replaces monitor-tips.py, which reported AGREED by construction. Every second it reads each Haskell node with cardano-cli query tip and vibe with cardano-cli ping --mode tip, keeps a per-node tip history bounded to the 2160-slot window, scores criterion 7 fail-closed (an unreachable, timed-out, unparsable or missing sample is a failure), uses Haskell vs Haskell as the control, voids a match on fork evidence (two blocks at one height), counts a vibe tip only when a Haskell node reported it or vibe is catching up (adversarial review), and runs a port of cardano-testnet's chainStallWatchdog per node."
+
+[[evidence]]
+label = "Devnet run B: 2 h control 7,058/7,059 (one false divergence on a block burst), partition reported diverged, stopped vibe reported unreachable, freeze tripped the watchdog at 60.25 s against 60 s (infra/devnet/results/m7.0.7, PR #228)"
+url = "https://github.com/SteelSwap/vibe-node/pull/228"

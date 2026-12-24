@@ -63,7 +63,6 @@ def forge_loop(
         wall_clock_to_slot,
     )
     from vibe.cardano.crypto.kes import kes_derive_vk, kes_update
-    from vibe.cardano.crypto.ocert import slot_to_kes_period
     from vibe.cardano.crypto.vrf import (
         CertifiedVRF,
         vrf_leader_value,
@@ -77,6 +76,7 @@ def forge_loop(
         PositiveUnitInterval,
         mk_active_slot_coeff,
     )
+    from vibe.cardano.protocol.praos.header import kes_period
     from vibe.cardano.serialization import legacy_cbor
 
     pool_keys = config.pool_keys
@@ -122,13 +122,7 @@ def forge_loop(
     # KES evolution
     slots_per_kes = config.slots_per_kes_period
     current_slot = wall_clock_to_slot(datetime.now(UTC), slot_config)
-    current_kes_period = (
-        slot_to_kes_period(
-            current_slot,
-            slots_per_kes_period=slots_per_kes,
-        )
-        - ocert.kes_period_start
-    )
+    current_kes_period = kes_period(current_slot, slots_per_kes) - ocert.kes_period
 
     if current_kes_period < 0:
         current_kes_period = 0
@@ -170,12 +164,14 @@ def forge_loop(
     # ---------------------------------------------------------------
     # Wait for initial peer sync before forging
     # ---------------------------------------------------------------
-    # Haskell's forge loop blocks in an STM retry on CurrentSlotUnknown
-    # until the node is synced. We approximate this by waiting for the
-    # peer_tip_tvar to become non-zero, meaning at least one peer has
-    # announced a chain tip via chain-sync. Without this gate, the
-    # forge loop races ahead building a divergent chain before hearing
-    # from any peers.
+    # NOT in Haskell. forkBlockForging (NodeKernel.hs:539-564) runs
+    # forge on knownSlotWatcher for every slot; knownSlotWatcher waits
+    # only for the wall clock, never for a peer or for sync. This gate
+    # waits until a peer has announced a block number above 0 and ours
+    # has reached it, so a sole producer never forges. Defect FORGE-6,
+    # recorded in docs/specs/gaps/block_production.md ("the forge loop
+    # skips slots that Haskell's forge loop checks"); M7.8.15 deletes it
+    # together with the other skips below.
     if peer_tip_tvar is not None and chain_db is not None:
         logger.info("Forge loop waiting for initial peer sync...")
         while not shutdown_event.is_set():
@@ -227,13 +223,7 @@ def forge_loop(
         last_checked_slot = slot
 
         # Evolve KES key if period has advanced
-        new_kes_period = (
-            slot_to_kes_period(
-                slot,
-                slots_per_kes_period=slots_per_kes,
-            )
-            - ocert.kes_period_start
-        )
+        new_kes_period = kes_period(slot, slots_per_kes) - ocert.kes_period
         if new_kes_period > _current_kes_period:
             for p in range(_current_kes_period, new_kes_period):
                 evolved = kes_update(kes_sk, p)

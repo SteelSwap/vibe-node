@@ -34,6 +34,8 @@ Spec references:
 from __future__ import annotations
 
 import hashlib
+import operator
+from fractions import Fraction
 
 import cbor2
 from pycardano import (
@@ -63,13 +65,21 @@ from vibe.cardano.ledger.alonzo import (
 )
 from vibe.cardano.ledger.alonzo_types import (
     AlonzoProtocolParams,
-    ExUnitPrices,
     ExUnits,
     Language,
+    Prices,
     Redeemer,
     RedeemerTag,
     compute_script_integrity_hash,
 )
+from vibe.cardano.ledger.core.base_types import NonNegativeInterval
+from vibe.cardano.ledger.core.plutus.ex_units import point_wise_ex_units
+
+
+def _exceeds(a, limit):
+    """Some component of ``a`` is above ``limit`` (``not pointWiseExUnits (<=)``)."""
+    return not point_wise_ex_units(operator.le, a, limit)
+
 
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
@@ -89,11 +99,9 @@ TEST_PARAMS = AlonzoProtocolParams(
     max_block_ex_units=ExUnits(mem=50_000_000, steps=40_000_000_000),
     coins_per_utxo_word=4310,
     max_val_size=5000,
-    execution_unit_prices=ExUnitPrices(
-        mem_price_numerator=1,
-        mem_price_denominator=1,
-        step_price_numerator=1,
-        step_price_denominator=1,
+    execution_unit_prices=Prices(
+        NonNegativeInterval.bound_rational(Fraction(1, 1)),
+        NonNegativeInterval.bound_rational(Fraction(1, 1)),
     ),
 )
 
@@ -193,15 +201,15 @@ def make_collateral_utxo(
 def make_script_integrity_hash(
     redeemers: list[Redeemer],
     datums: list[bytes],
-    cost_models: dict[Language, dict[str, int]] | None = None,
+    cost_models: dict[Language, list[int]] | None = None,
     languages: set[Language] | None = None,
 ) -> bytes:
     """Compute the script integrity hash for test transactions."""
     if cost_models is None:
-        cost_models = {Language.PLUTUS_V1: {"a": 1}}
+        cost_models = {Language.PlutusV1: [1]}
     if languages is None:
-        languages = {Language.PLUTUS_V1}
-    return compute_script_integrity_hash(redeemers, datums, cost_models, languages)
+        languages = {Language.PlutusV1}
+    return compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
 
 
 # ---------------------------------------------------------------------------
@@ -297,8 +305,8 @@ class TestUtxowValidPaths:
         ]
         datums = [datum_cbor]
 
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
         integrity_hash = make_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         tx_body = TransactionBody(
@@ -355,8 +363,8 @@ class TestUtxowValidPaths:
             )
         ]
         datums = [ALWAYS_SUCCEEDS_DATUM]
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
         integrity_hash = make_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         tx_body = TransactionBody(
@@ -411,8 +419,8 @@ class TestUtxowValidPaths:
             )
         ]
         datums: list[bytes] = []
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
         integrity_hash = make_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         tx_body = TransactionBody(
@@ -465,8 +473,8 @@ class TestUtxowValidPaths:
             )
         ]
         datums: list[bytes] = []
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
         integrity_hash = make_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         tx_body = TransactionBody(
@@ -521,8 +529,8 @@ class TestUtxowValidPaths:
             )
         ]
         datums: list[bytes] = []
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
         integrity_hash = make_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         # Minted tokens go to the output
@@ -578,8 +586,8 @@ class TestUtxowValidPaths:
             )
         ]
         datums: list[bytes] = []
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
         integrity_hash = make_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         tx_body = TransactionBody(
@@ -679,8 +687,8 @@ class TestUtxowValidPaths:
         redeemers = [spend_redeemer, mint_redeemer]
         datums = [ALWAYS_SUCCEEDS_DATUM]
 
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
         integrity_hash = make_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         policy_id = make_script_hash(seed=70)
@@ -745,8 +753,8 @@ class TestUtxowValidPaths:
             ),
         ]
         datums: list[bytes] = []
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
         integrity_hash = make_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         tx_body = TransactionBody(
@@ -796,13 +804,13 @@ class TestUtxowValidPaths:
             )
         ]
         datums = [cbor2.dumps(99)]
-        cost_models: dict[Language, dict[str, int]] = {
-            Language.PLUTUS_V1: {"addInteger-cpu": 100, "addInteger-mem": 50}
-        }
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [100, 50]}
+        languages = {Language.PlutusV1}
 
         # Compute the integrity hash
-        integrity_hash = compute_script_integrity_hash(redeemers, datums, cost_models, languages)
+        integrity_hash = compute_script_integrity_hash(
+            redeemers, datums, cost_models, languages, 5
+        )
         assert len(integrity_hash) == 32
 
         tx_body = TransactionBody(
@@ -866,8 +874,8 @@ class TestUtxowValidPaths:
             ),
         ]
         datums = [cbor2.dumps(0)]
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
         integrity_hash = make_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         tx_body = TransactionBody(
@@ -929,11 +937,11 @@ class TestBlockBodyValidation:
         total = _total_ex_units(all_redeemers)
         assert total.mem == 4_000_000
         assert total.steps == 4_000_000_000
-        assert not total.exceeds(TEST_PARAMS.max_block_ex_units)
+        assert not _exceeds(total, TEST_PARAMS.max_block_ex_units)
 
         # Each individual tx also within per-tx limits
         for r in all_redeemers:
-            assert not r.ex_units.exceeds(TEST_PARAMS.max_tx_ex_units)
+            assert not _exceeds(r.ex_units, TEST_PARAMS.max_tx_ex_units)
 
     def test_pp_max_block_ex_units_enforcement(self):
         """PpMaxBlockExUnits enforcement — block total ExUnits exceeds limit.
@@ -960,11 +968,11 @@ class TestBlockBodyValidation:
 
         total = _total_ex_units(redeemers)
         assert total.mem == 54_000_000
-        assert total.exceeds(TEST_PARAMS.max_block_ex_units)
+        assert _exceeds(total, TEST_PARAMS.max_block_ex_units)
 
         # Verify that per-tx each is within per-tx limits
         for r in redeemers:
-            assert not r.ex_units.exceeds(TEST_PARAMS.max_tx_ex_units)
+            assert not _exceeds(r.ex_units, TEST_PARAMS.max_tx_ex_units)
 
     def test_wrong_network_id(self):
         """Wrong network ID — output address has wrong network, verify rejection.

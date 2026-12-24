@@ -7,7 +7,7 @@ Tests cover:
 
 Agreement with Haskell on keys, signatures and serialization is checked against
 cardano-cli keys in ``test_kes_haskell_compat.py`` and against real preview
-headers in ``test_preview_headers.py``.
+headers in ``tests/protocol/praos/test_header_preview.py``.
 
 Spec references:
     * Shelley formal spec, Figure 2 — KES cryptographic definitions

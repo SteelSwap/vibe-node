@@ -20,6 +20,7 @@ Spec references:
 from __future__ import annotations
 
 import hashlib
+from fractions import Fraction
 
 import cbor2
 import pytest
@@ -54,13 +55,14 @@ from vibe.cardano.ledger.alonzo import (
 )
 from vibe.cardano.ledger.alonzo_types import (
     AlonzoProtocolParams,
-    ExUnitPrices,
     ExUnits,
     Language,
+    Prices,
     Redeemer,
     RedeemerTag,
     compute_script_integrity_hash,
 )
+from vibe.cardano.ledger.core.base_types import NonNegativeInterval
 
 # ---------------------------------------------------------------------------
 # Shared helpers (reused from test_alonzo.py patterns)
@@ -136,11 +138,9 @@ TEST_PARAMS = AlonzoProtocolParams(
     max_block_ex_units=ExUnits(mem=50_000_000, steps=40_000_000_000),
     coins_per_utxo_word=4310,
     max_val_size=5000,
-    execution_unit_prices=ExUnitPrices(
-        mem_price_numerator=1,
-        mem_price_denominator=1,
-        step_price_numerator=1,
-        step_price_denominator=1,
+    execution_unit_prices=Prices(
+        NonNegativeInterval.bound_rational(Fraction(1, 1)),
+        NonNegativeInterval.bound_rational(Fraction(1, 1)),
     ),
 )
 
@@ -759,16 +759,16 @@ class TestMultipleScriptLanguages:
             )
         ]
         datums = [cbor2.dumps(99)]
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"addInteger-cpu": 100}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [100]}
+        languages = {Language.PlutusV1}
 
         # Compute hash with Plutus only (native scripts excluded)
-        h = compute_script_integrity_hash(redeemers, datums, cost_models, languages)
+        h = compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
         assert isinstance(h, bytes)
         assert len(h) == 32
 
         # Same hash regardless of native scripts present
-        h2 = compute_script_integrity_hash(redeemers, datums, cost_models, languages)
+        h2 = compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
         assert h == h2
 
     def test_native_script_evaluation_alongside_plutus_context(self):
@@ -832,11 +832,13 @@ class TestMultipleScriptLanguages:
         ]
         datums = [cbor2.dumps(99)]
         datum_hash = hashlib.blake2b(datums[0], digest_size=32).digest()
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
 
         # Compute correct script integrity hash
-        integrity_hash = compute_script_integrity_hash(redeemers, datums, cost_models, languages)
+        integrity_hash = compute_script_integrity_hash(
+            redeemers, datums, cost_models, languages, 5
+        )
 
         tx_body = TransactionBody(
             inputs=[txin],

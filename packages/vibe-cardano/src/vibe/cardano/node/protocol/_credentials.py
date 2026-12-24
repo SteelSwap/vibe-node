@@ -42,7 +42,6 @@ from vibe.cardano.node.protocol.shelley import (
     ShelleyLeaderCredentials,
     VRFKeyNotSpecified,
 )
-from vibe.cardano.protocol.praos.header import OCert
 
 __all__ = ["KESAgentNotSupported", "read_bulk", "read_singleton"]
 
@@ -88,16 +87,12 @@ def _mk_praos_leader_credentials(
     """Haskell: ``mkPraosLeaderCredentials`` (Shelley.hs:271-288) with
     ``PraosCredentialsUnsound`` as the source; the label is ``"Shelley"``.
     """
-    oc = opcert.ocert
-    ocert = OCert(
-        vk_hot=oc.kes_vk, n=oc.cert_count, kes_period=oc.kes_period_start, sigma=oc.cold_sig
-    )
     return ShelleyLeaderCredentials(
         can_be_leader=PraosCanBeLeader(
             praos_can_be_leader_cold_ver_key=VKey(opcert.cold_vk),
             praos_can_be_leader_sign_key_vrf=vrf_sk,
             praos_can_be_leader_credentials_source=PraosCredentialsUnsound(
-                ocert=ocert, sign_key=kes_sk
+                ocert=opcert.ocert, sign_key=kes_sk
             ),
         ),
         label="Shelley",
@@ -115,7 +110,7 @@ def _op_cert_kes_key_check(
     """
     opcert = _read_file_text_envelope(cert_file, decode_operational_certificate)
     kes_sk = _read_file_text_envelope(kes_file, decode_kes_signing_key)
-    if kes_derive_vk(kes_sk) != opcert.ocert.kes_vk:
+    if kes_derive_vk(kes_sk) != opcert.ocert.vk_hot:
         raise MismatchedKesKey(kes_file, cert_file)
     return opcert, kes_sk
 

@@ -5,7 +5,6 @@ Tests cover:
     * Full OCERT transition validation with all predicate failures
     * KES period bounds checking
     * Certificate counter validation
-    * slot_to_kes_period helper
     * Hypothesis property tests
 
 Spec references:
@@ -16,7 +15,6 @@ Spec references:
 from __future__ import annotations
 
 import os
-import struct
 from dataclasses import dataclass
 
 from hypothesis import given, settings
@@ -32,12 +30,10 @@ from vibe.cardano.crypto.kes import (
 )
 from vibe.cardano.crypto.ocert import (
     OCertFailure,
-    OperationalCert,
-    ocert_signed_payload,
-    slot_to_kes_period,
     validate_ocert,
     verify_ocert_cold_sig,
 )
+from vibe.cardano.protocol.praos.header import OCert, ocert_signable
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -78,15 +74,15 @@ def _make_ocert(
     kes_vk: bytes,
     cert_count: int = 0,
     kes_period_start: int = 0,
-) -> OperationalCert:
+) -> OCert:
     """Create a valid operational certificate signed by the cold key."""
-    payload = ocert_signed_payload(kes_vk, cert_count, kes_period_start)
+    payload = ocert_signable(kes_vk, cert_count, kes_period_start)
     cold_sig = cold_sk.sign(payload)
-    return OperationalCert(
-        kes_vk=kes_vk,
-        cert_count=cert_count,
-        kes_period_start=kes_period_start,
-        cold_sig=cold_sig,
+    return OCert(
+        vk_hot=kes_vk,
+        n=cert_count,
+        kes_period=kes_period_start,
+        sigma=cold_sig,
     )
 
 
@@ -120,29 +116,6 @@ def _make_full_test_data(
 
 
 # ---------------------------------------------------------------------------
-# OCert signed payload tests
-# ---------------------------------------------------------------------------
-
-
-class TestOcertSignedPayload:
-    """Test the OCert signing payload construction."""
-
-    def test_payload_length(self) -> None:
-        """Payload should be 32 + 8 + 8 = 48 bytes."""
-        kes_vk = b"\x00" * 32
-        payload = ocert_signed_payload(kes_vk, 0, 0)
-        assert len(payload) == 48
-
-    def test_payload_structure(self) -> None:
-        """Payload = kes_vk || cert_count(BE64) || kes_period(BE64)."""
-        kes_vk = bytes(range(32))
-        payload = ocert_signed_payload(kes_vk, 42, 100)
-        assert payload[:32] == kes_vk
-        assert struct.unpack(">Q", payload[32:40])[0] == 42
-        assert struct.unpack(">Q", payload[40:48])[0] == 100
-
-
-# ---------------------------------------------------------------------------
 # Cold signature verification tests
 # ---------------------------------------------------------------------------
 
@@ -171,11 +144,11 @@ class TestColdSigVerification:
         kes_vk = b"\xab" * 32
         ocert = _make_ocert(cold_sk, kes_vk)
         # Tamper with the KES VK
-        tampered = OperationalCert(
-            kes_vk=b"\xcd" * 32,
-            cert_count=ocert.cert_count,
-            kes_period_start=ocert.kes_period_start,
-            cold_sig=ocert.cold_sig,
+        tampered = OCert(
+            vk_hot=b"\xcd" * 32,
+            n=ocert.n,
+            kes_period=ocert.kes_period,
+            sigma=ocert.sigma,
         )
         assert not verify_ocert_cold_sig(cold_vk, tampered)
 
@@ -184,11 +157,11 @@ class TestColdSigVerification:
         cold_sk, cold_vk = _make_cold_keypair()
         kes_vk = b"\xab" * 32
         ocert = _make_ocert(cold_sk, kes_vk, cert_count=5)
-        tampered = OperationalCert(
-            kes_vk=ocert.kes_vk,
-            cert_count=6,  # changed
-            kes_period_start=ocert.kes_period_start,
-            cold_sig=ocert.cold_sig,
+        tampered = OCert(
+            vk_hot=ocert.vk_hot,
+            n=6,  # changed
+            kes_period=ocert.kes_period,
+            sigma=ocert.sigma,
         )
         assert not verify_ocert_cold_sig(cold_vk, tampered)
 
@@ -197,11 +170,11 @@ class TestColdSigVerification:
         cold_sk, cold_vk = _make_cold_keypair()
         kes_vk = b"\xab" * 32
         ocert = _make_ocert(cold_sk, kes_vk, kes_period_start=10)
-        tampered = OperationalCert(
-            kes_vk=ocert.kes_vk,
-            cert_count=ocert.cert_count,
-            kes_period_start=11,  # changed
-            cold_sig=ocert.cold_sig,
+        tampered = OCert(
+            vk_hot=ocert.vk_hot,
+            n=ocert.n,
+            kes_period=11,  # changed
+            sigma=ocert.sigma,
         )
         assert not verify_ocert_cold_sig(cold_vk, tampered)
 
@@ -334,11 +307,11 @@ class TestValidateOcert:
         """Invalid cold signature should fail."""
         data = _make_full_test_data(kes_depth=2, current_kes_period=0)
         # Create an OCert with a bad cold signature
-        bad_ocert = OperationalCert(
-            kes_vk=data["ocert"].kes_vk,
-            cert_count=data["ocert"].cert_count,
-            kes_period_start=data["ocert"].kes_period_start,
-            cold_sig=b"\x00" * 64,  # invalid signature
+        bad_ocert = OCert(
+            vk_hot=data["ocert"].vk_hot,
+            n=data["ocert"].n,
+            kes_period=data["ocert"].kes_period,
+            sigma=b"\x00" * 64,  # invalid signature
         )
         errors = validate_ocert(
             ocert=bad_ocert,
@@ -400,40 +373,6 @@ class TestValidateOcert:
             kes_depth=kes_depth,
         )
         assert errors == []
-
-
-# ---------------------------------------------------------------------------
-# slot_to_kes_period tests
-# ---------------------------------------------------------------------------
-
-
-class TestSlotToKesPeriod:
-    """Test the slot-to-KES-period conversion."""
-
-    def test_zero(self) -> None:
-        assert slot_to_kes_period(0, slots_per_kes_period=SLOTS_PER_KES_PERIOD) == 0
-
-    def test_within_first_period(self) -> None:
-        assert (
-            slot_to_kes_period(SLOTS_PER_KES_PERIOD - 1, slots_per_kes_period=SLOTS_PER_KES_PERIOD)
-            == 0
-        )
-
-    def test_second_period(self) -> None:
-        assert (
-            slot_to_kes_period(SLOTS_PER_KES_PERIOD, slots_per_kes_period=SLOTS_PER_KES_PERIOD)
-            == 1
-        )
-
-    def test_custom_slots_per_period(self) -> None:
-        assert slot_to_kes_period(100, slots_per_kes_period=50) == 2
-
-    def test_large_slot(self) -> None:
-        """Slot 10 million / 129600 = 77."""
-        assert (
-            slot_to_kes_period(10_000_000, slots_per_kes_period=SLOTS_PER_KES_PERIOD)
-            == 10_000_000 // SLOTS_PER_KES_PERIOD
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -510,121 +449,6 @@ class TestOcertHypothesis:
             assert OCertFailure.KES_AFTER_END in failures
         else:
             assert OCertFailure.KES_AFTER_END not in failures
-
-
-# ---------------------------------------------------------------------------
-# Test 3: OCert CBOR golden test
-# ---------------------------------------------------------------------------
-
-
-class TestOcertCborGolden:
-    """Test OCert CBOR serialization against the Haskell format.
-
-    The Haskell OCert is serialized as a 4-element CBOR array:
-        [kes_vk, cert_counter, kes_period, cold_sig]
-
-    where kes_vk and cold_sig are CBOR bytestrings, and cert_counter
-    and kes_period are CBOR unsigned integers.
-
-    Haskell ref: toCBOR for OCert in Cardano.Protocol.TPraos.OCert —
-        encodeListLen 4
-        <> toCBOR vk_hot
-        <> toCBOR n
-        <> toCBOR c_0
-        <> toCBOR tau
-    """
-
-    def test_ocert_cbor_golden_known_values(self) -> None:
-        """Serialize an OCert with known values and verify exact CBOR bytes."""
-        import cbor2
-
-        # Use deterministic known values
-        kes_vk = bytes(range(32))  # 0x00..0x1f
-        cert_count = 42
-        kes_period = 100
-        cold_sig = bytes(range(64, 128))  # 0x40..0x7f
-
-        # Encode as Haskell-format CBOR array: [kes_vk, n, c_0, tau]
-        ocert_cbor = cbor2.dumps([kes_vk, cert_count, kes_period, cold_sig])
-
-        # Decode and verify structure
-        decoded = cbor2.loads(ocert_cbor)
-        assert isinstance(decoded, list)
-        assert len(decoded) == 4
-        assert decoded[0] == kes_vk
-        assert decoded[1] == cert_count
-        assert decoded[2] == kes_period
-        assert decoded[3] == cold_sig
-
-    def test_ocert_cbor_golden_exact_bytes(self) -> None:
-        """Verify the exact CBOR encoding of a known OCert.
-
-        CBOR encoding of [h'0000...00' (32 bytes), 0, 0, h'0000...00' (64 bytes)]:
-          84                 -- array(4)
-          5820               -- bytes(32)
-          00*32              -- 32 zero bytes
-          00                 -- unsigned(0)
-          00                 -- unsigned(0)
-          5840               -- bytes(64)
-          00*64              -- 64 zero bytes
-        """
-        import cbor2
-
-        kes_vk = b"\x00" * 32
-        cert_count = 0
-        kes_period = 0
-        cold_sig = b"\x00" * 64
-
-        ocert_cbor = cbor2.dumps([kes_vk, cert_count, kes_period, cold_sig])
-
-        # Verify the CBOR structure byte by byte
-        assert ocert_cbor[0] == 0x84  # array(4)
-        assert ocert_cbor[1] == 0x58  # bytes, 1-byte length follows
-        assert ocert_cbor[2] == 32  # length = 32
-        assert ocert_cbor[3:35] == b"\x00" * 32  # kes_vk
-        assert ocert_cbor[35] == 0x00  # unsigned(0) = cert_count
-        assert ocert_cbor[36] == 0x00  # unsigned(0) = kes_period
-        assert ocert_cbor[37] == 0x58  # bytes, 1-byte length follows
-        assert ocert_cbor[38] == 64  # length = 64
-        assert ocert_cbor[39:103] == b"\x00" * 64  # cold_sig
-        assert len(ocert_cbor) == 103
-
-    def test_ocert_cbor_roundtrip_with_real_sig(self) -> None:
-        """Create a real OCert and verify CBOR round-trip preserves all fields."""
-        import cbor2
-
-        cold_sk, cold_vk = _make_cold_keypair()
-        kes_sk = kes_keygen(2)
-        kes_vk = kes_derive_vk(kes_sk)
-        ocert = _make_ocert(cold_sk, kes_vk, cert_count=7, kes_period_start=15)
-
-        # Serialize in Haskell format
-        ocert_cbor = cbor2.dumps(
-            [
-                ocert.kes_vk,
-                ocert.cert_count,
-                ocert.kes_period_start,
-                ocert.cold_sig,
-            ]
-        )
-
-        # Deserialize and reconstruct
-        decoded = cbor2.loads(ocert_cbor)
-        reconstructed = OperationalCert(
-            kes_vk=decoded[0],
-            cert_count=decoded[1],
-            kes_period_start=decoded[2],
-            cold_sig=decoded[3],
-        )
-
-        # Verify the reconstructed OCert matches the original
-        assert reconstructed.kes_vk == ocert.kes_vk
-        assert reconstructed.cert_count == ocert.cert_count
-        assert reconstructed.kes_period_start == ocert.kes_period_start
-        assert reconstructed.cold_sig == ocert.cold_sig
-
-        # And the cold signature still verifies
-        assert verify_ocert_cold_sig(cold_vk, reconstructed)
 
 
 # ---------------------------------------------------------------------------

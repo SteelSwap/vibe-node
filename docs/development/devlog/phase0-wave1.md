@@ -28,8 +28,8 @@ The full development stack is a single `vibe-node infra up` away.
 ### Issues Encountered
 
 - **ParadeDB `latest` pulls PG18**, which has breaking volume mount path changes. Pinned to `latest-pg17`.
-- **vLLM replaced with Ollama.** vLLM Docker images are Linux/NVIDIA CUDA only — no Mac M-series support. Ollama works everywhere via Metal/NVIDIA/CPU.
-- **Ollama GPU not available under Docker Desktop.** Docker Desktop runs a Linux VM with no host-GPU access. Accepted CPU-only for reproducibility over speed.
+- **vLLM replaced with Ollama.** vLLM Docker images are Linux/NVIDIA CUDA only. Ollama runs on any platform (GPU or CPU), which keeps the toolchain reproducible for everyone.
+- **Ollama runs CPU-only in the container.** GPU access inside containers is not portable across platforms, so the embedding service is CPU-only: reproducibility over speed.
 - **Community embedding model replaced with official Jina 1.5B GGUF** from HuggingFace, with SHA256 digest verification on every pull.
 - **Mithril needed ancillary verification key** for the `--include-ancillary` flag. Ed25519 signature verification failed without it.
 - **Mithril download path mismatch.** `--download-dir /data/db` creates `/data/db/db/`, but cardano-node expects `--database-path /data/db`. Fixed by downloading to `/data`.
@@ -91,4 +91,4 @@ The full development stack is a single `vibe-node infra up` away.
 ### Design Decisions
 
 - **SVG infographics for methodology docs** (public-facing), **Mermaid diagrams for engineering docs** (developer-facing). Dual-audience approach.
-- **CLAUDE.md includes hard prohibition** on referencing alternative node implementations (Amaru, Dingo, Dolos). Only published specs and the Haskell node are permitted sources.
+- **CLAUDE.md includes hard prohibition** on referencing alternative node implementations. Only published specs and the Haskell node are permitted sources.

@@ -37,7 +37,7 @@ vibe-tools = { workspace = true }
 cbor2 = { index = "cbor2-fork" }
 # pycardano fork on cbor2 6 (theeldermillenial/pycardano#12, stacked on #11).
 # TEMPORARY git pin until those PRs are merged and released.
-pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "2b507cbac6740c20589abac85c10a60020887dce" }
+pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "a3a181e189cbebdd1c4a4d7c39b1413f3a72c644" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
 # theeldermillenial/uplc#13 merge: plutus 1.71 core, PlutusCore.Data codec,
 # plutus-ledger-api versions and param names, all on cbor2 6). vibe reaches its
@@ -109,9 +109,10 @@ line-length = 99
 target-version = "py314"
 exclude = ["vendor/", ".venv/", "build/", "dist/", "*.egg-info"]
 # Devnet container scripts run on Debian's python3 (3.13), not the project's 3.14.
-# The memory sampler and the contract it imports run on the Docker host's own
-# python3 (3.10 or later; m7.0.13), and so does the kill-cycle helper (m7.2.6).
-per-file-target-version = { "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310" }
+# The memory sampler, the tip monitor and what they import run on the Docker host's own
+# python3 or the toolbox image's (3.10 or later; m7.0.13, m7.0.7), and so does the
+# kill-cycle helper (m7.2.6).
+per-file-target-version = { "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310" }
 
 [tool.ruff.lint]
 select = ["D", "E", "F", "I", "UP", "W"]

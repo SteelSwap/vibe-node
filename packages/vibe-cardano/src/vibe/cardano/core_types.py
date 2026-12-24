@@ -42,6 +42,11 @@ Versions,ParamName}``) and plutus-core's ``CostModelInterface``, through
   ``MaxBounds`` and ``CostModelApplyWarn``, with the availability tables
   (which ledger languages, Plutus Core versions and builtins exist at each
   protocol version, ``maxBoundsByPV``) and the ``ParamName`` tables.
+* ``deserialiseScript`` (``PlutusLedgerApi.Common.SerialisedScript``):
+  ``unflatten(script, ledger_language=, protocol_version=)`` from ``uplc.tools``
+  and its ``ScriptDecodeError`` (``kind`` is the Haskell constructor). Module
+  5.10 moves it to ``uplc.ledger_api`` with the uplc pin bump; only this
+  facade changes then.
 * ``PlutusLedgerLanguage`` is plutus-ledger-api's enum. The ledger's
   ``Cardano.Ledger.Plutus.Language`` is a different Haskell type, owned by
   :mod:`vibe.cardano.ledger.core.plutus.language`; the two have the same
@@ -111,6 +116,7 @@ from uplc.ledger_api.versions import (
     plc_versions_available_in,
     plc_versions_introduced_in,
 )
+from uplc.tools import ScriptDecodeError, unflatten
 
 #: The concrete ``Data`` constructors, for ``isinstance`` checks.
 DATA_TYPES: tuple[type[PlutusData], ...] = (
@@ -138,6 +144,7 @@ __all__ = [
     "PlutusLedgerLanguage",
     "PlutusList",
     "PlutusMap",
+    "ScriptDecodeError",
     "allegra_pv",
     "alonzo_pv",
     "builtins_available_in",
@@ -166,6 +173,7 @@ __all__ = [
     "show_param_name",
     "tag_with_param_names",
     "to_cost_model_params",
+    "unflatten",
     "valentine_pv",
     "van_rossem_pv",
     "vasil_pv",
