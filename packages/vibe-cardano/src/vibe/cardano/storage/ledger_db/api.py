@@ -37,6 +37,7 @@ from enum import Enum
 from typing import Any, Protocol
 
 from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.core_types import TxIn
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.LedgerDB.API"
 
@@ -49,7 +50,6 @@ type Point = Any  # vibe.cardano.network.block.Point (m7.7.0)
 type HeaderStateHistory = Any  # vibe.cardano.consensus.header_validation (m7.3.0a)
 type ExtValidationError = Any  # vibe.cardano.consensus.ledger.extended (m7.3.0b)
 type LedgerState = Any  # LedgerState blk EmptyMK, HFC ledger state (m7.3.0b)
-type TxIn = Any  # vibe.cardano.ledger.core.tx_in.TxIn (m7.1.0)
 type TxOut = Any  # in-state TxOut (m7.4.4, representation chosen with 6.3)
 type ComputeLedgerEvents = Any  # Ouroboros.Consensus.Ledger.Basics (m7.3.0b)
 

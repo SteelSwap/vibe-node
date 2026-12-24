@@ -55,10 +55,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.core_types import Credential, TxIn
+from vibe.cardano.ledger.core.credential import (
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.mempack import MemPackError, Packer, Unpacker, unpack_full
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
 
 __all__ = [
     "CompactTxOut",
@@ -114,11 +117,11 @@ _PLUTUS_LANGS: Final = {TxOutEra.BABBAGE: 2, TxOutEra.CONWAY: 3}
 
 def pack_tx_in(txin: TxIn) -> bytes:
     """``packM (TxIn txId txIx)``: the 32 hash bytes then the ``Word16`` index (TxIn.hs:73-80)."""
-    return bytes(txin.tx_id) + txin.index.to_bytes(2, "little")
+    return tx_in_id_bytes(txin) + txin.index.to_bytes(2, "little")
 
 
 def _unpack_tx_in(u: Unpacker) -> TxIn:
-    return TxIn(TxId(u.raw(_HASH32)), u.word16())  # type: ignore[arg-type]
+    return TxIn(u.raw(_HASH32), u.word16())  # type: ignore[arg-type]
 
 
 def unpack_tx_in(data: bytes) -> TxIn:
@@ -135,9 +138,9 @@ def _credential(u: Unpacker, p: Packer) -> Credential:
     tag = u.tag()
     h = u.raw(_HASH28)
     if tag == 0:
-        cred: Credential = ScriptHashObj(ScriptHash(h))
+        cred: Credential = script_hash_obj(h)
     elif tag == 1:
-        cred = KeyHashObj(KeyHash(h))
+        cred = key_hash_obj(h)
     else:
         raise MemPackError(f"Unrecognized Tag: {tag} while decoding Credential")
     p.tag(tag)
@@ -359,7 +362,7 @@ class CompactTxOut:
         """
         if self.tag in (2, 3):
             h = self.packed[2:30]
-            return KeyHashObj(KeyHash(h)) if self.packed[1] == 1 else ScriptHashObj(ScriptHash(h))
+            return key_hash_obj(h) if self.packed[1] == 1 else script_hash_obj(h)
         lo, hi = self._addr_span()
         if hi - lo != 1 + 2 * _HASH28:
             return None
@@ -367,7 +370,7 @@ class CompactTxOut:
         if header >> 4 > 3:
             return None
         h = self.packed[lo + 1 + _HASH28 : hi]
-        return ScriptHashObj(ScriptHash(h)) if header & 0x20 else KeyHashObj(KeyHash(h))
+        return script_hash_obj(h) if header & 0x20 else key_hash_obj(h)
 
 
 # ---------------------------------------------------------------------------

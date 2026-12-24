@@ -500,6 +500,26 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
+## Serialization — credentials are pycardano's role-blind records, Haskell's roles are phantoms
+
+**Spec reference:** none (a representation choice). Haskell: `data Credential (kr :: KeyRole) = ScriptHashObj !ScriptHash | KeyHashObj !(KeyHash kr)` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Credential.hs:84-101), `newtype KeyHash (r :: KeyRole)` (Keys/Internal.hs:135-137), `coerceKeyRole = coerce` (:84-96).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** one `Credential` type whose key role (`Payment`, `Staking`, `DRepRole`, `ColdCommitteeRole`, `HotCommitteeRole`, ...) is a phantom type parameter: two credentials with the same constructor and hash are the same value whatever their role, `Ord` is derived (`ScriptHashObj` first, then the hash bytes), and `KeyHash` is its raw hash.
+
+**Delta:** vibe uses the pycardano fork's `StakeCredential` (`vibe.cardano.core_types.Credential`) for every role, built with `key_hash_obj`/`script_hash_obj`. The fork's other role classes (`DRepCredential`, `CommitteeColdCredential`, `CommitteeHotCredential`) also compare role-blind, by tag and bytes (decision E2), so a committee cold credential finds its committee entry and a DRep delegation target finds its `DRepState`, as in Haskell. Hashes compare equal to their bytes (decision E3), which Haskell's types forbid at compile time but which changes no lookup result. vibe's `VKey` stays raw bytes (a `NewType`), not pycardano's `VerificationKey`; the witnesses hold pycardano's `VerificationKey` only on the wire. `bootstrap_wit_key_hash` and `verify_bootstrap_wit` stay vibe's (Keys/Bootstrap.hs:158-216), checked against the Alonzo golden block's Byron address root. Byron addresses are parsed by the fork (CBOR structure and CRC); Haskell's `decodeBootstrapAddress` runs the full Byron `Address` decoder (attributes included), and its error text is not matched yet.
+
+**Implications:** none for validity on the measured inputs: the fork's 490 frozen Conway tx-decode verdicts of the 11.2.4 ledger, the preview chunks 30380-30382 (418 txs, tx ids and bytes), the ledger-state and governance goldens and Haskell's address goldens all agree. A Byron address with malformed attributes but a valid CRC could be accepted where Haskell refuses it; no test covers that yet.
+
+**Status:** kept (decisions E1-E6, 2026-12-23); the Byron attribute check is open (owner m7.1.4 follow-up).
+
+**Discovered during:** M7.1.4 (VNODE-492)
+
+---
+
 ## Serialization — iterative decoders and evaluators where Haskell recurses
 
 **Spec reference:** none. Haskell: cborg `decodeTerm`, plutus-core `PlutusCore.Data` (`decodeData`, `encodeData`, `Eq`, `memoryUsage`), the Flat decoders and the CEK machine (`UntypedPlutusCore.Evaluation.Machine.Cek.Internal`).

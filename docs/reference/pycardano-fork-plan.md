@@ -1,7 +1,8 @@
 # pycardano Fork Plan
 
 ## Package Info
-- **Current version:** 0.19.2
+- **Current version:** 0.20.0 (fork `theeldermillenial/pycardano`, PR #15 head `566cf63`, pinned temporarily until #15 merges; then the fork's `main`)
+- **Role since m7.1.4:** the wire layer for the ledger's hashes, credentials, `TxIn`, witnesses and address parsing, re-exported under Haskell names by `vibe.cardano.core_types` (the only importer outside the legacy allowlist). PR #15 made the hash types `bytes` subclasses with no `__dict__`, the credentials immutable two-slot records (tag, exact hash bytes) and `TransactionInput` a two-slot record (exact tx-id bytes, index), at memory parity with vibe's former dataclasses (decisions E1-E6, 2026-12-23).
 - **PyPI:** https://pypi.org/project/pycardano/
 - **Source:** https://github.com/Python-Cardano/pycardano
 - **Our usage:** 13 files, 32 import sites

@@ -19,9 +19,8 @@ from dataclasses import dataclass
 
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.binary.memo_bytes import MemoBytes
+from vibe.cardano.core_types import KeyHash, ScriptIntegrityHash, TxAuxDataHash, TxId, TxIn
 from vibe.cardano.ledger.core.address import AccountAddress
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptIntegrityHash, TxAuxDataHash
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     ProposalProcedure,
     VotingProcedures,

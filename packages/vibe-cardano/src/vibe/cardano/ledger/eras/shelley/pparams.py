@@ -38,6 +38,7 @@ from types import MappingProxyType
 from typing import Any, ClassVar, NamedTuple, Self
 
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core.base_types import (
     NEUTRAL_NONCE,
     EpochInterval,
@@ -51,7 +52,6 @@ from vibe.cardano.ledger.core.base_types import (
     decode_prot_ver,
 )
 from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.eras.conway.pparams import _Codec, _decode_record, _typed, _word
 
 __all__ = [
@@ -361,7 +361,7 @@ def decode_proposed_pp_updates(
     return MappingProxyType(
         decode_map(
             d,
-            lambda d: KeyHash(d.decode_fixed_sized(28)),  # type: ignore[attr-defined]
+            lambda d: d.decode_fixed_sized(28),  # type: ignore[attr-defined]
             dec_update,
         )
     )

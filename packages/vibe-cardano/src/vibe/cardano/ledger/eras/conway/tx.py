@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from vibe.cardano.binary.decoding import Decoder
-from vibe.cardano.ledger.core.tx_in import TxId
+from vibe.cardano.core_types import TxId
 from vibe.cardano.ledger.eras.conway.tx_body import ConwayTxBody
 from vibe.cardano.ledger.eras.conway.tx_wits import AlonzoTxWits
 

@@ -19,9 +19,8 @@ the binary ``Encoder``:
   Credential``, definite up to 23 entries and indefinite above.
 
 The PParams rows are checked both ways: vibe's encoder of the value equals
-Haskell's bytes, and vibe decodes Haskell's bytes back to the same value. The
-vote maps are checked on the encoder side only: their key decoder,
-``decode_credential``, is still m7.1.4's stub.
+Haskell's bytes, and vibe decodes Haskell's bytes back to the same value. So are
+the vote maps, whose keys decode through ``decode_credential`` (m7.1.4).
 """
 
 from __future__ import annotations
@@ -31,9 +30,15 @@ from pathlib import Path
 
 import pytest
 
+from vibe.cardano.binary.decoder import decode_full, decode_map
+from vibe.cardano.core_types import Credential
 from vibe.cardano.ledger.core import _aeson
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.credential import (
+    cred_ord,
+    decode_credential,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.eras.conway.governance import _wire as w
 from vibe.cardano.ledger.eras.conway.governance.procedures import Vote
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams, PParamsUpdate
@@ -81,13 +86,13 @@ def test_pparams_update_encodes_like_haskell(pair: tuple[dict, dict]) -> None:
 _VOTES = {"VoteNo": Vote.VOTE_NO, "VoteYes": Vote.VOTE_YES, "Abstain": Vote.ABSTAIN}
 
 
-def _credential(text: str) -> KeyHashObj | ScriptHashObj:
+def _credential(text: str) -> Credential:
     kind, _, hexs = text.partition("-")
     raw = bytes.fromhex(hexs)
     if kind == "keyHash":
-        return KeyHashObj(KeyHash(raw))
+        return key_hash_obj(raw)
     assert kind == "scriptHash", text
-    return ScriptHashObj(ScriptHash(raw))
+    return script_hash_obj(raw)
 
 
 @pytest.mark.parametrize("pair", _rows("committee_votes") + _rows("drep_votes"), ids=_id)
@@ -95,4 +100,12 @@ def test_vote_maps_encode_like_haskell(pair: tuple[dict, dict]) -> None:
     row, _ = pair
     want = bytes.fromhex(row["cbor"])
     votes = {_credential(k): _VOTES[v] for k, v in row["value"].items()}
-    assert w.enc_map(votes, w.enc_credential, w.enc_vote, w.credential_key) == want
+    assert w.enc_map(votes, w.enc_credential, w.enc_vote, cred_ord) == want
+    got = decode_full(
+        int(row["version"]),
+        "votes",
+        lambda d: decode_map(d, decode_credential, w.dec_vote, cred_ord),
+        want,
+    )
+    assert got == votes
+    assert list(got) == sorted(votes)  # Haskell's Ord Credential: script hashes first

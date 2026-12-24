@@ -58,10 +58,11 @@ When 3.14 lands, :func:`decode_snapshot_state` calls its
 **Typed governance state.** ``ledger_state_codec`` keeps the ``GovState`` as one
 undecoded term. With ``typed_gov=True`` the Conway ``ConwayGovState`` is decoded
 into m7.4.3's types after the ``NewEpochState`` is read, and written back with
-m7.4.3's encoder. Its credential, DRep-state and proposal-procedure leaves are
-still stubs of m7.1.4, m7.1.0b and m7.1.9 (``governance._wire``), so a real
-snapshot's typed decode raises ``NotImplementedError`` until they land; the tests
-run it with stand-ins for those leaves. The default stays undecoded.
+m7.4.3's encoder. Its credentials decode for real (m7.1.4); its DRep-state and
+proposal-procedure leaves are still stubs of m7.1.0b and m7.1.9
+(``governance._wire``), so a real snapshot's typed decode raises
+``NotImplementedError`` until they land; the tests run it with stand-ins for those
+leaves. The default stays undecoded.
 """
 
 from __future__ import annotations
@@ -104,8 +105,9 @@ from vibe.cardano.consensus.shelley.ledger import (
     decode_shelley_ledger_state_from,
     era_codec,
 )
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core.state_codec import UndecodedTerm
-from vibe.cardano.ledger.core.tx_in import TxIn
+from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
 from vibe.cardano.ledger.core.tx_out import CompactTxOut, MemPackError, TxOutEra, unpack_tx_in
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 
@@ -471,7 +473,7 @@ def _pack_big_endian_tx_in(txin: TxIn) -> bytes:
     does (ouroboros-consensus-cardano Shelley/Ledger/Ledger.hs:329-356). It is not
     the ledger's ``MemPack TxIn`` (``tx_out.pack_tx_in``, little-endian).
     """
-    return bytes(txin.tx_id) + txin.index.to_bytes(2, "big")
+    return tx_in_id_bytes(txin) + txin.index.to_bytes(2, "big")
 
 
 def _dec_mem_pack_tx_in(d: Decoder) -> TxIn:
@@ -488,7 +490,7 @@ def _dec_mem_pack_tx_in(d: Decoder) -> TxIn:
         le = unpack_tx_in(raw)
     except MemPackError as err:
         d.fail(f"TxIn: {err}")
-    return TxIn(le.tx_id, _swap16(le.index))
+    return TxIn(tx_in_id_bytes(le), _swap16(le.index))
 
 
 def _dec_tx_out(d: Decoder, era: TxOutEra) -> CompactTxOut:

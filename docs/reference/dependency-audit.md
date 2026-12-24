@@ -166,7 +166,7 @@ and uplc are pinned to commits on their forks' default branches:
 | Package | Source today | Why |
 |---|---|---|
 | `cbor2` | the release's prebuilt wheels, through an explicit flat index on its `expanded_assets` page | the fork's `6.1.5.post5` release; the pycardano and uplc forks name the same index, so the lock holds one cbor2 |
-| `pycardano` | git, `theeldermillenial/pycardano` commit `a3a181e`, the fork's `main` | #11 (cbor2 6 backend), #12 (strict Conway decoding, brought onto `main` by #13) and #14 |
+| `pycardano` | git, `theeldermillenial/pycardano` commit `566cf63`, the head of fork PR #15 (temporary: repinned to the fork's `main` once Elder merges #15); `vendor/pycardano` is the same commit | #11 (cbor2 6 backend), #12 (strict Conway decoding, brought onto `main` by #13), #14 and #15 (lean, immutable hash, credential and `TxIn` types, version 0.20.0). Since m7.1.4 the fork is vibe's wire layer for hashes, credentials, inputs, witnesses and address parsing, through `vibe.cardano.core_types` only |
 | `uplc` | the `vendor/uplc` submodule (editable path source) at `f334fd9`, the merge of #13 on the fork's `master` | #11 and #12 (brought onto `master` by #13): cbor2 6, the plutus 1.71 core codecs, builtins, semantics variants and cost models. Fork `master` has moved on; see the [uplc fork page](uplc-fork-plan.md) |
 
 `cbor2` is a direct dependency of `vibe-cardano` and `vibe-core`, pinned

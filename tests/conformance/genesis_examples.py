@@ -30,6 +30,7 @@ from fractions import Fraction
 from ipaddress import IPv4Address, IPv6Address
 from typing import Any
 
+from vibe.cardano.core_types import KeyHash, ScriptHash
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import (
     NEUTRAL_NONCE,
@@ -44,8 +45,12 @@ from vibe.cardano.ledger.core.base_types import (
     Url,
 )
 from vibe.cardano.ledger.core.coin import Coin, CoinPerByte, CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import GenDelegPair, KeyHash, ScriptHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.credential import (
+    credential_hash,
+    key_hash_obj,
+    script_hash_obj,
+)
+from vibe.cardano.ledger.core.keys import GenDelegPair
 from vibe.cardano.ledger.core.plutus.cost_models import cost_model_init_param_count, mk_cost_model
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, Prices
 from vibe.cardano.ledger.core.plutus.language import Language
@@ -80,11 +85,11 @@ from vibe.cardano.ledger.eras.shelley.genesis import (
 
 
 def _kh(h: str) -> KeyHash:
-    return KeyHash(bytes.fromhex(h))
+    return bytes.fromhex(h)
 
 
 def _sh(h: str) -> ScriptHash:
-    return ScriptHash(bytes.fromhex(h))
+    return bytes.fromhex(h)
 
 
 def _unit(r: Fraction) -> UnitInterval:
@@ -162,9 +167,7 @@ def example_shelley_genesis() -> ShelleyGenesis:
     )
     # Seed-derived values, from expectedTokens (Genesis.hs:150-171).
     pool_id = _kh("4e130c0bdeb7768edf2e8f85007fd52073e3dc1871f4c47f9dfca92e")
-    vrf = VRFVerKeyHash(
-        bytes.fromhex("68f9cfd33ac8f044facc664db5aa1b73c0b0f5435b85e7b520bb2f1a92f02999")
-    )
+    vrf = bytes.fromhex("68f9cfd33ac8f044facc664db5aa1b73c0b0f5435b85e7b520bb2f1a92f02999")
     alice_stake = _kh("4e88cc2d27c364aaf90648a87dfb95f8ee103ba67fa1f12f5e86c42a")
     params = StakePoolParams(
         spp_id=pool_id,
@@ -174,7 +177,7 @@ def example_shelley_genesis() -> ShelleyGenesis:
         spp_cost=Coin(5),
         spp_margin=_unit(Fraction(1, 4)),
         spp_account_address=AccountAddress(
-            int(Network.TESTNET), AccountId(KeyHashObj(alice_stake))
+            int(Network.TESTNET), AccountId(key_hash_obj(alice_stake))
         ),
         spp_owners=frozenset({alice_stake}),
         spp_relays=(
@@ -207,11 +210,7 @@ def example_shelley_genesis() -> ShelleyGenesis:
         sg_gen_delegs={
             _kh("38e7c5986a34f334e19b712c0aa525146dab8f0ff889b2ad16894241"): GenDelegPair(
                 _kh("e6960dd671ee8d73de1a83d1345b661165dcddeba99623beef2f157a"),
-                VRFVerKeyHash(
-                    bytes.fromhex(
-                        "fce31c6f3187531ee4a39aa743c24d22275f415a8895e9cd22c30c8a25cdef0d"
-                    )
-                ),
+                bytes.fromhex("fce31c6f3187531ee4a39aa743c24d22275f415a8895e9cd22c30c8a25cdef0d"),
             )
         },
         sg_initial_funds=((addr, Coin(12157196)),),
@@ -270,8 +269,8 @@ def expected_alonzo_genesis() -> AlonzoGenesis:
 def expected_conway_genesis() -> ConwayGenesis:
     """``expectedConwayGenesis`` (Conway testlib Genesis.hs:53-139)."""
     member = "4e88cc2d27c364aaf90648a87dfb95f8ee103ba67fa1f12f5e86c42a"
-    drep_key = KeyHashObj(_kh("78301005df84ba67fa1f12f95f8ee10335bc5e86c42afbc593ab4cdd"))
-    drep_script = ScriptHashObj(_sh("01305df84b078ac5e86c42afbc593ab4cdd67fa1f12f95f8ee10335b"))
+    drep_key = key_hash_obj(_kh("78301005df84ba67fa1f12f95f8ee10335bc5e86c42afbc593ab4cdd"))
+    drep_script = script_hash_obj(_sh("01305df84b078ac5e86c42afbc593ab4cdd67fa1f12f95f8ee10335b"))
     u0 = _unit(Fraction(0))
     return ConwayGenesis(
         cg_upgrade_pparams=UpgradeConwayPParams(
@@ -293,32 +292,32 @@ def expected_conway_genesis() -> ConwayGenesis:
         # def = Constitution (Anchor (Url "") def) SNothing.
         cg_constitution=Constitution(Anchor("", bytes(32)), None),  # type: ignore[arg-type]
         cg_committee=Committee(
-            {KeyHashObj(_kh(member)): 1, ScriptHashObj(_sh(member)): 2}, _unit(Fraction(1, 2))
+            {key_hash_obj(_kh(member)): 1, script_hash_obj(_sh(member)): 2}, _unit(Fraction(1, 2))
         ),
         cg_delegs=(
             (
-                KeyHashObj(_kh("35bc5e86c42afbc593ab4cdd78301005df84ba67fa1f12f95f8ee103")),
+                key_hash_obj(_kh("35bc5e86c42afbc593ab4cdd78301005df84ba67fa1f12f95f8ee103")),
                 DelegVote(DRepAlwaysNoConfidence()),
             ),
-            (KeyHashObj(_kh(member)), DelegVote(DRepAlwaysAbstain())),
+            (key_hash_obj(_kh(member)), DelegVote(DRepAlwaysAbstain())),
             (
-                KeyHashObj(_kh("5df84bcdd7a5f8ee93aafbc500b435bc5e83067fa1f12f9110386c42")),
+                key_hash_obj(_kh("5df84bcdd7a5f8ee93aafbc500b435bc5e83067fa1f12f9110386c42")),
                 DelegStake(_kh("0335bc5e86c42afbc578301005df84ba67fa1f12f95f8ee193ab4cdd")),
             ),
             (
-                KeyHashObj(_kh("8ee93a5df84bc42cdd7a5fafbc500b435bc5e83067fa1f12f9110386")),
+                key_hash_obj(_kh("8ee93a5df84bc42cdd7a5fafbc500b435bc5e83067fa1f12f9110386")),
                 DelegStakeVote(
                     _kh("086c42afbc578301005df84ba67fa1f12f95f8ee193ab4cdd335bc5e"),
                     DRepAlwaysAbstain(),
                 ),
             ),
             (
-                KeyHashObj(_kh("df93ab435bc5eafbc500583067fa1f12f9110386c42cdd784ba5f8ee")),
-                DelegVote(DRepScriptHash(drep_script.script_hash)),
+                key_hash_obj(_kh("df93ab435bc5eafbc500583067fa1f12f9110386c42cdd784ba5f8ee")),
+                DelegVote(DRepScriptHash(credential_hash(drep_script))),
             ),
             (
-                ScriptHashObj(_sh("afbc5005df84ba5f8ee93ab435bc5e83067fa1f12f9c42cdd7110386")),
-                DelegVote(DRepKeyHash(drep_key.key_hash)),
+                script_hash_obj(_sh("afbc5005df84ba5f8ee93ab435bc5e83067fa1f12f9c42cdd7110386")),
+                DelegVote(DRepKeyHash(credential_hash(drep_key))),
             ),
         ),
         cg_initial_dreps=(

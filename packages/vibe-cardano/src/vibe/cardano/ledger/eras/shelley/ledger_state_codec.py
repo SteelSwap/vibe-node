@@ -51,6 +51,7 @@ from vibe.cardano.binary.decoder import (
     decode_strict_maybe,
 )
 from vibe.cardano.binary.decoding import TokenType
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.ledger.core.state_codec import (
@@ -68,7 +69,7 @@ from vibe.cardano.ledger.core.state_codec import (
     enc_snap_shots,
     enc_undecoded,
 )
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
 from vibe.cardano.ledger.core.tx_out import (
     CompactTxOut,
     MemPackError,
@@ -196,7 +197,7 @@ BABBAGE = _shelley_based("Babbage", 7, TxOutEra.BABBAGE, "null")
 
 def _tx_in_ord(t: TxIn) -> tuple[bytes, int]:
     """``Ord TxIn``: transaction id, then index (TxIn.hs:57-62)."""
-    return (t.tx_id, t.index)
+    return (tx_in_id_bytes(t), t.index)
 
 
 def _dec_mem_pack(d: D, what: str, unpack: Callable[[bytes], Any]) -> Any:
@@ -215,7 +216,7 @@ def _dec_tx_in(d: D) -> TxIn:
         return _dec_mem_pack(d, "TxIn", unpack_tx_in)
 
     def body(d: D) -> TxIn:
-        return TxIn(TxId(d.decode_fixed_sized(32)), d.decode_word16())  # type: ignore[arg-type]
+        return TxIn(d.decode_fixed_sized(32), d.decode_word16())  # type: ignore[arg-type]
 
     return decode_record_named(d, "TxIn", lambda _t: 2, body)
 

@@ -428,6 +428,26 @@ dropping `immutables` neither saves nor costs resident memory. The `StateMap`s
 (about 145 MiB) are what the A3 store can take out of RAM. The pools' delegator sets
 (95 MiB) live inside the pool map; Elder's decision moved them into the store too.
 
+**Memory after the core-types swap (M7.1.4, VNODE-492).** The credentials, hashes and
+`TxIn`s in the state became the pycardano fork's lean types (`vibe.cardano.core_types`:
+a hash is a `bytes` subclass with no `__dict__`, a credential holds its tag and its exact
+hash bytes in two slots, a `TxIn` its exact tx-id bytes and index). Same harness, same
+mainnet-shaped synthetic set, two runs each (three for accounts); before = origin/main
+17f5a6b9 (vibe's own `KeyHashObj`/`ScriptHashObj`/`TxIn` dataclasses), after = this
+change. Measured with the RSS harness, mainnet-shaped synthetic set.
+
+| Component | Entries | Before | After |
+|---|---|---|---|
+| Credentials themselves (new row) | 1,300,000 | 151.1-151.3 MiB | 149.4-149.5 MiB |
+| `TxIn` keys alone (new row) | 2,000,000 | 262.3-262.5 MiB | 260.5 MiB |
+| Accounts (`ConwayAccounts`) | 1,300,000 | 257.2-258.9 MiB | 257.0-258.8 MiB |
+| Instant stake | 1,200,000 | 188.0-188.5 MiB | 188.0-188.6 MiB |
+| DReps with delegator sets | 1,000 (780 k delegators) | 43.5-45.6 MiB | 38.8-41.3 MiB |
+| Pool delegator sets | 3,000 (1.235 M delegators) | 96.6 MiB | 88.8-92.2 MiB |
+
+No component grew: the swap is at parity or slightly below on every row (decision E1,
+"L+F", chose the layout for exactly this).
+
 ### The account-map store (VNODE-18, m7.4.4b)
 
 Elder's decision (2026-12-22, after the A8 benchmark): the large account maps live in

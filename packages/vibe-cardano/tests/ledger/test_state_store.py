@@ -34,10 +34,14 @@ from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import DecoderError
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, Ptr, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.credential import (
+    Ptr,
+    cred_ord,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, set_with_delta
-from vibe.cardano.ledger.core.state_codec import Interns, cred_ord, ptr_ord
+from vibe.cardano.ledger.core.state_codec import Interns, ptr_ord
 from vibe.cardano.ledger.eras.conway.state import ConwayAccountState
 from vibe.cardano.ledger.eras.conway.state.account import (
     ConwayAccounts,
@@ -95,7 +99,7 @@ K = 6  # the rollback window of the model (mainnet: 2160)
 
 def _cred(rng: random.Random) -> Any:
     h = rng.randbytes(28)
-    return ScriptHashObj(ScriptHash(h)) if rng.random() < 0.3 else KeyHashObj(KeyHash(h))
+    return script_hash_obj(h) if rng.random() < 0.3 else key_hash_obj(h)
 
 
 # -- keys sort in Haskell Ord ------------------------------------------------------------
@@ -110,7 +114,7 @@ def test_key_bytes_sort_in_haskell_ord() -> None:
     """
     rng = random.Random(3)
     creds = [_cred(rng) for _ in range(500)]
-    creds += [KeyHashObj(KeyHash(b"\x00" * 28)), ScriptHashObj(ScriptHash(b"\xff" * 28))]
+    creds += [key_hash_obj(b"\x00" * 28), script_hash_obj(b"\xff" * 28)]
     assert sorted(creds, key=cred_key) == sorted(creds, key=cred_ord)
     ptrs = [
         Ptr(rng.randrange(2**32), rng.randrange(2**16), rng.randrange(2**16)) for _ in range(500)
@@ -281,8 +285,8 @@ def _block(w: _World, rng: random.Random, pool_ids: list[bytes]) -> None:
             acc_delta[c] = ConwayAccountState(
                 CompactCoin(rng.choice([0, rng.randrange(1, 10**9)])),
                 CompactCoin(2_000_000),
-                KeyHash(rng.choice(pools + pool_ids)) if pools and rng.random() < 0.8 else None,
-                rng.choice([None, *_DREPS, DRepKeyHash(KeyHash(rng.randbytes(28)))]),
+                rng.choice(pools + pool_ids) if pools and rng.random() < 0.8 else None,
+                rng.choice([None, *_DREPS, DRepKeyHash(rng.randbytes(28))]),
             )
             accounts.append(c)
         elif r < 0.55:
@@ -294,7 +298,7 @@ def _block(w: _World, rng: random.Random, pool_ids: list[bytes]) -> None:
                 acc_delta[c] = dataclasses.replace(
                     old,
                     balance=CompactCoin(rng.randrange(0, 2**64)),
-                    stake_pool_delegation=KeyHash(rng.choice(pools)) if pools else None,
+                    stake_pool_delegation=rng.choice(pools) if pools else None,
                 )
     stake_delta: dict[Any, Any] = {}
     for _ in range(rng.randrange(0, 15)):
@@ -347,7 +351,7 @@ def _block(w: _World, rng: random.Random, pool_ids: list[bytes]) -> None:
             empty: Any = (
                 frozenset() if store is None else store.empty_set(POOL_DELEGATORS, new_pool)
             )
-            sp[KeyHash(new_pool)] = dataclasses.replace(template, sps_delegators=empty)
+            sp[new_pool] = dataclasses.replace(template, sps_delegators=empty)
         if retire is not None:
             sp.pop(retire, None)
         ps = dataclasses.replace(ps, ps_stake_pools=sp)
@@ -495,8 +499,8 @@ _CRASH_CHILD = textwrap.dedent(
     import hashlib, os, random, signal, sys
     from vibe.cardano.ledger.core._encoder import Enc
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import key_hash_obj
+    from vibe.cardano.core_types import KeyHash
     from vibe.cardano.ledger.eras.conway.state import ConwayAccounts, ConwayAccountState
     from vibe.cardano.ledger.state_store import StateStore
     from vibe.cardano.ledger.state_store.rows import ACCOUNTS
@@ -514,7 +518,7 @@ _CRASH_CHILD = textwrap.dedent(
 
     for i in range(1000):
         delta = {
-            KeyHashObj(KeyHash(rng.randbytes(28))): ConwayAccountState(
+            key_hash_obj(rng.randbytes(28)): ConwayAccountState(
                 CompactCoin(rng.randrange(2**64)), CompactCoin(i), None, None
             )
             for _ in range(500)
@@ -583,8 +587,8 @@ _POINT_CHILD = textwrap.dedent(
     import hashlib, os, random, signal, sys
     from vibe.cardano.ledger.core._encoder import Enc
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import key_hash_obj
+    from vibe.cardano.core_types import KeyHash
     from vibe.cardano.ledger.eras.conway.state import ConwayAccounts, ConwayAccountState
     from vibe.cardano.ledger.state_store import StateStore
     from vibe.cardano.ledger.state_store.rows import ACCOUNTS, cred_key
@@ -644,7 +648,7 @@ _POINT_CHILD = textwrap.dedent(
 
     def entries():
         return {
-            KeyHashObj(KeyHash(rng.randbytes(28))): ConwayAccountState(
+            key_hash_obj(rng.randbytes(28)): ConwayAccountState(
                 CompactCoin(rng.randrange(2**64)), CompactCoin(7), None, None
             )
             for _ in range(500)
@@ -717,8 +721,8 @@ _LOAD_CHILD = textwrap.dedent(
     import hashlib, os, random, signal, sys
     from vibe.cardano.ledger.core._encoder import Enc
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import key_hash_obj
+    from vibe.cardano.core_types import KeyHash
     from vibe.cardano.ledger.eras.conway.state import ConwayAccounts, ConwayAccountState
     from vibe.cardano.ledger.state_store import StateStore
     from vibe.cardano.ledger.state_store import store as st
@@ -740,7 +744,7 @@ _LOAD_CHILD = textwrap.dedent(
 
     def entries(n):
         return {
-            KeyHashObj(KeyHash(rng.randbytes(28))): ConwayAccountState(
+            key_hash_obj(rng.randbytes(28)): ConwayAccountState(
                 CompactCoin(rng.randrange(2**64)), CompactCoin(7), None, None
             )
             for _ in range(n)
@@ -1236,14 +1240,14 @@ _RACE_CHILD = textwrap.dedent(
     import random, sqlite3, sys, threading, time
     from pathlib import Path
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import key_hash_obj
+    from vibe.cardano.core_types import KeyHash
     from vibe.cardano.ledger.state_store import StaleVersionError, StateStore
     from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE
 
     sys.setswitchinterval(1e-6)
     rng = random.Random(21)
-    creds = [KeyHashObj(KeyHash(rng.randbytes(28))) for _ in range(int(sys.argv[2]))]
+    creds = [key_hash_obj(rng.randbytes(28)) for _ in range(int(sys.argv[2]))]
     store = StateStore.open(Path(sys.argv[1]))
     for _ in range(int(sys.argv[3])):
         m = store.empty_map(INSTANT_STAKE)
@@ -1556,8 +1560,8 @@ def test_drep_script_hash_delegation_round_trips(tmp_path: Path) -> None:
     st = ConwayAccountState(
         CompactCoin(5),
         CompactCoin(6),
-        KeyHash(rng.randbytes(28)),
-        DRepScriptHash(ScriptHash(rng.randbytes(28))),
+        rng.randbytes(28),
+        DRepScriptHash(rng.randbytes(28)),
     )
     with StateStore.open(tmp_path) as store:
         m = store.empty_map(ACCOUNTS)
@@ -1631,7 +1635,7 @@ def test_point_read_racing_a_flush_never_sees_a_newer_version(tmp_path: Path) ->
     """
     from vibe.cardano.ledger.state_store.changelog import Lineage
 
-    x = KeyHashObj(KeyHash(b"\x01" * 28))
+    x = key_hash_obj(b"\x01" * 28)
     with StateStore.open(tmp_path) as store:
         m = store.empty_map(INSTANT_STAKE)
         m[x] = CompactCoin(1)
@@ -1679,7 +1683,7 @@ def test_drep_scan_racing_a_flush_does_not_yield_newer_delegators(tmp_path: Path
     The DRepState of a row read after the flush holds a view of its delegator rows; if
     the flush rewrote them, that view is a newer version's set, so the scan must raise.
     """
-    k1, k2, x = (KeyHashObj(KeyHash(bytes([i]) * 28)) for i in (1, 2, 9))
+    k1, k2, x = (key_hash_obj(bytes([i]) * 28) for i in (1, 2, 9))
     with StateStore.open(tmp_path) as store:
         m = store.empty_map(DREPS)
         for k in (k1, k2):

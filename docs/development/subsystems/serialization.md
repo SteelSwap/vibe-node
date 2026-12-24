@@ -87,7 +87,7 @@ flowchart TD
 | `crypto/dsign.py` | `Cardano.Crypto.DSIGN.Class` (Ed25519) | 1.2 dsign-libsodium |
 | `crypto/kes.py` | `Cardano.Crypto.KES.Class` (Sum6KES) | implemented; 1.2 moves its Ed25519 leaf onto `dsign` |
 | `crypto/vrf.py` | `Cardano.Crypto.VRF.Class` (PraosVRF) | implemented (native extension, loaded on first use); 1.2 fills the new stubs |
-| `ledger/core/{keys,credential,address,tx_in}.py` | `Cardano.Ledger.{Keys,Credential,Address,TxIn}` | 1.4 ledger-core-types |
+| `ledger/core/{keys,credential,address,tx_in}.py` | `Cardano.Ledger.{Keys,Credential,Address,TxIn}` | 1.4 ledger-core-types (done: the wire types are the pycardano fork's, below) |
 | `protocol/praos/header.py` | `Cardano.Protocol.Praos.BlockHeader`, `Cardano.Protocol.TPraos.OCert` | 1.5 shelley-headers |
 | `protocol/tpraos/header.py` | `Cardano.Protocol.TPraos.BlockHeader` | 1.5b tpraos-headers |
 | `serialization/{ns,cardano_block}.py` | `O.C.HardFork.Combinator.AcrossEras`, `O.C.Cardano.Node` (`SerialiseHFC`) | 1.7 cardano-envelope-codecs |
@@ -96,6 +96,32 @@ flowchart TD
 | `ledger/eras/conway/tx_wits.py` | `Cardano.Ledger.Alonzo.TxWits` | 1.10 txwits-script-integrity |
 | `ledger/eras/conway/{tx_body,tx}.py` | `Cardano.Ledger.Conway.TxBody`, `Cardano.Ledger.Alonzo.Tx` | 1.11 conway-tx |
 | `serialization/gentx.py` | `O.C.Shelley.Ledger.Mempool` (`GenTx`) | 1.13 gentx-codecs |
+
+**Wire types from the pycardano fork (m7.1.4).** The ledger's shared hash, credential,
+input and witness types are the pycardano fork's lean, immutable types, re-exported by
+`vibe.cardano.core_types` under their Haskell names (only that module imports pycardano;
+`tests/contracts/test_core_types_facade.py` enforces it):
+
+| Haskell | vibe name (`vibe.cardano.core_types`) | pycardano fork type |
+|---|---|---|
+| `KeyHash r` (`Keys/Internal.hs:135-137`; the role is a phantom) | `KeyHash` | `VerificationKeyHash` |
+| `ScriptHash` (`Hashes.hs:175-177`) | `ScriptHash` | `ScriptHash` |
+| `TxId`, `DataHash`, `TxAuxDataHash`, `ScriptIntegrityHash`, `VRFVerKeyHash` | same names | `TransactionId`, `DatumHash`, `AuxiliaryDataHash`, `ScriptDataHash`, `VrfKeyHash` |
+| `Credential kr = ScriptHashObj \| KeyHashObj` (`Credential.hs:84-101`) | `Credential`, built with `key_hash_obj`/`script_hash_obj` (`ledger/core/credential.py`) | `StakeCredential` |
+| `TxIn !TxId !TxIx` (`TxIn.hs:76-80`) | `TxIn` | `TransactionInput` |
+| `WitVKey`, `BootstrapWitness` (`Keys/WitVKey.hs`, `Keys/Bootstrap.hs`) | `WitVKey`, `BootstrapWitness` | `VerificationKeyWitness`, `BootstrapWitness` |
+| `Addr` bytes (`decodeAddrStateLenientT`, `Address.hs:655-675`) | `Address` (parser only; vibe keeps its `Addr` records and the compact bytes) | `Address` |
+| `Tx ConwayEra` | `Tx` | `Transaction` |
+
+Semantics vibe relies on (pinned by `packages/vibe-cardano/tests/ledger/core/test_core_types_swap.py`):
+a hash is a `bytes` subclass and equals its raw bytes (decision E3); credentials compare
+role-blind (decision E2), a key hash and a script hash with the same bytes differ, and
+they sort as Haskell's derived `Ord` (script hashes first, `cred_ord`); `TxIn` sorts by
+`(TxId, TxIx)`. In-state standalone hashes stay exact `bytes` (decision E6), so the
+sqlite row encodings and the ledger-state goldens are byte-identical. `decode_credential`
+and `decode_tx_in` are vibe's (`Summands`/`RecordNamed` through `vibe.cardano.binary`),
+building the fork types. The pin is the fork's lean-types PR head, temporarily; the
+[dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork) has it.
 
 Types owned by other systems appear in these contracts as plain placeholders (`int` for `Coin`, `SlotNo`, `EpochNo` and the network id; `(major, minor)` for `ProtVer`; `object` for `PParamsUpdate`, `StakePoolParams`, `MaryValue`, `Datum`, `Script` and the era blocks) until their owners' contracts merge; each placeholder's docstring names the eventual type and owner.
 

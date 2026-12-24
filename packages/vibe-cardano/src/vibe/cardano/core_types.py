@@ -54,12 +54,70 @@ Versions,ParamName}``) and plutus-core's ``CostModelInterface``, through
   ``Language`` alias of ``PlutusLedgerLanguage`` is deliberately not
   re-exported, so the two never share a name here.
 
+The ledger's shared wire and state types come from the pycardano fork (Elder
+Millenial's decision 1, 2026-12-23): pycardano is imported nowhere else. The fork's
+lean types (theeldermillenial/pycardano#15) are what make them usable in ledger
+state: a hash is a ``bytes`` subclass with no per-instance state, and credentials and
+transaction inputs are immutable, slotted and keep their hash as exact ``bytes``.
+Each is re-exported under its Haskell name (cardano-ledger 8af7a3a9, ``LC`` =
+libs/cardano-ledger-core/src/Cardano/Ledger):
+
+| Facade name | Haskell | Source |
+|---|---|---|
+| `KeyHash` | `newtype KeyHash (r :: KeyRole)` over `Hash ADDRHASH` (LC/Keys/Internal.hs:135-137) | `pycardano.hash.VerificationKeyHash` |
+| `ScriptHash` | `newtype ScriptHash` over `Hash ADDRHASH` (LC/Hashes.hs:175-177) | `pycardano.hash.ScriptHash` |
+| `TxId` | `newtype TxId = TxId (SafeHash EraIndependentTxBody)` (LC/TxIn.hs:65-67) | `pycardano.hash.TransactionId` |
+| `DataHash` | `type DataHash = SafeHash EraIndependentData` (LC/Hashes.hs:150) | `pycardano.hash.DatumHash` |
+| `TxAuxDataHash` | `newtype TxAuxDataHash` (LC/Hashes.hs:228-231) | `pycardano.hash.AuxiliaryDataHash` |
+| `ScriptIntegrityHash` | `type ScriptIntegrityHash = SafeHash EraIndependentScriptIntegrity` (Alonzo/TxBody.hs:129) | `pycardano.hash.ScriptDataHash` |
+| `VRFVerKeyHash` | `newtype VRFVerKeyHash (r :: KeyRoleVRF)` (LC/Hashes.hs:202) | `pycardano.hash.VrfKeyHash` |
+| `Credential` | `data Credential (kr :: KeyRole)`: `ScriptHashObj !ScriptHash` or `KeyHashObj !(KeyHash kr)` (LC/Credential.hs:98-101) | `pycardano.certificate.StakeCredential` |
+| `TxIn` | `data TxIn = TxIn !TxId !TxIx` (LC/TxIn.hs:70-71) | `pycardano.transaction.TransactionInput` |
+| `Address` | the wire form of `Addr` and its strict parser: `decodeAddrStateLenientT` (libs/cardano-ledger-core/src/Cardano/Ledger/Address.hs:655-675) with the `fromCborBothAddr` version gates (:459-476); vibe keeps its own `Addr` records and the compact bytes | `pycardano.address.Address` |
+| `Tx` | `newtype Tx l ConwayEra = MkConwayTx (AlonzoTx l ConwayEra)` (eras/conway/impl/src/Cardano/Ledger/Conway/Tx.hs:64-67); `Tx.from_cbor(raw, protocol_version=...)` is the decoder (decision 2) | `pycardano.transaction.Transaction` |
+| `WitVKey` | `data WitVKey kr` (LC/Keys/WitVKey.hs:54-61, codec :100-108) | `pycardano.witness.VerificationKeyWitness` |
+| `BootstrapWitness` | `data BootstrapWitness` (LC/Keys/Bootstrap.hs:87-92, codec :100-113) | `pycardano.witness.BootstrapWitness` |
+| `decode_context` | the decoder's protocol version (`decodeFull'` at a `Version`) | `pycardano._strict.decode_context` |
+
+How the Python values reproduce Haskell's instances wherever they meet (dict keys,
+sorted maps, canonical CBOR order):
+
+* A hash equals, hashes and orders as its raw bytes (Haskell's derived ``Eq``/``Ord``
+  on the bytes), so a ledger state may hold a hash as exact ``bytes`` (the cheaper
+  form, no garbage-collector header) and still find it with a typed hash, and the
+  other way round. Different hash types with the same bytes compare equal; Haskell
+  never compares them, and vibe keeps key hashes and script hashes in separate maps
+  and sets, as Haskell's types do.
+* ``Credential``'s ``Eq``/``Ord`` are the derived ones: constructor first (every
+  ``ScriptHashObj`` before every ``KeyHashObj``), then the hash bytes. A key-hash
+  credential never equals a script-hash credential with the same bytes. The key role
+  is a phantom in Haskell (``coerceKeyRole``, LC/Keys/Internal.hs:84-96), so the
+  fork's role classes (DRep, committee) compare by value with ``Credential``.
+* ``TxIn`` orders by transaction id bytes, then index (``TxIx`` is a ``Word16``).
+
+Constructors, predicates and the exact-bytes views live with the Haskell-named
+contracts (``vibe.cardano.ledger.core.{credential,keys,tx_in}``).
+
 Nothing here imports a vibe module, so contracts may import this facade under
 ``TYPE_CHECKING`` without creating a cycle (``tests/contracts/test_api_layering.py``).
 """
 
 from __future__ import annotations
 
+from pycardano._strict import decode_context
+from pycardano.address import Address
+from pycardano.certificate import StakeCredential as Credential
+from pycardano.hash import AuxiliaryDataHash as TxAuxDataHash
+from pycardano.hash import DatumHash as DataHash
+from pycardano.hash import ScriptDataHash as ScriptIntegrityHash
+from pycardano.hash import ScriptHash
+from pycardano.hash import TransactionId as TxId
+from pycardano.hash import VerificationKeyHash as KeyHash
+from pycardano.hash import VrfKeyHash as VRFVerKeyHash
+from pycardano.transaction import Transaction as Tx
+from pycardano.transaction import TransactionInput as TxIn
+from pycardano.witness import BootstrapWitness
+from pycardano.witness import VerificationKeyWitness as WitVKey
 from uplc.ast import (
     PlutusByteString,
     PlutusConstr,
@@ -128,12 +186,17 @@ DATA_TYPES: tuple[type[PlutusData], ...] = (
 )
 
 __all__ = [
+    "Address",
     "DATA_TYPES",
     "INT64_MAX_BOUND",
     "INT_MAX_BOUND",
     "KNOWN_PVS",
+    "BootstrapWitness",
     "CostModelApplyWarn",
+    "Credential",
     "DataDecodeError",
+    "DataHash",
+    "KeyHash",
     "MajorProtocolVersion",
     "MaxBounds",
     "PlcVersion",
@@ -145,6 +208,14 @@ __all__ = [
     "PlutusList",
     "PlutusMap",
     "ScriptDecodeError",
+    "ScriptHash",
+    "ScriptIntegrityHash",
+    "Tx",
+    "TxAuxDataHash",
+    "TxId",
+    "TxIn",
+    "VRFVerKeyHash",
+    "WitVKey",
     "allegra_pv",
     "alonzo_pv",
     "builtins_available_in",
@@ -152,6 +223,7 @@ __all__ = [
     "chang_pv",
     "data_eq",
     "data_hash",
+    "decode_context",
     "decode_data",
     "decode_data_at",
     "dijkstra_pv",

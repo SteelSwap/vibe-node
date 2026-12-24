@@ -668,7 +668,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Discovered during:** M7.3.7
 
-### Genesis files — `initialFunds` addresses are not decoded
+### Genesis files — `initialFunds` coins are checked only at injection
 
 **Spec reference:** none. Haskell: `FromJSONKey Addr` (cardano-ledger-core `Cardano/Ledger/Address.hs`, `decodeAddr`).
 
@@ -678,11 +678,11 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** decodes each `initialFunds` key as an address and refuses a malformed one (`Decoding Hash: Not enough bytes supplied: 0. Expected: 28`). A negative `initialFunds` coin decodes, and the node dies when it builds the initial ledger state (`mkBasicTxOut`, Shelley `Transition.hs:654`): `Illegal value in TxOut: MaryValue (Coin (-1)) …` from the Alonzo `TxOut` (a Conway devnet) or `Illegal Value in TxOut: …` from the Babbage one (the legacy compare configuration), each with a `CallStack`.
 
-**Delta:** vibe checks the key is hex (with Haskell's message for bad hex) but cannot decode it: `decodeAddr` is still a stub of m7.1.4. The funds are injected with the address bytes as given. For a canonical address those bytes are what `serialiseAddr` gives back, so the pseudo input (`initialFundsPseudoTxIn`, the Blake2b-256 of `serialiseAddr addr`) and the output are the same as Haskell's. A non-canonical address would get a different pseudo input. Haskell decodes the address and re-serialises it, which normalises it (for example, a pointer address with oversized pointer fields). Since M7.4.18 the `staking` pool parameters and Conway's `delegs`/`initialDReps` values are typed (`StakePoolParams`, `Delegatee`, `DRepState`). A coin outside `Word64` is refused when the funds are injected (`register_initial_funds`) with the Conway text `Illegal Value in TxOut: MaryValue (Coin (-1)) (MultiAsset (fromList []))`, measured with the 11.2.4 ledger (`tests/conformance/vectors/node/genesis/injection.json`). The node injects into whatever era the chain starts in, so a configuration that starts in Alonzo gets the Alonzo text (`Illegal value …`); vibe's injection is Conway's only. vibe's start-up does not build the initial ledger state yet (`protocol_info_cardano`, m7.3.16), so the node still starts.
+**Delta:** since M7.1.4 vibe decodes each key with `decodeAddr` (`vibe.cardano.ledger.core.address.decode_addr`, through the pycardano fork's strict address parser) and refuses a malformed one with Haskell's text; the `*/shelley_initialfunds_badaddr` goldens pass. The funds are injected under `serialiseAddr` of the decoded address, as Haskell re-serialises it, so the pseudo input (`initialFundsPseudoTxIn`) is Haskell's for a non-minimal pointer too. Since M7.4.18 the `staking` pool parameters and Conway's `delegs`/`initialDReps` values are typed (`StakePoolParams`, `Delegatee`, `DRepState`). A coin outside `Word64` is refused when the funds are injected (`register_initial_funds`) with the Conway text `Illegal Value in TxOut: MaryValue (Coin (-1)) (MultiAsset (fromList []))`, measured with the 11.2.4 ledger (`tests/conformance/vectors/node/genesis/injection.json`). The node injects into whatever era the chain starts in, so a configuration that starts in Alonzo gets the Alonzo text (`Illegal value …`); vibe's injection is Conway's only. vibe's start-up does not build the initial ledger state yet (`protocol_info_cardano`, m7.3.16), so the node still starts.
 
-**Implications:** a testnet genesis with a malformed address or a negative coin starts on vibe and not on Haskell. Strict xfails `*/shelley_initialfunds_badaddr` (m7.1.4) and `*/shelley_initialfunds_neg_coin` (m7.3.16, which builds the initial state at start-up).
+**Implications:** a testnet genesis with a negative coin starts on vibe and not on Haskell. Strict xfail `*/shelley_initialfunds_neg_coin` (m7.3.16, which builds the initial state at start-up).
 
-**Status:** open; owners m7.1.4 (addresses) and m7.3.16 (start-up).
+**Status:** open; owner m7.3.16 (start-up). The address part closed with M7.1.4.
 
 **Discovered during:** M7.3.7
 

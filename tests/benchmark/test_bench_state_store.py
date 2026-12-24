@@ -357,8 +357,11 @@ def generate(path: Path, n_accounts: int) -> dict[str, int]:
 
     from vibe.cardano.ledger.core._encoder import Enc
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+    from vibe.cardano.ledger.core.credential import (
+        credential_hash,
+        key_hash_obj,
+        script_hash_obj,
+    )
     from vibe.cardano.ledger.core.state_codec import enc_pstate
     from vibe.cardano.ledger.eras.conway.state import (
         ConwayAccounts,
@@ -372,13 +375,11 @@ def generate(path: Path, n_accounts: int) -> dict[str, int]:
 
     rng = random.Random(1300)
     creds = [
-        ScriptHashObj(ScriptHash(rng.randbytes(28)))
-        if i % 10 == 0
-        else KeyHashObj(KeyHash(rng.randbytes(28)))
+        script_hash_obj(rng.randbytes(28)) if i % 10 == 0 else key_hash_obj(rng.randbytes(28))
         for i in range(n_accounts)
     ]
-    pools = [KeyHash(rng.randbytes(28)) for _ in range(N_POOLS)]
-    drep_creds = [KeyHashObj(KeyHash(rng.randbytes(28))) for _ in range(N_DREPS)]
+    pools = [rng.randbytes(28) for _ in range(N_POOLS)]
+    drep_creds = [key_hash_obj(rng.randbytes(28)) for _ in range(N_DREPS)]
     abstain = DRepAlwaysAbstain()
     deposit = CompactCoin(2_000_000)
     accounts = {}
@@ -397,7 +398,7 @@ def generate(path: Path, n_accounts: int) -> dict[str, int]:
             None if p is None else pools[p],
             None
             if d is None
-            else (abstain if d == N_DREPS else DRepKeyHash(drep_creds[d].key_hash)),
+            else (abstain if d == N_DREPS else DRepKeyHash(credential_hash(drep_creds[d]))),
         )
     stake = {c: CompactCoin(rng.randrange(1, 10**12)) for i, c in enumerate(creds) if i % 13}
     ps0, vs0 = _devnet_templates()

@@ -34,7 +34,11 @@ import pytest
 from vibe.cardano.ledger.core import _aeson as a
 from vibe.cardano.ledger.core import _ledger_json as L
 from vibe.cardano.ledger.core.base_types import Network
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+from vibe.cardano.ledger.core.credential import (
+    credential_hash,
+    is_key_hash_obj,
+    is_script_hash_obj,
+)
 from vibe.cardano.ledger.core.genesis_json import parse_map
 from vibe.cardano.ledger.core.state.stake_pool import MultiHostName, SingleHostAddr
 from vibe.cardano.ledger.eras.alonzo.genesis import alonzo_genesis_from_json
@@ -159,17 +163,17 @@ def _norm(v: object) -> object:
 
 
 def _cred_text(c: object) -> str:
-    if isinstance(c, ScriptHashObj):
-        return "scriptHash-" + bytes(c.script_hash).hex()
-    assert isinstance(c, KeyHashObj)
-    return "keyHash-" + bytes(c.key_hash).hex()
+    if is_script_hash_obj(c):
+        return "scriptHash-" + credential_hash(c).hex()
+    assert is_key_hash_obj(c)
+    return "keyHash-" + credential_hash(c).hex()
 
 
 def _cred_obj(c: object) -> str:
-    if isinstance(c, ScriptHashObj):
-        return json.dumps({"scriptHash": bytes(c.script_hash).hex()})
-    assert isinstance(c, KeyHashObj)
-    return json.dumps({"keyHash": bytes(c.key_hash).hex()})
+    if is_script_hash_obj(c):
+        return json.dumps({"scriptHash": credential_hash(c).hex()})
+    assert is_key_hash_obj(c)
+    return json.dumps({"keyHash": credential_hash(c).hex()})
 
 
 def _drep_text(d: object) -> str | None:
@@ -265,7 +269,7 @@ def project_vibe(nes: Any) -> dict[str, Any]:
         "deposited": us.utxos_deposited.un_coin,
         "fees": us.utxos_fees.un_coin,
         "utxo": {
-            f"{_bytes(i.tx_id).hex()}#{i.index}": [o.compact_addr().hex(), o.coin()]
+            f"{_bytes(i.transaction_id).hex()}#{i.index}": [o.compact_addr().hex(), o.coin()]
             for i, o in us.utxos_utxo.un_utxo.items()
         },
         "instant_stake": {

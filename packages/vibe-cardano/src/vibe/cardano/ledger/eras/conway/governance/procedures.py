@@ -28,10 +28,8 @@ from typing import NewType
 
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.binary.memo_bytes import SafeHash
+from vibe.cardano.core_types import Credential, KeyHash, ScriptHash, TxId
 from vibe.cardano.ledger.core.address import AccountAddress
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
-from vibe.cardano.ledger.core.tx_in import TxId
 
 __haskell_api__ = "Cardano.Ledger.Conway.Governance.Procedures"
 

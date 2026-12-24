@@ -22,8 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from vibe.cardano.binary.decoding import Decoder
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.core_types import Credential, KeyHash, ScriptHash
 from vibe.cardano.ledger.eras.conway.governance.procedures import Anchor
 
 __haskell_api__ = "Cardano.Ledger.Conway.TxCert"
