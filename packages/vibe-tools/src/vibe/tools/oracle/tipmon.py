@@ -108,10 +108,10 @@ produced something. A run with nothing to disagree with is not agreement:
 * ``run``: ``"vibe"`` (the default, vibe is under test) or
   ``"haskell-control"``, a Haskell-only control run declared with
   ``--haskell-control``. A control run monitors no vibe node (one is refused);
-* ``vibe_observed``: some vibe node reported a tip past genesis in a judged
-  round. A vibe node that only ever reports genesis agrees with every Haskell
-  tip within the slot window (genesis is the ancestor of every chain), so
-  agreement alone does not show that vibe followed the chain;
+* ``vibe_observed``: every monitored vibe node reported a tip past genesis in
+  a judged round. A vibe node that only ever reports genesis agrees with
+  every Haskell tip within the slot window (genesis is the ancestor of every
+  chain), so agreement alone does not show that vibe followed the chain;
 * ``vibe_agreed``, ``control_agreed``: every judged round of the class agreed
   (``None``: the class has no pair);
 * ``watchdog_ok``: no stall trip;
@@ -1082,7 +1082,11 @@ class Summary:
             if agreed["control"] is None:
                 reasons.append("control: no pair of Haskell nodes to compare")
         else:
-            observed = any(self.node_tally[n].past_genesis > 0 for n in self.vibe_nodes)
+            # Every monitored vibe node must have produced something: one that
+            # only reported genesis beside another that followed the chain is
+            # still a vibe node that produced nothing.
+            silent = [n for n in self.vibe_nodes if self.node_tally[n].past_genesis == 0]
+            observed = bool(self.vibe_nodes) and not silent
             if not self.vibe_nodes:
                 reasons.append(
                     "vibe: no vibe node is monitored; a run without vibe is judged only"
@@ -1090,8 +1094,12 @@ class Summary:
                 )
             elif agreed["vibe"] is None:
                 reasons.append("vibe: no Haskell node to compare vibe with")
-            elif not observed:
+            elif len(silent) == len(self.vibe_nodes):
                 reasons.append("vibe: no vibe node reported a tip past genesis in a judged round")
+            elif silent:
+                reasons.append(
+                    f"vibe: {', '.join(silent)} reported no tip past genesis in a judged round"
+                )
         return {
             "run": self.run,
             "vibe_observed": observed,

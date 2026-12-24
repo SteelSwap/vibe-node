@@ -312,8 +312,8 @@ flowchart LR
   Tips that are both readable fail as `diverged` or `slot_distance`.
 - **The verdict needs vibe.** A run in which vibe produced nothing is not
   agreement, even though nothing disagreed. The summary's `verdict` has
-  `run` (`vibe`, or `haskell-control`), `vibe_observed` (some vibe node
-  reported a tip past genesis in a judged round), `vibe_agreed`,
+  `run` (`vibe`, or `haskell-control`), `vibe_observed` (every monitored vibe
+  node reported a tip past genesis in a judged round), `vibe_agreed`,
   `control_agreed`, `watchdog_ok`, `ok`, and `reasons` (one line per failed
   condition, empty when `ok`). For a normal run, `ok` needs a monitored vibe
   node, a Haskell node to compare it with, `vibe_observed` and every vibe

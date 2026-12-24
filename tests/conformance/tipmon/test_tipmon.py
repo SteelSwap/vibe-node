@@ -572,6 +572,20 @@ def test_a_vibe_that_only_reports_genesis_is_not_ok():
     assert v["reasons"] == ["vibe: no vibe node reported a tip past genesis in a judged round"]
 
 
+def test_every_monitored_vibe_node_must_report_a_tip_past_genesis():
+    """One vibe node following the chain does not cover another that only reports genesis."""
+    v2 = NodeSpec("vibe-2", "vibe", "ping", "vibe-2:3001")
+    rows = _chain_rows(20, lambda i, t: ok(t))
+    for row in rows:
+        row["vibe-2"] = ok(GENESIS_TIP)
+    mon, _ = _run_fake(rows, nodes=[H1, H2, V, v2], grace_s=2.0)
+    v = mon.summary.to_dict(1020.0)["verdict"]
+    assert v["vibe_agreed"] is True  # vibe-2 agrees through genesis
+    assert v["vibe_observed"] is False
+    assert v["ok"] is False
+    assert v["reasons"] == ["vibe: vibe-2 reported no tip past genesis in a judged round"]
+
+
 def test_a_vibe_with_no_haskell_node_to_compare_is_not_ok():
     v2 = NodeSpec("vibe-2", "vibe", "ping", "vibe-2:3001")
     t = tip(100, 5)
