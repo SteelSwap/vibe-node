@@ -26,7 +26,8 @@ Two markers:
 No page keeps a golden count by hand: every PR that adds or removes a golden
 divergence edits only the registry, and the pages follow. A registry entry
 for a golden test that is not in the manifest, or for an unread (skipped)
-case, fails the build, and so does an unknown totals scope.
+case, fails the build, and so does an unknown totals scope or a malformed
+(unterminated, misspelt) totals marker.
 ``python docs/hooks/golden_status.py --check`` runs the same validation
 without building the site.
 """
@@ -41,6 +42,7 @@ from pathlib import Path
 from vibe.tools.conformance.divergences import DEFAULT_REGISTRY, load_registry
 from vibe.tools.conformance.golden import (
     ROUND_TRIP_VALUE_GAP,
+    KindRow,
     check_gap,
     kind_table,
     load_manifest,
@@ -49,7 +51,8 @@ from vibe.tools.conformance.golden import (
 
 MARKER = "<!-- m7:golden-status -->"
 TOTALS_MARKER = "<!-- m7:golden-totals -->"
-_TOTALS_RE = re.compile(r"<!-- m7:golden-totals(?: (?P<scope>[a-z-]+))? -->")
+TOTALS_PREFIX = "<!-- m7:golden-totals"
+_TOTALS_RE = re.compile(r"<!-- m7:golden-totals\b(?P<scope>[^>]*?)-->")
 _CODE_SPAN_RE = re.compile(r"(`+)(?:.+?)\1")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 ROOT = Path(__file__).resolve().parents[2]
@@ -65,7 +68,7 @@ class GoldenStatusError(ValueError):
     """The manifest and the registry disagree, or a marker is malformed."""
 
 
-def _rows(root: Path, scope: str = "all"):  # type: ignore[no-untyped-def]
+def _rows(root: Path, scope: str = "all") -> list[KindRow]:
     if scope not in SCOPES:
         raise GoldenStatusError(f"unknown golden-totals scope {scope!r} (known: {sorted(SCOPES)})")
     manifest = load_manifest(root)
@@ -110,12 +113,17 @@ def _substitute_totals(line: str, root: Path) -> str:
 
 
 def _sub_plain(text: str, root: Path) -> str:
-    return _TOTALS_RE.sub(lambda m: render_totals(root, m["scope"] or "all"), text)
+    out = _TOTALS_RE.sub(lambda m: render_totals(root, m["scope"].strip() or "all"), text)
+    if TOTALS_PREFIX in out:
+        # An unterminated or misspelt marker would otherwise render as an
+        # invisible HTML comment, silently dropping the totals.
+        raise GoldenStatusError(f"malformed golden-totals marker in {text.strip()!r}")
+    return out
 
 
 def on_page_markdown(markdown: str, page, config, files, **kwargs) -> str:
     """Substitute the table marker line and the inline totals markers on any page."""
-    if MARKER not in markdown and "<!-- m7:golden-totals" not in markdown:
+    if MARKER not in markdown and TOTALS_PREFIX not in markdown:
         return markdown
     root = Path(config.config_file_path).parent
     lines, fenced = markdown.split("\n"), False
@@ -127,7 +135,7 @@ def on_page_markdown(markdown: str, page, config, files, **kwargs) -> str:
             continue
         if line.strip() == MARKER:
             lines[i] = render(root)
-        elif "<!-- m7:golden-totals" in line:
+        elif TOTALS_PREFIX in line:
             lines[i] = _substitute_totals(line, root)
     return "\n".join(lines)
 

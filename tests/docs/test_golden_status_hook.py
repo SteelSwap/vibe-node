@@ -88,8 +88,6 @@ def test_totals_match_the_manifest_and_registry(tmp_path: Path) -> None:
 
 def test_totals_follow_a_registry_change(tmp_path: Path) -> None:
     """Deleting one golden entry moves one case from divergent to pass, with no doc edit."""
-    import re
-
     root = _repo_copy(tmp_path)
     before = hook.render_totals(root)
     reg = next(
@@ -130,6 +128,14 @@ def test_totals_marker_is_substituted_inline(tmp_path: Path) -> None:
     assert out[5] == hook.TOTALS_MARKER
     with pytest.raises(hook.GoldenStatusError, match="scope"):
         hook.on_page_markdown("<!-- m7:golden-totals nope -->", None, Config(), None)
+    # A misspelt or unterminated marker would render as an invisible HTML comment.
+    for bad in (
+        "<!-- m7:golden-totals Value-Gap -->",
+        "<!-- m7:golden-totalsx -->",
+        "totals: <!-- m7:golden-totals",
+    ):
+        with pytest.raises(hook.GoldenStatusError):
+            hook.on_page_markdown(bad, None, Config(), None)
 
 
 def test_substitutes_only_the_marker_line(tmp_path: Path) -> None:
@@ -159,7 +165,6 @@ def test_stray_golden_entry_fails_the_build(tmp_path: Path) -> None:
 
 def test_status_summary_keeps_no_golden_counts() -> None:
     """docs/status/m7.0.4.toml (the m7_status row) points at the Test Matrix, no numbers."""
-    import re
     import tomllib
 
     summary = tomllib.loads((ROOT / "docs/status/m7.0.4.toml").read_text())["summary"]
@@ -173,8 +178,6 @@ def test_decode_gaps_are_recorded_and_linked() -> None:
     Elder's decision of 2026-12-23: recorded in gap-analysis.md, linked from the
     corpus docs (test-matrix.md).
     """
-    import re
-
     from markdown.extensions.toc import slugify
 
     from vibe.tools.conformance import golden
