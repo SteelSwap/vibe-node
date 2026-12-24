@@ -806,3 +806,150 @@ def test_the_stall_warning_never_changes_a_liveness_decision(
     finally:
         release.set()
         store.close()
+
+
+# -- 7. adversarial review of follow-up 7 ----------------------------------------------------
+
+
+def test_a_stall_watch_that_cannot_start_never_fails_a_hand_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The stall watch is diagnostics only: a thread that cannot start changes no outcome.
+
+    The watch is started at the store's first hand-over, on the writer (a boundary release,
+    the open's fold of a crash-left WAL). ``Thread.start`` raises ``RuntimeError`` when the
+    process cannot create a thread; before the guard that error left the boundary's
+    ``bulk_section`` (the build already committed) as if the release had failed. Now the
+    hand-over completes, the store logs that it has no stall watch, never retries per
+    hand-over, and the backlog is folded as before (here by the tip path: no driver).
+    """
+    caplog.set_level(logging.WARNING, logger=store_mod.__name__)
+    real_start = threading.Thread.start
+    tries: list[str] = []
+
+    def start(self: threading.Thread) -> None:
+        if self.name == "state-store-stall-watch":
+            tries.append(self.name)
+            raise RuntimeError("can't start new thread")
+        real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    rng = random.Random(283)
+    store = StateStore.open(tmp_path)
+    try:
+        m, _big, scan = _boundary_with_a_reader(store, rng, 2_000)  # raised here before
+        assert store.maintenance_pending, "the hand-over did not happen"
+        assert tries == ["state-store-stall-watch"]
+        sum(1 for _ in scan)
+        m = _tip(store, m, rng, b"tip-after")
+        assert not store.maintenance_pending, "the tip path did not fold the backlog"
+        _groups, scan = _backlog(store, rng, 1_000)  # a second hand-over: no second try
+        assert store.maintenance_pending
+        assert tries == ["state-store-stall-watch"]
+        sum(1 for _ in scan)
+        m = _tip(store, m, rng, b"tip-after-2")
+        assert not store.maintenance_pending
+        assert [r for r in caplog.records if "stall watch" in r.getMessage()], caplog.records
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        store.close()
+
+
+def test_a_section_that_progresses_then_stalls_again_warns_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two stalls inside one checkpoint section: the first pass hangs, returns, and the
+    second pass of the same section hangs too. The returned pass is progress, so the
+    second stall is a separate one and warns once more: two warnings, never three.
+    """
+    ceiling = 0.6
+    monkeypatch.setattr(store_mod, "MAINTENANCE_STALL_WARN_S", ceiling, raising=False)
+    caplog.set_level(logging.WARNING, logger=store_mod.__name__)
+    real = store_mod._wal_checkpoint
+    box: dict[str, Any] = {}
+    gates = [threading.Event(), threading.Event()]
+    entered = [threading.Event(), threading.Event()]
+    sections: list[int] = []
+
+    def hung(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+        s = box.get("store")
+        if box.get("hang") and s is not None and db is s._maint_db and mode == "PASSIVE":
+            i = box["passes"]
+            box["passes"] = i + 1
+            sections.append(s._maint_in_step)
+            if i < 2:
+                entered[i].set()
+                gates[i].wait(30)
+        return real(db, mode)
+
+    monkeypatch.setattr(store_mod, "_wal_checkpoint", hung)
+    rng = random.Random(293)
+    store = box["store"] = StateStore.open(tmp_path)
+    try:
+        with with_registry() as rr:
+            rr.fork_linked_thread("ledgerdb-maintenance", lambda: store.run_maintenance(poll=0.05))
+            m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+            _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
+            box["passes"], box["hang"] = 0, True
+            sum(1 for _ in scan)
+            for i in range(2):
+                assert entered[i].wait(5), f"pass {i + 1} never ran"
+                time.sleep(ceiling / 2)
+                assert len(_stalls(caplog)) == i, f"stall {i + 1} warned before the ceiling"
+                _wait_for(lambda i=i: len(_stalls(caplog)) == i + 1, f"stall {i + 1}", 10)
+                time.sleep(3 * ceiling)
+                assert len(_stalls(caplog)) == i + 1, f"stall {i + 1} warned twice"
+                gates[i].set()
+            _wait_for(lambda: not store.maintenance_pending, "the driver never folded it", 20)
+            assert len(_stalls(caplog)) == 2
+            assert len(set(sections[:2])) == 1 and sections[0], "not one section"
+            assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        for g in gates:
+            g.set()
+        store.close()
+
+
+def test_a_stop_during_a_step_ends_the_loop_after_it_and_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Question 42, the path the sticky-stop test does not take: ``stop_maintenance`` while
+    the loop is inside a step. The step is not interrupted (it finishes its fold); the loop
+    returns right after it; a loop started later returns at once, and so does the stopped
+    store's next one with a fresh ``stop`` event.
+    """
+    box: dict[str, Any] = {}
+    entered, release = _hang_the_step(monkeypatch, box)
+    rng = random.Random(307)
+    store = box["store"] = StateStore.open(tmp_path)
+    try:
+        t = threading.Thread(
+            target=store.run_maintenance, kwargs={"poll": 30.0}, name="loop", daemon=True
+        )
+        t.start()
+        _wait_for(lambda: bool(store._maint_drivers), "the loop never attached")
+        m, _big, scan = _boundary_with_a_reader(store, rng, 2_000)
+        box["hang"] = True
+        sum(1 for _ in scan)
+        assert entered.wait(5), "the step never reached its checkpoint"
+        store.stop_maintenance()
+        time.sleep(0.2)
+        assert t.is_alive() and store._maint_in_step, "the stop interrupted the step"
+        box["hang"] = False
+        release.set()
+        t.join(5)
+        assert not t.is_alive(), "the loop went on after the step"
+        assert not store.maintenance_pending, "the step did not finish its fold"
+        assert not store._maint_drivers and not store._maint_in_step
+        for late_stop in (None, threading.Event()):
+            late = threading.Thread(
+                target=store.run_maintenance, args=(late_stop,), kwargs={"poll": 30.0}, daemon=True
+            )
+            late.start()
+            late.join(1)
+            assert not late.is_alive(), f"a loop after the stop ran on ({late_stop!r})"
+        assert not store._maint_drivers
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        release.set()
+        store.close()
