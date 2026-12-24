@@ -360,7 +360,7 @@ returns a new id and leaves the old one valid.
 | `{"op": "tick", "state": id, "slot": s?}` | `applyChainTick OmitLedgerEvents` to `s`, default the tip slot + 1: the mempool's `tickLedgerState` (`Mempool/Impl/Common.hs:338-358`) | `{state, slot}` |
 | `{"op": "apply_tx", "state": id, "cbor": hex, "intervene": true?}` | decode as the node does (`decodeFullAnnotator` at the era's `eraProtVerLow`, `mkShelleyTx`), then `pureTryAddTx`'s steps: `txMeasure` phase 1 on the ticked state, `applyMempoolDiffs` of the tx's keys, phase 2, `applyTx` (`Mempool/Update.hs:209-347`, `Mempool/Impl/Common.hs:383-405`). `intervene` is `Intervene` (a local client) or `DoNotIntervene` (a peer) | accepted: `{accepted: true, txid, state}`; rejected: `{accepted: false, stage, err_text, era_err_text, err_cbor, n2c_version}` |
 | `{"op": "digests", "state": id, "nes": false?}` | see below | the digests |
-| `{"op": "summary", "state": id}` | `hardForkSummary (configLedger cfg)` of the unticked state: the HFC instance's `reconstructSummaryLedger` of the config and the telescope (`HardFork/Combinator/Ledger.hs:325-331`), wrapped by `mkInterpreter` and written with `Serialise (Interpreter xs)` (`HardFork/History/Qry.hs:556-564`, `History/Summary.hs:573-632`), the bytes of a LocalStateQuery `GetInterpreter` answer (`HardFork/Combinator/Ledger/Query.hs:579-581`). A ticked state is an error object | `{interpreter_cbor, era, tip_slot, tip_hash}` |
+| `{"op": "summary", "state": id}` | `hardForkSummary (configLedger cfg)` of the unticked state: the HFC instance's `reconstructSummaryLedger` of the config and the telescope (`HardFork/Combinator/Ledger.hs:326-331`), wrapped by `mkInterpreter` and written with `Serialise (Interpreter xs)` (`HardFork/History/Qry.hs:558-564`, `History/Summary.hs:573-632`), the bytes of a LocalStateQuery `GetInterpreter` answer (`HardFork/Combinator/Ledger/Query.hs:579-581`). A ticked state is an error object | `{interpreter_cbor, era, tip_slot, tip_hash}` |
 
 `stage` says where a rejection came from: `decode` (the bytes are not a
 transaction of the era; `err_text` is the `DecoderError`), `txMeasurePhase1`
@@ -410,6 +410,15 @@ It freezes the answers in
 (`--check` compares); `tests/conformance/consensus/test_hfc_summary_vectors.py`
 requires vibe's `encode_interpreter(mk_interpreter(hard_fork_summary(cfg, st)))`
 of the same `state` file and configuration to be the same bytes, offline.
+
+These are the node's own answer bytes, and they do not depend on the N2C
+version. The node answers `GetInterpreter` in `interpretQueryHardFork` with
+`History.mkInterpreter $ hardForkSummary cfg st` (ouroboros-consensus
+88ae3dbc, `HardFork/Combinator/Ledger/Query.hs:540-551`, the case at
+`:548-549`), and encodes every `QueryHardFork` answer with
+`encodeBlockQueryResult _ _ (QueryHardFork qry) = encodeQueryHardForkResult qry`
+(`HardFork/Combinator/Serialisation/SerialiseNodeToClient.hs:512`), which
+ignores both version arguments.
 
 `--preview-state PATH` adds a row for a preview LedgerDB V2 `state` file that
 is not in the repository. The one on the local machine was written before

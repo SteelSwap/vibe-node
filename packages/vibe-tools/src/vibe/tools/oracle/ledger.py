@@ -714,11 +714,20 @@ class SubprocessLedgerOracle:
         """``encode (mkInterpreter (hardForkSummary (configLedger cfg) st))`` of an unticked state.
 
         The hard fork ``Summary`` of a loaded snapshot, in the ``Serialise``
-        encoding of ``Interpreter`` (HardFork/History/Qry.hs:556-564), which is
+        encoding of ``Interpreter`` (HardFork/History/Qry.hs:558-564), which is
         the bytes a LocalStateQuery ``GetInterpreter`` answer carries
         (HardFork/Combinator/Ledger/Query.hs:579-581). ``hardForkSummary`` of
         the hard fork block is ``reconstructSummaryLedger`` of the ledger
-        config and the telescope (HardFork/Combinator/Ledger.hs:325-331).
+        config and the telescope (HardFork/Combinator/Ledger.hs:326-331).
+
+        These are the node's own answer bytes (ouroboros-consensus 88ae3dbc):
+        the node answers ``GetInterpreter`` in ``interpretQueryHardFork`` with
+        ``History.mkInterpreter $ hardForkSummary cfg st``
+        (HardFork/Combinator/Ledger/Query.hs:540-551, the case at :548-549),
+        and ``encodeBlockQueryResult _ _ (QueryHardFork qry)`` ignores both
+        version arguments
+        (HardFork/Combinator/Serialisation/SerialiseNodeToClient.hs:512), so
+        the bytes do not depend on the N2C version.
         """
         answer = self._checked({"op": "summary", "state": int(state_id)}, "interpreter_cbor")
         return bytes.fromhex(str(answer["interpreter_cbor"]))
