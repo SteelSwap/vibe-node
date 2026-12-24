@@ -57,8 +57,10 @@ def peer_sharing_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def _client(*_a: Any, **_k: Any) -> None:
         calls.append("client")
 
-    async def _server(*_a: Any, **_k: Any) -> None:
+    async def _server(*_a: Any, stop_event: asyncio.Event, **_k: Any) -> None:
+        # Wait like a real server: a clean return would be restarted.
         calls.append("server")
+        await stop_event.wait()
 
     monkeypatch.setattr(peersharing_protocol, "run_peer_sharing_client", _client)
     monkeypatch.setattr(peersharing_protocol, "run_peer_sharing_server", _server)

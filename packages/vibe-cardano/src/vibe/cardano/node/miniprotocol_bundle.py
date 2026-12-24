@@ -38,7 +38,12 @@ async def launch_responder_bundle(
     and tx-submission server on the appropriate channels, and the
     peer-sharing server when the handshake agreed ``PeerSharingEnabled``.
     Each is wrapped in ``_safe()`` so that peer disconnects don't produce
-    noisy tracebacks.
+    noisy tracebacks, and in ``_restarting()``: a responder that ends
+    cleanly (the peer sent ``MsgDone``) is run again on the same channel,
+    as Haskell's inbound governor does on ``MiniProtocolTerminated`` with
+    ``Right ()`` (ouroboros-network f4bf3dd0,
+    ``framework/lib/Ouroboros/Network/InboundGovernor.hs:433-475``,
+    ``TrResponderRestarted``). An error or a closed channel ends it.
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
@@ -77,15 +82,34 @@ async def launch_responder_bundle(
         except Exception as exc:
             logger.warning("Responder %s: %s error: %s", peer_info, name, exc)
 
+    async def _restarting(run_once: Any, name: str) -> None:
+        """Run ``run_once()`` again each time it returns cleanly.
+
+        An exception (a closed channel, a protocol error) propagates to
+        ``_safe`` and ends the responder: Haskell's ``Left e`` case, where
+        the mux stops instead.
+        """
+        while not stop_event.is_set():
+            await run_once()
+            if stop_event.is_set():
+                return
+            logger.debug("Responder %s: %s terminated cleanly, restarting", peer_info, name)
+            # Every real run first waits on its channel; yield anyway so a
+            # run that returns at once cannot starve the event loop.
+            await asyncio.sleep(0)
+
     tasks: list[asyncio.Task[None]] = []
 
     # Keep-alive server (echo pings back).
     tasks.append(
         asyncio.create_task(
             _safe(
-                run_keep_alive_server(
-                    channels[KEEP_ALIVE_PROTOCOL_ID],
-                    stop_event=stop_event,
+                _restarting(
+                    lambda: run_keep_alive_server(
+                        channels[KEEP_ALIVE_PROTOCOL_ID],
+                        stop_event=stop_event,
+                    ),
+                    "keep-alive",
                 ),
                 "keep-alive",
             ),
@@ -94,12 +118,13 @@ async def launch_responder_bundle(
     )
 
     # Chain-sync server (serve our headers to the peer).
-    # Follower is cleaned up when the server exits to prevent
-    # accumulation — each fork switch notifies ALL followers.
+    # Each run gets its own follower (Haskell's chain-sync server opens a
+    # new follower per run), closed when the run ends, so followers don't
+    # accumulate: each fork switch notifies ALL followers.
     if chain_db is not None:
-        follower = chain_db.new_follower()
 
         async def _chain_sync_with_cleanup() -> None:
+            follower = chain_db.new_follower()
             try:
                 await run_chain_sync_server(
                     channels[CHAIN_SYNC_N2N_ID],
@@ -112,7 +137,7 @@ async def launch_responder_bundle(
 
         tasks.append(
             asyncio.create_task(
-                _safe(_chain_sync_with_cleanup(), "chain-sync"),
+                _safe(_restarting(_chain_sync_with_cleanup, "chain-sync"), "chain-sync"),
                 name=f"cs-server-{peer_info}",
             )
         )
@@ -122,10 +147,13 @@ async def launch_responder_bundle(
         tasks.append(
             asyncio.create_task(
                 _safe(
-                    run_block_fetch_server(
-                        channels[BLOCK_FETCH_N2N_ID],
-                        block_provider=chain_db,
-                        stop_event=stop_event,
+                    _restarting(
+                        lambda: run_block_fetch_server(
+                            channels[BLOCK_FETCH_N2N_ID],
+                            block_provider=chain_db,
+                            stop_event=stop_event,
+                        ),
+                        "block-fetch",
                     ),
                     "block-fetch",
                 ),
@@ -154,11 +182,14 @@ async def launch_responder_bundle(
         tasks.append(
             asyncio.create_task(
                 _safe(
-                    run_tx_submission_server(
-                        channels[TX_SUBMISSION_N2N_ID],
-                        on_tx_ids_received=_on_tx_ids,
-                        on_txs_received=_on_txs,
-                        stop_event=stop_event,
+                    _restarting(
+                        lambda: run_tx_submission_server(
+                            channels[TX_SUBMISSION_N2N_ID],
+                            on_tx_ids_received=_on_tx_ids,
+                            on_txs_received=_on_txs,
+                            stop_event=stop_event,
+                        ),
+                        "tx-submission",
                     ),
                     "tx-submission",
                 ),
@@ -181,10 +212,13 @@ async def launch_responder_bundle(
         tasks.append(
             asyncio.create_task(
                 _safe(
-                    run_peer_sharing_server(
-                        channels[PEER_SHARING_PROTOCOL_ID],
-                        peer_provider=_peer_provider,
-                        stop_event=stop_event,
+                    _restarting(
+                        lambda: run_peer_sharing_server(
+                            channels[PEER_SHARING_PROTOCOL_ID],
+                            peer_provider=_peer_provider,
+                            stop_event=stop_event,
+                        ),
+                        "peer-sharing",
                     ),
                     "peer-sharing",
                 ),

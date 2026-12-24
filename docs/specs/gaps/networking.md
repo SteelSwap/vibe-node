@@ -19,7 +19,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** A Python implementation must: (1) implement a wrapper around responder execution that catches only synchronous/recoverable errors; (2) on clean termination, automatically restart the responder and update the STM-like tracking state; (3) on error, trigger a MuxTerminated-equivalent path that forgets the connection; (4) NOT notify the connection manager when a responder mini-protocol terminates. The restart loop and error-vs-termination branching must be implemented at a higher level than the sing
 
-**Our status:** TODO
+**Our status:** partly repaired in M7.7.4 (VNODE-460). The Haskell restart is at `InboundGovernor.hs:433-475` (ouroboros-network f4bf3dd0): `Right ()` runs the responder again (`TrResponderRestarted`), and `Left e` leaves the mux to stop. `launch_responder_bundle` (`node/miniprotocol_bundle.py`) now runs every responder again after a clean exit (the peer sent `MsgDone`), and chain-sync gets a fresh follower per run. This matters for real: on the f = 1 devnet run `20261224t023229-0a43` (2026-12-24) each Haskell node ended its chain-sync with vibe-node, promoted it again about two minutes later, and timed out after 10 s in `StIntersect` because the server was gone. Still open: an error in one responder ends only that responder instead of stopping the mux, a server that rejects an unexpected message returns as if it ended cleanly, and there is no inbound governor state (NET-15).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
