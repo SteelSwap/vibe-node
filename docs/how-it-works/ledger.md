@@ -25,6 +25,29 @@ When a transaction arrives, the ledger runs it through a gauntlet of checks:
 
 The ledger also handles staking operations (delegation, pool registration), governance actions (votes, proposals), and protocol parameter updates — each with their own set of rules.
 
+Governance votes are weighed by stake: a DRep's vote counts as much ADA as is delegated
+to it. Adding that up for every stake account at once would make one block slow at the
+epoch boundary, so the Haskell node, and vibe-node with it, spreads the work over the
+epoch with the **DRep pulser**. At the boundary the pulser takes a frozen copy of the
+accounts, the DReps and the open proposals; every following block adds up one fixed-size
+chunk of accounts (about 1/(4k) of them, so the sum is done about 4k blocks into the
+epoch, well before its end); the block that adds the last chunk runs ratification on
+the total, and the next boundary enacts what was ratified. Anyone who needs the total
+earlier (a query, a state snapshot) finishes the sum on the spot, so the answer is the
+same whenever it is asked. Each account's stake is its reward balance plus the ADA it controls plus
+the deposits of proposals it filed; a delegation to a DRep that is not registered counts
+for nothing, and "always abstain" and "always no confidence" are totalled like DReps.
+When the account maps live on disk, each chunk is one ordered read from the frozen copy.
+Partial and final totals are checked byte for byte against the Haskell node's.
+
+```mermaid
+flowchart LR
+    B0["epoch boundary:<br/>freeze accounts, DReps,<br/>proposals"] --> P1["block: add up<br/>chunk 1"]
+    P1 --> P2["block: chunk 2"]
+    P2 --> Pn["block: last chunk,<br/>ratify"]
+    Pn --> B1["next boundary:<br/>enact the result"]
+```
+
 ## The Ledger State
 
 Everything the rules need to judge the next block lives in one structure, the

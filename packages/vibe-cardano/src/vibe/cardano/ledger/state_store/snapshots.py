@@ -177,6 +177,7 @@ __all__ = [
     "active_stake_split_at",
     "dec_gov_state_into_store",
     "dec_snap_shot_into_store",
+    "drep_pulser_page",
     "freeze_drep_pulser_inputs",
     "ledger_state_groups",
     "rotate_snapshots",
@@ -1273,6 +1274,52 @@ def freeze_drep_pulser_inputs(
     )
 
 
+def drep_pulser_page(
+    accounts: FrozenMap[Credential, Any],
+    instant_stake: FrozenMap[Credential, CompactCoin] | None,
+    after: bytes | None,
+    n: int,
+) -> tuple[
+    list[tuple[Credential, DRepPulserAccount]], dict[Credential, CompactCoin], bytes | None
+]:
+    """One pulse's chunk of a ``drep_pulser`` group, read by key (Elder, Q24, 2026-12-24).
+
+    ``Map.take n (Map.drop i dpAccounts)`` (DRepPulser.hs:300) as ``WHERE key > after
+    ORDER BY key LIMIT n``: ``after`` is the last key the earlier chunks consumed (the
+    ``i``-th in ``Ord``; the group never changes), ``None`` for the first. With
+    ``instant_stake`` (the same group's ``dpInstantStake``) its entries for the chunk's
+    keys are joined in, the only keys ``computeDRepDistr`` looks up (DRepPulser.hs:214-215).
+    Returns the chunk, those instant-stake entries and the new cursor (``after`` when the
+    chunk is empty).
+    """
+    g = accounts.group
+    acc = g.tables[P_ACCOUNTS.suffix]
+    where, params = ("", ()) if after is None else (" WHERE a.key > ?", (after,))
+    if instant_stake is None:
+        cols, join = "NULL", ""
+    else:
+        if instant_stake.group is not g:
+            raise ValueError("drep_pulser_page: the instant stake is another group's")
+        cols = "i.coin"
+        join = f" LEFT JOIN {g.tables[P_INSTANT_STAKE.suffix]} i ON i.key = a.key"
+    sql = (
+        f"SELECT a.key, a.balance, a.pool, a.drep, {cols} FROM {acc} a{join}{where}"
+        " ORDER BY a.key LIMIT ?"
+    )
+    store = g.store
+    with store._lock:
+        g.check()
+        rows = store._db.execute(sql, (*params, n)).fetchall()
+    chunk: list[tuple[Credential, DRepPulserAccount]] = []
+    stake: dict[Credential, CompactCoin] = {}
+    for kb, balance, pool, drep, coin in rows:
+        c = key_cred(kb)
+        chunk.append((c, _pulser_account_value(g, kb, (balance, pool, drep))))
+        if coin is not None:
+            stake[c] = CompactCoin(to_u64(coin))
+    return chunk, stake, (rows[-1][0] if rows else after)
+
+
 # -- the completed pulser inside the Conway gov state ----------------------------------
 
 
@@ -1447,4 +1494,16 @@ def ledger_state_groups(nes: Any) -> list[int]:
     pulser = getattr(gov, "drep_pulser_inputs", None)
     if isinstance(pulser, DRepPulserInputs):
         gids.append(pulser.group.gid)
+    # a running DRep pulser (m7.4.16) reads its boundary copies all epoch; once it is
+    # complete, its snapshot's psDRepState is still that copy's dreps table
+    # (finishDRepPulser keeps dpDRepState, DRepPulser.hs:393-400)
+    pulsing = getattr(gov, "cgs_drep_pulsing_state", None)
+    running = getattr(pulsing, "pulser", None)
+    snapshot = getattr(pulsing, "snapshot", None)
+    for m in (
+        getattr(running, "dp_accounts", None),
+        getattr(snapshot, "ps_drep_state", None),
+    ):
+        if isinstance(m, FrozenMap) and m.group.gid not in gids:
+            gids.append(m.group.gid)
     return gids

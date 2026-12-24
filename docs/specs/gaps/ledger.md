@@ -1,6 +1,6 @@
 # Ledger — Critical Gap Analysis
 
-**105 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**107 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -1919,6 +1919,26 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## 107. Conway DRep stake distribution: one boundary computation vs the DRep pulser
+
+**Spec reference:** formal-ledger-specs, `Ledger.Epoch` (`mkStakeDistrs`, `gaDepositStake`, and the EPOCH rule that passes `mkStakeDistrs (Snapshots.mark ss') govSt' (deposits utxoSt') (voteDelegs dState)` to RATIFIES; src/Ledger/Epoch.lagda)
+
+**Era:** conway
+
+**Spec says:** at the epoch boundary the vote stake distribution is computed in one step: the mark snapshot's stake, plus each proposal's deposit credited to its return address (`gaDepositStake`), aggregated over *every* vote delegation (`aggregateBy ∣ delegations ∣`), whoever the delegatee is; RATIFY then runs over it in the same EPOCH step.
+
+**Haskell does:** EPOCH ends with `setFreshDRepPulsingState` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Epoch.hs:376; Governance.hs:462-520), which only *starts* a `DRepPulser` over the boundary's accounts, instant stake, DReps, mark `PoolDistr` and proposals. Each later tick runs one pulse (NewEpoch.hs:161-166) of `computeDRepDistr` over `floor (max 1 (numAccounts / 4k))` accounts in key order (DRepPulser.hs:175-242, 293-316); the next boundary (or the encoder, or a query) finishes it and runs RATIFY (`finishDRepPulser`, DRepPulser.hs:388-430; `extractDRepPulsingState`, Epoch.hs:298-301). The timing of enactment is the same as the spec's: the spec stores RATIFIES' result as `fut'` and applies it at the next boundary (`Ledger.Epoch`, the EPOCH rule's `fut`/`fut'`), and Haskell applies the pulser started at one boundary at the next. The stake is the account's reward balance plus its instant stake (no snapshot), plus proposal deposits returned to it; a delegation to a DRep credential that is not registered counts for nothing (DRepPulser.hs:229-242; the comment cites ledger issue 4772); `AlwaysAbstain`/`AlwaysNoConfidence` are accumulated like DReps; the same pass adds proposal deposits to the delegatee pool's stake in `psPoolDistr` (only if the pool is in the mark distribution) and to its `vspdTotalVotingStake` (DRepPulser.hs:221-228). Sums are `CompactCoin` (`Sum Word64`, wrapping); the pool total is a `Coin`.
+
+**Delta:** where the distribution and RATIFY are computed (pulsed over the epoch and finished at the next boundary vs once at the boundary; either way the result is enacted at the next boundary), the stake source (balance + instant stake vs the mark snapshot), the unregistered-DRep rule, the deposit credit in the SPO distribution, and the `Word64` wrap.
+
+**Implications:** we follow Haskell: `vibe.cardano.ledger.eras.conway.governance.drep_pulser` ports the pulser record, `computeDRepDistr`, the pulse size, `pulseM`/`done`/`completeM`, `finishDRepPulser`'s snapshot and RATIFY inputs, and `setFreshDRepPulsingState`'s inputs; the answers of `GetDRepStakeDistr`, `GetRegisteredDRepStakeDistr` and `GetSPOStakeDistr` read the finished snapshot (Query.hs:246-299, 444-448). A spec-only implementation would disagree with the Haskell node on every vote tally, on `psPoolDistr`, on the `NewEpochState` bytes and on the query answers.
+
+**Our status:** Matches Haskell for the distributions (m7.4.16; Haskell's `DRComplete` after a tick across a boundary reproduced byte for byte by vibe's pulser at every pulse count, `tests/conformance/test_ledger_drep_pulser_vectors.py`; ledger-api goldens `queryDRepStakeDistr`/`queryRegisteredDRepStakeDistr` byte for byte). RATIFY inside `finishDRepPulser` waits on m7.4.17.
+
+**Discovered during:** M7.4.16 (VNODE-544)
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
@@ -2058,3 +2078,16 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Implications:** none for Conway chains (the repair target). A Dijkstra state cannot be rotated until this is ported. That needs BLS proof-of-possession checks, so it is proposed as its own module.
 **Status:** open, deferred outside the repair target.
 **Discovered during:** M7.4.13 (VNODE-527)
+
+---
+
+## Ledger — the DRep pulser reads its boundary copy by key, and RATIFY is a parameter
+
+**Spec reference:** none (Haskell structure). Haskell: `DRepPulser` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/DRepPulser.hs:250-316): `dpAccounts`, `dpInstantStake` and `dpDRepState` are persistent maps shared with the live state; `pulseM` takes `Map.take dpPulseSize (Map.drop dpIndex accounts)`; `finishDRepPulser` returns a lazy pair, so the `PulsingSnapshot` half never forces RATIFY; the RATIFY rule is reached through the era's `STS` instance.
+**Era:** Conway
+**Spec says:** nothing (the spec has no pulser, see entry 107).
+**Haskell does:** as above; the pulser's account map is the full `Accounts` map and `Eq`/the encoder finish the pulser.
+**Delta:** in vibe-node (`governance/drep_pulser.py`): (1) when the state's accounts are in the store, `fresh_drep_pulser` freezes the boundary accounts, instant stake and DReps into the store's `drep_pulser` group (M7.4.4c) and each pulse reads its chunk with `WHERE key > cursor ORDER BY key LIMIT n` (`snapshots.drep_pulser_page`, Elder Millenial Q24, 2026-12-24), keeping the last key read beside `dp_index`; the group's keys are in Haskell `Ord`, the group never changes, so the chunk is Haskell's `Map.take n (Map.drop i)`; an in-memory state is copied once into a key-sorted `OrderedAccounts`. A running pulser's group is added to the flush anchors (`ledger_state_groups`). (2) The accounts are the narrow `DRepPulserAccount` projection (balance, pool, DRep), the fields `computeDRepDistr` and RATIFY's `defaultStakePoolVote` read (Q26). (3) The RATIFY rule is a field (`dp_ratify`, default raises until m7.4.17) instead of an `STS` dictionary, and the snapshot half (`finish_pulsing_snapshot`) is a separate function instead of a lazy pair component. (4) Each pulse copies the accumulated `dp_drep_distr` dict (and the pool distribution, only when a deposit touches it), where Haskell path-copies.
+**Implications:** every exposed value is Haskell's: the snapshot after any number of pulses, the completed snapshot and the RATIFY inputs (tested against the 11.2.4 oracle at every pulse count, in memory and over the store). The boundary copy into the store is still one boundary step (the computation, not the copy, is spread over the epoch as Haskell does, Q20). The per-pulse dict copy is O(number of DReps) per tick and kept by k versions, the same order as Haskell's structurally shared maps.
+**Status:** kept (Q20, Q24, Q26). New in M7.4.16.
+**Discovered during:** M7.4.16 DRep pulser (VNODE-544)

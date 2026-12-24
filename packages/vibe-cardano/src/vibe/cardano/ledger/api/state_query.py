@@ -41,6 +41,7 @@ from vibe.cardano.ledger.core.state.stake_pool import BlsKey
 if TYPE_CHECKING:
     from vibe.cardano.ledger.core.state.chain_account import ChainAccountState
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams, StakePoolRelay
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import PulsingSnapshot
     from vibe.cardano.ledger.eras.conway.governance.enact import RatifyState
     from vibe.cardano.ledger.eras.conway.governance.proposals import GovActionState
     from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState, DefaultVote
@@ -296,24 +297,70 @@ def query_drep_delegations(nes: NewEpochState, dreps: Set[DRep]) -> Mapping[DRep
     raise NotImplementedError(_OWNER)
 
 
+def _finished_pulsing_snapshot(nes: NewEpochState) -> PulsingSnapshot:
+    """``fst . finishedPulserState`` (Query.hs:444-448): lazy in the ratify state, so the
+    stake queries never run RATIFY (m7.4.16).
+    """
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import finish_pulsing_snapshot
+
+    gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    return finish_pulsing_snapshot(gov.cgs_drep_pulsing_state)
+
+
 def query_drep_stake_distr(nes: NewEpochState, dreps: Set[DRep]) -> Mapping[DRep, Coin]:
-    """DRep stake from the finished pulser. Haskell: ``queryDRepStakeDistr`` (Query.hs:246-259)."""
-    raise NotImplementedError(_OWNER)
+    """DRep stake from the finished pulser, all DReps when ``dreps`` is empty.
+
+    Haskell: ``queryDRepStakeDistr`` (Query.hs:246-259): ``Map.map fromCompact`` of
+    ``psDRepDistr . fst $ finishedPulserState``, ``restrictKeys`` when DReps are given.
+    """
+    distr = _finished_pulsing_snapshot(nes).ps_drep_distr
+    keys = distr if not dreps else (d for d in distr if d in dreps)
+    return {d: distr[d].from_compact() for d in keys}
 
 
 def query_registered_drep_stake_distr(
     nes: NewEpochState, creds: Set[Credential]
 ) -> Mapping[Credential, Coin]:
-    """Stake of registered DReps only.
+    """Stake of registered DReps only, all of them when ``creds`` is empty.
+
+    Not from the pulser: for each registered DRep, the sum over its ``drepDelegs`` of
+    the current instant stake plus proposal deposits (``CompactCoin`` sums, wrapping as
+    ``Word64``; no account balance), each delegator contributing 0 when it has neither.
 
     Haskell: ``queryRegisteredDRepStakeDistr`` (Query.hs:261-285).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.coin import CompactCoin, add_compact_coin
+    from vibe.cardano.ledger.eras.conway.governance.proposals import proposals_deposits
+
+    ls = nes.nes_es.es_l_state
+    registered = ls.ls_cert_state.vstate.vs_dreps
+    instant = ls.ls_utxo_state.utxos_instant_stake.cis_credential_stake
+    deposits = proposals_deposits(ls.ls_utxo_state.utxos_gov_state.cgs_proposals)
+    zero = CompactCoin(0)
+    out: dict[Credential, Coin] = {}
+    for cred in registered if not creds else (c for c in registered if c in creds):
+        total = zero
+        for member in registered[cred].drep_delegs:
+            s, d = instant.get(member), deposits.get(member)
+            v = (
+                (zero if d is None else d)
+                if s is None
+                else (s if d is None else add_compact_coin(s, d))
+            )
+            total = add_compact_coin(total, v)
+        out[cred] = total.from_compact()
+    return out
 
 
 def query_spo_stake_distr(nes: NewEpochState, pools: Set[KeyHash]) -> Mapping[KeyHash, Coin]:
-    """SPO voting stake from the finished pulser. Haskell: ``querySPOStakeDistr`` (Query.hs:287-299)."""
-    raise NotImplementedError(_OWNER)
+    """SPO voting stake from the finished pulser, all pools when ``pools`` is empty.
+
+    Haskell: ``querySPOStakeDistr`` (Query.hs:287-299): ``psPoolDistr`` of the finished
+    pulser (stake plus proposal deposits).
+    """
+    distr = _finished_pulsing_snapshot(nes).ps_pool_distr
+    keys = distr if not pools else (k for k in distr if k in pools)
+    return {k: distr[k].from_compact() for k in keys}
 
 
 def query_committee_members_state(
