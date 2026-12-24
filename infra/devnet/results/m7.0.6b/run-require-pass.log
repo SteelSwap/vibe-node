@@ -1,0 +1,23 @@
+devnet-run: project vibe-devshort-<session>-20261224t061143-0ab4, short slot, requires the images of commit b25f11f9a7bc, profile conway, commit b25f11f9a7bc
+devnet short-slot lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@b25f11f9a7bc purpose="m7.0.6b follow-ups: require image commit" start=2026-12-24T06:11:48Z duration=5m slot=short image=b25f11f9a7bc project=vibe-devshort-<session>-20261224t061143-0ab4
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:b25f11f9a7bc = sha256:40b41c591dd3 revision b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d (the shipped commit)
+devnet-run: vibe-devnet-tests:b25f11f9a7bc = sha256:23f97735605c revision b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d (the shipped commit)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
++ config --images
+vibe-devnet-tests:b25f11f9a7bc
+vibe-devnet-init:11.2.4
+vibe-devnet-vibe-node:b25f11f9a7bc
++ build devnet-tests vibe-node (checks only)
+devnet-run (short slot): vibe-devnet-vibe-node:b25f11f9a7bc = sha256:40b41c591dd344e641a5da4d49b3912921b10da2c107e5ba36b450a1d8595fcf created <time> revision b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d (on the host; not rebuilt)
+devnet-run (short slot): vibe-devnet-tests:b25f11f9a7bc = sha256:23f97735605c085bb49073e94528f20062affa2b298724edea24a78771c0a9ff created <time> revision b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d (on the host; not rebuilt)
+devnet-run (short slot): vibe-devnet-init:11.2.4 = sha256:b8ac8ee2b8fdcf39222e694c36ce7d5bdf8b758a2d04afa9b06a472ace1b8f49 created <time> (on the host; not rebuilt)
++ run -T devnet-tests --version
+devnet-run (short slot): vibe-devnet-tests:b25f11f9a7bc = sha256:23f97735605c085bb49073e94528f20062affa2b298724edea24a78771c0a9ff created <time> revision b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d (on the host; not rebuilt)
+[+] Creating 3/3
+ ✔ Network vibe-devshort-<session>-20261224t061143-0ab4_default  Created0.1s 
+ ✔ Volume "vibe-devshort-<session>-20261224t061143-0ab4_dump"    Created0.0s 
+ ✔ Volume "vibe-devshort-<session>-20261224t061143-0ab4_env"     Created0.0s 
+pytest 9.0.2
+devnet-run: tearing down vibe-devshort-<session>-20261224t061143-0ab4 (exit 0)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-<session>-20261224t061143-0ab4.log

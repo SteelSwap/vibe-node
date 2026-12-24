@@ -66,3 +66,60 @@ the excerpt):
 named `vibe-devnet-*` or `vibe-devshort-*` (the detached container was
 removed by the teardown's sweep), both `HOLDER` and `QUEUE` files were empty
 and both run directories were empty.
+
+## Follow-ups: per-commit image tags and `--require-image-commit`
+
+Plane VNODE-642 (follow-ups on branch `m7.0.6b-short-slot-followups`). Run on
+the devnet host on 2026-12-24 (UTC), through `infra/devnet/devnet-run` only,
+with both locks free at the start of each run. Every run was keyless and
+started no node: the long runs only built the two repo-built images, the
+short run only resolved and checked them and ran `pytest --version` in the
+test image. In the excerpts the session label is written `<session>`, the
+lock directory `$VIBE_DEVNET_DIR`, and image creation times are left out.
+
+| # | Time (UTC) | Run | Slot | Commit | File | Result |
+|---|---|---|---|---|---|---|
+| 1 | 06:05:11 to about 06:06:20 | `docker compose ... build vibe-node devnet-tests` | long | `66354fcc3add` | `run-tags-long-first.log` | both images built, labelled and tagged `:66354fcc3add`; two faults found (below); exit 0 |
+| 2 | 06:08:37 to 06:08:46 | the same build | long | `d08258f36fd4` (fix 1) | `run-tags-long.log` | tagged `:d08258f36fd4`; unlabelled images now print as such; retention ran (2 tags, nothing to remove); exit 0 |
+| 3 | 06:11:25 to 06:11:34 | the same build | long | `b25f11f9a7bc` (fix 2) | `run-tags-long.log` | tagged `:b25f11f9a7bc`; exit 0 |
+| 4 | 06:11:43 to 06:11:50 | `--require-image-commit`: `config --images`, `build` (checks only), `run --rm -T devnet-tests --version` | short | `b25f11f9a7bc` | `run-require-pass.log` | compose resolved `:b25f11f9a7bc` for both images, each carried that revision; `pytest 9.0.2`; exit 0 |
+| 5 | 06:11:51 to 06:11:56 | the same, `--ref 5779f54b` (the branch's first commit, never built) | short | `5779f54b087d` | `run-require-refuse.log` | refused before the lock, 6 s after the call including the ship: neither `:5779f54b087d` image is on the host; exit 2 |
+
+What it shows:
+
+1. **A long build labels and tags.** Each build left `<repo>:local` and
+   `<repo>:<commit12>` on the same image ID, labelled
+   `org.opencontainers.image.revision=<full commit>` (read back with `docker
+   image inspect`).
+2. **A short run can require its commit's images.** Run 4 used
+   `vibe-devnet-vibe-node:b25f11f9a7bc` and `vibe-devnet-tests:b25f11f9a7bc`
+   (not `:local`); its `HOLDER` line named `image=b25f11f9a7bc`, which
+   retention spares. Run 5, for a commit no long run had built, refused at
+   once, without queueing or taking the short lock.
+3. **Two faults the stub docker had hidden, found by run 1 and fixed:**
+   docker prints a missing label read with a bare `{{index}}` as `<no
+   value>` (now read inside `{{with}}`: "unlabelled"; the check could not
+   pass on it either way), and docker printed `.Created` with the host's UTC
+   offset, which the first `sortable()` refused, so retention skipped both
+   repositories (it failed safe: nothing removed). Run 2 then showed a third:
+   its `vibe-devnet-vibe-node` image came wholly from the build cache (only
+   the label differed) and kept run 1's creation time, so creation time
+   cannot tell which tag is newest. Retention now orders by docker's last
+   tag time. The stub docker reproduces all three, and each fix has a test
+   that failed before it.
+
+**Left on the host** at 06:12:06: for each of the two repositories, `:local`
+(the image of `b25f11f9a7bc`) and the per-commit tags `66354fcc3add`,
+`d08258f36fd4` and `b25f11f9a7bc`, each on an image labelled with that
+commit. No tag was removed (3 per repository, under the 5 kept). The two
+images `:local` named before run 1 lost that tag to run 1's build, as every
+long build's images do. The other image entries on the host did not change
+in number from the end of run 1 to the end of run 5 (94, 29 of them
+tagged; counted, not compared by ID). No
+container, volume or network named `vibe-devnet-*` or `vibe-devshort-*`,
+both `HOLDER` and `QUEUE` files empty, and no run directory left.
+
+Retention's removals (7 tags to the 5 newest, in-use tags spared, no other
+repository, no `--force`, no prune), the exclusive run's descriptors and
+the wrapper's label check are covered without Docker by
+`tests/conformance/devnet_lock/`; none of them was exercised live here.

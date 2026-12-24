@@ -12,3 +12,7 @@ url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/devnet
 [[evidence]]
 label = "Live runs on the devnet host: long and short at once, a killed overrun, a short run across the long teardown, the review re-check (infra/devnet/results/m7.0.6b/)"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"
+
+[[evidence]]
+label = "Follow-ups: per-commit image tags and labels, --require-image-commit, retention by last tag time, no short-lock descriptor in an exclusive run's children; Docker-free tests plus five live runs on the devnet host (infra/devnet/results/m7.0.6b/, Follow-ups)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"
