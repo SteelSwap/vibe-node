@@ -720,7 +720,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** exact if ported faithfully; the corpus budgets catch mistakes. CPython bigints are slower than GMP on huge operands, which adds to the timing-gate risk.
 
-**Status:** kept by decision.
+**Status:** kept by decision. The budget side (`SatInt` saturation in Haskell's order, the `ExMemoryUsage` size streams including `maxBound` for pairs and 100-character chunks for strings, element-wise `CostStream` spending, the 1.71 cost models A-E): ported in the uplc fork (m7.5.4, master 9f95730); not yet in vibe's pin, arrives with 5.10.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
