@@ -43,10 +43,20 @@ Versions,ParamName}``) and plutus-core's ``CostModelInterface``, through
   (which ledger languages, Plutus Core versions and builtins exist at each
   protocol version, ``maxBoundsByPV``) and the ``ParamName`` tables.
 * ``deserialiseScript`` (``PlutusLedgerApi.Common.SerialisedScript``):
-  ``unflatten(script, ledger_language=, protocol_version=)`` from ``uplc.tools``
-  and its ``ScriptDecodeError`` (``kind`` is the Haskell constructor). Module
-  5.10 moves it to ``uplc.ledger_api`` with the uplc pin bump; only this
-  facade changes then.
+  ``deserialise_script(ll, pv, bytes)`` from ``uplc.ledger_api.serialised_script``,
+  returning a ``ScriptForEvaluation`` or raising its ``ScriptDecodeError``
+  (``kind`` is the Haskell constructor, ``show()`` its derived ``Show``).
+* ``mkEvaluationContext`` of ``PlutusLedgerApi.V{1,2,3,4}.EvaluationContext``:
+  ``mk_evaluation_context(ll, params)`` from
+  ``uplc.ledger_api.evaluation_context``, returning the ``EvaluationContext``
+  and the ``CostModelApplyWarn`` list, or raising plutus-core's
+  ``CostModelApplyError`` (``uplc.cost_model``).
+* ``evaluateScriptRestricting`` / ``evaluateScriptCounting``
+  (``PlutusLedgerApi.Common.Eval``): ``evaluate_script_restricting`` /
+  ``evaluate_script_counting`` from ``uplc.ledger_api.eval``, with
+  ``VerboseMode``; they return ``(logs, result)``, ``result`` the spent
+  ``Budget`` (plutus-core's ``ExBudget``) or the ``EvaluationError``, whose
+  ``show()`` is the text the ledger's ``PlutusFailure`` quotes.
 * ``PlutusLedgerLanguage`` is plutus-ledger-api's enum. The ledger's
   ``Cardano.Ledger.Plutus.Language`` is a different Haskell type, owned by
   :mod:`vibe.cardano.ledger.core.plutus.language`; the two have the same
@@ -68,6 +78,7 @@ from uplc.ast import (
     PlutusList,
     PlutusMap,
 )
+from uplc.cost_model import Budget, CostModelApplyError
 from uplc.data_codec import (
     DataDecodeError,
     data_eq,
@@ -78,6 +89,13 @@ from uplc.data_codec import (
     memory_usage,
     serialise_data,
 )
+from uplc.ledger_api.eval import (
+    EvaluationError,
+    VerboseMode,
+    evaluate_script_counting,
+    evaluate_script_restricting,
+)
+from uplc.ledger_api.evaluation_context import EvaluationContext, mk_evaluation_context
 from uplc.ledger_api.param_name import (
     INT64_MAX_BOUND,
     CostModelApplyWarn,
@@ -104,6 +122,11 @@ from uplc.ledger_api.protocol_versions import (
     van_rossem_pv,
     vasil_pv,
 )
+from uplc.ledger_api.serialised_script import (
+    ScriptDecodeError,
+    ScriptForEvaluation,
+    deserialise_script,
+)
 from uplc.ledger_api.versions import (
     MaxBounds,
     PlcVersion,
@@ -116,7 +139,6 @@ from uplc.ledger_api.versions import (
     plc_versions_available_in,
     plc_versions_introduced_in,
 )
-from uplc.tools import ScriptDecodeError, unflatten
 
 #: The concrete ``Data`` constructors, for ``isinstance`` checks.
 DATA_TYPES: tuple[type[PlutusData], ...] = (
@@ -128,12 +150,16 @@ DATA_TYPES: tuple[type[PlutusData], ...] = (
 )
 
 __all__ = [
+    "Budget",
+    "CostModelApplyError",
+    "CostModelApplyWarn",
     "DATA_TYPES",
+    "DataDecodeError",
+    "EvaluationContext",
+    "EvaluationError",
     "INT64_MAX_BOUND",
     "INT_MAX_BOUND",
     "KNOWN_PVS",
-    "CostModelApplyWarn",
-    "DataDecodeError",
     "MajorProtocolVersion",
     "MaxBounds",
     "PlcVersion",
@@ -145,6 +171,8 @@ __all__ = [
     "PlutusList",
     "PlutusMap",
     "ScriptDecodeError",
+    "ScriptForEvaluation",
+    "VerboseMode",
     "allegra_pv",
     "alonzo_pv",
     "builtins_available_in",
@@ -154,14 +182,18 @@ __all__ = [
     "data_hash",
     "decode_data",
     "decode_data_at",
+    "deserialise_script",
     "dijkstra_pv",
     "encode_data",
+    "evaluate_script_counting",
+    "evaluate_script_restricting",
     "future_pv",
     "ledger_language_introduced_in",
     "ledger_languages_available_in",
     "mary_pv",
     "max_bounds_by_pv",
     "memory_usage",
+    "mk_evaluation_context",
     "newest_pv",
     "param_names",
     "plc_versions_available_in",
@@ -173,7 +205,6 @@ __all__ = [
     "show_param_name",
     "tag_with_param_names",
     "to_cost_model_params",
-    "unflatten",
     "valentine_pv",
     "van_rossem_pv",
     "vasil_pv",

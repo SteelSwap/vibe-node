@@ -290,7 +290,8 @@ def test_decode_plutus_runnable_keeps_the_error() -> None:
     trailing = PlutusBinary(bytes.fromhex("45010000249900"))
     v3 = decode_plutus_runnable(10, Plutus(Language.PlutusV3, trailing))
     assert not is_valid_plutus_runnable(v3)
-    assert "RemainderError" in str(v3.decoded)
+    assert v3.decoded.kind == "RemainderError"
+    assert v3.decoded.show() == 'RemainderError "\\NUL"'
     v1 = decode_plutus_runnable(10, Plutus(Language.PlutusV1, trailing))
     assert is_valid_plutus_runnable(v1)
     assert v3.script_hash == hash_plutus_script(Plutus(Language.PlutusV3, trailing))

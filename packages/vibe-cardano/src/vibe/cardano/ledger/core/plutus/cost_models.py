@@ -18,21 +18,20 @@ covers two Haskell modules, grouped as the ledger consumes them:
 
 ``ExUnits``, ``Prices`` and ``OrdExUnits`` (``Cardano.Ledger.Plutus.ExUnits``)
 live in :mod:`vibe.cardano.ledger.core.plutus.ex_units` (rework plan §11.1).
-``CostModelApplyWarn`` (plutus-core ``CostModelInterface``) has one owner, the
-uplc fork, through :mod:`vibe.cardano.core_types`.
+``CostModelApplyWarn`` and ``CostModelApplyError`` (plutus-core
+``CostModelInterface``) have one owner, the uplc fork, through
+:mod:`vibe.cardano.core_types`.
 
 The evaluation context. Haskell's ``mkCostModel`` runs plutus-ledger-api's
 ``mkEvaluationContext``: ``tagWithParamNames`` (pair the values with the
 version's ``ParamName`` list; too many or too few only warn, missing ones are
 ``maxBound``) and then ``applyCostModelParams`` onto every semantics variant's
-default cost model. The first half is the uplc fork's ``tag_with_param_names``
-and is done here. The second half, and the ``EvaluationContext`` type, are
-module 5.7's (plutus-ledger-api evaluation); until 5.7 lands the context is a
-:class:`PendingEvaluationContext` (see the TODO on it). With plutus 1.71 the
+default cost model (``mkDynEvaluationContext``). Both halves, and the
+``EvaluationContext`` type, are the uplc fork's port (module 5.7,
+``mk_evaluation_context`` through the core-types facade). With plutus 1.71 the
 parameter count never makes ``mkEvaluationContext`` fail
 (``PlutusLedgerApi.Common.ParamName.tagWithParamNames``,
-vendor/plutus/plutus-ledger-api/src/PlutusLedgerApi/Common/ParamName.hs:86-112),
-so what the decoders and parsers here accept and reject is already Haskell's.
+vendor/plutus/plutus-ledger-api/src/PlutusLedgerApi/Common/ParamName.hs:86-112).
 """
 
 from __future__ import annotations
@@ -42,11 +41,11 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from vibe.cardano.core_types import CostModelApplyError
 from vibe.cardano.ledger.core.plutus.language import Language, non_native_languages
 
 if TYPE_CHECKING:
     from vibe.cardano.binary.decoding import Decoder
-    from vibe.cardano.core_types import CostModelApplyWarn
 
 __haskell_api__ = "Cardano.Ledger.Plutus.CostModels"
 
@@ -56,11 +55,9 @@ Encoder = Any
 
 __all__ = [
     "CostModel",
-    "CostModelApplyError",
     "CostModels",
     "CostModelsUpdate",
     "LangDepView",
-    "PendingEvaluationContext",
     "cost_model_from_map",
     "cost_model_init_param_count",
     "cost_model_init_param_names",
@@ -96,56 +93,32 @@ _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 
 
-class CostModelApplyError(Exception):
-    """Applying cost-model parameters to the Plutus evaluator failed.
+class _LazyEvaluationContext:
+    """``cmEvaluationContext`` before it is forced: Haskell's field is lazy on purpose.
 
-    Haskell: ``PlutusCore.Evaluation.Machine.CostModelInterface.CostModelApplyError``
-    (``vendor/plutus/plutus-core/plutus-core/src/PlutusCore/Evaluation/Machine/CostModelInterface.hs:244-252``):
-    ``CMUnknownParamError Text | CMInternalReadError | CMInternalWriteError String``.
-    Defined here, once, because ``mkCostModel`` returns it; plutus-ledger-api's
-    ``mkEvaluationContext`` (5.7) raises this same class. ``kind`` is the
-    constructor name and ``detail`` its payload. ``str()`` is the derived
-    ``Show`` text, which the ledger embeds in its ``fail`` messages
-    (``validateCostModel``, ``mkCostModelsLenient``, ``decodeCostModelLegacy``).
+    ``mkCostModelLazy`` (CostModels.hs:349-359) stores the unevaluated
+    ``fst <$> runWriterT (mkEvaluationContext cm)``; only
+    ``getCostModelEvaluationContext`` (or ``mkCostModel``, which forces it)
+    builds it. Building it applies the parameters to every semantics variant's
+    cost model, so a decoded ``PParams`` whose cost models are never used for
+    evaluation never pays for it. The result (the ``EvaluationContext`` or the
+    ``CostModelApplyError``) is kept once built, as a forced thunk is.
     """
 
-    def __init__(self, kind: str, detail: str = "") -> None:
-        if kind not in ("CMUnknownParamError", "CMInternalReadError", "CMInternalWriteError"):
-            raise ValueError(f"unknown CostModelApplyError constructor {kind!r}")
-        super().__init__(kind, detail)
-        self.kind = kind
-        self.detail = detail
+    __slots__ = ("_lang", "_params", "_result")
 
-    def __str__(self) -> str:
-        if self.kind == "CMInternalReadError":
-            return self.kind
-        from vibe.cardano.ledger.core import _aeson as a
+    def __init__(self, lang: Language, params: tuple[int, ...]) -> None:
+        self._lang = lang
+        self._params = params
+        self._result: object = None
 
-        return f"{self.kind} {a.show_text(self.detail)}"
-
-
-@dataclass(frozen=True, slots=True)
-class PendingEvaluationContext:
-    """The part of ``mkEvaluationContext`` that runs before ``applyCostModelParams``.
-
-    ``tagWithParamNames`` then ``toCostModelParams``
-    (``PlutusLedgerApi.V<n>.EvaluationContext.mkEvaluationContext``,
-    vendor/plutus/plutus-ledger-api/src/PlutusLedgerApi/V1/EvaluationContext.hs):
-    ``cost_model_params`` is plutus-core's ``CostModelParams`` (``Map Text
-    Int64``: every name of the version's ``ParamName`` enum, a missing value
-    filled with ``maxBound``) and ``warnings`` the ``CostModelApplyWarn`` list
-    the ``WriterT`` collected. ``ledger_language`` is plutus-ledger-api's
-    language index (PlutusV3 for the ledger's PlutusV4, CostModels.hs:357).
-
-    TODO(m7.5.7, m7.5.10): replace with plutus-ledger-api's ``EvaluationContext``
-    (``mkDynEvaluationContext``: ``applyCostModelParams`` per semantics variant),
-    which 5.7 adds to the uplc fork; then ``mk_cost_model`` also returns its
-    ``CostModelApplyError``. Nothing evaluates a script before 5.10.
-    """
-
-    ledger_language: int
-    cost_model_params: Mapping[str, int]
-    warnings: tuple[CostModelApplyWarn, ...]
+    def force(self) -> object:
+        if self._result is None:
+            try:
+                self._result = _mk_evaluation_context(self._lang, self._params)
+            except CostModelApplyError as e:
+                self._result = e
+        return self._result
 
 
 def _check_int64_list(params: Sequence[int]) -> tuple[int, ...]:
@@ -157,22 +130,19 @@ def _check_int64_list(params: Sequence[int]) -> tuple[int, ...]:
     return out
 
 
-def _mk_evaluation_context(lang: Language, params: tuple[int, ...]) -> PendingEvaluationContext:
-    """``PlutusLedgerApi.V<n>.mkEvaluationContext`` up to ``applyCostModelParams`` (CostModels.hs:349-359)."""
-    from vibe.cardano.core_types import (
-        PlutusLedgerLanguage,
-        tag_with_param_names,
-        to_cost_model_params,
-    )
+def _mk_evaluation_context(lang: Language, params: tuple[int, ...]) -> object:
+    """``PlutusLedgerApi.V<n>.mkEvaluationContext params``, warnings dropped (CostModels.hs:349-359).
+
+    ``fst <$> runWriterT (mkEvaluationContext cm)``: the ``EvaluationContext``;
+    the ``CostModelApplyWarn`` list is discarded, as the ledger does. Raises
+    ``CostModelApplyError``.
+    """
+    from vibe.cardano.core_types import PlutusLedgerLanguage, mk_evaluation_context
 
     # ``PlutusV4 -> PV3.mkEvaluationContext`` (CostModels.hs:357).
     ll = PlutusLedgerLanguage(min(int(lang), int(Language.PlutusV3)))
-    tagged, warnings = tag_with_param_names(ll, params)
-    return PendingEvaluationContext(
-        ledger_language=int(ll),
-        cost_model_params=MappingProxyType(to_cost_model_params(tagged)),
-        warnings=tuple(warnings),
-    )
+    ctx, _warnings = mk_evaluation_context(ll, params)
+    return ctx
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,9 +153,9 @@ class CostModel:
     ``cmValues``: the parameters exactly as supplied, in ``ParamName`` order,
     kept for re-serialisation even when their count differs from what the
     evaluator expects (Conway allows that). ``evaluation_context`` is
-    ``cmEvaluationContext``: the evaluation context
-    (:class:`PendingEvaluationContext` until 5.7) or the
-    :class:`CostModelApplyError` that building it raised. As in Haskell's
+    ``cmEvaluationContext``: plutus-ledger-api's ``EvaluationContext`` or the
+    ``CostModelApplyError`` that building it raised, built when first asked
+    for (:func:`get_cost_model_evaluation_context`). As in Haskell's
     ``Eq``/``Ord`` instances (CostModels.hs:187-197), it takes no part in
     equality, ordering or hashing.
 
@@ -202,26 +172,25 @@ class CostModel:
 
 
 def mk_cost_model_lazy(lang: Language, params: Sequence[int]) -> CostModel:
-    """Build a cost model and keep any :class:`CostModelApplyError` inside it.
+    """Build a cost model and keep any ``CostModelApplyError`` inside it.
 
-    Haskell: ``mkCostModelLazy`` (CostModels.hs:349-359).
+    Haskell: ``mkCostModelLazy`` (CostModels.hs:349-359). The context is
+    built only when :func:`get_cost_model_evaluation_context` first asks for
+    it, as Haskell's lazy ``cmEvaluationContext`` field is.
     """
     lang = Language(lang)
     values = _check_int64_list(params)
-    ctx: object
-    try:
-        ctx = _mk_evaluation_context(lang, values)
-    except CostModelApplyError as e:  # pragma: no cover - only 5.7's applyCostModelParams raises
-        ctx = e
-    return CostModel(lang, values, ctx)
+    return CostModel(lang, values, _LazyEvaluationContext(lang, values))
 
 
 def get_cost_model_evaluation_context(cm: CostModel) -> object:
-    """The evaluation context, or raise the stored :class:`CostModelApplyError`.
+    """The evaluation context, or raise the stored ``CostModelApplyError``.
 
     Haskell: ``getCostModelEvaluationContext`` (CostModels.hs:367-368).
     """
     ctx = cm.evaluation_context
+    if isinstance(ctx, _LazyEvaluationContext):
+        ctx = ctx.force()
     if isinstance(ctx, CostModelApplyError):
         raise ctx
     if ctx is None:
@@ -230,7 +199,7 @@ def get_cost_model_evaluation_context(cm: CostModel) -> object:
 
 
 def mk_cost_model(lang: Language, params: Sequence[int]) -> CostModel:
-    """Build a cost model, raising :class:`CostModelApplyError` if the evaluator rejects it.
+    """Build a cost model, raising ``CostModelApplyError`` if the evaluator rejects it.
 
     Haskell: ``mkCostModel`` (CostModels.hs:344-347), through
     ``PlutusLedgerApi.V<n>.mkEvaluationContext``; ``PlutusV4`` uses the V3
@@ -249,7 +218,7 @@ def validate_cost_model(lang: Language, params: Sequence[int]) -> CostModel:
     try:
         return mk_cost_model(lang, params)
     except CostModelApplyError as e:
-        raise ValueError(str(e)) from e
+        raise ValueError(e.show()) from e
 
 
 def cost_model_param_names(lang: Language) -> tuple[str, ...]:
@@ -555,7 +524,7 @@ def mk_cost_models_lenient(raw: Mapping[int, Sequence[int]]) -> CostModels:
         try:
             valid[lang] = mk_cost_model(lang, raw[k])
         except CostModelApplyError as e:
-            raise ValueError(f"CostModel construction failure: {e}") from e
+            raise ValueError(f"CostModel construction failure: {e.show()}") from e
     return CostModels(valid=valid, unknown=unknown)
 
 
@@ -634,8 +603,9 @@ def encode_cost_models(cms: CostModels, version: int = 9) -> bytes:
 # (``vibe.cardano.binary.decoding``, contract 1.0, implemented by m7.1.1).
 
 
-def _fail(d: Decoder, e: Exception) -> NoReturn:
-    d.fail(str(e))
+def _fail(d: Decoder, message: str) -> NoReturn:
+    """``fail message`` (``MonadFail`` of the decoder)."""
+    d.fail(message)
     raise AssertionError("unreachable")  # pragma: no cover
 
 
@@ -672,7 +642,7 @@ def decode_cost_models_lenient(d: Decoder) -> CostModels:
     try:
         return mk_cost_models_lenient(raw)
     except ValueError as e:
-        _fail(d, e)
+        _fail(d, str(e))
 
 
 def _decode_cost_model_legacy(d: Decoder, lang: Language) -> CostModel:
@@ -688,7 +658,7 @@ def _decode_cost_model_legacy(d: Decoder, lang: Language) -> CostModel:
     try:
         return mk_cost_model(lang, values)
     except CostModelApplyError as e:
-        _fail(d, e)
+        _fail(d, e.show())
 
 
 def decode_cost_models_failing(d: Decoder) -> CostModels:
@@ -724,7 +694,7 @@ def decode_cost_model(d: Decoder, lang: Language) -> CostModel:
     try:
         return mk_cost_model(lang, values)
     except CostModelApplyError as e:
-        _fail(d, e)
+        _fail(d, e.show())
 
 
 # --- Language views (Alonzo/PParams.hs:531-585) --------------------------------

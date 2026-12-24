@@ -56,7 +56,6 @@ from typing import NamedTuple
 import pytest
 from uplc.ast import Lambda, Program
 from uplc.cost_model import (
-    Budget,
     default_builtin_cost_model_for_testing,
     default_cek_machine_cost_model_for_testing,
 )
@@ -70,6 +69,8 @@ from uplc.transformer.debrujin_variables import (
     FreeVariableError,
 )
 from uplc.util import NodeTransformer
+
+from vibe.cardano.core_types import Budget
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
