@@ -33,16 +33,22 @@ import cbor2
 import pytest
 from cddl_helpers import cardano_overrides
 
+from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.network import (
     chainsync,
     keepalive,
-    local_statequery,
-    local_txmonitor,
-    local_txsubmission,
     peersharing,
 )
+from vibe.cardano.network.block import encode_point, read_point
 from vibe.cardano.network.blockfetch import codec as blockfetch
 from vibe.cardano.network.handshake import codec as handshake
+from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
+from vibe.cardano.network.node_to_client.local_state_query import type as lsq
+from vibe.cardano.network.node_to_client.local_tx_monitor import codec as ltm_codec
+from vibe.cardano.network.node_to_client.local_tx_monitor import type as ltm
+from vibe.cardano.network.node_to_client.local_tx_submission import codec as lts_codec
+from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
+from vibe.cardano.network.node_to_client.version import NodeToClientVersion
 from vibe.cardano.network.txsubmission import codec as txsubmission
 from vibe.tools.oracle.cddl import CddlOracle
 
@@ -77,6 +83,74 @@ def _version_data(data: bytes) -> object:
     return handshake._decode_version_data(cbor2.loads(data))
 
 
+def _raw(b: bytes) -> bytes:
+    return b
+
+
+def _read_raw(d: Decoder) -> bytes:
+    """An opaque payload (Haskell's ``Any``): the bytes of one CBOR term."""
+    return d.with_slice(lambda d: d.skip_term())[1]  # type: ignore[attr-defined]
+
+
+def _read_int(d: Decoder) -> int:
+    """``Serialise Int``: the CDDL suite's ``Reject`` (LocalTxSubmission/Test.hs:97)."""
+    return d.decode_int()
+
+
+def _read_word64(d: Decoder) -> int:
+    """``Serialise SlotNo``."""
+    return d.decode_word64()
+
+
+# The codecs as the CDDL suite instantiates them (ouroboros-network/protocols/
+# tests-lib/.../Codec/CDDL.hs); LocalTxMonitor and LocalStateQuery through the
+# node's wrappers at NodeToClientV_23.
+_LTS = lts_codec.codec_local_tx_submission(_raw, _read_raw, _raw, _read_int)
+_LTM = ltm_codec.cardano_codec_local_tx_monitor(
+    NodeToClientVersion.NodeToClientV_23, _raw, _read_raw, _raw, _read_raw, _raw, _read_word64
+)
+_LSQ = lsq_codec.cardano_codec_local_state_query(
+    NodeToClientVersion.NodeToClientV_23,
+    encode_point,
+    read_point,
+    _raw,
+    _read_raw,
+    lambda _q, r: r,
+    lambda _q, d: _read_raw(d),
+)
+
+
+def _at(decode: Callable[[bytes], object], name: str) -> Callable[[bytes], object]:
+    decode.__name__ = name
+    return decode
+
+
+#: The agencies of unit_decodeLocalTxSubmission / unit_decodeLocalTxMonitor /
+#: unit_decodeLocalStateQuery (Main.hs:935-981); the query of SingQuerying is
+#: never looked at, as in Haskell.
+LTS_DECODERS = tuple(
+    _at(lambda b, s=s: _LTS.decode(s, b), f"lts@{s.value}") for s in (lts.StIdle, lts.StBusy)
+)
+LTM_DECODERS = tuple(
+    _at(lambda b, s=s: _LTM.decode(s, b), f"ltm@{ltm.state_name(s)}")
+    for s in (
+        ltm.StIdle,
+        ltm.StAcquired,
+        ltm.StAcquiring,
+        *(ltm.StBusy(k) for k in ltm.StBusyKind),
+    )
+)
+LSQ_DECODERS = tuple(
+    _at(lambda b, s=s, f=f: _LSQ.decode(s, f, b), f"lsq@{s.value}")
+    for s, f in (
+        (lsq.StIdle, lsq.STATE_IDLE),
+        (lsq.StAcquired, lsq.STATE_ACQUIRED),
+        (lsq.StAcquiring, lsq.STATE_ACQUIRING),
+        (lsq.StQuerying, lsq.StateQuerying(None)),
+    )
+)
+
+
 #: spec -> (decoders tried in turn: the agencies of decodeMsg; fix-up name)
 DECODERS: dict[str, tuple[tuple[Callable[[bytes], object], ...], str | None]] = {
     "network/handshake-node-to-node-v14": ((_handshake_n2n,), "handshake"),
@@ -96,9 +170,9 @@ DECODERS: dict[str, tuple[tuple[Callable[[bytes], object], ...], str | None]] = 
     ),
     "network/keep-alive": ((keepalive.decode_message,), None),
     "network/peer-sharing-v14": ((peersharing.decode_message,), None),
-    "network/local-tx-submission": ((local_txsubmission.decode_message,), None),
-    "network/local-tx-monitor": ((local_txmonitor.decode_message,), None),
-    "network/local-state-query": ((local_statequery.decode_message,), None),
+    "network/local-tx-submission": (LTS_DECODERS, None),
+    "network/local-tx-monitor": (LTM_DECODERS, None),
+    "network/local-state-query": (LSQ_DECODERS, None),
 }
 
 

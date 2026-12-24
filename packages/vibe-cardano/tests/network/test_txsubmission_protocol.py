@@ -33,6 +33,7 @@ from vibe.cardano.network.txsubmission_protocol import (
     TxSubmissionProtocol,
     # States
     TxSubmissionState,
+    TxSubmissionStateToken,
 )
 from vibe.core.protocols.agency import Agency, Message, PeerRole
 from vibe.core.protocols.codec import CodecError
@@ -269,30 +270,50 @@ class TestTxSubmissionCodec:
 
 
 class TestLimits:
-    """Verify size and time limits are defined for relevant states."""
+    """The per-token tables are Haskell's (TxSubmission2/Codec.hs:46-88).
 
-    def test_size_limits_defined(self) -> None:
-        assert TxSubmissionState.StInit in TX_SUBMISSION_SIZE_LIMITS
-        assert TxSubmissionState.StIdle in TX_SUBMISSION_SIZE_LIMITS
-        assert TxSubmissionState.StTxIds in TX_SUBMISSION_SIZE_LIMITS
-        assert TxSubmissionState.StTxs in TX_SUBMISSION_SIZE_LIMITS
+    test_n2n_driver_limits.py checks them against the vendored source line by
+    line; these pin the values the old tables had wrong.
+    """
+
+    def test_size_limits_cover_every_active_token(self) -> None:
+        assert set(TX_SUBMISSION_SIZE_LIMITS) == set(TxSubmissionStateToken) - {
+            TxSubmissionStateToken.StDone
+        }
 
     def test_idle_size_limit(self) -> None:
-        assert TX_SUBMISSION_SIZE_LIMITS[TxSubmissionState.StIdle] == 65535
+        assert TX_SUBMISSION_SIZE_LIMITS[TxSubmissionStateToken.StIdle] == 65535
+
+    def test_txids_size_limit_is_large(self) -> None:
+        """``SingTxIds _ = largeByteLimit`` (Codec.hs:55-56), not 65535."""
+        assert TX_SUBMISSION_SIZE_LIMITS[TxSubmissionStateToken.StTxIdsBlocking] == 2500000
+        assert TX_SUBMISSION_SIZE_LIMITS[TxSubmissionStateToken.StTxIdsNonBlocking] == 2500000
 
     def test_txs_size_limit(self) -> None:
-        """StTxs allows larger messages for full transactions."""
-        assert TX_SUBMISSION_SIZE_LIMITS[TxSubmissionState.StTxs] == 2500000
+        assert TX_SUBMISSION_SIZE_LIMITS[TxSubmissionStateToken.StTxs] == 2500000
 
-    def test_time_limits_defined(self) -> None:
-        assert TxSubmissionState.StInit in TX_SUBMISSION_TIME_LIMITS
-        assert TxSubmissionState.StIdle in TX_SUBMISSION_TIME_LIMITS
-        assert TxSubmissionState.StTxIds in TX_SUBMISSION_TIME_LIMITS
-        assert TxSubmissionState.StTxs in TX_SUBMISSION_TIME_LIMITS
+    def test_time_limits(self) -> None:
+        """Codec.hs:83-87: only non-blocking StTxIds and StTxs time out (shortWait)."""
+        assert TX_SUBMISSION_TIME_LIMITS == {
+            TxSubmissionStateToken.StInit: None,
+            TxSubmissionStateToken.StIdle: None,
+            TxSubmissionStateToken.StTxIdsBlocking: None,
+            TxSubmissionStateToken.StTxIdsNonBlocking: 10.0,
+            TxSubmissionStateToken.StTxs: 10.0,
+        }
 
-    def test_idle_no_timeout(self) -> None:
-        """StIdle has no timeout (server drives at own pace)."""
-        assert TX_SUBMISSION_TIME_LIMITS[TxSubmissionState.StIdle] is None
+    def test_txids_token_follows_the_blocking_flag(self) -> None:
+        proto = TxSubmissionProtocol()
+        blocking = TsMsgRequestTxIds(blocking=True, ack_count=0, req_count=1)
+        non_blocking = TsMsgRequestTxIds(blocking=False, ack_count=0, req_count=1)
+        assert (
+            proto.state_token(TxSubmissionState.StTxIds, blocking)
+            is TxSubmissionStateToken.StTxIdsBlocking
+        )
+        assert (
+            proto.state_token(TxSubmissionState.StTxIds, non_blocking)
+            is TxSubmissionStateToken.StTxIdsNonBlocking
+        )
 
 
 # ---------------------------------------------------------------------------

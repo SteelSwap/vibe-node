@@ -10,6 +10,7 @@ import struct
 
 import pytest
 
+from vibe.core.multiplexer.errors import SDUDecodeError
 from vibe.core.multiplexer.segment import (
     DEFAULT_TIMEOUT,
     HANDSHAKE_TIMEOUT,
@@ -115,17 +116,19 @@ class TestMaxPayload:
 
 
 class TestZeroPayload:
-    """Empty payload works correctly."""
+    """An empty payload encodes, but Haskell's decoder rejects it.
+
+    encodeSDU writes any length (Codec.hs:39-53); decodeSDUHeader returns
+    ``SDUDecodeError "short SDU"`` for length 0 (Codec.hs:75-83).
+    """
 
     def test_zero_payload(self) -> None:
         seg = MuxSegment(timestamp=0, protocol_id=0, is_initiator=True, payload=b"")
         wire = encode_segment(seg)
         assert len(wire) == SEGMENT_HEADER_SIZE
 
-        decoded, consumed = decode_segment(wire)
-        assert decoded.payload == b""
-        assert decoded.protocol_id == 0
-        assert consumed == SEGMENT_HEADER_SIZE
+        with pytest.raises(SDUDecodeError, match="short SDU"):
+            decode_segment(wire)
 
 
 class TestKnownBytes:
@@ -175,7 +178,7 @@ class TestDecodeErrors:
     """Decode raises on malformed input."""
 
     def test_short_header(self) -> None:
-        with pytest.raises(ValueError, match="need at least 8 bytes"):
+        with pytest.raises(ValueError, match="not enough bytes"):
             decode_segment(b"\x00" * 7)
 
     def test_short_payload(self) -> None:

@@ -14,7 +14,9 @@ cardano-node 11.2.4). The contract modules are:
 Implementation modules:
 
 - :mod:`vibe.cardano.storage.chain_db.paths`: candidates, iterator paths and
-  reachability through the VolatileDB (``ChainDB.Impl.Paths``).
+  reachability through the VolatileDB (``ChainDB.Impl.Paths``);
+- :mod:`vibe.cardano.storage.chain_db.iterator_impl`: iterators streaming a
+  range across the ImmutableDB and the VolatileDB (``ChainDB.Impl.Iterator``).
 
 This ``__init__`` re-exports nothing, so importing a contract never imports an
 implementation (contract layering rule, ``packages/vibe-cardano/CONVENTIONS.md``).

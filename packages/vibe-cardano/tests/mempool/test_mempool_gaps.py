@@ -3,11 +3,10 @@
 These tests close coverage gaps identified in the P5 mempool audit:
     1. Hypothesis RuleBasedStateMachine — stateful property testing
     2. Fairness — large txs aren't starved by block selection
-    3. Timeout / eviction — evict_expired honours slot-based TTL
     4. Semigroup — batch vs one-at-a-time produce identical snapshots
     5. Cannot-forge — edge cases for block selection
     6. Trace / observability — callback hooks fire on add/reject
-    7. TxSeq internals — ticket lookup and split_by_size
+    7. TxSeq internals — ticket lookup (the TxSeq port is test_txseq.py)
 
 Haskell references:
     Ouroboros.Consensus.Mempool.Impl.Pure (pureSyncWithLedger invariants)
@@ -295,52 +294,6 @@ async def test_fairness_block_selection_not_smallest_first():
 
 
 # ---------------------------------------------------------------------------
-# 3. Timeout / eviction
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_evict_expired_removes_old_txs():
-    """Transactions past the timeout are evicted by evict_expired."""
-    validator = MockValidator()
-    config = MempoolConfig(capacity_bytes=10000, tx_timeout_slots=100)
-    pool = Mempool(config=config, validator=validator, current_slot=0)
-
-    tx1 = make_tx(1, 100)
-    tx2 = make_tx(2, 200)
-    await pool.add_tx(tx1)
-    await pool.add_tx(tx2)
-
-    # Advance time past the timeout (slot 0 + 100 = 100).
-    evicted = await pool.evict_expired(current_slot=100)
-
-    assert len(evicted) == 2
-    assert pool.size == 0
-    assert pool.total_size_bytes == 0
-
-
-@pytest.mark.asyncio
-async def test_evict_expired_retains_fresh_txs():
-    """Transactions within the timeout window are retained."""
-    validator = MockValidator()
-    config = MempoolConfig(capacity_bytes=10000, tx_timeout_slots=100)
-    pool = Mempool(config=config, validator=validator, current_slot=50)
-
-    tx = make_tx(1, 100)
-    await pool.add_tx(tx)
-
-    # Only 49 slots have passed — should not evict (50 + 49 = 99 < 50 + 100).
-    evicted = await pool.evict_expired(current_slot=99)
-    assert len(evicted) == 0
-    assert pool.size == 1
-
-    # At exactly the timeout boundary (slot 150 = 50 + 100).
-    evicted = await pool.evict_expired(current_slot=150)
-    assert len(evicted) == 1
-    assert pool.size == 0
-
-
-# ---------------------------------------------------------------------------
 # 4. Semigroup — batch vs sequential equivalence
 # ---------------------------------------------------------------------------
 
@@ -377,7 +330,6 @@ async def test_semigroup_add_one_at_a_time_vs_batch():
     for t1, t2 in zip(snap1.tickets, snap2.tickets):
         assert t1.validated_tx.tx_id == t2.validated_tx.tx_id
         assert t1.ticket_no == t2.ticket_no
-        assert t1.measure == t2.measure
 
 
 @pytest.mark.asyncio
@@ -503,7 +455,7 @@ async def test_trace_reject_tx_fires_callback():
 
 
 # ---------------------------------------------------------------------------
-# 7. TxSeq internals — ticket lookup and split
+# 7. TxSeq internals — ticket lookup
 # ---------------------------------------------------------------------------
 
 
@@ -527,85 +479,6 @@ async def test_txseq_ticket_number_lookup():
 
     # Non-existent ticket.
     assert pool.get_ticket_by_no(999) is None
-
-
-@pytest.mark.asyncio
-async def test_txseq_split_by_size():
-    """split_by_size splits at the exact cumulative size boundary.
-
-    Given txs of sizes [100, 200, 150, 300], split at max_size=300:
-        prefix: [100, 200] (cumulative 300 <= 300)
-        suffix: [150, 300]
-    """
-    validator = MockValidator()
-    config = MempoolConfig(capacity_bytes=10000)
-    pool = Mempool(config=config, validator=validator, current_slot=0)
-
-    sizes = [100, 200, 150, 300]
-    for i, size in enumerate(sizes):
-        await pool.add_tx(make_tx(i, size))
-
-    prefix, suffix = pool.split_by_size(300)
-
-    prefix_sizes = [t.validated_tx.tx_size for t in prefix]
-    suffix_sizes = [t.validated_tx.tx_size for t in suffix]
-
-    assert prefix_sizes == [100, 200]
-    assert suffix_sizes == [150, 300]
-    assert sum(prefix_sizes) == 300
-    assert sum(suffix_sizes) == 450
-
-    # Split at 0 — everything in suffix.
-    prefix_0, suffix_0 = pool.split_by_size(0)
-    assert len(prefix_0) == 0
-    assert len(suffix_0) == 4
-
-    # Split at 10000 — everything in prefix.
-    prefix_all, suffix_all = pool.split_by_size(10000)
-    assert len(prefix_all) == 4
-    assert len(suffix_all) == 0
-
-
-# ---------------------------------------------------------------------------
-# 8. Timeout evicts old txs (Haskell parity gap)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_mempool_timeout_evicts_old_txs():
-    """Transactions older than the configured timeout are evicted.
-
-    Verifies that evict_expired removes exactly those txs added before
-    the timeout threshold, while retaining fresher ones.
-
-    Haskell reference:
-        The Haskell node uses TTL-based expiry via re-validation. Our
-        evict_expired is a vibe-node extension that provides explicit
-        slot-based timeout eviction for safety.
-    """
-    validator = MockValidator()
-    config = MempoolConfig(capacity_bytes=50000, tx_timeout_slots=50)
-    pool = Mempool(config=config, validator=validator, current_slot=10)
-
-    # Add 3 txs at slot 10.
-    tx_a = make_tx(100, 200)
-    tx_b = make_tx(101, 300)
-    await pool.add_tx(tx_a)
-    await pool.add_tx(tx_b)
-
-    # Advance slot and add a third tx at slot 40.
-    pool._current_slot = 40
-    tx_c = make_tx(102, 150)
-    await pool.add_tx(tx_c)
-    pool._added_at_slot[_compute_tx_id(tx_c)] = 40
-
-    # At slot 60: txs from slot 10 are 50 slots old (>= timeout).
-    # tx_c from slot 40 is only 20 slots old (< timeout).
-    evicted = await pool.evict_expired(current_slot=60)
-
-    assert len(evicted) == 2  # tx_a and tx_b evicted
-    assert pool.size == 1  # tx_c remains
-    assert pool.total_size_bytes == 150
 
 
 # ---------------------------------------------------------------------------
@@ -706,11 +579,11 @@ async def test_mempool_init_with_ledger_state():
     assert pool.size == 0
     assert pool.total_size_bytes == 0
 
-    # Adding a tx should work and record the correct slot.
+    # Adding a tx should work at that slot.
     tx = make_tx(1, 100)
-    vtx = await pool.add_tx(tx)
-    assert vtx.tx_id in pool._added_at_slot
-    assert pool._added_at_slot[vtx.tx_id] == initial_slot
+    await pool.add_tx(tx)
+    assert pool.size == 1
+    assert pool.current_slot == initial_slot
 
 
 # ---------------------------------------------------------------------------
@@ -739,7 +612,6 @@ async def test_mempool_config_capacity_respected():
     await pool.add_tx(tx1)
     await pool.add_tx(tx2)
     assert pool.total_size_bytes == 500
-    assert pool.available_bytes == 0
 
     # Even a 1-byte tx should be rejected.
     with pytest.raises(MempoolCapacityError) as exc_info:
@@ -747,60 +619,3 @@ async def test_mempool_config_capacity_respected():
     assert exc_info.value.capacity == 500
     assert exc_info.value.available == 0
     assert exc_info.value.needed == 1
-
-
-# ---------------------------------------------------------------------------
-# 13. split_by_size matches spec exactly (Haskell parity gap)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_txseq_split_matches_spec():
-    """split_by_size matches the Haskell TxSeq.splitAfterTxSize spec.
-
-    The Haskell splitAfterTxSize returns the longest prefix whose
-    cumulative measure is <= the given bound. Verify this property
-    with multiple size boundaries.
-
-    Haskell reference:
-        Ouroboros.Consensus.Mempool.TxSeq.splitAfterTxSize
-    """
-    validator = MockValidator()
-    config = MempoolConfig(capacity_bytes=50000)
-    pool = Mempool(config=config, validator=validator, current_slot=0)
-
-    # Add txs of known sizes: 100, 200, 300, 400, 500 = 1500 total.
-    sizes = [100, 200, 300, 400, 500]
-    for i, size in enumerate(sizes):
-        await pool.add_tx(make_tx(i, size))
-
-    # Split at each cumulative boundary and verify.
-    # max_size=99: nothing fits (first tx is 100).
-    prefix, suffix = pool.split_by_size(99)
-    assert [t.validated_tx.tx_size for t in prefix] == []
-    assert len(suffix) == 5
-
-    # max_size=100: exactly first tx fits.
-    prefix, suffix = pool.split_by_size(100)
-    assert [t.validated_tx.tx_size for t in prefix] == [100]
-    assert len(suffix) == 4
-
-    # max_size=300: first two fit (100+200=300).
-    prefix, suffix = pool.split_by_size(300)
-    assert [t.validated_tx.tx_size for t in prefix] == [100, 200]
-    assert len(suffix) == 3
-
-    # max_size=599: first two fit, third doesn't (100+200+300=600 > 599).
-    prefix, suffix = pool.split_by_size(599)
-    assert [t.validated_tx.tx_size for t in prefix] == [100, 200]
-    assert len(suffix) == 3
-
-    # max_size=600: first three fit (100+200+300=600).
-    prefix, suffix = pool.split_by_size(600)
-    assert [t.validated_tx.tx_size for t in prefix] == [100, 200, 300]
-    assert len(suffix) == 2
-
-    # max_size=1500: everything fits.
-    prefix, suffix = pool.split_by_size(1500)
-    assert [t.validated_tx.tx_size for t in prefix] == sizes
-    assert len(suffix) == 0

@@ -1,0 +1,277 @@
+{
+  "meta": {
+    "tool": "vibe.tools.oracle.mempool_capacity_vectors",
+    "image": "vibe-node/haskell-oracle:11.2.4-amd64",
+    "image_id": "sha256:350947b77d214a89c21bba1a50e1ba28f228d334916a6aa6a8914a6818468f62",
+    "cardano_node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+    "genesis": "tests/conformance/vectors/ledger/devnet-conway/env",
+    "config_template": "vendor/cardano-node/configuration/cardano/testnet-template-config.json",
+    "query": "cardano-cli conway query tx-mempool info (LocalTxMonitor MsgGetSizes)"
+  },
+  "cases": [
+    {
+      "label": "devnet-conway-default",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": null,
+      "tx_mempool_info": {
+        "capacityInBytes": 129024,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "devnet-conway-no-override",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": "NoOverride",
+      "tx_mempool_info": {
+        "capacityInBytes": 129024,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "preview-max-block-body-size-default",
+      "max_block_body_size": 90112,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": null,
+      "tx_mempool_info": {
+        "capacityInBytes": 178176,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "override-zero-bytes",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": 0,
+      "tx_mempool_info": {
+        "capacityInBytes": 64512,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "override-one-byte",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": 1,
+      "tx_mempool_info": {
+        "capacityInBytes": 64512,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "override-one-unit-exact",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": 64512,
+      "tx_mempool_info": {
+        "capacityInBytes": 64512,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "override-rounds-up",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": 100000,
+      "tx_mempool_info": {
+        "capacityInBytes": 129024,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "override-rounds-up-to-five",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": 300000,
+      "tx_mempool_info": {
+        "capacityInBytes": 322560,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "override-word32-max-overflows",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": 4294967295,
+      "tx_mempool_info": {
+        "capacityInBytes": 4294950912,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "override-just-overflows",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": 4294902785,
+      "tx_mempool_info": {
+        "capacityInBytes": 4294886400,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "override-largest-without-overflow",
+      "max_block_body_size": 65536,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": 4294902783,
+      "tx_mempool_info": {
+        "capacityInBytes": 4294950912,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    },
+    {
+      "label": "preview-override",
+      "max_block_body_size": 90112,
+      "max_block_ex_units": [
+        62000000,
+        20000000000
+      ],
+      "override": 500000,
+      "tx_mempool_info": {
+        "capacityInBytes": 534528,
+        "numberOfTxs": 0,
+        "sizeInBytes": 0,
+        "slot": 0
+      },
+      "tip": {
+        "epoch": 0,
+        "era": "Conway",
+        "slotInEpoch": 0,
+        "slotsToEpochEnd": 500,
+        "syncProgress": "0.30"
+      }
+    }
+  ]
+}
