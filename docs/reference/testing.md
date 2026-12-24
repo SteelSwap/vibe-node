@@ -120,10 +120,8 @@ libsecp256k1 has to be installed separately.
 
 - **Version.** cardano-node 11.2.4 links libsecp256k1 **0.3.2** (tag `v0.3.2`,
   commit `acf5c55a`, built by its iohk-nix pin). The fork's
-  `install_secp256k1.sh` on fork master (since theeldermillenial/uplc#14)
-  builds that version with the same configure flags; the copy at the current
-  `vendor/uplc` pin still builds an older commit (`ac83be33`), so take the
-  script from fork master until the pin bump. A distribution package
+  `vendor/uplc/install_secp256k1.sh` (since theeldermillenial/uplc#14)
+  builds that version with the same configure flags. A distribution package
   or a newer release may answer some inputs differently; see the gap entry
   [CI and images use the distribution libsecp256k1](../specs/gaps/plutus.md#plutus-ci-and-the-node-images-use-the-distributions-libsecp256k1-not-the-pinned-032).
 - **Location.** python-secp256k1-cardano loads the library from the path in
@@ -133,12 +131,12 @@ libsecp256k1 has to be installed separately.
   does not search, for example a package manager's own prefix, set
   `PYSECP_SO` to the full path of the shared library before running pytest.
   CI sets it in `tests.yml`.
-- **When it is missing.** At the current `vendor/uplc` pin the fork still
-  tolerates a missing library and turns a secp256k1 builtin call into a
-  script failure, so tests that evaluate such builtins fail rather than skip.
-  Fork master fails `import uplc` instead (`uplc.crypto_libs`); that reaches
-  vibe-node with the uplc pin bump (module 5.10). See the gap entry
-  [the pinned uplc swallows a missing crypto library](../specs/gaps/plutus.md#plutus-the-pinned-uplc-turns-a-missing-crypto-library-into-a-script-failure).
+- **When it is missing.** `import uplc` fails with `CryptoLibraryError`
+  (`uplc.crypto_libs`), so every test that imports the Plutus layer fails
+  rather than skips. The uplc pin before module 5.7b tolerated a missing
+  library and turned a secp256k1 builtin call into a script failure; see the
+  gap entry
+  [the uplc pin before #14 turned a missing crypto library into a script failure](../specs/gaps/plutus.md#plutus-the-uplc-pin-before-14-turned-a-missing-crypto-library-into-a-script-failure).
 
 To run one system locally, pass its test paths (CONVENTIONS §7 has the table),
 for example `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.

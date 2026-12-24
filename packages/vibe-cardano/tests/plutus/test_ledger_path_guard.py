@@ -25,24 +25,10 @@ which vibe imports through the facade :mod:`vibe.cardano.core_types`
 (``tests/contracts/test_core_types_facade.py`` forbids importing
 ``uplc.ledger_api`` directly). A divergence reachable from a node path is a
 defect, not a gap. These tests fail if any module under ``packages/*/src``
-reaches the tooling.
-
-One use is allowed: the core-types facade re-exports ``uplc.tools.unflatten``
-as the pinned uplc's ``deserialiseScript`` (``ledger_language=`` and
-``protocol_version=`` given, ``vibe.cardano.ledger.core.plutus.language``,
-``decode_plutus_runnable``). ``KNOWN`` lists exactly that import, so a new use
-fails, and so does moving the facade without emptying ``KNOWN``.
-``test_facade_unflatten_is_called_as_deserialise_script`` checks that every
-node use of the facade's ``unflatten`` passes both keywords. Module 5.10
-(Plane VNODE-571) moves the facade to ``uplc.ledger_api.deserialise_script``
-with the uplc pin bump, empties ``KNOWN`` and drops that test; it must keep
-the rest of this guard.
-
-At the pinned uplc (f334fd9) the facade's form is not yet exact: it accepts
-an indefinite-length outer bytestring that Haskell rejects
-(``docs/specs/gaps/plutus.md``, "the pinned uplc accepts an indefinite-length
-outer script bytestring"). No node path calls it today; 5.10's pin bump fixes
-it before UTXOW goes live.
+reaches the tooling. No use is allowed: since the uplc pin moved to the
+uplc#18 merge (module 5.7b) the facade re-exports
+``uplc.ledger_api.serialised_script.deserialise_script``, not
+``uplc.tools.unflatten``.
 """
 
 from __future__ import annotations
@@ -75,20 +61,6 @@ BANNED_NAMES = frozenset(
         "uplc.ledger_api.serialised_script.decode_program",
     }
 )
-
-FACADE = "packages/vibe-cardano/src/vibe/cardano/core_types.py"
-FACADE_MODULE = "vibe.cardano.core_types"
-
-#: Known uses, each (repo-relative path, banned target). Module 5.10 (VNODE-571)
-#: moves the facade to ``uplc.ledger_api`` and must empty this set in the same change.
-KNOWN: frozenset[tuple[str, str]] = frozenset(
-    {
-        (FACADE, "uplc.tools.unflatten"),
-    }
-)
-
-#: The keywords that make the facade's ``unflatten`` the pinned uplc's ``deserialiseScript``.
-DESERIALISE_KEYWORDS = frozenset({"ledger_language", "protocol_version"})
 
 
 def _banned(target: str) -> bool:
@@ -214,123 +186,21 @@ def test_sources_are_scanned() -> None:
 
 
 def test_node_sources_use_only_the_ledger_path() -> None:
-    """No module under ``packages/*/src`` reaches uplc's general tooling beyond ``KNOWN``."""
-    found = _all_violations()
-    new = sorted(found - KNOWN)
-    assert not new, (
+    """No module under ``packages/*/src`` reaches uplc's general tooling."""
+    found = sorted(_all_violations())
+    assert not found, (
         "these node sources reach uplc tooling that diverges from Haskell "
         "(use the ledger path through vibe.cardano.core_types instead; see "
-        "docs/specs/gaps/plutus.md, M7.5.7):\n" + "\n".join(f"{r}: {t}" for r, t in new)
-    )
-    stale = sorted(KNOWN - found)
-    assert not stale, "KNOWN lists uses that are gone; remove them from KNOWN:\n" + "\n".join(
-        f"{r}: {t}" for r, t in stale
+        "docs/specs/gaps/plutus.md, M7.5.7):\n" + "\n".join(f"{r}: {t}" for r, t in found)
     )
 
 
-def _package_of(f: Path) -> list[str]:
-    """The dotted package that contains source file ``f`` (``vibe.cardano.plutus``)."""
-    for root in SRC_ROOTS:
-        if f.is_relative_to(root):
-            parts = list(f.relative_to(root).parts[:-1])
-            return parts
-    return []
+def test_facade_uses_the_ledger_path() -> None:
+    """The facade's ``deserialiseScript`` is plutus-ledger-api's port, not the tooling decoder."""
+    from vibe.cardano import core_types
 
-
-def _absolute(package: list[str], module: str | None, level: int) -> str | None:
-    """Resolve a (possibly relative) ``from ... import`` module against ``package``."""
-    if not level:
-        return module
-    if level - 1 > len(package):
-        return None
-    base = package[: len(package) - (level - 1)]
-    return ".".join(base + ([module] if module else []))
-
-
-def facade_unflatten_misuses(src: str, package: list[str], rel: str = "<src>") -> list[str]:
-    """Uses of the facade's ``unflatten`` in ``src`` that are not a ``deserialiseScript`` call.
-
-    A use must be a call that passes ``ledger_language=`` and
-    ``protocol_version=`` (not ``None``) and no ``**kwargs``; anything else
-    (no keywords, the strict or non-strict tooling form, passing the function
-    around, a star import of the facade) is a misuse. Relative imports of the
-    facade are resolved against ``package``.
-    """
-    tree = ast.parse(src, filename=rel)
-    names: set[str] = set()  # local names bound to the facade's unflatten
-    modules: set[str] = set()  # local names bound to the facade module
-    bad: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            module = _absolute(package, node.module, node.level)
-            for a in node.names:
-                if module == FACADE_MODULE and a.name == "unflatten":
-                    names.add(a.asname or a.name)
-                elif module == FACADE_MODULE and a.name == "*":
-                    bad.append(f"{rel}:{node.lineno}: star import of the facade")
-                elif module == "vibe.cardano" and a.name == "core_types":
-                    modules.add(a.asname or a.name)
-        elif isinstance(node, ast.Import):
-            for a in node.names:
-                if a.name == FACADE_MODULE:
-                    modules.add(a.asname or a.name)
-    if not names and not modules:
-        return bad
-
-    def is_facade_unflatten(e: ast.expr) -> bool:
-        if isinstance(e, ast.Name):
-            return e.id in names
-        dotted = _dotted(e)
-        if dotted is None or not dotted.endswith(".unflatten"):
-            return False
-        return dotted[: -len(".unflatten")] in modules
-
-    called: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and is_facade_unflatten(node.func):
-            called.add(id(node.func))
-            given = {
-                k.arg
-                for k in node.keywords
-                if k.arg is not None
-                and not (isinstance(k.value, ast.Constant) and k.value.value is None)
-            }
-            if any(k.arg is None for k in node.keywords) or not DESERIALISE_KEYWORDS <= given:
-                bad.append(
-                    f"{rel}:{node.lineno}: unflatten without ledger_language= and protocol_version="
-                )
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, (ast.Name, ast.Attribute))
-            and isinstance(getattr(node, "ctx", None), ast.Load)
-            and id(node) not in called
-            and is_facade_unflatten(node)
-        ):
-            bad.append(f"{rel}:{node.lineno}: the facade's unflatten used other than in a call")
-    return bad
-
-
-def test_facade_unflatten_is_called_as_deserialise_script() -> None:
-    """Every node use of the facade's ``unflatten`` is the ``deserialiseScript`` form.
-
-    Without both keywords the pinned ``unflatten`` is the general tooling
-    decoder (see the module docstring). Module 5.10 drops this test when the
-    facade moves to ``uplc.ledger_api.deserialise_script``.
-    """
-    bad: list[str] = []
-    uses = 0
-    for f in _src_files():
-        rel = str(f.relative_to(ROOT))
-        if rel == FACADE:
-            continue
-        src = f.read_text()
-        if "unflatten" not in src:
-            continue
-        uses += 1
-        bad += facade_unflatten_misuses(src, _package_of(f), rel)
-    assert not bad, bad
-    # Not vacuous: decode_plutus_runnable (ledger/core/plutus/language.py) is one use.
-    assert uses >= 1
+    assert core_types.deserialise_script.__module__ == "uplc.ledger_api.serialised_script"
+    assert "unflatten" not in core_types.__all__
 
 
 # --- the scanner itself ------------------------------------------------------------
@@ -386,52 +256,3 @@ def test_scanner_finds(src: str, target: str) -> None:
 )
 def test_scanner_allows(src: str) -> None:
     assert violations(src) == set()
-
-
-@pytest.mark.parametrize(
-    "package, module, level, expected",
-    [
-        (["vibe", "cardano", "plutus"], None, 1, "vibe.cardano.plutus"),
-        (["vibe", "cardano", "ledger"], "core_types", 2, FACADE_MODULE),
-        (["vibe", "cardano", "ledger", "core", "plutus"], "core_types", 4, FACADE_MODULE),
-        (["vibe", "cardano"], "x", 0, "x"),
-    ],
-)
-def test_relative_imports_resolve(package, module, level, expected) -> None:
-    assert _absolute(package, module, level) == expected
-
-
-@pytest.mark.parametrize(
-    "src",
-    [
-        "from vibe.cardano.core_types import unflatten\nunflatten(b)\n",
-        "from vibe.cardano.core_types import unflatten\nunflatten(b, strict=True)\n",
-        "from vibe.cardano.core_types import unflatten\nunflatten(b, ledger_language=ll)\n",
-        "from vibe.cardano.core_types import unflatten as u\n"
-        "u(b, ledger_language=ll, protocol_version=None)\n",
-        "from vibe.cardano.core_types import unflatten\n"
-        "unflatten(b, ledger_language=ll, protocol_version=pv, **kw)\n",
-        "from vibe.cardano.core_types import unflatten\nf = unflatten\n",
-        "import vibe.cardano.core_types as ct\nct.unflatten(b)\n",
-        "from vibe.cardano import core_types\ncore_types.unflatten(b)\n",
-        "from ..core_types import unflatten\nunflatten(b)\n",
-        "from vibe.cardano.core_types import *\n",
-    ],
-)
-def test_facade_checker_finds(src: str) -> None:
-    assert facade_unflatten_misuses(src, ["vibe", "cardano", "ledger"])
-
-
-@pytest.mark.parametrize(
-    "src",
-    [
-        "from vibe.cardano.core_types import unflatten\n"
-        "unflatten(b, ledger_language=ll, protocol_version=pv)\n",
-        "import vibe.cardano.core_types as ct\n"
-        "ct.unflatten(b, protocol_version=pv, ledger_language=ll)\n",
-        "from vibe.cardano.core_types import ScriptDecodeError\n",
-        "def unflatten(b):\n    return b\nunflatten(1)\n",
-    ],
-)
-def test_facade_checker_allows(src: str) -> None:
-    assert facade_unflatten_misuses(src, ["vibe", "cardano", "ledger"]) == []

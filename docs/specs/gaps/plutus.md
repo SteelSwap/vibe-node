@@ -787,13 +787,13 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** the size checks come before the C call, as in Haskell: the commit vibe-node pins already rejects a 65-byte ECDSA key, and fork master (theeldermillenial/uplc#14) runs every check in Haskell's order with Haskell's messages, including the 48/96-byte BLS uncompress inputs and the 255-byte DST bound (`PlutusCore/Crypto/BLS12_381/G1.hs:177-179`). The remaining risks are a missing library at the current pin and a host library version that differs from the ones cardano-node pins; both are separate entries below. The pyblst pin (its wheel bundles blst 0.3.16, cardano-node links 0.3.15) and a Haskell-verdict differential for PyNaCl's Ed25519 (decision B4) are open follow-ups on VNODE-467.
 
-**Status:** kept by decision (B7). M7.5.5b: size checks and fail-fast on uplc fork master (#14, 458566f); vibe-node gets them with 5.10's uplc pin bump. Evidence: 49 secp256k1 and Ed25519 boundary programs (31/32/33/34-byte keys, 63/65-byte signatures, 31/33-byte messages, a 65-byte uncompressed ECDSA key, off-curve and x >= p keys, r or s = n, high s, Ed25519 small-order keys and s + L) agree with Haskell plutus 1.71.0.0 `uplc` under semantics variants E and G, budgets included (fork `tests/golden/crypto_boundaries.golden.json`). The uplc commit vibe-node pins (f334fd9) already gives Haskell's answer on all 98 of them (49 programs, E and G) when libsecp256k1 0.3.2 is loaded: its ECDSA and Ed25519 size checks are in uplc, and its Schnorr ones come from the pysecp256k1 binding's argument-length checks, so before the pin bump only the failure message can differ (the pinned ECDSA code checks all three sizes before it parses the key, where Haskell parses the key first), not the verdict or the budget. The BLS12-381 boundaries (an empty, a 255-byte and a 256-byte DST; off-curve, out-of-group, too-short and too-long points) are plutus-conformance corpus cases: the fork's `tests/golden/corpus_variants.golden.json` (f334fd9) holds Haskell's answers for them under A to F, the corpus itself gives G, and vibe's corpus runner passed all 44 of their eval and budget tests at the pin (the old `tests/conformance/test_uplc_conformance.py`; m7.5.6's strict runner, `packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, passes the whole corpus).
+**Status:** kept by decision (B7). M7.5.5b: size checks and fail-fast in the uplc fork (#14, 458566f), in vibe-node since the pin moved to the uplc #18 merge (b683ab15, module 5.7b). Evidence: 49 secp256k1 and Ed25519 boundary programs (31/32/33/34-byte keys, 63/65-byte signatures, 31/33-byte messages, a 65-byte uncompressed ECDSA key, off-curve and x >= p keys, r or s = n, high s, Ed25519 small-order keys and s + L) agree with Haskell plutus 1.71.0.0 `uplc` under semantics variants E and G, budgets included (fork `tests/golden/crypto_boundaries.golden.json`). The earlier pin (f334fd9) already gave Haskell's answer on all 98 of them (49 programs, E and G) when libsecp256k1 0.3.2 was loaded; only the failure message could differ there (its ECDSA code checked all three sizes before it parsed the key, where Haskell parses the key first). The BLS12-381 boundaries (an empty, a 255-byte and a 256-byte DST; off-curve, out-of-group, too-short and too-long points) are plutus-conformance corpus cases: the fork's `tests/golden/corpus_variants.golden.json` (f334fd9) holds Haskell's answers for them under A to F, the corpus itself gives G, and vibe's corpus runner passed all 44 of their eval and budget tests at the pin (the old `tests/conformance/test_uplc_conformance.py`; m7.5.6's strict runner, `packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, passes the whole corpus).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ---
 
-## Plutus — the pinned uplc turns a missing crypto library into a script failure
+## Plutus — the uplc pin before #14 turned a missing crypto library into a script failure
 
 **Spec reference:** Plutus Core specification, built-in functions `verifyEcdsaSecp256k1Signature`, `verifySchnorrSecp256k1Signature` and the BLS12-381 builtins (each either returns a result or fails the script on bad input; a missing implementation is not a case). Haskell: plutus-core 1.71 `plutus-core.cabal` flag `with-crypto` (default on, as cardano-node builds it); `PlutusCore/Crypto/Secp256k1.hs:44-106` and `PlutusCore.Crypto.Utils.cryptoDisabled` for the flag-off build.
 
@@ -803,11 +803,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** links libsecp256k1, blst and libsodium at build time. A node that cannot find them does not build or start, so a builtin call never fails for a missing library. In a build with the flag off (`-with-crypto`) the builtins call `cryptoDisabled`, which is `error`: it aborts the evaluation, not the script.
 
-**Delta:** the uplc commit vibe-node pins (f334fd9) imports `pysecp256k1`, `pysecp256k1.schnorrsig` and `pyblst` inside `try`/`except ImportError` and continues without them. A secp256k1 or BLS12-381 builtin call then raises inside the CEK machine, which reports a script failure. Fork master (theeldermillenial/uplc#14, `uplc.crypto_libs`) fails `import uplc` with `CryptoLibraryError` instead, and its opt-out `UPLC_WITHOUT_CRYPTO=1` raises a `BaseException`, never a script failure.
+**Delta:** the uplc commit vibe-node pinned until module 5.7b (f334fd9) imported `pysecp256k1`, `pysecp256k1.schnorrsig` and `pyblst` inside `try`/`except ImportError` and continued without them. A secp256k1 or BLS12-381 builtin call then raised inside the CEK machine, which reported a script failure. Since theeldermillenial/uplc#14 (`uplc.crypto_libs`), which the pin (b683ab15) includes, `import uplc` fails with `CryptoLibraryError` instead, and the opt-out `UPLC_WITHOUT_CRYPTO=1` raises a `BaseException`, never a script failure.
 
-**Implications:** on a host without the library, a transaction with a valid secp256k1 or BLS script would look invalid, where Haskell accepts it. No node path is affected today: nothing in `packages/*/src` evaluates scripts yet (5.7 adds that, after 5.10's pin bump). In tests the failure shows as a failed test, not a skip. The vibe-side test setup no longer guesses install paths (the root `conftest.py` block is gone); `PYSECP_SO` or the default loader path decides.
+**Implications:** at the old pin, on a host without the library, a transaction with a valid secp256k1 or BLS script would have looked invalid, where Haskell accepts it. No node path was affected: nothing in `packages/*/src` evaluated scripts. Now a missing library stops vibe-node at import, as a missing library stops a Haskell node from building or starting. In tests the failure shows as a failed test, not a skip. The vibe-side test setup no longer guesses install paths (the root `conftest.py` block is gone); `PYSECP_SO` or the default loader path decides.
 
-**Status:** fixed on uplc fork master (#14, 458566f); open in vibe-node until 5.10 bumps the pin. The pin moves only with 5.10, not earlier.
+**Status:** fixed (uplc #14, 458566f; in vibe-node since module 5.7b moved the pin to b683ab15).
 
 **Discovered during:** M7 rework, module 5.5b (builtins-crypto)
 
@@ -880,15 +880,20 @@ tooling: `uplc.tools.eval`, `unflatten` or `compile`, `uplc.machine` (`Machine`,
 `uplc.__main__`. A star import from any uplc module also fails it. The guard is
 a static scan: it follows imports, aliases, local re-bindings, attribute access,
 `importlib.import_module` and `getattr` with a constant name, not arbitrary
-dynamic code. One use is allowed until module 5.10: the facade re-exports
-`uplc.tools.unflatten` as the pinned uplc's `deserialiseScript`, and the guard
-checks that every node use of it passes `ledger_language=` and
-`protocol_version=` (`test_facade_unflatten_is_called_as_deserialise_script`).
-At the pin that form still accepts an indefinite-length outer bytestring (the
-entry "the pinned uplc accepts an indefinite-length outer script bytestring"
-below). Module 5.10 (VNODE-571) moves the facade to
-`uplc.ledger_api.deserialise_script`, drops the allowance, and must keep the
-rest of this guard when it bumps the uplc pin.
+dynamic code. No use is allowed: since module 5.7b moved the uplc pin to
+the #18 merge (b683ab15), the facade re-exports
+`uplc.ledger_api.serialised_script.deserialise_script` (it used to re-export
+`uplc.tools.unflatten` with a ledger language, which at the old pin was not
+exact; see "the uplc pin before #18 accepted an indefinite-length outer
+script bytestring" below), and the ledger's `CostModel` builds its evaluation
+context with `mk_evaluation_context`.
+`packages/vibe-cardano/tests/plutus/test_ledger_api_eval_haskell.py` checks
+vibe's path (`decode_plutus_runnable`, `mk_cost_model_lazy` with
+`get_cost_model_evaluation_context`, then `evaluate_script_restricting` /
+`evaluate_script_counting`) against plutus-ledger-api 1.71.0.0: the PlutusV1-V3
+rows of the fork's oracle golden (49 decode cases, 8163 corpus decodes, 11
+cost-model cases, 37 evaluations) and the same cases on the live 11.2.4
+ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 
 ## Plutus — the fork's general scope check is stricter than the ledger's `checkScope`
 
@@ -928,7 +933,7 @@ rest of this guard when it bumps the uplc pin.
 * `unflatten(x, strict=True)` shares the ledger's CBOR layer, but it rejects the PlutusV1/V2 remainders the ledger allows, fails on unbound indices at decode time, and checks builtins by program version only.
 * `unflatten(x, ledger_language=..., protocol_version=...)` calls `deserialise_script` and is exact.
 
-**Node-path reachability:** none on main for the two tooling forms. The pre-rework bridge `vibe/cardano/plutus/evaluate.py` that used the strict form was deleted by #237. The only remaining import is the core-types facade's re-export, which the guard allows only in the `ledger_language=`/`protocol_version=` form; the non-strict and strict forms fail it. At the pinned uplc that form is not yet exact either (next entry). The fork's tests pin the ledger side: `test_ledger_api_eval.py::test_cbor_layer_matches_haskell` (31 rows, taken from plutus-ledger-api 1.71.0.0) and `test_ledger_path_divergences.py::test_indefinite_outer_bytestring_*`.
+**Node-path reachability:** none. The pre-rework bridge `vibe/cardano/plutus/evaluate.py` that used the strict form was deleted by #237, and since module 5.7b the core-types facade re-exports `deserialise_script`, not `unflatten`; the guard fails any node use of `unflatten`. The fork's tests pin the ledger side: `test_ledger_api_eval.py::test_cbor_layer_matches_haskell` (31 rows, taken from plutus-ledger-api 1.71.0.0) and `test_ledger_path_divergences.py::test_indefinite_outer_bytestring_*`.
 
 **Implications:** through the tooling, a node would accept a script with an indefinite-length wrapper that Haskell rejects in phase 1, and it would reject in phase 1 a script with a free index that Haskell fails in phase 2. Both change transaction and block validity (`is_valid` and collateral).
 
@@ -938,7 +943,7 @@ rest of this guard when it bumps the uplc pin.
 
 ---
 
-## Plutus — the pinned uplc accepts an indefinite-length outer script bytestring
+## Plutus — the uplc pin before #18 accepted an indefinite-length outer script bytestring
 
 **Spec reference:** conway.cddl (cardano-ledger eras/conway/impl/cddl/data/conway.cddl:420-427): `plutus_v1_script = bytes` (and V2, V3); RFC 8949 allows indefinite-length byte strings. Haskell: `PlutusLedgerApi.Common.SerialisedScript.deserialiseScript` (plutus-ledger-api 1.71.0.0, SerialisedScript.hs:244-278) through `scriptCBORDecoder` (:195-239) and `decodeViaFlatWith` (plutus-core Codec/Extras/SerialiseViaFlat.hs:28-32), which reads the script with cborg's `decodeBytes`, not `decodeBytesIndef`; cardano-ledger-core `decodePlutusRunnable` / `isValidPlutus` (Plutus/Language.hs:237-242, :474-478) and Babbage `validateScriptsWellFormed` (Babbage/Rules/Utxow.hs:249).
 
@@ -948,13 +953,13 @@ rest of this guard when it bumps the uplc pin.
 
 **Haskell does:** cborg's `decodeBytes` fails on the indefinite-length header `0x5f`, so every `5f ... ff` script is `CBORDeserialiseError (DeserialiseFailureInfo {dfOffset = 0, dfReason = ExpectedBytes})` in PlutusV1, V2 and V3, whatever its chunks hold. Measured against plutus-ledger-api 1.71.0.0: `5f450101004981ff` (one chunk holding the flat program `(program 1.1.0 (con unit ()))`), `5f41014401004981ff` (the same program in two chunks) and `5fff` are all rejected at offset 0 with `ExpectedBytes`; the definite form `450101004981` is accepted. This is the CBOR layer inside the script bytes (the `SerialisedScript`). The witness-set layer around them, `plutus_v1_script = bytes`, is a different decoder: `PlutusBinary`'s `DecCBOR` (cardano-ledger-core Plutus/Language.hs:251-256) is `ShortByteString`'s (cardano-ledger-binary Decoding/DecCBOR.hs:428-431), whose `decodeByteArray` (Decoding/Decoder.hs:1379-1384) takes only a definite-length bytestring below protocol version 12 and either form from 12 on. That layer belongs to the ledger codecs; this entry is only the inner one, which stays definite-only at every protocol version.
 
-**Delta:** the pinned uplc (f334fd9) reads the outer item in `tools._unwrap_script_bytes` with `cbor2.CBORTokenReader(allow_indefinite=True)` and joins the chunks, so `unflatten(x, ledger_language=..., protocol_version=...)`, which the core-types facade exports as `deserialiseScript`, ACCEPTS the first two scripts above (PlutusV1, V2 and V3), and rejects `5fff` with a flat error instead of `ExpectedBytes`. The fork fixed this in uplc#18 review round 1 (`uplc.ledger_api.serialised_script.deserialise_script`, and `unflatten` with a ledger language now calls it); the fix reaches vibe-node only with module 5.10's pin bump.
+**Delta:** the uplc commit vibe-node pinned until module 5.7b (f334fd9) read the outer item in `tools._unwrap_script_bytes` with `cbor2.CBORTokenReader(allow_indefinite=True)` and joined the chunks, so `unflatten(x, ledger_language=..., protocol_version=...)`, which the core-types facade then exported as `deserialiseScript`, ACCEPTED the first two scripts above (PlutusV1, V2 and V3), and rejected `5fff` with a flat error instead of `ExpectedBytes`. The fork fixed this in uplc#18 review round 1 (`uplc.ledger_api.serialised_script.deserialise_script`). Module 5.7b moved the pin to the #18 merge (b683ab15) and the facade to `deserialise_script`; all eight rows now give Haskell's verdict and `show` text.
 
-**Node-path reachability:** latent. `vibe.cardano.ledger.core.plutus.language.decode_plutus_runnable` / `is_valid_plutus` (module 5.8) call the facade's form, but no node path calls them yet. Once UTXOW's `MalformedScriptWitnesses` / `MalformedReferenceScripts` checks (4.9b, C2 gate) go live, a transaction carrying such a script would be valid for vibe-node and invalid for Haskell. `packages/vibe-cardano/tests/plutus/test_script_cbor_layer_haskell.py` pins Haskell's verdicts; the rows the pin gets wrong are strict xfails in `tests/conformance/divergences/plutus.toml` (PLU-6, owner `m7.5.10-ledger-evaluate`), so the pin bump that fixes them must delete those entries. The uplc fork's `ledger_api_1.71.0.0.golden.json` (`cbor_indefinite_*` cases) pins the fixed decoder against the Haskell oracle.
+**Node-path reachability:** none now. It was latent: `vibe.cardano.ledger.core.plutus.language.decode_plutus_runnable` / `is_valid_plutus` (module 5.8) called the facade's form, but no node path called them. Had UTXOW's `MalformedScriptWitnesses` / `MalformedReferenceScripts` checks (4.9b, C2 gate) gone live first, a transaction carrying such a script would have been valid for vibe-node and invalid for Haskell. `packages/vibe-cardano/tests/plutus/test_script_cbor_layer_haskell.py` pins Haskell's verdicts and texts; its five strict xfails (PLU-6) in `tests/conformance/divergences/plutus.toml` were deleted with the pin move. The uplc fork's `ledger_api_1.71.0.0.golden.json` (`cbor_indefinite_*` cases) pins the decoder against the Haskell oracle.
 
-**Implications:** an accept/reject split on transaction and block validity (phase 1), so a chain fork. Module 5.10's uplc pin bump must land before 4.9b wires `is_valid_plutus` into UTXOW.
+**Implications:** an accept/reject split on transaction and block validity (phase 1), so a chain fork, had it reached UTXOW. The fixed pin is in place before 4.9b wires `is_valid_plutus` into UTXOW.
 
-**Status:** open (fixed in the fork, uplc#18; reaches vibe-node with 5.10).
+**Status:** fixed (uplc #18; in vibe-node since module 5.7b).
 
 **Discovered during:** M7.5.7 (wave E survey of #241; verified against the 11.2.4 ledger oracle)
 
