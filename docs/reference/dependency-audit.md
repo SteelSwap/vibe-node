@@ -258,9 +258,12 @@ datums in `ledger/alonzo_types.py`). That is wrong against Haskell, which
 hashes the bytes it received (`MemoBytes`, `Annotator`), with either CBOR
 library; their owning modules replace it.
 
-One more cborg-semantics reader outside `binary/` (the interim
-`ledger/core/_cbor.py`) should move onto `CborReader` so there is one reader.
-The Plutus `Data` reader moved to the uplc fork (`uplc.data_codec`, m7.5.2b) (gap entry "CBOR comes from Python libraries").
+The interim cborg-semantics reader outside `binary/` (`ledger/core/_cbor.py`)
+was deleted: its codecs read through `VersionedDecoder` and write through
+`binary/encoder.py` (VNODE-625), so `binary/` holds the one reader. The Plutus
+`Data` reader moved to the uplc fork (`uplc.data_codec`, m7.5.2b). The
+ledger-state encoder `ledger/core/_encoder.py` still duplicates
+`binary/encoder.py` until #208 merges (gap entry "CBOR comes from Python libraries").
 
 ---
 

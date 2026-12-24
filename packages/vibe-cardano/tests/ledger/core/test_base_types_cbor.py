@@ -34,7 +34,9 @@ from pathlib import Path
 
 import pytest
 
-from vibe.cardano.ledger.core._cbor import Reader, enc_uint
+from vibe.cardano.binary.decoder import VersionedDecoder
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import serialize_encoding
 from vibe.cardano.ledger.core.base_types import (
     BlocksMade,
     Nonce,
@@ -64,16 +66,15 @@ def _require(path: Path) -> bytes:
 
 def _elements(data: bytes, start: int) -> tuple[list[tuple[int, int]], int]:
     """Byte ranges of the elements of the definite array that starts at ``start``."""
-    r = Reader(data, 10)
-    r.pos = start
+    r = VersionedDecoder(data, Version(10), offset=start)
     n = r.decode_list_len_or_indef()
     assert n is not None
     spans = []
     for _ in range(n):
-        s = r.pos
-        r.skip()
-        spans.append((s, r.pos))
-    return spans, r.pos
+        s = r.offset()
+        r.skip_term()
+        spans.append((s, r.offset()))
+    return spans, r.offset()
 
 
 # eraPParams order (Conway/PParams.hs:863-895) → the base type each field uses.
@@ -199,4 +200,6 @@ def test_non_zero_security_param_golden():
     # cardano-ledger-binary Version.hs:166-167).
     k = NonZero.from_cbor(golden, 2, lambda r: r.decode_word())
     assert k == NonZero(10)
-    assert k.to_cbor(enc_uint) == golden
+    assert (
+        k.to_cbor(lambda w: serialize_encoding(Version(2), lambda e: e.encode_word64(w))) == golden
+    )

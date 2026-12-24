@@ -118,6 +118,7 @@ __all__ = [
     "CRYPTO_TESTS",
     "BYTES_ONLY_CASES",
     "CHECK_GAPS",
+    "DECODE_COMPARED",
     "DECODE_GAPS",
     "DECODE_ONLY_KINDS",
     "ERA_PROT_VER_HIGH",
@@ -249,12 +250,8 @@ DECODE_GAPS: Mapping[str, str] = {
     "not-compared-with-the-haskell-example",
     "byron-crypto/json": "conformance-the-byron-legacy-protocolmagic-goldens-are-decoded-but-"
     "not-compared-with-the-haskell-examples",
-    "alonzo-suite/genesis-json": "conformance-the-mainnet-alonzo-genesis-golden-is-decoded-but-"
-    "not-compared-with-expectedgenesis",
     "alonzo-suite/min-fee-block": "conformance-the-alonzo-node-issue-4228-block-is-decoded-but-"
     "its-minimum-fee-is-not-checked",
-    "shelley-suite/genesis-json": "conformance-the-shelley-genesis-golden-is-decoded-but-not-"
-    "compared-with-exampleshelleygenesis",
 }
 """Decode-only kinds whose Haskell test does more than decode: it compares the
 decoded value with an example (or, for the min-fee block, computes the fee
@@ -267,6 +264,17 @@ value, ``expectRightDeepExpr_``, JSON.hs:70-76) and :data:`BYRON_DECODE_ONLY`
 ``Right ()``, Vintage/Helpers/GoldenRoundTrip.hs:177-182).
 ``tests/conformance/golden/test_check_modes.py`` re-derives this split from
 the Haskell sources."""
+
+DECODE_COMPARED: Mapping[str, str] = {
+    "alonzo-suite/genesis-json": "expectedGenesis (Alonzo/Golden.hs:325-513), ported in "
+    "tests/conformance/genesis_examples.py",
+    "shelley-suite/genesis-json": "exampleShelleyGenesis (Shelley/Serialisation/Golden/"
+    "Genesis.hs:192-285), ported in tests/conformance/genesis_examples.py",
+}
+"""Decode-only kinds whose Haskell test compares the decoded value with an
+example, and whose vibe adapter does the same comparison (value: the ported
+example). With :data:`DECODE_GAPS` these are every comparing decode-only kind
+(``test_check_modes.py``)."""
 
 ROUND_TRIP_VALUE_GAP = (
     "conformance-round-trip-goldens-are-re-encoded-but-the-decoded-value-is-not-compared-"

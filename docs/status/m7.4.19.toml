@@ -1,0 +1,9 @@
+module = "m7.4.19"
+vnode = "VNODE-568"
+state = "merged"
+closes = ["EPOCH-10", "LTX-MISS-4"]
+summary = "Codec and check for a cardano-node 11.2.4 LedgerDB snapshot (consensus/shelley/snapshot_codec.py): the state file's encoding version (encodeL/decodeLBackwardsCompatible: v1, the old [tip, chainLength, l] format, and a typed UnknownSnapshotEncodingVersion for v2 or any other version), the ExtLedgerState (a documented strip until 3.14: the HFC telescope and ChainDepState through 3.12's codecs, AnnTip and PerasState kept as bytes, 2- and 3-field states), the tables file (valuesMKDecoder/Encoder with the Cardano SerializeTablesWithHint, BigEndianTxIn keys only) and an opt-in typed Conway GovState (m7.4.3's codec). Both 11.2.4 devnet snapshots decode and re-encode byte for byte, state and tables; the re-encoded state, tip, epoch, UTxO size, nesPd, Praos state, gov-state hash and current pparams equal the 11.2.4 oracle's digests. Replaces the positional Mithril decode at codec level (the boot keeps it until 6.4/6.9). A post-10.7 preview snapshot (slot 131397079, the one 11.2.4 loads in m7.3.12's evidence) round-trips byte for byte, state and 3,205,496 table entries; that run found the table key is consensus's BigEndianTxIn, not the ledger's little-endian MemPack TxIn. Still to do: the cardano-cli query comparison (the N2C answers are 4.20's); the fully typed GovState waits for m7.1.4, m7.1.0b and m7.1.9 (strict xfail)."
+
+[[evidence]]
+label = "11.2.4 devnet snapshots: state and tables byte for byte, the oracle's digests, encoding-version, ExtLedgerState and table edge cases, Hypothesis table round trips"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_mithril_nes.py"

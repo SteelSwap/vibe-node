@@ -1142,6 +1142,14 @@ the oracle contract (`vibe.tools.oracle.types`), plus `encode`,
 checked ID (above); its `image_id` is what the vector generators record. Override the image with
 `VIBE_LEDGER_ORACLE_IMAGE`.
 
+Answers are matched to requests by `id`. A request interrupted between its
+write and its answer (a pytest-timeout, a KeyboardInterrupt) leaves its answer,
+or half a line, in a pipe; the next request resynchronises instead of failing
+"out-of-order answer": it ends a half-written request line, then drops lines
+with a null or smaller `id` until its own answer. The process is kept, because
+it holds `load_snapshot`/`tick` state. An answer with a larger `id`, or a
+stray line when no request was interrupted, is still an error.
+
 ## Scope
 
 This image serves the decode endpoints of m7.0.8, the `decode_primitive`
