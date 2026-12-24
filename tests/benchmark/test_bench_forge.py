@@ -23,9 +23,9 @@ from vibe.cardano.crypto.kes import (
     kes_keygen_from_seed,
     kes_sign,
 )
-from vibe.cardano.crypto.ocert import OperationalCert
 from vibe.cardano.crypto.vrf import CertifiedVRF
 from vibe.cardano.forge.block import forge_block
+from vibe.cardano.protocol.praos.header import OCert
 from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
@@ -60,15 +60,15 @@ def vrf_vk() -> bytes:
 
 
 @pytest.fixture(scope="session")
-def ocert(kes_key: KesSecretKey) -> OperationalCert:
+def ocert(kes_key: KesSecretKey) -> OCert:
     """Operational certificate for forge benchmarks."""
     kes_vk = kes_derive_vk(kes_key)
     cold_sig = _random_bytes(64, seed=3)  # Mock cold signature
-    return OperationalCert(
-        kes_vk=kes_vk,
-        cert_count=1,
-        kes_period_start=0,
-        cold_sig=cold_sig,
+    return OCert(
+        vk_hot=kes_vk,
+        n=1,
+        kes_period=0,
+        sigma=cold_sig,
     )
 
 
@@ -131,7 +131,7 @@ class TestForgeComponents:
             [_random_bytes(64, 10), _random_bytes(80, 11)],  # vrf_result
             128,  # body_size
             _random_bytes(32, seed=4),  # body_hash
-            [ocert.kes_vk, ocert.cert_count, ocert.kes_period_start, ocert.cold_sig],
+            [ocert.vk_hot, ocert.n, ocert.kes_period, ocert.sigma],
             [10, 0],  # protocol_version
         ]
         benchmark.pedantic(legacy_cbor.dumps, args=(header_body,), rounds=100)
@@ -171,7 +171,7 @@ class TestForgeEndToEnd:
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
         kes_key: KesSecretKey,
-        ocert: OperationalCert,
+        ocert: OCert,
         pool_vk: bytes,
         vrf_vk: bytes,
     ) -> None:
@@ -202,7 +202,7 @@ class TestForgeEndToEnd:
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
         kes_key: KesSecretKey,
-        ocert: OperationalCert,
+        ocert: OCert,
         pool_vk: bytes,
         vrf_vk: bytes,
         sample_txs: list[bytes],
@@ -233,7 +233,7 @@ class TestForgeEndToEnd:
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
         kes_key: KesSecretKey,
-        ocert: OperationalCert,
+        ocert: OCert,
         pool_vk: bytes,
         vrf_vk: bytes,
     ) -> None:
@@ -271,7 +271,7 @@ class TestForgeEndToEnd:
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
         kes_key: KesSecretKey,
-        ocert: OperationalCert,
+        ocert: OCert,
         pool_vk: bytes,
         vrf_vk: bytes,
         sample_txs: list[bytes],

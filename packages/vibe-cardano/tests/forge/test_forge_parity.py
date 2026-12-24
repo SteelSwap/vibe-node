@@ -41,7 +41,6 @@ from vibe.cardano.crypto.kes import (
     kes_keygen,
     kes_verify,
 )
-from vibe.cardano.crypto.ocert import OperationalCert
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
 from vibe.cardano.forge.block import (
     DEFAULT_PROTOCOL_VERSION,
@@ -50,6 +49,7 @@ from vibe.cardano.forge.block import (
     _build_header_body,
     forge_block,
 )
+from vibe.cardano.protocol.praos.header import OCert
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -63,12 +63,12 @@ def _is_leader() -> PraosIsLeader:
     )
 
 
-def _ocert(kes_vk: bytes = b"\x33" * 32) -> OperationalCert:
-    return OperationalCert(
-        kes_vk=kes_vk,
-        cert_count=0,
-        kes_period_start=0,
-        cold_sig=b"\x44" * 64,
+def _ocert(kes_vk: bytes = b"\x33" * 32) -> OCert:
+    return OCert(
+        vk_hot=kes_vk,
+        n=0,
+        kes_period=0,
+        sigma=b"\x44" * 64,
     )
 
 
@@ -190,15 +190,15 @@ class TestHeaderBodyFieldEncoding:
         assert vrf_field[1] == vrf_proof
 
     def test_ocert_is_four_element_array(self) -> None:
-        """Operational cert is [kes_vk, cert_count, kes_period_start, cold_sig].
+        """Operational cert is [vk_hot, n, kes_period, sigma].
 
         CDDL: operational_cert = [kes_vkey, n, c0, sigma]
         """
-        ocert = OperationalCert(
-            kes_vk=b"\xaa" * 32,
-            cert_count=7,
-            kes_period_start=42,
-            cold_sig=b"\xbb" * 64,
+        ocert = OCert(
+            vk_hot=b"\xaa" * 32,
+            n=7,
+            kes_period=42,
+            sigma=b"\xbb" * 64,
         )
         hb = _build_header_body(
             block_number=1,
@@ -216,9 +216,9 @@ class TestHeaderBodyFieldEncoding:
         assert isinstance(ocert_field, list)
         assert len(ocert_field) == 4
         assert ocert_field[0] == b"\xaa" * 32  # kes_vk
-        assert ocert_field[1] == 7  # cert_count
-        assert ocert_field[2] == 42  # kes_period_start
-        assert ocert_field[3] == b"\xbb" * 64  # cold_sig
+        assert ocert_field[1] == 7  # n
+        assert ocert_field[2] == 42  # kes_period
+        assert ocert_field[3] == b"\xbb" * 64  # sigma
 
 
 # ---------------------------------------------------------------------------

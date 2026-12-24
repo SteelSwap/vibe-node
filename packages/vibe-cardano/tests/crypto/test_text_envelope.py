@@ -41,15 +41,15 @@ def test_opcert_decodes_and_cold_signature_verifies() -> None:
     cert = decode_operational_certificate(_env("throwaway.opcert"))
     cold_vk = decode_stake_pool_verification_key(_env("cold.vkey"))
     assert cert.cold_vk == cold_vk
-    assert cert.ocert.cert_count == 0
-    assert cert.ocert.kes_period_start == 7
-    assert cert.ocert.kes_vk == decode_kes_verification_key(_env("throwaway.kes.vkey"))
+    assert cert.ocert.n == 0
+    assert cert.ocert.kes_period == 7
+    assert cert.ocert.vk_hot == decode_kes_verification_key(_env("throwaway.kes.vkey"))
     assert verify_ocert_cold_sig(cold_vk, cert.ocert)
 
 
 def test_second_opcert_increments_counter() -> None:
     cert = decode_operational_certificate(_env("throwaway2.opcert"))
-    assert (cert.ocert.cert_count, cert.ocert.kes_period_start) == (1, 9)
+    assert (cert.ocert.n, cert.ocert.kes_period) == (1, 9)
     assert verify_ocert_cold_sig(cert.cold_vk, cert.ocert)
 
 
@@ -59,8 +59,8 @@ def test_opcert_does_not_verify_for_other_kes_key() -> None:
 
     cert = decode_operational_certificate(_env("throwaway.opcert"))
     other = decode_kes_verification_key(_env("other.kes.vkey"))
-    assert other != cert.ocert.kes_vk
-    assert not verify_ocert_cold_sig(cert.cold_vk, replace(cert.ocert, kes_vk=other))
+    assert other != cert.ocert.vk_hot
+    assert not verify_ocert_cold_sig(cert.cold_vk, replace(cert.ocert, vk_hot=other))
 
 
 def test_kes_signing_key_matches_its_vkey() -> None:
@@ -319,10 +319,10 @@ def test_non_canonical_heads_decode_as_the_shared_decoder_does() -> None:
 
     raw = decode_full_decoder(ERA_PROT_VER_LOW["Shelley"], "t", fields, bytes.fromhex(cbor_hex))
     assert raw == (
-        cert.ocert.kes_vk,
-        cert.ocert.cert_count,
-        cert.ocert.kes_period_start,
-        cert.ocert.cold_sig,
+        cert.ocert.vk_hot,
+        cert.ocert.n,
+        cert.ocert.kes_period,
+        cert.ocert.sigma,
         cert.cold_vk,
     )
 

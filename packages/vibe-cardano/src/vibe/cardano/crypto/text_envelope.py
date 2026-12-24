@@ -55,17 +55,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeVar
 
-from vibe.cardano.binary.decoder import decode_record_named
 from vibe.cardano.binary.decoding import (
     ERA_PROT_VER_LOW,
     Decoder,
     DecoderError,
     decode_full_decoder,
 )
+from vibe.cardano.protocol.praos.header import OCert
 
 from .kes import CARDANO_KES_DEPTH, KesSecretKey
 from .kes_serialization import deserialize_kes_sk, kes_sk_serialized_size
-from .ocert import OperationalCert
 from .vrf import VRF_PK_SIZE, VRF_SK_SIZE
 
 KES_SIGNING_KEY_TYPE = "KesSigningKey_ed25519_kes_2^6"
@@ -105,7 +104,7 @@ class TextEnvelope:
 class OperationalCertificate:
     """cardano-api ``OperationalCertificate``: the ``OCert`` and the cold verification key."""
 
-    ocert: OperationalCert
+    ocert: OCert
     cold_vk: bytes
 
 
@@ -205,33 +204,9 @@ def decode_stake_pool_verification_key(env: TextEnvelope) -> bytes:
     return _decode(env, STAKE_POOL_VERIFICATION_KEY_TYPE, "VerKeyDSIGN", _fixed_sized(32))
 
 
-def _decode_ocert_fields(d: Decoder) -> OperationalCert:
-    """``decodeOCertFields`` (cardano-protocol OCert.hs:122-128).
-
-    ``vk_hot`` and ``sigma`` are ``decodeFixedSized`` (32, 64 bytes), ``n`` is
-    ``decCBOR @Word64`` and ``c_0`` is ``KESPeriod <$> decCBOR @Word``.
-    """
-    kes_vk = d.decode_fixed_sized(32)
-    counter = d.decode_word64()
-    kes_period = d.decode_word()
-    sigma = d.decode_fixed_sized(64)
-    return OperationalCert(
-        kes_vk=kes_vk, cert_count=counter, kes_period_start=kes_period, cold_sig=sigma
-    )
-
-
-def _decode_ocert_group(d: Decoder) -> OperationalCert:
-    """``DecCBOR (CBORGroup (OCert c))`` = ``groupRecord``.
-
-    Haskell: ``decodeRecordNamed "CBORGroup" (listLenInt . asProxy) decCBORGroup``
-    (cardano-ledger-binary Group.hs:27-35); ``listLen _ = 4`` (OCert.hs:110-112).
-    """
-    return decode_record_named(d, "CBORGroup", lambda _ocert: 4, _decode_ocert_fields)
-
-
 def _decode_operational_certificate(d: Decoder) -> OperationalCertificate:
     d.decode_list_len_of(2)
-    ocert = _decode_ocert_group(d)
+    ocert = OCert.decode(d)  # DecCBOR (OCert c) via CBORGroup: groupRecord
     cold_vk = d.decode_fixed_sized(32)
     return OperationalCertificate(ocert=ocert, cold_vk=cold_vk)
 

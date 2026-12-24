@@ -12,8 +12,11 @@ their modules land (their ``NotImplementedError`` names the module):
   of the decoded era block, which must equal ``HeaderHash_Byron`` for
   ``Block_Byron_regular`` (Byron/Examples.hs:259-260);
 * ``cardano/n2n/Header``: the m7.1.7 strict header codec (``dispatchDecoder``,
-  SerialiseNodeToNode.hs), which runs the era header's decoder (registered
-  by m7.1.5 and m7.2.13) inside ``fromSerialised``, as Haskell does;
+  SerialiseNodeToNode.hs), which runs the era header's decoder inside
+  ``fromSerialised``, as Haskell does. The Praos header of m7.1.5
+  (``vibe.cardano.protocol.praos.header.decode_header``) is registered here
+  for Babbage and Conway (:func:`_register_praos_headers`); the TPraos eras
+  (m7.1.5b) and Byron (m7.2.13) still fail with their owner's name;
 * ``{cardano,shelley}/{n2n,n2c}/SerialisedBlock`` and
   ``shelley/n2n/SerialisedHeader``: ``Serialised``, the bytes inside tag 24
   and nothing more (``instance Serialise (Serialised a)``,
@@ -39,9 +42,10 @@ from __future__ import annotations
 
 from golden_adapters._base import Adapter
 from vibe.cardano.binary.decoder import decode_full
-from vibe.cardano.consensus.hardfork.cardano.eras import era_name
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_name
 from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx
 from vibe.cardano.network.block import block_hash
+from vibe.cardano.protocol.praos.header import decode_header
 from vibe.cardano.serialization import cardano_block as cb
 from vibe.cardano.serialization import gentx as gt
 from vibe.tools.oracle.types import GoldenCase, register_codec
@@ -84,6 +88,27 @@ for _kind, (_dec, _enc) in _BLOCK.items():
             hsh=lambda value: bytes(block_hash(value[1])),  # type: ignore[index]
         )
     )
+
+
+def _praos_header(d, _ctxt):  # type: ignore[no-untyped-def]
+    return decode_header(d)
+
+
+def _register_praos_headers() -> None:
+    """Install the Praos header decoder for the Praos eras, once per process.
+
+    Haskell: ``decodeShelleyHeader`` (Shelley/Ledger/Block.hs), ``eraDecoder
+    @era`` over ``DecCBOR (Annotator (Header crypto))``; the registry runs it
+    at the era's ``eraProtVerLow`` (Babbage 7, Conway 9). The node's own
+    wiring of the strict codecs (m7.1.12, m7.3.9) takes this registration
+    over when it lands; until then only this adapter uses them.
+    """
+    for era in (CardanoEra.BABBAGE, CardanoEra.CONWAY):
+        if cb._HEADER_DECODERS[era] is cb._DEFAULT_HEADER_DECODERS[era]:
+            cb.register_header_decoder(era, _praos_header)
+
+
+_register_praos_headers()
 
 register_codec(
     Adapter(
