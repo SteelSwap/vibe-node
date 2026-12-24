@@ -113,7 +113,7 @@ def test_status_file_counts(status_dir: Path):
     )
     report = hook.load(status_dir)
     summary = hook.render_summary(report)
-    assert "| m7.0 Conformance | 1 / 19 | 1 | 1 / 14 |" in summary
+    assert "| m7.0 Conformance | 1 / 20 | 1 | 1 / 14 |" in summary
     table = hook.render_modules(report)
     assert "[#7](https://github.com/SteelSwap/vibe-node/pull/7)" in table
 

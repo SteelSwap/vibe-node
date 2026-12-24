@@ -642,71 +642,141 @@ The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`. The
 smoke check runs no vibe-node, so its result is labelled
 `"run": "haskell-control"`: its `ok` is about the devnet, never about vibe.
 
-## The tip monitor (m7.0.7)
+## The tip monitor (m7.0.7, m7.0.7b)
 
 `vibe.tools.oracle.tipmon` measures acceptance criterion 7 ("agrees on tip
 selection to within 2160 slots") on the devnet. It runs as the `tipmon`
 service (profile `monitor`) on the toolbox image (`vibe-devnet-init`: python3
 plus the 11.2.4 binaries), with `packages/vibe-tools/src` mounted read-only.
-It needs only the Python standard library.
+It needs only the Python standard library and imports no vibe-node code: it
+judges vibe, so it must not share vibe's code.
+
+Since m7.0.7b (VNODE-643) it follows every node's chain over node-to-node
+chain-sync, Haskell and vibe alike, instead of sampling tips:
 
 ```mermaid
 flowchart LR
-    tm["tipmon<br/>every 1 s, all nodes at once"]
-    tm -->|"cardano-cli query tip<br/>(N2C socket, node volume ro)"| h1["haskell-node-1"]
-    tm -->|"cardano-cli query tip"| h2["haskell-node-2"]
-    tm -->|"cardano-cli ping --mode tip<br/>(N2N chain-sync)"| v["vibe-uv-standin<br/>keyless relay"]
-    tm --> out["samples.jsonl<br/>summary.json"]
+    subgraph tm["tipmon (python3, stdlib)"]
+        f1["follower"] --- ev["ancestry rule<br/>every 1 s"]
+        f2["follower"] --- ev
+        fv["follower"] --- ev
+        ev --> out["samples.jsonl<br/>summary.json"]
+    end
+    f1 -->|"N2N chain-sync + keep-alive<br/>(tipmon-haskell-node-1 network)"| h1["haskell-node-1"]
+    f2 -->|"N2N chain-sync + keep-alive<br/>(tipmon-haskell-node-2 network)"| h2["haskell-node-2"]
+    fv -->|"N2N chain-sync + keep-alive<br/>(tipmon-vibe-uv-standin network)"| v["vibe-uv-standin<br/>keyless relay"]
+    h1 <-->|"default network"| h2
+    v <-->|"default network"| h1
 ```
 
-- **Sampling.** Each Haskell node is read with `cardano-cli query tip` over
-  its own socket. vibe-node is read with `cardano-cli ping --mode tip`, which
-  sends chain-sync `MsgFindIntersect []` and reports the tip in the answer
-  (`chainSyncClient`, `vendor/ouroboros-network/cardano-diffusion/ping/Cardano/Network/Ping.hs:790-826`).
-  vibe is not read over N2C yet. Its handshake offers N2C versions 16-20
-  (`vibe/cardano/network/handshake/codec.py:281-310`), and cardano-cli 11.2.4
-  proposes only `NodeToClientV_23`. Once the N2C system lands V23 (m7.8.1),
-  add `vibe-uv-standin=vibe:cli:<socket>` to `TIPMON_NODES`. Today ping gets
-  no tip from vibe either: vibe's chain-sync server answers
-  `MsgFindIntersect []` with `MsgIntersectFound` at Origin
-  (`chain_follower.py:101-103`), where Haskell answers `MsgIntersectNotFound`,
-  and ping then exits without printing (`Ping.hs:803-808`). Every vibe sample
-  is therefore a `parse` failure until NET-9/LIVE-6 (m7.7.7) is fixed. Ping prints
-  hashes without zero padding (`hexStr`, `Ping.hs:530-531`), so every tip is
-  compared in that rendering, together with its slot and block number.
-- **Agreement.** Each node keeps a history of the tips it reported, bounded to
-  2160 slots below its own tip. In a round, two nodes agree when one's tip is
-  in the other's history and their slots are at most 2160 apart. The history
-  includes tips first seen up to 10 s after the round (`--grace`), so a node
-  that is one block behind is not reported as diverging. A match is void
-  when there is fork evidence: up to the round, the other node's latest
-  report at the tip's block number is a different block (two blocks at one
-  height are two chains). Without it, a short fork that resolves within the
-  lookahead scores as agreement, because the losing node then reports the
-  winner's tip; run B's partition had four such rounds. The rule sees sampled
-  tips, not chains, so its error is one-sided: a burst of blocks that each
-  node passes between samples can be a false divergence (one round in run B's
-  2 h control). vibe is the node under test, so a vibe tip must also be
-  vouched for: a Haskell node reported it (history or lookahead), or vibe is
-  behind and reaches the Haskell tip after the round, within the lookahead.
-  Without that, "the Haskell tip is in vibe's history" accepts any vibe tip,
-  garbage included, ahead of the Haskell nodes or at an unseen old height
-  (the m7.0.7 adversarial review). A ping tip with an empty hash but a
-  non-zero slot or block, or a hash that cannot be 32 bytes, is a `parse`
-  failure, not genesis. Round times come from a monotonic clock, so a
-  wall-clock step cannot reorder the evidence. A false agreement still needs
-  a fork the samples never show at one height: a node left on a tip its peer
-  abandoned for a longer fork (the peer went X, then Y one block higher with
-  a parent other than X), or a vibe block the Haskell nodes skipped between
-  samples, on a short fork vibe leaves within the lookahead. Both are bounded
-  by the 2160-slot window and the watchdog; exact ancestry needs a chain-sync
-  follower (headers), not tips. The pairs are vibe against each
-  Haskell node, and the two Haskell nodes against each other (the control). A
-  round agrees for vibe only if vibe agrees with both Haskell nodes.
-- **Fail closed.** A node that cannot be read is a failure, never agreement:
-  `unreachable`, `timeout` (5 s, the watchdog's query timeout), `parse`, or
-  `missing` (the monitor fell behind, or a node has no sample in a round).
-  Tips that are both readable fail as `diverged` or `slot_distance`.
+```mermaid
+stateDiagram-v2
+    [*] --> Propose: connect (TCP, initiator)
+    Propose --> Intersect: MsgAcceptVersion (V14/V15, our magic)
+    Propose --> Failed: MsgRefuse / wrong magic / timeout
+    Intersect --> Idle: MsgIntersectFound (a point we offered)
+    Intersect --> Intersect: MsgIntersectNotFound (start again from Origin)
+    Idle --> CanAwait: MsgRequestNext
+    CanAwait --> Idle: MsgRollForward (header extends the chain)
+    CanAwait --> Idle: MsgRollBackward (point on the chain)
+    CanAwait --> MustReply: MsgAwaitReply (at the tip if the announced tip is on the chain)
+    MustReply --> Idle: MsgRollForward / MsgRollBackward
+    CanAwait --> Failed: anything else, bad header, rollback off the chain, 10 s
+    Failed --> [*]: classified failure, reconnect after 1 s
+```
+
+- **Following** (`vibe.tools.oracle.tipmon_follow`). One follower per node,
+  `NAME=KIND:n2n:HOST:PORT`. Handshake `MsgProposeVersions` with
+  `NodeToNodeV_14` and `V_15`, the versions cardano-node 11.2.4 accepts
+  without `ExperimentalProtocolsEnabled` (`supportedNodeToNodeVersions`,
+  ouroboros-consensus-cardano `Cardano/Node.hs:322-327`;
+  `latestReleasedNodeVersion = NodeToNodeV_15`, `:349`; cardano-node
+  `Run.hs:580-590`), version data `[magic, True, 0, False]`: initiator-only
+  diffusion mode, no peer sharing, no query (`NodeToNode/Version.hs:170-190`,
+  `node-to-node-version-data-v14.cddl`). Then chain-sync as a Haskell client
+  runs it: `MsgFindIntersect [Origin]`, `MsgRequestNext`, `MsgRollForward`,
+  `MsgRollBackward`, `MsgAwaitReply` (`ChainSync/Type.hs:34-180`,
+  `Codec.hs:106-178`, `chain-sync.cddl`), with the points of
+  `MsgFindIntersect` in an indefinite-length array as the Haskell client's
+  `encodeList` writes them (`Codec.hs:204-207`), and the keep-alive client
+  (`KeepAlive/Codec.hs:37-116`), which a Haskell responder needs within 97 s.
+  Mux SDU framing per `network-mux` `Codec.hs:17-99`. The module docstring
+  cites every wire format.
+- **The followed chain.** Each `MsgRollForward` header is `[era, #6.24(header
+  bytes)]`; its hash is Blake2b-256 of those bytes, computed by the monitor
+  (cardano-ledger `Praos/BlockHeader.hs:150-172`, `TPraos/BlockHeader.hs:
+  256-284`, `Hashes.hs:121`). It must extend the chain as `validateEnvelope`
+  requires (`HeaderValidation.hs:367-395`: prev hash, block number + 1, a
+  later slot), and a `MsgRollBackward` must land on the chain. The chain keeps
+  2160 slots of headers below its head. The follower is at the node's tip
+  when the tip in the node's last message is on the followed chain; a
+  `MsgAwaitReply` counts only on that condition, since a Haskell server
+  answers it only after every header up to the tip it announced
+  (`ChainSync/Server.hs:126-142`), and one with the announced tip off the
+  chain is `syncing`, or `lagging` after 5 s. The tip is not the head: with diffusion
+  pipelining a Haskell node serves its tentative chain
+  (`ChainDB.TentativeChain`, ouroboros-consensus-diffusion
+  `NodeToNode.hs:869`) but announces its selected tip
+  (`ChainSync/Server.hs:75`), so on the devnet every new header arrived with
+  the previous block as the tip. After a disconnect the follower
+  reconnects and offers its head, points back at 1, 2, 4, 8 ... and its
+  oldest point; if the node has none of them it follows from Origin again.
+- **Agreement: exact ancestry.** Every second a round snapshots every
+  follower's head and the headers it added. Two heads agree when they are
+  the same block, one is genesis, or the one in the lower slot is an
+  ancestor of the other (walk the higher head's prev hashes down to the lower
+  slot), and their slots are at most 2160 apart. Two heads in one slot, or a
+  walk that passes the lower slot without meeting the lower head, are
+  `diverged`; on one chain but more than 2160 slots apart is
+  `slot_distance`. Every `diverged` pair carries its proof (`evidence`:
+  `same_slot`, `fork`, or `unknown` when a header on the walk never reached
+  the monitor), counted per pair and class as `diverged_evidence`. Rounds
+  see heads, so a fork that resolves between two rounds (a slot battle
+  settled in under a second) diverges no round; the summary's `forks` lists
+  every block number at which the monitor received two headers, seen by a
+  round or not. A node a few blocks behind is on its peer's chain, so a
+  burst of blocks is never a divergence (the m7.0.7 rule's one false
+  divergence in run B), and a fork (two blocks at one height, a partition)
+  is a divergence for as long as neither head is on the other's chain.
+  vibe is the node under test, so a vibe head must also be on a Haskell
+  node's followed chain within 10 s (`--grace`) of the round; until then the
+  round is `unconfirmed`. That keeps a vibe chain that extends the Haskell
+  tip with blocks no Haskell node adopts (a block they rejected, or garbage)
+  from counting as agreement, and gives a block vibe forged time to reach
+  them. Why ancestry rather than "shared prefix and tips within 2160 slots":
+  two nodes on different forks share a prefix too, so that formulation would
+  score a fork as agreement whenever the fork point is recent; Pi's
+  criterion is agreement on tip selection, which a fork is not.
+- **Fail closed.** A node the monitor cannot follow is a failure, never
+  agreement. The follower's kinds: `unreachable` (connect refused, DNS,
+  connection closed), `timeout` (no handshake, intersection or
+  `MsgRequestNext` answer in 10 s, or no keep-alive answer in 5 s: a paused
+  node), `handshake`, `protocol` (not CBOR, a message the state does not
+  allow, an SDU in the wrong direction or for a mini-protocol it does not
+  run, a message over 65535 bytes, a keep-alive cookie mismatch),
+  `invalid_header` (a header that does not extend the followed chain: its
+  prev hash, block number or slot, or an era index below its parent's, the
+  part of the hard-fork combinator's wrong-era check the monitor can make
+  without a ledger view), `rollback` (to a point not on the followed chain, or
+  below its 2160-slot window), `no_intersection`, `syncing` (not yet at the
+  node's tip) and `lagging` (behind the tip the node announced for more than
+  5 s). A failure lasts until the follower is at the node's tip again; the
+  monitor itself never stops. `missing` (the monitor fell behind) is kept.
+- **CBOR.** All of it is in `vibe.tools.oracle.tipmon_cbor` (`dumps`,
+  `loads`, `load_prefix`): a strict standard-library subset (no trailing
+  bytes, no floats, no duplicate keys, indefinite lengths only inside header
+  bytes). Elder chooses between this, the cbor2 fork's wheel in the tipmon
+  container, or running the monitor outside the container; either of the
+  other two is a swap of that one module, and its tests are written against
+  the interface and cross-checked with cbor2.
+- **The sampled rule (m7.0.7).** Nodes given as `cli` (`cardano-cli query
+  tip` on the node's socket) or `ping` (`cardano-cli ping --mode tip`) are
+  sampled and judged as before: per-node tip histories bounded to 2160
+  slots, a 10 s lookahead, fork evidence (two blocks at one height void a
+  match), vibe tips vouched for by a Haskell node. `tipmon replay` judges the
+  stored m7.0.7 samples (`results/m7.0.7/`, `samples.jsonl` lines without
+  `"format"`) with that rule. The two kinds of node cannot be mixed in one
+  run.
 - **The verdict needs vibe.** A run in which vibe produced nothing is not
   agreement, even though nothing disagreed. The summary's `verdict` has
   `run` (`vibe`, or `haskell-control`), `vibe_observed` (every monitored vibe
@@ -716,23 +786,23 @@ flowchart LR
   node, a Haskell node to compare it with, `vibe_observed` and every vibe
   round agreed, besides the control and the watchdog. A run with no vibe
   node in `TIPMON_NODES`, or one whose vibe only ever reported genesis
-  (genesis is the ancestor of every chain, so it agrees with any Haskell tip
-  within the 2160-slot window), fails closed. A Haskell-only run is judged
+  (genesis is on every chain), fails closed. A Haskell-only run is judged
   without vibe only when it says so: `--haskell-control` (for the service,
   `TIPMON_ARGS=--haskell-control`; for a replay, the same flag). Its verdict
   is labelled `run: haskell-control`, its `vibe_*` fields are `null`, and it
-  is ok when the two Haskell nodes agreed and no watchdog tripped. In
-  both kinds of run every Haskell node must also report a tip past genesis
-  (two nodes still at genesis agree with each other). A control
-  run refuses a vibe node. The exit status of `tipmon run` and `tipmon
-  replay` follows `ok`.
+  is ok when the two Haskell nodes agreed and no watchdog tripped. In both
+  kinds of run every Haskell node must also report a tip past genesis (two
+  nodes still at genesis agree with each other). A control run refuses a
+  vibe node. The exit status of `tipmon run` and `tipmon replay` follows
+  `ok`.
 - **Stall watchdog.** Per node, a port of cardano-testnet's
-  `chainStallWatchdog` (`vendor/cardano-node/cardano-testnet/src/Testnet/ChainWatchdog.hs:93-169`).
-  The horizon is `chainForecastHorizon`: `ceiling (3k / f)` slots times the
-  slot length (`:63-70`). The trip threshold is `chainStallTimeoutFromHorizon`,
-  `max 60 (2 x horizon)` seconds (`:75-76`). The clock restarts only when the
-  block number changes; failed queries keep it running. The genesis is read
-  from `/env/shelley-genesis.json`. `create-env` sets k = 5
+  `chainStallWatchdog` (`vendor/cardano-node/cardano-testnet/src/Testnet/ChainWatchdog.hs:93-169`),
+  fed by each round's followed head. The horizon is `chainForecastHorizon`:
+  `ceiling (3k / f)` slots times the slot length (`:63-70`). The trip
+  threshold is `chainStallTimeoutFromHorizon`, `max 60 (2 x horizon)` seconds
+  (`:75-76`). The clock restarts only when the block number changes; failures
+  keep it running. The genesis is read from `/env/shelley-genesis.json`.
+  `create-env` sets k = 5
   (`cardano-testnet/src/Testnet/Components/Configuration.hs:138-142`). With
   f = 0.05 and 0.1 s slots the horizon is 300 slots, 30 s, so a trip needs
   60 s without a new block. `python -m vibe.tools.oracle.tipmon horizon
@@ -744,17 +814,44 @@ flowchart LR
   happened in the first partition shakedown, and the watchdog reported it.
   Freezing forging for longer than 30 s ends the devnet's chain, so `freeze`
   must be the last phase of a run.
-- **Output.** The `tipmon` volume holds `samples.jsonl` (one line per round,
-  each node's tip or failure) and `summary.json`. The summary is rewritten
-  every minute. Per pair, per class (`vibe`, `control`) and per hour it gives
-  rounds, agreed, ratio, max slot distance and failures by kind. It also
-  lists the divergence spans and the watchdog trips. `tipmon replay
-  --samples ... --since T --until T` recomputes it for any time range.
+- **Output.** The `tipmon` volume holds `samples.jsonl` (one line per round:
+  each node's head or failure, and under the ancestry rule `"format": 2` and
+  the round's new headers, so `tipmon replay` rebuilds the same chains) and
+  `summary.json`, rewritten every minute. Per pair, per class (`vibe`,
+  `control`) and per hour it gives rounds, agreed, ratio, max slot distance
+  and failures by kind; it lists the divergence spans and the watchdog
+  trips. Summary `format` 2 adds `rule` and each node's `head_moves`
+  (rounds whose head advanced one block, several at once, or switched
+  forks). `tipmon replay --samples ... --since T --until T` recomputes it for
+  any time range, with the rule of the samples. `tipmon follow --record DIR`
+  follows nodes for a while and writes each one's SDU transcript (both
+  directions, no addresses); the recorded-bytes tests replay such transcripts
+  (`tests/conformance/tipmon/recorded/`, `scripts/tipmon-capture.sh`).
 
-`scripts/tipmon-check.sh` runs the monitor through phases on one devnet:
-`control`, `partition` (haskell-node-2 leaves the compose network for a while,
-an approximation of the m7.0.12 netem partition), `stop-vibe` and `freeze`
-(both Haskell nodes paused until the watchdog must trip):
+The monitor reaches each node it follows over a network of its own
+(`tipmon-<service>` in `docker-compose.yml`), besides the default network
+the nodes share. `scripts/tipmon-check.sh` runs the monitor through phases on
+one devnet: `control`, `partition` (haskell-node-2 leaves the default
+network for a while, an approximation of the m7.0.12 netem partition; the
+monitor keeps following it on its own network and sees both sides' forks),
+`stop-vibe` and `freeze` (both Haskell nodes paused until the watchdog must
+trip). It ends with `acceptance.json`, the m7.0.7b checks of each phase that
+ran:
+
+- `control`: no false divergence. Every control round that did not agree is
+  `diverged` with a proof of two chains (`same_slot` or `fork`, a real fork
+  such as a slot battle; the recorded capture had one in 120 s), none is
+  unproven or another failure, and no fork span lasts over
+  `SHORT_FORK_SECONDS` (30). `strict` says whether every control round
+  agreed. The head moves show the block bursts.
+- `short-fork/<phase>` (control, partition): the forks the monitor received
+  and whether a round reported one as proven divergence; "not observed" when
+  no fork happened, since a slot battle cannot be forced.
+- `partition`: diverged control rounds while haskell-node-2 was cut off, and
+  whether it healed.
+- `stop-vibe`: vibe agreed in some round before the stop, and from 10 s after
+  it no vibe round agreed and its failures are `unreachable` or `timeout`.
+- `freeze`: the watchdog tripped.
 
 ```bash
 infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \
@@ -779,15 +876,17 @@ A partition longer than about k = 5 blocks on each side cannot heal, because
 neither node may roll back more than k blocks. It then stays a divergence
 for the rest of the run.
 
-Each phase's summary (`phase-<name>.summary.json`), the whole run's summary
-and the phase timestamps (`events.json`) are written to
+Each phase's summary (`phase-<name>.summary.json`), the whole run's summary,
+the phase timestamps (`events.json`) and `acceptance.json` are written to
 `$VIBE_DEVNET_DIR/logs/<project>.tipmon/`. During the run the script copies
 `samples.jsonl` and `summary.json` there every minute and appends each phase
-boundary to `events.tsv` as it happens. A run that is cut short (a lost SSH
-session ends it through `devnet-run`'s teardown) keeps its data up to the last
-copy, and `tipmon replay` can still score the phases it completed. `scripts/memsoak.sh` runs the
-monitor for the whole soak and puts its result in the soak report
-(`tip_agreement`). The recorded results are in `results/m7.0.7/`.
+boundary to `events.tsv` as it happens. A run that is cut short (if the
+connection to the devnet host drops, `devnet-run`'s teardown ends it) keeps
+its data up to the last copy, and `tipmon replay` can still score the phases
+it completed. `scripts/memsoak.sh` runs the monitor for the whole soak and
+puts its result in the soak report (`tip_agreement`). The recorded results
+of the sampled rule are in `results/m7.0.7/`; the follower's recorded node
+exchanges are in `tests/conformance/tipmon/recorded/transcripts/`.
 
 ## Kill cycles (`killcycle.sh`)
 
@@ -958,7 +1057,8 @@ the image builds and the warm-up. Ask `devnet-run` for `--duration 4h`.
 | `scripts/run_f_one.sh` | the M7.3.6 check on an `activeSlotsCoeff = 1` devnet with vibe-node as pool 3 |
 | `scripts/sample_haskell_queries.sh` | one sample of `query tip`, `protocol-state` and `era-history`, run inside `haskell-node-1` |
 | `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host) and the tip monitor; see `docs/development/preview-sync-benchmark.md` |
-| `scripts/tipmon-check.sh` | the tip monitor's verification phases (control, partition, stop-vibe, freeze) |
+| `scripts/tipmon-check.sh` | the tip monitor's verification phases (control, partition, stop-vibe, freeze) and the m7.0.7b acceptance checks |
+| `scripts/tipmon-capture.sh` | records the chain-sync follower's transcripts from the devnet's nodes and smokes the monitor (m7.0.7b) |
 | `results/m7.0.7/` | recorded tip-monitor summaries from the devnet (no host details) |
 
 ## Troubleshooting

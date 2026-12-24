@@ -1,0 +1,22 @@
+{
+  "oracle": {
+    "image_id": "sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+    "target": "cardano-node 11.2.4"
+  },
+  "vectors": [
+    {
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tick_slot": 1401,
+      "file": "devnet-conway-1401.nes.cbor",
+      "sha256": "47e99a0a5179843fa6783a7922229e439d6888c0d4c2c5404bc5367243fc89bb"
+    },
+    {
+      "fixture": "devnet-conway-n2c",
+      "snapshot": "1358_db-analyser",
+      "tick_slot": 1401,
+      "file": "devnet-conway-n2c-1401.nes.cbor",
+      "sha256": "ad3c40d6b8b04d7fa3379a915cacb7e08c039bf46e8b21d8bb3eca78ccb9c9e4"
+    }
+  ]
+}

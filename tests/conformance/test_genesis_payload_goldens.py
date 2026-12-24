@@ -17,8 +17,8 @@ oracle's ``deps`` image.
   first line of the exception. vibe's
   ``vibe.cardano.ledger.eras.conway._transition`` must build the same fields or
   stop with the same text. The stake distribution ``resetStakeDistribution``
-  sets (``pool_distr``, ``mark``) needs m7.4.13's ``snapShotFromInstantStake``
-  and ``calculatePoolDistr``: that comparison is a strict xfail owned by m7.4.13.
+  sets (``pool_distr``, ``mark``) is m7.4.13's ``snapShotFromInstantStake`` and
+  ``calculatePoolDistr``, compared field by field with exact rationals.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from __future__ import annotations
 import dataclasses
 import ipaddress
 import json
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +57,6 @@ from vibe.cardano.storage.fs.io import io_has_fs
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 VECTORS = Path(__file__).resolve().parent / "vectors/node/genesis"
-SNAPSHOT_OWNER = "m7.4.13-snap-poolreap"
 
 
 def _golden(name: str) -> dict[str, Any]:
@@ -314,12 +314,6 @@ _COMPARED = (
 )  # fmt: skip
 
 
-@pytest.fixture
-def no_snapshots(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``emptySnapShots`` is m7.4.13's stub; nothing before the reset reads the snapshots."""
-    monkeypatch.setattr(T, "empty_snap_shots", lambda: "empty-snapshots")
-
-
 def _haskell_view(state: dict[str, Any]) -> dict[str, Any]:
     out = {k: state[k] for k in _COMPARED}
     for p in out["pools"].values():
@@ -345,7 +339,6 @@ def _haskell_view(state: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-@pytest.mark.usefixtures("no_snapshots")
 @pytest.mark.parametrize("name", OK_CASES)
 def test_injected_state_equals_the_ledger(name: str, tmp_path: Path) -> None:
     case = INJECTION[name]
@@ -356,7 +349,6 @@ def test_injected_state_equals_the_ledger(name: str, tmp_path: Path) -> None:
         assert got[k] == want[k], k
 
 
-@pytest.mark.usefixtures("no_snapshots")
 @pytest.mark.parametrize("name", ERROR_CASES)
 def test_injection_error_equals_the_ledger(name: str, tmp_path: Path) -> None:
     case = INJECTION[name]
@@ -372,7 +364,6 @@ def test_injection_error_equals_the_ledger(name: str, tmp_path: Path) -> None:
         assert got == want
 
 
-@pytest.mark.usefixtures("no_snapshots")
 @pytest.mark.parametrize("name", HANG_CASES)
 def test_injection_file_haskell_never_finishes(name: str, tmp_path: Path) -> None:
     """json-stream asks for more input after the end of the file and the fold spins
@@ -385,13 +376,79 @@ def test_injection_file_haskell_never_finishes(name: str, tmp_path: Path) -> Non
         T.inject_into_test_state(_fs(case, tmp_path), _tc(case), T.create_initial_state(_tc(case)))
 
 
-@pytest.mark.xfail(raises=NotImplementedError, strict=True, reason=SNAPSHOT_OWNER)
-def test_reset_stake_distribution_equals_the_ledger(tmp_path: Path) -> None:
-    """The ``pool_distr``/``mark`` fields; m7.4.13 replaces this with a full comparison."""
-    case = INJECTION["devnet"]
+def _ratio(r: Fraction) -> dict[str, int]:
+    return {"denominator": r.denominator, "numerator": r.numerator}
+
+
+def project_vibe_stake(nes: Any) -> dict[str, Any]:
+    """Vibe's ``nesPd`` and mark snapshot in the shape of Haskell's ``ToJSON``
+    (``PoolDistr``, ``SnapShot``/``StakePoolSnapShot``, SnapShots.hs, PoolDistr.hs).
+    """
+    pd = nes.nes_pd
+    ms = nes.nes_es.es_snapshots.ss_stake_mark
+    snap = ms.ms_snap_shot
+    return {
+        "pool_distr": {
+            "pdTotalActiveStake": pd.pd_total_active_stake.un_non_zero.un_coin,
+            "unPoolDistr": {
+                bytes(pid).hex(): {
+                    "individualPoolStake": _ratio(ips.individual_pool_stake),
+                    "individualPoolStakeVrf": _bytes(ips.individual_pool_stake_vrf).hex(),
+                    "individualTotalPoolStake": ips.individual_total_pool_stake.un_compact_coin,
+                }
+                for pid, ips in pd.un_pool_distr.items()
+            },
+        },
+        "mark": {
+            "epochNo": ms.ms_epoch_no,
+            "leiosCommitteeSize": ms.ms_leios_committee_size,
+            "snapShot": {
+                "activeStake": {
+                    _cred_text(c): {
+                        "swdDelegation": bytes(swd.swd_delegation).hex(),
+                        "swdStake": swd.swd_stake.un_non_zero.un_compact_coin,
+                    }
+                    for c, swd in snap.ss_active_stake.un_active_stake.items()
+                },
+                "stakePoolsSnapShot": {
+                    bytes(pid).hex(): {
+                        "accountId": json.loads(_cred_obj(spss.spss_account_id.credential)),
+                        "blsKey": None if spss.spss_bls_key is None else "bls",
+                        "cost": spss.spss_cost.un_coin,
+                        "margin": _norm(spss.spss_margin.to_json()),
+                        "numDelegators": spss.spss_num_delegators,
+                        "pledge": spss.spss_pledge.un_coin,
+                        "selfDelegatedOwners": sorted(
+                            bytes(o).hex() for o in spss.spss_self_delegated_owners
+                        ),
+                        "selfDelegatedOwnersStake": spss.spss_self_delegated_owners_stake.un_coin,
+                        "stake": spss.spss_stake.un_compact_coin,
+                        "stakeRatio": _ratio(spss.spss_stake_ratio),
+                        "vrf": _bytes(spss.spss_vrf).hex(),
+                    }
+                    for pid, spss in snap.ss_stake_pools_snap_shot.items()
+                },
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("name", OK_CASES)
+def test_reset_stake_distribution_equals_the_ledger(name: str, tmp_path: Path) -> None:
+    """``resetStakeDistribution`` (T.hs:596-614): ``nesPd`` and the mark, exactly
+    (rationals as numerator/denominator, Word64 per-pool sums, Integer totals).
+    """
+    case = INJECTION[name]
     tc = _tc(case)
     nes = T.inject_into_test_state(_fs(case, tmp_path), tc, T.create_initial_state(tc))
-    assert nes.nes_pd is not None
+    want = {"pool_distr": case["state"]["pool_distr"], "mark": case["state"]["mark"]}
+    for p in want["mark"]["snapShot"]["stakePoolsSnapShot"].values():
+        p["blsKey"] = None if p["blsKey"] is None else "bls"
+        p["selfDelegatedOwners"] = sorted(p["selfDelegatedOwners"])
+    got = project_vibe_stake(nes)
+    assert got["pool_distr"] == want["pool_distr"]
+    assert got["mark"] == want["mark"]
+    assert nes.nes_es.es_snapshots.ss_stake_mark_pool_distr == nes.nes_pd
 
 
 def test_injection_goldens_cover_the_branches() -> None:

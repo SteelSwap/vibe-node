@@ -17,8 +17,9 @@
 #   report.json        mean/p50/p95/max per node and metric, the Haskell
 #                      Resources check (within 1%), the ps check, and the tip
 #                      agreement of the same run (tip_agreement)
-#   tipmon/            the m7.0.7 tip monitor's samples.jsonl and summary.json
-#                      (the `tipmon` service, sampling for the whole soak;
+#   tipmon/            the tip monitor's samples.jsonl and summary.json
+#                      (the `tipmon` service, following every node's chain
+#                      for the whole soak, m7.0.7b;
 #                      with STANDIN=0 it is a declared Haskell-only control,
 #                      --haskell-control)
 #
@@ -76,9 +77,10 @@ if [ "$STANDIN" = 1 ]; then
     services+=(vibe-uv-standin)
 fi
 
-# The tip monitor (m7.0.7) watches the same nodes for the whole soak.
-tip_nodes="haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket,haskell-node-2=haskell:cli:/sockets/haskell-node-2/node.socket"
-[ "$STANDIN" = 1 ] && tip_nodes="$tip_nodes,vibe-uv-standin=vibe:ping:vibe-uv-standin:3001"
+# The tip monitor (m7.0.7, m7.0.7b) follows the same nodes' chains for the
+# whole soak, over each node's tipmon-* network (docker-compose.yml).
+tip_nodes="haskell-node-1=haskell:n2n:tipmon-haskell-node-1:3001,haskell-node-2=haskell:n2n:tipmon-haskell-node-2:3001"
+[ "$STANDIN" = 1 ] && tip_nodes="$tip_nodes,vibe-uv-standin=vibe:n2n:tipmon-vibe-uv-standin:3001"
 # Without the stand-in no vibe node runs: the soak is a Haskell-only control,
 # and the tip monitor judges it as one (its verdict is labelled
 # "run": "haskell-control"); with vibe absent a normal verdict fails closed.

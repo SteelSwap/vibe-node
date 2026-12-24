@@ -41,9 +41,9 @@ cbor2 = { index = "cbor2-fork" }
 # tests/contracts/test_core_types_facade.py lists the legacy importers.
 pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "a3a181e189cbebdd1c4a4d7c39b1413f3a72c644" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
-# theeldermillenial/uplc#13 merge: plutus 1.71 core, PlutusCore.Data codec,
-# plutus-ledger-api versions and param names, all on cbor2 6). vibe reaches its
-# types only through vibe.cardano.core_types.
+# theeldermillenial/uplc#18 merge: plutus 1.71 core, PlutusCore.Data codec,
+# costing, CEK machine and the plutus-ledger-api entry points, all on cbor2 6).
+# vibe reaches its types only through vibe.cardano.core_types.
 uplc = { path = "vendor/uplc", editable = true }
 
 # Explicit: only cbor2 comes from here. Without explicit = true uv would also look
@@ -117,7 +117,7 @@ exclude = ["vendor/", ".venv/", "build/", "dist/", "*.egg-info"]
 # python3 (3.11 or later; m7.7.2), and the oracle capture scripts in
 # infra/ledger-oracle/scripts run inside the oracle and devnet images (3.11 or later).
 # tests/conformance/test_script_target_versions.py parses each file at its pinned grammar.
-per-file-target-version = { "infra/ledger-oracle/scripts/*.py" = "py311", "tests/conformance/network_oracle/mux_peer.py" = "py311", "tests/conformance/network_oracle/capture_mux_teardown.py" = "py311", "tests/conformance/network_oracle/pcap_sdus.py" = "py311", "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310" }
+per-file-target-version = { "infra/ledger-oracle/scripts/*.py" = "py311", "tests/conformance/network_oracle/mux_peer.py" = "py311", "tests/conformance/network_oracle/capture_mux_teardown.py" = "py311", "tests/conformance/network_oracle/pcap_sdus.py" = "py311", "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_cbor.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_follow.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310" }
 
 [tool.ruff.lint]
 select = ["D", "E", "F", "I", "UP", "W"]

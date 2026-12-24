@@ -192,3 +192,26 @@ def authorized_hot_committee_credentials(committee_state: CommitteeState) -> Set
         for a in committee_state.cs_committee_creds.values()
         if isinstance(a, CommitteeHotCredential)
     )
+
+
+def remove_vrf_key_hash_occurrence(
+    vrf_key_hash: VRFVerKeyHash, vrfs: Mapping[VRFVerKeyHash, NonZero[int]]
+) -> dict[VRFVerKeyHash, NonZero[int]]:
+    """Drop one reference to a VRF key hash from ``psVRFKeyHashes``; the key goes at zero.
+
+    ``Map.update (mapNonZero (subtract 1))``: a missing key is a no-op.
+
+    Haskell: Cardano.Ledger.State.CertState.removeVRFKeyHashOccurrence
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/CertState.hs:513-519).
+    """
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+
+    out = dict(vrfs)
+    n = out.get(vrf_key_hash)
+    if n is not None:
+        left = n.un_non_zero - 1
+        if left == 0:
+            del out[vrf_key_hash]
+        else:
+            out[vrf_key_hash] = unsafe_non_zero(left)
+    return out

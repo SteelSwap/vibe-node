@@ -13,11 +13,10 @@ Each row's verdict and ``show`` text is the 11.2.4 ledger oracle's answer
 ``vibe.tools.oracle.ledger.PINNED_IMAGES``) for the same bytes. The flat
 program is ``(program 1.1.0 (con unit ()))``.
 
-At the pinned uplc the core-types facade's ``deserialiseScript`` accepts the
-indefinite-length rows (``docs/specs/gaps/plutus.md``, "the pinned uplc
-accepts an indefinite-length outer script bytestring"); they are strict
-xfails in ``tests/conformance/divergences/plutus.toml`` until module 5.10's
-pin bump, which must delete those entries.
+Before the uplc pin moved to the uplc#18 merge (module 5.7b) the facade's
+``deserialiseScript`` accepted the indefinite-length rows
+(``docs/specs/gaps/plutus.md``, "the pinned uplc accepted an
+indefinite-length outer script bytestring"); they now pass.
 """
 
 from __future__ import annotations
@@ -58,7 +57,8 @@ def test_is_valid_plutus_matches_haskell(ll: str, pv: int, script: str, ok: bool
     p = Plutus(Language[ll], PlutusBinary(bytes.fromhex(script)))
     assert is_valid_plutus(pv, p) is ok
     if not ok:
-        # The constructor; the text (``show``) reaches no ledger rule: phase 1
-        # reports MalformedScriptWitnesses with script hashes only.
-        assert show.startswith("CBORDeserialiseError ")
-        assert decode_plutus_runnable(pv, p).decoded.kind == "CBORDeserialiseError"
+        # The text (``show``) reaches no ledger rule (phase 1 reports
+        # MalformedScriptWitnesses with script hashes only), but it is Haskell's.
+        decoded = decode_plutus_runnable(pv, p).decoded
+        assert decoded.kind == "CBORDeserialiseError"
+        assert decoded.show() == show
