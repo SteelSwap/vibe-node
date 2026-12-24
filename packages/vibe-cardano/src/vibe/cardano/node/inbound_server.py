@@ -119,6 +119,8 @@ async def run_n2n_server(
     mempool: Any,
     shutdown_event: asyncio.Event,
     chain_db: Any = None,
+    *,
+    peer_sharing: bool = True,
 ) -> None:
     """Run the TCP listener for inbound N2N peer connections.
 
@@ -137,11 +139,18 @@ async def run_n2n_server(
         port: Bind port.
         network_magic: Network magic for handshake negotiation.
         shutdown_event: Set when the node is shutting down.
+        peer_sharing: The node's ``PeerSharing`` setting, offered in the
+            handshake. The PeerSharing responder runs on a connection only
+            when the agreed value is ``PeerSharingEnabled``.
     """
+    from vibe.cardano.network.handshake.codec import PeerSharing
     from vibe.cardano.network.handshake_protocol import (
         HandshakeError,
+        peer_sharing_enabled,
         run_handshake_server,
     )
+
+    offered = PeerSharing.ENABLED if peer_sharing else PeerSharing.DISABLED
 
     conn_tasks: list[asyncio.Task[None]] = []
 
@@ -198,7 +207,7 @@ async def run_n2n_server(
         try:
             # Run handshake responder on channel 0.
             hs_channel = resp_channels[HANDSHAKE_PROTOCOL_ID]
-            result = await run_handshake_server(hs_channel, network_magic)
+            result = await run_handshake_server(hs_channel, network_magic, peer_sharing=offered)
             logger.info(
                 "Peer %s handshake accepted (inbound, v%d)",
                 peer_info,
@@ -212,15 +221,25 @@ async def run_n2n_server(
             )
 
             # Launch responder bundle (chain-sync server, block-fetch server,
-            # keep-alive server, tx-submission server).
+            # keep-alive server, tx-submission server, and the peer-sharing
+            # server only when the handshake agreed PeerSharingEnabled).
             await launch_responder_bundle(
-                resp_channels, chain_db, mempool, stop, peer_info=str(peer_info)
+                resp_channels,
+                chain_db,
+                mempool,
+                stop,
+                peer_info=str(peer_info),
+                peer_sharing=peer_sharing_enabled(result.version_data),
             )
 
             # Launch initiator bundle (keep-alive client, tx-submission client).
             # Provides initiator-direction traffic so Haskell's inbound governor
             # keeps the connection warm instead of demoting to Cold after 5s.
-            await launch_initiator_bundle(init_channels, stop, peer_info=str(peer_info))
+            # An initiator-only remote runs no responders, so on an agreed
+            # InitiatorOnlyDiffusionMode connection we start no initiators
+            # (Haskell: min diffusionMode, NodeToNode/Version.hs:136).
+            if not result.version_data.initiator_only_diffusion_mode:
+                await launch_initiator_bundle(init_channels, stop, peer_info=str(peer_info))
 
             # Wait for mux to end (peer disconnect) or shutdown.
             done, _ = await asyncio.wait(

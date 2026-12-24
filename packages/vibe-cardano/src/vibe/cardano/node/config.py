@@ -118,6 +118,9 @@ class NodeConfig:
         cardano_protocol_params: the ``CardanoProtocolParams`` the node was
             started with (``vibe.cardano.consensus.hardfork.cardano
             .protocol_params``); ``None`` only in tests that build a config by hand.
+        peer_sharing: the ``PeerSharing`` setting offered in every N2N
+            handshake (``ncPeerSharing``; when config.json sets none it is
+            enabled unless block-producer keys are configured, POM.hs).
     """
 
     network_magic: int
@@ -138,6 +141,7 @@ class NodeConfig:
     initial_pool_stakes: dict[bytes, int] = field(default_factory=dict)
     mithril_snapshot_path: Path | None = None
     cardano_protocol_params: Any = None
+    peer_sharing: bool = True
 
     @property
     def is_block_producer(self) -> bool:

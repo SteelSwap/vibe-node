@@ -393,7 +393,15 @@ class PeerManager:
             # Run N2N handshake on channel 0.
             hs_channel = channels[HANDSHAKE_PROTOCOL_ID]
             logger.info("DEBUG Peer %s: starting handshake", peer.address)
-            result = await run_handshake_client(hs_channel, self._config.network_magic)
+            from vibe.cardano.network.handshake.codec import PeerSharing
+
+            result = await run_handshake_client(
+                hs_channel,
+                self._config.network_magic,
+                peer_sharing=(
+                    PeerSharing.ENABLED if self._config.peer_sharing else PeerSharing.DISABLED
+                ),
+            )
             logger.info(
                 "DEBUG Peer %s: handshake complete (v%d)", peer.address, result.version_number
             )
@@ -439,6 +447,14 @@ class PeerManager:
             except Exception:
                 pass
             raise ConnectionError(f"Handshake with {peer.address} failed: {exc}") from exc
+
+        # What the handshake agreed (accept_n2n_version_data): peer sharing
+        # runs only when both sides enabled it, and an initiator-only
+        # connection carries no responder protocols from us.
+        from vibe.cardano.network.handshake_protocol import peer_sharing_enabled
+
+        ps_enabled = peer_sharing_enabled(result.version_data)
+        duplex = not result.version_data.initiator_only_diffusion_mode
 
         # --- Launch miniprotocol runners on their channels ---
         # Each runs as a background task for the lifetime of the connection.
@@ -634,97 +650,10 @@ class PeerManager:
                 )
             )
 
-            # Responder protocols — serve our chain to the peer so they
-            # can follow us and fetch blocks we forge. Without these,
-            # forged blocks never reach peers on outbound connections.
-            if chain_db is not None:
-                # Chain-sync server on responder channel.
-                if CHAIN_SYNC_N2N_ID in resp_channels:
-                    from vibe.cardano.network.chainsync_protocol import run_chain_sync_server
-
-                    cs_follower = chain_db.new_follower()
-
-                    async def _cs_server_with_cleanup() -> None:
-                        try:
-                            await run_chain_sync_server(
-                                resp_channels[CHAIN_SYNC_N2N_ID],
-                                follower=cs_follower,
-                                stop_event=stop_event,
-                            )
-                        finally:
-                            chain_db.close_follower(cs_follower.id)
-
-                    peer.protocol_tasks.append(
-                        asyncio.create_task(
-                            _safe_run(_cs_server_with_cleanup(), "chain-sync-server"),
-                            name=f"cs-server-{peer.address}",
-                        )
-                    )
-
-                # Block-fetch server on responder channel.
-                if BLOCK_FETCH_N2N_ID in resp_channels:
-                    from vibe.cardano.network.blockfetch_protocol import run_block_fetch_server
-
-                    peer.protocol_tasks.append(
-                        asyncio.create_task(
-                            _safe_run(
-                                run_block_fetch_server(
-                                    resp_channels[BLOCK_FETCH_N2N_ID],
-                                    block_provider=chain_db,
-                                    stop_event=stop_event,
-                                ),
-                                "block-fetch-server",
-                            ),
-                            name=f"bf-server-{peer.address}",
-                        )
-                    )
-
-            # Peer-sharing server on responder channel.
-            from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID as _PS_ID
-
-            if _PS_ID in resp_channels:
-                from vibe.cardano.network.peersharing_protocol import run_peer_sharing_server
-
-                async def _ps_peer_provider(amount: int) -> list:
-                    return self._peer_registry.get_peers(amount)
-
-                peer.protocol_tasks.append(
-                    asyncio.create_task(
-                        _safe_run(
-                            run_peer_sharing_server(
-                                resp_channels[_PS_ID],
-                                peer_provider=_ps_peer_provider,
-                                stop_event=stop_event,
-                            ),
-                            "peer-sharing-server",
-                        ),
-                        name=f"ps-server-{peer.address}",
-                    )
-                )
-
-            # Peer-sharing client on initiator channel.
-            if _PS_ID in channels:
-                from vibe.cardano.network.peersharing import PeerAddress as _PSPeerAddr
-                from vibe.cardano.network.peersharing_protocol import run_peer_sharing_client
-
-                async def _on_peers_discovered(peers: list[_PSPeerAddr]) -> None:
-                    for p in peers:
-                        logger.info("PeerSharing.Client.Discovered: %s:%d", p.ip, p.port)
-
-                peer.protocol_tasks.append(
-                    asyncio.create_task(
-                        _safe_run(
-                            run_peer_sharing_client(
-                                channels[_PS_ID],
-                                on_peers_received=_on_peers_discovered,
-                                stop_event=stop_event,
-                                peer_info=peer_addr,
-                            ),
-                            "peer-sharing-client",
-                        ),
-                        name=f"ps-client-{peer.address}",
-                    )
-                )
+            # The chain-sync, block-fetch and peer-sharing servers for this
+            # connection are started once, by launch_responder_bundle at the end
+            # of _connect_peer (NET-1: they used to be started here too, so two
+            # servers read the same responder channel).
 
             # Range builder: drain fetch_queue Points into shared range_queue
             async def _range_builder() -> None:
@@ -796,47 +725,21 @@ class PeerManager:
                 )
             )
 
-            # Peer-sharing client on initiator channel (non-chain-sync peers too).
-            from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID as _PS_ID2
-
-            if _PS_ID2 in channels:
-                from vibe.cardano.network.peersharing import PeerAddress as _PSPeerAddr2
-                from vibe.cardano.network.peersharing_protocol import (
-                    run_peer_sharing_client as _run_ps_client2,
-                )
-
-                async def _on_peers_discovered2(peers: list[_PSPeerAddr2]) -> None:
-                    for p in peers:
-                        logger.info("PeerSharing.Client.Discovered: %s:%d", p.ip, p.port)
-
-                peer.protocol_tasks.append(
-                    asyncio.create_task(
-                        _safe_run(
-                            _run_ps_client2(
-                                channels[_PS_ID2],
-                                on_peers_received=_on_peers_discovered2,
-                                stop_event=stop_event,
-                                peer_info=peer_addr,
-                            ),
-                            "peer-sharing-client",
-                        ),
-                        name=f"ps-client-{peer.address}",
-                    )
-                )
-
             # Responder bundle on resp_channels (bidirectional support).
             from vibe.cardano.node.miniprotocol_bundle import launch_responder_bundle
 
-            resp_tasks = await launch_responder_bundle(
-                resp_channels,
-                chain_db,
-                None,
-                stop_event,
-                peer_info=peer_addr,
-                peer_registry=self._peer_registry,
-            )
-            for t in resp_tasks:
-                peer.protocol_tasks.append(t)
+            if duplex:
+                resp_tasks = await launch_responder_bundle(
+                    resp_channels,
+                    chain_db,
+                    None,
+                    stop_event,
+                    peer_info=peer_addr,
+                    peer_registry=self._peer_registry,
+                    peer_sharing=ps_enabled,
+                )
+                for t in resp_tasks:
+                    peer.protocol_tasks.append(t)
 
             peer.mux_task = mux_task
             return
@@ -966,16 +869,18 @@ class PeerManager:
         # governor from demoting us to Cold.
         from vibe.cardano.node.miniprotocol_bundle import launch_responder_bundle
 
-        resp_tasks = await launch_responder_bundle(
-            resp_channels,
-            chain_db,
-            None,
-            stop_event,
-            peer_info=peer_addr,
-            peer_registry=self._peer_registry,
-        )
-        for t in resp_tasks:
-            peer.protocol_tasks.append(t)
+        if duplex:
+            resp_tasks = await launch_responder_bundle(
+                resp_channels,
+                chain_db,
+                None,
+                stop_event,
+                peer_info=peer_addr,
+                peer_registry=self._peer_registry,
+                peer_sharing=ps_enabled,
+            )
+            for t in resp_tasks:
+                peer.protocol_tasks.append(t)
 
         # Store the mux task -- peer_loop will await it instead of mux.run().
         peer.mux_task = mux_task
