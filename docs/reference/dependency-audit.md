@@ -161,13 +161,13 @@ checks the re-encodings `main` could not do against pycardano's
 **Install.** cbor2 comes from the fork's published `6.1.5.post5` release
 (tag `6.1.5.post5`, branch `cardano/6.1.5`: theeldermillenial/cbor2#1 token
 reader and strict options, #2 wheel builds, #3 iterative encoder). pycardano
-and uplc are still pinned to unmerged fork PRs:
+and uplc are pinned to commits on their forks' default branches:
 
 | Package | Source today | Why |
 |---|---|---|
 | `cbor2` | the release's prebuilt wheels, through an explicit flat index on its `expanded_assets` page | the fork's `6.1.5.post5` release; the pycardano and uplc forks name the same index, so the lock holds one cbor2 |
-| `pycardano` | git, `theeldermillenial/pycardano` commit `2b507cb` | #12 (`cardano/conway-strict`, stacked on #11 `feat/cbor2-indefinite`): cbor2 6 backend, strict Conway decoding |
-| `uplc` | the `vendor/uplc` submodule (editable path source), now at `4a3676f` | #12 (`plutus-1.71-gaps`, stacked on #11 `plutus-1.71-core`): cbor2 6, plutus 1.71 builtins, semantics variants and cost models |
+| `pycardano` | git, `theeldermillenial/pycardano` commit `a3a181e`, the fork's `main` | #11 (cbor2 6 backend), #12 (strict Conway decoding, brought onto `main` by #13) and #14 |
+| `uplc` | the `vendor/uplc` submodule (editable path source) at `f334fd9`, the merge of #13 on the fork's `master` | #11 and #12 (brought onto `master` by #13): cbor2 6, the plutus 1.71 core codecs, builtins, semantics variants and cost models. Fork `master` has moved on; see the [uplc fork page](uplc-fork-plan.md) |
 
 `cbor2` is a direct dependency of `vibe-cardano` and `vibe-core`, pinned
 `==6.1.5.post5`, with this source in the root `pyproject.toml`:
@@ -332,9 +332,9 @@ disagreements over Wycheproof, ed25519-speccheck, 2,888 crafted edge cases and
 | Dependency | Fork? | Priority Fixes | Upstream PR? |
 |-----------|-------|---------------|-------------|
 | **cbor2pure** | Removed (m7.1.1c) | Replaced by `legacy_cbor` on the cbor2 6.x fork | N/A |
-| **cbor2** (6.x) | Yes → theeldermillenial/cbor2 `cardano/6.1.5` | Token reader with offsets, strictness options, pre-encoded splicing (#1, open); release wheels on the GitHub release (#2, open; none released yet) | Yes (generic RFC 8949 features) |
-| **uplc** | Yes → theeldermillenial/uplc (`vendor/uplc`) | cbor2 6, plutus 1.71 builtins, semantics variants and cost models (#11, #12, open); cost model parameter API | Yes |
-| **pycardano** | Yes → theeldermillenial/pycardano | cbor2 6 backend (#11), strict Conway decoding (#12), both open; type stub completion | Yes |
+| **cbor2** (6.x) | Yes → theeldermillenial/cbor2 `cardano/6.1.5` | Token reader with offsets, strictness options, pre-encoded splicing (#1), release wheels on the GitHub release (#2), iterative encoder (#3): all in the `6.1.5.post5` release | Yes (generic RFC 8949 features) |
+| **uplc** | Yes → theeldermillenial/uplc (`vendor/uplc`) | owns the Plutus evaluation layer and the plutus-ledger-api types (decision B5); modules and pins on the [uplc fork page](uplc-fork-plan.md) | Yes |
+| **pycardano** | Yes → theeldermillenial/pycardano | cbor2 6 backend (#11), strict Conway decoding (#12, through #13), both merged on `main`; type stub completion | Yes |
 | **cryptography** | No | None: dropped from `vibe-cardano` (Ed25519 is PyNaCl via `dsign`) | N/A |
 
 ## Fork Maintenance Strategy
