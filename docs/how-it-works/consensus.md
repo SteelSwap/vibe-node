@@ -89,7 +89,7 @@ flowchart LR
   B3 -.-> D["candidate diff: roll back 2 (A1, A2), add B1 B2 B3"]
 ```
 
-The new chain selection that uses these diffs replaces the current one in the ChainDB cutover (rework module 6.9). Until then the running node still picks forks with its older code.
+The new chain selection that uses these diffs replaces the current one in the ChainDB cutover (rework module 6.9). Until then the running node still walks fork candidates with its older code, although the equal-length tiebreak below is already Haskell's.
 
 ### When Two Forks Are Equally Long
 
@@ -119,7 +119,7 @@ Two details matter for agreeing with the Haskell node:
 - **Which VRF.** Shelley to Alonzo headers carry two VRF outputs, one for the epoch nonce and one for leader election. The tiebreak uses the **leader** one. From Babbage there is only one.
 - **The rule is not transitive.** Take three tips of the same length at slots 0, 3 and 6, with VRFs 3, 2 and 1. From Conway, the tip at slot 3 beats the one at slot 0, the one at slot 6 beats the one at slot 3, but the one at slot 6 does not beat the one at slot 0: they are 6 slots apart, so their VRFs are never compared. So "pick the best of all candidates, then decide" can give a different answer from Haskell. The Haskell node first keeps only the candidates it prefers over its own tip, and only then sorts them; vibe-node's ChainDB does the same. The Haskell source spells this example out (`Praos/Common.hs`, lines 213 to 228).
 
-The answers are checked against Haskell's own code, not a port of it: a small exporter built from ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4) runs Haskell's chain-order test generator and writes 2,108 comparisons, including the non-transitive example above, and vibe-node gives the same answer on every one (`tests/conformance/consensus/test_chain_order_vectors.py`). The running ChainDB reads each tip's view through the older header decoder until typed headers land (rework modules 1.5 and 3.8).
+The answers are checked against Haskell's own code, not a port of it: a small exporter built from ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4) runs Haskell's chain-order test generator and writes 2,108 comparisons, including the non-transitive example above, and vibe-node gives the same answer on every one (`tests/conformance/consensus/test_chain_order_vectors.py`). The running ChainDB reads each tip's view through the older header decoder until chain selection moves to typed headers (rework modules 3.14 and 6.9).
 
 The **security parameter k** (set to 2160 on mainnet) defines how deep a block needs to be before it's considered final. Once 2160 blocks have been built on top of your transaction's block, it's permanent. No amount of forking can undo it. This gives Cardano strong settlement guarantees — after about 20 minutes, your transaction is set in stone.
 
