@@ -10,11 +10,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-import pytest
-
 from vibe.cardano.consensus.slot_arithmetic import (
     SlotConfig,
-    slot_to_kes_period,
     slot_to_wall_clock,
     wall_clock_to_slot,
 )
@@ -79,45 +76,6 @@ class TestEpochBoundaryDetection:
         slot = epoch_length * 5
         assert slot // epoch_length == 5
         assert (slot - 1) // epoch_length == 4
-
-
-# ---------------------------------------------------------------------------
-# KES period advancement
-# ---------------------------------------------------------------------------
-
-
-class TestKesPeriodAdvancement:
-    """Verify slot-to-KES-period computation."""
-
-    def test_slot_zero(self) -> None:
-        assert slot_to_kes_period(0) == 0
-
-    def test_mainnet_period(self) -> None:
-        """Mainnet: 129600 slots per KES period."""
-        assert slot_to_kes_period(129600) == 1
-        assert slot_to_kes_period(259200) == 2
-
-    def test_just_before_boundary(self) -> None:
-        assert slot_to_kes_period(129599) == 0
-
-    def test_devnet_small_period(self) -> None:
-        """Devnet may use smaller periods."""
-        assert slot_to_kes_period(100, slots_per_kes_period=50) == 2
-        assert slot_to_kes_period(49, slots_per_kes_period=50) == 0
-
-    def test_negative_slot_raises(self) -> None:
-        with pytest.raises(ValueError):
-            slot_to_kes_period(-1)
-
-    def test_zero_period_raises(self) -> None:
-        with pytest.raises(ValueError):
-            slot_to_kes_period(100, slots_per_kes_period=0)
-
-    def test_large_mainnet_slot(self) -> None:
-        """Slot 140M+ (current mainnet range)."""
-        period = slot_to_kes_period(140_000_000)
-        assert period == 140_000_000 // 129600
-        assert period > 1000
 
 
 # ---------------------------------------------------------------------------

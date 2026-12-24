@@ -92,13 +92,7 @@ def _sign_key() -> KesSecretKey:
 
 
 def _ocert(name: str) -> OCert:
-    legacy = decode_operational_certificate(_envelope(name)).ocert
-    return OCert(
-        vk_hot=legacy.kes_vk,
-        n=legacy.cert_count,
-        kes_period=legacy.kes_period_start,
-        sigma=legacy.cold_sig,
-    )
+    return decode_operational_certificate(_envelope(name)).ocert
 
 
 def _w64(n: int) -> bytes:

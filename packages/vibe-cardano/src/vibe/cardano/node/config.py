@@ -22,8 +22,8 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from vibe.cardano.crypto.kes import KesSecretKey
-    from vibe.cardano.crypto.ocert import OperationalCert
     from vibe.cardano.node.protocol.shelley import ShelleyLeaderCredentials
+    from vibe.cardano.protocol.praos.header import OCert
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,28 +51,20 @@ class PoolKeys:
 
     cold_vk: bytes
     kes_sk: KesSecretKey
-    ocert: OperationalCert
+    ocert: OCert
     vrf_sk: bytes
     vrf_vk: bytes
 
     @classmethod
     def from_leader_credentials(cls, credentials: ShelleyLeaderCredentials) -> PoolKeys:
         """Unpack a ``ShelleyLeaderCredentials`` whose source is ``PraosCredentialsUnsound``."""
-        from vibe.cardano.crypto.ocert import OperationalCert as _OperationalCert
-
         can_be_leader = credentials.can_be_leader
         source = can_be_leader.praos_can_be_leader_credentials_source
-        hdr_ocert = source.ocert
         vrf_sk = can_be_leader.praos_can_be_leader_sign_key_vrf
         return cls(
             cold_vk=bytes(can_be_leader.praos_can_be_leader_cold_ver_key),
             kes_sk=source.sign_key,
-            ocert=_OperationalCert(
-                kes_vk=hdr_ocert.vk_hot,
-                cert_count=hdr_ocert.n,
-                kes_period_start=hdr_ocert.kes_period,
-                cold_sig=hdr_ocert.sigma,
-            ),
+            ocert=source.ocert,
             vrf_sk=vrf_sk,
             vrf_vk=vrf_sk[32:],
         )
