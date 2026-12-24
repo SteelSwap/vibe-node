@@ -87,6 +87,21 @@ def _bounded[T](fn: Callable[[], T], what: str, timeout: float = 5.0) -> T:
     return value  # type: ignore[no-any-return]
 
 
+def _assert_free(lock: Any) -> None:
+    """No thread holds ``lock``: another thread takes and releases it within 2 s.
+
+    m7.8.16b part b: the store's locks are ``MaskedLock``s, used in a ``with`` statement
+    only (no ``acquire``/``release``); from another thread, so that a lock left held by
+    this one counts too.
+    """
+
+    def take() -> None:
+        with lock:
+            pass
+
+    _bounded(take, "a store lock was left held", 2.0)
+
+
 def _seed_map(store: StateStore, rng: random.Random) -> Any:
     m = store.empty_map(INSTANT_STAKE)
     for _ in range(100):
@@ -124,8 +139,7 @@ def _assert_consistent(
     """The invariants after a driver thread ended by any means (see the module docstring)."""
     locks = [store._lock, store._maint_lock, *store._scan_locks.values()]
     for lk in locks:
-        assert lk.acquire(timeout=2), "a store lock was left held"
-        lk.release()
+        _assert_free(lk)
     assert not store._maint_drivers, "a driver was left registered"
     # review of follow-up 5: a step mark left set would keep a dead driver live (_tip_fold)
     assert not store._maint_in_step, "a step was left marked as in its checkpoint section"
@@ -717,8 +731,7 @@ def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
         assert swallowed == []  # nothing reported as ignored
         assert store._closed and not store._maint_drivers and not store._maint_in_step
         for lk in (store._lock, store._maint_lock):
-            assert lk.acquire(timeout=2), "a store lock was left held"
-            lk.release()
+            _assert_free(lk)
         db = leased[0]
         assert db in store._open_readers and db not in store._released
         assert db.in_transaction, "the lease's connection was released after all"
