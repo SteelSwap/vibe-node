@@ -16,6 +16,17 @@ inside them):
   (``link``, ``withAsync``, ``ExceptionInLinkedThread``, ``AsyncCancelled``).
 * ``STM.hs`` = vendor/ouroboros-consensus/ouroboros-consensus/src/
   ouroboros-consensus/Ouroboros/Consensus/Util/STM.hs (the watchers).
+* ``RAWLock.hs`` = ouroboros-consensus/src/ouroboros-consensus/Ouroboros/
+  Consensus/Util/MonadSTM/RAWLock.hs in the vendored ouroboros-consensus
+  history at the parent of commit ``9913ef54b`` ("Use hackage ``rawlock``"),
+  the in-tree source of the ``rawlock`` package the pin uses
+  (``withWriteAccess`` RAWLock.hs:185-198 is a ``generalBracket``).
+* ``bracket``, ``mask``, ``withMVar`` and ``withMVarMasked`` are GHC base's
+  ``Control.Exception`` and ``Control.Concurrent.MVar`` (not vendored):
+  ``bracket before after thing = mask $ \\restore -> do { a <- before;
+  r <- restore (thing a) `onException` after a; _ <- after a; return r }``,
+  and ``withMVar m io = mask $ \\restore -> do { a <- takeMVar m;
+  b <- restore (io a) `onException` putMVar m a; putMVar m a; return b }``.
 * ``TopLevel.hs`` = vendor/cardano-node/cardano-node/src/Cardano/Node/
   Handlers/TopLevel.hs (how the node's exit status follows from the exception).
 
@@ -59,15 +70,34 @@ A thread still running after that is abandoned and ends with the process.
 Without the bound, one thread blocked in a socket read would keep a crashed
 node alive.
 
-**No masking.** Haskell allocates and closes with asynchronous exceptions
-masked. CPython cannot mask, so the registry defers instead: once its owner
-starts closing it, failures of its linked threads are recorded, not thrown,
-and :func:`with_registry` raises the first one after closing. Releasing goes
-on past an exception raised during a release, as ``releaseResources`` does
-(RR:703-731). CPython also cannot interrupt a commit in
-``vibe.core.stm.atomically``: an asynchronous exception can land between two
-TVar writes, so state left by an interrupted owner must not be persisted on
-the way out.
+**Masking (m7.8.16b, VNODE-641).** CPython has no ``mask``, so this module
+keeps one: a per-thread mask depth that only its own ``throwTo`` honours.
+:func:`_throw_to` to a masked thread does not call
+``PyThreadState_SetAsyncExc``; it leaves the exception pending, and the
+thread raises it itself at its next unmasked point, as GHC delivers a
+``throwTo`` to a masked thread once it unmasks (``mask``, base
+``Control.Exception``). Entering a mask also takes back an exception already
+thrown but not yet arrived, so that it cannot land inside. Masked code here
+is the registry's own locked sections and the acquire and release of a
+:class:`MaskedLock`, which store and kernel code use instead of a bare
+``threading.Lock``: acquire and release masked, the body unmasked, as
+``withMVar`` (``bracket``) and ``RAWLock.withWriteAccess`` (``generalBracket``)
+do. So a linked failure can no longer leave such a lock held (#208's open
+question 39). Under ``mask`` a *blocking* Haskell operation is still
+interruptible; here only a :class:`MaskedLock` acquire that has to wait is,
+polling every :data:`_ACQUIRE_POLL_S`. Everything else is unmasked, as
+before: allocation (Haskell's ``allocate`` runs masked), STM commits (an
+exception can land between two TVar writes of ``vibe.core.stm.atomically``,
+so state left by an interrupted owner must not be persisted on the way out)
+and signal handlers (a handler that raises, such as SIGINT's default, can
+still land just after a lock's acquire). The bookkeeping takes no lock (a
+global one starves throwers under the GIL); it relies on the GIL making each
+dict and set step atomic, so it needs a GIL build of CPython. Closing still
+defers instead of masking: once its owner
+starts closing a registry, failures of its linked threads are recorded, not
+thrown, and :func:`with_registry` raises the first one after closing.
+Releasing goes on past an exception raised during a release, as
+``releaseResources`` does (RR:703-731).
 
 **A swallowed failure is raised again (vibe-only).** Haskell's ``linkTo``
 throws once (RR:1538-1582); an owner that catches the exception and carries
@@ -111,6 +141,7 @@ __all__ = [
     "AsyncCancelled",
     "Context",
     "ExceptionInLinkedThread",
+    "MaskedLock",
     "RegistryClosedException",
     "ResourceKey",
     "ResourceRegistry",
@@ -286,13 +317,37 @@ _ASYNC = (ExceptionInLinkedThread, AsyncCancelled)
 # throwTo
 # ---------------------------------------------------------------------------
 
-# Reentrant: an asynchronous exception can arrive while a thread holds it.
-_pending_lock = threading.RLock()
-_pending: dict[int, BaseException] = {}
+# No lock guards the tables below: a global lock taken on every mask change
+# starves other threads (CPython hands a released lock straight back to the
+# thread that keeps the GIL), so a thread in a tight ``with lock:`` loop could
+# hold off the very throw meant for it. Each step is instead one atomic dict
+# or set operation under the GIL, and a thread that changes its own mask
+# depth first waits for throws to it that are under way (``_throwing``).
+#
+# Exceptions thrown and not yet raised, per target thread: handed to
+# PyThreadState_SetAsyncExc ("in flight"), or kept for a masked thread to
+# raise itself when it unmasks ("deferred"). Two tables, so that taking one
+# kind never takes the other.
+_in_flight: dict[int, BaseException] = {}
+_deferred: dict[int, BaseException] = {}
+# Per-thread mask depth (``mask`` nests); written only by the thread itself;
+# a thread at depth 0 has no entry.
+_mask_depth: dict[int, int] = {}
+# target thread -> the threads now inside ``_throw_to`` towards it.
+_throwing: dict[int, set[int]] = {}
+
+_ACQUIRE_POLL_S = 0.05
+"""How often a masked :class:`MaskedLock` acquire that has to wait checks for a deferred exception.
+
+vibe-only. Under Haskell's ``mask`` a blocking ``takeMVar`` or STM ``retry``
+is interruptible at once; CPython cannot interrupt a lock wait, so the wait
+is cut into slices and the thread looks for a deferred exception between
+them. The wait still ends as soon as the lock is free.
+"""
 
 
 class _AsyncExceptionCarrier(BaseException):
-    """Raised by CPython in the target thread; turns into the pending exception.
+    """Raised by CPython in the target thread; turns into the in-flight exception.
 
     ``PyThreadState_SetAsyncExc`` takes an exception *class* and instantiates
     it in the target thread; ``__new__`` returns the instance that
@@ -300,40 +355,281 @@ class _AsyncExceptionCarrier(BaseException):
     """
 
     def __new__(cls, *args: object) -> BaseException:  # type: ignore[misc]
-        with _pending_lock:
-            exc = _pending.pop(threading.get_ident(), None)
+        exc = _in_flight.pop(threading.get_ident(), None)
         return exc if exc is not None else RuntimeError("stray asynchronous exception")
 
 
 _set_async_exc = ctypes.pythonapi.PyThreadState_SetAsyncExc
 
 
+def _await_throwers(me: int) -> None:
+    """Wait until no ``_throw_to`` towards this thread is half done (a few bytecodes each)."""
+    while _throwing.get(me):
+        time.sleep(0)  # hands the GIL to the thrower
+
+
+def _mask_push() -> None:
+    """Enter ``mask`` in this thread: from here on a ``throwTo`` to it is deferred.
+
+    The depth is raised first, so every throw that reads it from then on
+    defers. A throw that read it before is under way; once it is done, an
+    exception it put in flight is taken back from CPython and deferred, so
+    that it cannot land inside the mask. Until that take-back it may still
+    land here; then the depth is put back and it is raised: it arrived just
+    before the mask, which Haskell allows too.
+    """
+    me = threading.get_ident()
+    depth = _mask_depth.get(me, 0)
+    _mask_depth[me] = depth + 1
+    try:
+        if depth == 0:
+            _await_throwers(me)
+            if me in _in_flight:
+                _set_async_exc(ctypes.c_ulong(me), None)
+                # Nothing can land from here on.
+                exc = _in_flight.pop(me, None)
+                if exc is not None:
+                    _deferred[me] = exc
+    except BaseException:
+        _set_depth(me, depth)
+        raise
+
+
+def _set_depth(me: int, depth: int) -> None:
+    if depth:
+        _mask_depth[me] = depth
+    else:
+        del _mask_depth[me]
+
+
+def _mask_pop() -> BaseException | None:
+    """Leave one level of ``mask``; return the deferred exception if this unmasks the thread.
+
+    The caller raises the returned exception: GHC delivers a pending
+    ``throwTo`` as soon as the target unmasks. A throw under way when the
+    depth reaches 0 finishes first, so its exception is either returned
+    (it saw the thread masked) or in flight. From the moment the depth is 0
+    an exception may land in the caller.
+    """
+    me = threading.get_ident()
+    depth = _mask_depth[me] - 1
+    _set_depth(me, depth)
+    if depth:
+        return None
+    _await_throwers(me)
+    return _deferred.pop(me, None)
+
+
+def _take_deferred() -> BaseException | None:
+    """Take this masked thread's deferred exception, for an interruptible wait to raise."""
+    me = threading.get_ident()
+    _await_throwers(me)
+    return _deferred.pop(me, None)
+
+
+class _Mask:
+    """``mask_``: run a ``with`` block with ``throwTo`` to this thread deferred.
+
+    On leaving, the deferred exception, if any, is raised (replacing one that
+    is propagating, as GHC's delivery at the unmask point does). Holds no
+    resource, so an exception landing before :func:`_mask_push` takes effect,
+    or after :func:`_mask_pop`, leaves nothing behind. Stateless: one
+    instance serves every thread.
+    """
+
+    __slots__ = ()
+
+    def __enter__(self) -> None:
+        _mask_push()
+
+    def __exit__(self, *exc_info: object) -> None:
+        deferred = _mask_pop()
+        if deferred is not None:
+            raise deferred
+
+
+_MASK = _Mask()
+
+
 def _throw_to(ident: int, exc: BaseException) -> None:
     """``throwTo``: raise ``exc`` in thread ``ident`` (at once if it is this thread).
 
-    Throwing to a thread that has ended does nothing, as in Haskell.
+    Throwing to a thread that has ended does nothing, as in Haskell. A thread
+    that is masked gets the exception when it unmasks, or when a masked
+    :class:`MaskedLock` acquire of it has to wait (GHC base ``throwTo`` and
+    ``mask``: the exception is delivered when the target is unmasked or in an
+    interruptible operation). The thrower runs masked itself, so that an
+    exception thrown to it cannot cut a throw in half. As before, a second
+    throw to a thread that has not yet received the first replaces it.
     """
-    if ident == threading.get_ident():
+    me = threading.get_ident()
+    if ident == me:
         raise exc
-    with _pending_lock:
-        _pending[ident] = exc
-    if _set_async_exc(ctypes.c_ulong(ident), ctypes.py_object(_AsyncExceptionCarrier)) == 0:
-        with _pending_lock:
-            _pending.pop(ident, None)
-        return
-    main = threading.main_thread().ident
-    if ident == main and _wake_installed and _WAKE_SIGNAL is not None:
-        signal.pthread_kill(main, _WAKE_SIGNAL)
-    from vibe.core.stm import wake_retrying
+    with _MASK:
+        # Registered before the depth is read, so that a target that changes
+        # its depth after the read waits for this throw to finish.
+        throwers = _throwing.setdefault(ident, set())
+        throwers.add(me)
+        try:
+            if _mask_depth.get(ident):
+                _deferred[ident] = exc  # the target raises it itself
+                return
+            _in_flight[ident] = exc
+            if (
+                _set_async_exc(ctypes.c_ulong(ident), ctypes.py_object(_AsyncExceptionCarrier))
+                == 0
+            ):
+                _in_flight.pop(ident, None)  # the thread has ended
+                return
+        finally:
+            throwers.discard(me)
+        main = threading.main_thread().ident
+        if ident == main and _wake_installed and _WAKE_SIGNAL is not None:
+            signal.pthread_kill(main, _WAKE_SIGNAL)
+        from vibe.core.stm import wake_retrying
 
-    wake_retrying()
+        wake_retrying()
 
 
 def _clear_async_exc(ident: int) -> None:
-    """Drop the exception :func:`_throw_to` left pending for thread ``ident``, if any."""
+    """Drop the exception :func:`_throw_to` left for this thread, in flight or deferred.
+
+    ``ident`` must be the calling thread's (both callers clear their own).
+    Throws under way finish first, so each is dropped whole.
+    """
+    assert ident == threading.get_ident()
+    _await_throwers(ident)
     _set_async_exc(ctypes.c_ulong(ident), None)
-    with _pending_lock:
-        _pending.pop(ident, None)
+    _in_flight.pop(ident, None)
+    _deferred.pop(ident, None)
+
+
+def _acquire_interruptibly(lock: threading.Lock | threading.RLock) -> None:
+    """Acquire ``lock`` in a masked thread; raise a deferred exception if it has to wait.
+
+    GHC base: under ``mask`` a ``takeMVar`` that blocks is interruptible, one
+    that finds the MVar full is not. So a free lock is taken even with an
+    exception deferred (it is raised at the next unmask), while a wait ends
+    with the exception and without the lock. Waits in slices of
+    :data:`_ACQUIRE_POLL_S`. Raises only while the lock is not held: nothing
+    can land in a masked thread.
+    """
+    if lock.acquire(blocking=False):
+        return
+    while True:
+        deferred = _take_deferred()
+        if deferred is not None:
+            raise deferred
+        if lock.acquire(timeout=_ACQUIRE_POLL_S):
+            return
+
+
+class _MaskedSection:
+    """``withMVarMasked``: hold a :class:`MaskedLock` with the whole block masked."""
+
+    __slots__ = ("_lock",)
+
+    def __init__(self, lock: threading.Lock | threading.RLock) -> None:
+        self._lock = lock
+
+    def __enter__(self) -> None:
+        _mask_push()
+        try:
+            _acquire_interruptibly(self._lock)
+        except BaseException:
+            # Usually the deferred exception that interrupted the wait; if
+            # something else did (a signal handler's), the deferred one wins.
+            deferred = _mask_pop()
+            if deferred is not None:
+                raise deferred
+            raise
+
+    def __exit__(self, *exc_info: object) -> None:
+        # Masked here, so nothing lands before the release.
+        self._lock.release()
+        deferred = _mask_pop()
+        if deferred is not None:
+            raise deferred
+
+
+class MaskedLock:
+    """A lock whose acquire and release are masked against ``throwTo``: ``withMVar`` for vibe.
+
+    ``with lock:`` is Haskell's ``withMVar lock (\\() -> body)``, a
+    ``bracket``: the acquire runs masked (interruptibly: a wait ends with a
+    linked failure or a cancel and without the lock), the body runs with the
+    caller's masking state restored (unmasked, unless the caller is itself
+    masked), and the release runs whatever ends the body. So an
+    asynchronous exception from this module (``ExceptionInLinkedThread``,
+    ``AsyncCancelled``) can never leave the lock held, which it can with a
+    bare ``threading.Lock`` (it lands right after ``acquire`` returns, before
+    the ``with`` body starts, and ``__exit__`` never runs). Store and kernel
+    code use this instead of a bare lock, as ouroboros-consensus guards its
+    ChainDB and LedgerDB state with ``RAWLock.withWriteAccess``
+    (``generalBracket``, RAWLock.hs:185-198; ``copyToImmutableDB``,
+    ChainDB/Impl/Background.hs:171; ``implGarbageCollect``,
+    LedgerDB/V2.hs:353; ``implForkerCommit``, LedgerDB/V2/Forker.hs:161).
+
+    ``with lock.masked():`` is ``withMVarMasked``: the body runs masked too,
+    and an exception thrown meanwhile is raised once the lock is released.
+    The registry's own locks use it: they guard state that Haskell keeps in
+    a ``StrictTVar`` and updates with ``atomically``, which an asynchronous
+    exception cannot cut in half. A masked body must not block (only the
+    acquire is interruptible here), and must be short, since it holds up the
+    node's exit by as long as it runs.
+
+    ``reentrant=True`` wraps a ``threading.RLock`` (vibe-only: an MVar is not
+    re-entrant; for code that already relies on an ``RLock``).
+
+    Use it in a ``with`` statement only. ``__exit__`` is the bare lock's own
+    C ``__exit__``, so that the release is one C call: an exception due when
+    the body ends can land only after it. A Python ``__exit__`` would let it
+    land on entry, before the release.
+    """
+
+    __slots__ = ("_lock", "_masked")
+
+    def __init__(self, *, reentrant: bool = False) -> None:
+        self._lock: threading.Lock | threading.RLock = (
+            threading.RLock() if reentrant else threading.Lock()
+        )
+        self._masked = _MaskedSection(self._lock)
+
+    def __enter__(self) -> MaskedLock:
+        _mask_push()
+        try:
+            _acquire_interruptibly(self._lock)
+        except BaseException:
+            # Usually the deferred exception that interrupted the wait; if
+            # something else did (a signal handler's), the deferred one wins.
+            deferred = _mask_pop()
+            if deferred is not None:
+                raise deferred
+            raise
+        try:
+            # ``restore``: back to the caller's masking state for the body.
+            # An exception deferred during the acquire is delivered here, or
+            # one thrown from now on lands here; ``onException`` releases.
+            deferred = _mask_pop()
+            if deferred is not None:
+                raise deferred
+        except BaseException:
+            self._lock.release()  # first: one C call, nothing lands before it
+            raise
+        return self
+
+    @property
+    def __exit__(self) -> Callable[..., object]:
+        """The bare lock's C ``__exit__`` (it releases); looked up before ``__enter__`` runs."""
+        return self._lock.__exit__
+
+    def masked(self) -> AbstractContextManager[None]:
+        """``withMVarMasked``: hold the lock with the whole block masked."""
+        return self._masked
+
+    def locked(self) -> bool:
+        """Whether some thread holds the lock."""
+        return self._lock.locked()
 
 
 _wake_lock = threading.Lock()
@@ -426,7 +722,7 @@ class _OSThread[A]:
         self._body = body
         self._on_start = on_start
         self._on_exit = on_exit
-        self._lock = threading.Lock()
+        self._lock = MaskedLock()
         self._state = _NEW
         self._cancel_requested = False
         self._cancel_thrown = False
@@ -451,7 +747,7 @@ class _OSThread[A]:
             try:
                 if not entered:
                     entered = True
-                    with self._lock:
+                    with self._lock.masked():
                         cancelled = self._cancel_requested
                         if not cancelled:
                             self._state = _IN_BODY
@@ -464,7 +760,7 @@ class _OSThread[A]:
                             result = self._body()
                         except BaseException as exc:  # recorded and linked, as an Async does
                             exception = exc
-                with self._lock:
+                with self._lock.masked():
                     self._state = _DONE
                     thrown = self._cancel_thrown
                 if thrown:  # it may not have arrived yet
@@ -479,7 +775,7 @@ class _OSThread[A]:
             if self._on_exit is not None:
                 self._on_exit()
         finally:
-            with self._lock:
+            with self._lock.masked():
                 self._done.set()
                 links, self._links = self._links, []
             if exception is not None and not isinstance(exception, AsyncCancelled):
@@ -492,7 +788,7 @@ class _OSThread[A]:
         If it already has, deliver now: linking after the failure still
         raises (RR:1438-1441).
         """
-        with self._lock:
+        with self._lock.masked():
             if not self._done.is_set():
                 self._links.append(deliver)
                 return
@@ -508,7 +804,7 @@ class _OSThread[A]:
         """
         if deadline is None:
             deadline = time.monotonic() + THREAD_CANCEL_GRACE_S
-        with self._lock:
+        with self._lock.masked():
             if self._state != _DONE and not self._cancel_requested:
                 self._cancel_requested = True
                 ident = self._thread.ident
@@ -631,7 +927,7 @@ class _Registry:
 
     def __init__(self) -> None:
         self._context = _capture_context()
-        self._lock = threading.Lock()
+        self._lock = MaskedLock()
         self._known_threads: set[int] = set()
         # registryReleaseThreads, keyed by ResourceId so that threads that
         # have ended drop out (Haskell keeps their no-op entries).
@@ -654,7 +950,7 @@ class _Registry:
         tid = context.context_thread_id
         if tid == self.owner:
             return
-        with self._lock:
+        with self._lock.masked():
             known = tid in self._known_threads
         if not known:
             raise ResourceRegistryUsedFromUntrackedThread(self._context, context)
@@ -664,7 +960,7 @@ class _Registry:
         raise RegistryClosedException(self._context, self._closed, context)
 
     def _remove(self, rid: int) -> _Resource | None:
-        with self._lock:
+        with self._lock.masked():
             self._release_threads.pop(rid, None)
             return self._resources.pop(rid, None)
 
@@ -675,7 +971,7 @@ class _Registry:
         kept for :func:`with_registry` to raise.
         """
         failure = ExceptionInLinkedThread(label, exc)
-        with self._lock:
+        with self._lock.masked():
             if self._first_failure is not None:
                 return
             self._first_failure = failure
@@ -693,13 +989,13 @@ class _Registry:
     ) -> tuple[ResourceKey, R]:
         """``allocateEither`` (RR:1109-1153)."""
         self._ensure_known_thread(context)
-        with self._lock:
+        with self._lock.masked():
             if self._closed is not None:
                 self._throw_registry_closed(context)
             key = self._next_key
             self._next_key += 1
         a = alloc(key)
-        with self._lock:
+        with self._lock.masked():
             inserted = self._closed is None
             if inserted:
                 self._resources[key] = _Resource(context, lambda: free(a))
@@ -732,7 +1028,7 @@ class _Registry:
         failures: list[BaseException] = []
         # The threads first, newest first, within one shared deadline.
         deadline = time.monotonic() + THREAD_CANCEL_GRACE_S
-        with self._lock:
+        with self._lock.masked():
             threads = list(reversed(self._release_threads.items()))
         for rid, thread in threads:
             try:
@@ -740,7 +1036,7 @@ class _Registry:
                 thread.cancel_thread(deadline)
             except BaseException as exc:  # rethrown below, as releaseResources does
                 failures.append(exc)
-        with self._lock:
+        with self._lock.masked():
             already_closed = self._closed is not None
             if not already_closed and close:
                 self._closed = context.context_call_stack
@@ -769,18 +1065,18 @@ class _Registry:
 
         def alloc(rid: int) -> _OSThread[A]:
             def on_start() -> None:
-                with self._lock:
+                with self._lock.masked():
                     self._known_threads.add(threading.get_ident())
 
             def on_exit() -> None:
-                with self._lock:
+                with self._lock.masked():
                     self._known_threads.discard(threading.get_ident())
                 self._remove(rid)
 
             return _OSThread(label, body, on_start=on_start, on_exit=on_exit)
 
         key, thread = self._allocate_with(context, alloc, lambda t: t.cancel_thread())
-        with self._lock:
+        with self._lock.masked():
             self._release_threads[key.resource_id] = thread
         if linked:
             thread.add_link(lambda exc: self._deliver(label, exc))
@@ -806,7 +1102,7 @@ class _Registry:
 
         def on_done(task: asyncio.Task[A]) -> None:
             done.set()
-            with self._lock:
+            with self._lock.masked():
                 state["done"] = True
                 rid = state["rid"]
             if rid is not None:
@@ -820,7 +1116,7 @@ class _Registry:
             return task
 
         def alloc(rid: int) -> asyncio.Task[A]:
-            with self._lock:
+            with self._lock.masked():
                 state["rid"] = rid
             if _on_loop(loop) or not loop.is_running():
                 return create()
@@ -848,7 +1144,7 @@ class _Registry:
             done.wait(THREAD_CANCEL_GRACE_S)
 
         key, task = self._allocate_with(context, alloc, free)
-        with self._lock:
+        with self._lock.masked():
             finished = state["done"]
         if finished:
             self._remove(key.resource_id)
@@ -874,7 +1170,7 @@ class _WithRegistry(AbstractContextManager[ResourceRegistry]):
         # is raised below instead). A delivery may land while we do this.
         while True:
             try:
-                with registry._lock:
+                with registry._lock.masked():
                     registry._closing = True
                     thrown = registry._failure_thrown
                 if thrown:

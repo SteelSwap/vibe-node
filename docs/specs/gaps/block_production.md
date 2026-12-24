@@ -581,23 +581,30 @@ if slot - tip_val.slot > 10:
 **Discovered during:** M7.8.16 adversarial review (VNODE-582)
 **Status:** kept by decision (C1, 2026-12-22).
 
-## Kernel — cancellation exceptions derive from `SystemExit`, and nothing is masked
+## Kernel — cancellation exceptions derive from `SystemExit`, and only the registry's locks are masked
 
-**Spec reference:** none. Haskell: io-classes `AsyncCancelled` and `ExceptionInLinkedThread` (asynchronous exceptions that ordinary handlers do not catch); resource-registry 0.4.0.0 runs allocation and `closeRegistry` with asynchronous exceptions masked.
+**Spec reference:** none. Haskell: io-classes `AsyncCancelled` and `ExceptionInLinkedThread` (asynchronous exceptions that ordinary handlers do not catch); resource-registry 0.4.0.0 runs allocation and `closeRegistry` with asynchronous exceptions masked; GHC base `mask`, `bracket`, `withMVar` and `withMVarMasked` (not vendored), and `RAWLock.withWriteAccess` (a `generalBracket`; in-tree `Ouroboros/Consensus/Util/MonadSTM/RAWLock.hs:185-198` at the parent of vendored ouroboros-consensus commit `9913ef54b`), used for example by `copyToImmutableDB` (`Storage/ChainDB/Impl/Background.hs:171`) and `implGarbageCollect` (`Storage/LedgerDB/V2.hs:353`).
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** delivers cancellation as an asynchronous exception, and masks it while the registry allocates or closes resources.
+**Haskell does:** delivers cancellation as an asynchronous exception. While the registry allocates or closes resources, and while a `bracket` (`withMVar`, `withWriteAccess`) acquires or releases its lock, the exception is masked. GHC delivers a `throwTo` to a masked thread once it unmasks, or while it blocks in an interruptible operation, such as a `takeMVar` or STM `retry` that has to wait.
 
-**Delta:** `vibe.core.resource_registry` injects the exception with `PyThreadState_SetAsyncExc`. `AsyncCancelled` and `ExceptionInLinkedThread` subclass `SystemExit`, the only Python exception family that `except Exception` does not catch. CPython cannot mask, so the registry defers instead: once its owner starts closing it, failures of its linked threads are recorded, not thrown, and `with_registry` raises the first one after closing (see the two entries above for the 1 s cancel limit and the re-raise on close).
+**Delta:** `vibe.core.resource_registry` injects the exception with `PyThreadState_SetAsyncExc`. `AsyncCancelled` and `ExceptionInLinkedThread` subclass `SystemExit`, the only Python exception family that `except Exception` does not catch. Since m7.8.16b (VNODE-641), the module keeps a per-thread mask depth that its own `throwTo` honours. A throw to a masked thread is deferred, and the thread raises the exception itself at its next unmasked point. `MaskedLock` gives `withMVar` semantics (`with lock:`) and `withMVarMasked` semantics (`with lock.masked():`), and the registry's own locks use the masked form. Several things are still not masked as in Haskell:
 
-**Implications:** affects shutdown only. An exception can still land in the middle of Python code that Haskell would run masked, for example between two `TVar` writes of an `atomically` commit, so state left by an interrupted owner must not be persisted on the way out. Power-loss recovery depends on the ChainDB reopening correctly, not on clean cancellation.
+- allocation (`allocate` runs the user's `alloc` unmasked);
+- STM commits (`vibe.core.stm.atomically`);
+- code that raises from a signal handler;
+- any lock that is not a `MaskedLock`. The ledger store's locks move over in a follow-up to #208.
 
-**Status:** kept by decision (C1: keep #177 as it is).
+Closing defers instead of masking: once its owner starts closing a registry, failures of its linked threads are recorded, not thrown, and `with_registry` raises the first one after closing (see the two entries above for the 1 s cancel limit and the re-raise on close). Inside a masked section only a `MaskedLock` acquire that has to wait is interruptible. It waits in 50 ms slices (`_ACQUIRE_POLL_S`), so the failure arrives up to 50 ms later than in GHC. The bookkeeping relies on the GIL, so it needs a GIL build of CPython.
 
-**Discovered during:** M7 kept-divergence review (2026-12-21)
+**Implications:** a linked failure or a cancel can no longer leave a `MaskedLock` held, or the registry's own lock. Before this change, a failure landing just after the registry lock's acquire left that lock held and hung the close (two of three 150-run stress seeds on the old code). With a bare lock, the owner's lock was left held in 8 of 200 tight-loop runs. Outside these locks an exception can still land in Python code that Haskell would run masked, for example between two `TVar` writes of an `atomically` commit, so state left by an interrupted owner must not be persisted on the way out. Power-loss recovery depends on the ChainDB reopening correctly, not on clean cancellation.
+
+**Status:** kept by decision (C1: keep #177 as it is); narrowed by m7.8.16b (VNODE-641).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21); narrowed during M7.8.16b (VNODE-641)
 
 ## Forging — KES secret keys live in ordinary Python memory, with no kes-agent
 
