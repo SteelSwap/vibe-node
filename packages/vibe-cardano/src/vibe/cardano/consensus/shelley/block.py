@@ -47,6 +47,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from vibe.cardano.consensus.header_validation import BasicEnvelopeValidationDefaults
 from vibe.cardano.consensus.protocol.abstract import SelectView
 from vibe.cardano.consensus.protocol.praos import HeaderView, PraosConfig, PraosLedgerView
 from vibe.cardano.consensus.protocol.praos_common import (
@@ -115,8 +116,14 @@ def mk_shelley_block(raw: object) -> ShelleyBlock:
 
 
 @dataclass(frozen=True, slots=True)
-class ShelleyHeader:
+class ShelleyHeader(BasicEnvelopeValidationDefaults):
     """A protocol header with its hash cached (``Header (ShelleyBlock proto era)``).
+
+    It carries the Shelley block's instances that header validation uses
+    (``vibe.cardano.consensus.header_validation.ValidateEnvelope`` and
+    ``BlockSupportsProtocol``): ``HasHeader``, ``GetPrevHash``, ``HasAnnTip``
+    with ``TipInfo = HeaderHash`` (B:241-257) and the ``BasicEnvelopeValidation``
+    defaults (``-- defaults all OK``, LL:742-744).
 
     Haskell: ``data instance Header (ShelleyBlock proto era) = ShelleyHeader`` (B:197-200).
 
@@ -128,10 +135,79 @@ class ShelleyHeader:
     shelley_header_raw: Header
     shelley_header_hash: bytes
 
+    def get_header_fields(self) -> HeaderFields:
+        """Slot, block number and ``pHeaderHash`` of the raw header.
+
+        Haskell: ``getHeaderFields`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247).
+        """
+        from vibe.cardano.network.block import HeaderFields
+
+        return HeaderFields(
+            slot=header_slot(self), block_no=header_block_no(self), hash=header_hash(self)
+        )
+
+    def header_prev_hash(self) -> ChainHash:
+        """Haskell: ``headerPrevHash`` of ``instance GetPrevHash (ShelleyBlock proto era)`` (B:249-253)."""
+        return header_prev_hash(self)
+
+    def get_tip_info(self) -> bytes:
+        """``getTipInfo = blockHash`` (the ``HasAnnTip`` default, ``TipInfo = HeaderHash``).
+
+        Haskell: ``instance HasAnnTip (ShelleyBlock proto era)`` (B:257).
+        """
+        return header_hash(self)
+
+    @classmethod
+    def other_header_envelope_error(cls) -> type[Exception]:
+        """``OtherHeaderEnvelopeError (ShelleyBlock proto era) = EnvelopeCheckError proto``,
+        for Praos ``EnvelopeError`` (LL:746-749).
+        """
+        return EnvelopeError
+
+    def additional_envelope_checks(self, cfg: object, ledger_view: object) -> None:
+        """``envelopeChecks (configConsensus cfg) lv (shelleyHeaderRaw hdr)``: plan module 3.8b.
+
+        Haskell: ``additionalEnvelopeChecks`` of ``instance ValidateEnvelope
+        (ShelleyBlock proto era)`` (LL:746-752).
+        """
+        raise NotImplementedError(_ENVELOPE)
+
+    @classmethod
+    def block_protocol(cls) -> object:
+        """``BlockProtocol (ShelleyBlock (Praos c) era) = Praos c``: the ``Praos`` instance.
+
+        Haskell: ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:29-30).
+        """
+        from vibe.cardano.consensus.protocol.praos import Praos
+
+        return Praos()
+
+    @classmethod
+    def protocol_validation_err(cls) -> type[Exception]:
+        """``ValidationErr (Praos c) = PraosValidationErr c``.
+
+        Haskell: ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:29-30).
+        """
+        from vibe.cardano.consensus.protocol.praos import PraosValidationErr
+
+        return PraosValidationErr
+
+    def validate_view(self, block_cfg: object) -> HeaderView:
+        """``validateView _ = protocolHeaderView . shelleyHeaderRaw`` (the block config is unused).
+
+        Haskell: ``validateView`` of ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:29-30).
+        """
+        return validate_view(self)
+
 
 def mk_shelley_header(raw: Header) -> ShelleyHeader:
-    """Haskell: ``mkShelleyHeader`` (B:228-236)."""
-    raise NotImplementedError(_ENVELOPE)
+    """``ShelleyHeader raw (pHeaderHash raw)``: the hash of the header's original bytes.
+
+    Haskell: ``mkShelleyHeader`` (B:228-236).
+    """
+    from vibe.cardano.protocol.praos.header import header_hash as praos_header_hash
+
+    return ShelleyHeader(shelley_header_raw=raw, shelley_header_hash=bytes(praos_header_hash(raw)))
 
 
 def get_header(block: ShelleyBlock) -> ShelleyHeader:
@@ -150,23 +226,41 @@ def block_matches_header(hdr: ShelleyHeader, block: ShelleyBlock) -> bool:
 
 
 def header_hash(hdr: ShelleyHeader) -> bytes:
-    """Haskell: ``headerFieldHash`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247)."""
-    raise NotImplementedError(_ENVELOPE)
+    """``pHeaderHash . shelleyHeaderRaw``: Blake2b-256 of the raw header's original bytes.
+
+    Haskell: ``headerFieldHash`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247).
+    """
+    from vibe.cardano.protocol.praos.header import header_hash as praos_header_hash
+
+    return bytes(praos_header_hash(hdr.shelley_header_raw))
 
 
 def header_slot(hdr: ShelleyHeader) -> int:
-    """Haskell: ``headerFieldSlot`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247)."""
-    raise NotImplementedError(_ENVELOPE)
+    """``pHeaderSlot``: ``hbSlotNo``.
+
+    Haskell: ``headerFieldSlot`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247).
+    """
+    return hdr.shelley_header_raw.body.slot_no  # type: ignore[no-any-return]
 
 
 def header_block_no(hdr: ShelleyHeader) -> int:
-    """Haskell: ``headerFieldBlockNo`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247)."""
-    raise NotImplementedError(_ENVELOPE)
+    """``pHeaderBlock``: ``hbBlockNo``.
+
+    Haskell: ``headerFieldBlockNo`` of ``instance HasHeader (Header (ShelleyBlock proto era))`` (B:241-247).
+    """
+    return hdr.shelley_header_raw.body.block_no  # type: ignore[no-any-return]
 
 
 def header_prev_hash(hdr: ShelleyHeader) -> ChainHash:
-    """Haskell: ``headerPrevHash`` of ``instance GetPrevHash (ShelleyBlock proto era)`` (B:249-253)."""
-    raise NotImplementedError(_ENVELOPE)
+    """``fromShelleyPrevHash . pHeaderPrevHash``: ``GenesisHash``, or ``BlockHash`` of ``hbPrev``.
+
+    Haskell: ``headerPrevHash`` of ``instance GetPrevHash (ShelleyBlock proto era)`` (B:249-253);
+    ``fromShelleyPrevHash`` (B:268-271).
+    """
+    from vibe.cardano.network.block import GENESIS_HASH, BlockHash
+
+    prev = hdr.shelley_header_raw.body.prev_hash
+    return GENESIS_HASH if prev is None else BlockHash(prev)
 
 
 # ---------------------------------------------------------------------------

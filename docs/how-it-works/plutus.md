@@ -14,6 +14,10 @@ Every validator receives three pieces of information:
 
 ![Script Evaluation](../assets/how-it-works/plutus.svg)
 
+### Datums and scripts are hashed from their original bytes
+
+A transaction names a datum by its hash and a script by its script hash, so the node must compute those hashes exactly as the Haskell node does. Haskell never re-encodes a value to hash it: `hashData` (cardano-ledger-core `Cardano.Ledger.Plutus.Data`) hashes the bytes a datum was decoded from, and `hashScript` (`Cardano.Ledger.Core`) hashes a one-byte language tag followed by a native script's exact encoding (`Timelock`, a `MemoBytes`) or a Plutus script's byte content (`PlutusBinary`). Two encodings of the same datum therefore have two hashes. vibe keeps the original bytes in the same places: `Data`, `BinaryData` and `Timelock` carry them, and `hash_data`, `hash_binary_data` and `hash_script` hash them (`vibe.cardano.ledger.core.plutus.data`, `vibe.cardano.ledger.eras.allegra.scripts`, `vibe.cardano.ledger.eras.alonzo.scripts`). The checks are the 11.2.4 ledger oracle's verdicts on crafted datums and scripts, cardano-ledger's golden transactions, and preview chain data where every witness script hashes to a credential the transaction needs.
+
 ## Cost Budgets
 
 Every Plutus script runs inside a sandbox with strict resource limits. Each script execution consumes **CPU steps** (computation) and **memory units** (data), and the transaction must declare its budget upfront. If a script exceeds its budget, it fails. If the budget was honest, the transaction fee covers the execution cost.

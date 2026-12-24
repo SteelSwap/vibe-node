@@ -8,14 +8,18 @@ instance whose ``applyChainTickLedgerResult`` extends the telescope and ticks
 the current era (:165-209, ``tickOne`` :216-238), the ``ApplyBlock``
 instance that matches the block's era against the ledger's and raises
 ``HardForkLedgerErrorWrongEra`` on a mismatch (:244-284, ``apply`` :298-314),
-``hardForkSummary`` (:326-331) and ``HardForkEnvelopeErr`` (:385-390).
+``hardForkSummary`` (:326-331), ``HardForkEnvelopeErr`` (:385-390) and the
+``ValidateEnvelope`` instance's ``additionalEnvelopeChecks`` (:392-440).
 
 Errors carry the era they came from. ``MismatchEraInfo`` (the two eras of a
 ``WrongEra``) is the N2C contract's type, because it is also a query result
 (rework plan §2.2, S8a row).
 
 Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
-(m7.3.13-hfc-apply-ext-ledger); ``hard_fork_summary`` by 3.12. Per-era ledger rules come from the ledger
+(m7.3.13-hfc-apply-ext-ledger); ``hard_fork_summary`` by 3.12;
+``additional_envelope_checks`` by 3.8a (m7.3.8a-header-validation), whose
+per-era step (``distribTopLevelConfig`` and the Shelley ``envelopeChecks``) is
+plan module 3.8b. Per-era ledger rules come from the ledger
 systems; an era without ported rules is the reapply-only placeholder, which
 never reaches a live path on ``main`` (plan §2.4).
 """
@@ -53,6 +57,7 @@ __all__ = [
     "HardForkLedgerErrorFromEra",
     "HardForkLedgerErrorWrongEra",
     "TickedHardForkLedgerState",
+    "additional_envelope_checks",
     "apply_block_ledger_result",
     "apply_chain_tick",
     "hard_fork_summary",
@@ -195,3 +200,40 @@ def reapply_block_ledger_result(
     (Ledger.hs:278-284).
     """
     raise NotImplementedError("reapply_block_ledger_result lands in m7.3.13-hfc-apply-ext-ledger")
+
+
+def _era_envelope_checks(tlc: Any, ledger_view: Any, era: CardanoEra, hdr: Any, view: Any) -> None:
+    """``additionalEnvelopeChecks cfg (unwrapLedgerView view) hdr`` in the header's era,
+    with ``cfg`` from ``distribTopLevelConfig ei tlc`` (Ledger.hs:405-428): plan module 3.8b.
+    """
+    raise NotImplementedError(
+        "distribTopLevelConfig and the per-era envelopeChecks land in m7.3.8b"
+    )
+
+
+def additional_envelope_checks(tlc: Any, ledger_view: Any, hdr: Any) -> None:
+    """The hard fork block's ``additionalEnvelopeChecks``: the header's era must be the
+    ledger view's current era, then that era's own checks.
+
+    ``ledger_view`` is a ``HardForkLedgerView``; ``hdr`` a ``HardForkHeader``
+    (:mod:`vibe.cardano.consensus.hardfork.combinator.block`). An era mismatch
+    raises :class:`HardForkEnvelopeErrWrongEra` with the header's era first and
+    the ledger view's second (``Match.bihcmap singleEraInfo ledgerViewInfo``);
+    an era's own failure is wrapped in :class:`HardForkEnvelopeErrFromEra`.
+
+    Haskell: ``additionalEnvelopeChecks`` of ``ValidateEnvelope (HardForkBlock xs)``
+    (Ledger.hs:392-440).
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import era_of_index
+    from vibe.cardano.consensus.hardfork.combinator.state import match_era
+
+    per_era = ledger_view.per_era
+    mismatch = match_era(hdr.era_index, per_era)
+    if mismatch is not None:
+        raise HardForkEnvelopeErrWrongEra(mismatch)
+    era = era_of_index(hdr.era_index)
+    era_header = hdr.header
+    try:
+        _era_envelope_checks(tlc, ledger_view, era, era_header, per_era.current.current_state)
+    except type(era_header).other_header_envelope_error() as e:
+        raise HardForkEnvelopeErrFromEra(era, e) from e

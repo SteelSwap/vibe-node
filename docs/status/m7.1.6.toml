@@ -1,0 +1,22 @@
+module = "m7.1.6"
+vnode = "VNODE-506"
+pr = 248
+state = "verified"
+closes = []
+summary = "Plutus data and scripts with their original bytes. ledger/core/plutus/data.py ports Cardano.Ledger.Plutus.Data: Data as MemoBytes over the facade's PlutusData (plutus-core decodeData from the uplc fork, through fromPlainDecoder), BinaryData with makeBinaryData (a full decode of the tag-24 payload, bytes kept), Datum = NoDatum | DatumHash | Datum with its Summands / decodeRecordSum decoder, and hashData / hashBinaryData over the original bytes. ledger/eras/allegra/scripts.py ports Cardano.Ledger.Allegra.Scripts: Timelock as MemoBytes with the six constructors at their tags and arities (iterative decoder, inner scripts without bytes as decodeNoBytesTimelock), Eq and Ord by hash, the smart constructors, eqTimelockRaw and the version-gated ValidityInterval decoder. pycardano's NativeScript was not used: it disagrees with the 11.2.4 oracle on 10 of 46 native-script rows. ledger/eras/alonzo/scripts.py ports Cardano.Ledger.Alonzo.Scripts: AlonzoScript (native or Plutus per era: Alonzo V1, Babbage V1-V2, Conway V1-V3), the tag-keyed decoder, scriptPrefixTag and hashScript = Blake2b-224(tag || original bytes). vibe gives the oracle's verdict on all 151 crafted rows (witness datums and scripts, datum options and reference scripts, duplicate checks keyed by hashData / hashScript), and the same failure offsets on every native-script row; on 6 witness-datum rows the uplc fork's decode_data reports its failure at the failing token's start, where cborg reports the bytes consumed after it (verdicts agree; recorded for the uplc fork). On the preview chain all 97 witness scripts of three Haskell-written ImmutableDB chunks hash to a credential their tx needs, and on a full preview ImmutableDB (20,781 chunks, 5,889,774 Alonzo-to-Conway txs) all 792,554 witness datums hash to an output datum hash the chain carries. Nothing uses these types yet: TxOut (m7.1.8) and the witness set and redeemers (m7.1.10) wire them in, which is when PLU-M3 (m7.5.2) closes. Devnet verification pending."
+
+[[evidence]]
+label = "datums vs the 11.2.4 oracle (witness TxDats, output datum options, hashData duplicates at version 12), cardano-ledger tx.cbor and translations.cbor datums, the uplc 1.71 boundary corpus through the ledger wrappers, full-preview witness-datum hashes (env-gated)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/core/plutus/test_data.py"
+
+[[evidence]]
+label = "native scripts vs the 11.2.4 oracle: 46 rows with verdict and failure offset, hashScript duplicates at version 12, 50,000-deep nesting, ValidityInterval rules"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/allegra/test_timelock.py"
+
+[[evidence]]
+label = "Plutus and reference scripts vs the 11.2.4 oracle (era language gates, hashScript over the script content), preview witness scripts hash to what their txs need, golden tx.cbor scripts"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/alonzo/test_scripts.py"
+
+[[evidence]]
+label = "frozen oracle table (151 rows) and its pinned image ID"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/plutus_data_scripts.oracle.jsonl"
