@@ -17,14 +17,16 @@ import logging
 from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
-from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
-from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID, CHAIN_SYNC_N2N_ID
+from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID
 from vibe.cardano.network.handshake.codec import HANDSHAKE_PROTOCOL_ID
-from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
 from vibe.cardano.network.local_statequery import LOCAL_STATE_QUERY_PROTOCOL_ID
 from vibe.cardano.network.local_txmonitor import LOCAL_TX_MONITOR_ID
 from vibe.cardano.network.local_txsubmission import LOCAL_TX_SUBMISSION_ID
-from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
+from vibe.cardano.network.node_to_node import (
+    DEFAULT_MINI_PROTOCOL_PARAMETERS,
+    node_to_node_protocols,
+    register_node_to_node_protocols,
+)
 from vibe.cardano.node.miniprotocol_bundle import launch_initiator_bundle, launch_responder_bundle
 from vibe.core.multiplexer import (
     Bearer,
@@ -34,9 +36,7 @@ from vibe.core.multiplexer import (
 )
 
 __all__ = [
-    "N2N_PROTOCOL_IDS",
     "N2C_PROTOCOL_IDS",
-    "setup_n2n_mux",
     "setup_n2c_mux",
     "run_n2n_server",
     "run_n2c_server",
@@ -47,20 +47,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Miniprotocol ID constants -- collected here for the bundle builders
 # ---------------------------------------------------------------------------
-
-# N2N miniprotocol IDs (from the individual codec modules):
-#   0 = Handshake
-#   2 = Chain-Sync (N2N)
-#   3 = Block-Fetch
-#   4 = Tx-Submission (N2N)
-#   8 = Keep-Alive
-N2N_PROTOCOL_IDS: list[int] = [
-    HANDSHAKE_PROTOCOL_ID,  # 0
-    CHAIN_SYNC_N2N_ID,  # 2
-    BLOCK_FETCH_N2N_ID,  # 3
-    TX_SUBMISSION_N2N_ID,  # 4
-    KEEP_ALIVE_PROTOCOL_ID,  # 8
-]
 
 # N2C miniprotocol IDs:
 #   0 = Handshake
@@ -75,22 +61,6 @@ N2C_PROTOCOL_IDS: list[int] = [
     LOCAL_STATE_QUERY_PROTOCOL_ID,  # 7
     LOCAL_TX_MONITOR_ID,  # 9
 ]
-
-
-def setup_n2n_mux(bearer: Bearer, is_initiator: bool) -> Multiplexer:
-    """Create a Multiplexer with the N2N miniprotocol bundle registered.
-
-    Args:
-        bearer: The TCP bearer for this connection.
-        is_initiator: True if we initiated the connection.
-
-    Returns:
-        A configured Multiplexer ready to run().
-    """
-    mux = Multiplexer(bearer, is_initiator=is_initiator)
-    for proto_id in N2N_PROTOCOL_IDS:
-        mux.add_protocol(proto_id)
-    return mux
 
 
 def setup_n2c_mux(bearer: Bearer) -> Multiplexer:
@@ -151,14 +121,19 @@ async def run_n2n_server(
     """Run the TCP listener for inbound N2N peer connections.
 
     For each incoming connection:
-    1. Wrap in a Bearer + Multiplexer
+    1. Wrap in a Bearer + Multiplexer with only the handshake registered
     2. Run handshake responder on channel 0
-    3. Launch chain-sync server, keep-alive server, block-fetch server
-    4. Run until disconnect or shutdown
+    3. Register the negotiated protocol set with Haskell's ingress budgets
+       (:func:`~vibe.cardano.network.node_to_node.node_to_node_protocols`)
+    4. Launch chain-sync server, keep-alive server, block-fetch server
+    5. Run until disconnect or shutdown
 
     Haskell ref:
         ``Ouroboros.Network.Server2.run`` -- the server side of the
-        connection manager that accepts inbound connections.
+        connection manager that accepts inbound connections; the inbound
+        connection handler builds the mux from ``mkMiniProtocolInfos
+        Inbound`` of the negotiated bundle (ouroboros-network f4bf3dd0,
+        ``framework/lib/Ouroboros/Network/ConnectionHandler.hs:455-458``).
 
     Args:
         host: Bind address.
@@ -200,31 +175,11 @@ async def run_n2n_server(
         bearer = Bearer(reader, writer)
         mux = Multiplexer(bearer, is_initiator=False)
 
-        # Register dual channels for bidirectional miniprotocol support.
-        # Handshake only needs the responder direction (we respond to the
-        # connecting peer).  All other protocols get both initiator and
-        # responder channels so Haskell's inbound governor sees
-        # initiator-direction traffic (keep-alive pings, tx-sub responses)
-        # and keeps the connection warm instead of demoting to Cold.
-        init_channels: dict[int, MiniProtocolChannel] = {}
-        resp_channels: dict[int, MiniProtocolChannel] = {}
-
-        # Handshake -- single direction (responder only).
-        resp_channels[HANDSHAKE_PROTOCOL_ID] = mux.add_protocol(HANDSHAKE_PROTOCOL_ID)
-
-        # All other N2N protocols -- dual channels.
-        from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID
-
-        for proto_id in [
-            CHAIN_SYNC_N2N_ID,
-            BLOCK_FETCH_N2N_ID,
-            TX_SUBMISSION_N2N_ID,
-            KEEP_ALIVE_PROTOCOL_ID,
-            PEER_SHARING_PROTOCOL_ID,
-        ]:
-            init_ch, resp_ch = mux.add_protocol_pair(proto_id)
-            init_channels[proto_id] = init_ch
-            resp_channels[proto_id] = resp_ch
+        # Only the handshake runs before the handshake: the other protocols
+        # are registered from what it agreed (node_to_node_protocols), as the
+        # Haskell connection handler builds the mux from the negotiated
+        # bundle (ConnectionHandler.hs:455-458).
+        hs_channel = mux.add_protocol(HANDSHAKE_PROTOCOL_ID)
 
         # Start the mux in background.
         mux_task = asyncio.create_task(mux.run(), name=f"mux-inbound-{peer_info}")
@@ -234,8 +189,21 @@ async def run_n2n_server(
 
         try:
             # Run handshake responder on channel 0.
-            hs_channel = resp_channels[HANDSHAKE_PROTOCOL_ID]
             result = await run_handshake_server(hs_channel, network_magic, peer_sharing=offered)
+            # No await between the accept and the registration (see
+            # register_node_to_node_protocols): every other protocol, each
+            # direction with Haskell's ingress budget. Peer sharing only when
+            # the agreed value is PeerSharingEnabled, so an SDU on protocol 10
+            # otherwise is UnknownMiniProtocol; on an initiator-only
+            # connection only the responder directions (Unidirectional).
+            ps_enabled = peer_sharing_enabled(result.version_data)
+            duplex = not result.version_data.initiator_only_diffusion_mode
+            init_channels, resp_channels = register_node_to_node_protocols(
+                mux,
+                node_to_node_protocols(DEFAULT_MINI_PROTOCOL_PARAMETERS, peer_sharing=ps_enabled),
+                outbound=False,
+                duplex=duplex,
+            )
             logger.info(
                 "Peer %s handshake accepted (inbound, v%d)",
                 peer_info,
@@ -257,7 +225,7 @@ async def run_n2n_server(
                 mempool,
                 stop,
                 peer_info=str(peer_info),
-                peer_sharing=peer_sharing_enabled(result.version_data),
+                peer_sharing=ps_enabled,
                 failed=failed,
             )
 
@@ -267,7 +235,7 @@ async def run_n2n_server(
             # An initiator-only remote runs no responders, so on an agreed
             # InitiatorOnlyDiffusionMode connection we start no initiators
             # (Haskell: min diffusionMode, NodeToNode/Version.hs:136).
-            if not result.version_data.initiator_only_diffusion_mode:
+            if duplex:
                 await launch_initiator_bundle(
                     init_channels, stop, peer_info=str(peer_info), failed=failed
                 )

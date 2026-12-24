@@ -36,8 +36,11 @@ pin (f4bf3dd0). Each part maps to a Haskell function:
 
 What is not ported yet is listed in the gap entry
 [M7.7.2: mux pieces not yet ported](../../specs/gaps/networking.md#networking-m772-mux-pieces-not-yet-ported).
-The ingress limits are per channel, and stay unlimited until M7.7.4 registers the
-`nodeToNodeProtocols` budgets.
+The ingress limits are per channel. Since M7.7.4a every node-to-node connection
+registers the `nodeToNodeProtocols` budgets after the handshake
+(`network/node_to_node.py`, see
+[the protocol set of a connection](miniprotocols-n2n.md#the-protocol-set-of-a-connection-m774a-vnode-671));
+the node-to-client registrations still set none.
 
 ### Adversarial-peer harness
 
@@ -46,7 +49,9 @@ only) that handshakes and then writes any SDU bytes. The same scripts run
 against vibe-node's real listener and against a Haskell node:
 
 - `test_mux_teardown.py` runs the scripts (unknown mini-protocol, a keep-alive
-  ingress flood, a zero-length SDU, and a valid keep-alive control) against
+  ingress flood, a zero-length SDU, peer sharing that was not agreed, a
+  responder-direction SDU on an initiator-only connection, and a valid
+  keep-alive control) against
   vibe-node's listener, against vectors recorded from a Haskell 11.2.4 node by
   `capture_mux_teardown.py`, and against a live Haskell node given by
   `VIBE_HASKELL_N2N`.
