@@ -68,7 +68,9 @@ does. `read_topology_file` ports `readTopologyFile`
 (`cardano-node/src/Cardano/Node/Configuration/TopologyP2P.hs:52-143`) with the
 aeson instances it uses (`FromJSON NetworkTopology`, `LocalRootPeersGroup`,
 `RootConfig`, `RelayAccessPoint`, `PeerAdvertise`, `PeerTrustable`,
-`UseLedgerPeers` and `UseBootstrapPeers`). `producer_addresses` ports
+`UseLedgerPeers` and `UseBootstrapPeers`). The instances sit in the
+implementation module `vibe.cardano.node.topology_json`, which the contract
+imports lazily, as Haskell keeps them in its orphan-instances modules. `producer_addresses` ports
 `producerAddresses` (`ouroboros-network/lib/Ouroboros/Network/Diffusion/Topology.hs:94-125`),
 and `is_valid_trusted_peer_configuration` ports
 `isValidTrustedPeerConfiguration`
