@@ -1,6 +1,6 @@
 # Plutus — Critical Gap Analysis
 
-**38 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**39 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -634,7 +634,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Availability is decided by the per-language tables of plutus-ledger-api 1.71, ported table for table in `uplc.ledger_api.versions` (moved from vibe by m7.5.2b; vibe imports it through `vibe.cardano.core_types`) and checked against the Haskell `Versions.hs` and `Spec/Versions.hs` in the fork's suite; vibe's `tests/plutus/test_ledger_api_haskell_pin.py` checks that the fork's frozen sources equal vibe's `vendor/plutus` byte for byte and re-parses the enums and PV names from it. The major protocol version passed in must be the ledger's current `pvMajor`; a wrong PV flips availability of batch 4b-6, Plutus Core 1.1.0 and the bounds.
 
-**Our status:** Tables ported (m7.5.3). They take effect when `deserialiseScript` (m7.5.7) uses them in `checkBuiltin`, `checkConstant` and `checkConstr`.
+**Our status:** Tables ported (m7.5.3). They take effect when `deserialiseScript` (m7.5.7) uses them in `checkBuiltin`, `checkConstant` and `checkConstr`. Batch 6 (m7.5.5c): at the vendor/uplc pin the fork's `deserialiseScript` (`unflatten(script, ledger_language=, protocol_version=)`, re-exported by `vibe.cardano.core_types`) rejects flat tags 87-100 for PlutusV1, V2 and V3 at protocol version 10 with `CBORDeserialiseError` and accepts them at 11 (the fork's `tests/test_batch6_builtins.py`); batch 7 (tags 101-105, `futurePV`) is rejected at each protocol version tested: 9, 10, 11, 12 and 1000. Checking the PV 10 rejection against the ledger oracle is left to 5.7.
 
 **Discovered during:** M7 rework, module 5.3 (versions and parameter names)
 
@@ -705,6 +705,26 @@ Each gap must be matched to Haskell behavior exactly.
 **Our status:** Ported in the uplc fork (m7.5.5a, theeldermillenial/uplc#12): `uplc.semantics`, `uplc.builtin_semantics`, and the variant selection in `uplc.ledger_api.machine_parameters`. It is checked against 213 builtin cases recorded from plutus 1.71.0.0 `uplc` under each of A to G, and against the 945 corpus cases under A to F. Re-exporting it through `vibe.cardano.core_types` is left to 5.7.
 
 **Discovered during:** M7 rework, module 5.5a review (builtins-core-variants)
+
+---
+
+## 39. Batch 6: operand bounds on expModInteger and the multi-scalar multiplications
+
+**Spec reference:** Plutus Core specification (plutus 1.71.0.0, `doc/plutus-core-spec/cardano/builtins6.tex`, table "Built-in functions, Batch 6 (1)", notes "Modular Exponentiation" and "BLS12-381 multi-scalar multiplication")
+
+**Era:** Conway from protocol version 11 (van Rossem), every Plutus ledger language that has batch 6
+
+**Spec says:** `expMod(a, e, m)` is defined for all integers: `a^e mod m` if `m > 1` and `e >= 0`, the inverse power if `e < 0` and `gcd(a, m) = 1`, an error if `e < 0` and `gcd(a, m) != 1`, `0` if `m = 1`, and an error if `m <= 0`. `bls12_381_G1_multiScalarMul` and `bls12_381_G2_multiScalarMul` cannot fail: they return `n_1 a_1 + ... + n_r a_r` with `r = min(k, l)`, truncating the longer list.
+
+**Haskell does:** `PlutusCore.Crypto.ExpMod.expMod` (plutus-core 1.71.0.0, `Crypto/ExpMod.hs`) fails with "invalid modulus" when `m > 2^8191 - 1`, returns `0` when `m == 1`, and then fails with "out of bounds" when the base or the exponent is outside `[-2^8191, 2^8191 - 1]`. The `ExpModInteger` meaning (`Default/Builtins.hs:2332-2345`) fails earlier on a negative modulus. `G1.multiScalarMul` and `G2.multiScalarMul` (`Crypto/BLS12_381/G1.hs:211-214`, `G2.hs:168-171`) fail when any scalar in the whole list is outside `[-2^4095, 2^4095 - 1]` (`msmScalarOutOfBounds`, `Crypto/BLS12_381/Bounds.hs:8-24`). That includes scalars past the end of the shorter list, before the lists are zipped.
+
+**Delta:** The spec has no operand bounds for either builtin. Under the spec, `expModInteger` with a modulus, base or exponent past 8192 bits succeeds; Haskell fails it unless `m == 1`. Under the spec, a multi-scalar multiplication with a scalar past 4096 bits succeeds, even when that scalar is dropped by the truncation; Haskell fails it.
+
+**Implications:** Follow Haskell: check the bounds in Haskell's order (modulus, `m == 1`, then base and exponent), and check every scalar before zipping. A script that passes an oversized operand fails in Haskell where the spec says it succeeds.
+
+**Our status:** Ported in the uplc fork (m7.5.5c, theeldermillenial/uplc#12, at the vendor/uplc pin). The Haskell answers are in the fork's `tests/golden/batch6_builtins.golden.json`, recorded from plutus 1.71.0.0 `uplc` (results and budgets), and `tests/test_batch6_builtins.py` checks them. The cases at and past the `expMod` bounds (`mod-at-bound`, `mod-oob`, `exp-oob`, `base-at-min-bound`, `base-past-min-bound`, `mod-one`) and the scalar bounds (`max-scalar`, `min-scalar`, `scalar-too-big`, `scalar-too-small`, `too-big-unzipped` for G1 and G2) agree.
+
+**Discovered during:** M7 rework, module 5.5c (builtins batch 6, Value and Array)
 
 ---
 
