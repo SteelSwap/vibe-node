@@ -27,7 +27,7 @@ PlutusV3 requires strict rejection of trailing bytes after flat-encoded programs
 `verify_ecdsa_secp256k1` and `verify_schnorr_secp256k1` have `# TODO length checks`. Haskell validates pubkey (33/32 bytes), signature (64 bytes), message (32 bytes) sizes.
 - **Component:** uplc `ast.py:991-1019`
 - **Fix:** Add explicit size validation before crypto calls
-- **Status (M7.5.5b):** fixed in the uplc fork. The size checks are in the commit vibe-node pins; fork master (theeldermillenial/uplc#14) also runs them in Haskell's order and checks them against Haskell `uplc` 1.71.0.0 goldens. See [plutus gaps](../specs/gaps/plutus.md#plutus-crypto-builtins-go-through-python-bindings-python-secp256k1-pyblst-not-cardano-crypto-class-ffi).
+- **Status (M7.5.5b):** fixed in the uplc fork. At the commit vibe-node pins, uplc checks the ECDSA and Ed25519 sizes and the pysecp256k1 binding checks the Schnorr ones, and that commit gives Haskell's answer on all 49 boundary programs under E and G with libsecp256k1 0.3.2; fork master (theeldermillenial/uplc#14) also runs them in Haskell's order and checks them against Haskell `uplc` 1.71.0.0 goldens. See [plutus gaps](../specs/gaps/plutus.md#plutus-crypto-builtins-go-through-python-bindings-python-secp256k1-pyblst-not-cardano-crypto-class-ffi).
 
 ### 5. BLS12-381 is optional dependency
 All 17 BLS builtins implemented but `pyblst` is optional. Missing pyblst means V3 scripts using BLS fail at runtime instead of at validation.
