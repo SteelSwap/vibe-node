@@ -29,7 +29,15 @@
 #   $PROJECT, read through the real docker's inspect (so a name and an ID
 #   prefix resolve alike). Another project's object, an unlabelled one or a
 #   missing one is refused, naming it and its project. A rename's new name
-#   must start with "$PROJECT-", as a docker run --name must;
+#   must start with "$PROJECT-", as a docker run --name must. Their options
+#   are read as docker reads them (--opt=V, clusters such as -itu V), and
+#   where one positional has a role (exec, attach, rename, network connect
+#   and disconnect) an option the wrapper does not know is refused;
+# * docker compose down -v (--volumes) passes only if each existing,
+#   non-external volume of the compose file is the run's own: compose
+#   removes those by name, whatever their label (adversarial review);
+# * docker context create, rm, update, use and import are refused: the
+#   current context is shared by every run and the teardowns;
 # * docker run/create (and docker container run/create) get --pull=never, so
 #   a missing image fails instead of being pulled; with
 #   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 every argument that names a repo-built
@@ -57,9 +65,11 @@
 # * everything else goes to the real docker unchanged, docker image inspect
 #   (and its label read) included.
 # It guards against a check that would build or reach another run by
-# accident; it is not a sandbox: a direct path to the real docker, an object
-# named only inside a docker run option (-v, --network, --volumes-from), or a
-# label a command sets itself are out of its scope.
+# accident; it is not a sandbox: a direct path to the real docker, the
+# environment it trusts (PROJECT, DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG,
+# which a command could change), an object named only inside a docker run
+# option (-v, --network, --volumes-from), and a project label that docker
+# volume/network create sets are out of its scope.
 set -euo pipefail
 
 real="${VIBE_DEVNET_REAL_DOCKER:?the short-slot docker runs only under infra/devnet/devnet-run}"
@@ -211,29 +221,63 @@ owned() {
          "only the run's own project $project (its label $LABEL_PROJECT)." >&2
     exit 3
 }
-# objects VALUED ARGS...: the positional arguments of ARGS, one per line,
-# past the options (all of them after --). VALUED lists the options that take
-# a value as the next argument; any other option takes none, so an unknown
-# option's value counts as an object and is checked: that errs on refusing.
+# objects VALUED KNOWN ARGS...: the positional arguments of ARGS in REFS,
+# past the options (all of them after --), read as docker's flag parser
+# reads them: --opt=V carries its value, and in a cluster of short options
+# (-itu) each letter is one, and the first that takes a value takes the rest
+# of the cluster or, if none is left, the next argument. VALUED lists the
+# options that take a value.
+# KNOWN is "-" for a command whose every positional is an object: there any
+# other option is taken to take no value, so an unknown option's value
+# counts as an object and is checked (that errs on refusing). Otherwise KNOWN
+# lists the command's options that take none, and any option on neither list
+# is set in BADOPT (the caller refuses): there one positional has a role
+# (exec's container, rename's old name), and an unknown option that took a
+# value would move it (adversarial review). EXEC=1 stops at the first
+# positional, as docker exec does (the rest is the command and its options).
 objects() {
-    local valued=" $1 " a skip=0 end=0
-    shift
+    local valued=" $1 " known=" $2 " strict=1 a skip=0 end=0 i c
+    shift 2
+    [ "$known" != " - " ] || strict=0
+    REFS=() BADOPT=""
     for a; do
         if [ "$skip" = 1 ]; then skip=0; continue; fi
         if [ "$end" = 0 ]; then
             case "$a" in
                 --) end=1; continue ;;
-                -?*) case "$valued" in *" $a "*) skip=1 ;; esac; continue ;;
+                --?*)
+                    case "$valued" in
+                        *" ${a%%=*} "*) [ "$a" != "${a%%=*}" ] || skip=1 ;;
+                        *) case "$strict:$known" in 1:*" ${a%%=*} "*) ;; 1:*) BADOPT="${BADOPT:-$a}" ;; esac ;;
+                    esac
+                    continue
+                    ;;
+                -?*)
+                    i=1
+                    while [ "$i" -lt ${#a} ]; do
+                        c="-${a:i:1}"
+                        case "$valued" in
+                            *" $c "*) [ $((i + 1)) -lt ${#a} ] || skip=1; break ;;
+                        esac
+                        case "$strict:$known" in 1:*" $c "*) ;; 1:*) BADOPT="${BADOPT:-$a}" ;; esac
+                        # -i=true: the rest is the value of a flag with none.
+                        [ "${a:i+1:1}" != "=" ] || break
+                        i=$((i + 1))
+                    done
+                    continue
+                    ;;
             esac
         fi
-        printf '%s\n' "$a"
+        REFS+=("$a")
+        [ "${EXEC:-0}" = 0 ] || return 0
     done
 }
 # only_own ARGS...: ARGS from the subcommand on. A command that removes or
 # controls a container, volume or network passes only if each object it
 # names is the run's own project's (owned); any other command is not checked.
 only_own() {
-    local cmd="$1" what="$1" kind=container v="" first=0 refs=() a
+    local cmd="$1" what="$1" kind=container v="" k="-" first=0 a refs=()
+    EXEC=0
     shift
     case "$cmd" in
         container) cmd="${1:-}" what="container ${1:-}"; [ $# -eq 0 ] || shift ;;
@@ -249,15 +293,31 @@ only_own() {
             v="$v --cpus --cpuset-cpus --cpuset-mems --kernel-memory -m --memory --memory-reservation"
             v="$v --memory-swap --pids-limit --restart"
             ;;
-        # Only the first positional is an object: rename's second is the new
-        # name, exec's rest is the command.
-        rename | attach) v="--detach-keys" first=1 ;;
-        exec) v="--detach-keys -e --env --env-file -u --user -w --workdir" first=1 ;;
-        network:connect | network:disconnect) v="--alias --driver-opt --ip --ip6 --link --link-local-ip" ;;
+        # One positional has a role here, so their options are known in
+        # full (docker 28's; an unknown one is refused): only rename's first
+        # positional and attach's one are objects (rename's second is the new
+        # name), and exec's first (the rest is the command).
+        rename) k="--help" first=1 ;;
+        attach) v="--detach-keys" k="--no-stdin --sig-proxy --help" first=1 ;;
+        exec)
+            v="--detach-keys -e --env --env-file -u --user -w --workdir"
+            k="-d --detach -i --interactive --privileged -t --tty --help" first=1 EXEC=1
+            ;;
+        network:connect)
+            v="--alias --driver-opt --gw-priority --ip --ip6 --link --link-local-ip" k="--help" ;;
+        network:disconnect) k="-f --force --help" ;;
         cp) ;;
         *) return 0 ;;
     esac
-    while IFS= read -r a; do refs+=("$a"); done < <(objects "$v" "$@")
+    objects "$v" "$k" "$@"
+    EXEC=0
+    if [ -n "$BADOPT" ]; then
+        echo "devnet-run (short slot): docker $what: option $BADOPT is not one the wrapper knows for" \
+             "this command, so it cannot tell which argument names the container; the short slot" \
+             "removes and controls only the run's own project $project." >&2
+        exit 3
+    fi
+    refs=(${REFS[@]+"${REFS[@]}"})
     # The new name keeps the "$project-" prefix (as docker run's --name must),
     # or the container would leave the teardown's sweep and outlive the run.
     if [ "$cmd" = rename ] && [ ${#refs[@]} -ge 2 ]; then
@@ -377,6 +437,18 @@ no_changes "$@"
 only_own "$@"
 case "${1:-}" in
     build | buildx | builder | pull | tag | load | import | commit) no "docker $1 is not allowed" ;;
+    context)
+        # The current context is docker's CLI configuration, shared by every
+        # run and by both teardowns: context use is --context made lasting
+        # (adversarial review). Reads (ls, inspect, show, export) pass.
+        case "${2:-}" in
+            create | rm | remove | update | use | import)
+                echo "devnet-run (short slot): docker context $2: the short slot does not change docker's" \
+                     "contexts; they are shared by every run on the host and by the teardowns." >&2
+                exit 3
+                ;;
+        esac
+        ;;
     image) case "${2:-}" in build | pull | tag | load | import) no "docker image $2 is not allowed" ;; esac ;;
     run | create) head=("$1"); shift; run_create "$@" ;;
     container)
@@ -455,7 +527,65 @@ positionals() {
     done
 }
 
+# own_volumes: compose down -v removes each non-external volume of the
+# compose file by its name, whatever project label it carries (compose
+# v2.38; its networks it removes only under the project's label). So each
+# such volume that exists must be the run's own (adversarial review): a
+# compose file whose volume says name: <another run's volume> is refused.
+# The names come from compose's own normalised model (config), where each
+# top-level volume's name: sits at four spaces (a label called name sits
+# deeper) and an external one says external: true. Fails closed: unless
+# every volume config --volumes lists has a name there, it is refused.
+own_volumes() {
+    local out keys v n=0 names=()
+    if ! out="$("$real" compose ${g[@]+"${g[@]}"} config 2>/dev/null)" \
+        || ! keys="$("$real" compose ${g[@]+"${g[@]}"} config --volumes 2>/dev/null)"; then
+        own_volumes_unread "docker compose config failed"
+    fi
+    while IFS= read -r v; do
+        n=$((n + 1))
+        case "$v" in "- "*) ;; *) names+=("$v") ;; esac
+    done < <(printf '%s\n' "$out" | awk '
+        function flush() { if (k != "") print (ext ? "- " : "") n; k = ""; n = ""; ext = 0 }
+        /^[^ ]/ { flush(); top = ($0 == "volumes:"); next }
+        !top { next }
+        /^  [^ ]/ { flush(); k = $1; next }
+        /^    name: / { n = substr($0, 11); gsub(/^["\047]|["\047]$/, "", n) }
+        /^    external: true$/ { ext = 1 }
+        END { flush() }' | grep -v '^$' || true)
+    [ "$n" = "$(printf '%s\n' "$keys" | grep -c . || true)" ] \
+        || own_volumes_unread "its model lists $(printf '%s\n' "$keys" | grep -c . || true) volume(s), named $n"
+    for v in ${names[@]+"${names[@]}"}; do
+        # A volume not (yet) on the host has nothing to remove.
+        "$real" volume inspect -- "$v" >/dev/null 2>&1 || continue
+        owned "compose down -v" volume "$v"
+    done
+}
+own_volumes_unread() {
+    echo "devnet-run (short slot): docker compose down -v: cannot read the compose file's volume names" \
+         "($1), so cannot check they are the run's own project $project." >&2
+    exit 3
+}
+# volumes_flag ARGS...: whether compose down ARGS removes volumes (-v,
+# --volumes, --volumes=true, or a v in a cluster of short options).
+volumes_flag() {
+    local a
+    for a; do
+        case "$a" in
+            --volumes=false | --volumes=0) ;;
+            --volumes | --volumes=*) return 0 ;;
+            --*) ;;
+            -*v*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
 case "$sub" in
+    down)
+        if volumes_flag "$@"; then own_volumes; fi
+        real_cmd compose ${g[@]+"${g[@]}"} "$sub" "$@"
+        ;;
     build)
         services="$(positionals "$@")"
         # shellcheck disable=SC2086  # service names are single words

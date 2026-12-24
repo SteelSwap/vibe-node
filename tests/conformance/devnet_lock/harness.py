@@ -37,6 +37,11 @@ with stubs first on PATH:
   (follow-ups part 3). Dangling images (``image-meta.json`` entries marked
   ``dangling``, with their labels) are listed by ``image ls -q --no-trunc
   --filter dangling=true`` and read by ``image inspect -f FMT ID...``.
+  ``compose config`` (no ``--images``) prints the normalised model's
+  top-level volumes from ``compose-volumes.json`` ([key, name, external]
+  each, a null name printed without one; by default the project's own
+  ``<project>_env``), as compose prints them, with a decoy ``name:`` label
+  under each, and ``compose config --volumes`` their keys.
   docker's own options before the subcommand (``-D``, ``--debug``, ``-l X``,
   ``--log-level=X``) are recorded and skipped.
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
@@ -265,6 +270,25 @@ def compose(args):
     elif sub == "config" and "--images" in rest:
         svcs = services or ["devnet-init", "haskell-node-1", "haskell-node-2"]
         print("\n".join(sorted({IMAGES[s] for s in svcs})))
+    elif sub == "config" and "--volumes" in rest:
+        p = state / "compose-volumes.json"
+        vols = json.loads(p.read_text()) if p.exists() else [["env", f"{project}_env", False]]
+        print("\n".join(key for key, _, _ in vols))
+    elif sub == "config":
+        # The normalised model, as compose prints it: only the top-level
+        # volumes matter here. compose-volumes.json lists [key, name,
+        # external] (a null name: printed without one); by default the
+        # project's own env volume.
+        p = state / "compose-volumes.json"
+        vols = json.loads(p.read_text()) if p.exists() else [["env", f"{project}_env", False]]
+        print(f"name: {project}\nservices:\n  x:\n    volumes:\n      - type: volume\n        source: env")
+        print("networks:\n  default:\n    name: " + f"{project}_default")
+        if vols:
+            print("volumes:")
+        for key, name, external in vols:
+            print(f"  {key}:" + (f"\n    name: {name}" if name else "") + "\n    labels:\n      name: decoy")
+            if external:
+                print("    external: true")
     elif sub in ("up", "create"):
         svcs = services or ["haskell-node-1"]
         put("containers", names("containers") + [f"{project}-{s}-1" for s in svcs])

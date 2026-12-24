@@ -323,15 +323,50 @@ Because `docker rm -f` of a container that is already gone is now refused
 instead of a silent success, a short script should remove only what it
 knows exists.
 
+The wrapper finds the objects as docker's own flag parser does: `--opt=V`
+carries its value, and in a cluster of short options such as `-itu V` the
+first letter that takes a value takes the rest of the cluster or the next
+argument (so `exec -ie <own container> <other container> ...` is read as
+an `exec` in the other one, and refused). Where one positional has a role
+(`exec`'s container, `attach`'s, `rename`'s old name, `network connect` and
+`disconnect`'s network and container), an option the wrapper does not know
+for that command is refused, naming it: if it took a value, it would move
+the role to the next argument. For the commands whose every positional is
+an object, an unknown option is taken to take none, so its value is checked
+as one more object.
+
+Two more rules came from the adversarial review:
+
+- `compose down -v` (`--volumes`) passes only if each volume of the compose
+  file that exists on the host and is not `external` carries the run's
+  project label. compose (v2.38, checked on the local machine) removes those
+  by their name whatever their label, so a compose file whose volume says
+  `name: <another run's volume>` would remove it; networks it removes only
+  under the project's label. The names come from compose's normalised
+  model (`docker compose config`, with the same `-f`/`-p`/`--profile`), and
+  the wrapper refuses if it cannot read a name for every volume that
+  `config --volumes` lists.
+- `docker context create`, `rm`/`remove`, `update`, `use` and `import` are
+  refused: the current context is docker's CLI configuration, shared by every
+  run on the host and by the teardowns, so `context use` would be
+  `--context` made lasting. `context ls`, `inspect`, `show` and `export`
+  pass.
+
 **What the wrapper keeps, and its limits.** `compose down --rmi` stays
 refused; scaling through a compose file's own `scale:`/`replicas:` is
 accepted (only `compose scale` and `--scale` are refused). The wrapper stops
 accidental builds and escapes; it is not a sandbox. Out of its scope: a
 direct path to the real docker (`VIBE_DEVNET_REAL_DOCKER`, or an absolute
-path), another run's object named only inside a `docker run` option (`-v
-VOLUME:...`, `--network`, `--volumes-from`, `--pid container:...`), and a
-`com.docker.compose.project` label that a compose file or a
-`--label-file` sets itself.
+path); the environment it trusts, which a command could change (`PROJECT`,
+`COMPOSE_PROJECT_NAME`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`:
+the environment forms of the refused options); another run's object named
+only inside a `docker run` option (`-v VOLUME:...`, `--network`,
+`--volumes-from`, `--pid container:...`); a `com.docker.compose.project`
+label that `docker volume create` or `network create` sets; and between the
+wrapper's `inspect` and the command, an object of the same name or ID
+prefix replacing the one it checked. A `docker run`/`create` cannot claim
+another project: the wrapper's own `--label` comes last in docker's
+reading, after any `--label-file`.
 
 **Image tags and `--require-image-commit`.** Three images are built from the
 repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose

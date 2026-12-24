@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import subprocess
@@ -560,3 +561,171 @@ def test_rename_keeps_the_container_in_the_slot_s_sweep(host: Host, head: list[s
     assert "free-name" in r.stderr and f"starts with {OWN}-" in r.stderr, r.stderr
     assert reached(host) == []
     assert shim(host, *head, f"{OWN}-a", f"{OWN}-b").returncode == 0
+
+
+# -- adversarial review of part 3: holes found and closed ----------------------
+
+
+def own_and_foreign_containers(host: Host) -> None:
+    host.add_object("containers", f"{OWN}-c-1", OWN)
+    host.add_object("containers", "c-1", OTHER)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        # docker's flag parser reads a cluster of short options as each of
+        # them; the last one that takes a value takes the next argument. So
+        # these name the own container as -e's, -u's or -w's value and exec
+        # in the foreign one.
+        ["exec", "-ie", f"{OWN}-c-1", "c-1", "sh"],
+        ["exec", "-de", f"{OWN}-c-1", "c-1", "true"],
+        ["container", "exec", "-itu", f"{OWN}-c-1", "c-1", "true"],
+        ["-D", "exec", "-iw", f"{OWN}-c-1", "c-1", "true"],
+    ],
+)
+def test_exec_finds_its_container_past_a_cluster_of_short_options(host: Host, args: list[str]):
+    own_and_foreign_containers(host)
+    r = shim(host, *args)
+    expect_refusal(r, "c-1", "other")
+    assert reached(host) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        # An option the wrapper does not know might take a value, and then
+        # the container is the argument after it: refused, naming it.
+        ["exec", "--future-opt", f"{OWN}-c-1", "c-1", "true"],
+        ["exec", "-iX", f"{OWN}-c-1", "c-1", "true"],
+        ["attach", "--future-opt", f"{OWN}-c-1", "c-1"],
+        ["rename", "--future-opt", f"{OWN}-c-1", "c-1", f"{OWN}-new"],
+        ["network", "connect", "--future-opt", f"{OWN}-n-1", f"{OWN}-n-1", "c-1"],
+        ["network", "disconnect", "--future-opt", f"{OWN}-n-1", f"{OWN}-c-1", "c-1"],
+    ],
+)
+def test_commands_with_a_positional_role_refuse_unknown_options(host: Host, args: list[str]):
+    own_and_foreign_containers(host)
+    host.add_object("networks", f"{OWN}-n-1", OWN)
+    bad = next(a for a in args if a.startswith("-") and a != "-D")
+    r = shim(host, *args)
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert bad in r.stderr and "not one the wrapper knows" in r.stderr, r.stderr
+    assert reached(host) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["exec", "-it", f"{OWN}-c-1", "sh", "-c", "kill -0 1"],
+        ["exec", "-ie", "A=1", f"{OWN}-c-1", "true"],
+        ["exec", "-eA=1", "-u", "root", "-w", "/x", f"{OWN}-c-1", "ls", "-l", "c-1"],
+        ["exec", "--env=A=1", "--detach-keys", "ctrl-x", f"{OWN}-c-1", "true"],
+        ["exec", "-i=true", f"{OWN}-c-1", "true"],
+        ["container", "exec", "--privileged", "--", f"{OWN}-c-1", "true"],
+        ["attach", "--no-stdin", "--sig-proxy=false", f"{OWN}-c-1"],
+        [
+            "network",
+            "connect",
+            "--gw-priority",
+            "5",
+            "--ip",
+            "10.0.0.2",
+            f"{OWN}-n-1",
+            f"{OWN}-c-1",
+        ],
+        ["network", "disconnect", "-f", f"{OWN}-n-1", f"{OWN}-c-1"],
+    ],
+)
+def test_known_options_of_those_commands_still_pass(host: Host, args: list[str]):
+    own_and_foreign_containers(host)
+    host.add_object("networks", f"{OWN}-n-1", OWN)
+    r = shim(host, *args)
+    assert r.returncode == 0, (args, r.stderr)
+    assert reached(host) == [args]
+
+
+def down_calls(host: Host) -> list[list[str]]:
+    return [c for c in host.calls() if "down" in c]
+
+
+@pytest.mark.parametrize("flag", [["-v"], ["--volumes"], ["--volumes=true"], ["-v", "-t", "1"]])
+@pytest.mark.parametrize("owner", ["other", "unlabelled"])
+def test_compose_down_volumes_removes_no_foreign_volume_a_compose_file_names(
+    host: Host, flag: list[str], owner: str
+):
+    """``compose down -v`` removes each non-external volume of the compose file
+    by its name, whatever its project label (checked against compose v2.38
+    on the local machine): a file that names another run's volume must not
+    remove it.
+    """
+    host.add_object("volumes", "v-1", OTHER if owner == "other" else None)
+    (host.state / "compose-volumes.json").write_text(
+        json.dumps([["env", f"{OWN}_env", False], ["data", "v-1", False]])
+    )
+    host.add_object("volumes", f"{OWN}_env", OWN)
+    r = shim(host, "compose", "-f", "f.yml", *P, "down", *flag)
+    expect_refusal(r, "v-1", owner)
+    assert down_calls(host) == []
+
+
+def test_compose_down_volumes_passes_for_own_missing_and_external_volumes(host: Host):
+    host.add_object("volumes", f"{OWN}_env", OWN)
+    host.add_object("volumes", "v-ext", OTHER)
+    (host.state / "compose-volumes.json").write_text(
+        json.dumps(
+            [["env", f"{OWN}_env", False], ["gone", f"{OWN}_gone", False], ["ext", "v-ext", True]]
+        )
+    )
+    args = ["compose", "-f", "f.yml", *P, "down", "-v", "--remove-orphans"]
+    r = shim(host, *args)
+    assert r.returncode == 0, r.stderr
+    assert down_calls(host) == [args]
+
+
+def test_compose_down_without_volumes_reads_no_config(host: Host):
+    (host.state / "compose-volumes.json").write_text(json.dumps([["data", "v-1", False]]))
+    host.add_object("volumes", "v-1", OTHER)
+    for args in (["compose", *P, "down"], ["compose", *P, "down", "--remove-orphans", "-t", "1"]):
+        host.put("calls.jsonl", [])
+        assert shim(host, *args).returncode == 0
+        assert host.calls() == [args]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["context", "use", "other"],
+        ["context", "create", "other", "--docker", "host=tcp://x:2375"],
+        ["context", "rm", "other"],
+        ["context", "remove", "other"],
+        ["context", "update", "default", "--docker", "host=tcp://x:2375"],
+        ["context", "import", "other", "f.tar"],
+        ["-D", "context", "use", "default"],
+    ],
+)
+def test_the_short_slot_does_not_change_docker_s_contexts(host: Host, args: list[str]):
+    """``docker context use`` changes where every later docker command of
+    every run goes (the teardowns' included); it is --context made lasting.
+    """
+    r = shim(host, *args)
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert "docker context" in r.stderr, r.stderr
+    assert host.calls() == []
+
+
+@pytest.mark.parametrize("args", [["context", "ls"], ["context", "inspect"], ["context", "show"]])
+def test_context_reads_pass(host: Host, args: list[str]):
+    assert shim(host, *args).returncode == 0
+    assert host.calls() == [args]
+
+
+def test_compose_down_volumes_refuses_a_model_it_cannot_read(host: Host):
+    # A volume printed without its name (another compose's format): fail closed.
+    (host.state / "compose-volumes.json").write_text(
+        json.dumps([["env", f"{OWN}_env", False], ["data", None, False]])
+    )
+    r = shim(host, "compose", *P, "down", "-v")
+    assert r.returncode == 3, r.stderr
+    assert "cannot read the compose file's volume names" in r.stderr, r.stderr
+    assert down_calls(host) == []
