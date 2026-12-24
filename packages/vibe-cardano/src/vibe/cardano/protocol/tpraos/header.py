@@ -38,9 +38,12 @@ ported in :mod:`vibe.cardano.protocol.praos.header`. The leader-value check
 header validation (the nonce and leader VRF checks, the overlay schedule) is
 module m7.3.18.
 
-This is a contract module (it imports only the standard library and other
-contracts at import time); the binary decoder, encoder and coders are
-imported where they are used.
+This is not a planned contract module (rework plan §2.2 lists only the Praos
+header), but it keeps the contract import rule all the same: at import time
+it imports only the standard library and contract modules, and the binary
+decoder, encoder and coders where they are used. The Praos header contract
+imports :func:`decode_prev_hash` and :func:`encode_prev_hash` from here
+lazily, inside its codec functions.
 """
 
 from __future__ import annotations
@@ -61,8 +64,6 @@ from vibe.cardano.ledger.core.base_types import (
 )
 from vibe.cardano.ledger.core.keys import KeyHash, VKey, hash_key
 from vibe.cardano.protocol.praos.header import HASH_SIZE, KES_SIG_SIZE, OCert
-
-__haskell_api__ = "Cardano.Protocol.TPraos.BlockHeader"
 
 __all__ = [
     "BHBODY_SIZE",

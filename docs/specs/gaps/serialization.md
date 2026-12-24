@@ -693,3 +693,39 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept (Haskell's behaviour), documented here.
 
 **Discovered during:** M7.1.6 (plutus-data-scripts), the 11.2.4 ledger-oracle table
+
+## Serialization — TPraos header lists may be indefinite at every version, and their length is checked after the fields
+
+**Spec reference:** Shelley to Alonzo CDDL, `header = [header_body, body_signature : kes_signature]` and `header_body = [ ...nine fields, operational_cert, protocol_version ]`, where `operational_cert` and `protocol_version` are groups written inline (`vendor/cardano-ledger/eras/shelley/impl/cddl/data/shelley.cddl:10-53`, `vendor/cardano-ledger/eras/alonzo/impl/cddl/data/alonzo.cddl:16-61`).
+
+**Era:** Shelley, Allegra, Mary, Alonzo (TPraos headers, decoder versions 2 to 6)
+
+**Spec says:** an array may be definite or indefinite; the header body has 15 items once the two groups are spread.
+
+**Haskell does:** cardano-protocol 0.2.0.3 decodes `BHBody` and `BHeaderRaw` with `decodeRecordNamed` at every version (`vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/TPraos/BlockHeader.hs:197-245`): an indefinite list is accepted when a break follows the last field, and a definite list's length is matched against `9 + listLen ocert + listLen protver` = 15 only after the fields are read. The two groups are `decCBORGroup`, their fields inline, so an OCert or protocol version written as a nested list is rejected. This is unlike the Praos header below version 12, whose `RecD` records reject an indefinite list before any field (see the entry "Praos header lists must be definite-length below protocol version 12" in the [gap analysis](../gap-analysis.md)).
+
+**Delta:** none on what is accepted: Haskell and the CDDL agree. The delta is where a wrong length fails: a definite body one item short fails on the item after it (the 11.2.4 oracle's row `preview/body_14_fields`: "expected word32" at the offset of the signature), not with a size mismatch, and a body one item long fails with the size mismatch after the fifteenth field (`preview/body_16_fields`). The same answers at versions 2, 3, 4, 5 and 6 (270 rows, `packages/vibe-cardano/tests/protocol/golden/tpraos_header.oracle.jsonl`).
+
+**Implications:** `vibe.cardano.protocol.tpraos.header` uses `decode_record_named` for both records at every version and must not share the Praos `RecD` path; the failure offsets are compared with the oracle's row by row.
+
+**Status:** kept (Haskell's behaviour), documented here.
+
+**Discovered during:** M7.1.5b (tpraos-headers), the 11.2.4 ledger-oracle table
+
+## Serialization — a TPraos header's protocol major version may be above the era's CDDL range
+
+**Spec reference:** `major_protocol_version = 0 .. 3` in the Shelley CDDL (`vendor/cardano-ledger/eras/shelley/impl/cddl/data/shelley.cddl:53-55`) and `0 .. 7` in the Alonzo CDDL (`vendor/cardano-ledger/eras/alonzo/impl/cddl/data/alonzo.cddl:59-61`)
+
+**Era:** Shelley to Alonzo (TPraos headers)
+
+**Spec says:** the header's major protocol version is in the era's range.
+
+**Haskell does:** the major is a `Version` decoded by `decodeVersion = decodeWord32 >>= mkVersion32` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:452-454`), which accepts `[0, 13]` whatever the era. The 11.2.4 oracle accepts 13 and rejects 14 at every version 2 to 6 (rows `preview/protver_major_13`, `preview/protver_major_14`). Real Alonzo-era preview headers carry 6 and 7 (chunk 00000 of the fixture ImmutableDB has both).
+
+**Delta:** the decoder accepts versions the era's CDDL excludes. Whether a header's version is acceptable is decided later, by the envelope check against `MaxMajorProtVer` (module m7.3.8).
+
+**Implications:** the TPraos header decoder uses `decode_version`, not the CDDL range, and takes the decoder version from the era (`eraProtVerLow`), never from the version in the header.
+
+**Status:** kept (Haskell's behaviour), documented here.
+
+**Discovered during:** M7.1.5b (tpraos-headers), the 11.2.4 ledger-oracle table
