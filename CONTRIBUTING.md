@@ -46,10 +46,10 @@ See `docs/reference/code-style.md` for detailed conventions.
 **Never commit directly to main.** All work goes through branches and PRs.
 
 - One branch per module: `m<phase>.<module>-<description>` (e.g., `m6.11-ci-quality-gates`)
-- Push to your branch, open a PR for review
+- Modules land through one integration PR per lane group per wave: merge the module branches locally into one integration branch (merge commits, no squash, no rebase), merge `origin/main` into it, run the full suite once, and open one PR listing each module, its Plane card and its status file. Name the branch from the wave and lane labels, e.g. `m7-wave-d-s1-s3-s5`. A module that must land alone, such as an urgent fix, can still get its own PR.
 - Only Elder Millenial merges to main
 
-**Never use worktrees then manually copy files.** If work from one branch depends on another, rebase or merge the dependency branch.
+**Never use worktrees then manually copy files.** If work from one branch depends on another, merge the dependency branch.
 
 ## Commit Messages
 
