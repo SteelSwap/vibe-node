@@ -769,3 +769,21 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** open; owned by the binary decoder (module 1.1, `binary/decoding.py`).
 
 **Discovered during:** M7 docs bookkeeping, the review of m7.1.1's verification evidence (2026-12-24)
+
+## Serialization — the text-envelope bridge's decoder version is inferred, not read
+
+**Spec reference:** none (cardano-api file formats). Haskell: cardano-ledger-binary `decodeBytes` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:358-363`: definite only below version 12, `decodeBytesDefOrIndef` from 12) and `decodeFixedSized` (Decoder.hs:365-366), which the `OCert` fields use (`decodeOCertFields`, `vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/TPraos/OCert.hs:122-127`). The bridge that runs this ledger-binary `DecCBOR` as a plain cardano-binary decoder for a `NodeOperationalCertificate` text envelope is in cardano-api, which is not vendored.
+
+**Era:** none (node credential files)
+
+**Spec says:** nothing. The `cborHex` payload is CBOR, and RFC 8949 lets a writer spell a byte string as indefinite-length chunks.
+
+**Haskell does:** cardano-cli 11.2.4 (`cardano-cli 11.7.0.0`) rejects an opcert whose OCert KES verification key or cold-key signature is a chunked byte string, with `DecoderErrorDeserialiseFailure "OperationalCertificate" (DeserialiseFailure <offset of the string's head> "expected bytes")`, the same as for the cold verification key outside the OCert and for a chunked key file (fixture `packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/opcert-indefinite-bytes.verdicts.json`, recorded from the pinned oracle toolbox image). That is `decodeBytes` below version 12. No other version gate in cardano-ledger-binary is reached by these decoders (`decodeWord64` at Decoder.hs:1680-1681, `decodeWord` at :1660-1661, `decodeListLenOf` at :1491-1492 and `decodeRecordNamed` at :644-698 are not gated), so the files show only that the bridge's version is below 12, not which version it is.
+
+**Delta:** vibe decodes every text-envelope payload at `_DECODE_VERSION` = 2 (Shelley's `eraProtVerLow`). The version cardano-api passes is not visible to us; any version from 0 to 11 gives the same verdict on every input these decoders read.
+
+**Implications:** no verdict differs today: vibe gives cardano-cli's verdict, constructor, label, offset and message on all seven recorded cases (`test_text_envelope.py::test_opcert_indefinite_byte_strings_match_cardano_cli`), and the `oracle` test `test_opcert_indefinite_verdicts_rerun_on_cardano_cli` re-runs them against the pinned image. If a later cardano-api passes version 12 or more, chunked byte strings in an opcert become valid, and that test fails when the toolbox moves to that release.
+
+**Status:** kept (Haskell's behaviour as observed), documented here.
+
+**Discovered during:** VNODE-628 (m7.1.2 follow-up), the cardano-cli 11.2.4 opcert verdicts (2026-12-24)
