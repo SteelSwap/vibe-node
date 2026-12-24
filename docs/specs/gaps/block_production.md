@@ -593,7 +593,6 @@ if slot - tip_val.slot > 10:
 
 **Delta:** `vibe.core.resource_registry` injects the exception with `PyThreadState_SetAsyncExc`. `AsyncCancelled` and `ExceptionInLinkedThread` subclass `SystemExit`, the only Python exception family that `except Exception` does not catch. Since m7.8.16b (VNODE-641), the module keeps a per-thread mask depth that its own `throwTo` honours. A throw to a masked thread is deferred, and the thread raises the exception itself at its next unmasked point. `MaskedLock` gives `withMVar` semantics (`with lock:`) and `withMVarMasked` semantics (`with lock.masked():`), and the registry's own locks use the masked form. Several things are still not masked as in Haskell:
 
-- allocation (`allocate` runs the user's `alloc` unmasked);
 - STM commits (`vibe.core.stm.atomically`);
 - code that raises from a signal handler;
 - any lock that is not a `MaskedLock`. The ledger store's locks move over in a follow-up to #208.
@@ -602,9 +601,11 @@ Closing defers instead of masking: once its owner starts closing a registry, fai
 
 A throw that lands in a callback is not lost. CPython does not propagate an exception raised in a weakref callback (`threading` runs them as its Thread objects are freed), a `__del__` or a garbage-collector finaliser: it hands it to `sys.unraisablehook` ("Exception ignored in") and carries on, so an injected exception landing there was dropped; GHC never loses a `throwTo`. `_throw_to` marks each exception with its target, and a chained `sys.unraisablehook` throws a marked exception swallowed in its own target thread to that thread again from a short-lived helper thread, about 1 ms later, after the callback (a throw from the target itself would land inside the hook: CPython checks for a pending exception as soon as a C call returns). If it lands in another callback it is thrown again. A linked thread whose body returns before it lands again still ends with it, since it did arrive; `with_registry`'s exit drops a pending rethrow to the owner, which it raises itself. Found when the wave E full suite hung in `WeakSet._remove`; it supersedes the lost cancel of PR #208's question 41.
 
-**Implications:** a linked failure or a cancel can no longer leave a `MaskedLock` held, or the registry's own lock. Before this change, a failure landing just after the registry lock's acquire left that lock held and hung the close (two of three 150-run stress seeds on the old code). With a bare lock, the owner's lock was left held in 8 of 200 tight-loop runs. Outside these locks an exception can still land in Python code that Haskell would run masked, for example between two `TVar` writes of an `atomically` commit, so state left by an interrupted owner must not be persisted on the way out. Power-loss recovery depends on the ChainDB reopening correctly, not on clean cancellation.
+Since m7.8.16b part c (VNODE-663), `allocate` runs `alloc` and the registration under the mask, as resource-registry's `allocateEither` does (`mask_`, `src/Control/ResourceRegistry.hs:1127`), so a throw can no longer land after a resource is made and before it is registered.
 
-**Status:** kept by decision (C1: keep #177 as it is); narrowed by m7.8.16b (VNODE-641).
+**Implications:** a linked failure or a cancel can no longer leave a `MaskedLock` held, or the registry's own lock. Nor can it leak a resource that `allocate` made: unmasked, a tight allocate loop leaked 27 resources in 150 runs. Before this change, a failure landing just after the registry lock's acquire left that lock held and hung the close (two of three 150-run stress seeds on the old code). With a bare lock, the owner's lock was left held in 8 of 200 tight-loop runs. Outside these locks an exception can still land in Python code that Haskell would run masked, for example between two `TVar` writes of an `atomically` commit, so state left by an interrupted owner must not be persisted on the way out. Power-loss recovery depends on the ChainDB reopening correctly, not on clean cancellation.
+
+**Status:** kept by decision (C1: keep #177 as it is); narrowed by m7.8.16b (VNODE-641) and its part c (VNODE-663).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21); narrowed during M7.8.16b (VNODE-641)
 
