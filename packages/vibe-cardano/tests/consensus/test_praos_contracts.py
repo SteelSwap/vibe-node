@@ -376,11 +376,11 @@ def test_contracts_carry_the_marker() -> None:
 
 
 def test_stub_owner_names_are_plan_modules() -> None:
-    """Every stub names the plan module that fills it in (``m7.3.<k>-<slug>``)."""
+    """Every stub names the plan module, or module part, that fills it in (``m7.3.<k>[a-z]-<slug>``)."""
     for m in CONTRACTS:
         for k, v in vars(m).items():
             if k.startswith("_") and k.isupper() and isinstance(v, str):
-                assert re.fullmatch(r"m7\.3\.\d+-[a-z0-9-]+", v), (m.__name__, k, v)
+                assert re.fullmatch(r"m7\.3\.\d+[a-z]?-[a-z0-9-]+", v), (m.__name__, k, v)
 
 
 def test_contract_init_reexports_nothing() -> None:

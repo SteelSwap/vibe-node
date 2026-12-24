@@ -9,9 +9,10 @@
   11.2.4 node wrote, wrapped as ``HardForkHeader``.
 * ``ValidateEnvelope (HardForkBlock xs)`` (Ledger.hs:392-440): an era mismatch
   between the header and the ledger view is ``HardForkEnvelopeErrWrongEra``
-  (header era first), raised after the generic checks; a matching era reaches
-  the per-era hook, plan module 3.8b. These verdicts are supporting until the
-  ``validate_header`` oracle op runs (oracle image queue).
+  (header era first), raised after the generic checks. A matching era runs
+  the era's Praos ``envelopeChecks`` through ``distribTopLevelConfig`` (plan
+  module 3.8b, ``test_envelope_checks.py``). These verdicts are supporting
+  until a Haskell header-validation oracle op runs (oracle image queue).
 """
 
 from __future__ import annotations
@@ -135,13 +136,6 @@ def test_generic_checks_run_before_the_era_check() -> None:
     tip = replace(hv.get_ann_tip(prev), ann_tip_block_no=0)
     with pytest.raises(hv.UnexpectedBlockNo):
         hv.validate_envelope(CFG, _view(CardanoEra.BABBAGE), tip, hdr)
-
-
-def test_matching_era_reaches_the_per_era_hook() -> None:
-    """``distribTopLevelConfig`` and the Shelley ``envelopeChecks`` are plan module 3.8b."""
-    prev, hdr = _conway_headers(2)
-    with pytest.raises(NotImplementedError, match="m7.3.8b"):
-        hv.validate_envelope(CFG, _view(CardanoEra.CONWAY), hv.get_ann_tip(prev), hdr)
 
 
 def test_validate_view_tags_the_era(monkeypatch: pytest.MonkeyPatch) -> None:

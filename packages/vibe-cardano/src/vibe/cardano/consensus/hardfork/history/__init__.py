@@ -7,13 +7,17 @@ Ouroboros/Consensus/HardFork/History.hs), which re-exports ``EraParams``,
 re-exports the same names from its submodules (all of them contract modules),
 so ``from vibe.cardano.consensus.hardfork.history import EpochInfo`` works as
 ``History.EpochInfo`` does in Haskell. ``Caching`` (``RunWithCachedSummary``)
-is internal to plan module 3.17; ``Util`` (``addSlots``, ``countEpochs`` …)
-is internal to plan module 3.4.
+is ported by plan module 3.17 (part 3.17a); ``Util`` (``addSlots``,
+``countEpochs`` …) is internal to plan module 3.4.
 
 Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.4
 (m7.3.4-hfc-history).
 """
 
+from vibe.cardano.consensus.hardfork.history.caching import (
+    RunWithCachedSummary,
+    run_with_cached_summary,
+)
 from vibe.cardano.consensus.hardfork.history.epoch_info import (
     EpochInfo,
     FixedEpochInfo,
@@ -81,6 +85,7 @@ __all__ = [
     "Interpreter",
     "PastHorizonException",
     "Qry",
+    "RunWithCachedSummary",
     "SafeZone",
     "Shape",
     "StandardSafeZone",
@@ -103,6 +108,7 @@ __all__ = [
     "never_forks_summary",
     "run_query",
     "run_query_era_indexed",
+    "run_with_cached_summary",
     "slot_to_epoch",
     "slot_to_epoch_",
     "slot_to_epoch_bound",

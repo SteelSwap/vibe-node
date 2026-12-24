@@ -1,4 +1,5 @@
-"""vibe.cardano.protocol.tpraos: ``Cardano.Protocol.TPraos`` (Shelley to Alonzo headers).
+"""vibe.cardano.protocol.tpraos: the cardano-protocol-tpraos package (Shelley to Alonzo).
 
-This ``__init__`` re-exports nothing: import from the submodules.
+Mirrors vendor/cardano-ledger-protocol/libs/cardano-protocol-tpraos. This
+``__init__`` re-exports nothing: import from the submodules.
 """
