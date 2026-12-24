@@ -176,7 +176,8 @@ The verdict needs vibe: a run in which vibe produced nothing is not ok, even
 though nothing disagreed. `ok` needs at least one monitored vibe node; every
 vibe node must report a tip past genesis (`vibe_observed`) and agree with both
 Haskell nodes in every judged round, besides the control and the watchdog;
-`reasons` lists every failed condition. A Haskell-only run is judged without vibe only when it is
+every Haskell node must report a tip past genesis too (two nodes still at
+genesis agree with each other); `reasons` lists every failed condition. A Haskell-only run is judged without vibe only when it is
 declared a control (`--haskell-control`), and its verdict is then labelled
 `run: haskell-control`.
 
