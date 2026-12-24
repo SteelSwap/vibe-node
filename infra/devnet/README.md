@@ -361,7 +361,9 @@ path); the environment it trusts, which a command could change (`PROJECT`,
 `COMPOSE_PROJECT_NAME`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`:
 the environment forms of the refused options); another run's object named
 only inside a `docker run` option (`-v VOLUME:...`, `--network`,
-`--volumes-from`, `--pid container:...`); a `com.docker.compose.project`
+`--volumes-from`, `--pid container:...`) or a compose file that `compose up`
+uses (a volume or network whose `name:` is another run's can be mounted or
+joined, though no longer removed); a `com.docker.compose.project`
 label that `docker volume create` or `network create` sets; and between the
 wrapper's `inspect` and the command, an object of the same name or ID
 prefix replacing the one it checked. A `docker run`/`create` cannot claim
