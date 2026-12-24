@@ -72,6 +72,11 @@ class MockBearer:
     def buffer_segment(self, segment: MuxSegment) -> None:
         self.written_segments.append(segment)
 
+    async def write_many(self, segments: list[MuxSegment]) -> None:
+        for segment in segments:
+            self.buffer_segment(segment)
+        await self.flush()
+
     async def flush(self) -> None:
         pass
 
@@ -183,7 +188,11 @@ class TestAddProtocolBackwardCompat:
 
 
 class TestSenderDirectionBit:
-    """Sender must use channel.is_initiator, not mux._is_initiator, for segments."""
+    """Sender must use channel.is_initiator, not mux._is_initiator, for segments.
+
+    Haskell: each TLSRDemand carries the channel's own MiniProtocolDir
+    (Egress.hs:129-130, 316-322), encoded as bit 15 (Codec.hs:51-53).
+    """
 
     @pytest.mark.asyncio
     async def test_sender_uses_channel_direction(self) -> None:
@@ -192,25 +201,13 @@ class TestSenderDirectionBit:
         mux = Multiplexer(bearer, is_initiator=True)  # type: ignore[arg-type]
 
         init_ch, resp_ch = mux.add_protocol_pair(protocol_id=2)
+        await init_ch.send(b"from-initiator")
+        await resp_ch.send(b"from-responder")
 
-        # Queue data on both channels
-        await init_ch._outbound.put(b"from-initiator")
-        await resp_ch._outbound.put(b"from-responder")
-
-        # Run sender for a brief moment
-        mux._running = True
-        sender_task = asyncio.create_task(mux._sender_loop())
+        run_task = asyncio.create_task(mux.run())
         await asyncio.sleep(0.05)
-        mux._closed = True
-        mux._stop_event.set()
-        mux._data_available.set()
-        try:
-            await asyncio.wait_for(sender_task, timeout=1.0)
-        except Exception:
-            pass
-
-        # Check written segments
-        assert len(bearer.written_segments) >= 2
+        await mux.close()
+        await asyncio.gather(run_task, return_exceptions=True)
 
         init_seg = [s for s in bearer.written_segments if s.payload == b"from-initiator"]
         resp_seg = [s for s in bearer.written_segments if s.payload == b"from-responder"]
@@ -230,77 +227,28 @@ class TestSenderDirectionBit:
 
 
 class TestReceiverDirectionFlip:
-    """Receiver must flip direction: remote's initiator → local's responder."""
+    """Receiver must flip direction: remote's initiator → local's responder.
 
+    Haskell: flipMiniProtocolDir in the demuxer's lookup (Ingress.hs:31-33, 126-129).
+    """
+
+    @pytest.mark.parametrize(
+        ("remote_initiator", "payload"),
+        [(True, b"hello-from-remote-init"), (False, b"hello-from-remote-resp")],
+    )
     @pytest.mark.asyncio
-    async def test_receiver_routes_to_flipped_direction(self) -> None:
-        """A segment marked is_initiator=True routes to the local responder channel."""
+    async def test_receiver_routes_to_flipped_direction(
+        self, remote_initiator: bool, payload: bytes
+    ) -> None:
         bearer = MockBearer()
         mux = Multiplexer(bearer, is_initiator=True)  # type: ignore[arg-type]
-
         init_ch, resp_ch = mux.add_protocol_pair(protocol_id=2)
-
-        # Feed a segment from the remote's initiator side
         bearer.feed_segment(
-            MuxSegment(
-                timestamp=0,
-                protocol_id=2,
-                is_initiator=True,  # remote is initiator
-                payload=b"hello-from-remote-init",
-            )
+            MuxSegment(timestamp=0, protocol_id=2, is_initiator=remote_initiator, payload=payload)
         )
+        bearer.feed_segment(None)  # type: ignore[arg-type]
+        await asyncio.wait_for(mux.run(), timeout=1.0)
 
-        # Run receiver briefly
-        mux._running = True
-        receiver_task = asyncio.create_task(mux._receiver_loop())
-        await asyncio.sleep(0.05)
-        mux._closed = True
-        await bearer.close()
-        try:
-            await asyncio.wait_for(receiver_task, timeout=1.0)
-        except Exception:
-            pass
-
-        # The data should land in the responder channel (flipped)
-        assert not resp_ch._inbound.empty()
-        data = resp_ch._inbound.get_nowait()
-        assert data == b"hello-from-remote-init"
-
-        # Initiator channel should be empty
-        assert init_ch._inbound.empty()
-
-    @pytest.mark.asyncio
-    async def test_receiver_routes_responder_to_initiator(self) -> None:
-        """A segment marked is_initiator=False routes to the local initiator channel."""
-        bearer = MockBearer()
-        mux = Multiplexer(bearer, is_initiator=True)  # type: ignore[arg-type]
-
-        init_ch, resp_ch = mux.add_protocol_pair(protocol_id=2)
-
-        # Feed a segment from the remote's responder side
-        bearer.feed_segment(
-            MuxSegment(
-                timestamp=0,
-                protocol_id=2,
-                is_initiator=False,  # remote is responder
-                payload=b"hello-from-remote-resp",
-            )
-        )
-
-        mux._running = True
-        receiver_task = asyncio.create_task(mux._receiver_loop())
-        await asyncio.sleep(0.05)
-        mux._closed = True
-        await bearer.close()
-        try:
-            await asyncio.wait_for(receiver_task, timeout=1.0)
-        except Exception:
-            pass
-
-        # The data should land in the initiator channel (flipped)
-        assert not init_ch._inbound.empty()
-        data = init_ch._inbound.get_nowait()
-        assert data == b"hello-from-remote-resp"
-
-        # Responder channel should be empty
-        assert resp_ch._inbound.empty()
+        target, other = (resp_ch, init_ch) if remote_initiator else (init_ch, resp_ch)
+        assert await target.recv() == payload
+        assert not other.ingress

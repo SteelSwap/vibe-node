@@ -422,7 +422,9 @@ def mux_segments(draw: st.DrawFn) -> MuxSegment:
         protocol_id=draw(st.integers(min_value=0, max_value=0x7FFF)),
         is_initiator=draw(st.booleans()),
         # Keep payloads small-ish for fast tests, but cover boundary sizes.
-        payload=draw(st.binary(min_size=0, max_size=1024)),
+        # At least one byte: a zero-length SDU does not decode
+        # (decodeSDUHeader, network-mux Codec.hs:75-83).
+        payload=draw(st.binary(min_size=1, max_size=1024)),
     )
 
 
