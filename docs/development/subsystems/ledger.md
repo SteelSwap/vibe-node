@@ -81,6 +81,19 @@ cardano-ledger 1.24 does:
 - **`EnactState`**, **`RatifyState`**, **`Committee`**, **`FuturePParams`**, and the
   DRep pulser state in its completed form (`DRComplete`: `PulsingSnapshot` plus
   `RatifyState`). Haskell never writes a running pulser: it finishes it first.
+- **The DRep pulser** (M7.4.16, `governance/drep_pulser.py`, Haskell
+  `Cardano.Ledger.Conway.Governance.DRepPulser`): `DRepPulser` with Haskell's fields,
+  `computeDRepDistr` (balance + instant stake + proposal deposits per account,
+  registered DReps only, `Word64` sums; deposits also credited to the delegatee pool in
+  `psPoolDistr`), the pulse size `floor (max 1 (accounts / 4k))`, `pulse`/`done`/
+  `complete`, `finishDRepPulser` (snapshot and RATIFY inputs; RATIFY itself is
+  M7.4.17's and is passed in) and `setFreshDRepPulsingState`'s inputs. Over the store,
+  the boundary accounts are frozen into the `drep_pulser` group and each pulse reads
+  its chunk by key (`snapshots.drep_pulser_page`). `GetDRepStakeDistr`,
+  `GetRegisteredDRepStakeDistr` and `GetSPOStakeDistr` read the finished snapshot
+  (`ledger/api/state_query.py`). Evidence: the 11.2.4 oracle's `DRComplete` after a
+  tick across an epoch boundary, matched byte for byte at every pulse count
+  (`tests/conformance/test_ledger_drep_pulser_vectors.py`), and the ledger-api goldens.
 - **Ratification order**: `action_priority`/`reorder_actions` (a stable sort:
   no confidence, update committee, new constitution, hard fork, parameter change,
   treasury withdrawals, info).
