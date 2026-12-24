@@ -245,7 +245,7 @@ and its encoders in its own module:
 | `node/run.py`, `node/__main__.py`, `node/peer_manager.py` | m7.7.12 n2n-diffusion-wiring |
 | `ledger/alonzo.py`, `ledger/alonzo_types.py` | m7.4.26 ledger-legacy-removal |
 | `ledger/byron.py` | m7.4.27 byron-ledger-pbft |
-| `plutus/cost_model.py`, `plutus/evaluate.py` | m7.5.8 ledger-language-costmodels, m7.5.10 ledger-evaluate |
+| ~~`plutus/cost_model.py`, `plutus/evaluate.py`~~ | deleted by m7.5.8 ledger-language-costmodels (nothing in production imported them) |
 | `storage/chaindb.py` | m7.6.9 chaindb-cutover |
 | `sync/mithril.py` | m7.2.7 imm-cutover-mithril-inplace |
 | `sync/replay.py` | m7.6.4 ledgerdb-snapshots-replay |
@@ -283,24 +283,24 @@ The Plutus `Data` reader moved to the uplc fork (`uplc.data_codec`, m7.5.2b) (ga
 - **Issue:** pycardano stores `auxiliary_data` on `Transaction`, not `TransactionWitnessSet`. Our validation receives witness set separately.
 - **Removable:** No — architectural difference in pycardano.
 
-### 2.10-2.11 Optional import + CBOR roundtrip conversion
-- **Files:** `plutus/evaluate.py:217-234, 259-270`
+### 2.10-2.11 Optional import + CBOR roundtrip conversion (removed)
+- **Files:** `plutus/evaluate.py` (deleted by m7.5.8)
 - **Issue:** No direct pycardano-to-uplc PlutusData conversion. CBOR roundtrip used as bridge.
-- **Removable:** Yes — if direct conversion API existed.
+- **Removed:** m7.5.8 deleted the bridge. `Data` now comes from the uplc fork through `vibe.cardano.core_types` (m7.5.2b).
 
 ---
 
 ## uplc Workarounds (3)
 
-### 3.1 Cost model parameters not wired
-- **File:** `plutus/evaluate.py:99-100, 404-406`
-- **Issue:** Uses uplc's hardcoded default cost models instead of on-chain protocol parameters.
-- **Removable:** Yes — when uplc API supports parameter injection.
+### 3.1 Cost model parameters not wired (bridge removed)
+- **File:** `plutus/evaluate.py` (deleted by m7.5.8)
+- **Issue:** Used uplc's hardcoded default cost models instead of on-chain protocol parameters.
+- **Status:** The bridge is gone. The ledger's `CostModel` (`ledger/core/plutus/cost_models.py`) now carries the on-chain parameters tagged with the 1.71 names. Module 5.7 turns them into the evaluation context.
 
-### 3.2 Double-CBOR unwrap with fallback
-- **File:** `plutus/evaluate.py:146-156`
-- **Issue:** On-chain scripts have varying CBOR wrapping levels. Code tries both.
-- **Removable:** No — spec-compliant handling of on-chain format variability.
+### 3.2 Double-CBOR unwrap with fallback (removed)
+- **File:** `plutus/evaluate.py` (deleted by m7.5.8)
+- **Issue:** Tried both CBOR wrapping levels of a script.
+- **Status:** Replaced by `decode_plutus_runnable`, which calls plutus 1.71's `deserialiseScript` (the uplc fork's) on exactly the on-chain `PlutusBinary`, as Haskell does.
 
 ### 3.3 De Bruijn normalization for test comparison
 - **File:** `tests/conformance/test_uplc_conformance.py:150-159`

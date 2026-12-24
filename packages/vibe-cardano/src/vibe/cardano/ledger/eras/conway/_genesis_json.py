@@ -17,8 +17,7 @@ from vibe.cardano.ledger.core.genesis_json import (
     parse_map,
     parse_word,
 )
-from vibe.cardano.ledger.core.plutus.cost_models import CostModel, _guard_number_of_parameters
-from vibe.cardano.ledger.core.plutus.cost_models import _parse_int64_list as _int64_list
+from vibe.cardano.ledger.core.plutus.cost_models import parse_cost_model_as_array
 from vibe.cardano.ledger.core.plutus.language import Language
 from vibe.cardano.ledger.eras.conway.genesis import (
     Anchor,
@@ -94,16 +93,6 @@ def committee_from_json(v: object) -> Committee:
     )
 
 
-def _plutus_v3_cost_model(v: object) -> CostModel:
-    """``parseCostModelAsArray False PlutusV3 =<< o .: "plutusV3CostModel"`` (PParams.hs:1096).
-
-    The ``.:`` only parses an ``Array`` (aeson ``withArray "Vector"``); the
-    elements and the 251-parameter guard run after it, outside the key, so
-    their errors are reported at the object's path.
-    """
-    return CostModel(Language.PlutusV3, _int64_list(v))
-
-
 def upgrade_conway_p_params_from_json(v: object) -> UpgradeConwayPParams:
     """``parseJSON`` (PParams.hs:1083-1096), fields in this order."""
     o = a.with_object("UpgradeConwayPParams", v)
@@ -117,9 +106,12 @@ def upgrade_conway_p_params_from_json(v: object) -> UpgradeConwayPParams:
     dd = f(o, "dRepDeposit", Coin.from_json)
     da = f(o, "dRepActivity", EpochInterval.from_json)
     mfr = f(o, "minFeeRefScriptCostPerByte", NonNegativeInterval.from_json)
+    # ``parseCostModelAsArray False PlutusV3 =<< o .: "plutusV3CostModel"``
+    # (PParams.hs:1096): the ``.:`` only parses an ``Array`` (aeson ``withArray
+    # "Vector"``); the elements, ``validateCostModel`` and the 251-parameter
+    # guard run after it, outside the key, so their errors carry the object's path.
     raw = f(o, "plutusV3CostModel", lambda x: a.with_array("Vector", x))
-    cm = _plutus_v3_cost_model(raw)
-    _guard_number_of_parameters(Language.PlutusV3, len(raw))
+    cm = parse_cost_model_as_array(False, Language.PlutusV3, raw)
     return UpgradeConwayPParams(pvt, dvt, cms, cmtl, gal, gad, dd, da, mfr, cm)
 
 

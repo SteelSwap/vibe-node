@@ -43,6 +43,9 @@ services:
     volumes:
       - env:/env:ro
       - node1:/data
+      # Haskell's own answers (query tip, protocol-state, era-history),
+      # written here by run_devnet_tests.sh and read by devnet-tests.
+      - dump:/dump
     command: &node-run
       - sh
       - -c
@@ -109,8 +112,10 @@ services:
       - --shelley-operational-certificate
       - /env/pools-keys/pool3/opcert.cert
 
-  # The live N2N tests in tests/integration/devnet, against haskell-node-1
-  # (infra/devnet/scripts/run_devnet_tests.sh).
+  # The live tests in tests/integration/devnet, against haskell-node-1
+  # (infra/devnet/scripts/run_devnet_tests.sh): N2N to the node, the
+  # generated environment (genesis files, configuration.yaml) at /env, and
+  # the node's own query answers at /dump.
   devnet-tests:
     profiles: [tests]
     build:
@@ -119,9 +124,15 @@ services:
       target: devnet-tests
     image: vibe-devnet-tests:local
     restart: "no"
+    volumes:
+      - env:/env:ro
+      - dump:/dump:ro
     environment:
       VIBE_DEVNET_N2N: haskell-node-1:3001
       VIBE_DEVNET_MAGIC: ${DEVNET_MAGIC:-42}
+      VIBE_DEVNET_PROFILE: ${PROFILE:-conway}
+      VIBE_DEVNET_ENV: /env
+      VIBE_DEVNET_DUMP: /dump
 
   # The LIVE-7 shape, for scripts/memsoak.sh only: vibe-node started the way the
   # old images started it, `uv run python -m vibe.cardano.node`, so the
@@ -243,6 +254,7 @@ services:
 
 volumes:
   env:
+  dump:
   node1:
   node2:
   node3:

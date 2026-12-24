@@ -38,14 +38,14 @@ flowchart LR
 
 | Contract | Haskell module | Implemented now | Filled in by |
 |---|---|---|---|
-| `ledger/core/plutus/language.py` | `Cardano.Ledger.Plutus.Language` | `Language`, text forms, script tags, `guardPlutus`, the `PlutusArgs` shapes | 5.8, 5.10 |
-| `ledger/core/plutus/cost_models.py` | `Cardano.Ledger.Plutus.CostModels` (also `ExUnits` and the Alonzo language view) | value types; `emptyCostModels`, `mkCostModels` | 5.8 |
+| `ledger/core/plutus/language.py` | `Cardano.Ledger.Plutus.Language` | `Language`, text forms, script tags, `guardPlutus`, the `PlutusArgs` shapes; `hashPlutusScript`, `decodePlutusRunnable`, `isValidPlutus` (5.8) | 5.10 |
+| `ledger/core/plutus/cost_models.py` | `Cardano.Ledger.Plutus.CostModels` (also the Alonzo language view) | the whole module (5.8): `CostModel`, `CostModels`, JSON, CBOR, `updateCostModels`, `getLanguageView`, `encodeLangViews` | 5.7 (the evaluation context) |
 | `ledger/core/plutus/evaluate.py` | `Cardano.Ledger.Plutus.Evaluate` | `PlutusWithContext`, `ScriptResult` and its monoid, `CollectError`, the `PlutusEvaluator` protocol | 5.10 |
 | `ledger/eras/conway/tx_info.py` | `Cardano.Ledger.Conway.TxInfo` | `ConwayContextError` constructors and CBOR tags (8-15) | 5.9a, 5.9b |
 
-`ExUnits` and the language-view symbols live in `cost_models.py` because the contract list in the layering test has no `ex_units.py` or `language_view.py`.
+The language-view symbols live in `cost_models.py` because the contract list in the layering test has no `language_view.py`; `ExUnits` and `Prices` are in `ex_units.py`.
 
-The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). The old modules (`plutus/evaluate.py`, `plutus/cost_model.py`, `plutus/context.py`) stay until their replacements land (5.10, 5.8, 5.9a/b); 5.3 already removed the version and parameter-name tables from `plutus/cost_model.py`.
+The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). Module 5.8 deleted the old bridge, `plutus/evaluate.py` and `plutus/cost_model.py`, with its tests and the timing benchmark that called it (nothing in production imported them). `plutus/context.py` stays until 5.9a/b replace it.
 
 ### One owner per type: the core-types facade (m7.5.2b)
 
@@ -96,6 +96,35 @@ Batch 7 is keyed at `future_pv`, so no chain enables it; PlutusV4 and Plutus Cor
 
 The parameter-name order matters because the ledger stores a cost model as a bare list of integers: the *n*-th value belongs to the *n*-th constructor of the language's `ParamName` enum. The pre-rework code sorted the names alphabetically (review finding PLU-9). Plutus 1.71 has 351 names for PlutusV1 and V2 and 369 for V3 and V4 (V4's enum is V3's). A shorter on-chain list (the ledger's initial PlutusV3 model has 251 values) is padded with `maxBound :: Int64`, which prices the newer builtins out of any budget, and a `CMTooFewParamsWarn` is recorded; a longer list is truncated with `CMTooManyParamsWarn`.
 
+## Cost models and language views (m7.5.8)
+
+`ledger/core/plutus/cost_models.py` is the one cost-model type of the node. pparams, genesis, governance and the legacy Alonzo-era validators all use it; pycardano's decoder hands its values over, and nothing else defines a cost model.
+
+| vibe | Haskell (cardano-ledger-core 1.23, Alonzo 1.15) | Notes |
+|---|---|---|
+| `CostModel`, `mk_cost_model`, `mk_cost_model_lazy` | `CostModel`, `mkCostModel`, `mkCostModelLazy` (CostModels.hs:107-185) | equality and order ignore the evaluation context |
+| `parse_cost_models`, `parse_cost_model_as_map/array`, `cost_model_from_map`, `cost_models_to_json` | `parseCostModels`, `parseCostModelAs{Map,Array}`, `costModelFromMap`, `ToJSON` (:204-299) | the genesis and `pparams.json` forms |
+| `CostModels`, `update_cost_models`, `mk_cost_models_lenient(_lazy)`, `flatten_cost_models` | the same names (:443-540) | languages vibe does not know stay in `unknown`, as from PV 9 |
+| `encode_cost_models`, `decode_cost_models` | `EncCBOR`/`DecCBOR CostModels` (:370-440, :544-549) | before version 9 the decoder accepts only PlutusV1/V2 with exactly 166/175 values |
+| `get_language_view`, `encode_lang_views`, `LangDepView` | `getLanguageView`, `encodeLangViews` (Alonzo/PParams.hs:531-585) | the bytes of the `script_data_hash` preimage |
+| `hash_plutus_script`, `decode_plutus_runnable`, `is_valid_plutus` | `hashPlutusScript`, `decodePlutusRunnable`, `isValidPlutus` (Language.hs:199-241) | `deserialiseScript` is the uplc fork's, through the core-types facade |
+
+The language view keeps PlutusV1's two historical encoding bugs, so the views for one set of cost models differ by language:
+
+```mermaid
+flowchart LR
+    CM["CostModels.valid[lang]"] --> Q{lang}
+    Q -- PlutusV1 --> V1["tag = bytes(0x00) as CBOR bytes: 4100<br/>params = CBOR bytes wrapping an<br/>indefinite list"]
+    Q -- PlutusV2+ --> V2["tag = 01, 02, 03<br/>params = definite list"]
+    Q -- no cost model --> N["params = null (f6)"]
+    V1 & V2 & N --> M["encodeLangViews: definite map,<br/>keys shortest first, then bytewise"]
+    M --> H["hashScriptIntegrity<br/>(redeemers ‖ datums ‖ views), module 1.10"]
+```
+
+The evaluation context is not built yet. plutus 1.71's `mkEvaluationContext` checks the parameter count only to record warnings (too few values are padded with `maxBound`), so a cost model never fails because of its length. `CostModel.evaluation_context` holds a `PendingEvaluationContext` with the tagged parameters and the warnings. Module 5.7 replaces it with the real context from `applyCostModelParams`, which is the only place a `CostModelApplyError` can come from.
+
+The legacy Alonzo-era validators (`ledger/alonzo_types.py`, `alonzo.py`, `babbage.py`, `conway.py`) now re-export `ExUnits`, `Prices`, `Language` and `CostModels` from these modules, and their script fee is Haskell's `txscriptfee` (the ceiling of the summed price). They are kept as shims until S4a removes them.
+
 ## Oracle
 
 Plutus verification uses the Haskell evaluator itself: the **plutus oracle sidecar** (`infra/plutus-oracle/`) runs the `uplc` executable from the plutus `1.71.0.0` release behind a small HTTP API. It follows the Dependency Sidecar pattern: a Dockerfile pinned by digest (base image) and checksum (the release binary), a Flask app, and its own compose file. The image is built locally and never pushed to a registry, and nothing in CI needs it.
@@ -136,7 +165,7 @@ uv run pytest packages/vibe-cardano/tests/plutus/test_oracle_sidecar.py -q
 
 ## Timing feasibility (rework plan, "The timing gate")
 
-Haskell 11.2.4 discards a tx whose validation takes longer than the 1 s mempool soft timeout, so the rework plan (docs/development/rework-plan.md) gates a worst-case Conway tx at **250 ms p99** for full `applyTx`. `benchmarks/plutus_feasibility.py` sizes the Plutus share early: it times today's evaluator (`vibe.cardano.plutus.evaluate.evaluate_script`, the vendored `uplc` Python package) on scripts that spend a whole tx budget (10,000,000,000 CPU, 14,000,000 memory). The Haskell evaluator in the oracle counts each script's budget, and the iteration count is the largest that fits.
+Haskell 11.2.4 discards a tx whose validation takes longer than the 1 s mempool soft timeout, so the rework plan (docs/development/rework-plan.md) gates a worst-case Conway tx at **250 ms p99** for full `applyTx`. The m7.5.0 benchmark (`benchmarks/plutus_feasibility.py`, deleted by 5.8 with the evaluator it timed; it remains in the git history) sized the Plutus share early: it timed the evaluator of that time (`vibe.cardano.plutus.evaluate.evaluate_script`, the vendored `uplc` Python package) on scripts that spend a whole tx budget (10,000,000,000 CPU, 14,000,000 memory). The Haskell evaluator in the oracle counts each script's budget, and the iteration count is the largest that fits.
 
 Result (5 runs each, on a development workstation with Python 3.14, not the devnet host):
 
@@ -152,6 +181,7 @@ The machine-bound script, which spends the memory budget on about 140,000 CEK st
 ## Test Strategy
 
 - **Versions and parameter names (5.3):** in the uplc fork's suite (`tests/test_ledger_api_versions.py`, `tests/test_ledger_api_param_name.py`), which re-reads the batches, the availability tables, `maxBoundsByPV`, the protocol-version names and the four `ParamName` enums from the plutus 1.71 sources and ports the assertions of plutus-ledger-api's `Spec/Versions.hs` and `Spec/CostModelParams.hs`. The fork reads a frozen copy of those sources (`tests/plutus_sources/1.71.0.0`), so vibe's `packages/vibe-cardano/tests/plutus/test_ledger_api_haskell_pin.py` keeps them tied to vibe's own `vendor/plutus`: every file of the fork's snapshot must be byte-identical to `vendor/plutus`, and the protocol-version names, `knownPVs`, the `PlutusLedgerLanguage` constructors, `ledgerLanguageIntroducedIn` and the four `ParamName` enums are re-parsed from `vendor/plutus` and compared with the facade. A plutus bump (for example while tracking 11.3, VNODE-598) therefore fails vibe's CI until the fork's tables follow. The halves of those Haskell tests that run `deserialiseScript` or `mkEvaluationContext` are ported by 5.7.
+- **Cost models, language views and script checks (5.8):** `packages/vibe-cardano/tests/plutus/test_cost_models_haskell.py` (markers `golden`, `conformance`). It checks `get_language_view` against cardano-ledger's own `Golden.hs` vectors (`exampleLangDepViewPV1/PV2`, read from `vendor/`). It replays the pinned ledger oracle's answers in `packages/vibe-cardano/tests/ledger/golden/cost_models.oracle.jsonl` (`python -m vibe.tools.oracle.cost_model_vectors`, `--check` to compare). These cover the `costModels` of the cardano-ledger `pparams.json` goldens, 34 hand-built CBOR inputs on both sides of version 9 (with cborg's offset and message for each rejection), and seven Conway minting transactions. Each transaction has a zero `script_data_hash`, so Haskell's `PPViewHashesDontMatch` reports the hash it computed; vibe's `encode_lang_views` gives the same hash, the policy ids equal `hash_plutus_script`, and `MalformedScriptWitnesses` names exactly the scripts `is_valid_plutus` rejects. The test also replays m7.0.10b's `cost_models` and `updateCostModels` rows. A devnet check (a Haskell-accepted Plutus transaction) is a strict xfail owned by 5.10.
 - **Contracts:** `packages/vibe-cardano/tests/plutus/test_contracts.py` reads `Language`'s constructors, text forms, script tags and `guardPlutus` thresholds and the Conway context-error CBOR tags from the vendored Haskell sources, so a submodule bump that changes them fails the test.
 - **Oracle:** the sidecar corpus check above. Later modules use the same client (`vibe.cardano.testing.plutus_oracle`) for differentials the corpus cannot cover: builtin semantics variants A-F, mutated flat programs and random terms.
 - **Data (5.2, through the facade since 5.2b):** the codec is the uplc fork's, and its suite runs the Haskell vectors. vibe keeps the ledger goldens as integration tests of what it imports, in `packages/vibe-cardano/tests/plutus/data/`. `test_data_golden.py` (marker `golden`) decodes the `DataStability.hs` pairs and re-encodes the expected value to Haskell's bytes, checks every datum, redeemer and inline datum of cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` against the `Examples.hs` values and every `Data` in `golden/translations.cbor` (about 6,900) for a byte-exact round trip, and replays the recorded `uplc` 1.71.0.0 answers (`golden/data_oracle_1.71.0.0.json`) for 80 decode and 26 encode boundary cases (64/65-byte strings, bignums at ±2^64, constructor tags 6/7/127/128/1400/1401/2^64-1/2^64, tag 102 forms, non-minimal heads, other CBOR types, depth 100,000) and for `memory_usage`, read off `equalsData` CPU budgets. `test_data_oracle.py` (marker `oracle`) asks the live sidecar the same cases; `python -m vibe.cardano.testing.plutus_data_oracle --record PATH` re-records them. The decode cases embed the CBOR as a flat `data` constant, which `uplc` decodes with `deserialiseOrFail`: that path ignores bytes after the value, while the ledger's `decodeFull'` (`decode_data`) rejects them, so the flat decoder must use `decode_data_at`.

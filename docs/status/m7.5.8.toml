@@ -1,0 +1,18 @@
+module = "m7.5.8"
+vnode = "VNODE-498"
+pr = 237
+state = "merged"
+closes = ["PLU-16"]
+summary = "Port of Cardano.Ledger.Plutus.CostModels: CostModel, CostModels, JSON parsing (genesis and pparams forms), the CBOR codec (lenient from version 9, exact V1/V2 counts before), updateCostModels and flattenCostModels; the Alonzo getLanguageView and encodeLangViews; and Language's hashPlutusScript, decodePlutusRunnable and isValidPlutus on the uplc fork's deserialiseScript. It is now the node's one cost-model type: pparams, genesis and the legacy Alonzo-era validators use it. The old evaluator bridge (plutus/evaluate.py, plutus/cost_model.py) is deleted with its tests. The evaluation context is filled by module 5.7."
+
+[[evidence]]
+label = "getLanguageView vs cardano-ledger Golden.hs (exampleLangDepViewPV1/PV2), read from vendor/"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/test_cost_models_haskell.py"
+
+[[evidence]]
+label = "ledger oracle (11.2.4): pparams.json cost models, 34 CBOR inputs at versions 5-10 (accept/reject, offset and message), 7 PPViewHashesDontMatch hashes, policy ids and MalformedScriptWitnesses for crafted V1/V2/V3 txs"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/cost_models.oracle.jsonl"
+
+[[evidence]]
+label = "m7.0.10b encode rows: cost_models re-encoding and updateCostModels precedence"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl"

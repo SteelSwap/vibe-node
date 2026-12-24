@@ -164,12 +164,14 @@ def forge_loop(
     # ---------------------------------------------------------------
     # Wait for initial peer sync before forging
     # ---------------------------------------------------------------
-    # Haskell's forge loop blocks in an STM retry on CurrentSlotUnknown
-    # until the node is synced. We approximate this by waiting for the
-    # peer_tip_tvar to become non-zero, meaning at least one peer has
-    # announced a chain tip via chain-sync. Without this gate, the
-    # forge loop races ahead building a divergent chain before hearing
-    # from any peers.
+    # NOT in Haskell. forkBlockForging (NodeKernel.hs:539-564) runs
+    # forge on knownSlotWatcher for every slot; knownSlotWatcher waits
+    # only for the wall clock, never for a peer or for sync. This gate
+    # waits until a peer has announced a block number above 0 and ours
+    # has reached it, so a sole producer never forges. Defect FORGE-6,
+    # recorded in docs/specs/gaps/block_production.md ("the forge loop
+    # skips slots that Haskell's forge loop checks"); M7.8.15 deletes it
+    # together with the other skips below.
     if peer_tip_tvar is not None and chain_db is not None:
         logger.info("Forge loop waiting for initial peer sync...")
         while not shutdown_event.is_set():

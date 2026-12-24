@@ -8,7 +8,7 @@
 {-# LANGUAGE TypeApplications #-}
 
 -- | The ledger-state endpoints: @load_snapshot@, @tick@, @apply_tx@,
--- @digests@ (module m7.0.10).
+-- @digests@ (module m7.0.10), @summary@ (module m7.3.12).
 --
 -- The oracle keeps ledger states in memory under small integer ids. Each
 -- step reuses the 11.2.4 code path the node itself runs; nothing here
@@ -35,6 +35,14 @@
 --   next transaction sees this one's outputs). Local submission uses
 --   'Intervene' (@Mempool/Update.hs:99-131@), which is the default here.
 -- * @digests@: hashes and encodings of the state; see 'digestsJson'.
+-- * @summary@: the hard fork 'History.Summary' of a loaded (unticked) state,
+--   'hardForkSummary' of the HFC 'HasHardForkHistory' instance
+--   (@.../HardFork/Combinator/Ledger.hs:325-331@: 'State.reconstructSummaryLedger'
+--   of the ledger config and the per-era telescope), wrapped by
+--   'History.mkInterpreter' and written with its 'Serialise' instance
+--   (@.../HardFork/History/Qry.hs:556-564@, @History/Summary.hs:573-632@):
+--   the bytes a LocalStateQuery @GetInterpreter@ answer carries
+--   (@HardFork/Combinator/Ledger/Query.hs:579-581@ 'encodeQueryHardForkResult').
 module LedgerOracle.Ledger (
   LedgerEnv,
   newLedgerEnv,
@@ -109,7 +117,9 @@ import Ouroboros.Consensus.Cardano.Block (
  )
 import Ouroboros.Consensus.Cardano.Node (pattern CardanoNodeToClientVersion19)
 import Ouroboros.Consensus.Config (TopLevelConfig, configCodec, configLedger)
+import Ouroboros.Consensus.HardFork.Abstract (hardForkSummary)
 import Ouroboros.Consensus.HardFork.Combinator (OneEraHash (..))
+import qualified Ouroboros.Consensus.HardFork.History as History
 import Ouroboros.Consensus.HardFork.Combinator.Basics (LedgerState (HardForkLedgerState))
 import Ouroboros.Consensus.HardFork.Combinator.Ledger (
   FlipTickedLedgerState (..),
@@ -198,7 +208,7 @@ newLedgerEnv = LedgerEnv <$> newIORef Map.empty <*> newIORef Map.empty <*> newIO
 
 -- | The ops this module answers.
 ledgerOps :: [Text]
-ledgerOps = ["load_snapshot", "tick", "apply_tx", "digests", "drop_state"]
+ledgerOps = ["load_snapshot", "tick", "apply_tx", "digests", "summary", "drop_state"]
 
 -- | Answer one ledger op. 'Left' is an error the RPC layer reports as an
 -- error object; ledger verdicts (a rejected transaction) are 'Right'.
@@ -210,6 +220,7 @@ ledgerOp env op val = do
     "apply_tx" -> withParsed parseApply (applyTxOp env)
     "digests" -> withParsed parseDigests $ \(sid, wantNes) ->
       fmap (fmap (dropNes wantNes)) (digestsOp env sid)
+    "summary" -> withParsed (A.withObject "summary" (.: "state")) (summaryOp env)
     "drop_state" -> withParsed (A.withObject "drop_state" (.: "state")) $ \sid -> do
       modifyIORef' (envStates env) (Map.delete sid)
       pure (Right (A.object ["ok" .= True]))
@@ -530,6 +541,33 @@ chainDepBytes = \case
  where
   ser :: Serialise (ChainDepState (BlockProtocol blk)) => WrapChainDepState blk -> Maybe BS.ByteString
   ser = Just . BSL.toStrict . serialise . unwrapChainDepState
+
+{-------------------------------------------------------------------------------
+  summary
+-------------------------------------------------------------------------------}
+
+-- | @{"state": id}@ of an unticked state: @interpreter_cbor@ is
+-- 'encode' ('History.mkInterpreter' ('hardForkSummary' ('configLedger' cfg)
+-- st)), the CBOR list of era summaries (@History/Summary.hs:630-631@), and
+-- @eras@ the number of era summaries in it. The summary is a function of
+-- the ledger config and the 'LedgerState' only, so a ticked state (the
+-- mempool's view) is refused rather than answered from its unticked
+-- origin.
+summaryOp :: LedgerEnv -> Int -> IO (Either Text A.Value)
+summaryOp env sid =
+  lookupState env sid >>= \case
+    Left e -> pure (Left e)
+    Right TickedSt{} -> pure (Left "summary needs an unticked state (load_snapshot)")
+    Right (Unticked top ext _values) -> do
+      let summ = hardForkSummary (configLedger top) (ledgerState ext)
+          bytes = BSL.toStrict (serialise (History.mkInterpreter summ))
+      _ <- evaluate bytes
+      pure . Right . A.object $
+        [ "ok" .= True
+        , "interpreter_cbor" .= hex bytes
+        , "era" .= eraName (ledgerEraIndex (ledgerState ext))
+        ]
+          <> pointJson (castPoint (getTip ext))
 
 {-------------------------------------------------------------------------------
   Helpers
