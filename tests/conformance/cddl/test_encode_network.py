@@ -99,6 +99,11 @@ def _int(n: int) -> bytes:
 # an Int reject, a word64 slot, the Cardano point; the node's LocalTxMonitor and
 # LocalStateQuery wrappers at NodeToClientV_23.
 LTS_CODEC = lts_codec.codec_local_tx_submission(_raw, _no_decoder, _int, _no_decoder)
+# TxSubmission2 as the CDDL suite instantiates it: opaque `any` txids and txs
+# (tx-submission2.cddl; cardano-diffusion/protocols/cddl/Main.hs:893-903).
+TS_CODEC = txsubmission.codec_tx_submission2(_raw, _no_decoder, _raw, _no_decoder)
+TXID_TERM = cbor2.dumps(TXID)
+HASH_TERM = cbor2.dumps(HASH)
 LTM_CODEC = ltm_codec.cardano_codec_local_tx_monitor(
     NodeToClientVersion.NodeToClientV_23, _raw, _no_decoder, _raw, _no_decoder, _int, _no_decoder
 )
@@ -251,29 +256,33 @@ CASES: dict[str, tuple[str, str, Callable[[], bytes]]] = {
     "block-fetch/block": (BF, "msgBlock", lambda: blockfetch.encode_block(BLOCK)),
     "block-fetch/batch-done": (BF, "msgBatchDone", blockfetch.encode_batch_done),
     # Tx-submission2, Main.hs:184-185
-    "tx-submission2/init": (TS, "msgInit", txsubmission.encode_init),
+    "tx-submission2/init": (TS, "msgInit", lambda: TS_CODEC.encode(txsubmission.MsgInit())),
     "tx-submission2/request-tx-ids-blocking": (
         TS,
         "msgRequestTxIds",
-        lambda: txsubmission.encode_request_tx_ids(True, 3, 10),
+        lambda: TS_CODEC.encode(txsubmission.MsgRequestTxIds(True, 3, 10)),
     ),
     "tx-submission2/request-tx-ids-non-blocking": (
         TS,
         "msgRequestTxIds",
-        lambda: txsubmission.encode_request_tx_ids(False, 0, 10),
+        lambda: TS_CODEC.encode(txsubmission.MsgRequestTxIds(False, 0, 10)),
     ),
     "tx-submission2/reply-tx-ids": (
         TS,
         "msgReplyTxIds",
-        lambda: txsubmission.encode_reply_tx_ids([(TXID, 512), (HASH, 300)]),
+        lambda: TS_CODEC.encode(txsubmission.MsgReplyTxIds(((TXID_TERM, 512), (HASH_TERM, 300)))),
     ),
     "tx-submission2/request-txs": (
         TS,
         "msgRequestTxs",
-        lambda: txsubmission.encode_request_txs([TXID]),
+        lambda: TS_CODEC.encode(txsubmission.MsgRequestTxs((TXID_TERM,))),
     ),
-    "tx-submission2/reply-txs": (TS, "msgReplyTxs", lambda: txsubmission.encode_reply_txs([TX])),
-    "tx-submission2/done": (TS, "tsMsgDone", txsubmission.encode_done),
+    "tx-submission2/reply-txs": (
+        TS,
+        "msgReplyTxs",
+        lambda: TS_CODEC.encode(txsubmission.MsgReplyTxs((TX,))),
+    ),
+    "tx-submission2/done": (TS, "tsMsgDone", lambda: TS_CODEC.encode(txsubmission.MsgDone())),
     # Keep-alive, Main.hs:188-189
     "keep-alive/keep-alive": (KA, "msgKeepAlive", lambda: keepalive.encode_keep_alive(4321)),
     "keep-alive/response": (

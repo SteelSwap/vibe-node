@@ -14,7 +14,8 @@ Haskell step          ProtocolRunner
 ``Yield``             :meth:`ProtocolRunner.send_message`
 ``Await``             :meth:`ProtocolRunner.recv_message`
 ``YieldPipelined``    :meth:`ProtocolRunner.send_pipelined`
-``Collect``           :meth:`ProtocolRunner.collect`
+``Collect Nothing``   :meth:`ProtocolRunner.collect`
+``Collect (Just k)``  :meth:`ProtocolRunner.try_collect`
 ====================  ===================================================
 
 Each step checks agency and message validity (the GADT indices in Haskell),
@@ -409,6 +410,28 @@ class ProtocolRunner(Generic[St]):
                 self._waiter = None
                 if not waiter.done():
                     waiter.cancel()
+        message = self._results.popleft()
+        if self._reply_complete(message.to_state):
+            self._outstanding -= 1
+        return message
+
+    def try_collect(self) -> Message[St] | None:
+        """The next message of the oldest outstanding reply if it has arrived, else ``None``.
+
+        typed-protocols' ``Collect (Just k') k``: ``tryReadTQueue`` on the
+        collect queue, ``k'`` (here ``None``) when nothing is there yet
+        (vendor/typed-protocols/typed-protocols/src/Network/TypedProtocol/
+        Driver.hs:315-323). A receive that has failed is raised.
+
+        Raises:
+            ProtocolError: Nothing is outstanding.
+            ProtocolLimitFailure, DecoderFailure: The background receive failed.
+        """
+        if not self._outstanding:
+            raise ProtocolError("Cannot collect: nothing outstanding")
+        self._raise_failure()
+        if not self._results:
+            return None
         message = self._results.popleft()
         if self._reply_complete(message.to_state):
             self._outstanding -= 1

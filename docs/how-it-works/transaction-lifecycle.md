@@ -35,6 +35,10 @@ Validation passes. The transaction enters the [mempool](mempool.md) — the node
 
 Your node shares the transaction with its peers using the **tx-submission** [miniprotocol](miniprotocols.md). Those peers validate it and add it to their own mempools, then share it with their peers, and so on. Within seconds, the transaction has spread across the entire network.
 
+Tx-submission is *pulled*, not pushed. The node that wants transactions asks its peer for transaction ids, a few at a time, then asks for the transactions it does not have yet. Each request also *acknowledges* the ids the asker has finished with, so the peer can forget them. A peer never keeps more than 10 unacknowledged ids for one connection. A node that asks for more, or that waits on a blocking request while ids are still unacknowledged, breaks the protocol, and the Haskell node drops the whole connection. When a connection opens, the Haskell node also waits 60 seconds before its first request.
+
+vibe-node follows the same rules (see [the N2N subsystem page](../development/subsystems/miniprotocols-n2n.md#tx-submission-inbound-and-codec-m776a-vnode-672)). For now, the transactions it pulls from peers are acknowledged but not kept, because its validating mempool is still being built. Transactions submitted to it from a wallet are not affected.
+
 ### 6. Included in a Block
 
 Somewhere in the world, a stake pool wins the VRF lottery for a slot. The [block producer](block-production.md) reaches into its mempool, selects your transaction (along with others), and forges a new block. Your transaction is now part of a block.

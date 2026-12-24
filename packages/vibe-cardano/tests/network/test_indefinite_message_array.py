@@ -4,8 +4,8 @@ Haskell's miniprotocol codecs read the message array with ``CBOR.decodeListLen``
 (ouroboros-network ``ChainSync/Codec.hs:146``, ``BlockFetch/Codec.hs:112``,
 ``KeepAlive/Codec.hs:63``, ``LocalStateQuery/Codec.hs:149``,
 ``LocalTxMonitor/Codec.hs:121``, ``LocalTxSubmission/Codec.hs:150``,
-``PeerSharing/Codec.hs:63``, ``TxSubmission2/Codec.hs:392`` and the handshake
-codec), and cborg's ``decodeListLen`` fails on ``0x9f``. On ``main`` the legacy
+``PeerSharing/Codec.hs:63`` and the handshake codec; TxSubmission2's is
+tested with its codec in test_txsubmission.py), and cborg's ``decodeListLen`` fails on ``0x9f``. On ``main`` the legacy
 codecs rejected it too, by accident: pycardano made cbor2pure return an indefinite
 array as ``IndefiniteFrozenList``, which is not a ``list``. ``legacy_cbor`` returns
 ``IndefiniteArray``, a ``list`` subclass, so each guard now checks
@@ -46,8 +46,6 @@ CODECS = [
     ("peersharing", "decode_message", "8102"),  # MsgDone
     ("blockfetch.codec", "decode_client_message", "8101"),  # MsgClientDone
     ("blockfetch.codec", "decode_server_message", "8103"),  # MsgNoBlocks
-    ("txsubmission.codec", "decode_client_message", "8106"),  # MsgInit
-    ("txsubmission.codec", "decode_server_message", "8400f40001"),  # MsgRequestTxIds
     ("handshake.codec", "decode_handshake_response", "82028200810e"),  # MsgRefuse
 ]
 
