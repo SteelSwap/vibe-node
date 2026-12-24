@@ -118,8 +118,9 @@ is_count() { case "$1" in "" | *[!0-9]*) return 1 ;; *) [ "$((10#$1))" -gt 0 ] ;
 dk() { docker "$@" 7>&-; }
 # A bare {{index . "label"}} prints "<no value>" for a missing label; inside
 # {{with}} an absent or empty label prints nothing.
-IMAGE_FMT="{{.Id}} {{.Created}} {{with .Config}}{{with .Labels}}{{with index . \"$REVISION_LABEL\"}}{{.}}{{end}}{{end}}{{end}}"
-# image_info IMAGE: "ID CREATED REVISION" (REVISION empty if unlabelled); fails if absent.
+IMAGE_FMT="{{.Id}} {{.Created}} {{json .Metadata.LastTagTime}} {{with .Config}}{{with .Labels}}{{with index . \"$REVISION_LABEL\"}}{{.}}{{end}}{{end}}{{end}}"
+# image_info IMAGE: "ID CREATED "LAST-TAG-TIME" REVISION" (REVISION empty if
+# unlabelled); fails if absent.
 image_info() { dk image inspect -f "$IMAGE_FMT" "$1" 2>/dev/null; }
 
 case "$REVISION" in
@@ -143,14 +144,14 @@ fi
 
 # check_images: each repo-built image this run uses carries the shipped commit.
 check_images() {
-    local repo img info id created rev bad=""
+    local repo img info id created tagged rev bad=""
     for repo in $REPO_IMAGES; do
         img="$repo:$IMAGE_TAG"
         if ! info="$(image_info "$img")"; then
             bad="$bad; $img is not on the host"
             continue
         fi
-        read -r id created rev <<<"$info"
+        read -r id created tagged rev <<<"$info"
         [ "$rev" = "$REVISION" ] || bad="$bad; $img carries revision ${rev:-unlabelled}"
     done
     [ -n "$bad" ] || return 0
@@ -333,21 +334,27 @@ in_use_tags() {
     cat "$D/HOLDER" "$D/QUEUE" "$D/short/HOLDER" "$D/short/QUEUE" 2>/dev/null \
         | sed -n 's/.* image=\([0-9a-f]\{12\}\) .*/\1/p' | sort -u
 }
-# retain REPO: keep the KEEP_TAGS newest <commit12> tags of REPO (by the
-# image's creation time) and untag the older ones with a plain `docker image
-# rm REPO:TAG`, except the tag just made and any tag a queued or running run
-# uses. Only the exact repository; never :local or another tag; never
-# --force; never prune. Run under the short QUEUE.lock (see acquire).
+# retain REPO: keep the KEEP_TAGS newest <commit12> tags of REPO and untag the
+# older ones with a plain `docker image rm REPO:TAG`, except the tag just made
+# and any tag a queued or running run uses. Only the exact repository; never
+# :local or another tag; never --force; never prune. Run under the short
+# QUEUE.lock (see acquire). Newest is by the image's last tag time (docker's
+# Metadata.LastTagTime: when a build tagged it :local, or this script tagged
+# it), else by its creation time. Not by creation time alone: an image whose
+# layers all came from the build cache keeps the creation time of the cached
+# build, so two commits' images can have the same one (seen live).
 retain() {
-    local repo="$1" used r t info id created rev when list="" old e
+    local repo="$1" used r t info id created tagged rev when list="" old e
     used=" $(in_use_tags | tr '\n' ' ') "
     while read -r r t; do
         [ "$r" = "$repo" ] || continue
         case "$t" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) continue ;; esac
         info="$(image_info "$repo:$t")" || continue
-        read -r id created rev <<<"$info"
-        if ! when="$(sortable "$created")"; then
-            echo "devnet-run: retention skipped for $repo: cannot order $repo:$t by its creation time '$created'"
+        read -r id created tagged rev <<<"$info"
+        tagged="${tagged//\"/}"
+        case "$tagged" in "" | 0001-01-01T00:00:00Z | null) tagged="$created" ;; esac
+        if ! when="$(sortable "$tagged")"; then
+            echo "devnet-run: retention skipped for $repo: cannot order $repo:$t by its time '$tagged'"
             return 0
         fi
         list="$list$when $t"$'\n'
@@ -369,11 +376,11 @@ retain() {
 # by this run, or by an earlier run of the same commit) is tagged
 # <repo>:<commit12> too, then the repository's per-commit tags are trimmed.
 tag_images() {
-    local repo info id created rev
+    local repo info id created tagged rev
     [ "$SLOT" = long ] && [ -n "$REVISION" ] && [ -n "$CHILD" ] || return 0
     for repo in $REPO_IMAGES; do
         info="$(image_info "$repo:local")" || continue
-        read -r id created rev <<<"$info"
+        read -r id created tagged rev <<<"$info"
         [ "$rev" = "$REVISION" ] || continue
         if ! dk tag "$repo:local" "$repo:$C12"; then
             echo "devnet-run: could not tag $repo:$C12"
@@ -386,14 +393,14 @@ tag_images() {
 }
 # show_images: the revision of each repo-built image this run uses.
 show_images() {
-    local repo img info id created rev note
+    local repo img info id created tagged rev note
     for repo in $REPO_IMAGES; do
         img="$repo:$IMAGE_TAG"
         if ! info="$(image_info "$img")"; then
             echo "devnet-run: $img is not on the host"
             continue
         fi
-        read -r id created rev <<<"$info"
+        read -r id created tagged rev <<<"$info"
         note=""
         if [ -n "$REVISION" ]; then
             if [ "$rev" = "$REVISION" ]; then note=" (the shipped commit)"; else note=" (not the shipped commit $C12)"; fi

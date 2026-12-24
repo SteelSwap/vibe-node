@@ -1371,6 +1371,34 @@ def test_retention_orders_creation_times_with_offsets(host: Host):
     assert removes == [f"{repo}:{tag_of(1)}", f"{repo}:{tag_of(2)}"], out
 
 
+def test_retention_orders_by_last_tag_time_when_creation_times_tie(host: Host):
+    """Seen live: two commits whose images came from the build cache had the
+    same creation time. Retention then orders by docker's last tag time.
+    """
+    repo = "vibe-devnet-vibe-node"
+    same = "2026-12-10T05:00:00.5Z"
+    # Tag times in the opposite order of the tags' names.
+    for n in range(1, 7):
+        host.add_image(
+            f"{repo}:{tag_of(n)}",
+            ident(n),
+            same,
+            rev_of(n),
+            tagged=f"2026-12-{20 - n:02d}T00:00:00Z",
+        )
+    run = host.start(
+        "long",
+        command=BUILD[:-1],
+        env={"VIBE_DEVNET_REVISION": REV, "STUB_BUILD_CREATED": same},
+    )
+    out = run.finish()
+    assert run.rc == 0, out
+    removes = sorted(c[2] for c in host.calls() if c[:2] == ["image", "rm"])
+    # Tags 6 and 5 were tagged first; the new build is the newest.
+    assert removes == [f"{repo}:{tag_of(5)}", f"{repo}:{tag_of(6)}"], out
+    assert f"{repo}:{REV12}" in host.images()
+
+
 def test_sortable_matches_the_epoch():
     """host-run.sh's sortable() against Python's own reading of the same times."""
     import datetime

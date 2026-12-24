@@ -15,9 +15,10 @@ with stubs first on PATH:
   (default ``local``) labelled with ``$VIBE_DEVNET_REVISION``, as the compose
   file's ``build.labels`` does; other builds and ``buildx`` are only
   recorded. ``tag``, ``image ls REPO`` and ``image rm`` work on the image
-  file; ``image inspect -f`` fills in ``{{.Id}}``, ``{{.Created}}`` and the
-  revision label (``image-meta.json`` holds each image ID's creation time
-  and label).
+  file; ``image inspect -f`` fills in ``{{.Id}}``, ``{{.Created}}``,
+  ``{{json .Metadata.LastTagTime}}`` and the revision label
+  (``image-meta.json`` holds each image ID's creation time, label and last
+  tag time; a build or ``tag`` sets the tag time to now).
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
 * ``flock`` and ``timeout``, only where the machine lacks them (CI has the
   util-linux and coreutils programs the devnet host has), with the same
@@ -110,6 +111,9 @@ IMAGES = {
     **{svc: f"{repo}:{TAG}" for svc, repo in REPO_SERVICES.items()},
 }
 
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
 def build(services):
     table, m = images(), meta()
     for svc in services:
@@ -118,9 +122,11 @@ def build(services):
             continue
         revision = os.environ.get("VIBE_DEVNET_REVISION", "")
         ident = "sha256:" + hashlib.sha256(f"{repo} {revision} {time.time_ns()}".encode()).hexdigest()
-        created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        # A build from the cache keeps the cached build's creation time, as
+        # BuildKit does; STUB_BUILD_CREATED stands for that.
+        created = os.environ.get("STUB_BUILD_CREATED") or now()
         table[f"{repo}:{TAG}"] = ident
-        m[ident] = {"created": created, "revision": revision}
+        m[ident] = {"created": created, "revision": revision, "tagged": now()}
     put_images(table)
     (state / "image-meta.json").write_text(json.dumps(m))
 
@@ -135,6 +141,7 @@ def render(fmt, ident):
     info = meta().get(ident, {})
     rev = info.get("revision", "")
     out = fmt.replace("{{.Id}}", ident).replace("{{.Created}}", info.get("created", "2026-12-23T00:00:00Z"))
+    out = out.replace("{{json .Metadata.LastTagTime}}", json.dumps(info.get("tagged") or "0001-01-01T00:00:00Z"))
     out = BARE_LABEL.sub(lambda mo: (rev or "<no value>") if mo.group(1) == LABEL else "<no value>", out)
     return WITH_LABEL.sub(lambda mo: rev if mo.group(1) == LABEL else "", out)
 VALUED = {"-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"}
@@ -198,6 +205,9 @@ elif cmd == "tag":
         sys.exit(1)
     table[argv[2]] = table[argv[1]]
     put_images(table)
+    m = meta()
+    m.setdefault(table[argv[1]], {})["tagged"] = now()
+    (state / "image-meta.json").write_text(json.dumps(m))
 elif cmd == "image" and argv[1] in ("ls", "list"):
     repo = argv[-1]
     fmt = argv[argv.index("--format") + 1]
@@ -403,15 +413,17 @@ class Host:
         p = self.state / "image-meta.json"
         return json.loads(p.read_text()) if p.exists() else {}
 
-    def add_image(self, name: str, ident: str, created: str, revision: str = "") -> None:
-        """An image under ``name`` with a creation time and a revision label
-        (empty: unlabelled).
+    def add_image(
+        self, name: str, ident: str, created: str, revision: str = "", tagged: str = ""
+    ) -> None:
+        """An image under ``name`` with a creation time, a revision label
+        (empty: unlabelled) and a last tag time (empty: none recorded).
         """
         table = self.images()
         table[name] = ident
         self.put("images", [f"{n} {i}" for n, i in table.items()])
         m = self.meta()
-        m[ident] = {"created": created, "revision": revision}
+        m[ident] = {"created": created, "revision": revision, "tagged": tagged}
         (self.state / "image-meta.json").write_text(json.dumps(m))
 
     def fds(self) -> list[dict]:

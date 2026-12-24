@@ -278,9 +278,7 @@ services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
   this code makes `<repo>:<commit12>`, always from an image labelled with
   that commit, so the tag the check reads is the image compose starts.
 - *Retention.* After tagging, a long run keeps the 5 newest `<commit12>`
-  tags of each of the two repositories, by image creation time (docker's
-  `.Created`, read as an instant whether docker prints it in UTC or with the
-  host's offset), and untags
+  tags of each of the two repositories and untags
   the older ones with a plain `docker image rm <repo>:<tag>` (the image goes
   when its last tag does). It never removes `:local` or any tag that is not
   12 hex digits, never touches another repository, never uses `--force` and
@@ -291,6 +289,14 @@ services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
   creation time cannot be read, retention leaves that repository alone. A
   `docker image rm` that docker refuses (an image a container still uses) is
   reported and the tag kept.
+- *Which tags are newest.* By each image's last tag time (docker's
+  `Metadata.LastTagTime`: when its build tagged it `:local`, or the teardown
+  tagged it), and by its creation time (`.Created`) where docker records no
+  tag time. Times are read as instants, whether docker prints them in UTC or
+  with the host's offset. Not by creation time alone: the live check showed
+  two commits' `vibe-devnet-vibe-node` images with the same creation time,
+  because the second build took every layer from the build cache (only the
+  label differed), and BuildKit then keeps the cached build's time.
 
 `vibe-devnet-init:11.2.4` (Dockerfile.init and `scripts/init_env.py`) is
 built from the tree too, but keeps its single tag for now.
