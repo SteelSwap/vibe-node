@@ -29,11 +29,13 @@ library
     LedgerOracle.Coders
     LedgerOracle.Decode
     LedgerOracle.Encode
+    LedgerOracle.Envelope
     LedgerOracle.Leader
     LedgerOracle.Ledger
     LedgerOracle.Plutus
     LedgerOracle.Primitive
     LedgerOracle.Rpc
+    LedgerOracle.Translate
     LedgerOracle.Version
 
   -- Every package whose version --version prints is listed here, so that

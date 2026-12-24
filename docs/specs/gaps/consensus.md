@@ -253,7 +253,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must faithfully implement all three checks. Key risks: (1) forgetting to verify the VRF key hash match (hk_vrf) against the pool distribution entry, (2) incorrectly computing hk from bvkcold vs bvkvrf, (3) short-circuiting in a way that changes observable behavior in error reporting.
 
-**Our status:** TODO
+**Our status:** Ported for Praos (Babbage onward) in m7.3.9a: `vibe.cardano.consensus.protocol.praos.do_validate_vrf_signature` looks the issuer up by `hashKey hvVK`, compares the registered VRF key hash, verifies the certified VRF result and checks the leader value, raising Haskell's four constructors in Haskell's order. Checked on Haskell's verdicts and printed errors (`tests/conformance/consensus/test_genheader_vectors.py`). The TPraos `praosVrfChecks` (Shelley to Alonzo) is plan module 3.18.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1261,7 +1261,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must replicate all four validation checks in sequence: (1) pool lookup in distribution, (2) VRF key hash comparison, (3) VRF certificate verification with mkInputVRF(slot, eta0), (4) leader nat value check against sigma and f. Each must produce the corresponding error type on failure.
 
-**Our status:** TODO
+**Our status:** Matches Haskell (m7.3.9a): `do_validate_vrf_signature` (Praos.hs:576-606) raises `VRFKeyUnknown`, `VRFKeyWrongVRFKey`, `VRFKeyBadProof` and `VRFLeaderValueTooBig` in that order, with Haskell's fields; each of the four is compared with the error Haskell printed on 1,000 gen-header samples (`gen-header-crafted`, edits `cold_key_other_counter_kept`, `vrf_key_other`, `nonce_other`, `active_slot_coeff_1_100`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1321,6 +1321,46 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Consensus — Praos checks the KES signature before the VRF, though its own comment says the reverse
+
+**Spec reference:** Babbage ledger formal spec, "Removal of the Overlay Schedule", the PRTCL rule (`vendor/cardano-ledger/eras/babbage/formal-spec/remove-overlay.tex`, `eq:prtcl`): the OCERT transition and `praosVrfChecks` are both premises. Shelley ledger formal spec, Overlay section (`vendor/cardano-ledger/eras/shelley/formal-spec/chain.tex`, the walk-through before `fig:ts-types:overlay`): "First we check the operational certificate with OCERT. Next, in the vrfChecks predicate, ..."
+
+**Era:** Babbage, Conway (Praos)
+
+**Spec says:** a header is valid when every premise holds. The premises of an inference rule have no order, so the spec does not say which failure is reported when several premises fail; the Shelley prose describes OCERT first.
+
+**Haskell does:** `updateChainDepState` (`Ouroboros.Consensus.Protocol.Praos`, Praos.hs:470-497) runs `validateKESSignature` first (the KES window, the opcert's cold signature, the KES signature, the counter) and `validateVRFSignature` second, and reports the first failure. The comment above it lists "Validate the VRF checks" first. The TPraos eras (Shelley to Alonzo) do the opposite: `OVERLAY` runs `praosVrfChecks` (`Cardano/Protocol/TPraos/Rules/Overlay.hs:265`) before the `OCERT` sub-transition (`:282`).
+
+**Delta:** the error priority. A Praos header with both a bad KES signature and a bad VRF proof is rejected with the KES error; a TPraos header with both is rejected with the VRF error.
+
+**Implications:** vibe-node follows the code: `vibe.cardano.consensus.protocol.praos.update_chain_dep_state` runs the KES checks first. Haskell's verdicts on the 7,000 gen-header samples, whose `validate` also runs the KES check first (`Cardano/Tools/Headers.hs:85`), agree. Plan module 3.18 (TPraos headers) must use the VRF-first order.
+
+**Our status:** Matches Haskell (m7.3.9a).
+
+**Discovered during:** M7.3.9a (VNODE-647)
+
+---
+
+## Consensus — Praos rejects an opcert counter more than one above the last one seen
+
+**Spec reference:** Shelley ledger formal spec, the OCERT rule (`vendor/cardano-ledger/eras/shelley/formal-spec/chain.tex`, `eq:ocert` and its six predicate failures); unchanged by the Babbage spec.
+
+**Era:** Babbage, Conway (Praos)
+
+**Spec says:** `currentIssueNo oce cs hk = m` and `m <= n`; the failures are KESBeforeStart, KESAfterEnd, CounterTooSmall, InvalidSignature, InvalideKesSignature and NoCounterForKeyHash. A counter may jump by any amount. `currentIssueNo (stpools, genDelegs) cs hk` (`fig:ts-types:ocert`) falls back to 0 for a key in `stpools` or `genDelegs`.
+
+**Haskell does:** `doValidateKESSignature` (Praos.hs:626-671) also requires `n <= m + 1` (`CounterOverIncrementedOCERT m n`), and its counter lookup falls back to 0 for a pool in the ledger view's `PoolDistr` (the pools in the epoch's stake distribution), with no genesis-delegate case. The check order is the KES window, the opcert signature, the KES signature, then the counter.
+
+**Delta:** a header whose opcert counter is two or more above the last one seen is valid in the spec and invalid in Haskell. Haskell's `m + 1` is a `Word64` sum, so a last counter of `2^64 - 1` rejects even `n = 2^64 - 1`; the spec's naturals have no such case. A first header from a key in `stpools` or `genDelegs` but not in `PoolDistr` gets `NoCounterForKeyHashOCERT` in Haskell (the VRF check would reject it anyway, with `VRFKeyUnknown`, but the KES check runs first).
+
+**Implications:** vibe-node implements Haskell's rule and lookup (`do_validate_kes_signature`). Haskell's `CounterOverIncrementedOCERT` verdicts on 2,000 gen-header samples (the `MutateCounterOver1` mutation and the `counters_empty` edit, where the pool starts at 0 and the certificate's counter is at least 10) agree, field for field, and so do its verdicts on 2,000 re-issued headers with counter `2^64 - 1` (`counter_word_max`: rejected; `counter_word_max_minus_1`: accepted).
+
+**Our status:** Matches Haskell (m7.3.9a).
+
+**Discovered during:** M7.3.9a (VNODE-647)
+
+---
+
 
 ## Deliberate deviations (vibe-node vs Haskell)
 
@@ -1346,23 +1386,43 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
-## Consensus — header validation has no Byron `TipInfoIsEBB` rules, and the block-specific envelope checks wait for m7.3.8b
+## Consensus — header validation has no Byron `TipInfoIsEBB` rules
 
 **Spec reference:** none (consensus). Haskell: `validateEnvelope` and `validateHeader` (ouroboros-consensus `HeaderValidation.hs:368-429`, `:514-542`), `BasicEnvelopeValidation (HardForkBlock xs)` (`HardFork/Combinator/Block.hs:237-279`), `ValidateEnvelope (HardForkBlock xs)` (`HardFork/Combinator/Ledger.hs:392-440`), Byron's `BasicEnvelopeValidation ByronBlock` (ouroboros-consensus-cardano `Byron/Ledger/HeaderValidation.hs:38-52`) and the Shelley `envelopeChecks` (`Shelley/Protocol/Praos.hs`, `Shelley/Ledger/Protocol.hs`).
 
-**Era:** Byron (EBB rules); Shelley … Conway (block-specific checks)
+**Era:** Byron (EBB rules)
 
 **Spec says:** nothing; the envelope is a consensus construction.
 
 **Haskell does:** within Byron, an EBB shares its block number with its predecessor and its slot with its successor (`TipInfoIsEBB`). Within every era, `additionalEnvelopeChecks` runs the era's own checks after the generic block-number, slot, previous-hash and checkpoint checks: for the Shelley-based eras, the major protocol version against `MaxMajorProtVer`, the header size and the block body size.
 
-**Delta:** `consensus.header_validation` ports the generic checks, `validateHeader`/`revalidateHeader` and `HeaderStateHistory` in full, and the hard fork block's instances (`OneEraTipInfo`, `distribAnnTip`, the cross-era `succ` rule, `HardForkEnvelopeErrWrongEra`/`FromEra`). Two pieces are not there yet. First, the Byron `TipInfoIsEBB` rules: a Byron tip followed by a Byron header raises `ByronBlockNotSupported` instead of a verdict, and the Byron `AnnTip` disk codec is refused. A Byron tip followed by a Shelley header needs no Byron code, because Haskell expects `succ` across an era boundary. Second, the per-era hook: `distribTopLevelConfig` and the Shelley `envelopeChecks` are m7.3.8b, and until then a header whose era matches the ledger view raises `NotImplementedError`, which `validate_envelope` does not turn into a verdict. The Haskell-computed verdicts for crafted envelope mutations are the ledger oracle's `validate_header` op, which waits in the oracle image queue. Until it runs, the crafted-mutation tests are supporting evidence only (the golden bytes and the real Haskell-adopted chain are not).
+**Delta:** `consensus.header_validation` ports the generic checks, `validateHeader`/`revalidateHeader` and `HeaderStateHistory` in full, and the hard fork block's instances (`OneEraTipInfo`, `distribAnnTip`, the cross-era `succ` rule, `HardForkEnvelopeErrWrongEra`/`FromEra`, m7.3.8a). The per-era hook (`distribTopLevelConfig` and the Shelley `envelopeChecks`) landed with m7.3.8b; see the next entry. One piece is not there: the Byron `TipInfoIsEBB` rules. A Byron tip followed by a Byron header raises `ByronBlockNotSupported` instead of a verdict, and the Byron `AnnTip` disk codec is refused. A Byron tip followed by a Shelley header needs no Byron code, because Haskell expects `succ` across an era boundary. The crafted-mutation tests of the generic checks are supporting evidence only (the golden bytes and the real Haskell-adopted chain are not) until a Haskell header-validation oracle op runs (oracle image queue).
 
-**Implications:** none for a node started from a Conway Mithril snapshot once m7.3.8b lands. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before m7.3.8b and the ChainDB cutover.
+**Implications:** none for a node started from a Conway Mithril snapshot. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before the ChainDB cutover.
 
-**Status:** Byron EBB paths kept (DEFER-LOW). Block-specific checks: open, m7.3.8b (VNODE-570).
+**Status:** Byron EBB paths kept (DEFER-LOW). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646) `blockMatchesHeader` and `verifyBlockIntegrity`, after the body hash of M7.1.12.
 
 **Discovered during:** M7.3.8a (VNODE-570)
+
+---
+
+## Consensus — the Praos envelope compares the ledger's protocol version with `MaxMajorProtVer`, TPraos the header's
+
+**Spec reference:** Shelley ledger spec, CHAIN rule, `chainChecks` and its predicate failures `HeaderSizeTooLarge`, `BlockSizeTooLarge`, `ObsoleteNode` ([Shelley chain](../ledger/shelley-chain.md#chain-transition)). Haskell: `envelopeCheck` and `EnvelopeError` (ouroboros-consensus-cardano `Shelley/Protocol/EnvelopeChecks.hs:19-91`), the Praos `envelopeChecks` (`Shelley/Protocol/Praos.hs:58-75`), the Shelley `additionalEnvelopeChecks` (`Shelley/Ledger/Ledger.hs:746-752`); the ledger's `chainChecks` (cardano-ledger `eras/shelley/impl/src/Cardano/Ledger/Chain.hs:65-81`).
+
+**Era:** Shelley … Conway (Praos from Babbage)
+
+**Spec says:** the CHAIN rule fails a block whose header or body exceeds the protocol parameters' limits, or whose major protocol version, read from the protocol parameters, exceeds `MaxMajorPV`.
+
+**Haskell does:** the same three checks run in consensus, as the header envelope, before the block body is fetched: `envelopeCheck maxpv ccd EnvelopeHeaderView{ehvProtVer, ehvHeaderSize, ehvBodySize}` in that order, raising `ObsoleteNode ehvProtVer maxpv`, `HeaderSizeTooLarge size ccMaxBHSize` or `BlockSizeTooLarge hbBodySize ccMaxBBSize`. The header size is the length of the header's original bytes and the body size is the one the header claims. For Praos, `ehvProtVer` is the major of the **ledger view's** `plvProtocolVersion` and the limits are the ledger view's; for TPraos, `ehvProtVer` is the header's declared `bprotver` (the comment on `envelopeCheck` says so). `MaxMajorProtVer` is the node's (11 for cardano-node 11.2.4, 12 with `ExperimentalHardForksEnabled`).
+
+**Delta:** none for Praos: `consensus.shelley.block.envelope_check`/`envelope_checks` port the order, the constructors and their fields, and read the protocol version from the ledger view, so a header that announces PV 12 is accepted on a PV 11 ledger by an 11.2.4 node, and every header is `ObsoleteNode` once the ledger itself passes the node's max. The hard fork block runs them in the header's era with the era's `TopLevelConfig` from `distribTopLevelConfig` (`consensus.hardfork.combinator.basics`). TPraos headers (Shelley to Alonzo) are not validated by vibe at all (M7.3.18, DEFER-LOW), so the header-PV variant is not ported. The old `HeaderValidationParams` path that compared the header's PV (finding BHFC-M3) was removed with m7.3.8a.
+
+**Implications:** a node whose ledger reaches a protocol version above its max rejects every following header until the operator upgrades, as Haskell does. Haskell-computed verdicts for crafted limits and versions are the ledger oracle's `envelope_checks` op (`infra/ledger-oracle/src/LedgerOracle/Envelope.hs`), which waits in the oracle image queue; until it runs, the crafted cases are supporting evidence, and the Haskell-adopted ImmutableDB chain passing the whole `validateEnvelope` is the direct evidence. Devnet verification (crafted oversize headers against a live 11.2.4 node) is pending.
+
+**Status:** ported (M7.3.8b, VNODE-645). Oracle verdicts and devnet check pending.
+
+**Discovered during:** M7.3.8b (VNODE-645)
 
 ---
 
@@ -1380,7 +1440,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** off-by-one slots at exact sub-slot boundaries on fractional-slot devnets, which can misplace a forge or a future-block check by one slot. Mainnet's 1 s slots are exact. Module 3.17 reroutes conversions through the HFC summary and deletes `slot_arithmetic.py`; it should use exact (fixed-point or `Fraction`) time.
 
-**Status:** kept, documented here. Flagged for module 3.17 to switch to exact time; no decision yet.
+**Status:** kept, documented here, until part 3.17b. Part 3.17a (VNODE-650) added the exact replacement: `blockchain_time.hard_fork_blockchain_time` and `in_future_check.real_header_in_future_check` compute with `Fraction` time over the HFC `Summary` and are checked against Haskell's `wallclockToSlot`/`slotToWallclock` answers, including 0.1 s devnet slots (0.3 s is slot 3). Part 3.17b replaces `SlotClock` with them and deletes `slot_arithmetic.py`, which closes this entry.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -1476,11 +1536,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** decodes the whole ledger state, so `shelleyTransition` reads `nextEpochUpdatedPParams` from the typed gov state of every Shelley-based era (`ShelleyGovState` before Conway, `ConwayGovState` from Conway), and Byron's `byronTransition` reads the Byron update state's adopted protocol version.
 
-**Delta:** the ledger's `NewEpochState` codec still holds the gov state as one undecoded term (its typed hook is m7.4.3's). For Conway, `consensus.shelley.ledger` reads that term read-only: it checks the 7-field `ConwayGovState` record, decodes the sixth field (`FuturePParams`) with the ledger's own decoder and skips the other fields whole (decision of 2026-12-23, route (b); a full decode also needs the credential decoder, m7.1.4). Before Conway there is no `ShelleyGovState` decoder, so a protocol-version trigger out of Shelley … Babbage raises `GovStateNotDecoded`, and one out of Byron raises `ByronLedgerNotDecoded` (Byron is DEFER-LOW). Both are raised only when the answer would be needed; `k` blocks after the voting deadline is tested first, as Haskell's guards are pure.
+**Delta:** the ledger's `NewEpochState` codec still holds the gov state as one undecoded term (its typed hook is m7.4.3's). For Conway, the ledger accessors `cur_pparams_epoch_state` and `future_pparams_epoch_state` (`ledger.eras.shelley.ledger_state`, Haskell `curPParamsEpochStateL`/`futurePParamsEpochStateL`, `LedgerState/Types.hs:613-620`; moved there from `consensus.shelley.ledger` by m7.3.11a, which also reads the current parameters) read that term read-only: they check the 7-field `ConwayGovState` record, decode the fourth (`curPParams`) and sixth (`FuturePParams`) fields with the ledger's own decoders and skip the other fields whole. A gov state whose pulser went to the state store (`StoredPulserGovState`) is read the same way from the bytes it keeps before the pulser (decision of 2026-12-23, route (b); a full decode also needs the credential decoder, m7.1.4). Before Conway the HFC does not read the pre-Conway gov state yet, so a protocol-version trigger out of Shelley … Babbage raises `GovStateNotDecoded`, and one out of Byron raises `ByronLedgerNotDecoded` (Byron is DEFER-LOW). Since M7.3.15 the ledger has a `ShelleyGovState` codec (`ledger.eras.shelley.governance`, byte-exact on the five pre-Conway golden ledger states), which the era translations use and the HFC's `pparamsUpdate` can read next. Both are raised only when the answer would be needed; `k` blocks after the voting deadline is tested first, as Haskell's guards are pure.
 
 **Implications:** none for a node started from a Conway Mithril snapshot, which only ever asks the Conway question. Replaying pre-Conway history with protocol-version triggers (mainnet and preprod from genesis) stops with a typed error instead of guessing an era boundary. The projection reads the same parameters Haskell reads from a term the snapshot load already accepted, but it does not re-validate the skipped fields.
 
-**Status:** kept until m7.4.3 types the gov state in the `NewEpochState` codec and the ledger ports `ShelleyGovState` (then `_conway_future_pparams` goes away).
+**Status:** kept until m7.4.3 types the gov state in the `NewEpochState` codec and the ledger ports `ShelleyGovState` (then the projection in `ledger_state._gov_state_pparams` goes away). The same projection feeds the ledger view (`getPParams`, `mkBabbageForecast`): see the m7.3.11a entry below.
 
 **Evidence (preview, run 2026-12-23):** a preview relay snapshot at slot 131397079, written after cardano-node 10.7 (`meta`: backend `utxohd-mem`, `tablesCodecVersion` 1; `state` 50,420,608 bytes, SHA-256 `84ae9b59…9f5529`; `tables` 673,564,115 bytes). The pinned ledger oracle (`sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae`, cardano-node 11.2.4 code) loaded it twice with the preview `config.json`: once with the real `tables` (V2 `loadSnapshot`, which checks `crcOfConcat` of the two files against `meta`, ouroboros-consensus 5.5.0.0 `Storage/LedgerDB/V2/InMemory.hs:231-275`), once with the `state` alone beside an empty table (the `hfc_summary_vectors --preview-state` layout). vibe decoded the same `state` through `serialise_disk.decode_disk_ledger_state_from` and `decode_disk_chain_dep_state_from` and computed `encode_interpreter(mk_interpreter(hard_fork_summary(cfg, st)))` with the `HardForkLedgerConfig` built from the same file. Every field agrees:
 
@@ -1502,20 +1562,120 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 ---
 
-## Consensus — the disk telescopes keep a current Byron ledger state and a Byron or TPraos protocol state undecoded
+## Consensus — the disk telescopes keep a current Byron ledger state undecoded
 
 **Spec reference:** none. Haskell: `EncodeDisk`/`DecodeDisk (HardForkBlock xs)` for `LedgerState` and `HardForkChainDepState` (`HardFork/Combinator/Serialisation/SerialiseDisk.hs:111-160`) with Byron's `encodeByronLedgerState`, `PBftState` and the Shelley `TPraosState` codecs.
 
-**Era:** Byron (ledger state); Byron, Shelley … Alonzo (protocol state)
+**Era:** Byron (ledger state)
 
 **Spec says:** nothing.
 
 **Haskell does:** decodes the current era's state in full in every era.
 
-**Delta:** `consensus.hardfork.combinator.serialise_disk` decodes the telescope itself in every era, a current `ShelleyLedgerState` (Shelley … Conway) and a current `PraosState` (Babbage, Conway) in full, and keeps a current Byron ledger state or a current `PBftState`/`TPraosState` as one undecoded term that is written back unchanged. Past eras hold only bounds, so this affects only a chain whose tip is in those eras. The golden tests refuse those cases rather than count a byte copy as a codec (`tests/conformance/divergences/byron-deferred.toml`).
+**Delta:** `consensus.hardfork.combinator.serialise_disk` decodes the telescope itself in every era. It decodes a current `ShelleyLedgerState` (Shelley … Conway) in full, and the current protocol state in every era: `PBftState` for Byron (`consensus.protocol.pbft_state`), `TPraosState` for Shelley … Alonzo (`consensus.protocol.tpraos_state`, since M7.3.15) and `PraosState` for Babbage and Conway. A current Byron ledger state is still one undecoded term, written back unchanged. Past eras hold only bounds, so this affects only a chain whose tip is in Byron. The golden tests refuse that case rather than count a byte copy as a codec (`tests/conformance/divergences/byron-deferred.toml`). The `ChainDepState_{Byron,Shelley,Allegra,Mary,Alonzo}` goldens and `byron/disk/ChainDepState` and `shelley/disk/ChainDepState` now round-trip byte for byte.
 
-**Implications:** none for a Conway chain. Syncing from genesis through Byron and the TPraos eras needs the Byron ledger and PBFT (m7.4.27) and the TPraos state (m7.3.18).
+**Implications:** none for a Conway chain. Syncing from genesis through Byron needs the Byron ledger (m7.4.27).
 
-**Status:** kept (DEFER-LOW).
+**Status:** kept (DEFER-LOW) for the Byron ledger state; the protocol-state part is closed by M7.3.15 (VNODE-530).
 
 **Discovered during:** M7.3.12 (VNODE-512)
+
+---
+
+## Consensus — the Praos ledger view is checked at the ledger tip only; the later-slot forecast and the TPraos instance wait
+
+**Spec reference:** none (consensus); Ouroboros Praos (the stability window of 3k/f slots). Haskell: `LedgerSupportsProtocol (ShelleyBlock (Praos c) era)` (ouroboros-consensus-cardano `Shelley/Ledger/SupportsProtocol.hs:79-127`), `Ouroboros.Consensus.Forecast` (`Forecast.hs:24-200`), `forecastToPraosLedgerView` (`Protocol/Praos/Views.hs:59-72`), `TranslateProto (TPraos c) (Praos c)` (`Protocol/Praos.hs:760-767`); cardano-ledger `currentForecast`/`futureForecast` (`Shelley/API/Forecast.hs:80-95`), `mkBabbageForecast` (`Babbage/Forecast.hs:54-64`).
+
+**Era:** Babbage, Conway (Praos); Shelley … Alonzo (TPraos)
+
+**Spec says:** a node can validate headers up to the stability window ahead of its ledger, because no block can change the stake distribution or the protocol parameters sooner.
+
+**Haskell does:** `protocolLedgerView` reads `nesPd` and `getPParams` of the ticked state; `ledgerViewForecastAt` gives the current view at the tip, `futureForecast` (TICKF to the slot, then `mkForecast`) for every slot before `succWithOrigin at + stabilityWindow`, and `OutsideForecastRange` from there. The TPraos instance (Shelley … Alonzo) builds a `TPraosLedgerView` with the decentralisation parameter, extra entropy and genesis delegates as well. The HFC instance combines the per-era forecasts and translates across an era boundary (`mkHardForkForecast`).
+
+**Delta:** m7.3.11a ports the `Forecast` type and its helpers, `crossEraForecastBound`, `protocolLedgerView`, the Praos `ledgerViewForecastAt` with its bound, `forecastToPraosLedgerView`, the ledger's `mkForecast`/`currentForecast`/`forecastChainChecks`, the `TPraosLedgerView` record and the TPraos → Praos `translateLedgerView`. Not ported yet: (1) the future branch: `future_forecast` (TICKF) is m7.4.24's stub and the pool distribution it would compute at an epoch boundary needs m7.4.13's `calculatePoolDistr`, so a slot after the tip but inside the range raises m7.4.24's `NotImplementedError` (plan module 3.11b); (2) the TPraos instance and `forecastToTPraosLedgerView` (with TPraos validation, plan module 3.18, DEFER-LOW); (3) the HFC instance (plan module 3.13). Babbage's gov state (`ShelleyGovState`) has no decoder (entry above), so `protocol_ledger_view` of a Babbage state fails to decode rather than answer; the Python `NewEpochState` carries no era tag, so the Conway record layout is assumed and a Babbage term is rejected by its record length.
+
+**Implications:** none on a live path: nothing in the running node calls the ledger view yet (the forge loop and chain-sync still use the interim float-sigma sources, replaced by 3.11b with the rest of CPH-7/CPH-12). On a Haskell-written Conway devnet snapshot the view at the tip matches Haskell's `nesPd` and current parameters exactly, and the stability window matches Haskell's era history.
+
+**Status:** open; closed by plan module 3.11b (future branch, PoolDistr check against Haskell for epoch e+1, float-sigma cleanup) and module 3.13 (HFC forecast). Haskell's own `forecastFor` verdicts (`OutsideForecastRange` fields, view at the tip, `protocolLedgerView` of Haskell's ticks) wait for the ledger oracle's `ledger_view_forecast` / `protocol_ledger_view` image (written on this branch, unbuilt; image queue 5.7, 3.8a, then 3.11); `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` skips until then.
+
+**Discovered during:** M7.3.11a (VNODE-648)
+
+---
+
+## Consensus — the hard fork era match (`WrongEra`) is ported, the matched eras' own steps are not yet
+
+**Spec reference:** none (the hard fork combinator is a consensus construction). Haskell: `applyBlockLedgerResultWithValidation`, `apply` and `reapplyBlockLedgerResult` (`HardFork/Combinator/Ledger.hs:251-314`), `update`/`updateEra` and `reupdate`/`reupdateEra` (`HardFork/Combinator/Protocol.hs:319-413`), `applyTx = applyHelper`, `reapplyTx` and `reapplyTxs` (`HardFork/Combinator/Mempool.hs:127-225, 477-557`), `matchTx` (`HardFork/Combinator/InjectTxs.hs:215-247`), `encodeEitherMismatch`/`decodeEitherMismatch` (`HardFork/Combinator/Serialisation/Common.hs:534-584`), `encodePerasState`/`decodePerasState` (`Ledger/Peras.hs:76-101`) and the `PerasEpochContextResolver` CBOR (`Peras/Context.hs:264-301`).
+
+**Era:** all (Byron … Conway; Dijkstra only as the other side of a mismatch)
+
+**Spec says:** nothing.
+
+**Haskell does:** matches the era of a block or header against the era of the ticked state and fails with `WrongEra` (both eras' `singleEraInfo`) on a mismatch. A transaction of another era goes through `matchTx`: its `toCBOR` bytes are decoded again with the ledger era's `GenTx` `fromCBOR`, and only if that fails or leaves bytes over is it `WrongEra`; if it decodes, the ledger era's `GenTx` is applied (so a Babbage-tagged transaction on a Conway ledger is normally judged by Conway's rules, and its errors are Conway's). On a match the combinator runs the era's own `applyBlockLedgerResultWithValidation`, `updateChainDepState`/`reupdateChainDepState` or `applyTx` with the era's config completed by `epochInfoPrecomputedTransitionInfo`, and injects the era's error as `FromEra`. `reapplyBlockLedgerResult` and `reupdate` call `error` on any failure; the hard fork `reapplyTx` is `error "This method is unreachable"` and `reapplyTxs` rematches each validated tx. On the N2C wire a `WrongEra` is `encodeEitherMismatch`'s `[NS other, NS ledger]` of the two era names. `PerasState` is `[resolver, StrictMaybe round]`.
+
+**Delta:** `consensus.hardfork.combinator.{ledger,protocol,mempool}` port the match, the `WrongEra`/`FromEra` wrapping, `error` as `RuntimeError`, and the Praos eras' `reupdate` (checked by replaying real preview headers through the HFC to the `PraosState` a Haskell node wrote). `matchTx` is ported in `mempool._match_tx`: across the Byron/Shelley boundary the re-decode always fails (a Byron `GenTx` is a two-element `MempoolPayload` list, a Shelley-based one is CBOR tag 24, and each decoder rejects the other's first token), so those mismatches are `WrongEra` as in Haskell and as the `ApplyTxErr_WrongEra*` goldens show; between two Shelley-based eras the re-decode needs the per-era `GenTx` codecs of m7.1.13 and raises `NotImplementedError` naming it, never a `WrongEra` verdict. Not yet there: the Shelley-based ledger step (`ApplyBlock (ShelleyBlock …)`, m7.4.25), the Shelley-based `applyTx` (m7.8.9), the Praos header checks behind `update` (m7.3.9), the TPraos eras (m7.3.18) and Byron (DEFER-LOW): each raises `NotImplementedError` or `ByronBlockNotSupported` naming its owner, never a verdict. No `ReapplyOnlyEraLedger` placeholder was added: the plan allows one for tests only, and the tests drive the dispatch through the era step directly. The hard fork `reapplyTx` (Haskell's `error`) is not ported, and `reapplyTxs` belongs with the mempool (m7.8.9). `state.encode_either_mismatch` ports only the `HardForkNodeToClientEnabled` branches, because the only Cardano N2C version of node 11.2.4 is `CardanoNodeToClientVersion19` (ouroboros-consensus-cardano `Cardano/Node.hs:303-317`). The whole N2C `ApplyTxErr` codec (`dispatchEncoderErr`, with each era's `ApplyTxErr` for `FromEra`) is m7.8.10's; until it lands the `ApplyTxErr_*` golden-harness rows stay registered to m7.8.10 (LTX-13), and the `ApplyTxErr_WrongEraByron`/`Shelley` bytes are checked in `packages/vibe-cardano/tests/consensus/test_hfc_wrong_era.py` instead. A `PerasEnabled` epoch context raises `PerasEnabledNotSupported` (Peras is NEW; every 11.2.4 `ExtLedgerState` golden holds `NoPerasEnabled`). Two Python conventions differ from the Haskell types: the era ledger step returns its `Except` as a value (a `LedgerResult` is the `Right`), as the ledger's `apply_block_either` does, and HFC `apply_tx` raises the `HardForkApplyTxErr` subclasses themselves, as its contract says, while the generic `LedgerSupportsMempool` contract expects `ApplyTxErrException` around the error.
+
+**Implications:** a wrong-era block or header, and a transaction across the Byron/Shelley boundary, gets Haskell's verdict and error value now; a transaction tagged with another Shelley-based era waits for m7.1.13; a matched one gets a verdict only when its era's step lands. m7.8.9 must reconcile the two `Except` conventions when it wires the HFC instance into the mempool. Nothing in the running node calls this code before the ChainDB cutover (6.9), chain-sync header validation (7.13) and the mempool cutover (8.9).
+
+**Status:** open; closes with the rest of M7.3.13 (3.13b) and the era steps' owners.
+
+**Discovered during:** M7.3.13a (VNODE-649)
+
+---
+
+## Consensus — the hard-fork clock is an asyncio task with a non-STM summary cache and float sleeps
+
+**Spec reference:** none. Haskell: `hardForkBlockchainTime` (`Ouroboros/Consensus/BlockchainTime/WallClock/HardFork.hs:68-176`), `runWithCachedSummary` (`HardFork/History/Caching.hs:37-58`) and `realHeaderInFutureCheck` (`MiniProtocol/ChainSync/Client/InFutureCheck.hs:134-176`) at ouroboros-consensus 5.5.0.0.
+
+**Era:** all
+
+**Spec says:** nothing about how the clock is scheduled.
+
+**Haskell does:** forks the slot loop with `forkLinkedThread`, keeps the cached `Summary` in a `TVar` updated inside the `STM` query, and sleeps with `threadDelay (nominalDelay d)` (whole microseconds). `hardForkSummary` comes from the block type's `HasHardForkHistory` instance.
+
+**Delta:** vibe's `SystemTime` is asynchronous, so the loop is a `ResourceRegistry.fork_linked_task` on the running event loop (its exception reaches the registry's owner, as a linked thread's does). `RunWithCachedSummary.cached_run_query` is a plain method: the cached summary is one attribute replaced by a single assignment, and a past-horizon answer is an exception, not `Left`. Sleeps are `asyncio.sleep` of the delay as a float number of seconds; every slot, onset and age computation stays an exact `Fraction`. `hardForkSummary` is always the hard fork block's (`combinator.ledger.hard_fork_summary`), the only `HasHardForkHistory` instance vibe has. The trace events are dataclasses passed to the tracer callable; there are no trace namespaces yet (EVID-14).
+
+**Implications:** none observable: the slot, the time left, the in-future verdict and the slot-never-decreases rule are Haskell's, and they are checked against Haskell's `wallclockToSlot`/`slotToWallclock` answers (`tests/conformance/consensus/test_hard_fork_time_vectors.py`). A sleep can differ from Haskell's by less than a microsecond, and the loop reads the clock again after every sleep, so this cannot move a slot.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.3.17a (VNODE-650)
+
+---
+
+## Consensus — the Byron to Shelley translation handles only an empty Byron UTxO and an empty AVVM stash
+
+**Spec reference:** none (consensus). Haskell: `translateLedgerStateByronToShelleyWrapper` (ouroboros-consensus-cardano `Cardano/CanHardFork.hs:342-367`), `translateToShelleyLedgerState` (cardano-ledger `Shelley/API/ByronTranslation.hs`), `translateLedgerStateShelleyToAllegraWrapper` (`CanHardFork.hs:481-545`), `returnRedeemAddrsToReserves` (`Shelley/LedgerState/NewEpochState.hs:126-145`).
+
+**Era:** Byron → Shelley, Shelley → Allegra
+
+**Spec says:** the Shelley ledger spec's Byron translation turns every Byron UTxO entry into a Shelley one and stashes the redeem (AVVM) addresses. The Allegra translation returns their coin to the reserves.
+
+**Haskell does:** translates the whole Byron `cvsUtxo`, stashes the AVVM entries in `stashedAVVMAddresses`, and at the Allegra boundary deletes them from the UTxO table (`isBootstrapRedeemer`) and adds their coin to the reserves.
+
+**Delta:** vibe has no Byron ledger or Byron address type (DEFER-LOW, m7.4.27). `consensus.byron.ledger.ByronLedgerState` holds only the tip and the UTxO the translation reads. A non-empty Byron UTxO, or a non-empty stash at the Allegra boundary, raises `ByronUTxONotTranslated`. Everything else in the translation is ported: the tip (`translatePointByronToShelley`), the reserves (`maxLovelaceSupply` minus the UTxO), the genesis delegates, the parameters, and the instant stake (empty, as in Haskell). The Shelley state is also built with `emptySnapShots`, which is a stub of m7.4.13. Until that lands, crossing Byron → Shelley stops there (a strict xfail in `packages/vibe-cardano/tests/consensus/test_can_hard_fork.py`).
+
+**Implications:** a chain that starts in Byron with an empty Byron genesis UTxO crosses as Haskell does once m7.4.13 lands. A Byron genesis with non-AVVM balances cannot cross yet. The repo's Conway devnet vector (`tests/conformance/vectors/ledger/devnet-conway/env/byron-genesis.json`) has three, so a node started from that genesis needs the Byron UTxO translation (Byron addresses in `TxOut`, m7.1.8 and m7.4.27). Mainnet and preprod from genesis cannot cross either, and they need the Byron ledger anyway. A Mithril-started Conway node never crosses.
+
+**Status:** kept (DEFER-LOW); the empty-snapshot step closes with m7.4.13.
+
+**Discovered during:** M7.3.15 (VNODE-530)
+
+---
+
+## Consensus — the cross-era forecasts wait for the TPraos forecast, the later-slot forecast and the Babbage gov state
+
+**Spec reference:** none (consensus). Haskell: `crossEraForecastByronToShelleyWrapper` (`Cardano/CanHardFork.hs:419-475`), `forecastAcrossShelley` (`Shelley/ShelleyHFC.hs:300-345`), `crossEraForecastBound` (`HardFork/Combinator/Forecast.hs`).
+
+**Era:** every boundary
+
+**Spec says:** nothing.
+
+**Haskell does:** forecasts a ledger view across a boundary. Inside the bound (`boundSlot + stabilityWindow` from Byron, `crossEraForecastBound` otherwise) it takes the source era's forecast, translated (TPraos → Praos at Alonzo → Babbage). At or past the bound it returns `OutsideForecastRange`.
+
+**Delta:** `consensus.hardfork.cardano.can_hard_fork.forecast_byron_to_shelley` and `forecast_across_shelley` port the bounds, the error and the translation. `crossEraForecastBound` and the Praos `ledgerViewForecastAt` are ported (m7.3.11a, `consensus.forecast`), so `forecast_across_shelley` now runs the source era's forecast inside the bound, with three limits: (1) out of Shelley … Alonzo `ledgerViewForecastAt` is the TPraos instance (`forecastToTPraosLedgerView`, plan module 3.18), so those eras raise `NotImplementedError` naming m7.3.18 rather than answer with a Praos-shaped view; (2) a slot after the tip takes the ledger's `futureForecast` (TICKF), m7.4.24's stub (plan module 3.11b); (3) out of Babbage the forecast reads the gov state through the Conway record layout (the 3.11a entry above), so the Babbage golden ledger state fails to decode. From Byron the forecast is `mkInitialShelleyForecast` (m7.4.24), so inside the bound it raises `NotImplementedError`. Haskell turns a failure of the inner forecast into `error`; vibe lets the inner `OutsideForecastRange` through, which Haskell says cannot happen (`futureLedgerView`'s bounds are never below `maxFor`). Tested: `OutsideForecastRange` from Byron and across Shelley-based eras, and the 3.18 refusal out of the Shelley, Mary and Alonzo golden ledger states.
+
+**Implications:** header validation across an era boundary from a node in the earlier era cannot use a forecast yet. A Conway node has no later era to forecast into.
+
+**Status:** open; closes with m7.3.18 (TPraos forecast), m7.3.11b and m7.4.24 (TICKF), and the typed pre-Conway gov state in the ledger view.
+
+**Discovered during:** M7.3.15 (VNODE-530)

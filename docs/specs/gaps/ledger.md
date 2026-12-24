@@ -1963,6 +1963,31 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
+## Ledger — the Shelley genesis keeps its own parameter record, and the pre-Conway gov state is typed only by the era translations
+
+**Spec reference:** Shelley ledger spec, protocol parameters (Fig. "Protocol parameter definitions"). Haskell: `sgProtocolParams :: PParams ShelleyEra` (cardano-ledger `Shelley/Genesis.hs`), `ShelleyGovState` (`Shelley/Governance.hs`), the `TranslateEra` instances of `Allegra/Translation.hs` … `Conway/Translation.hs`, `upgradeAlonzoPParams`, `upgradeBabbagePParams`, `upgradeConwayPParams`.
+
+**Era:** Shelley … Babbage (parameters and gov state), Babbage → Conway (upgrade)
+
+**Spec says:** one parameter record per era.
+
+**Haskell does:** the Shelley genesis holds the era's own `PParams ShelleyEra`. Every pre-Conway `NewEpochState` holds a typed `ShelleyGovState` with that era's `PParams`. `translateEra` upgrades them era by era.
+
+**Delta:** M7.3.15 ports the typed pre-Conway records: `ShelleyPParams` (Shelley, Allegra, Mary), `AlonzoPParams` and `BabbagePParams` with their update records, their CBOR codecs (`encodeListLen n` and the fields; the update as a tag-keyed map), and the three upgrade functions (`ledger.eras.{shelley,alonzo,babbage}.pparams`, Conway's in `ledger.eras.conway.translation`). There are two differences from Haskell:
+
+1. The genesis still holds its own `ShelleyGenesisPParams` record (`ledger.eras.shelley.genesis`, a contract module). `shelley_pparams_from_genesis` converts it field by field where Haskell has one type.
+2. The `NewEpochState` codec still keeps the gov state as one undecoded term (route (b) of 2026-12-23; m7.4.3 owns the typed hook). The era translations decode it with `decode_shelley_gov_state`, and the translated state holds a typed `ShelleyGovState`/`ConwayGovState`. The codec now also writes a typed gov state.
+
+The codec is byte-exact on the gov state of the five pre-Conway golden ledger states. Those goldens carry no proposed update, so the `PParamsUpdate` codec is checked only on the empty map.
+
+**Implications:** none for the values: the conversion is field for field and the codec round-trips Haskell's bytes. The genesis record and the undecoded term go when the genesis contract and the codec take the typed records.
+
+**Status:** kept until m7.4.3 (gov state codec) and a genesis-contract change (owned by the conformance harness session) adopt the records.
+
+**Discovered during:** M7.3.15 (VNODE-530)
+
+---
+
 ## Ledger — eager evaluation where Haskell relies on lazy fields
 
 **Spec reference:** none. Haskell: lazy `NewEpochState` fields such as `PotentialPParamsUpdate` (forced by `solidifyNextEpochPParams`) and `ssStakeMarkPoolDistr`, plus the reward and DRep pulsers.

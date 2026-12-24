@@ -309,10 +309,16 @@ the verdict:
 5. **Block-specific envelope checks** (`additionalEnvelopeChecks`, wrapped as
    `OtherHeaderEnvelopeError`). For the hard fork block, the header's era must
    be the ledger view's era (`HardForkEnvelopeErrWrongEra`), then the era's own
-   checks run (`HardForkEnvelopeErrFromEra`). For Shelley … Conway those are
-   `envelopeChecks`: the ledger view's major protocol version within
-   `MaxMajorProtVer`, header size within `maxBHSize`, declared body size
-   within `maxBBSize` (m7.3.8b)
+   checks run (`HardForkEnvelopeErrFromEra`), with the era's `TopLevelConfig`
+   from `distribTopLevelConfig`. For the Praos eras those are `envelopeChecks`
+   (`Shelley/Protocol/Praos.hs:58-75`, `envelopeCheck` in
+   `Shelley/Protocol/EnvelopeChecks.hs:77-91`), in this order: the **ledger
+   view's** major protocol version within the node's `MaxMajorProtVer`
+   (`ObsoleteNode ledgerMajor maxMajor`), the header's original byte length
+   within `maxBHSize` (`HeaderSizeTooLarge size max`), the body size the
+   header claims within `maxBBSize` (`BlockSizeTooLarge size max`). Ported in
+   `consensus.shelley.block.envelope_check`/`envelope_checks` and
+   `consensus.hardfork.combinator.basics.distrib_top_level_config` (m7.3.8b)
 6. **Protocol** — `updateChainDepState` (section 5b), wrapped as
    `HeaderProtocolError`
 
@@ -340,17 +346,51 @@ flowchart TD
   U -- ok --> N[new HeaderState: AnnTip of header]
 ```
 
-### 5b. Protocol State Transition (PRTCL Rule)
+### 5b. Protocol State Transition (`updateChainDepState`)
 
-Verifies the consensus-layer fields in the header:
+From Babbage the protocol is Praos, and `updateChainDepState` checks the
+consensus fields of the header in this order, stopping at the first failure
+(each failure is the `PraosValidationErr` constructor named, with its fields):
 
-1. **VRF verification** — VRF proof verifies against the pool's registered VRF key
-2. **VRF leader check** — `checkLeaderNatValue (vrfLeaderValue rho) sigma f` holds (section 2), else `VRFLeaderValueTooBig`
-3. **KES signature** — header body signature verifies against the opcert's KES key
-4. **OCert validation** — cert counter is non-decreasing, KES period is valid
-5. **Nonce accumulation** — VRF output folded into epoch nonce accumulator
+1. **KES window** — `kp = slot div slotsPerKESPeriod`; `c0 <= kp`, else
+   `KESBeforeStartOCERT c0 kp`; `kp < c0 + maxKESEvo` (a `Word` sum), else
+   `KESAfterEndOCERT kp c0 maxKESEvo`
+2. **Opcert signature** — the issuer's cold key signed `OCertSignable vkHot n c0`,
+   else `InvalidSignatureOCERT n c0 msg`
+3. **KES signature** — the hot key signed the header body at evolution
+   `t = kp - c0`, else `InvalidKesSignatureOCERT kp c0 t maxKESEvo msg`
+   (`msg` is `"Reject"` when a sum level's keys do not hash to the key,
+   `"Verification failed"` when the leaf Ed25519 signature fails).
+   The same `verifySignedKES` with no window or counter check is
+   `verifyHeaderIntegrity` (`Shelley/Protocol/Praos.hs:80-96`; ported as
+   `consensus.shelley.integrity.verify_header_integrity`, m7.3.8b): the body
+   re-serialised at its own protocol major (`getSignableRepresentation`), at
+   evolution `slot div slotsPerKESPeriod - ocertKESPeriod` (0 if negative).
+   The ImmutableDB and VolatileDB use it, with `blockMatchesHeader`
+   (m7.3.8c), as `verifyBlockIntegrity`.
+4. **Opcert counter** — the last counter seen for the issuer, or 0 for a pool
+   in the stake distribution, else `NoCounterForKeyHashOCERT`; then
+   `m <= n` (`CounterTooSmallOCERT m n`) and `n <= m + 1`, a `Word64` sum
+   that wraps (`CounterOverIncrementedOCERT m n`)
+5. **Pool registered** — the issuer is in the pool distribution, else `VRFKeyUnknown`
+6. **VRF key** — `hashVerKeyVRF vrfVK` is the pool's registered VRF key hash,
+   else `VRFKeyWrongVRFKey`
+7. **VRF proof** — the certified VRF result verifies for
+   `mkInputVRF slot eta0` with the ticked state's epoch nonce, else `VRFKeyBadProof`
+8. **VRF leader check** — `checkLeaderNatValue (vrfLeaderValue rho) sigma f`
+   holds (section 2), else `VRFLeaderValueTooBig`
+9. **State update** (`reupdateChainDepState`) — last slot, LAB nonce, the VRF
+   output folded into the evolving (and, before the stabilisation window, the
+   candidate) nonce, and the issuer's counter set to `n`
 
-**Haskell source:** `Cardano.Protocol.TPraos.Rules.Prtcl`
+**Haskell source:** `Ouroboros.Consensus.Protocol.Praos`
+(`Praos.hs:470-538, 563-671`, ouroboros-consensus 5.5.0.0). vibe-node:
+`vibe.cardano.consensus.protocol.praos` (`update_chain_dep_state`,
+`do_validate_kes_signature`, `do_validate_vrf_signature`; module 3.9a),
+checked against Haskell's verdicts and printed errors on 30,000 gen-header
+samples (`tests/conformance/consensus/test_genheader_vectors.py`). Shelley to
+Alonzo headers use TPraos (`Cardano.Protocol.TPraos.Rules.Prtcl`), plan
+module 3.18.
 
 ### 5c. Block Body Validation (BBODY Rule)
 
@@ -437,7 +477,7 @@ For a remote node to adopt a block we produce, ALL of these must hold:
 1. **VRF proof verifies** — our VRF proof for the slot must verify against our registered VRF key with the correct epoch nonce
 2. **Leader threshold met** — `checkLeaderNatValue` holds for our pool's stake (section 2)
 3. **KES signature valid** — the header must be signed with a KES key matching the opcert
-4. **OCert valid** — cert counter non-decreasing, KES period within range
+4. **OCert valid** — cert counter the same as or one more than the last one seen, KES period within range
 5. **prev_hash correct** — must point to a block the receiving node knows about (on their current chain)
 6. **block_number correct** — must be exactly prev_block_number + 1
 7. **Body valid** — all transactions pass ledger rules

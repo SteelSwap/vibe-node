@@ -209,3 +209,24 @@ def ed25519_verify(vk: VerKeyDSIGN, msg: bytes, sig: SigDSIGN) -> bool:
     except _BadSignatureError:
         return False
     return True
+
+
+ED25519_VERIFICATION_FAILED = "Verification failed"
+"""The ``Left`` message of Ed25519's ``verifyDSIGN`` (Ed25519.hs:208-210)."""
+
+
+def verify_dsign(vk: VerKeyDSIGN, msg: bytes, sig: SigDSIGN) -> str | None:
+    """``verifyDSIGN`` for ``Ed25519DSIGN`` as Haskell's ``Either String ()``.
+
+    ``None`` is ``Right ()``; a failure is ``Left "Verification failed"``, the
+    only message Ed25519 gives (callers such as Praos's ``?!:`` carry it into
+    their error). ``msg`` is the signable representation.
+
+    Haskell: ``verifyDSIGN`` of ``instance DSIGNAlgorithm Ed25519DSIGN``
+    (Ed25519.hs:198-210); ``verifySignedDSIGN`` (Class.hs:339-346) is the same call on
+    the ``SignedDSIGN`` wrapper.
+
+    Raises:
+        DSIGNSizeError: as :func:`ed25519_verify`.
+    """
+    return None if ed25519_verify(vk, msg, sig) else ED25519_VERIFICATION_FAILED
