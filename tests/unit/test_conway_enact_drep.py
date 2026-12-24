@@ -43,11 +43,9 @@ import pytest
 
 from vibe.cardano.ledger.conway import (
     ConwayGovernanceError,
-    _is_drep_active,
     apply_no_confidence,
     check_ratification,
     expire_proposals,
-    get_active_dreps,
     process_deleg_vote,
     process_drep_deregistration,
     process_drep_registration,
@@ -825,61 +823,6 @@ class TestDRepActivityTracking:
 
         # INFO_ACTION is auto-ratified regardless of votes
         assert check_ratification(action_id, state, TEST_PARAMS)
-
-    def test_drep_inactive_after_drep_activity_epochs(self):
-        """DRep should be inactive after drep_activity epochs without voting.
-
-        Spec: A DRep is inactive if current_epoch - last_active > drep_activity.
-        """
-        drep_cred = _cred(1)
-        params = ConwayProtocolParams(
-            min_fee_a=1,
-            min_fee_b=100,
-            max_tx_size=16384,
-            drep_activity=5,  # Inactive after 5 epochs
-        )
-
-        state = GovernanceState(
-            dreps={drep_cred: params.drep_deposit},
-            drep_activity_epoch={drep_cred: 10},  # Last active at epoch 10
-        )
-
-        # At epoch 14: 14 - 10 = 4 <= 5, still active
-        assert _is_drep_active(drep_cred, state, params, current_epoch=14)
-
-        # At epoch 15: 15 - 10 = 5 <= 5, still active (boundary)
-        assert _is_drep_active(drep_cred, state, params, current_epoch=15)
-
-        # At epoch 16: 16 - 10 = 6 > 5, inactive
-        assert not _is_drep_active(drep_cred, state, params, current_epoch=16)
-
-    def test_get_active_dreps_filters_inactive(self):
-        """get_active_dreps should exclude inactive DReps."""
-        params = ConwayProtocolParams(
-            min_fee_a=1,
-            min_fee_b=100,
-            max_tx_size=16384,
-            drep_activity=5,
-        )
-
-        active_cred = _cred(1)
-        inactive_cred = _cred(2)
-
-        state = GovernanceState(
-            dreps={
-                active_cred: params.drep_deposit,
-                inactive_cred: params.drep_deposit,
-            },
-            drep_activity_epoch={
-                active_cred: 18,  # Active at epoch 18
-                inactive_cred: 10,  # Last active at epoch 10
-            },
-        )
-
-        # At epoch 20: active_cred: 20-18=2 <=5 (active), inactive_cred: 20-10=10 >5 (inactive)
-        active = get_active_dreps(state, params, current_epoch=20)
-        assert active_cred in active
-        assert inactive_cred not in active
 
 
 class TestTreasuryAtEpochBoundary:

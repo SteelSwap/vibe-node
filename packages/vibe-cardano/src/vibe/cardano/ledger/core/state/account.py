@@ -19,7 +19,7 @@ imported): ``Coin``, ``CompactCoin`` (``CompactForm Coin``; m7.4.0a
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Protocol
 
 __haskell_api__ = "Cardano.Ledger.State.Account"
@@ -167,3 +167,24 @@ def add_to_balance_accounts(
         total = (state.balance.un_compact_coin + extra.un_compact_coin) % 2**64
         delta[cred] = dataclasses.replace(state, balance=CompactCoin(total))
     return accounts.with_delta(delta)
+
+
+def remove_stake_pool_delegations(creds: Iterable[Credential], accounts: Accounts) -> Accounts:
+    """Clear the pool delegation of every registered account in ``creds``.
+
+    ``Map.adjust (stakePoolDelegationAccountStateL .~ Nothing)`` per credential: an
+    unregistered credential is left alone. The changes are one ``with_delta`` (a store
+    sees one point update per account, never a rewrite of other accounts).
+
+    Haskell: Cardano.Ledger.State.Account.removeStakePoolDelegations
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Account.hs:368-379).
+    """
+    import dataclasses
+
+    current = accounts.accounts_map
+    delta = {}
+    for cred in creds:
+        state = current.get(cred)
+        if state is not None:
+            delta[cred] = dataclasses.replace(state, stake_pool_delegation=None)
+    return accounts.with_delta(delta) if delta else accounts

@@ -103,4 +103,13 @@ def select_leios_committee(
     Haskell: Cardano.Ledger.State.LeiosCommittee.selectLeiosCommittee
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/LeiosCommittee.hs:58-94).
     """
-    raise NotImplementedError("m7.4.13-snap-poolreap")
+    # ``selectLeiosCommittee _ _ 0 _ = emptyLeiosCommittee`` (LeiosCommittee.hs:67): every
+    # pre-Dijkstra snapshot has size 0, so the candidates are never inspected.
+    if committee_size == 0:
+        return EMPTY_LEIOS_COMMITTEE
+    # A non-zero size is Dijkstra's (CIP-0164): ranking by stake, the key-age rule and
+    # ``mkLeiosCommittee``'s proof-of-possession check (a BLS12-381 verification) are not
+    # ported yet; refusing is safer than seating a committee Haskell would not.
+    raise NotImplementedError(
+        "selectLeiosCommittee with a non-zero committee size (Dijkstra, CIP-0164)"
+    )

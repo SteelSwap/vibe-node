@@ -6,10 +6,10 @@ Each test names the Haskell function it checks (cardano-ledger 8af7a3a9;
 inputs are the devnet genesis files the Haskell devnet runs
 (tests/conformance/vectors/ledger/devnet-conway/env/).
 
-``emptySnapShots`` and ``snapShotFromInstantStake`` are still stubs of
-m7.4.13 (``core/state/snapshots.py``): the tests that reach them are strict
-xfails naming that module; the others replace ``empty_snap_shots`` with a
-sentinel, since nothing before ``resetStakeDistribution`` reads the snapshots.
+``emptySnapShots``, ``snapShotFromInstantStake`` and ``calculatePoolDistr``
+are m7.4.13's (``core/state/snapshots.py``); the injected state's pool
+distribution is checked field by field against Haskell's in
+tests/conformance/test_genesis_payload_goldens.py.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
 from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
 from vibe.cardano.ledger.core.plutus.language import Language
+from vibe.cardano.ledger.core.state.snapshots import calculate_pool_distr, empty_snap_shots
 from vibe.cardano.ledger.core.tx_in import TxIn
 from vibe.cardano.ledger.eras.alonzo.genesis import alonzo_genesis_from_json
 from vibe.cardano.ledger.eras.conway import _transition as T
@@ -59,7 +60,6 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[4]
 ENV = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env"
 FUND = 15000003000000  # each of the six devnet initialFunds
-SNAPSHOT_OWNER = "m7.4.13-snap-poolreap"
 
 
 def _load(name: str) -> Any:
@@ -77,12 +77,6 @@ def _tc(shelley_edit: Any = None, conway_edit: Any = None) -> Any:
         alonzo_genesis_from_json(_load("alonzo-genesis.json")),
         conway_genesis_from_json(cj),
     )
-
-
-@pytest.fixture
-def no_snapshots(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``emptySnapShots`` is m7.4.13's stub; nothing here reads the snapshots."""
-    monkeypatch.setattr(T, "empty_snap_shots", lambda: "empty-snapshots")
 
 
 def _injected(tc: Any) -> Any:
@@ -104,7 +98,6 @@ def _injected(tc: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("no_snapshots")
 def test_create_initial_state_devnet() -> None:
     tc = _tc()
     sg = tc.shelley_genesis
@@ -130,9 +123,9 @@ def test_create_initial_state_devnet() -> None:
     assert dict(cs.vstate.vs_dreps) == {}
 
 
-@pytest.mark.xfail(raises=NotImplementedError, strict=True, reason=SNAPSHOT_OWNER)
-def test_create_initial_state_needs_empty_snap_shots() -> None:
-    T.create_initial_state(_tc())
+def test_create_initial_state_has_empty_snap_shots() -> None:
+    """``esSnapshots = emptySnapShots`` (T.hs:446; SnapShots.hs:578-587)."""
+    assert T.create_initial_state(_tc()).nes_es.es_snapshots == empty_snap_shots()
 
 
 def test_tc_initial_p_params_translation_chain() -> None:
@@ -167,7 +160,6 @@ def test_create_initial_state_refuses_mainnet() -> None:
         T.create_initial_state(tc)
 
 
-@pytest.mark.usefixtures("no_snapshots")
 @pytest.mark.parametrize("major", [8, 12])
 def test_validate_prot_ver_bounds(major: int) -> None:
     """``validateProtVerBounds`` (T.hs:474-492): Conway accepts majors 9 to 11."""
@@ -191,7 +183,6 @@ def test_validate_prot_ver_bounds(major: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("no_snapshots")
 def test_inject_initial_funds_and_staking_devnet() -> None:
     tc = _tc()
     sg = tc.shelley_genesis
@@ -230,7 +221,6 @@ def test_inject_initial_funds_and_staking_devnet() -> None:
     }
 
 
-@pytest.mark.usefixtures("no_snapshots")
 def test_inject_dreps_then_delegs_devnet() -> None:
     tc = _tc()
     nes = _injected(tc)
@@ -248,7 +238,6 @@ def test_inject_dreps_then_delegs_devnet() -> None:
     assert all(accounts[c].stake_pool_delegation is not None for c in delegs)
 
 
-@pytest.mark.usefixtures("no_snapshots")
 def test_alonzo_inject_cost_models_overrides_current_only() -> None:
     """``overrideCostModels`` updates ``curPParamsEpochStateL`` only (Alonzo/Transition.hs:72-82)."""
     tc = _tc()
@@ -264,15 +253,24 @@ def test_alonzo_inject_cost_models_overrides_current_only() -> None:
     assert gs.cgs_prev_pparams == gs0.cgs_prev_pparams
 
 
-@pytest.mark.xfail(raises=NotImplementedError, strict=True, reason=SNAPSHOT_OWNER)
-@pytest.mark.usefixtures("no_snapshots")
-def test_reset_stake_distribution_needs_snap_shot_from_instant_stake() -> None:
-    """EPOCH-16: the epoch-0 pool distribution comes from ``resetStakeDistribution``."""
-    T.reset_stake_distribution(_injected(_tc()))
+def test_reset_stake_distribution_sets_mark_and_nes_pd() -> None:
+    """EPOCH-16: ``resetStakeDistribution`` (T.hs:596-614) puts the instant-stake
+    snapshot in the mark, and its ``calculatePoolDistr`` in both
+    ``ssStakeMarkPoolDistr`` and ``nesPd``; set, go and the fee are untouched.
+    """
+    nes0 = _injected(_tc())
+    nes = T.reset_stake_distribution(nes0)
+    ss, ss0 = nes.nes_es.es_snapshots, nes0.nes_es.es_snapshots
+    mark = ss.ss_stake_mark.ms_snap_shot
+    assert ss.ss_stake_mark_pool_distr == calculate_pool_distr(mark) == nes.nes_pd
+    assert (ss.ss_stake_set, ss.ss_stake_go, ss.ss_fee) == (
+        ss0.ss_stake_set,
+        ss0.ss_stake_go,
+        ss0.ss_fee,
+    )
+    assert ss.ss_stake_mark.ms_epoch_no == ss0.ss_stake_mark.ms_epoch_no == 0
 
 
-@pytest.mark.xfail(raises=NotImplementedError, strict=True, reason=SNAPSHOT_OWNER)
-@pytest.mark.usefixtures("no_snapshots")
 def test_inject_into_test_state_devnet() -> None:
     """``conwayInjectIntoTestState`` end to end: three pools with non-zero stake (EPOCH-16)."""
     tc = _tc()
@@ -325,7 +323,6 @@ def test_resolve_injection_source() -> None:
     )
 
 
-@pytest.mark.usefixtures("no_snapshots")
 def test_register_initial_funds_overlap_is_an_error() -> None:
     """``mergeUtxoNoOverlap``: ``error "initial fund part of UTxO: ..."`` (T.hs:705-713)."""
     tc = _tc()
@@ -334,7 +331,6 @@ def test_register_initial_funds_overlap_is_an_error() -> None:
         T.register_initial_funds(None, tc, nes)
 
 
-@pytest.mark.usefixtures("no_snapshots")
 def test_delegation_to_unregistered_pool_is_an_error() -> None:
     """``delegationInvariantMsg`` (CT.hs:227, 239-244)."""
     tc = _tc()
@@ -458,16 +454,14 @@ def _build_staked_nes() -> Any:
 
 
 @pytest.fixture
-def staked_nes(no_snapshots: None) -> Any:
+def staked_nes() -> Any:
     return _build_staked_nes()
 
 
 @pytest.fixture(scope="module")
 def staked_nes_factory() -> Any:
     """:func:`_build_staked_nes` once per module (Hypothesis reruns one test call)."""
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(T, "empty_snap_shots", lambda: "empty-snapshots")
-        nes = _build_staked_nes()
+    nes = _build_staked_nes()
     return lambda: nes
 
 

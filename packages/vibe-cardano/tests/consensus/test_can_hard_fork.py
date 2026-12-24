@@ -283,13 +283,11 @@ def test_forecast_across_shelley_outside_the_range() -> None:
     assert info.value == OutsideForecastRange(tip, max_for, max_for)
 
 
-@pytest.mark.xfail(
-    raises=NotImplementedError,
-    strict=True,
-    reason="emptySnapShots is plan module m7.4.13's (ledger.core.state.snapshots)",
-)
 def test_byron_genesis_state_crosses_into_shelley() -> None:
-    """``translateToShelleyLedgerState`` of an empty Byron ledger (a Byron genesis with no balances)."""
+    """``translateToShelleyLedgerState`` of an empty Byron ledger (a Byron genesis with no balances).
+
+    Built with m7.4.13's ``emptySnapShots`` (``ledger.core.state.snapshots``).
+    """
     cfg = _cfg()
     out = chf.translate_ledger_state_byron_to_shelley(
         cfg.per_era[CardanoEra.SHELLEY], 0, ByronLedgerState()

@@ -1,7 +1,71 @@
-"""Devnet tip monitor: acceptance criterion 7, measured fail-closed (m7.0.7, VNODE-462).
+"""Devnet tip monitor: acceptance criterion 7, measured fail-closed (m7.0.7, m7.0.7b).
 
-Implements :class:`vibe.tools.oracle.types.TipMonitor`. Every ``interval``
-seconds (default 1) it reads the tip of every node, all nodes at once:
+Implements :class:`vibe.tools.oracle.types.TipMonitor`. Criterion 7 asks that
+vibe "agrees on tip selection to within a generous 2160 slots" with the
+Haskell node. The monitor watches every node and scores each round (every
+``interval`` seconds, default 1) for each pair of nodes. It has two rules.
+
+The ancestry rule (m7.0.7b, VNODE-643; the default)
+---------------------------------------------------
+
+Every node, Haskell and vibe alike, is followed over node-to-node chain-sync
+by a :class:`~vibe.tools.oracle.tipmon_follow.Follower` (``NAME=KIND:n2n:HOST:PORT``):
+handshake (versions 14 and 15, initiator-only), ``MsgFindIntersect``, then
+``MsgRequestNext`` with ``MsgRollForward``, ``MsgRollBackward`` and
+``MsgAwaitReply``, plus the keep-alive client, as a Haskell chain-sync client
+does. Each follower keeps that node's chain as headers (point = slot and
+header hash, the hash computed by the monitor as Blake2b-256 of the header
+bytes), bounded to the 2160-slot window, and checks that each header extends
+it (prev hash, block number, slot) and that every rollback lands on it. The
+wire formats and their Haskell sources are in that module's docstring.
+
+A round snapshots every follower at once: its head (the tip of the followed
+chain) or its failure, and the headers it added since the last round.
+``samples.jsonl`` stores both (``"format": 2`` lines with ``"headers"``), so
+``replay`` rebuilds the same chains. For a pair of nodes A and B with heads
+``a`` and ``b``:
+
+* ``a`` and ``b`` are the same block, or one is genesis: the pair is on one
+  chain;
+* otherwise the head in the lower slot must be an ancestor of the other: walk
+  the higher head's parents (prev hashes) down to the lower head's slot. Two
+  different heads in one slot, or a walk that passes the lower slot without
+  meeting the lower head, are two chains: ``diverged``. So is a walk that
+  meets a header the monitor never received (no follower delivered it);
+* ``|slot(a) - slot(b)| > window_slots`` (2160) with no proof of two chains
+  is ``slot_distance``;
+* each ``diverged`` pair records its proof, ``evidence``: ``same_slot``,
+  ``fork`` (the walk passed the lower slot) or ``unknown`` (a header on the
+  walk never arrived), counted as ``diverged_evidence``;
+* vibe is the node under test, so a vibe head must also be on a Haskell
+  node's followed chain: some Haskell node's head, in a round up to ``grace``
+  seconds after this one (default 10 s), is that block or descends from it.
+  Otherwise the round is ``unconfirmed``: without the check a vibe head that
+  extends the Haskell tip with blocks no Haskell node ever adopted (a block
+  the Haskell nodes rejected, or garbage) would be on one chain with every
+  Haskell node. The lookahead lets a block vibe forged reach the Haskell
+  nodes;
+* else the pair agrees.
+
+This is exact ancestry of the followed chains: one node a few blocks behind
+another is on its chain (agreement), a burst of blocks is never a
+divergence (each follower holds every header, whatever the round timing),
+and a fork (two blocks at one height, or a partition) is ``diverged`` for as
+long as each node's head is not on the other's chain. Rounds see heads, so
+a fork settled between two rounds (a slot battle resolved within a second)
+diverges no round; the summary's ``forks`` lists every block number at which
+the monitor received two headers, whether a round saw the fork or not. A follower lags its
+node only by the time a header takes to arrive; one whose node announces a
+tip that is not on the followed chain for longer than ``--probe-timeout`` is
+``lagging``. A Haskell node's head may run one pipelined (tentative) header
+ahead of the tip it announces; that is at the tip (``tipmon_follow``).
+
+The sampled rule (m7.0.7, ``format`` 1 samples)
+-----------------------------------------------
+
+Kept for nodes read with ``cli`` or ``ping`` and for replaying the stored
+m7.0.7 runs (``infra/devnet/results/m7.0.7``, samples without ``"format"``).
+Every ``interval`` seconds it reads the tip of every node, all nodes at once:
 
 * a Haskell node with ``cardano-cli query tip`` over its N2C socket
   (cardano-cli 11.7.0.0, the 11.2.4 release; output shape recorded in
@@ -11,19 +75,14 @@ seconds (default 1) it reads the tip of every node, all nodes at once:
   ``MsgIntersectNotFound`` answer (``chainSyncClient``,
   vendor/ouroboros-network/cardano-diffusion/ping/Cardano/Network/
   Ping.hs:790-826; genesis is reported as slot 0, empty hash, block 0 at
-  :813). vibe-node is not sampled over N2C yet: its handshake offers
-  N2C versions 16-20 (``build_n2c_version_table``,
-  vibe/cardano/network/handshake/codec.py:281-310) and cardano-cli 11.2.4
-  proposes only ``NodeToClientV_23``, so the handshake is refused. Any node
-  can be given either method (``--node NAME=KIND:cli:SOCKET``), so vibe
-  joins the N2C sampling when the N2C system lands V23 (m7.8.1).
+  :813).
 
 Ping prints hashes with ``hexStr`` (Ping.hs:530-531), which does not zero-pad
 bytes, so every tip is compared in that rendering (``ping_hex_str`` of the
 cli's hash) together with its slot and block number.
 
-Agreement (criterion 7: "agrees on tip selection to within 2160 slots")
------------------------------------------------------------------------
+Sampled agreement
+~~~~~~~~~~~~~~~~~
 
 Each node has a history of the distinct tips it reported: (slot, blockNo,
 hash) and when it was first seen. It is bounded to the window: entries more
@@ -76,16 +135,29 @@ went X, then Y at the next height with a parent other than X) still
 matches through the history; and a vibe tip that a Haskell node skipped
 between samples, reached by vibe on a short fork it then leaves for the
 Haskell tip within the lookahead, matches as catching up. Exact ancestry
-needs headers (a chain-sync follower), not tips.
+needs headers: the ancestry rule above.
 
-Pairs: vibe against each Haskell node, and the two Haskell nodes against
-each other (the control). A round agrees for vibe only if vibe agrees with
-every Haskell node.
+Pairs (both rules)
+------------------
+
+vibe against each Haskell node, and the two Haskell nodes against each other
+(the control). A round agrees for vibe only if vibe agrees with every
+Haskell node.
 
 Fail closed
 -----------
 
-A node that cannot be read is a failure, never agreement. Failure kinds:
+A node that cannot be read is a failure, never agreement. Under the ancestry
+rule a node's failure is its follower's (``tipmon_follow``): ``unreachable``,
+``timeout`` (no handshake, intersection, chain-sync or keep-alive answer in
+time; keep-alive every second with ``--probe-timeout`` to answer, so a paused
+node is a timeout within seconds), ``handshake``, ``protocol``,
+``invalid_header``, ``rollback``, ``no_intersection``, ``syncing`` and
+``lagging``; a pair of read heads fails as ``diverged``, ``slot_distance`` or
+``unconfirmed``. vibe is the node under test and may fail chain-sync in any
+of these ways: each is a classified failure of its rounds, and the follower
+reconnects, so it never stops the monitor. ``missing`` (below) applies too.
+Under the sampled rule the kinds are:
 
 * ``unreachable``: cardano-cli could not run or exited non-zero (no socket,
   connection refused, handshake refused, DNS failure of a stopped container);
@@ -146,21 +218,31 @@ Per node, a port of ``chainStallWatchdog``
   it is re-armed by the next height change.
 
 The devnet's ``k``, ``f`` and slot length come from its
-``shelley-genesis.json`` (``--genesis``).
+``shelley-genesis.json`` (``--genesis``). Under the ancestry rule the
+watchdog observes each round's followed head, so it trips on a chain that
+stops growing; a failed follower is no observation, as a failed query is.
 
 Output
 ------
 
-``<out>/samples.jsonl``: one line per round, every node's tip or failure.
+``<out>/samples.jsonl``: one line per round, every node's tip or failure
+(and, under the ancestry rule, ``"format": 2`` and the round's new headers,
+``[hash, slot, block, prev hash]``).
 ``<out>/summary.json``: per pair, per class (``vibe``, ``control``) and per
 time window: rounds, agreed, ratio, max slot distance, failures by kind,
 divergence spans and watchdog trips (rewritten every minute, so a stopped
-monitor leaves a summary). ``replay`` recomputes a summary from a
-``samples.jsonl``, optionally for a time range. The m7.0.13 soak report
+monitor leaves a summary). Summary ``format`` 2 (m7.0.7b) adds ``rule``
+(``ancestry`` or ``sampled``) and, under the ancestry rule, each node's
+``head_moves`` (rounds whose head advanced one block, several blocks at once,
+or switched to a block that does not descend from the previous head).
+``replay`` recomputes a summary from a ``samples.jsonl``, optionally for a
+time range, with the rule its lines were written for (``format`` 1 lines:
+the sampled rule). The m7.0.13 soak report
 embeds the summary (``memsampler report --tip-summary``).
 
-This module needs only the Python standard library (3.10 or later), so it
-runs in the devnet's toolbox image (``vibe-devnet-init``, python3 plus the
+This module, the follower and its CBOR module (``tipmon_cbor``) need only
+the Python standard library (3.10 or later) and import no vibe-node code, so
+the monitor runs in the devnet's toolbox image (``vibe-devnet-init``, python3 plus the
 11.2.4 binaries) with ``PYTHONPATH`` at ``packages/vibe-tools/src``.
 """
 
@@ -178,12 +260,13 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
+from vibe.tools.oracle import tipmon_follow
 from vibe.tools.oracle.toolbox import parse_ping_tip, parse_query_tip, ping_hex_str
 from vibe.tools.oracle.types import PingTip, QueryTipOutput, TipAgreementReport
 
@@ -194,11 +277,16 @@ __all__ = [
     "GENESIS_TIP",
     "PROBE_TIMEOUT_S",
     "RUN_HASKELL_CONTROL",
+    "RULE_ANCESTRY",
+    "RULE_SAMPLED",
     "RUN_VIBE",
+    "SUMMARY_FORMAT",
     "WINDOW_SLOTS",
+    "AncestryEvaluator",
     "CliProbe",
     "Evaluated",
     "Evaluator",
+    "FollowerPool",
     "Horizon",
     "NodeSample",
     "NodeSpec",
@@ -226,7 +314,30 @@ DEFAULT_GRACE_S = 10.0
 #: ``queryTimeoutMicros = 5_000_000`` (ChainWatchdog.hs:166-169).
 PROBE_TIMEOUT_S = 5.0
 #: Failure kinds of a pair or class round (see the module docstring).
-FAILURE_KINDS = ("unreachable", "timeout", "parse", "missing", "diverged", "slot_distance")
+FAILURE_KINDS = (
+    "unreachable",
+    "timeout",
+    "parse",
+    "missing",
+    "diverged",
+    "slot_distance",
+    # m7.0.7b: the follower's own kinds and the ancestry rule's ``unconfirmed``.
+    "handshake",
+    "protocol",
+    "invalid_header",
+    "rollback",
+    "no_intersection",
+    "syncing",
+    "lagging",
+    "unconfirmed",
+)
+#: summary.json ``format``: 2 adds ``rule`` and ``nodes.*.head_moves`` (m7.0.7b).
+SUMMARY_FORMAT = 2
+#: The agreement rules (module docstring).
+RULE_ANCESTRY = "ancestry"
+RULE_SAMPLED = "sampled"
+#: Keep-alive interval of the followers (seconds).
+DEFAULT_KEEPALIVE_S = 1.0
 #: Bounded lists in the summary (spans, trips).
 _MAX_LISTED = 500
 #: ``verdict.run`` of a normal run (vibe under test) and of a declared
@@ -235,7 +346,7 @@ RUN_VIBE = "vibe"
 RUN_HASKELL_CONTROL = "haskell-control"
 
 NodeKind = Literal["haskell", "vibe"]
-Method = Literal["cli", "ping"]
+Method = Literal["cli", "ping", "n2n"]
 
 
 # ---------------------------------------------------------------------------
@@ -316,7 +427,8 @@ def _is_hex(digits: str) -> bool:
 class NodeSpec:
     """One monitored node: ``NAME=KIND:METHOD:TARGET``.
 
-    ``cli`` targets are an N2C socket path, ``ping`` targets ``HOST:PORT``.
+    ``cli`` targets are an N2C socket path, ``ping`` and ``n2n`` (the
+    chain-sync follower) targets ``HOST:PORT``.
     """
 
     name: str
@@ -333,10 +445,10 @@ class NodeSpec:
         kind, method, target = parts
         if kind not in ("haskell", "vibe"):
             raise ValueError(f"node {name}: kind must be haskell or vibe, not {kind!r}")
-        if method not in ("cli", "ping"):
-            raise ValueError(f"node {name}: method must be cli or ping, not {method!r}")
-        if method == "ping" and not target.rpartition(":")[2].isdigit():
-            raise ValueError(f"node {name}: ping target must be HOST:PORT, not {target!r}")
+        if method not in ("cli", "ping", "n2n"):
+            raise ValueError(f"node {name}: method must be cli, ping or n2n, not {method!r}")
+        if method in ("ping", "n2n") and not target.rpartition(":")[2].isdigit():
+            raise ValueError(f"node {name}: {method} target must be HOST:PORT, not {target!r}")
         return cls(name, kind, method, target)  # type: ignore[arg-type]
 
 
@@ -348,6 +460,8 @@ class NodeSample:
     error: str | None = None
     detail: str | None = None
     latency_s: float = 0.0
+    #: Followers only: blocks between the followed head and the node's announced tip.
+    lag: int | None = None
 
     def to_dict(self) -> dict[str, object]:
         d: dict[str, object] = {"latency_s": round(self.latency_s, 4)}
@@ -355,15 +469,19 @@ class NodeSample:
             d.update(slot=self.tip.slot, block=self.tip.block, hash=self.tip.hash)
         else:
             d.update(error=self.error or "missing", detail=self.detail)
+        if self.lag:
+            d["lag"] = self.lag
         return d
 
     @classmethod
     def from_dict(cls, d: Mapping[str, object]) -> NodeSample:
         lat = float(d.get("latency_s", 0.0))  # type: ignore[arg-type]
+        lag = d.get("lag")
+        lag_i = int(lag) if lag is not None else None  # type: ignore[call-overload]
         if d.get("hash") is not None:
             tip = Tip(int(d["slot"]), int(d["block"]), str(d["hash"]))  # type: ignore[call-overload]
-            return cls(tip, latency_s=lat)
-        return cls(None, str(d.get("error") or "missing"), d.get("detail"), lat)  # type: ignore[arg-type]
+            return cls(tip, latency_s=lat, lag=lag_i)
+        return cls(None, str(d.get("error") or "missing"), d.get("detail"), lat, lag_i)  # type: ignore[arg-type]
 
 
 MISSING = NodeSample(None, "missing", "no sample for this node in the round")
@@ -371,12 +489,20 @@ MISSING = NodeSample(None, "missing", "no sample for this node in the round")
 
 @dataclass(frozen=True, slots=True)
 class Round:
-    """All nodes' samples taken at ``ts`` (epoch seconds, the round's start)."""
+    """All nodes' samples taken at ``ts`` (epoch seconds, the round's start).
+
+    ``format`` 2 rounds (the ancestry rule) also carry ``headers``: the
+    headers the followers added since the previous round, each
+    ``(hash, slot, block, prev hash or None)`` with hashes as ``0x`` and 64
+    hex digits.
+    """
 
     index: int
     ts: float
     samples: Mapping[str, NodeSample]
     tail: bool = False
+    format: int = 1
+    headers: tuple[tuple[str, int, int, str | None], ...] = ()
 
     def to_json(self) -> str:
         d: dict[str, object] = {
@@ -386,17 +512,30 @@ class Round:
         }
         if self.tail:
             d["tail"] = True
+        if self.format != 1:
+            d["format"] = self.format
+            d["headers"] = [list(h) for h in self.headers]
         return json.dumps(d, sort_keys=True)
 
     @classmethod
     def from_dict(cls, d: Mapping[str, object]) -> Round:
         nodes = d["nodes"]
         assert isinstance(nodes, Mapping)
+        fmt = int(d.get("format", 1))  # type: ignore[call-overload]
+        if fmt not in (1, 2):
+            raise ValueError(f"round {d.get('round')}: unknown samples format {fmt}")
+        rows = d.get("headers") or []
+        headers = tuple(
+            (str(h), int(slot), int(block), None if prev is None else str(prev))
+            for h, slot, block, prev in rows  # type: ignore[misc, attr-defined]
+        )
         return cls(
             int(d["round"]),  # type: ignore[call-overload]
             float(d["ts"]),  # type: ignore[arg-type]
             {n: NodeSample.from_dict(s) for n, s in nodes.items()},
             bool(d.get("tail", False)),
+            fmt,
+            headers,
         )
 
 
@@ -655,7 +794,12 @@ class PairResult:
     ok: bool
     kind: str  # "agree" or a FAILURE_KINDS entry
     slot_distance: int | None = None
-    match: str | None = None  # same | history | lookahead | origin
+    match: str | None = None  # same | history | lookahead | origin | ancestor
+    #: The ancestry rule's proof of a ``diverged`` pair: ``same_slot`` (two
+    #: heads in one slot), ``fork`` (the walk down the higher head's parents
+    #: passed the lower head's slot) or ``unknown`` (a header on the walk never
+    #: reached the monitor, so no ancestry is shown).
+    evidence: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -668,7 +812,13 @@ class Evaluated:
 
 
 class Evaluator:
-    """Streams rounds and decides each pair's agreement once its lookahead has passed."""
+    """Streams rounds and decides each pair's agreement once its lookahead has passed.
+
+    This is the sampled rule (m7.0.7); :class:`AncestryEvaluator` is the
+    ancestry rule on followed chains (m7.0.7b).
+    """
+
+    rule = RULE_SAMPLED
 
     def __init__(
         self,
@@ -716,7 +866,7 @@ class Evaluator:
 
     def _normalise(self, rnd: Round) -> Round:
         samples = {n.name: rnd.samples.get(n.name, MISSING) for n in self.nodes}
-        return Round(rnd.index, rnd.ts, samples, rnd.tail)
+        return replace(rnd, samples=samples)
 
     def ingest(self, rnd: Round) -> list[Evaluated]:
         """Add a round; return the rounds whose lookahead is now complete."""
@@ -725,21 +875,14 @@ class Evaluator:
             # Round times must not go back: the fork-evidence scan and the
             # lookahead rely on reports being in time order. The live clock is
             # monotonic (steady_clock); this guards recorded or injected times.
-            rnd = Round(rnd.index, self.last_ts, rnd.samples, rnd.tail)
+            rnd = replace(rnd, ts=self.last_ts)
         missing = 0
         if self.last_ts is not None:
             gap = rnd.ts - self.last_ts
             if gap > self.max_gap_s:
                 missing = max(1, int(gap // self.interval_s) - 1)
         self.last_ts = rnd.ts
-        for name, s in rnd.samples.items():
-            if s.tip is not None:
-                self.seen[name].setdefault(s.tip.key, (rnd.ts, s.tip.slot))
-                self.last_slot[name] = s.tip.slot
-                if not s.tip.origin:
-                    at = self.at_height[name].setdefault(s.tip.block, [])
-                    if not at or at[-1][1] != s.tip.key:
-                        at.append((rnd.ts, s.tip.key))
+        self._record(rnd)
         self.pending.append((rnd, missing))
         out = []
         while self.pending and self.pending[0][0].ts + self.grace_s <= rnd.ts:
@@ -748,6 +891,17 @@ class Evaluator:
                 out.append(done)
         self._prune()
         return out
+
+    def _record(self, rnd: Round) -> None:
+        """Add a round's reports to the evidence (history and fork evidence)."""
+        for name, s in rnd.samples.items():
+            if s.tip is not None:
+                self.seen[name].setdefault(s.tip.key, (rnd.ts, s.tip.slot))
+                self.last_slot[name] = s.tip.slot
+                if not s.tip.origin:
+                    at = self.at_height[name].setdefault(s.tip.block, [])
+                    if not at or at[-1][1] != s.tip.key:
+                        at.append((rnd.ts, s.tip.key))
 
     def finish(self) -> list[Evaluated]:
         """Decide the remaining rounds with the lookahead there is (fail closed)."""
@@ -867,6 +1021,173 @@ class Evaluator:
                     del heights[h]
 
 
+class AncestryEvaluator(Evaluator):
+    """The ancestry rule on followed chains (m7.0.7b; module docstring).
+
+    The rounds carry each follower's head and the headers it added, so the
+    evaluator holds the union of the followed chains as a map from header
+    hash to (slot, block, prev hash), bounded to twice the slot window below
+    the lowest head still to be judged. Ancestry is a property of blocks: a
+    header's hash covers its prev hash, so "``a`` is an ancestor of ``b``"
+    is the same fact whichever follower delivered the headers between them.
+    """
+
+    rule = RULE_ANCESTRY
+
+    def __init__(self, nodes: Sequence[NodeSpec], **kw: float) -> None:
+        super().__init__(nodes, **kw)  # type: ignore[arg-type]
+        # hash -> (slot, block, prev hash or None)
+        self.headers: dict[str, tuple[int, int, str | None]] = {}
+        # hash -> (first round time it was on a Haskell node's followed chain, slot)
+        self.on_haskell: dict[str, tuple[float, int]] = {}
+        self.last_head: dict[str, Tip] = {}
+        self.head_moves: dict[str, dict[str, int]] = {
+            n.name: {"advance": 0, "advance_multi": 0, "switch": 0, "max_advance": 0}
+            for n in nodes
+        }
+        #: A bound on memory: a devnet adds a few headers a minute.
+        self.max_headers = 64 * max(64, self.window_slots)
+        self._rounds_since_prune = 0
+        # block number -> the header hashes the monitor received at it; two
+        # or more are a fork, whether or not a round ever saw it (a slot
+        # battle can resolve between two rounds).
+        self.by_height: dict[int, set[str]] = {}
+        self.forks: list[dict[str, object]] = []
+        self.fork_count = 0
+
+    def _record(self, rnd: Round) -> None:
+        for h, slot, block, prev in rnd.headers:
+            if h in self.headers:
+                continue
+            self.headers[h] = (slot, block, prev)
+            at = self.by_height.setdefault(block, set())
+            at.add(h)
+            if len(at) == 2:
+                self.fork_count += 1
+                if len(self.forks) < _MAX_LISTED:
+                    self.forks.append({"block": block, "ts": round(rnd.ts, 3), "hashes": at})
+        for name, s in rnd.samples.items():
+            t = s.tip
+            if t is None:
+                continue
+            self.last_slot[name] = t.slot
+            prev_head = self.last_head.get(name)
+            if prev_head is not None and prev_head.key != t.key and not rnd.tail:
+                moves = self.head_moves[name]
+                if t.block > prev_head.block and self.is_ancestor(prev_head, t):
+                    moves["advance"] += 1
+                    step = t.block - prev_head.block
+                    if step > 1:
+                        moves["advance_multi"] += 1
+                    moves["max_advance"] = max(moves["max_advance"], step)
+                else:
+                    moves["switch"] += 1
+            self.last_head[name] = t
+            if self.kinds[name] == "haskell" and not t.origin:
+                self._mark_haskell(t.hash, rnd.ts)
+
+    def _mark_haskell(self, head: str, ts: float) -> None:
+        """Record ``head`` and its ancestors as on a Haskell node's followed chain at ``ts``."""
+        cur: str | None = head
+        while cur is not None and cur not in self.on_haskell:
+            e = self.headers.get(cur)
+            if e is None:
+                return
+            self.on_haskell[cur] = (ts, e[0])
+            cur = e[2]
+
+    def is_ancestor(self, lo: Tip, hi: Tip) -> bool | None:
+        """Is ``lo`` ``hi`` or one of its ancestors? ``None``: a header on the way is unknown."""
+        if lo.origin:
+            return True
+        cur: str | None = hi.hash
+        while cur is not None:
+            if cur == lo.hash:
+                return True
+            e = self.headers.get(cur)
+            if e is None:
+                return None
+            if e[0] <= lo.slot:
+                return False
+            cur = e[2]
+        return False
+
+    def _confirmed(self, tip: Tip, node: str, limit: float) -> bool:
+        """A vibe head counts only once it is on a Haskell node's followed chain (by ``limit``)."""
+        if self.kinds[node] == "haskell" or tip.origin:
+            return True
+        e = self.on_haskell.get(tip.hash)
+        return e is not None and e[0] <= limit
+
+    def decide(
+        self, rnd: Round, limit: float, window_slots: int | None = None
+    ) -> dict[tuple[str, str], PairResult]:
+        window = self.window_slots if window_slots is None else window_slots
+        out = {}
+        for a, b in self.pairs:
+            sa, sb = rnd.samples[a], rnd.samples[b]
+            if sa.tip is None or sb.tip is None:
+                failed = sa if sa.tip is None else sb
+                out[(a, b)] = PairResult(False, failed.error or "missing")
+                continue
+            ta, tb = sa.tip, sb.tip
+            dist = abs(ta.slot - tb.slot)
+            rel: bool | None
+            evidence = None
+            if ta.key == tb.key:
+                rel, match = True, "same"
+            elif ta.origin or tb.origin:
+                rel, match = True, "origin"
+            elif ta.slot == tb.slot:
+                rel, match, evidence = False, None, "same_slot"  # two blocks in one slot
+            else:
+                lo, hi = (ta, tb) if ta.slot < tb.slot else (tb, ta)
+                rel, match = self.is_ancestor(lo, hi), "ancestor"
+                evidence = {False: "fork", None: "unknown"}.get(rel)  # type: ignore[arg-type]
+            if rel is not True and dist <= window:
+                out[(a, b)] = PairResult(False, "diverged", dist, evidence=evidence)
+            elif rel is False:
+                out[(a, b)] = PairResult(False, "diverged", dist, evidence=evidence)
+            elif dist > window:
+                out[(a, b)] = PairResult(False, "slot_distance", dist, match)
+            elif not (self._confirmed(ta, a, limit) and self._confirmed(tb, b, limit)):
+                out[(a, b)] = PairResult(False, "unconfirmed", dist, match)
+            else:
+                out[(a, b)] = PairResult(True, "agree", dist, match)
+        return out
+
+    def _prune(self) -> None:
+        self._rounds_since_prune += 1
+        if self._rounds_since_prune < 64 and len(self.headers) <= self.max_headers:
+            return
+        self._rounds_since_prune = 0
+        slots = [
+            s.tip.slot for r, _ in self.pending for s in r.samples.values() if s.tip is not None
+        ]
+        slots.extend(self.last_slot.values())
+        if not slots:
+            return
+        # Twice the window: a pair more than the window apart can still be
+        # shown to be on two chains (diverged rather than slot_distance).
+        floor = min(slots) - 2 * self.window_slots
+        self.headers = {h: v for h, v in self.headers.items() if v[0] >= floor}
+        if len(self.headers) > self.max_headers:
+            keep = sorted(self.headers.items(), key=lambda kv: kv[1][0])[-self.max_headers :]
+            self.headers = dict(keep)
+        self.on_haskell = {h: v for h, v in self.on_haskell.items() if h in self.headers}
+        heights = {v[1] for v in self.headers.values()}
+        self.by_height = {b: at for b, at in self.by_height.items() if b in heights}
+
+
+def make_evaluator(nodes: Sequence[NodeSpec], rule: str, **kw: float) -> Evaluator:
+    """The evaluator of ``rule`` (``RULE_ANCESTRY`` or ``RULE_SAMPLED``)."""
+    if rule == RULE_ANCESTRY:
+        return AncestryEvaluator(nodes, **kw)
+    if rule == RULE_SAMPLED:
+        return Evaluator(nodes, **kw)  # type: ignore[arg-type]
+    raise ValueError(f"unknown rule {rule!r}")
+
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
@@ -883,6 +1204,11 @@ class _Tally:
     max_slot_distance: int | None = None
     failures: dict[str, int] = field(default_factory=dict)
     match: dict[str, int] = field(default_factory=dict)
+    evidence: dict[str, int] = field(default_factory=dict)
+
+    def add_evidence(self, evidence: Iterable[str]) -> None:
+        for k in set(evidence):
+            self.evidence[k] = self.evidence.get(k, 0) + 1
 
     def add(self, ok: bool, kinds: Iterable[str], dist: int | None, match: str | None) -> None:
         self.rounds += 1
@@ -897,7 +1223,7 @@ class _Tally:
             self.match[match] = self.match.get(match, 0) + 1
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        d: dict[str, object] = {
             "rounds": self.rounds,
             "agreed": self.agreed,
             "ratio": _ratio(self.agreed, self.rounds),
@@ -905,6 +1231,10 @@ class _Tally:
             "failures": dict(sorted(self.failures.items())),
             "match": dict(sorted(self.match.items())),
         }
+        if self.evidence:
+            # The ancestry rule: what proved each diverged round (PairResult).
+            d["diverged_evidence"] = dict(sorted(self.evidence.items()))
+        return d
 
 
 @dataclass(slots=True)
@@ -1012,12 +1342,15 @@ class Summary:
         per_class: dict[str, list[tuple[tuple[str, str], PairResult]]] = {}
         for p, r in e.pairs.items():
             self.pair_tally[p].add(r.ok, [r.kind], r.slot_distance, r.match)
+            if r.evidence is not None:
+                self.pair_tally[p].add_evidence([r.evidence])
             per_class.setdefault(self.ev.pair_class(p), []).append((p, r))
         for c, results in per_class.items():
             ok = all(r.ok for _, r in results)
             kinds = [r.kind for _, r in results if not r.ok]
             dists = [r.slot_distance for _, r in results if r.slot_distance is not None]
             self._class_round(c, w, ts, ok, kinds, max(dists) if dists else None)
+            self.class_tally[c].add_evidence(r.evidence for _, r in results if r.evidence)
 
     def _class_round(
         self, c: str, w: dict[str, object], ts: float, ok: bool, kinds: list[str], dist: int | None
@@ -1139,7 +1472,8 @@ class Summary:
         verdict = self.verdict()
         return {
             "tool": "vibe.tools.oracle.tipmon",
-            "format": 1,
+            "format": SUMMARY_FORMAT,
+            "rule": ev.rule,
             "run": self.run,
             "started": round(self.started, 3),
             "ended": round(ended, 3) if ended is not None else None,
@@ -1167,6 +1501,11 @@ class Summary:
                         if n.name in self.watchdogs
                         else None
                     ),
+                    **(
+                        {"head_moves": dict(ev.head_moves[n.name])}
+                        if isinstance(ev, AncestryEvaluator)
+                        else {}
+                    ),
                 }
                 for n in ev.nodes
             },
@@ -1187,6 +1526,19 @@ class Summary:
                 }
                 for _, w in sorted(self.windows.items())
             ],
+            **(
+                {
+                    "forks": {
+                        "count": ev.fork_count,
+                        "listed": [
+                            {**f, "hashes": sorted(f["hashes"])}  # type: ignore[call-overload]
+                            for f in ev.forks
+                        ],
+                    }
+                }
+                if isinstance(ev, AncestryEvaluator)
+                else {}
+            ),
             "watchdog": {
                 "horizon": None if self.horizon is None else self.horizon.to_dict(),
                 "trip_count": self.trip_count,
@@ -1215,10 +1567,96 @@ def steady_clock(
     return lambda: offset + mono()
 
 
+def rule_for(nodes: Sequence[NodeSpec]) -> str:
+    """The ancestry rule when every node is followed (``n2n``), else the sampled rule."""
+    methods = {n.method for n in nodes}
+    if "n2n" in methods and methods != {"n2n"}:
+        raise ValueError(
+            "the chain-sync follower (n2n) judges every node by ancestry: do not mix it"
+            f" with cli or ping nodes ({sorted(methods)})"
+        )
+    return RULE_ANCESTRY if methods == {"n2n"} else RULE_SAMPLED
+
+
+class FollowerPool:
+    """One :class:`~vibe.tools.oracle.tipmon_follow.Follower` per ``n2n`` node; a round source."""
+
+    def __init__(
+        self,
+        nodes: Sequence[NodeSpec],
+        magic: int,
+        *,
+        window_slots: int = WINDOW_SLOTS,
+        probe_timeout_s: float = PROBE_TIMEOUT_S,
+        keepalive_s: float = DEFAULT_KEEPALIVE_S,
+        reconnect_s: float = 1.0,
+        connect: Callable[[NodeSpec], Callable[[], socket.socket]] | None = None,
+        recorders: Mapping[str, Callable[[str, bytes], None]] | None = None,
+    ) -> None:
+        def tcp(node: NodeSpec) -> Callable[[], socket.socket]:
+            host, _, port = node.target.rpartition(":")
+            return tipmon_follow.tcp_connect(host.strip("[]"), int(port), probe_timeout_s)
+
+        connect = connect or tcp
+        self.followers = {
+            n.name: tipmon_follow.Follower(
+                n.name,
+                connect(n),
+                magic,
+                window_slots=window_slots,
+                liveness_timeout=probe_timeout_s,
+                keepalive_interval=keepalive_s,
+                reconnect_delay=reconnect_s,
+                recorder=(recorders or {}).get(n.name),
+            )
+            for n in nodes
+        }
+
+    def start(self) -> FollowerPool:
+        for f in self.followers.values():
+            f.start()
+        return self
+
+    def stop(self) -> None:
+        for f in self.followers.values():
+            f.stop()
+
+    def snapshot(
+        self,
+    ) -> tuple[dict[str, NodeSample], tuple[tuple[str, int, int, str | None], ...]]:
+        """Every follower's head or failure, and the new headers (each once)."""
+        samples: dict[str, NodeSample] = {}
+        headers: dict[str, tuple[str, int, int, str | None]] = {}
+        for name, f in self.followers.items():
+            try:
+                s = f.snapshot()
+            except Exception as e:  # noqa: BLE001 - a follower bug is a failure, never agreement
+                samples[name] = NodeSample(None, "protocol", f"follower error: {e!r}"[:300])
+                continue
+            for h in s.new_headers:
+                key = "0x" + h.hash.hex()
+                headers.setdefault(
+                    key, (key, h.slot, h.block, None if h.prev is None else "0x" + h.prev.hex())
+                )
+            if not s.ok:
+                samples[name] = NodeSample(None, s.error, s.detail, s.rtt_s)
+                continue
+            head = s.head
+            tip = (
+                GENESIS_TIP if head is None else Tip(head.slot, head.block, "0x" + head.hash.hex())
+            )
+            lag = None if s.tip_block is None else max(0, s.tip_block - tip.block)
+            samples[name] = NodeSample(tip, latency_s=s.rtt_s, lag=lag)
+        return samples, tuple(headers.values())
+
+
 class TipMon:
     """Samples every node, keeps the histories, judges agreement and runs the watchdogs.
 
-    Implements :class:`vibe.tools.oracle.types.TipMonitor`.
+    Implements :class:`vibe.tools.oracle.types.TipMonitor`. With a ``source``
+    (a :class:`FollowerPool`) the rounds are follower snapshots judged by the
+    ancestry rule; otherwise ``probe`` reads each node's tip (the sampled
+    rule).
     """
 
     def __init__(
@@ -1226,6 +1664,8 @@ class TipMon:
         nodes: Sequence[NodeSpec],
         probe: Callable[[NodeSpec], NodeSample],
         *,
+        source: FollowerPool | None = None,
+        rule: str | None = None,
         horizon: Horizon | None = None,
         window_slots: int = WINDOW_SLOTS,
         grace_s: float = DEFAULT_GRACE_S,
@@ -1239,10 +1679,15 @@ class TipMon:
     ) -> None:
         self.nodes = list(nodes)
         self.probe = probe
+        self.source = source
+        self.rule = rule if rule is not None else rule_for(nodes)
+        if source is not None and self.rule != RULE_ANCESTRY:
+            raise ValueError("a follower source is judged by the ancestry rule")
         self.clock = steady_clock() if clock is None else clock
         self.sink = sink
-        self.evaluator = Evaluator(
+        self.evaluator = make_evaluator(
             nodes,
+            self.rule,
             window_slots=window_slots,
             grace_s=grace_s,
             interval_s=interval_s,
@@ -1272,7 +1717,7 @@ class TipMon:
     def ingest(self, rnd: Round) -> None:
         """Record one round (live or replayed)."""
         if self.latest is not None and rnd.ts < self.latest.ts:
-            rnd = Round(rnd.index, self.latest.ts, rnd.samples, rnd.tail)  # never back
+            rnd = replace(rnd, ts=self.latest.ts)  # never back
         self.latest = rnd
         self._next_index = rnd.index + 1
         if self.sink is not None:
@@ -1288,7 +1733,20 @@ class TipMon:
             self.summary.add(e)
 
     def poll(self, tail: bool = False) -> Round:
-        """Probe every node at once and ingest the round."""
+        """Probe every node at once (or snapshot every follower) and ingest the round."""
+        if self.source is not None:
+            ts = self.clock()
+            try:
+                samples, headers = self.source.snapshot()
+            except Exception as e:  # noqa: BLE001 - a source bug is a failure, never agreement
+                samples = {
+                    n.name: NodeSample(None, "protocol", f"follower error: {e!r}"[:300])
+                    for n in self.nodes
+                }
+                headers = ()
+            rnd = Round(self._next_index, ts, samples, tail, 2, headers)
+            self.ingest(rnd)
+            return rnd
         if self._pool is None:
             self._pool = ThreadPoolExecutor(max_workers=len(self.nodes))
         ts = self.clock()
@@ -1306,6 +1764,8 @@ class TipMon:
     def finish(self) -> None:
         for e in self.evaluator.finish():
             self.summary.add(e)
+        if self.source is not None:
+            self.source.stop()
         if self._pool is not None:
             self._pool.shutdown(wait=False)
             self._pool = None
@@ -1353,6 +1813,10 @@ def replay(
     Haskell-only control run (``verdict.run``).
     """
     sel = list(rounds)
+    formats = {r.format for r in sel}
+    if len(formats) > 1:
+        raise ValueError(f"samples mix formats {sorted(formats)}")
+    rule = RULE_ANCESTRY if formats == {2} else RULE_SAMPLED
     counted = [
         r
         for r in sel
@@ -1368,6 +1832,7 @@ def replay(
         started=started,
         clock=lambda: started,
         haskell_control=haskell_control,
+        rule=rule,
         **kw,
     )
     if horizon is not None:
@@ -1384,7 +1849,7 @@ def replay(
                     r.ts, r.samples.get(name, MISSING).tip
                 )  # trips before the range are dropped
         context = r.tail or before or (until is not None and r.ts > until)
-        mon.ingest(Round(r.index, r.ts, r.samples, context))
+        mon.ingest(replace(r, tail=context))
     mon.finish()
     return mon.summary.to_dict(until if until is not None else counted[-1].ts)
 
@@ -1400,7 +1865,7 @@ def _nodes(args: argparse.Namespace) -> list[NodeSpec]:
         specs = [s for s in os.environ["TIPMON_NODES"].split(",") if s.strip()]
     nodes = [NodeSpec.parse(s.strip()) for s in specs]
     vibe = [n.name for n in nodes if n.kind != "haskell"]
-    if args.haskell_control and vibe:
+    if getattr(args, "haskell_control", False) and vibe:
         raise SystemExit(
             f"--haskell-control: a Haskell-only control run monitors no vibe node, got {vibe}"
         )
@@ -1425,10 +1890,24 @@ def _cmd_run(args: argparse.Namespace) -> int:
         fh.write(rnd.to_json() + "\n")
         fh.flush()
 
+    try:
+        rule = rule_for(nodes)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
     probe = CliProbe(args.magic, cardano_cli=args.cardano_cli, timeout_s=args.probe_timeout)
+    source = None
+    if rule == RULE_ANCESTRY:
+        source = FollowerPool(
+            nodes,
+            args.magic,
+            window_slots=args.window_slots,
+            probe_timeout_s=args.probe_timeout,
+            keepalive_s=args.keepalive,
+        ).start()
     mon = TipMon(
         nodes,
         probe,
+        source=source,
         horizon=horizon,
         window_slots=args.window_slots,
         grace_s=args.grace,
@@ -1454,6 +1933,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             {
                 "tipmon": "start",
                 "nodes": [n.name for n in nodes],
+                "rule": mon.rule,
                 "run": mon.summary.run,
                 "horizon": horizon.to_dict() if horizon else None,
             }
@@ -1506,6 +1986,63 @@ def _cmd_replay(args: argparse.Namespace) -> int:
     return 0 if summary["verdict"]["ok"] else 1  # type: ignore[index]
 
 
+def _cmd_follow(args: argparse.Namespace) -> int:
+    """Follow nodes for a while and print their state each interval (capture and smoke)."""
+    nodes = _nodes(args)
+    if not nodes or any(n.method != "n2n" for n in nodes):
+        raise SystemExit("follow needs --node NAME=KIND:n2n:HOST:PORT (or TIPMON_NODES)")
+    recorders: dict[str, tipmon_follow.TranscriptRecorder] = {}
+    if args.record:
+        args.record.mkdir(parents=True, exist_ok=True)
+        for n in nodes:
+            recorders[n.name] = tipmon_follow.TranscriptRecorder(
+                args.record / f"{n.name}.jsonl",
+                {
+                    "node": n.name,
+                    "kind": n.kind,
+                    "magic": args.magic,
+                    "versions": list(tipmon_follow.N2N_VERSIONS),
+                },
+            )
+    pool = FollowerPool(
+        nodes,
+        args.magic,
+        window_slots=args.window_slots,
+        probe_timeout_s=args.probe_timeout,
+        keepalive_s=args.keepalive,
+        recorders=recorders,
+    ).start()
+    end = time.monotonic() + args.duration
+    try:
+        while time.monotonic() < end:
+            time.sleep(args.interval)
+            samples, headers = pool.snapshot()
+            row = {n: s.to_dict() for n, s in samples.items()}
+            print(
+                json.dumps(
+                    {"t": round(time.time(), 3), "new_headers": len(headers), "nodes": row},
+                    sort_keys=True,
+                ),
+                flush=True,
+            )
+    except KeyboardInterrupt:
+        pass
+    pool.stop()
+    for r in recorders.values():
+        r.close()
+    stats = {
+        name: {
+            "version": f.version,
+            "stats": f.stats,
+            "followed": len(f.chain()),
+            "last_failure": f.last_failure,
+        }
+        for name, f in pool.followers.items()
+    }
+    print(json.dumps({"follow": "end", "followers": stats}, sort_keys=True), flush=True)
+    return 0
+
+
 def _cmd_horizon(args: argparse.Namespace) -> int:
     print(json.dumps(load_horizon(args.genesis).to_dict(), indent=2, sort_keys=True))
     return 0
@@ -1521,7 +2058,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument(
             "--node",
             action="append",
-            help="NAME=haskell|vibe:cli|ping:TARGET (repeatable; default $TIPMON_NODES)",
+            help="NAME=haskell|vibe:n2n|cli|ping:TARGET (repeatable; default $TIPMON_NODES)",
         )
         p.add_argument("--genesis", type=Path, help="shelley-genesis.json (enables the watchdog)")
         p.add_argument("--window-slots", type=int, default=WINDOW_SLOTS)
@@ -1547,6 +2084,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="seconds (default $TIPMON_DURATION, else until stopped)",
     )
     p.add_argument("--cardano-cli", default="cardano-cli")
+    p.add_argument(
+        "--keepalive",
+        type=float,
+        default=DEFAULT_KEEPALIVE_S,
+        help="seconds between the followers' keep-alive requests",
+    )
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--verbose", action="store_true", help="print every round")
     p.set_defaults(func=_cmd_run)
@@ -1558,6 +2101,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--until", type=float)
     p.add_argument("--out", type=Path)
     p.set_defaults(func=_cmd_replay)
+
+    p = sub.add_parser(
+        "follow", help="follow n2n nodes and print their state (capture with --record)"
+    )
+    p.add_argument("--node", action="append", help="NAME=haskell|vibe:n2n:HOST:PORT (repeatable)")
+    p.add_argument("--magic", type=int, default=int(os.environ.get("TIPMON_MAGIC", "42")))
+    p.add_argument("--duration", type=float, default=60.0)
+    p.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_S)
+    p.add_argument("--window-slots", type=int, default=WINDOW_SLOTS)
+    p.add_argument("--probe-timeout", type=float, default=PROBE_TIMEOUT_S)
+    p.add_argument("--keepalive", type=float, default=DEFAULT_KEEPALIVE_S)
+    p.add_argument("--record", type=Path, help="write each node's SDU transcript here")
+    p.set_defaults(func=_cmd_follow)
 
     p = sub.add_parser("horizon", help="print the ChainWatchdog horizon of a genesis")
     p.add_argument("--genesis", type=Path, required=True)

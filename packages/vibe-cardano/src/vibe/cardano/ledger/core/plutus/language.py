@@ -176,9 +176,9 @@ class PlutusRunnable:
 
     ``decoded`` is ``plutusRunnableResult``: either the plutus-ledger-api
     ``ScriptForEvaluation`` or the ``ScriptDecodeError`` that
-    ``deserialiseScript`` raised (both defined by module 5.7,
-    in the uplc fork's ``uplc.ledger_api``, decision of 2026-12-22). It is typed
-    ``object`` here because contracts import no implementation module.
+    ``deserialiseScript`` raised (both the uplc fork's, module 5.7, through the
+    core-types facade). It is typed ``object`` here because the facade is
+    imported lazily, when a script is decoded.
     """
 
     plutus: Plutus
@@ -230,18 +230,18 @@ def decode_plutus_runnable(pv_major: int, p: Plutus) -> PlutusRunnable:
     ``ScriptDecodeError`` (``CBORDeserialiseError``, ``RemainderError``,
     ``LedgerLanguageNotAvailableError``, ``PlutusCoreLanguageNotAvailableError``,
     the core-types facade's) is kept in :attr:`PlutusRunnable.decoded`, and the
-    decoded program otherwise. ``deserialiseScript`` is the uplc fork's
-    (``unflatten`` with ``ledger_language``/``protocol_version``, plutus 1.71
-    ``PlutusLedgerApi.Common.SerialisedScript.deserialiseScript``).
+    ``ScriptForEvaluation`` otherwise. ``deserialiseScript`` is the uplc fork's
+    port of plutus 1.71 ``PlutusLedgerApi.Common.SerialisedScript.deserialiseScript``
+    (SerialisedScript.hs:244-278).
     """
-    from vibe.cardano.core_types import ScriptDecodeError, unflatten
+    from vibe.cardano.core_types import ScriptDecodeError, deserialise_script
 
     decoded: object
     try:
-        decoded = unflatten(
+        decoded = deserialise_script(
+            _deserialise_ledger_language(p.language),
+            to_major_protocol_version(pv_major),
             p.binary.original_bytes,
-            ledger_language=_deserialise_ledger_language(p.language),
-            protocol_version=to_major_protocol_version(pv_major),
         )
     except ScriptDecodeError as e:
         decoded = e

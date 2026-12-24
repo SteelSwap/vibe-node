@@ -1,0 +1,19 @@
+{
+  "cases": [
+    "control",
+    "synthetic",
+    "word64"
+  ],
+  "generator": "python -m vibe.tools.oracle.drep_pulser_vectors",
+  "oracle": {
+    "image_id": "sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+    "ops": [
+      "load_snapshot",
+      "tick",
+      "digests"
+    ],
+    "target": "cardano-node 11.2.4"
+  },
+  "source_snapshot": "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser",
+  "tick_slot": 1500
+}

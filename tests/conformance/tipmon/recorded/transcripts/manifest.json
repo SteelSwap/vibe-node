@@ -1,0 +1,16 @@
+{
+  "captured": "2026-12-24, the m7.0.7b devnet capture (infra/devnet/scripts/tipmon-capture.sh), `tipmon follow --record`",
+  "format": "line 1: {transcript: 1, node, kind, magic, versions}; then one line per SDU: t (seconds since the connect), dir (c = sent by the follower, s = sent by the node), sdu (hex, the 8-byte mux header included)",
+  "haskell_node_1_query_tip_after_capture": {
+    "block": 72,
+    "epoch": 4,
+    "era": "Conway",
+    "hash": "59ee0eb4374a12bdc42c2762b3468ecac52785141286027e2bbb9c34664d6c1f",
+    "slot": 2203
+  },
+  "nodes": {
+    "haskell-node-1": "cardano-node 11.2.4 (the vibe-devnet-init:11.2.4 toolbox image), block producer: the whole 120 s capture",
+    "haskell-node-2": "cardano-node 11.2.4, block producer: the first 60 s",
+    "vibe-uv-standin": "vibe-node as a keyless relay: the first three sessions"
+  }
+}

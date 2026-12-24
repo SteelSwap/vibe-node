@@ -120,10 +120,8 @@ libsecp256k1 has to be installed separately.
 
 - **Version.** cardano-node 11.2.4 links libsecp256k1 **0.3.2** (tag `v0.3.2`,
   commit `acf5c55a`, built by its iohk-nix pin). The fork's
-  `install_secp256k1.sh` on fork master (since theeldermillenial/uplc#14)
-  builds that version with the same configure flags; the copy at the current
-  `vendor/uplc` pin still builds an older commit (`ac83be33`), so take the
-  script from fork master until the pin bump. A distribution package
+  `vendor/uplc/install_secp256k1.sh` (since theeldermillenial/uplc#14)
+  builds that version with the same configure flags. A distribution package
   or a newer release may answer some inputs differently; see the gap entry
   [CI and images use the distribution libsecp256k1](../specs/gaps/plutus.md#plutus-ci-and-the-node-images-use-the-distributions-libsecp256k1-not-the-pinned-032).
 - **Location.** python-secp256k1-cardano loads the library from the path in
@@ -133,12 +131,12 @@ libsecp256k1 has to be installed separately.
   does not search, for example a package manager's own prefix, set
   `PYSECP_SO` to the full path of the shared library before running pytest.
   CI sets it in `tests.yml`.
-- **When it is missing.** At the current `vendor/uplc` pin the fork still
-  tolerates a missing library and turns a secp256k1 builtin call into a
-  script failure, so tests that evaluate such builtins fail rather than skip.
-  Fork master fails `import uplc` instead (`uplc.crypto_libs`); that reaches
-  vibe-node with the uplc pin bump (module 5.10). See the gap entry
-  [the pinned uplc swallows a missing crypto library](../specs/gaps/plutus.md#plutus-the-pinned-uplc-turns-a-missing-crypto-library-into-a-script-failure).
+- **When it is missing.** `import uplc` fails with `CryptoLibraryError`
+  (`uplc.crypto_libs`), so every test that imports the Plutus layer fails
+  rather than skips. The uplc pin before module 5.7b tolerated a missing
+  library and turned a secp256k1 builtin call into a script failure; see the
+  gap entry
+  [the uplc pin before #14 turned a missing crypto library into a script failure](../specs/gaps/plutus.md#plutus-the-uplc-pin-before-14-turned-a-missing-crypto-library-into-a-script-failure).
 
 To run one system locally, pass its test paths (CONVENTIONS §7 has the table),
 for example `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.
@@ -152,13 +150,21 @@ takes the lock and runs a command there. The lock has two slots (m7.0.6b):
 the long slot (the default) runs one devnet at a time with no time limit; the
 short slot (`--slot short`) runs one more next to it, for checks of at most
 15 minutes that use only images already on the host (a larger `--duration`
-is refused and the command is stopped at the limit). `--exclusive` takes
+is refused and the command is stopped at the limit; its docker wrapper also
+refuses image removals, prunes and compose scaling). `--exclusive` takes
 both slots, long first, for runs whose numbers must be quiet, such as memory
 soaks and benchmarks. Each slot sweeps and tears down only its own resources
-(`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one); the
-details, and which run uses which slot, are in `infra/devnet/README.md`,
-"Project runs". The Docker-free tests of the lock are in
-`tests/conformance/devnet_lock/`.
+(`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one). A
+long run labels the vibe-node, test and init images it builds with the
+shipped commit and tags them `<repo>:<commit12>` too (the 5 newest such tags
+per image are kept; the init image keeps `vibe-devnet-init:11.2.4` as well);
+no program the lock script starts, the command included, inherits a lock
+descriptor; every run prints the revision of the images it uses, and a
+short run with `--require-image-commit` uses only the images of its own
+commit, refusing at once when a long run of that commit has not built them.
+The details, which descriptors a run's children inherit, and which run uses
+which slot, are in `infra/devnet/README.md`, "Project runs". The Docker-free
+tests of the lock are in `tests/conformance/devnet_lock/`.
 
 ```bash
 # Acceptance smoke check: both Haskell nodes forge and agree, header PV per profile
@@ -167,6 +173,11 @@ infra/devnet/devnet-run --purpose "smoke" --duration 25m --profile conway
 # The same in the short slot, next to a long run
 infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
     -- env TIMEOUT=420 infra/devnet/scripts/smoke.sh
+
+# A short run that must use the images built from its own commit (a long run
+# of that commit builds and tags them first)
+infra/devnet/devnet-run --slot short --require-image-commit --purpose "quick tests" \
+    --duration 15m -- env MIN_BLOCKS=50 TIMEOUT=600 infra/devnet/scripts/run_devnet_tests.sh -k handshake
 
 # tests/integration/devnet (live handshake, chain-sync, block-fetch), --require-oracles
 infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
@@ -185,48 +196,64 @@ infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
 
 ### Tip monitor (criterion 7)
 
-`vibe.tools.oracle.tipmon` (m7.0.7) measures acceptance criterion 7 on the
-devnet. Every second it reads every node's tip at once: the Haskell nodes
-with `cardano-cli query tip`, vibe with `cardano-cli ping --mode tip` over
-N2N. Two nodes agree in a round when one's tip is in the other's recent tip
-history and their slots are at most 2160 apart. vibe is checked against each
-Haskell node, and the two Haskell nodes against each other as the control.
-It fails closed: a node that cannot be read is a failure (`unreachable`,
-`timeout`, `parse`, `missing`), never agreement.
+`vibe.tools.oracle.tipmon` (m7.0.7, m7.0.7b) measures acceptance criterion 7
+on the devnet. Since m7.0.7b it follows every node's chain, Haskell and vibe
+alike, over node-to-node chain-sync as a Haskell client does (handshake V14
+or V15, initiator-only; `MsgFindIntersect`, then `MsgRequestNext` with
+`MsgRollForward`, `MsgRollBackward` and `MsgAwaitReply`; keep-alive). Each
+follower keeps its node's chain as headers, hashed by the monitor
+(Blake2b-256 of the header bytes) and bounded to 2160 slots, and checks that
+every header extends it and every rollback lands on it. Every second the
+monitor judges each pair by exact ancestry: two heads agree when they are the
+same block, or the lower one is an ancestor of the other, within 2160 slots.
+A burst of blocks is therefore never a divergence, and a fork (two blocks at
+one height, a partition) is one for as long as it lasts; each diverged pair
+records its proof (`same_slot`, `fork` or `unknown`), and the summary lists
+every fork the monitor received (`forks`), including one settled between two
+rounds. A vibe head must
+also reach a Haskell node's followed chain within 10 s (`unconfirmed`
+otherwise), so a vibe chain no Haskell node adopts never agrees. vibe is
+checked against each Haskell node, and the two Haskell nodes against each
+other as the control. It fails closed: a node that cannot be followed is a
+classified failure (`unreachable`, `timeout`, `handshake`, `protocol`,
+`invalid_header`, `rollback`, `no_intersection`, `syncing`, `lagging`,
+`missing`), never agreement, and never stops the monitor. The monitor needs
+only the standard library: its CBOR is one small strict module
+(`tipmon_cbor`), and it imports nothing of vibe-node.
 
 A per-node stall watchdog ports cardano-testnet's `chainStallWatchdog`. It
-trips when a node's block number has not changed for `max 60 (2 x horizon)`
-seconds. The horizon is `ceiling (3k / f)` slots of the devnet genesis (k = 5,
-f = 0.05, 0.1 s slots: 30 s, so a trip after 60 s). The output is
-`samples.jsonl` plus a `summary.json` that the m7.0.13 soak report embeds.
-The design, the Haskell citations and the phases of `tipmon-check.sh` are in
-`infra/devnet/README.md`, "The tip monitor". The recorded runs are in
-`infra/devnet/results/m7.0.7/`. In the 2 h control the two Haskell nodes
-agreed in 7,058 of 7,059 rounds. The one exception is a false divergence: four
-blocks arrived within 1.5 s, and each node passed the other's sampled tip
-between two of its own samples. The rule compares sampled tips, not chains.
-A match is void when either node was sampled at a different block of the
-other's tip height (fork evidence). That keeps a short fork, which resolves
-within the 10 s lookahead, from scoring as agreement, at the cost of an
-occasional false divergence on a burst of blocks. A vibe tip also counts only
-when a Haskell node reported it, or when vibe is behind and catches up to the
-Haskell tip within the lookahead, so a garbage or foreign vibe tip never
-matches through vibe's own history. A ping tip with an empty hash and a
-non-zero slot is a `parse` failure, not genesis, and round times come from a
-monotonic clock.
+trips when a node's followed head has not changed height for `max 60 (2 x
+horizon)` seconds. The horizon is `ceiling (3k / f)` slots of the devnet
+genesis (k = 5, f = 0.05, 0.1 s slots: 30 s, so a trip after 60 s). The
+output is `samples.jsonl` (each round's heads and new headers) plus a
+`summary.json` that the m7.0.13 soak report embeds. The design, the Haskell
+citations and the phases of `tipmon-check.sh` (which ends with the m7.0.7b
+acceptance checks, `acceptance.json`) are in `infra/devnet/README.md`, "The
+tip monitor". Nodes read with `cardano-cli` (`cli`, `ping`) are still judged
+by the m7.0.7 sampled rule, and `tipmon replay` judges the stored m7.0.7 runs
+(`infra/devnet/results/m7.0.7/`) with it. In that run's 2 h control the two
+Haskell nodes agreed in 7,058 of 7,059 rounds; the one exception was a false
+divergence on a burst of four blocks, which the follower removes.
 
 The verdict needs vibe: a run in which vibe produced nothing is not ok, even
 though nothing disagreed. `ok` needs at least one monitored vibe node; every
 vibe node must report a tip past genesis (`vibe_observed`) and agree with both
 Haskell nodes in every judged round, besides the control and the watchdog;
 every Haskell node must report a tip past genesis too (two nodes still at
-genesis agree with each other); `reasons` lists every failed condition. A Haskell-only run is judged without vibe only when it is
-declared a control (`--haskell-control`), and its verdict is then labelled
-`run: haskell-control`.
+genesis agree with each other); `reasons` lists every failed condition. A
+Haskell-only run is judged without vibe only when it is declared a control
+(`--haskell-control`), and its verdict is then labelled `run: haskell-control`.
 
 The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
-suite) check the agreement rule, every fail-closed path and the watchdog. They
-use tips the 11.2.4 binaries printed and recorded devnet rounds.
+suite) check the CBOR module against cbor2, the follower's state machine
+against a scripted fake node (agency, every message, `MsgAwaitReply`
+with and without the announced tip on the chain, rollbacks past the window,
+split and coalesced SDUs, garbage, flooding, closed and stalled
+connections), the
+follower on transcripts recorded from a Haskell 11.2.4 node and from vibe on
+the devnet, the ancestry rule (identical chains, a node behind, a burst, a
+fork at one height, a partition that heals, vibe heads no Haskell node
+adopts), the sampled rule, every fail-closed path and the watchdog.
 
 The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,

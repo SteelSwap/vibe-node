@@ -1,0 +1,22 @@
+devnet-run: project vibe-devnet-<session>-20261224t060837-68fa, profile conway, commit d08258f36fd4
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@d08258f36fd4 purpose="m7.0.6b follow-ups: build and tag" start=2026-12-24T06:08:43Z duration=45m project=vibe-devnet-<session>-20261224t060837-68fa
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:b9c0a7af6bb9 revision 66354fcc3addd941a87fc42d0abe077dd8647269 (not the shipped commit d08258f36fd4)
+devnet-run: vibe-devnet-tests:local = sha256:69b085613aed revision 66354fcc3addd941a87fc42d0abe077dd8647269 (not the shipped commit d08258f36fd4)
+ ✔ devnet-tests  Built0.0s 
+ ✔ vibe-node     Built0.0s 
+devnet-run: tearing down vibe-devnet-<session>-20261224t060837-68fa (exit 0)
+devnet-run: tagged vibe-devnet-vibe-node:d08258f36fd4 (revision d08258f36fd4ff1d935c6fccab130df64fa71f17)
+devnet-run: tagged vibe-devnet-tests:d08258f36fd4 (revision d08258f36fd4ff1d935c6fccab130df64fa71f17)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t060837-68fa.log
+devnet-run: project vibe-devnet-<session>-20261224t061125-07e7, profile conway, commit b25f11f9a7bc
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@b25f11f9a7bc purpose="m7.0.6b follow-ups: build and tag" start=2026-12-24T06:11:30Z duration=45m project=vibe-devnet-<session>-20261224t061125-07e7
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:682e34caa0b8 revision d08258f36fd4ff1d935c6fccab130df64fa71f17 (not the shipped commit b25f11f9a7bc)
+devnet-run: vibe-devnet-tests:local = sha256:6bde03ebd941 revision d08258f36fd4ff1d935c6fccab130df64fa71f17 (not the shipped commit b25f11f9a7bc)
+ ✔ devnet-tests  Built0.0s 
+ ✔ vibe-node     Built0.0s 
+devnet-run: tearing down vibe-devnet-<session>-20261224t061125-07e7 (exit 0)
+devnet-run: tagged vibe-devnet-vibe-node:b25f11f9a7bc (revision b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d)
+devnet-run: tagged vibe-devnet-tests:b25f11f9a7bc (revision b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t061125-07e7.log
