@@ -303,7 +303,7 @@ compose's own label `com.docker.compose.project=<the run's project>`
 | container | `rm` (`container rm`/`remove`), `stop`, `kill`, `restart` | removes or stops another run's node |
 | container | `pause`, `unpause`, `start` | freezes, or starts what another run stopped on purpose (a kill cycle's relay) |
 | container | `update` | changes another run's memory, CPU or restart policy |
-| container | `rename` (the old name) | moves another run's container out of its slot's sweep |
+| container | `rename` (the old name; the new one must start with `<project>-`, as a `--name` must) | moves a container out of its slot's sweep |
 | container | `exec`, `attach` (the container), `cp` (the `CONTAINER:PATH` side) | runs a process in, signals, or writes files into another run's container |
 | volume | `volume rm`, `volume remove` | deletes another run's chain data or generated keys |
 | network | `network rm`, `network remove` | removes another run's network |
@@ -402,7 +402,8 @@ and the ledger-oracle devnet scripts also use).
   never prune. Every long-slot teardown (plain or exclusive) prints how many
   such images are on the host, per repository, for example
   `devnet-run: 79 untagged vibe-devnet-* images on the host (not pruned):
-  vibe-devnet-vibe-node 13, vibe-devnet-tests 23, vibe-devnet-init 43`.
+  vibe-devnet-vibe-node 12, vibe-devnet-tests 23, vibe-devnet-init 44`
+  (the live check, `results/m7.0.6b/`).
   It only reads (`docker image ls -q --filter dangling=true`, then one
   `docker image inspect`); it never removes or prunes. docker keeps no
   record of an untagged image's old name (no `RepoTags`, and a local build

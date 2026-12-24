@@ -28,7 +28,8 @@
 #   names carries docker compose's own label com.docker.compose.project=
 #   $PROJECT, read through the real docker's inspect (so a name and an ID
 #   prefix resolve alike). Another project's object, an unlabelled one or a
-#   missing one is refused, naming it and its project;
+#   missing one is refused, naming it and its project. A rename's new name
+#   must start with "$PROJECT-", as a docker run --name must;
 # * docker run/create (and docker container run/create) get --pull=never, so
 #   a missing image fails instead of being pulled; with
 #   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 every argument that names a repo-built
@@ -257,6 +258,18 @@ only_own() {
         *) return 0 ;;
     esac
     while IFS= read -r a; do refs+=("$a"); done < <(objects "$v" "$@")
+    # The new name keeps the "$project-" prefix (as docker run's --name must),
+    # or the container would leave the teardown's sweep and outlive the run.
+    if [ "$cmd" = rename ] && [ ${#refs[@]} -ge 2 ]; then
+        case "${refs[1]}" in
+            "$project"-?*) ;;
+            *)
+                echo "devnet-run (short slot): docker $what to ${refs[1]}: a short-slot container's name" \
+                     "starts with $project-, so the teardown's sweep removes it." >&2
+                exit 3
+                ;;
+        esac
+    fi
     case "$cmd" in
         cp)
             # CONTAINER:PATH on either side. A path that is absolute, is -,

@@ -73,8 +73,8 @@ CONTAINER_CMDS = [
     (["container", "start", "-a"], []),
     (["update", "--memory", "1g"], []),
     (["container", "update", "--restart=no"], []),
-    (["rename"], ["new-name"]),
-    (["container", "rename"], ["new-name"]),
+    (["rename"], [f"{OWN}-new-name"]),
+    (["container", "rename"], [f"{OWN}-new-name"]),
     (["exec", "-e", "A=1"], ["true"]),
     (["container", "exec", "-u", "root"], ["sh", "-c", "kill 1"]),
     (["attach", "--detach-keys", "ctrl-x"], []),
@@ -547,3 +547,16 @@ def test_an_exclusive_teardown_prints_it_and_a_short_one_does_not(host: Host):
     out = run.finish()
     assert run.rc == 0, out
     assert "untagged" not in out, out
+
+
+@pytest.mark.parametrize("head", [["rename"], ["container", "rename"]])
+def test_rename_keeps_the_container_in_the_slot_s_sweep(host: Host, head: list[str]):
+    """An own container renamed out of ``$PROJECT-`` would escape the
+    teardown's sweep (by name prefix) and outlive the run.
+    """
+    host.add_object("containers", f"{OWN}-a", OWN)
+    r = shim(host, *head, f"{OWN}-a", "free-name")
+    assert r.returncode == 3, r.stderr
+    assert "free-name" in r.stderr and f"starts with {OWN}-" in r.stderr, r.stderr
+    assert reached(host) == []
+    assert shim(host, *head, f"{OWN}-a", f"{OWN}-b").returncode == 0
