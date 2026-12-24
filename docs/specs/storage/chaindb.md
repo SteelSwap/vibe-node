@@ -27,6 +27,16 @@ Consider the following scenario: we open a Chain DB iterator to stream the begin
 
 There is another scenario to consider: we stream the blocks from the start of the current volatile chain, just like in the previous scenario. However, in this case, we do not switch to a fork, but our chain is extended with new blocks, which means blocks from the start of our volatile chain are copied from the Volatile DB to the Immutable DB. If these blocks have been copied and garbage collected before the iterator is used to stream them from the Volatile DB (which is unlikely, as explained in the previous scenario), the iterator will incorrectly yield `IteratorBlockGCed`. Instead, when a block that was planned to be streamed from the Volatile DB is missing, we first look in the Immutable DB for the block in case it has been copied there. After the block copied to the Immutable has been streamed, we continue with the remaining blocks to stream from the Volatile DB. It might be the case that the next block has also been copied and garbage collected, requiring another switch to the Immutable DB. In the theoretical worst case, we have to switch between the two databases for each block, but this is nearly impossible to happen in practice.
 
+!!! note "vibe-node"
+    `vibe.cardano.storage.chain_db.iterator_impl` implements these iterators as Haskell's
+    `Ouroboros.Consensus.Storage.ChainDB.Impl.Iterator` does (plan module 6.5, m7.6.5a): the
+    same plan for each range (ImmutableDB, VolatileDB, or both with the immutable tip as the
+    only switchover point), `ForkTooOld` for an older fork, the retry in the Immutable DB when
+    a block went missing from the Volatile DB, and `IteratorBlockGCed`. Haskell's iterator unit
+    tests and Haskell-written preview blocks check it
+    (`packages/vibe-cardano/tests/storage/chain_db/test_iterator.py`); the Python-shape
+    differences are in the [storage gap entries](../gaps/storage.md).
+
 ### Followers
 In addition to iterators, the Chain DB also supports *followers*. Unlike an iterator, which is used to request a static segment of the current chain or a recent fork, a follower is used to follow the *current chain*. Either from the start of from a suggested more recent point. Unlike iterators, followers are dynamic, they will follow the chain when it grows or forks. A follower is pull-based, just like its primary user, the chain sync server (see \[servers:chainsync\]{reference-type="ref+label" reference="servers:chainsync"}). This avoids the need to have a growing queue of changes to the chain on the server side in case the client side is slower.
 

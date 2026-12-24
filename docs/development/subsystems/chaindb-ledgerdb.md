@@ -112,7 +112,7 @@ range.
 | 6.2 fragment diff and paths | `Fragment.Diff`, `ChainDB.Impl.Paths` | `chain_db/chain_diff.py`, `chain_db/paths.py` |
 | 6.3 LedgerDB V2 core | `LedgerDB.V2.{LedgerSeq,Forker,InMemory}`, `LedgerDB.Forker` | `ledger_db/v2/` |
 | 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize` | `ledger_db/snapshots.py` |
-| 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/iterator.py` |
+| 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/iterator.py`, `chain_db/iterator_impl.py` |
 | 6.6 ChainSel | `ChainDB.Impl.ChainSel` | `chain_db/chain_sel.py` |
 | 6.7 open, background, query | `ChainDB.Impl`, `.Background`, `.Query`, `.Args` | `chain_db/impl.py`, `background.py`, `query.py` |
 | 6.9 cutover | — | the running node uses the new ChainDB; legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
@@ -134,3 +134,34 @@ checked against the pinned ledger oracle's own `loadSnapshot` on 72 damaged
 snapshots (`tests/conformance/storage/test_ledger_snapshot_container.py`); see
 [Ledger Database](../../specs/storage/ledgerdb.md#vibe-node-the-snapshot-container-m764a).
 The `StateRef` operations, `initialize` and replay (part 2) wait for 6.3.
+
+Module 6.5 is half implemented (m7.6.5a, VNODE-652): `chain_db/iterator_impl.py` ports all of
+`ChainDB.Impl.Iterator` (`newIterator`, `implIteratorNext`, `implIteratorClose`,
+`closeAllIterators`, `computePathVolatileDB`) and the iterator parts of `ChainDB.Impl.Types`
+(`IteratorKey`, `TraceIteratorEvent`) over the M7.2 ImmutableDB and VolatileDB. It sits next
+to the contract `chain_db/iterator.py` because a contract may not import `chain_db/paths.py`,
+and `chain_db/impl.py` is 6.7's name for `ChainDB.Impl`. The eight unit cases of Haskell's
+`Test.Ouroboros.Storage.ChainDB.Iterator` (#773 twice, #1435 cases 1 to 6) pass over the real
+DBs, and ranges of the Haskell-written preview ImmutableDB chunks and `blocks-6.dat` stream byte
+for byte, across the immutable/volatile boundary too
+(`packages/vibe-cardano/tests/storage/chain_db/test_iterator.py`). Not done yet: the follower
+half (`Impl/Follower.hs`, blocked on the ChainDB model traces of m7.0.10b pass 3), the
+`fromChainDbEnv` and `ChainDB.stream` wiring (6.7), and the live check of a Haskell node
+block-fetching across the boundary (6.9).
+
+```mermaid
+stateDiagram-v2
+    [*] --> InImmutableDB: end <= immutable tip, or path fits onto the tip
+    [*] --> InVolatileDB: path completely in the VolatileDB
+    InImmutableDB --> InImmutableDB: NotDone
+    InImmutableDB --> InVolatileDB: DoneAfter / Done with SwitchToVolatileDBFrom
+    InImmutableDB --> Closed: DoneAfter / Done otherwise
+    InVolatileDB --> InVolatileDB: block read, points left
+    InVolatileDB --> Closed: last point read
+    InVolatileDB --> InImmutableDBRetry: block missing, found in the ImmutableDB
+    InVolatileDB --> InVolatileDB: block missing everywhere (IteratorBlockGCed)
+    InImmutableDBRetry --> InImmutableDBRetry: copied block, more to come
+    InImmutableDBRetry --> InVolatileDB: copied block was the ImmutableDB tip, or mismatch after progress
+    InImmutableDBRetry --> Closed: last point, or mismatch at once (IteratorBlockGCed)
+    Closed --> [*]
+```
