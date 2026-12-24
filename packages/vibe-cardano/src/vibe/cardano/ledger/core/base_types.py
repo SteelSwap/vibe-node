@@ -29,12 +29,15 @@ JSON: the types with Haskell ``ToJSON``/``FromJSON`` instances carry
 ``to_json()`` and ``from_json(value)`` with aeson's semantics
 (:mod:`vibe.cardano.ledger.core._aeson`; numbers are exact ``Decimal``s).
 
-CBOR: every type here carries ``to_cbor()`` (``EncCBOR``) and
-``from_cbor(data, version)`` (``DecCBOR`` run by ``decodeFullDecoder`` at the
-given major protocol version: the whole input must be consumed). The
-primitives follow ``cborg`` token by token (see
-:mod:`vibe.cardano.ledger.core._cbor`); goldens from vendor/cardano-ledger and
-vendor/ouroboros-consensus pin the bytes (tests/ledger/core).
+CBOR: every type here carries ``enc_cbor(e)`` (``EncCBOR``, written to a
+:class:`vibe.cardano.binary.encoder.Encoder`), ``to_cbor()`` (its bytes,
+``serialize'``), ``decode(d)`` (``DecCBOR`` on a
+:class:`vibe.cardano.binary.decoding.Decoder`) and ``from_cbor(data, version)``
+(``decode`` run by ``decodeFullDecoder`` at the given major protocol version:
+the whole input must be consumed). The primitives are the serialization
+layer's (``vibe.cardano.binary``, the port of ``cardano-ledger-binary``);
+goldens from vendor/cardano-ledger and vendor/ouroboros-consensus pin the
+bytes (tests/ledger/core).
 """
 
 from __future__ import annotations
@@ -48,14 +51,17 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Protocol, Self, TypeVar
 
+from vibe.cardano.binary.decoding import Decoder, Version, decode_full_decoder
+
 if TYPE_CHECKING:
     from datetime import datetime
 
 T = TypeVar("T")
 
-#: ``vibe.cardano.ledger.core._cbor.Reader`` (interim decoder; contracts may not
-#: import it at import time, even under ``TYPE_CHECKING``).
-_Reader = Any
+#: ``vibe.cardano.binary.encoder.Encoder``. The encoder is not a contract module,
+#: so contracts may not import it at import time, even under ``TYPE_CHECKING``;
+#: it is imported when an encoding runs (:func:`_serialize`).
+_Encoder = Any
 U = TypeVar("U", "Url", "DnsName")
 
 __haskell_api__ = "Cardano.Ledger.BaseTypes"
@@ -98,7 +104,6 @@ __all__ = [
     "unsafe_non_zero",
 ]
 
-_WORD8_MAX = 2**8 - 1
 _WORD16_MAX = 2**16 - 1
 _WORD32_MAX = 2**32 - 1
 _WORD64_MAX = 2**64 - 1
@@ -109,34 +114,32 @@ MIN_VERSION = 0
 MAX_VERSION = 13
 
 
-def _reader(data: bytes, version: int) -> _Reader:
+def _serialize(encoding: Callable[[_Encoder], None], version: int = MAX_VERSION) -> bytes:
+    """``serialize' version``: the bytes ``encoding`` writes at ``version``.
+
+    Haskell: ``Cardano.Ledger.Binary.Encoding.serialize'``
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding.hs:56-57).
+    None of the encoders here depends on the version but ``BlocksMade``'s.
+    """
     # Imported lazily: contract modules import only stdlib and contracts at
     # import time (tests/contracts/test_api_layering.py).
-    from vibe.cardano.ledger.core._cbor import Reader
+    from vibe.cardano.binary.encoder import serialize_encoding
 
-    return Reader(data, version)
-
-
-def _cbor():  # type: ignore[no-untyped-def]
-    from vibe.cardano.ledger.core import _cbor
-
-    return _cbor
+    return serialize_encoding(Version(version), encoding)
 
 
-def _full(data: bytes, version: int, decode: Callable[[_Reader], T]) -> T:
-    """``decodeFullDecoder``: run ``decode`` and require that all input is consumed."""
-    r = _reader(data, version)
-    out = decode(r)
-    r.finish()
-    return out
+def _full(data: bytes, version: int, decode: Callable[[Decoder], T], label: str) -> T:
+    """``decodeFullDecoder version label``: run ``decode``, all input must be consumed.
 
-
-def _decode_error(msg: str) -> Exception:
-    return _cbor().CborDecodeError(msg)
+    Haskell: ``decodeFullDecoder``
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding.hs:109-127);
+    ``label`` is the type's name (``label (Proxy @a)``).
+    """
+    return decode_full_decoder(Version(version), label, decode, data)
 
 
 def _aeson():  # type: ignore[no-untyped-def]
-    # JSON helpers (aeson/scientific semantics), imported lazily like _cbor.
+    # JSON helpers (aeson/scientific semantics), imported lazily.
     from vibe.cardano.ledger.core import _aeson
 
     return _aeson
@@ -169,30 +172,38 @@ class ProtVer:
         if not 0 <= self.minor <= _WORD32_MAX:
             raise ValueError(f"ProtVer minor {self.minor} is not a Word32")
 
+    def enc_cbor(self, e: _Encoder) -> None:
+        """``encCBOR`` (``CBORGroup``): ``[major, minor]``, ``encodeVersion`` then ``Word32``.
+
+        Group.hs:28-31; ``encodeVersion = encodeWord32 . getVersion32`` (Encoder.hs:333-334).
+        """
+        e.encode_list_len(2)
+        e.encode_word32(self.major)
+        e.encode_word32(self.minor)
+
     def to_cbor(self) -> bytes:
-        """``encCBOR`` (``CBORGroup``): ``[major, minor]``."""
-        c = _cbor()
-        return c.enc_list_len(2) + c.enc_uint(self.major) + c.enc_uint(self.minor)
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR`` (``CBORGroup``, ``decodeRecordNamed``) over the whole input."""
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``groupRecord``: ``decodeRecordNamed "CBORGroup"`` of ``decodeVersion``, ``decodeWord32``.
 
         Group.hs:33-35; ``decodeVersion = decodeWord32 >>= mkVersion32``
         (Decoder.hs:452-454) fails above ``MaxVersion``.
         """
-        n = r.decode_list_len_or_indef()
-        major = r.decode_word(_WORD32_MAX)
-        if major > MAX_VERSION:
-            raise _decode_error(f"Unsupported protocol version {major}")
-        minor = r.decode_word(_WORD32_MAX)
-        r.end_list_like("CBORGroup", n, 2)
-        return cls(major, minor)
+        from vibe.cardano.binary.decoder import decode_record_named, decode_version
+
+        def body(d: Decoder) -> Self:
+            major = decode_version(d)
+            return cls(major, d.decode_word32())
+
+        return decode_record_named(d, "CBORGroup", lambda _pv: 2, body)
 
     def to_json(self) -> dict[str, int]:
         """``toJSON``: ``object ["major", "minor"]`` (BaseTypes.hs:225-230)."""
@@ -221,7 +232,7 @@ class ProtVer:
         return cls(major, minor)
 
 
-def decode_prot_ver(r: _Reader, prot_ver_high: int) -> ProtVer:
+def decode_prot_ver(d: Decoder, prot_ver_high: int) -> ProtVer:
     """``decodeProtVer @era``: a :class:`ProtVer` whose major is at most ``succVersion high``.
 
     ``prot_ver_high`` is the era's ``ProtVerHigh`` (11 for Conway). The
@@ -236,12 +247,10 @@ def decode_prot_ver(r: _Reader, prot_ver_high: int) -> ProtVer:
     """
     max_major = prot_ver_high + 1
     if not MIN_VERSION <= max_major <= MAX_VERSION:
-        raise _decode_error(f"Unsupported protocol version {max_major}")
-    pv = ProtVer.decode(r)
+        d.fail(f"Unsupported protocol version {max_major}")
+    pv = ProtVer.decode(d)
     if pv.major > max_major:
-        raise _decode_error(
-            f"Protocol version {pv.major} exceeds the maximum expected version of {max_major}"
-        )
+        d.fail(f"Protocol version {pv.major} exceeds the maximum expected version of {max_major}")
     return pv
 
 
@@ -260,20 +269,24 @@ class Network(enum.IntEnum):
     TESTNET = 0
     MAINNET = 1
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``toCBOR . networkToWord8``."""
-        return _cbor().enc_uint(int(self))
+        e.encode_word8(int(self))
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Network:
         """``decodeWord8`` then ``word8ToNetwork`` (fails on unknown ids)."""
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Network:
-        w8 = r.decode_word(_WORD8_MAX)
+    def decode(cls, d: Decoder) -> Network:
+        w8 = d.decode_word8()
         if w8 > 1:
-            raise _decode_error("Network: Unknown network id")
+            d.fail("Network: Unknown network id")
         return cls(w8)
 
 
@@ -385,27 +398,28 @@ class BoundedRatio:
         """``maxBound``."""
         return cls(cls.MAX_BOUND, _checked=True)
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``toCBOR``: ``encodeRatioWithTag toCBOR`` → tag 30 ``[n, d]`` as ``Word64``s.
 
         vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Plain.hs:173-178;
         BaseTypes.hs:381-385.
         """
-        c = _cbor()
-        return (
-            c.enc_tag(30)
-            + c.enc_list_len(2)
-            + c.enc_uint(self._value.numerator)
-            + c.enc_uint(self._value.denominator)
-        )
+        e.encode_tag(30)
+        e.encode_list_len(2)
+        e.encode_word64(self._value.numerator)
+        e.encode_word64(self._value.denominator)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR``: ``decodeRationalWithTag`` then ``boundRational``."""
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decCBOR`` of ``BoundedRatio b Word64`` (BaseTypes.hs:407-429).
 
         Before v12 (``fromCBOR``, BaseTypes.hs:387-403): ``assertTag 30``, an
@@ -415,25 +429,25 @@ class BoundedRatio:
         (Plain.hs:159-168, 180-188). From v12: ``decodeIntegralRational
         @Word64`` (DecCBOR.hs:271-280), whose elements are ``Word64``s.
         """
-        if r.decode_tag() != 30:
-            raise _decode_error("Expected tag 30")
-        length = r.decode_list_len_or_indef()
+        if d.decode_tag() != 30:
+            d.fail("Expected tag 30")
+        length = d.decode_list_len_or_indef()
         values: list[int] = []
-        decode_elem = (lambda: r.decode_word(_WORD64_MAX)) if r.version >= 12 else r.decode_integer
+        decode_elem = d.decode_word64 if d.version >= 12 else d.decode_integer
         if length is None:
-            while not r.decode_break_or():
+            while not d.decode_break_or():
                 values.append(decode_elem())
         else:
             for _ in range(length):
                 values.append(decode_elem())
         if len(values) != 2:
-            raise _decode_error(f"Rational: size mismatch, expected 2, got {len(values)}")
-        n, d = values
-        if d == 0:
-            raise _decode_error("Denominator cannot be zero")
-        bounded = cls.bound_rational(Fraction(n, d))
+            d.fail(f"Rational: size mismatch, expected 2, got {len(values)}")
+        num, den = values
+        if den == 0:
+            d.fail("Denominator cannot be zero")
+        bounded = cls.bound_rational(Fraction(num, den))
         if bounded is None:
-            raise _decode_error(f"BoundedRatio: {n} % {d} out of bounds")
+            d.fail(f"BoundedRatio: {num} % {den} out of bounds")
         return bounded
 
     def to_json(self) -> object:
@@ -550,20 +564,27 @@ class Nonce:
             return NotImplemented
         return _nonce_key(self) < _nonce_key(other)
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR``: ``[0]`` or ``[1, hash]`` (BaseTypes.hs:575-578)."""
-        c = _cbor()
         if self.hash is None:
-            return c.enc_list_len(1) + c.enc_uint(0)
-        return c.enc_list_len(2) + c.enc_uint(1) + c.enc_bytes(self.hash)
+            e.encode_list_len(1)
+            e.encode_word(0)
+        else:
+            e.encode_list_len(2)
+            e.encode_word(1)
+            e.encode_bytes(self.hash)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR`` (``Summands "Nonce"`` before v12, ``decodeRecordSum`` from v12)."""
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decodeRecordSum "Nonce"`` (BaseTypes.hs:580-596; Decoder.hs:660-665).
 
         Both version branches are ``decodeRecordSum``: list (definite or
@@ -571,19 +592,16 @@ class Nonce:
         check. The hash is ``decodeBytes`` checked to 32 bytes
         (``packByteString``, DecCBOR.hs:555-561).
         """
-        n = r.decode_list_len_or_indef()
-        tag = r.decode_word()
-        if tag == 0:
-            out, size = cls(None), 1
-        elif tag == 1:
-            h = r.decode_bytes()
-            if len(h) != 32:
-                raise _decode_error(f"Nonce: hash of {len(h)} bytes, expected 32")
-            out, size = cls(h), 2
-        else:
-            raise _decode_error(f"Nonce: invalid key {tag}")
-        r.end_list_like("Sum Nonce", n, size)
-        return out
+        from vibe.cardano.binary.decoder import decode_record_sum
+
+        def fields(d: Decoder, tag: int) -> tuple[int, Self]:
+            if tag == 0:
+                return 1, cls(None)
+            if tag == 1:
+                return 2, cls(d.decode_fixed_sized(32))
+            d.fail(f"Nonce: invalid key {tag}")
+
+        return decode_record_sum(d, "Nonce", fields)
 
 
 def _nonce_key(n: Nonce) -> tuple[int, bytes]:
@@ -643,19 +661,23 @@ class Url:
             raise ValueError(f"Text exceeds {n} bytes")
         return cls(t)
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR``: a CBOR text string."""
-        return _cbor().enc_text(self.text)
+        e.encode_string(self.text)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR``: text of at most 128 bytes (v ≥ 9) or 64 bytes."""
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``textDecCBOR 128`` from v9, else ``textDecCBOR 64`` (BaseTypes.hs:679-686)."""
-        return _decode_text_bounded(r, cls)
+        return _decode_text_bounded(d, cls)
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -671,25 +693,30 @@ class DnsName:
             raise ValueError(f"Text exceeds {n} bytes")
         return cls(t)
 
+    def enc_cbor(self, e: _Encoder) -> None:
+        """``encCBOR``: a CBOR text string."""
+        e.encode_string(self.text)
+
     def to_cbor(self) -> bytes:
-        return _cbor().enc_text(self.text)
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """Same bounds as :meth:`Url.decode` (BaseTypes.hs:692-698)."""
-        return _decode_text_bounded(r, cls)
+        return _decode_text_bounded(d, cls)
 
 
-def _decode_text_bounded(r: _Reader, cls: type[U]) -> U:
+def _decode_text_bounded(d: Decoder, cls: type[U]) -> U:
     # textDecCBOR n = decCBOR >>= textSizeN n (BaseTypes.hs:645-661).
-    limit = 128 if r.version >= 9 else 64
-    t = r.decode_string()
+    limit = 128 if d.version >= 9 else 64
+    t = d.decode_string()
     if len(t.encode("utf-8")) > limit:
-        raise _decode_error(f"Text exceeds {limit} bytes")
+        d.fail(f"Text exceeds {limit} bytes")
     return cls(t)
 
 
@@ -703,18 +730,22 @@ class Port:
         if not 0 <= self.port <= _WORD16_MAX:
             raise ValueError(f"Port {self.port} is not a Word16")
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR`` of the ``Word16``."""
-        return _cbor().enc_uint(self.port)
+        e.encode_word16(self.port)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decodeWord16`` (newtype-derived ``DecCBOR``)."""
-        return cls(r.decode_word(_WORD16_MAX))
+        return cls(d.decode_word16())
 
 
 # ---------------------------------------------------------------------------
@@ -744,18 +775,22 @@ class EpochInterval:
         if not 0 <= self.un_epoch_interval <= _WORD32_MAX:
             raise ValueError(f"EpochInterval {self.un_epoch_interval} is not a Word32")
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encodeWord32``."""
-        return _cbor().enc_uint(self.un_epoch_interval)
+        e.encode_word32(self.un_epoch_interval)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decodeWord32``."""
-        return cls(r.decode_word(_WORD32_MAX))
+        return cls(d.decode_word32())
 
     def to_json(self) -> int:
         return self.un_epoch_interval
@@ -786,18 +821,22 @@ class TxIx:
         if not 0 <= self.ix <= _WORD16_MAX:
             raise ValueError(f"TxIx {self.ix} is not a Word16")
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR`` of the ``Word16``."""
-        return _cbor().enc_uint(self.ix)
+        e.encode_word16(self.ix)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decodeWord16`` (newtype-derived ``DecCBOR``)."""
-        return cls(r.decode_word(_WORD16_MAX))
+        return cls(d.decode_word16())
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -810,18 +849,22 @@ class CertIx:
         if not 0 <= self.ix <= _WORD16_MAX:
             raise ValueError(f"CertIx {self.ix} is not a Word16")
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR`` of the ``Word16``."""
-        return _cbor().enc_uint(self.ix)
+        e.encode_word16(self.ix)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decodeWord16`` (newtype-derived ``DecCBOR``)."""
-        return cls(r.decode_word(_WORD16_MAX))
+        return cls(d.decode_word16())
 
 
 # ---------------------------------------------------------------------------
@@ -881,9 +924,9 @@ class NonZero(Generic[T]):
         return enc(self.un_non_zero)
 
     @classmethod
-    def from_cbor(cls, data: bytes, version: int, dec: Callable[[_Reader], T]) -> NonZero[T]:
+    def from_cbor(cls, data: bytes, version: int, dec: Callable[[Decoder], T]) -> NonZero[T]:
         """``decCBOR`` over the whole input, the inner value decoded by ``dec``."""
-        return _full(data, version, lambda r: cls.decode(r, dec))
+        return _full(data, version, lambda d: cls.decode(d, dec), "NonZero")
 
     @classmethod
     def from_json(cls, v: object, parse: Callable[[object], T]) -> NonZero[T]:
@@ -900,11 +943,11 @@ class NonZero(Generic[T]):
         return unsafe_non_zero(x)
 
     @classmethod
-    def decode(cls, r: _Reader, dec: Callable[[_Reader], T]) -> NonZero[T]:
+    def decode(cls, d: Decoder, dec: Callable[[Decoder], T]) -> NonZero[T]:
         """``decCBOR >>= nonZeroM`` (NonZero.hs:102-103)."""
-        x = dec(r)
+        x = dec(d)
         if _is_zero(x):
-            raise _decode_error(_NON_ZERO_FAIL)
+            d.fail(_NON_ZERO_FAIL)
         return unsafe_non_zero(x)
 
 
@@ -930,9 +973,6 @@ def unsafe_non_zero(x: T) -> NonZero[T]:
 # BlocksMade
 # ---------------------------------------------------------------------------
 
-#: ``lengthThreshold``: maps above this size encode with indefinite length
-#: (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:442-443).
-_LENGTH_THRESHOLD = 23
 _KEY_HASH_SIZE = 28
 
 
@@ -968,30 +1008,28 @@ class BlocksMade:
                 raise ValueError(f"block count {v!r} is not a Natural")
         object.__setattr__(self, "un_blocks_made", MappingProxyType(m))
 
-    def to_cbor(self, version: int = MAX_VERSION) -> bytes:
-        """``encodeMap`` (Encoder.hs:397-408, 427-438): keys ascending.
+    def enc_cbor(self, e: _Encoder) -> None:
+        """``encodeMap`` (Encoder.hs:444-456): keys ascending.
 
         From v2 a map of more than 23 entries is indefinite-length (``bf ...
         ff``), otherwise definite; below v2 always definite. Keys are
         ``encodeBytes``; values ``encodeInteger`` (``Natural``).
         """
-        c = _cbor()
-        body = b"".join(
-            c.enc_bytes(k) + c.enc_integer(self.un_blocks_made[k])
-            for k in sorted(self.un_blocks_made)
-        )
-        n = len(self.un_blocks_made)
-        if version >= 2 and n > _LENGTH_THRESHOLD:
-            return c.enc_map_len_indef() + body + c.enc_break()
-        return c.enc_map_len(n) + body
+        from vibe.cardano.binary.encoder import Encoder, encode_map
+
+        encode_map(e, Encoder.encode_bytes, Encoder.encode_natural, self.un_blocks_made)
+
+    def to_cbor(self, version: int = MAX_VERSION) -> bytes:
+        """``serialize' version`` of :meth:`enc_cbor` (the map's length rule depends on it)."""
+        return _serialize(self.enc_cbor, version)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR`` over the whole input."""
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decodeMap decCBOR decCBOR`` = ``decodeMapByKey`` (Decoder.hs:791-820).
 
         * v ≥ 9: definite or indefinite; a duplicate key fails
@@ -1003,41 +1041,17 @@ class BlocksMade:
 
         Keys: ``decodeBytes`` checked to 28 bytes (``packByteString``);
         values: ``decodeNatural`` (``decodeInteger``, negatives fail,
-        Decoder.hs:1463-1469).
+        Decoder.hs:1463-1469). The version rules are the serialization
+        layer's ``decode_map``.
         """
-        out: dict[bytes, int] = {}
-        if r.version < 2:
-            n = r.decode_map_len()
-            prev: bytes | None = None
-            for _ in range(n):
-                k, v = _decode_pool_count(r)
-                if prev is not None and not k > prev:
-                    raise _decode_error("Canonicity violation: Map")
-                out[k] = v
-                prev = k
-            return cls(out)
-        length = r.decode_map_len_or_indef()
-        count = 0
-        while (count < length) if length is not None else not r.decode_break_or():
-            k, v = _decode_pool_count(r)
-            out[k] = v
-            count += 1
-        if r.version >= 9 and len(out) != count:
-            raise _decode_error(
-                f"Final number of elements: {len(out)} does not match the total "
-                f"count that was decoded: {count}"
-            )
-        return cls(out)
+        from vibe.cardano.binary.decoder import decode_map
+
+        return cls(decode_map(d, _decode_key_hash, lambda d: d.decode_natural()))
 
 
-def _decode_pool_count(r: _Reader) -> tuple[bytes, int]:
-    k = r.decode_bytes()
-    if len(k) != _KEY_HASH_SIZE:
-        raise _decode_error(f"KeyHash: {len(k)} bytes, expected {_KEY_HASH_SIZE}")
-    v = r.decode_integer()
-    if v < 0:
-        raise _decode_error("Natural: got a negative number")
-    return k, v
+def _decode_key_hash(d: Decoder) -> bytes:
+    """``DecCBOR (KeyHash StakePool)``: ``decodeBytes`` of exactly 28 bytes."""
+    return d.decode_fixed_sized(_KEY_HASH_SIZE)
 
 
 # ---------------------------------------------------------------------------
@@ -1085,18 +1099,22 @@ class ActiveSlotCoeff:
     val: PositiveUnitInterval
     log: int
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``toCBOR unActiveSlotVal``."""
-        return self.val.to_cbor()
+        self.val.enc_cbor(e)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``mkActiveSlotCoeff <$> decCBOR``."""
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
-        return mk_active_slot_coeff(PositiveUnitInterval.decode(r))  # type: ignore[return-value]
+    def decode(cls, d: Decoder) -> Self:
+        return mk_active_slot_coeff(PositiveUnitInterval.decode(d))  # type: ignore[return-value]
 
 
 def mk_active_slot_coeff(v: PositiveUnitInterval) -> ActiveSlotCoeff:

@@ -22,16 +22,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
-from vibe.cardano.binary.decoding import Decoder, DecoderErrorCustom
+from vibe.cardano.binary.decoding import MIN_VERSION, Decoder, DecoderErrorCustom
 from vibe.cardano.consensus.blockchain_time import (
     SlotLength,
     slot_length_from_millisec,
     slot_length_to_millisec,
 )
 
-# The CBOR reader and the interim encoders (vibe.cardano.ledger.core._cbor) are
-# not contract modules, so the codecs import them when they run (plan §2.1).
+# The CBOR reader and the encoder (vibe.cardano.binary.reader / .encoder) are not
+# contract modules, so the codecs import them when they run (plan §2.1).
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.History.EraParams"
 
@@ -124,6 +125,19 @@ def default_era_params(k: int, slot_length: SlotLength, peras_enabled: bool = Fa
 # ---------------------------------------------------------------------------
 
 
+def _serialise(write: Callable[[Any], None]) -> bytes:
+    """``Codec.Serialise.serialise``: the bytes ``write`` puts on the binary ``Encoder``.
+
+    ``Serialise`` encodings are cborg ``Encoding``s and carry no version; none of
+    the tokens written here reads the encoder's, so any version gives the same bytes.
+    """
+    from vibe.cardano.binary.encoder import Encoder
+
+    e = Encoder(MIN_VERSION)
+    write(e)
+    return e.result()
+
+
 def encode_safe_zone_into(buf: bytearray, zone: SafeZone) -> None:
     """``Serialise SafeZone`` encode (EraParams.hs:217-229).
 
@@ -131,13 +145,19 @@ def encode_safe_zone_into(buf: bytearray, zone: SafeZone) -> None:
     ``encodeSafeBeforeEpoch`` (EraParams.hs:240-242), kept for backward
     compatibility (ouroboros-network#2646). ``UnsafeIndefiniteSafeZone`` is ``[1]``.
     """
-    from vibe.cardano.ledger.core._cbor import enc_list_len, enc_uint
 
-    if isinstance(zone, StandardSafeZone):
-        buf += enc_list_len(3) + enc_uint(0) + enc_uint(zone.safe_from_tip)
-        buf += enc_list_len(1) + enc_uint(0)
-    else:
-        buf += enc_list_len(1) + enc_uint(1)
+    def write(e: Any) -> None:
+        if isinstance(zone, StandardSafeZone):
+            e.encode_list_len(3)
+            e.encode_word8(0)
+            e.encode_word64(zone.safe_from_tip)
+            e.encode_list_len(1)  # encodeSafeBeforeEpoch (EraParams.hs:240-242)
+            e.encode_word8(0)
+        else:
+            e.encode_list_len(1)
+            e.encode_word8(1)
+
+    buf += _serialise(write)
 
 
 def decode_safe_zone_from(r: Decoder) -> SafeZone:
@@ -171,9 +191,8 @@ def encode_slot_length_into(buf: bytearray, slot_length: SlotLength) -> None:
     Haskell: ``toCBOR = toCBOR . slotLengthToMillisec`` (an ``Integer``;
     cardano-slotting ``Cardano/Slotting/Time.hs:126-127,156-166``).
     """
-    from vibe.cardano.ledger.core._cbor import enc_integer
-
-    buf += enc_integer(slot_length_to_millisec(slot_length))
+    ms = slot_length_to_millisec(slot_length)
+    buf += _serialise(lambda e: e.encode_integer(ms))
 
 
 def decode_slot_length_from(r: Decoder) -> SlotLength:
@@ -183,16 +202,21 @@ def decode_slot_length_from(r: Decoder) -> SlotLength:
 
 def encode_era_params_into(buf: bytearray, params: EraParams) -> None:
     """``Serialise EraParams`` encode (EraParams.hs:253-268)."""
-    from vibe.cardano.ledger.core._cbor import enc_list_len, enc_uint
-
     peras = params.era_peras_round_length
-    buf += enc_list_len(4 if peras is None else 5)
-    buf += enc_uint(params.era_epoch_size)
+
+    def head(e: Any) -> None:
+        e.encode_list_len(4 if peras is None else 5)
+        e.encode_word64(params.era_epoch_size)
+
+    def tail(e: Any) -> None:
+        e.encode_word64(params.era_genesis_win)
+        if peras is not None:
+            e.encode_word64(peras)
+
+    buf += _serialise(head)
     encode_slot_length_into(buf, params.era_slot_length)
     encode_safe_zone_into(buf, params.era_safe_zone)
-    buf += enc_uint(params.era_genesis_win)
-    if peras is not None:
-        buf += enc_uint(peras)
+    buf += _serialise(tail)
 
 
 def decode_era_params_from(r: Decoder) -> EraParams:

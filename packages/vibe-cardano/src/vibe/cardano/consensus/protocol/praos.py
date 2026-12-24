@@ -450,25 +450,32 @@ def encode_praos_state(state: PraosState) -> bytes:
 
     Haskell: ``instance Serialise PraosState``, ``encode`` (P:298-322).
     """
-    from vibe.cardano.ledger.core import _cbor as c
+    from vibe.cardano.binary.encoder import Encoder
 
     last_slot = state.praos_state_last_slot
+    counters = state.praos_state_ocert_counters
+    e = Encoder(_SHELLEY_VERSION)
+    e.encode_list_len(2)  # encodeVersion 0
+    e.encode_word(0)
+    e.encode_list_len(8)
     if isinstance(last_slot, Origin):
-        slot_bytes = c.enc_list_len(1) + c.enc_uint(0)
+        e.encode_list_len(1)
+        e.encode_word(0)
     else:
         if not 0 <= last_slot <= _WORD64_MAX:
             raise ValueError(f"PraosState last slot {last_slot} is not a Word64")
-        slot_bytes = c.enc_list_len(2) + c.enc_uint(1) + c.enc_uint(last_slot)
-    counters = state.praos_state_ocert_counters
-    parts = [c.enc_list_len(2), c.enc_uint(0), c.enc_list_len(8), slot_bytes]
-    parts.append(c.enc_map_len(len(counters)))
+        e.encode_list_len(2)
+        e.encode_word(1)
+        e.encode_word64(last_slot)
+    e.encode_map_len(len(counters))
     for kh in sorted(counters):
         n = counters[kh]
         if len(kh) != _KEY_HASH_SIZE:
             raise ValueError(f"opcert counter key of {len(kh)} bytes, expected 28")
         if not 0 <= n <= _WORD64_MAX:
             raise ValueError(f"opcert counter {n} is not a Word64")
-        parts.append(c.enc_bytes(kh) + c.enc_uint(n))
+        e.encode_bytes(kh)
+        e.encode_word64(n)
     for nonce in (
         state.praos_state_evolving_nonce,
         state.praos_state_candidate_nonce,
@@ -477,8 +484,8 @@ def encode_praos_state(state: PraosState) -> bytes:
         state.praos_state_lab_nonce,
         state.praos_state_last_epoch_block_nonce,
     ):
-        parts.append(nonce.to_cbor())
-    return b"".join(parts)
+        nonce.enc_cbor(e)
+    return e.result()
 
 
 def decode_praos_state(data: bytes) -> PraosState:
