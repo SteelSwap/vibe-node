@@ -49,6 +49,11 @@ TIP = Tip(point=Point(slot=10, hash=b"\x11" * 32), block_number=5)
 GEN_TX_ID = bytes.fromhex("82065820") + bytes(range(32))  # GenTxId_Conway golden shape
 
 
+def _feed(ch: MiniProtocolChannel, data: bytes) -> None:
+    """Queue bytes on the channel's ingress as the demuxer does, one SDU."""
+    ch.ingress.queue(data, ch.ingress.length + 8 + len(data))
+
+
 async def _raise(exc: BaseException) -> None:
     raise exc
 
@@ -88,7 +93,7 @@ async def test_chain_sync_client_timeout_fails_the_connection(monkeypatch) -> No
     """The chain-sync client's 10 s StNext StCanAwait limit, as peer_manager runs it."""
     monkeypatch.setattr(csp, "SHORT_WAIT", 0.05)
     ch = MiniProtocolChannel(protocol_id=2, is_initiator=True)
-    ch._inbound.put_nowait(encode_intersect_found(ORIGIN, TIP))
+    _feed(ch, encode_intersect_found(ORIGIN, TIP))
 
     async def _noop(*_a) -> None:
         pass
@@ -118,11 +123,11 @@ async def test_responder_size_limit_fails_the_connection() -> None:
     """MsgReplyTxIds growing past largeByteLimit in StTxIds StBlocking."""
     channels = _channels(is_initiator=False)
     ts = channels[TX_SUBMISSION_N2N_ID]
-    ts._inbound.put_nowait(encode_init())
+    _feed(ts, encode_init())
     entry = b"\x82" + GEN_TX_ID + b"\x18\x64"
     grow = b"\x82\x01\x9f" + entry * (LARGE_BYTE_LIMIT // len(entry) + 1)
     for i in range(0, len(grow), 12288):
-        ts._inbound.put_nowait(grow[i : i + 12288])
+        _feed(ts, grow[i : i + 12288])
     failed = asyncio.Event()
     tasks = await launch_responder_bundle(
         channels, None, object(), asyncio.Event(), peer_info="t", failed=failed
@@ -136,7 +141,7 @@ async def test_responder_size_limit_fails_the_connection() -> None:
 async def test_initiator_decoder_failure_fails_the_connection() -> None:
     """A wrong key in tx-submission StIdle (waitForever) fails at once."""
     channels = _channels(is_initiator=True)
-    channels[TX_SUBMISSION_N2N_ID]._inbound.put_nowait(b"\x82\x05")
+    _feed(channels[TX_SUBMISSION_N2N_ID], b"\x82\x05")
     failed = asyncio.Event()
     tasks = await launch_initiator_bundle(channels, asyncio.Event(), peer_info="t", failed=failed)
     try:
