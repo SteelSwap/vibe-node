@@ -125,9 +125,6 @@ def _at(decode: Callable[[bytes], object], name: str) -> Callable[[bytes], objec
     return decode
 
 
-#: The agencies of unit_decodeLocalTxSubmission / unit_decodeLocalTxMonitor /
-#: unit_decodeLocalStateQuery (Main.hs:935-981); the query of SingQuerying is
-#: never looked at, as in Haskell.
 _TS = txsubmission.codec_tx_submission2(_raw, _read_raw, _raw, _read_raw)
 
 
@@ -150,6 +147,9 @@ TS_DECODERS = tuple(
         _TST.StIdle,
     )
 )
+#: The agencies of unit_decodeLocalTxSubmission / unit_decodeLocalTxMonitor /
+#: unit_decodeLocalStateQuery (Main.hs:935-981); the query of SingQuerying is
+#: never looked at, as in Haskell.
 LTS_DECODERS = tuple(
     _at(lambda b, s=s: _LTS.decode(s, b), f"lts@{s.value}") for s in (lts.StIdle, lts.StBusy)
 )

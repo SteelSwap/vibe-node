@@ -22,6 +22,8 @@ step; each says which lines it walks.
 from __future__ import annotations
 
 import asyncio
+import inspect
+import itertools
 import time
 from dataclasses import dataclass, field
 
@@ -33,6 +35,10 @@ from hypothesis import strategies as st
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.network.txsubmission import codec as ts
 from vibe.cardano.network.txsubmission import inbound_v1 as v1
+from vibe.cardano.network.txsubmission.cardano_codec import (
+    WireGenTxId,
+    cardano_codec_tx_submission2,
+)
 from vibe.cardano.network.txsubmission.null_mempool import (
     DiscardingMempoolWriter,
     EmptyMempoolReader,
@@ -452,6 +458,79 @@ def test_ack_window_walkthrough() -> None:
     # blocking request acknowledging all three.
     assert after == [ts.MsgRequestTxIds(True, 3, 3)]
     assert contents == [Tx(1), Tx(2), Tx(3)]
+
+
+#: Three era-wrapped ``GenTxId``s whose arrival, era and hash orders all differ.
+#: ``TxId (GenTx (HardForkBlock xs))`` derives ``Ord`` from ``OneEraGenTxId``
+#: (``HardFork/Combinator/Mempool.hs:559-562``), whose ``compare`` is
+#: ``hardForkCompareGenTxId`` (``AcrossEras.hs:458-463``), for Cardano
+#: ``compareCardanoGenTxId`` (``Cardano/CanHardFork.hs:289``): the 32-byte hash
+#: as four big-endian ``Word64``s, the era ignored
+#: (``OptimizedTxIdComparison.hs:56-63``). ``_B`` and ``_A`` share their first
+#: word and differ in the second; ``_C`` is a Byron id with the largest hash.
+_A = WireGenTxId(6, bytes(7) + b"\x02" + b"\xff" * 24)  # Conway
+_B = WireGenTxId(5, bytes(7) + b"\x02" + bytes(23) + b"\x01")  # Babbage
+_C = WireGenTxId(0, b"\xff" * 32, byron_tag=0)  # Byron, ByronTxId
+
+
+def _wire_txid(era: int, raw_hash: bytes, byron_tag: int | None = None) -> bytes:
+    """``encodeNodeToNode`` of a Cardano ``GenTxId``, written out: ``[era, h]``,
+    Byron ``[0, [tag, h]]`` (SerialiseNodeToNode.hs:154-166; Byron/Ledger/Mempool.hs:365-374).
+    """
+    h = b"\x58\x20" + raw_hash
+    if byron_tag is None:
+        return bytes([0x82, era]) + h
+    return bytes([0x82, 0x00, 0x82, byron_tag]) + h
+
+
+@pytest.mark.parametrize("arrival", list(itertools.permutations((_A, _B, _C))))
+def test_txs_are_requested_in_gentxid_order_not_arrival_order(
+    arrival: tuple[WireGenTxId, ...],
+) -> None:
+    """``serverReqTxs``: ``Map.splitAt maxTxToRequest (availableTxids st)``
+    (V1.hs:407-418), and the request carries ``Map.keys`` (TxSubmission2/
+    Server.hs:130-135), so the txids go out in ``Ord GenTxId`` order, the
+    hash's, whatever order the peer announced them in and whatever their eras.
+    The bytes are ``encodeTxSubmission2``'s ``MsgRequestTxs`` (Codec.hs:346-350):
+    ``[2, [_ ...]]`` with an indefinite list.
+    """
+
+    async def run() -> list[bytes]:
+        codec = cardano_codec_tx_submission2()
+        out_end, in_end, _ = channel_pair()
+        task = asyncio.create_task(
+            v1.run_tx_submission_inbound(
+                in_end,
+                codec,
+                EmptyMempoolReader(),
+                DiscardingMempoolWriter(),
+                init_delay=None,
+                tracer=lambda _ev: None,
+            )
+        )
+        await out_end.send(codec.encode(ts.MsgInit()))
+        recv = lambda: asyncio.wait_for(out_end.recv(), 5)  # noqa: E731
+        assert codec.decode(await recv()) == ts.MsgRequestTxIds(True, 0, 3)
+        await out_end.send(codec.encode(ts.MsgReplyTxIds(tuple((t, 100) for t in arrival))))
+        sent = [await recv() for _ in range(4)]
+        task.cancel()
+        return sent
+
+    sent = asyncio.run(run())
+    first = _wire_txid(5, _B.raw_hash) + _wire_txid(6, _A.raw_hash)
+    second = _wire_txid(0, _C.raw_hash, byron_tag=0)
+    assert sent[0] == b"\x82\x02\x9f" + first + b"\xff"
+    assert sent[2] == b"\x82\x02\x9f" + second + b"\xff"
+    # The pipelined txid requests in between and after (V1.hs:426-448).
+    assert sent[1] == sent[3] == cbor2.dumps([0, False, 0, 3])
+
+
+def test_bundle_default_init_delay_is_the_inbound_default() -> None:
+    """The responder bundle passes the node's ``defaultTxSubmissionInitDelay``."""
+    from vibe.cardano.node.miniprotocol_bundle import launch_responder_bundle
+
+    param = inspect.signature(launch_responder_bundle).parameters["tx_submission_init_delay"]
+    assert param.default == v1.DEFAULT_TX_SUBMISSION_INIT_DELAY
 
 
 def test_txids_already_in_the_mempool_are_not_requested_but_acknowledged() -> None:

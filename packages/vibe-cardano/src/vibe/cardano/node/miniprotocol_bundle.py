@@ -14,6 +14,8 @@ import asyncio
 import logging
 from typing import Any
 
+from vibe.cardano.network.txsubmission.inbound_v1 import DEFAULT_TX_SUBMISSION_INIT_DELAY
+
 __all__ = [
     "launch_responder_bundle",
     "launch_initiator_bundle",
@@ -89,7 +91,7 @@ async def launch_responder_bundle(
     *,
     peer_sharing: bool = False,
     failed: asyncio.Event | None = None,
-    tx_submission_init_delay: float | None = 60.0,
+    tx_submission_init_delay: float | None = DEFAULT_TX_SUBMISSION_INIT_DELAY,
 ) -> list[asyncio.Task[None]]:
     """Start responder-side miniprotocol tasks for an N2N connection.
 
