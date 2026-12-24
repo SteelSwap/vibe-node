@@ -600,7 +600,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
-## Serialization — a `Term`-keyed map with a NaN key: sorted order, not `Data.Map`'s tree order
+## Serialization — a `Term`-keyed map with a NaN key: order and duplicates differ from `Data.Map`'s tree
 
 **Spec reference:** none. Haskell: `Data.Map.Strict.fromList` and `Data.Set.fromList` (containers 0.6.7) over cborg's `Ord Term`.
 
@@ -608,11 +608,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Spec says:** nothing.
 
-**Haskell does:** `compare` answers `GT` whenever either side holds a NaN float (GHC.Classes `instance Ord Double`/`Float`), so `Ord Term` is not a total order. `Map.fromList` then places a NaN key wherever the comparisons along its insertion path send it, which depends on the balanced tree's shape and on whether `fromList` takes its ascending fast path.
+**Haskell does:** `compare` answers `GT` whenever either side holds a NaN float (GHC.Classes `instance Ord Double`/`Float`), so `Ord Term` is not a total order. `Map.fromList` then places a NaN key wherever the comparisons along its insertion path send it, which depends on the balanced tree's shape and on whether `fromList` takes its ascending fast path. A NaN node also sends every later key to its right (`insert`, Data/Map/Strict/Internal.hs:516-525), so once a rotation (`balanceR`, Data/Map/Internal.hs:4105-4114) has put an earlier key in a NaN node's left subtree, a later equal key no longer meets it and is inserted a second time. Traced by hand from the containers-0.6.7 source: the map `{1.0: 0, NaN: 1, 5.0: 2, 1.0: 3}` (`TDouble` keys, in that wire order) builds `NaN` as the root with the first `1.0` on its left, so the second `1.0` lands under `5.0`. The `Map` then has 4 entries (`1.0`, `NaN`, `1.0`, `5.0` in `toAscList`), and at version 9 the size check passes.
 
-**Delta:** `_map_from_list` (and `_set_from_list`) sort the keys with Python's stable sort over the same `compare`. Without a NaN key the result is the `Data.Map` order. With one, the order can differ. Duplicates still match: a NaN key never equals another key in either. Below version 2 there is no difference: `decodeMapSkel` keeps the wire order and its `>` test accepts a NaN, and vibe does the same (corpus cases `nan-after-one-v1`, `one-after-nan-v1`, `nan-after-nan-v1`).
+**Delta:** `_map_from_list` (and `_set_from_list`) sort the keys with Python's stable sort over the same `compare`. Without a NaN key the result is the `Data.Map` order. With one, the order can differ, and so can the duplicate collapse: vibe's `dict` and `frozenset` always merge equal non-NaN keys, while `Data.Map` and `Data.Set` can keep both, as in the example above. So the size can differ at versions 2 to 8, and the verdict can differ from version 9: vibe fails the example with "Final number of elements: 3 does not match the total count that was decoded: 4", where Haskell accepts it. Below version 2 there is no difference: `decodeMapSkel` keeps the wire order and its `>` test accepts a NaN, and vibe does the same (corpus cases `nan-after-one-v1`, `one-after-nan-v1`, `nan-after-nan-v1`).
 
-**Implications:** none today: no ledger decoder uses `Term` keys, and a NaN map key in CBOR is legal but has no ledger use. Matching it exactly would mean porting `Data.Map`'s `insert`, `link` and `fromList` balancing.
+**Implications:** none today: no ledger decoder uses `Term` keys, and a NaN map key in CBOR is legal but has no ledger use. The Haskell trace above has not been run through the oracle: the corpus leaves NaN keys out at version 2 and later. Matching it exactly would mean porting `Data.Map`'s `insert`, `link` and `fromList` balancing.
 
 **Status:** kept, documented here (VNODE-624 found it).
 

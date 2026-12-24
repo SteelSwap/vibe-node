@@ -109,16 +109,24 @@ class Term:
     def __hash__(self) -> int:
         return hash(tuple(_hash_tokens(self)))
 
-    def __lt__(self, other: Term) -> bool:
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, Term):
+            return NotImplemented
         return compare_term(self, other) < 0
 
-    def __le__(self, other: Term) -> bool:
+    def __le__(self, other: object) -> bool:
+        if not isinstance(other, Term):
+            return NotImplemented
         return compare_term(self, other) <= 0
 
-    def __gt__(self, other: Term) -> bool:
+    def __gt__(self, other: object) -> bool:
+        if not isinstance(other, Term):
+            return NotImplemented
         return compare_term(self, other) > 0
 
-    def __ge__(self, other: Term) -> bool:
+    def __ge__(self, other: object) -> bool:
+        if not isinstance(other, Term):
+            return NotImplemented
         return compare_term(self, other) >= 0
 
 

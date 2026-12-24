@@ -29,8 +29,9 @@ Every expectation is read from the Haskell source, never from running vibe:
   (``Map.fromDistinctDescList`` of the reversed list).
 
 A NaN key at versions 2 and above is left out: ``compare`` is then not a total
-order and the result depends on ``Data.Map``'s tree shape (gap entry "maps
-keyed by a Term with a NaN float", docs/specs/gaps/serialization.md).
+order, and the order and the duplicate collapse depend on ``Data.Map``'s tree
+shape, where vibe differs (gap entry "a Term-keyed map with a NaN key",
+docs/specs/gaps/serialization.md).
 
 ``to_jsonl()`` is the input of the oracle run
 (``python -m vibe.tools.oracle.primitive_table --corpus ... --out ...``); the
