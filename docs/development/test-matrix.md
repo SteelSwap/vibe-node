@@ -116,10 +116,28 @@ by the `golden/*.cbor` `data-files` glob only. Each skip gives its own reason
 (`UNREAD` in `golden.py`). Not in the corpus: Plutus' own goldens
 (`vendor/plutus/**/golden`: compiler, pretty-printer and type-checker
 outputs, the flat `encoding-stability` and the crypto hash-parity goldens;
-the Plutus conformance suite runs separately), cardano-testnet's CLI goldens,
+the Plutus conformance corpus runs separately, see below), cardano-testnet's CLI goldens,
 the consensus tracing golden (`vendor/ouroboros-consensus/golden/tracing`) and
 the second checkouts (`vendor/cardano-ledger-protocol`, `vendor/cardano-base-leios`),
 which duplicate the files above.
+
+### Plutus conformance corpus
+
+The plutus 1.71.0.0 conformance corpus
+(`vendor/plutus/plutus-conformance/test-cases/uplc/evaluation`, the plutus
+cardano-node 11.2.4 links) is not a codec golden, so it has its own runner:
+`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`
+(markers `golden`, `conformance`). It runs every case through the uplc fork's
+CEK machine the way plutus-conformance's `haskell/Spec.hs` runs Haskell's:
+at builtin semantics variant G with cost model E
+(`defaultCostModelParamsForTesting`), in counting mode, once from the `.uplc`
+text and once from the `.flat` bytes, comparing the result with
+`.uplc.expected` or `.flat.expected` (alpha-equivalence, failure markers
+exactly) and the budget with `.budget.expected` (the printed text exactly).
+A fifth tier checks that the flat encoder reproduces Haskell's `.flat` and
+`.flat.expected` bytes. Haskell's runner lists no expected failures
+(`failingEvaluationTests = []`, `failingBudgetTests = []`), and neither does
+vibe-node: there are no skips and no divergence-registry entries for it.
 
 ### Decode-only goldens that check less than Haskell
 
