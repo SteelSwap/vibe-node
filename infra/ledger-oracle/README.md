@@ -448,7 +448,7 @@ runs them offline. To regenerate:
    original's, and freezes the vectors, the snapshot and the genesis files
    (no keys). `--check` replays the committed fixture instead.
 
-## Raw N2C submission: the Dugite case (m7.0.10b)
+## Raw N2C submission: the short-signature case (m7.0.10b)
 
 `cardano-cli transaction submit` decodes the transaction file before it
 connects and refuses a 63-byte vkey signature, so the seven such transactions
