@@ -23,6 +23,7 @@ with status 0 (TopLevel.hs:158-160).
 
 from __future__ import annotations
 
+import contextlib
 import random
 import subprocess
 import sys
@@ -589,6 +590,65 @@ def test_reentrant_masked_lock() -> None:
             assert lock.locked()
         assert lock.locked()
     assert not lock.locked()
+
+
+@pytest.mark.parametrize("reentrant", [False, True])
+def test_a_masked_lock_in_an_exit_stack_is_refused_before_it_is_taken(reentrant: bool) -> None:
+    """``ExitStack.enter_context`` refuses a ``MaskedLock`` and leaves it free.
+
+    ``enter_context`` looks ``__exit__`` up on the class and calls ``__enter__``
+    before it calls that. With ``__exit__`` a property, the class lookup gave the
+    property object: the lock was taken, and the exit then failed with a
+    ``TypeError`` and left it held. The class lookup now raises
+    ``AttributeError``, which ``enter_context`` turns into its "does not support
+    the context manager protocol" ``TypeError`` before ``__enter__`` runs.
+    """
+    lock = MaskedLock(reentrant=reentrant)
+    with (
+        pytest.raises(TypeError, match="context manager protocol"),
+        contextlib.ExitStack() as stack,
+    ):
+        stack.enter_context(lock)
+    assert not lock.locked()
+    with lock:  # the with statement looks __exit__ up on the instance: unaffected
+        assert lock.locked()
+    assert not lock.locked()
+
+
+def test_masked_lock_probes() -> None:
+    """``try_acquire`` (``tryTakeMVar``), ``release`` and the re-entrant probes.
+
+    ``owned``, ``held`` and ``release_to`` exist for re-entrant locks only (a
+    plain lock has no owner); ``try_acquire`` never waits and, like
+    ``tryTakeMVar``, is not masked, so its caller restores the count itself.
+    """
+    lock = MaskedLock(reentrant=True)
+    assert not lock.owned() and lock.held() == 0
+    assert lock.try_acquire() and lock.try_acquire()
+    assert lock.owned() and lock.held() == 2
+    seen: list[tuple[bool, bool, int]] = []
+
+    def other() -> None:
+        seen.append((lock.try_acquire(), lock.owned(), lock.held()))
+
+    t = threading.Thread(target=other)
+    t.start()
+    t.join()
+    assert seen == [(False, False, 0)], "another thread took or saw itself owning a held lock"
+    with lock:
+        assert lock.held() == 3
+        lock.release_to(1)  # released twice, kept once (the with's own hold)
+        assert lock.held() == 1 and lock.owned()
+    assert not lock.locked() and lock.held() == 0
+
+    plain = MaskedLock()
+    assert plain.try_acquire()
+    assert not plain.try_acquire(), "a plain lock was taken twice"
+    plain.release()
+    assert not plain.locked()
+    for probe in (plain.owned, plain.held, lambda: plain.release_to(0)):
+        with pytest.raises(TypeError, match="reentrant=True"):
+            probe()
 
 
 _REGISTRY_STRESS_PROGRAM = """

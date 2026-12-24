@@ -79,6 +79,8 @@ sequenceDiagram
 * `with lock.masked():` is `withMVarMasked`. The whole section is masked and the failure is raised once the lock is released. The registry uses it for its own state, which Haskell updates with `atomically`.
 * Under Haskell's `mask`, a blocking operation is still interruptible. Here only a `MaskedLock` acquire that has to wait is: it waits in 50 ms slices and checks for a deferred failure between them.
 * An acquire of a free lock is not interruptible, as a `takeMVar` on a full MVar never blocks. Inside an enclosing masked section, `restore` returns to that masked state, so `with lock:` takes the free lock and runs its body masked, and a failure already deferred arrives only when the enclosing section ends.
+* Use a `MaskedLock` in a `with` statement only. `contextlib.ExitStack.enter_context` refuses it with `TypeError` before taking it: the lock's `__exit__` exists on instances only, and `enter_context` looks it up on the class first. Before that guard, `enter_context` took the lock and then failed, leaving it held.
+* For cleanup that must never wait (a finaliser), `try_acquire()` and `release()` are `tryTakeMVar` and `putMVar`: never waiting, and bare, so the caller restores the count whatever lands. A re-entrant lock also has `owned()`, `held()` and `release_to(keep)`. They are vibe-only, since an MVar has no owner.
 * `ResourceRegistry.allocate` runs `alloc` and the registration masked, as `allocateEither` does (`mask_`): a failure lands before the resource is made or after it is registered, never in between, so nothing is made and lost. Like Haskell's, `alloc` must be fast or wait only in an interruptible `MaskedLock` acquire.
 * What stays unmasked: STM commits and signal handlers.
 

@@ -683,6 +683,31 @@ class _MaskedSection:
             raise deferred
 
 
+class _InstanceExit:
+    """``MaskedLock.__exit__``: the bare lock's C ``__exit__``, on an instance only.
+
+    The ``with`` statement looks ``__exit__`` up on the instance (before
+    ``__enter__`` runs) and gets the bare lock's own ``__exit__``, so the
+    release is one C call. Looked up on the class, as
+    ``contextlib.ExitStack.enter_context`` does before it calls ``__enter__``,
+    it raises ``AttributeError``, which ``enter_context`` turns into a
+    ``TypeError`` before the lock is taken. As a plain property, the class
+    lookup gave the property object, ``enter_context`` took the lock, and then
+    failed to push the exit and left the lock held.
+    """
+
+    __slots__ = ()
+
+    def __get__(
+        self, obj: MaskedLock | None, objtype: type | None = None
+    ) -> Callable[..., object]:
+        if obj is None:
+            raise AttributeError(
+                "MaskedLock.__exit__ is per instance: use the lock in a with statement only"
+            )
+        return obj._lock.__exit__
+
+
 class MaskedLock:
     """A lock whose acquire and release are masked against ``throwTo``: ``withMVar`` for vibe.
 
@@ -715,16 +740,29 @@ class MaskedLock:
     Use it in a ``with`` statement only. ``__exit__`` is the bare lock's own
     C ``__exit__``, so that the release is one C call: an exception due when
     the body ends can land only after it. A Python ``__exit__`` would let it
-    land on entry, before the release.
+    land on entry, before the release. The ``with`` statement looks
+    ``__exit__`` up on the instance; looked up on the class it raises
+    ``AttributeError`` (:class:`_InstanceExit`), so that
+    ``contextlib.ExitStack.enter_context``, which looks it up on the class
+    before calling ``__enter__``, refuses the lock before taking it.
+
+    The probes, for code that cannot wait in a cleanup (a finaliser):
+    :meth:`try_acquire` and :meth:`release` (``tryTakeMVar`` and
+    ``putMVar``: never waiting, and bare, not masked, so the caller restores
+    the count itself whatever lands), and, for a re-entrant lock only,
+    :meth:`owned`, :meth:`held` and :meth:`release_to` (vibe-only: an MVar has
+    no owner). They read the ``RLock``'s own CPython probes
+    (``_is_owned``, ``_recursion_count``), here and nowhere else.
     """
 
-    __slots__ = ("_lock", "_masked")
+    __slots__ = ("_lock", "_masked", "_reentrant")
 
     def __init__(self, *, reentrant: bool = False) -> None:
         self._lock: threading.Lock | threading.RLock = (
             threading.RLock() if reentrant else threading.Lock()
         )
         self._masked = _MaskedSection(self._lock)
+        self._reentrant = reentrant
 
     def __enter__(self) -> MaskedLock:
         _mask_push()
@@ -749,10 +787,7 @@ class MaskedLock:
             raise
         return self
 
-    @property
-    def __exit__(self) -> Callable[..., object]:
-        """The bare lock's C ``__exit__`` (it releases); looked up before ``__enter__`` runs."""
-        return self._lock.__exit__
+    __exit__ = _InstanceExit()
 
     def masked(self) -> AbstractContextManager[None]:
         """``withMVarMasked``: hold the lock with the whole block masked."""
@@ -761,6 +796,39 @@ class MaskedLock:
     def locked(self) -> bool:
         """Whether some thread holds the lock."""
         return self._lock.locked()
+
+    def try_acquire(self) -> bool:
+        """``tryTakeMVar``: take the lock (once more) if that needs no wait; never waits.
+
+        Bare, not masked, as ``tryTakeMVar`` is: an exception can land right
+        after it returns ``True``, so the caller undoes the hold itself
+        whatever lands (:meth:`release`, or :meth:`release_to` the count it
+        started with, in a ``finally``).
+        """
+        return self._lock.acquire(blocking=False)
+
+    def release(self) -> None:
+        """Release one hold taken by :meth:`try_acquire` (bare, one C call)."""
+        self._lock.release()
+
+    def owned(self) -> bool:
+        """Whether this thread holds the lock (re-entrant locks only)."""
+        return self._rlock()._is_owned()  # type: ignore[attr-defined]
+
+    def held(self) -> int:
+        """How many times this thread holds the lock (re-entrant locks only)."""
+        return self._rlock()._recursion_count()  # type: ignore[attr-defined, no-any-return]
+
+    def release_to(self, keep: int) -> None:
+        """Release the lock until this thread holds it ``keep`` times (re-entrant locks only)."""
+        lock = self._rlock()
+        while lock._recursion_count() > keep:  # type: ignore[attr-defined]
+            lock.release()
+
+    def _rlock(self) -> threading.RLock:
+        if not self._reentrant:
+            raise TypeError("owned, held and release_to need MaskedLock(reentrant=True)")
+        return self._lock  # type: ignore[return-value]
 
 
 _wake_lock = threading.Lock()
