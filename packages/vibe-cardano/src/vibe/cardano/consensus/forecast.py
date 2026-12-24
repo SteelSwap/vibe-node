@@ -27,8 +27,9 @@ TPraos validation (plan module 3.18, DEFER-LOW). The HFC instance
 (``mkHardForkForecast``, ``oneForecast``) is the HFC ledger's (plan module 3.13).
 
 ``ShelleyLedgerState``, ``TickedShelleyLedgerState`` and ``ShelleyLedgerConfig``
-(``consensus/shelley/ledger.py``, plan module 3.12) are named in annotations
-only: that module is not a contract.
+(``consensus/shelley/ledger.py``, plan module 3.12) are named as ``Any``: that
+module is not a contract, so this one may not import it, even for type
+checking.
 
 Filled in by plan module 3.11, in two parts: 3.11a (this code: the forecast
 type and its bounds, ``protocolLedgerView`` and the ledger view at the tip)
@@ -36,17 +37,23 @@ and 3.11b (the ledger view of a later slot, through the ledger's TICKF
 ``futureForecast``, m7.4.24, and the pool distribution it computes, m7.4.13).
 """
 
-# ruff: noqa: F821
-
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.consensus.protocol.praos import PraosLedgerView, forecast_to_praos_ledger_view
 from vibe.cardano.network.block import ORIGIN, Origin, WithOrigin
 
 __haskell_api__ = "Ouroboros.Consensus.Forecast"
+
+# --- Consumed types -----------------------------------------------------------
+# Defined in the implementation module vibe.cardano.consensus.shelley.ledger
+# (m7.3.12); a contract may not import it, even under TYPE_CHECKING.
+type ShelleyLedgerConfig = Any
+type ShelleyLedgerState = Any
+type TickedShelleyLedgerState = Any
 
 __all__ = [
     "Forecast",
