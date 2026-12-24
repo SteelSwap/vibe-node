@@ -21,15 +21,12 @@ import importlib
 import pytest
 
 from vibe.cardano.network.handshake.codec import (
-    build_n2c_version_table,
     build_version_table,
-    encode_n2c_propose_versions,
     encode_propose_versions,
 )
 from vibe.cardano.network.handshake_protocol import (
     HandshakeError,
     run_handshake_server,
-    run_handshake_server_n2c,
 )
 
 pytestmark = pytest.mark.unit
@@ -88,15 +85,13 @@ class _OneShotChannel:
         self.sent.append(data)
 
 
-@pytest.mark.parametrize("n2c", [False, True], ids=["n2n", "n2c"])
-def test_handshake_server_rejects_indefinite_proposal(n2c: bool) -> None:
+def test_handshake_server_rejects_indefinite_proposal() -> None:
+    # N2N only: the N2C server's answer to an indefinite proposal is checked
+    # against a live 11.2.4 node (the ``indefinite-list`` row of
+    # tests/conformance/vectors/network/n2c_handshake.jsonl).
     magic = 2
-    if n2c:
-        definite = encode_n2c_propose_versions(build_n2c_version_table(magic))
-        server = run_handshake_server_n2c
-    else:
-        definite = encode_propose_versions(build_version_table(magic))
-        server = run_handshake_server
+    definite = encode_propose_versions(build_version_table(magic))
+    server = run_handshake_server
     # The definite proposal is accepted (the server sends MsgAcceptVersion).
     ok = _OneShotChannel(definite)
     asyncio.run(server(ok, magic))

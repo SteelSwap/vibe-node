@@ -13,12 +13,24 @@ cardano-diffusion/protocols/cddl/Main.hs:171-179, 209-212):
 
 The codec is :func:`vibe.cardano.network.handshake.codec.encode_handshake_message`
 / ``decode_handshake_message`` with the bit-15 ``nodeToClientVersionCodec``
-(m7.8.1a); the spec and the tool are Haskell's (the infra/cddl sidecar). The
-pre-M7 encoders are still checked in test_encode_network.py until the
-cut-over deletes them.
+(m7.8.1a); the spec and the tool are Haskell's (the infra/cddl sidecar).
+
+:func:`test_running_listener_replies_validate` (m7.8.1 part b) sends the
+proposals of the live 11.2.4 capture
+(``tests/conformance/vectors/network/n2c_handshake.jsonl``) to vibe's running
+N2C listener (``run_n2c_server``) and checks every message it writes against
+the spec.
 """
 
 from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import struct
+import tempfile
+from pathlib import Path
 
 import cbor2
 import pytest
@@ -139,3 +151,73 @@ def test_generated_instances_decode(cddl: CddlOracle, seed: int) -> None:
     assert not failures, f"{len(failures)}/{ROUNDS} failed (seed {seed}):\n" + "\n".join(
         failures[:10]
     )
+
+
+_CAPTURE = Path(__file__).resolve().parents[1] / "vectors" / "network" / "n2c_handshake.jsonl"
+
+
+async def _listener_replies(magic: int, proposals: list[bytes]) -> list[bytes]:
+    """What vibe's running N2C listener writes to each proposal, one connection each."""
+    from vibe.cardano.node.inbound_server import run_n2c_server
+
+    tmp = tempfile.mkdtemp(prefix="vn-cddl-")
+    path = os.path.join(tmp, "node.socket")
+    shutdown = asyncio.Event()
+    server = asyncio.create_task(run_n2c_server(path, magic, None, None, None, shutdown))
+    try:
+        for _ in range(500):
+            if os.path.exists(path):
+                break
+            await asyncio.sleep(0.01)
+        replies = []
+        for proposal in proposals:
+            reader, writer = await asyncio.open_unix_connection(path)
+            for at in range(0, len(proposal), 12288):
+                chunk = proposal[at : at + 12288]
+                writer.write(struct.pack(">IHH", 0, 0, len(chunk)) + chunk)
+            await writer.drain()
+            buf = b""
+            while True:
+                try:
+                    head = await asyncio.wait_for(reader.readexactly(8), 0.5)
+                    _ts, mode_proto, length = struct.unpack(">IHH", head)
+                    buf += await asyncio.wait_for(reader.readexactly(length), 0.5)
+                except TimeoutError, asyncio.IncompleteReadError, ConnectionError:
+                    break
+                try:
+                    cbor2.loads(buf)
+                    break
+                except Exception:  # noqa: BLE001 - not a whole message yet
+                    continue
+            writer.close()
+            replies.append(buf)
+        return replies
+    finally:
+        shutdown.set()
+        await asyncio.wait_for(server, 10)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_running_listener_replies_validate(cddl: CddlOracle) -> None:
+    """Every message the running listener writes is a ``handshakeMessage``.
+
+    The listener's answers are byte-compared with the 11.2.4 node's in
+    packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py; here
+    the spec checks them (``prop_encodeHandshakeNodeToClient``,
+    cardano-diffusion/protocols/cddl/Main.hs:523-527).
+    """
+    rows = [json.loads(x) for x in _CAPTURE.read_text().splitlines() if x.strip()]
+    magic = json.loads(_CAPTURE.with_suffix("").with_suffix(".meta.json").read_text())[
+        "network_magic"
+    ]
+    replies = asyncio.run(
+        _listener_replies(magic, [bytes.fromhex(r["proposal_hex"]) for r in rows])
+    )
+    written = [(r["label"], b) for r, b in zip(rows, replies, strict=True) if b]
+    assert len(written) == sum(r["outcome"] == "reply" for r in rows)
+    bad = []
+    for label, data in written:
+        v = cddl.check(SPEC, data, "handshakeMessage")
+        if not v.valid:
+            bad.append(f"{label}: {data.hex()[:80]}: {v.message[:300]}")
+    assert not bad, "\n".join(bad)

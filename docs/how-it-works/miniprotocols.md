@@ -27,6 +27,8 @@ These are the conversations between your node and your wallet or application:
 - **Local State-Query** — "What's the current state of...?" Your wallet asks questions like "what's my UTxO set?" or "what are the current protocol parameters?" The node looks up the answer from its ledger state.
 - **Local Tx-Monitor** — "What's in the mempool right now?" Lets applications watch for pending transactions before they're included in a block.
 
+Before any of these can run, the client and the node shake hands over the Unix socket. The client lists the versions it speaks; the node picks the newest one both know, or explains in exact Haskell wording why it can't. Cardano-node 11.2.4 speaks a single local version, `NodeToClientV_23`, and so does vibe-node, so `cardano-cli` 11.2.4 can talk to it. The answer is byte for byte the Haskell node's, checked on 38 proposals recorded from a real 11.2.4 node, broken ones included. Two rules come from the Haskell connection handler. A client that only asks which versions the node has gets its answer, and the node hangs up 20 seconds later. And once the handshake is done, if any one of the four protocols on that connection fails (for example on bytes it can't decode), the node closes the whole connection, as the Haskell node does.
+
 ![Miniprotocols](../assets/how-it-works/miniprotocols.svg)
 
 ## Envelopes: How a Block Says Which Era It Is

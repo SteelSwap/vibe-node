@@ -34,14 +34,20 @@ from vibe.cardano.network import (
 )
 from vibe.cardano.network.block import ORIGIN, Point, Tip, encode_point, read_point
 from vibe.cardano.network.blockfetch import codec as blockfetch
+from vibe.cardano.network.handshake import api as handshake_api
 from vibe.cardano.network.handshake import codec as handshake
+from vibe.cardano.network.node_to_client import versions as n2c_versions
 from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
 from vibe.cardano.network.node_to_client.local_state_query import type as lsq
 from vibe.cardano.network.node_to_client.local_tx_monitor import codec as ltm_codec
 from vibe.cardano.network.node_to_client.local_tx_monitor import type as ltm
 from vibe.cardano.network.node_to_client.local_tx_submission import codec as lts_codec
 from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
-from vibe.cardano.network.node_to_client.version import NodeToClientVersion
+from vibe.cardano.network.node_to_client.version import (
+    NodeToClientVersion,
+    node_to_client_version_codec,
+    node_to_client_version_data_codec,
+)
 from vibe.cardano.network.txsubmission import codec as txsubmission
 from vibe.tools.oracle.cddl import CddlOracle
 
@@ -74,8 +80,18 @@ N2N_VD = handshake.NodeToNodeVersionData(
     peer_sharing=handshake.PeerSharing.ENABLED,
     query=False,
 )
-N2C_TABLE = handshake.build_n2c_version_table(handshake.PREVIEW_NETWORK_MAGIC)
-N2C_VERSION = max(N2C_TABLE)
+# The node's N2C table (local_responder_versions, NodeToClientV_23 only) and
+# nodeToClientHandshakeCodec (codecHandshake nodeToClientVersionCodec, the
+# codec Main.hs:523-527 validates).
+N2C_LOCAL = n2c_versions.local_responder_versions(
+    handshake.PREVIEW_NETWORK_MAGIC, lambda _v, _b, _d: None
+)
+N2C_TABLE = handshake_api.encode_versions(node_to_client_version_data_codec.encode_data, N2C_LOCAL)
+N2C_VERSION = max(N2C_LOCAL.get_versions)
+
+
+def _n2c(msg: handshake_api.HandshakeMessage) -> Callable[[], bytes]:
+    return lambda: handshake.encode_handshake_message(node_to_client_version_codec, msg)
 
 
 def _raw(b: bytes) -> bytes:
@@ -176,35 +192,37 @@ CASES: dict[str, tuple[str, str, Callable[[], bytes]]] = {
     "handshake-n2c/propose-versions": (
         HS_N2C,
         "msgProposeVersions",
-        lambda: handshake.encode_n2c_propose_versions(N2C_TABLE),
+        _n2c(handshake_api.MsgProposeVersions(N2C_TABLE)),
     ),
     "handshake-n2c/accept-version": (
         HS_N2C,
         "msgAcceptVersion",
-        lambda: handshake.encode_n2c_accept_version(N2C_VERSION, N2C_TABLE[N2C_VERSION]),
+        _n2c(handshake_api.MsgAcceptVersion(N2C_VERSION, N2C_TABLE[N2C_VERSION])),
     ),
     "handshake-n2c/refuse-version-mismatch": (
         HS_N2C,
         "msgRefuse",
-        lambda: handshake.encode_refuse(
-            handshake.MsgRefuse(handshake.RefuseReasonVersionMismatch(sorted(N2C_TABLE)))
+        _n2c(
+            handshake_api.MsgRefuse(
+                handshake_api.VersionMismatch(tuple(sorted(N2C_LOCAL.get_versions)), ())
+            )
         ),
     ),
     "handshake-n2c/refuse-decode-error": (
         HS_N2C,
         "msgRefuse",
-        lambda: handshake.encode_refuse(
-            handshake.MsgRefuse(handshake.RefuseReasonHandshakeDecodeError(N2C_VERSION, "bad"))
-        ),
+        _n2c(handshake_api.MsgRefuse(handshake_api.HandshakeDecodeError(N2C_VERSION, "bad"))),
     ),
     "handshake-n2c/refuse-refused": (
         HS_N2C,
         "msgRefuse",
-        lambda: handshake.encode_refuse(
-            handshake.MsgRefuse(handshake.RefuseReasonRefused(N2C_VERSION, "no"))
-        ),
+        _n2c(handshake_api.MsgRefuse(handshake_api.Refused(N2C_VERSION, "no"))),
     ),
-    "handshake-n2c/query-reply": (HS_N2C, "msgQueryReply", missing("N2C MsgQueryReply")),
+    "handshake-n2c/query-reply": (
+        HS_N2C,
+        "msgQueryReply",
+        _n2c(handshake_api.MsgQueryReply(N2C_TABLE)),
+    ),
     # Chain-sync (N2N and N2C share chain-sync.cddl), Main.hs:180-181
     "chain-sync/request-next": (CS, "msgRequestNext", chainsync.encode_request_next),
     "chain-sync/await-reply": (CS, "msgAwaitReply", chainsync.encode_await_reply),

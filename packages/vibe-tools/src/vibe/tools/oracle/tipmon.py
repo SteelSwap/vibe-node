@@ -11,12 +11,13 @@ seconds (default 1) it reads the tip of every node, all nodes at once:
   ``MsgIntersectNotFound`` answer (``chainSyncClient``,
   vendor/ouroboros-network/cardano-diffusion/ping/Cardano/Network/
   Ping.hs:790-826; genesis is reported as slot 0, empty hash, block 0 at
-  :813). vibe-node is not sampled over N2C yet: its handshake offers
-  N2C versions 16-20 (``build_n2c_version_table``,
-  vibe/cardano/network/handshake/codec.py:281-310) and cardano-cli 11.2.4
-  proposes only ``NodeToClientV_23``, so the handshake is refused. Any node
-  can be given either method (``--node NAME=KIND:cli:SOCKET``), so vibe
-  joins the N2C sampling when the N2C system lands V23 (m7.8.1).
+  :813). vibe-node is not sampled over N2C by default: until m7.8.1 part b
+  its handshake offered only N2C versions 16-20, which cardano-cli 11.2.4
+  (``NodeToClientV_23`` only) cannot agree on. The N2C listener now speaks
+  V23, but its local state-query server is still the pre-M7 one (its port
+  is m7.8.12). Any node can be given either method
+  (``--node NAME=KIND:cli:SOCKET``), so vibe joins the N2C sampling once
+  that port lands.
 
 Ping prints hashes with ``hexStr`` (Ping.hs:530-531), which does not zero-pad
 bytes, so every tip is compared in that rendering (``ping_hex_str`` of the

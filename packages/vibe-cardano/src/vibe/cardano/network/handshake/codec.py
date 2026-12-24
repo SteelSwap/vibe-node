@@ -17,18 +17,18 @@ Wire format references:
 Version data encoding (N2N V14+):
     ``[networkMagic :: uint32, initiatorOnly :: bool, peerSharing :: uint8, query :: bool]``
 
-This is the pre-M7 codec, moved here unchanged from ``network/handshake.py``
-when the handshake contract package (:mod:`.api`) was created. The N2C
-version data type is the contract's
-:class:`~vibe.cardano.network.node_to_client.version.NodeToClientVersionData`.
-m7.8.1 (N2C) and m7.7.4 (N2N) replace the remaining message types and
-encoders with ports of ``codecHandshake`` over the :mod:`.api` types.
+The message types and encoders before the port are the pre-M7 N2N codec,
+moved here unchanged from ``network/handshake.py`` when the handshake
+contract package (:mod:`.api`) was created; m7.7.4 (N2N) replaces them with
+the port. The pre-M7 N2C helpers (the V16-V20 table and its encoders) were
+deleted in the N2C cut-over (m7.8.1 part b).
 
 The port is at the end of this module (m7.8.1a):
 :func:`encode_handshake_message` and :func:`decode_handshake_message`, generic
 over the version-number codec. The N2C server
-(:mod:`vibe.cardano.network.handshake.server`) uses it; the running node does
-not yet (m7.8.1 part b).
+(:mod:`vibe.cardano.network.handshake.server`) uses it, and the running N2C
+listener (:func:`vibe.cardano.node.inbound_server.run_n2c_server`) runs that
+server.
 """
 
 from __future__ import annotations
@@ -42,7 +42,6 @@ from vibe.cardano.binary.encoder import Encoder, encode_term
 from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.binary.term import decode_term
 from vibe.cardano.network.handshake import api
-from vibe.cardano.network.node_to_client.version import NodeToClientVersionData
 from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
@@ -66,16 +65,6 @@ PREVIEW_NETWORK_MAGIC: int = 2
 # As of ouroboros-network-0.22, only V14 and V15 are active.
 N2N_V14: int = 14
 N2N_V15: int = 15
-
-# Current node-to-client protocol versions supported by the Haskell node.
-# Reference: ``NodeToClientVersion`` data type in
-# ``ouroboros-network-api/src/Ouroboros/Network/NodeToClient/Version.hs``
-# N2C versions use a 2-element version data: [networkMagic, query].
-N2C_V16: int = 16
-N2C_V17: int = 17
-N2C_V18: int = 18
-N2C_V19: int = 19
-N2C_V20: int = 20
 
 # CBOR message tags (first element of the outer list).
 _MSG_PROPOSE_VERSIONS: int = 0
@@ -289,97 +278,6 @@ def build_version_table(
     return {N2N_V14: vd, N2N_V15: vd}
 
 
-def build_n2c_version_table(
-    network_magic: int,
-    *,
-    query: bool = False,
-) -> dict[int, NodeToClientVersionData]:
-    """Build a version table with current N2C versions (V16--V20).
-
-    This is the table a server advertises for node-to-client handshake.
-
-    Reference: ``nodeToClientVersions`` in
-    ``Ouroboros.Network.NodeToClient.Version``
-
-    Args:
-        network_magic: The network discriminator (e.g. ``MAINNET_NETWORK_MAGIC``).
-        query: Whether this is a query-only connection.
-
-    Returns:
-        A dict mapping version numbers to ``NodeToClientVersionData``.
-    """
-    vd = NodeToClientVersionData(
-        network_magic=network_magic,
-        query=query,
-    )
-    return {
-        N2C_V16: vd,
-        N2C_V17: vd,
-        N2C_V18: vd,
-        N2C_V19: vd,
-        N2C_V20: vd,
-    }
-
-
-def _encode_n2c_version_data(vd: NodeToClientVersionData) -> list:
-    """Encode ``NodeToClientVersionData`` to a CBOR-serialisable list.
-
-    Reference: ``encodeTerm`` inside ``nodeToClientCodecCBORTerm``.
-    """
-    return [vd.network_magic, vd.query]
-
-
-def _decode_n2c_version_data(term: list) -> NodeToClientVersionData:
-    """Decode a CBOR list back to ``NodeToClientVersionData``.
-
-    Reference: ``decodeTerm`` inside ``nodeToClientCodecCBORTerm``.
-
-    Raises:
-        ValueError: If the term structure is invalid.
-    """
-    if not isinstance(term, list) or len(term) != 2:
-        raise ValueError(f"Expected list of 2 elements for N2C version data, got: {term!r}")
-
-    network_magic = term[0]
-    if not isinstance(network_magic, int) or network_magic < 0 or network_magic > 0xFFFFFFFF:
-        raise ValueError(f"networkMagic out of bound: {network_magic}")
-
-    query = term[1]
-    if not isinstance(query, bool):
-        raise ValueError(f"Expected bool for query, got: {query!r}")
-
-    return NodeToClientVersionData(
-        network_magic=network_magic,
-        query=query,
-    )
-
-
-def encode_n2c_propose_versions(versions: dict[int, NodeToClientVersionData]) -> bytes:
-    """Encode a ``MsgProposeVersions`` message for N2C to CBOR bytes.
-
-    Wire format: ``[0, {versionNumber: versionData, ...}]``
-
-    Args:
-        versions: Mapping from version number to N2C version data.
-
-    Returns:
-        CBOR-encoded bytes ready for multiplexer framing.
-    """
-    version_map = {k: _encode_n2c_version_data(v) for k, v in sorted(versions.items())}
-    msg = [_MSG_PROPOSE_VERSIONS, version_map]
-    return legacy_cbor.dumps(msg)
-
-
-def encode_n2c_accept_version(version_number: int, version_data: NodeToClientVersionData) -> bytes:
-    """Encode a ``MsgAcceptVersion`` message for N2C to CBOR bytes.
-
-    Wire format: ``[1, versionNumber, versionData]``
-    """
-    ver_data = _encode_n2c_version_data(version_data)
-    msg = [_MSG_ACCEPT_VERSION, version_number, ver_data]
-    return legacy_cbor.dumps(msg)
-
-
 # ---------------------------------------------------------------------------
 # Public API — CBOR encoding
 # ---------------------------------------------------------------------------
@@ -544,10 +442,6 @@ def decode_handshake_response(cbor_bytes: bytes) -> HandshakeResponse:
 # (:class:`vibe.cardano.binary.term.Term`). The N2C instantiation is
 # ``nodeToClientHandshakeCodec = codecHandshake nodeToClientVersionCodec``
 # (cardano-diffusion/lib/Cardano/Network/NodeToClient.hs).
-#
-# The pre-M7 helpers above (``build_n2c_version_table``,
-# ``encode_n2c_accept_version``, ``_decode_n2c_version_data``) still serve the
-# running N2C server; the cut-over (m7.8.1 part b) deletes them.
 
 
 def _show_version_failure(failure: object) -> str:
