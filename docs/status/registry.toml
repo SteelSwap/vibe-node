@@ -599,6 +599,14 @@ findings = []
 labels = ["critical-path"]
 
 [[module]]
+id = "m7.4.1b"
+slug = "binary-reader-cutover"
+session = "S4a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.4.2"
 slug = "conway-pparams"
 session = "S4a"
