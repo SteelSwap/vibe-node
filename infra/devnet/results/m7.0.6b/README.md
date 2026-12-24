@@ -150,3 +150,68 @@ started nothing, and changed no tag:
 
 The image list matched the one left after run 5 (above). The run created
 no container, volume or network, and its teardown swept the short slot's.
+
+## Follow-ups part 2: no lock descriptor in any child, the init image's tag, no removals
+
+Plane VNODE-642 (follow-ups part 2 on branch `m7.0.6b-short-slot-followups`).
+Run on the devnet host on 2026-12-24 (UTC), through `infra/devnet/devnet-run`
+only, from commit `f239fa482d57`, with both locks free at the start of each
+run. Every run was keyless and started no node. In the excerpts the session
+label is written `<session>`, the lock directory `$VIBE_DEVNET_DIR`, the
+container, volume and network counts `<n>`, and run 2's own `host-run.sh`
+command line is cut to its program.
+
+| # | Time (UTC) | Run | Slot | File | Result |
+|---|---|---|---|---|---|
+| 1 | 15:34:15 to 15:36:02 | the normal build path (`compose build devnet-init`, `devnet-tests`, `vibe-node`), then `sleep 120` left in a session of its own | long | `run-fu2-long.log`, attempt 1 | all three built and labelled `f239fa48…`, tagged `:f239fa482d57` by the teardown; the command had fds 7, 8 and 9 closed; exit 0 |
+| 2 | 15:36:02 to 15:36:11 | `--no-wait`, started as run 1 exited | long | `run-fu2-long.log`, attempt 1 | took the long lock at once (15:36:10); `lsof` named only its own `host-run.sh` as holder; the probe for the sleep (pgrep) found none, so this pair does not show the sleep alive |
+| 3 | 15:36:35 to 15:36:46 | run 1 again, the sleep renamed (`exec -a vibe-devnet-leftover`) so `ps` can find it | long | `run-fu2-long.log`, attempt 2 | builds from the cache, labelled and tagged as before; exit 0 |
+| 4 | 15:36:46 to 15:36:54 | run 2 again | long | `run-fu2-long.log`, attempt 2 | took the long lock 7 s after run 3 exited (15:36:53, the ship included) while the sleep was still running in its own session, with no lock file among its descriptors; `lsof` named one holder, a `bash` (run 4's `host-run.sh`; in run 2 its full command line showed that); exit 0 |
+| 5 | 15:37:28 to 15:37:37 | the wrapper: `docker rmi`, `docker --context default rmi`, `docker image prune`, `docker compose up --scale haskell-node-1=2` | short | `run-fu2-short.log` | each refused with exit 3, naming the subcommand; the image-ID digest and the container, volume and network counts were the same before and after; `compose config --images` still answered; exit 0 |
+
+Two earlier calls (15:33:52 and 15:34:00) exited 127 at once: their command
+named a script that was not in the shipped tree. They built nothing and
+held each lock for about a second.
+
+What it shows:
+
+1. **A process a long command leaves behind no longer keeps the long slot.**
+   The left-behind `sleep 120` got every descriptor the command had, and the
+   command had none of fds 7, 8 and 9. The next long run took the lock
+   without waiting (`--no-wait` would have given up otherwise) about 110 s
+   before the sleep ended, and the sleep held no lock file. During the next
+   run only that run's own `host-run.sh` held `LOCK`.
+2. **The init image is labelled and tagged.** `vibe-devnet-init:11.2.4` now
+   carries `org.opencontainers.image.revision=<full commit>`, and the
+   teardown tagged the same image `vibe-devnet-init:f239fa482d57`.
+   `vibe-devnet-init:11.2.4` stayed in place for every caller (compose
+   resolved `devnet-init` to it in run 5). The other two images were tagged
+   as before.
+3. **The short slot cannot remove, prune or scale.** Each attempt was refused
+   by the wrapper before docker saw it, with the global option too, and the
+   host's images, containers, volumes and networks did not change. The
+   targets were an absent image, a prune filter that matches nothing and the
+   run's own project, so nothing would have changed even past the wrapper.
+4. **A rebuild of the same commit moves the tags.** Run 3 rebuilt all three
+   images from the cache, and each came out with a new image ID (the init
+   image `3ea1101c…` in run 1, `3efa1f7c…` in run 3). The teardown moved
+   `:<commit12>` to the new image, so run 1's three images were left
+   without a tag on the host. No retention or prune removes such images:
+   the long slot never prunes. Run 1's build also took `:local` and
+   `vibe-devnet-init:11.2.4` from the images that held them before, as every
+   build does.
+
+**Tags left on the host** at 15:37:37 (run 5's listing):
+`vibe-devnet-init`: `11.2.4` and `f239fa482d57` (one image);
+`vibe-devnet-tests` and `vibe-devnet-vibe-node`: `local` and `f239fa482d57`
+(one image each), and `66354fcc3add`, `b25f11f9a7bc` and `d08258f36fd4`, each
+on an image labelled with that commit. Retention removed nothing (4
+per-commit tags or fewer per repository, under the 5 kept). No container,
+volume or network named `vibe-devnet-*` or `vibe-devshort-*` was left by
+these runs (the teardowns swept both prefixes).
+
+Retention's removals in the init repository, the descriptors of every other
+program `host-run.sh` starts (`sed`, `grep`, `flock`, ...), and the other
+refused forms (`image rm`, every other prune, `compose scale`, `create
+--scale`, `down --rmi`) are covered without Docker by
+`tests/conformance/devnet_lock/`.
