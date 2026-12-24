@@ -32,6 +32,7 @@ pin (f4bf3dd0). Each part maps to a Haskell function:
 | `segment.decode_sdu_header` | `Codec.hs` `decodeSDUHeader` (:70-99) | fewer than 8 bytes and a zero length are `SDUDecodeError` |
 | `Bearer` | `Bearer.hs` `makeSocketBearer` (:79-87) | SDU size 12,288, batch size 131,072 for both node-to-node and node-to-client |
 | `Multiplexer.run` | `Mux.hs` (:637-660) | a demuxer or muxer failure closes every channel and the bearer |
+| `MiniProtocolChannel.close` | `Mux.hs` `withJobPool` (:280-290) | closing a channel wakes a `send` blocked at the soft limit, which raises `MuxClosedError`: Haskell cancels the job that holds it when the mux ends |
 
 What is not ported yet is listed in the gap entry
 [M7.7.2: mux pieces not yet ported](../../specs/gaps/networking.md#networking-m772-mux-pieces-not-yet-ported).

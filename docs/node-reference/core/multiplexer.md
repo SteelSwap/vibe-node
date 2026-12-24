@@ -9,6 +9,11 @@ at a time, so a 2 MB block never holds up a keep-alive. On the way in, every
 SDU lands in a byte queue for its (protocol, direction). A bad SDU fails the
 whole connection, as it does on a Haskell node.
 
+A send waits while its protocol already has 0x3ffff bytes waiting. When the
+connection ends, every channel is closed and such a waiting send raises
+`MuxClosedError`, so a protocol task never hangs on a dead connection
+(Haskell cancels the protocol's job instead, `Mux.hs`:280-290).
+
 ```mermaid
 flowchart LR
     subgraph egress["Egress (Egress.hs)"]

@@ -143,7 +143,9 @@ class MiniProtocolChannel:
         split into SDUs by the muxer.
 
         Raises:
-            MuxClosedError: If the channel has been closed.
+            MuxClosedError: If the channel has been closed, including while
+                the send waited for space (Haskell cancels the job blocked in
+                the ``retry`` when the mux ends, Mux.hs:280-290).
         """
         if self._closed:
             raise MuxClosedError(f"channel for protocol {self.protocol_id} is closed")
@@ -188,14 +190,19 @@ class MiniProtocolChannel:
     def close(self) -> None:
         """Close the channel: ``send`` fails, ``recv`` fails once drained.
 
-        Ingress that arrives afterwards is discarded but counted, as for a
-        killed mini-protocol. Safe to call more than once.
+        A ``send`` blocked at the soft limit is woken and raises
+        :class:`MuxClosedError`, as Haskell's job cancellation ends a ``send``
+        blocked in its ``retry`` when the mux stops or fails
+        (``withJobPool``, Mux.hs:280-290). Ingress that arrives afterwards is
+        discarded but counted, as for a killed mini-protocol. Safe to call
+        more than once.
         """
         if self._closed:
             return
         self._closed = True
         self.status = MiniProtocolStatus.KILLED
         self.ingress.wake()
+        self._wanton.close()
 
 
 class Multiplexer:

@@ -32,6 +32,7 @@ import time
 from collections import deque
 from typing import NamedTuple, Protocol
 
+from vibe.core.multiplexer.errors import MuxClosedError
 from vibe.core.multiplexer.segment import SEGMENT_HEADER_SIZE, MuxSegment
 
 __all__ = [
@@ -70,15 +71,23 @@ class Wanton:
     (Egress.hs:132-135). Held as a ``bytearray`` with a read offset, so taking
     an SDU does not move the rest; the taken prefix is dropped once it is
     half the buffer.
+
+    :meth:`close` stands in for the mux cancelling the job that is blocked in
+    ``send``: Haskell runs every mini-protocol as a job of the mux's JobPool
+    and shuts the outstanding jobs down when the mux stops or fails
+    (``withJobPool``, Mux.hs:280-290), so a ``send`` waiting in its ``retry``
+    never outlives the mux. vibe-node's callers own their mini-protocol
+    tasks, so the closed Wanton wakes its waiters and they raise.
     """
 
-    __slots__ = ("_buf", "_off", "_space")
+    __slots__ = ("_buf", "_off", "_space", "_closed")
 
     def __init__(self) -> None:
         self._buf = bytearray()
         self._off = 0
         self._space = asyncio.Event()
         self._space.set()
+        self._closed = False
 
     def __len__(self) -> int:
         return len(self._buf) - self._off
@@ -103,13 +112,34 @@ class Wanton:
             self._space.set()
         return frag
 
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def close(self) -> None:
+        """Wake every send waiting for space; they raise :class:`MuxClosedError`.
+
+        Haskell: the job cancellation that ends a ``send`` blocked in its
+        ``retry`` when the mux stops or fails (Mux.hs:280-290). The bytes
+        stay; nothing serves them any more.
+        """
+        self._closed = True
+        self._space.set()
+
     async def wait_for_space(self) -> None:
         """Block while the Wanton holds :data:`EGRESS_SOFT_BUFFER_LIMIT` or more.
 
         Haskell: the ``retry`` in ``send`` (Mux.hs:887-893), which reruns the
         transaction once the muxer has changed the Wanton.
+
+        Raises:
+            MuxClosedError: If the Wanton is closed, before or while waiting.
         """
-        while len(self) >= EGRESS_SOFT_BUFFER_LIMIT:
+        while True:
+            if self._closed:
+                raise MuxClosedError("the mux was shut down while the send waited")
+            if len(self) < EGRESS_SOFT_BUFFER_LIMIT:
+                return
             self._space.clear()
             await self._space.wait()
 
@@ -176,6 +206,10 @@ async def channel_send(
     more, then appends the whole message, and queues a demand if the Wanton
     was empty. The message itself is not bounded: one under the limit is
     admitted whole, so a channel may hold up to about twice the limit.
+
+    Raises:
+        MuxClosedError: If the Wanton is closed (the mux has ended) before
+            the message is admitted.
     """
     await wanton.wait_for_space()
     was_empty = len(wanton) == 0

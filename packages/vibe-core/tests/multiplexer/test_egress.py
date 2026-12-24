@@ -38,6 +38,7 @@ from vibe.core.multiplexer import (
     MiniProtocolChannel,
     Multiplexer,
 )
+from vibe.core.multiplexer.errors import MuxClosedError
 from vibe.core.multiplexer.segment import SEGMENT_HEADER_SIZE, decode_segment
 
 pytestmark = pytest.mark.unit
@@ -184,6 +185,93 @@ async def test_send_blocks_once_the_buffer_reaches_the_soft_limit(bearer) -> Non
         await mux.close()
         await asyncio.gather(task, return_exceptions=True)
     assert b"".join(s.payload for s in bearer.segments)[-1:] == b"\x01"
+
+
+class _StalledBearer:
+    """A bearer whose writes never complete: a peer that stopped reading.
+
+    ``inject(None)`` is the peer closing the connection, which the demuxer
+    sees as a ``ConnectionError`` (as the conftest ``RecordingBearer``).
+    """
+
+    def __init__(self) -> None:
+        self.writing = asyncio.Event()
+        self._reads: asyncio.Queue[None] = asyncio.Queue()
+
+    def inject(self, item: None) -> None:
+        self._reads.put_nowait(item)
+
+    async def read_segment(self):
+        await self._reads.get()
+        raise ConnectionError("peer closed the connection")
+
+    async def write_many(self, segments) -> None:
+        self.writing.set()
+        await asyncio.Event().wait()
+
+    async def close(self) -> None:
+        self._reads.put_nowait(None)
+
+
+async def _blocked_send(ch: MiniProtocolChannel) -> asyncio.Task[None]:
+    """Fill the channel's Wanton past the soft limit and block a second send.
+
+    Twice the limit, as one message (admitted whole into the empty Wanton,
+    Mux.hs:884-892), so one muxer batch of 131,072 bytes still leaves the
+    Wanton at the limit and the second send stays blocked.
+    """
+    await ch.send(b"\x00" * (2 * EGRESS_SOFT_BUFFER_LIMIT))
+    blocked = asyncio.create_task(ch.send(b"\x01" * EGRESS_SOFT_BUFFER_LIMIT))
+    await asyncio.sleep(0.05)
+    assert not blocked.done()
+    return blocked
+
+
+async def test_a_send_blocked_at_the_soft_limit_fails_when_the_peer_closes(bearer) -> None:
+    """A send blocked in the retry never outlives the mux.
+
+    Haskell runs every mini-protocol as a job of the mux's JobPool and cancels
+    the outstanding jobs when the mux stops or fails (``withJobPool``,
+    Mux.hs:280-290; the jobs are cancelled on shutdown or failure,
+    Mux.hs:414-416). The ``retry`` in ``send`` (Mux.hs:887-893) runs inside
+    the job, so it ends with it. vibe-node's callers own their tasks, so a
+    closed channel wakes its blocked senders, which raise MuxClosedError.
+
+    Before the repair the blocked send stayed pending after the mux ended,
+    holding its task and the Wanton's bytes.
+    """
+    stalled = _StalledBearer()
+    mux = Multiplexer(stalled, is_initiator=False)
+    ch = mux.add_protocol(3)
+    blocked = await _blocked_send(ch)
+    run = asyncio.create_task(mux.run())
+    # The muxer is stuck in its first write, as against a peer that stopped
+    # reading; then the peer closes and run ends normally.
+    await asyncio.wait_for(stalled.writing.wait(), 1)
+    assert not blocked.done()
+    stalled.inject(None)
+    await asyncio.wait_for(run, 2)
+    with pytest.raises(MuxClosedError):
+        await asyncio.wait_for(blocked, 1)
+
+
+async def test_a_send_blocked_at_the_soft_limit_fails_when_the_mux_closes(bearer) -> None:
+    """Mux close (``stop``, Mux.hs:191-197) cancels the jobs, so the send ends."""
+    mux = Multiplexer(bearer, is_initiator=False)
+    ch = mux.add_protocol(3)
+    blocked = await _blocked_send(ch)
+    await mux.close()
+    with pytest.raises(MuxClosedError):
+        await asyncio.wait_for(blocked, 1)
+
+
+async def test_a_send_blocked_at_the_soft_limit_fails_when_its_channel_closes() -> None:
+    """Closing the channel alone wakes the blocked send, which then raises."""
+    ch = MiniProtocolChannel(protocol_id=3, is_initiator=False)
+    blocked = await _blocked_send(ch)
+    ch.close()
+    with pytest.raises(MuxClosedError):
+        await asyncio.wait_for(blocked, 1)
 
 
 async def test_an_empty_send_queues_an_empty_sdu(bearer) -> None:

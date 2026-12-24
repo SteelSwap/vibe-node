@@ -1317,6 +1317,7 @@ Each gap must be matched to Haskell behavior exactly.
 **Delta:** `vibe.core.multiplexer` ports the egress (`Egress.hs`, `muxChannel` send), the demuxer (`Ingress.hs` `demuxer`, all its branches), the SDU codec and the socket bearer sizes. The rest is not ported:
 
 - the protocol runner owns starting and restarting; the mux only records each channel's `MiniProtocolStatus`, which the runner sets with `mark_running`, `mark_idle` and `kill`. There is no end-of-run `UnexpectedIngress` check and no push-back: bytes left in a channel stay there, and the next run of that responder reads them;
+- the mux does not own the mini-protocol tasks, so it cannot cancel them as `withJobPool` does when the mux stops or fails (`Mux.hs`:280-290). Instead closing a channel (which `Multiplexer.run` and `Multiplexer.close` do to every channel) wakes a `send` blocked at the 0x3ffff soft limit, and it raises `MuxClosedError`, so the send never outlives the mux, as in Haskell, where the `retry` (`Mux.hs`:887-893) runs inside the cancelled job;
 - `recv` returns one SDU payload per call rather than all queued bytes at once. The byte count is Haskell's: the first read of a batch empties the counter, as `takeIngressQueue` does;
 - a peer close or a socket error ends `Multiplexer.run` normally, whether or not a protocol runs;
 - no SDU read or write timeouts, and no failure counters;
