@@ -1538,6 +1538,50 @@ def test_devnet_run_refuses_the_opt_in_for_a_long_run(tmp_path: Path):
     assert rc == 2 and "--require-image-commit is for short runs" in out and calls == []
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--slot", "short"),
+        ("--slot", "short", "--require-image-commit"),
+        ("--exclusive",),
+    ],
+)
+def test_devnet_run_reads_a_large_host_run_whole(tmp_path: Path, args: tuple[str, ...]):
+    """devnet-run's checks of the shipped host-run.sh must not fail on a
+    SIGPIPE: `git show | grep -q` under pipefail did, intermittently, once
+    host-run.sh outgrew the pipe buffer (seen in the full suite). A file
+    padded far past any pipe buffer makes it certain.
+    """
+    root = tmp_path / "big"
+    root.mkdir()
+    repo = make_repo(root, REPO / "infra/devnet/devnet-run")
+    big = repo / "infra/devnet/lib/host-run.sh"
+    big.write_text(big.read_text() + "# padding\n" * 300_000)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "b"],
+        cwd=repo,
+        check=True,
+    )
+    bin_dir = root / "bin"
+    install_stubs(bin_dir)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VIBE_DEVNET_")}
+    env.update(
+        PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        STUB_SSH_LOG=str(root / "ssh.jsonl"),
+        VIBE_DEVNET_CONFIG=str(root / "absent.env"),
+        VIBE_DEVNET_HOST="devnet-host",
+        VIBE_DEVNET_PREFLIGHT="true",
+    )
+    r = subprocess.run(
+        [str(repo / "infra/devnet/devnet-run"), *args, "--purpose", "x", "--duration", "5m"],
+        env=env,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    assert r.returncode == 0, r.stderr
+
+
 def test_devnet_run_opt_in_needs_a_tree_that_has_it(tmp_path: Path):
     root = tmp_path / "r"
     root.mkdir()

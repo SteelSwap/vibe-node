@@ -117,18 +117,24 @@ if [ "$slot" = short ]; then
     project="vibe-devshort-${session}-${run_id}" runs="short/runs"
 fi
 q() { printf '%q ' "$@"; }
+# has WORD: the shipped tree's host-run.sh names WORD. Read whole, never as
+# `git show | grep -q`: under pipefail that fails whenever grep exits before
+# git show has written the file (a SIGPIPE), which a file larger than the
+# pipe buffer makes likely.
+shipped_host_run="$(git -C "$ROOT" show "$commit:infra/devnet/lib/host-run.sh" 2>/dev/null || true)"
+has() { case "$shipped_host_run" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
 # The settings travel as environment for host-run.sh. A default long run
 # passes only the shipped commit (VIBE_DEVNET_REVISION), which a host-run.sh
 # from before the image tags ignores.
 hostenv="VIBE_DEVNET_REVISION=$commit "
 if [ "$slot" = short ] || [ "$exclusive" = 1 ]; then
-    git -C "$ROOT" show "$commit:infra/devnet/lib/host-run.sh" 2>/dev/null | grep -q VIBE_DEVNET_SLOT \
+    has VIBE_DEVNET_SLOT \
         || die "the tree at $ref predates the short slot (m7.0.6b); --slot short and --exclusive need it"
     hostenv+="VIBE_DEVNET_SLOT=$slot VIBE_DEVNET_EXCLUSIVE=$exclusive "
 fi
 # A requirement is a gate too: a tree whose host-run.sh would ignore it is refused.
 if [ -n "$require" ]; then
-    git -C "$ROOT" show "$commit:infra/devnet/lib/host-run.sh" 2>/dev/null | grep -q VIBE_DEVNET_REQUIRE_IMAGE_COMMIT \
+    has VIBE_DEVNET_REQUIRE_IMAGE_COMMIT \
         || die "the tree at $ref predates --require-image-commit (m7.0.6b follow-up); it would run without the check"
     hostenv+="VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 "
 fi
@@ -139,7 +145,7 @@ fi
 # A preflight is a gate: a tree whose host-run.sh would ignore it is refused,
 # not run without it.
 if [ -n "${VIBE_DEVNET_PREFLIGHT:-}" ]; then
-    git -C "$ROOT" show "$commit:infra/devnet/lib/host-run.sh" 2>/dev/null | grep -q VIBE_DEVNET_PREFLIGHT \
+    has VIBE_DEVNET_PREFLIGHT \
         || die "the tree at $ref predates VIBE_DEVNET_PREFLIGHT (m7.0.6b), which is set; it would run without the preflight"
     hostenv+="VIBE_DEVNET_PREFLIGHT=$(q "$VIBE_DEVNET_PREFLIGHT")"
 fi
