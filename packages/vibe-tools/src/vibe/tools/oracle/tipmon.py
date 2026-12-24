@@ -99,6 +99,32 @@ A node that cannot be read is a failure, never agreement. Failure kinds:
 * ``diverged``: both tips read, neither in the other's history;
 * ``slot_distance``: in history, but more than ``window_slots`` apart.
 
+Verdict
+-------
+
+``summary.json``'s ``verdict`` judges the run, and it needs vibe to have
+produced something. A run with nothing to disagree with is not agreement:
+
+* ``run``: ``"vibe"`` (the default, vibe is under test) or
+  ``"haskell-control"``, a Haskell-only control run declared with
+  ``--haskell-control``. A control run monitors no vibe node (one is refused);
+* ``vibe_observed``: every monitored vibe node reported a tip past genesis in
+  a judged round. A vibe node that only ever reports genesis agrees with
+  every Haskell tip within the slot window (genesis is the ancestor of every
+  chain), so agreement alone does not show that vibe followed the chain;
+* ``vibe_agreed``, ``control_agreed``: every judged round of the class agreed
+  (``None``: the class has no pair);
+* ``watchdog_ok``: no stall trip;
+* ``ok``: for a vibe run, a vibe node is monitored, ``vibe_observed`` and
+  ``vibe_agreed`` are true and neither the control nor the watchdog failed.
+  A run with no vibe node, no judged vibe round or no vibe tip past genesis
+  fails closed. For a control run, ``control_agreed`` and ``watchdog_ok``
+  are true; it says nothing about vibe. In both kinds of run every Haskell
+  node must also report a tip past genesis in a judged round (two nodes at
+  genesis agree with each other, and without a horizon no watchdog runs);
+* ``reasons``: why ``ok`` is false, one line per failed condition (empty when
+  ``ok``).
+
 Stall watchdog (``Testnet.ChainWatchdog``)
 ------------------------------------------
 
@@ -167,6 +193,8 @@ __all__ = [
     "FAILURE_KINDS",
     "GENESIS_TIP",
     "PROBE_TIMEOUT_S",
+    "RUN_HASKELL_CONTROL",
+    "RUN_VIBE",
     "WINDOW_SLOTS",
     "CliProbe",
     "Evaluated",
@@ -201,6 +229,10 @@ PROBE_TIMEOUT_S = 5.0
 FAILURE_KINDS = ("unreachable", "timeout", "parse", "missing", "diverged", "slot_distance")
 #: Bounded lists in the summary (spans, trips).
 _MAX_LISTED = 500
+#: ``verdict.run`` of a normal run (vibe under test) and of a declared
+#: Haskell-only control run (``--haskell-control``).
+RUN_VIBE = "vibe"
+RUN_HASKELL_CONTROL = "haskell-control"
 
 NodeKind = Literal["haskell", "vibe"]
 Method = Literal["cli", "ping"]
@@ -896,6 +928,7 @@ class _Span:
 class _NodeTally:
     samples: int = 0
     ok: int = 0
+    past_genesis: int = 0  # judged samples with a tip past genesis
     failures: dict[str, int] = field(default_factory=dict)
     first_tip: Tip | None = None
     last_tip: Tip | None = None
@@ -916,7 +949,13 @@ class Summary:
         window_seconds: float = 3600.0,
         started: float,
         probe_timeout_s: float = PROBE_TIMEOUT_S,
+        haskell_control: bool = False,
     ) -> None:
+        vibe_nodes = [n.name for n in evaluator.nodes if n.kind != "haskell"]
+        if haskell_control and vibe_nodes:
+            raise ValueError(f"a Haskell-only control run monitors no vibe node, got {vibe_nodes}")
+        self.run = RUN_HASKELL_CONTROL if haskell_control else RUN_VIBE
+        self.vibe_nodes = vibe_nodes
         self.ev = evaluator
         self.horizon = horizon
         self.window_seconds = window_seconds
@@ -946,6 +985,8 @@ class Summary:
             t.samples += 1
             if s.tip is not None:
                 t.ok += 1
+                if not s.tip.origin:
+                    t.past_genesis += 1
                 t.first_tip = t.first_tip or s.tip
                 t.last_tip = s.tip
             else:
@@ -1016,6 +1057,74 @@ class Summary:
 
     # -- output ---------------------------------------------------------------
 
+    def verdict(self) -> dict[str, object]:
+        """The run's verdict (module docstring, "Verdict").
+
+        Fails closed when vibe produced nothing: a vibe run (the default) with
+        no vibe node, no vibe pair, no judged vibe round or no vibe tip past
+        genesis is not ok, because "nothing disagreed" is not agreement. Only
+        a run declared a Haskell-only control (``haskell_control``) is judged
+        without vibe, and its verdict says so (``run``).
+        """
+        agreed: dict[str, bool | None] = {}
+        reasons: list[str] = []
+        for c in ("vibe", "control"):
+            t = self.class_tally.get(c)
+            agreed[c] = None if t is None else (t.rounds > 0 and t.agreed == t.rounds)
+            if t is not None and t.rounds == 0:
+                reasons.append(f"{c}: no round was judged")
+            elif t is not None and t.agreed < t.rounds:
+                reasons.append(f"{c}: {t.rounds - t.agreed} of {t.rounds} rounds did not agree")
+        watchdog_ok = self.trip_count == 0
+        if not watchdog_ok:
+            reasons.append(f"watchdog: {self.trip_count} stall trip(s)")
+        # A Haskell node that never left genesis agrees with every tip through
+        # genesis, so agreement alone does not show the devnet produced a chain;
+        # without a horizon no watchdog catches it either. Every Haskell node
+        # must report a tip past genesis, in a control run and a vibe run alike.
+        haskell_silent = [
+            n.name
+            for n in self.ev.nodes
+            if n.kind == "haskell" and self.node_tally[n.name].past_genesis == 0
+        ]
+        if haskell_silent:
+            reasons.append(
+                f"control: {', '.join(haskell_silent)} reported no tip past genesis in a judged round"
+            )
+        observed: bool | None
+        if self.run == RUN_HASKELL_CONTROL:
+            observed = None
+            if agreed["control"] is None:
+                reasons.append("control: no pair of Haskell nodes to compare")
+        else:
+            # Every monitored vibe node must have produced something: one that
+            # only reported genesis beside another that followed the chain is
+            # still a vibe node that produced nothing.
+            silent = [n for n in self.vibe_nodes if self.node_tally[n].past_genesis == 0]
+            observed = bool(self.vibe_nodes) and not silent
+            if not self.vibe_nodes:
+                reasons.append(
+                    "vibe: no vibe node is monitored; a run without vibe is judged only"
+                    " when declared a Haskell-only control (--haskell-control)"
+                )
+            elif agreed["vibe"] is None:
+                reasons.append("vibe: no Haskell node to compare vibe with")
+            elif len(silent) == len(self.vibe_nodes):
+                reasons.append("vibe: no vibe node reported a tip past genesis in a judged round")
+            elif silent:
+                reasons.append(
+                    f"vibe: {', '.join(silent)} reported no tip past genesis in a judged round"
+                )
+        return {
+            "run": self.run,
+            "vibe_observed": observed,
+            "vibe_agreed": agreed["vibe"],
+            "control_agreed": agreed["control"],
+            "watchdog_ok": watchdog_ok,
+            "ok": not reasons,
+            "reasons": reasons,
+        }
+
     def to_dict(
         self, ended: float | None = None, *, interrupted: bool = False
     ) -> dict[str, object]:
@@ -1027,15 +1136,11 @@ class Summary:
                 failures[k] = failures.get(k, 0) + n
         if self.trip_count:
             failures["stall"] = self.trip_count
-        verdict: dict[str, object] = {}
-        for c in ("vibe", "control"):
-            t = self.class_tally.get(c)
-            verdict[f"{c}_agreed"] = None if t is None else (t.rounds > 0 and t.agreed == t.rounds)
-        verdict["watchdog_ok"] = self.trip_count == 0
-        verdict["ok"] = bool(self.class_tally) and all(v is not False for v in verdict.values())
+        verdict = self.verdict()
         return {
             "tool": "vibe.tools.oracle.tipmon",
             "format": 1,
+            "run": self.run,
             "started": round(self.started, 3),
             "ended": round(ended, 3) if ended is not None else None,
             "first_round": self.first_ts,
@@ -1053,6 +1158,7 @@ class Summary:
                     "target": n.target,
                     "samples": self.node_tally[n.name].samples,
                     "ok": self.node_tally[n.name].ok,
+                    "past_genesis": self.node_tally[n.name].past_genesis,
                     "failures": dict(sorted(self.node_tally[n.name].failures.items())),
                     "first_tip": _tip_dict(self.node_tally[n.name].first_tip),
                     "last_tip": _tip_dict(self.node_tally[n.name].last_tip),
@@ -1129,6 +1235,7 @@ class TipMon:
         clock: Callable[[], float] | None = None,
         sink: Callable[[Round], None] | None = None,
         started: float | None = None,
+        haskell_control: bool = False,
     ) -> None:
         self.nodes = list(nodes)
         self.probe = probe
@@ -1148,6 +1255,7 @@ class TipMon:
             window_seconds=window_seconds,
             started=self.started,
             probe_timeout_s=probe_timeout_s,
+            haskell_control=haskell_control,
         )
         if horizon is not None:
             # "no block can appear before genesis start" (ChainWatchdog.hs:101-102)
@@ -1234,13 +1342,15 @@ def replay(
     horizon: Horizon | None = None,
     since: float | None = None,
     until: float | None = None,
+    haskell_control: bool = False,
     **kw: float,
 ) -> dict[str, object]:
     """Recompute a summary from recorded rounds.
 
     Only rounds in ``[since, until]`` are judged and counted; the rounds
     before and after are context (history before, lookahead after), like the
-    live monitor's tail.
+    live monitor's tail. ``haskell_control`` judges the rounds as a declared
+    Haskell-only control run (``verdict.run``).
     """
     sel = list(rounds)
     counted = [
@@ -1252,7 +1362,13 @@ def replay(
         raise ValueError("no rounds in the range")
     started = since if since is not None else counted[0].ts
     mon = TipMon(
-        nodes, lambda n: MISSING, horizon=horizon, started=started, clock=lambda: started, **kw
+        nodes,
+        lambda n: MISSING,
+        horizon=horizon,
+        started=started,
+        clock=lambda: started,
+        haskell_control=haskell_control,
+        **kw,
     )
     if horizon is not None:
         # The watchdog clocks run from the first recorded round, so a stall
@@ -1282,7 +1398,13 @@ def _nodes(args: argparse.Namespace) -> list[NodeSpec]:
     specs = list(args.node or [])
     if not specs and os.environ.get("TIPMON_NODES"):
         specs = [s for s in os.environ["TIPMON_NODES"].split(",") if s.strip()]
-    return [NodeSpec.parse(s.strip()) for s in specs]
+    nodes = [NodeSpec.parse(s.strip()) for s in specs]
+    vibe = [n.name for n in nodes if n.kind != "haskell"]
+    if args.haskell_control and vibe:
+        raise SystemExit(
+            f"--haskell-control: a Haskell-only control run monitors no vibe node, got {vibe}"
+        )
+    return nodes
 
 
 def _write_json(path: Path, obj: object) -> None:
@@ -1314,6 +1436,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         probe_timeout_s=args.probe_timeout,
         window_seconds=args.window_seconds,
         sink=sink,
+        haskell_control=args.haskell_control,
     )
 
     # PID 1 in a container ignores SIGTERM unless it handles it.
@@ -1331,6 +1454,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             {
                 "tipmon": "start",
                 "nodes": [n.name for n in nodes],
+                "run": mon.summary.run,
                 "horizon": horizon.to_dict() if horizon else None,
             }
         ),
@@ -1357,8 +1481,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_replay(args: argparse.Namespace) -> int:
-    rounds = read_rounds(args.samples.read_text().splitlines())
     nodes = _nodes(args)
+    rounds = read_rounds(args.samples.read_text().splitlines())
     if not nodes:
         raise SystemExit("replay needs --node (or TIPMON_NODES) to know each node's kind")
     horizon = load_horizon(args.genesis) if args.genesis else None
@@ -1368,6 +1492,7 @@ def _cmd_replay(args: argparse.Namespace) -> int:
         horizon=horizon,
         since=args.since,
         until=args.until,
+        haskell_control=args.haskell_control,
         window_slots=args.window_slots,
         grace_s=args.grace,
         interval_s=args.interval,
@@ -1404,6 +1529,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_S)
         p.add_argument("--probe-timeout", type=float, default=PROBE_TIMEOUT_S)
         p.add_argument("--window-seconds", type=float, default=3600.0)
+        p.add_argument(
+            "--haskell-control",
+            action="store_true",
+            help="judge a Haskell-only control run (no vibe node); without it a run"
+            " in which vibe produced nothing fails closed",
+        )
 
     p = sub.add_parser("run", help="sample the nodes and write samples.jsonl and summary.json")
     common(p)

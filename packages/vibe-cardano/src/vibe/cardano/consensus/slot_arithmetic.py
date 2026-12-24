@@ -49,9 +49,6 @@ SHELLEY_EPOCH_LENGTH: Final[int] = 432000
 #: Cardano mainnet system start time (2017-09-23T21:44:51Z).
 MAINNET_SYSTEM_START: Final[datetime] = datetime(2017, 9, 23, 21, 44, 51, tzinfo=UTC)
 
-#: SlotsPerKESPeriod on Cardano mainnet (129600 slots = 36 hours).
-MAINNET_SLOTS_PER_KES_PERIOD: Final[int] = 129600
-
 
 # ---------------------------------------------------------------------------
 # SlotConfig
@@ -214,40 +211,3 @@ def wall_clock_to_slot(time: datetime, config: SlotConfig) -> int:
     if delta < 0:
         return 0
     return int(delta / config.slot_length)
-
-
-# ---------------------------------------------------------------------------
-# Slot -> KES period
-# ---------------------------------------------------------------------------
-
-
-def slot_to_kes_period(
-    slot: int,
-    slots_per_kes_period: int = MAINNET_SLOTS_PER_KES_PERIOD,
-) -> int:
-    """Convert a slot number to a KES period.
-
-    ``kesPeriod(s) = s // SlotsPerKESPeriod``
-
-    This is a pure integer division — no era-specific logic needed
-    because KES periods are defined over absolute Shelley+ slots.
-
-    Spec ref: Shelley formal spec — ``kesPeriod`` function.
-    Haskell ref: ``kesPeriod`` in ``Cardano.Protocol.TPraos.BHeader``
-
-    Args:
-        slot: Absolute slot number (Shelley+ slot, >= 0).
-        slots_per_kes_period: Protocol parameter ``SlotsPerKESPeriod``
-            (129600 on mainnet).
-
-    Returns:
-        KES period number.
-
-    Raises:
-        ValueError: If slot is negative or slots_per_kes_period <= 0.
-    """
-    if slot < 0:
-        raise ValueError(f"Slot must be non-negative, got {slot}")
-    if slots_per_kes_period <= 0:
-        raise ValueError(f"slots_per_kes_period must be positive, got {slots_per_kes_period}")
-    return slot // slots_per_kes_period

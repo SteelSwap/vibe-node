@@ -25,7 +25,6 @@ from vibe.cardano.crypto.kes import (
     kes_keygen,
     kes_verify,
 )
-from vibe.cardano.crypto.ocert import OperationalCert
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
 from vibe.cardano.forge.block import (
     Block,
@@ -34,6 +33,7 @@ from vibe.cardano.forge.block import (
     _build_header_body,
     forge_block,
 )
+from vibe.cardano.protocol.praos.header import OCert
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -47,13 +47,13 @@ def _is_leader() -> PraosIsLeader:
     )
 
 
-def _make_ocert() -> OperationalCert:
+def _make_ocert() -> OCert:
     """Create a synthetic operational certificate for testing."""
-    return OperationalCert(
-        kes_vk=b"\x33" * 32,
-        cert_count=0,
-        kes_period_start=0,
-        cold_sig=b"\x44" * 64,
+    return OCert(
+        vk_hot=b"\x33" * 32,
+        n=0,
+        kes_period=0,
+        sigma=b"\x44" * 64,
     )
 
 
@@ -239,11 +239,11 @@ class TestForgeBlock:
     def test_basic_forge(self) -> None:
         """Forge a block with no transactions."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
         prev_hash = b"\xaa" * 32
 
@@ -270,11 +270,11 @@ class TestForgeBlock:
     def test_block_number_increment(self) -> None:
         """Block number is prev + 1."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
 
         result = forge_block(
@@ -295,11 +295,11 @@ class TestForgeBlock:
     def test_slot_is_the_forge_slot(self) -> None:
         """The header carries the slot forge_block was given."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
 
         result = forge_block(
@@ -321,11 +321,11 @@ class TestForgeBlock:
         """KES signature in the header verifies against the KES VK."""
         depth = 2
         kes_sk, kes_vk = self._make_kes_keypair(depth=depth)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
 
         result = forge_block(
@@ -358,11 +358,11 @@ class TestForgeBlock:
         """KES signature does not verify at a different period."""
         depth = 2
         kes_sk, kes_vk = self._make_kes_keypair(depth=depth)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
 
         result = forge_block(
@@ -389,11 +389,11 @@ class TestForgeBlock:
     def test_block_hash_is_blake2b_of_header(self) -> None:
         """Block hash = Blake2b-256(header_cbor)."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
 
         result = forge_block(
@@ -416,11 +416,11 @@ class TestForgeBlock:
     def test_body_hash_in_header(self) -> None:
         """Block body hash in header matches actual body hash."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
         txs = [_make_sample_tx(50) for _ in range(3)]
 
@@ -454,11 +454,11 @@ class TestForgeBlock:
     def test_forge_with_transactions(self) -> None:
         """Forging with transactions includes them in the body."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
         txs = [_make_sample_tx(80) for _ in range(5)]
 
@@ -485,11 +485,11 @@ class TestForgeBlock:
     def test_full_block_cbor_decodable(self) -> None:
         """Full block CBOR can be decoded."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
 
         result = forge_block(
@@ -519,11 +519,11 @@ class TestForgeBlock:
     def test_prev_hash_none_genesis(self) -> None:
         """prev_hash=None for first block is encoded as CBOR null in header."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
 
         result = forge_block(
@@ -547,11 +547,11 @@ class TestForgeBlock:
     def test_prev_hash_populated(self) -> None:
         """prev_hash is set correctly when provided."""
         kes_sk, kes_vk = self._make_kes_keypair(depth=2)
-        ocert = OperationalCert(
-            kes_vk=kes_vk,
-            cert_count=0,
-            kes_period_start=0,
-            cold_sig=b"\x44" * 64,
+        ocert = OCert(
+            vk_hot=kes_vk,
+            n=0,
+            kes_period=0,
+            sigma=b"\x44" * 64,
         )
         prev_hash = b"\xfe" * 32
 

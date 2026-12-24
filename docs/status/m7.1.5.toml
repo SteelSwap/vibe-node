@@ -1,0 +1,22 @@
+module = "m7.1.5"
+vnode = "VNODE-503"
+pr = 234
+state = "verified"
+closes = ["CPH-18", "CRYPTO-11"]
+summary = "Praos block headers (Babbage, Conway): protocol/praos/header.py ports Cardano.Protocol.Praos.BlockHeader (HeaderBody, HeaderRaw, Header as MemoBytes, headerHash and headerSize over the original bytes, the version-gated RecD / decodeRecordNamed decoders, getSignableRepresentation = serialize' pvMajor body, the Header pattern's mkMemoized) and Cardano.Protocol.TPraos.OCert (OCert as a CBORGroup, OCertSignable, kesPeriod). CertifiedVRF gains its ledger-binary codec (OutputVRF length checked only from version 12). header.OCert is now the single operational-certificate type: crypto/ocert.OperationalCert, ocert_signed_payload and both slot_to_kes_period copies are gone, and the text-envelope opcert, the leader credentials, the hot key and forging use OCert. vibe gives the 11.2.4 oracle's verdict, failure offset and header hash on all 132 crafted rows (versions 7, 9, 12), re-encodes the six Babbage/Conway golden headers byte for byte, and on 100 sampled preview headers, three Haskell-written ImmutableDB chunks and three chain segments matches the secondary-index hashes while the KES, OCert and VRF checks pass over signable_representation. Registered in the m7.1.7 header decoder registry by the golden adapter, the cardano/n2n Header_Babbage and Header_Conway goldens now pass through the strict HFC header codec, and the Conway trailing-bytes-inside-tag-24 row gives the oracle's verdict. TPraos headers (Shelley to Alonzo) are m7.1.5b, which closes SER-8 and SER-9 with them."
+
+[[evidence]]
+label = "crafted headers vs the 11.2.4 oracle: verdict, failure offset and headerHash on 132 rows (RecD lengths, indefinite lists, wide integer heads, fixed sizes, VRF output length, ProtVer 13/14), and the KES message is the canonical body"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/protocol/praos/test_header_oracle.py"
+
+[[evidence]]
+label = "ouroboros-consensus Babbage/Conway golden headers (N2N, disk, N2C): decode, rebuild byte for byte with mk_header, signable = the body bytes, hash = the oracle's"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/protocol/praos/test_header_goldens.py"
+
+[[evidence]]
+label = "real preview headers: ImmutableDB secondary-index hashes, KES over signable_representation, OCert cold signature, VRF proofToHash (100 samples, 3 chunks, 3 chain segments)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/protocol/praos/test_header_preview.py"
+
+[[evidence]]
+label = "frozen oracle table (132 rows) and its pinned image ID"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/protocol/golden/praos_header.oracle.jsonl"

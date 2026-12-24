@@ -46,8 +46,10 @@ from vibe.cardano.binary.decoding import (
 from vibe.cardano.consensus.hardfork.cardano.eras import (
     ERA_NAMES,
     ByronBlockNotSupported,
+    CardanoEra,
     UnsupportedEra,
 )
+from vibe.cardano.protocol.praos.header import decode_header
 from vibe.cardano.serialization import cardano_block as cb
 from vibe.cardano.serialization.ns import NS_ERA_COUNT, decode_ns, encode_ns
 
@@ -262,14 +264,56 @@ def test_vibe_verdict_is_haskells(row: dict) -> None:
     _check(row)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=NotImplementedError,
-    reason="the era header decoders are registered by m7.1.5 (Shelley-based) and m7.2.13 (Byron)",
-)
-@pytest.mark.parametrize("row", ERA_HEADER_ROWS, ids=[r["id"] for r in ERA_HEADER_ROWS])
-def test_vibe_era_header_verdict_is_haskells(row: dict) -> None:
+_PRAOS_ERAS = (CardanoEra.BABBAGE, CardanoEra.CONWAY)
+_PRAOS_ERA_NAMES = {ERA_NAMES[e] for e in _PRAOS_ERAS}
+
+
+def _praos_header(d, _ctxt):  # type: ignore[no-untyped-def]
+    return decode_header(d)
+
+
+ERA_HEADER_PARAMS = [
+    pytest.param(
+        r,
+        id=r["id"],
+        marks=()
+        if r["id"].split("/")[1] in _PRAOS_ERA_NAMES
+        else pytest.mark.xfail(
+            strict=True,
+            raises=NotImplementedError,
+            reason="no TPraos (m7.1.5b) or Byron (m7.2.13) header decoder is registered yet",
+        ),
+    )
+    for r in ERA_HEADER_ROWS
+]
+
+
+@pytest.mark.parametrize("row", ERA_HEADER_PARAMS)
+def test_vibe_era_header_verdict_is_haskells(row: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The strict header codec with the m7.1.5 Praos header decoder registered
+    for Babbage and Conway (as the golden adapter registers it) gives
+    Haskell's verdict; the other eras still have no decoder.
+    """
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
+    for era in _PRAOS_ERAS:
+        cb.register_header_decoder(era, _praos_header)
     _check(row)
+
+
+@needs_goldens
+@pytest.mark.parametrize("era", _PRAOS_ERAS, ids=lambda e: ERA_NAMES[e])
+def test_praos_golden_header_decodes_in_place(era: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``Header_Babbage`` / ``Header_Conway`` through the strict codec: the era
+    value is the Praos header, memoized over exactly the tag-24 contents.
+    """
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
+    for e in _PRAOS_ERAS:
+        cb.register_header_decoder(e, _praos_header)
+    hdr, value = _decode(
+        cb.decode_n2n_header_strict, (N2N / f"Header_{ERA_NAMES[era]}").read_bytes()
+    )
+    assert hdr.era_index == era
+    assert value.memo.original_bytes == hdr.raw
 
 
 def _one_item_header(d, _ctxt):  # type: ignore[no-untyped-def]
@@ -382,8 +426,14 @@ def test_reconstruct_nested_ctxt() -> None:
 
 
 @needs_goldens
-def test_era_payload_defaults_fail_loudly() -> None:
-    """Until an era's owner registers its decoder, the strict codecs name the owner."""
+def test_era_payload_defaults_fail_loudly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Until an era's owner registers its decoder, the strict codecs name the owner.
+
+    Run against the default registries: the golden adapters register the
+    Praos header decoder in the same process (golden_adapters/serialization.py).
+    """
+    monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
     conway = (DISK / "Block_Conway").read_bytes()
     with pytest.raises(NotImplementedError, match="m7.1.12"):
         _decode(cb.decode_disk_block_strict, conway)
