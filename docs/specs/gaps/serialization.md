@@ -361,7 +361,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must match the exact padding convention used by the Haskell 'flat' library (not just any padding to a byte boundary). If the padding scheme differs, serialised programs will not be interoperable. The Python implementation should be tested against Haskell-produced reference bytestrings to ensure byte-level compatibility.
 
-**Our status:** Ported (m7.5.1) in the uplc fork (`uplc.flat_decoder`, `uplc.flat_encoder`, from vibe #183), imported through `vibe.cardano.core_types` (`unflatten`). The Haskell convention is the `Filler` of plutus-core's `PlutusCore.Flat.Filler` (zero bits, then a final one bit, ending on a byte boundary), and `decodeProgram` must end exactly after it: no trailing bits or bytes. Verified against 1087 programs answered by plutus 1.71.0.0's `uplc` (every padding bit flipped, appended bytes, truncations) and the plutus-conformance 1.71 `.flat` files, which re-encode byte-identically (fork `tests/test_flat_mutations.py`, `tests/test_plutus_conformance.py`).
+**Our status:** Ported (m7.5.1) in the uplc fork (`uplc.flat_decoder`, `uplc.flat_encoder`, from vibe #183), imported through `vibe.cardano.core_types` (`unflatten`). The Haskell convention is the `Filler` of plutus-core's `PlutusCore.Flat.Filler` (zero bits, then a final one bit, ending on a byte boundary; the Haskell does/Delta lines above have it backwards). The ledger decodes with `PlutusCore.Flat.Run.unflatWith`, which wraps `UntypedPlutusCore.Core.Instance.Flat.decodeProgram` in `postAlignedDecoder` and runs it with `PlutusCore.Flat.Decoder.Run.strictDecoder`; that fails with `tooMuchSpace` unless decoding ends exactly at the last byte with bit offset 0, so no trailing bits or bytes are accepted. Verified against 1087 programs answered by plutus 1.71.0.0's `uplc` (every padding bit flipped, appended bytes, truncations) and the plutus-conformance 1.71 `.flat` files, which re-encode byte-identically (fork `tests/test_flat_mutations.py`, `tests/test_plutus_conformance.py`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -510,7 +510,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** these functions recurse on GHC's growable stack, so nesting depth has no practical limit.
 
-**Delta:** vibe-node implements them with explicit stacks: `binary/term.py` (`decode_term`, `skip_term`), `binary/reader.py`, `plutus/core/data.py`, the Flat decoder and the CEK machine.
+**Delta:** these are implemented with explicit stacks: in vibe-node, `binary/term.py` (`decode_term`, `skip_term`) and `binary/reader.py`; in the uplc fork, the `Data` codec (`uplc.data_codec`), the Flat decoder and encoder (`uplc.flat_decoder`, `uplc.flat_encoder`, m7.5.1) and the CEK machine (`uplc.machine`).
 
 **Implications:** this is what makes vibe-node *match* Haskell: a Python `RecursionError` on deep, attacker-chosen input would itself be a divergence. Any recursive path left behind is a bug. With B1 and B5, the generic CBOR reader and the evaluator live in Elder's cbor2 and uplc forks; the iterative requirement goes with them.
 
