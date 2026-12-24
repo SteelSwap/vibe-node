@@ -1,7 +1,7 @@
 """The ``plutus.*`` client methods of the ledger oracle send what the oracle expects and fail closed (no Docker).
 
 ``fixtures/ledger-oracle-plutus/answers.jsonl`` holds requests and the answers
-the pinned m7.5.7 image gave to them (``infra/ledger-oracle/README.md``,
+the pinned m7.5.7r image gave to them (``infra/ledger-oracle/README.md``,
 "Plutus ledger-API endpoints (m7.5.7)"). A stand-in process replays them: it
 answers a request only if its body (without ``id``) is exactly a recorded one,
 so each test checks the client's wire format against the oracle's, and the
@@ -99,12 +99,39 @@ def test_evaluate_script(oracle: SubprocessLedgerOracle) -> None:
 
 
 def test_tx_info_to_data(oracle: SubprocessLedgerOracle) -> None:
+    seen = 0
     for row in ROWS:
         req = row["request"]
         if req["op"] == "plutus.tx_info_to_data":
-            got = oracle.plutus_tx_info_to_data(bytes.fromhex(req["cbor"]))
-            assert got["ok"] is True and got["data"] == row["answer"]["data"]
-            assert got["ll"] in ("PlutusV1", "PlutusV2", "PlutusV3")
+            got = oracle.plutus_tx_info_to_data(bytes.fromhex(req["tx_info"]))
+            assert got == {"id": got["id"], **row["answer"]}
+            seen += 1
+    assert seen >= 4
+    # Recorded: bytes that are not a VersionedTxInfo are Haskell's verdict, not an error object.
+    bad = oracle.plutus_tx_info_to_data(b"\x00")
+    assert bad["ok"] is False and bad["error"].startswith("DeserialiseFailure ")
+    good = _answer("plutus.tx_info_to_data")
+    assert good["ok"] is True and good["version"] == "PV1"
+
+
+def test_ledger_api_from_data(oracle: SubprocessLedgerOracle) -> None:
+    seen = 0
+    for row in ROWS:
+        req = row["request"]
+        if req["op"] == "plutus.ledger_api_from_data" and "error_text" not in row["answer"]:
+            got = oracle.plutus_ledger_api_from_data(req["type"], bytes.fromhex(req["data"]))
+            assert got == {"id": got["id"], **row["answer"]}
+            seen += 1
+    assert seen >= 3
+    # A recorded V1 TxInfo (the first tx_info_to_data answer) parses as V1.TxInfo,
+    # re-encodes to the same bytes, and does not parse as V2.TxInfo.
+    tx_info = _answer("plutus.tx_info_to_data")["data"]
+    as_v1 = _answer("plutus.ledger_api_from_data", type="V1.TxInfo", data=tx_info)
+    assert as_v1 == {"ok": True, "parsed": True, "data": tx_info}
+    as_v2 = _answer("plutus.ledger_api_from_data", type="V2.TxInfo", data=tx_info)
+    assert as_v2 == {"ok": True, "parsed": False}
+    with pytest.raises(LedgerOracleError, match="unknown ledger API type"):
+        oracle.plutus_ledger_api_from_data("V9.ScriptContext", bytes.fromhex("d87980"))
 
 
 def test_oracle_error_object_raises(oracle: SubprocessLedgerOracle) -> None:

@@ -118,6 +118,11 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:a947ed9ac6f94febf87e5112101471aada818a669c4d319fedb395c2363433ee",
         config_digest="sha256:24a6d0ce15e973d316d8ab155fb47617e7786615c1fd4603664d3e33b58504ba",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:60b91defdec2f1d17af63328d6a69f54485777afbd4a42d362223fcfc862510e",
+        config_digest="sha256:bacd49319d7d4c2978b93fe86453528adebe6029573a758fbf0cd466dca886e6",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -127,7 +132,10 @@ plus the leader endpoints ``leader_value`` and ``check_is_leader``), then m7.3.1
 ``vibe-node/ledger-oracle:11.2.4-m7010c`` and, from uncached ``build``,
 ``gen-header-deps``, ``gen-header-build`` and ``runtime`` stages, ``11.2.4-m7010c-b``),
 then m7.5.7 (m7.0.10c plus the ``plutus.*`` ledger-API endpoints, with ghcup pinned by
-URL and SHA-256 in the toolchain stage; ``vibe-node/ledger-oracle:11.2.4-m757``).
+URL and SHA-256 in the toolchain stage; ``vibe-node/ledger-oracle:11.2.4-m757``; the
+uplc fork's ``ledger_api_1.71.0.0.golden.json`` records it), then m7.5.7r (m7.5.7 with
+``plutus.tx_info_to_data`` in m7.5.9a's request and answer shape and m7.5.9a's
+``plutus.ledger_api_from_data``; ``11.2.4-m757r`` and, uncached, ``11.2.4-m757r-c``).
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
@@ -847,11 +855,28 @@ class SubprocessLedgerOracle:
         """``serialise (toData txInfo)`` of one ``translations.cbor`` instance's ``tiResult``.
 
         ``ti_result`` is the instance's sixth field, the ``VersionedTxInfo``
-        in its generic ``Serialise`` encoding. The answer is ``{ok: true, ll,
-        data}`` (``data`` the ``serialiseData`` bytes, hex) or ``{ok: false, show}``.
+        in its generic ``Serialise`` encoding. The answer is ``{ok: true,
+        version, data}`` (``version`` ``"PV1"`` to ``"PV4"``, the
+        ``TxInfoPV<n>`` constructor; ``data`` the ``serialiseData`` bytes, hex)
+        or ``{ok: false, error}`` (``show`` of the ``DeserialiseFailure``).
+        Needs the m7.5.7r image or later.
         """
         return self._checked(
-            {"op": "plutus.tx_info_to_data", "cbor": ti_result.hex()}, "data", "show"
+            {"op": "plutus.tx_info_to_data", "tx_info": ti_result.hex()}, "data", "error"
+        )
+
+    def plutus_ledger_api_from_data(self, type_name: str, data: bytes) -> dict[str, object]:
+        """``fromData @T`` (``fromBuiltinData (BuiltinData d)``) of a ``Data`` CBOR.
+
+        ``type_name`` is ``"V1.ScriptContext"``, ``"V2.ScriptContext"``,
+        ``"V3.ScriptContext"``, ``"V1.TxInfo"`` or ``"V2.TxInfo"``. The answer
+        is ``{ok: true, parsed: false}`` for ``Nothing`` or ``{ok: true,
+        parsed: true, data}`` with ``serialise (toData x)`` of the parsed
+        value. Needs the m7.5.7r image or later.
+        """
+        return self._checked(
+            {"op": "plutus.ledger_api_from_data", "type": type_name, "data": data.hex()},
+            "parsed",
         )
 
     def _checked(self, payload: Mapping[str, object], *keys: str) -> dict[str, object]:

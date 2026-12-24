@@ -30,7 +30,15 @@
 --   declares (@eras/alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/Translation/TranslationInstance.hs:44-203@,
 --   copied below declaration for declaration), and answers
 --   @serialise (toData txInfo)@: the bytes the @serialiseData@ builtin gives
---   for the 'TxInfo' as 'BuiltinData'.
+--   for the 'TxInfo' as 'BuiltinData'. The request and answer shapes are
+--   those m7.5.9a's recorder sends and reads.
+-- * @plutus.ledger_api_from_data@ runs @fromData \@T@ (= @fromBuiltinData
+--   (BuiltinData d)@, @plutus-tx/src/PlutusTx/IsData/Class.hs:224-225@) for
+--   one of @V1.ScriptContext@, @V2.ScriptContext@, @V3.ScriptContext@,
+--   @V1.TxInfo@, @V2.TxInfo@ (the instances plutus-ledger-api derives with
+--   @makeIsDataSchemaIndexed@, @PlutusLedgerApi/V<n>/Contexts.hs@: V1 :305
+--   and :314, V2 :280-281, V3 :745 and :748), and answers whether it parsed and, if it
+--   did, @serialise (toData x)@ of the parsed value (module m7.5.9a).
 module LedgerOracle.Plutus (
   plutusOps,
   plutusOp,
@@ -71,6 +79,7 @@ plutusOps =
   , "plutus.mk_evaluation_context"
   , "plutus.evaluate_script"
   , "plutus.tx_info_to_data"
+  , "plutus.ledger_api_from_data"
   ]
 
 -- | Answer one @plutus.*@ request. 'Left' is an oracle-level failure (a
@@ -91,8 +100,17 @@ plutusOp = \case
     req <- first' (A.parseEither evaluateRequest val)
     evaluateAnswer req
   "plutus.tx_info_to_data" -> parsed $ \o -> do
-    bytes <- hexField o "cbor"
+    bytes <- hexField o "tx_info"
     pure (txInfoAnswer bytes)
+  "plutus.ledger_api_from_data" -> parsed $ \o -> do
+    ty <- o .: "type"
+    bytes <- hexField o "data"
+    d <-
+      either
+        (fail . ("data is not Data: " <>) . show)
+        pure
+        (Cborg.deserialiseOrFail (BSL.fromStrict bytes) :: Either Cborg.DeserialiseFailure Data)
+    fromDataAnswer ty d
   other -> const (Left ("unknown op: " <> other))
 
 -- deserialiseScript ---------------------------------------------------------
@@ -206,20 +224,47 @@ data VersionedTxInfo
   | TxInfoPV4 PV4.TxInfo
   deriving (Generic)
 
+-- | @{ok: true, version: "PV<n>", data}@ (the @TxInfoPV<n>@ constructor and
+-- @serialise (toData txInfo)@), or @{ok: false, error: show err}@ when the
+-- bytes are not a 'VersionedTxInfo'.
 txInfoAnswer :: BS.ByteString -> A.Value
 txInfoAnswer bytes = case Cborg.deserialiseOrFail (BSL.fromStrict bytes) of
-  Left e -> A.object ["ok" .= False, "show" .= show e]
+  Left e -> A.object ["ok" .= False, "error" .= show e]
   Right (vti :: VersionedTxInfo) ->
-    let (ll, d) = case vti of
-          TxInfoPV1 i -> (PlutusV1, PV1.toData i)
-          TxInfoPV2 i -> (PlutusV2, PV1.toData i)
-          TxInfoPV3 i -> (PlutusV3, PV1.toData i)
-          TxInfoPV4 i -> (PlutusV4, PV1.toData i)
+    let (version, d) = case vti of
+          TxInfoPV1 i -> ("PV1" :: Text, PV1.toData i)
+          TxInfoPV2 i -> ("PV2", PV1.toData i)
+          TxInfoPV3 i -> ("PV3", PV1.toData i)
+          TxInfoPV4 i -> ("PV4", PV1.toData i)
      in A.object
           [ "ok" .= True
-          , "ll" .= show ll
+          , "version" .= version
           , "data" .= hex (BSL.toStrict (Cborg.serialise d))
           ]
+
+-- fromData ------------------------------------------------------------------
+
+-- | @{ok: true, parsed: false}@ for 'Nothing', or @{ok: true, parsed: true,
+-- data}@ with @serialise (toData x)@ of the parsed @x@. An unknown type name
+-- is an oracle-level failure.
+fromDataAnswer :: Text -> Data -> A.Parser A.Value
+fromDataAnswer ty d = case ty of
+  "V1.ScriptContext" -> pure (reparse (PV1.fromData d :: Maybe PV1.ScriptContext))
+  "V2.ScriptContext" -> pure (reparse (PV1.fromData d :: Maybe PV2.ScriptContext))
+  "V3.ScriptContext" -> pure (reparse (PV1.fromData d :: Maybe PV3.ScriptContext))
+  "V1.TxInfo" -> pure (reparse (PV1.fromData d :: Maybe PV1.TxInfo))
+  "V2.TxInfo" -> pure (reparse (PV1.fromData d :: Maybe PV2.TxInfo))
+  other -> fail ("unknown ledger API type: " <> T.unpack other)
+ where
+  reparse :: PV1.ToData a => Maybe a -> A.Value
+  reparse = \case
+    Nothing -> A.object ["ok" .= True, "parsed" .= False]
+    Just x ->
+      A.object
+        [ "ok" .= True
+        , "parsed" .= True
+        , "data" .= hex (BSL.toStrict (Cborg.serialise (PV1.toData x)))
+        ]
 
 -- The generic Serialise instances of TranslationInstance.hs:51-203, in its order.
 instance Cborg.Serialise PV1.DCert
