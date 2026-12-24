@@ -244,12 +244,13 @@ class _Lock:
 
 class _Trailing:
     """The chain's tip ``lag`` slots behind the wall-clock slot (negative: ahead),
-    its parent one slot before it; re-read on every access.
+    its parent ``parent_gap`` slots before it; re-read on every access.
     """
 
-    def __init__(self, slot_config: SlotConfig, lag: int) -> None:
+    def __init__(self, slot_config: SlotConfig, lag: int, parent_gap: int = 1) -> None:
         self._sc = slot_config
         self._lag = lag
+        self._parent_gap = parent_gap
 
     def _tip_slot(self) -> int:
         return wall_clock_to_slot(datetime.now(UTC), self._sc) - self._lag
@@ -264,7 +265,7 @@ class _Trailing:
     def fragment(self) -> SimpleNamespace:
         s = self._tip_slot()
         entries = [
-            FragmentEntry(s - 1, PARENT, 6, b"\x0f" * 32, None),
+            FragmentEntry(s - self._parent_gap, PARENT, 6, b"\x0f" * 32, None),
             FragmentEntry(s, TIP, 7, PARENT, None),
         ]
         return SimpleNamespace(value=(entries, {}))
@@ -276,11 +277,13 @@ def _run_loop(
     *,
     result: Any = None,
     receive_loop: asyncio.AbstractEventLoop | None = None,
+    parent_gap: int = 1,
 ) -> list[dict[str, Any]]:
     """Run the forge loop for ``seconds`` against a ChainDB whose tip trails the
-    wall clock by ``lag`` slots; every block it forges is recorded and answered
-    with ``result`` (default: not adopted). ``receive_loop`` is the kernel's
-    receive-thread loop, where the adopted-block apply runs.
+    wall clock by ``lag`` slots, its parent ``parent_gap`` slots before the tip;
+    every block it forges is recorded and answered with ``result`` (default: not
+    adopted). ``receive_loop`` is the kernel's receive-thread loop, where the
+    adopted-block apply runs.
     """
     keys = _make_pool_keys()
     start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
@@ -308,7 +311,7 @@ def _run_loop(
         added.append(kw)
         return SimpleNamespace(adopted=False) if result is None else result
 
-    trailing = _Trailing(sc, lag)
+    trailing = _Trailing(sc, lag, parent_gap)
 
     class _ChainDB:
         praos_nonce_tvar = SimpleNamespace(value=b"\x00" * 32)
@@ -375,6 +378,47 @@ def test_loop_tip_before_the_forge_slot_builds_on_it() -> None:
 def test_loop_tip_from_the_future_forges_nothing() -> None:
     """GT branch (Forge.hs:226-250): ``TraceBlockFromFuture``, exit early."""
     assert _run_loop(-1) == []
+
+
+#: ``swindow = ceiling(3k / f)`` (computeStabilityWindow, cardano-ledger
+#: Shelley/StabilityWindow.hs:18-21) at the loop's ``K`` and ``F``.
+SWINDOW = 4
+
+
+def test_loop_sibling_forecasts_from_the_tips_parent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The ledger view comes from the ledger state at ``bcPrevPoint``
+    (``withReadOnlyForkerAtPoint chainDB (SpecificPoint bcPrevPoint)`` then
+    ``getLedgerView``, NodeKernel/Forge.hs:91-100, 327-356 at 88ae3dbc), and
+    Shelley's ``ledgerViewForecastAt`` answers only slots below ``maxFor =
+    swindow + succWithOrigin at``, ``at`` being that state's tip slot
+    (Shelley/Ledger/SupportsProtocol.hs:55-77); otherwise ``TraceNoLedgerView``
+    and exit early.
+
+    For a sibling (the EQ branch) ``bcPrevPoint`` is the tip's parent, not the
+    tip. With the tip in the forge slot and its parent ``swindow + 1`` slots
+    before it, ``maxFor = parent + 1 + swindow`` is the forge slot itself, so
+    nothing is forged, though the tip's own state (``maxFor = slot + 1 +
+    swindow``) would forecast it. The loop does reach the block context first.
+    """
+    with caplog.at_level("DEBUG", logger="vibe.cardano.node.forge_loop"):
+        added = _run_loop(0, parent_gap=SWINDOW + 1)
+    contexts = [r for r in caplog.records if getattr(r, "event", None) == "forge.block_context"]
+    assert contexts, "the loop never reached getBlockContext"
+    assert added == []
+
+
+def test_loop_sibling_inside_the_parents_forecast_range_is_forged() -> None:
+    """The other side of the edge: the parent ``swindow`` slots before the tip
+    gives ``maxFor = forge slot + 1``, inside the range, so the loop forges the
+    sibling on the parent (Forge.hs:251-261; SupportsProtocol.hs:55-56).
+    """
+    added = _run_loop(0, parent_gap=SWINDOW)
+    assert added
+    for kw in added:
+        assert kw["block_number"] == 7
+        assert kw["predecessor_hash"] == PARENT
 
 
 def test_chaindb_adopting_a_forged_sibling_is_a_depth_one_switch(tmp_path: Path) -> None:

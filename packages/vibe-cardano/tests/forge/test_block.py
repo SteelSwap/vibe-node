@@ -37,7 +37,7 @@ from vibe.cardano.crypto.kes import (
     kes_verify,
 )
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
-from vibe.cardano.forge.api import BlockContext
+from vibe.cardano.forge.api import BlockContext, mk_current_block_context
 from vibe.cardano.forge.block import (
     Block,
     ForgedBlock,
@@ -45,6 +45,7 @@ from vibe.cardano.forge.block import (
     _build_header_body,
     forge_block,
 )
+from vibe.cardano.network.anchored_fragment import AnchoredFragment, anchor_from_block
 from vibe.cardano.network.block import ORIGIN, BlockHash, GenesisHash, Point
 from vibe.cardano.protocol.praos.header import OCert, decode_header
 
@@ -602,6 +603,32 @@ def _decode(raw_header: bytes) -> ShelleyHeader:
     )
 
 
+def _expected_context(
+    slot: int, anchor: ShelleyHeader, on_chain: list[ShelleyHeader]
+) -> tuple[int, bytes]:
+    """``(bcBlockNo, hash of bcPrevPoint)`` by ``mkCurrentBlockContext``'s rules
+    (vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/
+    ouroboros-consensus-diffusion/Ouroboros/Consensus/NodeKernel/Forge.hs:201-261
+    at 88ae3dbc), read off a plain list of headers (oldest first) after the
+    anchor block, for the branches the fixture chain takes:
+
+    * no headers, ``Empty (Anchor s h b)`` with ``s < slot`` (Forge.hs:216-218):
+      ``succ b`` on the anchor;
+    * ``c' :> hdr`` with ``blockSlot hdr < slot`` (LT, Forge.hs:221-225):
+      ``blockContextFromPrevHeader hdr`` = ``succ (blockNo hdr)`` on ``hdr``
+      (Forge.hs:184-191);
+    * ``blockSlot hdr == slot`` and ``hdr`` not an EBB (EQ, Forge.hs:251-261):
+      ``blockNo hdr`` on ``AF.headPoint c'``, the header before ``hdr`` or the
+      anchor.
+    """
+    newest_first = [*reversed(on_chain), anchor]
+    tip = newest_first[0].get_header_fields()
+    if tip.slot < slot:
+        return tip.block_no + 1, tip.hash
+    assert on_chain and tip.slot == slot
+    return tip.block_no, newest_first[1].get_header_fields().hash
+
+
 def test_forged_header_carries_haskells_block_no_and_prev_hash(
     chain: list[ShelleyHeader],  # noqa: F811
 ) -> None:
@@ -611,22 +638,28 @@ def test_forged_header_carries_haskells_block_no_and_prev_hash(
     NodeKernel/Forge.hs:124) and ``prevHash = toShelleyPrevHash . castHash .
     getTipHash`` of the ledger state at ``bcPrevPoint``.
 
-    For each block ``B`` with parent ``P`` that the 11.2.4 node forged in the
-    ImmutableDB fixture chunks, forging in ``slot(B)`` with ``B``'s context
-    (``BlockContext (blockNo B) (headerPoint P)``) gives a header whose decoded
-    slot, block number and previous hash are ``B``'s.
+    The context is ``mk_current_block_context`` over an anchored fragment of the
+    11.2.4-forged fixture chain, grown one header at a time from an anchor at its
+    first block. For each block ``B`` with parent ``P``:
+
+    * the fragment ends at ``P`` (``B`` not yet on it): the forged header's block
+      number and previous hash are the ones ``mkCurrentBlockContext``'s rules give
+      for that fragment (``_expected_context``, from ``P`` alone), and they are
+      ``B``'s, as the Haskell node forged ``B`` on ``P``;
+    * the fragment ends at ``B`` and the forge slot is ``slot(B)`` (a sibling):
+      again the rules' answer, ``B``'s block number on ``P``.
     """
     depth = 6  # Conway's header decoder takes the 448-byte Sum6KES signature
     kes_sk = kes_keygen(depth)
     ocert = OCert(vk_hot=kes_derive_vk(kes_sk), n=0, kes_period=0, sigma=b"\x44" * 64)
-    checked = 0
-    for parent, hdr in zip(chain, chain[1:], strict=False):
-        p = parent.get_header_fields()
-        f = hdr.get_header_fields()
+
+    def forge_on(slot: int, frag: AnchoredFragment) -> ShelleyHeader:
+        ctx = mk_current_block_context(slot, frag)
+        assert isinstance(ctx, BlockContext)
         forged = forge_block(
-            slot=f.slot,
+            slot=slot,
             is_leader=_is_leader(),
-            block_context=BlockContext(header_block_no(hdr), Point(p.slot, p.hash)),
+            block_context=ctx,
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -636,9 +669,29 @@ def test_forged_header_carries_haskells_block_no_and_prev_hash(
             kes_depth=depth,
         )
         got = _decode(forged.block.header_cbor)
-        assert got.get_header_fields().slot == f.slot
-        assert header_block_no(got) == header_block_no(hdr) == forged.block.block_number
-        assert header_prev_hash(got) == header_prev_hash(hdr) == BlockHash(p.hash)
+        assert got.get_header_fields().slot == slot
+        assert header_block_no(got) == forged.block.block_number
+        return got
+
+    # The chain twice: a plain list the rules read, and the anchored fragment
+    # (anchored at the first block) that mk_current_block_context reads.
+    anchor, on_chain = chain[0], []
+    frag = AnchoredFragment(anchor_from_block(anchor))
+    checked = 0
+    for hdr in chain[1:]:
+        slot = hdr.get_header_fields().slot
+        exp_no, exp_prev = _expected_context(slot, anchor, on_chain)
+        got = forge_on(slot, frag)
+        assert (header_block_no(got), header_prev_hash(got)) == (exp_no, BlockHash(exp_prev))
+        # The rules agree with the Haskell node, which forged hdr on this chain.
+        assert (header_block_no(hdr), header_prev_hash(hdr)) == (exp_no, BlockHash(exp_prev))
+
+        on_chain.append(hdr)
+        frag = frag.add_block(hdr)
+        sib_no, sib_prev = _expected_context(slot, anchor, on_chain)
+        assert (sib_no, sib_prev) == (exp_no, exp_prev)
+        sib = forge_on(slot, frag)
+        assert (header_block_no(sib), header_prev_hash(sib)) == (sib_no, BlockHash(sib_prev))
         checked += 1
     assert checked == 459
 
