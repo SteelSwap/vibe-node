@@ -28,3 +28,7 @@ url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.
 [[evidence]]
 label = "Follow-ups part 3: the short slot removes and controls only its own compose project (by docker's project label, read with inspect), accepts only allowlisted options before the subcommand, and a long teardown prints the untagged-image count read-only; failing tests first, two live runs on the devnet host (infra/devnet/results/m7.0.6b/, Follow-ups part 3)"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"
+
+[[evidence]]
+label = "Follow-ups part 4: volume and network create, and the named volumes of docker run -v/--mount, carry the run's prefix and project label so the teardown removes them; the wrapper takes the project from VIBE_SHORT_SLOT_PROJECT and refuses a changed DOCKER_HOST, DOCKER_CONTEXT or DOCKER_CONFIG; failing tests first, two live runs on the devnet host (infra/devnet/results/m7.0.6b/, Follow-ups part 4)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"

@@ -327,3 +327,56 @@ What it shows:
 4. **Nothing was left behind**: no `vibe-dev*` container, volume or network
    after both runs, both `HOLDER` files empty, and 80 untagged images on
    the host afterwards, as before part 3's runs (none pruned).
+
+## Follow-ups part 4: what a short run creates, its own project variable, the docker client settings
+
+Plane VNODE-642 (Elder's decisions 1 and 4 of 2026-12-24, same branch; README,
+"What a short run creates" and "The run's project and the docker client
+settings"). Run on the devnet host on 2026-12-24 (UTC), through
+`infra/devnet/devnet-run` only, from commit `ea93ec4f387d`, with both locks
+free, both queues empty and no `vibe-dev*` container, volume or network on
+the host at the start, and docker's current context `default`. Both runs
+were keyless and started no node; the only containers were `sleep`s on the
+init image. Excerpts as above (`<session>`, `$VIBE_DEVNET_DIR`).
+
+| # | Time (UTC) | Run | Slot | File | Result |
+|---|---|---|---|---|---|
+| 1 | 19:59:07 to 20:01:47 | a container (`docker run -d` of a `sleep`), a volume and a network, each named `<project>-...`; their state, then 150 s while run 2 goes, then their state again | long | `run-fu4-long.log` | the container stayed `running` from 19:59:16 with 0 restarts, and the volume and the network stayed, through run 2; the teardown printed the same `79 untagged vibe-devnet-* images ... (not pruned)` split as part 3's runs; exit 0 |
+| 2 | 20:00:01 to 20:00:10 | through the wrapper: `volume create` of `<project>-vol-a` and `<project>_vol-b`, an unnamed `volume create`, `network create` of `<project>-net-a` and `<project>_net-b`, `docker run -d` with a new `-v <project>-runvol:/x` and a new `--mount type=volume,source=<project>_mountvol`, `network rm` of its own `_net-b`; then `volume create` and `network create` of unprefixed names, `volume create` with another project's label, `docker run` with a new unprefixed `-v` and `--mount` volume, `DOCKER_CONTEXT=default` and `DOCKER_CONTEXT=elsewhere`, and `PROJECT`/`COMPOSE_PROJECT_NAME` set to another project | short | `run-fu4-short.log` | the seven allowed commands passed (exit 0), the unnamed volume was named `<project>-vol-<pid>-<n>`, and the created volume and network carried `com.docker.compose.project=<project>`; the eight others were refused with exit 3, naming the name, the label, the volume or the variable (never its value), and none of the refused objects was on the host afterwards; the digest of every container, volume and network not of the short project was `d6d49c40377cd743` before and after; exit 0 |
+
+What it shows:
+
+1. **Creation stays inside the sweep.** Every volume and network the short
+   run could create carried the run's prefix: by name, by the wrapper's
+   generated name for an unnamed volume, and for the two volumes `docker
+   run` made from `-v` and `--mount`. Before the teardown the run had five
+   volumes and one network of its own (the sixth object, `_net-b`, it had
+   removed itself, by the label the wrapper stamped); after it, the host had
+   no `vibe-dev*` container, volume or network.
+2. **Unprefixed names are refused before docker sees them**, for `volume
+   create`, `network create` and the named volumes of `docker run` (`-v`
+   and `--mount`), so nothing outside the run's prefix was created (checked
+   by name afterwards). A label that names another project is refused.
+3. **A changed `PROJECT` redirects nothing.** With `PROJECT` and
+   `COMPOSE_PROJECT_NAME` set to another project, `volume create` of that
+   project's name was still refused against the run's own project, which
+   the wrapper read from `VIBE_SHORT_SLOT_PROJECT` (it matched the run's
+   project).
+4. **The docker client settings are held.** `DOCKER_CONTEXT` was unset when
+   the slot started (recorded `unset`); `DOCKER_CONTEXT=default`, the very
+   context in use, was refused all the same (set where it was unset), as
+   was `DOCKER_CONTEXT=elsewhere`, each message naming the variable only.
+   The current context was still `default` afterwards.
+5. **Nothing outside the short project changed** (the digest), and the long
+   run's container, volume and network were untouched.
+6. **Nothing was left behind**: no `vibe-dev*` container, volume or network
+   and no `free-*` volume or network on the host afterwards, all four
+   `HOLDER` and `QUEUE` files empty, and no run directory left in
+   `short/runs/`.
+
+A changed or unset `DOCKER_HOST` or `DOCKER_CONFIG`, an empty value, a
+missing record, the sub-project of `tipmon-check.sh`'s `TIPMON_SUFFIX`, the
+options `volume create` and `network create` know, bind mounts, anonymous
+volumes, existing volumes, short option clusters (`-itv NAME:PATH`) and a
+short teardown that leaves nothing of what a run created are covered
+without Docker by `tests/conformance/devnet_lock/test_short_slot_creation.py`.
