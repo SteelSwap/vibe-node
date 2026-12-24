@@ -78,6 +78,7 @@ sequenceDiagram
 * `with lock:` is `withMVar`. A failure during the body interrupts it, and the lock is released by the bare lock's own C `__exit__`, so nothing can land between the end of the body and the release.
 * `with lock.masked():` is `withMVarMasked`. The whole section is masked and the failure is raised once the lock is released. The registry uses it for its own state, which Haskell updates with `atomically`.
 * Under Haskell's `mask`, a blocking operation is still interruptible. Here only a `MaskedLock` acquire that has to wait is: it waits in 50 ms slices and checks for a deferred failure between them.
+* An acquire of a free lock is not interruptible, as a `takeMVar` on a full MVar never blocks. Inside an enclosing masked section, `restore` returns to that masked state, so `with lock:` takes the free lock and runs its body masked, and a failure already deferred arrives only when the enclosing section ends.
 * What stays unmasked: allocation, STM commits and signal handlers.
 
 Fault injection runs in `packages/vibe-cardano/tests/node/test_resource_registry.py`. A linked thread fails while the owner is waiting for, holding or releasing a lock, with the owner on the main thread or on a worker. In every run the owner gets `ExceptionInLinkedThread` within 2 s and the lock is free afterwards. A separate subprocess stress test exits with status 1. The ledger store's locks move onto `MaskedLock` in a follow-up to #208 (its open question 39).

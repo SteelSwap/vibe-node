@@ -41,6 +41,7 @@ from vibe.core.resource_registry import (
     ResourceRegistryClosedFromWrongThread,
     ResourceRegistryUsedFromUntrackedThread,
     Watcher,
+    _deferred,
     fork_linked_watcher,
     fork_linked_watcher_allocate,
     link,
@@ -533,15 +534,24 @@ def test_body_of_a_lock_inside_a_masked_section_stays_masked() -> None:
     assert not outer.locked() and not inner.locked()
 
 
-def test_a_free_lock_is_taken_even_with_a_failure_pending() -> None:
+def test_a_free_lock_is_taken_and_its_body_runs_with_a_failure_pending() -> None:
     """GHC: a ``takeMVar`` that does not block is not interruptible, even with a ``throwTo`` pending.
 
-    The masked acquire of a free lock succeeds; the failure is delivered at
-    ``restore``, where ``onException`` releases. ``link`` here throws from
-    the crashed thread while the owner is in a masked section.
+    GHC base ``Control.Concurrent.MVar.withMVar`` is
+    ``mask $ \\restore -> do { a <- takeMVar m; b <- restore (io a)
+    `onException` putMVar m a; putMVar m a; return b }``. Inside an enclosing
+    ``mask`` (here another lock's masked section), ``restore`` returns to that
+    masked state, so with a failure already deferred: the take of a free
+    lock is not interrupted, the body runs once, masked, with the lock held,
+    the lock is put back, and the failure is delivered only when the
+    enclosing mask ends. A port that raised the deferred failure at the
+    acquire of a free lock would skip the body and fail here.
     """
     outer, lock = MaskedLock(), MaskedLock()
     started = threading.Event()
+    body: list[bool] = []
+    deferred_before: list[bool] = []
+    deferred_after: list[bool] = []
 
     def crash() -> None:
         started.wait()
@@ -551,12 +561,20 @@ def test_a_free_lock_is_taken_even_with_a_failure_pending() -> None:
         with with_registry() as registry:
             thread = registry.fork_thread("crasher", crash)
             link(thread)
+            me = threading.get_ident()
             with outer.masked():
                 started.set()
-                thread._done.wait(2)  # type: ignore[attr-defined]
-                time.sleep(0.05)  # the deferred failure is in place
-                with lock:  # free: taken, then the failure at restore releases it
-                    pytest.fail("the body ran with a failure pending")  # pragma: no cover
+                deadline = time.monotonic() + 5
+                while me not in _deferred and time.monotonic() < deadline:
+                    time.sleep(0.001)
+                deferred_before.append(me in _deferred)
+                with lock:  # free: taken, not interrupted; the body runs masked
+                    body.append(lock.locked())
+                deferred_after.append(me in _deferred)
+            time.sleep(5)  # pragma: no cover -- the failure arrives at the unmask
+    assert deferred_before == [True], "the linked failure was never deferred"
+    assert body == [True], "the body of a free lock did not run once with the lock held"
+    assert deferred_after == [True], "the failure was delivered inside the enclosing mask"
     assert isinstance(info.value.exception, KeyError)
     assert not lock.locked() and not outer.locked()
 
