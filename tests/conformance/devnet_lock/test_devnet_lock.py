@@ -26,7 +26,9 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -348,7 +350,11 @@ def test_short_slot_fails_fast_without_the_pinned_image(host: Host):
 
 
 def shim(host: Host, *args: str) -> subprocess.CompletedProcess[str]:
-    env = host.env(VIBE_DEVNET_REAL_DOCKER=str(host.bin / "docker"))
+    env = host.env(
+        VIBE_DEVNET_REAL_DOCKER=str(host.bin / "docker"),
+        PROJECT="vibe-devshort-x",
+        COMPOSE_PROJECT_NAME="vibe-devshort-x",
+    )
     return subprocess.run(["bash", str(SHIM), *args], env=env, capture_output=True, text=True)
 
 
@@ -378,8 +384,8 @@ def test_short_slot_docker_refuses_builds_and_pulls(host: Host, args: list[str])
 
 
 def test_short_slot_docker_uses_present_images_only(host: Host):
-    assert shim(host, "compose", "-p", "p", "build", "devnet-init").returncode == 0
-    r = shim(host, "compose", "-p", "p", "up", "-d", "haskell-node-1")
+    assert shim(host, "compose", "-p", "vibe-devshort-x", "build", "devnet-init").returncode == 0
+    r = shim(host, "compose", "-p", "vibe-devshort-x", "up", "-d", "haskell-node-1")
     assert r.returncode == 0, r.stderr
     assert f"= sha256:{'ab' * 32}" in r.stderr and "not rebuilt" in r.stderr
     assert (
@@ -387,7 +393,7 @@ def test_short_slot_docker_uses_present_images_only(host: Host):
             host,
             "compose",
             "-p",
-            "p",
+            "vibe-devshort-x",
             "run",
             "--rm",
             "--no-deps",
@@ -398,13 +404,18 @@ def test_short_slot_docker_uses_present_images_only(host: Host):
         ).returncode
         == 0
     )
-    assert shim(host, "run", "--rm", "vibe-devnet-init:11.2.4", "true").returncode == 0
+    assert (
+        shim(
+            host, "run", "--rm", "--name", "vibe-devshort-x-a", "vibe-devnet-init:11.2.4", "true"
+        ).returncode
+        == 0
+    )
     assert shim(host, "ps").returncode == 0
     calls = host.calls()
     assert [
         "compose",
         "-p",
-        "p",
+        "vibe-devshort-x",
         "up",
         "--no-build",
         "--pull",
@@ -415,7 +426,7 @@ def test_short_slot_docker_uses_present_images_only(host: Host):
     assert [
         "compose",
         "-p",
-        "p",
+        "vibe-devshort-x",
         "run",
         "--pull",
         "never",
@@ -426,7 +437,15 @@ def test_short_slot_docker_uses_present_images_only(host: Host):
         "probe",
         "/x",
     ] in calls
-    assert ["run", "--pull=never", "--rm", "vibe-devnet-init:11.2.4", "true"] in calls
+    assert [
+        "run",
+        "--pull=never",
+        "--rm",
+        "--name",
+        "vibe-devshort-x-a",
+        "vibe-devnet-init:11.2.4",
+        "true",
+    ] in calls
     assert not any(c[:1] in (["build"], ["buildx"]) or c[2:3] == ["build"] for c in calls)
 
 
@@ -443,7 +462,7 @@ def test_failing_preflight_refuses_and_frees_the_lock(host: Host):
         "short", command=["true"], nowait=True, env={"VIBE_DEVNET_PREFLIGHT": "echo fine"}
     )
     out = ok.finish()
-    assert ok.rc == 0 and "preflight ok: fine" in out, out
+    assert ok.rc == 0 and "devnet-run: preflight ok" in out and "fine" not in out, out
 
 
 def test_preflight_sees_the_slot(host: Host):
@@ -660,3 +679,266 @@ def test_devnet_run_short_slot_needs_a_tree_that_has_it(tmp_path: Path):
     )
     assert r.returncode == 2 and "predates the short slot" in r.stderr
     assert not (root / "ssh.jsonl").exists()
+
+
+# -- adversarial review (m7.0.6b) ---------------------------------------------
+
+
+def test_short_slot_grace_cannot_stretch_the_limit(host: Host):
+    """A long VIBE_DEVNET_SHORT_GRACE would let a command that ignores TERM run
+    far past the limit; the grace has a ceiling too.
+    """
+    run = host.start("short", command=["true"], env={"VIBE_DEVNET_SHORT_GRACE": "86400"})
+    out = run.finish()
+    assert run.rc == 2 and "VIBE_DEVNET_SHORT_GRACE=86400" in out, out
+    assert host.calls() == []
+
+
+FD_OPEN = 'if {{ true >&{fd}; }} 2>/dev/null; then echo "fd {fd} open"; exit 9; fi'
+
+
+@pytest.mark.parametrize("slot", ["long", "short"])
+def test_preflight_and_short_command_do_not_hold_a_lock(host: Host, slot: str):
+    """The preflight never inherits a lock descriptor, nor does a short-slot
+    command: a process that leaves the command's process group must not keep
+    the short slot locked once the run is over.
+    """
+    check = f"{FD_OPEN.format(fd=7)}; {FD_OPEN.format(fd=9)}"
+    env = {"VIBE_DEVNET_PREFLIGHT": check}
+    command = ["true"] if slot == "long" else ["bash", "-c", check]
+    run = host.start(slot, command=command, env=env)
+    out = run.finish()
+    assert run.rc == 0 and "fd 7 open" not in out and "fd 9 open" not in out, out
+
+
+def test_a_daemon_left_by_a_short_run_does_not_keep_the_slot(host: Host, tmp_path: Path):
+    pid_file = tmp_path / "daemon.pid"
+    daemon = (
+        "import os, subprocess, sys\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],"
+        " start_new_session=True, close_fds=False, stdin=subprocess.DEVNULL,"
+        " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(p.pid))\n"
+    )
+    run = host.start("short", command=[sys.executable, "-c", daemon])
+    try:
+        assert run.finish() and run.rc == 0, run.out
+        nxt = host.start("short", command=["true"], nowait=True)
+        out = nxt.finish()
+        assert nxt.rc == 0, out
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text()), 9)
+            except ProcessLookupError:
+                pass
+
+
+def test_preflight_output_stays_off_the_console_on_success(host: Host):
+    """The console is what results files are excerpted from; a private hook's
+    output must not reach it unless it refuses the run.
+    """
+    run = host.start(
+        "short", command=["true"], env={"VIBE_DEVNET_PREFLIGHT": "echo private-host-detail"}
+    )
+    out = run.finish()
+    assert run.rc == 0 and "devnet-run: preflight ok" in out, out
+    assert "private-host-detail" not in out
+
+
+def test_short_slot_preflight_is_bounded(host: Host):
+    t0 = time.monotonic()
+    run = host.start(
+        "short",
+        command=["true"],
+        duration="2s",
+        env={
+            "VIBE_DEVNET_PREFLIGHT": "sleep 60",
+            "VIBE_DEVNET_SHORT_MAX": "2",
+            "VIBE_DEVNET_SHORT_GRACE": "1",
+        },
+    )
+    out = run.finish(timeout=30)
+    assert run.rc == 1 and "preflight refused the run" in out, out
+    assert time.monotonic() - t0 < 20
+    assert host.holder("short") == ""
+
+
+def test_devnet_run_preflight_needs_a_tree_that_has_it(tmp_path: Path):
+    """A preflight set in the private config must not be skipped silently by
+    a --ref whose host-run.sh predates the hook.
+    """
+    root = tmp_path / "r"
+    root.mkdir()
+    repo = make_repo(root, REPO / "infra/devnet/devnet-run")
+    shutil.copy(LEGACY_HOST_RUN, repo / "infra/devnet/lib/host-run.sh")
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "o"],
+        cwd=repo,
+        check=True,
+    )
+    bin_dir = root / "bin"
+    install_stubs(bin_dir)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VIBE_DEVNET_")}
+    env.update(
+        PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        STUB_SSH_LOG=str(root / "ssh.jsonl"),
+        VIBE_DEVNET_CONFIG=str(root / "absent.env"),
+        VIBE_DEVNET_HOST="devnet-host",
+        VIBE_DEVNET_PREFLIGHT="true",
+    )
+    r = subprocess.run(
+        [str(repo / "infra/devnet/devnet-run"), "--purpose", "x", "--duration", "5m"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 2 and "predates VIBE_DEVNET_PREFLIGHT" in r.stderr, r.stderr
+    assert not (root / "ssh.jsonl").exists()
+
+
+def project_shim(host: Host, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    e = host.env(
+        VIBE_DEVNET_REAL_DOCKER=str(host.bin / "docker"),
+        PROJECT="vibe-devshort-x",
+        COMPOSE_PROJECT_NAME="vibe-devshort-x",
+    )
+    e.update(env)
+    return subprocess.run(["bash", str(SHIM), *args], env=e, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [
+        (["--context", "other", "build", "."], {}),
+        (["-H", "unix:///x.sock", "pull", "busybox"], {}),
+        (["--log-level", "debug", "buildx", "build", "."], {}),
+        (["compose", "watch"], {}),
+        (["compose", "up", "--watch"], {}),
+        (["compose", "up", "-w", "-d"], {}),
+        # Another compose project escapes the run's teardown.
+        (["compose", "-p", "vibe-devnet-other", "up", "-d", "haskell-node-1"], {}),
+        (["compose", "--project-name=other", "up", "-d", "haskell-node-1"], {}),
+        (["compose", "up", "-d", "haskell-node-1"], {"COMPOSE_PROJECT_NAME": "other"}),
+        # A container outside the project outlives the limit and the teardown.
+        (["run", "-d", "--name", "free", "vibe-devnet-init:11.2.4", "sleep", "1d"], {}),
+        (["run", "-d", "--name=vibe-devnet-x", "vibe-devnet-init:11.2.4", "true"], {}),
+        (["container", "create", "--name", "free", "vibe-devnet-init:11.2.4"], {}),
+    ],
+)
+def test_short_slot_docker_refuses_escapes(host: Host, args: list[str], env: dict[str, str]):
+    r = project_shim(host, *args, **env)
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert all(c[:2] == ["image", "inspect"] or "config" in c for c in host.calls()), host.calls()
+
+
+def test_short_slot_docker_names_its_containers_after_the_project(host: Host):
+    assert project_shim(host, "run", "-d", "vibe-devnet-init:11.2.4", "sleep", "1").returncode == 0
+    assert (
+        project_shim(
+            host, "run", "--rm", "--name", "vibe-devshort-x-check", "vibe-devnet-init:11.2.4"
+        ).returncode
+        == 0
+    )
+    assert project_shim(host, "compose", "-p", "vibe-devshort-x", "ps").returncode == 0
+    assert project_shim(host, "--version").returncode == 0
+    runs = [c for c in host.calls() if c[:1] == ["run"]]
+    assert re.fullmatch(r"vibe-devshort-x-run-\d+-\d+", runs[0][runs[0].index("--name") + 1])
+    assert runs[1][runs[1].index("--name") + 1] == "vibe-devshort-x-check"
+
+
+def test_sweeps_with_overlapping_names(host: Host):
+    """Names that look like the other slot's, and run directories filed under
+    the wrong slot: each sweep removes only its own prefix, never prunes.
+    """
+    foreign = ["vibe-devnetx-1", "xvibe-devnet-1", "vibe-devshortx-1", "other-vibe-devshort-1"]
+    long_like = ["vibe-devnet-short-1-svc-1", "vibe-devnet-devshort-1-svc-1"]
+    short_like = ["vibe-devshort-devnet-1-svc-1", "vibe-devshort-vibe-devnet-1-svc-1"]
+    for kind in ("containers", "volumes", "networks"):
+        host.put(kind, foreign + long_like + short_like)
+    misfiled = [
+        host.dir / "runs" / "vibe-devshort-old",
+        host.dir / "short" / "runs" / "vibe-devnet-old",
+        host.dir / "runs" / "other-old",
+    ]
+    for d in misfiled:
+        d.mkdir(parents=True)
+        old(d)
+    run = host.start("short", command=["true"])
+    assert run.finish() and run.rc == 0, run.out
+    for kind in ("containers", "volumes", "networks"):
+        assert host.names(kind) == foreign + long_like, kind
+    run = host.start("long", command=["true"])
+    assert run.finish() and run.rc == 0, run.out
+    for kind in ("containers", "volumes", "networks"):
+        assert host.names(kind) == foreign, kind
+    assert all(d.exists() for d in misfiled)
+    assert not any("prune" in c for c in host.calls())
+
+
+def waiting_flock(run) -> bool:
+    """The run's queued flock has started (exec'd, not just forked)."""
+    out = subprocess.run(
+        ["ps", "-ww", "-o", "args=", "-g", str(run.proc.pid)], capture_output=True, text=True
+    ).stdout
+    return any(re.search(r"flock 7$", line.strip()) for line in out.splitlines())
+
+
+@pytest.mark.parametrize(
+    ("sig", "group"),
+    [
+        (signal.SIGTERM, False),
+        (signal.SIGTERM, True),
+        (signal.SIGKILL, False),
+        (signal.SIGKILL, True),
+    ],
+)
+def test_exclusive_dying_while_it_waits_frees_the_long_lock(host: Host, sig: int, group: bool):
+    """An exclusive run holds the long lock and waits for the short one. If it
+    dies there, the long lock is free at once: no deadlock, and nobody waits on
+    a dead run. A TERM to the run alone (not its process group) must act at
+    once, not when the short lock comes; on TERM the run also leaves the short
+    queue and clears the long HOLDER. A KILL cannot be trapped, so a stale
+    QUEUE line is all it leaves.
+    """
+    short_run = host.start("short")
+    short_run.wait_started()
+    excl = host.start("long", exclusive=True)
+    wait_for(lambda: queued(host, "short", excl.project), "the exclusive run to queue")
+    wait_for(lambda: waiting_flock(excl), "the exclusive run to wait on the short lock")
+    time.sleep(0.3)  # into bash's wait, past the fork
+    if group:
+        os.killpg(excl.proc.pid, sig)
+    else:
+        os.kill(excl.proc.pid, sig)
+    # wait, not finish: after a KILL of the run alone its waiting flock still
+    # has the console pipe open until it gets the short lock.
+    excl.proc.wait(timeout=10)
+    nxt = host.start("long", command=["true"], nowait=True)
+    out = nxt.finish()
+    assert nxt.rc == 0, out
+    if sig == signal.SIGTERM:
+        assert not queued(host, "short", excl.project)
+        assert not excl.run_dir.exists()
+        assert excl.rc == 130
+    assert held(host, "short", short_run.project)
+    short_run.release()
+    assert short_run.finish() and short_run.rc == 0
+
+
+def test_a_detached_container_of_a_short_run_is_torn_down(host: Host):
+    """A `docker run -d` from a short-slot command: the wrapper names it after the
+    project, so the teardown's sweep removes it with the run's devnet.
+    """
+    long_run = host.start("long")
+    long_run.wait_started()
+    run = host.start(
+        "short",
+        command=["sh", "-c", "docker run -d vibe-devnet-init:11.2.4 sleep 1d"],
+    )
+    out = run.finish()
+    assert run.rc == 0, out
+    started = [c for c in host.calls() if c[:1] == ["run"]]
+    assert started and started[0][started[0].index("--name") + 1].startswith(run.project + "-")
+    assert not any(n.startswith("vibe-devshort-") for n in host.names("containers"))
+    assert all(host.owns(long_run.project).values())

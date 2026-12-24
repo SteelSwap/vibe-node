@@ -9,9 +9,11 @@
 #   VIBE_DEVNET_EXCLUSIVE    1: a long run that also holds the short slot
 #   VIBE_DEVNET_SHORT_MAX    the short slot's limit in seconds (default and
 #                            ceiling 900); it can only be lowered
-#   VIBE_DEVNET_SHORT_GRACE  seconds between TERM and KILL at the limit (30)
+#   VIBE_DEVNET_SHORT_GRACE  seconds between TERM and KILL at the limit
+#                            (default and ceiling 30); it can only be lowered
 #   VIBE_DEVNET_PREFLIGHT    a command run on the host once the lock is held;
-#                            a non-zero exit refuses the run
+#                            a non-zero exit refuses the run. Its output is
+#                            shown only when it refuses
 #
 # Two slots (m7.0.6b), each with its own lock directory SD: the long slot uses
 # DIR itself (as before the short slot existed), the short slot DIR/short.
@@ -31,10 +33,14 @@
 # QUEUE, run directories and logs live under DIR/short only, so a slot's
 # sweep, and the sweep and teardown of a long run shipped from a ref older
 # than the short slot (which removes every '^vibe-devnet-' name and every
-# DIR/runs/vibe-devnet-* directory), never touch the other slot. An exclusive run takes the long lock,
-# then the short lock, always in that order, and sweeps both. The short slot
-# runs its command under a hard timeout and never builds or pulls an image
-# (lib/short-slot-bin/docker).
+# DIR/runs/vibe-devnet-* directory), never touch the other slot. An
+# exclusive run takes the long lock, then the short lock, always in that
+# order, and sweeps both. The short slot runs its command under a hard
+# timeout and never builds or pulls an image (lib/short-slot-bin/docker).
+# Neither the preflight nor a short-slot command inherits a lock descriptor,
+# so a process that outlives a short run (one that left the command's process
+# group) cannot keep the short slot locked. A long-slot command keeps its
+# run's descriptors, as in m7.0.6.
 # Never touches anything not named with the slot's prefix; never prunes; no sudo.
 set -euo pipefail
 
@@ -44,6 +50,7 @@ SLOT="${VIBE_DEVNET_SLOT:-long}"
 EXCLUSIVE="${VIBE_DEVNET_EXCLUSIVE:-0}"
 PREFLIGHT="${VIBE_DEVNET_PREFLIGHT:-}"
 SHORT_CEILING=900
+GRACE_CEILING=30
 LONG_PREFIX="vibe-devnet-"
 SHORT_PREFIX="vibe-devshort-"
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,10 +92,11 @@ if [ "$SLOT" = short ]; then
     [ "$EXCLUSIVE" = 0 ] || refuse "--exclusive is a long-slot run; it cannot use --slot short"
     case "$PROJECT" in "$SHORT_PREFIX"*) ;; *) refuse "short-slot project $PROJECT must start with $SHORT_PREFIX" ;; esac
     SHORT_MAX="${VIBE_DEVNET_SHORT_MAX:-$SHORT_CEILING}"
-    SHORT_GRACE="${VIBE_DEVNET_SHORT_GRACE:-30}"
+    SHORT_GRACE="${VIBE_DEVNET_SHORT_GRACE:-$GRACE_CEILING}"
     is_count "$SHORT_MAX" && [ "$SHORT_MAX" -le "$SHORT_CEILING" ] \
         || refuse "VIBE_DEVNET_SHORT_MAX=$SHORT_MAX: give whole seconds, at most $SHORT_CEILING (it can only lower the limit)"
-    is_count "$SHORT_GRACE" || refuse "VIBE_DEVNET_SHORT_GRACE=$SHORT_GRACE: give whole seconds"
+    is_count "$SHORT_GRACE" && [ "$SHORT_GRACE" -le "$GRACE_CEILING" ] \
+        || refuse "VIBE_DEVNET_SHORT_GRACE=$SHORT_GRACE: give whole seconds, at most $GRACE_CEILING (it can only lower the grace)"
     want="$(seconds "$DURATION")"
     [ -n "$want" ] || refuse "--duration '$DURATION' is not a duration (e.g. 10m, 600s)"
     [ "$want" -le "$SHORT_MAX" ] \
@@ -126,6 +134,16 @@ release_holders() {
     local s
     for s in $HELD; do : >"$(slot_dir "$s")/HOLDER"; done
 }
+# A signal while queued: leave the queue, stop the waiting flock (by job, as
+# the signal may have come before its PID was known), free what is held.
+leave_queue() {
+    local j
+    dequeue "$WAITING"
+    for j in $(jobs -p); do kill "$j" 2>/dev/null; done
+    release_holders
+    rm -rf "$RUN_DIR"
+    exit 130
+}
 # acquire SLOT FD WHAT: take the slot's lock on FD, queueing while it is held.
 acquire() {
     local slot="$1" fd="$2" what="$3" sd
@@ -139,11 +157,19 @@ acquire() {
             echo "--no-wait: giving up"
             exit 75
         fi
+        # The trap is set before the QUEUE line is written, and the wait for
+        # the lock is a waited-on background job: bash runs a trap only once
+        # a foreground child exits, so a signal during a foreground flock
+        # would be acted on only after the lock came. As it is, a signal at
+        # any point of the wait leaves the queue at once.
+        WAITING="$sd"
+        trap 'leave_queue' INT TERM HUP
         entry | queue_edit "$sd" tee -a "$sd/QUEUE" >/dev/null
         echo "queued; waiting for the lock (Ctrl-C to leave the queue)"
-        WAITING="$sd"
-        trap 'dequeue "$WAITING"; release_holders; rm -rf "$RUN_DIR"; exit 130' INT TERM HUP
-        flock "$fd"
+        # The waiting flock must not hold the long lock's descriptor too: if
+        # this run were killed, it would keep the long slot locked.
+        if [ "$fd" = 7 ]; then flock 7 9>&- & else flock "$fd" & fi
+        wait $!
         trap - INT TERM HUP
         dequeue "$sd"
         WAITING=""
@@ -228,13 +254,23 @@ trap 'HUNGUP=1; exit 129' HUP
 sweep_all
 
 # The optional pre-run hook. VIBE_DEVNET_PREFLIGHT is set only in the private
-# host config; the repo ships no preflight command.
+# host config; the repo ships no preflight command. It holds no lock
+# descriptor, and in the short slot it runs under the slot's limit. Its output
+# is shown only when it refuses the run: a run's console is what results files
+# are excerpted from, and a host check may print host details.
 if [ -n "$PREFLIGHT" ]; then
-    if ! out="$(cd "$RUN_DIR" && VIBE_DEVNET_SLOT="$SLOT" bash -c "$PREFLIGHT" 2>&1 </dev/null)"; then
+    pre=(bash -c "$PREFLIGHT")
+    [ "$SLOT" = long ] || pre=(timeout -k "$SHORT_GRACE" "$SHORT_MAX" "${pre[@]}")
+    prc=0
+    out="$(cd "$RUN_DIR" && VIBE_DEVNET_SLOT="$SLOT" "${pre[@]}" 2>&1 </dev/null 7>&- 9>&-)" || prc=$?
+    if [ "$prc" != 0 ]; then
+        case "$SLOT:$prc" in
+            short:124 | short:137) out="${out:+$out; }no answer within the short slot's limit of ${SHORT_MAX}s" ;;
+        esac
         echo "devnet-run: preflight refused the run: ${out:-(no output)}" >&2
         exit 1
     fi
-    echo "devnet-run: preflight ok${out:+: $out}"
+    echo "devnet-run: preflight ok"
 fi
 
 # The Haskell toolbox image must be one of the image IDs pinned in
@@ -303,7 +339,7 @@ export VIBE_DEVNET_SLOT="$SLOT" VIBE_DEVNET_REAL_DOCKER
 echo "devnet-run: short slot: limit ${SHORT_MAX}s (KILL ${SHORT_GRACE}s after TERM); images already on the host only"
 started=$SECONDS
 set -m
-PATH="$LIB/short-slot-bin:$PATH" timeout -k "$SHORT_GRACE" "$SHORT_MAX" "$@" </dev/null &
+PATH="$LIB/short-slot-bin:$PATH" timeout -k "$SHORT_GRACE" "$SHORT_MAX" "$@" </dev/null 7>&- &
 CHILD=$!
 set +m
 rc=0

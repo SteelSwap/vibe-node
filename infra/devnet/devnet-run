@@ -19,7 +19,7 @@
 #   VIBE_DEVNET_PREFLIGHT   command run on the host once the lock is held; a
 #                           non-zero exit refuses the run (default: none)
 #   VIBE_DEVNET_SHORT_MAX   short-slot limit in seconds (default and ceiling 900)
-#   VIBE_DEVNET_SHORT_GRACE seconds from TERM to KILL at that limit (default 30)
+#   VIBE_DEVNET_SHORT_GRACE seconds from TERM to KILL at that limit (default and ceiling 30)
 #
 # Usage:
 #   infra/devnet/devnet-run --purpose TEXT --duration DUR [--slot long|short]
@@ -110,7 +110,13 @@ if [ "$slot" = short ]; then
     [ -z "${VIBE_DEVNET_SHORT_MAX:-}" ] || hostenv+="VIBE_DEVNET_SHORT_MAX=$(q "$VIBE_DEVNET_SHORT_MAX")"
     [ -z "${VIBE_DEVNET_SHORT_GRACE:-}" ] || hostenv+="VIBE_DEVNET_SHORT_GRACE=$(q "$VIBE_DEVNET_SHORT_GRACE")"
 fi
-[ -z "${VIBE_DEVNET_PREFLIGHT:-}" ] || hostenv+="VIBE_DEVNET_PREFLIGHT=$(q "$VIBE_DEVNET_PREFLIGHT")"
+# A preflight is a gate: a tree whose host-run.sh would ignore it is refused,
+# not run without it.
+if [ -n "${VIBE_DEVNET_PREFLIGHT:-}" ]; then
+    git -C "$ROOT" show "$commit:infra/devnet/lib/host-run.sh" 2>/dev/null | grep -q VIBE_DEVNET_PREFLIGHT \
+        || die "the tree at $ref predates VIBE_DEVNET_PREFLIGHT (m7.0.6b), which is set; it would run without the preflight"
+    hostenv+="VIBE_DEVNET_PREFLIGHT=$(q "$VIBE_DEVNET_PREFLIGHT")"
+fi
 
 label=""
 [ "$slot" = long ] || label=", short slot"

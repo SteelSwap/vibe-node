@@ -169,7 +169,10 @@ The lock follows the rework plan §1, "Devnet host and lock", in each slot:
   start time (UTC), expected duration and compose project (short and
   exclusive runs also show `slot=short` or `slot=exclusive`).
 - A run that finds the lock held prints `HOLDER`, appends itself to
-  `SD/QUEUE` and waits. `--no-wait` gives up instead (exit 75).
+  `SD/QUEUE` and waits. `--no-wait` gives up instead (exit 75). A signal
+  while it waits (Ctrl-C, a dropped connection, a `kill` of the run) removes
+  its `QUEUE` line and ends it at once, not when the lock comes; only a
+  `KILL`, which cannot be caught, leaves a stale `QUEUE` line.
 - On acquiring the lock, the run removes the slot's leftover containers,
   volumes and networks (names starting with the slot's project prefix) and
   the slot's run directories of dead runs. On exit, whatever the cause, it
@@ -193,10 +196,15 @@ devnet in progress to keep that true.
 **The short slot's limit.** `--duration` must be at most
 `VIBE_DEVNET_SHORT_MAX` seconds (default 900; a setting can only lower it,
 which the tests use). The command runs under `timeout -k
-VIBE_DEVNET_SHORT_GRACE VIBE_DEVNET_SHORT_MAX` (grace default 30 s): at the
-limit its whole process group gets `TERM`, and `KILL` after the grace. The
-normal teardown then runs. The limit counts from the start of the command,
-so queueing does not use it up. Scripts with a wait of their own should keep
+VIBE_DEVNET_SHORT_GRACE VIBE_DEVNET_SHORT_MAX` (grace default and ceiling
+30 s, so a command that ignores `TERM` is gone 930 s after it started): at
+the limit its whole process group gets `TERM`, and `KILL` after the grace.
+The normal teardown then runs. The limit counts from the start of the
+command, so queueing does not use it up. Neither the command nor the
+preflight inherits a lock descriptor, so a process that leaves the command's
+process group and outlives the run cannot keep the short slot locked; the
+teardown's sweep removes the run's containers, detached ones included (see
+below). Scripts with a wait of their own should keep
 it inside the limit (`smoke.sh`'s `TIMEOUT` defaults to 900 s, hence
 `TIMEOUT=420` above).
 
@@ -204,8 +212,16 @@ it inside the limit (`smoke.sh`'s `TIMEOUT` defaults to 900 s, hence
 `lib/short-slot-bin/docker`: `docker build`, `buildx`, `pull` and `compose
 pull` are refused; `docker compose build SERVICE` only checks that the image
 is on the host; `compose up`/`create`/`run` refuse `--build` and `--pull`,
-check their services' images and run with `--no-build --pull never`; `docker
-run`/`create` get `--pull=never`. If the pinned oracle image is not on the
+check their services' images (dependencies included) and run with
+`--no-build --pull never`; `compose watch` and `up --watch` are refused;
+`docker run`/`create` get `--pull=never`. docker's global options
+(`--context`, `-H`, ...) are refused. Compose runs only as the run's own
+project: a `-p` or `COMPOSE_PROJECT_NAME` naming another is refused, so a
+short run cannot reach the long slot's devnet. A `docker run`/`create`
+container is named `<project>-run-...` (a `--name` must start with
+`<project>-`), so even a detached one is removed by the teardown's sweep
+instead of outliving the limit. The wrapper stops accidental builds and
+escapes; it is not a sandbox. If the pinned oracle image is not on the
 host, a short run stops at once with a message instead of building it. The
 images the short slot uses are whatever the last long-slot build left under
 their tags (`vibe-devnet-init:11.2.4`, `vibe-devnet-vibe-node:local`,
@@ -237,10 +253,18 @@ runs above.
 **The preflight hook.** `VIBE_DEVNET_PREFLIGHT` (unset by default) names a
 command that `host-run.sh` runs on the host with `bash -c`, from the run
 directory, once the lock is held and before the run starts
-(`VIBE_DEVNET_SLOT` tells it the slot). A non-zero exit refuses the run: its
-output is printed, the teardown runs and the lock is released. The repo ships
-no preflight; any real check is set only in the gitignored
-`devnet.local.env`.
+(`VIBE_DEVNET_SLOT` tells it the slot). It holds no lock descriptor, and in
+the short slot it runs under the slot's limit. A non-zero exit (or, in the
+short slot, no answer within the limit) refuses the run: its output is
+printed, the teardown runs and the lock is released. When it passes, the
+console says only `preflight ok`, never its output: results files are
+excerpts of the console, and a host check may print host details. Do not
+copy a refused run's preflight message into `results/`. `devnet-run`
+refuses a `--ref` whose `host-run.sh` predates the hook while
+`VIBE_DEVNET_PREFLIGHT` is set, rather than run without it; a branch still
+on the m7.0.6 `devnet-run` does not pass the hook at all, so it gates every
+run only once all branches carry m7.0.6b. The repo ships no preflight; any
+real check is set only in the gitignored `devnet.local.env`.
 
 Two devnets at once do not collide: the compose file publishes no host ports,
 names no containers, sets no fixed subnet (each project gets its own default

@@ -7,7 +7,8 @@ with stubs first on PATH:
   under ``STUB_DOCKER_STATE`` (one exclusive file lock per call, since two
   runs call it at once) and appends every call's argv to ``calls.jsonl``.
   ``compose up``/``create`` make the project's container, volume and network;
-  ``compose down`` removes every name the project owns; ``compose build`` and
+  ``compose down`` removes every name the project owns; ``run -d`` and
+  ``create`` with ``--name`` make that container; ``compose build`` and
   ``buildx`` are only recorded.
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
 * ``flock`` and ``timeout``, only where the machine lacks them (CI has the
@@ -128,6 +129,8 @@ elif cmd == "image" and argv[1] == "inspect":
     print(f"{img} created 2026-12-23T00:00:00Z" if "Created" in argv[3] else img)
 elif cmd == "compose":
     compose(argv[1:])
+elif cmd in ("run", "create") and "--name" in argv and ("-d" in argv or cmd == "create"):
+    put("containers", names("containers") + [argv[argv.index("--name") + 1]])
 """
 
 SSH = r"""
@@ -163,7 +166,8 @@ try:
     os.setpgid(0, 0)
 except OSError:
     pass
-child = subprocess.Popen(cmd)
+# GNU timeout passes every descriptor on to the command; so does this stub.
+child = subprocess.Popen(cmd, close_fds=False)
 try:
     rc = child.wait(timeout=limit)
     sys.exit(rc if rc >= 0 else 128 - rc)
