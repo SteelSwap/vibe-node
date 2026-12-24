@@ -203,7 +203,7 @@ id = "m7.1.2"
 slug = "dsign-libsodium"
 session = "S1"
 kind = "repair"
-findings = ["CRYPTO-3", "CRYPTO-15"]
+findings = ["CRYPTO-3"]
 labels = []
 
 [[module]]
@@ -235,7 +235,7 @@ id = "m7.1.6"
 slug = "plutus-data-scripts"
 session = "S1"
 kind = "repair"
-findings = []
+findings = ["PLU-M3"]
 labels = []
 
 [[module]]
@@ -843,7 +843,7 @@ id = "m7.5.2"
 slug = "plutus-data"
 session = "S5"
 kind = "repair"
-findings = ["PLU-7", "PLU-M3"]
+findings = ["PLU-7"]
 labels = []
 
 [[module]]
@@ -1275,7 +1275,7 @@ id = "m7.8.15"
 slug = "forge"
 session = "S8b"
 kind = "repair"
-findings = ["CPH-13", "EPOCH-M4", "MEMP-5", "FORGE-1", "FORGE-2", "FORGE-4", "FORGE-6", "TRACE-1"]
+findings = ["CPH-13", "EPOCH-M4", "MEMP-5", "FORGE-1", "FORGE-2", "FORGE-4", "FORGE-6", "TRACE-1", "CRYPTO-15"]
 labels = ["critical-path"]
 
 [[module]]
