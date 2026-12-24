@@ -8,14 +8,14 @@ instance whose ``applyChainTickLedgerResult`` extends the telescope and ticks
 the current era (:165-209, ``tickOne`` :216-238), the ``ApplyBlock``
 instance that matches the block's era against the ledger's and raises
 ``HardForkLedgerErrorWrongEra`` on a mismatch (:244-284, ``apply`` :298-314),
-``hardForkSummary`` (:325-331) and ``HardForkEnvelopeErr`` (:385-390).
+``hardForkSummary`` (:326-331) and ``HardForkEnvelopeErr`` (:385-390).
 
 Errors carry the era they came from. ``MismatchEraInfo`` (the two eras of a
 ``WrongEra``) is the N2C contract's type, because it is also a query result
 (rework plan §2.2, S8a row).
 
 Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
-(m7.3.13-hfc-apply-ext-ledger). Per-era ledger rules come from the ledger
+(m7.3.13-hfc-apply-ext-ledger); ``hard_fork_summary`` by 3.12. Per-era ledger rules come from the ledger
 systems; an era without ported rules is the reapply-only placeholder, which
 never reaches a live path on ``main`` (plan §2.4).
 """
@@ -39,9 +39,11 @@ from vibe.cardano.serialization.cardano_block import CardanoBlock
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Ledger"
 
-# --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type TickedShelleyLedgerState = Any  # vibe.cardano.consensus.shelley.ledger (m7.3.12)
+# --- Consumed types -----------------------------------------------------------
+# ``TickedShelleyLedgerState`` is defined in the implementation module
+# vibe.cardano.consensus.shelley.ledger (m7.3.12); a contract may not import it
+# at import time, so it is named here as ``Any``.
+type TickedShelleyLedgerState = Any
 
 __all__ = [
     "HardForkEnvelopeErr",
@@ -141,9 +143,12 @@ class TickedHardForkLedgerState:
 def hard_fork_summary(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Summary:
     """``hardForkSummary`` for the hard fork block: ``reconstructSummaryLedger``.
 
-    Haskell: ``HasHardForkHistory (HardForkBlock xs)`` (Ledger.hs:325-331).
+    Haskell: ``HasHardForkHistory (HardForkBlock xs)`` (Ledger.hs:326-331).
+    Implemented by plan module 3.12 (m7.3.12-hfc-telescope).
     """
-    raise NotImplementedError("hard_fork_summary lands in m7.3.12-hfc-telescope")
+    from vibe.cardano.consensus.hardfork.combinator.state import reconstruct_summary_ledger
+
+    return reconstruct_summary_ledger(cfg, st)
 
 
 def apply_chain_tick(

@@ -8,12 +8,12 @@ from the header
 under the chain-order config of the era
 (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:86-93).
 The typed path is :func:`vibe.cardano.consensus.shelley.block.select_view` on a
-``ShelleyHeader``; it needs the Praos ``Header`` decoder (m7.1.5) and the
-``ShelleyHeader`` wrapper (m7.3.8), which have not landed. Until they do, this
-module builds the same ``SelectView`` from
-:func:`vibe.cardano.serialization.block.decode_block_header`, so ChainDB's
-tiebreaks (``storage/chaindb.py``) use the real chain order now. It is deleted
-when ChainSel moves to typed headers (M7.6.6 / M7.6.9).
+``ShelleyHeader``. ChainDB does not hold typed headers yet, so this module
+builds the same ``SelectView`` from the legacy decoder
+(:func:`vibe.cardano.serialization.block.decode_block_header_raw` on the raw
+header the VolatileDB returns), and ChainDB's tiebreaks
+(``storage/chaindb.py``) use the real chain order now. It is deleted when
+ChainSel moves to typed headers (M7.3.14 / M7.6.9).
 
 The tiebreak VRF is the one ``pTieBreakVRFValue`` names: the leader VRF output
 (``bheaderL``) for TPraos headers, Shelley to Alonzo
@@ -53,13 +53,18 @@ from vibe.cardano.consensus.protocol.praos_common import (
 from vibe.cardano.consensus.shelley.block import shelley_vrf_tiebreaker_flavor
 from vibe.cardano.ledger.core.keys import VKey
 from vibe.cardano.serialization import legacy_cbor
-from vibe.cardano.serialization.block import BlockHeader, decode_block_header
+from vibe.cardano.serialization.block import (
+    BlockHeader,
+    decode_block_header,
+    decode_block_header_raw,
+)
 
 __all__ = [
     "BlockChainOrderView",
     "LazyView",
     "chain_order_view_of_block",
     "chain_order_view_of_header",
+    "chain_order_view_of_raw_header",
     "compare_block_views",
     "prefer_block_view",
 ]
@@ -109,6 +114,21 @@ def chain_order_view_of_block(block_cbor: bytes | None) -> BlockChainOrderView |
     try:
         hdr = decode_block_header(block_cbor)
     except Exception:  # Byron (ByronBlockNotSupported), Dijkstra, malformed bytes.
+        return None
+    return chain_order_view_of_header(hdr)
+
+
+def chain_order_view_of_raw_header(
+    header_cbor: bytes, era: CardanoEra
+) -> BlockChainOrderView | None:
+    """The chain-order view of a stored header (``[header_body, body_signature]``) of ``era``.
+
+    What ChainDB reads from the VolatileDB (``GetRawHeader``, with the era from
+    ``GetNestedCtxt``); ``None`` for Byron or a header that does not decode.
+    """
+    try:
+        hdr = decode_block_header_raw(header_cbor, era)
+    except ValueError, NotImplementedError:  # Byron (ByronBlockNotSupported), malformed bytes.
         return None
     return chain_order_view_of_header(hdr)
 

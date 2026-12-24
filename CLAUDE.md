@@ -136,6 +136,17 @@ The goal is dual-audience documentation: a newcomer should be able to look at a 
 - **Development log entries in `docs/development/devlog/`** should reference the Plane work items they address
 - Plane is the internal coordination tool; the docs are the public-facing record
 
+### Using Plane
+Elder Millenial decides what is tracked and when it is done; the agent proposes and keeps the cards current.
+
+- **Almost everything gets a card.** That includes new work, follow-ups, deferred items, review findings and bugs found along the way. Nothing is deferred only in a PR comment, a chat or a private note.
+- **Ask before filing.** Before creating a card, ask Elder whether it needs a new card or whether the follow-up should be rolled into an existing one. Search the existing cards first, and propose the one it would fit.
+- **Starting work moves the card to In Progress.** When you start a task, move its card to In Progress.
+- **Done needs Elder's sign-off.** A task is not complete when the code merges or the tests pass. When you think the work is finished, ask Elder whether it is done and can be marked so in Plane. Move the card to Done only after he says yes.
+- **Comment instead of duplicating.** When an item belongs to an existing card, add a comment there (what was found, what is left, links to PRs and commits) instead of opening a second card.
+- **Use the Plane MCP tools** (`mcp__plane__*`) for every read and write. The project is `VNODE`, and module cards are titled `M<milestone>.<module> <name>: <outcome>`.
+- **Keep private infrastructure out.** The rules in "Except Our Private Infrastructure" below apply to card titles, descriptions and comments.
+
 ### Except Our Private Infrastructure
 Radical transparency covers the **process and the code**, not the machines we run them on. **Never publish anything about our personal deployments.** That means no host or machine names, IP addresses (public, LAN or Tailscale), SSH aliases, usernames or home-directory paths, hardware specs, network layout, and no mention of other services or workloads that share those hosts.
 
@@ -180,12 +191,24 @@ Elder Millenial is the committer. Agent Millenial is the co-author. Every commit
 
 1. Create a feature branch for each module or logical unit of work (e.g., `m6.1-dependency-audit`, `m6.2-code-dedup`)
 2. Commit to the feature branch
-3. Push and open a PR for Elder Millenial to review
+3. Merge the module branches into one integration branch and open one PR for Elder Millenial to review (see below)
 4. Only Elder Millenial merges to main
 
-**One branch per module. No exceptions.** Each module (M6.1, M6.2, etc.) gets its own branch and its own PR. Do not combine multiple modules into a single branch.
+**One branch per module. No exceptions.** Each module (M6.1, M6.2, etc.) gets its own branch and its own commits, so the history of every module stays traceable.
 
-**NEVER use worktrees then manually copy files between them.** This caused major issues in Phase 5 — duplicated code, confused git state, lost work. If you need isolation, use a normal branch. If work from one branch depends on another, rebase or merge the dependency branch first. Do not copy files between worktrees or branches manually.
+**One integration PR per lane group per wave.** Per-module PRs kept conflicting on shared files, and fixing the same conflicts over and over wasted time. So:
+
+1. Merge each finished module branch locally into one integration branch for the lane group and wave. Use merge commits: no squash, no rebase.
+2. Merge `origin/main` into the integration branch and resolve any conflicts there, once.
+3. Run the full test suite once on the integration branch.
+4. Open one PR. Its body lists each module, its Plane card and its status file (`docs/status/m7.<sys>.<k>.toml`).
+5. Elder Millenial still merges.
+
+Name integration branches neutrally from the wave and lane labels, e.g. `m7-wave-d-s1-s3-s5`. Never put session names or host names in a branch name.
+
+A module that must land alone, such as an urgent fix, can still get its own PR.
+
+**NEVER use worktrees then manually copy files between them.** This caused major issues in Phase 5 — duplicated code, confused git state, lost work. If you need isolation, use a normal branch. If work from one branch depends on another, merge the dependency branch first. Do not copy files between worktrees or branches manually.
 
 This is non-negotiable — the git history is public proof of the vibe-coding process, and PRs ensure every change is reviewed.
 

@@ -27,4 +27,4 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 
 [[evidence]]
 label = "OCert cold signature, KES signature and VRF output of 100 preview headers a Haskell node adopted"
-url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/crypto/test_preview_headers.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/protocol/praos/test_header_preview.py"

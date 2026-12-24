@@ -29,13 +29,10 @@ Every codec is driven by one table, :data:`ERA_PPARAMS`, the port of
 (``KeyValuePairs``, Core/PParams.hs:763-773) and the order of the
 ``PParamsUpdate`` map (Core/PParams.hs:250-262).
 
-``CostModels`` (S5's type, ``vibe.cardano.ledger.core.plutus.cost_models``)
-is carried here only through its raw ``Map Word8 [Int64]`` codec, which is
-what Conway decodes (``decodeCostModelsLenientLazy`` from protocol version 9,
-vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/CostModels.hs:383-389).
-Cost-model *evaluation* (the ``EvaluationContext``) is S5's (m7.5.8); the
-``CostModel`` values built here carry none, like Haskell's lazily built ones
-before first use.
+``CostModels`` and its codecs (CBOR, JSON, ``updateCostModels``) are S5's
+(m7.5.8, ``vibe.cardano.ledger.core.plutus.cost_models``,
+vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/CostModels.hs);
+this module only calls them.
 """
 
 from __future__ import annotations
@@ -55,9 +52,16 @@ from vibe.cardano.ledger.core.base_types import (
     _full,
 )
 from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
-from vibe.cardano.ledger.core.plutus.cost_models import CostModel, CostModels
+from vibe.cardano.ledger.core.plutus.cost_models import (
+    CostModels,
+    CostModelsUpdate,
+    cost_models_to_json,
+    decode_cost_models,
+    encode_cost_models,
+    parse_cost_models,
+    update_cost_models,
+)
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, OrdExUnits, Prices
-from vibe.cardano.ledger.core.plutus.language import Language, language_to_text, mk_language_enum
 
 __haskell_api__ = "Cardano.Ledger.Conway.PParams"
 
@@ -81,16 +85,9 @@ __all__ = [
 ]
 
 _Reader = Any
-_WORD8_MAX = 2**8 - 1
-_INT64_MIN = -(2**63)
-_INT64_MAX = 2**63 - 1
 
 #: ``eraProtVerLow @ConwayEra``: the protocol version of ``emptyConwayPParams``.
 _CONWAY_PROT_VER_LOW = 9
-
-#: ``lengthThreshold`` of the variable-length list and map encoders
-#: (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:456-468).
-_LENGTH_THRESHOLD = 23
 
 
 def _decode_error(msg: str) -> Exception:
@@ -269,150 +266,38 @@ class DRepVotingThresholds(_Thresholds):
 
 
 # ---------------------------------------------------------------------------
-# CostModels: the raw Map Word8 [Int64] codec (CostModels.hs, cited as such)
+# CostModels: S5's codec (vibe.cardano.ledger.core.plutus.cost_models)
 # ---------------------------------------------------------------------------
 
 
-def _flatten_cost_models(cms: CostModels) -> dict[int, tuple[int, ...]]:
-    """``flattenCostModels``: valid and unknown models as one ``Word8 -> [Int64]`` map (CostModels.hs:524-529)."""
-    out = {int(k): tuple(v) for k, v in cms.unknown.items()}
-    for lang, cm in cms.valid.items():
-        out[int(lang)] = tuple(cm.params)
-    return out
-
-
-def _cost_models_lenient_lazy(raw: Mapping[int, tuple[int, ...]]) -> CostModels:
-    """``mkCostModelsLenientLazy`` (CostModels.hs:511-518): known languages valid, others unknown.
-
-    ``mkCostModelLazy`` defers the evaluation context, which S5 (m7.5.8)
-    builds; here a ``CostModel`` is ``(language, params)`` with none.
-    """
-    valid: dict[Language, CostModel] = {}
-    unknown: dict[int, tuple[int, ...]] = {}
-    for k, v in raw.items():
-        lang = mk_language_enum(k)
-        if lang is None:
-            unknown[k] = tuple(v)
-        else:
-            valid[lang] = CostModel(lang, tuple(v))
-    return CostModels(valid=valid, unknown=unknown)
-
-
-def _update_cost_models(old: CostModels, new: CostModels) -> CostModels:
-    """``updateCostModels old (CostModelsUpdate new)`` (CostModels.hs:473-485).
-
-    Valid models of ``new`` replace those of ``old`` language by language;
-    unknown ones are unioned (``new`` wins), then any unknown entry whose index
-    now has a valid model is dropped.
-    """
-    valid = {**old.valid, **new.valid}
-    unknown = {**old.unknown, **new.unknown}
-    for lang in valid:
-        unknown.pop(int(lang), None)
-    return CostModels(valid=valid, unknown=unknown)
-
-
-def _encode_int64_list(xs: tuple[int, ...]) -> bytes:
-    """``encCBOR :: [Int64]`` = ``encodeList``: definite up to 23 elements, else indefinite.
-
-    vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:499-508.
-    """
-    c = _cbor()
-    body = b"".join(c.enc_integer(x) for x in xs)
-    if len(xs) <= _LENGTH_THRESHOLD:
-        return c.enc_list_len(len(xs)) + body
-    return c.enc_list_len_indef() + body + c.enc_break()
-
-
 def _encode_cost_models(cms: CostModels) -> bytes:
-    """``encCBOR = encCBOR . flattenCostModels`` (CostModels.hs:548-549).
-
-    ``encodeMap`` (Encoder.hs:397-408): keys ascending; definite up to 23
-    entries, else indefinite.
-    """
-    c = _cbor()
-    flat = _flatten_cost_models(cms)
-    body = b"".join(c.enc_uint(k) + _encode_int64_list(flat[k]) for k in sorted(flat))
-    if len(flat) <= _LENGTH_THRESHOLD:
-        return c.enc_map_len(len(flat)) + body
-    return c.enc_map_len_indef() + body + c.enc_break()
-
-
-def _decode_int64_list(r: _Reader) -> tuple[int, ...]:
-    """``decCBOR :: [Int64]`` = ``decodeList decodeInt64``: definite or indefinite (Decoder.hs:537-543)."""
-    n = r.decode_list_len_or_indef()
-    out: list[int] = []
-    if n is None:
-        while not r.decode_break_or():
-            out.append(r.decode_int64())
-    else:
-        for _ in range(n):
-            out.append(r.decode_int64())
-    return tuple(out)
+    """``encCBOR = encCBOR . flattenCostModels`` (CostModels.hs:548-549), S5's encoder."""
+    return encode_cost_models(cms)
 
 
 def _decode_cost_models(r: _Reader) -> CostModels:
     """``decCBOR :: CostModels`` = ``decodeCostModels`` (CostModels.hs:383-389).
 
-    From protocol version 9 (all of Conway) this is
-    ``decodeCostModelsLenientLazy``: ``decCBOR :: Map Word8 [Int64]``
-    (``decodeMapLikeEnforceNoDuplicates``: definite or indefinite, a repeated
-    key fails; Decoder.hs:800-846, 1033-1053), then
-    :func:`_cost_models_lenient_lazy`. The pre-9 ``decodeCostModelsFailing``
-    checks parameter counts against the evaluator and belongs to S5 (m7.5.8).
+    The PParams codecs here still read through the ledger's interim reader
+    (``vibe.cardano.ledger.core._cbor``), so the item's bytes are handed to S5's
+    :func:`~vibe.cardano.ledger.core.plutus.cost_models.decode_cost_models` on
+    the serialization layer's ``Decoder``, at the same version: lenient from
+    version 9 (``decodeCostModelsLenientLazy``), ``decodeCostModelsFailing``
+    before.
     """
-    if r.version < 9:
-        raise NotImplementedError("decodeCostModelsFailing (PV < 9) belongs to m7.5.8")
-    n = r.decode_map_len_or_indef()
-    entries: list[tuple[int, tuple[int, ...]]] = []
+    from vibe.cardano.binary.decoding import DecoderError, Version, decode_full_decoder
 
-    def entry() -> None:
-        k = r.decode_word(_WORD8_MAX)
-        entries.append((k, _decode_int64_list(r)))
-
-    if n is None:
-        while not r.decode_break_or():
-            entry()
-    else:
-        for _ in range(n):
-            entry()
-    raw = dict(entries)
-    if len(raw) != len(entries):
-        raise _decode_error(
-            f"Final number of elements: {len(raw)} does not match the total count "
-            f"that was decoded: {len(entries)}"
-        )
-    return _cost_models_lenient_lazy(raw)
-
-
-def _cost_models_to_json(cms: CostModels) -> dict[str, object]:
-    """``toJSON :: CostModels`` (CostModels.hs:557-564).
-
-    Valid models keyed by language name, plus ``"Unknown"`` (keys are
-    ``show`` of the ``Word8``) when there are unknown ones. Both are ``Map
-    Text`` values, so the keys come out sorted.
-    """
-    out: dict[str, object] = {
-        language_to_text(lang): list(cm.params) for lang, cm in cms.valid.items()
-    }
-    if cms.unknown:
-        unk = {str(k): list(v) for k, v in cms.unknown.items()}
-        out["Unknown"] = dict(sorted(unk.items()))
-    return dict(sorted(out.items()))
+    start = r.pos
+    r.skip()
+    raw = r.data[start : r.pos]
+    try:
+        return decode_full_decoder(Version(r.version), "CostModels", decode_cost_models, raw)
+    except DecoderError as e:
+        raise _decode_error(getattr(e, "message", str(e))) from e
 
 
 def _cost_models_from_json(v: object) -> CostModels:
-    """``parseJSON :: CostModels`` = ``parseCostModels True []`` (CostModels.hs:204-237).
-
-    The parser is :func:`vibe.cardano.ledger.core.plutus.cost_models.parse_cost_models`:
-    each non-native language present by name is an array of ``Int64``
-    (``parseCostModelAsArray``) or an object of named parameters
-    (``parseCostModelAsMap``); ``"Unknown"`` is a ``Word8``-keyed map run
-    through ``mkCostModelsLenient``; the two are combined with
-    ``updateCostModels``.
-    """
-    from vibe.cardano.ledger.core.plutus.cost_models import parse_cost_models
-
+    """``parseJSON :: CostModels`` = ``parseCostModels True []`` (CostModels.hs:204-237)."""
     return parse_cost_models(True, (), v)
 
 
@@ -451,7 +336,7 @@ def _typed(cls: Any) -> _Codec:
 _COST_MODELS = _Codec(
     enc=_encode_cost_models,
     dec=_decode_cost_models,
-    to_json=_cost_models_to_json,
+    to_json=cost_models_to_json,
     from_json=_cost_models_from_json,
 )
 
@@ -684,7 +569,7 @@ class ConwayPParams:
             if new is None:
                 continue
             if p.attr == "cpp_cost_models":
-                new = _update_cost_models(self.cpp_cost_models, new)
+                new = update_cost_models(self.cpp_cost_models, CostModelsUpdate(new))
             changes[p.attr] = new
         return replace(self, **changes)
 

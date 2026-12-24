@@ -20,6 +20,7 @@ import logging
 import threading
 import time
 from datetime import UTC, datetime
+from fractions import Fraction
 from typing import Any
 
 from .config import NodeConfig
@@ -55,14 +56,27 @@ def forge_loop(
     import hashlib
 
     from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.protocol.leader import check_leader_value, mk_input_vrf
+    from vibe.cardano.consensus.protocol.praos import PraosIsLeader
     from vibe.cardano.consensus.slot_arithmetic import (
         slot_to_wall_clock,
         wall_clock_to_slot,
     )
     from vibe.cardano.crypto.kes import kes_derive_vk, kes_update
-    from vibe.cardano.crypto.ocert import slot_to_kes_period
+    from vibe.cardano.crypto.vrf import (
+        CertifiedVRF,
+        vrf_leader_value,
+        vrf_proof_to_hash,
+        vrf_prove,
+    )
     from vibe.cardano.forge.block import forge_block
-    from vibe.cardano.forge.leader import check_leadership
+    from vibe.cardano.ledger.core.base_types import (
+        NEUTRAL_NONCE,
+        Nonce,
+        PositiveUnitInterval,
+        mk_active_slot_coeff,
+    )
+    from vibe.cardano.protocol.praos.header import kes_period
     from vibe.cardano.serialization import legacy_cbor
 
     pool_keys = config.pool_keys
@@ -84,26 +98,31 @@ def forge_loop(
     if node_kernel.stake_distribution:
         pool_stake = node_kernel.stake_distribution.get(pool_id, 0)
         total_stake = sum(node_kernel.stake_distribution.values())
-        relative_stake = pool_stake / total_stake if total_stake > 0 else 0.0
+        relative_stake = (
+            Fraction(pool_stake) / Fraction(total_stake) if total_stake > 0 else Fraction(0)
+        )
     else:
         # No stake distribution available yet. On devnets with genesis
         # delegates, this is seeded at init. On public testnets, the
         # delegation tracking populates it at epoch boundaries.
         # Default to 0 — don't forge until we know our real stake.
-        # The forge loop will skip elections (proof=None) until
+        # The forge loop is never elected (sigma 0) until
         # stake_tvar is populated.
-        relative_stake = 0.0
+        relative_stake = Fraction(0)
+
+    # praosLeaderF: the genesis activeSlotsCoeff as a PositiveUnitInterval
+    # (mkActiveSlotCoeff, BaseTypes.hs:742-756). Interim: the config holds a
+    # float, read back through its shortest decimal form (0.05 -> 1/20); plan
+    # module 3.7 reads the genesis value exactly.
+    f_bounded = PositiveUnitInterval.bound_rational(Fraction(str(config.active_slot_coeff)))
+    if f_bounded is None:
+        raise ValueError(f"activeSlotsCoeff {config.active_slot_coeff} is not in (0, 1]")
+    leader_f = mk_active_slot_coeff(f_bounded)
 
     # KES evolution
     slots_per_kes = config.slots_per_kes_period
     current_slot = wall_clock_to_slot(datetime.now(UTC), slot_config)
-    current_kes_period = (
-        slot_to_kes_period(
-            current_slot,
-            slots_per_kes_period=slots_per_kes,
-        )
-        - ocert.kes_period_start
-    )
+    current_kes_period = kes_period(current_slot, slots_per_kes) - ocert.kes_period
 
     if current_kes_period < 0:
         current_kes_period = 0
@@ -131,13 +150,13 @@ def forge_loop(
 
     logger.info(
         "Forge loop started (stake=%.2f%%, kes_period=%d)",
-        relative_stake * 100,
+        float(relative_stake) * 100,
         _current_kes_period,
         extra={
             "event": "forge.started",
             "vrf_vk": pool_keys.vrf_vk.hex()[:16],
             "kes_vk": kes_vk.hex()[:16],
-            "relative_stake_pct": relative_stake * 100,
+            "relative_stake_pct": float(relative_stake) * 100,
             "kes_period": _current_kes_period,
         },
     )
@@ -145,12 +164,14 @@ def forge_loop(
     # ---------------------------------------------------------------
     # Wait for initial peer sync before forging
     # ---------------------------------------------------------------
-    # Haskell's forge loop blocks in an STM retry on CurrentSlotUnknown
-    # until the node is synced. We approximate this by waiting for the
-    # peer_tip_tvar to become non-zero, meaning at least one peer has
-    # announced a chain tip via chain-sync. Without this gate, the
-    # forge loop races ahead building a divergent chain before hearing
-    # from any peers.
+    # NOT in Haskell. forkBlockForging (NodeKernel.hs:539-564) runs
+    # forge on knownSlotWatcher for every slot; knownSlotWatcher waits
+    # only for the wall clock, never for a peer or for sync. This gate
+    # waits until a peer has announced a block number above 0 and ours
+    # has reached it, so a sole producer never forges. Defect FORGE-6,
+    # recorded in docs/specs/gaps/block_production.md ("the forge loop
+    # skips slots that Haskell's forge loop checks"); M7.8.15 deletes it
+    # together with the other skips below.
     if peer_tip_tvar is not None and chain_db is not None:
         logger.info("Forge loop waiting for initial peer sync...")
         while not shutdown_event.is_set():
@@ -202,13 +223,7 @@ def forge_loop(
         last_checked_slot = slot
 
         # Evolve KES key if period has advanced
-        new_kes_period = (
-            slot_to_kes_period(
-                slot,
-                slots_per_kes_period=slots_per_kes,
-            )
-            - ocert.kes_period_start
-        )
+        new_kes_period = kes_period(slot, slots_per_kes) - ocert.kes_period
         if new_kes_period > _current_kes_period:
             for p in range(_current_kes_period, new_kes_period):
                 evolved = kes_update(kes_sk, p)
@@ -294,13 +309,15 @@ def forge_loop(
                 # Post-B-1 contract: stake_tvar carries dict[bytes, PoolInfo]
                 # (published by NodeKernel.rotate_snapshots via
                 # build_pool_info_map). relative_stake is precomputed.
-                relative_stake = entry.relative_stake
+                relative_stake = Fraction(entry.relative_stake)
             else:
                 # Legacy dict[bytes, int] (bootstrap_snapshots_from_mithril
                 # shim publishes raw lovelace before the first rotate_snapshots
                 # fires). Sum int values to compute relative stake.
                 total_stake = sum(v for v in stake_snap.values() if isinstance(v, (int, float)))
-                relative_stake = entry / total_stake if total_stake > 0 else relative_stake
+                relative_stake = (
+                    Fraction(entry) / Fraction(total_stake) if total_stake > 0 else relative_stake
+                )
 
         # --- VRF leader check (pure computation, no shared state) ---
         logger.debug(
@@ -309,17 +326,27 @@ def forge_loop(
             epoch_nonce.hex(),
             len(epoch_nonce),
         )
-        proof = check_leadership(
-            slot=slot,
-            vrf_sk=pool_keys.vrf_sk,
-            pool_vrf_vk=pool_keys.vrf_vk,
-            relative_stake=relative_stake,
-            active_slot_coeff=config.active_slot_coeff,
-            epoch_nonce=epoch_nonce,
-        )
-
-        if proof is None:
+        # checkIsLeader (Praos.hs:408-430): rho = evalCertified () (mkInputVRF
+        # slot eta0) vrfSK, leader iff checkLeaderNatValue (vrfLeaderValue rho)
+        # sigma f. vrfLeaderValue's 32-byte hash read with checkLeaderValue's
+        # 2^(8 * 32) bound is the same BoundedNatural. Interim: sigma and eta0
+        # come from the stake and nonce TVars above; plan module 3.11 swaps
+        # this for leader.check_is_leader on a TickedPraosState whose ledger
+        # view comes from ledgerViewForecastAt.
+        # The nonce TVars hold raw bytes; empty bytes are NeutralNonce (nothing
+        # appended to the slot, as the bytes-concatenating code did before).
+        eta0 = Nonce(epoch_nonce) if epoch_nonce else NEUTRAL_NONCE
+        vrf_proof = vrf_prove(pool_keys.vrf_sk, mk_input_vrf(slot, eta0))
+        rho = CertifiedVRF(output=vrf_proof_to_hash(vrf_proof), proof=vrf_proof)
+        if not check_leader_value(vrf_leader_value(rho.output), relative_stake, leader_f):
             continue
+        is_leader = PraosIsLeader(praos_is_leader_vrf_res=rho)
+        logger.info(
+            "Elected leader for slot %d (stake=%.4f%%)",
+            slot,
+            float(relative_stake) * 100,
+            extra={"event": "forge.elected", "slot": slot},
+        )
 
         # --- Check if behind peer tip — skip forge if clearly orphaned ---
         # Only skip if the peer is MORE than 1 block ahead. At the same
@@ -340,7 +367,8 @@ def forge_loop(
         t_forge_start = time.monotonic()
         try:
             forged = forge_block(
-                leader_proof=proof,
+                slot=slot,
+                is_leader=is_leader,
                 prev_block_number=prev_block_number,
                 prev_header_hash=prev_header_hash,
                 mempool_txs=[],
@@ -368,7 +396,7 @@ def forge_loop(
                         int(CardanoEra.CONWAY),
                         legacy_cbor.CBORTag(24, forged.block.header_cbor),
                     ],
-                    vrf_output=proof.vrf_output,
+                    vrf_output=rho.output,
                 )
 
                 t_store_done = time.monotonic()
@@ -519,7 +547,7 @@ def forge_loop(
                 forged.block.slot,
                 forged.block.block_hash.hex(),
                 forged.block.block_number,
-                proof.vrf_output.hex(),
+                rho.output.hex(),
                 epoch_nonce.hex(),
             )
         except Exception as exc:

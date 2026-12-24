@@ -8,7 +8,7 @@ Coverage per era:
     - Shelley:  TxBody (via pycardano), TxOut, ShelleyProtocolParams, Certificates
     - Allegra:  ValidityInterval, Timelock scripts (all 6 variants)
     - Mary:     MultiAsset Value (multiple policies + asset names), minting
-    - Alonzo:   Redeemer (all 4 tags), ExUnits, CostModel, ScriptIntegrityHash
+    - Alonzo:   Redeemer (all 4 tags), ExUnits
     - Babbage:  DatumOption (hash + inline), ReferenceScript
     - Conway:   GovAction (all 7 types), ProposalProcedure, Vote, DRep (all 4 types)
 
@@ -53,12 +53,9 @@ from vibe.cardano.ledger.allegra_mary import (
     ValidityInterval,
 )
 from vibe.cardano.ledger.alonzo_types import (
-    CostModel,
     ExUnits,
-    Language,
     Redeemer,
     RedeemerTag,
-    compute_script_integrity_hash,
 )
 from vibe.cardano.ledger.conway_types import (
     Anchor,
@@ -616,63 +613,6 @@ class TestRedeemerRoundtrip:
         decoded = self._redeemer_from_cbor(raw)
         assert decoded.tag == RedeemerTag.REWARD
         assert decoded.index == 1
-
-
-class TestCostModelRoundtrip:
-    """Alonzo CostModel round-trips through CBOR."""
-
-    def test_plutusv1_cost_model_roundtrip(self) -> None:
-        """PlutusV1 cost model (dict[str, int]) round-trips via CBOR."""
-        cm: CostModel = {
-            "addInteger-cpu-arguments-intercept": 205665,
-            "addInteger-cpu-arguments-slope": 812,
-            "addInteger-memory-arguments-intercept": 1,
-            "addInteger-memory-arguments-slope": 1,
-        }
-        # Serialize as sorted params list (on-chain format)
-        sorted_keys = sorted(cm.keys())
-        values = [cm[k] for k in sorted_keys]
-        encoded = cbor2.dumps(values)
-        decoded_values = cbor2.loads(encoded)
-        reconstructed = dict(zip(sorted_keys, decoded_values))
-        assert reconstructed == cm
-
-    def test_cost_model_canonical_ordering(self) -> None:
-        """Cost model keys are sorted for script integrity hash."""
-        cm: CostModel = {
-            "z_last": 100,
-            "a_first": 200,
-            "m_middle": 300,
-        }
-        sorted_keys = sorted(cm.keys())
-        assert sorted_keys == ["a_first", "m_middle", "z_last"]
-        values = [cm[k] for k in sorted_keys]
-        encoded = cbor2.dumps(values)
-        decoded = cbor2.loads(encoded)
-        assert decoded == [200, 300, 100]
-
-
-class TestScriptIntegrityHashRoundtrip:
-    """Alonzo script integrity hash computes deterministically."""
-
-    def test_integrity_hash_deterministic(self) -> None:
-        """Same inputs produce same script integrity hash."""
-        redeemers = [
-            Redeemer(
-                tag=RedeemerTag.SPEND,
-                index=0,
-                data=cbor2.dumps(42),
-                ex_units=ExUnits(mem=100, steps=200),
-            ),
-        ]
-        datums = [cbor2.dumps(42)]
-        cm: dict[Language, CostModel] = {
-            Language.PLUTUS_V1: {"add": 100, "sub": 200},
-        }
-        h1 = compute_script_integrity_hash(redeemers, datums, cm, {Language.PLUTUS_V1})
-        h2 = compute_script_integrity_hash(redeemers, datums, cm, {Language.PLUTUS_V1})
-        assert h1 == h2
-        assert len(h1) == 32
 
 
 # ---------------------------------------------------------------------------

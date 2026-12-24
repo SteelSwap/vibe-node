@@ -12,22 +12,26 @@ ChainDB asks it, including Haskell's filter-then-sort over candidates.
 
 from __future__ import annotations
 
-import cbor2
 import pytest
 
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
 from vibe.cardano.consensus.shelley.select_view_bridge import (
     chain_order_view_of_block,
+    chain_order_view_of_raw_header,
     compare_block_views,
     prefer_block_view,
 )
-from vibe.cardano.storage.chaindb import ChainDB
+from vibe.cardano.serialization import legacy_cbor
+from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
+from vibe.cardano.storage.chaindb import ChainDB, header_chain_order_view
 from vibe.cardano.storage.immutable import ImmutableDB
+from vibe.cardano.storage.immutable_db.api import BlockComponent, tuple_component
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.storage.volatile import VolatileDB
+from vibe.cardano.testing.chain_blocks import ZERO_HASH, open_volatile_db
 
 H32 = b"\xab" * 32
 SIG = b"\xcd" * 64
+KES_SIG = b"\xcd" * 448
 
 
 def _vrf(byte: int) -> bytes:
@@ -43,16 +47,18 @@ def _block(
     issue_no: int = 0,
     vrf: bytes,
     nonce_vrf: bytes = b"\xee" * 64,
+    prev: bytes | None = H32,
 ) -> bytes:
-    """A tagged block whose header the legacy decoder reads (shelley.cddl / babbage.cddl)."""
-    head = [block_no, slot, H32, issuer, H32]
+    """A disk block ``[tag, block]`` whose header the legacy decoder reads
+    (shelley.cddl / babbage.cddl); ``prev=None`` follows genesis.
+    """
+    head = [block_no, slot, prev, issuer, H32]
     tail = [512, H32, H32, issue_no, 0, SIG]
     if era >= CardanoEra.BABBAGE:
         body = [*head, [vrf, b"\x02" * 80], 512, H32, [H32, issue_no, 0, SIG], [9, 0]]
     else:
         body = [*head, [nonce_vrf, b"\x02" * 80], [vrf, b"\x02" * 80], *tail, 4, 0]
-    block = [[body, SIG], [], [], {}]
-    return bytes([0xC0 | block_tag_of_era(era)]) + cbor2.dumps(block)
+    return legacy_cbor.dumps([block_tag_of_era(era), [[body, KES_SIG], [], [], {}, []]])
 
 
 def _view(cbor: bytes):
@@ -122,29 +128,58 @@ def test_same_issuer_same_slot_higher_issue_no_wins_over_vrf() -> None:
 # --------------------------------------------------------------------------
 
 
-def _hash(n: int) -> bytes:
-    return n.to_bytes(32, "big")
-
-
 @pytest.fixture
 def chain_db(tmp_path):
-    db = ChainDB(ImmutableDB(base_dir=tmp_path / "imm"), VolatileDB(db_dir=None), LedgerDB(), k=10)
+    db = ChainDB(ImmutableDB(base_dir=tmp_path / "imm"), open_volatile_db(), LedgerDB(k=10), k=10)
     db.start_chain_sel_runner()
     yield db
     db.stop_chain_sel_runner()
 
 
+_HASHES: dict[int, bytes] = {0: ZERO_HASH}
+"""Test-local block names -> the hash of the block's header bytes."""
+
+
+def _hash(n: int) -> bytes:
+    return _HASHES[n]
+
+
 def _add(db: ChainDB, n: int, pred: int, *, block_no: int, slot: int, vrf: bytes, era=None):
     era = era or CardanoEra.CONWAY
+    prev = None if pred == 0 else _hash(pred)
+    raw = _block(era, block_no=block_no, slot=slot, issuer=bytes([n]) * 32, vrf=vrf, prev=prev)
+    hdr = decode_cardano_disk_block(raw).header
+    _HASHES[n] = hdr.hash
     return db.add_block(
         slot=slot,
-        block_hash=_hash(n),
+        block_hash=hdr.hash,
         predecessor_hash=_hash(pred),
         block_number=block_no,
-        cbor_bytes=_block(era, block_no=block_no, slot=slot, issuer=bytes([n]) * 32, vrf=vrf),
-        header_cbor=[6, b"h"],
+        cbor_bytes=raw,
+        header_cbor=[6, legacy_cbor.CBORTag(24, hdr.raw)],
         vrf_output=vrf,
     )
+
+
+@pytest.mark.parametrize("era", [CardanoEra.ALONZO, CardanoEra.BABBAGE, CardanoEra.CONWAY])
+def test_stored_header_view_equals_the_block_view(era: CardanoEra) -> None:
+    """What ChainDB reads from the VolatileDB (``GetNestedCtxt``, ``GetRawHeader``)
+    gives the view the whole block gives.
+    """
+    raw = _block(era, block_no=5, slot=10, issue_no=2, vrf=_vrf(7), nonce_vrf=_vrf(1), prev=None)
+    vol = open_volatile_db()
+    blk = decode_cardano_disk_block(raw)
+    vol.put_block(blk)
+    view = tuple_component(BlockComponent.GET_NESTED_CTXT, BlockComponent.GET_RAW_HEADER)
+    ctxt, raw_header = vol.get_block_component(view, blk.header.hash)
+    stored = header_chain_order_view(ctxt, raw_header)
+    assert stored is not None
+    assert stored == chain_order_view_of_block(raw)
+    assert stored == chain_order_view_of_raw_header(raw_header, era)
+    assert stored.select_view.sv_tiebreaker_view.ptv_tie_break_vrf == _vrf(7)
+    assert header_chain_order_view(object(), raw_header) is None
+    assert chain_order_view_of_raw_header(raw_header, CardanoEra.BYRON) is None
+    assert chain_order_view_of_raw_header(b"\x00junk", era) is None
 
 
 async def test_chaindb_switches_on_a_lower_vrf_two_slots_apart(chain_db) -> None:

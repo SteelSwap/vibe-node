@@ -1,0 +1,18 @@
+module = "m7.1.7"
+vnode = "VNODE-509"
+pr = 236
+state = "verified"
+closes = []
+summary = "The Cardano HFC envelopes (SerialiseHFC for CardanoEras). serialization/ns.py ports encodeNS/decodeNS; serialization/cardano_block.py ports encodeDiskHfcBlock/decodeDiskHfcBlock, the N2N/N2C CBOR-in-CBOR block (wrapCBORinCBOR, Serialised), the HFC header (dispatchEncoder/Decoder, Byron's GenDepPair nested context), getHfcBinaryBlockInfo, reconstructHfcNestedCtxt and the block framing walker. Era payloads stay as original-byte slices; the strict codecs run the era decoder from a per-era registry that m7.1.5, m7.1.12, m7.1.15 and m7.2.13 fill, in place on disk and inside fromSerialised for tag 24, as Haskell does. A Shelley-based era block is written with a canonical list head, as encCBOR (Block h era) does. Every disk, N2N and N2C block, header and Serialised golden decodes to its era and re-encodes byte for byte; 201 envelope mutations get the 11.2.4 node's verdict, error and offset, and the accepted era-list-head mutations re-encode to the 11.2.4 ledger's bytes; on the Haskell-written preview ImmutableDB, the header extent equals the secondary index for all 892 blocks."
+
+[[evidence]]
+label = "envelope goldens (disk/N2N/N2C Block, Header, SerialisedBlock, SerialisedHeader; Byron and Dijkstra), 201 frozen oracle verdicts and re-encodes and the preview ImmutableDB secondary index"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/serialization/test_cardano_envelopes.py"
+
+[[evidence]]
+label = "frozen 11.2.4 oracle table (disk-block, n2n-block, n2n-header) and its pinned image ID"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/serialization/golden/envelopes.oracle.jsonl"
+
+[[evidence]]
+label = "the 55 m7.1.7 golden and CDDL divergence rows deleted (they XPASS)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/divergences/serialization.toml"

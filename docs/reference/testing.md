@@ -83,9 +83,17 @@ Do not edit the allowlist by hand to add a file.
 | `slow` | Large data sets, statistical tests | no |
 | `tcp` | Real localhost sockets; excluded by default (`addopts = -m 'not tcp'`) | no |
 | `requires_immutabledb` | Needs a production ImmutableDB on disk | no |
+| `no_haskell_check(reason=...)` | Nothing to compare: no Haskell check exists to port (a golden file no Haskell test reads). Registered by the divergence plugin | n/a |
 
 `--require-oracles` applies to tests carrying the four oracle markers
 (`golden`, `conformance`, `oracle`, `devnet`).
+
+`no_haskell_check` (M7.0.4b) is the one permitted skip. The plugin skips the
+test with `no Haskell check: <reason>`, so it is neither a pass nor an xfail.
+`--require-oracles` keeps it skipped, because no oracle is missing: there is
+nothing to ask one. The reason is required, and a divergence-registry entry
+for such a test fails the run (`divergence-registry`), so no entry can count
+it as divergent, or as passing once the entry is deleted.
 
 ## CI
 
@@ -124,7 +132,58 @@ infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
 # Memory soak: the m7.0.13 sampler on the real node processes (current RSS, cgroup, docker stats)
 infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
     -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
+
+# Tip monitor (criterion 7): a partition on a fresh devnet, then on a second
+# one 2 h control, stop vibe and freeze forging
+infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
+    -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition; \
+        infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
 ```
+
+### Tip monitor (criterion 7)
+
+`vibe.tools.oracle.tipmon` (m7.0.7) measures acceptance criterion 7 on the
+devnet. Every second it reads every node's tip at once: the Haskell nodes
+with `cardano-cli query tip`, vibe with `cardano-cli ping --mode tip` over
+N2N. Two nodes agree in a round when one's tip is in the other's recent tip
+history and their slots are at most 2160 apart. vibe is checked against each
+Haskell node, and the two Haskell nodes against each other as the control.
+It fails closed: a node that cannot be read is a failure (`unreachable`,
+`timeout`, `parse`, `missing`), never agreement.
+
+A per-node stall watchdog ports cardano-testnet's `chainStallWatchdog`. It
+trips when a node's block number has not changed for `max 60 (2 x horizon)`
+seconds. The horizon is `ceiling (3k / f)` slots of the devnet genesis (k = 5,
+f = 0.05, 0.1 s slots: 30 s, so a trip after 60 s). The output is
+`samples.jsonl` plus a `summary.json` that the m7.0.13 soak report embeds.
+The design, the Haskell citations and the phases of `tipmon-check.sh` are in
+`infra/devnet/README.md`, "The tip monitor". The recorded runs are in
+`infra/devnet/results/m7.0.7/`. In the 2 h control the two Haskell nodes
+agreed in 7,058 of 7,059 rounds. The one exception is a false divergence: four
+blocks arrived within 1.5 s, and each node passed the other's sampled tip
+between two of its own samples. The rule compares sampled tips, not chains.
+A match is void when either node was sampled at a different block of the
+other's tip height (fork evidence). That keeps a short fork, which resolves
+within the 10 s lookahead, from scoring as agreement, at the cost of an
+occasional false divergence on a burst of blocks. A vibe tip also counts only
+when a Haskell node reported it, or when vibe is behind and catches up to the
+Haskell tip within the lookahead, so a garbage or foreign vibe tip never
+matches through vibe's own history. A ping tip with an empty hash and a
+non-zero slot is a `parse` failure, not genesis, and round times come from a
+monotonic clock.
+
+The verdict needs vibe: a run in which vibe produced nothing is not ok, even
+though nothing disagreed. `ok` needs at least one monitored vibe node; every
+vibe node must report a tip past genesis (`vibe_observed`) and agree with both
+Haskell nodes in every judged round, besides the control and the watchdog;
+every Haskell node must report a tip past genesis too (two nodes still at
+genesis agree with each other); `reasons` lists every failed condition. A Haskell-only run is judged without vibe only when it is
+declared a control (`--haskell-control`), and its verdict is then labelled
+`run: haskell-control`.
+
+The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
+suite) check the agreement rule, every fail-closed path and the watchdog. They
+use tips the 11.2.4 binaries printed and recorded devnet rounds.
 
 The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
@@ -167,6 +226,7 @@ file per system, so parallel systems never edit the same file:
 test_id = "tests/conformance/golden/test_consensus_golden.py::test_decode[disk/Block_Conway]"
 finding = "SER-1"
 owner_branch = "m7.1.1-binary-decoder"
+raises = ["NotImplementedError"]
 note = "header hash recomputed from re-encoding"
 ```
 
@@ -174,13 +234,45 @@ note = "header hash recomputed from re-encoding"
 |-----|------|
 | `test_id` | Exact pytest node id (`path::name[param]`), relative to the repo root |
 | `finding` | Review finding ID, e.g. `SER-1`, `LIVE-4`, `EVID-11`, `TXSUB-ACK`, `N2C-SUBMIT-CODEC` |
-| `owner_branch` | The `m7.*` branch that will fix it |
+| `owner_branch` | The `m7.*` branch that will fix it, or `upgrade-track (VNODE-598)` (below) |
+| `raises` | The exception(s) the test fails with today, from the vocabulary below |
+| `match` | Optional regex the exception message must contain; required with `Failed` |
 | `note` | One line saying how we diverge |
 
-All four keys are required and must not be empty. Unknown keys are rejected,
-and a `test_id` may appear only once across all files. Any violation stops
-pytest with a usage error. The xfail reason reads
-`<finding> → <owner_branch>: <note>`.
+All keys but `match` are required and must not be empty. Unknown keys are
+rejected, and a `test_id` may appear only once across all files. Any violation
+stops pytest with a usage error. The xfail reason reads
+`<finding> → <owner_branch>: <note> (raises <names>)`.
+
+**`raises` (m7.0.4b).** The plugin passes the names as pytest's
+`xfail(raises=...)` (with `match`, as `pytest.RaisesExc(..., match=)`). A test
+that fails with any *other* exception is a plain FAILED, not an XFAIL. So when
+the stub an entry waits for is gone and the real comparison then fails (an
+`AssertionError` where the entry says `NotImplementedError`), CI goes red and
+the entry must be updated with the new reason. The vocabulary is closed
+(`RAISES` in `vibe.tools.conformance.divergences`); broad classes such as
+`Exception` or `KeyError` are not in it on purpose:
+
+| Name | Raised when |
+|------|-------------|
+| `NotImplementedError` | A contract stub (its message names the module that implements it) or a test-side `MissingEncoder` |
+| `ModuleNotFoundError` | The implementation module does not exist yet |
+| `MissingCodecError` | The golden harness has no `CodecAdapter` for the kind (`vibe.tools.conformance.golden`) |
+| `AssertionError` | A comparison of vibe against Haskell's bytes or an oracle failed |
+| `GoldenCheckError` | The golden harness's own mismatch (a subclass of `AssertionError`) |
+| `CodecError` | A vibe protocol codec rejected Haskell's bytes (`vibe.core.protocols.codec`) |
+| `NameError` | A bug in vibe code, named by the note |
+| `UnsupportedEra` | A strict vibe codec met the Dijkstra era (index 7), which the 11.2.4 repair target stops on (`vibe.cardano.consensus.hardfork.cardano.eras`; upgrade track) |
+| `Failed` | `pytest.fail(...)`; needs `match` because the class alone says nothing |
+
+To find what a registered test raises, run it with `--runxfail`, which ignores
+xfail marks.
+
+**Non-branch owner.** `upgrade-track (VNODE-598)` is the only accepted owner
+that is not an `m7.*` branch. It stands for the cardano-node 11.3 watch list
+(Plane VNODE-598): Dijkstra/PV12, Leios and the draft-13 batch VRF, which the
+11.2.4 target does not use and which move when an 11.3.x becomes the stable
+release. Any other non-`m7.` owner is rejected.
 
 A `test_id` must name a test that exists. If its file is collected but the id
 matches no test in it (the test was renamed or removed, the id has a typo, or
@@ -189,8 +281,9 @@ the data that parametrizes it is missing), the run fails with a
 `--deselect` do not hide it. A `path::name` argument does: it collects only the
 tests it names, so the other ids in that file are not checked.
 
-**To add an entry:** append a `[[divergence]]` table to your system's file,
-then run the test and check it reports `XFAIL`.
+**To add an entry:** run the test with `--runxfail` to see what it raises,
+append a `[[divergence]]` table with that `raises` to your system's file, then
+run the test and check it reports `XFAIL`.
 
 **To remove an entry:** fix the divergence. The test now reports
 `XPASS(strict)` and fails. Delete the entry in the same PR.
@@ -217,23 +310,29 @@ copied into the repo.
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | Harness | `packages/vibe-tools/src/vibe/tools/conformance/golden.py` | The vendored roots (`CORPORA`), case ids and kinds (`describe`), the manifest, `iter_golden`/`golden_case` (the `GoldenCase` of `vibe.tools.oracle.types`), the per-case check (`check_codec_case`) and the per-kind table |
-| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 407 at the 11.2.4 pins |
+| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file under m7.0.4's roots and m7.0.4b's extra roots; at the 11.2.4 pins: <!-- m7:golden-totals --> (generated) |
 | Adapters | `tests/conformance/golden/golden_adapters/<system>.py` | One `CodecAdapter` per kind, wiring vibe's existing codecs (`register_codec`) |
-| Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Decode, re-encode byte-identical, and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes |
-| Crypto test | `tests/conformance/golden/test_crypto_vectors.py` | cardano-base VRF (`Test.Crypto.VRF`) and BLS12-381 (`Test.Crypto.EllipticCurve`) vectors against `vibe.cardano.crypto` |
+| Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Per the case's check mode (`check_mode`): decode and re-encode byte-identical (`round-trip`), decode only (`decode`), and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes. `unread` files (no Haskell test reads them, `UNREAD`) are SKIPPED with the reason via `no_haskell_check`, never passing; `check_codec_case` raises `UnreadGoldenError` for them |
+| Check modes | `tests/conformance/golden/test_check_modes.py` | Re-derives each extra-root file's check mode, the readers of the `ledger/` era goldens, and the unread files, from the Haskell test sources at the pins |
+| Crypto test | `tests/conformance/golden/test_crypto_vectors.py` | cardano-base VRF (`Test.Crypto.VRF`) vectors against `vibe.cardano.crypto`, and the BLS12-381 (`Test.Crypto.EllipticCurve`) vectors through the uplc fork's Plutus BLS builtins (pyblst) |
 | Hash pairs | `tests/conformance/golden/test_hash_pairs.py` | From the golden bytes alone: every hash golden that is a real hash is paired with the file it hashes and the Haskell hash of that file matches; the dummy ones (`mkDummyHash 0`, `serializeCborHash "golden"`) stay unpaired |
+| Unread guard | `tests/conformance/golden/test_unread_goldens.py` | An unread file can never count as passing: its test carries `no_haskell_check` with the reason, `check_codec_case` refuses it, the table counts it as skipped (not pass, not divergent), and a registry entry for one fails `kind_table` and `golden_status --check` |
 | Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table |
 
 A case that vibe cannot pass yet is a registered divergence (strict xfail) in
 its system's registry file, never a skip; each names the finding and owner
-branch that fix it. The pass and divergence counts per kind are on the
+branch that fix it. The only skips are the unread files, which have no
+Haskell check. The pass, skipped and divergent counts per kind are on the
 [Test Matrix](../development/test-matrix.md#golden-corpus-status), generated
 from the registry. Byron and TPraos
 kinds are owned by the DEFER-LOW Byron and TPraos modules; Dijkstra and Leios
-kinds by the upgrade track (`m7.upgrade-track`).
+kinds, and the draft-13 VRF, by `upgrade-track (VNODE-598)`. A missing codec
+raises `MissingCodecError` (not an `AssertionError`), so a golden entry's
+`raises = ["MissingCodecError"]` turns into a real failure the day an adapter
+lands and its bytes differ.
 
 ```bash
-# The lane (about 7 s serial, under 2 s of CPU with -n auto)
+# The lane (707 tests: about 15 s serial, of it 6 s CPU; about 5 s with -n auto)
 uv run pytest tests/conformance/golden
 # The per-kind table in the terminal
 uv run python -m vibe.tools.conformance.golden
@@ -423,7 +522,7 @@ unsupported protocol version) raises `LedgerOracleError`, so a differential
 test never counts it as agreement. The oracle's own verification (it decodes
 every consensus and ledger golden, its GenTxId hashes equal the goldens, its
 `--version` matches the 11.2.4 release notes, and its verdicts on 17
-Dugite-class and 1,000 seeded byte mutations of the Conway golden transaction
+short-signature-class and 1,000 seeded byte mutations of the Conway golden transaction
 equal `cardano-cli 11.2.4`) is
 `tests/conformance/test_ledger_oracle_decode.py`. Since m7.0.10 the oracle
 also loads real ledger snapshots and applies transactions on the mempool's
@@ -447,8 +546,9 @@ repository as `golden` vectors, each with the command that regenerates it:
 |---|---|---|---|
 | `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on all 769 (case, version) rows of the m7.1.1 primitive corpus | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
-| `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the Dugite case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
+| `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the short-signature case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
 | `packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl` + meta: 86 Haskell encodings around the 23-entry threshold (`BlocksMade` at versions 1/2/9/10, `PParams`, `PParamsUpdate`, committee and DRep vote maps, `VotingProcedures`, `CostModels`, `updateCostModels` cases) | `encode`, `update_cost_models` | `packages/vibe-cardano/tests/ledger/core/test_encode_oracle.py` (`BlocksMade`; the rest wait for m7.4.2 and m7.4.3) | `python -m vibe.tools.oracle.encode_vectors` (`--check` to compare) |
+| `tests/conformance/vectors/consensus/gen-header/` (`contexts.jsonl`, `samples.jsonl.gz`, `invalid.jsonl`, each with a meta): 7,000 Praos headers, 1,000 per `Mutation`, drawn by Haskell's `genSample` from seeds 0 to 103 (104 batches of 100), with the context each was made in and Haskell's verdict: every `NoMutation` header accepted, every mutated one rejected with `expectedError`'s `PraosValidationErr` constructor, none `Invalid` | the pinned oracle image `11.2.4-m7010c` (`sha256:df7a7c36…`): `gen-header-seeded`, then Haskell's `gen-header validate` | `tests/conformance/consensus/test_genheader_vectors.py` (files, metas, pin, seeds and verdicts; vibe's header decode of all 7,000 passes; vibe's header checks: strict xfail, CPH-1, m7.3.9) | `python -m vibe.tools.oracle.genheader_vectors --run` (`--check` regenerates from the seeds and re-validates) |
 
 The ledger-rule vectors follow the formal spec's shape: environment (the
 snapshot, the slot), state (the ticked `NewEpochState` in
@@ -458,7 +558,7 @@ valid spends, chained spends of mempool-only outputs, and rejections for a
 low fee, unbalanced value, flipped, missing and wrong-key signatures,
 validity intervals, unknown and double-spent inputs, outputs below the
 minimum, the wrong network, oversized transactions, resubmissions, and
-63-byte signatures (the Dugite failure: Haskell fails the decode). vibe's
+63-byte signatures (the short-signature case: Haskell fails the decode). vibe's
 side of these checks is registered as strict-xfail entries in
 `tests/conformance/divergences/ledger-tx.toml`, owned by the modules that
 implement the Conway transaction decoder and the mempool rule.
@@ -563,6 +663,95 @@ The trace form extends the one the #209 replayer reads: it only adds fields.
 `infra/ledger-oracle/README.md` ("Pass 2") documents the form, the batches
 and the coverage. The offline loader test is
 `tests/conformance/storage/test_ledger_db_v2_vectors.py`.
+
+### Praos header generator: gen-header (m7.0.10c)
+
+Praos header validation (module 3.9) is checked against headers that
+**Haskell's own generator** made and **Haskell's own validator** judged.
+The ledger-oracle image carries ouroboros-consensus 5.5.0.0's
+`executable gen-header` (`ouroboros-consensus.cabal:2216`), compiled
+unchanged against the oracle's frozen 11.2.4 build plan. It is run with
+`--entrypoint gen-header`, and it has two commands:
+
+| Command | Haskell code | Output |
+|---|---|---|
+| `generate --count N` | `generateSamples` (`Test/Ouroboros/Consensus/Protocol/Praos/Header.hs:127`): one `genContext`, `N` headers, each with a `Mutation` drawn by `genMutation` (weights 4 for `NoMutation`, 1 for each of the six mutations) | a JSON array of `[GeneratorContext, {header, mutation}]` |
+| `validate` | `Cardano.Tools.Headers.validate` (`Headers.hs:80-112`): `doValidateKESSignature` then `doValidateVRFSignature` (`Praos.hs:576-668`) | one line per sample: `Valid m`, or `Invalid m "message"` |
+
+`Valid m` means the header was accepted (`NoMutation`) or rejected with the
+`PraosValidationErr` constructor that `expectedError m` (`Header.hs:240-260`)
+requires:
+
+| Mutation | Expected `PraosValidationErr` |
+|---|---|
+| `NoMutation` | none: accepted |
+| `MutateKESKey` | `InvalidKesSignatureOCERT` |
+| `MutateColdKey` | `InvalidSignatureOCERT` |
+| `MutateKESPeriod` | `KESBeforeStartOCERT` |
+| `MutateKESPeriodBefore` | `KESAfterEndOCERT` |
+| `MutateCounterOver1` | `CounterOverIncrementedOCERT` |
+| `MutateCounterUnder` | `CounterTooSmallOCERT` |
+
+Haskell's names cross over here: `MutateKESPeriod` moves the certificate's
+start period past the current one, and `MutateKESPeriodBefore` moves the slot
+past the key's last period. gen-header has **no seed option and no mutation
+option**. QuickCheck's `generate` draws a fresh seed on every call, and
+`genMutation` picks the mutations. `Valid m` proves the constructor only: the
+error's fields are not compared (a recorded gap, "Conformance — the gen-header
+vectors compare the PraosValidationErr constructor, not its fields" in
+`docs/specs/gap-analysis.md`).
+
+So that vectors can be regenerated, the image also carries
+`gen-header-seeded`, **ours** (`infra/ledger-oracle/gen-header/seeded/Main.hs`).
+`--seed S --count N` evaluates Haskell's own generator as
+`unGen (resize N genSample) (mkQCGen S) 30`: QuickCheck 2.18.0.0's `generate`
+with its fresh seed replaced by `mkQCGen S` (`Test/QuickCheck/Gen.hs:233-239`,
+`Test/QuickCheck/Random.hs:86-91`). It prints the result exactly as
+`generate` does, and Haskell's unchanged `validate` judges it. The same seed
+and count give the same bytes.
+
+From Python, `vibe.tools.oracle.genheader.GenHeader` runs the pinned image by
+its checked ID (`generate`, `generate_seeded`, `validate`, `version`). It
+parses the JSON and `show` output strictly: an unknown field or constructor,
+a wrong key size, a verdict for another mutation or a seed outside 0 to
+2^63 - 1 raises `GenHeaderError`. `vibe.tools.oracle.genheader_vectors`
+builds module 3.9's vectors. Batch `b` is `gen-header-seeded --seed b --count
+100`, judged by `validate`; batches run until every mutation has 1,000
+samples that `validate` calls `Valid`, and those are kept with their context
+and expected error. The samples are written as `samples.jsonl.gz`, gzipped
+reproducibly (level 9, mtime 0, no file name). Every meta records each
+batch's seed, and the SHA-256 of the content (and, for the samples, of the
+`.gz` too).
+
+- `--run` writes `tests/conformance/vectors/consensus/gen-header/`. It works
+  only with a pinned image.
+- `--check` regenerates every batch from its recorded seed and re-runs
+  `validate`. The files, the `.gz` included, must come out byte for byte. It
+  then re-validates the frozen samples as read back, and holds every row to
+  what `--run` writes, `expected_error` included.
+- `--preview DIR` is for a dev build: it writes to a scratch directory
+  outside `tests/`.
+
+The Docker-free tests are `tests/conformance/consensus/test_genheader_client.py`.
+They cover the parsers on recorded dev-build output (Haskell's `generate` and
+the seeded exporter's), the fail-closed paths, the seed and meta handling,
+the gzip determinism, `--check`'s regeneration, and the refusal to write with
+an unpinned image. The Docker test is `test_genheader_oracle.py` (marked
+`oracle`).
+
+The vectors are frozen from the pinned image `11.2.4-m7010c`
+(`sha256:df7a7c36…`; "Frozen oracle output" above).
+`tests/conformance/consensus/test_genheader_vectors.py` reads them without
+Docker or Haskell. It checks every file against its meta (content and `.gz`
+SHA-256 and size, and the `.gz` equal to `gzip_bytes` of the content), the
+pin, the seeds and counts, a strict parse of every row, and Haskell's
+verdict on every row. A single flipped byte in the `.gz`, in its header, in
+the uncompressed text (re-gzipped) or in `contexts.jsonl` fails it. vibe's
+side runs `Headers.hs`'s `validate` with vibe's functions and requires
+Haskell's verdict on all 7,000 headers. vibe's header decoder (m7.1.5)
+already reads all of them; the envelope, view and checks are still stubs, so
+that test is a strict xfail (CPH-1, owner `m7.3.9-praos-header-checks`). It
+calls the checks directly and changes nothing on the live path.
 
 ## Running Subsets
 

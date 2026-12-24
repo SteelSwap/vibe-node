@@ -1,0 +1,1571 @@
+"""Devnet tip monitor: acceptance criterion 7, measured fail-closed (m7.0.7, VNODE-462).
+
+Implements :class:`vibe.tools.oracle.types.TipMonitor`. Every ``interval``
+seconds (default 1) it reads the tip of every node, all nodes at once:
+
+* a Haskell node with ``cardano-cli query tip`` over its N2C socket
+  (cardano-cli 11.7.0.0, the 11.2.4 release; output shape recorded in
+  ``tests/conformance/toolbox/recorded/query-tip*.json``);
+* vibe-node with ``cardano-cli ping --mode tip`` over N2N chain-sync. Ping's
+  tip mode sends ``MsgFindIntersect []`` and reports the ``Tip`` of the
+  ``MsgIntersectNotFound`` answer (``chainSyncClient``,
+  vendor/ouroboros-network/cardano-diffusion/ping/Cardano/Network/
+  Ping.hs:790-826; genesis is reported as slot 0, empty hash, block 0 at
+  :813). vibe-node is not sampled over N2C yet: its handshake offers
+  N2C versions 16-20 (``build_n2c_version_table``,
+  vibe/cardano/network/handshake/codec.py:281-310) and cardano-cli 11.2.4
+  proposes only ``NodeToClientV_23``, so the handshake is refused. Any node
+  can be given either method (``--node NAME=KIND:cli:SOCKET``), so vibe
+  joins the N2C sampling when the N2C system lands V23 (m7.8.1).
+
+Ping prints hashes with ``hexStr`` (Ping.hs:530-531), which does not zero-pad
+bytes, so every tip is compared in that rendering (``ping_hex_str`` of the
+cli's hash) together with its slot and block number.
+
+Agreement (criterion 7: "agrees on tip selection to within 2160 slots")
+-----------------------------------------------------------------------
+
+Each node has a history of the distinct tips it reported: (slot, blockNo,
+hash) and when it was first seen. It is bounded to the window: entries more
+than ``window_slots`` slots below the node's own tip are dropped, because no
+pair within the slot window can match them. For a round at time ``t`` and a
+pair of nodes A and B, the pair **agrees** when
+
+* A's tip is in B's history or B's tip is in A's history (or they are the
+  same tip, or one of them is genesis, the ancestor of every chain), and
+* ``|slot(A) - slot(B)| <= window_slots`` (2160).
+
+The history includes tips first seen up to ``grace`` seconds after ``t``
+(default 10 s). Nodes are sampled one after the other within a round and a
+devnet block arrives every few seconds, so a node that is one block behind
+may be sampled at a block its peer passed between two rounds; it reports
+the peer's tip a moment later. Without the lookahead those rounds would be
+false divergences. Agreement found only through the lookahead is counted
+separately (``match.lookahead``).
+
+A match in the history or the lookahead is void when there is fork
+evidence: up to the round, the other node's latest report at the tip's block
+number is a different block. Two blocks at one height are two chains. This
+matters when a short fork resolves within the lookahead: the node that loses
+switches to the winner's chain and then reports the winner's tip, which
+would otherwise score the forked rounds as agreement (devnet run B, the
+partition: four such rounds). Only reports up to the round count as
+evidence, so a node that is merely behind is not judged by the block it
+forges later.
+
+vibe is the node under test, so a match of a vibe tip also needs the tip
+vouched for: some Haskell node reported it (history or lookahead), or vibe
+is behind and reaches the Haskell tip after the round, within the lookahead
+(a relay sampled at a block the Haskell nodes passed between two samples).
+Otherwise "the Haskell tip is in vibe's history" would accept any vibe tip,
+garbage included, at a height the Haskell nodes did not report: ahead of
+them, or a fall back to an unseen old block. A ping tip with an empty hash
+but a non-zero slot or block, or a hash that cannot be 32 bytes, is a
+``parse`` failure, not genesis. Round times come from a monotonic clock
+(``steady_clock``) and never go back, so a wall-clock step cannot reorder
+the evidence.
+
+The rule sees sampled tips, not chains. A node that passes its peer's tip
+between two samples, while the peer passes its own (a burst of blocks), is
+reported as diverged although there is one chain: a false divergence. It
+cannot see a fork whose other block at the same height it never sampled.
+Two cases follow, both bounded by the slot window (and, for a stuck node,
+the watchdog): a node left on a tip its peer reported and then abandoned
+for a longer fork whose block at that height was never sampled (the peer
+went X, then Y at the next height with a parent other than X) still
+matches through the history; and a vibe tip that a Haskell node skipped
+between samples, reached by vibe on a short fork it then leaves for the
+Haskell tip within the lookahead, matches as catching up. Exact ancestry
+needs headers (a chain-sync follower), not tips.
+
+Pairs: vibe against each Haskell node, and the two Haskell nodes against
+each other (the control). A round agrees for vibe only if vibe agrees with
+every Haskell node.
+
+Fail closed
+-----------
+
+A node that cannot be read is a failure, never agreement. Failure kinds:
+
+* ``unreachable``: cardano-cli could not run or exited non-zero (no socket,
+  connection refused, handshake refused, DNS failure of a stopped container);
+* ``timeout``: no answer within ``--probe-timeout`` (default 5 s, the
+  watchdog's ``queryTimeoutMicros``, ChainWatchdog.hs:166-169), e.g. a
+  paused node that accepts the connection and never answers;
+* ``parse``: the output has no tip;
+* ``missing``: the monitor itself fell behind (a gap between rounds of more
+  than ``2 x interval + probe timeout``; each skipped round is a failure), or
+  a configured node has no sample in a round;
+* ``diverged``: both tips read, neither in the other's history;
+* ``slot_distance``: in history, but more than ``window_slots`` apart.
+
+Verdict
+-------
+
+``summary.json``'s ``verdict`` judges the run, and it needs vibe to have
+produced something. A run with nothing to disagree with is not agreement:
+
+* ``run``: ``"vibe"`` (the default, vibe is under test) or
+  ``"haskell-control"``, a Haskell-only control run declared with
+  ``--haskell-control``. A control run monitors no vibe node (one is refused);
+* ``vibe_observed``: every monitored vibe node reported a tip past genesis in
+  a judged round. A vibe node that only ever reports genesis agrees with
+  every Haskell tip within the slot window (genesis is the ancestor of every
+  chain), so agreement alone does not show that vibe followed the chain;
+* ``vibe_agreed``, ``control_agreed``: every judged round of the class agreed
+  (``None``: the class has no pair);
+* ``watchdog_ok``: no stall trip;
+* ``ok``: for a vibe run, a vibe node is monitored, ``vibe_observed`` and
+  ``vibe_agreed`` are true and neither the control nor the watchdog failed.
+  A run with no vibe node, no judged vibe round or no vibe tip past genesis
+  fails closed. For a control run, ``control_agreed`` and ``watchdog_ok``
+  are true; it says nothing about vibe. In both kinds of run every Haskell
+  node must also report a tip past genesis in a judged round (two nodes at
+  genesis agree with each other, and without a horizon no watchdog runs);
+* ``reasons``: why ``ok`` is false, one line per failed condition (empty when
+  ``ok``).
+
+Stall watchdog (``Testnet.ChainWatchdog``)
+------------------------------------------
+
+Per node, a port of ``chainStallWatchdog``
+(vendor/cardano-node/cardano-testnet/src/Testnet/ChainWatchdog.hs:93-169):
+
+* the horizon is ``chainForecastHorizon`` (:63-70): the stability window
+  ``computeStabilityWindow k f = ceiling (3k / f)`` slots
+  (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/
+  StabilityWindow.hs:18-21) times the genesis slot length. Nodes can forge
+  only while the wall-clock slot is at most that far past the chain tip;
+* the stall timeout is ``chainStallTimeoutFromHorizon``: ``max 60 (2 x
+  horizon)`` seconds (:75-76). ``Testnet.Status.Run`` uses the same number
+  (cardano-testnet/src/Testnet/Status/Run.hs:111);
+* the clock starts at ``max systemStart now`` (:102) and restarts only when
+  the block number changes (any change, not only an increase; :113-121); a
+  failed query or a genesis tip is no observation and keeps the clock running
+  (:130-146). A trip is recorded when the clock reaches the stall timeout;
+  it is re-armed by the next height change.
+
+The devnet's ``k``, ``f`` and slot length come from its
+``shelley-genesis.json`` (``--genesis``).
+
+Output
+------
+
+``<out>/samples.jsonl``: one line per round, every node's tip or failure.
+``<out>/summary.json``: per pair, per class (``vibe``, ``control``) and per
+time window: rounds, agreed, ratio, max slot distance, failures by kind,
+divergence spans and watchdog trips (rewritten every minute, so a stopped
+monitor leaves a summary). ``replay`` recomputes a summary from a
+``samples.jsonl``, optionally for a time range. The m7.0.13 soak report
+embeds the summary (``memsampler report --tip-summary``).
+
+This module needs only the Python standard library (3.10 or later), so it
+runs in the devnet's toolbox image (``vibe-devnet-init``, python3 plus the
+11.2.4 binaries) with ``PYTHONPATH`` at ``packages/vibe-tools/src``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from fractions import Fraction
+from pathlib import Path
+from typing import Literal
+
+from vibe.tools.oracle.toolbox import parse_ping_tip, parse_query_tip, ping_hex_str
+from vibe.tools.oracle.types import PingTip, QueryTipOutput, TipAgreementReport
+
+__all__ = [
+    "DEFAULT_GRACE_S",
+    "DEFAULT_INTERVAL_S",
+    "FAILURE_KINDS",
+    "GENESIS_TIP",
+    "PROBE_TIMEOUT_S",
+    "RUN_HASKELL_CONTROL",
+    "RUN_VIBE",
+    "WINDOW_SLOTS",
+    "CliProbe",
+    "Evaluated",
+    "Evaluator",
+    "Horizon",
+    "NodeSample",
+    "NodeSpec",
+    "PairResult",
+    "Round",
+    "StallWatchdog",
+    "Summary",
+    "Tip",
+    "TipMon",
+    "Trip",
+    "chain_forecast_horizon",
+    "chain_stall_timeout",
+    "compute_stability_window",
+    "load_horizon",
+    "main",
+    "read_rounds",
+    "replay",
+    "steady_clock",
+]
+
+#: Acceptance criterion 7: tip selection agrees "to within a generous 2160 slots".
+WINDOW_SLOTS = 2160
+DEFAULT_INTERVAL_S = 1.0
+DEFAULT_GRACE_S = 10.0
+#: ``queryTimeoutMicros = 5_000_000`` (ChainWatchdog.hs:166-169).
+PROBE_TIMEOUT_S = 5.0
+#: Failure kinds of a pair or class round (see the module docstring).
+FAILURE_KINDS = ("unreachable", "timeout", "parse", "missing", "diverged", "slot_distance")
+#: Bounded lists in the summary (spans, trips).
+_MAX_LISTED = 500
+#: ``verdict.run`` of a normal run (vibe under test) and of a declared
+#: Haskell-only control run (``--haskell-control``).
+RUN_VIBE = "vibe"
+RUN_HASKELL_CONTROL = "haskell-control"
+
+NodeKind = Literal["haskell", "vibe"]
+Method = Literal["cli", "ping"]
+
+
+# ---------------------------------------------------------------------------
+# Tips and samples
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Tip:
+    """A chain tip: slot, block number and the hash as ``hexStr`` renders it.
+
+    ``hash == "0x"`` is genesis (Ping.hs:813; ``query tip`` omits slot, hash
+    and block at genesis).
+    """
+
+    slot: int
+    block: int
+    hash: str
+
+    @property
+    def origin(self) -> bool:
+        return self.hash == "0x"
+
+    @property
+    def key(self) -> tuple[int, int, str]:
+        return (self.slot, self.block, self.hash)
+
+    @classmethod
+    def from_ping(cls, tip: PingTip) -> Tip:
+        """Ping's tip; anything that is neither genesis nor a 32-byte hash is a parse failure.
+
+        Ping decodes the hash as any ``ByteString`` (``HeaderHash
+        ChainSyncBlock = ByteString``, Ping.hs:782) and prints genesis as
+        slot 0, empty hash, block 0 (:813). An empty hash with a non-zero slot
+        or block is therefore a malformed tip, not genesis, and a header hash
+        (32 bytes) prints as 32 to 64 digits (``hexStr`` drops leading zeros
+        of each byte, :530-531).
+        """
+        digits = tip.hash_hex[2:] if tip.hash_hex.startswith("0x") else None
+        if digits == "":
+            if tip.slot_no != 0 or tip.block_no != 0:
+                raise ValueError(
+                    f"ping tip has an empty hash at slot {tip.slot_no}, block {tip.block_no}"
+                )
+            return GENESIS_TIP
+        if digits is None or not 32 <= len(digits) <= 64 or not _is_hex(digits):
+            raise ValueError(f"ping hash {tip.hash_hex!r} is not a 32-byte hash")
+        return cls(tip.slot_no, tip.block_no, tip.hash_hex)
+
+    @classmethod
+    def from_query(cls, out: QueryTipOutput) -> Tip:
+        """``query tip``'s tip: genesis only when slot, hash and block are all absent."""
+        if out.hash is None:
+            if out.slot is not None or out.block is not None:
+                raise ValueError("query tip has a slot or block but no hash")
+            return GENESIS_TIP
+        if out.slot is None or out.block is None:
+            raise ValueError("query tip has a hash but no slot or block")
+        if len(out.hash) != 32:
+            raise ValueError(f"query tip hash has {len(out.hash)} bytes, not 32")
+        return cls(out.slot, out.block, ping_hex_str(out.hash))
+
+    def to_ping(self, rtt_s: float = 0.0) -> PingTip:
+        digits = self.hash[2:]
+        raw = b"" if self.origin else (bytes.fromhex(digits) if len(digits) == 64 else None)
+        return PingTip(self.slot, self.hash, raw, self.block, rtt_s)
+
+
+GENESIS_TIP = Tip(0, 0, "0x")
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _is_hex(digits: str) -> bool:
+    return _HEX_DIGITS.issuperset(digits)
+
+
+@dataclass(frozen=True, slots=True)
+class NodeSpec:
+    """One monitored node: ``NAME=KIND:METHOD:TARGET``.
+
+    ``cli`` targets are an N2C socket path, ``ping`` targets ``HOST:PORT``.
+    """
+
+    name: str
+    kind: NodeKind
+    method: Method
+    target: str
+
+    @classmethod
+    def parse(cls, spec: str) -> NodeSpec:
+        name, sep, rest = spec.partition("=")
+        parts = rest.split(":", 2)
+        if not sep or not name or len(parts) != 3 or not parts[2]:
+            raise ValueError(f"node spec {spec!r} is not NAME=KIND:METHOD:TARGET")
+        kind, method, target = parts
+        if kind not in ("haskell", "vibe"):
+            raise ValueError(f"node {name}: kind must be haskell or vibe, not {kind!r}")
+        if method not in ("cli", "ping"):
+            raise ValueError(f"node {name}: method must be cli or ping, not {method!r}")
+        if method == "ping" and not target.rpartition(":")[2].isdigit():
+            raise ValueError(f"node {name}: ping target must be HOST:PORT, not {target!r}")
+        return cls(name, kind, method, target)  # type: ignore[arg-type]
+
+
+@dataclass(frozen=True, slots=True)
+class NodeSample:
+    """One node's answer in one round: a tip, or a failure kind and detail."""
+
+    tip: Tip | None
+    error: str | None = None
+    detail: str | None = None
+    latency_s: float = 0.0
+
+    def to_dict(self) -> dict[str, object]:
+        d: dict[str, object] = {"latency_s": round(self.latency_s, 4)}
+        if self.tip is not None:
+            d.update(slot=self.tip.slot, block=self.tip.block, hash=self.tip.hash)
+        else:
+            d.update(error=self.error or "missing", detail=self.detail)
+        return d
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, object]) -> NodeSample:
+        lat = float(d.get("latency_s", 0.0))  # type: ignore[arg-type]
+        if d.get("hash") is not None:
+            tip = Tip(int(d["slot"]), int(d["block"]), str(d["hash"]))  # type: ignore[call-overload]
+            return cls(tip, latency_s=lat)
+        return cls(None, str(d.get("error") or "missing"), d.get("detail"), lat)  # type: ignore[arg-type]
+
+
+MISSING = NodeSample(None, "missing", "no sample for this node in the round")
+
+
+@dataclass(frozen=True, slots=True)
+class Round:
+    """All nodes' samples taken at ``ts`` (epoch seconds, the round's start)."""
+
+    index: int
+    ts: float
+    samples: Mapping[str, NodeSample]
+    tail: bool = False
+
+    def to_json(self) -> str:
+        d: dict[str, object] = {
+            "round": self.index,
+            "ts": round(self.ts, 3),
+            "nodes": {n: s.to_dict() for n, s in self.samples.items()},
+        }
+        if self.tail:
+            d["tail"] = True
+        return json.dumps(d, sort_keys=True)
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, object]) -> Round:
+        nodes = d["nodes"]
+        assert isinstance(nodes, Mapping)
+        return cls(
+            int(d["round"]),  # type: ignore[call-overload]
+            float(d["ts"]),  # type: ignore[arg-type]
+            {n: NodeSample.from_dict(s) for n, s in nodes.items()},
+            bool(d.get("tail", False)),
+        )
+
+
+def read_rounds(lines: Iterable[str]) -> list[Round]:
+    """Parse ``samples.jsonl`` lines (blank lines skipped)."""
+    return [Round.from_dict(json.loads(line)) for line in lines if line.strip()]
+
+
+# ---------------------------------------------------------------------------
+# Probes: cardano-cli query tip (N2C) and cardano-cli ping --mode tip (N2N)
+# ---------------------------------------------------------------------------
+
+
+def _brief(text: str) -> str:
+    """Non-empty lines of a tool's output joined, at most 300 characters."""
+    return " | ".join(x.strip() for x in text.splitlines() if x.strip())[:300]
+
+
+def _resolve(host: str, port: int) -> str:
+    """``HOST:PORT`` as an address literal ping accepts (``a.b.c.d:p`` or ``[v6]:p``)."""
+    info = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    family, _, _, _, sockaddr = sorted(info, key=lambda i: i[0] != socket.AF_INET)[0]
+    ip = sockaddr[0]
+    return f"[{ip}]:{port}" if family == socket.AF_INET6 else f"{ip}:{port}"
+
+
+class CliProbe:
+    """Reads one node's tip with the 11.2.4 ``cardano-cli`` binary."""
+
+    def __init__(
+        self,
+        magic: int,
+        *,
+        cardano_cli: str = "cardano-cli",
+        timeout_s: float = PROBE_TIMEOUT_S,
+        run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+        resolve: Callable[[str, int], str] | None = None,
+    ) -> None:
+        self.magic = magic
+        self.cardano_cli = cardano_cli
+        self.timeout_s = timeout_s
+        self._run = run
+        self._resolve = resolve or _resolve
+
+    def argv(self, node: NodeSpec, address: str | None = None) -> list[str]:
+        if node.method == "cli":
+            return [
+                self.cardano_cli,
+                "query",
+                "tip",
+                "--socket-path",
+                node.target,
+                "--testnet-magic",
+                str(self.magic),
+            ]
+        return [
+            self.cardano_cli,
+            "ping",
+            "--mode",
+            "tip",
+            "--json",
+            "--quiet",
+            "--count",
+            "1",
+            "--network-magic",
+            str(self.magic),
+            address or node.target,
+        ]
+
+    def __call__(self, node: NodeSpec) -> NodeSample:
+        t0 = time.monotonic()
+        address = None
+        if node.method == "ping":
+            # Resolve the name here, with the libc resolver: ping's own DNS
+            # client did not resolve compose service names (devnet shakedown,
+            # 'file path "vibe-uv-standin:3001" does not exist').
+            host, _, port = node.target.rpartition(":")
+            try:
+                address = self._resolve(host.strip("[]"), int(port))
+            except OSError as e:
+                return NodeSample(None, "unreachable", f"cannot resolve {host}: {e}")
+        try:
+            r = self._run(
+                self.argv(node, address),
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_s,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired:
+            return NodeSample(
+                None, "timeout", f"no answer in {self.timeout_s:g} s", self.timeout_s
+            )
+        except OSError as e:
+            return NodeSample(None, "unreachable", f"cannot run {self.cardano_cli}: {e}")
+        lat = time.monotonic() - t0
+        if r.returncode != 0:
+            detail = _brief(r.stderr) or _brief(r.stdout) or f"exit {r.returncode}"
+            return NodeSample(None, "unreachable", detail, lat)
+        try:
+            if node.method == "cli":
+                tip = Tip.from_query(parse_query_tip(r.stdout))
+            else:
+                tip = Tip.from_ping(parse_ping_tip(r.stdout))
+        except (ValueError, KeyError, TypeError) as e:
+            # cardano-cli ping exits 0 and prints no tip when the node answers
+            # MsgFindIntersect [] with MsgIntersectFound (Ping.hs:803-808).
+            err = _brief(r.stderr)
+            detail = f"{type(e).__name__}: {str(e)[:150]}" + (f" | stderr: {err}" if err else "")
+            return NodeSample(None, "parse", detail[:300], lat)
+        return NodeSample(tip, latency_s=lat)
+
+
+# ---------------------------------------------------------------------------
+# The ChainWatchdog horizon and the stall watchdog
+# ---------------------------------------------------------------------------
+
+
+def compute_stability_window(k: int, f: Fraction) -> int:
+    """``computeStabilityWindow k f = ceiling (3k / f)`` (StabilityWindow.hs:18-21)."""
+    if not 0 < f <= 1:
+        raise ValueError(f"active slot coefficient {f} is not in (0, 1]")
+    return math.ceil(Fraction(3 * k) / f)
+
+
+def chain_forecast_horizon(k: int, f: Fraction, slot_length_s: Fraction) -> Fraction:
+    """``chainForecastHorizon``: stability window x slot length, in seconds (ChainWatchdog.hs:63-70)."""
+    return compute_stability_window(k, f) * slot_length_s
+
+
+def chain_stall_timeout(horizon_s: Fraction | float) -> float:
+    """``chainStallTimeoutFromHorizon horizon = max 60 (2 * horizon)`` (ChainWatchdog.hs:75-76)."""
+    return float(max(Fraction(60), 2 * Fraction(horizon_s)))
+
+
+def _parse_utc(text: str) -> float:
+    t = text.strip()
+    if t.endswith("Z"):
+        t = t[:-1] + "+00:00"
+    dt = datetime.fromisoformat(t)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+@dataclass(frozen=True, slots=True)
+class Horizon:
+    """The stall-watchdog numbers of one genesis."""
+
+    security_param: int
+    active_slots_coeff: str
+    slot_length_s: str
+    system_start: float
+    stability_window_slots: int
+    horizon_s: float
+    stall_timeout_s: float
+
+    @classmethod
+    def from_genesis(cls, genesis: Mapping[str, object]) -> Horizon:
+        """From a parsed ``shelley-genesis.json`` (decimals parsed as :class:`Fraction`)."""
+        k = int(genesis["securityParam"])  # type: ignore[call-overload]
+        f = Fraction(str(genesis["activeSlotsCoeff"]))
+        # sgSlotLength is a NominalDiffTimeMicro: microsecond precision.
+        sl = Fraction(round(Fraction(str(genesis["slotLength"])) * 1_000_000), 1_000_000)
+        horizon = chain_forecast_horizon(k, f, sl)
+        return cls(
+            security_param=k,
+            active_slots_coeff=str(f),
+            slot_length_s=str(sl),
+            system_start=_parse_utc(str(genesis["systemStart"])),
+            stability_window_slots=compute_stability_window(k, f),
+            horizon_s=float(horizon),
+            stall_timeout_s=chain_stall_timeout(horizon),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "security_param": self.security_param,
+            "active_slots_coeff": self.active_slots_coeff,
+            "slot_length_s": self.slot_length_s,
+            "system_start": self.system_start,
+            "stability_window_slots": self.stability_window_slots,
+            "horizon_s": self.horizon_s,
+            "stall_timeout_s": self.stall_timeout_s,
+        }
+
+
+def load_horizon(path: Path) -> Horizon:
+    """Read a ``shelley-genesis.json`` with exact decimals (as Haskell's ``Rational``)."""
+    return Horizon.from_genesis(json.loads(path.read_text(), parse_float=Fraction))
+
+
+@dataclass(frozen=True, slots=True)
+class Trip:
+    """The watchdog found no height change on ``node`` for the stall timeout."""
+
+    node: str
+    at: float
+    last_advance: float
+    elapsed_s: float
+    stall_timeout_s: float
+    last_slot: int | None
+    last_block: int | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "node": self.node,
+            "at": round(self.at, 3),
+            "last_advance": round(self.last_advance, 3),
+            "elapsed_s": round(self.elapsed_s, 3),
+            "stall_timeout_s": self.stall_timeout_s,
+            "last_slot": self.last_slot,
+            "last_block": self.last_block,
+        }
+
+
+class StallWatchdog:
+    """One node's ``chainStallWatchdog`` loop (ChainWatchdog.hs:100-128), fed by samples."""
+
+    __slots__ = ("node", "stall_timeout_s", "last_advance", "last", "tripped", "max_quiet_s")
+
+    def __init__(self, node: str, stall_timeout_s: float, start: float) -> None:
+        self.node = node
+        self.stall_timeout_s = stall_timeout_s
+        self.last_advance = start
+        self.last: tuple[int, int] | None = None
+        self.tripped = False
+        self.max_quiet_s = 0.0
+
+    def observe(self, ts: float, tip: Tip | None) -> Trip | None:
+        # queryTip: a failure or a genesis tip is no observation (:139-146).
+        obs = None if tip is None or tip.origin else (tip.slot, tip.block)
+        if obs is not None and self.last is not None and obs[1] != self.last[1]:
+            # Restart the clock only when the height changes (:113-121).
+            self.max_quiet_s = max(self.max_quiet_s, ts - self.last_advance)
+            self.last_advance, self.last, self.tripped = ts, obs, False
+            return None
+        if self.last is None:
+            self.last = obs  # mLastTip <|> mTip (:128)
+        quiet = ts - self.last_advance
+        self.max_quiet_s = max(self.max_quiet_s, quiet)
+        if quiet >= self.stall_timeout_s and not self.tripped:
+            self.tripped = True
+            slot, block = self.last if self.last is not None else (None, None)
+            return Trip(self.node, ts, self.last_advance, quiet, self.stall_timeout_s, slot, block)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Agreement
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PairResult:
+    ok: bool
+    kind: str  # "agree" or a FAILURE_KINDS entry
+    slot_distance: int | None = None
+    match: str | None = None  # same | history | lookahead | origin
+
+
+@dataclass(frozen=True, slots=True)
+class Evaluated:
+    """A round with its pair verdicts. ``missing_before`` rounds were skipped just before it."""
+
+    round: Round
+    pairs: Mapping[tuple[str, str], PairResult]
+    missing_before: int = 0
+
+
+class Evaluator:
+    """Streams rounds and decides each pair's agreement once its lookahead has passed."""
+
+    def __init__(
+        self,
+        nodes: Sequence[NodeSpec],
+        *,
+        window_slots: int = WINDOW_SLOTS,
+        grace_s: float = DEFAULT_GRACE_S,
+        interval_s: float = DEFAULT_INTERVAL_S,
+        probe_timeout_s: float = PROBE_TIMEOUT_S,
+    ) -> None:
+        if len(nodes) < 2:
+            raise ValueError("need at least two nodes")
+        names = [n.name for n in nodes]
+        if len(set(names)) != len(names):
+            raise ValueError(f"duplicate node names in {names}")
+        self.nodes = list(nodes)
+        self.kinds = {n.name: n.kind for n in nodes}
+        self.haskell = [n.name for n in nodes if n.kind == "haskell"]
+        self.pairs: list[tuple[str, str]] = [
+            (a, b)
+            for i, a in enumerate(names)
+            for b in names[i + 1 :]
+            if "haskell" in (self.kinds[a], self.kinds[b])
+        ]
+        self.window_slots = window_slots
+        self.grace_s = grace_s
+        self.interval_s = interval_s
+        self.max_gap_s = 2 * interval_s + probe_timeout_s
+        # node -> tip key -> (first seen, slot)
+        self.seen: dict[str, dict[tuple[int, int, str], tuple[float, int]]] = {
+            n: {} for n in names
+        }
+        # node -> block number -> [(seen, tip key)], a new entry each time the
+        # node reports a different block at that height: the fork evidence.
+        self.at_height: dict[str, dict[int, list[tuple[float, tuple[int, int, str]]]]] = {
+            n: {} for n in names
+        }
+        self.pending: deque[tuple[Round, int]] = deque()
+        self.last_ts: float | None = None
+        self.last_slot: dict[str, int] = {}
+        self.max_history = 4 * window_slots + 64
+
+    def pair_class(self, pair: tuple[str, str]) -> str:
+        return "control" if all(self.kinds[n] == "haskell" for n in pair) else "vibe"
+
+    def _normalise(self, rnd: Round) -> Round:
+        samples = {n.name: rnd.samples.get(n.name, MISSING) for n in self.nodes}
+        return Round(rnd.index, rnd.ts, samples, rnd.tail)
+
+    def ingest(self, rnd: Round) -> list[Evaluated]:
+        """Add a round; return the rounds whose lookahead is now complete."""
+        rnd = self._normalise(rnd)
+        if self.last_ts is not None and rnd.ts < self.last_ts:
+            # Round times must not go back: the fork-evidence scan and the
+            # lookahead rely on reports being in time order. The live clock is
+            # monotonic (steady_clock); this guards recorded or injected times.
+            rnd = Round(rnd.index, self.last_ts, rnd.samples, rnd.tail)
+        missing = 0
+        if self.last_ts is not None:
+            gap = rnd.ts - self.last_ts
+            if gap > self.max_gap_s:
+                missing = max(1, int(gap // self.interval_s) - 1)
+        self.last_ts = rnd.ts
+        for name, s in rnd.samples.items():
+            if s.tip is not None:
+                self.seen[name].setdefault(s.tip.key, (rnd.ts, s.tip.slot))
+                self.last_slot[name] = s.tip.slot
+                if not s.tip.origin:
+                    at = self.at_height[name].setdefault(s.tip.block, [])
+                    if not at or at[-1][1] != s.tip.key:
+                        at.append((rnd.ts, s.tip.key))
+        self.pending.append((rnd, missing))
+        out = []
+        while self.pending and self.pending[0][0].ts + self.grace_s <= rnd.ts:
+            done = self._pop()
+            if done is not None:
+                out.append(done)
+        self._prune()
+        return out
+
+    def finish(self) -> list[Evaluated]:
+        """Decide the remaining rounds with the lookahead there is (fail closed)."""
+        out = []
+        while self.pending:
+            done = self._pop()
+            if done is not None:
+                out.append(done)
+        return out
+
+    def _pop(self) -> Evaluated | None:
+        rnd, missing = self.pending.popleft()
+        if rnd.tail:
+            return None  # tail rounds only provide lookahead
+        return Evaluated(rnd, self.decide(rnd, rnd.ts + self.grace_s), missing)
+
+    def decide(
+        self, rnd: Round, limit: float, window_slots: int | None = None
+    ) -> dict[tuple[str, str], PairResult]:
+        """Pair verdicts of ``rnd`` with history first seen up to ``limit``."""
+        window = self.window_slots if window_slots is None else window_slots
+        out = {}
+        for a, b in self.pairs:
+            sa, sb = rnd.samples[a], rnd.samples[b]
+            if sa.tip is None or sb.tip is None:
+                failed = sa if sa.tip is None else sb
+                out[(a, b)] = PairResult(False, failed.error or "missing")
+                continue
+            ta, tb = sa.tip, sb.tip
+            dist = abs(ta.slot - tb.slot)
+            match = None
+            if ta.key == tb.key:
+                match = "same"
+            elif ta.origin or tb.origin:
+                match = "origin"
+            else:
+                found = []
+                for tip, other in ((ta, b), (tb, a)):
+                    e = self.seen[other].get(tip.key)
+                    if e is not None and e[0] <= limit:
+                        found.append("history" if e[0] <= rnd.ts else "lookahead")
+                if found and not (
+                    self._contradicted(ta, b, rnd.ts) or self._contradicted(tb, a, rnd.ts)
+                ):
+                    match = "history" if "history" in found else "lookahead"
+            if match is not None and not (
+                self._vouched(ta, a, tb, rnd.ts, limit) and self._vouched(tb, b, ta, rnd.ts, limit)
+            ):
+                match = None
+            if match is None:
+                out[(a, b)] = PairResult(False, "diverged", dist)
+            elif dist > window:
+                out[(a, b)] = PairResult(False, "slot_distance", dist, match)
+            else:
+                out[(a, b)] = PairResult(True, "agree", dist, match)
+        return out
+
+    def _vouched(self, tip: Tip, node: str, other: Tip, t: float, limit: float) -> bool:
+        """A vibe tip counts only when a Haskell node was seen at it, or vibe is catching up.
+
+        vibe is the node under test, so "the Haskell tip is in vibe's history"
+        proves nothing about vibe's current tip: on its own it accepts any
+        vibe tip, garbage included, at a height the Haskell nodes did not
+        report (ahead of them, or a fall back to an unseen old block). So a
+        vibe tip must be in some Haskell node's history or lookahead (up to
+        ``limit``), unless vibe is behind (a lower block number) and reaches
+        the Haskell tip after the round, within the lookahead: a relay sampled
+        at a block the Haskell nodes passed between two samples (the skipped
+        block). A Haskell tip and genesis need nothing more.
+        """
+        if self.kinds[node] == "haskell" or tip.origin:
+            return True
+        if any(
+            e is not None and e[0] <= limit
+            for e in (self.seen[n].get(tip.key) for n in self.haskell)
+        ):
+            return True
+        e = self.seen[node].get(other.key)
+        return not other.origin and tip.block < other.block and e is not None and t < e[0] <= limit
+
+    def _contradicted(self, tip: Tip, node: str, t: float) -> bool:
+        """``node``'s latest report, up to ``t``, at ``tip``'s block number is another block.
+
+        Two blocks at one height are two chains: ``node`` was not on ``tip``'s
+        chain at ``t`` (or had left it). Only reports up to the round count,
+        so a node that is merely behind is not judged by the block it forges
+        later.
+        """
+        latest = None
+        for ts, key in self.at_height[node].get(tip.block, ()):
+            if ts > t:
+                break
+            latest = key
+        return latest is not None and latest != tip.key
+
+    def _prune(self) -> None:
+        for name, seen in self.seen.items():
+            # A pair can only match an entry within the window below this
+            # node's own tip in a round still to be decided (or its latest).
+            slots = [r.samples[name].tip.slot for r, _ in self.pending if r.samples[name].tip]  # type: ignore[union-attr]
+            if name in self.last_slot:
+                slots.append(self.last_slot[name])
+            if slots:
+                floor = min(slots) - self.window_slots
+                for key in [k for k, (_, slot) in seen.items() if slot < floor]:
+                    del seen[key]
+            if len(seen) > self.max_history:
+                oldest = sorted(seen.items(), key=lambda kv: kv[1][0])
+                for key, _ in oldest[: len(seen) - self.max_history]:
+                    del seen[key]
+            heights = self.at_height[name]
+            if slots:
+                for h in [h for h, at in heights.items() if at[-1][1][0] < floor]:
+                    del heights[h]
+            if len(heights) > self.max_history:
+                for h in sorted(heights)[: len(heights) - self.max_history]:
+                    del heights[h]
+
+
+# ---------------------------------------------------------------------------
+# Summary
+# ---------------------------------------------------------------------------
+
+
+def _ratio(agreed: int, rounds: int) -> float | None:
+    return agreed / rounds if rounds else None
+
+
+@dataclass(slots=True)
+class _Tally:
+    rounds: int = 0
+    agreed: int = 0
+    max_slot_distance: int | None = None
+    failures: dict[str, int] = field(default_factory=dict)
+    match: dict[str, int] = field(default_factory=dict)
+
+    def add(self, ok: bool, kinds: Iterable[str], dist: int | None, match: str | None) -> None:
+        self.rounds += 1
+        if ok:
+            self.agreed += 1
+        else:
+            for k in set(kinds):
+                self.failures[k] = self.failures.get(k, 0) + 1
+        if dist is not None and (self.max_slot_distance is None or dist > self.max_slot_distance):
+            self.max_slot_distance = dist
+        if match is not None:
+            self.match[match] = self.match.get(match, 0) + 1
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "rounds": self.rounds,
+            "agreed": self.agreed,
+            "ratio": _ratio(self.agreed, self.rounds),
+            "max_slot_distance": self.max_slot_distance,
+            "failures": dict(sorted(self.failures.items())),
+            "match": dict(sorted(self.match.items())),
+        }
+
+
+@dataclass(slots=True)
+class _Span:
+    start: float
+    end: float
+    rounds: int = 0
+    kinds: dict[str, int] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "start": round(self.start, 3),
+            "end": round(self.end, 3),
+            "duration_s": round(self.end - self.start, 3),
+            "rounds": self.rounds,
+            "kinds": dict(sorted(self.kinds.items())),
+        }
+
+
+@dataclass(slots=True)
+class _NodeTally:
+    samples: int = 0
+    ok: int = 0
+    past_genesis: int = 0  # judged samples with a tip past genesis
+    failures: dict[str, int] = field(default_factory=dict)
+    first_tip: Tip | None = None
+    last_tip: Tip | None = None
+
+
+def _tip_dict(t: Tip | None) -> dict[str, object] | None:
+    return None if t is None else {"slot": t.slot, "block": t.block, "hash": t.hash}
+
+
+class Summary:
+    """Aggregates evaluated rounds and watchdog trips into the summary JSON."""
+
+    def __init__(
+        self,
+        evaluator: Evaluator,
+        *,
+        horizon: Horizon | None,
+        window_seconds: float = 3600.0,
+        started: float,
+        probe_timeout_s: float = PROBE_TIMEOUT_S,
+        haskell_control: bool = False,
+    ) -> None:
+        vibe_nodes = [n.name for n in evaluator.nodes if n.kind != "haskell"]
+        if haskell_control and vibe_nodes:
+            raise ValueError(f"a Haskell-only control run monitors no vibe node, got {vibe_nodes}")
+        self.run = RUN_HASKELL_CONTROL if haskell_control else RUN_VIBE
+        self.vibe_nodes = vibe_nodes
+        self.ev = evaluator
+        self.horizon = horizon
+        self.window_seconds = window_seconds
+        self.started = started
+        self.probe_timeout_s = probe_timeout_s
+        self.pair_tally = {p: _Tally() for p in evaluator.pairs}
+        classes = sorted({evaluator.pair_class(p) for p in evaluator.pairs})
+        self.class_tally = {c: _Tally() for c in classes}
+        self.node_tally = {n.name: _NodeTally() for n in evaluator.nodes}
+        self.windows: dict[int, dict[str, object]] = {}
+        self.spans: dict[str, list[_Span]] = {c: [] for c in classes}
+        self.spans_dropped: dict[str, int] = {c: 0 for c in classes}
+        self._open: dict[str, _Span | None] = {c: None for c in classes}
+        self.trips: list[Trip] = []
+        self.trip_count = 0
+        self.first_ts: float | None = None
+        self.last_ts: float | None = None
+        self.watchdogs: dict[str, StallWatchdog] = {}
+
+    # -- inputs ---------------------------------------------------------------
+
+    def add_sample_round(self, rnd: Round) -> None:
+        for name, s in rnd.samples.items():
+            t = self.node_tally.get(name)
+            if t is None or rnd.tail:
+                continue
+            t.samples += 1
+            if s.tip is not None:
+                t.ok += 1
+                if not s.tip.origin:
+                    t.past_genesis += 1
+                t.first_tip = t.first_tip or s.tip
+                t.last_tip = s.tip
+            else:
+                k = s.error or "missing"
+                t.failures[k] = t.failures.get(k, 0) + 1
+
+    def add_trip(self, trip: Trip) -> None:
+        self.trip_count += 1
+        if len(self.trips) < _MAX_LISTED:
+            self.trips.append(trip)
+        self._window(trip.at)["watchdog_trips"] += 1  # type: ignore[operator]
+
+    def add(self, e: Evaluated) -> None:
+        ts = e.round.ts
+        self.first_ts = ts if self.first_ts is None else self.first_ts
+        self.last_ts = ts
+        w = self._window(ts)
+        for _ in range(e.missing_before):
+            for p in self.ev.pairs:
+                self.pair_tally[p].add(False, ["missing"], None, None)
+            for c in self.class_tally:
+                self._class_round(c, w, ts, False, ["missing"], None)
+        per_class: dict[str, list[tuple[tuple[str, str], PairResult]]] = {}
+        for p, r in e.pairs.items():
+            self.pair_tally[p].add(r.ok, [r.kind], r.slot_distance, r.match)
+            per_class.setdefault(self.ev.pair_class(p), []).append((p, r))
+        for c, results in per_class.items():
+            ok = all(r.ok for _, r in results)
+            kinds = [r.kind for _, r in results if not r.ok]
+            dists = [r.slot_distance for _, r in results if r.slot_distance is not None]
+            self._class_round(c, w, ts, ok, kinds, max(dists) if dists else None)
+
+    def _class_round(
+        self, c: str, w: dict[str, object], ts: float, ok: bool, kinds: list[str], dist: int | None
+    ) -> None:
+        self.class_tally[c].add(ok, kinds, dist, None)
+        wt = w["classes"][c]  # type: ignore[index]
+        wt.add(ok, kinds, dist, None)
+        span = self._open[c]
+        if ok:
+            self._open[c] = None
+            return
+        if span is None:
+            span = _Span(ts, ts)
+            self._open[c] = span
+            if len(self.spans[c]) < _MAX_LISTED:
+                self.spans[c].append(span)
+            else:
+                self.spans_dropped[c] += 1
+        span.end = ts
+        span.rounds += 1
+        for k in set(kinds):
+            span.kinds[k] = span.kinds.get(k, 0) + 1
+
+    def _window(self, ts: float) -> dict[str, object]:
+        i = max(0, int((ts - self.started) // self.window_seconds))
+        w = self.windows.get(i)
+        if w is None:
+            start = self.started + i * self.window_seconds
+            w = {
+                "start": round(start, 3),
+                "end": round(start + self.window_seconds, 3),
+                "classes": {c: _Tally() for c in self.class_tally},
+                "watchdog_trips": 0,
+            }
+            self.windows[i] = w
+        return w
+
+    # -- output ---------------------------------------------------------------
+
+    def verdict(self) -> dict[str, object]:
+        """The run's verdict (module docstring, "Verdict").
+
+        Fails closed when vibe produced nothing: a vibe run (the default) with
+        no vibe node, no vibe pair, no judged vibe round or no vibe tip past
+        genesis is not ok, because "nothing disagreed" is not agreement. Only
+        a run declared a Haskell-only control (``haskell_control``) is judged
+        without vibe, and its verdict says so (``run``).
+        """
+        agreed: dict[str, bool | None] = {}
+        reasons: list[str] = []
+        for c in ("vibe", "control"):
+            t = self.class_tally.get(c)
+            agreed[c] = None if t is None else (t.rounds > 0 and t.agreed == t.rounds)
+            if t is not None and t.rounds == 0:
+                reasons.append(f"{c}: no round was judged")
+            elif t is not None and t.agreed < t.rounds:
+                reasons.append(f"{c}: {t.rounds - t.agreed} of {t.rounds} rounds did not agree")
+        watchdog_ok = self.trip_count == 0
+        if not watchdog_ok:
+            reasons.append(f"watchdog: {self.trip_count} stall trip(s)")
+        # A Haskell node that never left genesis agrees with every tip through
+        # genesis, so agreement alone does not show the devnet produced a chain;
+        # without a horizon no watchdog catches it either. Every Haskell node
+        # must report a tip past genesis, in a control run and a vibe run alike.
+        haskell_silent = [
+            n.name
+            for n in self.ev.nodes
+            if n.kind == "haskell" and self.node_tally[n.name].past_genesis == 0
+        ]
+        if haskell_silent:
+            reasons.append(
+                f"control: {', '.join(haskell_silent)} reported no tip past genesis in a judged round"
+            )
+        observed: bool | None
+        if self.run == RUN_HASKELL_CONTROL:
+            observed = None
+            if agreed["control"] is None:
+                reasons.append("control: no pair of Haskell nodes to compare")
+        else:
+            # Every monitored vibe node must have produced something: one that
+            # only reported genesis beside another that followed the chain is
+            # still a vibe node that produced nothing.
+            silent = [n for n in self.vibe_nodes if self.node_tally[n].past_genesis == 0]
+            observed = bool(self.vibe_nodes) and not silent
+            if not self.vibe_nodes:
+                reasons.append(
+                    "vibe: no vibe node is monitored; a run without vibe is judged only"
+                    " when declared a Haskell-only control (--haskell-control)"
+                )
+            elif agreed["vibe"] is None:
+                reasons.append("vibe: no Haskell node to compare vibe with")
+            elif len(silent) == len(self.vibe_nodes):
+                reasons.append("vibe: no vibe node reported a tip past genesis in a judged round")
+            elif silent:
+                reasons.append(
+                    f"vibe: {', '.join(silent)} reported no tip past genesis in a judged round"
+                )
+        return {
+            "run": self.run,
+            "vibe_observed": observed,
+            "vibe_agreed": agreed["vibe"],
+            "control_agreed": agreed["control"],
+            "watchdog_ok": watchdog_ok,
+            "ok": not reasons,
+            "reasons": reasons,
+        }
+
+    def to_dict(
+        self, ended: float | None = None, *, interrupted: bool = False
+    ) -> dict[str, object]:
+        ev = self.ev
+        classes = {c: t.to_dict() for c, t in self.class_tally.items()}
+        failures: dict[str, int] = {}
+        for t in self.class_tally.values():
+            for k, n in t.failures.items():
+                failures[k] = failures.get(k, 0) + n
+        if self.trip_count:
+            failures["stall"] = self.trip_count
+        verdict = self.verdict()
+        return {
+            "tool": "vibe.tools.oracle.tipmon",
+            "format": 1,
+            "run": self.run,
+            "started": round(self.started, 3),
+            "ended": round(ended, 3) if ended is not None else None,
+            "first_round": self.first_ts,
+            "last_round": self.last_ts,
+            "interrupted": interrupted,
+            "interval_s": ev.interval_s,
+            "grace_s": ev.grace_s,
+            "probe_timeout_s": self.probe_timeout_s,
+            "window_slots": ev.window_slots,
+            "window_seconds": self.window_seconds,
+            "nodes": {
+                n.name: {
+                    "kind": n.kind,
+                    "method": n.method,
+                    "target": n.target,
+                    "samples": self.node_tally[n.name].samples,
+                    "ok": self.node_tally[n.name].ok,
+                    "past_genesis": self.node_tally[n.name].past_genesis,
+                    "failures": dict(sorted(self.node_tally[n.name].failures.items())),
+                    "first_tip": _tip_dict(self.node_tally[n.name].first_tip),
+                    "last_tip": _tip_dict(self.node_tally[n.name].last_tip),
+                    "max_quiet_s": (
+                        round(self.watchdogs[n.name].max_quiet_s, 3)
+                        if n.name in self.watchdogs
+                        else None
+                    ),
+                }
+                for n in ev.nodes
+            },
+            "pairs": {
+                f"{a}|{b}": {"class": ev.pair_class((a, b)), **self.pair_tally[(a, b)].to_dict()}
+                for a, b in ev.pairs
+            },
+            "classes": classes,
+            "failures_by_kind": dict(sorted(failures.items())),
+            "spans": {c: [s.to_dict() for s in spans] for c, spans in self.spans.items()},
+            "spans_dropped": self.spans_dropped,
+            "windows": [
+                {
+                    "start": w["start"],
+                    "end": w["end"],
+                    "classes": {c: t.to_dict() for c, t in w["classes"].items()},  # type: ignore[attr-defined]
+                    "watchdog_trips": w["watchdog_trips"],
+                }
+                for _, w in sorted(self.windows.items())
+            ],
+            "watchdog": {
+                "horizon": None if self.horizon is None else self.horizon.to_dict(),
+                "trip_count": self.trip_count,
+                "trips": [t.to_dict() for t in self.trips],
+            },
+            "verdict": verdict,
+        }
+
+
+# ---------------------------------------------------------------------------
+# The monitor
+# ---------------------------------------------------------------------------
+
+
+def steady_clock(
+    wall: Callable[[], float] = time.time, mono: Callable[[], float] = time.monotonic
+) -> Callable[[], float]:
+    """Epoch seconds that never step: the wall clock read once, then the monotonic clock.
+
+    Round times order the evidence (history, lookahead, fork evidence) and
+    run the stall clocks, so a wall-clock step (an NTP correction) must not
+    reach them. ``ChainWatchdog`` reads ``getCurrentTime`` (ChainWatchdog.hs:
+    102, :109); over a run the two differ only by such steps.
+    """
+    offset = wall() - mono()
+    return lambda: offset + mono()
+
+
+class TipMon:
+    """Samples every node, keeps the histories, judges agreement and runs the watchdogs.
+
+    Implements :class:`vibe.tools.oracle.types.TipMonitor`.
+    """
+
+    def __init__(
+        self,
+        nodes: Sequence[NodeSpec],
+        probe: Callable[[NodeSpec], NodeSample],
+        *,
+        horizon: Horizon | None = None,
+        window_slots: int = WINDOW_SLOTS,
+        grace_s: float = DEFAULT_GRACE_S,
+        interval_s: float = DEFAULT_INTERVAL_S,
+        probe_timeout_s: float = PROBE_TIMEOUT_S,
+        window_seconds: float = 3600.0,
+        clock: Callable[[], float] | None = None,
+        sink: Callable[[Round], None] | None = None,
+        started: float | None = None,
+        haskell_control: bool = False,
+    ) -> None:
+        self.nodes = list(nodes)
+        self.probe = probe
+        self.clock = steady_clock() if clock is None else clock
+        self.sink = sink
+        self.evaluator = Evaluator(
+            nodes,
+            window_slots=window_slots,
+            grace_s=grace_s,
+            interval_s=interval_s,
+            probe_timeout_s=probe_timeout_s,
+        )
+        self.started = self.clock() if started is None else started
+        self.summary = Summary(
+            self.evaluator,
+            horizon=horizon,
+            window_seconds=window_seconds,
+            started=self.started,
+            probe_timeout_s=probe_timeout_s,
+            haskell_control=haskell_control,
+        )
+        if horizon is not None:
+            # "no block can appear before genesis start" (ChainWatchdog.hs:101-102)
+            start = max(horizon.system_start, self.started)
+            self.summary.watchdogs = {
+                n.name: StallWatchdog(n.name, horizon.stall_timeout_s, start) for n in nodes
+            }
+        self._next_index = 0
+        self.latest: Round | None = None
+        self._pool: ThreadPoolExecutor | None = None
+
+    # -- feeding ----------------------------------------------------------------
+
+    def ingest(self, rnd: Round) -> None:
+        """Record one round (live or replayed)."""
+        if self.latest is not None and rnd.ts < self.latest.ts:
+            rnd = Round(rnd.index, self.latest.ts, rnd.samples, rnd.tail)  # never back
+        self.latest = rnd
+        self._next_index = rnd.index + 1
+        if self.sink is not None:
+            self.sink(rnd)
+        self.summary.add_sample_round(rnd)
+        if not rnd.tail:
+            for name, wd in self.summary.watchdogs.items():
+                s = rnd.samples.get(name, MISSING)
+                trip = wd.observe(rnd.ts, s.tip)
+                if trip is not None:
+                    self.summary.add_trip(trip)
+        for e in self.evaluator.ingest(rnd):
+            self.summary.add(e)
+
+    def poll(self, tail: bool = False) -> Round:
+        """Probe every node at once and ingest the round."""
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(max_workers=len(self.nodes))
+        ts = self.clock()
+        futures = {n.name: self._pool.submit(self.probe, n) for n in self.nodes}
+        samples = {}
+        for name, fut in futures.items():
+            try:
+                samples[name] = fut.result()
+            except Exception as e:  # noqa: BLE001 - a probe bug is a failure, never agreement
+                samples[name] = NodeSample(None, "unreachable", f"probe error: {e!r}"[:300])
+        rnd = Round(self._next_index, ts, samples, tail)
+        self.ingest(rnd)
+        return rnd
+
+    def finish(self) -> None:
+        for e in self.evaluator.finish():
+            self.summary.add(e)
+        if self._pool is not None:
+            self._pool.shutdown(wait=False)
+            self._pool = None
+
+    # -- TipMonitor -------------------------------------------------------------
+
+    def sample(self) -> dict[str, PingTip | None]:
+        rnd = self.poll()
+        return {
+            n: (s.tip.to_ping(s.latency_s) if s.tip is not None else None)
+            for n, s in rnd.samples.items()
+        }
+
+    def agreement(self, window_slots: int = WINDOW_SLOTS) -> TipAgreementReport:
+        """The latest round's verdict, with the history so far (no lookahead); fails closed."""
+        rnd = self.latest
+        if rnd is None:
+            return TipAgreementReport(window_slots, False, {}, "no sample yet")
+        tips = {
+            n: (s.tip.to_ping(s.latency_s) if s.tip is not None else None)
+            for n, s in rnd.samples.items()
+        }
+        verdicts = self.evaluator.decide(rnd, rnd.ts, window_slots)
+        bad = [f"{a}|{b}: {r.kind}" for (a, b), r in verdicts.items() if not r.ok]
+        return TipAgreementReport(
+            window_slots, not bad, tips, "; ".join(bad) if bad else "all pairs agree"
+        )
+
+
+def replay(
+    rounds: Iterable[Round],
+    nodes: Sequence[NodeSpec],
+    *,
+    horizon: Horizon | None = None,
+    since: float | None = None,
+    until: float | None = None,
+    haskell_control: bool = False,
+    **kw: float,
+) -> dict[str, object]:
+    """Recompute a summary from recorded rounds.
+
+    Only rounds in ``[since, until]`` are judged and counted; the rounds
+    before and after are context (history before, lookahead after), like the
+    live monitor's tail. ``haskell_control`` judges the rounds as a declared
+    Haskell-only control run (``verdict.run``).
+    """
+    sel = list(rounds)
+    counted = [
+        r
+        for r in sel
+        if not r.tail and (since is None or r.ts >= since) and (until is None or r.ts <= until)
+    ]
+    if not counted:
+        raise ValueError("no rounds in the range")
+    started = since if since is not None else counted[0].ts
+    mon = TipMon(
+        nodes,
+        lambda n: MISSING,
+        horizon=horizon,
+        started=started,
+        clock=lambda: started,
+        haskell_control=haskell_control,
+        **kw,
+    )
+    if horizon is not None:
+        # The watchdog clocks run from the first recorded round, so a stall
+        # that began before ``since`` trips at the right time.
+        start = max(horizon.system_start, sel[0].ts)
+        for wd in mon.summary.watchdogs.values():
+            wd.last_advance = start
+    for r in sel:
+        before = since is not None and r.ts < since
+        if before:
+            for name, wd in mon.summary.watchdogs.items():
+                wd.observe(
+                    r.ts, r.samples.get(name, MISSING).tip
+                )  # trips before the range are dropped
+        context = r.tail or before or (until is not None and r.ts > until)
+        mon.ingest(Round(r.index, r.ts, r.samples, context))
+    mon.finish()
+    return mon.summary.to_dict(until if until is not None else counted[-1].ts)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def _nodes(args: argparse.Namespace) -> list[NodeSpec]:
+    specs = list(args.node or [])
+    if not specs and os.environ.get("TIPMON_NODES"):
+        specs = [s for s in os.environ["TIPMON_NODES"].split(",") if s.strip()]
+    nodes = [NodeSpec.parse(s.strip()) for s in specs]
+    vibe = [n.name for n in nodes if n.kind != "haskell"]
+    if args.haskell_control and vibe:
+        raise SystemExit(
+            f"--haskell-control: a Haskell-only control run monitors no vibe node, got {vibe}"
+        )
+    return nodes
+
+
+def _write_json(path: Path, obj: object) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=2, sort_keys=True) + "\n")
+    tmp.replace(path)
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    nodes = _nodes(args)
+    horizon = load_horizon(args.genesis) if args.genesis else None
+    args.out.mkdir(parents=True, exist_ok=True)
+    samples_path = args.out / "samples.jsonl"
+    summary_path = args.out / "summary.json"
+    fh = samples_path.open("a")
+
+    def sink(rnd: Round) -> None:
+        fh.write(rnd.to_json() + "\n")
+        fh.flush()
+
+    probe = CliProbe(args.magic, cardano_cli=args.cardano_cli, timeout_s=args.probe_timeout)
+    mon = TipMon(
+        nodes,
+        probe,
+        horizon=horizon,
+        window_slots=args.window_slots,
+        grace_s=args.grace,
+        interval_s=args.interval,
+        probe_timeout_s=args.probe_timeout,
+        window_seconds=args.window_seconds,
+        sink=sink,
+        haskell_control=args.haskell_control,
+    )
+
+    # PID 1 in a container ignores SIGTERM unless it handles it.
+    def stop(signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt(signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    duration = args.duration
+    end = None if duration is None else mon.started + duration
+    tail_end = None if end is None else end + args.grace
+    interrupted = False
+    last_write = 0.0
+    print(
+        json.dumps(
+            {
+                "tipmon": "start",
+                "nodes": [n.name for n in nodes],
+                "run": mon.summary.run,
+                "horizon": horizon.to_dict() if horizon else None,
+            }
+        ),
+        flush=True,
+    )
+    try:
+        while tail_end is None or mon.clock() < tail_end:
+            tick = time.monotonic()
+            rnd = mon.poll(tail=end is not None and mon.clock() > end)
+            if args.verbose:
+                print(rnd.to_json(), flush=True)
+            if time.monotonic() - last_write >= 60:
+                _write_json(summary_path, mon.summary.to_dict(mon.clock()))
+                last_write = time.monotonic()
+            time.sleep(max(0.0, args.interval - (time.monotonic() - tick)))
+    except KeyboardInterrupt:
+        interrupted = True
+    mon.finish()
+    fh.close()
+    summary = mon.summary.to_dict(mon.clock(), interrupted=interrupted)
+    _write_json(summary_path, summary)
+    print(json.dumps({"tipmon": "end", "verdict": summary["verdict"]}), flush=True)
+    return 0 if summary["verdict"]["ok"] else 1  # type: ignore[index]
+
+
+def _cmd_replay(args: argparse.Namespace) -> int:
+    nodes = _nodes(args)
+    rounds = read_rounds(args.samples.read_text().splitlines())
+    if not nodes:
+        raise SystemExit("replay needs --node (or TIPMON_NODES) to know each node's kind")
+    horizon = load_horizon(args.genesis) if args.genesis else None
+    summary = replay(
+        rounds,
+        nodes,
+        horizon=horizon,
+        since=args.since,
+        until=args.until,
+        haskell_control=args.haskell_control,
+        window_slots=args.window_slots,
+        grace_s=args.grace,
+        interval_s=args.interval,
+        probe_timeout_s=args.probe_timeout,
+        window_seconds=args.window_seconds,
+    )
+    text = json.dumps(summary, indent=2, sort_keys=True)
+    if args.out:
+        args.out.write_text(text + "\n")
+    print(text)
+    return 0 if summary["verdict"]["ok"] else 1  # type: ignore[index]
+
+
+def _cmd_horizon(args: argparse.Namespace) -> int:
+    print(json.dumps(load_horizon(args.genesis).to_dict(), indent=2, sort_keys=True))
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m vibe.tools.oracle.tipmon", description=__doc__.split("\n")[0]
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    def common(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--node",
+            action="append",
+            help="NAME=haskell|vibe:cli|ping:TARGET (repeatable; default $TIPMON_NODES)",
+        )
+        p.add_argument("--genesis", type=Path, help="shelley-genesis.json (enables the watchdog)")
+        p.add_argument("--window-slots", type=int, default=WINDOW_SLOTS)
+        p.add_argument("--grace", type=float, default=DEFAULT_GRACE_S, help="lookahead seconds")
+        p.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_S)
+        p.add_argument("--probe-timeout", type=float, default=PROBE_TIMEOUT_S)
+        p.add_argument("--window-seconds", type=float, default=3600.0)
+        p.add_argument(
+            "--haskell-control",
+            action="store_true",
+            help="judge a Haskell-only control run (no vibe node); without it a run"
+            " in which vibe produced nothing fails closed",
+        )
+
+    p = sub.add_parser("run", help="sample the nodes and write samples.jsonl and summary.json")
+    common(p)
+    p.add_argument("--magic", type=int, default=int(os.environ.get("TIPMON_MAGIC", "42")))
+    env_duration = os.environ.get("TIPMON_DURATION")
+    p.add_argument(
+        "--duration",
+        type=float,
+        default=float(env_duration) if env_duration else None,
+        help="seconds (default $TIPMON_DURATION, else until stopped)",
+    )
+    p.add_argument("--cardano-cli", default="cardano-cli")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--verbose", action="store_true", help="print every round")
+    p.set_defaults(func=_cmd_run)
+
+    p = sub.add_parser("replay", help="recompute a summary from samples.jsonl")
+    common(p)
+    p.add_argument("--samples", type=Path, required=True)
+    p.add_argument("--since", type=float)
+    p.add_argument("--until", type=float)
+    p.add_argument("--out", type=Path)
+    p.set_defaults(func=_cmd_replay)
+
+    p = sub.add_parser("horizon", help="print the ChainWatchdog horizon of a genesis")
+    p.add_argument("--genesis", type=Path, required=True)
+    p.set_defaults(func=_cmd_horizon)
+
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
