@@ -29,7 +29,12 @@ if tip is not None:
     prev_block_number = tip_slot  # ← BUG: uses slot as block number
 ```
 
-### **BUG 1: `prev_block_number = tip_slot`**
+### Status (M7.8.5a): `mkCurrentBlockContext` is ported, not yet wired in
+`vibe.cardano.forge.block_context.mk_current_block_context` is now a pure port of all five branches of `mkCurrentBlockContext` (`Ouroboros/Consensus/NodeKernel/Forge.hs:193-261`): genesis gives `expectedFirstBlockNo` (0 for Cardano), an empty fragment builds on its anchor or reports `TraceSlotIsImmutable`, a tip before the slot builds on the tip, a tip after it reports `TraceBlockFromFuture`, and a tip in the same slot gives a **sibling** (same block number, same predecessor) unless the tip is an EBB. It is checked against the 460 Haskell-forged preview blocks of the ImmutableDB fixtures and the `Header_Conway` golden.
+
+The forge loop still reads the ChainDB tip and passes `prev_block_number` / `prev_header_hash` to `forge_block`, which numbers the block `prev_block_number + 1` (0 after genesis). That handles the `LT` and genesis cases but not the same-slot sibling (finding FORGE-3: we forge `blockNo + 1` on the tip, which Haskell rejects as `UnexpectedBlockNo` when both blocks are in one slot), the immutable-slot or the future-tip exits. Swapping those call sites to `mk_current_block_context` is the rest of M7.8.5.
+
+### **BUG 1 (historical): `prev_block_number = tip_slot`**
 We use the **slot number** as the block number. The Haskell node uses `succ (blockNo tipHeader)` — the actual block number from the header, which is different from the slot number. Slots can be empty (no block produced), so slot numbers grow faster than block numbers. On a chain with 10% active slots, slot 100 might have block number 10.
 
 **Impact:** Our forged blocks have wrong `block_number` in the header. The receiving Haskell node checks `blockNo == prev_blockNo + 1` and this will fail.

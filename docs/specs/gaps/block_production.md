@@ -670,3 +670,21 @@ Closing defers instead of masking: once its owner starts closing a registry, fai
 - Gates 3 and 4 remain, as a deliberate interim deviation. Past an epoch boundary the loop has no forecast of the next epoch's ledger view. Its stake snapshot is still the tip epoch's, and its next-epoch nonce is the candidate nonce alone rather than Haskell's tick. Forging there could produce a block that Haskell rejects. The rest of M7.8.15 (VNODE-579) replaces the loop with a port of `forge`, which uses `tickChainDepState` and `ledgerViewForecastAt` at the predecessor. One of that card's acceptance items is removing gates 3 and 4 once the loop uses the ticked next-epoch nonce and stake.
 
 **Discovered during:** M7.3.6 devnet run R2a (2026-12-23), review of the run's forge-loop log
+
+## Forging — the forge numbers blocks without `mkCurrentBlockContext`, which is ported but not yet called
+
+**Spec reference:** none (node behaviour). Haskell: `getBlockContext`, `blockContextFromPrevHeader` and `mkCurrentBlockContext` (ouroboros-consensus 5.5.0.0, diffusion library, `Ouroboros/Consensus/NodeKernel/Forge.hs:162-261`); `expectedFirstBlockNo` (`HeaderValidation.hs:311-313`; for Cardano the first era's, `HardFork/Combinator/Block.hs:237-240`, Byron's `BlockNo 0`); `headerIsEBB` (`Block/Abstract.hs:173`).
+
+**Era:** all
+
+**Spec says:** a slot leader extends its selected chain; when another leader's block is already in the slot, the new block competes with it.
+
+**Haskell does:** reads `ChainDB.getCurrentChain` and, by the five branches of `mkCurrentBlockContext`, forges `expectedFirstBlockNo` on genesis, builds on the anchor of an empty fragment unless the anchor's slot is not before the current slot (`TraceSlotIsImmutable`), builds on a tip before the slot, refuses a tip after the slot (`TraceBlockFromFuture`), and for a tip in the current slot forges a sibling: the tip's own block number on the tip's predecessor (or the successor of the tip, if it is an EBB).
+
+**Delta:** M7.8.5a ports all five branches as `vibe.cardano.forge.block_context.mk_current_block_context`, checked on the 460 Haskell-forged preview Conway blocks of the ImmutableDB fixtures and on the `Header_Conway` golden. The forge does not call it yet: `node/forge_loop.py` reads the ChainDB tip and `forge/block.py` numbers the block `prev_block_number + 1` (0 after genesis). A tip in the forge slot therefore gets a child (`blockNo + 1`, a slot equal to its parent's) where Haskell forges a sibling, and the immutable and future-tip exits are missing (fidelity review FORGE-3). One part of the port also stays narrower than Haskell: `headerIsEBB` of a Byron-era `HardForkHeader` raises `ByronBlockNotSupported` instead of answering, as every Byron header does in vibe-node (DEFER-LOW; see the consensus gap on `TipInfoIsEBB`).
+
+**Implications:** until the call sites switch, a same-slot election after another leader's block yields a child in its parent's slot, which Haskell's `validateEnvelope` rejects as `UnexpectedSlotNo` (`minimumNextSlotNo` is `succ`, `HeaderValidation.hs:333-342`), costing that slot; it never changes which blocks vibe-node accepts. The Byron restriction matters only for a chain whose volatile fragment holds Byron headers, which no target network has.
+
+**Status:** defect (node path), open. Ported in M7.8.5a; the call-site swap in `forge/block.py` and `node/forge_loop.py` is the rest of M7.8.5, and the devnet same-slot check (no `UnexpectedBlockNo` in the Haskell logs) is M7.8.15's.
+
+**Discovered during:** M7.8.5a (block context port, 2026-12-24)
