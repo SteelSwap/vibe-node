@@ -36,8 +36,8 @@
 # horizon.json, and phase-<name>.summary.json (`tipmon replay` over each phase).
 # While the run lasts, samples.jsonl and summary.json are copied out of the
 # monitor every SNAPSHOT_SECONDS (60) and events.tsv gets each phase boundary
-# as it happens, so a run cut short (a lost SSH session ends it through
-# devnet-run's teardown) still leaves its data up to the last copy.
+# as it happens. If the run is cut short, devnet-run's teardown ends it, and it
+# still leaves its data up to the last copy.
 set -euo pipefail
 
 : "${PROJECT:?run through infra/devnet/devnet-run}" "${PROFILE:?}" "${DEVNET_LOG_DIR:?}"
