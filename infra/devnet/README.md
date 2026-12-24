@@ -107,6 +107,13 @@ the **long slot**, one devnet at a time with no time limit (the m7.0.6 lock,
 and the default), and the **short slot**, one more devnet next to it for
 checks of at most 15 minutes.
 
+The console names neither the host nor its paths, so it can be pasted into a
+results file or a PR as it is. Both ssh calls run at `LogLevel=ERROR`, which
+drops the "Connection to <host> closed." line `ssh -tt` prints at INFO and
+keeps real errors. The teardown names its log as
+`$VIBE_DEVNET_DIR/logs/<project>.log` (or `.../short/logs/...`), not as the
+expanded lock directory.
+
 ```bash
 cp infra/devnet/devnet.local.env.example infra/devnet/devnet.local.env   # gitignored
 $EDITOR infra/devnet/devnet.local.env        # VIBE_DEVNET_HOST, VIBE_DEVNET_SESSION

@@ -526,6 +526,9 @@ def test_default_long_run_matches_m7_0_6(tmp_path: Path):
         ]
         assert not (host.dir / "short").exists()
         out1 = IMAGE_LINE.sub("", out1)
+        # The other documented change: the log path is shown under
+        # $VIBE_DEVNET_DIR, not as the expanded lock directory.
+        out1 = out1.replace("logs in $VIBE_DEVNET_DIR/", f"logs in {host.dir}/")
         seen.append((holder, queue, calls, normalise(out1, first.project, host.root)))
     assert seen[0] == seen[1]
 
@@ -608,14 +611,52 @@ def test_devnet_run_default_is_unchanged(tmp_path: Path):
     )
     assert rc_old == rc_new == 0, (out_old, out_new)
     assert len(new_calls) == 2 and new_calls[0]["stdin_bytes"] > 0
-    # The one addition: the shipped commit, for the image labels and tags.
+    # The two additions: the shipped commit, for the image labels and tags, and
+    # ssh's LogLevel=ERROR (no "Connection to <host> closed." on the console).
     revision = re.compile(r"env VIBE_DEVNET_REVISION=[0-9a-f]{40} (?=bash )")
     assert revision.search(new_calls[1]["argv"][-1]), new_calls[1]
+    quiet = '"-o", "LogLevel=ERROR", '
+    assert all(quiet in json.dumps(c["argv"]) for c in new_calls), new_calls
     strip = lambda calls: [  # noqa: E731
-        RUN_ID.sub("<id>", revision.sub("", json.dumps(c["argv"]))) for c in calls
+        RUN_ID.sub("<id>", revision.sub("", json.dumps(c["argv"]).replace(quiet, "")))
+        for c in calls
     ]
     assert strip(old_calls) == strip(new_calls)
     assert RUN_ID.sub("<id>", out_old) == RUN_ID.sub("<id>", out_new)
+
+
+def test_devnet_run_keeps_the_host_name_off_the_console(tmp_path: Path):
+    """``ssh -tt`` prints "Connection to <host> closed." at log level INFO
+    (OpenSSH clientloop). Both ssh calls run at LogLevel=ERROR, which drops that
+    line and keeps real errors, so a pasted console never names the host.
+    """
+    rc, out, calls = devnet_run(
+        tmp_path, REPO / "infra/devnet/devnet-run", "--purpose", "smoke", "--duration", "5m"
+    )
+    assert rc == 0, out
+    assert len(calls) == 2
+    for c in calls:
+        argv = c["argv"]
+        assert "LogLevel=ERROR" in argv and argv[argv.index("LogLevel=ERROR") - 1] == "-o", argv
+
+
+@pytest.mark.parametrize("slot", ["long", "short"])
+def test_the_log_path_is_printed_under_the_lock_dir_setting(host: Host, slot: str):
+    """The teardown names the log as ``$VIBE_DEVNET_DIR/...``, never the expanded
+    lock directory, which on a real host is under a home directory.
+    """
+    if slot == "short":
+        other = host.start("long")
+        other.wait_started()
+    run = host.start(slot, command=["true"])
+    out = run.finish()
+    assert run.rc == 0, out
+    rel = "/logs/" if slot == "long" else "/short/logs/"
+    assert f"logs in $VIBE_DEVNET_DIR{rel}{run.project}.log" in out, out
+    assert str(host.dir) not in out.split("released the lock")[-1]
+    if slot == "short":
+        other.release()
+        assert other.finish() and other.rc == 0
 
 
 def test_devnet_run_short_slot(tmp_path: Path):

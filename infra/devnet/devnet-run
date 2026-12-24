@@ -170,9 +170,12 @@ ship() {
         git -C "$ROOT/$sub" archive --format=tar --prefix="$sub/" "$sha"
     done
 }
-ship | ssh -o BatchMode=yes "$host" \
+# LogLevel=ERROR on both: at INFO, ssh -tt ends with "Connection to <host>
+# closed." (OpenSSH clientloop), which names the host on every console. Real
+# errors still print.
+ship | ssh -o BatchMode=yes -o LogLevel=ERROR "$host" \
     "set -e; d=$dir; mkdir -p \"\$d/$runs/$project\"; tar -x -i -C \"\$d/$runs/$project\""
 
 # -tt: a local Ctrl-C or a dropped connection reaches the host-side trap.
-exec ssh -tt -o BatchMode=yes "$host" \
+exec ssh -tt -o BatchMode=yes -o LogLevel=ERROR "$host" \
     "d=$dir; exec ${hostenv:+env $hostenv}bash \"\$d/$runs/$project/infra/devnet/lib/host-run.sh\" \"\$d\" $(q "$project" "$profile" "$session" "$branch@${commit:0:12}" "$purpose" "$duration" "$nowait" "$@")"
