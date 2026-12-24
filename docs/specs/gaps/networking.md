@@ -1273,7 +1273,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** this is reachable from a node path, so it is a **defect**. Measured in the M7.3 devnet run `20261223t213008-5da2` (2026-12-23): the two Haskell nodes logged 20 `ChainSync.Client.Exception InvalidIntersection (Point Origin)` (10 each) against vibe-node's server, and each one tears down the connection. The Haskell nodes adopted 33 of vibe-node's blocks in that run, against 51 in run `20261223t211054-42ef`, which had none of these exceptions. Forged blocks stop propagating to Haskell, so the nodes can disagree on the tip. It does not change which blocks vibe-node accepts.
 
-**Status:** defect (node path), fidelity review NET-9 / LIVE-6; the fix is the `FollowerState` port.
+**Status:** interim repair in M7.7.7 (VNODE-484, LIVE-6); devnet verification pending. `ChainFollower.find_intersect` now does what Haskell's `forward` does (`ChainDB/Impl/Follower.hs:444-489`, `findM checkIfPointOnChain`). It answers with the first offered point that is on vibe-node's chain, where a point matches on both slot and hash, or with Origin when the client offered it. Otherwise it returns `MsgIntersectNotFound` and leaves the follower where it was. The interim follower sees only the in-memory fragment, so a point older than the fragment is still not found; Haskell would find it in the ImmutableDB. The `FollowerState` port (M7.6.5) and the new servers (rest of M7.7.7) close that. The same branch cancels each inbound connection's waiter on the shutdown event, which used to leak one task per reconnect.
 
 **Discovered during:** fidelity review (NET-9); measured in the M7.3.6 devnet re-run (2026-12-23).
 

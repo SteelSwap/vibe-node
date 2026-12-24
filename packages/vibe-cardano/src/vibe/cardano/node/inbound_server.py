@@ -111,6 +111,23 @@ def setup_n2c_mux(bearer: Bearer) -> Multiplexer:
     return mux
 
 
+async def _wait_mux_or_shutdown(
+    mux_task: asyncio.Task[None], shutdown_event: asyncio.Event
+) -> None:
+    """Wait until the connection's mux ends or the node shuts down.
+
+    The waiter on the node-long ``shutdown_event`` is cancelled on the way
+    out. Left pending, one waiter per connection piled up for the life of
+    the node: a relay that reconnected after every rejected intersection
+    leaked one task per retry (LIVE-6).
+    """
+    shutdown_wait = asyncio.create_task(shutdown_event.wait(), name="conn-shutdown-wait")
+    try:
+        await asyncio.wait([mux_task, shutdown_wait], return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        shutdown_wait.cancel()
+
+
 async def run_n2n_server(
     host: str,
     port: int,
@@ -223,10 +240,7 @@ async def run_n2n_server(
             await launch_initiator_bundle(init_channels, stop, peer_info=str(peer_info))
 
             # Wait for mux to end (peer disconnect) or shutdown.
-            done, _ = await asyncio.wait(
-                [mux_task, asyncio.create_task(shutdown_event.wait())],
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            await _wait_mux_or_shutdown(mux_task, shutdown_event)
 
         except (HandshakeError, ConnectionError, MuxClosedError) as exc:
             logger.info("N2N inbound %s: %s (%s)", peer_info, exc, type(exc).__name__)
@@ -423,10 +437,7 @@ async def run_n2c_server(
             )
 
             # Wait for mux to end (client disconnect) or shutdown.
-            done, _ = await asyncio.wait(
-                [mux_task, asyncio.create_task(shutdown_event.wait())],
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            await _wait_mux_or_shutdown(mux_task, shutdown_event)
 
         except (HandshakeError, ConnectionError, MuxClosedError) as exc:
             logger.debug("N2C connection ended: %s", exc)
