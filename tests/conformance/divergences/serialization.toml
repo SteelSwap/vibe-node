@@ -345,39 +345,11 @@ raises = ["NotImplementedError"]
 note = "cardano/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Allegra]"
-finding = "SER-8"
-owner_branch = "m7.1.5-shelley-headers"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/Header allegra: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Alonzo]"
-finding = "SER-8"
-owner_branch = "m7.1.5-shelley-headers"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/Header alonzo: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Dijkstra]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
 raises = ["UnsupportedEra"]
 note = "cardano/n2n/Header Dijkstra: the m7.1.7 strict header decoder raises UnsupportedEra for era index 7; the era is NEW (plan §7.1)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Mary]"
-finding = "SER-8"
-owner_branch = "m7.1.5-shelley-headers"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/Header mary: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Shelley]"
-finding = "SER-8"
-owner_branch = "m7.1.5-shelley-headers"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/hashtx.hex]"
@@ -483,13 +455,6 @@ finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
 raises = ["MissingCodecError"]
 note = "shelley/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/ShelleyNodeToNodeVersion1/Header]"
-finding = "SER-8"
-owner_branch = "m7.1.5-shelley-headers"
-raises = ["MissingCodecError"]
-note = "shelley/n2n/Header shelley: no strict vibe TPraos header codec (m7.1.5) under the m7.1.7 HFC header codec (decode_n2n_header_strict, header decoder registry)"
 
 # CDDL lane (m7.0.5, VNODE-451): tests/conformance/cddl, run against the
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").

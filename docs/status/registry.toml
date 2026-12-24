@@ -227,7 +227,17 @@ id = "m7.1.5"
 slug = "shelley-headers"
 session = "S1"
 kind = "repair"
-findings = ["CPH-18", "SER-8", "SER-9", "CRYPTO-11"]
+findings = ["CPH-18", "CRYPTO-11"]
+labels = []
+
+# Split out of m7.1.5 (VNODE-640, created with Elder's approval 2026-12-23):
+# the TPraos headers, with SER-8 and SER-9 moved over from m7.1.5.
+[[module]]
+id = "m7.1.5b"
+slug = "tpraos-headers"
+session = "S1"
+kind = "repair"
+findings = ["SER-8", "SER-9"]
 labels = []
 
 [[module]]
