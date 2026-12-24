@@ -74,8 +74,8 @@ The hard fork combinator (HFC), the era index, the extended ledger state and the
 | `consensus/ledger/extended.py` | `Ouroboros.Consensus.Ledger.Extended` | `ExtLedgerState` (ledger, header and Peras state), the four `ExtValidationError` constructors, `PerasState` placeholder, `TopLevelConfig`; codec encodes a list of 3 and decodes 2 or 3 | 3.13, 3.14 |
 | `consensus/hardfork/cardano/protocol_params.py` | `Cardano.Node` (`CardanoProtocolParams`), cardano-node `Protocol/Cardano.hs` | hard fork triggers, `cardanoProtocolVersion` 11.6 (12.0 with experimental hard forks) | 3.7 |
 | `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16; `cardano_ledger_config` 3.12 |
-| `consensus/blockchain_time.py` | `Ouroboros.Consensus.BlockchainTime` | `SystemStart`, `RelativeTime`, `SlotLength`, `SystemTime`, `BlockchainTime`, `CurrentSlot` | 3.17 |
-| `consensus/in_future_check.py` | `ChainSync.Client.InFutureCheck` | `ClockSkew` (default 2 s), `FarFutureHeaderException` | 3.17 |
+| `consensus/blockchain_time.py` | `Ouroboros.Consensus.BlockchainTime` | `SystemStart`, `RelativeTime`, `SlotLength`, `SystemTime`, `BlockchainTime`, `CurrentSlot` | 3.17a (implemented, see below); node wiring 3.17b |
+| `consensus/in_future_check.py` | `ChainSync.Client.InFutureCheck` | `ClockSkew` (default 2 s), `FarFutureHeaderException` | 3.17a (implemented, see below); ChainSync wiring in system 7 |
 
 ```mermaid
 flowchart LR
@@ -145,7 +145,7 @@ Evidence, all computed by Haskell:
 - `packages/vibe-cardano/tests/consensus/test_hfc_history_golden.py`: the N2C `Result_HardFork` golden (the `GetInterpreter` result) and the eight `EraParams` of the `LedgerConfig` golden decode and re-encode byte for byte, and `summarize` of the example shape gives the golden summary.
 - `tests/conformance/consensus/test_hfc_history_replay.py` replays the `hfc-history` exporter's vectors (`tests/conformance/vectors/consensus/hfc-history/`, built by `infra/ledger-oracle`, README "HFC history vectors"): 300 summaries from Haskell's own `genSummary`, 200 `summarize` cases from `genShape`, 6 mainnet-, preprod- and devnet-shaped summaries, every slot and epoch up to two past the horizon and times around every bound (picosecond neighbours included), with each answer's era index and `PastHorizonException` at exactly the same arguments; 600 mutated summaries for `invariantSummary`; and 77 CBOR inputs with Haskell's decoder verdict, re-encoding, trailing bytes and `deserialiseOrFail` verdict.
 
-Nothing on the node's path calls the history yet: module 3.17 routes the clock and slot/epoch conversions through it and deletes `slot_arithmetic.py`. The Peras round queries are not ported ([gap entry](../../../specs/gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries)).
+Nothing on the node's path calls the history yet: module 3.17 routes the clock and slot/epoch conversions through it (the library is part 3.17a, below; the wiring and the deletion of `slot_arithmetic.py` are part 3.17b). The Peras round queries are not ported ([gap entry](../../../specs/gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries)).
 
 ::: vibe.cardano.consensus.hardfork.history.era_params
     options:
@@ -163,6 +163,80 @@ Nothing on the node's path calls the history yet: module 3.17 routes the clock a
       members_order: source
 
 ::: vibe.cardano.consensus.hardfork.history.epoch_info
+    options:
+      show_source: false
+      members_order: source
+
+### The hard-fork clock and the header-in-future check (M7.3.17a)
+
+Module 3.17 is split into two parts. Part 3.17a (this section) is the
+library: `hard_fork_blockchain_time` in `consensus/blockchain_time.py`,
+`real_header_in_future_check` in `consensus/in_future_check.py`, and
+`RunWithCachedSummary` in `consensus/hardfork/history/caching.py`. Part 3.17b
+wires the clock into the node (replacing `SlotClock` in `node/run.py`, the
+epoch arithmetic in `node/run.py`, `node/kernel.py` and `node/forge_loop.py`,
+and `fixed_epoch_info` callers), deletes `consensus/slot_arithmetic.py`, and
+runs the devnet and preprod checks. Until 3.17b lands, nothing on the node's
+path calls this code.
+
+| Haskell (ouroboros-consensus 5.5.0.0) | vibe | Notes |
+|---|---|---|
+| `BlockchainTime/WallClock/HardFork.hs` `hardForkBlockchainTime` (:68-151) | `blockchain_time.hard_fork_blockchain_time` | caches `hardForkSummary cfg <$> getLedgerState`, waits for the system start, forks the slot loop as a linked task on the running event loop |
+| `getCurrentSlot'` (:158-176) | `blockchain_time.get_current_slot_` | `CurrentSlotUnknown` and the backoff delay past the horizon, else the slot and the time left in it |
+| `checkValidClockChange` (:121-151, a `where` binding) | `blockchain_time.check_valid_clock_change` | the slot never decreases; a rewind within `max_clock_rewind` is traced, a larger one raises `SystemClockMovedBackException` |
+| `BlockchainTime/WallClock/Util.hs` `TraceBlockchainTimeEvent` | `TraceStartTimeInTheFuture`, `TraceCurrentSlotUnknown`, `TraceSystemClockMovedBack` | |
+| `HardFork/History/Caching.hs` `runWithCachedSummary` | `history.caching.run_with_cached_summary` | a past-horizon query refreshes the summary once and retries |
+| `MiniProtocol/ChainSync/Client/InFutureCheck.hs` `realHeaderInFutureCheck` (:134-176) | `in_future_check.real_header_in_future_check` | onset from `slotToWallclock`; too early when `skew < -(arrival - onset)`, judged on the arrival time; otherwise sleep until the onset |
+
+```mermaid
+sequenceDiagram
+    participant L as ledger tip
+    participant C as RunWithCachedSummary
+    participant T as clock loop
+    participant B as BlockchainTime
+    T->>C: wallclockToSlot(now)
+    C-->>T: slot, time left
+    Note over C: past the horizon: refresh from L, retry once
+    T->>T: checkValidClockChange(prev, new)
+    T->>B: publish slot
+    T->>T: sleep time left (or the backoff delay)
+```
+
+Evidence, all against Haskell's data:
+
+- `tests/conformance/consensus/test_hard_fork_time_vectors.py` runs every
+  time of the 300 `hfc-history` summaries (13,317 instants) through
+  `get_current_slot_` and every slot (11,872) through the in-future
+  judgement: slot, time left and onset equal Haskell's `wallclockToSlot` and
+  `slotToWallclock`, and `CurrentSlotUnknown` / `PastHorizonException` come
+  exactly where Haskell's query was past the horizon. A stale one-era cache
+  gives the same answers after refreshing. On the six Conway devnet
+  snapshots of the `hfc-summary` vectors it runs `hard_fork_blockchain_time`
+  and the judgement end to end from vibe's decoded ledger state, at every era
+  boundary ±1 ps, at the horizon and at sub-slot instants of the 0.1 s slots
+  (0.3 s is slot 3; `int(0.3 / 0.1)` is 2), and the epoch and first slot of
+  the current slot equal Haskell's.
+- `packages/vibe-cardano/tests/consensus/test_hard_fork_blockchain_time.py`
+  covers the loop's control flow with a fake clock: new slots are published,
+  a rewind within the limit keeps the slot, past the horizon the slot is
+  unknown until the ledger moves on, a rewind beyond the limit ends the
+  process through the registry, and the in-future check sleeps until the
+  onset, rejects without waiting, and uses the arrival time.
+
+Devnet verification pending (3.17b): a header for slot now+1 s is accepted
+after waiting and one for now+120 s is rejected, as by the Haskell nodes.
+
+::: vibe.cardano.consensus.blockchain_time
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.hardfork.history.caching
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.in_future_check
     options:
       show_source: false
       members_order: source

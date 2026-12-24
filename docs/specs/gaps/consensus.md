@@ -1380,7 +1380,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** off-by-one slots at exact sub-slot boundaries on fractional-slot devnets, which can misplace a forge or a future-block check by one slot. Mainnet's 1 s slots are exact. Module 3.17 reroutes conversions through the HFC summary and deletes `slot_arithmetic.py`; it should use exact (fixed-point or `Fraction`) time.
 
-**Status:** kept, documented here. Flagged for module 3.17 to switch to exact time; no decision yet.
+**Status:** kept, documented here, until part 3.17b. Part 3.17a (VNODE-650) added the exact replacement: `blockchain_time.hard_fork_blockchain_time` and `in_future_check.real_header_in_future_check` compute with `Fraction` time over the HFC `Summary` and are checked against Haskell's `wallclockToSlot`/`slotToWallclock` answers, including 0.1 s devnet slots (0.3 s is slot 3). Part 3.17b replaces `SlotClock` with them and deletes `slot_arithmetic.py`, which closes this entry.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -1499,3 +1499,23 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 **Status:** kept (DEFER-LOW).
 
 **Discovered during:** M7.3.12 (VNODE-512)
+
+---
+
+## Consensus — the hard-fork clock is an asyncio task with a non-STM summary cache and float sleeps
+
+**Spec reference:** none. Haskell: `hardForkBlockchainTime` (`Ouroboros/Consensus/BlockchainTime/WallClock/HardFork.hs:68-176`), `runWithCachedSummary` (`HardFork/History/Caching.hs:37-58`) and `realHeaderInFutureCheck` (`MiniProtocol/ChainSync/Client/InFutureCheck.hs:134-176`) at ouroboros-consensus 5.5.0.0.
+
+**Era:** all
+
+**Spec says:** nothing about how the clock is scheduled.
+
+**Haskell does:** forks the slot loop with `forkLinkedThread`, keeps the cached `Summary` in a `TVar` updated inside the `STM` query, and sleeps with `threadDelay (nominalDelay d)` (whole microseconds). `hardForkSummary` comes from the block type's `HasHardForkHistory` instance.
+
+**Delta:** vibe's `SystemTime` is asynchronous, so the loop is a `ResourceRegistry.fork_linked_task` on the running event loop (its exception reaches the registry's owner, as a linked thread's does). `RunWithCachedSummary.cached_run_query` is a plain method: the cached summary is one attribute replaced by a single assignment, and a past-horizon answer is an exception, not `Left`. Sleeps are `asyncio.sleep` of the delay as a float number of seconds; every slot, onset and age computation stays an exact `Fraction`. `hardForkSummary` is always the hard fork block's (`combinator.ledger.hard_fork_summary`), the only `HasHardForkHistory` instance vibe has. The trace events are dataclasses passed to the tracer callable; there are no trace namespaces yet (EVID-14).
+
+**Implications:** none observable: the slot, the time left, the in-future verdict and the slot-never-decreases rule are Haskell's, and they are checked against Haskell's `wallclockToSlot`/`slotToWallclock` answers (`tests/conformance/consensus/test_hard_fork_time_vectors.py`). A sleep can differ from Haskell's by less than a microsecond, and the loop reads the clock again after every sleep, so this cannot move a slot.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.3.17a (VNODE-650)
