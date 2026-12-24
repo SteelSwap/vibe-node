@@ -126,6 +126,75 @@ now. The tables are checked against the vendored Haskell sources line by line in
 the five chain-sync time-limit properties of
 `Cardano.Network.Protocol.ChainSync.Codec.TimeLimits.Test`.
 
+## The protocol set of a connection (M7.7.4a, VNODE-671)
+
+`network/node_to_node.py` ports `Cardano.Network.NodeToNode` (cardano-diffusion,
+ouroboros-network f4bf3dd0): `MiniProtocolParameters` with Haskell's defaults,
+`nodeToNodeProtocols`, and every `*ProtocolLimits` budget with `framedSize` and
+`ingressLimitWithMargin`. `register_node_to_node_protocols` puts the set on a
+connection's mux the way `mkMiniProtocolInfo` does (framework `Mux.hs:288-327`).
+Both N2N entry points use it: `run_n2n_server` (inbound) and
+`PeerManager._connect_peer` (outbound).
+
+```mermaid
+sequenceDiagram
+    participant R as remote node
+    participant M as vibe mux
+    participant T as node_to_node
+    Note over M: only the handshake (0) is registered
+    R->>M: MsgProposeVersions
+    M->>R: MsgAcceptVersion (agreed version data)
+    M->>T: node_to_node_protocols(agreed peerSharing, perasSupport)
+    T->>M: register each protocol and direction with its budget
+    Note over M: 2, 3, 4, 8 (+ 10 only if PeerSharingEnabled)
+    R->>M: SDU for an unregistered number
+    M-->>R: UnknownMiniProtocol, connection torn down
+```
+
+The table is checked value by value against Haskell's own unit tests
+(`cardano-diffusion/tests/sim/Test/Cardano/Network/NodeToNode.hs`) in
+`packages/vibe-cardano/tests/network/test_node_to_node_limits.py`:
+
+| Protocol | Num | Initiator budget (bytes) | Responder budget (bytes) | Responder start |
+|---|---|---|---|---|
+| chain-sync | 2 | 464,640 | 72,141 | on demand |
+| block-fetch | 3 | 23,083,962 | 78,586 | on demand |
+| tx-submission | 4 | 101,926 | 722,084 | on demand |
+| keep-alive | 8 | 1,416 | 1,416 | on demand (any) |
+| peer sharing | 10, only when agreed | 5,760 | 1,584 | on demand |
+| Peras cert / vote | 16 / 17, only when `PerasSupported` | 220,451 / 57,035 | same | on demand |
+
+What changes on the wire:
+
+- The protocols are registered after the handshake, from what it agreed. An SDU on
+  protocol 10 when peer sharing was not agreed is now `UnknownMiniProtocol`, and on an
+  initiator-only connection the inbound side registers only responder directions, so a
+  responder-direction SDU from the peer is `InitiatorOnly`. Both used to be queued.
+- Each direction has its own `maximumIngressQueue`, so a flood past the budget is
+  `IngressQueueOverRun` and tears the connection down, as in Haskell. The keep-alive
+  flood of the adversarial harness now fails the mux, like a Haskell node's.
+- The outbound chain-sync client pipelines at most `chainSyncPipeliningHighMark` (300)
+  requests, the depth the chain-sync initiator budget is sized for. It used to scale
+  with the number of peers (250 per peer).
+- One deviation: the outbound block-fetch initiator queue stays unlimited, because
+  vibe's interim fetch client has no in-flight byte watermark yet (gap entry "the
+  block-fetch client runs without Haskell's initiator budget").
+
+Two interim repairs of the live sync ride on the same branch, in `node/peer_manager.py`.
+The fetch decision of M7.7.10 replaces both:
+
+- **LIVE-1.** A `MsgNoBlocks` used to leave the range in flight for that peer with
+  nothing on the wire, and the tip froze. Now `_RangeTracker.on_no_blocks` takes it
+  out of the peer's in-flight list and puts it back on the shared range queue. This
+  copies Haskell's `rejectedFetchBatch` (`BlockFetch/ClientState.hs:658-694`).
+- **LIVE-10.** Each block is decoded on the connection that fetched it
+  (`_DecodingBlockSink`), as Haskell's codec decodes `MsgBlock` in `BFStreaming`.
+  A block that does not decode is a `DecoderFailure` of that peer. It fails the
+  connection, and the peer's in-flight ranges go back on the queue for another fetch.
+  Before, the shared processor logged the block and dropped it. A Byron or Dijkstra
+  block is not a peer error: vibe cannot decode it yet, though Haskell can. It is
+  logged and dropped, as before.
+
 ## Keep-alive and peer sharing (M7.7.5a, VNODE-653)
 
 Each protocol is one type-and-codec module plus a runners module, so the
