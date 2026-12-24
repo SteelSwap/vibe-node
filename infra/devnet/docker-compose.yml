@@ -8,6 +8,9 @@
 # PROFILE selects the environment profile: conway (default),
 # conway-experimental or testnet-default (infra/devnet/scripts/init_env.py).
 # No host ports are published: everything talks on the compose network.
+# The tip monitor reaches each node it follows over a network of its own as
+# well (tipmon-*, alias tipmon-<service>), so a partition that takes a node off
+# the default network cuts it from the other nodes but not from the monitor.
 
 x-haskell-node: &haskell-node
   image: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
@@ -65,6 +68,10 @@ services:
         --byron-signing-key /env/pools-keys/pool$${POOL}/byron-delegate.key
     environment:
       POOL: "1"
+    networks:
+      default:
+      tipmon-haskell-node-1:
+        aliases: [tipmon-haskell-node-1]
 
   haskell-node-2:
     <<: *haskell-node
@@ -74,6 +81,10 @@ services:
     command: *node-run
     environment:
       POOL: "2"
+    networks:
+      default:
+      tipmon-haskell-node-2:
+        aliases: [tipmon-haskell-node-2]
 
   # Pool 3: vibe-node, with the same `run` flags, configuration and pool keys
   # as the Haskell nodes. VIBE_PEERS supplies its outbound peers until m7.2.10
@@ -175,10 +186,16 @@ services:
     volumes:
       - env:/env:ro
       - standin:/data
+    networks:
+      default:
+      tipmon-vibe-uv-standin:
+        aliases: [tipmon-vibe-uv-standin]
 
-  # The tip monitor (m7.0.7, vibe.tools.oracle.tipmon) on the toolbox image:
-  # cardano-cli query tip on each Haskell node's socket (its data volume,
-  # read-only) and cardano-cli ping --mode tip to vibe over N2N. Results go to
+  # The tip monitor (m7.0.7, m7.0.7b; vibe.tools.oracle.tipmon) on the toolbox
+  # image, plain python3: it follows every node's chain over N2N chain-sync
+  # (the `n2n` method, through each node's tipmon-* network). The `cli` method
+  # (cardano-cli query tip on a node's socket, the data volumes mounted
+  # read-only) and `ping` remain for the m7.0.7 sampled rule. Results go to
   # the tipmon volume (/out); scripts/tipmon-check.sh copies them out.
   # TIPMON_NODES, TIPMON_DURATION (seconds; empty = until stopped) and
   # TIPMON_ARGS (extra `run` options) select what it watches.
@@ -200,9 +217,14 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
       TIPMON_MAGIC: ${DEVNET_MAGIC:-42}
       TIPMON_DURATION: ${TIPMON_DURATION:-}
-      TIPMON_NODES: ${TIPMON_NODES:-haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket,haskell-node-2=haskell:cli:/sockets/haskell-node-2/node.socket,vibe-uv-standin=vibe:ping:vibe-uv-standin:3001}
+      TIPMON_NODES: ${TIPMON_NODES:-haskell-node-1=haskell:n2n:tipmon-haskell-node-1:3001,haskell-node-2=haskell:n2n:tipmon-haskell-node-2:3001,vibe-uv-standin=vibe:n2n:tipmon-vibe-uv-standin:3001}
       TIPMON_ARGS: ${TIPMON_ARGS:-}
     entrypoint: ["sh", "-c", "exec python3 -m vibe.tools.oracle.tipmon run --genesis /env/shelley-genesis.json --out /out $$TIPMON_ARGS"]
+    networks:
+      default:
+      tipmon-haskell-node-1:
+      tipmon-haskell-node-2:
+      tipmon-vibe-uv-standin:
 
   # A keyless vibe-node relay for scripts/killcycle.sh (M7.2.6): the vibe-node
   # image and entrypoint, the vibe-node service's `run` flags minus every
@@ -253,6 +275,12 @@ services:
     volumes:
       - env:/env:ro
     entrypoint: ["python3"]
+
+networks:
+  default:
+  tipmon-haskell-node-1:
+  tipmon-haskell-node-2:
+  tipmon-vibe-uv-standin:
 
 volumes:
   env:
