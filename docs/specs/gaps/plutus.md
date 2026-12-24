@@ -763,13 +763,53 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** checks sizes first (33-byte ECDSA key, 32-byte message, 64-byte signature, 32-byte x-only Schnorr key) and calls the C libraries.
 
-**Delta:** vibe-node calls the same C cores through Python bindings: python-secp256k1-cardano over a host libsecp256k1, and pyblst (a Rust binding to blst). Module 5.5b makes them direct dependencies, adds Haskell's size and encoding pre-checks and fails fast if a library is missing. B7 pins the binding and library versions.
+**Delta:** vibe-node calls the same C cores through Python bindings: python-secp256k1-cardano over a host libsecp256k1, pyblst (a Rust binding with blst compiled in) and PyNaCl (libsodium bundled) for Ed25519. They are dependencies of the uplc fork, which owns the Plutus evaluation layer, not direct vibe-node dependencies. B7 pins the binding and library versions.
 
-**Implications:** until 5.5b lands, 65-byte keys and a missing or different library can flip verdicts. After it, the remaining risk is a host library version that differs from the ones cardano-node pins; the Docker image pins them.
+**Implications:** the size checks come before the C call, as in Haskell: the commit vibe-node pins already rejects a 65-byte ECDSA key, and fork master (theeldermillenial/uplc#14) runs every check in Haskell's order with Haskell's messages, including the 48/96-byte BLS uncompress inputs and the 255-byte DST bound (`PlutusCore/Crypto/BLS12_381/G1.hs:177-179`). The remaining risks are a missing library at the current pin and a host library version that differs from the ones cardano-node pins; both are separate entries below. The pyblst pin (its wheel bundles blst 0.3.16, cardano-node links 0.3.15) and a Haskell-verdict differential for PyNaCl's Ed25519 (decision B4) are open follow-ups on VNODE-467.
 
-**Status:** kept by decision (B7).
+**Status:** kept by decision (B7). M7.5.5b: size checks and fail-fast on uplc fork master (#14, 458566f); vibe-node gets them with 5.10's uplc pin bump. Evidence: 49 secp256k1 and Ed25519 boundary programs (31/32/33/34-byte keys, 63/65-byte signatures, 31/33-byte messages, a 65-byte uncompressed ECDSA key, off-curve and x >= p keys, r or s = n, high s, Ed25519 small-order keys and s + L) agree with Haskell plutus 1.71.0.0 `uplc` under semantics variants E and G, budgets included (fork `tests/golden/crypto_boundaries.golden.json`). The BLS12-381 boundaries (an empty, a 255-byte and a 256-byte DST; off-curve, out-of-group, too-short and too-long points) are plutus-conformance corpus cases: the fork's `tests/golden/corpus_variants.golden.json` (f334fd9) holds Haskell's answers for them under A to F, the corpus itself gives G, and vibe's `tests/conformance/test_uplc_conformance.py` passes all 44 of their eval and budget tests at the pin.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Plutus — the pinned uplc turns a missing crypto library into a script failure
+
+**Spec reference:** Plutus Core specification, built-in functions `verifyEcdsaSecp256k1Signature`, `verifySchnorrSecp256k1Signature` and the BLS12-381 builtins (each either returns a result or fails the script on bad input; a missing implementation is not a case). Haskell: plutus-core 1.71 `plutus-core.cabal` flag `with-crypto` (default on, as cardano-node builds it); `PlutusCore/Crypto/Secp256k1.hs:44-106` and `PlutusCore.Crypto.Utils.cryptoDisabled` for the flag-off build.
+
+**Era:** Babbage onwards (secp256k1), Conway onwards (BLS12-381)
+
+**Spec says:** a builtin call fails only for the input reasons the spec lists.
+
+**Haskell does:** links libsecp256k1, blst and libsodium at build time. A node that cannot find them does not build or start, so a builtin call never fails for a missing library. In a `-with-crypto` build the builtins call `cryptoDisabled`, which is `error`: it aborts the evaluation, not the script.
+
+**Delta:** the uplc commit vibe-node pins (f334fd9) imports `pysecp256k1`, `pysecp256k1.schnorrsig` and `pyblst` inside `try`/`except ImportError` and continues without them. A secp256k1 or BLS12-381 builtin call then raises inside the CEK machine, which reports a script failure. Fork master (theeldermillenial/uplc#14, `uplc.crypto_libs`) fails `import uplc` with `CryptoLibraryError` instead, and its opt-out `UPLC_WITHOUT_CRYPTO=1` raises a `BaseException`, never a script failure.
+
+**Implications:** on a host without the library, a transaction with a valid secp256k1 or BLS script would look invalid, where Haskell accepts it. No node path is affected today: nothing in `packages/*/src` evaluates scripts yet (5.7 adds that, after 5.10's pin bump). In tests the failure shows as a failed test, not a skip. The vibe-side test setup no longer guesses install paths (the root `conftest.py` block is gone); `PYSECP_SO` or the default loader path decides.
+
+**Status:** fixed on uplc fork master (#14, 458566f); open in vibe-node until 5.10 bumps the pin. The pin moves only with 5.10, not earlier.
+
+**Discovered during:** M7 rework, module 5.5b (builtins-crypto)
+
+---
+
+## Plutus — CI and the node images use the distribution's libsecp256k1, not the pinned 0.3.2
+
+**Spec reference:** none (build environment). Haskell: cardano-node 11.2.4 `flake.lock` pins iohk-nix, whose `overlays/crypto` builds bitcoin-core/secp256k1 `v0.3.2` (`acf5c55ae6a94e5ca847e07def40427547876101`) with `--enable-module-recovery` (also recorded for the ledger oracle, `infra/ledger-oracle/README.md`).
+
+**Era:** Babbage onwards (secp256k1 builtins)
+
+**Spec says:** nothing about library versions.
+
+**Haskell does:** every 11.2.4 node links libsecp256k1 0.3.2.
+
+**Delta:** the `tests` workflow installs the distribution package `libsecp256k1-dev` on `ubuntu-latest` (the Ubuntu 24.04 archive has 0.2.0) and points `PYSECP_SO` at it. The devnet and preview-sync images install the Debian package `libsecp256k1-2` from their `python:3.14-slim` base (Debian trixie, 0.5.0). Neither is 0.3.2. The uplc fork's `install_secp256k1.sh` builds 0.3.2 (fork master, #14), but nothing in vibe-node uses it.
+
+**Implications:** the verdicts that matter (signature parsing, verification, the x-only key parse) are not expected to differ between these releases, and the fork's crypto corpus gives the same per-test results against 0.3.2 and 0.7.1. 0.2.0 and 0.5.0 have not been measured, so a CI pass is evidence for the distribution release, not for the one cardano-node links. This module may not edit workflow files or the images; the fix (build 0.3.2 in CI and in the images, then point `PYSECP_SO` at it) belongs to S0b's CI module (0.15) and the image owners.
+
+**Status:** open; reported to the coordinator for module 0.15. Devnet verification pending.
+
+**Discovered during:** M7 rework, module 5.5b (builtins-crypto)
 
 ---
 

@@ -104,6 +104,11 @@ cd vibe-node
 uv sync
 ./scripts/build-sodium.sh   # checks the extension loads (rebuilds if it does not)
 
+# The Plutus secp256k1 builtins need libsecp256k1 0.3.2, the version cardano-node
+# 11.2.4 links (the uplc fork's install_secp256k1.sh builds it). If it is not on
+# the default loader path, export PYSECP_SO=<path to the shared library>.
+# Details: docs/reference/testing.md, "Crypto libraries for the Plutus builtins".
+
 # Run the full test suite (~4,000+ tests)
 uv run pytest
 

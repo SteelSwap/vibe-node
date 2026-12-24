@@ -27,11 +27,13 @@ PlutusV3 requires strict rejection of trailing bytes after flat-encoded programs
 `verify_ecdsa_secp256k1` and `verify_schnorr_secp256k1` have `# TODO length checks`. Haskell validates pubkey (33/32 bytes), signature (64 bytes), message (32 bytes) sizes.
 - **Component:** uplc `ast.py:991-1019`
 - **Fix:** Add explicit size validation before crypto calls
+- **Status (M7.5.5b):** fixed in the uplc fork. The size checks are in the commit vibe-node pins; fork master (theeldermillenial/uplc#14) also runs them in Haskell's order and checks them against Haskell `uplc` 1.71.0.0 goldens. See [plutus gaps](../specs/gaps/plutus.md#plutus-crypto-builtins-go-through-python-bindings-python-secp256k1-pyblst-not-cardano-crypto-class-ffi).
 
 ### 5. BLS12-381 is optional dependency
 All 17 BLS builtins implemented but `pyblst` is optional. Missing pyblst means V3 scripts using BLS fail at runtime instead of at validation.
 - **Component:** uplc `ast.py:37-60`
 - **Fix:** Make pyblst a hard dependency for vibe-node
+- **Status (M7.5.5b):** pyblst stays a uplc fork dependency, not a direct vibe-node one. Fork master (#14) fails `import uplc` when pyblst or libsecp256k1 is missing; that reaches vibe-node with the uplc pin bump (5.10). See [plutus gaps](../specs/gaps/plutus.md#plutus-the-pinned-uplc-turns-a-missing-crypto-library-into-a-script-failure).
 
 ### 6. Builtin version enforcement missing
 uplc doesn't enforce which builtins are available per Plutus version. A V1 script could use V2+ builtins (SerialiseData) or V3+ builtins (BLS) without error.
