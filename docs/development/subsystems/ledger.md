@@ -811,19 +811,19 @@ The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak grow
 * *Cold versus warm:* the epoch scan takes the same time with none of the store cached
   (2.81 s) as with all of it (2.79 s): it is bound by Python decoding, not reads. Block
   application is not: 0.70 ms per block cold against 0.42 ms warm at 1.3 M, 1.06 against
-  0.48 ms at 5.2 M (random point reads). Caveat: "cold" is cold for the Linux VM; the
-  VM's virtual disk is backed by a file on the host, which the host may cache, so a cold
-  read on bare metal can cost more than here. The 5.2 M warm runs also lost part of
-  their cache to reclaim outside the cgroup (the VM's own memory pressure, with
-  `memory.current` well under the limit), so warm 5.2 M figures are not fully warm.
+  0.48 ms at 5.2 M (random point reads). Caveat: "cold" is cold for the container's page cache
+  only; the host file cache was not dropped, so a cold read on an uncached disk can cost
+  more than here. The 5.2 M warm runs also lost part of their cache to reclaim outside
+  the cgroup (memory pressure outside the container, with `memory.current` well under
+  the limit), so warm 5.2 M figures are not fully warm.
 
 **`synchronous=FULL` versus `NORMAL` (Linux).** In WAL mode `FULL` adds one `fsync`
 of the WAL per commit; `NORMAL` syncs only at checkpoints. Measured flush by flush on
 one connection (40 flushes of 100 blocks, alternating): median 109.7 vs 110.8 ms at
 1.3 M accounts, 155.4 vs 156.0 ms at 2.6 M, 242.3 vs 243.7 ms at 5.2 M (an earlier run:
 111.4 vs 110.6, 155.2 vs 157.2, 239.3 vs 235.1): no difference beyond noise (a 4 KiB
-`fsync` on the volume took 0.36 to 1.95 ms). `FULL` stays. These are Docker's Linux VM
-disk; a bare-metal disk's `fsync` may cost more, but one `fsync` per 100 blocks stays a
+`fsync` on the volume took 0.36 to 1.95 ms). `FULL` stays. These figures are for the
+benchmark's Docker volume; a bare-metal disk's `fsync` may cost more, but one `fsync` per 100 blocks stays a
 fraction of a 100 ms flush.
 
 #### Delegator sets: separate tables or partial indexes on the account rows

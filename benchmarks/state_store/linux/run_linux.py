@@ -9,7 +9,7 @@ What it does, all on this machine:
 1. Builds the image (``Dockerfile`` here; python:3.14-slim pinned by digest, plus
    pytest) from an empty build context under ``--out``: nothing from the repository is
    baked in. The repository is mounted read-only; the stores live in a Docker volume
-   (the VM's own filesystem, so the page cache and ``fsync`` are Linux's).
+   (a Linux filesystem, so the page cache and ``fsync`` are Linux's).
 2. Per account count: one container generates the snapshot components
    (``tests/benchmark/test_bench_state_store.py --one gen``), then every phase runs in a
    fresh container with a 6 GB cgroup limit (``--memory=6g --memory-swap=6g``: no swap):
