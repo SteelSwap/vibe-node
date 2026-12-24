@@ -707,6 +707,36 @@ async def test_fork_switch_rolls_back_in_memory_followers() -> None:
     assert await f.follower_instruction() == AddBlock(alt)
 
 
+async def test_fork_switch_keeps_follower_at_the_intersection() -> None:
+    """A follower rolling forward from the intersection is not rolled back again.
+
+    ``switchFork`` moves a follower only if ``isOnOldSuffix pt``, which is
+    ``AF.pointOnFragment pt oldSuffix`` (Follower.hs:556-559, :564): the
+    anchor of ``oldSuffix`` (the intersection) does not count, "ignoring the
+    anchor" (:552-555). The follower is forwarded to ``b1`` and has sent
+    ``RollBack b1``, so it is at ``FollowerInMem (RollForwardFrom b1)``
+    (``instructionSTM``); the chain then switches from ``[b0, b1, b2]`` to
+    ``[b0, b1, b3, b4]``, whose old suffix is ``b2`` anchored at ``b1``. The
+    state is unchanged and the next instruction is ``AddBlock b3``; counting
+    the anchor (``withinFragmentBounds``) would send ``RollBack b1`` twice.
+    """
+    chain = _chain(3)
+    b0, b1, b2 = chain
+    db = await _db_with(chain)
+    f = await db.follower()
+    assert await f.follower_forward([pt(b1)]) == pt(b1)
+    assert await f.follower_instruction() == RollBack(pt(b1))
+    assert f._state == FollowerInMem(RollForwardFrom(pt(b1)))
+    b3 = mk_next_block(b1, 5, fork(1))
+    b4 = mk_next_block(b3, 6, fork(1))
+    db.add(b3, b4)
+    db.select(b0, b1, b3, b4)
+    assert db.env.chain.point_on_fragment(pt(b3)) and not db.env.chain.point_on_fragment(pt(b2))
+    assert f._state == FollowerInMem(RollForwardFrom(pt(b1)))
+    assert await f.follower_instruction() == AddBlock(b3)
+    assert await f.follower_instruction() == AddBlock(b4)
+
+
 def _all_components() -> Any:
     """Haskell's ``allComponents`` (StateMachine.hs:347-378), as a tuple."""
     comps = [

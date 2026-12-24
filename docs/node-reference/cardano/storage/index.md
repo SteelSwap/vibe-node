@@ -683,12 +683,24 @@ stateDiagram-v2
     [*] --> FollowerInit: new_follower
     FollowerInit --> FollowerInImmutableDB: instruction (RollBack genesis)
     FollowerInit --> FollowerInMem: forward to a point in cdbChain
-    FollowerInImmutableDB --> FollowerInImmutableDB: AddBlock from the iterator / new iterator if the DB grew
+    FollowerInit --> FollowerInImmutableDB: forward to a point in the ImmutableDB
+    FollowerInImmutableDB --> FollowerInImmutableDB: AddBlock from the iterator / new iterator if the DB grew / forward to a point in the ImmutableDB
     FollowerInImmutableDB --> FollowerInMem: iterator ends at the ImmutableDB tip (FollowerSwitchToMem)
+    FollowerInImmutableDB --> FollowerInMem: forward to a point in cdbChain
+    FollowerInImmutableDB --> FollowerInit: forward to genesis outside cdbChain
     FollowerInMem --> FollowerInImmutableDB: point left cdbChain (FollowerNoLongerInMem)
-    FollowerInMem --> FollowerInMem: AddBlock / RollBack / switch_fork
+    FollowerInMem --> FollowerInImmutableDB: forward to a point in the ImmutableDB
+    FollowerInMem --> FollowerInMem: AddBlock / RollBack / forward / switch_fork
     FollowerInMem --> FollowerInit: forward to genesis outside cdbChain
 ```
+
+`forward` (Follower.hs:444-538) picks the target state from where the point is: in the
+fragment, anchor included, it is `FollowerInMem (RollBackTo pt)` from any state
+(:468-472); a follower in the ImmutableDB already at the point keeps its iterator
+(:488-504); genesis outside the fragment is `FollowerInit` (:507-509); any other point is
+looked up in the ImmutableDB (:510-525). `switch_fork` (:543-564) moves only an in-memory
+follower whose point is on the old suffix *not counting its anchor* (`pointOnFragment`),
+so a follower already at the intersection is left alone.
 
 ::: vibe.cardano.storage.chain_db.follower_impl
     options:
