@@ -178,7 +178,10 @@ def test_validate_prot_ver_bounds(major: int) -> None:
     )
     with pytest.raises(
         RuntimeError,
-        match=rf"^Current protocol version {major} is out of current era bounds: \[9, 11\]$",
+        match=(
+            rf"^Current protocol version Version {major} is out of current era bounds: "
+            r"\[Version 9, Version 11\]$"
+        ),
     ):
         T.create_initial_state(tc)
 
@@ -383,7 +386,7 @@ def test_fold_injection_file_hash_mismatch(tmp_path: Path) -> None:
         )
     actual = hashlib.blake2b(raw, digest_size=32).hexdigest()
     assert str(e.value) == (
-        f'Hash mismatch for injection file "f.json": expected {"00" * 32}, got {actual}'
+        f"Hash mismatch for injection file f.json: expected {'00' * 32}, got {actual}"
     )
 
 
@@ -397,7 +400,7 @@ def test_fold_injection_file_value_error(tmp_path: Path) -> None:
     with pytest.raises(inj.InjectionParseError) as e:
         inj.fold_injection_data(fs, src, parse_credential_key, parse_drep_state, lambda a, _: a, 0)
     assert str(e.value).startswith(
-        f'Parse error in injection file "d.json": Failed to parse value for key {key}: '
+        f"Parse error in injection file d.json: Failed to parse value for key {key}: "
     )
 
 
@@ -410,7 +413,7 @@ def test_fold_injection_file_key_error(tmp_path: Path) -> None:
     with pytest.raises(inj.InjectionParseError) as e:
         inj.fold_injection_data(fs, src, parse_credential_key, parse_drep_state, lambda a, _: a, 0)
     assert str(e.value) == (
-        'Parse error in injection file "d.json": Failed to parse key from text: nope: '
+        "Parse error in injection file d.json: Failed to parse key from text: nope: "
         'Error in $: Invalid credential: "nope"'
     )
 

@@ -90,10 +90,12 @@ class InjectionConflictingSources(InjectionError):
 
 
 def _show_fs_path(fp: tuple[str, ...]) -> str:
-    """``show :: FsPath`` (fs-api Types.hs:140-141: ``show = intercalate "/" . map unpack``,
-    then ``show`` of that ``String``).
+    """``show :: FsPath`` (fs-api 0.4.0.0: ``show = intercalate "/" . map unpack``).
+
+    The ``Show`` instance is hand-written, so the path is not quoted (measured:
+    ``Hash mismatch for injection file funds.json: ...``, injection.json).
     """
-    return a.show_text("/".join(fp))
+    return "/".join(fp)
 
 
 def resolve_injection_source(
@@ -189,6 +191,11 @@ _DECODER = json.JSONDecoder(
     object_pairs_hook=a.first_key_wins,
 )
 _WS = " \t\n\r"
+# json-stream's text for a key or string that is not UTF-8 (measured, injection.json).
+_BAD_UTF8 = (
+    "JSON parse error: Cannot decode input: "
+    "Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream"
+)
 
 
 def _object_items(chunks: Iterator[bytes], fp: tuple[str, ...]) -> Iterator[tuple[str, Any]]:
@@ -212,15 +219,15 @@ def _object_items(chunks: Iterator[bytes], fp: tuple[str, ...]) -> Iterator[tupl
             eof = True
             try:
                 tail = utf8.decode(b"", final=True)
-            except UnicodeDecodeError as e:
-                raise InjectionParseError(fp, f"JSON parse error: {e}") from None
+            except UnicodeDecodeError:
+                raise InjectionParseError(fp, _BAD_UTF8) from None
             buf = buf[pos:] + tail
             pos = 0
             return bool(tail)
         try:
             text = utf8.decode(chunk)
-        except UnicodeDecodeError as e:
-            raise InjectionParseError(fp, f"JSON parse error: {e}") from None
+        except UnicodeDecodeError:
+            raise InjectionParseError(fp, _BAD_UTF8) from None
         buf = buf[pos:] + text
         pos = 0
         return True
@@ -259,6 +266,13 @@ def _object_items(chunks: Iterator[bytes], fp: tuple[str, ...]) -> Iterator[tupl
             pos = end
             return v
 
+    skip_ws()
+    if pos < len(buf) and buf[pos] in '["':
+        # json-stream's ``objectItems`` on an array or a string yields no items and
+        # stops there, without reading the rest (measured: ``[]``, ``[1,}``,
+        # ``"x"`` and ``"{}" {...}`` all fold to the initial accumulator,
+        # injection.json).
+        return
     if not expect("{"):
         raise fail("expected an object")
     if expect("}"):

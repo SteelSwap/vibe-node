@@ -165,8 +165,12 @@ def tc_initial_p_params(tc: ConwayTransitionConfig) -> ConwayPParams:
         cpp_tau=spp.tau,
         cpp_protocol_version=spp.protocol_version,
         cpp_min_pool_cost=spp.min_pool_cost,
-        # coinsPerUTxOWordToCoinsPerUTxOByte (Babbage/PParams.hs:391-392).
-        cpp_coins_per_u_tx_o_byte=CoinPerByte(CompactCoin(ag.ag_coins_per_utxo_word.un_coin // 8)),
+        # coinsPerUTxOWordToCoinsPerUTxOByte (Babbage/PParams.hs:391-392):
+        # ``fromIntegral (c `div` 8)`` to Word64 wraps (measured: -9 gives
+        # 2^64 - 2, 2^67 + 17 gives 2; injection.json).
+        cpp_coins_per_u_tx_o_byte=CoinPerByte(
+            CompactCoin((ag.ag_coins_per_utxo_word.un_coin // 8) % 2**64)
+        ),
         cpp_cost_models=cost_models,
         cpp_prices=ag.ag_prices,
         cpp_max_tx_ex_units=OrdExUnits(ag.ag_max_tx_ex_units),
@@ -288,9 +292,10 @@ def validate_prot_ver_bounds(nes: NewEpochState) -> NewEpochState:
     """
     pv = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.cgs_cur_pparams.cpp_protocol_version
     if not _CONWAY_PROT_VER_LOW <= pv.major <= _CONWAY_PROT_VER_HIGH:
+        # ``show`` of a ``Version`` is ``Version n`` (measured, injection.json).
         raise RuntimeError(
-            f"Current protocol version {pv.major} is out of current era bounds: "
-            f"[{_CONWAY_PROT_VER_LOW}, {_CONWAY_PROT_VER_HIGH}]"
+            f"Current protocol version Version {pv.major} is out of current era bounds: "
+            f"[Version {_CONWAY_PROT_VER_LOW}, Version {_CONWAY_PROT_VER_HIGH}]"
         )
     return nes
 
@@ -407,7 +412,16 @@ def register_initial_funds(
     ) -> tuple[dict[TxIn, Any], int]:
         entries, coins = acc
         addr, amount = kv
-        entries[initial_funds_pseudo_tx_in(addr)] = mk_tx_out(addr, amount.un_coin)
+        c = amount.un_coin
+        if not 0 <= c < 2**64:
+            # ``mkBasicTxOut addr (inject amount)``: the compact ``BabbageTxOut``
+            # pattern ``error``s, forced by the strict ``Map.insert`` (measured,
+            # injection.json; ``show`` of a negative ``Coin`` is parenthesised).
+            shown = f"({c})" if c < 0 else str(c)
+            raise RuntimeError(
+                f"Illegal Value in TxOut: MaryValue (Coin {shown}) (MultiAsset (fromList []))"
+            )
+        entries[initial_funds_pseudo_tx_in(addr)] = mk_tx_out(addr, c)
         return entries, coins + amount.un_coin
 
     new_entries, total = fold_injection_data(

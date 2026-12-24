@@ -87,6 +87,12 @@ each step stops with Haskell's error. The data can sit in the genesis file or in
 separate file named in it. A separate file is read in 64 KiB pieces, so it never has
 to fit in memory, and its Blake2b-256 hash must match the one the genesis gives.
 
+Both halves are checked against the Haskell ledger itself. The ledger packages the
+11.2.4 node is built with were run on about 1,700 genesis payloads (pool parameters,
+relay addresses, BLS keys, credentials, DReps, delegations) and on 39 genesis setups,
+and vibe gives the same answer for each: the same value, the same state, or the same
+error text ([genesis payload goldens](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/node/genesis)).
+
 The last step matters for a devnet: it gives the genesis pools their stake. Until it
 runs, the pools have zero stake and no node elects them to make blocks. The last step
 uses the stake-snapshot code, which is still being written (M7.4.13). Until that lands,

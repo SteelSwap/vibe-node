@@ -32,6 +32,7 @@ from vibe.cardano.ledger.core.base_types import (
 )
 from vibe.cardano.ledger.core.coin import Coin, CoinPerByte, CompactCoin
 from vibe.cardano.ledger.core.genesis_json import (
+    base16_decode,
     parse_hash,
     parse_injection_data,
     parse_list_map,
@@ -304,11 +305,16 @@ def parse_addr_key(text: str) -> bytes:
 
 
 def _b16_error(text: str) -> str:
-    """``Base16.decode``'s ``Left`` text (base16-bytestring 1.0)."""
-    for i, ch in enumerate(text):
-        if ch not in "0123456789abcdefABCDEF":
-            return f"invalid character at offset: {i}"
-    return "invalid bytestring size"
+    """``Base16.decode``'s ``Left`` text (base16-bytestring 1.0.2.0, on the UTF-8 bytes).
+
+    :func:`vibe.cardano.ledger.core.genesis_json.base16_decode`: the size is
+    checked before the characters, and the offset counts bytes.
+    """
+    try:
+        base16_decode(text)
+    except a.JsonParseError as e:
+        return e.message
+    raise AssertionError(f"{text!r} is valid base16")
 
 
 _KEY_HASH_KEY = parse_key_hash_key

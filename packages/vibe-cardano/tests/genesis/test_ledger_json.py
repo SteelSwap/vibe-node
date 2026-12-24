@@ -157,13 +157,23 @@ def test_pool_metadata_hash() -> None:
 
 
 def test_bls_key_sizes() -> None:
-    """``parseJSON :: BlsKey`` (StakePool.hs:502-515): 96-byte key, 48-byte proof."""
-    ok = {"blsPubKey": "00" * 96, "blsPossessionProof": "00" * 48}
+    """``parseJSON :: BlsKey`` (StakePool.hs:502-515): a G2 key, a G1 proof, both checked
+    as points (``rawDecodeFixedSized``); all-zero bytes are not a compressed point.
+    """
+    import pyblst
+
+    g2 = pyblst.BlstP2Element().hash_to_group(b"y", b"").compress().hex()
+    g1 = pyblst.BlstP1Element().hash_to_group(b"x", b"").compress().hex()
+    ok = {"blsPubKey": g2, "blsPossessionProof": g1}
     p = j.parse_stake_pool_params(_pool(blsKey=ok))
     assert p.spp_bls_key is not None and len(p.spp_bls_key.bls_pub_key) == 96
-    bad = {"blsPubKey": "00" * 95, "blsPossessionProof": "00" * 48}
+    bad = {"blsPubKey": g2[:-2], "blsPossessionProof": g1}
     assert _err(j.parse_stake_pool_params, _pool(blsKey=bad)).endswith("Invalid hex for BlsPubKey")
-    bad2 = {"blsPubKey": "00" * 96, "blsPossessionProof": "zz"}
+    zeros = {"blsPubKey": "00" * 96, "blsPossessionProof": g1}
+    assert _err(j.parse_stake_pool_params, _pool(blsKey=zeros)).endswith(
+        "Invalid hex for BlsPubKey"
+    )
+    bad2 = {"blsPubKey": g2, "blsPossessionProof": "zz"}
     assert _err(j.parse_stake_pool_params, _pool(blsKey=bad2)).endswith(
         "Invalid hex for PossessionProof"
     )

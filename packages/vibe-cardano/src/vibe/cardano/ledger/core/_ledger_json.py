@@ -36,11 +36,17 @@ from collections.abc import Callable
 from typing import Any
 
 from vibe.cardano.ledger.core import _aeson as a
+from vibe.cardano.ledger.core._iproute import read_ipv4, read_ipv6
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import DnsName, Network, Port, UnitInterval, Url
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.genesis_json import parse_hash, parse_hash_key, parse_word
+from vibe.cardano.ledger.core.genesis_json import (
+    base16_decode,
+    parse_hash,
+    parse_hash_key,
+    parse_word,
+)
 from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash, VRFVerKeyHash
 from vibe.cardano.ledger.core.state.stake_pool import (
     BlsKey,
@@ -55,15 +61,20 @@ from vibe.cardano.ledger.core.state.stake_pool import (
 __all__ = [
     "parse_account_address",
     "parse_anchor",
+    "parse_bls_key",
     "parse_credential",
     "parse_credential_key",
     "parse_drep",
     "parse_drep_key",
     "parse_drep_state",
+    "parse_ipv4",
+    "parse_ipv6",
     "parse_key_hash",
     "parse_key_hash_key",
     "parse_network",
+    "parse_pool_metadata",
     "parse_stake_pool_params",
+    "parse_stake_pool_relay",
     "parse_vrf_key_hash",
 ]
 
@@ -85,8 +96,12 @@ def _text(v: object, name: str = "Text") -> str:
 
 
 def _list(v: object) -> list[Any]:
-    """``parseJSON :: [a]`` (and the ``Set``/``StrictSeq`` instances built on it)."""
-    return a.with_array("[a]", v)
+    """``parseJSON :: [a]`` (and the ``Set``/``StrictSeq`` instances built on it).
+
+    aeson names it ``"[]"`` in the error (measured: ``parsing [] failed, expected
+    Array, but encountered Null``, payloads.json).
+    """
+    return a.with_array("[]", v)
 
 
 def _elements[T](v: object, parse: Callable[[object], T]) -> list[T]:
@@ -199,22 +214,31 @@ def _port(v: object) -> Port:
     return Port(_WORD16(v))
 
 
-def _ipv4(v: object) -> ipaddress.IPv4Address:
-    """``parseJSON :: IPv4`` (Cardano.Base.IP, IP.hs:63-67)."""
+def parse_ipv4(v: object) -> ipaddress.IPv4Address:
+    """``parseJSON :: IPv4`` (Cardano.Base.IP, IP.hs:63-67): ``readMaybe`` of the text.
+
+    iproute's ``Read`` (:func:`vibe.cardano.ledger.core._iproute.read_ipv4`), not
+    Python's address grammar: leading and trailing ``' '`` are allowed, nothing else.
+    """
     txt = _text(v, "IPv4")
-    try:
-        return ipaddress.IPv4Address(txt)
-    except ValueError:
-        raise a.JsonParseError(f"failed to read as IPv4 {a.show_text(txt)}") from None
+    ip = read_ipv4(txt)
+    if ip is None:
+        raise a.JsonParseError(f"failed to read as IPv4 {a.show_text(txt)}")
+    return ip
 
 
-def _ipv6(v: object) -> ipaddress.IPv6Address:
-    """``parseJSON :: IPv6`` (Cardano.Base.IP, IP.hs:96-100)."""
+def parse_ipv6(v: object) -> ipaddress.IPv6Address:
+    """``parseJSON :: IPv6`` (Cardano.Base.IP, IP.hs:96-100): ``readMaybe`` of the text.
+
+    iproute's ``Read`` (:func:`vibe.cardano.ledger.core._iproute.read_ipv6`): no
+    zone index, leading ``' '``, trailing Haskell ``isSpace``, and appar's
+    backtracking (``"::1:"`` reads as ``::1``).
+    """
     txt = _text(v, "IPv6")
-    try:
-        return ipaddress.IPv6Address(txt)
-    except ValueError:
-        raise a.JsonParseError(f"failed to read as IPv6 {a.show_text(txt)}") from None
+    ip = read_ipv6(txt)
+    if ip is None:
+        raise a.JsonParseError(f"failed to read as IPv6 {a.show_text(txt)}")
+    return ip
 
 
 def _maybe_field[T](o: dict[str, Any], key: str, parse: Callable[[object], T]) -> T | None:
@@ -235,8 +259,8 @@ def _single_host_addr(v: object) -> SingleHostAddr:
     o = a.with_object("SingleHostAddr", v)
     return SingleHostAddr(
         port=_maybe_field(o, "port", _port),
-        ipv4=_maybe_field(o, "IPv4", _ipv4),
-        ipv6=_maybe_field(o, "IPv6", _ipv6),
+        ipv4=_maybe_field(o, "IPv4", parse_ipv4),
+        ipv6=_maybe_field(o, "IPv6", parse_ipv6),
     )
 
 
@@ -261,7 +285,7 @@ def _url(v: object) -> Url:
     return Url(_text(v))
 
 
-def _relay(v: object) -> StakePoolRelay:
+def parse_stake_pool_relay(v: object) -> StakePoolRelay:
     """``parseJSON :: StakePoolRelay`` (StakePool.hs:374-394).
 
     ``asum`` over ``explicitParseField`` of the three keys, in this order; if
@@ -286,38 +310,51 @@ def _json_base16(v: object) -> bytes:
     txt = _text(v)
     if not txt.isascii():
         raise a.JsonParseError(f"Supplied text contains non-ASCII characters: {a.show_text(txt)}")
-    for i, ch in enumerate(txt):
-        if ch not in _HEX_DIGITS:
-            raise a.JsonParseError(f"invalid character at offset: {i}")
-    if len(txt) % 2:
-        raise a.JsonParseError("invalid bytestring size")
-    return bytes.fromhex(txt)
+    return base16_decode(txt)
 
 
-def _pool_metadata(v: object) -> PoolMetadata:
+def parse_pool_metadata(v: object) -> PoolMetadata:
     """``parseJSON :: PoolMetadata`` (StakePool.hs:345-350): ``url``, then ``hash``."""
     o = a.with_object("PoolMetadata", v)
     url = a.field(o, "url", _url)
     return PoolMetadata(pm_url=url, pm_hash=a.field(o, "hash", _json_base16))
 
 
-def _bls_key(v: object) -> BlsKey:
+def parse_bls_key(v: object) -> BlsKey:
     """``parseJSON :: BlsKey`` (StakePool.hs:502-515).
 
-    The point is checked for size only (``rawDecodeFixedSized`` also checks the
-    curve point; gap "Genesis files: injection payload errors are not checked
-    against the node"). Pre-Dijkstra genesis files carry ``null``.
+    ``B16.decode`` then ``rawDecodeFixedSized``: the size, then the compressed
+    point uncompressed and group-checked (G2 for the key, G1 for the proof), the
+    point at infinity refused, as the CBOR decoder does
+    (:func:`vibe.cardano.ledger.core.state_codec._dec_bls_point`; cardano-crypto-class
+    DSIGN/BLS12381/Internal.hs:403-412, 564-577). Measured: payloads.json.
+    Pre-Dijkstra genesis files carry ``null``.
     """
     o = a.with_object("BlsKey", v)
     pk_hex = a.field(o, "blsPubKey", _text)
     pop_hex = a.field(o, "blsPossessionProof", _text)
-    pk = _hex_of_size(pk_hex, _BLS_VK_SIZE)
+    pk = _bls_point(pk_hex, _BLS_VK_SIZE, "G2")
     if pk is None:
         raise a.JsonParseError("Invalid hex for BlsPubKey")
-    pop = _hex_of_size(pop_hex, _BLS_POP_SIZE)
+    pop = _bls_point(pop_hex, _BLS_POP_SIZE, "G1")
     if pop is None:
         raise a.JsonParseError("Invalid hex for PossessionProof")
     return BlsKey(pk, pop)
+
+
+def _bls_point(text: str, size: int, group: str) -> bytes | None:
+    """``rawDecodeFixedSized =<< either (const Nothing) Just (B16.decode hex)``."""
+    import pyblst
+
+    raw = _hex_of_size(text, size)
+    if raw is None or raw[0] & 0x40:  # the compressed infinity flag
+        return None
+    element = pyblst.BlstP2Element() if group == "G2" else pyblst.BlstP1Element()
+    try:
+        element.uncompress(raw)
+    except Exception:  # pyblst raises on a bad encoding or a point outside the group
+        return None
+    return raw
 
 
 def _hex_of_size(text: str, size: int) -> bytes | None:
@@ -340,7 +377,7 @@ def parse_stake_pool_params(v: object) -> StakePoolParams:
         lambda: f(o, "poolId", parse_key_hash), lambda: f(o, "publicKey", parse_key_hash)
     )
     vrf = f(o, "vrf", parse_vrf_key_hash)
-    bls = _maybe_field(o, "blsKey", _bls_key)
+    bls = _maybe_field(o, "blsKey", parse_bls_key)
     pledge = f(o, "pledge", Coin.from_json)
     cost = f(o, "cost", Coin.from_json)
     margin = f(o, "margin", UnitInterval.from_json)
@@ -349,8 +386,8 @@ def parse_stake_pool_params(v: object) -> StakePoolParams:
         lambda: f(o, "rewardAccount", parse_account_address),
     )
     owners = f(o, "owners", lambda x: frozenset(_elements(x, parse_key_hash)))
-    relays = f(o, "relays", lambda x: tuple(_elements(x, _relay)))
-    metadata = f(o, "metadata", _strict_maybe(_pool_metadata))
+    relays = f(o, "relays", lambda x: tuple(_elements(x, parse_stake_pool_relay)))
+    metadata = f(o, "metadata", _strict_maybe(parse_pool_metadata))
     return StakePoolParams(
         spp_id=pool_id,
         spp_vrf=vrf,
