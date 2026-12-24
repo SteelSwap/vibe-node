@@ -1,0 +1,17 @@
+devnet-run: project vibe-devshort-m706b-live-20261224t025325-507c, short slot, profile conway, commit 0cb0d7c3548a
+devnet short-slot lock acquired: session=m706b-live branch=m7.0.6b-devnet-short-slot@0cb0d7c3548a purpose="m7.0.6b live: short slot overrun" start=2026-12-24T02:53:33Z duration=1m slot=short project=vibe-devshort-m706b-live-20261224t025325-507c
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: short slot: limit 60s (KILL 10s after TERM); images already on the host only
+devnet-run (short slot): vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (on the host; not rebuilt)
+devnet-run (short slot): vibe-devnet-init:11.2.4 = sha256:538ec1802bc1190ec72ec881e262195007c00331a72029ede118ecc25c135a83 (on the host; not rebuilt)
+live-overrun: 02:53:36 2 up
+live-overrun: 02:53:46 2 up
+live-overrun: 02:53:56 2 up
+live-overrun: 02:54:06 2 up
+live-overrun: 02:54:16 2 up
+live-overrun: 02:54:26 2 up
+live-overrun: 02:54:36 2 up
+devnet-run: the short slot's limit of 60s was reached; the command was stopped (exit 137)
+devnet-run: tearing down vibe-devshort-m706b-live-20261224t025325-507c (exit 137)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-m706b-live-20261224t025325-507c.log
+exit=137

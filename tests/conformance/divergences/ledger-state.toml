@@ -50,6 +50,44 @@ owner_branch = "m7.1.4-ledger-core-types"
 raises = ["NotImplementedError"]
 note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1.4); ConwayPParams decodes since #189"
 
+# m7.4.19: the typed GovState of a real 11.2.4 snapshot needs the same stub leaves
+# (credentials m7.1.4, DRepState m7.1.0b, proposal procedures m7.1.9). The same
+# snapshots pass today with those leaves by stand-ins (test_typed_gov_state_round_trips).
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_typed_gov_state_without_stand_ins[devnet-1349]"
+finding = "EPOCH-10"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "The DRep pulser's DRep-state map is keyed by credentials (decode_credential stub, m7.1.4), its values are DRepState (m7.1.0b); proposals would need m7.1.9"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_typed_gov_state_without_stand_ins[devnet-1358]"
+finding = "EPOCH-10"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "The DRep pulser's DRep-state map is keyed by credentials (decode_credential stub, m7.1.4), its values are DRepState (m7.1.0b); proposals would need m7.1.9"
+
+# m7.4.19: the snapshot ExtLedgerState strip keeps the WithOrigin AnnTip and the
+# PerasState as well-formed terms, so a malformed one that 11.2.4 refuses is read.
+# 3.14's typed HeaderState / PerasState decoders replace the strip and see the XPASS.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_a_malformed_ann_tip_is_refused"
+finding = "EPOCH-10"
+owner_branch = "m7.3.14-snapshot-header-state"
+raises = ["Failed"]
+match = "DID NOT RAISE"
+note = "decodeWithOrigin/decodeMaybe of the AnnTip (HeaderValidation.hs:742-750) is skipped as one term by the strip"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_a_malformed_peras_state_is_refused"
+finding = "EPOCH-10"
+owner_branch = "m7.3.14-snapshot-header-state"
+raises = ["Failed"]
+match = "DID NOT RAISE"
+note = "decodePerasState's decodeListLenOf 2 (Ledger/Peras.hs:90-101) is skipped as one term by the strip"
+
 # --- m7.0.4 golden corpus (VNODE-447): pre-Conway PParams JSON (m7.4.18), LeiosCert and Dijkstra PParams (upgrade track).
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
@@ -129,13 +167,6 @@ note = "shelley pparams-update.json (encodePretty, JSON.hs:78-87): vibe has type
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/mainnet-alonzo-genesis.json]"
-finding = "EVID-5"
-owner_branch = "m7.4.18-genesis-initial-state"
-raises = ["MissingCodecError"]
-note = "eitherDecodeFileStrict as AlonzoGenesis must equal expectedGenesis (Alonzo/Golden.hs:221-227): no AlonzoGenesis JSON adapter"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryAccountsDeposits.cbor]"
@@ -808,10 +839,3 @@ finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
 raises = ["MissingCodecError"]
 note = "ledger-api dijkstra queryStakeSnapshots (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley-suite/ShelleyGenesis]"
-finding = "EVID-5"
-owner_branch = "m7.4.18-genesis-initial-state"
-raises = ["MissingCodecError"]
-note = "goldenTestJSON: the file decoded as ShelleyGenesis must equal exampleShelleyGenesis (Shelley/Serialisation/Golden/Genesis.hs:51-64): no ShelleyGenesis JSON adapter"

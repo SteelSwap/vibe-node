@@ -9,10 +9,12 @@ Haskell: ``Cardano.Ledger.Plutus.ExUnits``
 (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/ExUnits.hs,
 ``ExUnits.hs`` below).
 
-CBOR follows ``cardano-ledger-binary`` token by token through the interim
-:mod:`vibe.cardano.ledger.core._cbor` reader; JSON follows the aeson instances
-(:mod:`vibe.cardano.ledger.core._aeson`). Both are imported lazily, so this
-module imports only the standard library and other contracts at import time.
+CBOR goes through the serialization layer (``vibe.cardano.binary``, the port of
+``cardano-ledger-binary``): ``enc_cbor`` writes to its ``Encoder``, ``decode``
+reads from its ``Decoder``. JSON follows the aeson instances
+(:mod:`vibe.cardano.ledger.core._aeson`). The encoder and the JSON helpers are
+imported lazily, so this module imports only the standard library and other
+contracts at import time.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self
+
+from vibe.cardano.binary.decoding import Decoder, Version, decode_full_decoder
 
 if TYPE_CHECKING:
     from vibe.cardano.ledger.core.base_types import NonNegativeInterval
@@ -37,15 +41,11 @@ __all__ = [
     "zip_semi_ex_units",
 ]
 
-_Reader = Any
+#: ``vibe.cardano.binary.encoder.Encoder`` (not a contract module: imported when
+#: an encoding runs).
+_Encoder = Any
 _INT64_MAX = 2**63 - 1
 _WORD64_MAX = 2**64 - 1
-
-
-def _cbor():  # type: ignore[no-untyped-def]
-    from vibe.cardano.ledger.core import _cbor
-
-    return _cbor
 
 
 def _aeson():  # type: ignore[no-untyped-def]
@@ -54,13 +54,16 @@ def _aeson():  # type: ignore[no-untyped-def]
     return _aeson
 
 
-def _full(data: bytes, version: int, decode: Callable[[_Reader], Any]) -> Any:
-    from vibe.cardano.ledger.core._cbor import Reader
+def _serialize(encoding: Callable[[_Encoder], None]) -> bytes:
+    """``serialize'``: the bytes ``encoding`` writes (no encoder here reads the version)."""
+    from vibe.cardano.binary.encoder import serialize_encoding
 
-    r = Reader(data, version)
-    out = decode(r)
-    r.finish()
-    return out
+    return serialize_encoding(Version(9), encoding)
+
+
+def _full(data: bytes, version: int, decode: Callable[[Decoder], Any], label: str) -> Any:
+    """``decodeFullDecoder version label`` (Decoding.hs:109-127)."""
+    return decode_full_decoder(Version(version), label, decode, data)
 
 
 #: ``natVersion @12``: from here ``ExUnits``/``Prices`` decode with
@@ -68,7 +71,7 @@ def _full(data: bytes, version: int, decode: Callable[[_Reader], Any]) -> Any:
 _RECORD_NAMED_VERSION = 12
 
 
-def _decode_record(r: _Reader, name: str, arity: int, body: Callable[[], Any]) -> Any:
+def _decode_record(d: Decoder, name: str, arity: int, body: Callable[[Decoder], Any]) -> Any:
     """The version-gated record decoder of ``ExUnits`` and ``Prices``.
 
     From version 12, ``decodeRecordNamed name (const arity)``: a definite
@@ -87,14 +90,12 @@ def _decode_record(r: _Reader, name: str, arity: int, body: Callable[[], Any]) -
     and 11 with ``"An error occured while decoding RecD. Error: Excess terms
     in array"``.
     """
-    if r.version >= _RECORD_NAMED_VERSION:
-        n = r.decode_list_len_or_indef()
-        out = body()
-        r.end_list_like(name, n, arity)
-        return out
-    n = r.decode_list_len_or_indef()
-    r.end_list_like("RecD", n, arity)
-    return body()
+    from vibe.cardano.binary.decoder import decode_record_named
+
+    if d.version >= _RECORD_NAMED_VERSION:
+        return decode_record_named(d, name, lambda _x: arity, body)
+    decode_record_named(d, "RecD", lambda _x: arity, lambda _d: None)
+    return body(d)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,28 +118,31 @@ class ExUnits:
         """``Semigroup`` (``Measure``, pointwise sum, ExUnits.hs:81-92)."""
         return ExUnits(self.mem + other.mem, self.steps + other.steps)
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR``: ``Rec ExUnits !> To m !> To s`` = ``[mem, steps]`` (ExUnits.hs:205-206)."""
-        c = _cbor()
-        return c.enc_list_len(2) + c.enc_integer(self.mem) + c.enc_integer(self.steps)
+        e.encode_list_len(2)
+        e.encode_natural(self.mem)
+        e.encode_natural(self.steps)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decCBOR`` (ExUnits.hs:208-230): a 2-record of ``Word64``s, each ≤ ``maxBound :: Int64``."""
 
-        def dec_nat() -> int:
-            x = r.decode_word(_WORD64_MAX)
+        def dec_nat(d: Decoder) -> int:
+            x = d.decode_word64()
             if x > _INT64_MAX:
-                raise _cbor().CborDecodeError(
-                    "ExUnits field: values must not exceed maxBound :: Int64"
-                )
+                d.fail("ExUnits field: values must not exceed maxBound :: Int64")
             return x
 
-        return _decode_record(r, "ExUnits", 2, lambda: cls(dec_nat(), dec_nat()))
+        return _decode_record(d, "ExUnits", 2, lambda d: cls(dec_nat(d), dec_nat(d)))
 
     def to_json(self) -> dict[str, int]:
         """``toJSON`` (ExUnits.hs:112-118): ``object ["memory", "steps"]``."""
@@ -207,16 +211,21 @@ class OrdExUnits:
     def __ge__(self, other: OrdExUnits) -> bool:
         return self._key() >= other._key()
 
+    def enc_cbor(self, e: _Encoder) -> None:
+        """Newtype-derived: the inner ``ExUnits``."""
+        self.un_ord_ex_units.enc_cbor(e)
+
     def to_cbor(self) -> bytes:
-        return self.un_ord_ex_units.to_cbor()
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
-        return cls(ExUnits.decode(r))
+    def decode(cls, d: Decoder) -> Self:
+        return cls(ExUnits.decode(d))
 
     def to_json(self) -> dict[str, int]:
         return self.un_ord_ex_units.to_json()
@@ -239,24 +248,30 @@ class Prices:
     def __lt__(self, other: Prices) -> bool:
         return (self.pr_mem, self.pr_steps) < (other.pr_mem, other.pr_steps)
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR (Prices m s) = Rec Prices !> To m !> To s`` (ExUnits.hs:232-233)."""
-        return _cbor().enc_list_len(2) + self.pr_mem.to_cbor() + self.pr_steps.to_cbor()
+        e.encode_list_len(2)
+        self.pr_mem.enc_cbor(e)
+        self.pr_steps.enc_cbor(e)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decCBOR`` (ExUnits.hs:235-243): a 2-record of ``NonNegativeInterval``s."""
         from vibe.cardano.ledger.core.base_types import NonNegativeInterval
 
         return _decode_record(
-            r,
+            d,
             "Prices",
             2,
-            lambda: cls(NonNegativeInterval.decode(r), NonNegativeInterval.decode(r)),
+            lambda d: cls(NonNegativeInterval.decode(d), NonNegativeInterval.decode(d)),
         )
 
     def to_json(self) -> dict[str, object]:

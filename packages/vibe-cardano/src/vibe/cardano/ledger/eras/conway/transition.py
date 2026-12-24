@@ -33,8 +33,6 @@ if TYPE_CHECKING:
 
 __haskell_api__ = "Cardano.Ledger.Conway.Transition"
 
-_OWNER = "m7.4.18-genesis-initial-state"
-
 
 @dataclass(frozen=True, slots=True)
 class AllegraTransitionConfig:
@@ -157,7 +155,9 @@ def inject_into_test_state(
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Transition.hs:156-185;
     vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Transition.hs:63-69).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.conway._transition import inject_into_test_state as impl
+
+    return impl(has_fs, tc, nes)
 
 
 def inject_stake_credentials(
@@ -165,13 +165,15 @@ def inject_stake_credentials(
 ) -> NewEpochState:
     """Register genesis stake credentials as Conway accounts delegated to their pools.
 
-    ``source`` is the resolved ``InjectionData`` (``Cardano.Ledger.Genesis``), which
-    m7.4.18 types.
+    ``source`` is the resolved ``InjectionData (KeyHash Staking) (KeyHash StakePool)``
+    (``vibe.cardano.ledger.eras.shelley.genesis``).
 
     Haskell: Cardano.Ledger.Conway.Transition.injectStakeCredentials
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Transition.hs:214-237).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.conway._transition import inject_stake_credentials as impl
+
+    return impl(network, has_fs, source, nes)
 
 
 def inject_dreps_then_delegs(
@@ -186,4 +188,6 @@ def inject_dreps_then_delegs(
     Haskell: Cardano.Ledger.Conway.Transition.injectDRepsThenDelegs
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Transition.hs:94-118).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.conway._transition import inject_dreps_then_delegs as impl
+
+    return impl(network, has_fs, dreps_source, delegs_source, nes)
