@@ -651,3 +651,215 @@ def test_registry_lock_survives_a_linked_failure_at_any_point(seed: int) -> None
     assert "ExceptionInLinkedThread 'crasher' ZeroDivisionError('boom')" in result.stderr
     worst = float(result.stderr.split("WORST ")[1].split()[0])
     assert worst < EXIT_BOUND_S
+
+
+_SWALLOWED_THROW_PROGRAM = """
+    import sys, threading, time, weakref
+    from vibe.core.resource_registry import ExceptionInLinkedThread, _throw_to
+
+    me = threading.get_ident()
+    inside = threading.Event()
+
+    def callback(_ref):
+        inside.set()
+        end = time.monotonic() + 2
+        while time.monotonic() < end:  # bytecodes: the throw lands in here
+            pass
+
+    class Obj:
+        pass
+
+    obj = Obj()
+    ref = weakref.ref(obj, callback)
+
+    def thrower():
+        inside.wait()
+        _throw_to(me, ExceptionInLinkedThread("crasher", ZeroDivisionError("boom")))
+
+    threading.Thread(target=thrower, daemon=True).start()
+    try:
+        del obj  # the callback runs here, in this thread
+        end = time.monotonic() + 3
+        while time.monotonic() < end:
+            time.sleep(0.01)
+        print("LOST", flush=True)
+    except ExceptionInLinkedThread as exc:
+        print("DELIVERED", exc.label, flush=True)
+"""
+
+
+def test_a_throw_that_lands_in_a_weakref_callback_is_delivered_after_it() -> None:
+    """GHC's ``throwTo`` is never lost; CPython swallows an exception raised in a callback.
+
+    A weakref callback (``threading`` runs them as Thread objects are freed),
+    a ``__del__`` or a gc callback hands an exception raised inside it to
+    ``sys.unraisablehook`` and carries on. An asynchronous exception that
+    lands there would be dropped and the owner would never stop (the full
+    suite hung that way once, in ``WeakSet._remove``). The throw is delivered
+    again, after the callback, and nothing is reported as ignored.
+    """
+    result = _run(_SWALLOWED_THROW_PROGRAM)
+    assert result.stdout.strip() == "DELIVERED crasher", (result.stdout, result.stderr)
+    assert "Exception ignored" not in result.stderr, result.stderr
+
+
+_SWALLOWED_TWICE_PROGRAM = """
+    import sys, threading, time, weakref
+    from vibe.core.resource_registry import ExceptionInLinkedThread, _throw_to
+
+    me = threading.get_ident()
+    inside = threading.Event()
+    seen = []
+
+    def spin(name):
+        def callback(_ref):
+            seen.append(name)
+            inside.set()
+            end = time.monotonic() + 2
+            while time.monotonic() < end:  # bytecodes: a throw lands in here
+                pass
+        return callback
+
+    class Obj:
+        pass
+
+    a, b = Obj(), Obj()
+    refs = [weakref.ref(a, spin("first")), weakref.ref(b, spin("second"))]
+    pair = [a, b]
+    del a, b
+
+    def thrower():
+        inside.wait()
+        _throw_to(me, ExceptionInLinkedThread("crasher", ZeroDivisionError("boom")))
+
+    threading.Thread(target=thrower, daemon=True).start()
+    t0 = time.monotonic()
+    try:
+        del pair  # one decref frees both: the second callback runs as the first ends
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            time.sleep(0.01)
+        print("LOST", sorted(seen), flush=True)
+    except ExceptionInLinkedThread as exc:
+        # Each callback spins 2 s unless a throw lands in it: both were cut short.
+        cut = time.monotonic() - t0 < 1.0
+        print("DELIVERED", exc.label, sorted(seen), "both-cut" if cut else "slow", flush=True)
+"""
+
+
+def test_a_throw_swallowed_twice_is_still_delivered() -> None:
+    """The throw lands in a callback, again in the next one, then after both."""
+    result = _run(_SWALLOWED_TWICE_PROGRAM)
+    assert result.stdout.strip() == "DELIVERED crasher ['first', 'second'] both-cut", (
+        result.stdout,
+        result.stderr,
+    )
+    assert "Exception ignored" not in result.stderr, result.stderr
+
+
+_SWALLOWED_CANCEL_PROGRAM = """
+    import threading, time, weakref
+    from vibe.core.resource_registry import AsyncCancelled, with_registry
+
+    inside = threading.Event()
+
+    def callback(_ref):
+        inside.set()
+        time.sleep(0.3)  # a C call: the cancel lands at its return, in here
+
+    class Obj:
+        pass
+
+    def body():
+        obj = Obj()
+        ref = weakref.ref(obj, callback)
+        del obj  # the cancel is swallowed here ...
+        return "returned"  # ... and the body ends before it lands again
+
+    with with_registry() as registry:
+        th = registry.fork_thread("worker", body)
+        assert inside.wait(5)
+        th.cancel_thread()
+    try:
+        print("RESULT", th.wait_thread(), flush=True)
+    except AsyncCancelled:
+        print("CANCELLED", flush=True)
+"""
+
+
+def test_a_cancel_swallowed_as_the_body_ends_is_the_threads_outcome() -> None:
+    """It arrived (only CPython dropped it), so the thread ends cancelled, not with its result."""
+    result = _run(_SWALLOWED_CANCEL_PROGRAM)
+    assert result.stdout.strip() == "CANCELLED", (result.stdout, result.stderr)
+    assert "Exception ignored" not in result.stderr, result.stderr
+
+
+_SWALLOWED_THEN_MASKED_PROGRAM = """
+    import threading, time, weakref
+    from vibe.core import resource_registry as rr
+    from vibe.core.resource_registry import ExceptionInLinkedThread, MaskedLock, _throw_to
+
+    rr._THROW_AGAIN_DELAY_S = 0.3  # the target is masked well before the helper throws
+    me = threading.get_ident()
+    inside = threading.Event()
+    lock = MaskedLock()
+    steps = []
+
+    def callback(_ref):
+        inside.set()
+        end = time.monotonic() + 2
+        while time.monotonic() < end:  # bytecodes: the throw lands in here
+            pass
+
+    class Obj:
+        pass
+
+    obj = Obj()
+    ref = weakref.ref(obj, callback)
+
+    def thrower():
+        inside.wait()
+        _throw_to(me, ExceptionInLinkedThread("crasher", ZeroDivisionError("boom")))
+
+    threading.Thread(target=thrower, daemon=True).start()
+    try:
+        del obj  # swallowed in the callback; the helper throws again in 0.3 s
+        with lock.masked():  # withMVarMasked: acquire, block and release all masked
+            for i in range(8):
+                time.sleep(0.1)  # spans the helper's throw
+                steps.append(i)
+        print("LOST", flush=True)
+    except ExceptionInLinkedThread as exc:
+        print("DELIVERED", exc.label, len(steps), "held" if lock._lock.locked() else "free", flush=True)
+"""
+
+
+def test_a_throw_delivered_again_waits_for_the_mask_to_end() -> None:
+    """The second throw honours ``mask``: it lands after the masked block, with the lock free.
+
+    GHC base ``throwTo`` to a masked thread is delivered when it unmasks.
+    The helper's throw goes through ``_throw_to``, so it is deferred like any
+    other: the whole masked block runs, the lock is released, then it lands.
+    """
+    result = _run(_SWALLOWED_THEN_MASKED_PROGRAM)
+    assert result.stdout.strip() == "DELIVERED crasher 8 free", (result.stdout, result.stderr)
+    assert "Exception ignored" not in result.stderr, result.stderr
+
+
+def test_the_hook_passes_on_what_is_not_its_own() -> None:
+    """A throw marked for another thread, or an unmarked cancel, goes to the previous hook."""
+    from types import SimpleNamespace
+
+    from vibe.core import resource_registry as rr
+
+    passed: list[BaseException] = []
+    hook = rr._redelivering_hook(lambda u: passed.append(u.exc_value))
+    elsewhere = rr.AsyncCancelled()
+    setattr(elsewhere, rr._THROW_TARGET_ATTR, threading.get_ident() + 1)
+    unmarked = rr.AsyncCancelled()
+    for exc in (elsewhere, unmarked):
+        hook(SimpleNamespace(exc_value=exc))
+    hook(SimpleNamespace(exc_value=None))
+    assert passed == [elsewhere, unmarked, None]
+    assert threading.get_ident() not in rr._swallowed
+    assert threading.get_ident() not in rr._rethrow_pending

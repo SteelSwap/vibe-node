@@ -2061,13 +2061,16 @@ class StateStore:
         step. It relies on the registry throwing one ``AsyncCancelled`` per thread
         (``_OSThread.cancel_thread``).
 
-        **A cancel that lands in a finaliser** (follow-up 7, PR #208 question 41, Elder
-        2026-12-23: accepted). The cyclic garbage collector runs finalisers on whatever
-        thread it collects on, this one included, and CPython swallows an exception raised
-        in one ("Exception ignored in", ``sys.unraisablehook``). The cancel is then lost:
-        the registry abandons the loop after its grace and releases the store, and the
-        loop returns at its next check, which sees the store closed; the thread ends
-        normally, holding no store lock, with no driver left. If that finaliser was a scan
+        **A cancel that lands in a finaliser** (follow-up 7, PR #208 question 41; the
+        accepted loss is superseded by m7.8.16b). The cyclic garbage collector runs
+        finalisers on whatever thread it collects on, this one included, and CPython
+        swallows an exception raised in one ("Exception ignored in",
+        ``sys.unraisablehook``). The registry throws such a swallowed cancel to the loop
+        again, after the finaliser (``vibe.core.resource_registry``, "A throw that lands
+        in a callback is delivered again"), so the loop ends with ``AsyncCancelled``,
+        holding no store lock, with no driver left; if it returns first (a finaliser in a
+        C call past the grace: the registry has abandoned it and closed the store), the
+        cancel is still its outcome. The finaliser itself is cut off. If that finaliser was a scan
         lease's (``ReaderLease.__del__``) and the cancel landed before the release, the
         lease's connection is never released: it stays leased in its read transaction and
         pins the WAL. ``close`` closes only idle connections, so the pin outlives the
