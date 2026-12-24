@@ -29,6 +29,7 @@ library
     LedgerOracle.Coders
     LedgerOracle.Decode
     LedgerOracle.Encode
+    LedgerOracle.Envelope
     LedgerOracle.Leader
     LedgerOracle.Ledger
     LedgerOracle.Primitive

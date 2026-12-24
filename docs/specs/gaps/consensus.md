@@ -1346,23 +1346,43 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
-## Consensus — header validation has no Byron `TipInfoIsEBB` rules, and the block-specific envelope checks wait for m7.3.8b
+## Consensus — header validation has no Byron `TipInfoIsEBB` rules
 
 **Spec reference:** none (consensus). Haskell: `validateEnvelope` and `validateHeader` (ouroboros-consensus `HeaderValidation.hs:368-429`, `:514-542`), `BasicEnvelopeValidation (HardForkBlock xs)` (`HardFork/Combinator/Block.hs:237-279`), `ValidateEnvelope (HardForkBlock xs)` (`HardFork/Combinator/Ledger.hs:392-440`), Byron's `BasicEnvelopeValidation ByronBlock` (ouroboros-consensus-cardano `Byron/Ledger/HeaderValidation.hs:38-52`) and the Shelley `envelopeChecks` (`Shelley/Protocol/Praos.hs`, `Shelley/Ledger/Protocol.hs`).
 
-**Era:** Byron (EBB rules); Shelley … Conway (block-specific checks)
+**Era:** Byron (EBB rules)
 
 **Spec says:** nothing; the envelope is a consensus construction.
 
 **Haskell does:** within Byron, an EBB shares its block number with its predecessor and its slot with its successor (`TipInfoIsEBB`). Within every era, `additionalEnvelopeChecks` runs the era's own checks after the generic block-number, slot, previous-hash and checkpoint checks: for the Shelley-based eras, the major protocol version against `MaxMajorProtVer`, the header size and the block body size.
 
-**Delta:** `consensus.header_validation` ports the generic checks, `validateHeader`/`revalidateHeader` and `HeaderStateHistory` in full, and the hard fork block's instances (`OneEraTipInfo`, `distribAnnTip`, the cross-era `succ` rule, `HardForkEnvelopeErrWrongEra`/`FromEra`). Two pieces are not there yet. First, the Byron `TipInfoIsEBB` rules: a Byron tip followed by a Byron header raises `ByronBlockNotSupported` instead of a verdict, and the Byron `AnnTip` disk codec is refused. A Byron tip followed by a Shelley header needs no Byron code, because Haskell expects `succ` across an era boundary. Second, the per-era hook: `distribTopLevelConfig` and the Shelley `envelopeChecks` are m7.3.8b, and until then a header whose era matches the ledger view raises `NotImplementedError`, which `validate_envelope` does not turn into a verdict. The Haskell-computed verdicts for crafted envelope mutations are the ledger oracle's `validate_header` op, which waits in the oracle image queue. Until it runs, the crafted-mutation tests are supporting evidence only (the golden bytes and the real Haskell-adopted chain are not).
+**Delta:** `consensus.header_validation` ports the generic checks, `validateHeader`/`revalidateHeader` and `HeaderStateHistory` in full, and the hard fork block's instances (`OneEraTipInfo`, `distribAnnTip`, the cross-era `succ` rule, `HardForkEnvelopeErrWrongEra`/`FromEra`, m7.3.8a). The per-era hook (`distribTopLevelConfig` and the Shelley `envelopeChecks`) landed with m7.3.8b; see the next entry. One piece is not there: the Byron `TipInfoIsEBB` rules. A Byron tip followed by a Byron header raises `ByronBlockNotSupported` instead of a verdict, and the Byron `AnnTip` disk codec is refused. A Byron tip followed by a Shelley header needs no Byron code, because Haskell expects `succ` across an era boundary. The crafted-mutation tests of the generic checks are supporting evidence only (the golden bytes and the real Haskell-adopted chain are not) until a Haskell header-validation oracle op runs (oracle image queue).
 
-**Implications:** none for a node started from a Conway Mithril snapshot once m7.3.8b lands. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before m7.3.8b and the ChainDB cutover.
+**Implications:** none for a node started from a Conway Mithril snapshot. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before the ChainDB cutover.
 
-**Status:** Byron EBB paths kept (DEFER-LOW). Block-specific checks: open, m7.3.8b (VNODE-570).
+**Status:** Byron EBB paths kept (DEFER-LOW). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646) `blockMatchesHeader` and `verifyBlockIntegrity`, after the body hash of M7.1.12.
 
 **Discovered during:** M7.3.8a (VNODE-570)
+
+---
+
+## Consensus — the Praos envelope compares the ledger's protocol version with `MaxMajorProtVer`, TPraos the header's
+
+**Spec reference:** Shelley ledger spec, CHAIN rule, `chainChecks` and its predicate failures `HeaderSizeTooLarge`, `BlockSizeTooLarge`, `ObsoleteNode` ([Shelley chain](../ledger/shelley-chain.md#chain-transition)). Haskell: `envelopeCheck` and `EnvelopeError` (ouroboros-consensus-cardano `Shelley/Protocol/EnvelopeChecks.hs:19-91`), the Praos `envelopeChecks` (`Shelley/Protocol/Praos.hs:58-75`), the Shelley `additionalEnvelopeChecks` (`Shelley/Ledger/Ledger.hs:746-752`); the ledger's `chainChecks` (cardano-ledger `eras/shelley/impl/src/Cardano/Ledger/Chain.hs:65-81`).
+
+**Era:** Shelley … Conway (Praos from Babbage)
+
+**Spec says:** the CHAIN rule fails a block whose header or body exceeds the protocol parameters' limits, or whose major protocol version, read from the protocol parameters, exceeds `MaxMajorPV`.
+
+**Haskell does:** the same three checks run in consensus, as the header envelope, before the block body is fetched: `envelopeCheck maxpv ccd EnvelopeHeaderView{ehvProtVer, ehvHeaderSize, ehvBodySize}` in that order, raising `ObsoleteNode ehvProtVer maxpv`, `HeaderSizeTooLarge size ccMaxBHSize` or `BlockSizeTooLarge hbBodySize ccMaxBBSize`. The header size is the length of the header's original bytes and the body size is the one the header claims. For Praos, `ehvProtVer` is the major of the **ledger view's** `plvProtocolVersion` and the limits are the ledger view's; for TPraos, `ehvProtVer` is the header's declared `bprotver` (the comment on `envelopeCheck` says so). `MaxMajorProtVer` is the node's (11 for cardano-node 11.2.4, 12 with `ExperimentalHardForksEnabled`).
+
+**Delta:** none for Praos: `consensus.shelley.block.envelope_check`/`envelope_checks` port the order, the constructors and their fields, and read the protocol version from the ledger view, so a header that announces PV 12 is accepted on a PV 11 ledger by an 11.2.4 node, and every header is `ObsoleteNode` once the ledger itself passes the node's max. The hard fork block runs them in the header's era with the era's `TopLevelConfig` from `distribTopLevelConfig` (`consensus.hardfork.combinator.basics`). TPraos headers (Shelley to Alonzo) are not validated by vibe at all (M7.3.18, DEFER-LOW), so the header-PV variant is not ported. The old `HeaderValidationParams` path that compared the header's PV (finding BHFC-M3) was removed with m7.3.8a.
+
+**Implications:** a node whose ledger reaches a protocol version above its max rejects every following header until the operator upgrades, as Haskell does. Haskell-computed verdicts for crafted limits and versions are the ledger oracle's `envelope_checks` op (`infra/ledger-oracle/src/LedgerOracle/Envelope.hs`), which waits in the oracle image queue; until it runs, the crafted cases are supporting evidence, and the Haskell-adopted ImmutableDB chain passing the whole `validateEnvelope` is the direct evidence. Devnet verification (crafted oversize headers against a live 11.2.4 node) is pending.
+
+**Status:** ported (M7.3.8b, VNODE-645). Oracle verdicts and devnet check pending.
+
+**Discovered during:** M7.3.8b (VNODE-645)
 
 ---
 

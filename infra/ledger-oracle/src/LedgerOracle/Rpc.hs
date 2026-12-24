@@ -29,6 +29,7 @@ import Data.Word (Word64)
 import LedgerOracle.Coders (encodePrimitiveNames, encodePrimitiveOp)
 import LedgerOracle.Decode
 import LedgerOracle.Encode
+import LedgerOracle.Envelope
 import LedgerOracle.Leader
 import LedgerOracle.Ledger
 import LedgerOracle.Primitive
@@ -92,6 +93,8 @@ respond rid val = case A.parseEither parseOp val of
     "update_cost_models" -> either (errorObject rid) (withId rid) (updateCostModelsOp val)
     "leader_value" -> either (errorObject rid) (withId rid) (leaderValueOp val)
     "check_is_leader" -> either (errorObject rid) (withId rid) (checkIsLeaderOp val)
+    "envelope_checks" -> either (errorObject rid) (withId rid) (envelopeChecksOp val)
+    "verify_header_integrity" -> either (errorObject rid) (withId rid) (verifyHeaderIntegrityOp val)
     "decode_primitive" -> case A.parseEither parsePrimitive val of
       Left err -> errorObject rid (T.pack err)
       Right req -> either (errorObject rid) (withId rid) (decodePrimitive req)
@@ -163,7 +166,7 @@ versionJson =
     , "primitive_decoders" .= primitiveDecoderNames
     , "encode_types" .= encodeTypeNames
     , "primitive_encoders" .= encodePrimitiveNames
-    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader"] <> ledgerOps)
+    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader", "envelope_checks", "verify_header_integrity"] <> ledgerOps)
     ]
 
 errorObject :: A.Value -> Text -> A.Value
