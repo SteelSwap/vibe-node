@@ -18,12 +18,22 @@ frozen dataclass whose ``forecast_for`` returns the value or raises
 own forecast (``SL.currentForecast`` / ``SL.futureForecast``) is a different
 type, owned by m7.4.0b.
 
-Forward references (contracts not on this PR's base; named in annotations only,
-never imported until the branch is rebased onto them): ``WithOrigin`` (m7.7.0 ``network.block``);
-``ShelleyLedgerState``, ``ShelleyLedgerConfig`` (plan module 3.12,
-``consensus/shelley/ledger.py``).
+``protocol_ledger_view`` and ``ledger_view_forecast_at`` are the
+``LedgerSupportsProtocol (ShelleyBlock (Praos c) era)`` instance (SSP:79-127),
+the instance of the Babbage and Conway eras. The TPraos instance (Shelley to
+Alonzo, SSP:39-77) needs ``forecastToTPraosLedgerView`` and the TPraos ledger
+view's decentralisation, extra entropy and genesis delegates, which come with
+TPraos validation (plan module 3.18, DEFER-LOW). The HFC instance
+(``mkHardForkForecast``, ``oneForecast``) is the HFC ledger's (plan module 3.13).
 
-Filled in by plan module 3.11 (``m7.3.11-ledger-view-forecast``).
+``ShelleyLedgerState``, ``TickedShelleyLedgerState`` and ``ShelleyLedgerConfig``
+(``consensus/shelley/ledger.py``, plan module 3.12) are named in annotations
+only: that module is not a contract.
+
+Filled in by plan module 3.11, in two parts: 3.11a (this code: the forecast
+type and its bounds, ``protocolLedgerView`` and the ledger view at the tip)
+and 3.11b (the ledger view of a later slot, through the ledger's TICKF
+``futureForecast``, m7.4.24, and the pool distribution it computes, m7.4.13).
 """
 
 # ruff: noqa: F821
@@ -33,11 +43,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from vibe.cardano.consensus.protocol.praos import PraosLedgerView
+from vibe.cardano.consensus.protocol.praos import PraosLedgerView, forecast_to_praos_ledger_view
+from vibe.cardano.network.block import ORIGIN, Origin, WithOrigin
 
 __haskell_api__ = "Ouroboros.Consensus.Forecast"
-
-_OWNER = "m7.3.11-ledger-view-forecast"
 
 __all__ = [
     "Forecast",
@@ -85,29 +94,72 @@ class OutsideForecastRange(Exception):
     outside_forecast_for: int
 
 
+def _succ_with_origin(at: WithOrigin[int]) -> int:
+    """``succWithOrigin``: ``Origin`` is 0, ``At s`` is ``s + 1``."""
+    return 0 if isinstance(at, Origin) else at + 1
+
+
+def _not_origin_ge(slot: int, at: WithOrigin[int]) -> bool:
+    """``NotOrigin slot >= at``: every slot is above ``Origin``."""
+    return isinstance(at, Origin) or slot >= at
+
+
+def _ledger_tip_slot(ledger_state: object) -> WithOrigin[int]:
+    """``ledgerTipSlot`` / ``getTipSlot`` as a ``WithOrigin``: ``None`` is ``Origin``."""
+    slot = ledger_state.ledger_tip_slot()  # type: ignore[attr-defined]
+    return ORIGIN if slot is None else slot
+
+
 def map_forecast[A, B](f: Callable[[A], B], forecast: Forecast[A]) -> Forecast[B]:
-    """Haskell: ``mapForecast`` (F:30-35)."""
-    raise NotImplementedError(_OWNER)
+    """Apply ``f`` to every forecast value; the forecast's slot is unchanged.
+
+    Haskell: ``mapForecast`` (F:30-35).
+    """
+    inner = forecast.forecast_for
+    return Forecast(forecast.forecast_at, lambda for_: f(inner(for_)))
 
 
 def trivial_forecast(ledger_state: object) -> Forecast[None]:
     """``constantForecastOf () (getTipSlot x)``: a forecast of nothing.
 
+    ``ledger_state`` is anything with ``ledger_tip_slot()`` (``GetTip``).
+
     Haskell: ``trivialForecast`` (F:41-42).
     """
-    raise NotImplementedError(_OWNER)
+    return constant_forecast_of(None, _ledger_tip_slot(ledger_state))
 
 
 def constant_forecast_of[A](value: A, at: WithOrigin[int]) -> Forecast[A]:
     """Haskell: ``constantForecastOf = constantForecastInRange Nothing`` (F:48-49)."""
-    raise NotImplementedError(_OWNER)
+    return constant_forecast_in_range(None, value, at)
 
 
 def constant_forecast_in_range[A](
     range_: int | None, value: A, at: WithOrigin[int]
 ) -> Forecast[A]:
-    """Haskell: ``constantForecastInRange`` (F:55-76)."""
-    raise NotImplementedError(_OWNER)
+    """A forecast of one value, unbounded or up to ``succWithOrigin at + range``.
+
+    A slot before ``at`` breaks the precondition: Haskell calls ``error``,
+    this raises ``AssertionError``.
+
+    Haskell: ``constantForecastInRange`` (F:55-76).
+    """
+
+    def unbounded(for_: int) -> A:
+        if _not_origin_ge(for_, at):
+            return value
+        raise AssertionError("constantForecastOf: precondition violated")
+
+    if range_ is None:
+        return Forecast(at, unbounded)
+    max_for = _succ_with_origin(at) + range_
+
+    def bounded(for_: int) -> A:
+        if for_ >= max_for:
+            raise OutsideForecastRange(at, max_for, for_)
+        return unbounded(for_)
+
+    return Forecast(at, bounded)
 
 
 def cross_era_forecast_bound(
@@ -118,21 +170,44 @@ def cross_era_forecast_bound(
 ) -> int:
     """The exclusive forecast bound across an era transition.
 
+    The earliest slot at which a block can change the ledger: the next block
+    of this era (``currentLookahead`` after the slot after the tip), if the
+    tip is still before the transition, or the first block of the next era
+    (``nextLookahead`` after the transition), whichever is earlier.
+
     Haskell: ``crossEraForecastBound`` (F:174-200).
     """
-    raise NotImplementedError(_OWNER)
+    tip_succ = _succ_with_origin(current_tip)
+    bound_from_next_era = next_lookahead + transition_slot
+    if tip_succ < transition_slot:
+        return min(bound_from_next_era, current_lookahead + tip_succ)
+    return bound_from_next_era
 
 
 def protocol_ledger_view(
-    cfg: ShelleyLedgerConfig, ticked_state: ShelleyLedgerState
+    cfg: ShelleyLedgerConfig, ticked_state: TickedShelleyLedgerState
 ) -> PraosLedgerView:
     """The ledger view of a ticked Shelley-based state: ``nesPd`` and the size and version
     protocol parameters.
 
+    Read directly from the ticked ``NewEpochState``: ``plvPoolDistr = nesPd``,
+    and ``ppMaxBBSizeL``, ``ppMaxBHSizeL`` and ``ppProtocolVersionL`` of
+    ``getPParams nes``. The protocol version is the **ledger's**, not a
+    header's. ``cfg`` is unused, as in Haskell.
+
     Haskell: ``protocolLedgerView`` of ``class LedgerSupportsProtocol`` (LSP:29-32);
     the Praos instance (SSP:86-98).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.consensus.shelley.ledger import get_pparams
+
+    nes = ticked_state.ticked_shelley_ledger_state
+    pp = get_pparams(nes)
+    return PraosLedgerView(
+        plv_pool_distr=nes.nes_pd,
+        plv_max_header_size=pp.cpp_max_b_h_size,
+        plv_max_body_size=pp.cpp_max_b_b_size,
+        plv_protocol_version=pp.cpp_protocol_version,
+    )
 
 
 def ledger_view_forecast_at(
@@ -140,10 +215,40 @@ def ledger_view_forecast_at(
 ) -> Forecast[PraosLedgerView]:
     """Forecast the Praos ledger view from a ledger state.
 
-    ``for == at``: ``currentForecast``; ``for < succWithOrigin at + stabilityWindow``:
-    ``futureForecast``; otherwise ``OutsideForecastRange``.
+    ``at`` is the ledger tip's slot and ``maxFor = stabilityWindow +
+    succWithOrigin at`` the exclusive upper bound. ``NotOrigin for == at``
+    gives ``forecastToPraosLedgerView (currentForecast nes)``; ``for < maxFor``
+    gives ``forecastToPraosLedgerView (futureForecast globals for nes)``;
+    otherwise ``OutsideForecastRange {at, maxFor, for}``. The branches are
+    tested in this order, so ``for`` below ``at`` takes the future branch, as
+    in Haskell (the caller's precondition is ``NotOrigin for >= at``).
+
+    The future branch runs the ledger's TICKF (``future_forecast``), which is
+    m7.4.24's; until it lands it raises that module's ``NotImplementedError``
+    (plan module 3.11b).
 
     Haskell: ``ledgerViewForecastAt`` of ``class LedgerSupportsProtocol`` (LSP:69-73);
     the Praos instance (SSP:100-127).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.shelley.api.forecast import (
+        current_forecast,
+        future_forecast,
+    )
+
+    nes = ledger_state.shelley_ledger_state
+    globals_ = cfg.shelley_ledger_globals
+    at = _ledger_tip_slot(ledger_state)
+    max_for = globals_.stability_window + _succ_with_origin(at)
+
+    def forecast_for(for_: int) -> PraosLedgerView:
+        if not isinstance(at, Origin) and for_ == at:
+            return forecast_to_praos_ledger_view(current_forecast(nes))
+        if for_ < max_for:
+            return forecast_to_praos_ledger_view(future_forecast(globals_, for_, nes))
+        raise OutsideForecastRange(
+            outside_forecast_at=at,
+            outside_forecast_max_for=max_for,
+            outside_forecast_for=for_,
+        )
+
+    return Forecast(at, forecast_for)

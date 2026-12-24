@@ -61,7 +61,7 @@ flowchart LR
 | vibe module | Haskell module | Filled in by |
 |---|---|---|
 | `consensus/protocol/abstract.py` | `Ouroboros.Consensus.Protocol.Abstract` (+ `Config.SecurityParam`) | m7.3.5 |
-| `consensus/protocol/praos.py` | `Ouroboros.Consensus.Protocol.Praos`, `Ouroboros.Consensus.Protocol.Praos.Views` | m7.3.3 (state, tick, reupdate), m7.3.9 (KES/VRF checks), m7.3.10 (forging fields), m7.3.11 (views), m7.3.15 (TPraos translation) |
+| `consensus/protocol/praos.py` | `Ouroboros.Consensus.Protocol.Praos`, `Ouroboros.Consensus.Protocol.Praos.Views` | m7.3.3 (state, tick, reupdate), m7.3.9 (KES/VRF checks), m7.3.10 (forging fields), m7.3.11a (`forecastToPraosLedgerView`, TPraos → Praos `translateLedgerView`), m7.3.15 (TPraos `translateChainDepState`) |
 | `consensus/protocol/praos_common.py` | `Ouroboros.Consensus.Protocol.Praos.Common` | m7.3.5 (chain order), m7.3.10 (credentials) |
 | `consensus/protocol/leader.py` | `checkIsLeader`/`meetsLeaderThreshold` (`…Protocol.Praos`), `Cardano.Protocol.TPraos.BlockHeader` (`checkLeaderNatValue`), `Cardano.Ledger.NonIntegral` (`taylorExpCmp`) | m7.3.6 |
 | `consensus/protocol/hotkey.py` | `Ouroboros.Consensus.Protocol.Ledger.HotKey` | m7.3.10 |
@@ -70,7 +70,8 @@ flowchart LR
 | `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8a (header accessors and fields), m7.3.8b (`EnvelopeError`, `envelopeCheck`, `envelopeChecks`, `additionalEnvelopeChecks`), m7.3.8c (block wrappers, `blockMatchesHeader`) |
 | `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` (+ `verifyHeaderIntegrity` of `.Protocol.Praos`) | m7.3.8b (`verifyHeaderIntegrity`), m7.3.8c (`verifyBlockIntegrity`) |
 | `consensus/hardfork/combinator/basics.py` | `Ouroboros.Consensus.HardFork.Combinator.Basics` (`completeConsensusConfig'`, `completeLedgerConfig'`, `distribTopLevelConfig`) | m7.3.8b |
-| `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11 |
+| `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11a (`Forecast` and its bounds, `crossEraForecastBound`, `protocolLedgerView`, the view at the tip), m7.3.11b (the view at a later slot) |
+| `protocol/tpraos/api.py` | `Cardano.Protocol.TPraos.API` (`TPraosLedgerView`) | m7.3.11a |
 
 Consumers unit-test against `FakeHeaderValidator`
 (`vibe.cardano.testing.fakes.header_validation`): it replays verdicts recorded
