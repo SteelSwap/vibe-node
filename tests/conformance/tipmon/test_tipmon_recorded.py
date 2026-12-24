@@ -4,7 +4,11 @@ Docker-free. ``recorded/transcripts/`` holds what ``tipmon follow --record``
 exchanged with two cardano-node 11.2.4 block producers and with vibe-node (a
 keyless relay) on the devnet (``manifest.json``). A replay node plays the
 node's side back SDU for SDU, byte for byte, and checks that the follower
-sends the bytes it sent then. The follower must end on the chain the Haskell
+sends the bytes it sent then. One exception: the capture predates the
+follower writing ``MsgFindIntersect``'s points as the Haskell client's
+``encodeList`` does (an indefinite array, ChainSync/Codec.hs:204-207; the
+m7.0.7b review), so a ``MsgFindIntersect`` must carry the recorded points in
+that encoding (``reencoded``). The follower must end on the chain the Haskell
 node reported (``cardano-cli query tip`` after the capture), follow the
 Haskell node's rollback, stay at the tip although every header arrives with
 the previous block as the tip (the tentative chain), and classify vibe's
@@ -67,6 +71,7 @@ class Replay:
     def __init__(self, sessions: list[list[tuple[str, int, bytes]]]) -> None:
         self.sessions = list(sessions)
         self.mismatches: list[str] = []
+        self.reencoded: list[str] = []
         self.done = threading.Event()
 
     def connect(self) -> socket.socket:
@@ -110,7 +115,9 @@ class Replay:
                 if got is None:
                     self.mismatches.append(f"closed before the recorded {raw[8:].hex()}")
                     return
-                if got != (proto, raw[8:]):
+                if got != (proto, raw[8:]) and self._find_intersect_reencoded(got, proto, raw):
+                    self.reencoded.append(raw[8:].hex())
+                elif got != (proto, raw[8:]):
                     self.mismatches.append(
                         f"sent {got[1].hex()} on {got[0]}, recorded {raw[8:].hex()}"
                     )
@@ -124,6 +131,15 @@ class Replay:
             if last:
                 self.done.set()
             sock.close()
+
+    @staticmethod
+    def _find_intersect_reencoded(got: tuple[int, bytes], proto: int, raw: bytes) -> bool:
+        """``got`` is the recorded (definite) MsgFindIntersect in the Haskell client's encoding."""
+        recorded = cbor2.loads(raw[8:])
+        if got[0] != proto or proto != 2 or recorded[0] != 4:
+            return False
+        points = [None if not p else (p[0], p[1]) for p in recorded[1]]
+        return got[1] == tf.encode_find_intersect(points)
 
 
 def replay_follower(name: str, **kw) -> tuple[tf.Follower, Replay]:
@@ -215,6 +231,7 @@ def test_the_follower_replays_a_haskell_node_byte_for_byte_and_ends_on_its_tip()
         assert replay.done.wait(10)
         wait(lambda: (h := f.head()) is not None and h.block == qt["block"])
         assert replay.mismatches == []
+        assert replay.reencoded == ["82048180"]  # [Origin], now 82 04 9f 80 ff
         head = f.head()
         assert head is not None and head.hash.hex() == qt["hash"] and head.slot == qt["slot"]
         # Contiguous from genesis (the window is opened up here; the devnet's

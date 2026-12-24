@@ -116,7 +116,8 @@ keep-alive answer in time), ``handshake`` (refused, or an answer with a
 version we did not propose or another network magic), ``protocol`` (bytes
 that are not CBOR, a message the state does not allow, an SDU in the wrong
 direction or for a mini-protocol we do not run, a message over the size
-limit, a keep-alive cookie mismatch), ``invalid_header`` (a header that does
+limit, a keep-alive cookie mismatch, version data the Haskell client cannot
+decode, a follower thread that no longer runs), ``invalid_header`` (a header that does
 not decode or does not extend the chain), ``rollback`` (to a point not on the
 followed chain), ``no_intersection`` (the node found none of our points, or
 not even Origin), ``syncing`` (connected, not yet at the node's tip for the
@@ -124,12 +125,17 @@ first time) and ``lagging`` (the tip the node announced has not been on the
 followed chain for longer than ``liveness_timeout``). A failure lasts until
 the follower is at the node's tip again.
 
-At the node's tip. The follower is at the tip when the node answers
+At the node's tip. The follower is at the tip when the tip in the node's
+last message is on the followed chain, whether or not more follows.
 ``MsgAwaitReply`` (the server's follower has no instruction,
 ``chainSyncServerForFollower``, ``.../MiniProtocol/ChainSync/Server.hs:
-120-140``) or when the tip in its last message is on the followed chain. Not
-"the tip equals the head": the node-to-node server follows the tentative
-chain with diffusion pipelining on (``ChainDB.TentativeChain``,
+126-142``) is at the tip only on that condition: a Haskell server answers it
+only after it has sent every header up to the tip it announced, so an
+``MsgAwaitReply`` with the announced tip off the followed chain is a server
+that stopped serving its chain (``syncing`` before the first time at the tip,
+``lagging`` after ``liveness_timeout`` later). Not "the tip equals the
+head": the node-to-node server follows the tentative chain with diffusion
+pipelining on (``ChainDB.TentativeChain``,
 ``ouroboros-consensus-diffusion/.../Network/NodeToNode.hs:869``;
 ``Storage/ChainDB/API.hs:954-960``), so it sends a pipelined header before
 the node has adopted the block, while the tip it sends is the selected
@@ -156,7 +162,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vibe.tools.oracle import tipmon_cbor as cbor
-from vibe.tools.oracle.tipmon_cbor import CBORError, Incomplete, Tag
+from vibe.tools.oracle.tipmon_cbor import CBORError, Incomplete, IndefiniteList, Tag
 
 __all__ = [
     "CHAIN_SYNC",
@@ -280,7 +286,15 @@ def _encode_point(p: Point) -> list[object]:
 
 
 def encode_find_intersect(points: Sequence[Point]) -> bytes:
-    return cbor.dumps([4, [_encode_point(p) for p in points]])
+    """``MsgFindIntersect [4, points]`` with the points as the Haskell client writes them.
+
+    The codec's own ``encodeList`` (ChainSync/Codec.hs:125, :204-207) writes
+    ``[]`` for no point and an indefinite-length array otherwise; its
+    ``decodeList`` takes either (:209-214), so a Haskell server accepts both,
+    but the monitor sends what a Haskell peer sends.
+    """
+    pts = [_encode_point(p) for p in points]
+    return cbor.dumps([4, IndefiniteList(pts) if pts else []])
 
 
 REQUEST_NEXT = cbor.dumps([0])
@@ -792,6 +806,14 @@ class Follower:
                 or type(vd[3]) is not bool
             ):
                 raise FollowerFailure("handshake", f"version data {vd!r} is not V14 data"[:200])
+            if not 0 <= vd[0] <= 0xFFFFFFFF:
+                raise FollowerFailure(
+                    "handshake", f"networkMagic out of bound: {vd[0]} (Version.hs:201-203)"
+                )
+            if vd[2] not in (0, 1):
+                raise FollowerFailure(
+                    "handshake", f"peerSharing is out of bound: {vd[2]} (Version.hs:210-213)"
+                )
             if vd[0] != self.magic:
                 raise FollowerFailure(
                     "handshake", f"network magic {vd[0]}, not {self.magic} (version data mismatch)"
@@ -852,9 +874,15 @@ class Follower:
             if (key, n) == (1, 1):
                 with self._lock:
                     self.stats["await"] += 1
-                    # MsgAwaitReply: the server's follower has nothing to send,
-                    # so the follower is at the node's (tentative) tip.
-                    self._at_tip()
+                    # MsgAwaitReply: the server's follower has nothing to send.
+                    # A Haskell server gets there only after every header up to
+                    # the tip it announced, so that tip is on the followed chain
+                    # (one pipelined header may be past it); if it is not, the
+                    # server stopped serving its own chain: not at the tip.
+                    if self._tip is None or self._on_chain(self._tip.point):
+                        self._at_tip()
+                    elif self._synced and self._lag_since is None:
+                        self._lag_since = self.clock()
                 msg = mux.wait(
                     CHAIN_SYNC, self.must_reply_timeout, "chain-sync StNext StMustReply"
                 )
@@ -932,6 +960,13 @@ class Follower:
             mux = self._mux
             rtt = mux.ka.rtt if mux is not None and mux.ka is not None else None
             rtt_s = 0.0 if rtt is None else rtt
+            thread = self._thread
+            if thread is not None and not thread.is_alive() and self._failure is None:
+                # The follower no longer follows (stopped, or a thread that
+                # ended): its last head is not a reading of the node now.
+                return FollowerSample(
+                    False, None, "protocol", "the follower is not running", rtt_s, tip_block, new
+                )
             if not (self._following and self._synced):
                 if self._failure is not None:
                     kind, detail = self._failure

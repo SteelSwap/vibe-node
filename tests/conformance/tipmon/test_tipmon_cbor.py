@@ -187,3 +187,43 @@ def test_dumps_refuses_what_it_cannot_encode():
     for bad in (1.5, object(), 2**64, -(2**64) - 1, {1, 2}):
         with pytest.raises(CBORError):
             c.dumps(bad)
+
+
+# The m7.0.7b review: what a cbor2-backed module must also get right.
+
+
+@pytest.mark.parametrize(
+    "items,wire",
+    [
+        ((), "9fff"),
+        (([],), "9f80ff"),
+        (([1, H32],), None),
+        ((1, 2, 3), "9f010203ff"),
+    ],
+)
+def test_an_indefinite_list_is_written_as_cborg_encodelistlenindef_does(items, wire):
+    data = c.dumps(c.IndefiniteList(items))
+    if wire is None:
+        assert data == b"\x9f" + c.dumps([1, H32]) + b"\xff"
+    else:
+        assert data.hex() == wire
+    assert [_from_cbor2(x) for x in cbor2.loads(data)] == list(items)
+    assert c.loads(data, indefinite=True) == list(items)
+    with pytest.raises(CBORError):
+        c.loads(data)  # a message frame never is one
+
+
+@pytest.mark.parametrize(
+    "data,tag",
+    [
+        (b"\xc2\x41\x46", Tag(2, b"F")),  # a bignum: cbor2 makes it the int 70
+        (b"\xc3\x41\x00", Tag(3, b"\x00")),  # a negative bignum
+        (b"\xc1\x01", Tag(1, 1)),  # an epoch time: cbor2 makes it a datetime
+        (b"\xd8\x1e\x82\x01\x02", Tag(30, [1, 2])),  # a rational
+        (b"\xd9\xd9\xf7\x01", Tag(55799, 1)),  # the self-describe tag
+    ],
+)
+def test_tags_are_never_interpreted(data, tag):
+    # cborg's decodeWord rejects a tagged integer, so a slot sent as a bignum
+    # must reach the follower as a Tag (and fail its integer check), not an int.
+    assert c.loads(data) == tag

@@ -748,3 +748,140 @@ def test_the_monitor_judges_followed_chains_through_the_follower_pool():
         assert rounds[0].samples["vibe"].tip.block == 1
     finally:
         pool.stop()
+
+
+# ---------------------------------------------------------------------------
+# The m7.0.7b review
+# ---------------------------------------------------------------------------
+
+
+def test_find_intersect_lists_its_points_as_the_haskell_client_encodes_them():
+    """``encodeList``: an indefinite array for one point or more, ``[]`` for none.
+
+    ChainSync/Codec.hs:125 and :204-207 (ouroboros-network f4bf3dd0). A node
+    whose server decodes only one form must fail the monitor as it would fail
+    a Haskell peer.
+    """
+    p = (1200, bytes(range(32)))
+    assert tf.encode_find_intersect([None]).hex() == "82049f80ff"
+    assert tf.encode_find_intersect([]).hex() == "820480"
+    assert tf.encode_find_intersect([p, None]) == (
+        b"\x82\x04\x9f" + cbor2.dumps([1200, p[1]]) + b"\x80\xff"
+    )
+    assert cbor2.loads(tf.encode_find_intersect([p, None])) == [4, [[1200, p[1]], []]]
+
+
+def test_await_reply_with_the_announced_tip_off_the_followed_chain_is_lagging():
+    """MsgAwaitReply says the server's follower is at its chain's end.
+
+    A Haskell server reaches it only after sending every header up to the tip
+    it announces (Server.hs:126-142), so an AwaitReply while the announced tip
+    is not on the followed chain is a server that stopped serving its own
+    chain: the follower must not call that "at the tip".
+    """
+    node = FakeNode()
+    c = chain(3)
+    f = follower([node], max_sessions=1, liveness_timeout=0.3, reply_timeout=5.0)
+    try:
+        start_following(node, c[:1])
+        wait_for(f, synced_at(c[0]))
+        node.next([2, c[1].wire, c[2].tip()])  # the node says it is at block 2
+        node.next([1])  # ... and then that it has nothing more
+        s, _ = wait_for(f, failed("lagging"))
+        assert "block 2" in s.detail
+        time.sleep(0.4)
+        assert f.snapshot().error == "lagging"  # it lasts while the stall does
+    finally:
+        f.stop()
+
+
+def test_await_reply_at_origin_with_a_tip_ahead_is_never_at_the_tip():
+    """A server that announces a chain and then serves none of it (genesis forever)."""
+    node = FakeNode()
+    c = chain(3)
+    f = follower([node], max_sessions=1, liveness_timeout=0.3, reply_timeout=5.0)
+    try:
+        node.accept()
+        node.intersect_origin(c[2].tip())
+        node.next([3, [], c[2].tip()])
+        node.next([1])
+        time.sleep(0.6)
+        s = f.snapshot()
+        assert not s.ok and s.error == "syncing"
+    finally:
+        f.stop()
+
+
+@pytest.mark.parametrize(
+    "vd,detail",
+    [
+        ([MAGIC, True, 2, False], "peerSharing"),  # decodePeerSharing: 0 or 1 (Version.hs:210-213)
+        ([MAGIC, True, -1, False], "peerSharing"),
+        ([2**32 + MAGIC, True, 0, False], "networkMagic"),  # decodeNetworkMagic (:201-203)
+    ],
+)
+def test_version_data_the_haskell_client_cannot_decode_is_a_handshake_failure(vd, detail):
+    node = FakeNode()
+    f = follower([node], max_sessions=1)
+    try:
+        assert node.expect(0)[0] == 0
+        node.send(0, [1, 15, vd])
+        s, _ = wait_for(f, failed("handshake"))
+        assert detail in s.detail, s.detail
+    finally:
+        f.stop()
+
+
+def test_a_follower_whose_thread_ended_is_a_failure_not_a_frozen_head():
+    node = FakeNode()
+    c = chain(1)
+    f = follower([node])
+    try:
+        start_following(node, c)
+        node.next([1])
+        wait_for(f, synced_at(c[0]))
+        dead = threading.Thread(target=lambda: None)
+        dead.start()
+        dead.join()
+        f._thread = dead  # as if the thread had died while at the tip
+        s = f.snapshot()
+        assert not s.ok and s.error == "protocol" and "not running" in s.detail
+    finally:
+        f.stop()
+
+
+def test_await_reply_and_the_next_header_in_one_sdu_and_a_header_split_over_sdus():
+    node = FakeNode()
+    c = chain(3)
+    f = follower([node])
+    try:
+        start_following(node, c[:1])
+        wait_for(f, synced_at(c[0]))
+        assert node.expect(2) == [0]
+        node.send_raw(2, cbor2.dumps([1]) + cbor2.dumps([2, c[1].wire, c[1].tip()]))
+        wait_for(f, synced_at(c[1]))
+        assert node.expect(2) == [0]
+        msg = cbor2.dumps([2, c[2].wire, c[2].tip()])
+        for i in range(0, len(msg), 7):
+            node.send_raw(2, msg[i : i + 7])
+            time.sleep(0.002)
+        wait_for(f, synced_at(c[2]))
+    finally:
+        f.stop()
+
+
+@pytest.mark.parametrize("what", ["chain-sync", "keep-alive"])
+def test_a_flooding_server_is_a_protocol_failure_and_never_hangs(what):
+    node = FakeNode()
+    c = chain(1)
+    f = follower([node], max_sessions=1)
+    try:
+        start_following(node, c)
+        wait_for(f, synced_at(c[0]))
+        msg = [1] if what == "chain-sync" else [1, 7]
+        payload = cbor2.dumps(msg) * 50
+        for _ in range(40):
+            node.send_raw(2 if what == "chain-sync" else 8, payload)
+        wait_for(f, failed("protocol"))
+    finally:
+        f.stop()

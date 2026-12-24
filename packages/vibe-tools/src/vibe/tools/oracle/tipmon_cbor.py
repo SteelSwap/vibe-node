@@ -5,9 +5,14 @@ encodes or decodes goes through the three functions here, so the
 implementation can be swapped without touching the follower:
 
 * :func:`dumps` encodes ``int``, ``bool``, ``None``, ``bytes``, ``str``,
-  ``list``/``tuple``, ``dict`` and :class:`Tag`, with minimal heads and
-  definite lengths (what cborg's ``encodeListLen``/``encodeWord`` produce for
-  the handshake, chain-sync and keep-alive messages a client sends);
+  ``list``/``tuple``, ``dict``, :class:`Tag` and :class:`IndefiniteList`,
+  with minimal heads. Lengths are definite (what cborg's
+  ``encodeListLen``/``encodeMapLen``/``encodeWord`` produce for the
+  handshake, chain-sync and keep-alive messages a client sends) except for an
+  :class:`IndefiniteList`: the chain-sync codec writes ``MsgFindIntersect``'s
+  points with its own ``encodeList``, an indefinite-length array when there
+  is at least one point (``encodeListLenIndef`` ... ``encodeBreak``,
+  ChainSync/Codec.hs:204-207);
 * :func:`loads` decodes exactly one item and rejects trailing bytes;
 * :func:`load_prefix` decodes the first item of a buffer and returns where it
   ends, raising :class:`Incomplete` when the buffer stops inside the item. A
@@ -29,7 +34,9 @@ messages' own frames are definite (cborg's ``decodeListLen`` and
 ``decodeMapLen`` refuse indefinite lengths, ChainSync/Codec.hs:146,
 Handshake/Codec.hs:157-161), while the header bytes inside a ``MsgRollForward``
 are the ledger's to decode. Integer heads need not be minimal (cborg's
-``decodeWord`` accepts any width).
+``decodeWord`` accepts any width). Tags are never interpreted: ``#6.2``
+(a bignum) is a :class:`Tag`, not an ``int``, so the follower's integer
+checks reject it as cborg's ``decodeWord`` does.
 
 Swapping (the CBOR choice is Elder's, 2026-12-24): a cbor2-backed module with
 the same three functions and the same two exceptions passes the same tests
@@ -37,8 +44,15 @@ the same three functions and the same two exceptions passes the same tests
 cross-checks it against cbor2): ``dumps`` is ``cbor2.dumps`` with
 :class:`Tag` mapped to ``cbor2.CBORTag``; ``load_prefix`` runs a
 ``cbor2.CBORDecoder`` over the buffer from ``start`` and reports
-``fp.tell()``, mapping ``CBORDecodeEOF`` to :class:`Incomplete`; the strict
-checks above that cbor2 does not make stay as a post-pass.
+``fp.tell()``, mapping ``CBORDecodeEOF`` to :class:`Incomplete`, with
+``allow_indefinite=indefinite`` and ``allow_duplicate_keys=False``. Two things
+need care: cbor2 interprets semantic tags (``#6.2`` becomes an ``int``,
+``#6.1`` a datetime) unless every such tag gets a ``semantic_decoders``
+entry that keeps it a tag, and it cannot write an indefinite-length array,
+so :class:`IndefiniteList` is written by hand (``0x9f``, the items,
+``0xff``). The checks cbor2 does not make (floats, simple values) stay as a
+post-pass. A throwaway cbor2-backed module built that way passed these tests
+in the m7.0.7b review.
 """
 
 from __future__ import annotations
@@ -46,7 +60,16 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-__all__ = ["MAX_DEPTH", "CBORError", "Incomplete", "Tag", "dumps", "load_prefix", "loads"]
+__all__ = [
+    "MAX_DEPTH",
+    "CBORError",
+    "Incomplete",
+    "IndefiniteList",
+    "Tag",
+    "dumps",
+    "load_prefix",
+    "loads",
+]
 
 #: Deepest nesting accepted (a Conway header nests about 4 levels).
 MAX_DEPTH = 64
@@ -66,6 +89,12 @@ class Tag:
 
     tag: int
     value: object
+
+
+class IndefiniteList(tuple):
+    """An array :func:`dumps` writes with an indefinite length (``0x9f`` ... ``0xff``)."""
+
+    __slots__ = ()
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +135,11 @@ def _encode(x: object, out: list[bytes], depth: int) -> None:
         b = x.encode("utf-8")
         out.append(_head(3, len(b)))
         out.append(b)
+    elif isinstance(x, IndefiniteList):
+        out.append(b"\x9f")
+        for item in x:
+            _encode(item, out, depth + 1)
+        out.append(b"\xff")
     elif isinstance(x, (list, tuple)):
         out.append(_head(4, len(x)))
         for item in x:
