@@ -1,0 +1,791 @@
+{
+ "benchmark": "M7.4.4c follow-up 3: the tip flush after a partial boundary release, before and after the maintenance step (benchmarks/state_store/linux/maintenance_probe.py)",
+ "machine": {
+  "python": "3.14.11",
+  "implementation": "CPython",
+  "sqlite": "3.46.1"
+ },
+ "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume",
+ "code": "before 01de61ec (PR head before follow-up 3); after 276f65e1 (follow-up 3 + the review's TRUNCATE-tail fix)",
+ "units": "seconds; MiB (absolute readings)",
+ "utxo_rows": 1000000,
+ "rows": [
+  {
+   "accounts_requested": 2600000,
+   "phase": "gen",
+   "accounts": 2600000,
+   "utxo_rows": 1000000,
+   "load_seconds": 30.9,
+   "utxo_seconds": 2.4,
+   "utxo_pages": 47046,
+   "db_file_mib": 818.1,
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "host_loadavg_1m": [
+    3.11,
+    4.44
+   ]
+  },
+  {
+   "accounts_requested": 2600000,
+   "tree_tag": "before",
+   "case": "cold",
+   "accounts": 2600000,
+   "utxo_rows": 1000000,
+   "baseline": {
+    "memory.current": 115.7,
+    "anon": 94.5,
+    "file": 20.0,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.0,
+    "active_file": 0.0,
+    "RssAnon": 94.3,
+    "RssFile": 12.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "tree": "before",
+   "after_warm": {
+    "memory.current": 115.7,
+    "anon": 94.5,
+    "file": 20.0,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.0,
+    "active_file": 0.0,
+    "RssAnon": 94.3,
+    "RssFile": 12.5,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 0.78,
+     "boundary": {
+      "build_and_flush_s": 1.67,
+      "pending": true,
+      "wal_mib": 453.2,
+      "db_mib": 818.1
+     },
+     "tip_flush_1": {
+      "seconds": 0.398,
+      "db_grew_mib": 450.6,
+      "pending_after": false,
+      "memory.current": 134.6,
+      "wal": 0.0
+     },
+     "tip_flush_2": {
+      "seconds": 0.09,
+      "after": {
+       "memory.current": 183.6,
+       "anon": 110.0,
+       "file": 70.5,
+       "file_dirty": 1.0,
+       "file_writeback": 0.0,
+       "inactive_file": 70.5,
+       "active_file": 0.0,
+       "RssAnon": 109.8,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 24.0
+      }
+     },
+     "loadavg_1m_end": 0.8
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 0.8,
+     "boundary": {
+      "build_and_flush_s": 1.88,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 1268.6
+     },
+     "tip_flush_1": {
+      "seconds": 0.358,
+      "db_grew_mib": 0.0,
+      "pending_after": false,
+      "memory.current": 135.2,
+      "wal": 0.0
+     },
+     "tip_flush_2": {
+      "seconds": 0.238,
+      "after": {
+       "memory.current": 183.8,
+       "anon": 110.5,
+       "file": 70.4,
+       "file_dirty": 1.0,
+       "file_writeback": 0.0,
+       "inactive_file": 70.4,
+       "active_file": 0.0,
+       "RssAnon": 110.2,
+       "RssFile": 13.5,
+       "VmSwap": 0.0,
+       "wal": 24.0
+      }
+     },
+     "loadavg_1m_end": 0.8
+    }
+   ],
+   "end": {
+    "memory.current": 602.4,
+    "anon": 110.5,
+    "file": 476.8,
+    "file_dirty": 1.0,
+    "file_writeback": 0.0,
+    "inactive_file": 476.8,
+    "active_file": 0.0,
+    "RssAnon": 110.2,
+    "RssFile": 13.5,
+    "VmSwap": 0.0,
+    "wal": 24.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "host_loadavg_1m": [
+    4.44,
+    4.38
+   ]
+  },
+  {
+   "accounts_requested": 2600000,
+   "tree_tag": "after",
+   "case": "cold",
+   "accounts": 2600000,
+   "utxo_rows": 1000000,
+   "baseline": {
+    "memory.current": 115.8,
+    "anon": 94.5,
+    "file": 20.0,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.0,
+    "active_file": 0.0,
+    "RssAnon": 94.4,
+    "RssFile": 12.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "tree": "after",
+   "after_warm": {
+    "memory.current": 115.8,
+    "anon": 94.5,
+    "file": 20.0,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.0,
+    "active_file": 0.0,
+    "RssAnon": 94.4,
+    "RssFile": 12.5,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 0.81,
+     "boundary": {
+      "build_and_flush_s": 1.65,
+      "pending": true,
+      "wal_mib": 453.2,
+      "db_mib": 818.1
+     },
+     "tip_flush_1": {
+      "seconds": 0.063,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 1086.1,
+      "wal": 475.5
+     },
+     "maintain": {
+      "seconds": 0.303,
+      "complete": true,
+      "db_grew_mib": 450.6,
+      "peak": {
+       "memory.current": 1550.6,
+       "anon": 110.2,
+       "file_dirty": 442.8,
+       "RssAnon": 110.0,
+       "wal": 475.5
+      },
+      "after": {
+       "memory.current": 136.0,
+       "anon": 110.2,
+       "file": 21.0,
+       "file_dirty": 1.0,
+       "file_writeback": 0.0,
+       "inactive_file": 21.0,
+       "active_file": 0.0,
+       "RssAnon": 110.0,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.088,
+      "after": {
+       "memory.current": 183.7,
+       "anon": 110.2,
+       "file": 70.6,
+       "file_dirty": 1.0,
+       "file_writeback": 0.0,
+       "inactive_file": 70.6,
+       "active_file": 0.0,
+       "RssAnon": 110.0,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 24.0
+      }
+     },
+     "loadavg_1m_end": 0.83
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 0.83,
+     "boundary": {
+      "build_and_flush_s": 1.85,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 1268.6
+     },
+     "tip_flush_1": {
+      "seconds": 0.07,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 1094.6,
+      "wal": 475.9
+     },
+     "maintain": {
+      "seconds": 0.286,
+      "complete": true,
+      "db_grew_mib": 0.0,
+      "peak": {
+       "memory.current": 1551.6,
+       "anon": 110.8,
+       "file_dirty": 449.8,
+       "RssAnon": 110.5,
+       "wal": 475.9
+      },
+      "after": {
+       "memory.current": 136.6,
+       "anon": 110.8,
+       "file": 21.0,
+       "file_dirty": 1.0,
+       "file_writeback": 0.0,
+       "inactive_file": 21.0,
+       "active_file": 0.0,
+       "RssAnon": 110.5,
+       "RssFile": 13.5,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.242,
+      "after": {
+       "memory.current": 184.3,
+       "anon": 110.8,
+       "file": 70.4,
+       "file_dirty": 1.0,
+       "file_writeback": 0.0,
+       "inactive_file": 70.4,
+       "active_file": 0.0,
+       "RssAnon": 110.5,
+       "RssFile": 13.5,
+       "VmSwap": 0.0,
+       "wal": 24.0
+      }
+     },
+     "loadavg_1m_end": 0.92
+    },
+    {
+     "rep": 2,
+     "loadavg_1m_start": 0.92,
+     "boundary": {
+      "build_and_flush_s": 1.79,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 1268.6
+     },
+     "concurrent": {
+      "maintain_wall_s": 0.431,
+      "tip_flushes": 2,
+      "tip_p50_s": 0.112,
+      "tip_max_s": 0.154,
+      "errors": [],
+      "after": {
+       "memory.current": 133.6,
+       "anon": 111.0,
+       "file": 21.1,
+       "file_dirty": 1.1,
+       "file_writeback": 0.0,
+       "inactive_file": 21.1,
+       "active_file": 0.0,
+       "RssAnon": 110.6,
+       "RssFile": 13.5,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 0.93
+    },
+    {
+     "rep": 3,
+     "loadavg_1m_start": 0.93,
+     "boundary": {
+      "build_and_flush_s": 1.8,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 1268.6
+     },
+     "large": {
+      "large_flush_s": 0.506,
+      "large_flush_entries": 325000,
+      "maintain_wall_s": 1.941,
+      "passive_s": [
+       0.2409,
+       0.0591,
+       0.0,
+       0.0203,
+       0.0
+      ],
+      "truncate_s": [
+       0.0,
+       0.005
+      ],
+      "tip_flushes": 3,
+      "first_tip_s": 0.078,
+      "tip_max_s": 0.256,
+      "errors": [],
+      "after": {
+       "memory.current": 300.0,
+       "anon": 176.4,
+       "file": 118.6,
+       "file_dirty": 1.0,
+       "file_writeback": 0.0,
+       "inactive_file": 118.6,
+       "active_file": 0.0,
+       "RssAnon": 176.1,
+       "RssFile": 13.5,
+       "VmSwap": 0.0,
+       "wal": 48.2
+      }
+     },
+     "loadavg_1m_end": 1.01
+    }
+   ],
+   "end": {
+    "memory.current": 670.7,
+    "anon": 176.4,
+    "file": 479.1,
+    "file_dirty": 1.0,
+    "file_writeback": 0.0,
+    "inactive_file": 479.1,
+    "active_file": 0.0,
+    "RssAnon": 176.1,
+    "RssFile": 13.5,
+    "VmSwap": 0.0,
+    "wal": 48.2
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "host_loadavg_1m": [
+    4.42,
+    4.25
+   ]
+  },
+  {
+   "accounts_requested": 5200000,
+   "phase": "gen",
+   "accounts": 5200000,
+   "utxo_rows": 1000000,
+   "load_seconds": 63.7,
+   "utxo_seconds": 2.3,
+   "utxo_pages": 47046,
+   "db_file_mib": 1452.2,
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "host_loadavg_1m": [
+    4.25,
+    3.96
+   ]
+  },
+  {
+   "accounts_requested": 5200000,
+   "tree_tag": "before",
+   "case": "cold",
+   "accounts": 5200000,
+   "utxo_rows": 1000000,
+   "baseline": {
+    "memory.current": 110.1,
+    "anon": 90.1,
+    "file": 18.9,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 18.9,
+    "active_file": 0.0,
+    "RssAnon": 89.9,
+    "RssFile": 12.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "tree": "before",
+   "after_warm": {
+    "memory.current": 110.3,
+    "anon": 90.1,
+    "file": 18.9,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 18.9,
+    "active_file": 0.0,
+    "RssAnon": 89.9,
+    "RssFile": 12.5,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 1.05,
+     "boundary": {
+      "build_and_flush_s": 3.45,
+      "pending": true,
+      "wal_mib": 906.3,
+      "db_mib": 1452.2
+     },
+     "tip_flush_1": {
+      "seconds": 0.653,
+      "db_grew_mib": 901.0,
+      "pending_after": false,
+      "memory.current": 132.4,
+      "wal": 0.0
+     },
+     "tip_flush_2": {
+      "seconds": 0.099,
+      "after": {
+       "memory.current": 175.6,
+       "anon": 105.8,
+       "file": 66.9,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 66.9,
+       "active_file": 0.0,
+       "RssAnon": 105.6,
+       "RssFile": 14.2,
+       "VmSwap": 0.0,
+       "wal": 22.3
+      }
+     },
+     "loadavg_1m_end": 1.04
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 1.04,
+     "boundary": {
+      "build_and_flush_s": 3.99,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 2353.2
+     },
+     "tip_flush_1": {
+      "seconds": 0.687,
+      "db_grew_mib": 0.0,
+      "pending_after": false,
+      "memory.current": 133.0,
+      "wal": 0.0
+     },
+     "tip_flush_2": {
+      "seconds": 0.227,
+      "after": {
+       "memory.current": 176.0,
+       "anon": 106.4,
+       "file": 66.5,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 66.5,
+       "active_file": 0.0,
+       "RssAnon": 106.1,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 22.3
+      }
+     },
+     "loadavg_1m_end": 1.04
+    }
+   ],
+   "end": {
+    "memory.current": 1060.8,
+    "anon": 106.4,
+    "file": 926.1,
+    "file_dirty": 0.1,
+    "file_writeback": 0.0,
+    "inactive_file": 926.1,
+    "active_file": 0.0,
+    "RssAnon": 106.1,
+    "RssFile": 14.3,
+    "VmSwap": 0.0,
+    "wal": 23.2
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "host_loadavg_1m": [
+    3.96,
+    3.47
+   ]
+  },
+  {
+   "accounts_requested": 5200000,
+   "tree_tag": "after",
+   "case": "cold",
+   "accounts": 5200000,
+   "utxo_rows": 1000000,
+   "baseline": {
+    "memory.current": 110.3,
+    "anon": 90.1,
+    "file": 18.9,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 18.9,
+    "active_file": 0.0,
+    "RssAnon": 90.0,
+    "RssFile": 12.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "tree": "after",
+   "after_warm": {
+    "memory.current": 110.3,
+    "anon": 90.1,
+    "file": 18.9,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 18.9,
+    "active_file": 0.0,
+    "RssAnon": 90.0,
+    "RssFile": 12.6,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 1.03,
+     "boundary": {
+      "build_and_flush_s": 3.42,
+      "pending": true,
+      "wal_mib": 906.3,
+      "db_mib": 1452.2
+     },
+     "tip_flush_1": {
+      "seconds": 0.064,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 2010.8,
+      "wal": 928.6
+     },
+     "maintain": {
+      "seconds": 0.665,
+      "complete": true,
+      "db_grew_mib": 901.0,
+      "peak": {
+       "memory.current": 2939.1,
+       "anon": 106.0,
+       "file_dirty": 879.1,
+       "RssAnon": 105.8,
+       "wal": 928.6
+      },
+      "after": {
+       "memory.current": 132.6,
+       "anon": 106.0,
+       "file": 20.8,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 20.8,
+       "active_file": 0.0,
+       "RssAnon": 105.8,
+       "RssFile": 14.4,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.093,
+      "after": {
+       "memory.current": 176.1,
+       "anon": 106.0,
+       "file": 66.9,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 66.9,
+       "active_file": 0.0,
+       "RssAnon": 105.8,
+       "RssFile": 14.4,
+       "VmSwap": 0.0,
+       "wal": 22.3
+      }
+     },
+     "loadavg_1m_end": 1.03
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 1.03,
+     "boundary": {
+      "build_and_flush_s": 3.87,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 2353.2
+     },
+     "tip_flush_1": {
+      "seconds": 0.071,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 2022.3,
+      "wal": 929.4
+     },
+     "maintain": {
+      "seconds": 0.624,
+      "complete": true,
+      "db_grew_mib": 0.0,
+      "peak": {
+       "memory.current": 2940.9,
+       "anon": 106.6,
+       "file_dirty": 620.1,
+       "RssAnon": 106.4,
+       "wal": 929.4
+      },
+      "after": {
+       "memory.current": 135.6,
+       "anon": 106.6,
+       "file": 20.8,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 20.8,
+       "active_file": 0.0,
+       "RssAnon": 106.4,
+       "RssFile": 14.5,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.231,
+      "after": {
+       "memory.current": 176.5,
+       "anon": 106.6,
+       "file": 66.6,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 66.6,
+       "active_file": 0.0,
+       "RssAnon": 106.4,
+       "RssFile": 14.5,
+       "VmSwap": 0.0,
+       "wal": 22.3
+      }
+     },
+     "loadavg_1m_end": 1.11
+    },
+    {
+     "rep": 2,
+     "loadavg_1m_start": 1.1,
+     "boundary": {
+      "build_and_flush_s": 3.73,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 2353.2
+     },
+     "concurrent": {
+      "maintain_wall_s": 0.653,
+      "tip_flushes": 3,
+      "tip_p50_s": 0.118,
+      "tip_max_s": 0.149,
+      "errors": [],
+      "after": {
+       "memory.current": 132.4,
+       "anon": 107.1,
+       "file": 20.9,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 20.9,
+       "active_file": 0.0,
+       "RssAnon": 106.9,
+       "RssFile": 14.6,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 1.09
+    },
+    {
+     "rep": 3,
+     "loadavg_1m_start": 1.08,
+     "boundary": {
+      "build_and_flush_s": 3.75,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 2353.2
+     },
+     "large": {
+      "large_flush_s": 0.59,
+      "large_flush_entries": 305883,
+      "maintain_wall_s": 2.432,
+      "passive_s": [
+       0.513,
+       0.118,
+       0.0,
+       0.0224,
+       0.0,
+       0.0177,
+       0.0
+      ],
+      "truncate_s": [
+       0.0,
+       0.0,
+       0.009
+      ],
+      "tip_flushes": 4,
+      "first_tip_s": 0.137,
+      "tip_max_s": 0.25,
+      "errors": [],
+      "after": {
+       "memory.current": 296.6,
+       "anon": 173.2,
+       "file": 118.5,
+       "file_dirty": 0.6,
+       "file_writeback": 0.0,
+       "inactive_file": 118.5,
+       "active_file": 0.0,
+       "RssAnon": 173.1,
+       "RssFile": 14.6,
+       "VmSwap": 0.0,
+       "wal": 48.2
+      }
+     },
+     "loadavg_1m_end": 1.15
+    }
+   ],
+   "end": {
+    "memory.current": 1109.5,
+    "anon": 173.2,
+    "file": 908.4,
+    "file_dirty": 0.6,
+    "file_writeback": 0.0,
+    "inactive_file": 908.4,
+    "active_file": 0.0,
+    "RssAnon": 173.1,
+    "RssFile": 14.6,
+    "VmSwap": 0.0,
+    "wal": 48.2
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "host_loadavg_1m": [
+    3.47,
+    3.13
+   ]
+  }
+ ]
+}

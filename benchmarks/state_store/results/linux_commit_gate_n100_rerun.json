@@ -1,0 +1,1149 @@
+{
+ "benchmark": "M7.4.4c follow-up: durable-commit latency gate (benchmarks/state_store/linux/commit_gate.py)",
+ "machine": {
+  "python": "3.14.11",
+  "implementation": "CPython",
+  "sqlite": "3.46.1"
+ },
+ "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume",
+ "code": "63e97856 (the store at c9684e59; the probe with per-flush samples)",
+ "units": "seconds; MiB (absolute readings)",
+ "profiles": {
+  "mainnet": {
+   "txs": 30,
+   "instant": 100,
+   "withdrawals": 10,
+   "delegations": 0.1
+  },
+  "full": {
+   "txs": 300,
+   "instant": 600,
+   "withdrawals": 40,
+   "delegations": 1.0
+  }
+ },
+ "profile_sources": {
+  "mainnet": "30 tx/block: the densest mainnet epoch's average (epoch 525, 624,145 transactions, about 21,000 blocks per epoch; the epochs 523-622 average is 201,719 transactions per epoch, about 9.6 per block): cardano.org/insights/transactions. 2 TxIns deleted and 2 TxOuts inserted per transaction (the task's figure). Account churn: the stake-snapshot benchmark's blocks (100 instant-stake changes, 10 withdrawals, one delegation in ten blocks), above what 30 transactions touch.",
+  "full": "a block at mainnet's maxBlockBodySize (90,112 bytes) of about 300 small transactions (about 300 bytes each): 600 + 600 UTxO changes, 600 instant-stake changes, 40 withdrawals, one delegation per block."
+ },
+ "utxo_rows_per_account": 8.462,
+ "rows": [
+  {
+   "accounts_requested": 5200000,
+   "phase": "gen",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "load_seconds": 77.7,
+   "utxo_seconds": 158.5,
+   "utxo_pages": 2070025,
+   "db_file_mib": 9354.5,
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    100
+   ],
+   "phase": "gate",
+   "case": "reap-warm",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 10278.6,
+   "warm_up": {
+    "warm_up_seconds": 69.9,
+    "memory.current": 529.6,
+    "anon": 104.6,
+    "file": 407.5,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 404.2,
+    "active_file": 3.0,
+    "RssAnon": 104.5,
+    "RssFile": 11.5,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 2,
+   "refill_seconds": {
+    "n": 2,
+    "p50": 13.3205,
+    "p95": 14.8199,
+    "p99": 14.8199,
+    "max": 14.8199,
+    "mean": 14.0702
+   },
+   "rows": [
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 60,
+     "full_seconds": {
+      "n": 30,
+      "p50": 5.4061,
+      "p95": 17.9632,
+      "p99": 18.6053,
+      "max": 18.6053,
+      "mean": 7.2208
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 4.5067,
+      "p95": 10.5072,
+      "p99": 19.4125,
+      "max": 19.4125,
+      "mean": 5.8181
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 1.0854,
+      "p95": 1.6807,
+      "p99": 1.8837,
+      "max": 1.8837,
+      "mean": 1.0706
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.1722,
+      "p95": 0.2482,
+      "p99": 0.2534,
+      "max": 0.2534,
+      "mean": 0.1708
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 107.1,
+      "p95": 114.7,
+      "p99": 114.7,
+      "max": 115.1,
+      "mean": 107.91
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 1214.9,
+      "p95": 1832.1,
+      "p99": 1854.4,
+      "max": 1893.2,
+      "mean": 1205.3983
+     },
+     "during_flushes": {
+      "samples": 64019,
+      "peak": {
+       "memory.current": 1920.9,
+       "anon": 157.2,
+       "file": 1723.2,
+       "file_dirty": 228.3,
+       "file_writeback": 104.3,
+       "inactive_file": 1306.7,
+       "active_file": 1043.3,
+       "RssAnon": 156.2,
+       "RssFile": 7.8,
+       "VmSwap": 0.0,
+       "wal": 115.1
+      },
+      "mean": {
+       "memory.current": 1168.4,
+       "anon": 133.7,
+       "file": 999.4,
+       "file_dirty": 36.3,
+       "file_writeback": 0.2,
+       "inactive_file": 673.8,
+       "active_file": 325.5,
+       "RssAnon": 133.2,
+       "RssFile": 5.5,
+       "VmSwap": 0.0,
+       "wal": 107.9
+      }
+     },
+     "per_flush": [
+      [
+       "FULL",
+       12.3113,
+       0.0,
+       113.2,
+       1
+      ],
+      [
+       "OFF",
+       7.5716,
+       1.1643,
+       113.2,
+       1
+      ],
+      [
+       "FULL",
+       7.6935,
+       0.0,
+       113.3,
+       1
+      ],
+      [
+       "OFF",
+       7.6884,
+       0.88,
+       112.8,
+       1
+      ],
+      [
+       "FULL",
+       12.37,
+       0.0,
+       113.1,
+       1
+      ],
+      [
+       "OFF",
+       10.5072,
+       1.0402,
+       113.0,
+       1
+      ],
+      [
+       "FULL",
+       5.2065,
+       0.0,
+       113.4,
+       1
+      ],
+      [
+       "OFF",
+       3.0574,
+       0.5313,
+       113.0,
+       1
+      ],
+      [
+       "FULL",
+       4.382,
+       0.0,
+       113.4,
+       1
+      ],
+      [
+       "OFF",
+       3.5973,
+       0.4935,
+       113.3,
+       1
+      ],
+      [
+       "FULL",
+       4.3734,
+       0.0,
+       113.5,
+       1
+      ],
+      [
+       "OFF",
+       3.1911,
+       0.5057,
+       113.0,
+       1
+      ],
+      [
+       "FULL",
+       4.4425,
+       0.0,
+       113.6,
+       1
+      ],
+      [
+       "OFF",
+       3.803,
+       0.9225,
+       113.4,
+       1
+      ],
+      [
+       "FULL",
+       6.6396,
+       0.0,
+       113.6,
+       1
+      ],
+      [
+       "OFF",
+       4.5067,
+       1.1524,
+       113.2,
+       1
+      ],
+      [
+       "FULL",
+       6.329,
+       0.0,
+       113.5,
+       1
+      ],
+      [
+       "OFF",
+       5.186,
+       1.3964,
+       113.3,
+       1
+      ],
+      [
+       "FULL",
+       5.826,
+       0.0,
+       111.9,
+       1
+      ],
+      [
+       "OFF",
+       5.2939,
+       1.4724,
+       106.7,
+       1
+      ],
+      [
+       "FULL",
+       5.3438,
+       0.0,
+       107.0,
+       1
+      ],
+      [
+       "OFF",
+       4.9118,
+       1.1353,
+       106.9,
+       1
+      ],
+      [
+       "FULL",
+       6.3922,
+       0.0,
+       107.1,
+       1
+      ],
+      [
+       "OFF",
+       6.7875,
+       1.4536,
+       107.0,
+       1
+      ],
+      [
+       "FULL",
+       8.8802,
+       0.0,
+       106.8,
+       1
+      ],
+      [
+       "OFF",
+       3.8672,
+       0.8046,
+       107.0,
+       1
+      ],
+      [
+       "FULL",
+       18.6053,
+       0.0,
+       107.0,
+       1
+      ],
+      [
+       "OFF",
+       19.4125,
+       1.5967,
+       107.1,
+       1
+      ],
+      [
+       "FULL",
+       10.2248,
+       0.0,
+       106.8,
+       1
+      ],
+      [
+       "OFF",
+       7.2472,
+       1.8837,
+       107.1,
+       1
+      ],
+      [
+       "FULL",
+       9.6533,
+       0.0,
+       106.3,
+       1
+      ],
+      [
+       "OFF",
+       8.9435,
+       1.6807,
+       101.0,
+       1
+      ],
+      [
+       "FULL",
+       9.7847,
+       0.0,
+       100.9,
+       1
+      ],
+      [
+       "OFF",
+       6.5558,
+       0.6264,
+       101.1,
+       1
+      ],
+      [
+       "FULL",
+       6.4554,
+       0.0,
+       101.0,
+       1
+      ],
+      [
+       "OFF",
+       6.0246,
+       1.2379,
+       101.1,
+       1
+      ],
+      [
+       "FULL",
+       7.0973,
+       0.0,
+       101.0,
+       1
+      ],
+      [
+       "OFF",
+       5.5666,
+       0.9839,
+       101.4,
+       1
+      ],
+      [
+       "FULL",
+       4.8595,
+       0.0,
+       101.1,
+       1
+      ],
+      [
+       "OFF",
+       9.8063,
+       0.9607,
+       101.2,
+       1
+      ],
+      [
+       "FULL",
+       5.0401,
+       0.0,
+       101.0,
+       1
+      ],
+      [
+       "OFF",
+       3.7478,
+       1.0695,
+       101.2,
+       1
+      ],
+      [
+       "FULL",
+       4.4771,
+       0.0,
+       101.3,
+       1
+      ],
+      [
+       "OFF",
+       3.6879,
+       1.1374,
+       101.4,
+       1
+      ],
+      [
+       "FULL",
+       4.764,
+       0.0,
+       101.2,
+       1
+      ],
+      [
+       "OFF",
+       3.5196,
+       1.0929,
+       101.4,
+       1
+      ],
+      [
+       "FULL",
+       4.4651,
+       0.0,
+       101.6,
+       1
+      ],
+      [
+       "OFF",
+       3.2403,
+       1.0998,
+       101.4,
+       1
+      ],
+      [
+       "FULL",
+       3.8954,
+       0.0,
+       101.1,
+       1
+      ],
+      [
+       "OFF",
+       4.1773,
+       1.0989,
+       101.7,
+       1
+      ],
+      [
+       "FULL",
+       4.2993,
+       0.0,
+       90.5,
+       1
+      ],
+      [
+       "OFF",
+       3.2872,
+       1.0854,
+       112.5,
+       2
+      ],
+      [
+       "FULL",
+       4.4167,
+       0.0,
+       112.7,
+       2
+      ],
+      [
+       "OFF",
+       3.8466,
+       1.0593,
+       114.1,
+       2
+      ],
+      [
+       "FULL",
+       5.0267,
+       0.0,
+       114.7,
+       2
+      ],
+      [
+       "OFF",
+       3.5948,
+       1.137,
+       114.3,
+       2
+      ],
+      [
+       "FULL",
+       5.4061,
+       0.0,
+       115.1,
+       2
+      ],
+      [
+       "OFF",
+       3.7093,
+       0.5877,
+       114.7,
+       2
+      ],
+      [
+       "FULL",
+       17.9632,
+       0.0,
+       114.7,
+       2
+      ],
+      [
+       "OFF",
+       8.2077,
+       0.827,
+       114.7,
+       2
+      ]
+     ],
+     "run_seconds": 494.0,
+     "loadavg_1m_start": 4.31,
+     "loadavg_1m_end": 7.71
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    100
+   ],
+   "phase": "gate",
+   "case": "warm",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 9354.5,
+   "warm_up": {
+    "warm_up_seconds": 41.4,
+    "memory.current": 1013.9,
+    "anon": 104.7,
+    "file": 887.0,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 879.1,
+    "active_file": 7.8,
+    "RssAnon": 104.1,
+    "RssFile": 11.5,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 0,
+   "refill_seconds": null,
+   "rows": [
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 30,
+      "p50": 5.339,
+      "p95": 15.8595,
+      "p99": 23.6484,
+      "max": 23.6484,
+      "mean": 7.2746
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 4.4834,
+      "p95": 36.4121,
+      "p99": 135.2109,
+      "max": 135.2109,
+      "mean": 11.0783
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 1.3567,
+      "p95": 2.2401,
+      "p99": 2.3307,
+      "max": 2.3307,
+      "mean": 1.3003
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.2408,
+      "p95": 0.2992,
+      "p99": 0.3088,
+      "max": 0.3088,
+      "mean": 0.2
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 89.6,
+      "p95": 90.4,
+      "p99": 90.4,
+      "max": 90.8,
+      "mean": 89.565
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 854.7,
+      "p95": 1153.3,
+      "p99": 1165.7,
+      "max": 1171.3,
+      "mean": 793.215
+     },
+     "during_flushes": {
+      "samples": 88942,
+      "peak": {
+       "memory.current": 1216.7,
+       "anon": 157.2,
+       "file": 1059.2,
+       "file_dirty": 178.6,
+       "file_writeback": 87.0,
+       "inactive_file": 1037.5,
+       "active_file": 418.9,
+       "RssAnon": 156.2,
+       "RssFile": 11.7,
+       "VmSwap": 0.0,
+       "wal": 90.8
+      },
+      "mean": {
+       "memory.current": 605.5,
+       "anon": 140.9,
+       "file": 442.1,
+       "file_dirty": 24.4,
+       "file_writeback": 0.1,
+       "inactive_file": 386.1,
+       "active_file": 55.9,
+       "RssAnon": 139.9,
+       "RssFile": 5.1,
+       "VmSwap": 0.0,
+       "wal": 89.8
+      }
+     },
+     "per_flush": [
+      [
+       "FULL",
+       4.5196,
+       0.0,
+       89.1,
+       0
+      ],
+      [
+       "OFF",
+       3.5821,
+       1.3215,
+       88.9,
+       0
+      ],
+      [
+       "FULL",
+       5.7182,
+       0.0,
+       89.0,
+       0
+      ],
+      [
+       "OFF",
+       4.7456,
+       1.4808,
+       88.6,
+       0
+      ],
+      [
+       "FULL",
+       5.339,
+       0.0,
+       88.8,
+       0
+      ],
+      [
+       "OFF",
+       5.2164,
+       2.3307,
+       88.8,
+       0
+      ],
+      [
+       "FULL",
+       7.1241,
+       0.0,
+       89.1,
+       0
+      ],
+      [
+       "OFF",
+       4.3855,
+       1.3912,
+       88.7,
+       0
+      ],
+      [
+       "FULL",
+       5.2689,
+       0.0,
+       89.1,
+       0
+      ],
+      [
+       "OFF",
+       4.4852,
+       1.4593,
+       89.0,
+       0
+      ],
+      [
+       "FULL",
+       4.7662,
+       0.0,
+       89.2,
+       0
+      ],
+      [
+       "OFF",
+       3.8068,
+       1.3457,
+       88.7,
+       0
+      ],
+      [
+       "FULL",
+       4.7495,
+       0.0,
+       89.3,
+       0
+      ],
+      [
+       "OFF",
+       3.6174,
+       1.4079,
+       89.1,
+       0
+      ],
+      [
+       "FULL",
+       4.8866,
+       0.0,
+       89.3,
+       0
+      ],
+      [
+       "OFF",
+       3.7801,
+       1.3306,
+       88.9,
+       0
+      ],
+      [
+       "FULL",
+       4.6118,
+       0.0,
+       89.3,
+       0
+      ],
+      [
+       "OFF",
+       3.7174,
+       1.4018,
+       89.0,
+       0
+      ],
+      [
+       "FULL",
+       4.9593,
+       0.0001,
+       89.0,
+       0
+      ],
+      [
+       "OFF",
+       3.7519,
+       1.3567,
+       89.1,
+       0
+      ],
+      [
+       "FULL",
+       4.8704,
+       0.0001,
+       89.4,
+       0
+      ],
+      [
+       "OFF",
+       3.4346,
+       1.3884,
+       89.3,
+       0
+      ],
+      [
+       "FULL",
+       4.5514,
+       0.0,
+       89.5,
+       0
+      ],
+      [
+       "OFF",
+       3.3129,
+       1.4142,
+       89.4,
+       0
+      ],
+      [
+       "FULL",
+       4.8297,
+       0.0003,
+       89.2,
+       0
+      ],
+      [
+       "OFF",
+       3.7923,
+       1.3678,
+       89.4,
+       0
+      ],
+      [
+       "FULL",
+       4.8797,
+       0.0,
+       89.4,
+       0
+      ],
+      [
+       "OFF",
+       4.0158,
+       1.4148,
+       89.5,
+       0
+      ],
+      [
+       "FULL",
+       8.6924,
+       0.0,
+       89.2,
+       0
+      ],
+      [
+       "OFF",
+       4.5946,
+       1.4806,
+       89.5,
+       0
+      ],
+      [
+       "FULL",
+       5.5389,
+       0.0,
+       89.6,
+       0
+      ],
+      [
+       "OFF",
+       4.6486,
+       1.5058,
+       89.7,
+       0
+      ],
+      [
+       "FULL",
+       4.8212,
+       0.0,
+       89.6,
+       0
+      ],
+      [
+       "OFF",
+       4.2102,
+       1.3384,
+       89.8,
+       0
+      ],
+      [
+       "FULL",
+       5.304,
+       0.0,
+       89.7,
+       0
+      ],
+      [
+       "OFF",
+       21.8358,
+       1.962,
+       89.8,
+       0
+      ],
+      [
+       "FULL",
+       15.8595,
+       0.0,
+       89.7,
+       0
+      ],
+      [
+       "OFF",
+       9.3649,
+       0.5733,
+       90.1,
+       0
+      ],
+      [
+       "FULL",
+       10.8378,
+       0.0001,
+       89.8,
+       0
+      ],
+      [
+       "OFF",
+       4.423,
+       0.6446,
+       89.8,
+       0
+      ],
+      [
+       "FULL",
+       23.6484,
+       0.0,
+       89.6,
+       0
+      ],
+      [
+       "OFF",
+       4.9539,
+       0.5533,
+       89.9,
+       0
+      ],
+      [
+       "FULL",
+       6.4055,
+       0.0,
+       89.9,
+       0
+      ],
+      [
+       "OFF",
+       3.9965,
+       0.5319,
+       90.0,
+       0
+      ],
+      [
+       "FULL",
+       5.221,
+       0.0,
+       89.9,
+       0
+      ],
+      [
+       "OFF",
+       36.4121,
+       2.2401,
+       90.1,
+       0
+      ],
+      [
+       "FULL",
+       11.0262,
+       0.0,
+       90.2,
+       0
+      ],
+      [
+       "OFF",
+       4.4834,
+       1.1133,
+       90.1,
+       0
+      ],
+      [
+       "FULL",
+       6.2262,
+       0.0,
+       89.8,
+       0
+      ],
+      [
+       "OFF",
+       14.7209,
+       1.2647,
+       90.4,
+       0
+      ],
+      [
+       "FULL",
+       6.4287,
+       0.0,
+       89.7,
+       0
+      ],
+      [
+       "OFF",
+       4.6683,
+       1.2801,
+       90.1,
+       0
+      ],
+      [
+       "FULL",
+       6.9359,
+       0.0,
+       90.3,
+       0
+      ],
+      [
+       "OFF",
+       5.3953,
+       1.3342,
+       90.0,
+       0
+      ],
+      [
+       "FULL",
+       5.913,
+       0.0,
+       90.4,
+       0
+      ],
+      [
+       "OFF",
+       5.7021,
+       1.3639,
+       90.1,
+       0
+      ],
+      [
+       "FULL",
+       10.9225,
+       0.0,
+       90.8,
+       0
+      ],
+      [
+       "OFF",
+       12.0856,
+       1.1304,
+       90.4,
+       0
+      ],
+      [
+       "FULL",
+       13.3835,
+       0.0,
+       90.4,
+       0
+      ],
+      [
+       "OFF",
+       135.2109,
+       0.2802,
+       90.4,
+       0
+      ]
+     ],
+     "run_seconds": 697.2,
+     "loadavg_1m_start": 5.88,
+     "loadavg_1m_end": 11.96
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  }
+ ]
+}

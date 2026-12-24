@@ -1,0 +1,38 @@
+{
+  "benchmark": "async_with_probe",
+  "what": "share of AsyncCancelled landings, at random delays in a tight with-lock loop, that leave the lock held (the exception lands at the return of lock.__enter__, outside the with statement's handler)",
+  "machine": {
+    "python": "3.14.9",
+    "implementation": "CPython"
+  },
+  "trials": 1000,
+  "seed": 1,
+  "runs": [
+    {
+      "Lock": {
+        "left_held": 17,
+        "share": 0.017
+      },
+      "RLock": {
+        "left_held": 16,
+        "share": 0.016
+      },
+      "loadavg_1m": 36
+    },
+    {
+      "Lock": {
+        "left_held": 21,
+        "share": 0.021
+      },
+      "RLock": {
+        "left_held": 16,
+        "share": 0.016
+      },
+      "loadavg_1m": [
+        45.14,
+        47.21
+      ]
+    }
+  ],
+  "note": "Host load average (1 min) recorded with each run; other workloads were running, so the share is indicative, not decisive."
+}
