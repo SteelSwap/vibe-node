@@ -1,0 +1,115 @@
+# Attempt 1 (15:34:15 to 15:36:11 UTC). The probe of run 2 used pgrep and found no
+# sleep; why was not looked into (attempt 2 renames the sleep's argv[0] and finds it
+# with ps). Run 2's host-run.sh line is cut to its program.
+
+$ devnet-run --purpose "m7.0.6b follow-ups 2: long build, init image tag, left-behind child" --duration 30m -- bash -c "<script: compose build devnet-init, devnet-tests (profile tests) and vibe-node (profile vibe); read each image's ID and revision label; leave sleep 120 behind in a session of its own (setsid); report which of fds 7, 8, 9 the command has>"
+# caller's clock: devnet-run started 15:34:15Z
+devnet-run: project vibe-devnet-<session>-20261224t153415-0b64, profile conway, commit f239fa482d57
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@f239fa482d57 purpose="m7.0.6b follow-ups 2: long build, init image tag, left-behind child" start=2026-12-24T15:34:23Z duration=30m project=vibe-devnet-<session>-20261224t153415-0b64
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:6d7246e3fd87 revision unlabelled (not the shipped commit f239fa482d57)
+devnet-run: vibe-devnet-tests:local = sha256:45e3fc06efa5 revision unlabelled (not the shipped commit f239fa482d57)
+== run 1 command start 15:34:24Z
+built vibe-devnet-init:11.2.4 sha256:3ea1101c4cb6263db6129d391296710c38feb77c3ab40a16a5845f51edde5932 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+built vibe-devnet-tests:local sha256:0c90b3fb6204b2be7bb8b4ac248bbcef26aad8117e942acabccdbfb0ef19c2de revision=f239fa482d57225e0c317248b2faadcb294a32dc
+built vibe-devnet-vibe-node:local sha256:7edd5e5ea2dcff6d68ee8dd2d2cc6660b6f91f6dea366c0c5166909220ce1b71 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+left behind: sleep 120, pid 1892406
+command fd 7 closed
+command fd 8 closed
+command fd 9 closed
+== run 1 command end 15:36:02Z
+devnet-run: tearing down vibe-devnet-<session>-20261224t153415-0b64 (exit 0)
+devnet-run: tagged vibe-devnet-vibe-node:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: tagged vibe-devnet-tests:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: tagged vibe-devnet-init:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t153415-0b64.log
+# caller's clock: devnet-run exited 15:36:02Z with status 0
+
+$ devnet-run --no-wait --purpose "m7.0.6b follow-ups 2: next long run at once" --duration 5m -- bash -c "<script: is the left-behind sleep still running; lsof -t of the long LOCK; the tags of the three repositories with each image's ID and revision>"
+# caller's clock: devnet-run started 15:36:02Z
+devnet-run: project vibe-devnet-<session>-20261224t153602-1136, profile conway, commit f239fa482d57
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@f239fa482d57 purpose="m7.0.6b follow-ups 2: next long run at once" start=2026-12-24T15:36:10Z duration=5m project=vibe-devnet-<session>-20261224t153602-1136
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:7edd5e5ea2dc revision f239fa482d57225e0c317248b2faadcb294a32dc (the shipped commit)
+devnet-run: vibe-devnet-tests:local = sha256:0c90b3fb6204 revision f239fa482d57225e0c317248b2faadcb294a32dc (the shipped commit)
+== run 2 command start 15:36:10Z
+the left-behind sleep 120 still running: no
+processes holding the long LOCK: 1892944 
+<pid> bash .../infra/devnet/lib/host-run.sh $VIBE_DEVNET_DIR <project> ... (run 2's own host-run.sh; arguments left out)
+vibe-devnet-init:11.2.4 sha256:3ea1101c4cb6 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-init:f239fa482d57 sha256:3ea1101c4cb6 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-tests:66354fcc3add sha256:69b085613aed revision=66354fcc3addd941a87fc42d0abe077dd8647269
+vibe-devnet-tests:b25f11f9a7bc sha256:23f97735605c revision=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-tests:d08258f36fd4 sha256:6bde03ebd941 revision=d08258f36fd4ff1d935c6fccab130df64fa71f17
+vibe-devnet-tests:f239fa482d57 sha256:0c90b3fb6204 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-tests:local sha256:0c90b3fb6204 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-vibe-node:66354fcc3add sha256:b9c0a7af6bb9 revision=66354fcc3addd941a87fc42d0abe077dd8647269
+vibe-devnet-vibe-node:b25f11f9a7bc sha256:40b41c591dd3 revision=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-vibe-node:d08258f36fd4 sha256:682e34caa0b8 revision=d08258f36fd4ff1d935c6fccab130df64fa71f17
+vibe-devnet-vibe-node:f239fa482d57 sha256:7edd5e5ea2dc revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-vibe-node:local sha256:7edd5e5ea2dc revision=f239fa482d57225e0c317248b2faadcb294a32dc
+== run 2 command end 15:36:10Z
+devnet-run: tearing down vibe-devnet-<session>-20261224t153602-1136 (exit 0)
+devnet-run: tagged vibe-devnet-vibe-node:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: tagged vibe-devnet-tests:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: tagged vibe-devnet-init:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t153602-1136.log
+# caller's clock: devnet-run exited 15:36:11Z with status 0
+
+# Attempt 2 (15:36:35 to 15:36:54 UTC): run 1 again (builds from the cache), its sleep
+# started as 'exec -a vibe-devnet-leftover sleep 120', then run 2 at once.
+
+$ devnet-run --purpose "m7.0.6b follow-ups 2: long build, init image tag, left-behind child" --duration 30m -- bash -c "<script: compose build devnet-init, devnet-tests (profile tests) and vibe-node (profile vibe); read each image's ID and revision label; leave sleep 120 (argv[0] vibe-devnet-leftover) behind in a session of its own (setsid); report which of fds 7, 8, 9 the command has>"
+# caller's clock: devnet-run started 15:36:35Z
+devnet-run: project vibe-devnet-<session>-20261224t153635-651d, profile conway, commit f239fa482d57
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@f239fa482d57 purpose="m7.0.6b follow-ups 2: long build, init image tag, left-behind child" start=2026-12-24T15:36:42Z duration=30m project=vibe-devnet-<session>-20261224t153635-651d
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:7edd5e5ea2dc revision f239fa482d57225e0c317248b2faadcb294a32dc (the shipped commit)
+devnet-run: vibe-devnet-tests:local = sha256:0c90b3fb6204 revision f239fa482d57225e0c317248b2faadcb294a32dc (the shipped commit)
+== run 1 command start 15:36:42Z
+built vibe-devnet-init:11.2.4 sha256:3efa1f7cbccb185b4c310a00718366be7727b0336313b0da902c6441b662c6ac revision=f239fa482d57225e0c317248b2faadcb294a32dc
+built vibe-devnet-tests:local sha256:2bddaa87046f27234c5152285e1bed43181d504dc7e92de7ece5ad7a4bbd6947 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+built vibe-devnet-vibe-node:local sha256:453344268989320662b6a548c420e46ca758f5d96b16c9b65d71cd137849c050 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+left behind: sleep 120 (as vibe-devnet-leftover), in a session of its own
+command fd 7 closed
+command fd 8 closed
+command fd 9 closed
+== run 1 command end 15:36:45Z
+devnet-run: tearing down vibe-devnet-<session>-20261224t153635-651d (exit 0)
+devnet-run: tagged vibe-devnet-vibe-node:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: tagged vibe-devnet-tests:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: tagged vibe-devnet-init:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t153635-651d.log
+# caller's clock: devnet-run exited 15:36:46Z with status 0
+
+$ devnet-run --no-wait --purpose "m7.0.6b follow-ups 2: next long run at once" --duration 5m -- bash -c "<script: is the left-behind sleep still running (ps), its session and the lock files among its descriptors; lsof -t of the long LOCK; the tags of the three repositories with each image's ID and revision>"
+# caller's clock: devnet-run started 15:36:46Z
+devnet-run: project vibe-devnet-<session>-20261224t153646-208c, profile conway, commit f239fa482d57
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@f239fa482d57 purpose="m7.0.6b follow-ups 2: next long run at once" start=2026-12-24T15:36:53Z duration=5m project=vibe-devnet-<session>-20261224t153646-208c
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (the shipped commit)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (the shipped commit)
+== run 2 command start 15:36:53Z
+the left-behind sleep 120 still running: yes1894444
+its session: 1894444 (pid 1894444); lock files among its open descriptors: 0
+processes holding the long LOCK: 1895044 
+  1895044 bash
+vibe-devnet-init:11.2.4 sha256:3efa1f7cbccb revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-init:f239fa482d57 sha256:3efa1f7cbccb revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-tests:66354fcc3add sha256:69b085613aed revision=66354fcc3addd941a87fc42d0abe077dd8647269
+vibe-devnet-tests:b25f11f9a7bc sha256:23f97735605c revision=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-tests:d08258f36fd4 sha256:6bde03ebd941 revision=d08258f36fd4ff1d935c6fccab130df64fa71f17
+vibe-devnet-tests:f239fa482d57 sha256:2bddaa87046f revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-tests:local sha256:2bddaa87046f revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-vibe-node:66354fcc3add sha256:b9c0a7af6bb9 revision=66354fcc3addd941a87fc42d0abe077dd8647269
+vibe-devnet-vibe-node:b25f11f9a7bc sha256:40b41c591dd3 revision=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-vibe-node:d08258f36fd4 sha256:682e34caa0b8 revision=d08258f36fd4ff1d935c6fccab130df64fa71f17
+vibe-devnet-vibe-node:f239fa482d57 sha256:453344268989 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-vibe-node:local sha256:453344268989 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+== run 2 command end 15:36:54Z
+devnet-run: tearing down vibe-devnet-<session>-20261224t153646-208c (exit 0)
+devnet-run: tagged vibe-devnet-vibe-node:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: tagged vibe-devnet-tests:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: tagged vibe-devnet-init:f239fa482d57 (revision f239fa482d57225e0c317248b2faadcb294a32dc)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t153646-208c.log
+# caller's clock: devnet-run exited 15:36:54Z with status 0

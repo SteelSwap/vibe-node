@@ -1,0 +1,2 @@
+devnet-run: project vibe-devshort-<session>-20261224t061151-1ea4, short slot, requires the images of commit 5779f54b087d, profile conway, commit 5779f54b087d
+devnet-run: --require-image-commit: vibe-devnet-vibe-node:5779f54b087d is not on the host; vibe-devnet-tests:5779f54b087d is not on the host. A short run with it uses only the images built from its own commit: run a long-slot build of commit 5779f54b087d first (a long run of that commit whose command builds vibe-node and devnet-tests, for example run_f_one.sh), then retry.

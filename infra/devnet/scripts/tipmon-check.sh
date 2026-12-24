@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# tipmon-check.sh: the tip monitor (m7.0.7, vibe.tools.oracle.tipmon) on the
-# devnet, through a sequence of phases. Run through infra/devnet/devnet-run (it
+# tipmon-check.sh: the tip monitor (m7.0.7, m7.0.7b; vibe.tools.oracle.tipmon)
+# on the devnet, through a sequence of phases. Since m7.0.7b the monitor
+# follows every node's chain over N2N chain-sync and judges agreement by
+# ancestry (TIPMON_NODES defaults to the n2n followers, docker-compose.yml). Run through infra/devnet/devnet-run (it
 # exports PROJECT, PROFILE, DEVNET_LOG_DIR):
 #
 #   infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \
@@ -18,12 +20,14 @@
 #
 # It brings up the two Haskell nodes and vibe-uv-standin (vibe-node as a
 # keyless relay), starts the `tipmon` service, waits WARMUP_SECONDS, then runs
-# the phases in the order given while the one monitor samples throughout:
+# the phases in the order given while the one monitor follows throughout:
 #
 #   control     CONTROL_SECONDS (default 7200) of normal running
-#   partition   haskell-node-2 leaves the compose network for PARTITION_SECONDS
-#               (180), then RECOVER_SECONDS (300) after it rejoins. An
-#               approximation of the m7.0.12 netem partition
+#   partition   haskell-node-2 leaves the default compose network for
+#               PARTITION_SECONDS (180), then RECOVER_SECONDS (300) after it
+#               rejoins. An approximation of the m7.0.12 netem partition. The
+#               monitor keeps following it over its own tipmon-haskell-node-2
+#               network, so it sees both sides' forks as they grow
 #   stop-vibe   docker stop of vibe-uv-standin, then AFTER_SECONDS (300)
 #   freeze      docker pause of both Haskell nodes (no block can be forged),
 #               for the genesis' ChainWatchdog stall timeout plus
@@ -33,7 +37,8 @@
 #
 # Results, in $DEVNET_LOG_DIR/$PROJECT.tipmon/: samples.jsonl and summary.json
 # (the whole run), events.json (phase boundaries, epoch seconds),
-# horizon.json, and phase-<name>.summary.json (`tipmon replay` over each phase).
+# horizon.json, phase-<name>.summary.json (`tipmon replay` over each phase) and
+# acceptance.json (the m7.0.7b acceptance checks of the phases that ran).
 # While the run lasts, samples.jsonl and summary.json are copied out of the
 # monitor every SNAPSHOT_SECONDS (60) and events.tsv gets each phase boundary
 # as it happens. If the run is cut short, devnet-run's teardown ends it, and it
@@ -166,4 +171,106 @@ for k, t in c.items():
 print(f"  watchdog trips: {[(t['node'], t['elapsed_s']) for t in s['watchdog']['trips']]}")
 EOF
 done
+# The m7.0.7b acceptance (VNODE-643), per phase that ran:
+#   control    no false divergence: every control round that did not agree
+#              is `diverged` with a proof of two chains (evidence same_slot
+#              or fork: a real fork, e.g. a slot battle), none is unproven
+#              (evidence unknown) or another failure kind, and no fork span
+#              lasts more than SHORT_FORK_SECONDS (30). `strict` says whether
+#              every control round agreed (question 6 for Elder: is a slot
+#              battle caught by a round acceptable in the control?). The
+#              followed heads show the block bursts the window held (rounds
+#              whose head advanced more than one block);
+#   short-fork (reported with control and partition) the forks the monitor
+#              received (two headers at one block number) and whether any
+#              round reported one as proven divergence; null when no fork
+#              happened (a slot battle cannot be forced on the devnet);
+#   partition  diverged control rounds while haskell-node-2 was cut off, and
+#              whether every control round agreed in the second half of the
+#              recovery (a partition longer than k blocks a side cannot heal);
+#   stop-vibe  vibe agreed in some round before the stop (else the check
+#              proves nothing), and from 10 s after the stop no vibe round
+#              agreed and the vibe failures are unreachable or timeout;
+#   freeze     the watchdog tripped.
+window() {  # NAME FROM-EVENT TO-EVENT: replay a sub-window of a phase
+    local range
+    range="$(python3 -c '
+import json, sys
+e = json.load(open(sys.argv[1])); a, b, name = sys.argv[2], sys.argv[3], sys.argv[4]
+if a in e and b in e:
+    print((e[a] + e[b]) / 2 if name == "partition-heal" else e[a] + 10, e[b])
+' "$OUT/events.json" "$2" "$3" "$1")"
+    [ -n "$range" ] || return 0
+    read -r since until <<<"$range"
+    "${TM[@]}" replay --samples "$OUT/samples.jsonl" --genesis "$OUT/shelley-genesis.json" \
+        --since "$since" --until "$until" --out "$OUT/window-$1.summary.json" >/dev/null || true
+}
+window partition-heal partition.reconnected partition.end
+window stop-vibe-before start stop-vibe.stopped
+window stop-vibe-after stop-vibe.stopped stop-vibe.end
+SHORT_FORK_SECONDS="${SHORT_FORK_SECONDS:-30}" python3 - "$OUT" "$@" <<'EOF' || echo "tipmon-check: no acceptance summary"
+import json, os, sys
+from pathlib import Path
+out, phases = Path(sys.argv[1]), sys.argv[2:]
+short_fork_s = float(os.environ["SHORT_FORK_SECONDS"])
+def load(name):
+    p = out / name
+    return json.loads(p.read_text()) if p.exists() else None
+acc = {}
+for p in phases:
+    s = load(f"phase-{p}.summary.json")
+    if s is None:
+        acc[p] = {"ok": False, "why": "no phase summary"}
+        continue
+    ctl = s["classes"].get("control", {})
+    vib = s["classes"].get("vibe", {})
+    moves = {n: d.get("head_moves") for n, d in s["nodes"].items()}
+    forks = s.get("forks", {"count": 0, "listed": []})
+    proven = sum(n for k, n in ctl.get("diverged_evidence", {}).items() if k != "unknown")
+    if p in ("control", "partition"):
+        acc[f"short-fork/{p}"] = {
+            "ok": None if forks["count"] == 0 else proven > 0,
+            "forks_received": forks["count"],
+            "proven_diverged_rounds": proven,
+            "forks": forks["listed"][:20],
+        }
+    if p == "control":
+        rounds = ctl.get("rounds", 0)
+        failures = ctl.get("failures", {})
+        evidence = ctl.get("diverged_evidence", {})
+        spans = s.get("spans", {}).get("control", [])
+        longest = max((sp["duration_s"] for sp in spans), default=0.0)
+        false_div = evidence.get("unknown", 0) + sum(
+            n for k, n in failures.items() if k != "diverged"
+        )
+        ok = rounds > 0 and false_div == 0 and longest <= short_fork_s
+        bursts = sum((m or {}).get("advance_multi", 0) for m in moves.values())
+        acc[p] = {"ok": ok, "strict": rounds > 0 and ctl["agreed"] == rounds,
+                  "false_divergence_rounds": false_div, "longest_span_s": longest,
+                  "control": ctl, "bursts": bursts, "head_moves": moves, "vibe": vib}
+    elif p == "partition":
+        heal = load("window-partition-heal.summary.json")
+        hc = heal["classes"]["control"] if heal else {}
+        diverged = ctl.get("failures", {}).get("diverged", 0)
+        healed = bool(hc) and hc["rounds"] > 0 and hc["agreed"] == hc["rounds"]
+        acc[p] = {"ok": diverged > 0, "diverged_rounds": diverged, "healed": healed,
+                  "control": ctl, "heal_window": hc}
+    elif p == "stop-vibe":
+        before = load("window-stop-vibe-before.summary.json")
+        vb = before["classes"]["vibe"] if before else {}
+        w = load("window-stop-vibe-after.summary.json")
+        v = w["classes"]["vibe"] if w else {}
+        kinds = set(v.get("failures", {}))
+        agreed_before = vb.get("agreed", 0) > 0
+        ok = (agreed_before and bool(v) and v["rounds"] > 0 and v["agreed"] == 0
+              and kinds <= {"unreachable", "timeout"})
+        acc[p] = {"ok": ok, "vibe_agreed_before_stop": agreed_before,
+                  "vibe_before_stop": vb, "vibe_after_stop": v}
+    elif p == "freeze":
+        acc[p] = {"ok": s["watchdog"]["trip_count"] > 0, "trips": s["watchdog"]["trips"]}
+(out / "acceptance.json").write_text(json.dumps(acc, indent=2, sort_keys=True) + "\n")
+for p, a in acc.items():
+    verdict = "not observed" if a["ok"] is None else ("ok" if a["ok"] else "NOT ok")
+    print(f"tipmon-check: acceptance {p}: {verdict}")
+EOF
 echo "tipmon-check: results in $OUT"
