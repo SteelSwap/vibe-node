@@ -1,21 +1,20 @@
 """End-to-end pool lifecycle and extended Shelley witness/validation tests.
 
 Modeled after the Haskell ``PoolLifetime.hs`` conformance test suite:
-    * Register pool -> delegate -> produce blocks -> epoch boundary -> rewards
+    * Register pool -> delegate (the reward formulas are M7.4.14's, tested in
+      packages/vibe-cardano/tests/ledger/eras/shelley/test_rewards.py against
+      PoolLifetime's numbers and the 11.2.4 ledger oracle)
     * Retire pool (the reaping at the epoch boundary is POOLREAP's, tested in
       packages/vibe-cardano/tests/ledger/eras/shelley/test_pool_reap.py and the
       PoolLifetime transcription test_pool_lifetime_example.py)
-    * Two-pool reward distribution with pledge influence (a0) and margin
     * Extended witness validation: bootstrap, script, extraneous, network, metadata, VRF
 
 Spec references:
-    - Shelley ledger formal spec, Section 5.5.3 (Rewards)
     - Shelley ledger formal spec, Section 8 (Delegation/POOL)
     - Shelley ledger formal spec, Section 9-10 (UTXO/UTXOW)
     - ``cardano-ledger/eras/shelley/test/Test/Cardano/Ledger/Shelley/Examples/PoolLifetime.hs``
 
 Haskell references:
-    - ``rewardOnePool`` in ``Cardano.Ledger.Shelley.Rewards``
     - ``shelleyPoolTransition`` in ``Cardano.Ledger.Shelley.Rules.Pool``
     - ``shelleyWitsVKeyNeeded`` in ``Cardano.Ledger.Shelley.Rules.Utxow``
 """
@@ -46,12 +45,6 @@ from pycardano.network import Network
 from pycardano.pool_params import PoolMetadata
 from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 
-from vibe.cardano.consensus.rewards import (
-    PoolRewardParams,
-    member_rewards,
-    pool_reward,
-    total_reward_pot,
-)
 from vibe.cardano.ledger.shelley import (
     ShelleyProtocolParams,
     validate_shelley_utxo,
@@ -147,7 +140,7 @@ TEST_PARAMS = ShelleyProtocolParams(
 
 
 class TestPoolLifecycleEndToEnd:
-    """Full pool lifecycle: register -> delegate -> rewards -> retire -> reap.
+    """Pool lifecycle certificates: register -> delegate -> retire.
 
     Modeled after Haskell ``Test.Cardano.Ledger.Shelley.Examples.PoolLifetime``.
     """
@@ -182,130 +175,6 @@ class TestPoolLifecycleEndToEnd:
         assert new_state.delegations[_fake_hash(0xAA)] == _fake_hash(0xBB)
         assert _fake_hash(0xAA) in new_state.rewards
 
-    # -- 3. Simulate block production (pool makes blocks) --
-
-    def test_pool_reward_with_blocks_made(self):
-        """Pool that produces all expected blocks gets full optimal reward."""
-        prp = PoolRewardParams(
-            pool_id=_fake_hash(0xBB),
-            pledge=100_000_000,
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=1_000_000_000_000,  # 1M ADA
-        )
-        total_stake = 10_000_000_000_000  # 10M ADA
-        rewards_pot = 1_000_000_000  # 1000 ADA
-
-        # Full performance: 100 blocks made, 100 expected
-        reward_full = pool_reward(
-            prp,
-            total_stake,
-            rewards_pot,
-            n_opt=500,
-            a0=Fraction(3, 10),
-            blocks_made=100,
-            expected_blocks=100,
-        )
-        # Partial performance: 50 blocks made, 100 expected
-        reward_half = pool_reward(
-            prp,
-            total_stake,
-            rewards_pot,
-            n_opt=500,
-            a0=Fraction(3, 10),
-            blocks_made=50,
-            expected_blocks=100,
-        )
-        assert reward_full > 0
-        assert reward_half > 0
-        assert reward_full > reward_half, (
-            "A pool making all expected blocks should earn more than one making half"
-        )
-
-    # -- 4. Process epoch boundary — verify reward distribution --
-
-    def test_epoch_boundary_distributes_rewards(self):
-        """Epoch boundary calculates and distributes rewards to pools."""
-        pool_id = _fake_hash(0xBB)
-        pp = _pool_params(0xBB)
-
-        pot = total_reward_pot(
-            reserves=10_000_000_000_000,  # 10M ADA reserves
-            rho=Fraction(3, 1000),  # 0.3% expansion
-            tau=Fraction(2, 10),  # 20% treasury
-            fees=500_000_000,  # 500 ADA fees
-        )
-
-        assert pot.monetary_expansion > 0
-        assert pot.treasury_cut > 0
-        assert pot.rewards_pot > 0
-        assert pot.rewards_pot == pot.total_pot - pot.treasury_cut
-
-    # -- 5. Verify pool gets rewards proportional to stake and blocks --
-
-    def test_pool_reward_proportional_to_stake(self):
-        """Larger stake -> larger reward when both are below saturation.
-
-        With k=500 and total_stake=500B ADA, saturation = 1B ADA per pool.
-        We place pools well below that threshold so sigma' = sigma (uncapped).
-        """
-        total_stake = 500_000_000_000_000  # 500B lovelace = 500K ADA total
-        rewards_pot = 100_000_000_000_000  # 100B lovelace pot
-        n_opt = 500
-        # Saturation threshold: 500K ADA / 500 = 1K ADA per pool
-
-        small_pool = PoolRewardParams(
-            pool_id=_fake_hash(0x01),
-            pledge=10_000_000,  # 10 ADA
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=100_000_000_000,  # 100 ADA — well below 1K saturation
-        )
-        large_pool = PoolRewardParams(
-            pool_id=_fake_hash(0x02),
-            pledge=10_000_000,  # same pledge
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=400_000_000_000,  # 400 ADA — 4x stake, still below 1K
-        )
-
-        r_small = pool_reward(small_pool, total_stake, rewards_pot, n_opt, Fraction(3, 10))
-        r_large = pool_reward(large_pool, total_stake, rewards_pot, n_opt, Fraction(3, 10))
-
-        assert r_large > r_small, (
-            f"Pool with 4x stake should earn more: large={r_large}, small={r_small}"
-        )
-
-    # -- 6. Verify delegators get their share minus margin --
-
-    def test_delegator_rewards_respect_margin(self):
-        """Delegators get proportional share of (reward - cost - margin)."""
-        pool = PoolRewardParams(
-            pool_id=_fake_hash(0xBB),
-            pledge=100_000_000,  # 100 ADA pledge (operator)
-            cost=340_000_000,  # 340 ADA cost
-            margin=Fraction(10, 100),  # 10% margin
-            pool_stake=1_000_000_000,  # 1000 ADA total
-        )
-
-        total_pool_reward = 1_000_000_000  # 1000 ADA reward
-        delegator_stakes = {
-            _fake_hash(0xAA): 900_000_000,  # delegator: 900 ADA
-        }
-
-        result = member_rewards(pool, total_pool_reward, delegator_stakes)
-
-        # Operator gets cost + margin + proportional pledge share
-        assert result.operator_reward > 0
-        # Delegator gets proportional share of (reward - cost - margin)
-        assert _fake_hash(0xAA) in result.member_rewards
-        delegator_reward = result.member_rewards[_fake_hash(0xAA)]
-        assert delegator_reward > 0
-
-        # Total distributed should not exceed pool reward
-        total = result.operator_reward + sum(result.member_rewards.values())
-        assert total <= total_pool_reward
-
     # -- 7. Retire the pool --
 
     def test_retire_pool_schedules_future_epoch(self):
@@ -319,121 +188,6 @@ class TestPoolLifecycleEndToEnd:
         assert new_state.retiring[pool_hash] == 15
         # Pool still exists until epoch boundary
         assert pool_hash in new_state.pools
-
-
-# ===========================================================================
-# Two-pool reward distribution
-# ===========================================================================
-
-
-class TestTwoPoolRewardDistribution:
-    """Two pools competing for rewards — tests pledge influence and margin."""
-
-    # -- 10. Pledge influence (a0 parameter) --
-
-    def test_higher_pledge_gets_more_reward_with_a0(self):
-        """With a0 > 0, a pool with higher pledge/stake ratio earns more.
-
-        Spec: The pledge influence factor a0 rewards pools that put up
-        more of their own stake as pledge. This is the key mechanism
-        to discourage Sybil attacks.
-
-        Haskell ref: ``mkPoolRewardInfo`` uses a0 in the optimal reward formula.
-        """
-        total_stake = 10_000_000_000_000  # 10M ADA
-        rewards_pot = 5_000_000_000  # 5K ADA
-        a0 = Fraction(3, 10)  # 0.3 pledge influence
-
-        # Pool A: high pledge (10% of its stake)
-        pool_a = PoolRewardParams(
-            pool_id=_fake_hash(0x01),
-            pledge=100_000_000_000,  # 100K ADA pledge
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=1_000_000_000_000,  # 1M ADA
-        )
-
-        # Pool B: low pledge (1% of its stake), same total stake
-        pool_b = PoolRewardParams(
-            pool_id=_fake_hash(0x02),
-            pledge=10_000_000_000,  # 10K ADA pledge
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=1_000_000_000_000,  # 1M ADA
-        )
-
-        reward_a = pool_reward(pool_a, total_stake, rewards_pot, 500, a0)
-        reward_b = pool_reward(pool_b, total_stake, rewards_pot, 500, a0)
-
-        assert reward_a > reward_b, (
-            f"Higher pledge pool should get more reward: {reward_a} vs {reward_b}"
-        )
-
-    def test_no_pledge_influence_when_a0_zero(self):
-        """With a0=0, pledge has no effect — equal stake means equal reward."""
-        total_stake = 10_000_000_000_000
-        rewards_pot = 5_000_000_000
-        a0 = Fraction(0)
-
-        pool_a = PoolRewardParams(
-            pool_id=_fake_hash(0x01),
-            pledge=100_000_000_000,
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=1_000_000_000_000,
-        )
-        pool_b = PoolRewardParams(
-            pool_id=_fake_hash(0x02),
-            pledge=10_000_000_000,
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=1_000_000_000_000,
-        )
-
-        reward_a = pool_reward(pool_a, total_stake, rewards_pot, 500, a0)
-        reward_b = pool_reward(pool_b, total_stake, rewards_pot, 500, a0)
-
-        assert reward_a == reward_b, (
-            f"With a0=0, pledge should not matter: {reward_a} vs {reward_b}"
-        )
-
-    # -- 11. Margin affects delegator rewards --
-
-    def test_higher_margin_reduces_delegator_reward(self):
-        """Pool with higher margin takes a larger cut, leaving less for delegators.
-
-        Spec: operator gets cost + margin * (reward - cost), delegators split rest.
-        """
-        total_pool_reward = 2_000_000_000  # 2K ADA
-        delegator_stake = {_fake_hash(0xAA): 900_000_000}  # 900 ADA
-
-        pool_low_margin = PoolRewardParams(
-            pool_id=_fake_hash(0x01),
-            pledge=100_000_000,
-            cost=340_000_000,
-            margin=Fraction(1, 100),  # 1%
-            pool_stake=1_000_000_000,
-        )
-        pool_high_margin = PoolRewardParams(
-            pool_id=_fake_hash(0x02),
-            pledge=100_000_000,
-            cost=340_000_000,
-            margin=Fraction(50, 100),  # 50%
-            pool_stake=1_000_000_000,
-        )
-
-        result_low = member_rewards(pool_low_margin, total_pool_reward, delegator_stake)
-        result_high = member_rewards(pool_high_margin, total_pool_reward, delegator_stake)
-
-        deleg_low = result_low.member_rewards.get(_fake_hash(0xAA), 0)
-        deleg_high = result_high.member_rewards.get(_fake_hash(0xAA), 0)
-
-        assert deleg_low > deleg_high, (
-            f"Low-margin pool should give delegators more: {deleg_low} vs {deleg_high}"
-        )
-        assert result_high.operator_reward > result_low.operator_reward, (
-            "High-margin operator should get more"
-        )
 
 
 # ===========================================================================
@@ -672,107 +426,3 @@ class TestShelleyWitnessGaps:
         )
         ttl_errors_expired = [e for e in errors_expired if "ExpiredUTxO" in e]
         assert len(ttl_errors_expired) == 1, "Tx at TTL should be expired"
-
-
-# ===========================================================================
-# Additional reward invariant tests
-# ===========================================================================
-
-
-class TestRewardInvariants:
-    """Reward calculation invariants derived from the Shelley spec."""
-
-    def test_reward_pot_monetary_expansion_floor(self):
-        """Monetary expansion uses floor division.
-
-        Spec: Delta_r = floor(reserves * rho)
-        """
-        pot = total_reward_pot(
-            reserves=1_000_000_001,
-            rho=Fraction(1, 1_000_000),
-            tau=Fraction(0),
-            fees=0,
-        )
-        # floor(1_000_000_001 / 1_000_000) = floor(1000.000001) = 1000
-        assert pot.monetary_expansion == 1000
-
-    def test_zero_blocks_zero_reward(self):
-        """Pool that made 0 blocks gets 0 reward.
-
-        Spec: performance factor = blocks_made / expected_blocks.
-        0 blocks = 0 performance = 0 reward.
-        """
-        prp = PoolRewardParams(
-            pool_id=_fake_hash(0xBB),
-            pledge=100_000_000,
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=1_000_000_000_000,
-        )
-        r = pool_reward(
-            prp,
-            10_000_000_000_000,
-            5_000_000_000,
-            500,
-            Fraction(3, 10),
-            blocks_made=0,
-            expected_blocks=100,
-        )
-        assert r == 0
-
-    def test_total_distributed_does_not_exceed_pool_reward(self):
-        """Sum of operator + member rewards must not exceed pool reward.
-
-        This is a critical invariant — the floor operations on individual
-        shares can cause slight underpayment but never overpayment.
-        """
-        pool = PoolRewardParams(
-            pool_id=_fake_hash(0xBB),
-            pledge=50_000_000,
-            cost=340_000_000,
-            margin=Fraction(3, 100),
-            pool_stake=5_000_000_000,
-        )
-        total_pool_reward = 3_000_000_000
-
-        # Many delegators to stress the floor rounding
-        delegator_stakes = {_fake_hash(i): 100_000_000 + i * 1_000_000 for i in range(20)}
-
-        result = member_rewards(pool, total_pool_reward, delegator_stakes)
-        total = result.operator_reward + sum(result.member_rewards.values())
-        assert total <= total_pool_reward, (
-            f"Distributed {total} exceeds pool reward {total_pool_reward}"
-        )
-
-    def test_saturated_pool_capped_at_z(self):
-        """A pool over the saturation threshold (1/k) has sigma' capped at z.
-
-        Spec: sigma' = min(sigma, 1/k).
-        This means over-saturated pools don't get proportionally more reward.
-        """
-        n_opt = 500
-        total_stake = 10_000_000_000_000
-
-        # Pool with exactly 1/500th of total stake (saturated)
-        saturated = PoolRewardParams(
-            pool_id=_fake_hash(0x01),
-            pledge=1_000_000,
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=total_stake // n_opt,  # exactly at saturation
-        )
-
-        # Pool with 2x saturation
-        oversaturated = PoolRewardParams(
-            pool_id=_fake_hash(0x02),
-            pledge=1_000_000,
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            pool_stake=2 * (total_stake // n_opt),
-        )
-
-        r_sat = pool_reward(saturated, total_stake, 5_000_000_000, n_opt, Fraction(3, 10))
-        r_oversat = pool_reward(oversaturated, total_stake, 5_000_000_000, n_opt, Fraction(3, 10))
-
-        # Over-saturated pool should NOT get more than saturated pool
-        assert r_oversat == r_sat, f"Over-saturated pool should be capped: {r_oversat} vs {r_sat}"
