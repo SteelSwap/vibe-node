@@ -39,6 +39,7 @@ def forge_loop(
     chain_db: Any = None,
     node_kernel: Any = None,
     mempool: Any = None,
+    peer_tip_tvar: Any = None,
 ) -> None:
     """Slot-by-slot leader check and block forging loop.
 
@@ -161,11 +162,36 @@ def forge_loop(
         },
     )
 
-    # No wait for a peer or for sync before the first leadership check:
-    # forkBlockForging (NodeKernel.hs:539-564) runs forge on
-    # knownSlotWatcher for every slot, and knownSlotWatcher waits only for
-    # the wall clock. FORGE-6 gate 1 (a peer-sync gate that kept a sole
-    # producer from ever forging) is deleted.
+    # ---------------------------------------------------------------
+    # Wait for initial peer sync before forging
+    # ---------------------------------------------------------------
+    # NOT in Haskell (FORGE-6 gate 1, kept as a recorded interim
+    # deviation): forkBlockForging (NodeKernel.hs:539-564) runs forge on
+    # knownSlotWatcher for every slot, which waits only for the wall clock.
+    # Haskell does not fork at startup because its connection manager
+    # reuses a peer's inbound duplex connection for the outbound peer, so
+    # it syncs as soon as any peer connects. vibe-node syncs only over its
+    # own outbound connections; without this gate it forged alone for more
+    # than k slots on the 2026-12-24 f = 1 devnet run and could never
+    # rejoin Haskell's chain. Remove it once duplex reuse lands (NET-15,
+    # card pending). Gap entry: docs/specs/gaps/block_production.md ("the
+    # forge loop skips slots that Haskell's forge loop checks").
+    if peer_tip_tvar is not None and chain_db is not None:
+        logger.info("Forge loop waiting for initial peer sync...")
+        while not shutdown_event.is_set():
+            peer_bn = peer_tip_tvar.value
+            our_tip = chain_db.tip_tvar.value
+            our_bn = our_tip.block_number if our_tip is not None else 0
+            if peer_bn > 0 and our_bn >= peer_bn:
+                logger.info(
+                    "Forge loop: synced with peers (our_bn=%d peer_bn=%d), starting",
+                    our_bn,
+                    peer_bn,
+                )
+                break
+            # Check every 200ms; block-fetch brings us up to speed
+            block_received_event.wait(timeout=0.2)
+            block_received_event.clear()
 
     # TraceNoLedgerView bound: Shelley's ledgerViewForecastAt forecasts only
     # slots below maxFor = swindow + succWithOrigin(tip slot)
