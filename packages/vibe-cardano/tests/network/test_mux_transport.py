@@ -307,34 +307,37 @@ async def test_mux_timeout_tcp() -> None:
         await _cleanup(client_b, server_b, server=srv)
 
 
-@pytest.mark.asyncio
-@pytest.mark.skip(reason="Mux segments large payloads; needs reassembly logic in test")
-async def test_mux_large_payload_tcp() -> None:
-    """Large payload over TCP — Haskell tests payloads up to SDU max.
+async def _recv_bytes(ch, n: int) -> bytes:
+    """Read from a channel until ``n`` bytes arrived (the driver's view)."""
+    buf = bytearray()
+    while len(buf) < n:
+        buf += await asyncio.wait_for(ch.recv(), timeout=_OP_TIMEOUT)
+    return bytes(buf)
 
-    Sends a payload near the maximum segment size and verifies it
-    arrives intact over a real TCP connection. We use 32768 bytes
-    (half of max) to stay well within the segment framing limit
-    while still exercising the TCP buffering path.
+
+@pytest.mark.asyncio
+async def test_mux_large_payload_tcp() -> None:
+    """A message over 65,535 bytes crosses a real socket in 12,288-byte SDUs.
+
+    Haskell: processSingleWanton splits at sduSize (network-mux
+    src/Network/Mux/Egress.hs:299-304) and the socket bearer's SDU size is
+    12,288 (Bearer.hs:86). Before M7.7.2 the send raised in encode_segment.
     """
     client_b, server_b, srv = await _make_tcp_bearer_pair()
     try:
         mux_init = Multiplexer(client_b, is_initiator=True)
-        ch_init = mux_init.add_protocol(0)
+        ch_init = mux_init.add_protocol(3)
 
         mux_resp = Multiplexer(server_b, is_initiator=False)
-        ch_resp = mux_resp.add_protocol(0)
+        ch_resp = mux_resp.add_protocol(3)
 
         t_init = asyncio.create_task(mux_init.run())
         t_resp = asyncio.create_task(mux_resp.run())
 
-        # Large payload: 8 KiB (within single segment to avoid reassembly timeout)
-        big_payload = os.urandom(8192)
+        big_payload = os.urandom(200_000)
         await ch_init.send(big_payload)
 
-        received = await asyncio.wait_for(ch_resp.recv(), timeout=_OP_TIMEOUT)
-        assert received == big_payload
-        assert len(received) == 32768
+        assert await _recv_bytes(ch_resp, len(big_payload)) == big_payload
 
         await _force_close_mux(mux_init, t_init)
         await _force_close_mux(mux_resp, t_resp)
@@ -346,12 +349,10 @@ async def test_mux_large_payload_tcp() -> None:
 async def test_mux_starvation_tcp() -> None:
     """Fair scheduling over TCP — Haskell prop_mux_starvation (Socket).
 
-    With two protocols, one sending many messages and one sending few,
-    the low-volume protocol must not be starved. Both must deliver
-    within a reasonable time.
-
-    The Haskell test verifies round-robin fairness: each miniprotocol
-    gets at least one SDU per scheduling round.
+    A heavy protocol with a large backlog does not hold back a light one:
+    the light protocol's SDU goes out after at most one SDU of the heavy
+    one (processSingleWanton re-queues at the back, Egress.hs:306-313), so
+    it arrives long before the heavy backlog has drained.
     """
     client_b, server_b, srv = await _make_tcp_bearer_pair()
     try:
@@ -363,30 +364,16 @@ async def test_mux_starvation_tcp() -> None:
         ch_heavy_r = mux_resp.add_protocol(0)
         ch_light_r = mux_resp.add_protocol(1)
 
+        heavy = b"".join(f"heavy-{i:06d}".encode() for i in range(20_000))
+        await ch_heavy.send(heavy)
+        await ch_light.send(b"light-0")
+
         t_init = asyncio.create_task(mux_init.run())
         t_resp = asyncio.create_task(mux_resp.run())
 
-        # Flood heavy channel
-        heavy_count = 20
-        for i in range(heavy_count):
-            await ch_heavy.send(f"heavy-{i}".encode())
-
-        # Send one message on the light channel
-        await ch_light.send(b"light-0")
-
-        # The light message must arrive — not be starved by the heavy channel
-        light_msg = await asyncio.wait_for(ch_light_r.recv(), timeout=_OP_TIMEOUT)
-        assert light_msg == b"light-0"
-
-        # Drain heavy messages to verify they all arrived
-        received_heavy = []
-        for _ in range(heavy_count):
-            msg = await asyncio.wait_for(ch_heavy_r.recv(), timeout=_OP_TIMEOUT)
-            received_heavy.append(msg)
-
-        assert len(received_heavy) == heavy_count
-        for i, msg in enumerate(received_heavy):
-            assert msg == f"heavy-{i}".encode()
+        assert await _recv_bytes(ch_light_r, 7) == b"light-0"
+        # The heavy stream arrives whole and in order.
+        assert await _recv_bytes(ch_heavy_r, len(heavy)) == heavy
 
         await _force_close_mux(mux_init, t_init)
         await _force_close_mux(mux_resp, t_resp)

@@ -12,28 +12,47 @@ Agency, PeerRole, Message, Protocol, ProtocolError
 Codec, CodecError
     Message serialization abstraction from :mod:`~vibe.core.protocols.codec`.
 ProtocolRunner
-    Drives a protocol state machine over a mux channel,
-    from :mod:`~vibe.core.protocols.runner`.
-PipelinedRunner
-    Sends multiple requests without waiting for responses,
-    from :mod:`~vibe.core.protocols.pipelining`.
+    Drives a protocol state machine over a mux channel under per-state
+    size and time limits, with pipelined send/collect, from
+    :mod:`~vibe.core.protocols.runner` (Haskell ``Ouroboros.Network.Driver.Limits``).
+ProtocolSizeLimits, ProtocolTimeLimits, ProtocolTimeLimitsWithRnd,
+ExceededSizeLimit, ExceededTimeLimit, DecoderFailure
+    Limits and limit failures from :mod:`~vibe.core.protocols.limits`
+    (Haskell ``Ouroboros.Network.Protocol.Limits``).
+CborItemScanner
+    Structural CBOR message framing from :mod:`~vibe.core.protocols.cbor_framing`.
 """
 
 from .agency import Agency, Message, PeerRole, Protocol, ProtocolError
+from .cbor_framing import CborFramingError, CborItemScanner
 from .codec import Codec, CodecError
-from .peer import Peer
-from .pipelining import PipelinedRunner
+from .limits import (
+    DecoderFailure,
+    ExceededSizeLimit,
+    ExceededTimeLimit,
+    ProtocolLimitFailure,
+    ProtocolSizeLimits,
+    ProtocolTimeLimits,
+    ProtocolTimeLimitsWithRnd,
+)
 from .runner import ProtocolRunner
 
 __all__ = [
     "Agency",
+    "CborFramingError",
+    "CborItemScanner",
     "Codec",
     "CodecError",
+    "DecoderFailure",
+    "ExceededSizeLimit",
+    "ExceededTimeLimit",
     "Message",
-    "Peer",
     "PeerRole",
-    "PipelinedRunner",
     "Protocol",
     "ProtocolError",
+    "ProtocolLimitFailure",
     "ProtocolRunner",
+    "ProtocolSizeLimits",
+    "ProtocolTimeLimits",
+    "ProtocolTimeLimitsWithRnd",
 ]

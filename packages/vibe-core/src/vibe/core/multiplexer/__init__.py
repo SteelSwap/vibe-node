@@ -1,13 +1,17 @@
 """vibe.core.multiplexer — Ouroboros network multiplexer.
 
-Implements the multiplexer wire format (segment framing), async TCP
-bearer, and multiplexer/demultiplexer as defined in the Ouroboros
-network specification, Chapter 1 "Multiplexing mini-protocols".
+Implements the multiplexer wire format (segment framing), the async socket
+bearer, and the mux's egress and ingress as the Haskell network-mux does:
+messages split at the SDU size and served round-robin from one egress queue,
+ingress dispatched to byte-counted per-mini-protocol queues, and any
+protocol violation failing the whole mux.
 
 Spec source: IntersectMBO/ouroboros-network, docs/network-spec/mux.tex
-Haskell ref: Network.Mux.Codec (encodeSDU / decodeSDUHeader)
-             Network.Mux.Bearer.Socket (socketAsBearer)
-             Network.Mux (runMux, muxChannel)
+Haskell ref (ouroboros-network f4bf3dd0, network-mux/src/Network/Mux/):
+             Codec.hs (encodeSDU / decodeSDUHeader)
+             Bearer.hs, Bearer/Socket.hs (makeSocketBearer, socketAsBearer)
+             Egress.hs (muxer), Ingress.hs (demuxer), Trace.hs (Error)
+             ../Mux.hs (run, muxChannel)
 """
 
 from vibe.core.multiplexer.bearer import (
@@ -16,12 +20,26 @@ from vibe.core.multiplexer.bearer import (
     BearerError,
     connect,
 )
+from vibe.core.multiplexer.egress import (
+    BATCH_SIZE,
+    EGRESS_SOFT_BUFFER_LIMIT,
+    MAX_SDUS_PER_BATCH,
+    SDU_SIZE,
+)
+from vibe.core.multiplexer.errors import (
+    IngressQueueOverRun,
+    InitiatorOnly,
+    MuxClosedError,
+    MuxError,
+    SDUDecodeError,
+    UnexpectedIngress,
+    UnknownMiniProtocol,
+)
+from vibe.core.multiplexer.ingress import MiniProtocolStatus, StartMode
 from vibe.core.multiplexer.mux import (
     IngressOverflowError,
     MiniProtocolChannel,
     Multiplexer,
-    MuxClosedError,
-    MuxError,
 )
 from vibe.core.multiplexer.segment import (
     MAX_PAYLOAD_SIZE,
@@ -32,17 +50,28 @@ from vibe.core.multiplexer.segment import (
 )
 
 __all__ = [
+    "BATCH_SIZE",
     "Bearer",
     "BearerClosedError",
     "BearerError",
-    "MAX_PAYLOAD_SIZE",
-    "MiniProtocolChannel",
-    "Multiplexer",
+    "EGRESS_SOFT_BUFFER_LIMIT",
     "IngressOverflowError",
+    "IngressQueueOverRun",
+    "InitiatorOnly",
+    "MAX_PAYLOAD_SIZE",
+    "MAX_SDUS_PER_BATCH",
+    "MiniProtocolChannel",
+    "MiniProtocolStatus",
+    "Multiplexer",
     "MuxClosedError",
     "MuxError",
     "MuxSegment",
+    "SDUDecodeError",
+    "SDU_SIZE",
     "SEGMENT_HEADER_SIZE",
+    "StartMode",
+    "UnexpectedIngress",
+    "UnknownMiniProtocol",
     "connect",
     "decode_segment",
     "encode_segment",

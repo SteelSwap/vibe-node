@@ -22,6 +22,7 @@ from vibe.core.multiplexer.bearer import (
     BearerError,
     connect,
 )
+from vibe.core.multiplexer.errors import SDUDecodeError
 from vibe.core.multiplexer.segment import (
     MAX_PAYLOAD_SIZE,
     SEGMENT_HEADER_SIZE,
@@ -93,15 +94,13 @@ class TestReadSegment:
         assert result.payload == b"\x01\x02"
 
     async def test_read_empty_payload(self) -> None:
-        """Read a segment with zero-length payload."""
+        """A zero-length SDU is a decode error (decodeSDUHeader, Codec.hs:75-83)."""
         seg = MuxSegment(timestamp=0, protocol_id=0, is_initiator=True, payload=b"")
         wire = encode_segment(seg)
         bearer, _ = _make_bearer(wire)
 
-        result = await bearer.read_segment()
-
-        assert result.payload == b""
-        assert result.protocol_id == 0
+        with pytest.raises(SDUDecodeError, match="short SDU"):
+            await bearer.read_segment()
 
     async def test_read_max_payload(self) -> None:
         """Read a segment with maximum payload size (65535 bytes)."""
@@ -300,6 +299,23 @@ class TestClose:
         # Should not raise
         await bearer.close()
         assert bearer.is_closed
+
+    async def test_close_after_the_peer_closed_releases_the_transport(self) -> None:
+        """A bearer that read EOF still closes its socket on close().
+
+        Before M7.7.2 the read marked the bearer closed and close() returned
+        early, so the socket of every connection the peer ended was never
+        closed (an asyncio server's wait_closed then hangs). Haskell closes
+        the socket in the connection's bracket whatever ended the mux.
+        """
+        bearer, writer = _make_bearer(b"")
+        with pytest.raises(ConnectionError):
+            await bearer.read_segment()
+        assert bearer.is_closed
+        await bearer.close()
+        await bearer.close()
+        writer.close.assert_called_once()
+        writer.wait_closed.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------

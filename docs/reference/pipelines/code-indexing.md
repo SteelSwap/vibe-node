@@ -34,7 +34,7 @@ After processing all pending tags for a repo, the pipeline restores the submodul
 | formal-ledger-specs | `vendor/formal-ledger-specs` | `^conway-v` | `master` @15b60af6 (no release) |
 | cardano-base | `vendor/cardano-base` | `^cardano-crypto-(class\|praos)-\d` | @c42ce806 (crypto-class 2.6.0.1) |
 
-`vendor/cardano-ledger-protocol` is a second checkout of cardano-ledger at `cardano-protocol-0.2.0.3`, the version the 11.2.4 node uses. It is not indexed separately, because its tags are indexed through `vendor/cardano-ledger`. `vendor/cardano-base-leios` is a shallow second checkout of cardano-base at `cardano-crypto-leios-0.3.0.0`; only the Leios committee types are read from it, and it is not indexed. The pins themselves live in `vendor/pins.toml`; see [Development Workflow](../workflow.md#vendored-haskell-sources-and-version-tracking).
+`vendor/cardano-ledger-protocol` is a second checkout of cardano-ledger at `cardano-protocol-0.2.0.3`, the version the 11.2.4 node uses. It is not indexed separately, because its tags are indexed through `vendor/cardano-ledger`. `vendor/cardano-base-leios` is a shallow second checkout of cardano-base at `cardano-crypto-leios-0.3.0.0`; only the Leios committee types are read from it, and it is not indexed. `vendor/typed-protocols` (typed-protocols 1.2.2.0, the mini-protocol drivers) is read directly and not indexed yet. The pins themselves live in `vendor/pins.toml`; see [Development Workflow](../workflow.md#vendored-haskell-sources-and-version-tracking).
 
 The newest release the index must contain is `release_tag = '11.2.4'` for cardano-node; check it with `SELECT DISTINCT release_tag FROM code_tag_manifest WHERE repo = 'cardano-node'`.
 

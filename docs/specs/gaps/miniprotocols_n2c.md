@@ -1,6 +1,7 @@
 # Miniprotocols (N2C) — Critical Gap Analysis
 
-**2 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**2 critical gaps** where the spec and Haskell diverge in consensus-affecting ways (both now closed at the codec
+layer, m7.8.2a), and two codec and limits entries found while porting the N2C protocol codecs.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -19,7 +20,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must ensure: (1) GetMeasures is supported as a distinct request type in the Acquired state, (2) the Acquiring state (from MsgAcquire/MsgAwaitAcquire) is modeled separately from the Busy states (from NextTx/HasTx/GetSizes/GetMeasures), and (3) MsgAwaitAcquire is valid from the Acquired state (not just Idle).
 
-**Our status:** TODO
+**Our status:** closed at the protocol type and codec (m7.8.2a): `network/node_to_client/local_tx_monitor/type.py` has `StAcquiring` as its own state and `StBusy(StBusyKind)` with the four kinds, and the codec decodes `[1]` as `MsgAcquire` in `StIdle` and as `MsgAwaitAcquire` in `StAcquired` (`LocalTxMonitor/Type.hs:69-156`, `Codec.hs:124-141`). The server that uses it is m7.8.11.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -37,9 +38,95 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation should implement all messages from the spec including MsgGetMeasures/MsgReplyGetMeasures. However, if the Haskell node does not support MsgGetMeasures, attempting to send it will likely cause a protocol error. The Python implementation should be prepared to handle both cases - nodes that support MsgGetMeasures and those that don't. Version negotiation may determine which messages are available.
 
-**Our status:** TODO
+**Our status:** resolved (m7.8.2a); the delta above was wrong. Haskell does implement both messages: `MsgGetMeasures` is `[11]` and `MsgReplyGetMeasures` is `[12, txCount, {* text => [integer, integer]}]` (`LocalTxMonitor/Type.hs:265-273`, `Codec.hs:78-86, 102-113, 140-141, 165-169`). `LocalTxMonitor_V1` makes only the *encoder* fail for them (`canHandleMeasures`, `Codec.hs:57`); the decoder accepts them at any version. The node's wrapper `Cardano.Network.Protocol.LocalTxMonitor.Codec.codecLocalTxMonitor` ignores the negotiated version and always passes `LocalTxMonitor_V2` (`cardano-diffusion/protocols/lib/Cardano/Network/Protocol/LocalTxMonitor/Codec.hs:29-42`), and 11.2.4 offers only `NodeToClientV_23` anyway. vibe ports both layers (`codec_local_tx_monitor`, `cardano_codec_local_tx_monitor`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
 ---
 
+## Miniprotocols (N2C) — handshake `networkMagic` is a `Word32`, the CDDL says `uint`
+
+**Spec reference:** `vendor/ouroboros-network/cardano-diffusion/protocols/cddl/specs/handshake-node-to-client.cddl:26-28` (`nodeToClientVersionData = [networkMagic, query]`, `networkMagic = uint`)
+**Era:** all (node-to-client `NodeToClientV_23`)
+**Spec says:** the magic is any unsigned integer.
+**Haskell does:** `nodeToClientCodecCBORTerm` matches only `TList [TInt x, TBool q]` and then requires `0 <= x <= 0xffffffff` (`cardano-diffusion/api/lib/Cardano/Network/NodeToClient/Version.hs:144-152`). A magic of 2^32 or more that still fits an `Int` gives `Left "networkMagic out of bound: <x>"`; one beyond `Int` is a cborg `TInteger` and gives `Left ("unknown encoding: " ++ show t)`; a negative magic is out of bound too. The server answers either with `MsgRefuse (HandshakeDecodeError 32791 text)`.
+**Delta:** the spec accepts version data that the node refuses, and the refusal text depends on cborg's `Int`/`Integer` split.
+**Implications:** vibe follows Haskell: `NodeToClientVersionData` decoding in `network/node_to_client/version.py` checks the same bound on the same term shapes, and the text goes through `binary/term_show.py`. Tests: `packages/vibe-cardano/tests/network/n2c/test_handshake_golden.py::test_version_data_decode`.
+**Discovered during:** M7.8.1a (VNODE-654), porting the N2C version codecs.
+
+---
+
+## Miniprotocols (N2C) — a proposal may carry version numbers the CDDL forbids; the server drops them
+
+**Spec reference:** `handshake-node-to-client.cddl:16-23` (`versionTable = { * versionNumber => nodeToClientVersionData }`, `versionNumber = 32791`)
+**Era:** all
+**Spec says:** the only key is 32791 (V23 with bit 15) and entries are sorted.
+**Haskell does:** `decodeVersions` reads every key as a term and runs the version codec on it; a key it cannot decode (bit 15 clear, another version, a non-integer, a bignum) is skipped with its value, and only the decodable keys must be strictly ascending, so a repeated 32791 fails the decoder with `codecHandshake.Propose: unordered version` and the connection ends with no reply (`ouroboros-network/framework/lib/Ouroboros/Network/Protocol/Handshake/Codec.hs:217-241`). When no key is left, the server refuses with `VersionMismatch [32791] []`: the unknown tags the type can carry are never filled on this path (`Client.hs:204-205`) and never encoded (`Codec.hs:247-251`). `testBit` acts on the 64-bit `Int`, so a key of `-1` has bit 15 set and is dropped as "unknown tag: -32769".
+**Delta:** proposals outside the spec are answered, not rejected: older clients offering V16-V22, or tables mixing future versions, still negotiate V23.
+**Implications:** vibe's `decode_handshake_message` (`network/handshake/codec.py`) and `accept_or_refuse` (`network/handshake/api.py`) do the same. Tests: `test_decode_propose_drops_undecodable_keys`, `test_decode_propose_unordered_or_duplicate`, `test_run_n2c_handshake_server`.
+**Discovered during:** M7.8.1a (VNODE-654).
+
+---
+
+## Miniprotocols (N2C) — refusal texts are Haskell `show` output
+
+**Spec reference:** `handshake-node-to-client.cddl:37-38` (`refuseReasonHandshakeDecodeError = [1, versionNumber, tstr]`, `refuseReasonRefused = [2, versionNumber, tstr]`)
+**Era:** all
+**Spec says:** the reason is some text.
+**Haskell does:** the text is `"version data mismatch: " ++ show local ++ " /= " ++ show remote` for a magic mismatch (`Version.hs:123-132`; `NodeToClientVersionData` derives `Show` with record syntax and `NetworkMagic` shows via `Quiet` as `NetworkMagic 42`, `ouroboros-network/api/lib/Ouroboros/Network/Magic.hs:16-18`), and `"unknown encoding: " ++ show t` of the cborg `Term` for malformed version data (`Version.hs:147-148`). Both go on the wire in `MsgRefuse`.
+**Delta:** a byte-identical reply needs GHC's `Show` rules, which no spec states: derived `Show Term` (`TList [TInt 42,TBool False]`, arguments at precedence 11), `showLitString` escapes (`\NUL`, `\DEL`, decimal escapes above 127 with `\&`, `\SO\&H`), negative numbers in parentheses, and `showFloat` (shortest digits by `floatToDigits` with exclusive bounds, so `1e23 :: Double` shows as `9.999999999999999e22`).
+**Implications:** vibe ports these rules in `packages/vibe-cardano/src/vibe/cardano/binary/term_show.py`. One derived-`Show` output written by Haskell is checked (`vendor/cardano-node/bench/locli/test/data/logobject-roundtrip-fixture.jsonl:16`); the escape and float cases are transcribed from GHC's rules and wait for the devnet capture (`infra/ledger-oracle/scripts/n2c_handshake_capture.py`, rows `data-*`) to be confirmed byte for byte.
+**Discovered during:** M7.8.1a (VNODE-654).
+
+---
+
+## Codec and limits
+
+The two entries below come from porting `Ouroboros.Network.Protocol.{LocalTxSubmission,LocalTxMonitor,LocalStateQuery}.Codec` (m7.8.2a).
+
+## Miniprotocols (N2C) — LocalTxMonitor ignores the inner list lengths of `MsgReplyGetSizes` and the measure pairs
+
+**Spec reference:** `vendor/ouroboros-network/cardano-diffusion/protocols/cddl/specs/local-tx-monitor.cddl`: `msgReplyGetSizes = [10, [base.word32, base.word32, base.word32]]`, `msgReplyGetMeasures = [12, base.word32, {* text => [integer, integer]}]`
+
+**Era:** all (N2C)
+
+**Spec says:** the sizes are a 3-element array and each measure a 2-element array.
+
+**Haskell does:** reads the inner array header with `decodeListLen` and drops it (`_len <- CBOR.decodeListLen`), then reads three `Word32`s, or two `Integer`s (`LocalTxMonitor/Codec.hs:157-163, 210-215`). A header of any definite length is accepted; a longer array leaves its extra items as leftover bytes for the next decode, a shorter one makes the decoder read past it. Duplicate measure names are accepted and the last one wins (`Map.fromList`, `Codec.hs:191-196`).
+
+**Delta:** the decoder is more lenient than the CDDL, on bytes a server receives from the node (these are server-to-client replies).
+
+**Implications:** vibe's decoder (`network/node_to_client/local_tx_monitor/codec.py`) does the same, so a vibe client reads a Haskell server's reply exactly as Haskell's client would. Tests: `test_ltm_haskell_leniencies`.
+
+**Discovered during:** m7.8.2a (N2C protocol codecs)
+
+---
+
+## Miniprotocols (N2C) — no per-state byte or time limits on the local protocols
+
+**Spec reference:** `Ouroboros.Network.Protocol.LocalTxSubmission.Type` (`Type.hs:44-51`: "There is a timeout in this state" for `StBusy`) and `Ouroboros.Network.Protocol.LocalStateQuery.Type` (`Type.hs:52-57`: "There is a timeout in this state" for `StAcquiring`).
+
+**Era:** all (N2C)
+
+**Spec says:** the server-agency states of LocalTxSubmission and LocalStateQuery have a timeout.
+
+**Haskell does:** runs every N2C server with `runPeer` / `Stateful.runPeer`, never `runPeerWithLimits`, so no state has a byte limit or a time limit (`vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Network/NodeToClient.hs:435-492`). The only bound is the mux ingress queue, `maximumIngressQueue = 0xffffffff` bytes for each of the four protocols (`vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-200`).
+
+**Delta:** the timeouts the type documentation mentions are not enforced by the node.
+
+**Implications:** the N2C codecs carry no limits tables, unlike the N2N protocols (m7.7.3). The N2C servers (m7.8.10, m7.8.11, m7.8.12) must not add byte or time limits, and the N2C mux must use the 0xffffffff ingress limit.
+
+**Discovered during:** m7.8.2a (N2C protocol codecs)
+
+---
+
+## Miniprotocols (N2C) — the LocalStateQuery `query` is `any` in the CDDL; Haskell's codec has three layers with exact failures
+
+**Spec reference:** `vendor/ouroboros-network/cardano-diffusion/protocols/cddl/specs/local-state-query.cddl:21,29` (`query = any`, `msgQuery = [3, query]`). Haskell: `queryEncodeNodeToClient`/`queryDecodeNodeToClient` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Ledger/Query.hs:408-499`), the hard fork `SomeBlockQuery` codec (`.../HardFork/Combinator/Serialisation/SerialiseNodeToClient.hs:394-488`), `encodeShelleyQuery`/`decodeShelleyQuery` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Query.hs:721-889`).
+**Era:** all (Shelley-based queries; Byron's `GetUpdateInterfaceState` is DEFER-LOW)
+**Spec says:** the query inside `MsgQuery` is opaque (`any`); nothing says how it is laid out or which bytes a node must refuse.
+**Haskell does:** three nested codecs. The top level is `[0, block query]` or `[1]`..`[4]` (`GetSystemStart`, `GetChainBlockNo`, `GetChainPoint`, `DebugLedgerConfig`), any other `(size, tag)` failing `Query: invalid size and tag(<size>,<tag>)`. The hard fork layer is `[0, [era, era query]]` (`QueryIfCurrent`), `[1, [0], era]` (`QueryAnytime GetEraStart`) or `[2, [0 | 1]]` (`QueryHardFork GetInterpreter | GetCurrentEra`), failing `HardForkQuery: invalid size and tag(...)`, `QueryAnytime: invalid tag n`, `QueryHardFork: invalid tag n`, `EraIndex: invalid index n` or `decodeNS: invalid index n`. The Shelley layer dispatches on `(len, tag)` over tags 0-39 (4, 5 and 21 unused) and fails `decodeShelleyQuery: <msg> (len, tag) = (<len>, <tag>)`. That covers an unknown pair (`invalid`), a Conway-only query in an earlier era (`that query is not supported before Conway,`, checked before the argument is read), `[34]` without a peer kind, and a peer kind other than 0 or 1. Which queries are Conway-only comes from the decoder's `requireCG`, not from the constructor's constraints: `GetFuturePParams` (33) has no `ConwayEraGov` constraint but is gated, and `GetGovState` (24) is accepted in every era. The vendored `Query_*` goldens are the hard fork (or bare Shelley) `SomeBlockQuery` without the top-level `[0, ...]` (`testQuery "Query"`, `Test/Util/Serialisation/Golden.hs:384`). `CardanoNodeToClientVersion19` enables every era, Dijkstra included (`Cardano/Node.hs:303-316`).
+**Delta:** the CDDL cannot tell a valid query from an invalid one. Only the Haskell decoders define which bytes are accepted, which constructor they mean and where decoding fails.
+**Implications:** vibe ports the three codecs (`vibe.cardano.consensus.ledger.query`, `vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client`, `vibe.cardano.consensus.shelley.query`, m7.8.6a), with the same branch order and failure texts, and checks them against the 59 decodable `Query_*` goldens and against the decoder table read from the Haskell source (`packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py`). Three cases still differ. The 17 tags with a ledger-typed argument take Haskell's branch, `requireCG` gate included, and then raise `NotImplementedError` (part b, waiting for the M7.1.4 and M7.1.9 decoders). A Byron query raises `ByronBlockNotSupported` (DEFER-LOW). A Dijkstra `QueryIfCurrent` raises `UnsupportedEra` (upgrade track), although Haskell decodes it. `QueryAnytime` with era index 7 decodes as in Haskell, because it carries no Dijkstra data.
+**Our status:** PARTIAL (m7.8.6a; arguments m7.8.6b; answering m7.8.12/m7.8.13)
+**Discovered during:** M7.8.6a LSQ query codec (VNODE-656, part of VNODE-524)

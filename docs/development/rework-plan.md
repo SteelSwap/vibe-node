@@ -528,11 +528,11 @@ Byron block, header and EBB decoding for the ImmutableDB/VolatileDB parsers is *
 
 ## Coverage
 
-All **297 IDs** (the review's 289 findings, 269 in its system sections and 20 in its conformance-evidence section, plus the eight live-sync findings LIVE-1 to LIVE-8) are mapped to exactly one owner. The mapping was machine-checked: 297 mapped, 0 unmapped, 0 double-mapped.
+All **298 IDs** (the review's 289 findings, 269 in its system sections and 20 in its conformance-evidence section, plus the eight live-sync findings LIVE-1 to LIVE-8, plus NET-19, found after the review by the M7.7.3 limits differential) are mapped to exactly one owner. The mapping was machine-checked at the plan: 297 mapped, 0 unmapped, 0 double-mapped; NET-19 was added to M7.7.6 on 2026-12-24.
 
 | Bucket | Count | IDs |
 |---|---|---|
-| Rework modules | 286 | see the generated module table |
+| Rework modules | 287 | see the generated module table |
 | Upgrade track | 3 | CPH-20, BHFC-13, N2C-17 |
 | DEFER-LOW | 4 | CPH-9, CRYPTO-M1 (3.18); CRYPTO-16, BHFC-2 (4.27) |
 | NEW | 4 | NET-15, N2C-18, RUN-19, EVID-14 |
@@ -547,11 +547,13 @@ All **297 IDs** (the review's 289 findings, 269 in its system sections and 20 in
 | S3b | 20 |
 | S4a | 23 |
 | S4b | 20 |
-| S5 | 18 |
+| S5 | 17 |
 | S6 | 36 |
-| S7 | 27 |
+| S7 | 28 |
 | S8a | 26 |
-| S8b | 27 |
+| S8b | 28 |
+
+Reconciled 2026-12-24: CRYPTO-15 closes with m7.8.15 (S8b), not m7.1.2 (S1); PLU-M3 with m7.1.11 (S1), not m7.5.2 (S5); NET-19 (found after the review) with m7.7.6 (S7).
 
 **Residual risk:** library work and the module that makes a fix live are different PRs. The closing PR must cite the library modules' Haskell evidence; the library PR must not claim the finding.
 
