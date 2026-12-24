@@ -2687,6 +2687,39 @@ Tests (failing first, 09b51270; the change in 2e03ef3c):
   passed: 31/31 in this branch's two files, and 3/3 in #244's `test_state_store_driver.py`
   each time.
 
+**Adversarial review of follow-up 7** (2026-12-23). One defect found and fixed; the rest
+held. Questions 22-24 and 39 are untouched.
+
+* *Defect: a stall watch that cannot start failed a hand-over.* The watch was started
+  inside `_begin_maintenance`, on the writer (a boundary release, the open's fold of a
+  crash-left WAL). `Thread.start` raises `RuntimeError` when the process cannot create a
+  thread, so that error left a committed boundary's `bulk_section` as a failure: a
+  diagnostics thread changed a commit path's outcome. `_start_stall_watch` now logs the
+  failure once, keeps the thread object so no later hand-over retries, and the store runs
+  without a watch, liveness unchanged
+  (`test_a_stall_watch_that_cannot_start_never_fails_a_hand_over`, failing first).
+* *Docs corrected.* The warning comes at most two slices after the stall passes the
+  ceiling (one to see the mark, one to see it past the ceiling), not one.
+* *Held: the warning.* Two stalls inside one checkpoint section (a pass hangs, returns,
+  and the next pass of the same section hangs) warn twice, never three times
+  (`test_a_section_that_progresses_then_stalls_again_warns_again`). A stall that ends just
+  at the ceiling can still warn; the section had then made no progress for at least the
+  ceiling, so the warning is true. The watch reads two attributes without a lock and the
+  marks only grow, so a torn read only delays or restarts its timing. Nothing per flush:
+  the tip path adds one attribute check per hand-over, and the thread start once per store.
+* *Held: the decision.* `_tip_fold` is unchanged since follow-up 6. Five mutations were
+  each caught by the follow-up's tests: the decision without its in-section clause, the
+  watch moving `_maint_progress_at`, a warning on every slice, `_note_progress` without
+  its mark, and a warning at a third of the ceiling.
+* *Held: the sticky stop on every path.* Before the fork
+  (`test_a_stop_that_races_the_fork_still_stops_the_loop`), between steps and then a new
+  loop (`test_the_stop_stays_sticky_and_a_restart_takes_per_loop_stop_events`), and during
+  a step: the step finishes its fold, the loop returns right after it, and later loops
+  return at once (`test_a_stop_during_a_step_ends_the_loop_after_it_and_stays`, new).
+* *Held: #244.* Its `test_state_store_driver.py`, run from a scratch merge of its branch
+  with this head (nothing committed there), passes; `run_maintenance`, `stop_maintenance`
+  and `close` are unchanged.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
