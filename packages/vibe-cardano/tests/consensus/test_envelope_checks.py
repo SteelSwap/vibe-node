@@ -30,7 +30,7 @@ Evidence, strongest first:
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -180,13 +180,31 @@ def test_header_integrity_fails_with_a_flipped_signature_byte(chain: list[Header
     assert not verify_header_integrity(PREVIEW_SLOTS_PER_KES_PERIOD, _flip_kes_sig(chain[0]))
 
 
+def _non_minimal_block_no(h: Header) -> Header:
+    """``h`` with ``hbBlockNo`` re-written as a non-minimal 8-byte uint (0x1b).
+
+    The decoded body is unchanged, but its original bytes are 4 bytes longer
+    than its re-encoding, so the original-bytes and the re-encoded messages differ.
+    """
+    raw = h.memo.original_bytes
+    assert raw[:3] == b"\x82\x8a\x1a"  # [body(10 fields), sig], hbBlockNo a uint32
+    nc = raw[:2] + b"\x1b" + bytes(4) + raw[3:]
+    return decode_full(ERA_PROT_VER_LOW["Conway"], "Header", decode_header, nc)
+
+
 def test_header_integrity_signs_the_reencoded_body(chain: list[Header]) -> None:
-    """The message is ``getSignableRepresentation``, not the original body bytes:
-    a re-built header with the same body and signature still verifies.
+    """The message is ``getSignableRepresentation`` (BH:118-122), the body
+    re-serialised, not its original bytes: with a non-minimal ``hbBlockNo``
+    the original body bytes differ from the re-encoding, and the signature
+    (made over the canonical body) still verifies. Signing the original bytes
+    would fail here. Supporting until the ``verify_header_integrity`` oracle op
+    answers the same header (``test_envelope_oracle.py``).
     """
     h = chain[0]
-    again = mk_header(h.body, h.sig)
-    assert verify_header_integrity(PREVIEW_SLOTS_PER_KES_PERIOD, again)
+    nc = _non_minimal_block_no(h)
+    assert nc.body == h.body
+    assert header_size(nc) == header_size(h) + 4
+    assert verify_header_integrity(PREVIEW_SLOTS_PER_KES_PERIOD, nc)
 
 
 def test_header_integrity_rejects_a_zero_kes_period_length(chain: list[Header]) -> None:
@@ -330,6 +348,43 @@ def test_distrib_top_level_config_completes_each_era() -> None:
     marker = object()
     assert complete_consensus_config(marker, EI) is marker
     assert complete_ledger_config(marker, EI) is marker
+
+
+PREVIEW_CONFIG = TESTS.parents[2] / "infra/preview-deploy/haskell-preview/config/config.json"
+
+
+def test_complete_ledger_config_on_the_cardano_ledger_config() -> None:
+    """``completeLedgerConfig`` per era (Ledger.hs:238-251, ByronHFC.hs:269-278):
+    each Shelley-based era's cached config with ``SL.epochInfo`` replaced, Byron's
+    ``byronLedgerConfig``, from preview's published node config.
+    """
+    from vibe.cardano.consensus.byron.ledger import ByronPartialLedgerConfig
+    from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
+    from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
+        read_cardano_protocol_params,
+    )
+    from vibe.cardano.consensus.shelley.ledger import ShelleyPartialLedgerConfig
+    from vibe.cardano.node.cardano_config import build_node_configuration
+
+    if not PREVIEW_CONFIG.exists():
+        pytest.skip("preview config not present")
+    npc = build_node_configuration(["run", "--config", str(PREVIEW_CONFIG)]).protocol_config
+    per_era = cardano_ledger_config(read_cardano_protocol_params(npc)).per_era
+    assert isinstance(per_era[0], ByronPartialLedgerConfig)
+    assert complete_ledger_config(per_era[0], EI) is per_era[0].byron_ledger_config
+    for p in per_era[1:]:
+        assert isinstance(p, ShelleyPartialLedgerConfig)
+        done = complete_ledger_config(p, EI)
+        cached = p.shelley_ledger_config
+        g, g0 = done.shelley_ledger_globals, cached.shelley_ledger_globals
+        assert g.epoch_info is EI and g0.epoch_info is not EI  # the partial is untouched
+        others = [f.name for f in fields(g) if f.name != "epoch_info"]
+        assert [getattr(g, n) for n in others] == [getattr(g0, n) for n in others]
+        assert [
+            getattr(done, f.name) for f in fields(done) if f.name != "shelley_ledger_globals"
+        ] == [
+            getattr(cached, f.name) for f in fields(cached) if f.name != "shelley_ledger_globals"
+        ]
 
 
 def test_distrib_top_level_config_drops_the_checkpoints() -> None:

@@ -21,7 +21,8 @@ each asked
   limits 0 (the order: ``ObsoleteNode`` first); and the same header re-built
   with ``hbProtVer`` 12 on a ``(11, 0)`` ledger (accepted);
 * ``verify_header_integrity`` with preview's 129600 slots per KES period, as
-  it is and with one KES-signature byte flipped;
+  it is, with one KES-signature byte flipped, and with ``hbBlockNo`` re-written
+  as a non-minimal uint64 (the signature is over the re-encoded body);
 
 plus every gen-header frozen sample (all seven mutations, 7,000 headers)
 through ``verify_header_integrity`` with its context's slots per KES period.
@@ -182,7 +183,14 @@ def test_header_integrity_agrees_with_haskell(oracle: ledger.SubprocessLedgerOra
     for h in _headers():
         sig = bytearray(h.sig)
         sig[0] ^= 0x01
-        for hdr in (h, mk_header(h.body, bytes(sig))):
+        raw = h.memo.original_bytes
+        assert raw[:3] == b"\x82\x8a\x1a"  # hbBlockNo a uint32
+        # hbBlockNo as a non-minimal uint64: the original body bytes differ from
+        # the re-encoding getSignableRepresentation signs.
+        non_minimal = decode_full(
+            CONWAY_VERSION, "Header", decode_header, raw[:2] + b"\x1b" + bytes(4) + raw[3:]
+        )
+        for hdr in (h, mk_header(h.body, bytes(sig)), non_minimal):
             haskell = _haskell_integrity(oracle, hdr, SLOTS_PER_KES_PERIOD, CONWAY_VERSION)
             assert verify_header_integrity(SLOTS_PER_KES_PERIOD, hdr) == haskell
 
