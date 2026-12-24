@@ -1,0 +1,13 @@
+devnet-run: project vibe-devnet-<session>-20261224t060511-66b3, profile conway, commit 66354fcc3add
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@66354fcc3add purpose="m7.0.6b follow-ups: build and tag" start=2026-12-24T06:05:16Z duration=45m project=vibe-devnet-<session>-20261224t060511-66b3
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:e83e021d4d8d revision <no value> (not the shipped commit 66354fcc3add)
+devnet-run: vibe-devnet-tests:local = sha256:969cb485c6f6 revision <no value> (not the shipped commit 66354fcc3add)
+ ✔ devnet-tests  Built0.0s 
+ ✔ vibe-node     Built0.0s 
+devnet-run: tearing down vibe-devnet-<session>-20261224t060511-66b3 (exit 0)
+devnet-run: tagged vibe-devnet-vibe-node:66354fcc3add (revision 66354fcc3addd941a87fc42d0abe077dd8647269)
+devnet-run: retention skipped for vibe-devnet-vibe-node: cannot order vibe-devnet-vibe-node:66354fcc3add by its creation time '<a time with the host's UTC offset>'
+devnet-run: tagged vibe-devnet-tests:66354fcc3add (revision 66354fcc3addd941a87fc42d0abe077dd8647269)
+devnet-run: retention skipped for vibe-devnet-tests: cannot order vibe-devnet-tests:66354fcc3add by its creation time '<a time with the host's UTC offset>'
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t060511-66b3.log

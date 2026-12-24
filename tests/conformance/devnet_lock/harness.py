@@ -5,11 +5,25 @@ with stubs first on PATH:
 
 * ``docker`` keeps its containers, volumes, networks and images in plain files
   under ``STUB_DOCKER_STATE`` (one exclusive file lock per call, since two
-  runs call it at once) and appends every call's argv to ``calls.jsonl``.
-  ``compose up``/``create`` make the project's container, volume and network;
-  ``compose down`` removes every name the project owns; ``run -d`` and
-  ``create`` with ``--name`` make that container; ``compose build`` and
-  ``buildx`` are only recorded.
+  runs call it at once) and appends every call's argv to ``calls.jsonl``, and
+  to ``fds.jsonl`` whether descriptors 7 and 9 (the two lock descriptors) and
+  8 (a QUEUE.lock) were open in it. ``compose up``/``create`` make the project's container, volume
+  and network; ``compose down`` removes every name the project owns; ``run
+  -d`` and ``create`` with ``--name`` make that container. ``compose build``
+  of a repo-built service (vibe-node, vibe-relay, devnet-tests,
+  vibe-uv-standin) makes a new image under ``<repo>:$VIBE_DEVNET_IMAGE_TAG``
+  (default ``local``) labelled with ``$VIBE_DEVNET_REVISION``, as the compose
+  file's ``build.labels`` does; other builds and ``buildx`` are only
+  recorded. ``tag``, ``image ls REPO`` and ``image rm`` work on the image
+  file; ``image inspect -f`` fills in ``{{.Id}}``, ``{{.Created}}``,
+  ``{{json .Metadata.LastTagTime}}`` and the revision label
+  (``image-meta.json`` holds each image ID's creation time, label and last
+  tag time; a build or ``tag`` sets the tag time to now). ``image inspect``
+  resolves ``docker.io/library/NAME`` and ``NAME@DIGEST`` to ``NAME``, as
+  docker does; ``image rm`` refuses the names in ``STUB_RM_REFUSE`` with
+  docker's conflict error (an image a stopped container uses), and
+  ``STUB_REPO_REF`` (a format with ``{repo}`` and ``{tag}``) is how a compose
+  file names the repo-built images (default ``{repo}:{tag}``).
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
 * ``flock`` and ``timeout``, only where the machine lacks them (CI has the
   util-linux and coreutils programs the devnet host has), with the same
@@ -43,15 +57,26 @@ ORACLE_ID = "sha256:" + "ab" * 32
 ORACLE_IMAGE = "vibe-node/haskell-oracle:11.2.4"
 
 DOCKER = r"""
-import fcntl, json, os, sys
+import datetime, fcntl, hashlib, json, os, re, sys, time
 from pathlib import Path
 
 state = Path(os.environ["STUB_DOCKER_STATE"])
 argv = sys.argv[1:]
+
+def is_open(fd):
+    try:
+        os.fstat(fd)
+        return True
+    except OSError:
+        return False
+
+fds = {str(fd): is_open(fd) for fd in (7, 8, 9)}
 lock = open(state / ".lock", "a")
 fcntl.flock(lock, fcntl.LOCK_EX)
 with open(state / "calls.jsonl", "a") as fh:
     fh.write(json.dumps(argv) + "\n")
+with open(state / "fds.jsonl", "a") as fh:
+    fh.write(json.dumps({"argv": argv, "fds": fds}) + "\n")
 
 def names(kind):
     p = state / kind
@@ -67,14 +92,72 @@ def images():
         out[name] = ident
     return out
 
+def put_images(table):
+    put("images", [f"{n} {i}" for n, i in table.items()])
+
+def meta():
+    p = state / "image-meta.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+LABEL = "org.opencontainers.image.revision"
+TAG = os.environ.get("VIBE_DEVNET_IMAGE_TAG") or "local"
+# The compose file's repo-built services and their repositories.
+REPO_SERVICES = {
+    "vibe-node": "vibe-devnet-vibe-node",
+    "vibe-relay": "vibe-devnet-vibe-node",
+    "devnet-tests": "vibe-devnet-tests",
+    "vibe-uv-standin": "vibe-devnet-tests",
+}
 IMAGES = {
     "devnet-init": "vibe-devnet-init:11.2.4",
     "probe": "vibe-devnet-init:11.2.4",
     "haskell-node-1": "vibe-node/haskell-oracle:11.2.4",
     "haskell-node-2": "vibe-node/haskell-oracle:11.2.4",
-    "vibe-node": "vibe-devnet-vibe-node:local",
-    "devnet-tests": "vibe-devnet-tests:local",
+    **{
+        svc: os.environ.get("STUB_REPO_REF", "{repo}:{tag}").format(repo=repo, tag=TAG)
+        for svc, repo in REPO_SERVICES.items()
+    },
 }
+
+def resolve(name):
+    # docker's own normalisation: the default registry and namespace, and a
+    # digest after the name, name the same image.
+    name = name.removeprefix("docker.io/").removeprefix("library/")
+    return name.split("@", 1)[0]
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+def build(services):
+    table, m = images(), meta()
+    for svc in services:
+        repo = REPO_SERVICES.get(svc)
+        if repo is None:
+            continue
+        revision = os.environ.get("VIBE_DEVNET_REVISION", "")
+        ident = "sha256:" + hashlib.sha256(f"{repo} {revision} {time.time_ns()}".encode()).hexdigest()
+        # A build from the cache keeps the cached build's creation time, as
+        # BuildKit does; STUB_BUILD_CREATED stands for that.
+        created = os.environ.get("STUB_BUILD_CREATED") or now()
+        table[f"{repo}:{TAG}"] = ident
+        m[ident] = {"created": created, "revision": revision, "tagged": now()}
+    put_images(table)
+    (state / "image-meta.json").write_text(json.dumps(m))
+
+# The subset of Go templates host-run.sh and the short-slot docker use, as
+# docker renders them: an image with no revision (empty here) has no such
+# label, and a bare index of a missing label prints "<no value>", while the
+# same inside {{with index ...}} prints nothing.
+BARE_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{index \. \"([^\"]+)\"\}\}\{\{end\}\}\{\{end\}\}")
+WITH_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{with index \. \"([^\"]+)\"\}\}\{\{\.\}\}\{\{end\}\}\{\{end\}\}\{\{end\}\}")
+
+def render(fmt, ident):
+    info = meta().get(ident, {})
+    rev = info.get("revision", "")
+    out = fmt.replace("{{.Id}}", ident).replace("{{.Created}}", info.get("created", "2026-12-23T00:00:00Z"))
+    out = out.replace("{{json .Metadata.LastTagTime}}", json.dumps(info.get("tagged") or "0001-01-01T00:00:00Z"))
+    out = BARE_LABEL.sub(lambda mo: (rev or "<no value>") if mo.group(1) == LABEL else "<no value>", out)
+    return WITH_LABEL.sub(lambda mo: rev if mo.group(1) == LABEL else "", out)
 VALUED = {"-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"}
 
 def compose(args):
@@ -93,7 +176,9 @@ def compose(args):
             skip = True
         elif not a.startswith("-"):
             services.append(a)
-    if sub == "config" and "--images" in rest:
+    if sub == "build":
+        build(services)
+    elif sub == "config" and "--images" in rest:
         svcs = services or ["devnet-init", "haskell-node-1", "haskell-node-2"]
         print("\n".join(sorted({IMAGES[s] for s in svcs})))
     elif sub in ("up", "create"):
@@ -122,11 +207,47 @@ elif cmd in ("volume", "network") and argv[1] == "rm":
     gone = set(argv[2:])
     put(cmd + "s", [n for n in names(cmd + "s") if n not in gone])
 elif cmd == "image" and argv[1] == "inspect":
-    img = images().get(argv[-1])
+    img = images().get(resolve(argv[-1]))
     if img is None:
         print(f"Error: No such image: {argv[-1]}", file=sys.stderr)
         sys.exit(1)
-    print(f"{img} created 2026-12-23T00:00:00Z" if "Created" in argv[3] else img)
+    print(render(argv[3], img) if argv[2] == "-f" else img)
+elif cmd == "tag":
+    table = images()
+    if argv[1] not in table:
+        print(f"Error: No such image: {argv[1]}", file=sys.stderr)
+        sys.exit(1)
+    table[argv[2]] = table[argv[1]]
+    put_images(table)
+    m = meta()
+    m.setdefault(table[argv[1]], {})["tagged"] = now()
+    (state / "image-meta.json").write_text(json.dumps(m))
+elif cmd == "image" and argv[1] in ("ls", "list"):
+    repo = argv[-1]
+    fmt = argv[argv.index("--format") + 1]
+    for name in images():
+        r, _, t = name.rpartition(":")
+        if r == repo:
+            print(fmt.replace("{{.Repository}}", r).replace("{{.Tag}}", t))
+elif cmd == "image" and argv[1] == "rm":
+    table = images()
+    gone = [a for a in argv[2:] if not a.startswith("-")]
+    refuse = set(os.environ.get("STUB_RM_REFUSE", "").split())
+    held = [g for g in gone if g in refuse]
+    if held:
+        print(
+            f'Error response from daemon: conflict: unable to remove repository reference "{held[0]}"'
+            " (must force) - container 0123456789ab is using its referenced image",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    missing = [g for g in gone if g not in table]
+    for g in gone:
+        table.pop(g, None)
+    put_images(table)
+    if missing:
+        print(f"Error: No such image: {missing[0]}", file=sys.stderr)
+        sys.exit(1)
 elif cmd == "compose":
     compose(argv[1:])
 elif cmd in ("run", "create") and "--name" in argv and ("-d" in argv or cmd == "create"):
@@ -302,6 +423,35 @@ class Host:
             ]
             for k in ("containers", "volumes", "networks")
         }
+
+    def images(self) -> dict[str, str]:
+        """Image name -> image ID."""
+        out = {}
+        for line in self.names("images"):
+            name, _, ident = line.partition(" ")
+            out[name] = ident
+        return out
+
+    def meta(self) -> dict[str, dict[str, str]]:
+        p = self.state / "image-meta.json"
+        return json.loads(p.read_text()) if p.exists() else {}
+
+    def add_image(
+        self, name: str, ident: str, created: str, revision: str = "", tagged: str = ""
+    ) -> None:
+        """An image under ``name`` with a creation time, a revision label
+        (empty: unlabelled) and a last tag time (empty: none recorded).
+        """
+        table = self.images()
+        table[name] = ident
+        self.put("images", [f"{n} {i}" for n, i in table.items()])
+        m = self.meta()
+        m[ident] = {"created": created, "revision": revision, "tagged": tagged}
+        (self.state / "image-meta.json").write_text(json.dumps(m))
+
+    def fds(self) -> list[dict]:
+        p = self.state / "fds.jsonl"
+        return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
 
     def calls(self) -> list[list[str]]:
         p = self.state / "calls.jsonl"

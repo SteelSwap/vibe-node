@@ -14,6 +14,13 @@
 #   VIBE_DEVNET_PREFLIGHT    a command run on the host once the lock is held;
 #                            a non-zero exit refuses the run. Its output is
 #                            shown only when it refuses
+#   VIBE_DEVNET_REVISION     the full commit ID devnet-run shipped. A long run
+#                            labels the images it builds with it and tags them
+#                            <repo>:<first 12 digits>
+#   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT
+#                            1: a short run that uses only the repo-built
+#                            images of that commit (<repo>:<commit12> labelled
+#                            with it), and refuses at once without them
 #
 # Two slots (m7.0.6b), each with its own lock directory SD: the long slot uses
 # DIR itself (as before the short slot existed), the short slot DIR/short.
@@ -39,8 +46,19 @@
 # timeout and never builds or pulls an image (lib/short-slot-bin/docker).
 # Neither the preflight nor a short-slot command inherits a lock descriptor,
 # so a process that outlives a short run (one that left the command's process
-# group) cannot keep the short slot locked. A long-slot command keeps its
-# run's descriptors, as in m7.0.6.
+# group) cannot keep the short slot locked. An exclusive run's command does
+# not inherit the short lock (fd 7) either, nor does any docker client this
+# script starts; a long-slot command still inherits the long lock (fd 9), as
+# in m7.0.6.
+#
+# Repo-built images (m7.0.6b follow-up): vibe-devnet-vibe-node and
+# vibe-devnet-tests. A long run's builds label them
+# org.opencontainers.image.revision=<shipped commit> (the compose file's
+# build.labels); its teardown tags each :local that carries the shipped commit
+# as <repo>:<commit12> too and keeps the 5 newest such tags per repository.
+# Every run prints the revision of the images it uses. A short run with
+# VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 runs <repo>:<commit12> (compose reads
+# VIBE_DEVNET_IMAGE_TAG) and refuses unless both carry the shipped commit.
 # Never touches anything not named with the slot's prefix; never prunes; no sudo.
 set -euo pipefail
 
@@ -49,6 +67,13 @@ shift 8
 SLOT="${VIBE_DEVNET_SLOT:-long}"
 EXCLUSIVE="${VIBE_DEVNET_EXCLUSIVE:-0}"
 PREFLIGHT="${VIBE_DEVNET_PREFLIGHT:-}"
+REVISION="${VIBE_DEVNET_REVISION:-}"
+REQUIRE="${VIBE_DEVNET_REQUIRE_IMAGE_COMMIT:-0}"
+# The images built from the repo's own tree; their :local tag is what every
+# compose file before this one names.
+REPO_IMAGES="vibe-devnet-vibe-node vibe-devnet-tests"
+REVISION_LABEL="org.opencontainers.image.revision"
+KEEP_TAGS=5
 SHORT_CEILING=900
 GRACE_CEILING=30
 LONG_PREFIX="vibe-devnet-"
@@ -88,6 +113,56 @@ seconds() {
 }
 is_count() { case "$1" in "" | *[!0-9]*) return 1 ;; *) [ "$((10#$1))" -gt 0 ] ;; esac; }
 
+# Every docker client this script starts runs without fd 7 (the short lock)
+# and fd 8 (a QUEUE.lock, held while the image checks and retention run): one
+# left behind by a killed run must not keep the short slot locked, or stop
+# every short run from queueing. The lock stays with the shell that took it.
+dk() { docker "$@" 7>&- 8>&-; }
+# A bare {{index . "label"}} prints "<no value>" for a missing label; inside
+# {{with}} an absent or empty label prints nothing.
+IMAGE_FMT="{{.Id}} {{.Created}} {{json .Metadata.LastTagTime}} {{with .Config}}{{with .Labels}}{{with index . \"$REVISION_LABEL\"}}{{.}}{{end}}{{end}}{{end}}"
+# image_info IMAGE: "ID CREATED "LAST-TAG-TIME" REVISION" (REVISION empty if
+# unlabelled); fails if absent.
+image_info() { dk image inspect -f "$IMAGE_FMT" "$1" 2>/dev/null; }
+
+case "$REVISION" in
+    "") ;;
+    *[!0-9a-f]*) refuse "VIBE_DEVNET_REVISION=$REVISION is not a commit ID" ;;
+    *) [ "${#REVISION}" = 40 ] || [ "${#REVISION}" = 64 ] || refuse "VIBE_DEVNET_REVISION=$REVISION is not a commit ID" ;;
+esac
+C12="${REVISION:0:12}"
+case "$REQUIRE" in 0 | 1) ;; *) refuse "VIBE_DEVNET_REQUIRE_IMAGE_COMMIT must be 0 or 1" ;; esac
+# The tag compose gives the repo-built images (VIBE_DEVNET_IMAGE_TAG in the
+# compose file): :local, except in a short run that requires its commit's
+# images. That run points compose at <repo>:<commit12>, a tag only a long run
+# of that commit makes, instead of checking :local, which a long run in the
+# other slot may rebuild while the short run uses it.
+IMAGE_TAG=local
+if [ "$REQUIRE" = 1 ]; then
+    [ "$SLOT" = short ] || refuse "VIBE_DEVNET_REQUIRE_IMAGE_COMMIT is for short runs only (a long run builds its images)"
+    [ -n "$REVISION" ] || refuse "VIBE_DEVNET_REQUIRE_IMAGE_COMMIT needs the shipped commit (VIBE_DEVNET_REVISION; devnet-run passes it)"
+    IMAGE_TAG="$C12"
+fi
+
+# check_images: each repo-built image this run uses carries the shipped commit.
+check_images() {
+    local repo img info id created tagged rev bad=""
+    for repo in $REPO_IMAGES; do
+        img="$repo:$IMAGE_TAG"
+        if ! info="$(image_info "$img")"; then
+            bad="$bad; $img is not on the host"
+            continue
+        fi
+        read -r id created tagged rev <<<"$info"
+        [ "$rev" = "$REVISION" ] || bad="$bad; $img carries revision ${rev:-unlabelled}"
+    done
+    [ -n "$bad" ] || return 0
+    echo "devnet-run: --require-image-commit: ${bad#; }. A short run with it uses only the images built from" \
+         "its own commit: run a long-slot build of commit $C12 first (a long run of that commit whose command" \
+         "builds vibe-node and devnet-tests, for example run_f_one.sh), then retry." >&2
+    return 1
+}
+
 if [ "$SLOT" = short ]; then
     [ "$EXCLUSIVE" = 0 ] || refuse "--exclusive is a long-slot run; it cannot use --slot short"
     case "$PROJECT" in "$SHORT_PREFIX"*) ;; *) refuse "short-slot project $PROJECT must start with $SHORT_PREFIX" ;; esac
@@ -106,6 +181,12 @@ else
     case "$PROJECT" in "$LONG_PREFIX"*) ;; *) refuse "project $PROJECT must start with $LONG_PREFIX" ;; esac
 fi
 
+# Refused at once, before any lock: a run that cannot pass never queues.
+if [ "$REQUIRE" = 1 ] && ! check_images; then
+    rm -rf "$RUN_DIR"
+    exit 2
+fi
+
 # The slots this run locks: its own, and the short one too when exclusive.
 SLOTS="$SLOT"
 [ "$EXCLUSIVE" = 0 ] || SLOTS="long short"
@@ -118,6 +199,8 @@ mkdir -p "$LOG_DIR"
 entry() {
     local slot=""
     if [ "$EXCLUSIVE" = 1 ]; then slot=" slot=exclusive"; elif [ "$SLOT" = short ]; then slot=" slot=short"; fi
+    # image=TAG: the per-commit tag the run uses, which retention spares.
+    [ "$REQUIRE" = 0 ] || slot="$slot image=$IMAGE_TAG"
     printf 'session=%s branch=%s purpose="%s" start=%s duration=%s%s project=%s\n' \
         "$SESSION" "$BRANCH" "$PURPOSE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$DURATION" "$slot" "$PROJECT"
 }
@@ -127,6 +210,10 @@ drop_line() {
     mv "$1/QUEUE.new" "$1/QUEUE"
 }
 dequeue() { queue_edit "$1" drop_line "$1"; }
+write_holder() { entry >"$1/HOLDER"; }
+# A queued short run leaves the queue and becomes HOLDER in one edit, so
+# retention (which reads both under the same lock) always sees its tag.
+queue_to_holder() { drop_line "$1"; write_holder "$1"; }
 
 HELD=""     # the slots whose lock this run holds, in the order taken
 WAITING=""  # the slot directory whose QUEUE names this run
@@ -146,7 +233,7 @@ leave_queue() {
 }
 # acquire SLOT FD WHAT: take the slot's lock on FD, queueing while it is held.
 acquire() {
-    local slot="$1" fd="$2" what="$3" sd
+    local slot="$1" fd="$2" what="$3" sd queued=0
     sd="$(slot_dir "$slot")"
     if ! flock -n "$fd"; then
         echo "$what is held by:"
@@ -171,10 +258,17 @@ acquire() {
         if [ "$fd" = 7 ]; then flock 7 9>&- & else flock "$fd" & fi
         wait $!
         trap - INT TERM HUP
-        dequeue "$sd"
-        WAITING=""
+        if [ "$slot" = short ]; then queue_edit "$sd" queue_to_holder "$sd"; else dequeue "$sd"; fi
+        WAITING="" queued=1
     fi
-    entry >"$sd/HOLDER"
+    # The short HOLDER is written under the short QUEUE.lock, which the
+    # retention of per-commit tags holds while it reads which tags are in use
+    # (a queued run's was written as it left the queue, above).
+    if [ "$slot" = long ]; then
+        entry >"$sd/HOLDER"
+    elif [ "$queued" = 0 ]; then
+        queue_edit "$sd" write_holder "$sd"
+    fi
     HELD="$HELD $slot"
     echo "$what acquired: $(cat "$sd/HOLDER")"
 }
@@ -198,15 +292,15 @@ slot_names() {
 sweep() {
     local slot="$1" sd c v n r
     sd="$(slot_dir "$slot")"
-    c="$(docker ps -a --format '{{.Names}}' | slot_names "$slot" || true)"
+    c="$(dk ps -a --format '{{.Names}}' | slot_names "$slot" || true)"
     # shellcheck disable=SC2086  # one name per word
-    [ -z "$c" ] || docker rm -f $c >/dev/null
-    v="$(docker volume ls --format '{{.Name}}' | slot_names "$slot" || true)"
+    [ -z "$c" ] || dk rm -f $c >/dev/null
+    v="$(dk volume ls --format '{{.Name}}' | slot_names "$slot" || true)"
     # shellcheck disable=SC2086
-    [ -z "$v" ] || docker volume rm $v >/dev/null
-    n="$(docker network ls --format '{{.Name}}' | slot_names "$slot" || true)"
+    [ -z "$v" ] || dk volume rm $v >/dev/null
+    n="$(dk network ls --format '{{.Name}}' | slot_names "$slot" || true)"
     # shellcheck disable=SC2086
-    [ -z "$n" ] || docker network rm $n >/dev/null
+    [ -z "$n" ] || dk network rm $n >/dev/null
     # Run directories of dead runs: the slot's own, not ours, not queued, older
     # than 10 minutes.
     for r in "$sd"/runs/*; do
@@ -222,6 +316,109 @@ sweep_all() {
     for s in $SLOTS; do sweep "$s"; done
 }
 
+# sortable TIME: an RFC 3339 time as docker prints .Created (UTC "Z" or a
+# local offset such as +02:00, with or without a fraction) as a string that
+# sorts in time order: zero-padded UTC epoch seconds, then nanoseconds. Fails
+# on any other form.
+RFC3339='^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.([0-9]+))?(Z|([+-])([0-9]{2}):([0-9]{2}))$'
+sortable() {
+    local y mo d h mi sec frac off=0 yy era yoe doy days
+    [[ "$1" =~ $RFC3339 ]] || return 1
+    y=$((10#${BASH_REMATCH[1]})) mo=$((10#${BASH_REMATCH[2]})) d=$((10#${BASH_REMATCH[3]}))
+    h=$((10#${BASH_REMATCH[4]})) mi=$((10#${BASH_REMATCH[5]})) sec=$((10#${BASH_REMATCH[6]}))
+    frac="${BASH_REMATCH[8]}000000000"
+    if [ "${BASH_REMATCH[9]}" != Z ]; then
+        off=$((10#${BASH_REMATCH[11]} * 3600 + 10#${BASH_REMATCH[12]} * 60))
+        [ "${BASH_REMATCH[10]}" = + ] || off=$((-off))
+    fi
+    # Days since 1970-01-01 of the civil date (proleptic Gregorian).
+    yy=$((mo <= 2 ? y - 1 : y))
+    era=$((yy / 400))
+    yoe=$((yy - era * 400))
+    doy=$(((153 * (mo > 2 ? mo - 3 : mo + 9) + 2) / 5 + d - 1))
+    days=$((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468))
+    printf '%012d.%s\n' "$((days * 86400 + h * 3600 + mi * 60 + sec - off))" "${frac:0:9}"
+}
+# The per-commit tags named by a HOLDER or QUEUE line of either slot.
+in_use_tags() {
+    cat "$D/HOLDER" "$D/QUEUE" "$D/short/HOLDER" "$D/short/QUEUE" 2>/dev/null \
+        | sed -n 's/.* image=\([0-9a-f]\{12\}\) .*/\1/p' | sort -u
+}
+# retain REPO: keep the KEEP_TAGS newest <commit12> tags of REPO and untag the
+# older ones with a plain `docker image rm REPO:TAG`, except the tag just made
+# and any tag a queued or running run uses. Only the exact repository; never
+# :local or another tag; never --force; never prune. Run under the short
+# QUEUE.lock (see acquire). Newest is by the image's last tag time (docker's
+# Metadata.LastTagTime: when a build tagged it :local, or this script tagged
+# it), else by its creation time. Not by creation time alone: an image whose
+# layers all came from the build cache keeps the creation time of the cached
+# build, so two commits' images can have the same one (seen live).
+retain() {
+    local repo="$1" used r t info id created tagged rev when list="" old e
+    used=" $(in_use_tags | tr '\n' ' ') "
+    while read -r r t; do
+        [ "$r" = "$repo" ] || continue
+        case "$t" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) continue ;; esac
+        info="$(image_info "$repo:$t")" || continue
+        read -r id created tagged rev <<<"$info"
+        tagged="${tagged//\"/}"
+        case "$tagged" in "" | 0001-01-01T00:00:00Z | null) tagged="$created" ;; esac
+        if ! when="$(sortable "$tagged")"; then
+            echo "devnet-run: retention skipped for $repo: cannot order $repo:$t by its time '$tagged'"
+            return 0
+        fi
+        list="$list$when $t"$'\n'
+    done < <(dk image ls --format '{{.Repository}} {{.Tag}}' "$repo" 2>/dev/null)
+    old="$(printf '%s' "$list" | sort -r | sed -n "$((KEEP_TAGS + 1)),\$p" | cut -d' ' -f2)"
+    for t in $old; do
+        [ "$t" != "$C12" ] || continue
+        case "$used" in
+            *" $t "*) echo "devnet-run: kept $repo:$t (in use by a queued or running run)"; continue ;;
+        esac
+        if e="$(dk image rm "$repo:$t" 2>&1 >/dev/null)"; then
+            echo "devnet-run: untagged $repo:$t (only the $KEEP_TAGS newest per-commit tags are kept)"
+        else
+            echo "devnet-run: kept $repo:$t (docker image rm refused: ${e%%$'\n'*})"
+        fi
+    done
+}
+# A long run's teardown: each :local that carries the shipped commit (built
+# by this run, or by an earlier run of the same commit) is tagged
+# <repo>:<commit12> too, then the repository's per-commit tags are trimmed.
+tag_images() {
+    local repo info id created tagged rev
+    [ "$SLOT" = long ] && [ -n "$REVISION" ] && [ -n "$CHILD" ] || return 0
+    for repo in $REPO_IMAGES; do
+        info="$(image_info "$repo:local")" || continue
+        read -r id created tagged rev <<<"$info"
+        [ "$rev" = "$REVISION" ] || continue
+        if ! dk tag "$repo:local" "$repo:$C12"; then
+            echo "devnet-run: could not tag $repo:$C12"
+            continue
+        fi
+        echo "devnet-run: tagged $repo:$C12 (revision $REVISION)"
+        mkdir -p "$D/short"
+        queue_edit "$D/short" retain "$repo"
+    done
+}
+# show_images: the revision of each repo-built image this run uses.
+show_images() {
+    local repo img info id created tagged rev note
+    for repo in $REPO_IMAGES; do
+        img="$repo:$IMAGE_TAG"
+        if ! info="$(image_info "$img")"; then
+            echo "devnet-run: $img is not on the host"
+            continue
+        fi
+        read -r id created tagged rev <<<"$info"
+        note=""
+        if [ -n "$REVISION" ]; then
+            if [ "$rev" = "$REVISION" ]; then note=" (the shipped commit)"; else note=" (not the shipped commit $C12)"; fi
+        fi
+        echo "devnet-run: $img = ${id:0:19} revision ${rev:-unlabelled}$note"
+    done
+}
+
 CHILD=""
 teardown() {
     local rc=$?
@@ -232,13 +429,14 @@ teardown() {
     [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" "$CHILD" 2>/dev/null
     echo "devnet-run: tearing down $PROJECT (exit $rc)"
     if [ -f "$RUN_DIR/infra/devnet/docker-compose.yml" ]; then
-        (cd "$RUN_DIR" && docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" \
+        (cd "$RUN_DIR" && dk compose -f infra/devnet/docker-compose.yml -p "$PROJECT" \
             --profile vibe --profile standin --profile monitor --profile vibe-relay \
             logs --no-color --timestamps >"$LOG_DIR/$PROJECT.log" 2>&1
-         docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" \
+         dk compose -f infra/devnet/docker-compose.yml -p "$PROJECT" \
             --profile vibe --profile probe --profile tests --profile standin --profile monitor \
             --profile vibe-relay down -v --remove-orphans >/dev/null 2>&1)
     fi
+    tag_images
     sweep_all
     rm -rf "$RUN_DIR"
     release_holders
@@ -250,6 +448,12 @@ trap teardown EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'HUNGUP=1; exit 129' HUP
+
+# The run's own image check again, now that HOLDER names its tag: from here
+# on retention spares the tag, and before, the check sees it gone.
+if [ "$REQUIRE" = 1 ] && ! queue_edit "$D/short" check_images; then
+    exit 1
+fi
 
 sweep_all
 
@@ -290,7 +494,7 @@ PINS="$RUN_DIR/packages/vibe-tools/src/vibe/tools/oracle/toolbox.py"
 }
 pinned() {
     local id
-    id="$(docker image inspect -f '{{.Id}}' "$HASKELL_IMAGE" 2>/dev/null)" || return 1
+    id="$(dk image inspect -f '{{.Id}}' "$HASKELL_IMAGE" 2>/dev/null)" || return 1
     grep -q "${id#sha256:}" "$PINS"
 }
 if [ "$SLOT" = short ] && ! pinned; then
@@ -303,7 +507,7 @@ if ! pinned; then
     epoch="$(sed -n 's/.*SOURCE_DATE_EPOCH=\([0-9][0-9]*\).*/\1/p' "$ORACLE_DIR/README.md" | head -1)"
     # The README explains why the exit status is not used: with the containerd
     # image store the exporter reports an error after the image is complete.
-    docker buildx build -q --provenance=false --build-arg SOURCE_DATE_EPOCH="$epoch" \
+    dk buildx build -q --provenance=false --build-arg SOURCE_DATE_EPOCH="$epoch" \
         --output "type=image,name=$HASKELL_IMAGE,rewrite-timestamp=true" "$ORACLE_DIR" \
         >/dev/null 2>&1 || true
 fi
@@ -313,16 +517,23 @@ if ! pinned; then
          "Distribution): docker save $HASKELL_IMAGE | ssh <devnet host> docker load" >&2
     exit 1
 fi
-echo "devnet-run: $HASKELL_IMAGE = $(docker image inspect -f '{{.Id}}' "$HASKELL_IMAGE") (pinned)"
+echo "devnet-run: $HASKELL_IMAGE = $(dk image inspect -f '{{.Id}}' "$HASKELL_IMAGE") (pinned)"
+show_images
 
+# VIBE_DEVNET_REVISION labels what a long run builds; VIBE_DEVNET_IMAGE_TAG is
+# the tag compose uses for the repo-built images.
 export PROJECT PROFILE HASKELL_IMAGE DEVNET_LOG_DIR="$LOG_DIR" COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_PROGRESS=plain
+export VIBE_DEVNET_REVISION="$REVISION" VIBE_DEVNET_IMAGE_TAG="$IMAGE_TAG"
 cd "$RUN_DIR"
 # The command runs in its own process group as a waited-on job, so a signal
 # reaches the trap at once (bash defers traps while a foreground child runs)
 # and the teardown can stop the whole command.
+# An exclusive run's command does not get the short lock's descriptor (7):
+# a process it leaves behind must not block the short slot after the run.
+# It still inherits the long lock's (9), as every long-slot command does.
 if [ "$SLOT" = long ]; then
     set -m
-    "$@" </dev/null &
+    if [ "$EXCLUSIVE" = 1 ]; then "$@" </dev/null 7>&- & else "$@" </dev/null & fi
     CHILD=$!
     set +m
     wait "$CHILD"
@@ -335,7 +546,8 @@ fi
 # KILL after the grace. The trap then tears down as after any other exit.
 # The teardown itself uses the real docker.
 VIBE_DEVNET_REAL_DOCKER="$(command -v docker)"
-export VIBE_DEVNET_SLOT="$SLOT" VIBE_DEVNET_REAL_DOCKER
+VIBE_DEVNET_REPO_IMAGES="$REPO_IMAGES"
+export VIBE_DEVNET_SLOT="$SLOT" VIBE_DEVNET_REAL_DOCKER VIBE_DEVNET_REQUIRE_IMAGE_COMMIT="$REQUIRE" VIBE_DEVNET_REPO_IMAGES
 echo "devnet-run: short slot: limit ${SHORT_MAX}s (KILL ${SHORT_GRACE}s after TERM); images already on the host only"
 started=$SECONDS
 set -m

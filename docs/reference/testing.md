@@ -126,10 +126,15 @@ short slot (`--slot short`) runs one more next to it, for checks of at most
 is refused and the command is stopped at the limit). `--exclusive` takes
 both slots, long first, for runs whose numbers must be quiet, such as memory
 soaks and benchmarks. Each slot sweeps and tears down only its own resources
-(`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one); the
-details, and which run uses which slot, are in `infra/devnet/README.md`,
-"Project runs". The Docker-free tests of the lock are in
-`tests/conformance/devnet_lock/`.
+(`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one). A
+long run labels the vibe-node and test images it builds with the shipped
+commit and tags them `<repo>:<commit12>` too (the 5 newest such tags per
+image are kept); every run prints the revision of the images it uses, and a
+short run with `--require-image-commit` uses only the images of its own
+commit, refusing at once when a long run of that commit has not built them.
+The details, which descriptors a run's children inherit, and which run uses
+which slot, are in `infra/devnet/README.md`, "Project runs". The Docker-free
+tests of the lock are in `tests/conformance/devnet_lock/`.
 
 ```bash
 # Acceptance smoke check: both Haskell nodes forge and agree, header PV per profile
@@ -138,6 +143,11 @@ infra/devnet/devnet-run --purpose "smoke" --duration 25m --profile conway
 # The same in the short slot, next to a long run
 infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
     -- env TIMEOUT=420 infra/devnet/scripts/smoke.sh
+
+# A short run that must use the images built from its own commit (a long run
+# of that commit builds and tags them first)
+infra/devnet/devnet-run --slot short --require-image-commit --purpose "quick tests" \
+    --duration 15m -- env MIN_BLOCKS=50 TIMEOUT=600 infra/devnet/scripts/run_devnet_tests.sh -k handshake
 
 # tests/integration/devnet (live handshake, chain-sync, block-fetch), --require-oracles
 infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
