@@ -49,8 +49,10 @@ another is on its chain (agreement), a burst of blocks is never a
 divergence (each follower holds every header, whatever the round timing),
 and a fork (two blocks at one height, or a partition) is ``diverged`` for as
 long as each node's head is not on the other's chain. A follower lags its
-node only by the time a header takes to arrive; one that stays behind the
-tip its node announced for longer than ``--probe-timeout`` is ``lagging``.
+node only by the time a header takes to arrive; one whose node announces a
+tip that is not on the followed chain for longer than ``--probe-timeout`` is
+``lagging``. A Haskell node's head may run one pipelined (tentative) header
+ahead of the tip it announces; that is at the tip (``tipmon_follow``).
 
 The sampled rule (m7.0.7, ``format`` 1 samples)
 -----------------------------------------------

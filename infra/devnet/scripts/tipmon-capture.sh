@@ -46,7 +46,7 @@ echo "tipmon-capture: following every node for ${CAPTURE_SECONDS} s"
     >"$OUT/follow.jsonl" 2>"$OUT/follow.stderr" || echo "tipmon-capture: follow exited $?"
 "${C[@]}" run --rm -T --no-deps --entrypoint cardano-cli tipmon \
     query tip --socket-path /sockets/haskell-node-1/node.socket --testnet-magic "${DEVNET_MAGIC:-42}" \
-    >"$OUT/query-tip.json" 2>&1 || true
+    >"$OUT/query-tip.json" 2>"$OUT/query-tip.stderr" || true
 docker cp "$cap:/out/transcripts" "$OUT/" || echo "tipmon-capture: no transcripts"
 docker rm -f "$cap" >/dev/null 2>&1 || true
 
@@ -67,7 +67,9 @@ print("tipmon-capture: followers", json.dumps(end[-1] if end else None)[:2000])
 s = json.loads((out / "smoke" / "summary.json").read_text())
 print("tipmon-capture: smoke verdict", json.dumps(s["verdict"]))
 for c, t in s["classes"].items():
-    print(f"  {c}: {t['agreed']}/{t['rounds']} agreed, failures {t['failures']}, match {t.get('match')}")
+    print(f"  {c}: {t['agreed']}/{t['rounds']} agreed, failures {t['failures']}")
+for p, t in s["pairs"].items():
+    print(f"  {p}: {t['agreed']}/{t['rounds']} agreed, match {t['match']}")
 for n, d in s["nodes"].items():
     print(f"  {n}: {d['ok']}/{d['samples']} ok, failures {d['failures']}, last {d['last_tip']}, moves {d.get('head_moves')}")
 EOF

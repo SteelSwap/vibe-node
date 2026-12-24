@@ -120,9 +120,23 @@ limit, a keep-alive cookie mismatch), ``invalid_header`` (a header that does
 not decode or does not extend the chain), ``rollback`` (to a point not on the
 followed chain), ``no_intersection`` (the node found none of our points, or
 not even Origin), ``syncing`` (connected, not yet at the node's tip for the
-first time) and ``lagging`` (behind the tip the node announced for longer
-than ``liveness_timeout``). A failure lasts until the follower is at the
-node's tip again. After a failure the follower reconnects every
+first time) and ``lagging`` (the tip the node announced has not been on the
+followed chain for longer than ``liveness_timeout``). A failure lasts until
+the follower is at the node's tip again.
+
+At the node's tip. The follower is at the tip when the node answers
+``MsgAwaitReply`` (the server's follower has no instruction,
+``chainSyncServerForFollower``, ``.../MiniProtocol/ChainSync/Server.hs:
+120-140``) or when the tip in its last message is on the followed chain. Not
+"the tip equals the head": the node-to-node server follows the tentative
+chain with diffusion pipelining on (``ChainDB.TentativeChain``,
+``ouroboros-consensus-diffusion/.../Network/NodeToNode.hs:869``;
+``Storage/ChainDB/API.hs:954-960``), so it sends a pipelined header before
+the node has adopted the block, while the tip it sends is the selected
+chain's (``ChainDB.getCurrentTip``, ``Server.hs:75``). On the devnet
+(cardano-node 11.2.4) every new header arrived with the previous block as the
+tip, one block below the head. A tentative header whose body proves invalid
+is rolled back by the node, and the follower follows that rollback. After a failure the follower reconnects every
 ``reconnect_delay`` seconds.
 """
 
@@ -652,12 +666,28 @@ class Follower:
             self._anchor = self._chain.popleft()
             self._anchor_origin = False
 
+    def _on_chain(self, p: Point) -> bool:
+        """Is point ``p`` the head, a followed header, or the anchor?"""
+        if p is None:
+            return self._anchor_origin
+        slot, hash_ = p
+        for h in reversed(self._chain):
+            if h.slot < slot:
+                break
+            if h.slot == slot and h.hash == hash_:
+                return True
+        a = self._anchor
+        return a is not None and a.slot == slot and a.hash == hash_
+
+    def _at_tip(self) -> None:
+        self._synced = True
+        self._failure = None
+        self._lag_since = None
+
     def _update_tip(self, tip: ServerTip, now: float) -> None:
         self._tip = tip
-        if tip.point == self._head_point():
-            self._synced = True
-            self._failure = None
-            self._lag_since = None
+        if self._on_chain(tip.point):
+            self._at_tip()
         elif self._synced and self._lag_since is None:
             self._lag_since = now
 
@@ -822,11 +852,9 @@ class Follower:
             if (key, n) == (1, 1):
                 with self._lock:
                     self.stats["await"] += 1
-                    # MsgAwaitReply: the follower is at the node's tip.
-                    if self._tip is None or self._tip.point == self._head_point():
-                        self._synced = True
-                        self._failure = None
-                        self._lag_since = None
+                    # MsgAwaitReply: the server's follower has nothing to send,
+                    # so the follower is at the node's (tentative) tip.
+                    self._at_tip()
                 msg = mux.wait(
                     CHAIN_SYNC, self.must_reply_timeout, "chain-sync StNext StMustReply"
                 )

@@ -607,6 +607,45 @@ def test_a_follower_behind_the_announced_tip_for_too_long_is_lagging():
         f.stop()
 
 
+def test_a_pipelined_header_ahead_of_the_announced_tip_is_at_the_tip():
+    """With diffusion pipelining the node sends a header before it adopts the block.
+
+    The tip in each MsgRollForward is the selected chain's, one block below
+    the header (ChainSync/Server.hs:75, NodeToNode.hs:869; seen on every
+    header from cardano-node 11.2.4 on the devnet).
+    """
+    node = FakeNode()
+    c = chain(4)
+    f = follower([node], max_sessions=1, liveness_timeout=0.2, reply_timeout=5.0)
+    try:
+        start_following(node, c[:1])
+        wait_for(f, synced_at(c[0]))
+        for prev, h in zip(c, c[1:]):
+            node.next([2, h.wire, prev.tip()])
+        node.next([1])
+        s, _ = wait_for(f, synced_at(c[3]))
+        time.sleep(0.5)
+        s = f.snapshot()
+        assert s.ok and s.head.hash == c[3].hash and s.tip_block == 2
+    finally:
+        f.stop()
+
+
+def test_an_announced_tip_on_another_fork_at_the_same_height_is_lagging_if_it_persists():
+    node = FakeNode()
+    c = chain(2)
+    other = H(1, c[1].slot, c[0], salt=b"z")
+    f = follower([node], max_sessions=1, liveness_timeout=0.3, reply_timeout=5.0)
+    try:
+        start_following(node, c[:1])
+        wait_for(f, synced_at(c[0]))
+        node.next([2, c[1].wire, other.tip()])  # the node switched; no rollback follows
+        s, _ = wait_for(f, failed("lagging"))
+        assert "block 1" in s.detail
+    finally:
+        f.stop()
+
+
 def test_a_keep_alive_cookie_mismatch_is_a_protocol_failure():
     node = FakeNode(answer_keepalive=False)
     f = follower([node], max_sessions=1)

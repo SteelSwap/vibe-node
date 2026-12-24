@@ -142,48 +142,59 @@ infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
 
 ### Tip monitor (criterion 7)
 
-`vibe.tools.oracle.tipmon` (m7.0.7) measures acceptance criterion 7 on the
-devnet. Every second it reads every node's tip at once: the Haskell nodes
-with `cardano-cli query tip`, vibe with `cardano-cli ping --mode tip` over
-N2N. Two nodes agree in a round when one's tip is in the other's recent tip
-history and their slots are at most 2160 apart. vibe is checked against each
-Haskell node, and the two Haskell nodes against each other as the control.
-It fails closed: a node that cannot be read is a failure (`unreachable`,
-`timeout`, `parse`, `missing`), never agreement.
+`vibe.tools.oracle.tipmon` (m7.0.7, m7.0.7b) measures acceptance criterion 7
+on the devnet. Since m7.0.7b it follows every node's chain, Haskell and vibe
+alike, over node-to-node chain-sync as a Haskell client does (handshake V14
+or V15, initiator-only; `MsgFindIntersect`, then `MsgRequestNext` with
+`MsgRollForward`, `MsgRollBackward` and `MsgAwaitReply`; keep-alive). Each
+follower keeps its node's chain as headers, hashed by the monitor
+(Blake2b-256 of the header bytes) and bounded to 2160 slots, and checks that
+every header extends it and every rollback lands on it. Every second the
+monitor judges each pair by exact ancestry: two heads agree when they are the
+same block, or the lower one is an ancestor of the other, within 2160 slots.
+A burst of blocks is therefore never a divergence, and a fork (two blocks at
+one height, a partition) is one for as long as it lasts. A vibe head must
+also reach a Haskell node's followed chain within 10 s (`unconfirmed`
+otherwise), so a vibe chain no Haskell node adopts never agrees. vibe is
+checked against each Haskell node, and the two Haskell nodes against each
+other as the control. It fails closed: a node that cannot be followed is a
+classified failure (`unreachable`, `timeout`, `handshake`, `protocol`,
+`invalid_header`, `rollback`, `no_intersection`, `syncing`, `lagging`,
+`missing`), never agreement, and never stops the monitor. The monitor needs
+only the standard library: its CBOR is one small strict module
+(`tipmon_cbor`), and it imports nothing of vibe-node.
 
 A per-node stall watchdog ports cardano-testnet's `chainStallWatchdog`. It
-trips when a node's block number has not changed for `max 60 (2 x horizon)`
-seconds. The horizon is `ceiling (3k / f)` slots of the devnet genesis (k = 5,
-f = 0.05, 0.1 s slots: 30 s, so a trip after 60 s). The output is
-`samples.jsonl` plus a `summary.json` that the m7.0.13 soak report embeds.
-The design, the Haskell citations and the phases of `tipmon-check.sh` are in
-`infra/devnet/README.md`, "The tip monitor". The recorded runs are in
-`infra/devnet/results/m7.0.7/`. In the 2 h control the two Haskell nodes
-agreed in 7,058 of 7,059 rounds. The one exception is a false divergence: four
-blocks arrived within 1.5 s, and each node passed the other's sampled tip
-between two of its own samples. The rule compares sampled tips, not chains.
-A match is void when either node was sampled at a different block of the
-other's tip height (fork evidence). That keeps a short fork, which resolves
-within the 10 s lookahead, from scoring as agreement, at the cost of an
-occasional false divergence on a burst of blocks. A vibe tip also counts only
-when a Haskell node reported it, or when vibe is behind and catches up to the
-Haskell tip within the lookahead, so a garbage or foreign vibe tip never
-matches through vibe's own history. A ping tip with an empty hash and a
-non-zero slot is a `parse` failure, not genesis, and round times come from a
-monotonic clock.
+trips when a node's followed head has not changed height for `max 60 (2 x
+horizon)` seconds. The horizon is `ceiling (3k / f)` slots of the devnet
+genesis (k = 5, f = 0.05, 0.1 s slots: 30 s, so a trip after 60 s). The
+output is `samples.jsonl` (each round's heads and new headers) plus a
+`summary.json` that the m7.0.13 soak report embeds. The design, the Haskell
+citations and the phases of `tipmon-check.sh` (which ends with the m7.0.7b
+acceptance checks, `acceptance.json`) are in `infra/devnet/README.md`, "The
+tip monitor". Nodes read with `cardano-cli` (`cli`, `ping`) are still judged
+by the m7.0.7 sampled rule, and `tipmon replay` judges the stored m7.0.7 runs
+(`infra/devnet/results/m7.0.7/`) with it. In that run's 2 h control the two
+Haskell nodes agreed in 7,058 of 7,059 rounds; the one exception was a false
+divergence on a burst of four blocks, which the follower removes.
 
 The verdict needs vibe: a run in which vibe produced nothing is not ok, even
 though nothing disagreed. `ok` needs at least one monitored vibe node; every
 vibe node must report a tip past genesis (`vibe_observed`) and agree with both
 Haskell nodes in every judged round, besides the control and the watchdog;
 every Haskell node must report a tip past genesis too (two nodes still at
-genesis agree with each other); `reasons` lists every failed condition. A Haskell-only run is judged without vibe only when it is
-declared a control (`--haskell-control`), and its verdict is then labelled
-`run: haskell-control`.
+genesis agree with each other); `reasons` lists every failed condition. A
+Haskell-only run is judged without vibe only when it is declared a control
+(`--haskell-control`), and its verdict is then labelled `run: haskell-control`.
 
 The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
-suite) check the agreement rule, every fail-closed path and the watchdog. They
-use tips the 11.2.4 binaries printed and recorded devnet rounds.
+suite) check the CBOR module against cbor2, the follower's state machine
+against a scripted fake node (agency, every message, `MsgAwaitReply`,
+rollbacks past the window, garbage, closed and stalled connections), the
+follower on transcripts recorded from a Haskell 11.2.4 node and from vibe on
+the devnet, the ancestry rule (identical chains, a node behind, a burst, a
+fork at one height, a partition that heals, vibe heads no Haskell node
+adopts), the sampled rule, every fail-closed path and the watchdog.
 
 The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
