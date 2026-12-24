@@ -9,7 +9,9 @@ Evidence written by Haskell:
   ``snapshot_digests`` and ``mempool_digests``). ``pool_distr_cbor`` is
   ``nesPd`` and ``pparams_cbor`` is ``curPParamsEpochStateL``
   (infra/ledger-oracle/src/LedgerOracle/Ledger.hs ``digestNes``), exactly
-  what ``protocolLedgerView`` reads (SupportsProtocol.hs:86-98);
+  what ``protocolLedgerView`` reads (SupportsProtocol.hs:86-98); and the
+  ``NewEpochState`` Haskell ticked to slot 1350 itself (``mempool_start.nes_cbor``),
+  read with its gov state undecoded and with its pulser in the state store;
 * the oracle's ``summary`` of the same snapshot
   (``vectors/consensus/hfc-summary``): the Conway era's safe zone, which
   ``shelleyEraParams`` sets to ``computeStabilityWindow`` (Ledger.hs:164-181),
@@ -59,12 +61,15 @@ from vibe.cardano.ledger.core.base_types import NEUTRAL_NONCE, UnitInterval
 from vibe.cardano.ledger.core.keys import GenDelegs
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.eras.shelley.api.forecast import (
     current_forecast,
     forecast_chain_checks,
     mk_forecast,
 )
 from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
+from vibe.cardano.ledger.state_store import StateStore
+from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.protocol.tpraos.api import TPraosLedgerView
@@ -155,6 +160,32 @@ def test_protocol_ledger_view_is_haskells(key: str) -> None:
     st = _devnet_ledger()
     view = fc.protocol_ledger_view(_conway_config(), _within_epoch_tick(st))
     _assert_view_is_haskells(view, _digests(key))
+
+
+@pytest.mark.golden
+@pytest.mark.parametrize("stored", [False, True], ids=["undecoded-gov", "store-gov"])
+def test_protocol_ledger_view_of_haskells_ticked_state(tmp_path: Path, stored: bool) -> None:
+    """``protocolLedgerView`` of the ``NewEpochState`` Haskell itself ticked to slot 1350.
+
+    ``mempool_start.nes_cbor`` is the oracle's ticked state (not a vibe tick), decoded
+    with the gov state undecoded and with its pulser in the state store
+    (``StoredPulserGovState``): both projections must give Haskell's view.
+    """
+    raw = bytes.fromhex(_digests("mempool_start")["nes_cbor"])
+    st = _devnet_ledger()
+    with StateStore.open(tmp_path) as store:
+        nes = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY, store if stored else None)
+        gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+        kind = StoredPulserGovState if stored else nes_codec.UndecodedGovState
+        assert isinstance(gov, kind)
+        ticked = TickedShelleyLedgerState(
+            unticked_shelley_ledger_tip=st.shelley_ledger_tip,
+            ticked_shelley_ledger_transition=st.shelley_ledger_transition,
+            ticked_shelley_ledger_state=nes,
+        )
+        view = fc.protocol_ledger_view(_conway_config(), ticked)
+        _assert_view_is_haskells(view, _digests("mempool_digests"))
+        assert forecast_to_praos_ledger_view(current_forecast(nes)) == view
 
 
 @pytest.mark.golden
