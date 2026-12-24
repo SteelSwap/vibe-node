@@ -385,6 +385,7 @@ def test_a_message_the_state_does_not_allow_is_a_protocol_failure(bad):
         (lambda c: [6, cbor2.CBORTag(24, c[1].raw + b"\x00")], "do not decode"),
         (lambda c: [2, cbor2.CBORTag(24, c[1].raw)], "not 15"),
         (lambda c: [6, cbor2.CBORTag(24, cbor2.dumps([[1, 2], b""]))], "fields"),
+        (lambda c: [5, cbor2.CBORTag(24, H(2, c[1].slot + 1, c[1]).raw)], "past era"),
     ],
 )
 def test_a_header_that_does_not_extend_the_followed_chain_is_invalid(make, detail):
@@ -397,6 +398,26 @@ def test_a_header_that_does_not_extend_the_followed_chain_is_invalid(make, detai
         node.next([2, make(c), [[999, b"\x01" * 32], 9]])
         s, _ = wait_for(f, failed("invalid_header"))
         assert detail in s.detail, s.detail
+    finally:
+        f.stop()
+
+
+def test_a_header_may_move_to_a_later_era_and_the_era_is_kept_per_header():
+    """The era index may grow along the chain (a hard fork), never shrink."""
+    node = FakeNode()
+    c = chain(2)
+    babbage = [5, cbor2.CBORTag(24, c[1].raw)]
+    nxt = H(2, c[1].slot + 1, c[1])  # era 6 (Conway)
+    f = follower([node], max_sessions=1)
+    try:
+        node.accept()
+        node.intersect_origin(nxt.tip())
+        node.next([3, [], nxt.tip()])
+        node.next([2, [5, cbor2.CBORTag(24, c[0].raw)], nxt.tip()])
+        node.next([2, babbage, nxt.tip()])
+        node.next([2, nxt.wire, nxt.tip()])
+        wait_for(f, synced_at(nxt))
+        assert [h.era for h in f._chain] == [5, 5, 6]
     finally:
         f.stop()
 

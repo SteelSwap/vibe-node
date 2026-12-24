@@ -97,7 +97,11 @@ Each header must extend the followed chain as ``validateEnvelope`` requires
 (``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/
 HeaderValidation.hs:367-395``): its prev hash is the head's hash (genesis
 when the chain is empty from Origin), its block number the head's plus one,
-its slot above the head's. A ``MsgRollBackward`` must name a point on the
+its slot above the head's, and its era index not below the head's. The
+last is the part of the hard-fork combinator's check the monitor can make:
+Haskell refuses a header whose era is not the ledger view's era at its slot
+(``HardForkEnvelopeErrWrongEra``, ``.../HardFork/Combinator/Ledger.hs:395-403``),
+and with no ledger view the monitor checks only that eras never go back. A ``MsgRollBackward`` must name a point on the
 followed chain, as the consensus client's ``RolledBackPastIntersection``
 requires (``.../MiniProtocol/ChainSync/Client.hs:1579``); a point below the
 window's anchor is ``rollback``.
@@ -232,12 +236,16 @@ def _protocol(detail: str) -> FollowerFailure:
 
 @dataclass(frozen=True, slots=True)
 class Header:
-    """A followed header: its hash (Blake2b-256 of its bytes), slot, block number, parent."""
+    """A followed header: hash (Blake2b-256 of its bytes), slot, block, parent, era.
+
+    ``era`` is the ``NS`` index of ``CardanoEras`` the header was sent with.
+    """
 
     hash: bytes
     slot: int
     block: int
     prev: bytes | None  # None: the parent is genesis
+    era: int
 
     @property
     def point(self) -> tuple[int, bytes]:
@@ -249,16 +257,18 @@ class Header:
             self.slot,
             self.block,
             None if self.prev is None else self.prev.hex(),
+            self.era,
         ]
 
     @classmethod
     def from_json(cls, row: Sequence[object]) -> Header:
-        h, slot, block, prev = row
+        h, slot, block, prev, era = row
         return cls(
             bytes.fromhex(str(h)),
             int(slot),  # type: ignore[call-overload]
             int(block),  # type: ignore[call-overload]
             None if prev is None else bytes.fromhex(str(prev)),
+            int(era),  # type: ignore[call-overload]
         )
 
 
@@ -364,7 +374,7 @@ def parse_header(x: object) -> Header:
         raise _invalid(f"slot {slot!r}"[:100])
     if prev is not None and not (isinstance(prev, bytes) and len(prev) == 32):
         raise _invalid(f"prev hash {prev!r}"[:100])
-    return Header(hashlib.blake2b(raw, digest_size=32).digest(), slot, block, prev)
+    return Header(hashlib.blake2b(raw, digest_size=32).digest(), slot, block, prev, era)
 
 
 def _frame(msg: object, state: str) -> tuple[int, int]:
@@ -729,6 +739,17 @@ class Follower:
                     )
                 if h.slot <= head.slot:
                     raise _invalid(f"slot {h.slot} after {head.slot} (UnexpectedSlotNo)")
+                if h.era < head.era:
+                    # The HFC validates a header against the ledger view's era
+                    # at its slot and refuses another era
+                    # (HardForkEnvelopeErrWrongEra, consensus 88ae3dbc
+                    # HardFork/Combinator/Ledger.hs:395-403). The monitor has no
+                    # ledger view; what it can check is that the era never goes
+                    # back along the chain, which that check implies.
+                    raise _invalid(
+                        f"block {h.block} at slot {h.slot}: era {h.era} after era {head.era},"
+                        " a past era (HardForkEnvelopeErrWrongEra)"
+                    )
             self._chain.append(h)
             self._outbox.append(h)
             self.stats["forward"] += 1

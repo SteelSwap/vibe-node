@@ -480,7 +480,10 @@ stateDiagram-v2
   node), `handshake`, `protocol` (not CBOR, a message the state does not
   allow, an SDU in the wrong direction or for a mini-protocol it does not
   run, a message over 65535 bytes, a keep-alive cookie mismatch),
-  `invalid_header`, `rollback` (to a point not on the followed chain, or
+  `invalid_header` (a header that does not extend the followed chain: its
+  prev hash, block number or slot, or an era index below its parent's, the
+  part of the hard-fork combinator's wrong-era check the monitor can make
+  without a ledger view), `rollback` (to a point not on the followed chain, or
   below its 2160-slot window), `no_intersection`, `syncing` (not yet at the
   node's tip) and `lagging` (behind the tip the node announced for more than
   5 s). A failure lasts until the follower is at the node's tip again; the
