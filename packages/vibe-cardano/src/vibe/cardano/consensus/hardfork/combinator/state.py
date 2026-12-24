@@ -95,6 +95,7 @@ __all__ = [
     "encode_telescope",
     "encode_telescope_into",
     "epoch_info_ledger",
+    "epoch_info_precomputed_transition_info",
     "extend_to_slot",
     "ledger_translations",
     "match_era",
@@ -372,6 +373,22 @@ def epoch_info_ledger(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Epo
     from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
 
     return summary_to_epoch_info(reconstruct_summary_ledger(cfg, st))
+
+
+def epoch_info_precomputed_transition_info[T](
+    shape: Shape, transition: TransitionInfo, st: HardForkState[T]
+) -> EpochInfo:
+    """``epochInfoPrecomputedTransitionInfo``: the ``EpochInfo`` of a telescope whose
+    transition is already known (a ``HardForkLedgerView``'s, or a ticked state's).
+
+    ``summaryToEpochInfo`` of :func:`reconstruct_summary`. A snapshot with a
+    limited range, like :func:`epoch_info_ledger`.
+
+    Haskell: ``epochInfoPrecomputedTransitionInfo`` (State.hs:174-181).
+    """
+    from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
+
+    return summary_to_epoch_info(reconstruct_summary(shape, transition, st))
 
 
 def extend_to_slot(

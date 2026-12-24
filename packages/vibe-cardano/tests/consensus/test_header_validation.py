@@ -178,8 +178,9 @@ def test_header_state_decoder_rejects_bad_lengths(bad: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class _EnvelopeOnly(ShelleyHeader):
-    """A Shelley header whose block-specific checks (plan module 3.8b) are skipped,
-    so the generic ``validateEnvelope`` checks can run alone.
+    """A Shelley header whose block-specific checks (the Praos ``envelopeChecks``,
+    plan module 3.8b, ``test_envelope_checks.py``) are skipped, so the generic
+    ``validateEnvelope`` checks can run alone.
     """
 
     def additional_envelope_checks(self, cfg: object, ledger_view: object) -> None:
@@ -231,14 +232,6 @@ def test_generic_envelope_accepts_the_haskell_chain(chain: list[ShelleyHeader]) 
     for prev, hdr in zip(chain, chain[1:], strict=False):
         assert header_prev_hash(hdr) == BlockHash(header_hash(prev))
         hv.validate_envelope(NO_CHECKPOINTS, None, hv.get_ann_tip(prev), _envelope_only(hdr))
-
-
-def test_shelley_additional_envelope_checks_are_module_3_8b(chain: list[ShelleyHeader]) -> None:
-    """The Praos ``envelopeChecks`` hook is a stub until plan module 3.8b, and its
-    ``NotImplementedError`` is not wrapped as an envelope verdict.
-    """
-    with pytest.raises(NotImplementedError):
-        hv.validate_envelope(NO_CHECKPOINTS, None, hv.get_ann_tip(chain[0]), chain[1])
 
 
 # ---------------------------------------------------------------------------

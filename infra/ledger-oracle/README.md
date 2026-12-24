@@ -202,6 +202,8 @@ closed rather than counting it as a rejection.
 | `update_cost_models` | `updateCostModels` of two cost-model maps (below) |
 | `leader_value` | `checkLeaderNatValue` of a bounded natural, a stake and an active slot coefficient, with its intermediate `FixedPoint` values (below) |
 | `check_is_leader` | `checkIsLeader` of `Praos StandardCrypto` on a VRF key, cold key, slot, epoch nonce and pool distribution (below) |
+| `envelope_checks` | the Praos `envelopeChecks` of a header against a `MaxMajorProtVer` and a ledger view's protocol version and size limits (below; m7.3.8b, not yet in a pinned image) |
+| `verify_header_integrity` | the Praos `verifyHeaderIntegrity` (the header's KES signature) of a header (below; m7.3.8b, not yet in a pinned image) |
 | `version` | linked package versions, compiler, supported kinds, eras, primitive decoders, encode types, primitive encoders and ops |
 | `ping` | `{"ok": true}` |
 | `gen-header` | `ok: false`: gen-header is its own executable in this image (`--entrypoint gen-header`; "Header generator (gen-header)" below) |
@@ -1199,3 +1201,47 @@ are ones `checkIsLeader` does not read. The answer has `is_leader`,
 and 600 `check_is_leader` answers under
 `packages/vibe-cardano/tests/consensus/protocol/golden/`;
 `--check` compares a live run with them.
+
+## Envelope endpoints (m7.3.8b)
+
+**Not built yet.** The source is on the m7.3.8b branch; the image that
+carries it waits in Elder's image order (5.7, then 3.8a, then 3.11) and is
+not pinned. Until it exists, the tests that need it skip with that reason
+(`tests/conformance/consensus/test_envelope_oracle.py`).
+
+`LedgerOracle.Envelope` answers the two Praos header checks of plan module
+3.8b with the 11.2.4 libraries. Both decode `header` (hex) as the node does,
+`decodeFullAnnotator` at `header_version` (default 9, Conway's
+`eraProtVerLow`); a header that does not decode is an error object, not a
+verdict.
+
+```json
+{"op": "envelope_checks", "header": "828a…", "max_major_pv": 11, "ledger_protocol_version": [12, 0], "max_header_size": 1100, "max_body_size": 65536}
+{"ok": true, "accepted": false, "error": {"constructor": "ObsoleteNode", "fields": [12, 11]}, "show": "ObsoleteNode …"}
+{"op": "verify_header_integrity", "header": "828a…", "slots_per_kes_period": 129600}
+{"ok": true, "valid": true}
+```
+
+* `envelope_checks` runs the class method `envelopeChecks` of
+  `ProtocolHeaderSupportsEnvelope (Praos StandardCrypto)`
+  (`ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/Praos.hs:58-75`
+  at ouroboros-consensus 88ae3dbc), the body of the Shelley block's
+  `additionalEnvelopeChecks` (`Shelley/Ledger/Ledger.hs:746-752`). The
+  `PraosConfig` carries `max_major_pv` as `praosMaxMajorPV`; the
+  `PraosLedgerView` carries `ledger_protocol_version`, `max_header_size`
+  (`Word16`) and `max_body_size` (`Word32`) and an empty pool distribution.
+  Every other field is one `envelopeChecks` never reads. `accepted` is
+  `Right ()`; otherwise `error` is the `EnvelopeError`
+  (`Shelley/Protocol/EnvelopeChecks.hs:19-63`): `ObsoleteNode` with the
+  ledger major and the max, `HeaderSizeTooLarge` with the header's original
+  byte length and `max_header_size`, `BlockSizeTooLarge` with the header's
+  `hbBodySize` and `max_body_size`. `show` is Haskell's `show`.
+* `verify_header_integrity` runs the class method `verifyHeaderIntegrity` of
+  `ProtocolHeaderSupportsKES (Praos StandardCrypto)` (`Praos.hs:80-96`),
+  which `Shelley/Ledger/Integrity.hs` re-exports: `verifySignedKES` of the
+  body's `SignableRepresentation` with the opcert's hot key, at
+  `slot div slots_per_kes_period - ocertKESPeriod` (0 when negative).
+  `slots_per_kes_period` must be positive (Haskell's `div` would raise).
+
+The requests the tests send are the ones in "Envelope oracle requests" of
+`tests/conformance/consensus/test_envelope_oracle.py`.

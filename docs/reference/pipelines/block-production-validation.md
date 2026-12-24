@@ -309,10 +309,16 @@ the verdict:
 5. **Block-specific envelope checks** (`additionalEnvelopeChecks`, wrapped as
    `OtherHeaderEnvelopeError`). For the hard fork block, the header's era must
    be the ledger view's era (`HardForkEnvelopeErrWrongEra`), then the era's own
-   checks run (`HardForkEnvelopeErrFromEra`). For Shelley … Conway those are
-   `envelopeChecks`: the ledger view's major protocol version within
-   `MaxMajorProtVer`, header size within `maxBHSize`, declared body size
-   within `maxBBSize` (m7.3.8b)
+   checks run (`HardForkEnvelopeErrFromEra`), with the era's `TopLevelConfig`
+   from `distribTopLevelConfig`. For the Praos eras those are `envelopeChecks`
+   (`Shelley/Protocol/Praos.hs:58-75`, `envelopeCheck` in
+   `Shelley/Protocol/EnvelopeChecks.hs:77-91`), in this order: the **ledger
+   view's** major protocol version within the node's `MaxMajorProtVer`
+   (`ObsoleteNode ledgerMajor maxMajor`), the header's original byte length
+   within `maxBHSize` (`HeaderSizeTooLarge size max`), the body size the
+   header claims within `maxBBSize` (`BlockSizeTooLarge size max`). Ported in
+   `consensus.shelley.block.envelope_check`/`envelope_checks` and
+   `consensus.hardfork.combinator.basics.distrib_top_level_config` (m7.3.8b)
 6. **Protocol** — `updateChainDepState` (section 5b), wrapped as
    `HeaderProtocolError`
 
@@ -346,7 +352,14 @@ Verifies the consensus-layer fields in the header:
 
 1. **VRF verification** — VRF proof verifies against the pool's registered VRF key
 2. **VRF leader check** — `checkLeaderNatValue (vrfLeaderValue rho) sigma f` holds (section 2), else `VRFLeaderValueTooBig`
-3. **KES signature** — header body signature verifies against the opcert's KES key
+3. **KES signature** — header body signature verifies against the opcert's KES key.
+   The same `verifySignedKES` with no window or counter check is
+   `verifyHeaderIntegrity` (`Shelley/Protocol/Praos.hs:80-96`; ported as
+   `consensus.shelley.integrity.verify_header_integrity`, m7.3.8b): the body
+   re-serialised at its own protocol major (`getSignableRepresentation`), at
+   evolution `slot div slotsPerKESPeriod - ocertKESPeriod` (0 if negative).
+   The ImmutableDB and VolatileDB use it, with `blockMatchesHeader`
+   (m7.3.8c), as `verifyBlockIntegrity`
 4. **OCert validation** — cert counter is non-decreasing, KES period is valid
 5. **Nonce accumulation** — VRF output folded into epoch nonce accumulator
 

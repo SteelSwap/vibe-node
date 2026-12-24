@@ -17,9 +17,9 @@ Errors carry the era they came from. ``MismatchEraInfo`` (the two eras of a
 
 Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
 (m7.3.13-hfc-apply-ext-ledger); ``hard_fork_summary`` by 3.12;
-``additional_envelope_checks`` by 3.8a (m7.3.8a-header-validation), whose
-per-era step (``distribTopLevelConfig`` and the Shelley ``envelopeChecks``) is
-plan module 3.8b. Per-era ledger rules come from the ledger
+``additional_envelope_checks`` by 3.8a (m7.3.8a-header-validation), and its
+per-era step (``distribTopLevelConfig`` and the Shelley ``envelopeChecks``) by
+plan module 3.8b (m7.3.8b-envelope-checks). Per-era ledger rules come from the ledger
 systems; an era without ported rules is the reapply-only placeholder, which
 never reaches a live path on ``main`` (plan §2.4).
 """
@@ -203,12 +203,27 @@ def reapply_block_ledger_result(
 
 
 def _era_envelope_checks(tlc: Any, ledger_view: Any, era: CardanoEra, hdr: Any, view: Any) -> None:
-    """``additionalEnvelopeChecks cfg (unwrapLedgerView view) hdr`` in the header's era,
-    with ``cfg`` from ``distribTopLevelConfig ei tlc`` (Ledger.hs:405-428): plan module 3.8b.
+    """``additionalEnvelopeChecks cfg (unwrapLedgerView view) hdr`` in the header's era.
+
+    ``cfg`` is the era's item of ``distribTopLevelConfig ei tlc``, with ``ei``
+    the ``EpochInfo`` the ledger view implies
+    (``epochInfoPrecomputedTransitionInfo`` of the ledger config's shape, the
+    view's transition and its telescope). For a Shelley-based era this is
+    the Praos ``envelopeChecks`` (plan module 3.8b).
+
+    Haskell: the ``ei``, ``cfgs`` and ``aux`` bindings of ``additionalEnvelopeChecks``
+    (Ledger.hs:405-428).
     """
-    raise NotImplementedError(
-        "distribTopLevelConfig and the per-era envelopeChecks land in m7.3.8b"
+    from vibe.cardano.consensus.hardfork.combinator.basics import distrib_top_level_config
+    from vibe.cardano.consensus.hardfork.combinator.state import (
+        epoch_info_precomputed_transition_info,
     )
+
+    ei = epoch_info_precomputed_transition_info(
+        tlc.ledger.shape, ledger_view.transition, ledger_view.per_era
+    )
+    cfg = distrib_top_level_config(ei, tlc)[era]
+    hdr.additional_envelope_checks(cfg, view)
 
 
 def additional_envelope_checks(tlc: Any, ledger_view: Any, hdr: Any) -> None:
