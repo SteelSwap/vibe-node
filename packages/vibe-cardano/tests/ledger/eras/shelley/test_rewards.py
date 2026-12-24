@@ -556,6 +556,107 @@ def test_max_pool_never_exceeds_a_saturated_share(
 
 
 # ---------------------------------------------------------------------------
+# Haskell's own spec of maxPool': libs/cardano-ledger-core/test/Test/Cardano/Ledger/
+# State/SnapShotsSpec.hs at cardano-ledger 8af7a3a9, ported with its generators
+# ---------------------------------------------------------------------------
+
+
+def _pre_dijkstra_max_pool(
+    a0: Fraction, n_opt: int, r: int, sigma: Fraction, p_r: Fraction
+) -> int:
+    """``preDijkstraMaxPool`` (SnapShotsSpec.hs:28-43): Haskell's frozen copy of the pot
+    formula before CIP-50, transcribed as written there (``z0 = 1 % nOpt``).
+    """
+    z0 = Fraction(1, n_opt)
+    s_ = min(sigma, z0)
+    p_ = min(p_r, z0)
+    factor1 = Fraction(r, 1) / (1 + a0)
+    factor4 = (z0 - s_) / z0
+    factor3 = (s_ - p_ * factor4) / z0
+    factor2 = s_ + p_ * a0 * factor3
+    return math.floor(factor1 * factor2)
+
+
+@st.composite
+def _spec_inputs(draw: st.DrawFn) -> tuple[Fraction, int, int, Fraction, Fraction]:
+    """``genNOpt`` and ``genSigmaAndRelativePledge`` (SnapShotsSpec.hs:49-73): sigma around
+    saturation (0 to 2 z0), the pledge a leverage of 1 to 20,000 below it; ``a0`` and
+    ``r`` arbitrary (non-negative).
+    """
+    n_opt = draw(st.integers(min_value=1, max_value=2000))
+    saturation = draw(st.integers(min_value=0, max_value=2000))
+    leverage = draw(st.integers(min_value=1, max_value=20_000))
+    sigma = Fraction(1, n_opt) * Fraction(saturation, 1000)
+    a0 = draw(st.fractions(min_value=0, max_value=20, max_denominator=10**6))
+    r = draw(st.integers(min_value=0, max_value=2**64 - 1))
+    return a0, n_opt, r, sigma, sigma / leverage
+
+
+_leverage = st.integers(min_value=1, max_value=10_000)  # genMaxPledgeLeverage :75-78
+
+
+@settings(max_examples=300, deadline=None, derandomize=True)
+@given(x=_spec_inputs())
+def test_haskell_spec_no_cap_reproduces_the_pre_dijkstra_pot(
+    x: tuple[Fraction, int, int, Fraction, Fraction],
+) -> None:
+    """SnapShotsSpec.hs:88-92."""
+    a0, n_opt, r, sigma, p_r = x
+    got = max_pool_(_nn(a0), NonZero(n_opt), Coin(r), sigma, p_r, None)
+    assert got == Coin(_pre_dijkstra_max_pool(a0, n_opt, r, sigma, p_r))
+
+
+@settings(max_examples=300, deadline=None, derandomize=True)
+@given(x=_spec_inputs(), l1=_leverage, l2=_leverage)
+def test_haskell_spec_leverage_cap_properties(
+    x: tuple[Fraction, int, int, Fraction, Fraction], l1: int, l2: int
+) -> None:
+    """SnapShotsSpec.hs:94-144: a cap L is capping sigma at L * pR; it never raises the
+    pot; the pot is monotonic in L; a non-binding cap changes nothing; no pledge, no pot.
+    """
+    a0, n_opt, r, sigma, p_r = x
+    nz, a, c = NonZero(n_opt), _nn(a0), Coin(r)
+
+    def mp(s: Fraction, p: Fraction, lev: int | None) -> Coin:
+        return max_pool_(a, nz, c, s, p, None if lev is None else _nn(lev))
+
+    capped = mp(sigma, p_r, l1)
+    assert capped == mp(min(sigma, l1 * p_r), p_r, None)
+    assert capped.un_coin <= mp(sigma, p_r, None).un_coin
+    assert mp(sigma, p_r, min(l1, l2)).un_coin <= mp(sigma, p_r, max(l1, l2)).un_coin
+    if l1 * p_r >= min(sigma, Fraction(1, n_opt)):
+        assert capped == mp(sigma, p_r, None)
+    assert mp(sigma, Fraction(0), l1) == Coin(0)
+
+
+def test_haskell_spec_the_cap_binds_at_exactly_l_times_the_relative_pledge() -> None:
+    """SnapShotsSpec.hs:146-162: a0 = 0, k = 10, r = 1000, sigma = 1/10, pR = 1/1000."""
+    args = (_nn(0), NonZero(10), Coin(1000), Fraction(1, 10), Fraction(1, 1000))
+    assert max_pool_(*args, None) == Coin(100)
+    assert max_pool_(*args, _nn(50)) == Coin(50)
+
+
+def test_compact_aggregation_wraps_like_word64_and_rejects_a_non_word64_amount() -> None:
+    """``aggregateCompactRewards``: ``foldMap' (compactCoinOrError . rewardAmount)`` over
+    ``CompactForm Coin``, whose ``Monoid`` is ``Sum Word64`` (Coin.hs:151, 184-188).
+    """
+    big = 2**64 - 1
+    rs = {
+        ALICE_CRED: reward_set_from_list(
+            [
+                Reward(RewardType.LEADER_REWARD, _kh(0x30), Coin(big)),
+                Reward(RewardType.MEMBER_REWARD, _kh(0x10), Coin(2)),
+            ]
+        )
+    }
+    assert R.aggregate_compact_rewards(ProtVer(9, 0), rs) == {ALICE_CRED: CompactCoin(1)}
+    assert R.aggregate_rewards(ProtVer(9, 0), rs) == {ALICE_CRED: Coin(big + 2)}  # Integer
+    too_big = {ALICE_CRED: (Reward(RewardType.MEMBER_REWARD, _kh(0x10), Coin(2**64)),)}
+    with pytest.raises(ValueError, match="Invalid ADA value"):
+        R.aggregate_compact_rewards(ProtVer(9, 0), too_big)
+
+
+# ---------------------------------------------------------------------------
 # No floating point in the reward modules (card acceptance)
 # ---------------------------------------------------------------------------
 
