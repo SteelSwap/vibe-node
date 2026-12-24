@@ -48,7 +48,9 @@ length check: the ledger and header state are read before a bad length fails).
 One known gap: in the ``AnnTip`` and ``PerasState`` positions it accepts any
 well-formed CBOR term, where Haskell checks their structure (the HFC ``decodeNS``
 of ``defaultDecodeAnnTip``/``decodeAnnTipIsEBB``, HeaderValidation.hs:684-727, and
-``decodePerasState``, Ledger/Peras.hs:90-101); 3.14's typed decoders close it. The codec is not on the
+``decodePerasState``, Ledger/Peras.hs:90-101); 3.14's typed decoders close it
+(docs/specs/gaps/storage.md; strict xfails in
+tests/conformance/divergences/ledger-state.toml). The codec is not on the
 live accept/reject path.
 When 3.14 lands, :func:`decode_snapshot_state` calls its
 ``decode_disk_ext_ledger_state`` and :class:`SnapshotExtLedgerState` goes.
@@ -242,7 +244,9 @@ def with_typed_gov_state(era: CardanoEra, st: ShelleyLedgerState) -> ShelleyLedg
     there with ``decShareCBOR``, Types.hs:263-284, which shares memory and
     accepts the same bytes). Only Conway's ``GovState`` has types
     (``GovStateNotDecoded`` otherwise). Raises ``NotImplementedError`` from the
-    stub leaves named in the module docstring until their owners land.
+    stub leaves named in the module docstring until their owners land. A decode
+    failure's offset is within the ``GovState`` term, not the file (the term's
+    position is not kept; docs/specs/gaps/storage.md).
     """
     if era != CardanoEra.CONWAY:
         raise GovStateNotDecoded(era)

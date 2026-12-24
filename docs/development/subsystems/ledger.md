@@ -266,7 +266,7 @@ flowchart LR
 | The `tables` file | `decode_snapshot_tables`, `encode_snapshot_tables` | `valuesMKEncoder`/`valuesMKDecoder` (Ledger/Tables.hs:276-292); Cardano `SerializeTablesWithHint` (Cardano/Ledger.hs:187-255) |
 | Typed Conway `GovState` (`typed_gov=True`) | `with_typed_gov_state`, m7.4.3's `decode_conway_gov_state` | `DecCBOR (ConwayGovState era)` (Conway/Governance.hs:341-373) |
 
-Four behaviours to know:
+Five behaviours to know:
 
 * **A version other than 1 fails loudly.** cardano-node 11.3 is expected to write
   snapshot encoding v2 (rework plan, risk R6). 11.2.4 rejects it with `UnknownVersion 2`;
@@ -294,6 +294,14 @@ Four behaviours to know:
   does not work: `mkProposals` reads each proposal's purpose from its `GovAction`, so
   the typed preview decode needs m7.1.9 itself.
 
+Until module 3.14 replaces the `ExtLedgerState` strip, three positions accept any
+well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip`, the
+`PerasState`, and (unless `typed_gov=True`) the governance state. A snapshot that is
+malformed in one of those places loads here and fails in Haskell. The codec is not on
+the live path, and the gap is recorded in the
+[storage gaps](../../specs/gaps/storage.md). The AnnTip and PerasState cases are strict
+xfails owned by 3.14.
+
 **Verification** (`packages/vibe-cardano/tests/ledger/test_mithril_nes.py`). The two
 db-analyser 11.2.4 snapshots of the Conway devnet decode and re-encode byte for byte,
 `state` and `tables`, from bytes and from a read-only `mmap`. Against the 11.2.4 ledger
@@ -301,7 +309,9 @@ oracle's frozen `digests` of the first one: the re-encoded `state` has Haskell's
 `ext_ledger_state_sha256`, and the tip, epoch, UTxO size, `nesPd`, Praos state,
 governance-state hash and (typed) current protocol parameters are Haskell's. The other
 tests cover each encoding-version case, both `ExtLedgerState` lengths and the order of
-the length check, trailing bytes, and the table key, duplicate and wrapper rules.
+the length check, trailing bytes, a non-canonical version word, and the table key,
+duplicate (refused from Conway, last value kept before it), definite-byte-string and
+wrapper rules.
 Hypothesis round-trips random UTxO tables of Haskell-written outputs, up to 60
 entries, any index up to 65535, so both map headers and the `Ord TxIn` key order are
 exercised. A pinned two-entry table checks the big-endian index directly.
@@ -312,7 +322,10 @@ the one the 11.2.4 ledger oracle loads in m7.3.12's evidence
 ([consensus gaps](../../specs/gaps/consensus.md)). Its `state` (50,420,608 bytes) and
 `tables` (673,564,115 bytes, 3,205,496 entries) decode and re-encode byte for byte, in
 about 26 s and 4.5 GB peak memory, with the table read through a read-only `mmap`.
-The `state` re-encoding is the file Haskell itself writes back. The `cardano-cli` query
+The files were written by a Haskell node after 10.7, not by 11.2.4 itself, so the
+byte-for-byte result shows that we write what that node wrote. 11.2.4's own re-encoding
+of the preview `state` has not been compared; on the devnet it has (the
+`ext_ledger_state_sha256` above). The `cardano-cli` query
 comparison on preview (`GetCurrentPParams`, `GetStakeSnapshots`,
 `GetStakeDistribution2`, `GetGovState`, `GetChainAccountState`, `GetUTxOWhole`,
 `GetPoolState`) is not run here: the N2C answers for those queries are module 4.20's.

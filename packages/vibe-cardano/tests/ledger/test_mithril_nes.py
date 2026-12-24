@@ -320,6 +320,19 @@ def test_every_other_version_is_refused(version: int) -> None:
         sc.decode_snapshot_state(_with_version(state, version))
 
 
+def test_a_non_canonical_version_word_is_version_1() -> None:
+    """``decodeWord8`` is cborg's non-canonical decoder: ``18 01`` is version 1.
+
+    ``Serialise VersionNumber`` decodes with ``decodeWord8`` (Versioned.hs:35-37),
+    which accepts any width of a value up to 255; ``encodeL`` writes it back as
+    ``01``.
+    """
+    state, _ = _files("devnet-1349")
+    data = b"\x82\x18\x01" + state[2:]
+    assert sc.snapshot_encoding_version(data) == 1
+    assert sc.encode_snapshot_state(sc.decode_snapshot_state(data)) == state
+
+
 @pytest.mark.parametrize(
     ("start", "shown", "offset"),
     [
@@ -423,6 +436,55 @@ def test_other_ext_ledger_state_lengths_fail_after_the_header_state() -> None:
     )
 
 
+def test_a_malformed_ann_tip_is_refused() -> None:
+    """``decodeWithOrigin`` of the tip: a 2-element list is ``DecoderErrorUnknownTag "Maybe" 2``.
+
+    Haskell: ``decodeHeaderState`` reads the tip with ``Util.CBOR.decodeWithOrigin``
+    = cardano-binary ``decodeMaybe`` (HeaderValidation.hs:742-750, Util/CBOR.hs:347-348).
+    The strip keeps the ``WithOrigin AnnTip`` as one well-formed term, so it accepts
+    this file today: a strict xfail until 3.14's typed ``HeaderState`` decoder
+    replaces the strip (tests/conformance/divergences/ledger-state.toml).
+    """
+    state, _ = _files("devnet-1349")
+    tip = sc.decode_snapshot_state(state).header_state.header_state_tip
+    assert state.count(tip) == 1
+    i = state.index(tip)
+    with pytest.raises(DecoderErrorDeserialiseFailure):
+        sc.decode_snapshot_state(state[:i] + b"\x82\x00\x00" + state[i + len(tip) :])
+
+
+def test_a_malformed_peras_state_is_refused() -> None:
+    """``decodePerasState`` reads ``decodeListLenOf 2`` (Ledger/Peras.hs:90-101): ``[0]`` fails.
+
+    The strip keeps the ``PerasState`` as one well-formed term, so it accepts this
+    file today: a strict xfail until 3.14 decodes it with the typed
+    ``decode_peras_state`` (tests/conformance/divergences/ledger-state.toml).
+    """
+    state, _ = _files("devnet-1349")
+    peras = bytes.fromhex("828301808080")
+    assert state.endswith(peras)
+    with pytest.raises(DecoderErrorDeserialiseFailure):
+        sc.decode_snapshot_state(state[: -len(peras)] + b"\x81\x00")
+
+
+def test_typed_gov_refuses_a_malformed_gov_state() -> None:
+    """With ``typed_gov=True`` a ``GovState`` that is not a ``ConwayGovState`` record fails.
+
+    ``DecShareCBOR (ConwayGovState era)`` opens with ``decodeRecordNamedT "ConwayGovState" (const 7)``
+    (cardano-ledger 8af7a3a9 Conway/Governance.hs:341-356);
+    a bare ``0`` is refused, as Haskell refuses it. The default (undecoded) path
+    accepts any well-formed term there (docs/specs/gaps/storage.md).
+    """
+    state, _ = _files("devnet-1349")
+    nes = sc.current_shelley_ledger_state(sc.decode_snapshot_state(state).ledger_state)
+    gov = nes.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
+    assert state.count(gov) == 1
+    i = state.index(gov)
+    bad = state[:i] + b"\x00" + state[i + len(gov) :]
+    with pytest.raises(DecoderErrorDeserialiseFailure):
+        sc.decode_snapshot_state(bad, typed_gov=True)
+
+
 # ---------------------------------------------------------------------------
 # The tables file (valuesMKDecoder / valuesMKEncoder)
 # ---------------------------------------------------------------------------
@@ -496,6 +558,68 @@ def test_tables_reject_a_duplicate_key_at_conway() -> None:
     entry = _bstr(b"\x11" * 32 + b"\x00\x00") + _bstr(out)
     with pytest.raises(DecoderErrorDeserialiseFailure):
         sc.decode_snapshot_tables(ledger, b"\x81\xa2" + entry + entry)  # type: ignore[arg-type]
+
+
+def _at_era(ledger: object, era: CardanoEra) -> object:
+    """``ledger`` with its telescope cut so that ``era`` is current (the tables hint reads only the era)."""
+    return HardForkState(ledger.past[:era], ledger.current)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "era",
+    [
+        CardanoEra.SHELLEY,
+        CardanoEra.ALLEGRA,
+        CardanoEra.MARY,
+        CardanoEra.ALONZO,
+        CardanoEra.BABBAGE,
+    ],
+)
+def test_tables_keep_the_last_duplicate_before_conway(era: CardanoEra) -> None:
+    """Below version 9 ``decodeMap`` is ``Map.fromList``: a repeated key keeps its last value.
+
+    ``decodeMapByKey`` (cardano-ledger 8af7a3a9 libs/cardano-ledger-binary
+    Decoding/Decoder.hs:800-820): versions 2 to 8 decode the entries into a list and
+    ``Map.fromList`` it, only 9 and later reject duplicates. The table is read at the
+    era's ``eraProtVerLow`` (Shelley 2 … Babbage 7), so Haskell loads such a file
+    and writes one entry back. The two outputs are Shelley-shaped (coin only).
+    """
+    ledger = _at_era(_conway_ledger(), era)
+    outs = _preview_tx_outs()
+    first, last = outs[2], outs[3]
+    key = _bstr(b"\x11" * 32 + b"\x00\x00")
+    data = b"\x81\xa2" + key + _bstr(first) + key + _bstr(last)
+    utxo = sc.decode_snapshot_tables(ledger, data)  # type: ignore[arg-type]
+    assert [v.mempack() for _, v in iter_tables(utxo)] == [last]
+    assert sc.encode_snapshot_tables(ledger, utxo) == b"\x81\xa1" + key + _bstr(last)  # type: ignore[arg-type]
+
+
+def test_tables_byte_strings_are_definite_before_version_12() -> None:
+    """Keys and values are ``decodeMemPack`` = ``decodeByteArray``: definite only below 12.
+
+    ``decodeByteArray`` takes an indefinite byte string from version 12 only
+    (Decoder.hs:1379-1384); Conway's table is read at 9. ``DecShareCBOR TxOut``
+    routes ``TypeBytesIndef`` to ``decodeMemPack`` too (Babbage/TxOut.hs:535-538),
+    so an indefinite value fails there, not in the CBOR ``TxOut`` decoder.
+    """
+    ledger = _conway_ledger()
+    out = _preview_tx_outs()[0]
+    key = b"\x11" * 32 + b"\x00\x00"
+    indef_key = b"\x5f" + _bstr(key[:32]) + _bstr(key[32:]) + b"\xff"
+    indef_out = b"\x5f" + _bstr(out[:10]) + _bstr(out[10:]) + b"\xff"
+    for data in (
+        b"\x81\xa1" + indef_key + _bstr(out),
+        b"\x81\xa1" + _bstr(key) + indef_out,
+    ):
+        with pytest.raises(DecoderErrorDeserialiseFailure, match="expected bytes"):
+            sc.decode_snapshot_tables(ledger, data)  # type: ignore[arg-type]
+
+
+def test_tables_trailing_bytes_are_an_error() -> None:
+    """``readIncremental``'s ``TrailingBytes`` for the ``tables`` file too (Util/CBOR.hs:198-226)."""
+    _, tables = _files("devnet-1349")
+    with pytest.raises(DecoderErrorLeftover):
+        sc.decode_snapshot_tables(_conway_ledger(), tables + b"\x00")  # type: ignore[arg-type]
 
 
 def test_tables_wrapper_is_a_list_of_one() -> None:
