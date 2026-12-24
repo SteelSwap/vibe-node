@@ -25,65 +25,44 @@ Haskell references:
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
+from fractions import Fraction
 
 from vibe.cardano.ledger.allegra_mary import MaryProtocolParams
+from vibe.cardano.ledger.core.base_types import NonNegativeInterval
 
-# ---------------------------------------------------------------------------
-# ExUnits — execution budget
-# ---------------------------------------------------------------------------
+# Re-export shims (rework plan §6, module 5.8): ``ExUnits``, ``Prices`` (was
+# ``ExUnitPrices``), ``Language`` and ``CostModels`` have one definition each,
+# in ``vibe.cardano.ledger.core.plutus``. The ledger system deletes this module.
+from vibe.cardano.ledger.core.plutus.cost_models import (
+    CostModels,
+    encode_lang_views,
+    get_language_view,
+    mk_cost_model_lazy,
+    mk_cost_models,
+)
+from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, Prices
+from vibe.cardano.ledger.core.plutus.language import Language
 
-
-@dataclass(frozen=True, slots=True)
-class ExUnits:
-    """Execution units: memory and CPU step budget for Plutus scripts.
-
-    Spec ref: Alonzo formal spec, ``ExUnits = (Natural, Natural)``.
-    Haskell ref: ``ExUnits`` in ``Cardano.Ledger.Alonzo.Scripts``
-
-    Both components must be non-negative. Zero is allowed (native scripts
-    don't consume execution units).
-    """
-
-    mem: int = 0
-    """Memory units consumed."""
-
-    steps: int = 0
-    """CPU step units consumed."""
-
-    def __post_init__(self) -> None:
-        if self.mem < 0:
-            raise ValueError(f"ExUnits mem must be non-negative, got {self.mem}")
-        if self.steps < 0:
-            raise ValueError(f"ExUnits steps must be non-negative, got {self.steps}")
-
-    def __add__(self, other: ExUnits) -> ExUnits:
-        """Component-wise addition of execution units."""
-        if not isinstance(other, ExUnits):
-            return NotImplemented
-        return ExUnits(mem=self.mem + other.mem, steps=self.steps + other.steps)
-
-    def __le__(self, other: ExUnits) -> bool:
-        """Component-wise less-than-or-equal (both mem and steps)."""
-        if not isinstance(other, ExUnits):
-            return NotImplemented
-        return self.mem <= other.mem and self.steps <= other.steps
-
-    def __lt__(self, other: ExUnits) -> bool:
-        """Component-wise less-than (at least one strictly less, both <=)."""
-        if not isinstance(other, ExUnits):
-            return NotImplemented
-        return self <= other and (self.mem < other.mem or self.steps < other.steps)
-
-    def exceeds(self, limit: ExUnits) -> bool:
-        """Check if this ExUnits exceeds the given limit in either dimension.
-
-        Returns True if mem > limit.mem OR steps > limit.steps.
-        This is the negation of __le__, used for clarity in validation code.
-        """
-        return self.mem > limit.mem or self.steps > limit.steps
-
+__all__ = [
+    "ALONZO_MAINNET_PARAMS",
+    "AlonzoProtocolParams",
+    "CertifyingPurpose",
+    "CostModels",
+    "ExUnits",
+    "Language",
+    "MintingPurpose",
+    "Prices",
+    "Redeemer",
+    "RedeemerTag",
+    "RewardingPurpose",
+    "ScriptPurpose",
+    "SpendingPurpose",
+    "as_cost_models",
+    "compute_script_integrity_hash",
+]
 
 # ---------------------------------------------------------------------------
 # RedeemerTag — script purpose tag in the redeemer map
@@ -206,82 +185,6 @@ ScriptPurpose = SpendingPurpose | MintingPurpose | RewardingPurpose | Certifying
 
 
 # ---------------------------------------------------------------------------
-# CostModel
-# ---------------------------------------------------------------------------
-
-
-CostModel = dict[str, int]
-"""Per-language cost model: maps builtin function names to cost parameters.
-
-Spec ref: Alonzo formal spec, ``CostModel = Map Text Integer``.
-Haskell ref: ``CostModel`` in ``Cardano.Ledger.Alonzo.Scripts``
-
-Each Plutus language version (PlutusV1, PlutusV2, ...) has its own cost model
-with a specific set of required parameter names.
-"""
-
-
-class Language(IntEnum):
-    """Plutus language versions.
-
-    Spec ref: Alonzo formal spec, ``Language``.
-    Haskell ref: ``Language`` in ``Cardano.Ledger.Alonzo.Scripts``
-    """
-
-    PLUTUS_V1 = 0
-    PLUTUS_V2 = 1
-    PLUTUS_V3 = 2
-
-
-# ---------------------------------------------------------------------------
-# Execution unit prices
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class ExUnitPrices:
-    """Prices for execution units, used to calculate script fees.
-
-    Spec ref: Alonzo formal spec, ``Prices = (prMem, prSteps)``.
-    Haskell ref: ``Prices`` in ``Cardano.Ledger.Alonzo.PParams``
-
-    Stored as rational numbers (numerator/denominator) to avoid floating
-    point imprecision, matching the Haskell ``Rational`` representation.
-    """
-
-    mem_price_numerator: int = 577
-    """Memory price numerator. Alonzo mainnet: 577/10000 = 0.0577 lovelace/unit."""
-
-    mem_price_denominator: int = 10000
-    """Memory price denominator."""
-
-    step_price_numerator: int = 721
-    """Step price numerator. Alonzo mainnet: 721/10000000 = 0.0000721 lovelace/unit."""
-
-    step_price_denominator: int = 10000000
-    """Step price denominator."""
-
-    def fee_for(self, ex_units: ExUnits) -> int:
-        """Calculate the fee in lovelace for given execution units.
-
-        fee = ceil(mem * prMem) + ceil(steps * prSteps)
-
-        Uses ceiling arithmetic to ensure the fee is never underpaid.
-
-        Spec ref: Alonzo formal spec, ``txscriptfee``.
-        Haskell ref: ``txscriptfee`` in ``Cardano.Ledger.Alonzo.TxInfo``
-        """
-        # Ceiling division: ceil(a * n / d) = (a * n + d - 1) // d
-        mem_fee = (
-            ex_units.mem * self.mem_price_numerator + self.mem_price_denominator - 1
-        ) // self.mem_price_denominator
-        step_fee = (
-            ex_units.steps * self.step_price_numerator + self.step_price_denominator - 1
-        ) // self.step_price_denominator
-        return mem_fee + step_fee
-
-
-# ---------------------------------------------------------------------------
 # Alonzo protocol parameters
 # ---------------------------------------------------------------------------
 
@@ -313,15 +216,20 @@ class AlonzoProtocolParams(MaryProtocolParams):
     Haskell ref: ``appMaxCollateralInputs`` in ``AlonzoEraPParams``
     """
 
-    cost_models: dict[Language, CostModel] = field(default_factory=dict)
+    cost_models: CostModels = field(default_factory=CostModels)
     """Cost models per Plutus language version.
 
     Spec ref: ``costmdls`` in Alonzo formal spec.
     Haskell ref: ``appCostModels`` in ``AlonzoEraPParams``
     """
 
-    execution_unit_prices: ExUnitPrices = field(default_factory=ExUnitPrices)
-    """Prices for script execution units.
+    execution_unit_prices: Prices = field(
+        default_factory=lambda: Prices(
+            NonNegativeInterval.bound_rational(Fraction(577, 10_000)),
+            NonNegativeInterval.bound_rational(Fraction(721, 10_000_000)),
+        )
+    )
+    """Prices for script execution units (Alonzo mainnet: 577/10000 and 721/10000000).
 
     Spec ref: ``prices`` in Alonzo formal spec.
     Haskell ref: ``appPrices`` in ``AlonzoEraPParams``
@@ -374,47 +282,35 @@ ALONZO_MAINNET_PARAMS = AlonzoProtocolParams()
 # ---------------------------------------------------------------------------
 
 
-def _serialize_cost_models_for_integrity(
-    cost_models: dict[Language, CostModel],
-    languages_used: set[Language],
-) -> bytes:
-    """Serialize cost models for script integrity hash computation.
+def as_cost_models(cost_models: CostModels | Mapping[Language, Sequence[int]]) -> CostModels:
+    """The legacy validators' cost models as the one ``CostModels`` type.
 
-    Only includes cost models for languages actually used in the transaction.
-    Cost model parameters are serialized in canonical (sorted key) order.
-
-    Spec ref: Alonzo formal spec, ``hashScriptIntegrity``.
-    Haskell ref: ``hashScriptIntegrity`` in
-        ``Cardano.Ledger.Alonzo.TxBody``
-
-    Args:
-        cost_models: All available cost models from protocol parameters.
-        languages_used: Set of Plutus language versions used in the tx.
-
-    Returns:
-        CBOR-encoded cost model data for hashing.
+    A ``Language -> [Int64]`` mapping holds each language's parameters in
+    ``ParamName`` order (the on-chain form); it is built with
+    ``mkCostModelLazy``. Removed with this module.
     """
-    from vibe.cardano.serialization import legacy_cbor
-
-    # Build a map: language_tag -> [cost_params_sorted_by_key]
-    result: dict[int, list[int]] = {}
-    for lang in sorted(languages_used, key=lambda l: l.value):
-        if lang in cost_models:
-            cm = cost_models[lang]
-            # Parameters sorted by key name, values in that order
-            result[lang.value] = [cm[k] for k in sorted(cm)]
-    return legacy_cbor.dumps(result)
+    if isinstance(cost_models, CostModels):
+        return cost_models
+    return mk_cost_models(
+        {Language(lang): mk_cost_model_lazy(lang, params) for lang, params in cost_models.items()}
+    )
 
 
 def compute_script_integrity_hash(
     redeemers: list[Redeemer],
     datums: list[bytes],
-    cost_models: dict[Language, CostModel],
+    cost_models: CostModels | Mapping[Language, Sequence[int]],
     languages_used: set[Language],
+    pv_major: int,
 ) -> bytes:
     """Compute the script integrity hash for an Alonzo transaction.
 
     scriptIntegrityHash = hash(redeemers || datums || language_views)
+
+    The language views are Haskell's (``getLanguageView`` / ``encodeLangViews``,
+    module 5.8). The redeemer and datum parts still re-encode instead of
+    hashing the original bytes: that is SER-11, owned by serialization 1.10
+    (``hashScriptIntegrity``), which replaces this whole function.
 
     This binds the script execution context to the transaction, preventing
     malleability of redeemer data and ensuring cost model agreement.
@@ -428,6 +324,7 @@ def compute_script_integrity_hash(
         datums: List of datum CBOR encodings witnessed in the transaction.
         cost_models: Cost models from protocol parameters.
         languages_used: Plutus language versions used in the transaction.
+        pv_major: Major protocol version (``getLanguageView``'s ``version``).
 
     Returns:
         32-byte Blake2b-256 hash.
@@ -451,8 +348,10 @@ def compute_script_integrity_hash(
     datum_values = [legacy_cbor.loads(d) for d in datums]
     datums_cbor = legacy_cbor.dumps(datum_values)
 
-    # Encode language views (cost models for used languages)
-    lang_views_cbor = _serialize_cost_models_for_integrity(cost_models, languages_used)
+    # ``encodeLangViews (Set.map (getLanguageView pp) langs)`` (Alonzo/PParams.hs:554-585).
+    lang_views_cbor = encode_lang_views(
+        {get_language_view(pv_major, as_cost_models(cost_models), lang) for lang in languages_used}
+    )
 
     # Concatenate and hash
     preimage = redeemers_cbor + datums_cbor + lang_views_cbor
