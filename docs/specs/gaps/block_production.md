@@ -627,10 +627,34 @@ if slot - tip_val.slot > 10:
 
 **Haskell does:** decides `checkLeaderNatValue (vrfLeaderValue rho) sigma f` on exact rationals, with the `FixedPoint` Taylor comparison of `Cardano.Ledger.NonIntegral`.
 
-**Delta:** the decision itself is the exact port (`vibe.cardano.consensus.protocol.leader`, checked against the 11.2.4 ledger oracle). Its inputs in `node/forge_loop.py` are interim until plan modules 3.7 and 3.11: `f` is rebuilt from the float in `NodeConfig.active_slot_coeff` through its shortest decimal form (`0.05` becomes exactly `1/20`, so the published genesis values give Haskell's `f`), and `sigma` is `Fraction(PoolInfo.relative_stake)`, the exact binary value of a float that was itself computed by a division, not `pool stake / total active stake`. The legacy integer stake map path is exact.
+**Delta:** the decision itself is the exact port (`vibe.cardano.consensus.protocol.leader`, checked against the 11.2.4 ledger oracle). Its inputs in `node/forge_loop.py` are interim until plan modules 3.7 and 3.11. `f` is rebuilt from the float in `NodeConfig.active_slot_coeff` through its shortest decimal form (`0.05` becomes exactly `1/20`, so the published genesis values give Haskell's `f`). `sigma` does not come from Haskell's `PoolDistr` (`calculatePoolDistr'`, cardano-ledger-core `Cardano/Ledger/State/SnapShots.hs:650-667`, which keeps every pool with `spssNumDelegators > 0` at its exact `spssStakeRatio`). It comes from `NodeKernel.stake_distribution` at loop start and then from `stake_tvar` (`Fraction(PoolInfo.relative_stake)`, the exact binary value of a float computed by a division; or a legacy integer map). If the pool is missing from both, sigma stays `0`. The divergence is not limited to float precision. On the M7.3 devnet genesis (cardano-testnet `create-testnet-data`, which delegates stake to every pool), vibe-node's sigma for pool 3 was exactly `0` for the whole of runs `20261223t211054-42ef` and `20261223t213008-5da2`. The loop logged `stake=0.00%` at start and `stake=0.0000%` on all 359 elections. Haskell's `PoolDistr` holds pool 3 with non-zero stake, because the Haskell nodes adopted pool 3's blocks, and a pool missing from `PoolDistr` fails header validation with `VRFKeyUnknown`. The known causes are fidelity review CPH-7, EPOCH-12 and EPOCH-16: the genesis path never seeds the instant stake, and the PoolDistr derivation is not `calculatePoolDistr`.
 
-**Implications:** for most VRF values the verdict is the same, but within about 10^-16 of the boundary the float sigma can flip a slot. That affects only whether vibe-node forges; it never accepts or rejects another node's block, which goes through header validation. Module 3.11 replaces the loop's call with `leader.check_is_leader` on the forecast ledger view's `PoolDistr` (the contract function is already implemented and checked against Haskell `checkIsLeader`).
+**Implications:** this is reachable from a node path, so it is a **defect**, not a kept gap. Every running vibe-node forger takes this path. With `f = 1`, `checkLeaderNatValue` leads without reading sigma, so the 3.6 devnet run exercises only that short-circuit. With any `f < 1` on this genesis, vibe-node is never elected, where Haskell would elect pool 3 in proportion to its stake. On a chain where the interim source does hold the pool, the float sigma can still flip a slot within about 10^-16 of the boundary. The divergence affects only whether vibe-node forges. It never accepts or rejects another node's block, because that goes through header validation. It cannot fork the chain, but a pool that never forges loses its rewards, and the forging criterion (devnet blocks accepted by Haskell at `f < 1`) cannot be met. Module 3.11 replaces the loop's call with `leader.check_is_leader` on the forecast ledger view's `PoolDistr`; the contract function is already implemented and checked against Haskell `checkIsLeader`. The PoolDistr itself must come from a `calculatePoolDistr` port (CPH-7, EPOCH-12) and genesis stake seeding (EPOCH-16).
 
-**Status:** interim; owned by plan modules 3.7 (genesis values) and 3.11 (forge loop).
+**Status:** defect (node path); owned by plan modules 3.7 (genesis values) and 3.11 (forge loop), with the PoolDistr port (CPH-7, EPOCH-12, EPOCH-16).
 
-**Discovered during:** M7.3.6 (leader value check)
+**Discovered during:** M7.3.6 (leader value check); sigma 0 measured in the M7.3 devnet run R2a (2026-12-23)
+
+## Forging — the forge loop skips slots that Haskell's forge loop checks
+
+**Spec reference:** none (node behaviour). Haskell: `forkBlockForging` (ouroboros-consensus 5.5.0.0, diffusion library, `Ouroboros/Consensus/NodeKernel.hs:539-564`) runs `forge` on `knownSlotWatcher` once for every slot. `forge` (`Ouroboros/Consensus/NodeKernel/Forge.hs:72-149`) exits early only for the reasons it traces: `getBlockContext` (`TraceSlotIsImmutable`, `TraceBlockFromFuture`), `TraceNoLedgerState`, `TraceNoLedgerView` (the slot is outside the ledger view's forecast range), `TraceForgeStateUpdateError`, `TraceNodeCannotForge` and `TraceNodeNotLeader`.
+
+**Era:** Shelley onwards
+
+**Spec says:** a slot leader may forge in every slot it leads.
+
+**Haskell does:** checks leadership in every slot from the first known slot. Nothing in `forge` reads a peer's tip or an epoch boundary.
+
+**Delta:** `node/forge_loop.py` adds five skips that are not in `forge`. This is fidelity review FORGE-6.
+
+1. **Initial peer-sync gate** (`forge_loop.py`, before the main loop). No leadership check runs until a peer's announced block number is above 0 and ours has reached it. The code comment says Haskell blocks "in an STM retry on CurrentSlotUnknown until the node is synced". That is wrong: `knownSlotWatcher` waits only for the wall clock to be known, and has no peer or sync condition. In both M7.3 devnet runs, vibe-node was up about 10 s before slot 0 but first checked leadership at slot 6 (run `20261223t211054-42ef`) and slot 7 (run `20261223t213008-5da2`).
+2. **`slot - tip.slot > 3k/f`** `continue`, and `slot > 10` with no tip. These approximate `TraceNoLedgerView`, but they measure from the selected tip's slot instead of using the HFC forecast horizon of the tip's ledger state.
+3. **`Forge.Loop.EpochBoundarySkip`**: the forge slot is more than one epoch after the tip.
+4. **`Forge.Loop.EpochBoundaryWait`**: the forge slot is exactly one epoch after the tip. Haskell ticks the chain-dependent state across the boundary instead (`tickChainDepState`).
+5. **Peer-ahead skip** ("Skipping forge at slot"): a peer's announced block number is more than one above our tip.
+
+**Implications:** all five are on the running node's forge path, so they are **defects**, not gaps. They only stop vibe-node from forging; they never change which blocks it accepts. A vibe-node that is the only producer on a chain never forges, because gate 1 waits for a peer. Gate 4 drops the first slots of every epoch that starts after the tip. Gate 5 trusts an unvalidated, monotonic peer tip, so a peer that announces an inflated tip stops forging. The f = 1 devnet check (M7.3.6) stays inside epoch 0, so it exercises only gate 1. Plan module M7.8.15 replaces `forge_loop.py` with a port of `forkBlockForging` and `forge`, which deletes all five.
+
+**Status:** defect (node path); owned by M7.8.15 (forge loop port), fidelity review FORGE-6.
+
+**Discovered during:** M7.3.6 devnet run R2a (2026-12-23), review of the run's forge-loop log

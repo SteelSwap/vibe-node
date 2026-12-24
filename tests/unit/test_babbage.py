@@ -20,6 +20,7 @@ Spec references:
 from __future__ import annotations
 
 import hashlib
+from fractions import Fraction
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -35,7 +36,7 @@ from pycardano.key import PaymentSigningKey, PaymentVerificationKey
 from pycardano.network import Network
 from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 
-from vibe.cardano.ledger.alonzo_types import ExUnitPrices, ExUnits
+from vibe.cardano.ledger.alonzo_types import ExUnits, Prices
 from vibe.cardano.ledger.babbage import (
     BabbageValidationError,
     _reference_inputs_not_in_utxo,
@@ -54,6 +55,7 @@ from vibe.cardano.ledger.babbage_types import (
     DatumOptionTag,
     ReferenceScript,
 )
+from vibe.cardano.ledger.core.base_types import NonNegativeInterval
 
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
@@ -74,11 +76,9 @@ TEST_PARAMS = BabbageProtocolParams(
     coins_per_utxo_word=4310,
     coins_per_utxo_byte=4310,
     max_val_size=5000,
-    execution_unit_prices=ExUnitPrices(
-        mem_price_numerator=1,
-        mem_price_denominator=1,
-        step_price_numerator=1,
-        step_price_denominator=1,
+    execution_unit_prices=Prices(
+        NonNegativeInterval.bound_rational(Fraction(1, 1)),
+        NonNegativeInterval.bound_rational(Fraction(1, 1)),
     ),
 )
 

@@ -132,7 +132,49 @@ infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
 # Memory soak: the m7.0.13 sampler on the real node processes (current RSS, cgroup, docker stats)
 infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
     -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
+
+# Tip monitor (criterion 7): a partition on a fresh devnet, then on a second
+# one 2 h control, stop vibe and freeze forging
+infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
+    -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition; \
+        infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
 ```
+
+### Tip monitor (criterion 7)
+
+`vibe.tools.oracle.tipmon` (m7.0.7) measures acceptance criterion 7 on the
+devnet. Every second it reads every node's tip at once: the Haskell nodes
+with `cardano-cli query tip`, vibe with `cardano-cli ping --mode tip` over
+N2N. Two nodes agree in a round when one's tip is in the other's recent tip
+history and their slots are at most 2160 apart. vibe is checked against each
+Haskell node, and the two Haskell nodes against each other as the control.
+It fails closed: a node that cannot be read is a failure (`unreachable`,
+`timeout`, `parse`, `missing`), never agreement.
+
+A per-node stall watchdog ports cardano-testnet's `chainStallWatchdog`. It
+trips when a node's block number has not changed for `max 60 (2 x horizon)`
+seconds. The horizon is `ceiling (3k / f)` slots of the devnet genesis (k = 5,
+f = 0.05, 0.1 s slots: 30 s, so a trip after 60 s). The output is
+`samples.jsonl` plus a `summary.json` that the m7.0.13 soak report embeds.
+The design, the Haskell citations and the phases of `tipmon-check.sh` are in
+`infra/devnet/README.md`, "The tip monitor". The recorded runs are in
+`infra/devnet/results/m7.0.7/`. In the 2 h control the two Haskell nodes
+agreed in 7,058 of 7,059 rounds. The one exception is a false divergence: four
+blocks arrived within 1.5 s, and each node passed the other's sampled tip
+between two of its own samples. The rule compares sampled tips, not chains.
+A match is void when either node was sampled at a different block of the
+other's tip height (fork evidence). That keeps a short fork, which resolves
+within the 10 s lookahead, from scoring as agreement, at the cost of an
+occasional false divergence on a burst of blocks. A vibe tip also counts only
+when a Haskell node reported it, or when vibe is behind and catches up to the
+Haskell tip within the lookahead, so a garbage or foreign vibe tip never
+matches through vibe's own history. A ping tip with an empty hash and a
+non-zero slot is a `parse` failure, not genesis, and round times come from a
+monotonic clock.
+
+The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
+suite) check the agreement rule, every fail-closed path and the watchdog. They
+use tips the 11.2.4 binaries printed and recorded devnet rounds.
 
 The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
@@ -211,6 +253,7 @@ the entry must be updated with the new reason. The vocabulary is closed
 | `GoldenCheckError` | The golden harness's own mismatch (a subclass of `AssertionError`) |
 | `CodecError` | A vibe protocol codec rejected Haskell's bytes (`vibe.core.protocols.codec`) |
 | `NameError` | A bug in vibe code, named by the note |
+| `UnsupportedEra` | A strict vibe codec met the Dijkstra era (index 7), which the 11.2.4 repair target stops on (`vibe.cardano.consensus.hardfork.cardano.eras`; upgrade track) |
 | `Failed` | `pytest.fail(...)`; needs `match` because the class alone says nothing |
 
 To find what a registered test raises, run it with `--runxfail`, which ignores
@@ -258,7 +301,7 @@ copied into the repo.
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | Harness | `packages/vibe-tools/src/vibe/tools/conformance/golden.py` | The vendored roots (`CORPORA`), case ids and kinds (`describe`), the manifest, `iter_golden`/`golden_case` (the `GoldenCase` of `vibe.tools.oracle.types`), the per-case check (`check_codec_case`) and the per-kind table |
-| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 635 at the 11.2.4 pins (407 from m7.0.4's roots, 228 from m7.0.4b's extra roots): 25 pass, 21 skipped (unread), 589 divergent |
+| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 635 at the 11.2.4 pins (407 from m7.0.4's roots, 228 from m7.0.4b's extra roots): 64 pass, 21 skipped (unread), 550 divergent |
 | Adapters | `tests/conformance/golden/golden_adapters/<system>.py` | One `CodecAdapter` per kind, wiring vibe's existing codecs (`register_codec`) |
 | Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Per the case's check mode (`check_mode`): decode and re-encode byte-identical (`round-trip`), decode only (`decode`), and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes. `unread` files (no Haskell test reads them, `UNREAD`) are SKIPPED with the reason via `no_haskell_check`, never passing; `check_codec_case` raises `UnreadGoldenError` for them |
 | Check modes | `tests/conformance/golden/test_check_modes.py` | Re-derives each extra-root file's check mode, the readers of the `ledger/` era goldens, and the unread files, from the Haskell test sources at the pins |

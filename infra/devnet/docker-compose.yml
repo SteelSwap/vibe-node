@@ -43,6 +43,9 @@ services:
     volumes:
       - env:/env:ro
       - node1:/data
+      # Haskell's own answers (query tip, protocol-state, era-history),
+      # written here by run_devnet_tests.sh and read by devnet-tests.
+      - dump:/dump
     command: &node-run
       - sh
       - -c
@@ -109,8 +112,10 @@ services:
       - --shelley-operational-certificate
       - /env/pools-keys/pool3/opcert.cert
 
-  # The live N2N tests in tests/integration/devnet, against haskell-node-1
-  # (infra/devnet/scripts/run_devnet_tests.sh).
+  # The live tests in tests/integration/devnet, against haskell-node-1
+  # (infra/devnet/scripts/run_devnet_tests.sh): N2N to the node, the
+  # generated environment (genesis files, configuration.yaml) at /env, and
+  # the node's own query answers at /dump.
   devnet-tests:
     profiles: [tests]
     build:
@@ -119,9 +124,15 @@ services:
       target: devnet-tests
     image: vibe-devnet-tests:local
     restart: "no"
+    volumes:
+      - env:/env:ro
+      - dump:/dump:ro
     environment:
       VIBE_DEVNET_N2N: haskell-node-1:3001
       VIBE_DEVNET_MAGIC: ${DEVNET_MAGIC:-42}
+      VIBE_DEVNET_PROFILE: ${PROFILE:-conway}
+      VIBE_DEVNET_ENV: /env
+      VIBE_DEVNET_DUMP: /dump
 
   # The LIVE-7 shape, for scripts/memsoak.sh only: vibe-node started the way the
   # old images started it, `uv run python -m vibe.cardano.node`, so the
@@ -150,12 +161,46 @@ services:
       - /env/node-data/node3/topology.json
       - --database-path
       - /data/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
     environment:
       VIBE_PEERS: haskell-node-1:3001
     # Its own volume: with both profiles up it must not share pool 3's DB.
     volumes:
       - env:/env:ro
       - standin:/data
+
+  # The tip monitor (m7.0.7, vibe.tools.oracle.tipmon) on the toolbox image:
+  # cardano-cli query tip on each Haskell node's socket (its data volume,
+  # read-only) and cardano-cli ping --mode tip to vibe over N2N. Results go to
+  # the tipmon volume (/out); scripts/tipmon-check.sh copies them out.
+  # TIPMON_NODES, TIPMON_DURATION (seconds; empty = until stopped) and
+  # TIPMON_ARGS (extra `run` options) select what it watches.
+  tipmon:
+    profiles: [monitor]
+    image: vibe-devnet-init:11.2.4
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    volumes:
+      - env:/env:ro
+      - node1:/sockets/haskell-node-1:ro
+      - node2:/sockets/haskell-node-2:ro
+      - ../../packages/vibe-tools/src:/opt/vibe-tools:ro
+      - tipmon:/out
+    environment:
+      PYTHONPATH: /opt/vibe-tools
+      PYTHONDONTWRITEBYTECODE: "1"
+      TIPMON_MAGIC: ${DEVNET_MAGIC:-42}
+      TIPMON_DURATION: ${TIPMON_DURATION:-}
+      TIPMON_NODES: ${TIPMON_NODES:-haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket,haskell-node-2=haskell:cli:/sockets/haskell-node-2/node.socket,vibe-uv-standin=vibe:ping:vibe-uv-standin:3001}
+      TIPMON_ARGS: ${TIPMON_ARGS:-}
+    entrypoint: ["sh", "-c", "exec python3 -m vibe.tools.oracle.tipmon run --genesis /env/shelley-genesis.json --out /out $$TIPMON_ARGS"]
 
   # A keyless vibe-node relay for scripts/killcycle.sh (M7.2.6): the vibe-node
   # image and entrypoint, the vibe-node service's `run` flags minus every
@@ -209,8 +254,10 @@ services:
 
 volumes:
   env:
+  dump:
   node1:
   node2:
   node3:
   standin:
+  tipmon:
   relay:

@@ -1423,3 +1423,43 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept.
 
 **Discovered during:** M7.3.4 (VNODE-507)
+
+---
+
+## Consensus — the HFC reads Conway's next-epoch parameters by projection, and has no pre-Conway `ShelleyGovState` or Byron update state
+
+**Spec reference:** none (consensus). Haskell: `shelleyTransition` (ouroboros-consensus-cardano `Shelley/ShelleyHFC.hs:193-228`), `pparamsUpdate` (`Shelley/Ledger/Inspect.hs:51-60`), `nextEpochUpdatedPParams` (cardano-ledger-core `State/Governance.hs:125-133`), `byronTransition` (`Byron/ByronHFC.hs:161-208`).
+
+**Era:** Byron … Conway
+
+**Spec says:** nothing; the HFC is a consensus construction.
+
+**Haskell does:** decodes the whole ledger state, so `shelleyTransition` reads `nextEpochUpdatedPParams` from the typed gov state of every Shelley-based era (`ShelleyGovState` before Conway, `ConwayGovState` from Conway), and Byron's `byronTransition` reads the Byron update state's adopted protocol version.
+
+**Delta:** the ledger's `NewEpochState` codec still holds the gov state as one undecoded term (its typed hook is m7.4.3's). For Conway, `consensus.shelley.ledger` reads that term read-only: it checks the 7-field `ConwayGovState` record, decodes the sixth field (`FuturePParams`) with the ledger's own decoder and skips the other fields whole (decision of 2026-12-23, route (b); a full decode also needs the credential decoder, m7.1.4). Before Conway there is no `ShelleyGovState` decoder, so a protocol-version trigger out of Shelley … Babbage raises `GovStateNotDecoded`, and one out of Byron raises `ByronLedgerNotDecoded` (Byron is DEFER-LOW). Both are raised only when the answer would be needed; `k` blocks after the voting deadline is tested first, as Haskell's guards are pure.
+
+**Implications:** none for a node started from a Conway Mithril snapshot, which only ever asks the Conway question. Replaying pre-Conway history with protocol-version triggers (mainnet and preprod from genesis) stops with a typed error instead of guessing an era boundary. The projection reads the same parameters Haskell reads from a term the snapshot load already accepted, but it does not re-validate the skipped fields.
+
+**Status:** kept until m7.4.3 types the gov state in the `NewEpochState` codec and the ledger ports `ShelleyGovState` (then `_conway_future_pparams` goes away).
+
+**Discovered during:** M7.3.12 (VNODE-512)
+
+---
+
+## Consensus — the disk telescopes keep a current Byron ledger state and a Byron or TPraos protocol state undecoded
+
+**Spec reference:** none. Haskell: `EncodeDisk`/`DecodeDisk (HardForkBlock xs)` for `LedgerState` and `HardForkChainDepState` (`HardFork/Combinator/Serialisation/SerialiseDisk.hs:111-160`) with Byron's `encodeByronLedgerState`, `PBftState` and the Shelley `TPraosState` codecs.
+
+**Era:** Byron (ledger state); Byron, Shelley … Alonzo (protocol state)
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes the current era's state in full in every era.
+
+**Delta:** `consensus.hardfork.combinator.serialise_disk` decodes the telescope itself in every era, a current `ShelleyLedgerState` (Shelley … Conway) and a current `PraosState` (Babbage, Conway) in full, and keeps a current Byron ledger state or a current `PBftState`/`TPraosState` as one undecoded term that is written back unchanged. Past eras hold only bounds, so this affects only a chain whose tip is in those eras. The golden tests refuse those cases rather than count a byte copy as a codec (`tests/conformance/divergences/byron-deferred.toml`).
+
+**Implications:** none for a Conway chain. Syncing from genesis through Byron and the TPraos eras needs the Byron ledger and PBFT (m7.4.27) and the TPraos state (m7.3.18).
+
+**Status:** kept (DEFER-LOW).
+
+**Discovered during:** M7.3.12 (VNODE-512)
