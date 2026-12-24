@@ -28,6 +28,17 @@ with stubs first on PATH:
   docker's conflict error (an image a stopped container uses), and
   ``STUB_REPO_REF`` (a format with ``{repo}`` and ``{tag}``) is how a compose
   file names the repo-built images (default ``{repo}:{tag}``).
+  Containers, volumes and networks carry a compose project label
+  (``objects.json``: kind -> name -> ID and project, none for unlabelled):
+  ``compose up``/``create`` label theirs with the project, ``run``/``create
+  --name`` with its ``--label com.docker.compose.project=P``, and
+  ``container``/``volume``/``network inspect -f`` resolve a name, or an ID
+  prefix (containers and networks; volumes have no ID), and render that label
+  (follow-ups part 3). Dangling images (``image-meta.json`` entries marked
+  ``dangling``, with their labels) are listed by ``image ls -q --no-trunc
+  --filter dangling=true`` and read by ``image inspect -f FMT ID...``.
+  docker's own options before the subcommand (``-D``, ``--debug``, ``-l X``,
+  ``--log-level=X``) are recorded and skipped.
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
 * fd probes (``Host.probe()``, for the tests that ask): a wrapper in front of
   each program host-run.sh starts (``PROBED``, docker aside) that appends
@@ -44,6 +55,7 @@ Nothing here needs Docker, SSH or the devnet host.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -132,6 +144,32 @@ def meta():
     p = state / "image-meta.json"
     return json.loads(p.read_text()) if p.exists() else {}
 
+KINDS = {"container": "containers", "volume": "volumes", "network": "networks"}
+PROJECT_LABEL = "com.docker.compose.project"
+
+def objects():
+    p = state / "objects.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+def label_object(kind, name, project):
+    o = objects()
+    ident = hashlib.sha256(f"{kind}:{name}".encode()).hexdigest()
+    o.setdefault(kind, {})[name] = {"id": ident, "project": project}
+    (state / "objects.json").write_text(json.dumps(o))
+
+def find_object(kind, ref):
+    # docker's lookup: an exact name, else a unique ID prefix (a volume is
+    # known by its name only).
+    known = names(kind)
+    ref = ref.removeprefix("/") if kind == "containers" else ref
+    info = objects().get(kind, {})
+    if ref in known:
+        return info.get(ref, {"id": hashlib.sha256(f"{kind}:{ref}".encode()).hexdigest(), "project": None})
+    if kind == "volumes" or not ref:
+        return None
+    hits = [info.get(n) for n in known if (info.get(n) or {}).get("id", "").startswith(ref)]
+    return hits[0] if len(hits) == 1 else None
+
 LABEL = "org.opencontainers.image.revision"
 TAG = os.environ.get("VIBE_DEVNET_IMAGE_TAG") or "local"
 # The compose file's repo-built services and their repositories.
@@ -187,14 +225,23 @@ def build(services):
 # same inside {{with index ...}} prints nothing.
 BARE_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{index \. \"([^\"]+)\"\}\}\{\{end\}\}\{\{end\}\}")
 WITH_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{with index \. \"([^\"]+)\"\}\}\{\{\.\}\}\{\{end\}\}\{\{end\}\}\{\{end\}\}")
+# A volume's or network's labels are .Labels, not .Config.Labels.
+TOP_LABEL = re.compile(r"\{\{with \.Labels\}\}\{\{with index \. \"([^\"]+)\"\}\}\{\{\.\}\}\{\{end\}\}\{\{end\}\}")
+
+def render_object(fmt, info):
+    labels = {PROJECT_LABEL: info["project"]} if info.get("project") else {}
+    out = fmt.replace("{{.Id}}", info["id"])
+    out = WITH_LABEL.sub(lambda mo: labels.get(mo.group(1), ""), out)
+    return TOP_LABEL.sub(lambda mo: labels.get(mo.group(1), ""), out)
 
 def render(fmt, ident):
     info = meta().get(ident, {})
     rev = info.get("revision", "")
     out = fmt.replace("{{.Id}}", ident).replace("{{.Created}}", info.get("created", "2026-12-23T00:00:00Z"))
     out = out.replace("{{json .Metadata.LastTagTime}}", json.dumps(info.get("tagged") or "0001-01-01T00:00:00Z"))
-    out = BARE_LABEL.sub(lambda mo: (rev or "<no value>") if mo.group(1) == LABEL else "<no value>", out)
-    return WITH_LABEL.sub(lambda mo: rev if mo.group(1) == LABEL else "", out)
+    labels = {**info.get("labels", {}), **({LABEL: rev} if rev else {})}
+    out = BARE_LABEL.sub(lambda mo: labels.get(mo.group(1)) or "<no value>", out)
+    return WITH_LABEL.sub(lambda mo: labels.get(mo.group(1), ""), out)
 VALUED = {"-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"}
 
 def compose(args):
@@ -223,6 +270,10 @@ def compose(args):
         put("containers", names("containers") + [f"{project}-{s}-1" for s in svcs])
         put("volumes", names("volumes") + [f"{project}_env"])
         put("networks", names("networks") + [f"{project}_default"])
+        for s in svcs:
+            label_object("containers", f"{project}-{s}-1", project)
+        label_object("volumes", f"{project}_env", project)
+        label_object("networks", f"{project}_default", project)
     elif sub == "down":
         own = lambda n: n.startswith(project + "-") or n.startswith(project + "_")
         for kind in ("containers", "volumes", "networks"):
@@ -230,6 +281,11 @@ def compose(args):
     elif sub == "logs":
         print("stub logs")
 
+# docker's own options before the subcommand (the short slot allows these).
+while argv and argv[0] in ("-D", "--debug", "-l", "--log-level") or (
+    argv and argv[0].startswith(("--log-level=", "-l"))
+):
+    argv = argv[2:] if argv[0] in ("-l", "--log-level") else argv[1:]
 if not argv:
     sys.exit(0)
 cmd = argv[0]
@@ -243,6 +299,20 @@ elif cmd == "rm":
 elif cmd in ("volume", "network") and argv[1] == "rm":
     gone = set(argv[2:])
     put(cmd + "s", [n for n in names(cmd + "s") if n not in gone])
+elif cmd in KINDS and len(argv) > 1 and argv[1] == "inspect":
+    info = find_object(KINDS[cmd], argv[-1])
+    if info is None:
+        print(f"Error: No such {cmd}: {argv[-1]}", file=sys.stderr)
+        sys.exit(1)
+    print(render_object(argv[3], info) if argv[2] == "-f" else info["id"])
+elif cmd == "image" and argv[1] in ("ls", "list") and "dangling=true" in argv:
+    print("\n".join(i for i, m in meta().items() if m.get("dangling")))
+elif cmd == "image" and argv[1] == "inspect" and argv[2] == "-f" and argv[4:] and all(
+    a.startswith("sha256:") and a in meta() for a in argv[4:]
+):
+    # Images by ID, several at once (the dangling count).
+    for ident in argv[4:]:
+        print(render(argv[3], ident))
 elif cmd == "image" and argv[1] == "inspect":
     img = images().get(resolve(argv[-1]))
     if img is None:
@@ -288,7 +358,10 @@ elif cmd == "image" and argv[1] == "rm":
 elif cmd == "compose":
     compose(argv[1:])
 elif cmd in ("run", "create") and "--name" in argv and ("-d" in argv or cmd == "create"):
-    put("containers", names("containers") + [argv[argv.index("--name") + 1]])
+    name = argv[argv.index("--name") + 1]
+    put("containers", names("containers") + [name])
+    marks = [a for a in argv if a.startswith(PROJECT_LABEL + "=")]
+    label_object("containers", name, marks[-1].partition("=")[2] if marks else None)
 """
 
 SSH = r"""
@@ -514,6 +587,25 @@ class Host:
         self.put("images", [f"{n} {i}" for n, i in table.items()])
         m = self.meta()
         m[ident] = {"created": created, "revision": revision, "tagged": tagged}
+        (self.state / "image-meta.json").write_text(json.dumps(m))
+
+    def add_object(self, kind: str, name: str, project: str | None = None) -> str:
+        """A container, volume or network (``kind`` plural) named ``name``,
+        labelled ``com.docker.compose.project=project`` (None: unlabelled).
+        Returns its ID (a volume's is never used: docker knows it by name).
+        """
+        self.put(kind, self.names(kind) + [name])
+        p = self.state / "objects.json"
+        o = json.loads(p.read_text()) if p.exists() else {}
+        ident = hashlib.sha256(f"{kind}:{name}".encode()).hexdigest()
+        o.setdefault(kind, {})[name] = {"id": ident, "project": project}
+        p.write_text(json.dumps(o))
+        return ident
+
+    def add_dangling(self, ident: str, labels: dict[str, str]) -> None:
+        """An untagged image: in no name's table entry, with ``labels``."""
+        m = self.meta()
+        m[ident] = {"created": "2026-12-23T00:00:00Z", "labels": labels, "dangling": True}
         (self.state / "image-meta.json").write_text(json.dumps(m))
 
     def probe(self) -> None:

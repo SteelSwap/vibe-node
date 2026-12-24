@@ -163,6 +163,7 @@ sequenceDiagram
     H->>D: COMMAND (long: vibe-devnet-<session>-<run-id>; short: vibe-devshort-<session>-<run-id>, under timeout)
     H->>D: trap EXIT/INT/TERM/HUP: save logs, compose down -v
     H->>D: long: tag each :local of the shipped commit <repo>:<commit12>, keep the 5 newest such tags
+    H->>D: long: print the count of untagged vibe-devnet-* images (read-only, never pruned)
     H->>H: clear HOLDER, release the lock(s)
 ```
 
@@ -243,23 +244,94 @@ every prune (`image`, `system`, `container`,
 names the subcommand and says the short slot cannot remove, prune or scale:
 images and the build cache are shared by every run, and each service runs
 once. The wrapper finds the subcommand past docker's and compose's own
-options (`docker --context x rmi ...`, `docker compose -f F -p P up --scale
+options (`docker -D rmi ...`, `docker compose -f F -p P up --scale
 x=2`, compose's hidden, deprecated `--workdir DIR` included, which also
 counts for the build and project checks). `compose down` (`-v`, `--remove-orphans`) and `docker rm`/`container
-rm` of the run's own containers still work, as do image reads. docker's
-global options (`--context`, `-H`, ...) are refused. Compose runs only as the run's own
+rm` of the run's own containers still work, as do image reads. Compose runs only as the run's own
 project: a `-p` or `COMPOSE_PROJECT_NAME` naming another is refused, so a
 short run cannot reach the long slot's devnet. A `docker run`/`create`
 container is named `<project>-run-...` (a `--name` must start with
-`<project>-`), so even a detached one is removed by the teardown's sweep
-instead of outliving the limit. The wrapper stops accidental builds and
-escapes; it is not a sandbox. If the pinned oracle image is not on the
+`<project>-`) and labelled `com.docker.compose.project=<project>`, so even a
+detached one is removed by the teardown's sweep instead of outliving the
+limit, and the run can stop and remove it (below); a `--label` that puts it
+in another project is refused. If the pinned oracle image is not on the
 host, a short run stops at once with a message instead of building it. By
 default the images the short slot uses are whatever the last long-slot build
 left under their tags (`vibe-devnet-init:11.2.4`, `vibe-devnet-vibe-node:local`,
 `vibe-devnet-tests:local`), possibly from another branch, and the run log
 names each image's ID, creation time and revision. A short check of this
 commit's vibe-node or test code needs `--require-image-commit` (next).
+
+**Options before the subcommand: an allowlist** (follow-ups part 3). The
+wrapper accepts, before docker's subcommand and before compose's, only the
+options on two lists in `lib/short-slot-bin/docker`, and refuses any other
+with a message that names it (fail closed: an option nobody listed is
+refused, instead of an option somebody remembered to deny). Each entry
+records whether the option takes a value, given as the next argument or as
+`--opt=value` (short ones also `-oVALUE`, `-o=VALUE`), so the subcommand is
+always found past it.
+
+| Before | Option | Value | Why it is allowed |
+|---|---|---|---|
+| `docker` | `--version`, `-v`, `--help`, `-h` | no | print and exit |
+| `docker` | `-D`, `--debug` | no | the client's own debug output |
+| `docker` | `-l`, `--log-level` | yes | the client's own log level |
+| `docker compose` | `-f`, `--file` | yes | used by `smoke.sh`, `run_devnet_tests.sh`, `killcycle.sh`, `memsoak.sh`, the teardown and every compose example here |
+| `docker compose` | `-p`, `--project-name` | yes | used the same way; the project must still be the run's own |
+| `docker compose` | `--profile` | yes | used by `run_devnet_tests.sh`, `killcycle.sh`, the teardown and the build example above |
+| `docker compose` | `--project-directory`, `--workdir` (its hidden, deprecated alias) | yes | only where relative paths resolve |
+| `docker compose` | `--ansi`, `--progress`, `--parallel` | yes | output and concurrency only |
+| `docker compose` | `--dry-run` | no | runs nothing |
+
+Not on the lists, so refused: docker's `--context`, `-c`, `-H`/`--host`,
+`--config` and the `--tls*` options (another daemon, or another CLI
+configuration with its own plugins), and compose's `--env-file`,
+`--compatibility`, `--all-resources` and any other. Nothing in the repo uses
+them in a short run; one that becomes needed is added to the list with its
+reason. The Docker-free tests run every docker call of the scripts that the
+short-run examples above and in `docs/reference/testing.md` start through
+the wrapper and expect each to pass.
+
+**Only the run's own project** (follow-ups part 3). A short run removes and
+controls only its own compose project's containers, volumes and networks.
+These commands pass only when every object they name carries docker
+compose's own label `com.docker.compose.project=<the run's project>`
+(`$PROJECT`, which `host-run.sh` gives the command, `vibe-devshort-...`):
+
+| Kind | Commands (and their `docker container ...` forms) | Why |
+|---|---|---|
+| container | `rm` (`container rm`/`remove`), `stop`, `kill`, `restart` | removes or stops another run's node |
+| container | `pause`, `unpause`, `start` | freezes, or starts what another run stopped on purpose (a kill cycle's relay) |
+| container | `update` | changes another run's memory, CPU or restart policy |
+| container | `rename` (the old name) | moves another run's container out of its slot's sweep |
+| container | `exec`, `attach` (the container), `cp` (the `CONTAINER:PATH` side) | runs a process in, signals, or writes files into another run's container |
+| volume | `volume rm`, `volume remove` | deletes another run's chain data or generated keys |
+| network | `network rm`, `network remove` | removes another run's network |
+| network | `network connect`, `network disconnect` (the network and the container) | joins two devnets, or cuts a node off |
+
+The wrapper reads the label through the real docker
+(`docker container|volume|network inspect -f ... -- REF`), so a name and an
+ID prefix resolve exactly as the command would resolve them (volumes have
+names only). It is never decided by a name prefix. An object of another
+project, one with no compose project label, one that does not exist (or an
+ambiguous ID prefix) is refused, and the message names each such object and
+its project; one such object refuses the whole command. `compose
+down`/`rm`/`stop`/`kill` of the run's own project work as before, and
+compose with another project's `-p` stays refused. Read-only commands
+(`ps`, `logs`, `inspect`, `volume ls`, `network ls`) are not restricted.
+Because `docker rm -f` of a container that is already gone is now refused
+instead of a silent success, a short script should remove only what it
+knows exists.
+
+**What the wrapper keeps, and its limits.** `compose down --rmi` stays
+refused; scaling through a compose file's own `scale:`/`replicas:` is
+accepted (only `compose scale` and `--scale` are refused). The wrapper stops
+accidental builds and escapes; it is not a sandbox. Out of its scope: a
+direct path to the real docker (`VIBE_DEVNET_REAL_DOCKER`, or an absolute
+path), another run's object named only inside a `docker run` option (`-v
+VOLUME:...`, `--network`, `--volumes-from`, `--pid container:...`), and a
+`com.docker.compose.project` label that a compose file or a
+`--label-file` sets itself.
 
 **Image tags and `--require-image-commit`.** Three images are built from the
 repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
@@ -325,6 +397,25 @@ and the ledger-oracle devnet scripts also use).
   creation time cannot be read, retention leaves that repository alone. A
   `docker image rm` that docker refuses (an image a container still uses) is
   reported and the tag kept.
+- *Untagged images* (follow-ups part 3). Each rebuild of `:local` or
+  `:11.2.4` leaves the previous image untagged (dangling), and the slots
+  never prune. Every long-slot teardown (plain or exclusive) prints how many
+  such images are on the host, per repository, for example
+  `devnet-run: 79 untagged vibe-devnet-* images on the host (not pruned):
+  vibe-devnet-vibe-node 13, vibe-devnet-tests 23, vibe-devnet-init 43`.
+  It only reads (`docker image ls -q --filter dangling=true`, then one
+  `docker image inspect`); it never removes or prunes. docker keeps no
+  record of an untagged image's old name (no `RepoTags`, and a local build
+  has no `RepoDigests`), so the count goes by the labels compose itself puts
+  on every image it builds: `com.docker.compose.project` is a long run's
+  `vibe-devnet-...` (only long runs build), and
+  `com.docker.compose.service` is a service that builds one of the three
+  repositories (`vibe-node` and `vibe-relay`: `vibe-devnet-vibe-node`;
+  `devnet-tests` and `vibe-uv-standin`: `vibe-devnet-tests`; `devnet-init`:
+  `vibe-devnet-init`). Not by the revision label: the init image inherits the
+  toolbox image's (the cardano-node commit), and other images carry one too.
+  An image built outside compose or by another project is not counted. A
+  short teardown prints nothing: the short slot builds nothing.
 - *Which tags are newest.* By each image's last tag time (docker's
   `Metadata.LastTagTime`: when its build tagged it `:local`, or the teardown
   tagged it), and by its creation time (`.Created`) where docker records no

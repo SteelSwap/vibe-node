@@ -3,9 +3,12 @@
 # this directory first on the command's PATH and the real docker in
 # VIBE_DEVNET_REAL_DOCKER. The short slot never builds or pulls an image:
 # builds go through the long slot. So:
+# * before the subcommand only the options on DOCKER_OPTS (docker's own) and
+#   COMPOSE_OPTS (compose's own) pass (follow-ups part 3, fail closed); any
+#   other (--context, -H, --config, --env-file, ...: another daemon, another
+#   CLI configuration, or a way past these checks) is refused, naming it;
 # * docker build, buildx, builder and pull, and docker image build/pull, are
-#   refused (exit 3), and so are docker's global options (--context, -H, ...:
-#   another daemon, or a way past this check), except --version and --help;
+#   refused (exit 3);
 # * so are docker tag, load, import and commit (and their image/container
 #   forms): they make or rename an image, such as a per-commit tag or :local
 #   that another run then trusts;
@@ -15,16 +18,27 @@
 #   compose down --rmi. Images and the build cache belong to every run, and
 #   the run's own containers, volumes and networks go with compose down and
 #   docker rm, which still work. These are found past docker's and compose's
-#   own options (docker --context x rmi ..., compose -f F -p P up --scale
-#   ..., compose's hidden --workdir DIR included), so the refusal names the
+#   own options (docker -D rmi ..., compose -f F -p P up --scale ...,
+#   compose's hidden --workdir DIR included), so the refusal names the
 #   subcommand;
+# * removing or controlling a container, volume or network (follow-ups part
+#   3: docker rm, stop, kill, restart, pause, unpause, start, update, rename,
+#   exec, attach and cp, and their container forms; volume rm/remove; network
+#   rm/remove, connect and disconnect) is allowed only when every object it
+#   names carries docker compose's own label com.docker.compose.project=
+#   $PROJECT, read through the real docker's inspect (so a name and an ID
+#   prefix resolve alike). Another project's object, an unlabelled one or a
+#   missing one is refused, naming it and its project;
 # * docker run/create (and docker container run/create) get --pull=never, so
 #   a missing image fails instead of being pulled; with
 #   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 every argument that names a repo-built
 #   image must carry the shipped commit, as in compose (below). Their container is named
 #   after the run's project ($PROJECT-run-..., unless --name already starts
 #   with "$PROJECT-"), so the teardown's sweep removes it even if it was
-#   started detached: no container outlives the run's limit;
+#   started detached: no container outlives the run's limit. It is labelled
+#   com.docker.compose.project=$PROJECT, so the run can stop and remove it
+#   (compose itself ignores a container with no service label); a label
+#   naming another project is refused;
 # * docker compose runs only as the run's own project ($PROJECT; -p or
 #   COMPOSE_PROJECT_NAME naming another is refused), so it cannot reach the
 #   other slot's devnet or leave resources the teardown misses;
@@ -41,7 +55,10 @@
 #   never (up/create also --no-build); docker compose watch is refused;
 # * everything else goes to the real docker unchanged, docker image inspect
 #   (and its label read) included.
-# It guards against a check that would build by accident; it is not a sandbox.
+# It guards against a check that would build or reach another run by
+# accident; it is not a sandbox: a direct path to the real docker, an object
+# named only inside a docker run option (-v, --network, --volumes-from), or a
+# label a command sets itself are out of its scope.
 set -euo pipefail
 
 real="${VIBE_DEVNET_REAL_DOCKER:?the short-slot docker runs only under infra/devnet/devnet-run}"
@@ -58,27 +75,72 @@ nochange() {
          "compose down and docker rm of the run's own containers still work." >&2
     exit 3
 }
-# docker's global options that take a value as the next argument.
-global_valued() {
-    case "$1" in -c | --context | -H | --host | -l | --log-level | --config | --tlscacert | --tlscert | --tlskey) return 0 ;; esac
-    return 1
+
+# The options allowed before the subcommand (follow-ups part 3): NAME:N, N=1
+# if the option takes a value (as the next argument, or as --NAME=V, -XV or
+# -X=V), 0 if not. Anything else there is refused.
+# docker's own: --version/-v and --help/-h print and exit; -D/--debug and
+# -l/--log-level set the client's own logging. Nothing in the repo passes a
+# docker option; --context, -H/--host, --config and the --tls* options
+# (another daemon or another CLI configuration, and its plugins) stay out.
+DOCKER_OPTS="--version:0 -v:0 --help:0 -h:0 -D:0 --debug:0 -l:1 --log-level:1"
+# compose's own: -f/--file, -p/--project-name and --profile are what the
+# repo's scripts and documented commands use (smoke.sh, run_devnet_tests.sh,
+# killcycle.sh, memsoak.sh, host-run.sh's teardown, the README); the project
+# is checked below. --project-directory and its hidden, deprecated alias
+# --workdir move where relative paths resolve, and --ansi, --progress,
+# --parallel and --dry-run change only output, concurrency or nothing.
+# Left out: --env-file, --compatibility, --all-resources and any other.
+COMPOSE_OPTS="-f:1 --file:1 -p:1 --project-name:1 --profile:1 --project-directory:1 --workdir:1"
+COMPOSE_OPTS="$COMPOSE_OPTS --ansi:1 --progress:1 --parallel:1 --dry-run:0"
+# arity LIST ARG: how many arguments the option ARG takes up, 1 or 2 (its
+# value is the next argument); fails if ARG is not an option on LIST.
+arity() {
+    local name="$2" inline=0
+    case "$2" in
+        --?*=*) name="${2%%=*}" inline=1 ;;
+        --?*) ;;
+        -[!-]) ;;
+        -[!-]?*) name="${2:0:2}" inline=1 ;;
+        *) return 1 ;;
+    esac
+    case " $1 " in
+        *" $name:1 "*) if [ "$inline" = 1 ]; then echo 1; else echo 2; fi ;;
+        *" $name:0 "*)
+            # A long option may say --NAME=true; a short one takes no tail.
+            case "$2" in -[!-]?*) return 1 ;; esac
+            echo 1
+            ;;
+        *) return 1 ;;
+    esac
 }
-# compose's own options that take a value as the next argument; --workdir is
-# compose's hidden, deprecated name for --project-directory.
-compose_valued() {
-    case "$1" in -f | --file | -p | --project-name | --profile | --env-file | --project-directory | --workdir | --ansi | --progress | --parallel) return 0 ;; esac
-    return 1
+# badopt OPTION WHOSE LIST: refuse OPTION, naming it and what is allowed.
+badopt() {
+    local o="$1"
+    case "$o" in --?*=*) o="${o%%=*}" ;; esac
+    echo "devnet-run (short slot): option $o is not allowed before the subcommand" \
+         "($2's options allowed there: ${3//:[01]/}). The short slot reaches only the run's own" \
+         "docker daemon and compose project." >&2
+    exit 3
 }
-# no_changes ARGS...: refuse docker ARGS if it removes an image, prunes or
-# scales a compose service. ARGS are docker's own, global options included.
+# docker's own options, before the subcommand.
+gl=()
+while [ $# -gt 0 ]; do
+    case "$1" in -*) ;; *) break ;; esac
+    n="$(arity "$DOCKER_OPTS" "$1")" || badopt "$1" docker "$DOCKER_OPTS"
+    [ "$n" = 1 ] || [ $# -ge 2 ] || badopt "$1 (no value)" docker "$DOCKER_OPTS"
+    gl+=("$1")
+    [ "$n" = 1 ] || gl+=("$2")
+    shift "$n"
+done
+# Every docker this script runs as the command's gets them, in front.
+real_cmd() { exec "$real" ${gl[@]+"${gl[@]}"} "$@"; }
+[ $# -gt 0 ] || real_cmd
+
+# no_changes ARGS...: refuse docker ARGS (from the subcommand on) if it
+# removes an image, prunes or scales a compose service.
 no_changes() {
-    local a sub
-    while [ $# -gt 0 ]; do
-        case "$1" in
-            -*) global_valued "$1" && [ $# -ge 2 ] && shift; shift ;;
-            *) break ;;
-        esac
-    done
+    local a sub n
     case "${1:-}" in
         rmi) nochange rmi ;;
         image) case "${2:-}" in rm | remove | rmi | prune) nochange "image $2" ;; esac ;;
@@ -87,10 +149,10 @@ no_changes() {
         compose)
             shift
             while [ $# -gt 0 ]; do
-                case "$1" in
-                    -*) compose_valued "$1" && [ $# -ge 2 ] && shift; shift ;;
-                    *) break ;;
-                esac
+                case "$1" in -*) ;; *) break ;; esac
+                n="$(arity "$COMPOSE_OPTS" "$1")" || badopt "$1" compose "$COMPOSE_OPTS"
+                [ "$n" = 1 ] || [ $# -ge 2 ] || badopt "$1 (no value)" compose "$COMPOSE_OPTS"
+                shift "$n"
             done
             [ $# -gt 0 ] || return 0
             sub="$1"
@@ -111,6 +173,110 @@ no_changes() {
             ;;
     esac
     return 0
+}
+
+# -- Only the run's own project (follow-ups part 3) ---------------------------
+LABEL_PROJECT="com.docker.compose.project"
+# owner KIND REF: the compose project label of the container, volume or
+# network REF (a name or, for a container or network, an ID prefix), as the
+# real docker resolves it; empty if it has none. Fails if docker finds no
+# such object, or the prefix is ambiguous.
+owner() {
+    local fmt out
+    if [ "$1" = container ]; then
+        fmt="{{with .Config}}{{with .Labels}}{{with index . \"$LABEL_PROJECT\"}}{{.}}{{end}}{{end}}{{end}}"
+    else
+        fmt="{{with .Labels}}{{with index . \"$LABEL_PROJECT\"}}{{.}}{{end}}{{end}}"
+    fi
+    out="$("$real" "$1" inspect -f "$fmt" -- "$2" 2>/dev/null)" || return 1
+    echo "${out%%$'\n'*}"
+}
+# owned WHAT KIND REF...: refuse docker WHAT unless every REF (a KIND) is the
+# run's own project's.
+owned() {
+    local what="$1" kind="$2" ref p bad=""
+    shift 2
+    for ref; do
+        if ! p="$(owner "$kind" "$ref")"; then
+            bad="$bad; $kind $ref does not exist (or the ID prefix is ambiguous)"
+        elif [ -z "$p" ]; then
+            bad="$bad; $kind $ref has no compose project label"
+        elif [ "$p" != "$project" ]; then
+            bad="$bad; $kind $ref belongs to project $p"
+        fi
+    done
+    [ -n "$bad" ] || return 0
+    echo "devnet-run (short slot): docker $what: ${bad#; }. The short slot removes and controls" \
+         "only the run's own project $project (its label $LABEL_PROJECT)." >&2
+    exit 3
+}
+# objects VALUED ARGS...: the positional arguments of ARGS, one per line,
+# past the options (all of them after --). VALUED lists the options that take
+# a value as the next argument; any other option takes none, so an unknown
+# option's value counts as an object and is checked: that errs on refusing.
+objects() {
+    local valued=" $1 " a skip=0 end=0
+    shift
+    for a; do
+        if [ "$skip" = 1 ]; then skip=0; continue; fi
+        if [ "$end" = 0 ]; then
+            case "$a" in
+                --) end=1; continue ;;
+                -?*) case "$valued" in *" $a "*) skip=1 ;; esac; continue ;;
+            esac
+        fi
+        printf '%s\n' "$a"
+    done
+}
+# only_own ARGS...: ARGS from the subcommand on. A command that removes or
+# controls a container, volume or network passes only if each object it
+# names is the run's own project's (owned); any other command is not checked.
+only_own() {
+    local cmd="$1" what="$1" kind=container v="" first=0 refs=() a
+    shift
+    case "$cmd" in
+        container) cmd="${1:-}" what="container ${1:-}"; [ $# -eq 0 ] || shift ;;
+        volume | network) kind="$cmd" cmd="$cmd:${1:-}" what="$what ${1:-}"; [ $# -eq 0 ] || shift ;;
+    esac
+    case "$cmd" in
+        rm | remove | pause | unpause | volume:rm | volume:remove | network:rm | network:remove) ;;
+        stop | restart) v="-s --signal -t --time --timeout" ;;
+        kill) v="-s --signal" ;;
+        start) v="--checkpoint --checkpoint-dir --detach-keys" ;;
+        update)
+            v="--blkio-weight --cpu-period --cpu-quota --cpu-rt-period --cpu-rt-runtime -c --cpu-shares"
+            v="$v --cpus --cpuset-cpus --cpuset-mems --kernel-memory -m --memory --memory-reservation"
+            v="$v --memory-swap --pids-limit --restart"
+            ;;
+        # Only the first positional is an object: rename's second is the new
+        # name, exec's rest is the command.
+        rename | attach) v="--detach-keys" first=1 ;;
+        exec) v="--detach-keys -e --env --env-file -u --user -w --workdir" first=1 ;;
+        network:connect | network:disconnect) v="--alias --driver-opt --ip --ip6 --link --link-local-ip" ;;
+        cp) ;;
+        *) return 0 ;;
+    esac
+    while IFS= read -r a; do refs+=("$a"); done < <(objects "$v" "$@")
+    case "$cmd" in
+        cp)
+            # CONTAINER:PATH on either side. A path that is absolute, is -,
+            # or has a / before its first colon is local (docker's own rule).
+            set -- ${refs[@]+"${refs[@]}"}
+            refs=()
+            for a; do
+                case "${a%%:*}" in "$a" | "" | */* | -) ;; *) refs+=("${a%%:*}") ;; esac
+            done
+            ;;
+        network:connect | network:disconnect)
+            # NETWORK CONTAINER: both must be the run's own.
+            [ ${#refs[@]} -eq 0 ] || owned "$what" network "${refs[0]}"
+            [ ${#refs[@]} -lt 2 ] || owned "$what" container "${refs[1]}"
+            return 0
+            ;;
+    esac
+    [ ${#refs[@]} -gt 0 ] || return 0
+    [ "$first" = 0 ] || refs=("${refs[0]}")
+    owned "$what" "$kind" "${refs[@]}"
 }
 
 # never_pull ARGS...: refuse a pull policy other than never in docker run/create.
@@ -172,18 +338,31 @@ run_images() {
     done
     [ -z "$wrong" ] || no "--require-image-commit: not the shipped commit ${VIBE_DEVNET_REVISION:0:12}:$wrong"
 }
+# own_label ARGS...: refuse a docker run/create label that puts the
+# container in another compose project (scanned through every argument).
+own_label() {
+    local a
+    for a; do
+        case "$a" in
+            *"$LABEL_PROJECT="*)
+                [ "${a#*"$LABEL_PROJECT="}" = "$project" ] \
+                    || no "docker run/create $a: a short-slot container's $LABEL_PROJECT is $project"
+                ;;
+        esac
+    done
+}
 run_create() {
     local name
     never_pull "$@"
+    own_label "$@"
     run_images "$@"
     name="$(own_name "$@")"
-    exec "$real" "${head[@]}" --pull=never ${name:+--name "$name"} "$@"
+    real_cmd "${head[@]}" --pull=never ${name:+--name "$name"} --label "$LABEL_PROJECT=$project" "$@"
 }
 
 no_changes "$@"
+only_own "$@"
 case "${1:-}" in
-    --version | -v | --help | -h | "") exec "$real" "$@" ;;
-    -*) no "docker global option $1 is not allowed" ;;
     build | buildx | builder | pull | tag | load | import | commit) no "docker $1 is not allowed" ;;
     image) case "${2:-}" in build | pull | tag | load | import) no "docker image $2 is not allowed" ;; esac ;;
     run | create) head=("$1"); shift; run_create "$@" ;;
@@ -195,27 +374,27 @@ case "${1:-}" in
         ;;
     compose) ;;
 esac
-[ "${1:-}" = compose ] || exec "$real" "$@"
+[ "${1:-}" = compose ] || real_cmd "$@"
 shift
 
 # Compose's own options, before the subcommand.
 g=()
 named="${COMPOSE_PROJECT_NAME:-}"
 while [ $# -gt 0 ]; do
+    case "$1" in -*) ;; *) break ;; esac
+    n="$(arity "$COMPOSE_OPTS" "$1")" || badopt "$1" compose "$COMPOSE_OPTS"
     case "$1" in
-        -p | --project-name) named="${2:-}"; g+=("$1" "${2:-}"); shift 2 ;;
-        --project-name=*) named="${1#*=}"; g+=("$1"); shift ;;
-        -p?*) named="${1#-p}"; named="${named#=}"; g+=("$1"); shift ;;
-        -f | --file | --profile | --env-file | --project-directory | --workdir \
-            | --ansi | --progress | --parallel)
-            g+=("$1" "$2"); shift 2 ;;
-        -*) g+=("$1"); shift ;;
-        *) break ;;
+        -p | --project-name) named="$2" ;;
+        --project-name=*) named="${1#*=}" ;;
+        -p?*) named="${1#-p}"; named="${named#=}" ;;
     esac
+    g+=("$1")
+    [ "$n" = 1 ] || g+=("$2")
+    shift "$n"
 done
 [ "$named" = "$project" ] \
     || no "docker compose as project '${named:-(none)}': the short slot runs only its own project $project"
-[ $# -gt 0 ] || exec "$real" compose ${g[@]+"${g[@]}"}
+[ $# -gt 0 ] || real_cmd compose ${g[@]+"${g[@]}"}
 sub="$1"
 shift
 
@@ -288,7 +467,7 @@ case "$sub" in
         # No pull for anything, dependencies included; no build for up/create
         # (run has no --no-build: its service's image was checked above).
         if [ "$sub" = run ]; then set -- --pull never "$@"; else set -- --no-build --pull never "$@"; fi
-        exec "$real" compose ${g[@]+"${g[@]}"} "$sub" "$@"
+        real_cmd compose ${g[@]+"${g[@]}"} "$sub" "$@"
         ;;
-    *) exec "$real" compose ${g[@]+"${g[@]}"} "$sub" "$@" ;;
+    *) real_cmd compose ${g[@]+"${g[@]}"} "$sub" "$@" ;;
 esac

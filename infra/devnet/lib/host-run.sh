@@ -61,6 +61,9 @@
 # org.opencontainers.image.revision=<shipped commit> (the compose file's
 # build.labels); its teardown tags each that carries the shipped commit as
 # <repo>:<commit12> too and keeps the 5 newest such tags per repository.
+# A long run's teardown also prints how many untagged (dangling) images built
+# from the tree are on the host (follow-ups part 3), read-only: it never
+# prunes or removes one (count_dangling, below).
 # Every run prints the revision of the vibe-node and test images it uses. A
 # short run with VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 runs <repo>:<commit12> of
 # those two (compose reads VIBE_DEVNET_IMAGE_TAG) and refuses unless both
@@ -83,6 +86,11 @@ REPO_IMAGES="vibe-devnet-vibe-node vibe-devnet-tests"
 # run tags each <repo>:<commit12> and trims those tags.
 BUILT_IMAGES="vibe-devnet-vibe-node:local vibe-devnet-tests:local vibe-devnet-init:11.2.4"
 REVISION_LABEL="org.opencontainers.image.revision"
+# The compose services whose builds make those images, with the repository
+# each builds (docker-compose.yml), for the dangling count.
+BUILT_SERVICES="vibe-node:vibe-devnet-vibe-node vibe-relay:vibe-devnet-vibe-node"
+BUILT_SERVICES="$BUILT_SERVICES devnet-tests:vibe-devnet-tests vibe-uv-standin:vibe-devnet-tests"
+BUILT_SERVICES="$BUILT_SERVICES devnet-init:vibe-devnet-init"
 KEEP_TAGS=5
 SHORT_CEILING=900
 GRACE_CEILING=30
@@ -139,6 +147,9 @@ nofd() { "$@" 7>&- 8>&- 9>&-; }
 dk() { nofd docker "$@"; }
 # A bare {{index . "label"}} prints "<no value>" for a missing label; inside
 # {{with}} an absent or empty label prints nothing.
+# The dangling count's read: ID, compose project and service (empty if absent).
+DANGLING_FMT="{{.Id}} p={{with .Config}}{{with .Labels}}{{with index . \"com.docker.compose.project\"}}{{.}}{{end}}{{end}}{{end}}"
+DANGLING_FMT="$DANGLING_FMT s={{with .Config}}{{with .Labels}}{{with index . \"com.docker.compose.service\"}}{{.}}{{end}}{{end}}{{end}}"
 IMAGE_FMT="{{.Id}} {{.Created}} {{json .Metadata.LastTagTime}} {{with .Config}}{{with .Labels}}{{with index . \"$REVISION_LABEL\"}}{{.}}{{end}}{{end}}{{end}}"
 # image_info IMAGE: "ID CREATED "LAST-TAG-TIME" REVISION" (REVISION empty if
 # unlabelled); fails if absent.
@@ -433,6 +444,47 @@ tag_images() {
         queue_edit "$D/short" retain "$repo"
     done
 }
+# count_dangling: in a long run's teardown, print how many untagged images
+# whose last tag was one of BUILT_IMAGES' repositories are on the host, per
+# repository. Read-only: never prunes, never removes. docker keeps no record
+# of an untagged image's old name (no RepoTags, and a local build has no
+# RepoDigests), so the count goes by the labels compose itself puts on every
+# image it builds: com.docker.compose.project, a long run's vibe-devnet-*
+# (only long runs build, and only under that prefix), and
+# com.docker.compose.service, one of BUILT_SERVICES, which names the
+# repository the build tagged. Not by the revision label: the init image
+# inherits the toolbox image's, and other images carry one too. An image
+# built outside compose, or by another project, is not counted.
+count_dangling() {
+    local ids info id p s svc img repo r c found="" n=0 line=""
+    [ "$SLOT" = long ] || return 0
+    if ! ids="$(dk image ls -q --no-trunc --filter dangling=true 2>/dev/null)"; then
+        echo "devnet-run: could not count untagged images (docker image ls failed)"
+        return 0
+    fi
+    ids="$(printf '%s\n' "$ids" | nofd sort -u | nofd grep . || true)"
+    if [ -n "$ids" ]; then
+        # An image removed meanwhile is left out (its error is dropped).
+        # shellcheck disable=SC2086  # one image ID per word
+        info="$(dk image inspect -f "$DANGLING_FMT" $ids 2>/dev/null || true)"
+        while read -r id p s; do
+            case "$p" in "p=$LONG_PREFIX"?*) ;; *) continue ;; esac
+            for svc in $BUILT_SERVICES; do
+                [ "s=${svc%%:*}" = "$s" ] && found="$found ${svc#*:}"
+            done
+        done <<<"$info"
+    fi
+    for img in $BUILT_IMAGES; do
+        repo="${img%:*}" c=0
+        for r in $found; do [ "$r" != "$repo" ] || c=$((c + 1)); done
+        n=$((n + c)) line="$line, $repo $c"
+    done
+    if [ "$n" = 0 ]; then
+        echo "devnet-run: 0 untagged vibe-devnet-* images on the host (not pruned)"
+    else
+        echo "devnet-run: $n untagged vibe-devnet-* images on the host (not pruned): ${line#, }"
+    fi
+}
 # show_images: the revision of each repo-built image this run uses.
 show_images() {
     local repo img info id created tagged rev note
@@ -470,6 +522,7 @@ teardown() {
     fi
     tag_images
     sweep_all
+    count_dangling
     nofd rm -rf "$RUN_DIR"
     release_holders
     echo "devnet-run: released the lock; logs in $(shown "$LOG_DIR/$PROJECT.log")"

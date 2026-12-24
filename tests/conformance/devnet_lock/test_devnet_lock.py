@@ -456,6 +456,8 @@ def test_short_slot_docker_uses_present_images_only(host: Host):
     assert [
         "run",
         "--pull=never",
+        "--label",
+        "com.docker.compose.project=vibe-devshort-x",
         "--rm",
         "--name",
         "vibe-devshort-x-a",
@@ -503,6 +505,12 @@ IMAGE_LINE = re.compile(
 )
 
 
+# What follow-ups part 3 adds to a long run's teardown: the dangling count.
+DANGLING_LINE = re.compile(
+    r"^devnet-run: \d+ untagged vibe-devnet-\* images on the host .*\n", re.M
+)
+
+
 def image_read(call: list[str]) -> bool:
     return call[:2] == ["image", "inspect"] and call[-1].startswith(
         ("vibe-devnet-vibe-node:", "vibe-devnet-tests:")
@@ -541,7 +549,7 @@ def test_default_long_run_matches_m7_0_6(tmp_path: Path):
             if not image_read(c)
         ]
         assert not (host.dir / "short").exists()
-        out1 = IMAGE_LINE.sub("", out1)
+        out1 = DANGLING_LINE.sub("", IMAGE_LINE.sub("", out1))
         # The other documented change: the log path is shown under
         # $VIBE_DEVNET_DIR, not as the expanded lock directory.
         out1 = out1.replace("logs in $VIBE_DEVNET_DIR/", f"logs in {host.dir}/")
@@ -2150,11 +2158,13 @@ P = ["-p", "vibe-devshort-x"]
         (["network", "prune", "-f"], "network prune"),
         (["builder", "prune", "-af"], "builder prune"),
         (["buildx", "prune", "-f"], "buildx prune"),
-        # docker's global options before the subcommand.
-        (["--context", "other", "rmi", "busybox"], "rmi"),
-        (["-H", "unix:///x.sock", "image", "prune"], "image prune"),
+        # docker's global options before the subcommand (since part 3 only
+        # the allowlisted ones; --context, -H and --config are refused as
+        # options, test_short_slot_own_project.py).
+        (["-D", "rmi", "busybox"], "rmi"),
+        (["-l", "debug", "image", "prune"], "image prune"),
         (["--log-level=debug", "system", "prune"], "system prune"),
-        (["-D", "--config", "/x", "volume", "prune"], "volume prune"),
+        (["-D", "--debug", "volume", "prune"], "volume prune"),
         # Compose scaling, and compose down's image removal.
         (["compose", *P, "scale", "haskell-node-1=2"], "compose scale"),
         (["compose", *P, "up", "-d", "--scale", "haskell-node-1=2"], "compose up --scale"),
@@ -2167,7 +2177,7 @@ P = ["-p", "vibe-devshort-x"]
         (["compose", "--profile", "vibe", "up", "--scale", "x=2"], "compose up --scale"),
         (["compose", *P, "down", "--rmi", "all"], "compose down --rmi"),
         (["compose", "down", "-v", "--rmi=local"], "compose down --rmi"),
-        (["--context", "x", "compose", *P, "up", "--scale", "x=2"], "compose up --scale"),
+        (["-l", "info", "compose", *P, "up", "--scale", "x=2"], "compose up --scale"),
         # compose's hidden, deprecated --workdir (an alias of
         # --project-directory) takes a value too.
         (["compose", "--workdir", ".", "up", "--scale", "x=2"], "compose up --scale"),
@@ -2188,8 +2198,14 @@ def test_short_slot_docker_refuses_removals_prunes_and_scaling(
 def test_short_slot_docker_still_tears_down_and_reads(host: Host):
     """What the wrapper still passes: compose up/down/ps/logs/exec of the
     run's own project, container removal, image reads and a checked docker run.
+    Since part 3 a removed container must carry the run's project label.
     """
+    host.add_object("containers", "vibe-devshort-x-a", "vibe-devshort-x")
+    host.add_object("containers", "vibe-devshort-x-b", "vibe-devshort-x")
     ok = [
+        # Before compose down, which removes every object of the project.
+        ["rm", "-f", "vibe-devshort-x-a"],
+        ["container", "rm", "vibe-devshort-x-b"],
         ["compose", *P, "up", "-d", "haskell-node-1"],
         ["compose", *P, "ps"],
         ["compose", *P, "logs", "--no-color"],
@@ -2197,8 +2213,6 @@ def test_short_slot_docker_still_tears_down_and_reads(host: Host):
         ["compose", *P, "rm", "-f"],
         ["compose", *P, "down", "-v", "--remove-orphans"],
         ["compose", "--workdir", ".", *P, "down", "-v"],
-        ["rm", "-f", "vibe-devshort-x-a"],
-        ["container", "rm", "vibe-devshort-x-a"],
         ["image", "inspect", "vibe-devnet-init:11.2.4"],
         ["image", "ls", "--format", "{{.Repository}}", "vibe-devnet-tests"],
         ["volume", "ls"],
@@ -2213,4 +2227,4 @@ def test_short_slot_docker_still_tears_down_and_reads(host: Host):
         ["rm", "-f", "vibe-devshort-x-a"],
     ):
         assert args in calls, calls
-    assert ["container", "rm", "vibe-devshort-x-a"] in calls
+    assert ["container", "rm", "vibe-devshort-x-b"] in calls
