@@ -106,6 +106,6 @@ The 48-hour dry run and the 10-day soak profile with light `cardano-cli` load ar
 
 ## What is not measured here
 
-- vibe-node's own in-process RSS metric (the runtime system, RUN-15, module m7.2.11). When it lands, the sampler's `vmrss_kb` is the number to check it against.
+- vibe-node's own in-process RSS metric (the runtime system, RUN-15, module m7.2.11). Part a ported the reader and the tracer: `vibe.cardano.node.resources` reads `/proc/self/stat` word 24 × 4096 exactly as `readResourceStatsInternal` does and traces it every 1000 ms on a registry-linked thread (`startResourceTracer`); a Linux container check (`packages/vibe-cardano/tests/node/linux_rss_check.py`) found it equal to `VmRSS` read just before and after, in 1,200 of 1,200 samples while the process allocated and freed 50 MB. The run shell does not start it yet (part b), so on the devnet the sampler's `vmrss_kb` stays the figure, and once part b lands it is the number to check the node's metric against.
 - Tip agreement over the same window (module m7.0.7): the report has a `tip_agreement` slot for it.
 - Reducing vibe-node's memory: that belongs to the systems that own the memory (for example m7.4.4 and m7.6.3).

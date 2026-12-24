@@ -428,7 +428,7 @@ Status values:
 
 **Haskell does:** tunes its GC for a predictable RSS.
 
-**Delta:** vibe-node does no `gc` tuning. `node/resource_limits.py` and `node/memory_tracker.py` exist but production code does not import them. Only measurement is planned (the soak-memory module, the node-resources module and the C2 memory gate).
+**Delta:** vibe-node does no `gc` tuning. `node/resource_limits.py` exists but production code does not import it (`node/memory_tracker.py`, a peak-RSS ring buffer, was deleted in M7.2.11a). Only measurement is planned or in place: the external sampler (M7.0.13), the node's own current-RSS tracer (`node/resources.py`, M7.2.11) and the C2 memory gate.
 
 **Implications:** this bears directly on criterion 6. CPython object overhead and heap fragmentation are unmanaged until measurement shows what to tune.
 
@@ -822,13 +822,31 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** as above.
 
-**Delta:** `node/logging_config.py` uses Python's `logging` with ad-hoc event keys and ignores `TraceOptions`. `node/metrics.py` serves `vibe_node_*` metrics on port 9100, is not started by `run.py`, and reports peak RSS (module 2.11 switches to current RSS under `Mem.resident`).
+**Delta:** `node/logging_config.py` uses Python's `logging` with ad-hoc event keys and ignores `TraceOptions`. `node/metrics.py` serves `vibe_node_*` metrics on port 9100 and is not started by `run.py`. Its RSS gauge no longer reads the peak (`ru_maxrss`): since M7.2.11a it holds the current RSS that the resource tracer (`node/resources.py`, a port of `startResourceTracer`) sets, and part M7.2.11b starts the tracer and the endpoint and exposes the gauge under Haskell's name.
 
 **Implications:** not visible to consensus. Haskell-oriented dashboards, scrapers and tip monitors get nothing; the memory comparison uses an external sampler.
 
 **Status:** kept by decision (trace-dispatcher alignment is a NEW item in the rework plan).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+### Observability — the Resources tracer reports RSS only, and nothing off Linux
+
+**Spec reference:** none. Haskell: `startResourceTracer` (`cardano-node/src/Cardano/Node/Tracing/Tracers/Resources.hs:19-37` at the pin) and trace-resources 0.2.4 at cardano-node commit `ca412103` (`trace-resources/src/Cardano/Logging/Resources.hs:11-23`, `Resources/Linux.hs:105-153`, `Resources/Darwin.hsc:87-109`, `Resources/Types.hs:21-43,121-160`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** every `tcResourceFrequency` ms (default 1000) it reads a fifteen-field `ResourceStats`: GHC runtime figures (GC and mutator time, collections, allocated, live and heap bytes) and kernel figures (CPU ticks, RSS, block-I/O ticks, file-system bytes, threads; network bytes only with the `with-netstat` flag). On Linux `rRSS` is word 24 of `/proc/self/stat` times a fixed 4096 (`Linux.hs:130`, marked `TODO: this is really PAGE_SIZE`); on macOS it is `task_info`'s `resident_size`; on Windows the process memory counters; elsewhere 0. Each field is a metric (`Mem.resident` for the RSS) and the record is the `Resources` trace message.
+
+**Delta:** `node/resources.py` carries `rRSS` only. On Linux it reads it exactly as Haskell does, the fixed 4096 included, so on a host whose pages are not 4 KiB it under-reports as the Haskell node does. Off Linux `read_resource_stats` returns `None`, so nothing is traced (vibe-node has no `task_info` or Windows binding; psutil is not a dependency). The tracer thread is forked on a `ResourceRegistry` (`fork_linked_thread`): linked to the owner as Haskell's `async` + `link` is, and cancelled when the registry closes, where Haskell's runs until the process ends.
+
+**Implications:** the RSS that criterion 6 compares is the same quantity on both nodes on the Linux evaluation host: a Linux container check (`packages/vibe-cardano/tests/node/linux_rss_check.py`) found vibe's figure equal to `VmRSS` in 1,200 of 1,200 samples, and M7.0.13 found `VmRSS` equal to cardano-node's own `Resources` RSS on the devnet. The other fourteen metrics are absent, and vibe-node on macOS or Windows reports no RSS.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.2.11a (VNODE-666)
 
 ### Packaging — development and research tooling ships with the node
 
