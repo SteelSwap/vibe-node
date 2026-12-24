@@ -675,3 +675,21 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept, documented here.
 
 **Discovered during:** M7.1.7 (cardano-envelope-codecs)
+
+## Serialization — datum and script byte strings are definite-length below version 12, though the CDDL says `bytes`
+
+**Spec reference:** Conway CDDL (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl`): `data = #6.24(bytes .cbor plutus_data)` (line 206), `script_ref = #6.24(bytes .cbor script)` (line 364), `script_pubkey = (0, addr_keyhash)` (line 394), and the `plutus_v1_script` .. `plutus_v3_script` byte strings; the same rules in the Alonzo and Babbage CDDL.
+
+**Era:** Alonzo to Conway (protocol versions below 12); Allegra and Mary for `script_pubkey`
+
+**Spec says:** each is a CBOR `bytes`, which RFC 8949 lets a writer spell as a definite string or as indefinite-length chunks. The CDDL says nothing about hashing; the formal specification hashes datums and scripts as values (`hash`, `hashScript`).
+
+**Haskell does:** `decodeNestedCborBytes` (tag 24, then `decodeBytes`; Decoding.hs:238-240) reads an inline datum's payload (`BinaryData`'s `DecCBOR`, Data.hs:219-225) and a reference script's (`decodeCIC`, Babbage/TxOut.hs:778-785), and the Plutus script bytes are `decodeByteArray` (`PlutusBinary`'s `DecCBOR` via `ShortByteString`, DecCBOR.hs:428-431): below version 12 both take a definite string only, from 12 either form. A native script's key hash (`decodeFixedSized`) is definite too at version 9 (the oracle's row). The value is then hashed over the bytes it came from: `hashData` over the datum's encoding (`Data` and `BinaryData` keep their bytes), `hashScript` over `scriptPrefixTag` and a native script's exact encoding or a Plutus script's byte-string content. Two encodings of one datum or native script have two hashes; two heads over one Plutus script's content have one.
+
+**Delta:** an indefinite byte string that the CDDL admits is rejected below 12 (11.2.4 oracle rows `body/datum/inline_indef_outer_bytes`, `wits/plutus_v*/indef_bytes`, `wits/timelock/sig_hash_indef_bytes`, `body/*/script_ref/v1_indef_bytes`), and hashes are over bytes, not values (rows `wits/dup/*`: a non-canonical native script or datum is a second witness at version 12, a non-shortest head over the same Plutus script content is a duplicate).
+
+**Implications:** vibe follows Haskell. `ledger/core/plutus/data.py` (`BinaryData`, `dec_binary_data`), `ledger/eras/allegra/scripts.py` (`Timelock`) and `ledger/eras/alonzo/scripts.py` (`dec_plutus_binary`, `hash_script`) decode through the version-gated byte-string readers of `binary/decoder.py` and hash `original_bytes`, never a re-encoding. The frozen rows are `packages/vibe-cardano/tests/ledger/golden/plutus_data_scripts.oracle.jsonl`.
+
+**Status:** kept (Haskell's behaviour), documented here.
+
+**Discovered during:** M7.1.6 (plutus-data-scripts), the 11.2.4 ledger-oracle table
