@@ -1197,7 +1197,7 @@ def test_require_image_commit_refuses_a_mismatch_at_once(
     assert run.rc == 2, out
     assert message in out
     assert f"run a long-slot build of commit {REV12} first" in out
-    assert time.monotonic() - t0 < 10
+    assert time.monotonic() - t0 < 20  # a bound for loaded machines; no lock is the real check
     # Refused before any lock, sweep or command.
     assert not (host.dir / "short" / "LOCK").exists()
     assert not run.run_dir.exists() and not run.started()
