@@ -720,7 +720,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** exact if ported faithfully; the corpus budgets catch mistakes. CPython bigints are slower than GMP on huge operands, which adds to the timing-gate risk.
 
-**Status:** kept by decision.
+**Status:** kept by decision. The integer builtins, with the `ensurableInteger` bounds of semantics variants D and E, are in the uplc fork since m7.5.5a (theeldermillenial/uplc#12): the plutus 1.71.0.0 conformance corpus passes eval 1009/0 and budget 1009/0 at variant G with cost model E, and the integer cases recorded from plutus 1.71.0.0 `uplc` under variants A-G match in result and budget.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
