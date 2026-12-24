@@ -55,7 +55,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from typing import Any
 
 from vibe.cardano.network.txsubmission.codec import (
@@ -81,6 +81,19 @@ from vibe.core.protocols.agency import (
     Protocol,
     ProtocolError,
 )
+from vibe.core.protocols.cbor_framing import CborHead
+from vibe.core.protocols.cbor_prefix import (
+    decode_bool,
+    decode_list_len,
+    decode_list_len_indef,
+    decode_list_len_of,
+    decode_sequence_len_indef,
+    decode_word,
+    decode_word16,
+    decode_word32,
+    fail,
+    skip,
+)
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import (
     LARGE_BYTE_LIMIT,
@@ -97,6 +110,7 @@ __all__ = [
     "TxSubmissionStateToken",
     "byte_limits_tx_submission2",
     "time_limits_tx_submission2",
+    "tx_submission_prefix_check",
     "TxSubmissionProtocol",
     "TxSubmissionCodec",
     "TxSubmissionClient",
@@ -439,14 +453,77 @@ class TxSubmissionProtocol(Protocol[TxSubmissionState]):
 # ---------------------------------------------------------------------------
 
 
+def _tx_id_and_size(head: CborHead) -> Generator[None, CborHead]:
+    """``decodeListLenOf 2; decodeTxId; decodeWord32`` (TxSubmission2/Codec.hs:411-414)."""
+    decode_list_len_of(head, 2)
+    yield from skip((yield))  # the consensus txid decoder
+    decode_word32((yield))
+
+
+def _tx_submission_decode(token: TxSubmissionStateToken) -> Generator[None, CborHead]:
+    """``decodeTxSubmission2 ... stok`` as a prefix check.
+
+    Haskell: ouroboros-network f4bf3dd0,
+    ``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/TxSubmission2/Codec.hs:388-458``:
+    ``decodeListLen``, ``decodeWord``, then ``case (stok, len, key)``; every
+    other combination ``fail``s ("unexpected key"). Transaction ids and
+    transactions are the consensus decoders and are passed over.
+    """
+    n = decode_list_len((yield))
+    key = decode_word((yield))
+    T = TxSubmissionStateToken
+    txids = token in (T.StTxIdsBlocking, T.StTxIdsNonBlocking)
+    if token is T.StInit and (n, key) == (1, 6):
+        return  # MsgInit
+    if token is T.StIdle and (n, key) == (4, 0):  # MsgRequestTxIds
+        decode_bool((yield))
+        decode_word16((yield))
+        decode_word16((yield))
+        return
+    if txids and (n, key) == (2, 1):  # MsgReplyTxIds
+        decode_list_len_indef((yield))
+        count = yield from decode_sequence_len_indef((yield), _tx_id_and_size)
+        if token is T.StTxIdsBlocking and count == 0:
+            fail("codecTxSubmission: MsgReplyTxIds: empty list not permitted")
+        return
+    if token is T.StIdle and (n, key) == (2, 2):  # MsgRequestTxs
+        decode_list_len_indef((yield))
+        yield from decode_sequence_len_indef((yield), skip)
+        return
+    if token is T.StTxs and (n, key) == (2, 3):  # MsgReplyTxs
+        decode_list_len_indef((yield))
+        yield from decode_sequence_len_indef((yield), skip)
+        return
+    if token is T.StTxIdsBlocking and (n, key) == (1, 4):
+        return  # MsgDone
+    fail(f"codecTxSubmission2 ({token.value}) unexpected key ({key}, {n})")
+
+
+def tx_submission_prefix_check(token: object) -> Generator[None, CborHead] | None:
+    """The prefix check for a tx-submission message awaited in ``token``.
+
+    ``None`` for ``StDone`` (never awaited: ``notActiveState``).
+    """
+    if not isinstance(token, TxSubmissionStateToken) or token is TxSubmissionStateToken.StDone:
+        return None
+    return _tx_submission_decode(token)
+
+
 class TxSubmissionCodec:
     """CBOR codec for tx-submission miniprotocol messages.
 
     Wraps the encode/decode functions from txsubmission.py, translating
     between typed Message wrappers (TsMsg*) and raw CBOR bytes.
 
-    Implements the Codec protocol (structural typing).
+    Implements the Codec protocol (structural typing), and
+    :meth:`prefix_check`, so the runner fails a wrong token as soon as it
+    arrives (Haskell's incremental ``codecTxSubmission2`` decoder).
     """
+
+    @staticmethod
+    def prefix_check(token: object) -> Generator[None, CborHead] | None:
+        """:func:`tx_submission_prefix_check`."""
+        return tx_submission_prefix_check(token)
 
     def encode(self, message: Message[TxSubmissionState]) -> bytes:
         """Encode a typed tx-submission message to CBOR bytes."""

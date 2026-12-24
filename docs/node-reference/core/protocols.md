@@ -26,6 +26,7 @@ The modules map one to one onto Haskell:
 | `protocols/codec.py` | `Network.TypedProtocol.Codec` |
 | `protocols/limits.py` | `Ouroboros.Network.Protocol.Limits`, plus `DecoderFailure` from `Driver.Simple` |
 | `protocols/cbor_framing.py` | the framing that `cborg`'s incremental decoder does inside `runDecoderWithLimit` |
+| `protocols/cbor_prefix.py` | the `Codec.CBOR.Decoding` primitives (`decodeListLen`, `decodeWord`, ...) as head-by-head checks |
 | `protocols/runner.py` | `Ouroboros.Network.Driver.Limits` |
 
 ## Receiving one message
@@ -54,8 +55,44 @@ flowchart TD
     I -- yes --> SL
     I -- no --> J["channel.recv()"] --> E
     E -- "not well-formed CBOR" --> DF
+    E -- "prefix check rejects a head" --> DF
     D -- "timer fires" --> TL
 ```
+
+### Failing on the first wrong token
+
+Haskell's codec decoder runs on each chunk as it arrives and fails on the first
+token that is wrong for the message, long before the item ends: a peer that sends
+`[5, ` in chain-sync `StIdle`, where only keys 0, 4 and 7 exist, is disconnected
+at once, also in a `waitForever` state. A codec that has a `prefix_check(token)`
+method (the chain-sync, block-fetch and tx-submission codecs) gives the runner
+its Haskell decoder in head-by-head form: a generator that `CborItemScanner` sends
+every item head as soon as the head has arrived, and that raises where the
+Haskell decoder calls `fail`. The checks are written with the `cborg` primitives
+of `cbor_prefix.py` and follow each `Codec.hs` `case (key, len, stok)` and the
+inner decoders (`decodePoint`, `decodeTip`, `decodeList`, the tx-submission
+fields). The parts that consensus decodes (headers, blocks, hashes, transaction
+ids, transactions) are passed over with `skip` and checked by the full decode when
+the item ends.
+
+Two `cborg` details are kept. A decoder does not stop at an array's declared end,
+so after a top-level `[]` the check waits for the next head (the key `decodeWord`
+reads) and fails on it. And a check that is still running when the item ends is
+fed the heads that follow, under the same size and time limits, as the Haskell
+decoder stays `DecodePartial` until that token arrives. What the check does not
+cover is listed in the gap entry "what the head-by-head check leaves to the full
+decode" (`docs/specs/gaps/miniprotocols_n2n.md`).
+
+### A failure ends the connection
+
+`DecoderFailure`, `ExceededSizeLimit` and `ExceededTimeLimit` propagate out of the
+mini-protocol run. As in Haskell, where the mux's monitor turns a mini-protocol
+exception into a failed mux (network-mux `Network/Mux.hs:614-621`), the whole
+connection is then torn down: `node/miniprotocol_bundle.run_miniprotocol` sets the
+connection's failure event, and `inbound_server` and `peer_manager` stop waiting
+on the mux and close everything; the peer manager then reconnects with its
+backoff. A mini-protocol that returns is a clean exit and the connection carries
+on (responders are restarted, as the inbound governor does).
 
 The size accounting copies `runDecoderWithLimit` (Driver/Limits.hs:281-331).
 While the item is incomplete and the bytes fed so far exceed the limit, the

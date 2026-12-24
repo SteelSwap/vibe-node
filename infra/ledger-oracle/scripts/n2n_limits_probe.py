@@ -15,12 +15,28 @@ V14/V15, and acts as the *client* of one mini-protocol, so the node's
 installs (ouroboros-consensus ``Ouroboros/Consensus/Network/NodeToNode.hs:875-971``):
 
 * ``*-oversize-at-limit``: in a state where we have agency, send the first
-  ``limit`` bytes of a byte string that would be much longer. Haskell's
+  ``limit`` bytes of a message that is valid as far as it goes but never
+  ends (a MsgFindIntersect with ever more points, a MsgRequestRange whose
+  first hash is 10 MB long, a MsgReplyTxIds with ever more ids). Haskell's
   ``runDecoderWithLimit`` (ouroboros-network
   ``framework/lib/Ouroboros/Network/Driver/Limits.hs:281-331``) fails only when
   ``sz > limit``, so the connection must stay open.
 * ``*-oversize-over-limit``: the same with ``limit + 1`` bytes. The node must
   close the connection with ``ExceededSizeLimit``.
+* ``*-bad-key`` and ``*-bytes-head``: send ``[5, `` (a key no message of the
+  state has) or the head of a byte string (where ``decodeListLen`` wants an
+  array), and nothing more. Haskell's incremental decoder fails on that
+  token (``case (key, len, stok)`` / ``decodeListLen`` in each
+  ``Codec.hs``), so the node must close at once, even in ``waitForever``
+  states. tx-submission ``StInit`` has no message that can grow (``[6]``),
+  so its only size case is ``txsub-init-bytes-head``. The 2.5 MB states
+  (``StTxIds``, ``StTxs``) are left to the unit tests: a 2.5 MB prefix can
+  also overrun the tx-submission responder's mux ingress queue
+  (cardano-diffusion ``Cardano/Network/NodeToNode.hs:436-470``) if the node
+  reads slower than we send, which would close the connection for another
+  reason.
+* ``chainsync-idle-empty-list``: send ``[]`` alone. ``decodeWord`` reads the
+  key past the empty array and waits for it, so the connection stays open.
 * ``*-silent``: reach a state and send nothing. In ``waitForever`` states the
   connection must stay open for the whole hold. In tx-submission ``StTxs`` and
   ``StTxIds StNonBlocking`` (``shortWait``, ``TxSubmission2/Codec.hs:62-88``)
@@ -81,10 +97,29 @@ def _head(major: int, n: int) -> bytes:
     raise ValueError(n)
 
 
-def oversize_prefix(n: int) -> bytes:
-    """The first ``n`` bytes of a 10 MB CBOR byte string, never complete."""
-    head = b"\x5a" + (10_000_000).to_bytes(4, "big")
+# A block point [slot 1, hash(32)] (decodePoint, Network/Block.hs:417-428).
+POINT = bytes.fromhex("82015820") + b"\x11" * 32
+
+
+def repeat(prefix: bytes, unit: bytes, n: int) -> bytes:
+    """``prefix`` then ``unit`` again and again, cut to ``n`` bytes."""
+    return (prefix + unit * ((n - len(prefix)) // len(unit) + 1))[:n]
+
+
+def huge_bytes(prefix: bytes, n: int) -> bytes:
+    """``prefix`` then the start of a 10 MB byte string, cut to ``n`` bytes."""
+    head = prefix + b"\x5a" + (10_000_000).to_bytes(4, "big")
     return head + b"\x00" * (n - len(head))
+
+
+def find_intersect_prefix(n: int) -> bytes:
+    """MsgFindIntersect ``[4, [_ point, point, ...`` (ChainSync/Codec.hs:174-175, 209-214)."""
+    return repeat(b"\x82\x04\x9f", POINT, n)
+
+
+def request_range_prefix(n: int) -> bytes:
+    """MsgRequestRange ``[0, [0, <10 MB hash>`` (BlockFetch/Codec.hs:115-118)."""
+    return huge_bytes(b"\x83\x00\x82\x00", n)
 
 
 class Closed(Exception):
@@ -199,23 +234,31 @@ def wait_inbox(c: Conn, proto: int, timeout: float) -> bytes:
     raise TimeoutError(f"no message on protocol {proto} in {timeout}s")
 
 
-def _oversize(proto: int, preamble: list[bytes], n: int):
+def _prefix(proto: int, preamble: list[bytes], payload: bytes):
+    """Send ``payload`` after ``preamble`` and nothing more; report whether
+    the node closed the connection within ``CLOSE_GRACE``.
+    """
+
     def run(c: Conn, hold: float) -> dict:
         for msg in preamble:
             c.send(proto, msg)
         if proto == TX_SUBMISSION and preamble:
             wait_inbox(c, TX_SUBMISSION, 10)  # the node's MsgRequestTxIds
         sent_at = time.monotonic()
-        c.send(proto, oversize_prefix(n))
+        c.send(proto, payload)
         time.sleep(CLOSE_GRACE)
         open_ = is_open(c)
         return {
-            "bytes": n,
+            "bytes": len(payload),
             "open": open_,
             "closed_after_s": None if open_ else round((c.closed_at or sent_at) - sent_at, 3),
         }
 
     return run
+
+
+def _oversize(proto: int, preamble: list[bytes], make, n: int):
+    return _prefix(proto, preamble, make(n))
 
 
 def _silent(proto: int, preamble: list[bytes], reply: bytes | None = None):
@@ -255,13 +298,29 @@ MSG_INIT = b"\x81\x06"
 # encodeTxSubmission2 writes it.
 MSG_REPLY_ONE_TXID = b"\x82\x01\x9f\x82" + GEN_TX_ID + b"\x18\x64\xff"
 
+BAD_KEY = b"\x82\x05"  # [5, ...: no message of these states has key 5
+BYTES_HEAD = b"\x5a" + (10_000_000).to_bytes(4, "big")
+
 CASES = {
-    "chainsync-idle-oversize-at-limit": _oversize(CHAIN_SYNC, [], SMALL_BYTE_LIMIT),
-    "chainsync-idle-oversize-over-limit": _oversize(CHAIN_SYNC, [], SMALL_BYTE_LIMIT + 1),
-    "blockfetch-idle-oversize-at-limit": _oversize(BLOCK_FETCH, [], SMALL_BYTE_LIMIT),
-    "blockfetch-idle-oversize-over-limit": _oversize(BLOCK_FETCH, [], SMALL_BYTE_LIMIT + 1),
-    "txsub-init-oversize-at-limit": _oversize(TX_SUBMISSION, [], SMALL_BYTE_LIMIT),
-    "txsub-init-oversize-over-limit": _oversize(TX_SUBMISSION, [], SMALL_BYTE_LIMIT + 1),
+    "chainsync-idle-oversize-at-limit": _oversize(
+        CHAIN_SYNC, [], find_intersect_prefix, SMALL_BYTE_LIMIT
+    ),
+    "chainsync-idle-oversize-over-limit": _oversize(
+        CHAIN_SYNC, [], find_intersect_prefix, SMALL_BYTE_LIMIT + 1
+    ),
+    "blockfetch-idle-oversize-at-limit": _oversize(
+        BLOCK_FETCH, [], request_range_prefix, SMALL_BYTE_LIMIT
+    ),
+    "blockfetch-idle-oversize-over-limit": _oversize(
+        BLOCK_FETCH, [], request_range_prefix, SMALL_BYTE_LIMIT + 1
+    ),
+    "chainsync-idle-bad-key": _prefix(CHAIN_SYNC, [], BAD_KEY),
+    "chainsync-idle-bytes-head": _prefix(CHAIN_SYNC, [], BYTES_HEAD),
+    "blockfetch-idle-bad-key": _prefix(BLOCK_FETCH, [], BAD_KEY),
+    "txsub-init-bad-key": _prefix(TX_SUBMISSION, [], BAD_KEY),
+    "txsub-init-bytes-head": _prefix(TX_SUBMISSION, [], BYTES_HEAD),
+    "txsub-txids-blocking-bad-key": _prefix(TX_SUBMISSION, [MSG_INIT], BAD_KEY),
+    "chainsync-idle-empty-list": _prefix(CHAIN_SYNC, [], b"\x80"),
     "chainsync-idle-silent": _silent(CHAIN_SYNC, []),
     "blockfetch-idle-silent": _silent(BLOCK_FETCH, []),
     "txsub-init-silent": _silent(TX_SUBMISSION, []),

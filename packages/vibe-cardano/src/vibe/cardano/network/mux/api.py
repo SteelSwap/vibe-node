@@ -28,30 +28,18 @@ import random
 from collections.abc import Awaitable, Callable
 from typing import NewType, Protocol, TypeVar
 
-from vibe.core.protocols.limits import (
-    LARGE_BYTE_LIMIT,
-    LONG_WAIT,
-    SHORT_WAIT,
-    SMALL_BYTE_LIMIT,
-    WAIT_FOREVER,
-    DecoderFailure,
-    ExceededSizeLimit,
-    ExceededTimeLimit,
-    ProtocolLimitFailure,
-)
-
 __haskell_api__ = "Network.Mux"
 
 __all__ = [
-    "LARGE_BYTE_LIMIT",
-    "LONG_WAIT",
-    "SHORT_WAIT",
-    "SMALL_BYTE_LIMIT",
-    "WAIT_FOREVER",
+    "LARGE_BYTE_LIMIT",  # noqa: F822 (module __getattr__)
+    "LONG_WAIT",  # noqa: F822 (module __getattr__)
+    "SHORT_WAIT",  # noqa: F822 (module __getattr__)
+    "SMALL_BYTE_LIMIT",  # noqa: F822 (module __getattr__)
+    "WAIT_FOREVER",  # noqa: F822 (module __getattr__)
     "ByteChannel",
-    "DecoderFailure",
-    "ExceededSizeLimit",
-    "ExceededTimeLimit",
+    "DecoderFailure",  # noqa: F822 (module __getattr__)
+    "ExceededSizeLimit",  # noqa: F822 (module __getattr__)
+    "ExceededTimeLimit",  # noqa: F822 (module __getattr__)
     "MiniProtocolDir",
     "MiniProtocolDirection",
     "MiniProtocolInfo",
@@ -59,7 +47,7 @@ __all__ = [
     "MiniProtocolNum",
     "Mode",
     "Mux",
-    "ProtocolLimitFailure",
+    "ProtocolLimitFailure",  # noqa: F822 (module __getattr__)
     "ProtocolRunner",
     "ProtocolSizeLimits",
     "ProtocolTimeLimits",
@@ -237,7 +225,9 @@ class Mux(Protocol):
 
 # The constants and the limit failures are defined once, in
 # ``vibe.core.protocols.limits`` (the driver raises them; m7.7.3), and
-# re-exported here so both names are the same objects:
+# re-exported here, lazily through the module ``__getattr__`` below (a
+# contract imports only contracts at import time, plan §2.1), so both names
+# are the same objects:
 # ``largeByteLimit``/``smallByteLimit``/``shortWait``/``longWait``/``waitForever``
 # (Limits.hs:105-118), ``ExceededSizeLimit``/``ExceededTimeLimit``
 # (Limits.hs:42-56) and ``Ouroboros.Network.Driver.Simple.DecoderFailure``
@@ -344,3 +334,27 @@ class ProtocolRunner(Protocol[St, Msg]):
     def outstanding(self) -> int:
         """Number of pipelined sends not yet collected."""
         ...
+
+
+_LIMITS_REEXPORTS = frozenset(
+    {
+        "LARGE_BYTE_LIMIT",
+        "LONG_WAIT",
+        "SHORT_WAIT",
+        "SMALL_BYTE_LIMIT",
+        "WAIT_FOREVER",
+        "DecoderFailure",
+        "ExceededSizeLimit",
+        "ExceededTimeLimit",
+        "ProtocolLimitFailure",
+    }
+)
+
+
+def __getattr__(name: str) -> object:
+    """The re-exports of ``vibe.core.protocols.limits``, imported on first use (PEP 562)."""
+    if name in _LIMITS_REEXPORTS:
+        from vibe.core.protocols import limits
+
+        return getattr(limits, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

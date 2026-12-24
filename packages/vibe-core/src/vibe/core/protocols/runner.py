@@ -28,7 +28,10 @@ trailing bytes of the previous message plus as many channel chunks as it
 takes; the state's byte limit is enforced on the buffered bytes, and the
 state's time limit covers the whole receive. Failures are thrown as
 ``ExceededSizeLimit``, ``ExceededTimeLimit`` and ``DecoderFailure``
-(:mod:`vibe.core.protocols.limits`).
+(:mod:`vibe.core.protocols.limits`). A codec with a ``prefix_check(token)``
+method (see :mod:`vibe.core.protocols.cbor_prefix`) has each head of the item
+checked as it arrives, so a wrong token fails the receive at once, as the
+Haskell codec's incremental decoder does, not when the item ends.
 
 Limits are optional: without them nothing is limited, as with
 ``Ouroboros.Network.Driver.Simple.runPeer``, which the Haskell node uses for
@@ -58,7 +61,7 @@ from vibe.core.protocols.agency import (
     ProtocolError,
     St,
 )
-from vibe.core.protocols.cbor_framing import CborFramingError, CborItemScanner
+from vibe.core.protocols.cbor_framing import CborFramingError, CborItemScanner, PrefixCheck
 from vibe.core.protocols.codec import Codec, CodecError
 from vibe.core.protocols.limits import (
     DecoderFailure,
@@ -95,6 +98,9 @@ class ProtocolRunner(Generic[St]):
         rnd: The generator for :class:`ProtocolTimeLimitsWithRnd` (Haskell's
             ``StdGen`` argument of ``runPeerWithLimitsRnd``,
             Limits.hs:460-487). Defaults to a fresh, OS-seeded generator.
+
+    If ``codec`` has a ``prefix_check(token)`` method, received items are
+    checked head by head with it (:class:`ChannelReader`'s ``prefix_check``).
 
     Haskell reference:
         ``driverWithLimits``/``driverWithLimitsRnd`` (Limits.hs:144-160,
@@ -138,7 +144,11 @@ class ProtocolRunner(Generic[St]):
         self._state: St = protocol.initial_state()
         self._token: object = protocol.state_token(self._state, None)
         self._reader = ChannelReader(
-            channel, size_limits=size_limits, time_limits=time_limits, rnd=rnd
+            channel,
+            size_limits=size_limits,
+            time_limits=time_limits,
+            rnd=rnd,
+            prefix_check=getattr(codec, "prefix_check", None),
         )
         # Pipelining. ``_unread``: for each pipelined send whose reply the
         # background task has not finished reading, the [state, token] it is
@@ -499,9 +509,25 @@ class ChannelReader:
         time_limits: Per-state time limits (plain or with a generator), or
             ``None`` for none.
         rnd: The generator threaded through :class:`ProtocolTimeLimitsWithRnd`.
+        prefix_check: ``token -> PrefixCheck | None``: the codec's decoder
+            for a message awaited in ``token``, as a head-by-head check
+            (:mod:`vibe.core.protocols.cbor_prefix`). The first head it
+            rejects is a ``DecoderFailure`` at once, as the Haskell codec's
+            incremental decoder fails on its first wrong token
+            (``DecodeFail``, Limits.hs:330-331), even while the item is
+            incomplete. ``None`` checks only that the bytes are well-formed
+            CBOR.
     """
 
-    __slots__ = ("_channel", "_size_limits", "_time_limits", "_rnd", "_buf", "_off")
+    __slots__ = (
+        "_channel",
+        "_size_limits",
+        "_time_limits",
+        "_rnd",
+        "_prefix_check",
+        "_buf",
+        "_off",
+    )
 
     def __init__(
         self,
@@ -510,8 +536,10 @@ class ChannelReader:
         size_limits: ProtocolSizeLimits | None = None,
         time_limits: ProtocolTimeLimits | ProtocolTimeLimitsWithRnd | None = None,
         rnd: random.Random | None = None,
+        prefix_check: Callable[[object], PrefixCheck | None] | None = None,
     ) -> None:
         self._channel = channel
+        self._prefix_check = prefix_check
         self._size_limits = size_limits
         self._time_limits = time_limits
         self._rnd = rnd if rnd is not None else random.Random()
@@ -532,8 +560,8 @@ class ChannelReader:
         Raises:
             ExceededSizeLimit: The message is longer than the token's limit.
             ExceededTimeLimit: It did not arrive within the token's limit.
-            DecoderFailure: The bytes are not well-formed CBOR, or the
-                channel ended mid-message.
+            DecoderFailure: The bytes are not well-formed CBOR, the prefix
+                check rejected a head, or the channel ended mid-message.
         """
         if self._size_limits is None:
             size_limit: int | None = None
@@ -572,14 +600,18 @@ class ChannelReader:
         While the item is incomplete and ``sz > limit`` the message has
         exceeded its limit (Limits.hs:316-317), so a last chunk may pass the
         limit only if the item ends inside it, and then the item itself, ``sz``
-        less the new trailing bytes, must fit (Limits.hs:325-328).
+        less the new trailing bytes, must fit (Limits.hs:325-328). A head the
+        prefix check rejects fails the decode in the chunk it arrives in,
+        before the size test, as ``DecodeFail`` is returned before ``go``
+        looks at ``sz`` again (Limits.hs:330-331).
         """
         buf = self._buf
         if self._off and (self._off >= _COMPACT_AT or self._off == len(buf)):
             del buf[: self._off]
             self._off = 0
         start = self._off
-        scanner = CborItemScanner(start)
+        check = None if self._prefix_check is None else self._prefix_check(token)
+        scanner = CborItemScanner(start, check)
         sz = data_size(bytes(buf[start:])) if start < len(buf) else 0
         while True:
             if start < len(buf):
@@ -588,6 +620,10 @@ class ChannelReader:
                 except CborFramingError as exc:
                     raise DecoderFailure(token, exc) from exc
                 if end is not None:
+                    if scanner.check is not None:
+                        await self._read_past_item(
+                            token, scanner.check, end, size_limit, data_size, sz
+                        )
                     consumed = sz - (data_size(bytes(buf[end:])) if end < len(buf) else 0)
                     if size_limit is not None and consumed > size_limit:
                         raise ExceededSizeLimit(token)
@@ -599,6 +635,49 @@ class ChannelReader:
             if chunk is None:
                 # ``recv`` returned Nothing: the decoder is fed end of input
                 # and fails (Limits.hs:319-321).
+                raise DecoderFailure(token, "end of input")
+            if chunk:
+                buf += chunk
+                sz += data_size(chunk)
+
+    async def _read_past_item(
+        self,
+        token: object,
+        check: PrefixCheck,
+        pos: int,
+        size_limit: int | None,
+        data_size: Callable[[bytes], int],
+        sz: int,
+    ) -> None:
+        """Feed ``check`` the heads after the item, as the decoder reads on; always raises.
+
+        A ``cborg`` decoder does not stop at an array's declared end: after
+        ``decodeListLen`` returns 0, ``decodeWord`` reads the next token,
+        whatever item it belongs to. No N2N message has length 0, so such a
+        decoder fails, but only once that token has arrived; until then it is
+        ``DecodePartial`` under the same size and time limits
+        (Limits.hs:314-321). A check that ends without failing would have
+        decoded a message that is not one CBOR item, which no Ouroboros codec
+        does; that is a ``DecoderFailure`` too.
+        """
+        buf = self._buf
+        scanner = CborItemScanner(pos, check, primed=True)
+        while True:
+            if pos < len(buf):
+                try:
+                    end = scanner.scan(buf)
+                except CborFramingError as exc:
+                    raise DecoderFailure(token, exc) from exc
+                if scanner.check is None:
+                    raise DecoderFailure(token, "the decoder read past the end of the item")
+                if end is not None:
+                    pos = end
+                    scanner = CborItemScanner(pos, check, primed=True)
+                    continue
+            if size_limit is not None and sz > size_limit:
+                raise ExceededSizeLimit(token)
+            chunk = await self._channel.recv()
+            if chunk is None:
                 raise DecoderFailure(token, "end of input")
             if chunk:
                 buf += chunk

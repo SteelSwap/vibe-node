@@ -67,6 +67,7 @@ from vibe.core.protocols.limits import (
     LONG_WAIT,
     SHORT_WAIT,
     SMALL_BYTE_LIMIT,
+    DecoderFailure,
     ExceededSizeLimit,
     ExceededTimeLimit,
 )
@@ -295,10 +296,64 @@ class Feed:
         return await self.queue.get()
 
 
-def oversize(limit: int) -> bytes:
-    """The first ``limit + 1`` bytes of a byte string that never ends in time."""
-    head = bytes([0x5A]) + (limit * 4).to_bytes(4, "big")
-    return head + b"\x00" * (limit + 1 - len(head))
+# Message prefixes that are valid for the Haskell decoder of the state but
+# never complete, cut to ``n`` bytes. Haskell's decoder stays DecodePartial
+# on them until ``sz > limit`` (Driver/Limits.hs:314-317). The shapes of the
+# consensus parts come from the CardanoNodeToNodeVersion2 goldens of the
+# pinned ouroboros-consensus: GenTxId_Conway is ``82 06 58 20 <32>``,
+# GenTx_Conway and Header_Conway start ``82 06 d8 18``, Block_Conway starts
+# ``d8 18``.
+GEN_TX_ID = bytes.fromhex("82065820") + bytes(range(32))
+POINT = bytes.fromhex("82015820") + b"\x11" * 32  # [1, hash(32)]
+
+
+def repeat(prefix: bytes, unit: bytes, n: int) -> bytes:
+    """``prefix`` then ``unit`` again and again, cut to ``n`` bytes."""
+    body = unit * ((n - len(prefix)) // len(unit) + 1)
+    return (prefix + body)[:n]
+
+
+def huge_bytes(prefix: bytes, n: int) -> bytes:
+    """``prefix`` then the start of a 10 MB byte string, cut to ``n`` bytes."""
+    head = prefix + b"\x5a" + (10_000_000).to_bytes(4, "big")
+    return head + b"\x00" * (n - len(head))
+
+
+def cs_idle(n: int) -> bytes:
+    """MsgFindIntersect ``[4, [_ point, point, ...``: decodeList takes an
+    indefinite list (ChainSync/Codec.hs:209-214) and every point is valid.
+    """
+    return repeat(b"\x82\x04\x9f", POINT, n)
+
+
+def cs_next(n: int) -> bytes:
+    """MsgRollBackward ``[3, [0, <10 MB hash>`` (decodePoint, Block.hs:417-428)."""
+    return huge_bytes(b"\x83\x03\x82\x00", n)
+
+
+def bf_idle(n: int) -> bytes:
+    """MsgRequestRange ``[0, [0, <10 MB hash>`` (BlockFetch/Codec.hs:115-118)."""
+    return huge_bytes(b"\x83\x00\x82\x00", n)
+
+
+def bf_streaming(n: int) -> bytes:
+    """MsgBlock ``[4, #6.24(<10 MB>)`` (BlockFetch/Codec.hs:122-123)."""
+    return huge_bytes(b"\x82\x04\xd8\x18", n)
+
+
+def ts_idle(n: int) -> bytes:
+    """MsgRequestTxs ``[2, [_ txid, txid, ...`` (TxSubmission2/Codec.hs:428-431)."""
+    return repeat(b"\x82\x02\x9f", GEN_TX_ID, n)
+
+
+def ts_txids(n: int) -> bytes:
+    """MsgReplyTxIds ``[1, [_ [txid, 100], ...`` (TxSubmission2/Codec.hs:407-426)."""
+    return repeat(b"\x82\x01\x9f", b"\x82" + GEN_TX_ID + b"\x18\x64", n)
+
+
+def oversize(make, limit: int) -> bytes:
+    """``limit + 1`` bytes of a valid prefix: past the limit, still DecodePartial."""
+    return make(limit + 1)
 
 
 TIP = Tip(point=Point(slot=10, hash=b"\x11" * 32), block_number=5)
@@ -310,7 +365,7 @@ class NoFollower:
 
 
 async def test_chain_sync_server_byte_limit_in_idle() -> None:
-    feed = Feed(oversize(SMALL_BYTE_LIMIT))
+    feed = Feed(oversize(cs_idle, SMALL_BYTE_LIMIT))
     with pytest.raises(ExceededSizeLimit) as info:
         await asyncio.wait_for(csp.run_chain_sync_server(feed, chain_provider=NoFollower()), 5)
     assert info.value.state is ChainSyncStateToken.StIdle
@@ -369,7 +424,7 @@ async def test_chain_sync_client_must_reply_outlasts_short_wait(monkeypatch) -> 
 
 
 async def test_chain_sync_client_byte_limit() -> None:
-    feed = Feed(encode_intersect_found(ORIGIN, TIP), oversize(SMALL_BYTE_LIMIT))
+    feed = Feed(encode_intersect_found(ORIGIN, TIP), oversize(cs_next, SMALL_BYTE_LIMIT))
     with pytest.raises(ExceededSizeLimit) as info:
         await asyncio.wait_for(csp.run_chain_sync(feed, [ORIGIN], _noop, _noop), 5)
     assert info.value.state is ChainSyncStateToken.StNextCanAwait
@@ -381,7 +436,7 @@ class Blocks(bfp.BlockProvider):
 
 
 async def test_block_fetch_server_byte_limit_in_idle() -> None:
-    feed = Feed(oversize(SMALL_BYTE_LIMIT))
+    feed = Feed(oversize(bf_idle, SMALL_BYTE_LIMIT))
     with pytest.raises(ExceededSizeLimit) as info:
         await asyncio.wait_for(bfp.run_block_fetch_server(feed, Blocks()), 5)
     assert info.value.state is BlockFetchState.BFIdle
@@ -422,56 +477,76 @@ async def test_block_fetch_client_streams_a_large_block() -> None:
     assert len(got) == 1
 
 
-async def test_block_fetch_client_busy_byte_limit() -> None:
-    feed = Feed(oversize(SMALL_BYTE_LIMIT))
-    with pytest.raises(ExceededSizeLimit) as info:
+async def test_block_fetch_client_busy_cannot_grow() -> None:
+    """Every BFBusy message is a one-item list (BlockFetch/Codec.hs:120-121), so
+    no prefix grows: the first head of a byte string fails the decode at once.
+    """
+    feed = Feed(huge_bytes(b"", SMALL_BYTE_LIMIT + 1))
+    with pytest.raises(DecoderFailure) as info:
         await asyncio.wait_for(bfp.run_block_fetch(feed, [RANGE], _noop), 5)
     assert info.value.state is BlockFetchState.BFBusy
 
 
-async def _pipelined(feed: Feed, caplog) -> str:
+async def _pipelined(feed: Feed, failure: type[Exception], caplog) -> Exception:
+    """Run the pipelined client until it fails; the failure is re-raised (and
+    logged) so the caller tears the connection down, and the stop event is set.
+    """
     ranges: asyncio.Queue = asyncio.Queue()
     ranges.put_nowait(RANGE)
     stop = asyncio.Event()
     with caplog.at_level(logging.WARNING, logger="vibe.cardano.network.blockfetch_protocol"):
-        await asyncio.wait_for(
-            bfp.run_block_fetch_pipelined(
-                feed, range_queue=ranges, on_block_received=_noop, stop_event=stop
-            ),
-            5,
-        )
-    return caplog.text
+        with pytest.raises(failure) as info:
+            await asyncio.wait_for(
+                bfp.run_block_fetch_pipelined(
+                    feed, range_queue=ranges, on_block_received=_noop, stop_event=stop
+                ),
+                5,
+            )
+    assert failure.__name__ in caplog.text
+    assert stop.is_set()
+    # No MsgClientDone after a failure: only the MsgRequestRange went out.
+    assert len(feed.sent) == 1
+    return info.value
 
 
 async def test_pipelined_block_fetch_malformed_cbor_ends_the_run(caplog) -> None:
     """NET-12: malformed CBOR used to be buffered forever ("incomplete, read
     more"). Haskell's decoder fails it: DecoderFailure, and the run ends.
     """
-    text = await _pipelined(Feed(b"\x1c"), caplog)
-    assert "DecoderFailure" in text
+    await _pipelined(Feed(b"\x1c"), DecoderFailure, caplog)
 
 
-async def test_pipelined_block_fetch_busy_byte_limit(caplog) -> None:
-    text = await _pipelined(Feed(oversize(SMALL_BYTE_LIMIT)), caplog)
-    assert "ExceededSizeLimit" in text
+async def test_pipelined_block_fetch_busy_cannot_grow(caplog) -> None:
+    exc = await _pipelined(Feed(huge_bytes(b"", SMALL_BYTE_LIMIT + 1)), DecoderFailure, caplog)
+    assert exc.state is BlockFetchState.BFBusy
 
 
 async def test_pipelined_block_fetch_streaming_byte_limit(caplog) -> None:
-    text = await _pipelined(Feed(encode_start_batch(), oversize(LARGE_BYTE_LIMIT)), caplog)
-    assert "ExceededSizeLimit" in text
+    feed = Feed(encode_start_batch(), oversize(bf_streaming, LARGE_BYTE_LIMIT))
+    exc = await _pipelined(feed, ExceededSizeLimit, caplog)
+    assert exc.state is BlockFetchState.BFStreaming
 
 
 async def test_pipelined_block_fetch_busy_time_limit(monkeypatch, caplog) -> None:
     monkeypatch.setitem(bfp.BLOCK_FETCH_TIME_LIMITS, BlockFetchState.BFBusy, 0.1)
-    text = await _pipelined(Feed(), caplog)
-    assert "ExceededTimeLimit" in text
+    await _pipelined(Feed(), ExceededTimeLimit, caplog)
 
 
-async def test_tx_submission_server_byte_limit_in_init() -> None:
-    feed = Feed(oversize(SMALL_BYTE_LIMIT))
-    with pytest.raises(ExceededSizeLimit) as info:
+async def test_tx_submission_server_init_cannot_grow() -> None:
+    """StInit's only message is ``[6]`` (TxSubmission2/Codec.hs:395-396): no
+    prefix grows, and a byte string where the list should be fails at once.
+    """
+    feed = Feed(huge_bytes(b"", SMALL_BYTE_LIMIT + 1))
+    with pytest.raises(DecoderFailure) as info:
         await asyncio.wait_for(tsp.run_tx_submission_server(feed, _noop, _noop), 5)
     assert info.value.state is TxSubmissionStateToken.StInit
+
+
+async def test_tx_submission_server_byte_limit_in_blocking_txids() -> None:
+    feed = Feed(encode_init(), oversize(ts_txids, LARGE_BYTE_LIMIT))
+    with pytest.raises(ExceededSizeLimit) as info:
+        await asyncio.wait_for(tsp.run_tx_submission_server(feed, _noop, _noop), 10)
+    assert info.value.state is TxSubmissionStateToken.StTxIdsBlocking
 
 
 async def test_tx_submission_server_blocking_txids_waits_forever(monkeypatch) -> None:
@@ -494,7 +569,7 @@ async def test_tx_submission_server_txs_short_wait(monkeypatch) -> None:
 
 
 async def test_tx_submission_client_byte_limit_in_idle() -> None:
-    feed = Feed(oversize(SMALL_BYTE_LIMIT))
+    feed = Feed(oversize(ts_idle, SMALL_BYTE_LIMIT))
     with pytest.raises(ExceededSizeLimit) as info:
         await asyncio.wait_for(tsp.run_tx_submission_client(feed, _noop, _noop), 5)
     assert info.value.state is TxSubmissionStateToken.StIdle

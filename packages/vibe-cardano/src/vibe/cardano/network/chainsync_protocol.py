@@ -34,9 +34,10 @@ import enum
 import logging
 import random
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from typing import Any
 
+from vibe.cardano.network.block_prefix import decode_point, decode_tip
 from vibe.cardano.network.chainsync import (
     ORIGIN,
     MsgAwaitReply,
@@ -67,6 +68,16 @@ from vibe.core.protocols.agency import (
     Protocol,
     ProtocolError,
 )
+from vibe.core.protocols.cbor_framing import CborHead
+from vibe.core.protocols.cbor_prefix import (
+    decode_list_len,
+    decode_list_len_or_indef,
+    decode_sequence_len_indef,
+    decode_sequence_len_n,
+    decode_word,
+    fail,
+    skip,
+)
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import (
     SHORT_WAIT,
@@ -83,6 +94,7 @@ __all__ = [
     "ChainSyncState",
     "ChainSyncStateToken",
     "byte_limits_chain_sync",
+    "chain_sync_prefix_check",
     "time_limits_chain_sync",
     "ChainSyncProtocol",
     "ChainSyncCodec",
@@ -496,6 +508,66 @@ class ChainSyncProtocol(Protocol[ChainSyncState]):
 # Codec
 # ---------------------------------------------------------------------------
 
+_NEXT = (ChainSyncStateToken.StNextCanAwait, ChainSyncStateToken.StNextMustReply)
+
+
+def _decode_points(head: CborHead) -> Generator[None, CborHead]:
+    """``decodeList decodePoint`` (ChainSync/Codec.hs:209-214): definite or indefinite."""
+    n = decode_list_len_or_indef(head)
+    if n is None:
+        yield from decode_sequence_len_indef((yield), decode_point)
+    else:
+        yield from decode_sequence_len_n(n, decode_point)
+
+
+def _chain_sync_decode(token: ChainSyncStateToken) -> Generator[None, CborHead]:
+    """``codecChainSync``'s ``decode stok`` as a prefix check.
+
+    Haskell: ouroboros-network f4bf3dd0,
+    ``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/ChainSync/Codec.hs:141-193``:
+    ``decodeListLen``, ``decodeWord``, then ``case (key, len, stok)``; every
+    other combination ``fail``s ("unexpected key"). The header decoder is the
+    consensus ``decodeNodeToNode`` and is passed over.
+    """
+    n = decode_list_len((yield))
+    key = decode_word((yield))
+    T = ChainSyncStateToken
+    if (key, n) == (0, 1) and token is T.StIdle:
+        return  # MsgRequestNext
+    if (key, n) == (1, 1) and token is T.StNextCanAwait:
+        return  # MsgAwaitReply
+    if (key, n) == (2, 3) and token in _NEXT:  # MsgRollForward
+        yield from skip((yield))
+        yield from decode_tip((yield))
+        return
+    if (key, n) == (3, 3) and token in _NEXT:  # MsgRollBackward
+        yield from decode_point((yield))
+        yield from decode_tip((yield))
+        return
+    if (key, n) == (4, 2) and token is T.StIdle:  # MsgFindIntersect
+        yield from _decode_points((yield))
+        return
+    if (key, n) == (5, 3) and token is T.StIntersect:  # MsgIntersectFound
+        yield from decode_point((yield))
+        yield from decode_tip((yield))
+        return
+    if (key, n) == (6, 2) and token is T.StIntersect:  # MsgIntersectNotFound
+        yield from decode_tip((yield))
+        return
+    if (key, n) == (7, 1) and token is T.StIdle:
+        return  # MsgDone
+    fail(f"codecChainSync ({token.value}) unexpected key ({key}, {n})")
+
+
+def chain_sync_prefix_check(token: object) -> Generator[None, CborHead] | None:
+    """The prefix check for a chain-sync message awaited in ``token``.
+
+    ``None`` for ``StDone`` (never awaited: ``notActiveState``).
+    """
+    if not isinstance(token, ChainSyncStateToken) or token is ChainSyncStateToken.StDone:
+        return None
+    return _chain_sync_decode(token)
+
 
 class ChainSyncCodec:
     """CBOR codec for chain-sync miniprotocol messages.
@@ -503,8 +575,15 @@ class ChainSyncCodec:
     Wraps the encode/decode functions from chainsync.py, translating
     between typed Message wrappers (CsMsg*) and raw CBOR bytes.
 
-    Implements the Codec protocol (structural typing).
+    Implements the Codec protocol (structural typing), and
+    :meth:`prefix_check`, so the runner fails a wrong token as soon as it
+    arrives (Haskell's incremental ``codecChainSync`` decoder).
     """
+
+    @staticmethod
+    def prefix_check(token: object) -> Generator[None, CborHead] | None:
+        """:func:`chain_sync_prefix_check`."""
+        return chain_sync_prefix_check(token)
 
     def encode(self, message: Message[ChainSyncState]) -> bytes:
         """Encode a typed chain-sync message to CBOR bytes.

@@ -1,11 +1,3 @@
-**Haskell does:** `timeLimitsChainSync` (cardano-diffusion `Cardano/Network/Protocol/ChainSync/Codec/TimeLimits.hs:43-87`): (1) the idle timeout is the `ChainSyncIdleTimeout` argument, or none for `ChainSyncNoIdleTimeout`. Its default is `defaultChainSyncIdleTimeout = ChainSyncIdleTimeout 3373` (cardano-diffusion `Diffusion/Configuration.hs:80-81`), and cardano-node maps a configured 0 to no timeout (`Run.hs:538-542`). (2) The `MustReply` timeout for an untrusted peer is `randomR (minChainSyncTimeout, maxChainSyncTimeout)`, which is 601-911 s (`ChainSync/Codec.hs:56-63`). A comment at `TimeLimits.hs:78-79` still says "135 - 269", but the code uses the constants. For a trustable peer there is no `MustReply` timeout.
-
-**Delta:** The idle timeout default is 3373 s, not the spec's 3673 s, and it is configurable and can be disabled. The `MustReply` range agrees with the spec (601-911 s). This entry first read the stale Haskell comment and said 135-269 s, which was wrong. The spec does not say that trustable peers skip the `MustReply` timeout in its table, only in the surrounding text.
-
-**Implications:** We follow the Haskell code: `time_limits_chain_sync(idle_timeout, peer_trustable)` in `network/chainsync_protocol.py`, default idle 3373 s, `MustReply` 601-911 s for untrusted peers and none for trusted ones. `packages/vibe-cardano/tests/network/test_n2n_driver_limits.py` reads the constants from the vendored Haskell and ports the five properties of `ChainSync/Codec/TimeLimits/Test.hs`.
-
-**Our status:** closed by m7.7.3 (VNODE-452). Still open: no caller passes `peer_trustable=True` yet (the topology plumbing is not wired, so every peer is untrusted), and the idle timeout is not yet read from the node configuration.
-
 # Miniprotocols (N2N) — Critical Gap Analysis
 
 **4 critical gaps** (plus the m7.7.3 entries at the end) where the spec and Haskell diverge in consensus-affecting ways.
@@ -57,13 +49,13 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Spec says:** The Chain-Sync mini-protocol timeouts are: 3673s for idle state, 10s for intersect state, random between 601s and 911s for MustReply state, and 10s for CanAwait state. If a timeout is violated, the connection SHOULD be torn down.
 
-**Haskell does:** The implementation differs from the spec in several ways: (1) The idle timeout is parameterized via ChainSyncIdleTimeout and can be Nothing (disabled), not hardcoded to 3673s. (2) The MustReply random timeout range is 135-269s (based on minChainSyncTimeout/maxChainSyncTimeout) for non-trustable peers, not 601-911s as the spec states. For trustable peers, the MustReply timeout is completely disable
+**Haskell does:** `timeLimitsChainSync` (cardano-diffusion `Cardano/Network/Protocol/ChainSync/Codec/TimeLimits.hs:43-87`): (1) the idle timeout is the `ChainSyncIdleTimeout` argument, or none for `ChainSyncNoIdleTimeout`. Its default is `defaultChainSyncIdleTimeout = ChainSyncIdleTimeout 3373` (cardano-diffusion `Diffusion/Configuration.hs:80-81`), and cardano-node maps a configured 0 to no timeout (`Run.hs:538-542`). (2) The `MustReply` timeout for an untrusted peer is `randomR (minChainSyncTimeout, maxChainSyncTimeout)`, which is 601-911 s (`ChainSync/Codec.hs:56-63`). A comment at `TimeLimits.hs:78-79` still says "135 - 269", but the code uses the constants. For a trustable peer there is no `MustReply` timeout.
 
-**Delta:** The MustReply random timeout range in the implementation (135-269s) does not match the spec's stated range (601-911s). The spec range may refer to a different version or different parameters. Additionally, the idle timeout is configurable rather than fixed at 3673s, and trustable peers bypass the MustReply timeout entirely (not mentioned in spec).
+**Delta:** The idle timeout default is 3373 s, not the spec's 3673 s, and it is configurable and can be disabled. The `MustReply` range agrees with the spec (601-911 s). This entry first read the stale Haskell comment and said 135-269 s, which was wrong. The spec does not say that trustable peers skip the `MustReply` timeout in its table, only in the surrounding text.
 
-**Implications:** Python implementation must decide which timeout range to use. The spec says 601-911s but the actual Haskell code uses 135-269s. The Python implementation should match the Haskell code (135-269s) for interoperability, but document the spec discrepancy. Must also handle the trustable/non-trustable peer distinction and the configurable idle timeout.
+**Implications:** We follow the Haskell code: `time_limits_chain_sync(idle_timeout, peer_trustable)` in `network/chainsync_protocol.py`, default idle 3373 s, `MustReply` 601-911 s for untrusted peers and none for trusted ones. `packages/vibe-cardano/tests/network/test_n2n_driver_limits.py` reads the constants from the vendored Haskell and ports the five properties of `ChainSync/Codec/TimeLimits/Test.hs`.
 
-**Our status:** TODO
+**Our status:** closed by m7.7.3 (VNODE-452). Still open: no caller passes `peer_trustable=True` yet (the topology plumbing is not wired, so every peer is untrusted), and the idle timeout is not yet read from the node configuration.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -136,15 +128,15 @@ The entry below comes from the kept-divergence review of 2026-12-21. The status 
 
 ---
 
-## Miniprotocols (N2N) — the driver frames a CBOR item, then decodes it
+## Miniprotocols (N2N) — what the head-by-head check leaves to the full decode
 
-**Spec reference:** none (the spec does not define the driver). Haskell: `Ouroboros.Network.Driver.Limits.runDecoderWithLimit` (`Driver/Limits.hs:281-331`)
+**Spec reference:** none (the spec does not define the driver). Haskell: `Ouroboros.Network.Driver.Limits.runDecoderWithLimit` (`Driver/Limits.hs:281-331`) running the codec's incremental `cborg` decoder
 **Era:** all
 **Spec says:** a violated size limit SHOULD tear the connection down.
-**Haskell does:** It feeds chunks to the codec's incremental `cborg` decoder. It fails with `ExceededSizeLimit` while the decoder is partial and the bytes fed exceed the limit, and with `DecoderFailure` as soon as the bytes cannot be the message.
-**Delta:** `ChannelReader` (`vibe/core/protocols/runner.py`) first frames one well-formed CBOR item with `CborItemScanner`, using the same size accounting, then runs our codec on it. Bytes that are well-formed CBOR but not a valid message are seen as `DecoderFailure` only once the whole item has arrived. Haskell may fail earlier, on the first wrong token. In both cases the connection is torn down. The error is the same (`DecoderFailure`) unless the item would also have grown past the size limit before it ended, in which case we report `ExceededSizeLimit` where Haskell may already have failed to decode. The end of the connection is the same.
-**Implications:** No difference in which peers are disconnected, but the reason in the trace can differ for oversized malformed messages. Recorded so the devnet differential does not mistake it for a new divergence.
-**Discovered during:** m7.7.3 (VNODE-452)
+**Haskell does:** It feeds each chunk to the codec's decoder as it arrives. The decoder fails (`DecodeFail`, thrown as `DecoderFailure`) on the first token that is wrong for the message, even while the item is far from complete: `decodeListLen`, `decodeWord` and the `case (key, len, stok)` of `ChainSync/Codec.hs:145-193`, `BlockFetch/Codec.hs:111-137` and `TxSubmission2/Codec.hs:388-458`, then the inner decoders (`decodePoint`, `decodeTip`, `decodeList`, `decodeBool`, `decodeWord16`, `decodeListLenIndef`, ...). While it is partial and the bytes fed exceed the limit it fails with `ExceededSizeLimit`. A `cborg` decoder does not stop at an array's declared end, so after a top-level `[]` it reads the key from the next item.
+**Delta:** `ChannelReader` (`vibe/core/protocols/runner.py`) frames one CBOR item with `CborItemScanner` and sends every item head, as soon as it has arrived, to the codec's prefix check (`chain_sync_prefix_check`, `block_fetch_prefix_check`, `tx_submission_prefix_check`, written with the `cborg` primitives of `vibe/core/protocols/cbor_prefix.py` and the `decodePoint`/`decodeTip` of `network/block_prefix.py`). It fails on the same token as Haskell for everything the network layer decodes: the message key and length per state, points, tips, the lists of points and transaction ids, the `MsgRequestTxIds` fields and the empty blocking reply, and it reads past a top-level `[]` as Haskell does. Three things remain. (1) The parts the network codecs hand to consensus decoders (headers, blocks, header hashes, transaction ids and transactions) are passed over and checked only by the full decode once the item has ended; a wrong token inside one of them followed by silence fails at once in Haskell but waits in vibe until the item ends, the time limit fires, or the size limit is passed. (2) The check sees a head only once its argument bytes have arrived; if `cborg` rejects a wrong major type from the initial byte alone, a peer that sends that byte alone and then goes silent is disconnected by Haskell and not by vibe. (3) The node-to-client codecs have no prefix check yet.
+**Implications:** For every state of chain-sync, block-fetch and tx-submission, vibe disconnects on exactly the malformed prefixes Haskell does, at the same token, except inside the consensus-decoded parts. The devnet differential (`infra/ledger-oracle/scripts/n2n_limits_probe.py`) checks the bad-key, byte-string-head and `[]` cases against Haskell 11.2.4. Closing (1) needs head-by-head forms of the consensus decoders; (3) belongs to the N2C builds.
+**Discovered during:** m7.7.3 (VNODE-452), corrected after review: the first version of this entry said no disconnect differed, which was wrong
 
 ---
 

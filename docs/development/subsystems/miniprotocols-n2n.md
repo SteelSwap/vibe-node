@@ -64,9 +64,29 @@ Every N2N mini-protocol runs under per-state byte and time limits, as consensus
 runs them with `runPeerWithLimits` and its pipelined and `Rnd` variants
 (ouroboros-consensus `Network/NodeToNode.hs:835-971`). A peer that grows a
 message past its state's byte limit, or stays silent past its time limit, is
-disconnected with `ExceededSizeLimit` or `ExceededTimeLimit`. Malformed CBOR is a
-`DecoderFailure`. The driver itself (framing, accounting and pipelining) is
-described in [Protocols](../../node-reference/core/protocols.md).
+disconnected with `ExceededSizeLimit` or `ExceededTimeLimit`. Malformed CBOR, and
+any token the state's Haskell decoder rejects (a wrong key, a wrong field type),
+is a `DecoderFailure` as soon as that token arrives, as `cborg`'s incremental
+decoder fails it: the codecs' prefix checks follow the `case (key, len, stok)` of
+each `Codec.hs`. Any of these failures ends the whole connection, not just the
+mini-protocol, as Haskell's mux does (network-mux `Network/Mux.hs:614-621`), and
+the peer manager reconnects. The driver itself (framing, prefix checks,
+accounting, pipelining and teardown) is described in
+[Protocols](../../node-reference/core/protocols.md).
+
+```mermaid
+sequenceDiagram
+    participant P as peer
+    participant R as ChannelReader
+    participant C as prefix check (Codec.hs decode)
+    participant M as connection
+    P->>R: 82 05 (then silence)
+    R->>C: head: array, length 2
+    R->>C: head: uint 5
+    C-->>R: fail: unexpected key (5, 2)
+    R-->>M: DecoderFailure (state token)
+    M->>M: failure event: tear down bearer, mux, every mini-protocol
+```
 
 | Protocol | State token | Byte limit | Time limit | Haskell |
 |---|---|---|---|---|
@@ -82,6 +102,15 @@ described in [Protocols](../../node-reference/core/protocols.md).
 | | `StTxIds StBlocking` | 2500000 | none | |
 | | `StTxIds StNonBlocking` | 2500000 | 10 s | |
 | | `StTxs` | 2500000 | 10 s | |
+
+Messages of the 65535-byte states that cannot grow (block-fetch `BFBusy`'s
+`[2]` and `[3]`, tx-submission `StInit`'s `[6]`) can never reach the size limit:
+anything longer fails to decode first, in Haskell and in vibe.
+
+The tx-submission encoders write the lists of `MsgReplyTxIds`, `MsgRequestTxs`
+and `MsgReplyTxs` with indefinite length, as Haskell's `encodeTxSubmission2` does
+(`TxSubmission2/Codec.hs:329-356`). They used to write definite-length lists,
+which Haskell's `decodeListLenIndef` rejects.
 
 Keep-alive and peer-sharing get their tables in m7.7.5. Node-to-client protocols
 run without limits, as Haskell runs them with `runPeer`

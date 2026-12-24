@@ -24,11 +24,32 @@ indefinite string chunk that is not a definite string of the same major type.
 ``cborg``'s token reader fails on all of these too. Everything else (simple
 values, canonical form, the message's own schema) is left to the protocol
 codec, as in Haskell, where the codec's decoder runs on the same bytes.
+
+Haskell's decoder also fails *as soon as* a token is wrong for the message,
+without waiting for the item to end (``decodeListLen``, ``decodeWord`` and the
+``case (key, len, stok)`` of each ``Codec.hs``). The scanner's optional
+``check`` reproduces that: a generator that is sent every item head, in
+order and once, as soon as the head's bytes have arrived (before a string's
+payload), and that raises :class:`CborFramingError` on the first head the
+Haskell decoder would reject. :mod:`vibe.core.protocols.cbor_prefix` has the
+token decoders it is written with.
 """
 
 from __future__ import annotations
 
-__all__ = ["CborFramingError", "CborItemScanner"]
+from collections.abc import Generator
+
+__all__ = ["CborFramingError", "CborHead", "CborItemScanner", "PrefixCheck"]
+
+#: One item head as the scanner sends it to a check: ``(major type,
+#: additional information, argument)``. The argument is ``-1`` for an
+#: indefinite-length head and for a break (major 7, additional information 31).
+CborHead = tuple[int, int, int]
+
+#: A message check: a generator sent every :data:`CborHead` of one item. It
+#: raises :class:`CborFramingError` to reject the message, and returns once it
+#: has checked all it can.
+PrefixCheck = Generator[None, CborHead]
 
 
 class CborFramingError(ValueError):
@@ -70,13 +91,45 @@ class CborItemScanner:
     Args:
         start: Offset of the item's first byte in the buffers passed to
             :meth:`scan`.
+        check: A :data:`PrefixCheck` for the item, or ``None``. It is primed
+            here and then sent each head once, in order, as soon as the head
+            is complete; when it returns, no further heads are sent. This is
+            the codec's incremental decoder failing on its first wrong token
+            (``DecodeFail`` before ``DecodeDone``).
+        primed: ``check`` was already started (it is carried over from an
+            earlier item), so it is not primed again.
     """
 
-    __slots__ = ("_pos", "_stack")
+    __slots__ = ("_pos", "_stack", "_check", "_checked")
 
-    def __init__(self, start: int = 0) -> None:
+    def __init__(
+        self, start: int = 0, check: PrefixCheck | None = None, *, primed: bool = False
+    ) -> None:
         self._pos = start
         self._stack: list[list[int]] = []
+        # Offset of the last head sent to ``check``: a head whose payload is
+        # incomplete is parsed again on the next call, but sent only once.
+        self._checked = start - 1
+        self._check: PrefixCheck | None = None
+        if check is not None and primed:
+            self._check = check
+        elif check is not None:
+            try:
+                next(check)
+            except StopIteration:
+                pass
+            else:
+                self._check = check
+
+    @property
+    def check(self) -> PrefixCheck | None:
+        """The check, while it still wants heads; ``None`` once it has returned.
+
+        A check still running when :meth:`scan` returns the item's end is a
+        decoder that would read past the item (``cborg`` decoders do not stop
+        at an array's declared end).
+        """
+        return self._check
 
     def scan(self, buf: bytes | bytearray | memoryview) -> int | None:
         """Continue scanning ``buf``; return the end offset of the item or ``None``.
@@ -111,6 +164,13 @@ class CborItemScanner:
                 hl = 1
             else:
                 raise CborFramingError(f"reserved additional information {ai} at offset {pos}")
+
+            if self._check is not None and pos > self._checked:
+                self._checked = pos
+                try:
+                    self._check.send((major, ai, arg))
+                except StopIteration:
+                    self._check = None
 
             if stack and stack[-1][0] == _ISTR:
                 # Inside an indefinite string: definite chunks of the same

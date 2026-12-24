@@ -37,9 +37,10 @@ import asyncio
 import enum
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from typing import Any
 
+from vibe.cardano.network.block_prefix import decode_point
 from vibe.cardano.network.blockfetch.codec import (
     MsgBatchDone,
     MsgBlock,
@@ -66,6 +67,8 @@ from vibe.core.protocols.agency import (
     Protocol,
     ProtocolError,
 )
+from vibe.core.protocols.cbor_framing import CborHead
+from vibe.core.protocols.cbor_prefix import decode_list_len, decode_word, fail, skip
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import (
     LARGE_BYTE_LIMIT,
@@ -97,6 +100,7 @@ __all__ = [
     # Size and time limits
     "BLOCK_FETCH_SIZE_LIMITS",
     "BLOCK_FETCH_TIME_LIMITS",
+    "block_fetch_prefix_check",
     "byte_limits_block_fetch",
     "time_limits_block_fetch",
 ]
@@ -357,14 +361,59 @@ class BlockFetchProtocol(Protocol[BlockFetchState]):
 # ---------------------------------------------------------------------------
 
 
+def _block_fetch_decode(state: BlockFetchState) -> Generator[None, CborHead]:
+    """``codecBlockFetch``'s ``decode stok`` as a prefix check.
+
+    Haskell: ouroboros-network f4bf3dd0,
+    ``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/BlockFetch/Codec.hs:107-137``:
+    ``decodeListLen``, ``decodeWord``, then ``case (stok, key, len)``; every
+    other combination ``fail``s ("unexpected key"). The block decoder is the
+    consensus ``decodeNodeToNode`` and is passed over.
+    """
+    n = decode_list_len((yield))
+    key = decode_word((yield))
+    S = BlockFetchState
+    if state is S.BFIdle and (key, n) == (0, 3):  # MsgRequestRange
+        yield from decode_point((yield))
+        yield from decode_point((yield))
+        return
+    if state is S.BFIdle and (key, n) == (1, 1):
+        return  # MsgClientDone
+    if state is S.BFBusy and (key, n) in ((2, 1), (3, 1)):
+        return  # MsgStartBatch, MsgNoBlocks
+    if state is S.BFStreaming and (key, n) == (4, 2):  # MsgBlock
+        yield from skip((yield))
+        return
+    if state is S.BFStreaming and (key, n) == (5, 1):
+        return  # MsgBatchDone
+    fail(f"codecBlockFetch ({state.name}) unexpected key ({key}, {n})")
+
+
+def block_fetch_prefix_check(state: object) -> Generator[None, CborHead] | None:
+    """The prefix check for a block-fetch message awaited in ``state``.
+
+    ``None`` for ``BFDone`` (never awaited: ``notActiveState``).
+    """
+    if not isinstance(state, BlockFetchState) or state is BlockFetchState.BFDone:
+        return None
+    return _block_fetch_decode(state)
+
+
 class BlockFetchCodec:
     """CBOR codec for block-fetch miniprotocol messages.
 
     Wraps the encode/decode functions from blockfetch.py, translating
     between typed Message wrappers (BfMsg*) and raw CBOR bytes.
 
-    Implements the Codec protocol (structural typing).
+    Implements the Codec protocol (structural typing), and
+    :meth:`prefix_check`, so the runner fails a wrong token as soon as it
+    arrives (Haskell's incremental ``codecBlockFetch`` decoder).
     """
+
+    @staticmethod
+    def prefix_check(state: object) -> Generator[None, CborHead] | None:
+        """:func:`block_fetch_prefix_check`."""
+        return block_fetch_prefix_check(state)
 
     def encode(self, message: Message[BlockFetchState]) -> bytes:
         """Encode a typed block-fetch message to CBOR bytes."""
@@ -704,7 +753,10 @@ async def run_block_fetch_pipelined(
       puts block bytes (the wire bytes of the tag-24 wrapped block) onto
       block_queue. A broken limit raises ExceededSizeLimit or
       ExceededTimeLimit, and malformed CBOR or a message not valid in the
-      state a DecoderFailure; each ends the run.
+      state a DecoderFailure. Each ends the run and is re-raised (after
+      ``stop_event`` is set), so the caller tears the connection down, as
+      the failing Haskell client thread stops the mux
+      (network-mux ``Network/Mux.hs:614-621``).
     - Processor: pulls from block_queue, calls on_block_received.
       Skipped when an external block_queue is provided.
 
@@ -771,6 +823,7 @@ async def run_block_fetch_pipelined(
         channel,
         size_limits=byte_limits_block_fetch(),
         time_limits=time_limits_block_fetch(),
+        prefix_check=block_fetch_prefix_check,
     )
     in_batch = False  # BFStreaming after MsgStartBatch, until MsgBatchDone
 
@@ -935,12 +988,15 @@ async def run_block_fetch_pipelined(
     if not _external_queue:
         processor_task = asyncio.create_task(_processor())
 
+    failed = False
     try:
         await _receiver()
     except Exception as exc:
+        failed = True
         logger.warning("block-fetch pipelined receiver error: %s", exc)
         if stop_event is not None:
             stop_event.set()
+        raise
     finally:
         # Shutdown: cancel sender, let processor drain, then cancel
         sender_task.cancel()
@@ -949,11 +1005,14 @@ async def run_block_fetch_pipelined(
         except asyncio.CancelledError:
             pass
 
-        # Send ClientDone if channel is still open
-        try:
-            await channel.send(encode_client_done())
-        except Exception:
-            pass
+        # Send ClientDone if the run ended cleanly and the channel is still
+        # open. A failed run sends nothing more: in Haskell the exception
+        # ends the client and the mux.
+        if not failed:
+            try:
+                await channel.send(encode_client_done())
+            except Exception:
+                pass
 
         # Signal processor to drain and exit (only if we created one)
         if processor_task is not None:
