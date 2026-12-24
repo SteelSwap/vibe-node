@@ -110,7 +110,12 @@ _NON_CANONICAL = sorted(
         if r["ok"] and r["id"].startswith("preview/") and r["id"] != "preview/canonical"
     }
 )
-_RESIGNED = {"preview/prev_null", "preview/protver_major_13"}
+_RESIGNED = {
+    "preview/prev_null",
+    "preview/protver_major_13",
+    "preview/eta_output_empty",
+    "preview/ocert_kes_period_2_32",
+}
 """Accepted rows whose *value* differs from the signed header (the KES check fails there)."""
 
 

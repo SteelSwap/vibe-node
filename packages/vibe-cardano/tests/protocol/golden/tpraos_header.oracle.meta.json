@@ -4,5 +4,5 @@
     "target": "cardano-node 11.2.4"
   },
   "regenerate": "python -m vibe.tools.oracle.header_vectors --protocol tpraos",
-  "rows": 270
+  "rows": 310
 }

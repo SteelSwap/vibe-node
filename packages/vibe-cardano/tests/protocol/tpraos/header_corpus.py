@@ -255,6 +255,32 @@ def _cases_for(base_id: str, base: bytes) -> list[Case]:
     add("prev_undef", field(PREV, b"\xf7"), "undefined is not null")
     bh = unbstr(body[BODY_HASH])
     add("body_hash_33", field(BODY_HASH, bstr(bh + b"\x00")), "Hash: 32 bytes")
+
+    # Added in review: list and byte-string heads, and the integer widths.
+    def chunked(x: bytes) -> bytes:
+        return b"\x5f" + bstr(x[: len(x) // 2]) + bstr(x[len(x) // 2 :]) + b"\xff"
+
+    add("prev_chunked", field(PREV, chunked(prev)), "HashHeader: indefinite bytes below 12")
+    add("prev_null_2byte", field(PREV, b"\xf8\x16"), "null only as the one-byte simple 22")
+    eta_out, eta_proof = items(body[ETA])
+    add(
+        "eta_output_chunked",
+        field(ETA, lst([chunked(unbstr(eta_out)), eta_proof])),
+        "OutputVRF: decodeBytes, indefinite below 12",
+    )
+    add(
+        "eta_output_empty",
+        field(ETA, lst([bstr(b""), eta_proof])),
+        "OutputVRF: any length below 12, even 0",
+    )
+    add("body_list_wide", _header(b"\x98\x0f" + b"".join(body), sig), "non-minimal list head")
+    add("header_list_wide", b"\x98\x02" + body_raw + sig, "non-minimal list head")
+    add("protver_major_2_32", field(PV_MAJOR, head(0, 2**32)), "decodeVersion: Word32 first")
+    add(
+        "ocert_kes_period_2_32",
+        field(OC_KES_PERIOD, head(0, 2**32)),
+        "KESPeriod is a Word (64-bit), not a Word32",
+    )
     return out
 
 

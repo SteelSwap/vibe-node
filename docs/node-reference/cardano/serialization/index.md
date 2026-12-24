@@ -113,7 +113,7 @@ flowchart LR
     B --> L["leader: VRF over mk_seed(SEED_L, slot, epoch nonce)"]
 ```
 
-The body and the header are `decodeRecordNamed` records at every decoder version: an indefinite list is accepted, and a definite list's length is checked after its fields are read, so a list one item short fails on the item that follows it. There is no `RecD` path and no version-12 switch. The oracle table `packages/vibe-cardano/tests/protocol/golden/tpraos_header.oracle.jsonl` (270 rows, versions 2 to 6) records Haskell's verdict for each rule; the first 432 headers of preview (ImmutableDB chunks 00000 and 00001) decode to their secondary-index hashes, and their KES, OCert and both VRF proofs verify. Validating a TPraos header (the nonce and leader checks, the overlay schedule) is module m7.3.18.
+The body and the header are `decodeRecordNamed` records at every decoder version: an indefinite list is accepted, and a definite list's length is checked after its fields are read, so a list one item short fails on the item that follows it. There is no `RecD` path and no version-12 switch. The oracle table `packages/vibe-cardano/tests/protocol/golden/tpraos_header.oracle.jsonl` (310 rows, versions 2 to 6) records Haskell's verdict for each rule; the first 432 headers of preview (ImmutableDB chunks 00000 and 00001) decode to their secondary-index hashes, and their KES, OCert and both VRF proofs verify. Validating a TPraos header (the nonce and leader checks, the overlay schedule) is module m7.3.18.
 
 ::: vibe.cardano.protocol.tpraos.header
     options:
