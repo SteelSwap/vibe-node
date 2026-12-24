@@ -28,6 +28,7 @@ is involved, except where a plain thread is the point (a loop started late).
 
 from __future__ import annotations
 
+import logging
 import os
 import random
 import sqlite3
@@ -142,6 +143,56 @@ def test_one_stop_or_close_ends_every_loop_at_once(
             assert not store._maint_drivers
         finally:
             store.close()
+
+
+def test_the_stop_stays_sticky_and_a_restart_takes_per_loop_stop_events(tmp_path: Path) -> None:
+    """Question 42 (Elder, 2026-12-23: keep the sticky stop, as built).
+
+    S6 never restarts a loop on the same store; a loop that must be stopped and replaced
+    takes its own ``stop`` event. Pinned here: two loops in turn on one store, each stopped
+    by its own event, each attaching and folding a backlog (so a per-loop stop is a
+    restart, not an end); then ``stop_maintenance()`` is final for the store, so a later
+    loop returns at once with no ``stop`` and with a fresh, unset one alike; with no driver
+    left, the next tip flush folds a backlog as before.
+    """
+    rng = random.Random(269)
+    store = StateStore.open(tmp_path)
+    try:
+        m = _seed_map(store, rng)
+        for i in range(2):
+            stop = threading.Event()
+            t = threading.Thread(
+                target=store.run_maintenance, args=(stop,), kwargs={"poll": 30.0}, daemon=True
+            )
+            t.start()
+            _wait_for(lambda: bool(store._maint_drivers), f"loop {i} never attached")
+            _groups, scan = _backlog(store, rng, 1_000)
+            sum(1 for _ in scan)  # the reader ends: the loop is woken and folds
+            _wait_for(lambda: not store.maintenance_pending, f"loop {i} never folded it")
+            stop.set()
+            t.join(2)
+            assert not t.is_alive(), f"loop {i} missed its own stop"
+            assert not store._maint_drivers
+        store.stop_maintenance()
+        for late_stop in (None, threading.Event()):
+            t = threading.Thread(
+                target=store.run_maintenance,
+                args=(late_stop,),
+                kwargs={"poll": 30.0},
+                daemon=True,
+            )
+            t.start()
+            t.join(1)
+            assert not t.is_alive(), f"a loop started after the stop ran on ({late_stop!r})"
+            assert not store._maint_drivers
+        _groups, scan = _backlog(store, rng, 1_000)
+        sum(1 for _ in scan)
+        m = _tip(store, m, rng, b"tip-after-stop")
+        assert not store.maintenance_pending, "with no driver the tip path did not fold it"
+        assert _autocheckpoint(store) == _AUTO
+        assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        store.close()
 
 
 # -- 2. two drivers, an abandoned cancel and its replacement --------------------------------
@@ -544,3 +595,194 @@ def test_sigkill_at_each_phase_of_the_loop_leaves_the_last_commit(
         assert _autocheckpoint(store) == _AUTO
         assert _size(Path(f"{store.path}-wal")) < 1 << 20  # folded by the open
     assert os.path.exists(d)
+
+
+# -- 6. a hung checkpoint section: live for ever, with one warning (question 43) -------------
+
+
+def _stalls(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        r
+        for r in caplog.records
+        if r.name == store_mod.__name__ and r.levelno == logging.WARNING and "no progress" in r.msg
+    ]
+
+
+def _hang_the_step(
+    monkeypatch: pytest.MonkeyPatch, box: dict[str, Any]
+) -> tuple[threading.Event, threading.Event]:
+    """While ``box["hang"]``, the driver's PASSIVE pass blocks until ``release`` (an I/O hang).
+
+    The real checkpoint is one C call; a hang there (a stalled disk) never returns to
+    Python, so neither ``_note_progress`` nor any check on the loop thread runs.
+    """
+    entered, release = threading.Event(), threading.Event()
+    real = store_mod._wal_checkpoint
+
+    def hung(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+        s = box.get("store")
+        if box.get("hang") and s is not None and db is s._maint_db and mode == "PASSIVE":
+            entered.set()
+            release.wait(30)
+        return real(db, mode)
+
+    monkeypatch.setattr(store_mod, "_wal_checkpoint", hung)
+    return entered, release
+
+
+def test_a_hung_checkpoint_section_warns_once_per_stall_after_the_ceiling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Question 43 (Elder, 2026-12-23: accept, with a warning).
+
+    A driver inside a checkpoint that never returns stays live (``_maint_in_step``), and no
+    ceiling takes its backlog away. Once that section has made no checkpoint progress for
+    ``MAINTENANCE_STALL_WARN_S`` (10 x ``MAINTENANCE_LIVENESS_S``; patched to 0.6 s), the
+    store logs one warning: none before the ceiling, exactly one however long the stall
+    lasts, and one more for a second, separate stall.
+    """
+    ceiling = 0.6
+    monkeypatch.setattr(store_mod, "MAINTENANCE_STALL_WARN_S", ceiling, raising=False)
+    caplog.set_level(logging.WARNING, logger=store_mod.__name__)
+    box: dict[str, Any] = {}
+    entered, release = _hang_the_step(monkeypatch, box)
+    rng = random.Random(271)
+    store = box["store"] = StateStore.open(tmp_path)
+    try:
+        with with_registry() as rr:
+            rr.fork_linked_thread("ledgerdb-maintenance", lambda: store.run_maintenance(poll=0.05))
+            m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+            _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
+            for stall in (1, 2):
+                if stall == 2:
+                    _groups, scan = _backlog(store, rng, 2_000)
+                entered.clear()
+                release.clear()
+                box["hang"] = True
+                sum(1 for _ in scan)  # the reader ends: the step's pass begins, and hangs
+                assert entered.wait(5), "the step never reached its checkpoint"
+                time.sleep(ceiling / 2)
+                assert len(_stalls(caplog)) == stall - 1, "warned before the ceiling"
+                _wait_for(lambda: len(_stalls(caplog)) == stall, "never warned", 10)
+                time.sleep(4 * ceiling)  # the stall goes on: no second warning for it
+                assert len(_stalls(caplog)) == stall, "warned more than once for one stall"
+                record = _stalls(caplog)[-1]
+                assert record.args is not None and record.args[1] >= ceiling  # type: ignore[index]
+                assert store._maint_in_step, "the warning took the driver out of its section"
+                assert store.maintenance_pending and _autocheckpoint(store) == 0
+                box["hang"] = False
+                release.set()
+                _wait_for(lambda: not store.maintenance_pending, "the driver never folded it", 20)
+                assert len(_stalls(caplog)) == stall
+            assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        release.set()
+        store.close()
+
+
+def test_a_long_but_progressing_checkpoint_section_never_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A section longer than the ceiling whose passes keep progressing: no warning.
+
+    Each step's section runs ``_PASSIVE_PASSES`` (8) passes (``_TAIL_FRAMES`` patched so no
+    pass counts as short), each 0.2 s long, so a section lasts 1.6 s or more against a
+    0.6 s ceiling; every pass is progress (``_note_progress``), so the time without progress
+    never exceeds one pass.
+    """
+    ceiling = 0.6
+    monkeypatch.setattr(store_mod, "MAINTENANCE_STALL_WARN_S", ceiling, raising=False)
+    monkeypatch.setattr(store_mod, "_TAIL_FRAMES", -1)
+    caplog.set_level(logging.WARNING, logger=store_mod.__name__)
+    real = store_mod._wal_checkpoint
+    box: dict[str, StateStore] = {}
+    passes: list[float] = []
+
+    def slow(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+        if "store" in box and db is box["store"]._maint_db and mode == "PASSIVE":
+            passes.append(time.monotonic())
+            time.sleep(0.2)  # a long copy that returns, and so progresses
+        return real(db, mode)
+
+    monkeypatch.setattr(store_mod, "_wal_checkpoint", slow)
+    rng = random.Random(277)
+    store = box["store"] = StateStore.open(tmp_path)
+    try:
+        with with_registry() as rr:
+            rr.fork_linked_thread("ledgerdb-maintenance", lambda: store.run_maintenance(poll=0.05))
+            m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+            _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
+            sum(1 for _ in scan)
+            n = store_mod._PASSIVE_PASSES
+            _wait_for(lambda: len(passes) >= 2 * n, "two long sections never ran", 20)
+            assert passes[n - 1] + 0.2 - passes[0] > ceiling  # one section outlasted it
+            assert _stalls(caplog) == [], "a progressing section was reported as stalled"
+            monkeypatch.setattr(store_mod, "_TAIL_FRAMES", store_mod._AUTOCHECKPOINT_PAGES)
+            _wait_for(lambda: not store.maintenance_pending, "the driver never folded it", 20)
+            assert _stalls(caplog) == []
+            assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("warning", ["on", "off"])
+def test_the_stall_warning_never_changes_a_liveness_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, warning: str
+) -> None:
+    """The same hung section, with the warning reached (``on``) or never (``off``).
+
+    Window 0.25 s, bound 1 MiB, ceiling 0.5 s (``off``: never reached). Once the hung
+    section is past the ceiling (and has warned, ``on``), large reward-sized and tip flushes
+    go past the bound. Both runs must decide the same, as before the warning existed: the
+    driver is live (inside its section), so the backlog stays its own (no tip fold, the
+    automatic checkpoint off, the bound not tripped, the driver woken); after the release
+    it folds. Any decision the warning code took (clearing the step mark, tripping the
+    bound, turning the checkpoint on, folding) fails the ``on`` run.
+    """
+    monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
+    monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.25, raising=False)
+    ceiling = 0.5 if warning == "on" else 1e9
+    monkeypatch.setattr(store_mod, "MAINTENANCE_STALL_WARN_S", ceiling, raising=False)
+    caplog.set_level(logging.WARNING, logger=store_mod.__name__)
+    box: dict[str, Any] = {}
+    entered, release = _hang_the_step(monkeypatch, box)
+    rng = random.Random(281)
+    store = box["store"] = StateStore.open(tmp_path)
+    decisions: list[tuple[bool, bool, int, bool, bool]] = []
+    try:
+        with with_registry() as rr:
+            rr.fork_linked_thread("ledgerdb-maintenance", lambda: store.run_maintenance(poll=0.05))
+            m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
+            _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
+            box["hang"] = True
+            sum(1 for _ in scan)
+            assert entered.wait(5), "the step never reached its checkpoint"
+            if warning == "on":
+                _wait_for(lambda: len(_stalls(caplog)) == 1, "never warned", 10)
+            else:
+                time.sleep(0.5 + 0.3)  # as long as the ``on`` run waits for its warning
+            file0 = _size(store.path)
+            for i in range(3):
+                store._maint_wake.clear()
+                m = _reward_sized_flush(store, m, rng, 30_000)
+                m = _tip(store, m, rng, f"tip-{i}".encode())
+                decisions.append(
+                    (
+                        store.maintenance_pending,
+                        store._maint_overflow,
+                        _autocheckpoint(store),
+                        bool(store._maint_in_step),
+                        store._maint_wake.is_set(),
+                    )
+                )
+            assert decisions == [(True, False, 0, True, True)] * 3, decisions
+            assert _size(store.path) - file0 < 256 << 10, "a tip flush folded the backlog"
+            assert len(_stalls(caplog)) == (1 if warning == "on" else 0)
+            box["hang"] = False
+            release.set()
+            _wait_for(lambda: not store.maintenance_pending, "the driver never folded it", 20)
+            assert _autocheckpoint(store) == _AUTO
+            assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(m.items())
+    finally:
+        release.set()
+        store.close()
