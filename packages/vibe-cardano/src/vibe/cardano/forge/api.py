@@ -7,7 +7,8 @@ Contract module (M7 rework plan §2.2, S8b row). It holds:
   m7.8.8 (``praosBlockForging``, ``forgeShelleyBlock``) and driven once per
   slot by the forge (m7.8.15);
 * ``BlockContext`` and ``mkCurrentBlockContext``
-  (``Ouroboros.Consensus.NodeKernel.Forge``), implemented by m7.8.5;
+  (``Ouroboros.Consensus.NodeKernel.Forge``), implemented by m7.8.5a in
+  :mod:`vibe.cardano.forge.block_context`;
 * the ``forgeShelleyBlock`` entry point
   (``Ouroboros.Consensus.Shelley.Ledger.Forge``), implemented by m7.8.8.
 
@@ -370,13 +371,16 @@ class TraceBlockFromFuture:
 def block_context_from_prev_header(header: Any) -> BlockContext:
     """``blockContextFromPrevHeader``: ``BlockContext (succ (blockNo hdr)) (headerPoint hdr)``.
 
-    Haskell: Forge.hs:184-191. Implemented by m7.8.5.
+    Haskell: Forge.hs:184-191. Implemented in :mod:`vibe.cardano.forge.block_context`
+    (m7.8.5a), imported here lazily (contract-layering rule).
     """
-    raise NotImplementedError("block_context_from_prev_header lands in m7.8.5-block-context")
+    from vibe.cardano.forge.block_context import block_context_from_prev_header as impl
+
+    return impl(header)
 
 
 def mk_current_block_context(
-    current_slot: int, chain: Any
+    current_slot: int, chain: Any, *, blk: Any = None
 ) -> BlockContext | TraceSlotIsImmutable | TraceBlockFromFuture:
     """``mkCurrentBlockContext``: the block context for forging in ``current_slot``.
 
@@ -388,9 +392,17 @@ def mk_current_block_context(
     ``TraceBlockFromFuture``; a tip in the same slot gives a sibling (same
     block number, same predecessor) unless the tip is an EBB.
 
-    Haskell: Forge.hs:193-261. Implemented by m7.8.5.
+    ``blk`` stands for ``Proxy @blk`` (its ``expected_first_block_no()``);
+    ``None`` means the Cardano hard fork block.
+
+    Haskell: Forge.hs:193-261. Implemented in :mod:`vibe.cardano.forge.block_context`
+    (m7.8.5a), imported here lazily (contract-layering rule).
     """
-    raise NotImplementedError("mk_current_block_context lands in m7.8.5-block-context")
+    from vibe.cardano.forge.block_context import mk_current_block_context as impl
+
+    if blk is None:
+        return impl(current_slot, chain)
+    return impl(current_slot, chain, blk=blk)
 
 
 # ---------------------------------------------------------------------------
