@@ -752,7 +752,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ## Serialization — the text-envelope bridge's decoder version is inferred, not read
 
-**Spec reference:** none (cardano-api file formats). Haskell: cardano-ledger-binary `decodeBytes` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:358-363`: definite only below version 12, `decodeBytesDefOrIndef` from 12) and `decodeFixedSized` (Decoder.hs:365-366), which the `OCert` fields use (`decodeOCertFields`, `vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/TPraos/OCert.hs:121-127`). The bridge that runs this ledger-binary `DecCBOR` as a plain cardano-binary decoder for a `NodeOperationalCertificate` text envelope is in cardano-api, which is not vendored.
+**Spec reference:** none (cardano-api file formats). Haskell: cardano-ledger-binary `decodeBytes` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:358-363`: definite only below version 12, `decodeBytesDefOrIndef` from 12) and `decodeFixedSized` (Decoder.hs:365-366), which the `OCert` fields use (`decodeOCertFields`, `vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/TPraos/OCert.hs:122-127`). The bridge that runs this ledger-binary `DecCBOR` as a plain cardano-binary decoder for a `NodeOperationalCertificate` text envelope is in cardano-api, which is not vendored.
 
 **Era:** none (node credential files)
 
