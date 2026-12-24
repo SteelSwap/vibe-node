@@ -283,6 +283,22 @@ async def test_client_pings_at_once_and_done_on_stop() -> None:
     assert client_end.sent[-1] == bytes.fromhex("8102")
 
 
+async def test_client_pings_once_even_when_stopped_before_start() -> None:
+    """A stop set before start still sends the first ping.
+
+    ``keepAliveClient`` opens with ``SendMsgKeepAlive`` unconditionally
+    (KeepAlive.hs:55-59); ``Terminate`` is read only after a pong (:94-103).
+    """
+    client_end, server_end = _pair()
+    stop = asyncio.Event()
+    stop.set()
+    server = asyncio.create_task(run_keep_alive_server(server_end))
+    await asyncio.wait_for(run_keep_alive_client(client_end, interval=3600, stop_event=stop), 1)
+    await asyncio.wait_for(server, 1)
+    assert [decode_message(m).msg_id for m in client_end.sent] == [0, 2]
+    assert len(server_end.sent) == 1
+
+
 async def test_client_cookie_mismatch_is_a_protocol_failure() -> None:
     """Client.hs:51-53: a different echoed cookie throws KeepAliveCookieMissmatch."""
     client_end, server_end = _pair()
@@ -305,14 +321,54 @@ async def test_client_times_out_in_st_server() -> None:
 
 
 async def test_server_times_out_in_st_client() -> None:
-    """The server waits at most StClient's limit for the next ping."""
-    _client_end, server_end = _pair()
+    """Once started, the server waits at most StClient's limit for the next ping.
+
+    ``timeLimitsKeepAlive`` StClient ``Just 97`` (KeepAlive/Codec.hs:108-116),
+    applied by ``runPeerWithLimits`` inside the running responder.
+    """
+    client_end, server_end = _pair()
+    server = asyncio.create_task(
+        run_keep_alive_server(server_end, time_limits=_Limits(0.05, 60.0))
+    )
+    await client_end.send(encode_keep_alive(7))
+    assert decode_message(await asyncio.wait_for(client_end.recv(), 1)) == MsgKeepAliveResponse(7)
     with pytest.raises(ExceededTimeLimit) as info:
-        await asyncio.wait_for(
-            run_keep_alive_server(server_end, time_limits=_Limits(0.05, 60.0)),
-            1,
-        )
+        await asyncio.wait_for(server, 1)
     assert info.value.state is KeepAliveState.StClient
+
+
+@pytest.mark.parametrize("earlier_runs", [0, 1])
+async def test_idle_server_runs_no_timer_before_the_first_ping(earlier_runs: int) -> None:
+    """No StClient timer before the first message of a run (StartOnDemand).
+
+    The keep-alive responder is ``StartOnDemandAny``
+    (cardano-diffusion Cardano/Network/NodeToNode.hs:318-321; responders take
+    ``miniProtocolStart``, framework Ouroboros/Network/Mux.hs:314-317). The mux
+    forks its thread, and so starts ``runPeerWithLimits``'s timer, only once
+    ingress data arrives (network-mux Network/Mux.hs:592-605, 750-770). After
+    ``MsgDone`` the inbound governor restarts it on demand again
+    (InboundGovernor.hs:466, ``runResponder``; Network/Mux.hs:966-969), so a
+    restarted run is idle too.
+    """
+    client_end, server_end = _pair()
+    limits = _Limits(0.05, 60.0)
+    for _ in range(earlier_runs):
+        run = asyncio.create_task(run_keep_alive_server(server_end, time_limits=limits))
+        await client_end.send(encode_keep_alive(1))
+        assert decode_message(
+            await asyncio.wait_for(client_end.recv(), 1)
+        ) == MsgKeepAliveResponse(1)
+        await client_end.send(encode_done())
+        await asyncio.wait_for(run, 1)
+    server = asyncio.create_task(run_keep_alive_server(server_end, time_limits=limits))
+    await asyncio.sleep(0.2)  # four StClient limits with no ping
+    assert not server.done()
+    await client_end.send(encode_keep_alive(0xBEEF))
+    assert decode_message(await asyncio.wait_for(client_end.recv(), 1)) == MsgKeepAliveResponse(
+        0xBEEF
+    )
+    await client_end.send(encode_done())
+    await asyncio.wait_for(server, 1)
 
 
 async def test_server_echoes_until_done() -> None:

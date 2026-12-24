@@ -90,9 +90,19 @@ What the build changed:
   `mux.api` `ProtocolTimeLimits`/`ProtocolSizeLimits` protocols. The runners
   enforce the receive time limit themselves and raise `ExceededTimeLimit`
   until the shared driver takes limits (m7.7.3). The byte limits wait for that
-  driver.
+  driver. The keep-alive server's first wait in each run has no limit: Haskell
+  starts the responder `StartOnDemandAny` (cardano-diffusion
+  `NodeToNode.hs:318-321`), so its thread and `runPeerWithLimits` timer exist
+  only once ingress data arrives (network-mux `Mux.hs:592-605, 750-770`), and
+  the inbound governor restarts it the same way after `MsgDone`. An idle or
+  restarted responder therefore never times out. The unlimited first wait stands
+  in for the mux's on-demand start (m7.7.2); it waits for keep-alive's own data,
+  where Haskell also starts it on data for any other on-demand responder. A
+  timeout ends the protocol but not yet the connection (m7.7.4).
 - **Client.** The keep-alive interval defaults to Haskell's 10 s and the pong
-  wait to 60 s. A peer-sharing reply with more peers than requested is
+  wait to 60 s. The first ping goes out even when the stop event is already
+  set, as `keepAliveClient` opens with `SendMsgKeepAlive` and reads
+  `Terminate` only after a pong (`KeepAlive.hs:55-59, 94-103`). A peer-sharing reply with more peers than requested is
   `PeerSharingProtocolViolation`, where it used to be truncated silently.
 - **PeerGSV.** Each keep-alive round trip can feed a `PeerGSVRegistry`
   (`gsv_registry=`, `gsv_peer=`). The arithmetic is Haskell's `Pico` arithmetic
@@ -109,7 +119,7 @@ sequenceDiagram
     S->>C: MsgKeepAliveResponse cookie
     C->>R: add_sample(start, end): G = rtt / 2, EWMA over 1000 s
     Note over C: sleeps 10 s (KeepAliveInterval)
-    Note over S: waits at most 97 s for the next ping (StClient)
+    Note over S: no timer before the first ping (StartOnDemandAny), then at most 97 s for the next (StClient)
     C->>S: MsgDone on stop
 ```
 

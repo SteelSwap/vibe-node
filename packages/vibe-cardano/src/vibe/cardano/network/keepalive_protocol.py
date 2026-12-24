@@ -140,8 +140,9 @@ async def run_keep_alive_client(
 ) -> None:
     """``keepAliveClient`` (KeepAlive.hs:42-103) on a mux channel.
 
-    Pings at once, then every ``interval`` seconds after each echo, and sends
-    ``MsgDone`` once ``stop_event`` is set (Haskell's ``Terminate``).
+    Pings at once, even when ``stop_event`` is already set, then every
+    ``interval`` seconds after each echo, and sends ``MsgDone`` once
+    ``stop_event`` is set (Haskell's ``Terminate``, read only after a pong).
 
     Parameters
     ----------
@@ -169,10 +170,9 @@ async def run_keep_alive_client(
     )
     client = KeepAliveClient(runner, response_timeout=timeout)
 
+    # The first ping goes out unconditionally (KeepAlive.hs:55-59);
+    # ``Terminate`` is only consulted after each pong (:94-103).
     while True:
-        if stop_event is not None and stop_event.is_set():
-            break
-
         cookie = random.randint(COOKIE_MIN, COOKIE_MAX)
         start = monotonic_time()
         await client.ping(cookie)
@@ -205,9 +205,21 @@ async def run_keep_alive_server(
 ) -> None:
     """``keepAliveServer`` (KeepAlive.hs:106-116): echo each ping until ``MsgDone``.
 
-    Waiting in ``StClient`` is limited by ``time_limits`` (97 s in Haskell);
-    a silent client is ``ExceededTimeLimit``. ``stop_event`` is checked
-    before each wait.
+    The first wait of a run has no limit. Haskell starts the keep-alive
+    responder ``StartOnDemandAny`` (cardano-diffusion
+    Cardano/Network/NodeToNode.hs:318-321, framework
+    Ouroboros/Network/Mux.hs:314-317): the mux forks the protocol thread, and
+    with it ``runPeerWithLimits``'s timer, only when ingress data arrives
+    (network-mux Network/Mux.hs:592-605, 750-770), and the inbound governor
+    restarts it the same way after ``MsgDone`` (InboundGovernor.hs:466). So an
+    idle responder runs no timer. That first unlimited wait stands in for the
+    mux's on-demand start until the vibe mux has one (m7.7.2); it waits for
+    this protocol's own data, where ``StartOnDemandAny`` also starts on data
+    for any other on-demand responder.
+
+    Every later wait in ``StClient`` is limited by ``time_limits`` (97 s in
+    Haskell); a silent client is ``ExceededTimeLimit``. ``stop_event`` is
+    checked before each wait.
     """
     runner = ProtocolRunner(
         role=PeerRole.Responder,
@@ -215,10 +227,13 @@ async def run_keep_alive_server(
         codec=KeepAliveCodec(),
         channel=channel,
     )
+    started = False
     while True:
         if stop_event is not None and stop_event.is_set():
             return
-        msg = await _recv_within(runner, time_limits.time_limit_for_state(runner.state))
+        limit = time_limits.time_limit_for_state(runner.state) if started else None
+        msg = await _recv_within(runner, limit)
+        started = True
         if isinstance(msg, KaMsgKeepAlive):
             await runner.send_message(KaMsgKeepAliveResponse(msg.cookie))
         elif isinstance(msg, KaMsgDone):

@@ -1339,6 +1339,26 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — the keep-alive responder starts its StClient timer on demand
+
+**Spec reference:** Haskell: `timeLimitsKeepAlive` (`ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/KeepAlive/Codec.hs:108-116`, StClient `Just 97`), applied by `runPeerWithLimits` inside the protocol thread; the keep-alive responder is `StartOnDemandAny` (`cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:318-321`, `ouroboros-network/framework/lib/Ouroboros/Network/Mux.hs:314-317`); the mux forks an on-demand thread only once ingress data arrives (`network-mux/src/Network/Mux.hs:592-605, 750-770`), and the inbound governor restarts a finished responder the same way (`ouroboros-network/framework/lib/Ouroboros/Network/InboundGovernor.hs:466`).
+
+**Era:** all
+
+**Spec says:** the keep-alive state machine and its per-state limits; the spec does not say when the responder's clock starts.
+
+**Haskell does:** an inbound or duplex connection on which no responder data has arrived runs no keep-alive thread and so no 97 s timer. The thread, and its timer, start on the first ingress data for keep-alive or for any other `StartOnDemand` responder (chain-sync, block-fetch, tx-submission, peer-sharing). After `MsgDone` the responder is restarted on demand and is idle again.
+
+**Delta:** the M7.7.5a runner first armed the 97 s limit on its very first wait and again on every restart, so an idle or restarted responder raised `ExceededTimeLimit` after 97 s and was gone while the connection stayed open. A Haskell peer that later promoted the connection to warm got no echo and timed out after 60 s. Now `run_keep_alive_server` waits for the first message of each run with no limit and applies StClient only after it. One difference remains: vibe starts the clock on keep-alive's own first message, where `StartOnDemandAny` also starts it on data for another responder. vibe is the more lenient side: it never times out where Haskell would not.
+
+**Implications:** without the fix, an idle duplex connection lost its keep-alive responder and Haskell then dropped the connection, which breaks the devnet criterion of zero keep-alive timeouts. The remaining difference affects only a peer that sends other responder traffic but no keep-alive ping for 97 s; Haskell's own keep-alive client pings as soon as it starts.
+
+**Status:** repaired in M7.7.5a (VNODE-653), with the residual difference open until the vibe mux has an on-demand start mode (m7.7.2). A responder timeout ends the protocol but not yet the connection (m7.7.4).
+
+**Discovered during:** M7.7.5a (VNODE-653) adversarial review.
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).
