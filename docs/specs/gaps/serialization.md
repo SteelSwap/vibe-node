@@ -693,3 +693,23 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept (Haskell's behaviour), documented here.
 
 **Discovered during:** M7.1.6 (plutus-data-scripts), the 11.2.4 ledger-oracle table
+
+---
+
+## Serialization — cardano-ledger-binary failure messages are worded differently from Haskell's
+
+**Spec reference:** none (failure text is not specified). Haskell: cardano-binary `Cardano.Binary.FromCBOR` (`DecoderError`, its `Buildable` instance at FromCBOR.hs:131-183, `cborError` at FromCBOR.hs:639-640), which most cardano-ledger-binary 1.10.1.0 checks fail through; the checks that `fail` with their own text: cardano-binary `Cardano.Binary.FixedSizeCodec.guardFixedSized` (FixedSizeCodec.hs:31-49, behind cardano-ledger-binary's `decodeFixedSized`, which decodes keys, signatures and hashes) and cardano-ledger-binary `decodeSparseKeyed` (Decoder.hs:1236-1250).
+
+**Era:** all
+
+**Spec says:** nothing. RFC 8949 and the CDDL say which bytes are valid, not how a decoder reports invalid ones.
+
+**Haskell does:** most cardano-ledger-binary checks that fail (a negative `Natural`, a zero denominator, a record or sum of the wrong size, an unknown `Either` tag, an unsorted set or map at version 1, bytes left inside nested CBOR) call `cborError`, which renders the `DecoderError` with `Buildable` and fails cborg with that text; a few `fail` with their own text: a fixed-size byte string of the wrong length (`<type>: wrong length, expected N bytes but got M`, the type being, for example, a verification key or signature) and a missing sparse field. The 11.2.4 ledger oracle (`decode_primitive`) answers, for example, `DeserialiseFailure 1 "An error occured while decoding Natural.\nError: got a negative number"`, `DeserialiseFailure 3 "Size mismatch when decoding Record R.\nExpected 3, but found 2."`, `DeserialiseFailure 6 "Canonicity violation while decoding Set"` and `DeserialiseFailure 2 "Fixed2: wrong length, expected 2 bytes but got 1"`. The leftover message keeps Haskell's literal `./n` (FromCBOR.hs:161).
+
+**Delta:** vibe's `vibe.cardano.binary` decoders give the same verdict and fail at the same byte offset on every row of the frozen oracle table, but word their own failures differently: `Natural: got a negative number`, `Record R: expected size 3, got 2`, `Set`. Measured on `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl` (2026-12-24): of the 141 `DeserialiseFailure` rows that come from decoders other than the cborg primitives, 60 have Haskell's text and 81 (23 cases, 11 decoders) do not. `test_decoder_oracle.py::test_failure_offset_and_message_match_oracle` compares the whole text only for the cborg primitives and the offset alone for the rest, so these rows pass and have no divergence-registry entry.
+
+**Implications:** no accept or reject verdict and no offset depends on it. It matters wherever the text of a decoder error leaves the node or is compared with Haskell's. The fix is to port the `Buildable DecoderError` rendering and compare the whole text for every decoder in that test. Until then the binary decoder (m7.1.1) stays *merged*, not *Haskell-verified*.
+
+**Status:** open; owned by the binary decoder (module 1.1, `binary/decoding.py`).
+
+**Discovered during:** M7 docs bookkeeping, the review of m7.1.1's verification evidence (2026-12-24)
