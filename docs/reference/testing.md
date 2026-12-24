@@ -172,6 +172,14 @@ matches through vibe's own history. A ping tip with an empty hash and a
 non-zero slot is a `parse` failure, not genesis, and round times come from a
 monotonic clock.
 
+The verdict needs vibe: a run in which vibe produced nothing is not ok, even
+though nothing disagreed. `ok` needs at least one monitored vibe node; every
+vibe node must report a tip past genesis (`vibe_observed`) and agree with both
+Haskell nodes in every judged round, besides the control and the watchdog;
+`reasons` lists every failed condition. A Haskell-only run is judged without vibe only when it is
+declared a control (`--haskell-control`), and its verdict is then labelled
+`run: haskell-control`.
+
 The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
 suite) check the agreement rule, every fail-closed path and the watchdog. They
 use tips the 11.2.4 binaries printed and recorded devnet rounds.
