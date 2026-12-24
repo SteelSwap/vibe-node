@@ -7,7 +7,7 @@ key instead, so they fail if the layout (Sum.hs:277-311), the seed expansion
 Sum.hs:223-241) diverges from cardano-base.
 
 Haskell-produced KES signatures (real preview headers) are verified in
-``test_preview_headers.py``.
+``tests/protocol/praos/test_header_preview.py``.
 """
 
 from __future__ import annotations

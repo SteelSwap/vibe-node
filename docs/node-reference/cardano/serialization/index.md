@@ -76,6 +76,28 @@ The `Encode`/`Decode` coders of `Cardano.Ledger.Binary.Coders`: records (`Rec`/`
       show_source: false
       members_order: source
 
+### Praos block headers
+
+The Babbage and Conway header (`Cardano.Protocol.Praos.BlockHeader`) and the operational certificate (`Cardano.Protocol.TPraos.OCert`), module m7.1.5. A header is memoized: what is *hashed* and what is *KES-signed* are different bytes.
+
+```mermaid
+flowchart LR
+    W["header bytes as received<br/>[header_body, kes_signature]"] -->|"decode_header<br/>(eraProtVerLow: Babbage 7, Conway 9)"| H["Header<br/>MemoBytes of HeaderRaw"]
+    W -->|"Blake2b-256 of the original bytes<br/>header_hash"| HH["header hash<br/>(chain hash, prev_hash of the next block)"]
+    H --> B["HeaderBody<br/>10 fields, OCert and ProtVer as CBOR groups"]
+    B -->|"serialize' pvMajor body<br/>signable_representation"| S["canonical body bytes"]
+    S -->|"verifySignedKES hot_vk (kesPeriod slot - c0)"| K["448-byte KES signature"]
+    B --> O["OCert: vk_hot, n, c0, sigma"]
+    O -->|"vk_hot ‖ word64BE n ‖ word64BE c0<br/>ocert_signable"| C["cold-key Ed25519 signature"]
+```
+
+Below decoder version 12 the header and its body are `RecD` records: a definite list of exactly 2 (10) items, never an indefinite list. The OCert and the protocol version are `groupRecord`s, which accept either. From version 12 every record accepts an indefinite list. The oracle table `packages/vibe-cardano/tests/protocol/golden/praos_header.oracle.jsonl` (132 rows) records Haskell's verdict for each of these rules. `TPraos` headers (Shelley to Alonzo) are module m7.1.5b.
+
+::: vibe.cardano.protocol.praos.header
+    options:
+      show_source: false
+      members_order: source
+
 ### Legacy CBOR codec
 
 `legacy_cbor`, the generic CBOR codec of the legacy modules (network codecs, `serialization/block.py` and `transaction.py`, forge, node, storage, sync, legacy ledger and Plutus glue). It keeps, on Elder's cbor2 6.x fork, what those modules saw at runtime from the `cbor2pure` 5.8 codec as patched by pycardano (tag 258 as `CBORTag(258, [...])` in wire order, indefinite-length types with their chunks, `raw_tags`, no nesting limit, `ValueError`/`EOFError` errors); module 1.1c replaced `cbor2pure` with it. Its docstring lists what changed from the deployed node, starting with indefinite arrays, which are now `list` subclasses that re-encode indefinite. New code uses the versioned decoder above instead; each legacy module moves off it in its own rework module.

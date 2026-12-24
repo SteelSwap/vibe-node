@@ -77,7 +77,7 @@ the accounting test (`tests/conformance/golden/test_unread_goldens.py`).
 `tests/conformance/golden/test_check_modes.py` re-checks from the Haskell
 sources that they stay unread.
 
-At the 11.2.4 pins: **635 files, 64 pass, 21 skipped (unread), 550 divergent**.
+At the 11.2.4 pins: **635 files, 66 pass, 21 skipped (unread), 548 divergent**.
 
 Every registered divergence also names the exception it fails with today
 (`raises`, see the [Testing Guide](../reference/testing.md#divergence-registry)).
