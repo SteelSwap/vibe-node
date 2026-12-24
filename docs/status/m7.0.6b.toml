@@ -1,0 +1,13 @@
+module = "m7.0.6b"
+vnode = "VNODE-642"
+state = "merged"
+closes = []
+summary = "A second, short devnet slot beside the m7.0.6 lock: devnet-run --slot short runs of at most 15 minutes under a hard timeout, their own lock, holder, queue and run directories under the lock directory's short/, compose projects named vibe-devshort-* that the m7.0.6 sweep cannot reach, no image builds or pulls (a docker wrapper), --exclusive (long then short lock) for timed runs, and a private pre-run hook (VIBE_DEVNET_PREFLIGHT). Default long runs are unchanged."
+
+[[evidence]]
+label = "75 Docker-free lock tests, including the m7.0.6 sweep against a live short devnet (tests/conformance/devnet_lock/)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/devnet_lock"
+
+[[evidence]]
+label = "Live runs on the devnet host: long and short at once, a killed overrun, a short run across the long teardown, the review re-check (infra/devnet/results/m7.0.6b/)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"
