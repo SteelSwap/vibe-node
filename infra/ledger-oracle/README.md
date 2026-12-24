@@ -420,8 +420,9 @@ recomputed `meta`; 11.2.4 still rejects the `state`
 (`DeserialiseFailure 1026645 "Number of bytes mismatch. Expected 32 number of
 bytes, but got 28"`), and the row freezes that verdict. The offline test, with
 `VIBE_PREVIEW_V2_STATE` set, checks that vibe rejects the same file at the
-same byte for the same reason. A preview summary comparison needs a snapshot
-written by an 11.2.4 node.
+same byte for the same reason. A post-10.7 preview relay snapshot (slot
+131397079) loads in 11.2.4, and its summary equals vibe's byte for byte; the
+run is recorded in `docs/specs/gaps/consensus.md` (2026-12-23).
 
 ## Ledger-rule vectors (EVID-6)
 
@@ -448,7 +449,7 @@ runs them offline. To regenerate:
    original's, and freezes the vectors, the snapshot and the genesis files
    (no keys). `--check` replays the committed fixture instead.
 
-## Raw N2C submission: the Dugite case (m7.0.10b)
+## Raw N2C submission: the short-signature case (m7.0.10b)
 
 `cardano-cli transaction submit` decodes the transaction file before it
 connects and refuses a 63-byte vkey signature, so the seven such transactions

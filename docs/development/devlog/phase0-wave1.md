@@ -91,4 +91,4 @@ The full development stack is a single `vibe-node infra up` away.
 ### Design Decisions
 
 - **SVG infographics for methodology docs** (public-facing), **Mermaid diagrams for engineering docs** (developer-facing). Dual-audience approach.
-- **CLAUDE.md includes hard prohibition** on referencing alternative node implementations (Amaru, Dingo, Dolos). Only published specs and the Haskell node are permitted sources.
+- **CLAUDE.md includes hard prohibition** on referencing alternative node implementations. Only published specs and the Haskell node are permitted sources.
