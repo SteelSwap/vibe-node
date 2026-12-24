@@ -260,12 +260,12 @@ class TestMiniprotocolBundles:
         assert 8 in N2N_PROTOCOL_IDS  # keep-alive
 
     def test_n2c_protocol_ids(self) -> None:
-        """N2C bundle includes handshake, local-chain-sync, local-tx-submission, local-state-query, local-tx-monitor."""
-        assert 0 in N2C_PROTOCOL_IDS  # handshake
-        assert 5 in N2C_PROTOCOL_IDS  # local chain-sync
-        assert 6 in N2C_PROTOCOL_IDS  # local tx-submission
-        assert 7 in N2C_PROTOCOL_IDS  # local state-query
-        assert 9 in N2C_PROTOCOL_IDS  # local tx-monitor
+        """The N2C mux runs local chain-sync, tx-submission, state-query and tx-monitor.
+
+        ``nodeToClientProtocols`` (cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:121-189);
+        the handshake runs on the bearer before the mux (ConnectionHandler.hs:429-474).
+        """
+        assert N2C_PROTOCOL_IDS == [5, 6, 7, 9]
 
     def test_n2n_mux_setup(self) -> None:
         """_setup_n2n_mux registers all N2N protocols on the multiplexer."""
@@ -285,18 +285,20 @@ class TestMiniprotocolBundles:
         reader = MagicMock()
         writer = MagicMock()
         bearer = Bearer(reader, writer)
-        mux = _setup_n2c_mux(bearer)
+        mux, channels = _setup_n2c_mux(bearer)
 
         for proto_id in N2C_PROTOCOL_IDS:
             assert (proto_id, False) in mux._channels
+            assert channels[proto_id] is mux._channels[(proto_id, False)]
+        assert (0, False) not in mux._channels
 
         # N2C is always responder-side.
         assert mux.is_initiator is False
 
-    def test_n2n_and_n2c_no_overlap_except_handshake(self) -> None:
-        """N2N and N2C protocol ID sets only share the handshake (0)."""
+    def test_n2n_and_n2c_no_overlap(self) -> None:
+        """N2N and N2C mini-protocol numbers do not overlap (NodeToClient.hs:142-145)."""
         shared = set(N2N_PROTOCOL_IDS) & set(N2C_PROTOCOL_IDS)
-        assert shared == {0}, f"Unexpected shared protocols: {shared}"
+        assert shared == set(), f"Unexpected shared protocols: {shared}"
 
 
 # ---------------------------------------------------------------------------

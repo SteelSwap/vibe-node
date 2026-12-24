@@ -58,10 +58,10 @@ closed on the rest.
 
 ## Handshake V23 (m7.8.1)
 
-Part a (VNODE-654) ports the N2C handshake as pure functions; nothing is wired into the running node yet. Part b
-(after the wave D networking PR) moves the N2C server onto it, deletes the pre-M7 V16-V20 table and the version
-fallback in `network/handshake_protocol.py`, and supervises each N2C connection so one protocol error closes the
-socket.
+Part a (VNODE-654) ports the N2C handshake as pure functions. Part b (VNODE-668) runs the node's N2C Unix-socket
+listener on it: the pre-M7 V16-V20 table, its encoders and the version fallback in
+`network/handshake_protocol.py` are deleted, and each connection is supervised so that one protocol error closes the
+socket. cardano-cli 11.2.4 now gets past the handshake (`NodeToClientV_23`).
 
 ```mermaid
 flowchart LR
@@ -84,10 +84,46 @@ flowchart LR
 | `network/handshake/server.py`: `handshake_server_peer`, `run_handshake_server`, `run_n2c_handshake_server` | `Handshake.Server` (`Server.hs:23-48`), `runHandshakeServer` (`Handshake.hs:238-277`), `runDecoderWithLimit` (`Driver/Limits.hs:281-330`) |
 | `network/handshake/codec.py`: `encode_handshake_message`, `decode_handshake_message` | `codecHandshake`, `encodeVersions`, `decodeVersions`, `encodeRefuseReason`, `decodeRefuseReason` (`Codec.hs:108-288`) |
 | `binary/term_show.py`: `show_term`, `show_string`, `show_float`, `show_double` | cborg's derived `Show Term`, GHC `showLitString`, `showSignedInt`, `showFloat`/`floatToDigits` |
+| `network/handshake/server.py`: `run_handshake_server_on_bearer`, `HANDSHAKE_QUERY_SHUTDOWN_DELAY_S` (part b) | `runHandshakeServer` over `bearerAsChannel` (`Handshake.hs:256-283`, network-mux `Types.hs:507-530`) |
+| `node/inbound_server.py`: `run_n2c_server`, `setup_n2c_mux`, the per-connection `TaskGroup` (part b) | `makeConnectionHandler` (`framework/.../ConnectionHandler.hs:415-479`), `nodeToClientProtocols` (`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-200`), the mux monitor (network-mux `Mux.hs:607-660`) |
 
-The pre-M7 helpers in `network/handshake/codec.py` (`build_n2c_version_table`, `encode_n2c_accept_version`,
-`_decode_n2c_version_data`) still serve the running server until part b deletes them; m7.8.1a fixed their
-`encode_refuse` (N2C-M1: a `NameError` for `HandshakeDecodeError` and `Refused`).
+### The running listener (part b)
+
+Each N2C connection follows the Haskell connection handler:
+
+```mermaid
+sequenceDiagram
+  participant C as client (cardano-cli)
+  participant H as handle_connection
+  participant M as N2C mux (TaskGroup)
+  C->>H: MsgProposeVersions (SDUs, any number)
+  Note over H: run_handshake_server_on_bearer:<br/>bytes until the proposal is whole,<br/>no time limit, before any mux exists
+  alt decoder failure or over 5760 bytes
+    H-->>C: (nothing) socket closed
+  else refused
+    H->>C: MsgRefuse, then socket closed
+  else version query
+    H->>C: MsgQueryReply, socket held 20 s, then closed
+  else agreed (NodeToClientV_23)
+    H->>C: MsgAcceptVersion
+    H->>M: mux + local chain-sync, tx-submission, state-query, tx-monitor (5, 6, 7, 9)
+    Note over M: a responder that throws, or a mux error,<br/>fails the group: everything is cancelled
+    M-->>C: socket closed
+  end
+```
+
+- The handshake reads SDU payloads whatever their mini-protocol number, as `bearerAsChannel` does, and writes the
+  reply as one SDU (a refusal text can exceed the 12,288-byte SDU size; Haskell does not split it either).
+- After the handshake the mux runs only 5, 6, 7 and 9: an SDU for mini-protocol 0 is `UnknownMiniProtocol` and
+  closes the connection.
+- The mux and the four responders of a connection run in one `asyncio.TaskGroup`: a responder that throws (a
+  decoder failure included) is Haskell's `MiniProtocolException` (`Mux.hs:614-621`) and takes the mux and the socket
+  down with it. A responder that returns is a clean exit: the connection stays and the responder is started again,
+  as the local inbound governor restarts it (`InboundGovernor.hs:458-470`), so a client can run a protocol again
+  after its `MsgDone`.
+- Every connection is one task the listener tracks; on shutdown it cancels them.
+- The local chain-sync, tx-submission, state-query and tx-monitor server bodies are still the pre-M7 ones; their
+  ports are m7.8.10 to m7.8.14.
 
 Three behaviours no spec states, all followed from Haskell and recorded in the
 [gap analysis](../../specs/gaps/miniprotocols_n2c.md): the magic is a `Word32` although the CDDL says `uint`; version
@@ -104,10 +140,23 @@ Verification:
 - `tests/conformance/cddl/test_n2c_handshake.py` (CDDL sidecar): every message the new codec writes, and the
   server's replies, validate against `handshake-node-to-client.cddl`; 200 generated instances decode
   (Haskell's `prop_encodeHandshakeNodeToClient` and `unit_decodeHandshakeNodeToClient`);
-- `tests/conformance/test_n2c_handshake_vectors.py`: byte-for-byte comparison with a live 11.2.4 node on 38
-  proposals (valid, old versions, wrong magic, query, malformed data, decoder failures, the size limit). It skips
-  until `infra/ledger-oracle/scripts/n2c_handshake_devnet.sh` has been run under the devnet lock and its output
-  copied to `tests/conformance/vectors/network/`.
+- `tests/conformance/test_n2c_handshake_vectors.py`: byte-for-byte comparison of the pure server with a live
+  11.2.4 node on 38 proposals (valid, old versions, wrong magic, query, malformed data, decoder failures, the size
+  limit), recorded by `infra/ledger-oracle/scripts/n2c_handshake_devnet.sh` in
+  `tests/conformance/vectors/network/n2c_handshake.jsonl`;
+- `packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py` (part b): the same 38 proposals sent to the
+  running listener over its Unix socket give the same bytes, the same closes and the same silence; then what
+  follows each outcome (refusal closes, agreement keeps, query holds then closes), a proposal split over two SDUs,
+  an SDU on mini-protocol 0 after the handshake, and a decoder failure and an injected exception in one
+  mini-protocol, each of which must close the socket within a second, and a responder restarted after `MsgDone`;
+- `tests/conformance/cddl/test_n2c_handshake.py::test_running_listener_replies_validate` (part b, CDDL sidecar):
+  every message the running listener writes to the 38 proposals is a `handshakeMessage`; the encode and decode
+  lanes (`test_encode_network.py`, `test_decode_network.py`) check the ported codec, so their seven N2C handshake
+  divergences are closed;
+- by hand, against the local listener: `cardano-cli ping --mode query` (cardano-cli 11.7.0.0, the 11.2.4 release)
+  prints `NodeToClientV_23 NetworkMagic 42 False`, the same output as for the 11.2.4 node's recorded reply to the
+  same proposal (`8200a119801782182af5`, the capture's `query` row), and `cardano-cli query tip` is accepted at
+  `NodeToClientV_23` (`CardanoNodeToClientVersion19`).
 
 ## Protocol types and codecs (m7.8.2a)
 

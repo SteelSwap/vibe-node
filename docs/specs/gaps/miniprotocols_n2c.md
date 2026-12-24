@@ -80,6 +80,18 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Miniprotocols (N2C) — the handshake server reads a proposal from any number of segments, of any mini-protocol number
+
+**Spec reference:** `docs/specs/networking/miniprotocols.md`, "Handshake and the multiplexer" (the network spec, chapter Mini Protocols, section Handshake): "The handshake mini protocol runs before the multiplexer is initialised. Each message is transmitted within a single MUX segment ... the messages MUST not be split into multiple segments. The Handshake protocol uses the mini-protocol number 0."
+**Era:** all
+**Spec says:** each handshake message is one segment on mini-protocol 0.
+**Haskell does:** `runHandshakeServer` runs the server peer with `runPeerWithLimits` over `bearerAsChannel bearer handshakeProtocolNum ResponderDir` (`vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/Protocol/Handshake.hs:256-277`). That channel's `recv` returns the payload of the next segment whatever its mini-protocol number and direction, and its `send` writes the whole message as one segment, whatever its length (`vendor/ouroboros-network/network-mux/src/Network/Mux/Types.hs:507-530`). The driver feeds payloads to the incremental decoder until the proposal is complete (`runDecoderWithLimit`, `.../Ouroboros/Network/Driver/Limits.hs:281-330`), with no time limit on the local server (`noTimeLimitsHandshake`, `vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/Diffusion.hs:92-100`). Bytes after the proposal in the same segment are dropped (`fst <$>`). One consequence is in the live capture: the refusal of the `data-deep` proposal is a 16,034-byte `MsgRefuse`, more than the 12,288-byte segment size of the socket bearer, and `send` writes it as one segment (the capture records the reply bytes, not the segment count).
+**Delta:** the server accepts a proposal split over several segments, or sent on another mini-protocol number, which the spec forbids a client to send; it never splits its own reply, which the spec agrees with.
+**Implications:** vibe's `run_handshake_server_on_bearer` (`packages/vibe-cardano/src/vibe/cardano/network/handshake/server.py`) does the same before the N2C mux exists: it concatenates segment payloads until the pure server stops asking for more, and writes the reply as one segment. Tests: `packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py` (`test_proposal_in_two_sdus_is_answered`, and the `data-deep` and `trailing-bytes` rows of `test_listener_answers_like_haskell`).
+**Discovered during:** M7.8.1b (VNODE-668).
+
+---
+
 ## Codec and limits
 
 The two entries below come from porting `Ouroboros.Network.Protocol.{LocalTxSubmission,LocalTxMonitor,LocalStateQuery}.Codec` (m7.8.2a).
