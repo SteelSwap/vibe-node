@@ -266,6 +266,88 @@ The gap entries "peer-sharing IPv4 addresses were byte-reversed" and
 [the networking gaps](../../specs/gaps/networking.md) record what is fixed and
 what is still open.
 
+## Tx-submission inbound and codec (M7.7.6a, VNODE-672)
+
+Tx-submission is pull-based: the side with transactions (the outbound,
+the protocol's client) only answers, and the inbound (the server) asks.
+The inbound keeps a window of txids the peer has announced and it has not
+acknowledged. Haskell's outbound side checks every request against that
+window and throws at an inbound that breaks the rules
+(`TxSubmission/Outbound.hs:112-194`). Any such error tears down the whole
+connection, chain-sync and block-fetch included. vibe's old server always
+sent `ack = 0` and asked for 10 more txids. So its second request already
+broke the window (`ProtocolErrorRequestedTooManyTxids 10 10 10` against a
+port of the outbound checks), and any tx load would have cost the
+connection to a Haskell peer (findings NET-3, TXSUB-ACK).
+
+| vibe module | Haskell |
+|---|---|
+| `network/txsubmission/codec.py` | `Protocol.TxSubmission2.Type` and `.Codec`: states, state tokens, messages, `byteLimitsTxSubmission2`, `timeLimitsTxSubmission2`, `codecTxSubmission2` (`encodeTxSubmission2`, `decodeTxSubmission2`) and the prefix check |
+| `network/txsubmission/cardano_codec.py` | the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2` (interim, until m7.1.13) |
+| `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
+| `network/txsubmission/null_mempool.py` | stand-ins for `getMempoolReader`/`getMempoolWriter` until M7.8.7/M7.8.9 |
+| `network/txsubmission_protocol.py` | the client loop the peer manager runs (not yet `txSubmissionOutbound`) |
+
+What the build changed:
+
+- **One codec, Haskell's bytes.** The old `MsgX` dataclasses, the `TsMsgX`
+  wrappers and the server-then-client guessing decoder are gone. The codec
+  is generic in `txid` and `tx` like `codecTxSubmission2`. It decodes by
+  state token, case by case as in `decodeTxSubmission2`. The empty blocking
+  reply, a definite list, an indefinite message array and a count that is
+  not a `Word16` all fail, and so does every other `(state, len, key)`. A
+  message that fails to decode is logged in hex (NET-18).
+- **Era-wrapped ids and transactions.** A txid is the hard-fork `GenTxId`
+  `[era, hash]` (Byron `[0, [tag, hash]]`) and a transaction is `GenTx`
+  `[era, #6.24(tx)]`, through the NS envelope of `serialization/ns.py`. The
+  old codec carried bare 32-byte hashes and wrapped a transaction in a byte
+  string. Every `GenTxId_*`/`GenTx_*` golden of the consensus suite
+  decodes and re-encodes byte for byte, alone and inside the messages. Ids
+  compare by hash only, ignoring the era, as `OneEraGenTxId` does.
+- **Inbound V1.** This is the 11.2.4 default (`TxSubmissionLogicV1`). After
+  `MsgInit` the inbound waits `TxSubmissionInitDelay` (60 s, NET-19). It
+  then runs `serverIdle`/`handleReply`/`acknowledgeTxIds`/`serverReqTxs`/
+  `serverReqTxIds` with `maxUnacknowledgedTxIds = 10`, at most 3 txids and
+  2 transactions per request. It blocks only when nothing is outstanding and
+  nothing can be requested. Otherwise it pipelines non-blocking requests,
+  each carrying the acknowledgements it owes. `ProtocolRunner.try_collect`
+  is typed-protocols' `Collect (Just k)`: it collects a reply if one is
+  there, and otherwise requests more.
+- **No more `mempool.add_tx` of raw bytes.** The responder bundle runs the
+  inbound with a reader whose snapshot is always empty and a writer that
+  keeps nothing. So transactions received over N2N are pulled and
+  acknowledged, but they do not enter vibe's mempool until the validating
+  mempool and its writer land. N2C local tx-submission is unaffected (LTX-MISS-2).
+
+```mermaid
+sequenceDiagram
+    participant O as outbound (peer, has txs)
+    participant I as inbound V1 (vibe)
+    O->>I: MsgInit
+    Note over I: threadDelay 60 s (TxSubmissionInitDelay)
+    I->>O: MsgRequestTxIds blocking ack 0 req 3
+    O->>I: MsgReplyTxIds [a, b, c]
+    I-->>O: MsgRequestTxs [a, b] (pipelined)
+    I-->>O: MsgRequestTxIds non-blocking ack 0 req 3 (pipelined)
+    I-->>O: MsgRequestTxs [c] (pipelined)
+    I-->>O: MsgRequestTxIds non-blocking ack 0 req 3 (pipelined)
+    O->>I: MsgReplyTxs [a, b]
+    O->>I: MsgReplyTxIds []
+    O->>I: MsgReplyTxs [c]
+    O->>I: MsgReplyTxIds []
+    Note over I: a, b, c acknowledged, window empty
+    I->>O: MsgRequestTxIds blocking ack 3 req 3
+```
+
+The tests are `packages/vibe-cardano/tests/network/test_txsubmission.py`
+(goldens, the decode table, `encodeTxSubmission2` bytes, the 44- and
+84-byte NET-18 shapes) and `test_txsubmission_inbound.py`. The second runs
+the inbound against a port of Haskell's `txSubmissionOutbound` and Haskell's
+`prop_txSubmission` (`AppV1.hs:146-205`), and walks the V1 scenarios above.
+The CDDL lanes validate the messages against `tx-submission2.cddl`. The
+gaps still open are in
+[the N2N mini-protocol gaps](../../specs/gaps/miniprotocols_n2n.md).
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

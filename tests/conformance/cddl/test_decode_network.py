@@ -137,6 +137,28 @@ def _at(decode: Callable[[bytes], object], name: str) -> Callable[[bytes], objec
     return decode
 
 
+_TS = txsubmission.codec_tx_submission2(_raw, _read_raw, _raw, _read_raw)
+
+
+def _ts_decode(stok: txsubmission.TxSubmissionStateToken, data: bytes) -> object:
+    msg, rest = _TS.decode_in(stok, data)
+    if rest:
+        raise ValueError(f"{len(rest)} trailing bytes")
+    return msg
+
+
+#: The agencies of unit_decodeTxSubmission2 (Main.hs:893-903), opaque txids and txs.
+_TST = txsubmission.TxSubmissionStateToken
+TS_DECODERS = tuple(
+    _at(lambda b, s=s: _ts_decode(s, b), f"ts@{s.value}")
+    for s in (
+        _TST.StInit,
+        _TST.StTxIdsBlocking,
+        _TST.StTxIdsNonBlocking,
+        _TST.StTxs,
+        _TST.StIdle,
+    )
+)
 #: The agencies of unit_decodeLocalTxSubmission / unit_decodeLocalTxMonitor /
 #: unit_decodeLocalStateQuery (Main.hs:935-981); the query of SingQuerying is
 #: never looked at, as in Haskell.
@@ -177,7 +199,7 @@ DECODERS: dict[str, tuple[tuple[Callable[[bytes], object], ...], str | None]] = 
         None,
     ),
     "network/tx-submission2": (
-        (txsubmission.decode_client_message, txsubmission.decode_server_message),
+        TS_DECODERS,
         "indefinite-list",
     ),
     "network/keep-alive": ((keepalive.decode_message,), None),

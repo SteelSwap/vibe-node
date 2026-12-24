@@ -7,11 +7,10 @@ and verify decode produces the original message.
 
 These tests cover the four local (node-to-client) miniprotocols:
 - Local chain-sync (protocol ID 5) — reuses the same codec as N2N chain-sync
-- Local tx-submission (protocol ID 6) — reuses the tx-submission codec
 - Local state-query and local tx-monitor — not yet implemented; placeholder
   tests verify the codec split infrastructure is ready
 
-The chain-sync and tx-submission codecs are shared between N2N and N2C.
+The chain-sync codec is shared between N2N and N2C.
 The wire format is identical; only the miniprotocol ID and multiplexer
 framing differ. So codec split tests here validate N2C correctness too.
 
@@ -50,30 +49,6 @@ from vibe.cardano.network.chainsync import (
 )
 from vibe.cardano.network.chainsync import (
     decode_server_message as cs_decode_server,
-)
-from vibe.cardano.network.txsubmission.codec import (
-    MsgDone as TxMsgDone,
-)
-from vibe.cardano.network.txsubmission.codec import (
-    MsgInit,
-    MsgReplyTxIds,
-    MsgReplyTxs,
-    MsgRequestTxIds,
-    MsgRequestTxs,
-    encode_init,
-    encode_reply_tx_ids,
-    encode_reply_txs,
-    encode_request_tx_ids,
-    encode_request_txs,
-)
-from vibe.cardano.network.txsubmission.codec import (
-    decode_client_message as tx_decode_client,
-)
-from vibe.cardano.network.txsubmission.codec import (
-    decode_server_message as tx_decode_server,
-)
-from vibe.cardano.network.txsubmission.codec import (
-    encode_done as tx_encode_done,
 )
 
 # ---------------------------------------------------------------------------
@@ -236,117 +211,6 @@ class TestLocalChainSync3ChunkSplit:
         for c1, c2, c3 in _all_3chunk_splits(encoded):
             msg = cs_decode_server(c1 + c2 + c3)
             assert isinstance(msg, MsgIntersectFound)
-
-
-# ---------------------------------------------------------------------------
-# Test 10: Local tx-submission — 2-chunk split for MsgSubmitTx
-# ---------------------------------------------------------------------------
-
-
-class TestLocalTxSubmission2ChunkSplit:
-    """2-chunk codec splits for local tx-submission messages.
-
-    The local tx-submission miniprotocol (N2C) reuses the same CBOR
-    message format as the N2N tx-submission (TxSubmission2) protocol.
-    """
-
-    def test_reply_tx_ids_2chunk(self) -> None:
-        """MsgReplyTxIds survives all 2-chunk splits."""
-        txids = [
-            (os.urandom(32), 256),
-            (os.urandom(32), 512),
-        ]
-        encoded = encode_reply_tx_ids(txids)
-        for chunk1, chunk2 in _all_2chunk_splits(encoded):
-            msg = tx_decode_client(chunk1 + chunk2)
-            assert isinstance(msg, MsgReplyTxIds)
-            assert len(msg.txids) == 2
-
-    def test_reply_txs_2chunk(self) -> None:
-        """MsgReplyTxs survives all 2-chunk splits."""
-        txs = [os.urandom(100), os.urandom(200)]
-        encoded = encode_reply_txs(txs)
-        for chunk1, chunk2 in _all_2chunk_splits(encoded):
-            msg = tx_decode_client(chunk1 + chunk2)
-            assert isinstance(msg, MsgReplyTxs)
-            assert len(msg.txs) == 2
-
-    def test_init_2chunk(self) -> None:
-        """MsgInit survives all 2-chunk splits."""
-        encoded = encode_init()
-        for chunk1, chunk2 in _all_2chunk_splits(encoded):
-            msg = tx_decode_client(chunk1 + chunk2)
-            assert isinstance(msg, MsgInit)
-
-    def test_request_tx_ids_2chunk(self) -> None:
-        """MsgRequestTxIds survives all 2-chunk splits."""
-        encoded = encode_request_tx_ids(blocking=True, ack_count=5, req_count=10)
-        for chunk1, chunk2 in _all_2chunk_splits(encoded):
-            msg = tx_decode_server(chunk1 + chunk2)
-            assert isinstance(msg, MsgRequestTxIds)
-            assert msg.blocking is True
-            assert msg.ack_count == 5
-            assert msg.req_count == 10
-
-    def test_request_txs_2chunk(self) -> None:
-        """MsgRequestTxs survives all 2-chunk splits."""
-        txids = [os.urandom(32) for _ in range(3)]
-        encoded = encode_request_txs(txids)
-        for chunk1, chunk2 in _all_2chunk_splits(encoded):
-            msg = tx_decode_server(chunk1 + chunk2)
-            assert isinstance(msg, MsgRequestTxs)
-            assert len(msg.txids) == 3
-
-    def test_done_2chunk(self) -> None:
-        """MsgDone survives all 2-chunk splits."""
-        encoded = tx_encode_done()
-        for chunk1, chunk2 in _all_2chunk_splits(encoded):
-            msg = tx_decode_client(chunk1 + chunk2)
-            assert isinstance(msg, TxMsgDone)
-
-
-# ---------------------------------------------------------------------------
-# Test 11: Local tx-submission — 3-chunk split
-# ---------------------------------------------------------------------------
-
-
-class TestLocalTxSubmission3ChunkSplit:
-    """3-chunk codec splits for local tx-submission messages."""
-
-    def test_reply_tx_ids_3chunk(self) -> None:
-        """MsgReplyTxIds survives all 3-chunk splits."""
-        txids = [(os.urandom(32), 128)]
-        encoded = encode_reply_tx_ids(txids)
-        for c1, c2, c3 in _all_3chunk_splits(encoded):
-            msg = tx_decode_client(c1 + c2 + c3)
-            assert isinstance(msg, MsgReplyTxIds)
-            assert len(msg.txids) == 1
-
-    def test_reply_txs_3chunk(self) -> None:
-        """MsgReplyTxs survives all 3-chunk splits."""
-        txs = [os.urandom(50)]
-        encoded = encode_reply_txs(txs)
-        for c1, c2, c3 in _all_3chunk_splits(encoded):
-            msg = tx_decode_client(c1 + c2 + c3)
-            assert isinstance(msg, MsgReplyTxs)
-            assert len(msg.txs) == 1
-
-    def test_request_tx_ids_3chunk(self) -> None:
-        """MsgRequestTxIds survives all 3-chunk splits."""
-        encoded = encode_request_tx_ids(blocking=False, ack_count=0, req_count=5)
-        for c1, c2, c3 in _all_3chunk_splits(encoded):
-            msg = tx_decode_server(c1 + c2 + c3)
-            assert isinstance(msg, MsgRequestTxIds)
-            assert msg.blocking is False
-
-    def test_request_txs_3chunk(self) -> None:
-        """MsgRequestTxs survives all 3-chunk splits."""
-        txids = [os.urandom(32)]
-        encoded = encode_request_txs(txids)
-        for c1, c2, c3 in _all_3chunk_splits(encoded):
-            msg = tx_decode_server(c1 + c2 + c3)
-            assert isinstance(msg, MsgRequestTxs)
-            assert len(msg.txids) == 1
 
 
 # ---------------------------------------------------------------------------

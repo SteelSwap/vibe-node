@@ -28,7 +28,7 @@ import pytest
 from vibe.cardano.network import chainsync_protocol as csp
 from vibe.cardano.network.chainsync import ORIGIN, Point, Tip, encode_intersect_found
 from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
-from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID, encode_init
+from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
 from vibe.cardano.node import inbound_server, peer_manager
 from vibe.cardano.node.miniprotocol_bundle import (
     launch_initiator_bundle,
@@ -123,14 +123,20 @@ async def test_responder_size_limit_fails_the_connection() -> None:
     """MsgReplyTxIds growing past largeByteLimit in StTxIds StBlocking."""
     channels = _channels(is_initiator=False)
     ts = channels[TX_SUBMISSION_N2N_ID]
-    _feed(ts, encode_init())
+    _feed(ts, b"\x81\x06")  # MsgInit
     entry = b"\x82" + GEN_TX_ID + b"\x18\x64"
     grow = b"\x82\x01\x9f" + entry * (LARGE_BYTE_LIMIT // len(entry) + 1)
     for i in range(0, len(grow), 12288):
         _feed(ts, grow[i : i + 12288])
     failed = asyncio.Event()
     tasks = await launch_responder_bundle(
-        channels, None, object(), asyncio.Event(), peer_info="t", failed=failed
+        channels,
+        None,
+        object(),
+        asyncio.Event(),
+        peer_info="t",
+        failed=failed,
+        tx_submission_init_delay=None,
     )
     try:
         await asyncio.wait_for(failed.wait(), 5)

@@ -116,15 +116,19 @@ from vibe.cardano.network.keepalive_protocol import (
 )
 
 # -- Tx-submission imports --
-from vibe.cardano.network.txsubmission_protocol import (
-    TsMsgDone,
-    TsMsgInit,
-    TsMsgReplyTxIds,
-    TsMsgReplyTxs,
-    TsMsgRequestTxIds,
-    TsMsgRequestTxs,
-    TxSubmissionClient,
-    TxSubmissionCodec,
+from vibe.cardano.network.txsubmission.codec import (
+    MsgDone as TsMsgDone,
+)
+from vibe.cardano.network.txsubmission.codec import (
+    MsgInit as TsMsgInit,
+)
+from vibe.cardano.network.txsubmission.codec import (
+    MsgReplyTxs as TsMsgReplyTxs,
+)
+from vibe.cardano.network.txsubmission.codec import (
+    MsgRequestTxIds as TsMsgRequestTxIds,
+)
+from vibe.cardano.network.txsubmission.codec import (
     TxSubmissionProtocol,
     TxSubmissionState,
 )
@@ -1148,90 +1152,6 @@ class TestTxSubmissionProtocolInvariantsComprehensive:
                 assert agency == Agency.Nobody
             else:
                 assert agency == Agency.Client
-
-
-class TestTxSubmissionRoundTripFlow:
-    """Test the complete MsgReplyTxIds -> MsgRequestTxs -> MsgReplyTxs flow.
-
-    Haskell ref: prop_direct for TxSubmission2
-    """
-
-    @pytest.mark.asyncio
-    async def test_full_tx_submission_round_trip(self) -> None:
-        """Complete flow: tx IDs offered, txs requested, txs delivered, done."""
-        mock = MockChannel()
-        protocol = TxSubmissionProtocol()
-        codec = TxSubmissionCodec()
-
-        tx_id_1 = b"\x01" * 32
-        tx_id_2 = b"\x02" * 32
-        tx_body_1 = b"\xaa\xbb"
-        tx_body_2 = b"\xcc\xdd"
-        server_got_txs: list[bytes] = []
-
-        async def run_client() -> None:
-            runner = ProtocolRunner(
-                role=PeerRole.Initiator,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.client_side,
-            )
-            client = TxSubmissionClient(runner)
-            await client.send_init()
-
-            # Server requests tx IDs (non-blocking)
-            req = await client.recv_server_request()
-            assert isinstance(req, TsMsgRequestTxIds)
-            await client.reply_tx_ids(
-                [
-                    (tx_id_1, len(tx_body_1)),
-                    (tx_id_2, len(tx_body_2)),
-                ]
-            )
-
-            # Server requests full txs
-            req = await client.recv_server_request()
-            assert isinstance(req, TsMsgRequestTxs)
-            assert set(req.txids) == {tx_id_1, tx_id_2}
-            await client.reply_txs([tx_body_1, tx_body_2])
-
-            # Server requests more (blocking) -> client signals done
-            req = await client.recv_server_request()
-            assert isinstance(req, TsMsgRequestTxIds)
-            assert req.blocking is True
-            await client.done()
-
-        async def run_server() -> None:
-            runner = ProtocolRunner(
-                role=PeerRole.Responder,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.server_side,
-            )
-            # Receive Init
-            msg = await runner.recv_message()
-            assert isinstance(msg, TsMsgInit)
-
-            # Request tx IDs
-            await runner.send_message(TsMsgRequestTxIds(blocking=False, ack_count=0, req_count=10))
-            reply = await runner.recv_message()
-            assert isinstance(reply, TsMsgReplyTxIds)
-            assert len(reply.txids) == 2
-
-            # Request txs
-            ids = [txid for txid, _ in reply.txids]
-            await runner.send_message(TsMsgRequestTxs(txids=ids))
-            tx_reply = await runner.recv_message()
-            assert isinstance(tx_reply, TsMsgReplyTxs)
-            server_got_txs.extend(tx_reply.txs)
-
-            # Blocking request -> Done
-            await runner.send_message(TsMsgRequestTxIds(blocking=True, ack_count=2, req_count=5))
-            msg = await runner.recv_message()
-            assert isinstance(msg, TsMsgDone)
-
-        await asyncio.gather(run_client(), run_server())
-        assert set(server_got_txs) == {tx_body_1, tx_body_2}
 
 
 # =========================================================================

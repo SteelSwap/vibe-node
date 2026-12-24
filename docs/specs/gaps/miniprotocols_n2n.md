@@ -1,6 +1,6 @@
 # Miniprotocols (N2N) — Critical Gap Analysis
 
-**4 critical gaps** (plus the m7.7.3 entries at the end) where the spec and Haskell diverge in consensus-affecting ways.
+**4 critical gaps** (plus the m7.7.3 and m7.7.6a entries at the end) where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -149,3 +149,51 @@ The entry below comes from the kept-divergence review of 2026-12-21. The status 
 **Delta:** `run_block_fetch_pipelined` reads with `ChannelReader` in a loop that also hands each block to the block queue, and the queue is bounded. While `block_queue.put` waits for space, the next 60 s wait has not started yet. Our timer can therefore start later than Haskell's, never earlier. A slow peer is disconnected no sooner than Haskell would disconnect it.
 **Implications:** We never disconnect a peer that Haskell keeps. Moving this client onto `ProtocolRunner.send_pipelined`/`collect` (m7.7.9, with the tag-24 block codec) removes the delta.
 **Discovered during:** m7.7.3 (VNODE-452)
+
+---
+
+## Miniprotocols (N2N) — the tx-submission inbound waits 60 s after MsgInit, which the spec does not mention
+
+**Spec reference:** Ouroboros network spec (`docs/network-spec/miniprotocols.tex`), section "Tx-Submission mini-protocol", "Maximum number of unacknowledged transaction identifiers" and "Timeouts per state"
+**Era:** all
+**Spec says:** The window of unacknowledged txids is 10, and exceeding it is a protocol error. The spec gives per-state timeouts, but no wait before the server's first request.
+**Haskell does:** `txSubmissionInbound` (V1, the 11.2.4 default) runs `threadDelay` of the `TxSubmissionInitDelay` before its first `MsgRequestTxIds` (`TxSubmission/Inbound/V1.hs:139-143`). The default is `TxSubmissionInitDelay 60` (`Inbound/V2/Types.hs:856-857`; cardano-node `POM.hs:844-845`), and the devnet measured 60.04 s. The window is `maxUnacknowledgedTxIds = 10` (`Inbound/V2/Policy.hs:94`), passed to V1 by consensus (`Network/NodeToNode.hs:362-375`). V1 asks for at most 3 txids and 2 transactions per request (`V1.hs:149-150`).
+**Delta:** The 60 s wait is Haskell-only. The window of 10 agrees with the spec.
+**Implications:** `network/txsubmission/inbound_v1.py` waits `init_delay` (60 s by default) after `MsgInit`. The responder bundle passes `tx_submission_init_delay=60.0`. The node configuration already parses `TxSubmissionInitDelay` and `TxSubmissionLogicVersion` (`node/pom.py`, `node/configuration.py`), but neither value reaches the bundle yet: the wiring is in `node/run.py`, `node/inbound_server.py` and `node/peer_manager.py`, outside this build. `TxSubmissionLogicV2` is not implemented, so a V2 configuration still runs V1. The three NET-19 strict xfails in `tests/conformance/divergences/network.toml` stay until `n2n_limits_devnet.sh` recaptures `tests/conformance/vectors/network/n2n_limits/vibe.json` against this code.
+**Discovered during:** m7.7.6a (VNODE-672), finding NET-19
+
+---
+
+## Miniprotocols (N2N) — tx-submission transactions are decoded only as far as their envelope and TxId
+
+**Spec reference:** Ouroboros network spec, "Tx-Submission mini-protocol", CDDL `tx-submission2.cddl` (`txId` and `tx` are `any` there; Cardano's are in `cardano-diffusion/protocols/cddl/specs/txsubmission2/`)
+**Era:** all
+**Spec says:** `txId` and `tx` are opaque to the protocol.
+**Haskell does:** Consensus decodes each `GenTx` in full when the message is decoded. For the Shelley-based eras that is `unwrapCBORinCBOR` of the era's ledger transaction decoder at `eraProtVerLow` (`Shelley/Ledger/Mempool.hs:285-290`), so a malformed transaction fails the whole `MsgReplyTxs` and tears the connection down. `GenTxId` is a 32-byte hash checked by `packedBytesSizeGuard`. Byron `GenTx` is decoded and then canonicalised (`Byron/Ledger/Mempool.hs:346-363`), and its id is hashed over the canonical bytes.
+**Delta:** The ledger `GenTx`/`GenTxId` codecs are plan module m7.1.13 (`serialization/gentx.py`, still stubs), and the era transaction decoders are m7.1.11 and m7.1.15. Until they land, `network/txsubmission/cardano_codec.py` checks only the NS envelope, the txid hash (size, Byron tag, indefinite bytes only from Dijkstra), the CBOR-in-CBOR tag, and that a Shelley-based transaction is one well-formed array whose first field is its body. The TxId is the Blake2b-256 of the body's bytes as received. A Byron id is hashed over the received bytes, not the canonical re-encoding. Everything vibe rejects, Haskell also rejects, but Haskell rejects more. A peer whose transaction Haskell's decoder refuses keeps its connection to vibe.
+**Implications:** No transaction reaches a ledger, because the inbound runs against a writer that keeps nothing (the next entry), so no tx-validity verdict depends on this. The connection-teardown behaviour on a malformed transaction differs until m7.1.13 replaces `WireGenTx`/`WireGenTxId` with the real `GenTx`/`GenTxId`. The Shelley-based txid derivation is checked against the consensus goldens (`exampleGenTxId = txId tx`). The Byron one is not, because the Byron example's id is not the hash of its transaction (`Byron/Examples.hs:262-266`).
+**Discovered during:** m7.7.6a (VNODE-672)
+
+---
+
+## Miniprotocols (N2N) — transactions pulled over tx-submission do not reach the mempool yet
+
+**Spec reference:** none (mempool integration is not in the network spec). Haskell: `getMempoolReader`/`getMempoolWriter` (ouroboros-consensus `Ouroboros/Consensus/NodeKernel.hs:576-640`)
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** The inbound adds each acknowledged transaction to the validating mempool through `mempoolAddTxs`. It skips txids whose transactions are already there (`mempoolHasTx`).
+**Delta:** The responder bundle runs the inbound with `EmptyMempoolReader` and `DiscardingMempoolWriter` (`network/txsubmission/null_mempool.py`). Every announced transaction is downloaded and acknowledged as Haskell does, and then dropped. The old path, `mempool.add_tx` of raw message bytes, is gone (LTX-MISS-2). As before, the peer manager's duplex responder passes `mempool=None`, so on outbound connections the tx-submission responder does not run at all. Haskell runs it on every duplex connection.
+**Implications:** A transaction submitted to a Haskell peer does not reach vibe's mempool over N2N. N2C local tx-submission is unaffected. The real writer (M7.8.7) and the `applyTx` mempool (M7.8.9) replace the stand-ins. The duplex gating belongs to the peer manager.
+**Discovered during:** m7.7.6a (VNODE-672)
+
+---
+
+## Miniprotocols (N2N) — only full tx-submission decode failures are logged with their bytes
+
+**Spec reference:** none (diagnostics)
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** It traces the `DeserialiseFailure` through the mux tracer, without the message bytes.
+**Delta:** `TxSubmissionCodec.decode` logs the hex of every message whose full decode fails (finding NET-18). That covers a bad txid, a bad transaction, a trailing byte, or a key that does not fit the state. A message the head-by-head prefix check rejects first, such as a wrong key, raises `DecoderFailure` in `ChannelReader` without the bytes.
+**Implications:** This affects diagnostics only. The 44- and 84-byte failures of NET-18 have the size of a `MsgReplyTxIds` with one or two Conway `GenTxId`s. Both shapes now decode (`test_net18_44_and_84_byte_reply_tx_ids_decode`). A packet capture on the devnet is still needed to confirm that hypothesis.
+**Discovered during:** m7.7.6a (VNODE-672), finding NET-18
