@@ -7,7 +7,12 @@ Every expectation below comes from the Haskell sources, cited per test:
   versions cardano-node 11.2.4 builds with; not vendored);
 * ``STM.hs`` = vendor/ouroboros-consensus/.../Ouroboros/Consensus/Util/STM.hs;
 * ``TopLevel.hs`` = vendor/cardano-node/cardano-node/src/Cardano/Node/Handlers/
-  TopLevel.hs, which fixes the node's exit status after a linked thread dies.
+  TopLevel.hs, which fixes the node's exit status after a linked thread dies;
+* GHC base ``Control.Exception`` (``bracket``, ``mask``, ``throwTo``) and
+  ``Control.Concurrent.MVar`` (``withMVar``, ``withMVarMasked``), not vendored,
+  and ``RAWLock.withWriteAccess`` (the in-tree RAWLock.hs at the parent of
+  vendored ouroboros-consensus commit ``9913ef54b``, lines 185-198), for the
+  masked locks (m7.8.16b, VNODE-641).
 
 The process-level tests run a small program in a subprocess and check its
 exit status, as the Haskell node's would be: a crashed linked thread ends the
@@ -18,23 +23,27 @@ with status 0 (TopLevel.hs:158-160).
 
 from __future__ import annotations
 
+import random
 import subprocess
 import sys
 import textwrap
 import threading
 import time
+from collections.abc import Callable
 
 import pytest
 
 from vibe.core.resource_registry import (
     AsyncCancelled,
     ExceptionInLinkedThread,
+    MaskedLock,
     RegistryClosedException,
     ResourceRegistryClosedFromWrongThread,
     ResourceRegistryUsedFromUntrackedThread,
     Watcher,
     fork_linked_watcher,
     fork_linked_watcher_allocate,
+    link,
     with_registry,
     with_watcher,
 )
@@ -367,3 +376,260 @@ def test_with_watcher_links_the_watcher_to_its_caller() -> None:
         with_watcher("Mempool.syncWithLedger", watcher, inner)
     assert info.value.label == "Mempool.syncWithLedger"
     assert isinstance(info.value.exception, RuntimeError)
+
+
+# ---------------------------------------------------------------------------
+# Masked locks (m7.8.16b, VNODE-641)
+#
+# Haskell guards shared state with ``withMVar`` / ``RAWLock.withWriteAccess``,
+# both a ``bracket``: ``mask $ \restore -> do { a <- acquire; r <- restore
+# (body a) `onException` release a; release a; return r }``. GHC delivers a
+# ``throwTo`` to a masked thread only when it unmasks or blocks (an
+# interruptible operation such as a ``takeMVar`` that has to wait). So
+# whichever phase a linked failure hits (the owner waiting for the lock,
+# holding it, or releasing it), the owner gets ``ExceptionInLinkedThread``
+# and the lock is not left held. The node then exits non-zero within plan
+# module 8.16's 2 s bound. No Haskell oracle vector exists for this: the
+# checks are behavioural, many runs per phase.
+# ---------------------------------------------------------------------------
+
+
+def _owner(owner: str, body: Callable[[], None]) -> tuple[BaseException | None, float]:
+    """Run ``body`` as the registry owner in the main thread or a worker; its exception and time."""
+    out: dict[str, object] = {"exc": None}
+
+    def run() -> None:
+        start = time.monotonic()
+        try:
+            body()
+        except BaseException as exc:
+            out["exc"] = exc
+        out["elapsed"] = time.monotonic() - start
+
+    if owner == "main":
+        run()
+    else:
+        worker = threading.Thread(target=run, name="registry-owner")
+        worker.start()
+        worker.join(30)
+        assert not worker.is_alive(), "registry owner hung"
+    return out["exc"], out["elapsed"]  # type: ignore[return-value]
+
+
+def _busy_until(deadline: float) -> None:
+    """Non-blocking Python code: under ``mask`` GHC does not interrupt it."""
+    while time.monotonic() < deadline:
+        pass
+
+
+def _crash_after(delay: float) -> Callable[[], None]:
+    def crash() -> None:
+        time.sleep(delay)
+        raise ZeroDivisionError("boom")
+
+    return crash
+
+
+@pytest.mark.parametrize("owner", ["main", "worker"])
+@pytest.mark.parametrize("phase", ["waiting", "woken", "holding", "looping"])
+def test_linked_failure_never_leaves_a_masked_lock_held(phase: str, owner: str) -> None:
+    """``withMVar``/``bracket``: the failure reaches the owner and the lock is released.
+
+    * ``waiting``: another thread holds the lock; the owner's acquire has to
+      wait, so it is interruptible (GHC: a blocking ``takeMVar`` under
+      ``mask``). The owner gets the failure without the lock, within 2 s.
+    * ``woken``: the holder releases the lock just as the failure is thrown,
+      so the owner either is interrupted or acquires and gets it at
+      ``restore``; ``onException`` releases.
+    * ``holding``: the body runs unmasked (``restore``) and is interrupted;
+      ``onException`` releases.
+    * ``looping``: ``with lock: pass`` in a tight loop, so the failure lands
+      at random points of acquire, body and release; 40 seeded runs.
+    """
+    runs = 40 if phase == "looping" else 3
+    rng = random.Random(f"{phase}-{owner}")
+    for _ in range(runs):
+        lock = MaskedLock()
+        holding = threading.Event()
+        crashing = threading.Event()
+
+        def holder() -> None:
+            with lock:
+                holding.set()
+                while not (phase == "woken" and crashing.is_set()):
+                    time.sleep(0.001)
+
+        def crash() -> None:
+            time.sleep(0.05 if phase != "looping" else rng.uniform(0, 0.005))
+            crashing.set()
+            raise ZeroDivisionError("boom")
+
+        def body() -> None:
+            with with_registry() as registry:
+                if phase in ("waiting", "woken"):
+                    registry.fork_thread("holder", holder)
+                    assert holding.wait(2)
+                registry.fork_linked_thread("crasher", crash)
+                if phase == "looping":
+                    while True:
+                        with lock:
+                            pass
+                with lock:
+                    _busy_until(time.monotonic() + 5)
+
+        exc, elapsed = _owner(owner, body)
+        assert isinstance(exc, ExceptionInLinkedThread), exc
+        assert isinstance(exc.exception, ZeroDivisionError)
+        assert elapsed < EXIT_BOUND_S
+        assert not lock.locked()  # the holder was cancelled, and released too
+
+
+@pytest.mark.parametrize("owner", ["main", "worker"])
+def test_failure_in_a_masked_section_arrives_after_the_release(owner: str) -> None:
+    """``withMVarMasked``: the body runs masked; the failure is delivered once it unmasks.
+
+    GHC defers a ``throwTo`` to a masked thread until it unmasks; the
+    section's release runs before that, so the failure arrives with the lock
+    already free. The registry's own state updates rely on this, as
+    Haskell's do on ``atomically``.
+    """
+    lock = MaskedLock()
+    finished: list[float] = []
+
+    def body() -> None:
+        with with_registry() as registry:
+            registry.fork_linked_thread("crasher", _crash_after(0.02))
+            with lock.masked():
+                _busy_until(time.monotonic() + 0.3)
+                finished.append(time.monotonic())
+            time.sleep(5)  # pragma: no cover -- the failure arrives first
+
+    exc, elapsed = _owner(owner, body)
+    assert isinstance(exc, ExceptionInLinkedThread), exc
+    assert len(finished) == 1, "a masked section was interrupted"
+    assert not lock.locked()
+    assert elapsed < EXIT_BOUND_S
+
+
+def test_body_of_a_lock_inside_a_masked_section_stays_masked() -> None:
+    """``restore`` returns to the masking state of the enclosing ``mask`` (base ``mask``).
+
+    A ``with lock:`` inside another lock's masked section runs its body
+    masked, so the failure waits for the outer section; then both locks are
+    free.
+    """
+    outer, inner = MaskedLock(), MaskedLock()
+    finished: list[str] = []
+    with pytest.raises(ExceptionInLinkedThread):
+        with with_registry() as registry:
+            registry.fork_linked_thread("crasher", _crash_after(0.02))
+            with outer.masked():
+                with inner:
+                    _busy_until(time.monotonic() + 0.2)
+                    finished.append("inner")
+                finished.append("outer")
+            time.sleep(5)
+    assert finished == ["inner", "outer"]
+    assert not outer.locked() and not inner.locked()
+
+
+def test_a_free_lock_is_taken_even_with_a_failure_pending() -> None:
+    """GHC: a ``takeMVar`` that does not block is not interruptible, even with a ``throwTo`` pending.
+
+    The masked acquire of a free lock succeeds; the failure is delivered at
+    ``restore``, where ``onException`` releases. ``link`` here throws from
+    the crashed thread while the owner is in a masked section.
+    """
+    outer, lock = MaskedLock(), MaskedLock()
+    started = threading.Event()
+
+    def crash() -> None:
+        started.wait()
+        raise KeyError("pending")
+
+    with pytest.raises(ExceptionInLinkedThread) as info:
+        with with_registry() as registry:
+            thread = registry.fork_thread("crasher", crash)
+            link(thread)
+            with outer.masked():
+                started.set()
+                thread._done.wait(2)  # type: ignore[attr-defined]
+                time.sleep(0.05)  # the deferred failure is in place
+                with lock:  # free: taken, then the failure at restore releases it
+                    pytest.fail("the body ran with a failure pending")  # pragma: no cover
+    assert isinstance(info.value.exception, KeyError)
+    assert not lock.locked() and not outer.locked()
+
+
+def test_reentrant_masked_lock() -> None:
+    """``reentrant=True`` (vibe-only, for code built on ``threading.RLock``): nests in one thread."""
+    lock = MaskedLock(reentrant=True)
+    with lock:
+        with lock:
+            assert lock.locked()
+        with lock.masked():
+            assert lock.locked()
+        assert lock.locked()
+    assert not lock.locked()
+
+
+_REGISTRY_STRESS_PROGRAM = """
+    import os, random, sys, threading, time
+    from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
+
+    rng = random.Random({seed})
+    worst = 0.0
+
+    def watchdog(deadline):
+        while time.monotonic() < deadline[0]:
+            time.sleep(0.05)
+        print(f"HUNG after {{time.monotonic() - deadline[1]:.2f}} s", file=sys.stderr, flush=True)
+        os._exit(3)
+
+    deadline = [time.monotonic() + 30, time.monotonic()]
+    threading.Thread(target=watchdog, args=(deadline,), daemon=True).start()
+
+    def crash(delay):
+        time.sleep(delay)
+        raise ZeroDivisionError("boom")
+
+    for run in range({runs}):
+        start = time.monotonic()
+        deadline[:] = [start + 5, start]
+        try:
+            with with_registry() as registry:
+                registry.fork_linked_thread("crasher", lambda d=rng.uniform(0, 0.004): crash(d))
+                while True:  # every allocation and release takes the registry's own lock
+                    key, _ = registry.allocate(lambda rid: rid, lambda _r: None)
+                    registry.release(key)
+        except ExceptionInLinkedThread:
+            pass
+        worst = max(worst, time.monotonic() - start)
+        assert not registry._lock.locked(), "registry lock left held"
+    print(f"WORST {{worst}}", file=sys.stderr, flush=True)
+    deadline[:] = [time.monotonic() + 5, time.monotonic()]
+    with with_registry() as registry:  # the last one is not caught: the process exits 1
+        registry.fork_linked_thread("crasher", lambda: crash(0.001))
+        while True:
+            key, _ = registry.allocate(lambda rid: rid, lambda _r: None)
+            registry.release(key)
+"""
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_registry_lock_survives_a_linked_failure_at_any_point(seed: int) -> None:
+    """RR's state updates are ``atomically``: a ``throwTo`` cannot cut one in half.
+
+    The owner allocates and releases in a tight loop while a linked thread
+    fails at a random moment; 150 runs per seed. Every run must end with
+    ``ExceptionInLinkedThread`` within 2 s and the registry's lock free; the
+    last, uncaught, ends the process with status 1 (TopLevel.hs:151-161).
+    With a bare ``threading.Lock`` (before m7.8.16b) the failure could land
+    just after the lock's acquire, leave it held, and hang the close.
+    """
+    result = _run(_REGISTRY_STRESS_PROGRAM.format(seed=seed, runs=150))
+    assert "HUNG" not in result.stderr, result.stderr
+    assert result.returncode == 1, result.stderr
+    assert "ExceptionInLinkedThread 'crasher' ZeroDivisionError('boom')" in result.stderr
+    worst = float(result.stderr.split("WORST ")[1].split()[0])
+    assert worst < EXIT_BOUND_S
