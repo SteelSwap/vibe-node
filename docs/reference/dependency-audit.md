@@ -306,9 +306,9 @@ ledger-state encoder `ledger/core/_encoder.py` still duplicates
 - **Status:** Replaced by `decode_plutus_runnable`, which calls plutus 1.71's `deserialiseScript` (the uplc fork's) on exactly the on-chain `PlutusBinary`, as Haskell does.
 
 ### 3.3 De Bruijn normalization for test comparison
-- **File:** `tests/conformance/test_uplc_conformance.py:150-159`
+- **File:** `packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py` (`_alpha_key`, m7.5.6; it replaced `tests/conformance/test_uplc_conformance.py`)
 - **Issue:** Variable naming differences between uplc Python and Plutus reference.
-- **Removable:** No — standard lambda calculus comparison technique.
+- **Removable:** No. It is how Haskell's own runner compares programs (`compareAlphaEq`, plutus-conformance `PlutusConformance.Common`).
 
 ---
 

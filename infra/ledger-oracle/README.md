@@ -166,6 +166,13 @@ the 300 `translations.cbor` instances with the same `data`. The m7.5.7
 image stays pinned because the uplc fork's golden records it. All seven stay
 pinned.
 
+The ghcup pin changes the toolchain stage's instructions, and every image
+here is built on that stage. The exporter images (storage-traces,
+hfc-history, consensus-traces) were pinned from builds before m7.5.7, so a
+rebuild of one of them from this source is expected to give a new ID (not
+measured yet). Their pins stay what their frozen vectors record; an exporter
+is re-pinned when it is next rebuilt.
+
 Built with Docker 28.3.2 (BuildKit 0.23.2). `vibe.tools.oracle.ledger.PINNED_IMAGES`
 holds the same values. The Python client refuses any other image
 (`require_pinned`) and then runs the image by the ID it checked, never by the
