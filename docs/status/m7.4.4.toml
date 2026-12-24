@@ -184,3 +184,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "m7.4.4c (VNODE-596) adversarial review of follow-up 7: one defect, fixed (failing test first): the question 43 stall watch was started inside _begin_maintenance on the writer, so a Thread.start that raised (no thread could be created) failed a committed boundary's bulk_section; _start_stall_watch now logs it once and the store runs without a watch, liveness unchanged. Held: two stalls in one section warn twice, never three times; five mutations of the decision and the warning each caught; the sticky stop before the fork, between steps and during a step (new test); #244's driver tests pass on a scratch merge; the warning latency corrected to at most two slices past the ceiling; three loaded runs (load 23-88) 34/34 and 3/3 each"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_store_driver_review.py"
+
+[[evidence]]
+label = "m7.4.4c (VNODE-596) Elder's decisions on #208's questions 22-24 and 39 (2026-12-24): Q22 no DRep-column interning now (revisit only if disk size matters); Q23 orphan instant stake goes into the benchmark generator at the next store benchmark run; Q24 page frozen-snapshot reads by key only when a long-reading consumer exists (M7.4.14, M7.4.16 or VNODE-597); Q39 accepted for #208, the registry-wide masked delivery is VNODE-641 (M7.8.16b)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/development/subsystems/ledger.md"

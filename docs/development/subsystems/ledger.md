@@ -2357,6 +2357,9 @@ Open questions (continuing from 38):
   `_OSThread._run` and `_deliver` use `with self._lock` the same way. This needs a
   registry-wide answer (the #177 lane). One option: deliver to the owner only at points
   it polls, as Haskell's `mask` effectively does.
+  *Decided (2026-12-24): accepted and recorded here for #208; the registry-wide fix,
+  linked-failure delivery masked around lock acquire and release as Haskell's `bracket`
+  and `mask` do, is VNODE-641 (M7.8.16b, the #177 lane).*
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
@@ -2455,6 +2458,15 @@ Open questions (continuing from 41):
   tip's own writes would hang on the same disk. Accept, or add a separate long ceiling
   (for example 10 x the window) for a single section? *Decided (follow-up 7): accept, with
   a warning; no ceiling.*
+
+**Elder's decisions on questions 22-24 and 39 (2026-12-24).**
+
+| Question | Decision | Where it stands |
+|---|---|---|
+| 22, interning the DRep column (`drep BLOB`, about 30 bytes) like the pool ids | Not now. The pool-id measurements showed the lookups cost about as much time as they save, boundary time is the binding constraint, and the store is on disk, not in memory; revisit only if disk size becomes a problem | No code |
+| 23, orphan instant stake (credentials with instant stake and no account, which mainnet has and the benchmark generator does not) | Add a realistic share of them to the generator at the next store benchmark run (A8); a measurement fix, not a code change | Open, owned by the benchmark lane |
+| 24, `FrozenMap` / `FrozenSet` streams holding one read transaction per stream | Page frozen-snapshot reads by key only when a real long-reading consumer exists: M7.4.14, M7.4.16 or VNODE-597 | No code here |
+| 39, an asynchronous exception landing just after a `with self._lock:` | Accepted and recorded for #208 (above); the registry-wide fix is VNODE-641 (M7.8.16b) | Registry lane |
 
 **Follow-up 6: pool ids in `active` only, and Elder's decisions on the open questions**
 (2026-12-23). Elder Millenial decided PR #208's open questions on 2026-12-23:
