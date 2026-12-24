@@ -337,8 +337,27 @@ def test_account_address_goldens(cred: object, hexs: str) -> None:
         ("60" + _KH.hex() + "00", None),  # extraneous bytes (AddressSpec.hs:99)
         ("e0" + _KH.hex(), None),  # a reward address is not an address
         ("40" + _KH.hex() + "9080808000" + "0203", None),  # slot over Word32
+        # Show Header has no leading zeros (Address.hs:543-544); text recorded from the
+        # 11.2.4 ledger oracle (fork vector "s5 shelley header 0x02").
+        (
+            "02" + _KH.hex() + _KH.hex(),
+            "Decoding Shelley Address: Invalid header. Unused bits are not suppose to be set: 0b10",
+        ),
+        # Header 0x82 selects the Byron decoder (Address.hs:659-660, 700-703); fork
+        # vector "s5 byron lone header".
+        (
+            "82",
+            'DecoderErrorDeserialiseFailure "Address" (DeserialiseFailure 1 "end of input")',
+        ),
     ],
-    ids=["header-only", "extra-byte", "reward-header", "ptr-slot-word32"],
+    ids=[
+        "header-only",
+        "extra-byte",
+        "reward-header",
+        "ptr-slot-word32",
+        "header-0x02-text",
+        "lone-byron-header-text",
+    ],
 )
 def test_decode_addr_refuses(hexs: str, message: str | None) -> None:
     with pytest.raises(DecoderErrorCustom) as e:

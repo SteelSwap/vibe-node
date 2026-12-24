@@ -41,7 +41,7 @@ cbor2 = { index = "cbor2-fork" }
 # vibe.cardano.core_types may import it; tests/contracts/test_core_types_facade.py
 # lists the legacy importers.
 # TEMPORARY: fork PR #15 head; repin to fork main after Elder merges it.
-pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "566cf63676b8b4d9369b88d99576ba29ff7e2170" }
+pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "f532f620413da7c6d9b9a6bd3c766ea7a413684c" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
 # theeldermillenial/uplc#13 merge: plutus 1.71 core, PlutusCore.Data codec,
 # plutus-ledger-api versions and param names, all on cbor2 6). vibe reaches its
