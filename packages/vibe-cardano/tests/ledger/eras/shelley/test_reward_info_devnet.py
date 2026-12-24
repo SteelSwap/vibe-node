@@ -49,7 +49,7 @@ from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.credential import Credential
 from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.rewards import Reward, RewardSet, dec_reward, reward_ord
-from vibe.cardano.ledger.core.state_codec import Interns, dec_credential, dec_key_hash
+from vibe.cardano.ledger.core.state_codec import Interns, cred_ord, dec_credential, dec_key_hash
 from vibe.cardano.ledger.eras.conway.governance._wire import dec_pparams
 from vibe.cardano.ledger.eras.shelley import pool_rank, rewards
 from vibe.cardano.ledger.eras.shelley.ledger_state_codec import decode_new_epoch_state
@@ -102,7 +102,7 @@ def decode_pulsing(raw: bytes) -> HaskellRewardStart:
             pairs = decode_vmap(d, dec_key_hash, lambda d: d.with_slice(lk))
             lks = {k: v[0] for k, v in pairs.items()}
             lk_bytes = {k: v[1] for k, v in pairs.items()}
-            leaders = decode_map(d, dec_credential, _dec_reward_set)
+            leaders = decode_map(d, dec_credential, _dec_reward_set, key=cred_ord)
             return pv, r, lks, lk_bytes, leaders
 
         pv, r, lks, lk_bytes, leaders = decode_rec_d(d, 8, rewsnap)
