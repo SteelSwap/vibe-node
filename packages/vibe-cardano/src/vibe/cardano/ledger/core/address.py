@@ -231,7 +231,9 @@ def decode_account_address(raw: bytes) -> AccountAddress:
     """
     raw = bytes(raw)
     if not raw:
-        raise DecoderErrorCustom("AccountAddress", "Decoding Header: Not enough bytes for decoding")
+        raise DecoderErrorCustom(
+            "AccountAddress", "Decoding Header: Not enough bytes for decoding"
+        )
     header = raw[0]
     if header & 0b11101110 != 0b11100000:
         raise DecoderErrorCustom(
