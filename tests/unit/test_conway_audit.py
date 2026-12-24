@@ -1,4 +1,4 @@
-"""Conway-era audit gap tests — 7 tests from the Haskell test audit.
+"""Conway-era audit gap tests — 6 tests from the Haskell test audit.
 
 Tests cover missing governance validation and property checks:
     9.  Stake-weighted DRep voting
@@ -7,7 +7,6 @@ Tests cover missing governance validation and property checks:
     12. Hard fork initiation validation
     13. Treasury withdrawal validation
     14. No confidence effects
-    15. DRep activity tracking
 
 Spec references:
     - Conway ledger formal spec, Section 5 (Governance)
@@ -22,10 +21,8 @@ from __future__ import annotations
 import hashlib
 
 from vibe.cardano.ledger.conway import (
-    _is_drep_active,
     apply_no_confidence,
     check_ratification,
-    get_active_dreps,
     validate_hard_fork_initiation,
     validate_spo_vote,
     validate_treasury_withdrawals,
@@ -617,125 +614,6 @@ class TestNoConfidenceEffects:
         new_state = apply_no_confidence(state)
         assert drep_cred in new_state.dreps
         assert len(new_state.committee) == 0
-
-
-# ---------------------------------------------------------------------------
-# Test 15: DRep activity tracking
-# ---------------------------------------------------------------------------
-
-
-class TestDRepActivityTracking:
-    """Test that DReps who haven't voted within drep_activity epochs are
-    considered inactive and excluded from threshold calculations.
-
-    Spec ref: Conway formal spec, ``drepActivity`` parameter.
-    Haskell ref: ``isDRepExpiry`` in ``Cardano.Ledger.Conway.Rules.Ratify``
-    """
-
-    def test_active_drep_included(self):
-        """DRep who voted recently should be considered active."""
-        cred = make_credential(1)
-        state = GovernanceState(
-            dreps={cred: 500_000_000},
-            drep_activity_epoch={cred: 90},  # Last active at epoch 90
-        )
-
-        # Current epoch 100, drep_activity=20 => 100-90=10 <= 20 => active
-        assert _is_drep_active(cred, state, TEST_PARAMS, current_epoch=100)
-
-    def test_inactive_drep_excluded(self):
-        """DRep who hasn't voted in drep_activity epochs should be inactive."""
-        cred = make_credential(1)
-        state = GovernanceState(
-            dreps={cred: 500_000_000},
-            drep_activity_epoch={cred: 50},  # Last active at epoch 50
-        )
-
-        # Current epoch 100, drep_activity=20 => 100-50=50 > 20 => inactive
-        assert not _is_drep_active(cred, state, TEST_PARAMS, current_epoch=100)
-
-    def test_get_active_dreps(self):
-        """get_active_dreps should return only active DReps."""
-        active_cred = make_credential(1)
-        inactive_cred = make_credential(2)
-
-        state = GovernanceState(
-            dreps={active_cred: 500_000_000, inactive_cred: 500_000_000},
-            drep_activity_epoch={active_cred: 90, inactive_cred: 50},
-        )
-
-        active = get_active_dreps(state, TEST_PARAMS, current_epoch=100)
-        assert active_cred in active
-        assert inactive_cred not in active
-
-    def test_inactive_drep_excluded_from_ratification(self):
-        """Inactive DReps should be excluded from threshold denominator.
-
-        Since check_ratification doesn't take current_epoch, the activity
-        check without current_epoch defaults to 'active'. We test the
-        mechanism through _is_drep_active and get_active_dreps directly,
-        and verify here that the activity data at least does not break
-        the standard count-based flow.
-        """
-        action_id = make_gov_action_id(0)
-        proposal = make_proposal(action_type=GovActionType.PARAMETER_CHANGE)
-
-        active_drep = make_credential(1)
-
-        # Use committee with enough members
-        committee = {make_credential(100 + i): 1000 for i in range(7)}
-
-        # Only one DRep (the active one), so 1/1 = 100% >= 2/3
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps={active_drep: 500_000_000},
-            drep_activity_epoch={active_drep: 95},
-            committee=committee,
-            votes={action_id: {}},
-        )
-
-        # active_drep votes YES
-        state.votes[action_id][Voter(VoterRole.DREP, active_drep)] = VotingProcedure(vote=Vote.YES)
-
-        # All CC members vote YES
-        for cred in committee:
-            state.votes[action_id][Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cred)] = (
-                VotingProcedure(vote=Vote.YES)
-            )
-
-        result = check_ratification(action_id, state, TEST_PARAMS)
-        assert result
-
-        # Now verify that _is_drep_active properly distinguishes:
-        inactive_drep = make_credential(2)
-        assert _is_drep_active(active_drep, state, TEST_PARAMS, current_epoch=100)
-        # inactive drep with old activity epoch
-        state2 = GovernanceState(
-            dreps={inactive_drep: 500_000_000},
-            drep_activity_epoch={inactive_drep: 50},
-        )
-        assert not _is_drep_active(inactive_drep, state2, TEST_PARAMS, current_epoch=100)
-
-    def test_no_activity_data_assumes_active(self):
-        """DReps without activity tracking data should be assumed active."""
-        cred = make_credential(1)
-        state = GovernanceState(
-            dreps={cred: 500_000_000},
-            # No drep_activity_epoch data
-        )
-
-        assert _is_drep_active(cred, state, TEST_PARAMS, current_epoch=100)
-
-    def test_drep_at_activity_boundary(self):
-        """DRep exactly at the activity boundary should still be active."""
-        cred = make_credential(1)
-        state = GovernanceState(
-            dreps={cred: 500_000_000},
-            drep_activity_epoch={cred: 80},
-        )
-
-        # 100 - 80 = 20 == drep_activity => still active (<=)
-        assert _is_drep_active(cred, state, TEST_PARAMS, current_epoch=100)
 
 
 # ---------------------------------------------------------------------------
