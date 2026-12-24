@@ -3264,3 +3264,45 @@ finding = "PLU-11"
 owner_branch = "m7.5.9b-txinfo-conway-v3"
 raises = ["MissingCodecError"]
 note = "conway translations.cbor (GoldenTranslation, eras/conway/impl/test/Test/Cardano/Ledger/Conway/GoldenTranslation.hs) has no vibe codec; needs Conway TxInfo/ScriptContext translation"
+
+# --- PLU-6 (M7.5.7): the pinned uplc (f334fd9) reads the outer script CBOR with
+# allow_indefinite=True, so the core-types facade's deserialiseScript accepts an
+# indefinite-length outer bytestring that cborg's decodeBytes rejects
+# (ExpectedBytes at offset 0; docs/specs/gaps/plutus.md, "the pinned uplc accepts
+# an indefinite-length outer script bytestring"). Fixed in the uplc fork (uplc#18);
+# module 5.10's pin bump turns these into XPASSes and must delete them.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/plutus/test_script_cbor_layer_haskell.py::test_is_valid_plutus_matches_haskell[indefinite_one_chunk_v1]"
+finding = "PLU-6"
+owner_branch = "m7.5.10-ledger-evaluate"
+raises = ["AssertionError"]
+note = "indefinite-length outer script bytestring: Haskell rejects (decodeBytes, ExpectedBytes at offset 0, SerialiseViaFlat.hs:28-32), the pinned uplc's unflatten(ledger_language=, protocol_version=) accepts"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/plutus/test_script_cbor_layer_haskell.py::test_is_valid_plutus_matches_haskell[indefinite_one_chunk_v2]"
+finding = "PLU-6"
+owner_branch = "m7.5.10-ledger-evaluate"
+raises = ["AssertionError"]
+note = "indefinite-length outer script bytestring: Haskell rejects (decodeBytes, ExpectedBytes at offset 0, SerialiseViaFlat.hs:28-32), the pinned uplc's unflatten(ledger_language=, protocol_version=) accepts"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/plutus/test_script_cbor_layer_haskell.py::test_is_valid_plutus_matches_haskell[indefinite_one_chunk_v3]"
+finding = "PLU-6"
+owner_branch = "m7.5.10-ledger-evaluate"
+raises = ["AssertionError"]
+note = "indefinite-length outer script bytestring: Haskell rejects (decodeBytes, ExpectedBytes at offset 0, SerialiseViaFlat.hs:28-32), the pinned uplc's unflatten(ledger_language=, protocol_version=) accepts"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/plutus/test_script_cbor_layer_haskell.py::test_is_valid_plutus_matches_haskell[indefinite_two_chunks_v1]"
+finding = "PLU-6"
+owner_branch = "m7.5.10-ledger-evaluate"
+raises = ["AssertionError"]
+note = "indefinite-length outer script bytestring: Haskell rejects (decodeBytes, ExpectedBytes at offset 0, SerialiseViaFlat.hs:28-32), the pinned uplc's unflatten(ledger_language=, protocol_version=) accepts"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/plutus/test_script_cbor_layer_haskell.py::test_is_valid_plutus_matches_haskell[indefinite_two_chunks_v3]"
+finding = "PLU-6"
+owner_branch = "m7.5.10-ledger-evaluate"
+raises = ["AssertionError"]
+note = "indefinite-length outer script bytestring: Haskell rejects (decodeBytes, ExpectedBytes at offset 0, SerialiseViaFlat.hs:28-32), the pinned uplc's unflatten(ledger_language=, protocol_version=) accepts"
