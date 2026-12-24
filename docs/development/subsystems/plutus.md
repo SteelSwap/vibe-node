@@ -43,6 +43,8 @@ flowchart LR
 | `ledger/core/plutus/evaluate.py` | `Cardano.Ledger.Plutus.Evaluate` | `PlutusWithContext`, `ScriptResult` and its monoid, `CollectError`, the `PlutusEvaluator` protocol | 5.10 |
 | `ledger/eras/conway/tx_info.py` | `Cardano.Ledger.Conway.TxInfo` | `ConwayContextError` constructors and CBOR tags (8-15) | 5.9a, 5.9b |
 
+The flat layer (m7.5.1) is the uplc fork's: the untyped AST, `DefaultUni` and the strict, iterative flat decoder and encoder (`uplc.ast`, `uplc.universe`, `uplc.value`, `uplc.flat_decoder`, `uplc.flat_encoder`; Haskell `UntypedPlutusCore.Core.{Type,Instance.Flat}`, `PlutusCore.Default.Universe`, `PlutusCore.Flat.Decoder`, `PlutusCore.FlatInstances`), reached only through `vibe.cardano.core_types` (`unflatten`). vibe keeps no copy.
+
 The language-view symbols live in `cost_models.py` because the contract list in the layering test has no `language_view.py`; `ExUnits` and `Prices` are in `ex_units.py`.
 
 The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). Module 5.8 deleted the old bridge, `plutus/evaluate.py` and `plutus/cost_model.py`, with its tests and the timing benchmark that called it (nothing in production imported them). `plutus/context.py` stays until 5.9a/b replace it.
