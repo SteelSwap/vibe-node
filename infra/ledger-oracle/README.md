@@ -211,8 +211,8 @@ in `PINNED_IMAGES`, and re-check the frozen vectors with it
 (`apply_tx_vectors --check --record-image`, `primitive_table --check`,
 `encode_vectors --check`, `coders_table --check`, `leader_vectors --check`,
 `n2c_vectors --check`, `praos_state_vectors --check`,
-`hfc_summary_vectors --check`). There is no amd64 pin yet:
-the oracle runs on the developer machine, never on the devnet host.
+`hfc_summary_vectors --check`). The oracle runs where the tests run, never on
+the devnet host; a pin for another architecture is added when a test needs one.
 Distribute like the toolbox: rebuild, or `docker save` / `docker load` and
 compare the ID.
 
@@ -221,9 +221,8 @@ libraries), `deps` (`cabal build --only-dependencies`, the slow layer: about 25
 minutes on a cold cache), `build` (the oracle itself, a minute) and
 `runtime` (a slim image with the binary and two shared libraries). The
 dependency build uses a BuildKit cache mount for the cabal store, so a failed
-or interrupted build resumes where it stopped. It runs `cabal -j4`, which
-needs about 8 GB of memory for the build; more parallel GHCs run out of
-memory on the ledger packages.
+or interrupted build resumes where it stopped. It runs `cabal -j4`; more
+parallel GHCs can run out of memory on the ledger packages.
 
 ### Regenerating the freeze file
 
