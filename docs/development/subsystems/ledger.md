@@ -2010,7 +2010,7 @@ The setup:
   `pool_delegators` sets back.
 * *Quiet.* Before each run the driver checked for a `pytest -n` process and a host load
   average of at most 4, and recorded every wait. There was one pause, of 541 s, while
-  another session's test suite ran. No other benchmark ran. Host load was 1.6-4.0 and
+  a test suite ran. No other benchmark ran. Host load was 1.6-4.0 and
   container load 0.6-3.0, recorded per row.
 * *Environment.* Python 3.14.11 (CPython), SQLite 3.46.1. Results are in
   `benchmarks/state_store/results/linux_quiet_rerun_*.json`.
@@ -2263,7 +2263,8 @@ A cancel abandoned after the grace still leaves all of that once it lands. Two l
 apply. These guarantees rely on the registry throwing one `AsyncCancelled` per thread
 (`_OSThread.cancel_thread`). And CPython swallows an exception that lands inside a
 garbage-collector finaliser running on the thread ("Exception ignored in"); the loop then
-ends at `close`.
+ends at `close`, and a scan lease finalised there may keep its connection leased past the
+close (follow-up 7, question 41, below).
 
 **Question 36: the bound is a liveness test.** Past `MAINTENANCE_WAL_GROWTH`, a tip flush
 takes the backlog back only from a stale driver. A driver is stale when it passed no
@@ -2288,7 +2289,7 @@ driver's or the tip path's no-wait one.
   (1 s) plus one pass. A pass took 0.3-2.0 s on the 44 M store, and 5.9 s at most in
   follow-up 4's slowed WAL-drop runs. A stale driver bounds the WAL at the hand-over size,
   plus the bound, plus 10 s of flushes. That is about one flush at one flush per block,
-  and more while syncing (question 40).
+  and more while syncing (question 40: Elder kept the time window, follow-up 7 below).
 * *Unchanged.* No driver → the tip path folds, as before. The stuck-driver test keeps its
   assertions, with the window pinned to 0. A long reader with a healthy driver → re-arm,
   not a tip-path fold. The reward flush is still one transaction (splitting it is a
@@ -2323,7 +2324,7 @@ tests in `test_state_store_maintenance.py`):
 
 **Numbers (non-decisive).** These are only `maintenance_probe`'s pin and large cases, re-run with `--before` = dd9d1b6a (follow-up 4 plus the quiet re-run) against `after` = this branch. They ran in the Linux container (6 GB cgroup, CPython 3.14.11, SQLite 3.46.1), interleaved before/after.
 
-The host load was 33-79, from other workloads, so the timings only show that nothing moved by an order of magnitude. Each row's container and host load are recorded in `benchmarks/state_store/results/linux_maintenance_fu5_pin.json` and `linux_maintenance_fu5_large.json`.
+The host load was 33-79, so the timings only show that nothing moved by an order of magnitude. Each row's container and host load are recorded in `benchmarks/state_store/results/linux_maintenance_fu5_pin.json` and `linux_maintenance_fu5_large.json`.
 
 | Case (cold, 2 runs × 2 reps per tree) | 2.6M before | 2.6M after | 5.2M before | 5.2M after |
 |---|---|---|---|---|
@@ -2360,13 +2361,15 @@ Open questions (continuing from 38):
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
   (for example 10 flushes) would bound it tighter, but a healthy driver blocked behind a
-  long flush could then look stale. Keep 10 s, or bound by flushes too?
+  long flush could then look stale. Keep 10 s, or bound by flushes too? *Decided
+  (follow-up 7): keep the 10 s time window.*
 * **41. A cancel landing in a finaliser is swallowed.** CPython prints it and goes on, so
   the cancel is lost and the registry abandons the loop after the grace; the loop ends at
   `close`, which the registry calls next. A lease finaliser on the loop thread could also
   leave that lease's connection unreleased, pinning the WAL until `close` (it never leaves
   a lock held). Acceptable, or should the store run its own finalisers' releases on the tip
-  path only?
+  path only? *Decided (follow-up 7): accepted. Measured, the pin outlives the `close`; see
+  follow-up 7.*
 
 No other Cardano node implementation was referenced or encountered.
 
@@ -2445,12 +2448,13 @@ Open questions (continuing from 41):
 * **42. Is the sticky stop right for S6?** Nothing in S6's plan restarts the loop on the
   same store (a fresh load swaps the file under a running loop, which reconnects lazily).
   If S6 needs a restart, a `resume_maintenance()` or a per-loop `stop` event (already
-  supported) covers it.
+  supported) covers it. *Decided (follow-up 7): keep it sticky.*
 * **43. A driver parked in a hung checkpoint is live for ever.** A checkpoint call that never
   returns (an I/O hang) keeps `_maint_in_step` set, so the tip path never takes the backlog
   back. It could not fold it anyway (the hung call holds SQLite's checkpoint lock), and the
   tip's own writes would hang on the same disk. Accept, or add a separate long ceiling
-  (for example 10 x the window) for a single section?
+  (for example 10 x the window) for a single section? *Decided (follow-up 7): accept, with
+  a warning; no ceiling.*
 
 **Follow-up 6: pool ids in `active` only, and Elder's decisions on the open questions**
 (2026-12-23). Elder Millenial decided PR #208's open questions on 2026-12-23:
@@ -2546,7 +2550,7 @@ equal to the reference's, the anchor's snapshots the same after a restart) and
 results in `benchmarks/state_store/results/pulser_copy_statement_fu6_review.json`). The
 changed statement alone, outside a container, on one warm, mapped synthetic store per
 size (3,000 pools), the two variants interleaved in shuffled order, 5 repetitions, at a
-1-minute load average of 27.8-29.2 from another session's workload:
+1-minute load average of 27.8-29.2:
 
 | Accounts copy | 1.3M: hash / id join | 2.6M: hash / id join |
 |---|---|---|
@@ -2558,6 +2562,103 @@ size (3,000 pools), the two variants interleaved in shuffled order, 5 repetition
 The hash-keyed copy costs 22-26% less time and CPU and writes 20% more pages, which
 agrees with follow-up 6's boundary series (pulser CPU 9-17% lower over all three pulser
 copies, about 18% more WAL) and the follow-up 2 review's statement A/B.
+
+**Follow-up 7: Elder's decisions on questions 40-43** (2026-12-23). Questions 22-24 and 39
+are still with Elder.
+
+| Question | Decision | Where it stands |
+|---|---|---|
+| 40, the stale-driver bound grows with the flush rate | Keep the 10 s time window; no flush-count window | No behaviour change. `store.py` (at `MAINTENANCE_LIVENESS_S`) now records why |
+| 41, a cancel landing in a finaliser is swallowed | Accepted | No behaviour change. The consequence is documented in `run_maintenance` and pinned by a new test |
+| 42, the sticky stop | Keep it sticky, as built in the review of follow-up 5 | No behaviour change. `stop_maintenance` records why; a new test pins it |
+| 43, a driver inside a hung checkpoint is live for ever | Accept, with a warning | Liveness unchanged. New: one warning per stalled section, after `MAINTENANCE_STALL_WARN_S` |
+
+*Question 40.* A stale driver bounds the WAL at the hand-over size, plus
+`MAINTENANCE_WAL_GROWTH` (256 MiB), plus 10 s of flushes. That is about one flush at one
+flush per block, and possibly a hundred or more while syncing. A flush-count window (for
+example 10 flushes) would bound it tighter while syncing. It was rejected because it could
+judge a healthy driver stale while the driver is blocked behind one long flush: that flush
+holds the store lock the step needs to finish, while the flushes queued behind it count up.
+
+*Question 41, the consequence exactly.* The cyclic garbage collector runs finalisers on
+whatever thread it collects on, the loop's included. CPython swallows an exception raised
+in one ("Exception ignored in", `sys.unraisablehook`), so a registry cancel that lands
+there is lost:
+
+* the registry abandons the loop after `THREAD_CANCEL_GRACE_S` (1 s) and then releases the
+  store (`close`);
+* the loop returns at its next check, which sees the store closed. The thread ends
+  normally, so `wait_thread` raises nothing. It holds no store lock and leaves no driver;
+* if the finaliser was a scan lease's (`ReaderLease.__del__`) and the cancel landed before
+  the release, the lease's connection is never released. It stays leased, in its read
+  transaction, and pins the WAL.
+
+`close` closes only idle connections, so that pin outlives the close. Measured in the test:
+after the close a `TRUNCATE` checkpoint by another connection is refused as busy, and a
+reopen of the file in the same process starts with a backlog pending. The connection
+closes when the closed store object is collected, or earlier if a fresh load's swap closes
+it (`_close_readers`). It never leaves a lock held. This is wider than question 41's
+wording ("pinning the WAL until `close`"), which the decision accepted; whether `close`
+should also close leased connections is a new question for Elder (question 44 in PR #208).
+
+*Question 42, why sticky.* S6 never restarts a loop on the same store: the LedgerDB stops
+it only to shut down. A loop that must be replaced takes its own `stop` event, which the
+sticky stop leaves free. A stop that a starting loop cleared would bring back the race the
+review of follow-up 5 fixed (a loop forked just before the call must still see it).
+
+*Question 43, the warning.* A step inside its checkpoint section stays live however long
+the call runs, so a call that never returns (an I/O hang) keeps the backlog with its
+driver. No ceiling takes it away: the hung call holds SQLite's checkpoint lock, so nothing
+could fold around it, and the tip's own writes would wait on the same disk.
+
+* `MAINTENANCE_STALL_WARN_S = 10 * MAINTENANCE_LIVENESS_S` (100 s).
+* `_maint_pass_at` is the time the section started or a pass last returned without being
+  refused as busy (`_note_progress`).
+* The stall watch (`_watch_for_stalls`) is a daemon thread of the store, started at its
+  first hand-over. It ends within one slice of the store's close, or when the store is
+  collected. Every slice (a tenth of the ceiling, at most 1 s) it reads `_maint_in_step` and
+  `_maint_pass_at` without a lock. Past the ceiling it logs one warning
+  (`logging.getLogger("vibe.cardano.ledger.state_store.store")`, the package's
+  convention) for that stall. A section that progresses and then stalls again warns again.
+* It never runs on the tip path and takes no lock; the hung thread could not run it. It
+  writes nothing that `_tip_fold` reads.
+* A single pass that takes longer than the ceiling and then returns is indistinguishable
+  from a hang while it runs, so it warns once too. At 100 s that is far beyond the passes
+  measured (0.3-2.0 s; 5.9 s at most in follow-up 4's slowed runs).
+
+```mermaid
+flowchart LR
+    S["step enters its checkpoint section: _maint_pass_at = now, _maint_in_step = thread"] --> P{"a pass returns, not busy?"}
+    P -- yes --> N["_note_progress: _maint_progress_at = _maint_pass_at = now"] --> P
+    P -- "no: the call hangs" --> W["stall watch, every slice: in a section and now - _maint_pass_at > MAINTENANCE_STALL_WARN_S?"]
+    W -- "yes, first time for this _maint_pass_at" --> L["one warning; nothing else changes"]
+    W -- no --> W
+    T["tip flush past the bound (_tip_fold)"] --> D{"_maint_in_step set?"}
+    D -- yes --> K["live: wake the driver, keep the backlog"]
+```
+
+Tests (failing first, 09b51270; the change in 2e03ef3c):
+
+* `test_a_hung_checkpoint_section_warns_once_per_stall_after_the_ceiling`: the driver's
+  pass blocks (ceiling patched to 0.6 s). No warning at half the ceiling, exactly one
+  after it however long the stall lasts, its reported stall at least the ceiling, the
+  driver still in its section with the backlog. A second, separate stall gives exactly one
+  more.
+* `test_a_long_but_progressing_checkpoint_section_never_warns`: sections of eight 0.2 s
+  passes (longer than the 0.6 s ceiling), each pass progress, give none.
+* `test_the_stall_warning_never_changes_a_liveness_decision[on|off]`: the same hung section
+  with the warning reached or not. Every input `_tip_fold` reads is the same before and after
+  the warning, and three reward-sized plus tip flushes past the bound decide the same in
+  both runs: backlog kept, no tip fold, bound not tripped, checkpoint off, driver woken.
+  Three mutations of the warning path were each caught by the `on` run: clearing
+  `_maint_in_step`, tripping `_maint_overflow`, or resetting `_maint_progress_at`. Setting
+  the wake was not caught, and is not a decision.
+* `test_the_stop_stays_sticky_and_a_restart_takes_per_loop_stop_events` (question 42): two
+  loops in turn on one store, each stopped by its own event and each folding a backlog;
+  then `stop_maintenance()` is final, a later loop returns at once with or without a fresh
+  event, and the tip path folds again.
+* `test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close` (question 41): the
+  consequence above, through the real registry.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
