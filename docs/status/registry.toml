@@ -143,6 +143,14 @@ findings = ["RUN-18", "EVID-7"]
 labels = []
 
 [[module]]
+id = "m7.0.6b"
+slug = "devnet-short-slot"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.7"
 slug = "tip-monitor"
 session = "S0b"

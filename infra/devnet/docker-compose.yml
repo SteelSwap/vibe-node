@@ -1,7 +1,9 @@
 # Private devnet: two Haskell cardano-node 11.2.4 block producers (pools 1 and
 # 2) and, with the `vibe` profile, vibe-node as pool 3, all from one generated
 # environment. Run it only through infra/devnet/devnet-run (the devnet lock);
-# the project name is always vibe-devnet-<session>-<run-id>.
+# the project name is vibe-devnet-<session>-<run-id> in the long slot and
+# vibe-devshort-<session>-<run-id> in the short slot. Two projects run side by
+# side, so set no container_name, fixed subnet or published port here.
 #
 # PROFILE selects the environment profile: conway (default),
 # conway-experimental or testnet-default (infra/devnet/scripts/init_env.py).

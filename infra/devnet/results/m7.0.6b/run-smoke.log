@@ -1,0 +1,11 @@
+devnet-run: project vibe-devshort-m706b-live-20261224t025155-02ba, short slot, profile conway, commit 0cb0d7c3548a
+devnet short-slot lock acquired: session=m706b-live branch=m7.0.6b-devnet-short-slot@0cb0d7c3548a purpose="m7.0.6b live: short slot smoke" start=2026-12-24T02:52:06Z duration=10m slot=short project=vibe-devshort-m706b-live-20261224t025155-02ba
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
+devnet-run (short slot): vibe-devnet-init:11.2.4 = sha256:538ec1802bc1190ec72ec881e262195007c00331a72029ede118ecc25c135a83 (on the host; not rebuilt)
+devnet-run (short slot): vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (on the host; not rebuilt)
+waiting for both nodes to agree on a tip with block >= 20 (timeout 420s)
+smoke result: ok=true checks={"tip_agreement": true, "both_pools_forge": true, "slot_epoch_match_genesis": true, "era_conway": true, "header_protocol_version": true}
+devnet-run: tearing down vibe-devshort-m706b-live-20261224t025155-02ba (exit 0)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-m706b-live-20261224t025155-02ba.log
+exit=0
