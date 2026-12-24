@@ -1,0 +1,16 @@
+{
+  "network_magic": 42,
+  "node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+  "tip": {
+    "block": 65,
+    "epoch": 2,
+    "era": "Conway",
+    "hash": "6b15bc8396041a0bed8f33ed7a479aa690be75fd6e14b51a2747d8e60497541e",
+    "slot": 1345,
+    "slotInEpoch": 345,
+    "slotsToEpochEnd": 155,
+    "syncProgress": "100.00"
+  },
+  "wait_s": 10.0,
+  "script": "infra/ledger-oracle/scripts/n2c_handshake_capture.py"
+}
