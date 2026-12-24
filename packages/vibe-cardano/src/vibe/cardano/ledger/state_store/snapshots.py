@@ -1124,7 +1124,7 @@ def _mk_set_snap_shot(mark: MarkSnapShot, max_key_age: int) -> SetSnapShot:
     """``mkSetSnapShot`` (SnapShots.hs:499-516) for pre-Dijkstra marks (committee size 0).
 
     ``selectLeiosCommittee _ _ 0 _ = emptyLeiosCommittee`` (LeiosCommittee.hs:67); a
-    non-zero size (Dijkstra) is m7.4.13's.
+    non-zero size (Dijkstra) is not ported (``core.state.leios_committee``).
     """
     from vibe.cardano.ledger.core.state_codec import calculate_pool_distr
 

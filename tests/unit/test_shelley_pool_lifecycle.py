@@ -2,7 +2,9 @@
 
 Modeled after the Haskell ``PoolLifetime.hs`` conformance test suite:
     * Register pool -> delegate -> produce blocks -> epoch boundary -> rewards
-    * Retire pool -> epoch boundary -> pool reaped -> delegation cleaned up
+    * Retire pool (the reaping at the epoch boundary is POOLREAP's, tested in
+      packages/vibe-cardano/tests/ledger/eras/shelley/test_pool_reap.py and the
+      PoolLifetime transcription test_pool_lifetime_example.py)
     * Two-pool reward distribution with pledge influence (a0) and margin
     * Extended witness validation: bootstrap, script, extraneous, network, metadata, VRF
 
@@ -10,13 +12,11 @@ Spec references:
     - Shelley ledger formal spec, Section 5.5.3 (Rewards)
     - Shelley ledger formal spec, Section 8 (Delegation/POOL)
     - Shelley ledger formal spec, Section 9-10 (UTXO/UTXOW)
-    - Shelley ledger formal spec, Section 11 (Epoch boundary / POOLREAP)
     - ``cardano-ledger/eras/shelley/test/Test/Cardano/Ledger/Shelley/Examples/PoolLifetime.hs``
 
 Haskell references:
     - ``rewardOnePool`` in ``Cardano.Ledger.Shelley.Rewards``
     - ``shelleyPoolTransition`` in ``Cardano.Ledger.Shelley.Rules.Pool``
-    - ``Cardano.Ledger.Shelley.Rules.PoolReap``
     - ``shelleyWitsVKeyNeeded`` in ``Cardano.Ledger.Shelley.Rules.Utxow``
 """
 
@@ -46,11 +46,6 @@ from pycardano.network import Network
 from pycardano.pool_params import PoolMetadata
 from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 
-from vibe.cardano.consensus.epoch_boundary import (
-    compute_stake_distribution,
-    process_epoch_boundary,
-)
-from vibe.cardano.consensus.nonce import NEUTRAL_NONCE
 from vibe.cardano.consensus.rewards import (
     PoolRewardParams,
     member_rewards,
@@ -324,58 +319,6 @@ class TestPoolLifecycleEndToEnd:
         assert new_state.retiring[pool_hash] == 15
         # Pool still exists until epoch boundary
         assert pool_hash in new_state.pools
-
-    # -- 8. Process epoch boundary — verify pool is reaped --
-
-    def test_epoch_boundary_reaps_retired_pool(self):
-        """Pool scheduled for retirement at epoch N is reaped at epoch N boundary."""
-        pool_id = _fake_hash(0xBB)
-        pp = _pool_params(0xBB)
-        cred_hash = _fake_hash(0xAA)
-
-        transition = process_epoch_boundary(
-            new_epoch=15,
-            prev_nonce=NEUTRAL_NONCE,
-            eta_v=b"\x00" * 32,
-            extra_entropy=None,
-            utxo_stakes={cred_hash: 1_000_000_000},
-            delegations={cred_hash: pool_id},
-            pool_registrations={pool_id: pp},
-            retiring={pool_id: 15},  # scheduled for this epoch
-            delegator_stakes_per_pool={pool_id: {cred_hash: 1_000_000_000}},
-            reserves=10_000_000_000_000,
-            rho=Fraction(3, 1000),
-            tau=Fraction(2, 10),
-            fees=0,
-            n_opt=500,
-            a0=Fraction(3, 10),
-        )
-
-        assert pool_id in transition.retired_pools
-
-    # -- 9. Verify retired pool's delegation is cleaned up --
-
-    def test_retired_pool_delegation_cleanup(self):
-        """After POOLREAP, delegation targets a non-existent pool.
-
-        The Haskell node removes the pool from pstate but delegations pointing
-        to it become stale. Stale delegations are effectively ignored for
-        stake distribution because compute_stake_distribution only counts
-        delegations to registered pools.
-        """
-        pool_id = _fake_hash(0xBB)
-        cred_hash = _fake_hash(0xAA)
-
-        # Pool was reaped — not in pool_registrations anymore
-        snapshot = compute_stake_distribution(
-            utxo_stakes={cred_hash: 1_000_000_000},
-            delegations={cred_hash: pool_id},  # stale delegation
-            pool_registrations={},  # pool no longer registered
-        )
-
-        # The stale delegation contributes zero stake
-        assert snapshot.total_stake == 0
-        assert pool_id not in snapshot.pool_stakes
 
 
 # ===========================================================================
@@ -800,46 +743,6 @@ class TestRewardInvariants:
         assert total <= total_pool_reward, (
             f"Distributed {total} exceeds pool reward {total_pool_reward}"
         )
-
-    def test_epoch_boundary_full_pipeline(self):
-        """Full epoch boundary pipeline: snapshot + rewards + nonce + retirement.
-
-        Verifies the orchestrator ties all steps together correctly.
-        """
-        pool_a = _fake_hash(0xA1)
-        pool_b = _fake_hash(0xB2)
-        cred1 = _fake_hash(0xC1)
-        cred2 = _fake_hash(0xC2)
-        pp_a = _pool_params(0xA1, pledge=200_000_000)
-        pp_b = _pool_params(0xB2, pledge=50_000_000)
-
-        transition = process_epoch_boundary(
-            new_epoch=100,
-            prev_nonce=NEUTRAL_NONCE,
-            eta_v=b"\xab" * 32,
-            extra_entropy=None,
-            utxo_stakes={cred1: 2_000_000_000, cred2: 3_000_000_000},
-            delegations={cred1: pool_a, cred2: pool_b},
-            pool_registrations={pool_a: pp_a, pool_b: pp_b},
-            retiring={},
-            delegator_stakes_per_pool={
-                pool_a: {cred1: 2_000_000_000},
-                pool_b: {cred2: 3_000_000_000},
-            },
-            reserves=20_000_000_000_000,
-            rho=Fraction(3, 1000),
-            tau=Fraction(2, 10),
-            fees=1_000_000_000,
-            n_opt=500,
-            a0=Fraction(3, 10),
-        )
-
-        assert transition.new_epoch == 100
-        assert transition.stake_snapshot.total_stake == 5_000_000_000
-        assert transition.reward_pot.rewards_pot > 0
-        assert transition.total_rewards_distributed > 0
-        assert len(transition.pool_rewards) == 2
-        assert len(transition.retired_pools) == 0
 
     def test_saturated_pool_capped_at_z(self):
         """A pool over the saturation threshold (1/k) has sigma' capped at z.

@@ -128,9 +128,50 @@ and vibe gives the same answer for each: the same value, the same state, or the 
 error text ([genesis payload goldens](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/node/genesis)).
 
 The last step matters for a devnet: it gives the genesis pools their stake. Until it
-runs, the pools have zero stake and no node elects them to make blocks. The last step
-uses the stake-snapshot code, which is still being written (M7.4.13). Until that lands,
-this step stops with an error that names the module.
+runs, the pools have zero stake and no node elects them to make blocks. It uses the
+same stake-snapshot code as the epoch boundary below, and on all 17 genesis setups that
+succeed it gives Haskell's pool distribution and mark snapshot exactly.
+
+## The Epoch Boundary
+
+At the first block of a new epoch, the ledger takes a new stake snapshot, retires the
+pools whose time is up, and carries out governance. Consensus decides who may make blocks
+from the result. vibe runs the same rules as the Haskell ledger, in the same order. Each
+rule is a port of the Haskell rule, with the same name:
+
+```mermaid
+flowchart TD
+    T["First block of epoch e"] --> N["NEWEPOCH"]
+    N --> RU["Apply the reward update<br/>(rewards of epoch e-2)"]
+    RU --> E["EPOCH"]
+    E --> S["SNAP<br/>new mark from the instant stake;<br/>mark becomes set, set becomes go"]
+    S --> P["POOLREAP<br/>promote re-registered pool parameters;<br/>retire the pools of epoch e"]
+    P --> G["RATIFY / ENACT results<br/>(governance)"]
+    G --> PD["nesPd = the old mark's pool distribution<br/>(what consensus reads this epoch)"]
+```
+
+- **SNAP** (`snapTransition`) builds the new *mark* snapshot from every registered,
+  delegating credential's stake: its ADA in outputs plus its reward balance. For each pool
+  it records the pool's stake and its share of the total, as an exact fraction. The old
+  mark becomes *set* and the old set becomes *go*. Rewards are paid from go.
+- **POOLREAP** (`poolReapTransition`) runs after SNAP. That order matters. A pool that
+  re-registered with new parameters gets them now, so the snapshot just taken still has
+  the old ones. A pool whose retirement epoch has come is removed. Its deposit goes back
+  to its reward account if that account is still registered, and to the treasury if not.
+  Delegations to it are cleared. The snapshot just taken still holds the pool, so it
+  keeps its place in the leader schedule for two more epochs. Haskell's tests check the
+  same lag.
+- **`nesPd`**, the pool distribution consensus uses for the leader check, is the pool
+  distribution of the *previous* mark. Stake therefore counts for leader election two
+  epochs after the snapshot. A pool appears in it only if someone delegates to it, even
+  with zero stake. A pool with no delegators is left out, as in Haskell.
+
+These rules are checked against the 11.2.4 Haskell ledger on five real devnet
+boundaries, three of them in a row on one chain. Vibe's snapshots, pool distribution and
+pool state match Haskell's value for value and byte for byte, with no tolerance
+([epoch-boundary vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/epoch-boundary)).
+The reward update, governance and the rest of NEWEPOCH are separate modules (M7.4.14 to
+M7.4.23).
 
 ## How It Connects
 
