@@ -1131,8 +1131,41 @@ already match: the VRF key hash vibe derives from every context is the
 every header too (`test_vibe_decodes_every_header_like_haskell`): it
 memoizes exactly the frozen bytes, the issuer and VRF keys hash to the
 context's, and the canonical re-encoding of the body (the KES message) is
-the body's own bytes; the strict xfail now stops at `mk_shelley_header`
-(m7.3.8).
+the body's own bytes. `mk_shelley_header` landed with m7.3.8a and the two
+checks with m7.3.9a, so the strict xfail now stops only at `validate_view`
+(m7.3.5). `test_praos_checks_give_haskells_verdicts` runs the same
+comparison through a test-side `protocolHeaderView` and passes on all 7,000.
+
+**Haskell's errors with their fields (m7.3.9a, pinned).** `Valid m` names
+only the constructor, and no mutation reaches the VRF checks.
+`vibe.tools.oracle.genheader_crafted` asks the same `gen-header validate`
+for the rest: it labels every sample `NoMutation`, so a rejection is printed
+as `Invalid NoMutation "<show err>"` (Headers.hs:85), the error with all its
+fields. Its samples are built deterministically from the frozen ones
+(`EDITS`): the 6,000 mutated samples relabelled, and each of the 1,000
+`NoMutation` samples with one edit to its context (another cold key, with
+the counter following it or not; no counters; another VRF key; another
+nonce; `activeSlotCoeff` 1/100 and 1; `maxKESEvo` 0 and `2^64 - c0`, which
+wraps `c0 + maxKESEvo` to 0 as a `Word`; `slotsPerKESPeriod` 1, `2^64 - 1`
+and one less, with `maxKESEvo` widened, for a KES evolution far from 0) or
+to its header bytes (the first byte of the leaf Ed25519 signature, the last
+byte of the KES signature, the first byte of the opcert signature), or
+re-issued under a new opcert with counter `2^64 - 1`, signed by the
+context's cold key and a fresh KES key, with the last counter seen `2^64 - 1`
+(`m + 1` wraps to 0 as a `Word64`: `CounterOverIncrementedOCERT`) or one
+less (accepted).
+`--run --image vibe-node/ledger-oracle:11.2.4-m7010c` wrote
+`tests/conformance/vectors/consensus/gen-header-crafted/verdicts.jsonl.gz`
+(23,000 rows; content 6,177,791 bytes, SHA-256
+`1639c33fa947ace0bdcbffde18b679749edc3112fb0c9dded0d70aac9c7f3164`; `.gz`
+1,569,466 bytes, SHA-256
+`d77f1d3db711362eb0ccb58a15ca4cdf50e6c5d3c3a7e7cd13c6dc5a295e3ada`) and
+its meta, whose `coverage` gives Haskell's tally per edit. Each row records
+the SHA-256 of the exact JSON `validate` read. `--check` rebuilds every
+sample, re-validates, and requires the file byte for byte (it did, 47 s).
+`test_praos_checks_give_haskells_errors_field_for_field` rebuilds each
+sample, checks its SHA-256, runs vibe's checks, and requires Haskell's
+`show` of the error, rendered from vibe's error value, on every row.
 
 ## Python client
 

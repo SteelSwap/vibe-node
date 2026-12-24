@@ -18,11 +18,20 @@ Haskell's bytes (infra/ledger-oracle/README.md, "Header generator
   constructor (``Praos/Header.hs:240-260``);
 * vibe's side: the pool keys vibe derives from each context equal what
   Haskell printed, vibe's header decoder (m7.1.5) reads every header Haskell
-  read, and vibe's Praos header checks must give every sample the verdict
-  Haskell gave it. The header envelope, view and checks are stubs today, so
-  that last test is a strict xfail registered in ``tests/conformance/divergences/consensus.toml``
-  (CPH-1, owner ``m7.3.9-praos-header-checks``). It calls the checks
-  directly; nothing here touches the live path.
+  read, and vibe's Praos header checks (m7.3.9a: ``doValidateKESSignature``,
+  ``doValidateVRFSignature``, ``updateChainDepState``) give every sample the
+  verdict Haskell gave it. Through the product ``validate_view`` (a stub until
+  m7.3.5) that comparison is a strict xfail registered in
+  ``tests/conformance/divergences/consensus.toml`` (CPH-1, owner
+  ``m7.3.9-praos-header-checks``); through :func:`protocol_header_view`, the
+  same eight field reads done here, it passes.
+* Haskell's errors with their fields (``gen-header-crafted/``,
+  :mod:`vibe.tools.oracle.genheader_crafted`): 23,000 edits of the frozen
+  samples, every one labelled ``NoMutation``, so Haskell's ``validate``
+  printed ``show`` of each rejection. vibe raises the same error, field for
+  field, on every one.
+
+The checks are called directly; nothing here touches the live path.
 
 ``--check`` (Docker) regenerates the files from the seeds and re-runs
 Haskell's ``validate``; these tests only read what was frozen.
@@ -30,37 +39,62 @@ Haskell's ``validate``; these tests only read what was frozen.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Callable
 from fractions import Fraction
+from types import MappingProxyType
 from typing import Any
 
 import pytest
 
 from vibe.cardano.binary.decoding import MAX_VERSION, decode_full_decoder
+from vibe.cardano.consensus.blockchain_time import slot_length_from_sec
+from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
+from vibe.cardano.consensus.protocol import praos as P
+from vibe.cardano.consensus.protocol.abstract import SecurityParam
 from vibe.cardano.consensus.protocol.praos import (
+    CounterOverIncrementedOCERT,
+    CounterTooSmallOCERT,
+    HeaderView,
+    InvalidKesSignatureOCERT,
+    InvalidSignatureOCERT,
+    KESAfterEndOCERT,
+    KESBeforeStartOCERT,
+    NoCounterForKeyHashOCERT,
     PraosValidationErr,
+    VRFKeyBadProof,
+    VRFKeyUnknown,
+    VRFKeyWrongVRFKey,
+    VRFLeaderValueTooBig,
     do_validate_kes_signature,
     do_validate_vrf_signature,
 )
+from vibe.cardano.consensus.protocol.praos_common import MaxMajorProtVer
 from vibe.cardano.consensus.shelley.block import mk_shelley_header, validate_view
 from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_derive_vk
 from vibe.cardano.crypto.vrf import hash_vrf_vkey, vrf_keypair_from_seed
 from vibe.cardano.ledger.core.base_types import (
+    NEUTRAL_NONCE,
     Nonce,
+    NonZero,
     PositiveUnitInterval,
+    ProtVer,
     mk_active_slot_coeff,
 )
-from vibe.cardano.ledger.core.coin import CompactCoin
+from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.keys import KeyHash, VKey, VRFVerKeyHash, hash_key
-from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake
+from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
+from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.protocol.praos.header import (
+    Header,
     decode_header,
     header_size,
     signable_representation,
 )
-from vibe.tools.oracle import ledger
+from vibe.tools.oracle import genheader_crafted, ledger
 from vibe.tools.oracle.genheader import (
     CONSENSUS_COMMIT,
     EXPECTED_ERROR,
@@ -70,6 +104,7 @@ from vibe.tools.oracle.genheader import (
     SEEDED_ENTRYPOINT,
     GeneratorContext,
     Sample,
+    decode_haskell_string,
 )
 from vibe.tools.oracle.genheader_vectors import (
     BASE_SEED,
@@ -230,14 +265,43 @@ def _vrf_vkey(ctx: GeneratorContext) -> bytes:
     return vk
 
 
-def _vibe_verdict(sample: Sample) -> str | None:
-    """The answer vibe gives to ``Cardano.Tools.Headers.validate`` (Headers.hs:80-112).
+def _validate_view(header: Header) -> HeaderView:
+    """``validateView @ConwayBlock undefined (mkShelleyHeader header)`` (Headers.hs:109)."""
+    return validate_view(mk_shelley_header(header))
+
+
+def protocol_header_view(header: Header) -> HeaderView:
+    """``protocolHeaderView`` of a decoded Praos header, field for field (test-side).
+
+    Haskell: ``instance ProtocolHeaderSupportsProtocol (Praos c)``
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/Praos.hs:123-133).
+    The product version, ``validate_view``, is plan module 3.5's
+    (``m7.3.5-praos-chain-order``); until it lands the Praos checks are
+    compared through this copy of the eight field reads, and
+    :func:`test_vibe_validates_the_headers_like_haskell` stays a strict xfail.
+    """
+    body = header.body
+    return HeaderView(
+        hv_prev_hash=body.prev_hash,
+        hv_vk=body.issuer_vk,
+        hv_vrf_vk=body.vrf_vk,
+        hv_vrf_res=body.vrf_res,
+        hv_ocert=body.ocert,
+        hv_slot_no=body.slot_no,
+        hv_signed=body,
+        hv_signature=header.sig,
+    )
+
+
+def vibe_check(
+    sample: Sample, view_of: Callable[[Header], HeaderView] = _validate_view
+) -> PraosValidationErr | None:
+    """What vibe answers to ``Cardano.Tools.Headers.validate`` (Headers.hs:80-112).
 
     The same pool distribution (the cold key owns all the stake), the same
     counters and the same order: ``doValidateKESSignature`` then
-    ``doValidateVRFSignature`` over ``validateView @ConwayBlock
-    (mkShelleyHeader header)``. Returns the ``PraosValidationErr``
-    constructor's name, or ``None`` when the header is accepted.
+    ``doValidateVRFSignature`` over the header's view (``view_of``). Returns
+    the ``PraosValidationErr`` raised, or ``None`` when the header is accepted.
     """
     ctx = sample.context
     pool_distr = {
@@ -251,7 +315,7 @@ def _vibe_verdict(sample: Sample) -> str | None:
     counters = {KeyHash(k): v for k, v in ctx.ocert_counters}
     # decodeFullAnnotator testVersion "Header" decCBOR (Header.hs:303-307, testVersion :131-132).
     header = decode_full_decoder(MAX_VERSION, "Header", decode_header, sample.header)
-    view = validate_view(mk_shelley_header(header))
+    view = view_of(header)
     asc = PositiveUnitInterval.bound_rational(ctx.active_slot_coeff)
     assert asc is not None, ctx.active_slot_coeff
     f = mk_active_slot_coeff(asc)
@@ -261,8 +325,16 @@ def _vibe_verdict(sample: Sample) -> str | None:
         )
         do_validate_vrf_signature(Nonce(ctx.nonce), pool_distr, f, view)
     except PraosValidationErr as e:
-        return type(e).__name__
+        return e
     return None
+
+
+def _vibe_verdict(
+    sample: Sample, view_of: Callable[[Header], HeaderView] = _validate_view
+) -> str | None:
+    """The ``PraosValidationErr`` constructor vibe rejects ``sample`` with, or ``None``."""
+    err = vibe_check(sample, view_of)
+    return None if err is None else type(err).__name__
 
 
 def test_vibe_derives_the_pool_keys_like_haskell() -> None:
@@ -311,6 +383,310 @@ def test_vibe_validates_the_headers_like_haskell() -> None:
     wrong = []
     for row, sample in zip(ROWS, SAMPLES, strict=True):
         ours = _vibe_verdict(sample)
+        if ours != EXPECTED_ERROR[sample.mutation]:
+            wrong.append((row["i"], sample.mutation, EXPECTED_ERROR[sample.mutation], ours))
+    assert not wrong, f"{len(wrong)} of {len(ROWS)} disagree, first: {wrong[:5]}"
+
+
+@pytest.mark.parametrize("mutation", MUTATIONS)
+def test_praos_checks_give_haskells_verdicts(mutation: str) -> None:
+    """The Praos KES and VRF checks (m7.3.9a) give the 1,000 headers of each mutation Haskell's verdict.
+
+    The same comparison as :func:`test_vibe_validates_the_headers_like_haskell`,
+    with the header view read by :func:`protocol_header_view` instead of the
+    stubbed ``validate_view``: every ``NoMutation`` header passes both checks
+    (the VRF proof, the registered VRF key and the leader value included), and
+    each mutation is rejected with ``expectedError``'s constructor.
+    """
+    wrong = []
+    n = 0
+    for row, sample in zip(ROWS, SAMPLES, strict=True):
+        if sample.mutation != mutation:
+            continue
+        n += 1
+        ours = _vibe_verdict(sample, protocol_header_view)
+        if ours != EXPECTED_ERROR[sample.mutation]:
+            wrong.append((row["i"], sample.mutation, EXPECTED_ERROR[sample.mutation], ours))
+    assert n == PER_MUTATION
+    assert not wrong, f"{len(wrong)} of {n} disagree, first: {wrong[:5]}"
+
+
+# --------------------------------------------------------------------------
+# Haskell's errors with their fields (m7.3.9a, gen-header-crafted)
+# --------------------------------------------------------------------------
+
+CRAFTED_CONTENT, CRAFTED_ON_DISK, CRAFTED_ROWS = genheader_crafted.read_rows()
+CRAFTED_META: dict[str, Any] = json.loads(
+    (genheader_crafted.OUT_DIR / "verdicts.meta.json").read_text()
+)
+
+_ASCII_TAB = (
+    "NUL SOH STX ETX EOT ENQ ACK BEL BS HT LF VT FF CR SO SI DLE DC1 DC2 DC3 "
+    "DC4 NAK SYN ETB CAN EM SUB ESC FS GS RS US"
+).split()
+_SHOW_SINGLE = {7: "\\a", 8: "\\b", 12: "\\f", 10: "\\n", 13: "\\r", 9: "\\t", 11: "\\v"}
+
+
+def _show_bytes(data: bytes) -> str:
+    """``show`` of a ``ByteString`` (``Char8``): GHC's ``showLitString``.
+
+    ``showLitChar`` (GHC.Show): ``\\DEL``; above it ``\\`` and the decimal code,
+    then ``\\&`` before a digit (``protectEsc isDigit``); ``\\\\``, ``\\"``;
+    printable ASCII as itself; ``\\a``..``\\v``; ``\\SO`` then ``\\&`` before an
+    ``H``; the other controls by their ``asciiTab`` name.
+    """
+    out = []
+    for i, c in enumerate(data):
+        nxt = chr(data[i + 1]) if i + 1 < len(data) else ""
+        if c > 0x7F:
+            out.append(f"\\{c}" + ("\\&" if nxt != "" and nxt in "0123456789" else ""))
+        elif c == 0x7F:
+            out.append("\\DEL")
+        elif c == 0x5C:
+            out.append("\\\\")
+        elif c == 0x22:
+            out.append('\\"')
+        elif c >= 0x20:
+            out.append(chr(c))
+        elif c in _SHOW_SINGLE:
+            out.append(_SHOW_SINGLE[c])
+        elif c == 0x0E:
+            out.append("\\SO" + ("\\&" if nxt == "H" else ""))
+        else:
+            out.append("\\" + _ASCII_TAB[c])
+    return '"' + "".join(out) + '"'
+
+
+def _show_ratio(r: Fraction) -> str:
+    return f"{r.numerator} % {r.denominator}"
+
+
+def show_praos_validation_err(e: PraosValidationErr) -> str:
+    """Haskell's derived ``show`` of ``PraosValidationErr`` (Praos.hs:345-389), from vibe's error.
+
+    Arguments at precedence 11: ``KeyHash``, ``KESPeriod``, ``SlotNo``,
+    ``Nonce``, ``Ratio`` and the records in parentheses; ``Word`` and
+    ``Natural`` bare; a ``Hash`` is its hex as a string; ``ActiveSlotCoeff`` is a
+    record (fields at precedence 0).
+    """
+
+    def kh(h: bytes) -> str:
+        return f'(KeyHash {{unKeyHash = "{bytes(h).hex()}"}})'
+
+    def kp(p: int) -> str:
+        return f"(KESPeriod {p})"
+
+    def s(msg: str) -> str:
+        return _show_bytes(msg.encode())
+
+    match e:
+        case VRFKeyUnknown():
+            return f"VRFKeyUnknown {kh(e.pool)}"
+        case VRFKeyWrongVRFKey():
+            return (
+                f'VRFKeyWrongVRFKey {kh(e.pool)} "{e.registered_vrf_key_hash.hex()}" '
+                f'"{e.header_vrf_key_hash.hex()}"'
+            )
+        case VRFKeyBadProof():
+            nonce = (
+                "NeutralNonce"
+                if e.epoch_nonce.hash is None
+                else f'(Nonce "{e.epoch_nonce.hash.hex()}")'
+            )
+            out = ", ".join(f"0x{b:02x}" for b in e.vrf_res.output)
+            cert = (
+                f"(CertifiedVRF {{certifiedOutput = OutputVRF {{getOutputVRFByteArray = [{out}]}}, "
+                f"certifiedProof = CertPraosVRF {_show_bytes(e.vrf_res.proof)}}})"
+            )
+            return f"VRFKeyBadProof (SlotNo {e.slot}) {nonce} {cert}"
+        case VRFLeaderValueTooBig():
+            f = e.active_slot_coeff
+            asc = (
+                f"(ActiveSlotCoeff {{unActiveSlotVal = {_show_ratio(f.val.unbound_rational())}, "
+                f"unActiveSlotLog = {f.log}}})"
+            )
+            return f"VRFLeaderValueTooBig {e.leader_value} ({_show_ratio(e.sigma)}) {asc}"
+        case KESBeforeStartOCERT():
+            return f"KESBeforeStartOCERT {kp(e.ocert_start_period)} {kp(e.current_period)}"
+        case KESAfterEndOCERT():
+            return (
+                f"KESAfterEndOCERT {kp(e.current_period)} {kp(e.ocert_start_period)} "
+                f"{e.max_kes_evolutions}"
+            )
+        case CounterTooSmallOCERT():
+            return f"CounterTooSmallOCERT {e.last_counter} {e.current_counter}"
+        case CounterOverIncrementedOCERT():
+            return f"CounterOverIncrementedOCERT {e.last_counter} {e.current_counter}"
+        case InvalidSignatureOCERT():
+            return (
+                f"InvalidSignatureOCERT {e.ocert_counter} {kp(e.ocert_kes_period)} {s(e.message)}"
+            )
+        case InvalidKesSignatureOCERT():
+            return (
+                f"InvalidKesSignatureOCERT {e.current_period} {e.start_period} "
+                f"{e.expected_evolutions} {e.max_kes_evolutions} {s(e.message)}"
+            )
+        case NoCounterForKeyHashOCERT():
+            return f"NoCounterForKeyHashOCERT {kh(e.issuer)}"
+    raise AssertionError(f"not a PraosValidationErr constructor: {e!r}")
+
+
+def test_show_bytes_is_haskells_show() -> None:
+    """:func:`_show_bytes` reads back, through the client's Haskell-literal decoder, as its bytes."""
+    data = bytes(range(256)) + b'\x0eH\xdb0\x80\xb3\x7f1\\"'
+    assert decode_haskell_string(_show_bytes(data)) == data.decode("latin-1")
+
+
+def test_crafted_file_matches_its_meta() -> None:
+    meta = CRAFTED_META
+    assert meta["file"] == genheader_crafted.FILENAME
+    assert meta["sha256"] == _sha(CRAFTED_CONTENT)
+    assert meta["bytes"] == len(CRAFTED_CONTENT)
+    assert meta["gzip"]["sha256"] == _sha(CRAFTED_ON_DISK)
+    assert CRAFTED_ON_DISK == gzip_bytes(CRAFTED_CONTENT)
+    assert meta["fields"] == genheader_crafted.FIELDS
+    assert meta["exporter"]["image_id"] == M7010C_PIN.manifest_digest
+    assert meta["exporter"]["pinned"] is True
+    assert meta["haskell"]["ouroboros_consensus_commit"] == CONSENSUS_COMMIT
+    # The source is the frozen gen-header samples file, as it is on disk.
+    assert meta["source"]["sha256"] == FROZEN_SHA256["samples"]
+
+
+def test_crafted_rows_are_the_edits_of_the_frozen_samples() -> None:
+    """Each row is one edit of one frozen sample, in ``crafted_samples`` order.
+
+    Its SHA-256 is the JSON Haskell's ``validate`` read; the coverage is recomputed.
+    """
+    crafted = list(genheader_crafted.crafted_samples())
+    assert len(crafted) == len(CRAFTED_ROWS) == 6 * PER_MUTATION + 17 * PER_MUTATION
+    for c, row in zip(crafted, CRAFTED_ROWS, strict=True):
+        assert list(row) == list(genheader_crafted.FIELDS)
+        assert (row["i"], row["edit"]) == (c.i, c.edit)
+        assert row["sample_sha256"] == genheader_crafted.sample_sha256(c.sample)
+        assert c.sample.mutation == "NoMutation"
+        assert (row["verdict"] == "Valid") == (row["message"] is None)
+    assert CRAFTED_META["coverage"] == genheader_crafted._coverage(CRAFTED_ROWS)
+
+
+@functools.cache
+def _crafted() -> tuple[genheader_crafted.Crafted, ...]:
+    return tuple(genheader_crafted.crafted_samples())
+
+
+#: One case per edit; ``relabel`` (6,000 rows) one per source mutation.
+_CRAFTED_CASES = [("relabel", m) for m in MUTATIONS if m != "NoMutation"] + [
+    (e, "NoMutation") for e in genheader_crafted.EDITS if e != "relabel"
+]
+
+
+@pytest.mark.parametrize(("edit", "source"), _CRAFTED_CASES, ids=lambda x: str(x))
+def test_praos_checks_give_haskells_errors_field_for_field(edit: str, source: str) -> None:
+    """The Praos checks (m7.3.9a) raise exactly the error Haskell showed, field for field.
+
+    The 6,000 mutated headers relabelled ``NoMutation`` give each mutation's
+    error with its fields (the KES message ``"Reject"`` or ``"Verification
+    failed"`` included); the edited ``NoMutation`` samples reach the counter
+    lookup (an issuer neither counted nor staked: ``NoCounterForKeyHashOCERT``;
+    a pool in the distribution with no counter starts at 0), all four VRF
+    errors, ``f = 1`` (always a leader), the ``Word`` wrap of ``c0 +
+    maxKESEvo``, a KES evolution far from 0, and the ``Word64`` wrap of
+    ``m + 1`` in the counter rule. The per-edit tally is the
+    meta's coverage.
+    """
+    by_i = dict(zip((r["i"] for r in ROWS), SAMPLES, strict=True))
+    wrong = []
+    by: Counter[str] = Counter()
+    for c, row in zip(_crafted(), CRAFTED_ROWS, strict=True):
+        if c.edit != edit or by_i[c.i].mutation != source:
+            continue
+        err = vibe_check(c.sample, protocol_header_view)
+        ours = None if err is None else show_praos_validation_err(err)
+        by["Valid" if err is None else type(err).__name__] += 1
+        if ours != row["message"]:
+            wrong.append((row["i"], c.edit, row["message"], ours))
+    assert by.total() == PER_MUTATION
+    assert not wrong, f"{len(wrong)} of {by.total()} disagree, first: {wrong[:3]}"
+    if edit != "relabel":
+        assert dict(by) == CRAFTED_META["coverage"]["by_edit"][edit]
+    else:
+        # Relabelled, each mutation shows exactly the constructor expectedError requires.
+        assert dict(by) == {EXPECTED_ERROR[source]: PER_MUTATION}
+
+
+# --------------------------------------------------------------------------
+# updateChainDepState (m7.3.9a)
+# --------------------------------------------------------------------------
+
+
+def _praos_setup(ctx: GeneratorContext) -> tuple[P.PraosConfig, P.TickedPraosState]:
+    """A ``PraosConfig`` and ticked state for ``update_chain_dep_state``.
+
+    They hold the inputs ``Cardano.Tools.Headers.validate`` gives the two
+    checks: the context's KES parameters, counters, epoch nonce and ``f``, and
+    the pool owning all stake.
+    """
+    asc = PositiveUnitInterval.bound_rational(ctx.active_slot_coeff)
+    assert asc is not None
+    params = P.PraosParams(
+        praos_slots_per_kes_period=ctx.praos_slots_per_kes_period,
+        praos_leader_f=mk_active_slot_coeff(asc),
+        praos_security_param=SecurityParam(2160),
+        praos_max_kes_evo=ctx.praos_max_kes_evo,
+        praos_max_major_pv=MaxMajorProtVer(11),
+        praos_randomness_stabilisation_window=172800,
+    )
+    cfg = P.PraosConfig(params, fixed_epoch_info(432000, slot_length_from_sec(1)))
+    pool = IndividualPoolStake(
+        individual_pool_stake=Fraction(1),
+        individual_total_pool_stake=CompactCoin(1),
+        individual_pool_stake_vrf=VRFVerKeyHash(hash_vrf_vkey(_vrf_vkey(ctx))),
+        individual_pool_stake_bls=None,
+    )
+    lv = P.PraosLedgerView(
+        plv_pool_distr=PoolDistr({_cold_key_hash(ctx): pool}, NonZero(Coin(1))),
+        plv_max_header_size=1100,
+        plv_max_body_size=90112,
+        plv_protocol_version=ProtVer(10, 0),
+    )
+    nonce = Nonce(ctx.nonce)
+    state = P.PraosState(
+        praos_state_last_slot=ORIGIN,
+        praos_state_ocert_counters=MappingProxyType(
+            {KeyHash(k): v for k, v in ctx.ocert_counters}
+        ),
+        praos_state_evolving_nonce=nonce,
+        praos_state_candidate_nonce=nonce,
+        praos_state_epoch_nonce=nonce,
+        praos_state_previous_epoch_nonce=nonce,
+        praos_state_lab_nonce=NEUTRAL_NONCE,
+        praos_state_last_epoch_block_nonce=NEUTRAL_NONCE,
+    )
+    return cfg, P.TickedPraosState(state, lv)
+
+
+def test_update_chain_dep_state_gives_haskells_verdicts() -> None:
+    """``updateChainDepState`` = the KES check (on the state's counters and the ledger
+    view's pool distribution), then the VRF check (on the ticked epoch nonce and
+    ``praosLeaderF``), then ``reupdateChainDepState`` (Praos.hs:470-497).
+
+    On the 7,000 frozen headers it rejects each mutation with
+    ``expectedError``'s constructor and, for every accepted header, returns
+    exactly what ``reupdate_chain_dep_state`` returns.
+    """
+    wrong = []
+    for row, sample in zip(ROWS, SAMPLES, strict=True):
+        cfg, ticked = _praos_setup(sample.context)
+        header = decode_full_decoder(MAX_VERSION, "Header", decode_header, sample.header)
+        view = protocol_header_view(header)
+        slot = view.hv_slot_no
+        try:
+            got = P.update_chain_dep_state(cfg, view, slot, ticked)
+        except PraosValidationErr as e:
+            ours: str | None = type(e).__name__
+        else:
+            ours = None
+            if got != P.reupdate_chain_dep_state(cfg, view, slot, ticked):
+                wrong.append((row["i"], sample.mutation, "state differs from reupdate"))
         if ours != EXPECTED_ERROR[sample.mutation]:
             wrong.append((row["i"], sample.mutation, EXPECTED_ERROR[sample.mutation], ours))
     assert not wrong, f"{len(wrong)} of {len(ROWS)} disagree, first: {wrong[:5]}"

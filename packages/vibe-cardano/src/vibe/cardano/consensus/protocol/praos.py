@@ -41,7 +41,8 @@ annotations only): ``ProtVer`` (m7.4.0a ``ledger.core.base_types``);
 32-byte hash or ``None`` for ``GenesisHash``.
 
 Filled in by plan modules 3.3 (``m7.3.3-praos-state``: state, CBOR, tick,
-reupdate), 3.9 (``m7.3.9-praos-header-checks``: update and the KES/VRF checks),
+reupdate), 3.9 (``m7.3.9-praos-header-checks``; part 3.9a filled the update
+and the KES/VRF checks),
 3.10 (``m7.3.10-hotkey``: forging fields, ``praosCheckCanForge``: done), 3.11
 (``m7.3.11-ledger-view-forecast``: ``forecastToPraosLedgerView``) and 3.15
 (``m7.3.15-hfc-era-translations``: TPraos → Praos).
@@ -71,7 +72,12 @@ from vibe.cardano.consensus.protocol.praos_common import (
     PraosCanBeLeader,
     PraosNonces,
 )
-from vibe.cardano.crypto.vrf import CertifiedVRF, vrf_nonce_value
+from vibe.cardano.crypto.vrf import (
+    CertifiedVRF,
+    hash_vrf_vkey,
+    verify_certified,
+    vrf_nonce_value,
+)
 from vibe.cardano.ledger.core.base_types import (
     NEUTRAL_NONCE,
     ActiveSlotCoeff,
@@ -93,7 +99,6 @@ __haskell_api__ = "Ouroboros.Consensus.Protocol.Praos"
 _SHELLEY_VERSION = Version(2)  # eraProtVerLow @ShelleyEra: fromEraCBOR @ShelleyEra
 _WORD64_MAX = 2**64 - 1
 _KEY_HASH_SIZE = 28  # Blake2b_224
-_CHECKS = "m7.3.9-praos-header-checks"
 _FORECAST = "m7.3.11-ledger-view-forecast"
 _TRANSLATE = "m7.3.15-hfc-era-translations"
 
@@ -813,11 +818,23 @@ def update_chain_dep_state(
 ) -> PraosState:
     """Validate the header (KES first, then VRF), then :func:`reupdate_chain_dep_state`.
 
-    Raises a :class:`PraosValidationErr` subclass.
+    The KES check uses the ticked state's opcert counters and the ticked
+    ledger view's pool distribution; the VRF check uses the ticked state's
+    epoch nonce (so a header in a new epoch is checked against the nonce the
+    tick rotated in) and ``praosLeaderF``.
 
-    Haskell: ``updateChainDepState`` (P:479-497).
+    Haskell: ``updateChainDepState`` (P:470-497). Its comment lists the VRF
+    check first, but the code runs ``validateKESSignature`` first; this
+    follows the code.
+
+    Raises:
+        PraosValidationErr: the first check that fails, as a subclass.
     """
-    raise NotImplementedError(_CHECKS)
+    lv = ticked.ticked_praos_state_ledger_view
+    cs = ticked.ticked_praos_state_chain_dep_state
+    validate_kes_signature(cfg, lv, cs.praos_state_ocert_counters, view)
+    validate_vrf_signature(cs.praos_state_epoch_nonce, lv, cfg.praos_params.praos_leader_f, view)
+    return reupdate_chain_dep_state(cfg, view, slot, ticked)
 
 
 def reupdate_chain_dep_state(
@@ -872,8 +889,11 @@ def validate_vrf_signature(
     f: ActiveSlotCoeff,
     view: HeaderView,
 ) -> None:
-    """Haskell: ``validateVRFSignature`` (P:563-572)."""
-    raise NotImplementedError(_CHECKS)
+    """:func:`do_validate_vrf_signature` on the ledger view's pool distribution.
+
+    Haskell: ``validateVRFSignature`` (P:563-572).
+    """
+    do_validate_vrf_signature(epoch_nonce, ledger_view.plv_pool_distr.un_pool_distr, f, view)
 
 
 def do_validate_vrf_signature(
@@ -884,12 +904,44 @@ def do_validate_vrf_signature(
 ) -> None:
     """Check pool membership, the VRF key hash, the VRF proof and the leader value, in that order.
 
-    Raises ``VRFKeyUnknown``, ``VRFKeyWrongVRFKey``, ``VRFKeyBadProof`` or
-    ``VRFLeaderValueTooBig``.
+    The pool is ``hashKey hvVK``. Its registered VRF key hash
+    (``individualPoolStakeVrf``) must equal ``hashVerKeyVRF hvVrfVK``; the
+    certified VRF result must verify for ``mkInputVRF hvSlotNo epoch_nonce``
+    (``verifyCertified``: the proof's output is the header's output); and the
+    leader value of that result (``vrfLeaderValue``: Blake2b-256 of ``"L" <>
+    output``) must pass ``checkLeaderNatValue`` for the pool's relative stake
+    and ``f``.
 
     Haskell: ``doValidateVRFSignature`` (P:576-606).
+
+    Raises:
+        VRFKeyUnknown: the pool is not in ``pool_distr``.
+        VRFKeyWrongVRFKey: the header's VRF key is not the registered one.
+        VRFKeyBadProof: the proof does not certify the header's output.
+        VRFLeaderValueTooBig: the leader value is above the pool's threshold.
     """
-    raise NotImplementedError(_CHECKS)
+    from vibe.cardano.consensus.protocol.leader import (
+        _vrf_leader_value,
+        check_leader_nat_value,
+        mk_input_vrf,
+    )
+
+    hk = hash_key(view.hv_vk)
+    entry = pool_distr.get(hk)
+    if entry is None:
+        raise VRFKeyUnknown(hk)
+    sigma = entry.individual_pool_stake
+    vrf_hk_stake = bytes(entry.individual_pool_stake_vrf)
+    vrf_hk_block = hash_vrf_vkey(view.hv_vrf_vk)
+    if vrf_hk_stake != vrf_hk_block:
+        raise VRFKeyWrongVRFKey(hk, vrf_hk_stake, vrf_hk_block)
+    slot = view.hv_slot_no
+    vrf_cert = view.hv_vrf_res
+    if not verify_certified(view.hv_vrf_vk, mk_input_vrf(slot, epoch_nonce), vrf_cert):
+        raise VRFKeyBadProof(slot, epoch_nonce, vrf_cert)
+    vrf_leader_val = _vrf_leader_value(vrf_cert)
+    if not check_leader_nat_value(vrf_leader_val, sigma, f):
+        raise VRFLeaderValueTooBig(vrf_leader_val.bv_value, sigma, f)
 
 
 def validate_kes_signature(
@@ -898,8 +950,19 @@ def validate_kes_signature(
     ocert_counters: Mapping[KeyHash, int],
     view: HeaderView,
 ) -> None:
-    """Haskell: ``validateKESSignature`` (P:608-622)."""
-    raise NotImplementedError(_CHECKS)
+    """:func:`do_validate_kes_signature` with the config's ``praosMaxKESEvo`` and
+    ``praosSlotsPerKESPeriod`` and the ledger view's pool distribution.
+
+    Haskell: ``validateKESSignature`` (P:608-622).
+    """
+    params = cfg.praos_params
+    do_validate_kes_signature(
+        params.praos_max_kes_evo,
+        params.praos_slots_per_kes_period,
+        ledger_view.plv_pool_distr.un_pool_distr,
+        ocert_counters,
+        view,
+    )
 
 
 def do_validate_kes_signature(
@@ -911,12 +974,73 @@ def do_validate_kes_signature(
 ) -> None:
     """Check the KES period window, the opcert's cold signature, the KES signature, then the counter.
 
-    The counter is looked up in ``ocert_counters``; failing that, a pool in the
-    stake distribution starts from 0; otherwise ``NoCounterForKeyHashOCERT``.
+    In Haskell's order, with ``(vk_hot, n, c0, tau)`` the header's opcert and
+    ``kp = hvSlotNo div slots_per_kes_period`` the current KES period:
+
+    1. ``c0 <= kp``, else ``KESBeforeStartOCERT c0 kp``;
+    2. ``kp < c0 + max_kes_evo`` (a ``Word`` sum, so it wraps at ``2^64``),
+       else ``KESAfterEndOCERT kp c0 max_kes_evo``;
+    3. the cold key ``hvVK`` signs ``OCertSignable vk_hot n c0`` with ``tau``,
+       else ``InvalidSignatureOCERT n c0 msg``;
+    4. ``vk_hot`` signs the header body (its ``SignableRepresentation``, the
+       re-serialisation at ``pvMajor``) at evolution ``t = kp - c0``, else
+       ``InvalidKesSignatureOCERT kp c0 t max_kes_evo msg``;
+    5. the counter: ``ocert_counters``'s entry for ``hashKey hvVK``; failing
+       that, a pool in the stake distribution starts from 0; otherwise
+       ``NoCounterForKeyHashOCERT``. Then ``m <= n`` (``CounterTooSmallOCERT
+       m n``) and ``n <= m + 1``, a ``Word64`` sum that wraps
+       (``CounterOverIncrementedOCERT m n``).
+
+    ``msg`` is the ``Left`` of ``verifyDSIGN``/``verifyKES``.
 
     Haskell: ``doValidateKESSignature`` (P:626-671).
+
+    Raises:
+        PraosValidationErr: the first check that fails, as a subclass.
+        ValueError: ``slots_per_kes_period`` is 0 (Haskell's ``error
+            "kesPeriod: slots per KES period was set to zero"``).
     """
-    raise NotImplementedError(_CHECKS)
+    from vibe.cardano.crypto.dsign import SigDSIGN, VerKeyDSIGN, verify_dsign
+    from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, verify_kes
+    from vibe.cardano.protocol.praos.header import (
+        kes_period,
+        ocert_signable,
+        signable_representation,
+    )
+
+    oc = view.hv_ocert
+    vk_hot, n, c0, tau = oc.vk_hot, oc.n, oc.kes_period, oc.sigma
+    hk = hash_key(view.hv_vk)
+    kp = kes_period(view.hv_slot_no, slots_per_kes_period)
+
+    if not c0 <= kp:
+        raise KESBeforeStartOCERT(c0, kp)
+    if not kp < (c0 + max_kes_evo) & _WORD64_MAX:
+        raise KESAfterEndOCERT(kp, c0, max_kes_evo)
+    # kp >= c0 here; Haskell guards the subtraction anyway (P:639-641).
+    t = kp - c0 if kp >= c0 else 0
+
+    err = verify_dsign(VerKeyDSIGN(view.hv_vk), ocert_signable(vk_hot, n, c0), SigDSIGN(tau))
+    if err is not None:
+        raise InvalidSignatureOCERT(n, c0, err)
+    err = verify_kes(
+        vk_hot, CARDANO_KES_DEPTH, t, signable_representation(view.hv_signed), view.hv_signature
+    )
+    if err is not None:
+        raise InvalidKesSignatureOCERT(kp, c0, t, max_kes_evo, err)
+
+    current_issue_no = ocert_counters.get(hk)
+    if current_issue_no is None and hk in stake_distribution:
+        current_issue_no = 0
+    if current_issue_no is None:
+        raise NoCounterForKeyHashOCERT(hk)
+    m = current_issue_no
+    if not m <= n:
+        raise CounterTooSmallOCERT(m, n)
+    # ``m + 1`` is a Word64 sum (Praos.hs:653), so it wraps: a last counter
+    # of 2^64 - 1 rejects even n = 2^64 - 1.
+    if not n <= (m + 1) & _WORD64_MAX:
+        raise CounterOverIncrementedOCERT(m, n)
 
 
 # ---------------------------------------------------------------------------
