@@ -58,6 +58,66 @@ flowchart LR
 `ORIGIN` its `GenesisPoint`. The codecs for block-fetch and tx-submission live
 in `network/blockfetch/codec.py` and `network/txsubmission/codec.py`.
 
+## Keep-alive and peer sharing (M7.7.5a, VNODE-653)
+
+Each protocol is one type-and-codec module plus a runners module, so the
+import paths stay as they were:
+
+| vibe module | Haskell |
+|---|---|
+| `network/keepalive.py` | `Protocol.KeepAlive.Type`, `Protocol.KeepAlive.Codec` (`codecKeepAlive_v2`, `byteLimitsKeepAlive`, `timeLimitsKeepAlive`) |
+| `network/keepalive_protocol.py` | `Protocol.KeepAlive.Client` (`keepAliveClientPeer`), `Network.KeepAlive` (`keepAliveClient`, `keepAliveServer`) |
+| `network/peersharing.py` | `Protocol.PeerSharing.Type`, `Protocol.PeerSharing.Codec` (`codecPeerSharing`, limits), `PeerSelection.PeerSharing.Codec` (`encodeRemoteAddress`, `decodeRemoteAddress`) |
+| `network/peersharing_protocol.py` | `Network.PeerSharing` (`peerSharingClient`, `peerSharingServer`, `PeerSharingProtocolViolation`) |
+| `network/peer_gsv.py` | `Network.DeltaQ` (`GSV`, `PeerGSV`, `defaultGSV`, `fromSample`, `gsvRequestResponseDuration`), `Network.KeepAlive.Registry` (`dqRegistry` half) |
+
+What the build changed:
+
+- **Bytes.** Both codecs write and read cborg tokens (`binary.Encoder`,
+  `binary.CborReader`), not `cbor2` objects. An IPv4 peer is the
+  `HostAddress` word as the Haskell node holds it: 127.0.0.1 goes on the wire
+  as `0x0100007f`. A non-empty peer list is indefinite-length (`encodeListWith`),
+  the empty one `80`. The decoders follow Haskell case by case: keep-alive
+  checks the list length and reads the cookie with `decodeWord16`, peer sharing
+  ignores the declared lengths. So a bignum cookie, an indefinite address
+  list or a port above 65535 now fail, as they do in Haskell. The encoder takes IP
+  literals only: the old `inet_aton` path also accepted forms such as `127.1`.
+  The server leaves out a peer that is not an IP literal, such as a topology
+  hostname, so a hostname can no longer stop the responder (NET-16).
+- **Limits.** `KEEP_ALIVE_TIME_LIMITS` (StClient 97 s, StServer 60 s),
+  `KEEP_ALIVE_BYTE_LIMITS` (65535), `PEER_SHARING_TIME_LIMITS` (StIdle
+  forever, StBusy 60 s) and `PEER_SHARING_BYTE_LIMITS` (5752) satisfy the
+  `mux.api` `ProtocolTimeLimits`/`ProtocolSizeLimits` protocols. The runners
+  enforce the receive time limit themselves and raise `ExceededTimeLimit`
+  until the shared driver takes limits (m7.7.3). The byte limits wait for that
+  driver.
+- **Client.** The keep-alive interval defaults to Haskell's 10 s and the pong
+  wait to 60 s. A peer-sharing reply with more peers than requested is
+  `PeerSharingProtocolViolation`, where it used to be truncated silently.
+- **PeerGSV.** Each keep-alive round trip can feed a `PeerGSVRegistry`
+  (`gsv_registry=`, `gsv_peer=`). The arithmetic is Haskell's `Pico` arithmetic
+  in whole picoseconds, with the 1000 s EWMA. Nothing in the node passes a
+  registry yet; the block-fetch decision logic is its consumer.
+
+```mermaid
+sequenceDiagram
+    participant C as keep-alive client
+    participant S as keep-alive server
+    participant R as PeerGSVRegistry
+    C->>S: MsgKeepAlive cookie (StClient to StServer)
+    Note over C: waits at most 60 s (StServer)
+    S->>C: MsgKeepAliveResponse cookie
+    C->>R: add_sample(start, end): G = rtt / 2, EWMA over 1000 s
+    Note over C: sleeps 10 s (KeepAliveInterval)
+    Note over S: waits at most 97 s for the next ping (StClient)
+    C->>S: MsgDone on stop
+```
+
+The gap entries "peer-sharing IPv4 addresses were byte-reversed" and
+"peer-sharing decoders and leftover bytes" in
+[the networking gaps](../../specs/gaps/networking.md) record what is fixed and
+what is still open.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

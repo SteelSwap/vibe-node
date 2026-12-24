@@ -1299,6 +1299,46 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — peer-sharing IPv4 addresses were byte-reversed and the peer list framed definite-length
+
+**Spec reference:** `peerAddress = [0, base.word32, portNumber] / [1, base.word32, base.word32, base.word32, base.word32, portNumber]`, `peerAddresses = [* peerAddress]` (ouroboros-network f4bf3dd0, `cardano-diffusion/protocols/cddl/specs/peer-sharing-v14.cddl`). Haskell: `encodeRemoteAddress`/`decodeRemoteAddress` (`ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:29-65`) and `codecPeerSharing` with `encodeListWith` (`ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:50-53, 81-84`).
+
+**Era:** all (N2N V14 onwards)
+
+**Spec says:** an IPv4 peer is a `word32` and a port; the list is any CBOR array. The CDDL does not fix a byte order, and both list encodings are valid.
+
+**Haskell does:** writes the `HostAddress` of `SockAddrInet` with `encodeWord32`. `HostAddress` is the address bytes in network order read as a host-order `Word32`, so on the little-endian hosts the node runs on, 127.0.0.1 is `0x0100007f`. IPv6 writes the four `HostAddress6` words, each four address bytes big-endian. A non-empty list is written indefinite-length, an empty one as `80`. The decoders read with `decodeListLen`, `decodeWord32` and `decodeWord16`, so they reject an indefinite address list, a bignum and an out-of-range word.
+
+**Delta:** `network/peersharing.py` packed IPv4 with `struct` `'!I'` both ways, so every IPv4 address was byte-reversed in both directions (LIVE-5, NET-16). It wrote the peer list definite-length, decoded `cbor2` objects (accepting bignums, an indefinite address list and ports above 65535), and its `inet_aton` encoder also accepted shorthand forms such as `127.1`. The client truncated a reply with more peers than requested; Haskell's `peerSharingClient` throws `PeerSharingProtocolViolation` (`ouroboros-network/lib/Ouroboros/Network/PeerSharing.hs:126-130`). A topology hostname in the peer registry made the encoder fail and stopped the peer-sharing responder.
+
+**Implications:** a Haskell node asking vibe-node for peers got wrong addresses, and the addresses vibe-node learned were wrong too. It does not change block or transaction validity.
+
+**Status:** repaired in M7.7.5a (VNODE-653); devnet verification pending. Both codecs are ported token by token onto `binary.Encoder`/`binary.CborReader`. vibe writes the little-endian word on every host. Haskell's own output depends on its host's byte order, so a Haskell node on a big-endian host would write network order; no supported platform is big-endian. The server leaves out entries that are not IP literals (Haskell's server can only hold `SockAddr`s). The 7 strict xfails in `tests/conformance/divergences/network.toml` pass against the sidecar's Haskell-encoded vectors and are deleted. The responder that shares only advertisable peers waits for M7.2.10.
+
+**Discovered during:** fidelity review (NET-16), the preview deployment (LIVE-5), and the m7.0.5 CDDL lane.
+
+---
+
+## Networking — peer-sharing decoders and leftover bytes
+
+**Spec reference:** Haskell: `codecPeerSharing.decodeMsg` (`ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:62-63`) and `decodeRemoteAddress` (`ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:51`) begin with `_ <- CBOR.decodeListLen`; the typed-protocols driver keeps what a decoder leaves unread as the start of the next message (`mkCodecCborLazyBS`).
+
+**Era:** all (N2N V14 onwards)
+
+**Spec says:** each message is one CBOR array of the listed shape.
+
+**Haskell does:** reads the fields the key calls for, whatever list length was declared. `81 00 05` (a one-element list, then the amount) decodes as `MsgShareRequest 5`. In `83 00 05 81 02`, `MsgShareRequest 5` is followed by `MsgDone`, because the declared third element is left for the next decode.
+
+**Delta:** `vibe.cardano.network.peersharing.decode_message` also ignores the declared lengths, so on a whole buffer `81 00 05` decodes as Haskell decodes it. But `ProtocolRunner` frames the stream by CBOR items, not by what the decoder consumed. It hands the codec `81 00` alone, which fails, and it treats `83 00 05 81 02` as one item, which `decode_message` rejects for its leftover bytes. Keep-alive is not affected: `codecKeepAlive_v2` checks the length (`Codec.hs:63-72`).
+
+**Implications:** only a peer that sends malformed peer-sharing messages sees a difference: vibe disconnects where Haskell would read on. Haskell nodes never send such bytes.
+
+**Status:** open. It needs the driver to frame by decoder consumption (m7.7.3, `vibe.core.protocols.runner`). Then the codec can return the bytes it consumed, as `mkCodecCborLazyBS` does.
+
+**Discovered during:** M7.7.5a (VNODE-653), porting `decodeMsg`.
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).
