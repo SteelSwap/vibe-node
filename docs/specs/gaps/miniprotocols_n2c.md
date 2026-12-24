@@ -1,6 +1,7 @@
 # Miniprotocols (N2C) — Critical Gap Analysis
 
-**2 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**2 critical gaps** where the spec and Haskell diverge in consensus-affecting ways (both now closed at the codec
+layer, m7.8.2a), and two codec and limits entries found while porting the N2C protocol codecs.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -19,7 +20,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must ensure: (1) GetMeasures is supported as a distinct request type in the Acquired state, (2) the Acquiring state (from MsgAcquire/MsgAwaitAcquire) is modeled separately from the Busy states (from NextTx/HasTx/GetSizes/GetMeasures), and (3) MsgAwaitAcquire is valid from the Acquired state (not just Idle).
 
-**Our status:** TODO
+**Our status:** closed at the protocol type and codec (m7.8.2a): `network/node_to_client/local_tx_monitor/type.py` has `StAcquiring` as its own state and `StBusy(StBusyKind)` with the four kinds, and the codec decodes `[1]` as `MsgAcquire` in `StIdle` and as `MsgAwaitAcquire` in `StAcquired` (`LocalTxMonitor/Type.hs:69-156`, `Codec.hs:124-141`). The server that uses it is m7.8.11.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -37,9 +38,47 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation should implement all messages from the spec including MsgGetMeasures/MsgReplyGetMeasures. However, if the Haskell node does not support MsgGetMeasures, attempting to send it will likely cause a protocol error. The Python implementation should be prepared to handle both cases - nodes that support MsgGetMeasures and those that don't. Version negotiation may determine which messages are available.
 
-**Our status:** TODO
+**Our status:** resolved (m7.8.2a); the delta above was wrong. Haskell does implement both messages: `MsgGetMeasures` is `[11]` and `MsgReplyGetMeasures` is `[12, txCount, {* text => [integer, integer]}]` (`LocalTxMonitor/Type.hs:265-273`, `Codec.hs:78-86, 102-113, 140-141, 165-169`). `LocalTxMonitor_V1` makes only the *encoder* fail for them (`canHandleMeasures`, `Codec.hs:57`); the decoder accepts them at any version. The node's wrapper `Cardano.Network.Protocol.LocalTxMonitor.Codec.codecLocalTxMonitor` ignores the negotiated version and always passes `LocalTxMonitor_V2` (`cardano-diffusion/protocols/lib/Cardano/Network/Protocol/LocalTxMonitor/Codec.hs:29-42`), and 11.2.4 offers only `NodeToClientV_23` anyway. vibe ports both layers (`codec_local_tx_monitor`, `cardano_codec_local_tx_monitor`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
 ---
 
+
+## Codec and limits
+
+The two entries below come from porting `Ouroboros.Network.Protocol.{LocalTxSubmission,LocalTxMonitor,LocalStateQuery}.Codec` (m7.8.2a).
+
+## Miniprotocols (N2C) — LocalTxMonitor ignores the inner list lengths of `MsgReplyGetSizes` and the measure pairs
+
+**Spec reference:** `vendor/ouroboros-network/cardano-diffusion/protocols/cddl/specs/local-tx-monitor.cddl`: `msgReplyGetSizes = [10, [base.word32, base.word32, base.word32]]`, `msgReplyGetMeasures = [12, base.word32, {* text => [integer, integer]}]`
+
+**Era:** all (N2C)
+
+**Spec says:** the sizes are a 3-element array and each measure a 2-element array.
+
+**Haskell does:** reads the inner array header with `decodeListLen` and drops it (`_len <- CBOR.decodeListLen`), then reads three `Word32`s, or two `Integer`s (`LocalTxMonitor/Codec.hs:157-163, 210-215`). A header of any definite length is accepted; a longer array leaves its extra items as leftover bytes for the next decode, a shorter one makes the decoder read past it. Duplicate measure names are accepted and the last one wins (`Map.fromList`, `Codec.hs:191-196`).
+
+**Delta:** the decoder is more lenient than the CDDL, on bytes a server receives from the node (these are server-to-client replies).
+
+**Implications:** vibe's decoder (`network/node_to_client/local_tx_monitor/codec.py`) does the same, so a vibe client reads a Haskell server's reply exactly as Haskell's client would. Tests: `test_ltm_haskell_leniencies`.
+
+**Discovered during:** m7.8.2a (N2C protocol codecs)
+
+---
+
+## Miniprotocols (N2C) — no per-state byte or time limits on the local protocols
+
+**Spec reference:** `Ouroboros.Network.Protocol.LocalTxSubmission.Type` (`Type.hs:44-51`: "There is a timeout in this state" for `StBusy`) and `Ouroboros.Network.Protocol.LocalStateQuery.Type` (`Type.hs:52-57`: "There is a timeout in this state" for `StAcquiring`).
+
+**Era:** all (N2C)
+
+**Spec says:** the server-agency states of LocalTxSubmission and LocalStateQuery have a timeout.
+
+**Haskell does:** runs every N2C server with `runPeer` / `Stateful.runPeer`, never `runPeerWithLimits`, so no state has a byte limit or a time limit (`vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Network/NodeToClient.hs:435-492`). The only bound is the mux ingress queue, `maximumIngressQueue = 0xffffffff` bytes for each of the four protocols (`vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-200`).
+
+**Delta:** the timeouts the type documentation mentions are not enforced by the node.
+
+**Implications:** the N2C codecs carry no limits tables, unlike the N2N protocols (m7.7.3). The N2C servers (m7.8.10, m7.8.11, m7.8.12) must not add byte or time limits, and the N2C mux must use the 0xffffffff ingress limit.
+
+**Discovered during:** m7.8.2a (N2C protocol codecs)
