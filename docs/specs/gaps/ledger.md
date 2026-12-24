@@ -73,7 +73,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must decide which interface to follow. Key considerations: (1) If following the Haskell approach, σ and σa must be pre-computed by the caller. (2) The addrs_rew filtering may need to happen at a higher level if following Haskell. (3) The ∪⁺ behavior is important: if a pool operator is also a delegator in the same pool, their member reward and leader reward should be summed, not have one overwrite the other. (4) The clamp on pledge ratio should be replicated to ensure it sta
 
-**Our status:** TODO
+**Our status:** matched (M7.4.14, `ledger/eras/shelley/rewards.py`). At cardano-ledger 8af7a3a9 the per-pool part is `mkPoolRewardInfo` (Rewards.hs:331-394) and the per-member part `rewardOnePoolMember` (:291-321), which the reward pulser calls one delegator at a time; the `addrs_rew` prefilter is applied there before Babbage (`hardforkBabbageForgoRewardPrefilter`) and dropped from Babbage on. The pledge ratio is the raw `pledge % totalStake` (no clamp at this pin) and is forced only when the owners cover the pledge. Verified: PoolLifetime's epoch-3 rewards and the `PoolRewardInfo` of 6 devnet pools, byte for byte, against the 11.2.4 ledger oracle (`test_reward_info_devnet.py`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -127,7 +127,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must: (1) pre-compute sigma/total and sigma/active with clamping before calling rewardOnePool; (2) use additive aggregation (sum) when combining reward maps from multiple pools for post-Allegra eras; (3) handle the case where a credential delegates to one pool but also appears as reward address for another pool's operator — rewards should be summed, not overwritten; (4) the `active` variable (sum of stake in the stake map) may differ from `total` parameter, and both are use
 
-**Our status:** TODO
+**Our status:** partly matched (M7.4.14): `filterRewards`/`aggregateRewards`/`sumRewards` and the `Set Reward` with Haskell's non-structural `Ord` (`ledger/core/rewards.py`) are ported; the union of leader and member rewards (`completeRupd`, `Map.unionWith Set.union`) is M7.4.15's.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -199,7 +199,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must: (1) Use σa (apparent/active stake) rather than σ (relative stake) in the apparent performance calculation — this is a critical distinction. (2) Apply posPart (clamp to non-negative) after floor, since apparentPerformance * maxP could theoretically be negative if intermediate computations go awry. (3) The standalone poolReward function from the spec is used as a sub-computation within a larger reward distribution function. (4) Need to verify what mkApparentPerformance 
 
-**Our status:** TODO
+**Our status:** matched (M7.4.14). At 8af7a3a9 the pot is `rationalToCoinViaFloor (appPerf * fromIntegral maxP)` with no `posPart` (both factors are non-negative), and `mkApparentPerformance` takes `sigmaA`, the pool's share of the *active* stake, while `maxPool'` takes `sigma`, its share of the circulation (Rewards.hs:363-364, 393-394).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1960,6 +1960,26 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept by decision; the wrap-site inventory is open.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Ledger — pool-ranking likelihoods use the platform's `double` `log` and `pow`, as Haskell's do
+
+**Spec reference:** Shelley delegation design spec §5.6 (performance likelihoods, non-myopic ranking); Shelley ledger spec, the reward update's `nonMyopic` (the spec leaves the likelihood out of the formal rules). Haskell (cardano-ledger 8af7a3a9): `eras/shelley/impl/src/Cardano/Ledger/Shelley/PoolRank.hs` (`LogWeight` is `Float` :88-89, `leaderProbability` :126-132 and `likelihood` :137-172 in `Double`, `applyDecay` :174-178), stored in `NonMyopic` and in the reward update's `rewLikelihoods`.
+
+**Era:** Shelley onwards
+
+**Spec says:** real-valued likelihoods; no representation.
+
+**Haskell does:** computes them in IEEE `Double` with GHC's `log` and `**` (the C library's `log` and `pow`) and stores single-precision `Float`s (`realToFrac`, `double2Float` under `-O`) in the ledger state, so the encoded ledger state (and `DebugNewEpochState`) depends on the C library's last-bit rounding.
+
+**Delta:** `ledger/eras/shelley/pool_rank.py` (M7.4.14) does the same in Python `float`, rounding every `Float` result to single precision; `+`, `-` and `*` of singles are exact under that emulation. `log` and `**` are the platform's. The ranking only the `GetNonMyopicMemberRewards` query reads (`percentile`, `calcStakePoolDesirability`, `getTopRankedPools`, `nonMyopicStake`, `calcNonMyopicMemberReward`) is not ported yet.
+
+**Implications:** no block, transaction or tip decision reads these values. They appear in the ledger state's bytes and in one query. The 6 devnet pools of `tests/conformance/vectors/ledger/reward_info/` agree with the 11.2.4 oracle bit for bit on all 600 weights, computed with the local C library; a C library that rounds `log` or `pow` differently could change a weight's last bit, which would also be true of the Haskell node built against it.
+
+**Status:** kept (Haskell's own semantics); the query-side ranking is open (M7.4.14 proposed split, part b).
+
+**Discovered during:** M7.4.14 reward calc (VNODE-533)
 
 ---
 

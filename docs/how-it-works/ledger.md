@@ -57,6 +57,40 @@ about 1 GiB out of RAM, and the epoch-boundary stake calculation takes under a s
 longer. The ledger state itself keeps exactly the Haskell node's shape and bytes. Only
 where its big maps are stored differs.
 
+## Rewards: how one epoch's pot is split
+
+Every epoch, part of the reserves plus the fees becomes the **reward pot**; the treasury
+takes its cut, and the rest is shared among the stake pools that made blocks, using the
+**go** snapshot (the stake as it stood two epochs earlier). The reward formulas are the
+Haskell ledger's `Cardano.Ledger.Shelley.Rewards`, ported in M7.4.14
+(`ledger/eras/shelley/rewards.py`):
+
+```mermaid
+flowchart LR
+    R["Reward pot R<br/>(after the treasury cut)"] --> M["maxPool': the most this pool can earn<br/>(stake share capped at 1/nOpt, pledge bonus a0)<br/>0 if the owners do not cover the pledge"]
+    M --> A["x apparent performance<br/>(blocks made / expected)"]
+    A --> P["Pool pot = floor(...)"]
+    P --> L["Leader: cost + floor((pot - cost) x (margin + owners' share))"]
+    P --> D["Each delegator: floor((pot - cost) x (1 - margin) x its share)"]
+```
+
+All of it is exact arithmetic: whole lovelace and fractions, never floating point, with
+every rounding down exactly where Haskell rounds. The formulas work on one pool, or one
+delegator of one pool, at a time, so the reward calculation can walk the go snapshot's
+delegators from the database without holding them all in memory (about 2.6 µs per
+delegator on the local machine: a few seconds of CPU for a mainnet-sized epoch, spread
+over the epoch). A pool that made no blocks earns nothing, but its stake still feeds
+the **pool-ranking likelihood** wallets use; those few numbers are floating point in
+Haskell (single precision, stored in the ledger state), and vibe reproduces them bit for
+bit.
+
+Two checks against the Haskell node: the exact numbers of the Shelley test suite's
+PoolLifetime example (Alice's leader reward of 11,654,787,878 lovelace and Bob's member
+reward of 1,038,545,454), and, for six pools on two devnets, the per-pool reward
+information and all 600 likelihood weights the 11.2.4 ledger oracle computed, byte for
+byte. Running the calculation across the epoch and paying the rewards out are the next
+modules (M7.4.15 and M7.4.23).
+
 ## The First Ledger State: Genesis
 
 A chain starts from its **genesis files**: one each for Shelley, Alonzo and Conway
