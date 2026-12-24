@@ -107,12 +107,20 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae",
         config_digest="sha256:3397fc3dfff2388c6901256e7f949d8bfed7afc508f34eeebf99ffd9c897a44e",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+        config_digest="sha256:e5118f0f8faa6f4a578aad0fd3071d90696e30e324c7b43a7f23dda516b3a47c",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
 plus the leader endpoints ``leader_value`` and ``check_is_leader``), then m7.3.12
-(m7.3.6 plus the ``summary`` op: ``hardForkSummary`` of a loaded state). Each later
-build answers every earlier frozen vector identically, re-checked with it.
+(m7.3.6 plus the ``summary`` op: ``hardForkSummary`` of a loaded state), then m7.0.10c
+(m7.3.12 plus Haskell's ``gen-header`` and our ``gen-header-seeded``, built as
+``vibe-node/ledger-oracle:11.2.4-m7010c`` and, from uncached ``build``,
+``gen-header-deps``, ``gen-header-build`` and ``runtime`` stages, ``11.2.4-m7010c-b``).
+Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
 ``config_digest`` under the classic store. The README's "Pinned image" table

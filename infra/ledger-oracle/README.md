@@ -68,6 +68,7 @@ build,runtime`) gave the same image ID.
 | arm64 (m7.1.3: `encode_primitive`, Coders decoders) | `sha256:2d9f6beccffbb6f984c679bdccac08dd644b86beeb2f6c3b814b894aa2bcd04f` | `sha256:3c1ae9383757969d800a953abea53bb7c03b3e3e0a89002c0338e10cd7b7dad0` |
 | arm64 (m7.3.6: m7.1.3 + `leader_value`, `check_is_leader`) | `sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8` | `sha256:d3546dc3f767e5495a4a60a93a1a8d930140d75a3677ce76b80d594c9760981c` |
 | arm64 (m7.3.12: m7.3.6 + `summary`) | `sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae` | `sha256:3397fc3dfff2388c6901256e7f949d8bfed7afc508f34eeebf99ffd9c897a44e` |
+| arm64 (m7.0.10c: m7.3.12 + `gen-header`, `gen-header-seeded`) | `sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20` | `sha256:e5118f0f8faa6f4a578aad0fd3071d90696e30e324c7b43a7f23dda516b3a47c` |
 
 The m7.1.3 build answers every frozen vector of the earlier one identically
 (`primitive_table --check`: 904 rows, `encode_vectors --check`: 86,
@@ -109,6 +110,22 @@ compares them); two builds, the second with `--no-cache-filter
 build,runtime`, gave the same ID. All four stay pinned: the earlier vectors
 record the earlier IDs.
 
+The m7.0.10c build is the m7.3.12 source plus Haskell's `gen-header` and our
+`gen-header-seeded` (the `gen-header-deps` and `gen-header-build` stages,
+"Header generator (gen-header, m7.0.10c)" below), with the `summaryOp`
+haddock corrected. The `deps` stage is unchanged, so every exporter built
+from it keeps its pinned ID. It was built as `vibe-node/ledger-oracle:11.2.4-m7010c`
+and again, with `--no-cache-filter build,gen-header-deps,gen-header-build,runtime`
+(all four stages re-ran), as `11.2.4-m7010c-b`: the same ID. It answers every
+frozen vector of the earlier builds identically (`primitive_table --check`:
+904 rows, `encode_vectors --check`: 86, `coders_table --check`: 585,
+`n2c_vectors --check`: 12 steps, `apply_tx_vectors --check`: 500 vectors,
+`leader_vectors --check`: 12,000 + 600 rows, `praos_state_vectors --check`:
+44, `hfc_summary_vectors --check`: 6; no file changed) and wrote the gen-header vectors (below). All five stay
+pinned: the earlier vectors record the earlier IDs. The shared
+`vibe-node/ledger-oracle:11.2.4` tag is moved to this ID only after the
+module merges.
+
 Built with Docker 28.3.2 (BuildKit 0.23.2). `vibe.tools.oracle.ledger.PINNED_IMAGES`
 holds the same values. The Python client refuses any other image
 (`require_pinned`) and then runs the image by the ID it checked, never by the
@@ -137,7 +154,7 @@ minutes on a cold cache), `build` (the oracle itself, a minute) and
 `runtime` (a slim image with the binary and two shared libraries). The
 dependency build uses a BuildKit cache mount for the cabal store, so a failed
 or interrupted build resumes where it stopped. It runs `cabal -j4`, which
-needs about 8 GB of memory for the Docker VM; more parallel GHCs run out of
+needs about 8 GB of memory for the build; more parallel GHCs run out of
 memory on the ledger packages.
 
 ### Regenerating the freeze file
@@ -994,14 +1011,19 @@ that another seed prints other bytes, and that `validate` calls all 12
 samples of seed 1 `Valid`. The runtime stage validates seed 0.
 
 ```bash
-# dev build (this PR): everything but the reproducible pin
+# the pinned build (the "Build (reproducible)" command, with this module's tags)
 docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
-  --output type=image,name=vibe-node/ledger-oracle:11.2.4-m7010c-dev2,rewrite-timestamp=true \
+  --output type=image,name=vibe-node/ledger-oracle:11.2.4-m7010c,rewrite-timestamp=true \
   infra/ledger-oracle
-docker run --rm --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev2 generate --count 100 \
-  | docker run --rm -i --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev2 validate
-docker run --rm --entrypoint gen-header-seeded vibe-node/ledger-oracle:11.2.4-m7010c-dev2 --seed 1 --count 100 \
-  | docker run --rm -i --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c-dev2 validate
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --no-cache-filter build,gen-header-deps,gen-header-build,runtime \
+  --output type=image,name=vibe-node/ledger-oracle:11.2.4-m7010c-b,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/ledger-oracle:11.2.4-m7010c   # sha256:df7a7c36…, both tags
+docker run --rm --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c generate --count 100 \
+  | docker run --rm -i --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c validate
+docker run --rm --entrypoint gen-header-seeded vibe-node/ledger-oracle:11.2.4-m7010c --seed 1 --count 100 \
+  | docker run --rm -i --entrypoint gen-header vibe-node/ledger-oracle:11.2.4-m7010c validate
 ```
 
 ### Python client and vectors
@@ -1065,33 +1087,44 @@ not compared, so module 3.9 compares constructors only from these vectors.
 Elder accepted this on 2026-12-23. It is recorded in
 `docs/specs/gap-analysis.md`.
 
-**Dev runs (m7.0.10c, not pinned).**
+**Frozen vectors (m7.0.10c, pinned).** `tests/conformance/vectors/consensus/gen-header/`
+was written by `--run --image vibe-node/ledger-oracle:11.2.4-m7010c` (the
+pinned `sha256:df7a7c36…`), which each meta records:
 
-- The first dev build drew 104 unseeded batches (10,400 headers). Haskell's
-  `validate` called every one `Valid`.
-- `11.2.4-m7010c-dev2` (with the seeded exporter) is
-  `sha256:6dace1ff9ed67b2d28eefcd0e0eddc47233fcdf0a0cca4f6ed01e2d3d3e0d77d`.
-  A second build with `--no-cache-filter gen-header-deps,gen-header-build,runtime`
-  (`-dev2-repro`) gave the same ID.
-- A `--preview` run on dev2 drew 104 seeded batches (seeds 0 to 103, 10,400
-  headers). Haskell's `validate` called every one `Valid`: all 4,111
-  `NoMutation` headers were accepted, and every mutated header was rejected
-  with `expectedError`'s constructor (1,005 to 1,108 per mutation; 1,000 of
-  each kept). `invalid.jsonl` is empty. `samples.jsonl.gz` is 3.76 MB
-  (13.66 MB uncompressed), and `contexts.jsonl` is 178 kB.
-- `--check` against the `-dev2-repro` tag regenerated all 104 batches: the
-  three files and the `.gz` came out byte-identical, and re-validating the
-  7,000 kept samples gave identical verdicts (4 min 28 s).
+| File | Rows | Bytes | SHA-256 |
+|---|---|---|---|
+| `contexts.jsonl` | 104 (seeds 0 to 103) | 178,018 | `d32120dfe9d07d1cb9f8eb97512fe90ea9c1544c70087a3989febf8c97139c76` |
+| `samples.jsonl.gz` | 7,000 (1,000 per `Mutation`) | 3,755,069 | `46fdea831059c611090c5712e1cb97cf6954d919444d3a6f14f46e7d84b00c7d` |
+| (its content) | | 13,659,250 | `f52c0a9d3f8d69518ddfcab81d9a1bbbe38be022019044736440da650906165f` |
+| `invalid.jsonl` | 0 | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
 
-**Pinned build pending.** This module's image is a dev build. Four steps
-wait until 3.12's image has been re-pinned (Elder's order), and come in a
-later run:
+The 104 batches drew 10,400 headers. Haskell's `validate` called every one
+`Valid`: all 4,111 `NoMutation` headers were accepted, and every mutated
+header was rejected with `expectedError`'s constructor (MutateKESKey 1,023,
+MutateColdKey 1,025, MutateKESPeriod 1,095, MutateKESPeriodBefore 1,033,
+MutateCounterOver1 1,108, MutateCounterUnder 1,005). The data files are
+byte-identical to the dev build's `--preview` run; only the metas' image
+fields differ. `--check --image vibe-node/ledger-oracle:11.2.4-m7010c-b`
+regenerated all 104 batches from their seeds: the three files and the `.gz`
+came out byte-identical, and re-validating the 7,000 frozen samples gave
+identical verdicts (4 min 33 s).
 
-- the pinned reproducible build of this Dockerfile;
-- its rows in `PINNED_IMAGES` and in the pin table above;
-- the `vibe-node/ledger-oracle:11.2.4` retag;
-- the frozen vectors (`contexts.jsonl`, `samples.jsonl.gz`, `invalid.jsonl`
-  and their metas), from `--run`, then `--check`.
+`tests/conformance/consensus/test_genheader_vectors.py` reads them offline (no
+Docker, no Haskell): every file against its meta (the content's and the
+`.gz`'s SHA-256 and size, and the `.gz` equal to `gzip_bytes` of the
+content), the m7.0.10c pin, the seeds, batch size and per-mutation count,
+the seeded exporter's SHA-256, a strict parse of every row, the recomputed
+coverage, and Haskell's `Valid` verdict with `expectedError`'s constructor on
+every row. vibe's side is `test_vibe_validates_the_headers_like_haskell`: it
+runs `Headers.hs`'s `validate` with vibe's code (the same all-stake pool
+distribution, `do_validate_kes_signature` then `do_validate_vrf_signature`
+on `validate_view(mk_shelley_header(decode_header(...)))`) and requires
+Haskell's verdict on every header. Those functions are stubs, so the test is
+a strict xfail (CPH-1, owner `m7.3.9-praos-header-checks`,
+`tests/conformance/divergences/consensus.toml`). It calls the checks
+directly; nothing here changes what the node accepts. vibe's pool keys
+already match: the VRF key hash vibe derives from every context is the
+`vrfVKeyHash` Haskell printed.
 
 ## Python client
 
