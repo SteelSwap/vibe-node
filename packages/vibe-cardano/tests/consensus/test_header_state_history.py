@@ -60,16 +60,32 @@ def test_current_and_append() -> None:
         (3, None, [1, 2, 3]),
         (2, 1, [2, 3]),
         (0, 3, []),
-        (-1, None, [1, 2, 3]),
+        (-1, 3, []),
     ],
 )
 def test_trim(n: int, anchor: int | None, kept: list[int]) -> None:
-    """``anchorNewest (fromIntegral n)``: the anchor is not counted; ``-1`` wraps to a huge
-    ``Word64`` and trims nothing.
+    """``anchorNewest (fromIntegral n)``: the anchor is not counted. ``-1`` goes to
+    ``Word64`` and back to ``Int`` inside ``anchorNewest`` (``toDrop = len -
+    fromIntegral n = len + 1``), so every state is dropped.
     """
     t = _history(1, 2, 3).trim(n)
     assert t.anchor == _hswt(anchor)
     assert [s.hswt_header_state.header_state_tip.ann_tip_slot_no for s in t.states] == kept
+
+
+def test_trim_empty_history() -> None:
+    """``anchorNewest`` of an empty sequence is the sequence (``linearDrop`` of ``Empty``)."""
+    h = hv.HeaderStateHistory(_hswt(4))
+    assert h.trim(-1) == h
+    assert h.trim(0) == h
+
+
+def test_rewind_split_is_the_prefix_up_to_the_first_larger_measure() -> None:
+    """``FT.split (measureMax > k)`` cuts before the first state whose slot exceeds ``k``;
+    a state at ``k`` after it is not searched.
+    """
+    h = hv.HeaderStateHistory(_hswt(None), (_hswt(5), _hswt(4)))
+    assert h.rewind(_point(4)) is None
 
 
 def test_rewind_to_a_state() -> None:

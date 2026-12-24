@@ -64,6 +64,9 @@ owner_branch = "upgrade-track (VNODE-598)"
 raises = ["UnsupportedEra"]
 note = "cardano/disk/LedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
+# CDDL lane (m7.0.5, VNODE-451): tests/conformance/cddl, run against the
+# infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
+
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_ext_ledger_state_validates[disk/ExtLedgerState_Allegra]"
 finding = "CPH-10"

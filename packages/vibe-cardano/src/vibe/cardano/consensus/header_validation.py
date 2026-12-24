@@ -974,14 +974,17 @@ class HeaderStateHistory[S]:
         """Keep at most ``n`` states, dropping the oldest; the last dropped state is
         the new anchor. The anchor is not counted: ``trim(0)`` leaves only an anchor.
 
-        ``n`` is an ``Int`` converted with ``fromIntegral`` to the ``Word64`` of
-        ``AS.anchorNewest``, so a negative ``n`` wraps to a huge count and trims nothing.
+        ``n`` is an ``Int`` that ``trim`` converts with ``fromIntegral`` to the
+        ``Word64`` of ``AS.anchorNewest``, which converts it back to ``Int`` for
+        ``toDrop = len - fromIntegral n``. The round trip restores a negative
+        ``n``, so ``toDrop`` exceeds the length and every state is dropped
+        (``linearDrop`` stops at ``Empty``; ``splitAt`` past the end keeps
+        everything in ``before``): the newest state becomes the anchor.
 
         Haskell: ``trim`` (HSH:95-97); ``anchorNewest``
         (vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/AnchoredSeq.hs:502-525).
         """
-        keep = n % (1 << 64)
-        to_drop = len(self.states) - keep
+        to_drop = min(len(self.states) - n, len(self.states))
         if to_drop <= 0:
             return self
         return HeaderStateHistory(self.states[to_drop - 1], tuple(self.states[to_drop:]))
@@ -1011,10 +1014,10 @@ class HeaderStateHistory[S]:
         if _measure(self.anchor) == k and matches(self.anchor):
             split = 0
         else:
-            # FT.split (measureMax > k): the states with a measure <= k ...
-            i = len(states)
-            while i > 0 and _measure(states[i - 1]) > k:
-                i -= 1
+            # FT.split (measureMax > k): the longest prefix whose measures are all <= k ...
+            i = 0
+            while i < len(states) and _measure(states[i]) <= k:
+                i += 1
             # ... then the newest of those back while the measure is k.
             found = False
             while i > 0 and _measure(states[i - 1]) == k:
