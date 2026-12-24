@@ -49,7 +49,7 @@ re-run.
 |---|---|---|
 | RSS from Linux, not macOS | Yes: every figure is `/proc/self/status` and cgroup v2 `memory.stat` inside the container. | Nothing. |
 | 6 GB limit applied | Yes, but the results file dropped `memory.max` as a constant, so it did not show. | `memory.max` is now kept in every sample. |
-| warm vs cold page cache | Yes: 0 MB of the store in the page cache after the cold copy, the whole file after the warm read. | Nothing; "cold" is cold in the Linux VM only (see caveats). |
+| warm vs cold page cache | Yes: 0 MB of the store in the page cache after the cold copy, the whole file after the warm read. | Nothing; "cold" is cold for the container's page cache only, and the host file cache was not dropped (see caveats). |
 | eviction under pressure | **Not exercised for a full mapping.** The pressure phase ran after the compaction had re-opened the file, so the mapping held about 200 MB, not 2 GB; "falls from 2 GB to 15 MB" was wrong. | The store is scanned again (no advice) before the limit drops: 2,006 MB mapped, then evicted. |
 | pressure process | Its stopping rule re-read the lazily flushed `memory.stat` and could overshoot the limit; in a re-run with the old rule it was OOM-killed in 10 of 12 runs of the two smallest-memory Arrow candidates at 4x, so their "under pressure" lookups ran without pressure. | The target is fixed once from the idle store, with 192 MB left free; a `pressure held` column flags any run where the hog did not stay resident. |
 | `madvise` took effect | Yes: `RssFile` 2,004 MB to 2 MB after `MADV_DONTNEED`; `MADV_PAGEOUT` also empties the page cache (2,002 MB to 0). | Nothing. |
@@ -183,7 +183,7 @@ After every phase the benchmark records, for its own process, `RssAnon`, `RssFil
 and `VmSwap` from `/proc/self/status` (the fields `vibe.tools.oracle.memsampler` reads
 for the soak); for the container, the cgroup v2 `memory.current`, `memory.max` and the
 `anon`, `file`, `active_file` and `inactive_file` of `memory.stat`; how much of the
-store file is in the page cache (`mincore`); the load average; and the VM-wide swap
+store file is in the page cache (`mincore`); the load average; and the kernel-wide swap
 counters. The stress rows also record `RssFile` just before each flush, which is the
 most a mapped store holds between two `madvise` calls.
 
@@ -509,7 +509,7 @@ recovery described under [crash safety](#the-k-window-the-flush-and-crash-safety
 
 * **Shared machine.** The containers ran on a development machine under other load:
   timings are rankings (the min-max columns show their spread), memory figures are
-  exact. The VM-wide swap counters moved in a few runs; the benchmark's own cgroup
+  exact. The kernel-wide swap counters moved in a few runs; the benchmark's own cgroup
   has no swap, and its `VmSwap` stayed 0.
 * **Rates.** The main tables use preview's 2.7 deletes and 2.9 inserts per block. The
   stress rows multiply every block's counts by 20 (54 deletes per block), a synthetic
@@ -520,5 +520,5 @@ recovery described under [crash safety](#the-k-window-the-flush-and-crash-safety
   so fully packed; after long random inserts and deletes B-tree pages typically fill
   to about 70 %, so its file grows, while Arrow's compaction re-packs.
 * **Cold means "not in the Linux page cache"**, not "after a reboot": the files were
-  dropped with `posix_fadvise` inside the container's VM, whose virtual disk is a file
-  on the host that the host may still cache. Cold latencies are a lower bound.
+  dropped with `posix_fadvise` inside the container; the host file cache was not
+  dropped and may still hold them. Cold latencies are a lower bound.

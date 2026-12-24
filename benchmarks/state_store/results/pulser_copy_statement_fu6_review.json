@@ -1,0 +1,295 @@
+{
+ "benchmark": "M7.4.4c follow-up 6 adversarial review (VNODE-596): the DRep pulser's narrow accounts copy statement alone, pool key hash (follow-up 6) vs pool id join (follow-up 5)",
+ "script": "benchmarks/state_store/pulser_copy_statement.py N 5 RESULTS STORE_DIR",
+ "machine": {
+  "python": "3.14.9",
+  "implementation": "CPython",
+  "sqlite": "3.54.1"
+ },
+ "measured_in": "the local machine, outside a container (no cgroup), warm store, file mapped as _mapped_reads maps it",
+ "note": "Non-decisive. Statement-level only (not the whole boundary). The two variants interleaved in shuffled order, 5 repetitions each, on one synthetic store per size (3,000 pools, 80% delegated). Another session's container workload kept the 1-minute load average at the values recorded per row.",
+ "summary": [
+  {
+   "accounts": 1300000,
+   "variant": "hash",
+   "wall_s_min_median_max": [
+    0.645,
+    0.666,
+    0.706
+   ],
+   "cpu_s_min_median_max": [
+    0.601,
+    0.616,
+    0.649
+   ],
+   "wal_mib": [
+    159.3
+   ],
+   "table_mib": [
+    158.3
+   ],
+   "loadavg_1m": [
+    28.3,
+    28.4
+   ]
+  },
+  {
+   "accounts": 1300000,
+   "variant": "id",
+   "wall_s_min_median_max": [
+    0.833,
+    0.858,
+    0.928
+   ],
+   "cpu_s_min_median_max": [
+    0.772,
+    0.798,
+    0.862
+   ],
+   "wal_mib": [
+    132.7
+   ],
+   "table_mib": [
+    131.9
+   ],
+   "loadavg_1m": [
+    28.3,
+    28.8
+   ]
+  },
+  {
+   "accounts": 2600000,
+   "variant": "hash",
+   "wall_s_min_median_max": [
+    1.358,
+    1.38,
+    1.428
+   ],
+   "cpu_s_min_median_max": [
+    1.23,
+    1.248,
+    1.282
+   ],
+   "wal_mib": [
+    319.2
+   ],
+   "table_mib": [
+    317.3
+   ],
+   "loadavg_1m": [
+    27.8,
+    29.2
+   ]
+  },
+  {
+   "accounts": 2600000,
+   "variant": "id",
+   "wall_s_min_median_max": [
+    1.725,
+    1.817,
+    1.843
+   ],
+   "cpu_s_min_median_max": [
+    1.609,
+    1.685,
+    1.712
+   ],
+   "wal_mib": [
+    266.0
+   ],
+   "table_mib": [
+    264.4
+   ],
+   "loadavg_1m": [
+    27.8,
+    29.0
+   ]
+  }
+ ],
+ "runs": [
+  {
+   "machine": {
+    "python": "3.14.9",
+    "implementation": "CPython",
+    "sqlite": "3.54.1"
+   },
+   "accounts": 1300000,
+   "pools": 3000,
+   "load_s": 5.5,
+   "rows": [
+    {
+     "variant": "id",
+     "wall_s": 0.833,
+     "cpu_s": 0.772,
+     "wal_mib": 132.7,
+     "table_mib": 131.9,
+     "loadavg_1m": 28.8
+    },
+    {
+     "variant": "id",
+     "wall_s": 0.902,
+     "cpu_s": 0.833,
+     "wal_mib": 132.7,
+     "table_mib": 131.9,
+     "loadavg_1m": 28.8
+    },
+    {
+     "variant": "id",
+     "wall_s": 0.858,
+     "cpu_s": 0.798,
+     "wal_mib": 132.7,
+     "table_mib": 131.9,
+     "loadavg_1m": 28.8
+    },
+    {
+     "variant": "id",
+     "wall_s": 0.842,
+     "cpu_s": 0.796,
+     "wal_mib": 132.7,
+     "table_mib": 131.9,
+     "loadavg_1m": 28.3
+    },
+    {
+     "variant": "hash",
+     "wall_s": 0.706,
+     "cpu_s": 0.649,
+     "wal_mib": 159.3,
+     "table_mib": 158.3,
+     "loadavg_1m": 28.3
+    },
+    {
+     "variant": "hash",
+     "wall_s": 0.666,
+     "cpu_s": 0.616,
+     "wal_mib": 159.3,
+     "table_mib": 158.3,
+     "loadavg_1m": 28.3
+    },
+    {
+     "variant": "hash",
+     "wall_s": 0.662,
+     "cpu_s": 0.614,
+     "wal_mib": 159.3,
+     "table_mib": 158.3,
+     "loadavg_1m": 28.3
+    },
+    {
+     "variant": "hash",
+     "wall_s": 0.698,
+     "cpu_s": 0.636,
+     "wal_mib": 159.3,
+     "table_mib": 158.3,
+     "loadavg_1m": 28.3
+    },
+    {
+     "variant": "id",
+     "wall_s": 0.928,
+     "cpu_s": 0.862,
+     "wal_mib": 132.7,
+     "table_mib": 131.9,
+     "loadavg_1m": 28.3
+    },
+    {
+     "variant": "hash",
+     "wall_s": 0.645,
+     "cpu_s": 0.601,
+     "wal_mib": 159.3,
+     "table_mib": 158.3,
+     "loadavg_1m": 28.4
+    }
+   ]
+  },
+  {
+   "machine": {
+    "python": "3.14.9",
+    "implementation": "CPython",
+    "sqlite": "3.54.1"
+   },
+   "accounts": 2600000,
+   "pools": 3000,
+   "load_s": 13.1,
+   "rows": [
+    {
+     "variant": "hash",
+     "wall_s": 1.38,
+     "cpu_s": 1.23,
+     "wal_mib": 319.2,
+     "table_mib": 317.3,
+     "loadavg_1m": 29.2
+    },
+    {
+     "variant": "hash",
+     "wall_s": 1.378,
+     "cpu_s": 1.248,
+     "wal_mib": 319.2,
+     "table_mib": 317.3,
+     "loadavg_1m": 29.0
+    },
+    {
+     "variant": "id",
+     "wall_s": 1.725,
+     "cpu_s": 1.609,
+     "wal_mib": 266.0,
+     "table_mib": 264.4,
+     "loadavg_1m": 29.0
+    },
+    {
+     "variant": "id",
+     "wall_s": 1.843,
+     "cpu_s": 1.704,
+     "wal_mib": 266.0,
+     "table_mib": 264.4,
+     "loadavg_1m": 29.0
+    },
+    {
+     "variant": "hash",
+     "wall_s": 1.428,
+     "cpu_s": 1.282,
+     "wal_mib": 319.2,
+     "table_mib": 317.3,
+     "loadavg_1m": 28.6
+    },
+    {
+     "variant": "id",
+     "wall_s": 1.817,
+     "cpu_s": 1.685,
+     "wal_mib": 266.0,
+     "table_mib": 264.4,
+     "loadavg_1m": 28.6
+    },
+    {
+     "variant": "id",
+     "wall_s": 1.817,
+     "cpu_s": 1.677,
+     "wal_mib": 266.0,
+     "table_mib": 264.4,
+     "loadavg_1m": 28.6
+    },
+    {
+     "variant": "id",
+     "wall_s": 1.843,
+     "cpu_s": 1.712,
+     "wal_mib": 266.0,
+     "table_mib": 264.4,
+     "loadavg_1m": 27.8
+    },
+    {
+     "variant": "hash",
+     "wall_s": 1.395,
+     "cpu_s": 1.268,
+     "wal_mib": 319.2,
+     "table_mib": 317.3,
+     "loadavg_1m": 27.8
+    },
+    {
+     "variant": "hash",
+     "wall_s": 1.358,
+     "cpu_s": 1.233,
+     "wal_mib": 319.2,
+     "table_mib": 317.3,
+     "loadavg_1m": 27.8
+    }
+   ]
+  }
+ ]
+}

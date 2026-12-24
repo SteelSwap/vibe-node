@@ -110,7 +110,7 @@ note = "byron/n2n/GenTxId Byron: Byron ledger/PBFT codecs are DEFER-LOW"
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Byron]"
 finding = "BHFC-2"
 owner_branch = "m7.4.27-byron-ledger-pbft"
-raises = ["MissingCodecError"]
+raises = ["NotImplementedError"]
 note = "cardano/disk/AnnTip Byron: Byron ledger/PBFT codecs are DEFER-LOW"
 
 [[divergence]]

@@ -9,12 +9,21 @@ cited as ``Genesis.hs``): ``ConwayExtraConfig`` (:87-103), ``ConwayGenesis``
 1083-1096); ``Constitution`` and ``Committee``
 (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/Procedures.hs:656-662,
 1025-1029); ``Anchor`` (BaseTypes.hs:1020-1024); ``FromJSONKey Credential``
-(``parseCredential``, Credential.hs:170-190).
+(``parseCredential``, Credential.hs:170-190); ``Delegatee``
+(vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/TxCert.hs:401-409);
+``DRepState`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/DRep.hs:213-221).
 
-The values of ``delegs`` and ``initialDReps`` (``Delegatee`` and
-``DRepState`` JSON) are kept as JSON values until m7.4.18, which injects
-them; their keys are decoded (gap "Genesis files: injection payloads are not
-schema-checked", docs/specs/gap-analysis.md).
+The fields are the ledger's own types: credentials are
+``vibe.cardano.ledger.core.credential`` values, the constitution and anchor
+``ledger.eras.conway.governance.procedures``'s, the committee
+``ledger.eras.conway.governance.state.Committee``, the ``delegs`` values
+``Delegatee`` (``ledger.eras.conway.tx_cert``) and the ``initialDReps`` values
+``DRepState`` (``ledger.eras.conway.state.vstate``, named in annotations only:
+it is not a contract module), so the injection
+(``ledger.eras.conway.transition``) uses them as they are. The typed values
+equal Haskell's ``expectedConwayGenesis`` for
+vendor/cardano-ledger/eras/conway/impl/test/data/conway-genesis.json
+(Test/Cardano/Ledger/Conway/Genesis.hs:53-139; GenesisSpec.hs:33-41).
 
 Created by plan module m7.3.7 (rework plan §2.3 #10); m7.4.18 owns it
 afterwards.
@@ -24,10 +33,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from vibe.cardano.ledger.core.base_types import EpochInterval, NonNegativeInterval, UnitInterval
+from vibe.cardano.ledger.core.base_types import EpochInterval, NonNegativeInterval
 from vibe.cardano.ledger.core.coin import Coin
+from vibe.cardano.ledger.core.credential import Credential
 from vibe.cardano.ledger.core.plutus.cost_models import CostModel
+from vibe.cardano.ledger.eras.conway.governance.procedures import Anchor, Constitution
+from vibe.cardano.ledger.eras.conway.governance.state import Committee
 from vibe.cardano.ledger.eras.conway.pparams import DRepVotingThresholds, PoolVotingThresholds
+from vibe.cardano.ledger.eras.conway.tx_cert import Delegatee
 from vibe.cardano.ledger.eras.shelley.genesis import (
     InjectionData,
 )
@@ -41,23 +54,10 @@ __all__ = [
     "Constitution",
     "ConwayExtraConfig",
     "ConwayGenesis",
-    "Credential",
     "UpgradeConwayPParams",
     "conway_genesis_from_json",
     "parse_credential",
 ]
-
-
-@dataclass(frozen=True, order=True, slots=True)
-class Credential:
-    """``Credential kr``: ``KeyHashObj`` (``is_script = False``) or ``ScriptHashObj``.
-
-    Haskell: ``Cardano.Ledger.Credential.Credential``; here only as a genesis
-    key (``credToText``/``parseCredential``, Credential.hs:170-195).
-    """
-
-    is_script: bool
-    hash: bytes
 
 
 def parse_credential(text: str) -> Credential:
@@ -66,59 +66,9 @@ def parse_credential(text: str) -> Credential:
     ``T.splitOn "-"`` must give exactly two parts; the hash goes through
     ``hashFromTextAsHex`` (28 bytes).
     """
-    from vibe.cardano.ledger.eras.conway._genesis_json import parse_credential as impl
+    from vibe.cardano.ledger.core._ledger_json import parse_credential_key
 
-    return impl(text)
-
-
-@dataclass(frozen=True, slots=True)
-class Anchor:
-    """``Anchor {anchorUrl, anchorDataHash}`` (BaseTypes.hs:1020-1024).
-
-    ``url`` is the ``Url`` text (its JSON is the plain ``Text``, newtype-derived,
-    BaseTypes.hs:675-677); ``data_hash`` the 32-byte ``SafeHash``.
-    """
-
-    url: str
-    data_hash: bytes
-
-    @classmethod
-    def from_json(cls, v: object) -> Anchor:
-        from vibe.cardano.ledger.eras.conway._genesis_json import anchor_from_json
-
-        return anchor_from_json(v)
-
-
-@dataclass(frozen=True, slots=True)
-class Constitution:
-    """``Constitution {constitutionAnchor, constitutionGuardrailsScriptHash}`` (Procedures.hs:1025-1029)."""
-
-    anchor: Anchor
-    guardrails_script_hash: bytes | None
-
-    @classmethod
-    def from_json(cls, v: object) -> Constitution:
-        from vibe.cardano.ledger.eras.conway._genesis_json import constitution_from_json
-
-        return constitution_from_json(v)
-
-
-@dataclass(frozen=True, slots=True)
-class Committee:
-    """``Committee {committeeMembers, committeeThreshold}`` (Procedures.hs:656-662).
-
-    ``members`` maps each cold credential to its expiry epoch (``Map``, so in
-    key order).
-    """
-
-    members: dict[Credential, int]
-    threshold: UnitInterval
-
-    @classmethod
-    def from_json(cls, v: object) -> Committee:
-        from vibe.cardano.ledger.eras.conway._genesis_json import committee_from_json
-
-        return committee_from_json(v)
+    return parse_credential_key(text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,10 +98,14 @@ class UpgradeConwayPParams:
 
 @dataclass(frozen=True, slots=True)
 class ConwayExtraConfig:
-    """``ConwayExtraConfig {cecDelegs, cecInitialDReps}`` (Genesis.hs:87-103)."""
+    """``ConwayExtraConfig {cecDelegs, cecInitialDReps}`` (Genesis.hs:87-103).
 
-    delegs: InjectionData
-    initial_dreps: InjectionData
+    ``cec_delegs`` is ``InjectionData (Credential Staking) Delegatee``,
+    ``cec_initial_dreps`` ``InjectionData (Credential DRepRole) DRepState``.
+    """
+
+    cec_delegs: InjectionData
+    cec_initial_dreps: InjectionData
 
     @classmethod
     def from_json(cls, v: object) -> ConwayExtraConfig:
@@ -164,15 +118,14 @@ class ConwayExtraConfig:
 class ConwayGenesis:
     """The Conway genesis file, typed (Genesis.hs:105-112; ``cg*`` fields in snake_case).
 
-    ``cg_delegs`` and ``cg_initial_dreps`` are ``ListMap``s (key order) whose
-    values stay JSON (module docstring).
+    ``cg_delegs`` and ``cg_initial_dreps`` are ``ListMap``s, in key order.
     """
 
     cg_upgrade_pparams: UpgradeConwayPParams
     cg_constitution: Constitution
     cg_committee: Committee
-    cg_delegs: tuple[tuple[Credential, object], ...]
-    cg_initial_dreps: tuple[tuple[Credential, object], ...]
+    cg_delegs: tuple[tuple[Credential, Delegatee], ...]
+    cg_initial_dreps: tuple[tuple[Credential, DRepState], ...]  # noqa: F821
     cg_extra_config: ConwayExtraConfig | None
 
     @classmethod

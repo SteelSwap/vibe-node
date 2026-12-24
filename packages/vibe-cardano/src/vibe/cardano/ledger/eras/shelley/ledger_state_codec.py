@@ -19,7 +19,9 @@ writes the table into the ``utxosUtxo`` field while streaming, as
 ``stowLedgerTables`` followed by ``toCBOR`` would, without building a stowed state.
 
 Two fields are carried as one undecoded, well-formed CBOR term until their owners'
-types land (re-encoding writes the same bytes back):
+types land (re-encoding writes the same bytes back; decoded with a store, the Conway
+gov state's completed DRep pulser ``psDRepState`` is the exception: it goes to the
+store, the rest of the record stays bytes, ``state_store.snapshots``):
 
 * the governance state (``ConwayGovState`` / ``ShelleyGovState``): m7.4.3 owns the
   Conway proposals/committee/constitution types and m7.4.2 the protocol parameters;
@@ -269,8 +271,15 @@ def _dec_utxo_state(d: D, ix: Interns, era: EraCodec) -> UTxOState:
         utxo = dec_utxo_mempack(d, era.tx_out_era)
         deposited = dec_coin(d)
         fees = dec_coin(d)
-        _, raw = d.with_slice(lambda d: d.decode_term())
-        gov = UndecodedGovState(_GOV_OWNER, raw)
+        gov: Any
+        if ix.store is not None and era.name == "Conway":
+            # decision 1 (M7.4.4c): the completed DRep pulser's psDRepState goes to the store
+            from vibe.cardano.ledger.state_store.snapshots import dec_gov_state_into_store
+
+            gov = dec_gov_state_into_store(d, ix.store)
+        else:
+            _, raw = d.with_slice(lambda d: d.decode_term())
+            gov = UndecodedGovState(_GOV_OWNER, raw)
         stake = era.dec_instant_stake(d, ix)
         return UTxOState(utxo, deposited, fees, gov, stake, dec_coin(d))
 
@@ -296,6 +305,14 @@ def _enc_utxo_state(e: Enc, s: UTxOState, era: EraCodec, tables: UTxOTables | No
 def _enc_gov_state(e: Enc, g: Any) -> None:
     if isinstance(g, UndecodedTerm):
         enc_undecoded(e, g)
+        return
+    from vibe.cardano.ledger.state_store.snapshots import (
+        StoredPulserGovState,
+        enc_stored_gov_state,
+    )
+
+    if isinstance(g, StoredPulserGovState):
+        enc_stored_gov_state(e, g)
         return
     raise NotImplementedError(f"{_GOV_OWNER}: typed GovState encoding")
 

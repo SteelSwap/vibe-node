@@ -1,0 +1,559 @@
+{
+ "benchmark": "M7.4.4c review: epoch boundary probe (benchmarks/state_store/linux/boundary_probe.py)",
+ "machine": {
+  "python": "3.14.11",
+  "implementation": "CPython",
+  "sqlite": "3.46.1"
+ },
+ "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume",
+ "units": "seconds; MiB (absolute readings)",
+ "what": "walpin: a scan (a reader on its own connection) open across the epoch boundary, then three flushes; journal_size_limit -1 (SQLite's default) or 64 MiB (the store's)",
+ "runs": [
+  {
+   "code": "a7b22338 (journal_size_limit; the release waits for the reader and is not redone)",
+   "rows": [
+    {
+     "accounts_requested": 1300000,
+     "phase": "walpin",
+     "journal_size_limit": -1,
+     "scan_rows": 1300000,
+     "groups": 2,
+     "samples": [
+      {
+       "at": "before the boundary, a scan open",
+       "memory.current": 45.2,
+       "anon": 41.3,
+       "file": 3.6,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 3.6,
+       "active_file": 0.0,
+       "RssAnon": 41.2,
+       "RssFile": 12.1,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      },
+      {
+       "at": "after the release, the scan still open",
+       "memory.current": 404.5,
+       "anon": 61.0,
+       "file": 330.8,
+       "file_dirty": 0.7,
+       "file_writeback": 0.0,
+       "inactive_file": 330.8,
+       "active_file": 0.0,
+       "RssAnon": 60.5,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 327.2
+      },
+      {
+       "at": "the scan finished",
+       "memory.current": 531.5,
+       "anon": 64.4,
+       "file": 455.0,
+       "file_dirty": 0.7,
+       "file_writeback": 0.0,
+       "inactive_file": 455.0,
+       "active_file": 0.0,
+       "RssAnon": 63.9,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 327.2
+      },
+      {
+       "at": "three flushes later",
+       "memory.current": 866.5,
+       "anon": 64.5,
+       "file": 780.2,
+       "file_dirty": 0.7,
+       "file_writeback": 0.0,
+       "inactive_file": 780.2,
+       "active_file": 0.0,
+       "RssAnon": 64.0,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 327.2
+      }
+     ],
+     "cgroup.memory.max": "6442450944",
+     "cgroup.memory.swap.max": "0"
+    },
+    {
+     "accounts_requested": 1300000,
+     "phase": "walpin",
+     "journal_size_limit": 67108864,
+     "scan_rows": 1300000,
+     "groups": 2,
+     "samples": [
+      {
+       "at": "before the boundary, a scan open",
+       "memory.current": 42.9,
+       "anon": 41.3,
+       "file": 0.7,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 0.7,
+       "active_file": 0.0,
+       "RssAnon": 41.1,
+       "RssFile": 12.0,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      },
+      {
+       "at": "after the release, the scan still open",
+       "memory.current": 401.1,
+       "anon": 61.0,
+       "file": 328.5,
+       "file_dirty": 0.7,
+       "file_writeback": 0.0,
+       "inactive_file": 328.5,
+       "active_file": 0.0,
+       "RssAnon": 60.4,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 327.2
+      },
+      {
+       "at": "the scan finished",
+       "memory.current": 528.2,
+       "anon": 64.3,
+       "file": 452.7,
+       "file_dirty": 0.7,
+       "file_writeback": 0.0,
+       "inactive_file": 452.5,
+       "active_file": 0.0,
+       "RssAnon": 63.6,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 327.2
+      },
+      {
+       "at": "three flushes later",
+       "memory.current": 592.4,
+       "anon": 64.5,
+       "file": 514.8,
+       "file_dirty": 0.7,
+       "file_writeback": 0.0,
+       "inactive_file": 514.8,
+       "active_file": 0.0,
+       "RssAnon": 63.8,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 64.0
+      }
+     ],
+     "cgroup.memory.max": "6442450944",
+     "cgroup.memory.swap.max": "0"
+    },
+    {
+     "accounts_requested": 5200000,
+     "phase": "walpin",
+     "journal_size_limit": -1,
+     "scan_rows": 5200000,
+     "groups": 2,
+     "samples": [
+      {
+       "at": "before the boundary, a scan open",
+       "memory.current": 43.0,
+       "anon": 41.1,
+       "file": 1.4,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1.4,
+       "active_file": 0.0,
+       "RssAnon": 41.0,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      },
+      {
+       "at": "after the release, the scan still open",
+       "memory.current": 1414.4,
+       "anon": 60.9,
+       "file": 1310.1,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 1310.1,
+       "active_file": 0.0,
+       "RssAnon": 60.4,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 1306.9
+      },
+      {
+       "at": "the scan finished",
+       "memory.current": 1914.0,
+       "anon": 65.1,
+       "file": 1807.4,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 1807.3,
+       "active_file": 0.0,
+       "RssAnon": 64.5,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 1306.9
+      },
+      {
+       "at": "three flushes later",
+       "memory.current": 3251.4,
+       "anon": 65.1,
+       "file": 3106.7,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 3106.7,
+       "active_file": 0.0,
+       "RssAnon": 64.6,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 1306.9
+      }
+     ],
+     "cgroup.memory.max": "6442450944",
+     "cgroup.memory.swap.max": "0"
+    },
+    {
+     "accounts_requested": 5200000,
+     "phase": "walpin",
+     "journal_size_limit": 67108864,
+     "scan_rows": 5200000,
+     "groups": 2,
+     "samples": [
+      {
+       "at": "before the boundary, a scan open",
+       "memory.current": 42.9,
+       "anon": 41.1,
+       "file": 1.3,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1.3,
+       "active_file": 0.0,
+       "RssAnon": 41.0,
+       "RssFile": 12.0,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      },
+      {
+       "at": "after the release, the scan still open",
+       "memory.current": 1411.6,
+       "anon": 60.9,
+       "file": 1310.1,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1310.1,
+       "active_file": 0.0,
+       "RssAnon": 60.3,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 1306.9
+      },
+      {
+       "at": "the scan finished",
+       "memory.current": 1913.5,
+       "anon": 65.0,
+       "file": 1807.4,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1807.3,
+       "active_file": 0.0,
+       "RssAnon": 64.5,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 1306.9
+      },
+      {
+       "at": "three flushes later",
+       "memory.current": 1971.7,
+       "anon": 65.0,
+       "file": 1863.8,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1863.8,
+       "active_file": 0.0,
+       "RssAnon": 64.6,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 64.0
+      }
+     ],
+     "cgroup.memory.max": "6442450944",
+     "cgroup.memory.swap.max": "0"
+    }
+   ]
+  },
+  {
+   "code": "66737c16 (the release never waits and is redone after flushes)",
+   "rows": [
+    {
+     "accounts_requested": 1300000,
+     "phase": "walpin",
+     "journal_size_limit": -1,
+     "scan_rows": 1300000,
+     "groups": 2,
+     "samples": [
+      {
+       "at": "before the boundary, a scan open",
+       "memory.current": 43.2,
+       "anon": 41.3,
+       "file": 1.3,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 1.3,
+       "active_file": 0.0,
+       "RssAnon": 41.1,
+       "RssFile": 12.0,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      },
+      {
+       "at": "after the release, the scan still open",
+       "memory.current": 401.7,
+       "anon": 61.0,
+       "file": 328.5,
+       "file_dirty": 0.7,
+       "file_writeback": 0.0,
+       "inactive_file": 328.5,
+       "active_file": 0.0,
+       "RssAnon": 60.5,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 327.2
+      },
+      {
+       "at": "the scan finished",
+       "memory.current": 528.3,
+       "anon": 64.4,
+       "file": 452.6,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 452.6,
+       "active_file": 0.0,
+       "RssAnon": 63.8,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 327.2
+      },
+      {
+       "at": "three flushes later",
+       "memory.current": 67.3,
+       "anon": 64.5,
+       "file": 1.3,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1.3,
+       "active_file": 0.0,
+       "RssAnon": 63.9,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     ],
+     "cgroup.memory.max": "6442450944",
+     "cgroup.memory.swap.max": "0"
+    },
+    {
+     "accounts_requested": 1300000,
+     "phase": "walpin",
+     "journal_size_limit": 67108864,
+     "scan_rows": 1300000,
+     "groups": 2,
+     "samples": [
+      {
+       "at": "before the boundary, a scan open",
+       "memory.current": 43.1,
+       "anon": 41.3,
+       "file": 1.3,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1.3,
+       "active_file": 0.0,
+       "RssAnon": 41.0,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      },
+      {
+       "at": "after the release, the scan still open",
+       "memory.current": 401.6,
+       "anon": 61.0,
+       "file": 328.5,
+       "file_dirty": 0.7,
+       "file_writeback": 0.0,
+       "inactive_file": 328.5,
+       "active_file": 0.0,
+       "RssAnon": 60.1,
+       "RssFile": 12.1,
+       "VmSwap": 0.0,
+       "wal": 327.2
+      },
+      {
+       "at": "the scan finished",
+       "memory.current": 528.1,
+       "anon": 64.4,
+       "file": 452.7,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 452.6,
+       "active_file": 0.0,
+       "RssAnon": 63.5,
+       "RssFile": 12.1,
+       "VmSwap": 0.0,
+       "wal": 327.2
+      },
+      {
+       "at": "three flushes later",
+       "memory.current": 67.1,
+       "anon": 64.5,
+       "file": 1.4,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1.4,
+       "active_file": 0.0,
+       "RssAnon": 63.6,
+       "RssFile": 12.1,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     ],
+     "cgroup.memory.max": "6442450944",
+     "cgroup.memory.swap.max": "0"
+    },
+    {
+     "accounts_requested": 5200000,
+     "phase": "walpin",
+     "journal_size_limit": -1,
+     "scan_rows": 5200000,
+     "groups": 2,
+     "samples": [
+      {
+       "at": "before the boundary, a scan open",
+       "memory.current": 42.8,
+       "anon": 41.2,
+       "file": 1.4,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1.4,
+       "active_file": 0.0,
+       "RssAnon": 40.8,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      },
+      {
+       "at": "after the release, the scan still open",
+       "memory.current": 1416.4,
+       "anon": 61.0,
+       "file": 1310.2,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 1310.2,
+       "active_file": 0.0,
+       "RssAnon": 60.2,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 1306.9
+      },
+      {
+       "at": "the scan finished",
+       "memory.current": 1914.2,
+       "anon": 65.1,
+       "file": 1807.4,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 1807.3,
+       "active_file": 0.0,
+       "RssAnon": 64.3,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 1306.9
+      },
+      {
+       "at": "three flushes later",
+       "memory.current": 69.6,
+       "anon": 65.1,
+       "file": 2.7,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 1.6,
+       "active_file": 1.0,
+       "RssAnon": 64.4,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     ],
+     "cgroup.memory.max": "6442450944",
+     "cgroup.memory.swap.max": "0"
+    },
+    {
+     "accounts_requested": 5200000,
+     "phase": "walpin",
+     "journal_size_limit": 67108864,
+     "scan_rows": 5200000,
+     "groups": 2,
+     "samples": [
+      {
+       "at": "before the boundary, a scan open",
+       "memory.current": 45.4,
+       "anon": 41.2,
+       "file": 3.7,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 3.7,
+       "active_file": 0.0,
+       "RssAnon": 40.9,
+       "RssFile": 12.0,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      },
+      {
+       "at": "after the release, the scan still open",
+       "memory.current": 1418.5,
+       "anon": 61.0,
+       "file": 1312.5,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 1312.5,
+       "active_file": 0.0,
+       "RssAnon": 60.5,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 1306.9
+      },
+      {
+       "at": "the scan finished",
+       "memory.current": 1916.2,
+       "anon": 65.1,
+       "file": 1809.7,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 1809.7,
+       "active_file": 0.0,
+       "RssAnon": 64.6,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 1306.9
+      },
+      {
+       "at": "three flushes later",
+       "memory.current": 72.2,
+       "anon": 65.1,
+       "file": 5.6,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 5.6,
+       "active_file": 0.0,
+       "RssAnon": 64.7,
+       "RssFile": 14.3,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     ],
+     "cgroup.memory.max": "6442450944",
+     "cgroup.memory.swap.max": "0"
+    }
+   ]
+  }
+ ]
+}
