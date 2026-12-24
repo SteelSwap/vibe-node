@@ -116,7 +116,8 @@ shift
 # present SERVICE...: each image the services use must already be on the host
 # and, with VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1, a repo-built one must carry
 # the shipped commit.
-label='{{with .Config}}{{with .Labels}}{{index . "org.opencontainers.image.revision"}}{{end}}{{end}}'
+# (inside {{with}}, an absent label prints nothing, not "<no value>")
+label='{{with .Config}}{{with .Labels}}{{with index . "org.opencontainers.image.revision"}}{{.}}{{end}}{{end}}{{end}}'
 present() {
     local imgs img id rev missing="" wrong=""
     imgs="$("$real" compose ${g[@]+"${g[@]}"} config --images "$@")" \

@@ -124,13 +124,19 @@ def build(services):
     put_images(table)
     (state / "image-meta.json").write_text(json.dumps(m))
 
-# The subset of Go templates host-run.sh and the short-slot docker use.
-WITH_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{index \. \"([^\"]+)\"\}\}\{\{end\}\}\{\{end\}\}")
+# The subset of Go templates host-run.sh and the short-slot docker use, as
+# docker renders them: an image with no revision (empty here) has no such
+# label, and a bare index of a missing label prints "<no value>", while the
+# same inside {{with index ...}} prints nothing.
+BARE_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{index \. \"([^\"]+)\"\}\}\{\{end\}\}\{\{end\}\}")
+WITH_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{with index \. \"([^\"]+)\"\}\}\{\{\.\}\}\{\{end\}\}\{\{end\}\}\{\{end\}\}")
 
 def render(fmt, ident):
     info = meta().get(ident, {})
+    rev = info.get("revision", "")
     out = fmt.replace("{{.Id}}", ident).replace("{{.Created}}", info.get("created", "2026-12-23T00:00:00Z"))
-    return WITH_LABEL.sub(lambda mo: info.get("revision", "") if mo.group(1) == LABEL else "", out)
+    out = BARE_LABEL.sub(lambda mo: (rev or "<no value>") if mo.group(1) == LABEL else "<no value>", out)
+    return WITH_LABEL.sub(lambda mo: rev if mo.group(1) == LABEL else "", out)
 VALUED = {"-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"}
 
 def compose(args):

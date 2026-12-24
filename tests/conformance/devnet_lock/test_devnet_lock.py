@@ -1155,6 +1155,7 @@ def test_every_run_prints_the_revision_of_its_images(host: Host):
         f"devnet-run: vibe-devnet-tests:local = {ident(2)[:19]} revision unlabelled"
         f" (not the shipped commit {REV12})"
     )
+    assert "<no value>" not in out
 
 
 REQUIRE = {"VIBE_DEVNET_REVISION": REV, "VIBE_DEVNET_REQUIRE_IMAGE_COMMIT": "1"}
@@ -1348,6 +1349,60 @@ def test_retention_spares_the_tag_of_a_running_short_run(host: Host):
     assert short_run.finish() and short_run.rc == 0
 
 
+def test_retention_orders_creation_times_with_offsets(host: Host):
+    """Docker prints .Created with the host's local offset or in UTC (both seen
+    live); the order is by the instant, not by the string.
+    """
+    repo = "vibe-devnet-vibe-node"
+    times = {
+        1: "2026-12-10T09:00:00+05:00",  # 04:00Z, the oldest
+        2: "2026-12-10T04:30:00.25Z",
+        3: "2026-12-10T01:45:00.5-03:00",  # 04:45:00.5Z
+        4: "2026-12-10T05:00:00Z",
+        5: "2026-12-10T03:00:00.123456789-03:00",  # 06:00Z
+        6: "2026-12-10T06:30:00Z",
+    }
+    for n, t in times.items():
+        host.add_image(f"{repo}:{tag_of(n)}", ident(n), t, rev_of(n))
+    run = host.start("long", command=BUILD[:-1], env={"VIBE_DEVNET_REVISION": REV})
+    out = run.finish()
+    assert run.rc == 0, out
+    removes = sorted(c[2] for c in host.calls() if c[:2] == ["image", "rm"])
+    assert removes == [f"{repo}:{tag_of(1)}", f"{repo}:{tag_of(2)}"], out
+
+
+def test_sortable_matches_the_epoch():
+    """host-run.sh's sortable() against Python's own reading of the same times."""
+    import datetime
+
+    text = HOST_RUN.read_text()
+    fn = text[text.index("RFC3339=") : text.index("# The per-commit tags named by a HOLDER")]
+    samples = [
+        "1970-01-01T00:00:00Z",
+        "2000-02-29T23:59:59.999999999Z",
+        "2026-12-24T03:06:01.824178845-03:00",
+        "2026-12-24T06:05:16Z",
+        "2027-03-01T00:00:00+14:00",
+        "2100-12-31T12:00:00.5-09:30",
+    ]
+    script = fn + "".join(f"sortable {t}\n" for t in samples)
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+    for t, line in zip(samples, out.stdout.split(), strict=True):
+        whole, frac = t.split("."), ""
+        base = t
+        if len(whole) == 2:
+            frac = re.match(r"\d+", whole[1]).group(0)
+            base = whole[0] + whole[1][len(frac) :]
+        epoch = int(datetime.datetime.fromisoformat(base.replace("Z", "+00:00")).timestamp())
+        assert line == f"{epoch:012d}.{(frac + '0' * 9)[:9]}", (t, line)
+    bad = subprocess.run(
+        ["bash", "-c", fn + "sortable 'yesterday' || echo refused"],
+        capture_output=True,
+        text=True,
+    )
+    assert bad.stdout.strip() == "refused"
+
+
 def test_retention_skips_a_repo_whose_times_it_cannot_read(host: Host):
     repo = "vibe-devnet-vibe-node"
     for n in range(1, 7):
@@ -1365,13 +1420,16 @@ def test_retention_skips_a_repo_whose_times_it_cannot_read(host: Host):
 
 def test_short_slot_docker_allows_image_inspect_and_the_label_read(host: Host):
     host.add_image("vibe-devnet-tests:local", ident(5), created(5), REV)
+    host.add_image("vibe-devnet-tests:bare", ident(6), created(6))
     fmt = (
         "{{.Id}} {{with .Config}}{{with .Labels}}"
-        '{{index . "org.opencontainers.image.revision"}}{{end}}{{end}}'
+        '{{with index . "org.opencontainers.image.revision"}}{{.}}{{end}}{{end}}{{end}}'
     )
     r = shim(host, "image", "inspect", "-f", fmt, "vibe-devnet-tests:local")
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == f"{ident(5)} {REV}"
+    r = shim(host, "image", "inspect", "-f", fmt, "vibe-devnet-tests:bare")
+    assert r.returncode == 0 and r.stdout.strip() == ident(6), (r.stdout, r.stderr)
     r = shim(host, "image", "inspect", "vibe-devnet-tests:local")
     assert r.returncode == 0, r.stderr
     for args in (["build", "."], ["pull", "x"], ["image", "build", "."], ["image", "pull", "x"]):

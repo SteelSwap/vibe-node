@@ -278,7 +278,9 @@ services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
   this code makes `<repo>:<commit12>`, always from an image labelled with
   that commit, so the tag the check reads is the image compose starts.
 - *Retention.* After tagging, a long run keeps the 5 newest `<commit12>`
-  tags of each of the two repositories, by image creation time, and untags
+  tags of each of the two repositories, by image creation time (docker's
+  `.Created`, read as an instant whether docker prints it in UTC or with the
+  host's offset), and untags
   the older ones with a plain `docker image rm <repo>:<tag>` (the image goes
   when its last tag does). It never removes `:local` or any tag that is not
   12 hex digits, never touches another repository, never uses `--force` and

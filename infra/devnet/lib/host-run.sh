@@ -116,7 +116,9 @@ is_count() { case "$1" in "" | *[!0-9]*) return 1 ;; *) [ "$((10#$1))" -gt 0 ] ;
 # Every docker client this script starts runs without fd 7 (the short lock):
 # one left behind by a killed run must not keep the short slot locked.
 dk() { docker "$@" 7>&-; }
-IMAGE_FMT="{{.Id}} {{.Created}} {{with .Config}}{{with .Labels}}{{index . \"$REVISION_LABEL\"}}{{end}}{{end}}"
+# A bare {{index . "label"}} prints "<no value>" for a missing label; inside
+# {{with}} an absent or empty label prints nothing.
+IMAGE_FMT="{{.Id}} {{.Created}} {{with .Config}}{{with .Labels}}{{with index . \"$REVISION_LABEL\"}}{{.}}{{end}}{{end}}{{end}}"
 # image_info IMAGE: "ID CREATED REVISION" (REVISION empty if unlabelled); fails if absent.
 image_info() { dk image inspect -f "$IMAGE_FMT" "$1" 2>/dev/null; }
 
@@ -303,21 +305,28 @@ sweep_all() {
     for s in $SLOTS; do sweep "$s"; done
 }
 
-# sortable TIME: an RFC 3339 UTC time (docker's .Created) as a string that
-# sorts in time order; fails on any other form.
+# sortable TIME: an RFC 3339 time as docker prints .Created (UTC "Z" or a
+# local offset such as +02:00, with or without a fraction) as a string that
+# sorts in time order: zero-padded UTC epoch seconds, then nanoseconds. Fails
+# on any other form.
+RFC3339='^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.([0-9]+))?(Z|([+-])([0-9]{2}):([0-9]{2}))$'
 sortable() {
-    local t="$1" frac
-    case "$t" in
-        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) frac="" ;;
-        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].*Z)
-            frac="${t:20}"
-            frac="${frac%Z}"
-            case "$frac" in "" | *[!0-9]*) return 1 ;; esac
-            ;;
-        *) return 1 ;;
-    esac
-    frac="${frac}000000000"
-    echo "${t:0:19}.${frac:0:9}"
+    local y mo d h mi sec frac off=0 yy era yoe doy days
+    [[ "$1" =~ $RFC3339 ]] || return 1
+    y=$((10#${BASH_REMATCH[1]})) mo=$((10#${BASH_REMATCH[2]})) d=$((10#${BASH_REMATCH[3]}))
+    h=$((10#${BASH_REMATCH[4]})) mi=$((10#${BASH_REMATCH[5]})) sec=$((10#${BASH_REMATCH[6]}))
+    frac="${BASH_REMATCH[8]}000000000"
+    if [ "${BASH_REMATCH[9]}" != Z ]; then
+        off=$((10#${BASH_REMATCH[11]} * 3600 + 10#${BASH_REMATCH[12]} * 60))
+        [ "${BASH_REMATCH[10]}" = + ] || off=$((-off))
+    fi
+    # Days since 1970-01-01 of the civil date (proleptic Gregorian).
+    yy=$((mo <= 2 ? y - 1 : y))
+    era=$((yy / 400))
+    yoe=$((yy - era * 400))
+    doy=$(((153 * (mo > 2 ? mo - 3 : mo + 9) + 2) / 5 + d - 1))
+    days=$((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468))
+    printf '%012d.%s\n' "$((days * 86400 + h * 3600 + mi * 60 + sec - off))" "${frac:0:9}"
 }
 # The per-commit tags named by a HOLDER or QUEUE line of either slot.
 in_use_tags() {
