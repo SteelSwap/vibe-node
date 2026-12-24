@@ -458,18 +458,21 @@ def encode_telescope_into[T](
     st: HardForkState[T],
 ) -> None:
     """``encodeTelescope`` into ``buf``; ``encode_current`` appends the current state."""
+    from vibe.cardano.consensus.hardfork.history.era_params import _serialise
     from vibe.cardano.consensus.hardfork.history.summary import encode_bound_into
-    from vibe.cardano.ledger.core._cbor import enc_list_len
+
+    def list_len(n: int) -> bytes:
+        return _serialise(lambda e: e.encode_list_len(n))
 
     era = st.era  # UnsupportedEra for a Dijkstra telescope
-    buf += enc_list_len(len(st.past) + 1)
+    buf += list_len(len(st.past) + 1)
     for p in st.past:
         # encodePast: [pastStart, pastEnd] (State/Instances.hs:141-147)
-        buf += enc_list_len(2)
+        buf += list_len(2)
         encode_bound_into(buf, p.past_start)
         encode_bound_into(buf, p.past_end)
     # encodeCurrent: [currentStart, state] (State/Instances.hs:126-132)
-    buf += enc_list_len(2)
+    buf += list_len(2)
     encode_bound_into(buf, st.current.current_start)
     encode_current(buf, era, st.current.current_state)
 

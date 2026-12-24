@@ -205,6 +205,77 @@ def test_installed_cbor2_is_the_fork() -> None:
         assert CBOR2_FORK in json.loads(direct_url)["url"]
 
 
+# Retired vibe modules: the interim duplicates of ``vibe.cardano.binary`` that a
+# later module deleted. No vibe-node file may import them again, by any spelling
+# (``import m``, ``from m import x``, ``from parent import leaf``, relative), and
+# the files themselves must stay gone. ``ledger/core/_cbor.py`` was S4a's interim
+# cborg reader and byte encoders (m7.4.1); its codecs now read and write through
+# ``vibe.cardano.binary`` (VNODE-625).
+RETIRED_MODULES = ("vibe.cardano.ledger.core._cbor",)
+
+
+def _package_of(path: Path) -> str | None:
+    """The dotted package a file under a ``src/`` tree belongs to (for relative imports)."""
+    parts = path.relative_to(ROOT).parts
+    if "src" not in parts:
+        return None
+    return ".".join(parts[parts.index("src") + 1 : -1])
+
+
+def _imported_modules(tree: ast.AST, package: str | None) -> list[tuple[int, str]]:
+    """Every module an import names, ``from P import N`` also as ``P.N``.
+
+    Relative imports are resolved against ``package`` (the importing file's package).
+    """
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [(node.lineno, a.name) for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                if package is None:
+                    continue
+                pkg = package.split(".")
+                pkg = pkg[: len(pkg) - (node.level - 1)]
+                base = ".".join([*pkg, base] if base else pkg)
+            found.append((node.lineno, base))
+            found += [(node.lineno, f"{base}.{a.name}") for a in node.names]
+    return found
+
+
+def test_retired_modules_are_gone_and_not_imported() -> None:
+    violations = []
+    for mod in RETIRED_MODULES:
+        rel = Path(*mod.split(".")[2:]).with_suffix(".py")
+        if (VC / rel).exists():
+            violations.append(f"{(VC / rel).relative_to(ROOT)} exists")
+    for path in _repo_python_files():
+        tree = ast.parse(path.read_text(), filename=str(path))
+        rel = path.relative_to(ROOT).as_posix()
+        for line, name in _imported_modules(tree, _package_of(path)):
+            if any(name == m or name.startswith(m + ".") for m in RETIRED_MODULES):
+                violations.append(f"{rel}:{line} imports {name}")
+    assert not violations, "\n".join(violations)
+
+
+def test_retired_module_guard_resolves_every_spelling() -> None:
+    core, plutus = "vibe.cardano.ledger.core", "vibe.cardano.ledger.core.plutus"
+    for package, src in (
+        (core, "import vibe.cardano.ledger.core._cbor\n"),
+        (core, "from vibe.cardano.ledger.core._cbor import Reader\n"),
+        (core, "from vibe.cardano.ledger.core import _cbor\n"),
+        (core, "from . import _cbor\n"),
+        (core, "from ._cbor import enc_uint\n"),
+        (plutus, "def f():\n    from .._cbor import enc_uint\n"),
+        (plutus, "def f():\n    from .. import _cbor\n"),
+    ):
+        names = {n for _, n in _imported_modules(ast.parse(src), package)}
+        assert RETIRED_MODULES[0] in names, src
+    names = {n for _, n in _imported_modules(ast.parse("from . import _cbor\n"), plutus)}
+    assert RETIRED_MODULES[0] not in names
+
+
 def test_guard_detects_lazy_imports() -> None:
     src = "def f():\n    import cbor2pure\n    from nacl.signing import VerifyKey\n"
     roots = {r for _, r in _imported_roots(ast.parse(src))}

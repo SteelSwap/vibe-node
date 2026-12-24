@@ -15,7 +15,7 @@ Rule for each leaf:
 
 * if the owner's contract **declares** the codec (``decode_credential``,
   ``decode_proposal_procedure``, ``serialise_account_address``,
-  ``ConwayPParams.from_cbor``/``to_cbor``, ``PParamsUpdate.to_cbor``,
+  ``ConwayPParams.decode``/``to_cbor``, ``PParamsUpdate.to_cbor``,
   ``UnitInterval``/``ProtVer``/``Coin`` codecs), it is called, even while it
   is still a stub;
 * otherwise (no contract names it: the *encoders* of the wire types, and the
@@ -25,7 +25,9 @@ Rule for each leaf:
   instance cited on each function, and is replaced by the owner's codec when one is
   published (m7.1.4 credentials and hashes, m7.1.0b ``DRep``, m7.1.9 procedure types).
 
-Encoders produce what ``cardano-ledger-binary``'s ``EncCBOR`` instances produce for
+Encoders return the bytes the serialization layer's ``Encoder``
+(``vibe.cardano.binary.encoder``, cborg's writer) produces for what
+``cardano-ledger-binary``'s ``EncCBOR`` instances write for
 the Conway protocol versions 9-11 (from version 9 sets carry tag 258; maps and
 lists of more than 23 entries are indefinite-length,
 ``variableListLenEncoding``/``variableMapLenEncoding``,
@@ -36,6 +38,7 @@ functions give that order for keys that have no Python ordering.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from typing import Any, TypeVar
 
@@ -46,8 +49,13 @@ from vibe.cardano.binary.decoder import (
     decode_record_sum,
     match_size,
 )
-from vibe.cardano.binary.decoding import Decoder, DecoderErrorCustom, DecoderErrorUnknownTag
-from vibe.cardano.ledger.core import _cbor
+from vibe.cardano.binary.decoding import Decoder, DecoderErrorUnknownTag, Version
+from vibe.cardano.binary.encoder import (
+    SET_TAG,
+    Encoder,
+    variable_list_len_encoding,
+    variable_map_len_encoding,
+)
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
 from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
@@ -79,14 +87,51 @@ T = TypeVar("T")
 K = TypeVar("K")
 V = TypeVar("V")
 
-#: ``lengthThreshold`` (Encoder.hs:453-456): containers above it are indefinite.
-_LENGTH_THRESHOLD = 23
-#: ``setTag`` (Decoder.hs:893-894).
-_SET_TAG = 258
+#: The Conway protocol versions' encoder version (``eraProtVerLow @ConwayEra``); no
+#: encoder here reads it, the length and tag rules below are those of 9-11.
+_CONWAY_VERSION = Version(9)
 _ADDR_HASH_SIZE = 28  # Blake2b_224 (KeyHash, ScriptHash)
 _HASH_SIZE = 32  # Blake2b_256 (SafeHash, TxId)
 _URL_LIMIT = 128  # textDecCBOR 128 from version 9 (BaseTypes.hs:679-686)
 _CBOR_NULL = b"\xf6"
+
+
+def _encode(write: Callable[[Encoder], None]) -> bytes:
+    """``serialize'``: the bytes ``write`` puts on a fresh ``Encoder``."""
+    e = Encoder(_CONWAY_VERSION)
+    write(e)
+    return e.result()
+
+
+def _pre_encoded(parts: Sequence[bytes]) -> Callable[[Encoder], None]:
+    """``foldMap encodePreEncoded parts``: already-encoded items, in order."""
+
+    def contents(e: Encoder) -> None:
+        for part in parts:
+            e.encode_pre_encoded(part)
+
+    return contents
+
+
+# The constructor heads take only the constant arguments written at their call
+# sites, so each is encoded once (a fresh ``Encoder`` per head made these codecs
+# several times slower than the byte helpers they replace).
+@functools.cache
+def _list_len(n: int) -> bytes:
+    """``encodeListLen n``."""
+    return _encode(lambda e: e.encode_list_len(n))
+
+
+@functools.cache
+def _sum_head(n: int, tag: int) -> bytes:
+    """``encodeListLen n <> encodeWord tag``: the header of a ``Sum`` constructor (Coders.hs)."""
+
+    def write(e: Encoder) -> None:
+        e.encode_list_len(n)
+        e.encode_word(tag)
+
+    return _encode(write)
+
 
 # ---------------------------------------------------------------------------
 # Container encoders (Cardano.Ledger.Binary.Encoding.Encoder)
@@ -96,9 +141,7 @@ _CBOR_NULL = b"\xf6"
 def enc_list(items: Iterable[bytes]) -> bytes:
     """``variableListLenEncoding`` of already-encoded items (Encoder.hs:458-468)."""
     parts = list(items)
-    if len(parts) > _LENGTH_THRESHOLD:
-        return b"\x9f" + b"".join(parts) + _cbor.enc_break()
-    return _cbor.enc_list_len(len(parts)) + b"".join(parts)
+    return _encode(lambda e: variable_list_len_encoding(e, len(parts), _pre_encoded(parts)))
 
 
 def enc_seq(xs: Sequence[T], enc: Callable[[T], bytes]) -> bytes:
@@ -114,21 +157,19 @@ def enc_map(
 ) -> bytes:
     """``encodeMap`` from version 2 (Encoder.hs:397-408): keys ascending, variable length."""
     ks = sorted(m, key=key) if key is not None else sorted(m)  # type: ignore[type-var]
-    body = b"".join(enc_k(k) + enc_v(m[k]) for k in ks)
-    if len(ks) > _LENGTH_THRESHOLD:
-        return _cbor.enc_map_len_indef() + body + _cbor.enc_break()
-    return _cbor.enc_map_len(len(ks)) + body
+    parts = [enc_k(k) + enc_v(m[k]) for k in ks]
+    return _encode(lambda e: variable_map_len_encoding(e, len(ks), _pre_encoded(parts)))
 
 
 def enc_set(s: Set[T], enc: Callable[[T], bytes], key: Callable[[T], Any] | None = None) -> bytes:
     """``encodeSet`` from version 9 (Encoder.hs:479-491): tag 258, ascending, variable length."""
     xs = sorted(s, key=key) if key is not None else sorted(s)  # type: ignore[type-var]
-    return _cbor.enc_tag(_SET_TAG) + enc_list(enc(x) for x in xs)
+    return _encode(lambda e: e.encode_tag(SET_TAG)) + enc_list(enc(x) for x in xs)
 
 
 def enc_strict_maybe(x: T | None, enc: Callable[[T], bytes]) -> bytes:
     """``encodeStrictMaybe`` (Encoder.hs:331-334): ``[]`` or ``[x]``."""
-    return _cbor.enc_list_len(0) if x is None else _cbor.enc_list_len(1) + enc(x)
+    return _list_len(0) if x is None else _list_len(1) + enc(x)
 
 
 def enc_maybe(x: T | None, enc: Callable[[T], bytes]) -> bytes:
@@ -143,7 +184,7 @@ def enc_null_strict_maybe(x: T | None, enc: Callable[[T], bytes]) -> bytes:
 
 def enc_word(n: int) -> bytes:
     """``encodeWord64`` (``EpochNo``, ``Word16``, ...): shortest unsigned head."""
-    return _cbor.enc_uint(n)
+    return _encode(lambda e: e.encode_word64(n))
 
 
 def enc_bool(b: bool) -> bytes:
@@ -154,20 +195,6 @@ def enc_bool(b: bool) -> bytes:
 # ---------------------------------------------------------------------------
 # Container decoders shared by the governance codecs
 # ---------------------------------------------------------------------------
-
-
-def via_owner_reader(d: Decoder, from_cbor: Callable[[bytes, int], T]) -> T:
-    """Run an owner's ``from_cbor(bytes, version)`` on the next data item.
-
-    The base-type contracts (m7.4.1) decode with the interim ``_cbor.Reader``; this
-    slices the next term out of ``d`` and decodes it there at ``d``'s version, so
-    exactly one item is consumed either way.
-    """
-    _, raw = d.with_slice(lambda d: d.skip_term())  # type: ignore[attr-defined]
-    try:
-        return from_cbor(raw, d.version)
-    except _cbor.CborDecodeError as e:
-        raise DecoderErrorCustom("governance leaf", str(e)) from e
 
 
 def rec_d(d: Decoder, n: int, body: Callable[[Decoder], T]) -> T:
@@ -213,7 +240,7 @@ def dec_epoch_no(d: Decoder) -> int:
 
 def enc_hash(h: bytes) -> bytes:
     """``encCBOR (Hash h a)``: the hash bytes (``encodeBytes``)."""
-    return _cbor.enc_bytes(h)
+    return _encode(lambda e: e.encode_bytes(h))
 
 
 def dec_key_hash(d: Decoder) -> KeyHash:
@@ -240,8 +267,8 @@ def enc_credential(c: Credential) -> bytes:
     vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Credential.hs:322-325.
     """
     if isinstance(c, KeyHashObj):
-        return _cbor.enc_list_len(2) + _cbor.enc_uint(0) + enc_hash(c.key_hash)
-    return _cbor.enc_list_len(2) + _cbor.enc_uint(1) + enc_hash(c.script_hash)
+        return _sum_head(2, 0) + enc_hash(c.key_hash)
+    return _sum_head(2, 1) + enc_hash(c.script_hash)
 
 
 def credential_key(c: Credential) -> tuple[int, bytes]:
@@ -265,12 +292,12 @@ def dec_credential(d: Decoder) -> Credential:
 def enc_drep(drep: DRep) -> bytes:
     """``EncCBOR DRep`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/DRep.hs:74-88)."""
     if isinstance(drep, DRepKeyHash):
-        return _cbor.enc_list_len(2) + _cbor.enc_uint(0) + enc_hash(drep.key_hash)
+        return _sum_head(2, 0) + enc_hash(drep.key_hash)
     if isinstance(drep, DRepScriptHash):
-        return _cbor.enc_list_len(2) + _cbor.enc_uint(1) + enc_hash(drep.script_hash)
+        return _sum_head(2, 1) + enc_hash(drep.script_hash)
     if isinstance(drep, DRepAlwaysAbstain):
-        return _cbor.enc_list_len(1) + _cbor.enc_uint(2)
-    return _cbor.enc_list_len(1) + _cbor.enc_uint(3)
+        return _sum_head(1, 2)
+    return _sum_head(1, 3)
 
 
 def drep_key(drep: DRep) -> tuple[int, bytes]:
@@ -322,7 +349,7 @@ def dec_drep_state(d: Decoder) -> object:
 
 def enc_coin(c: Coin | int) -> bytes:
     """``EncCBOR Coin``: ``encodeInteger`` (Coin.hs:105)."""
-    return c.to_cbor() if isinstance(c, Coin) else _cbor.enc_integer(c)
+    return c.to_cbor() if isinstance(c, Coin) else _encode(lambda e: e.encode_integer(c))
 
 
 def dec_coin(d: Decoder) -> Coin:
@@ -355,10 +382,10 @@ def enc_unit_interval(u: Any) -> bytes:
 
 
 def dec_unit_interval(d: Decoder) -> Any:
-    """``DecCBOR UnitInterval`` (owner m7.4.1, ``UnitInterval.from_cbor``)."""
+    """``DecCBOR UnitInterval`` (owner m7.4.1, ``UnitInterval.decode``)."""
     from vibe.cardano.ledger.core.base_types import UnitInterval
 
-    return via_owner_reader(d, UnitInterval.from_cbor)
+    return UnitInterval.decode(d)
 
 
 # ---------------------------------------------------------------------------
@@ -368,7 +395,7 @@ def dec_unit_interval(d: Decoder) -> Any:
 
 def enc_gov_action_id(g: GovActionId) -> bytes:
     """``EncCBOR GovActionId``: ``[txid, ix]`` (Procedures.hs:189-194)."""
-    return _cbor.enc_list_len(2) + enc_hash(g.tx_id) + enc_word(g.gov_action_ix)
+    return _list_len(2) + enc_hash(g.tx_id) + enc_word(g.gov_action_ix)
 
 
 def dec_gov_action_id(d: Decoder) -> GovActionId:
@@ -382,7 +409,7 @@ def dec_gov_action_id(d: Decoder) -> GovActionId:
 
 def enc_vote(v: Vote) -> bytes:
     """``EncCBOR Vote`` = ``encodeEnum`` (``encodeInt . fromEnum``, Procedures.hs:428-429)."""
-    return _cbor.enc_uint(int(v))
+    return _encode(lambda e: e.encode_int(int(v)))
 
 
 def dec_vote(d: Decoder) -> Vote:
@@ -398,7 +425,13 @@ def enc_anchor(a: Anchor) -> bytes:
 
     vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:1012-1017.
     """
-    return _cbor.enc_list_len(2) + _cbor.enc_text(a.url) + enc_hash(a.data_hash)
+
+    def write(e: Encoder) -> None:
+        e.encode_list_len(2)
+        e.encode_string(a.url)
+        e.encode_bytes(a.data_hash)
+
+    return _encode(write)
 
 
 def dec_anchor(d: Decoder) -> Anchor:
@@ -420,7 +453,7 @@ def dec_anchor(d: Decoder) -> Anchor:
 def enc_constitution(c: Constitution) -> bytes:
     """``EncCBOR Constitution``: ``[anchor, scripthash / null]`` (Procedures.hs:1058-1063)."""
     return (
-        _cbor.enc_list_len(2)
+        _list_len(2)
         + enc_anchor(c.anchor)
         + enc_null_strict_maybe(c.guardrails_script_hash, enc_hash)
     )
@@ -449,7 +482,8 @@ def enc_account_address(a: Any) -> bytes:
     """``EncCBOR AccountAddress``: the bytes of the owner's ``serialise_account_address`` (m7.1.4)."""
     from vibe.cardano.ledger.core.address import serialise_account_address
 
-    return _cbor.enc_bytes(serialise_account_address(a))
+    raw = serialise_account_address(a)
+    return _encode(lambda e: e.encode_bytes(raw))
 
 
 def enc_prot_ver(pv: Any) -> bytes:
@@ -466,36 +500,28 @@ def enc_gov_action(ga: GovAction) -> bytes:
     gid = enc_null_strict_maybe
     if isinstance(ga, ParameterChange):
         return (
-            _cbor.enc_list_len(4)
-            + _cbor.enc_uint(0)
+            _sum_head(4, 0)
             + gid(ga.prev_gov_action_id, enc_gov_action_id)
             + enc_pparams_update(ga.pparams_update)
             + gid(ga.guardrails_script_hash, enc_hash)
         )
     if isinstance(ga, HardForkInitiation):
         return (
-            _cbor.enc_list_len(3)
-            + _cbor.enc_uint(1)
+            _sum_head(3, 1)
             + gid(ga.prev_gov_action_id, enc_gov_action_id)
             + enc_prot_ver(ga.protocol_version)
         )
     if isinstance(ga, TreasuryWithdrawals):
         return (
-            _cbor.enc_list_len(3)
-            + _cbor.enc_uint(2)
+            _sum_head(3, 2)
             + enc_map(ga.withdrawals, enc_account_address, enc_coin, account_address_key)
             + gid(ga.guardrails_script_hash, enc_hash)
         )
     if isinstance(ga, NoConfidence):
-        return (
-            _cbor.enc_list_len(2)
-            + _cbor.enc_uint(3)
-            + gid(ga.prev_gov_action_id, enc_gov_action_id)
-        )
+        return _sum_head(2, 3) + gid(ga.prev_gov_action_id, enc_gov_action_id)
     if isinstance(ga, UpdateCommittee):
         return (
-            _cbor.enc_list_len(5)
-            + _cbor.enc_uint(4)
+            _sum_head(5, 4)
             + gid(ga.prev_gov_action_id, enc_gov_action_id)
             + enc_set(ga.members_to_remove, enc_credential, credential_key)
             + enc_map(ga.members_to_add, enc_credential, enc_word, credential_key)
@@ -503,13 +529,12 @@ def enc_gov_action(ga: GovAction) -> bytes:
         )
     if isinstance(ga, NewConstitution):
         return (
-            _cbor.enc_list_len(3)
-            + _cbor.enc_uint(5)
+            _sum_head(3, 5)
             + gid(ga.prev_gov_action_id, enc_gov_action_id)
             + enc_constitution(ga.constitution)
         )
     if isinstance(ga, InfoAction):
-        return _cbor.enc_list_len(1) + _cbor.enc_uint(6)
+        return _sum_head(1, 6)
     raise TypeError(f"not a GovAction: {ga!r}")
 
 
@@ -519,7 +544,7 @@ def enc_proposal_procedure(pp: ProposalProcedure) -> bytes:
     Procedures.hs:582-589.
     """
     return (
-        _cbor.enc_list_len(4)
+        _list_len(4)
         + enc_coin(pp.deposit)
         + enc_account_address(pp.return_addr)
         + enc_gov_action(pp.gov_action)
@@ -545,10 +570,10 @@ def enc_pparams(pp: Any) -> bytes:
 
 
 def dec_pparams(d: Decoder) -> Any:
-    """``DecCBOR (PParams ConwayEra)``: the owner's ``ConwayPParams.from_cbor`` (m7.4.2)."""
+    """``DecCBOR (PParams ConwayEra)``: the owner's ``ConwayPParams.decode`` (m7.4.2)."""
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 
-    return via_owner_reader(d, ConwayPParams.from_cbor)
+    return ConwayPParams.decode(d)
 
 
 def enc_pparams_update(ppu: Any) -> bytes:
