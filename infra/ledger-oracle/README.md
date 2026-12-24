@@ -1490,6 +1490,49 @@ verdict.
 The requests the tests send are the ones in "Envelope oracle requests" of
 `tests/conformance/consensus/test_envelope_oracle.py`.
 
+## RealPoint endpoints (VNODE-637)
+
+**Status: source only, not built.** The ops are in `src/LedgerOracle/RealPoint.hs`
+and dispatched from `Rpc.hs`. No image has these ops yet; they are built with
+the next oracle re-pin, and the pin is then recorded here.
+
+`LedgerOracle.RealPoint` answers the Cardano block's `RealPoint` codec with the
+11.2.4 libraries (ouroboros-consensus 88ae3dbc). The block is `CardanoBlock
+StandardCrypto` and the hash codec is `Serialise (HeaderHash blk)`, that is
+`OneEraHash`'s, which is `ShortByteString`'s
+(`HardFork/Combinator/AcrossEras.hs:436-437`): the one the LedgerDB passes as
+`decHash` (`readExtLedgerState … decode`, `Storage/LedgerDB/V2/InMemory.hs:257`).
+
+```json
+{"op": "encode_real_point", "point": {"slot": 1000, "hash": "0001…1f"}, "with_origin": true}
+{"ok": true, "cbor": "8182…"}
+{"op": "decode_real_point", "cbor": "8201582000…"}
+{"ok": true, "accepted": true, "consumed": 36, "origin": false, "point": {"slot": 1, "hash": "00…"}}
+{"op": "decode_snapshot_envelope", "cbor": "838000"}
+{"ok": true, "accepted": true, "consumed": 3}
+```
+
+| `op` | Request | Haskell | Answer |
+|---|---|---|---|
+| `encode_real_point` | `point` (`{slot: Word64, hash: HEX}`, or `null` for `Origin`), `with_origin` (default `false`) | `encodeRealPoint encode` (`Block/RealPoint.hs:78-86`); with `with_origin`, `encodeWithOrigin` of it (`Util/CBOR.hs:344-345`, cardano-binary `encodeMaybe`). A `null` point needs `with_origin` | `{cbor}` |
+| `decode_real_point` | `cbor`, `with_origin` (default `false`) | cborg `deserialiseFromBytes` of `decodeRealPoint decode` (`RealPoint.hs:88-93`); with `with_origin`, of `decodeWithOrigin` of it (`Util/CBOR.hs:347-348`, cardano-binary `decodeMaybe`) | `{accepted: true, consumed, origin, point}` or `{accepted: false, error_offset, error}` (`show` of the `DeserialiseFailure`) |
+| `decode_snapshot_envelope` | `cbor` | cborg `deserialiseFromBytes` of `decodeLBackwardsCompatible (Proxy @blk) (pure ()) decode` (`Storage/LedgerDB/Snapshots.hs:486-511`): the envelope of a LedgerDB `state` file up to the ledger state, `[1, …]` or the old format's tip (`decodeWithOrigin (decodeRealPoint decodeHash)`) and chain length | `{accepted: true, consumed}` or `{accepted: false, error_offset, error}` |
+
+`consumed` is the number of bytes read: cborg leaves the bytes after the value
+over, which is not an error here.
+
+`python -m vibe.tools.oracle.real_point_vectors` freezes the answers to its
+corpus (spelled-out bytes: points at every CBOR head width, short and empty
+hashes, non-shortest heads, indefinite and wrong-length lists and byte
+strings, wrong types, truncations, leftovers, and the snapshot envelope's
+versioned and old-format starts) into
+`packages/vibe-cardano/tests/consensus/golden/real_point.oracle.jsonl`, with
+the pinned image ID in `real_point.oracle.meta.json`; `--check` compares.
+`packages/vibe-cardano/tests/consensus/test_real_point.py` checks vibe's
+`encode_real_point`, `decode_real_point` and the Cardano snapshot envelope
+reader against every row. Until the file exists those tests skip with the
+reason "VNODE-637: RealPoint oracle vectors not frozen".
+
 ## Plutus ledger-API endpoints (m7.5.7)
 
 `LedgerOracle.Plutus` answers with plutus-ledger-api and plutus-core
