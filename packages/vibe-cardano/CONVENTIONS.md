@@ -1,6 +1,6 @@
 # vibe-cardano conventions (M7 rework)
 
-These rules bind every M7 module PR. They come from the M7 rework plan
+These rules bind every M7 module and the PR that lands it. They come from the M7 rework plan
 (public version: [`docs/development/rework-plan.md`](../../docs/development/rework-plan.md),
 §2.1–§2.3). Where this file and the plan disagree, the plan wins; fix this file.
 
@@ -133,7 +133,9 @@ oracle case.
   challenge needs ≥90% of commits to carry them.
 - The PR template (`.github/pull_request_template.md`) carries the
   Haskell-evidence checklist. Fill every item.
-- PR titles carry the Plane id: `M7.6.6 (VNODE-512): ChainSel …`.
+- PR titles carry the Plane id: `M7.6.6 (VNODE-512): ChainSel …`. An
+  integration PR's title names the wave and lanes; its body gives each
+  module's id and Plane id.
 - Every module adds exactly one status file, `docs/status/m7.<sys>.<k>.toml`
   (format in `docs/hooks/m7_status.py`), and nothing else in the status
   plumbing. The docs site generates the M7 tables from these files.
