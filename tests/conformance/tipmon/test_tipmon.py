@@ -470,10 +470,13 @@ def test_summary_of_a_stopped_vibe_reports_a_failure_span():
         }
     ]
     assert d["verdict"] == {
+        "run": "vibe",
+        "vibe_observed": True,
         "vibe_agreed": False,
         "control_agreed": True,
         "watchdog_ok": True,
         "ok": False,
+        "reasons": ["vibe: 10 of 30 rounds did not agree"],
     }
     assert d["nodes"]["vibe"]["failures"] == {"unreachable": 10}
     json.dumps(d)  # serialisable
@@ -515,6 +518,126 @@ def test_replay_range_uses_outside_rounds_as_context():
     assert part["classes"]["control"]["agreed"] == 10
 
 
+# ---------------------------------------------------------------------------
+# The verdict needs vibe: a run in which vibe produced nothing fails closed
+# ---------------------------------------------------------------------------
+
+
+def _chain_rows(n, vibe=None):
+    """``n`` rounds of one chain on both Haskell nodes; ``vibe(i, t)`` is vibe's sample."""
+    rows = []
+    for i in range(n):
+        t = tip(100 + 2 * i, 5 + i)
+        row = {"haskell-node-1": ok(t), "haskell-node-2": ok(t)}
+        if vibe is not None:
+            row["vibe"] = vibe(i, t)
+        rows.append(row)
+    return rows
+
+
+def test_normal_agreement_is_ok():
+    mon, _ = _run_fake(_chain_rows(20, lambda i, t: ok(t)), grace_s=2.0)
+    d = mon.summary.to_dict(1020.0)
+    assert d["run"] == "vibe"
+    assert d["verdict"] == {
+        "run": "vibe",
+        "vibe_observed": True,
+        "vibe_agreed": True,
+        "control_agreed": True,
+        "watchdog_ok": True,
+        "ok": True,
+        "reasons": [],
+    }
+    assert d["nodes"]["vibe"]["past_genesis"] == 20
+
+
+def test_a_run_without_vibe_is_not_ok_unless_declared_a_control():
+    """Two Haskell nodes in agreement and no vibe node: nothing disagreed, but nothing was tested."""
+    mon, _ = _run_fake(_chain_rows(20), nodes=[H1, H2], grace_s=2.0)
+    v = mon.summary.to_dict(1020.0)["verdict"]
+    assert v["run"] == "vibe"
+    assert v["control_agreed"] is True and v["vibe_agreed"] is None
+    assert v["vibe_observed"] is False
+    assert v["ok"] is False
+    assert any("no vibe node is monitored" in r for r in v["reasons"])
+
+
+def test_a_vibe_that_only_reports_genesis_is_not_ok():
+    """Genesis agrees with every Haskell tip within the slot window, but vibe followed nothing."""
+    mon, _ = _run_fake(_chain_rows(20, lambda i, t: ok(GENESIS_TIP)), grace_s=2.0)
+    v = mon.summary.to_dict(1020.0)["verdict"]
+    assert v["vibe_agreed"] is True  # every round agrees through genesis
+    assert v["vibe_observed"] is False
+    assert v["ok"] is False
+    assert v["reasons"] == ["vibe: no vibe node reported a tip past genesis in a judged round"]
+
+
+def test_a_vibe_with_no_haskell_node_to_compare_is_not_ok():
+    v2 = NodeSpec("vibe-2", "vibe", "ping", "vibe-2:3001")
+    t = tip(100, 5)
+    mon, _ = _run_fake([{"vibe": ok(t), "vibe-2": ok(t)}] * 5, nodes=[V, v2], grace_s=0.0)
+    v = mon.summary.to_dict(1005.0)["verdict"]
+    assert v["vibe_agreed"] is None and v["control_agreed"] is None
+    assert v["ok"] is False
+    assert v["reasons"] == ["vibe: no Haskell node to compare vibe with"]
+
+
+def test_a_declared_haskell_control_run_is_ok_without_vibe_and_labelled():
+    mon, sunk = _run_fake(_chain_rows(20), nodes=[H1, H2], grace_s=2.0, haskell_control=True)
+    d = mon.summary.to_dict(1020.0)
+    assert d["run"] == "haskell-control"
+    assert d["verdict"] == {
+        "run": "haskell-control",
+        "vibe_observed": None,
+        "vibe_agreed": None,
+        "control_agreed": True,
+        "watchdog_ok": True,
+        "ok": True,
+        "reasons": [],
+    }
+    # A replay judges the same rounds as a control only when told so.
+    rounds = read_rounds(r.to_json() for r in sunk)
+    assert replay(rounds, [H1, H2], grace_s=2.0, haskell_control=True)["verdict"]["ok"] is True
+    assert replay(rounds, [H1, H2], grace_s=2.0)["verdict"]["ok"] is False
+
+
+def test_a_haskell_control_run_still_fails_on_a_haskell_divergence():
+    rows = _chain_rows(10)
+    rows[5]["haskell-node-2"] = ok(tip(110, 10, "b"))
+    mon, _ = _run_fake(rows, nodes=[H1, H2], grace_s=0.0, haskell_control=True)
+    v = mon.summary.to_dict(1010.0)["verdict"]
+    assert v["run"] == "haskell-control" and v["ok"] is False
+    assert v["reasons"] == ["control: 1 of 10 rounds did not agree"]
+
+
+def test_a_haskell_control_run_refuses_a_vibe_node():
+    with pytest.raises(ValueError, match="monitors no vibe node"):
+        TipMon(NODES, lambda n: tipmon.MISSING, clock=lambda: 0.0, haskell_control=True)
+    with pytest.raises(SystemExit, match="monitors no vibe node"):
+        tipmon.main(
+            [
+                "replay",
+                "--haskell-control",
+                "--samples",
+                "x",
+                "--node",
+                f"vibe=vibe:ping:{V.target}",
+            ]
+        )
+
+
+def test_the_cli_exit_status_follows_the_verdict(tmp_path):
+    """``tipmon replay``: 1 for a Haskell-only run, 0 when it is declared a control."""
+    _, sunk = _run_fake(_chain_rows(20), nodes=[H1, H2], grace_s=2.0)
+    samples = tmp_path / "samples.jsonl"
+    samples.write_text("".join(r.to_json() + "\n" for r in sunk))
+    nodes = [a for n in (H1, H2) for a in ("--node", f"{n.name}=haskell:cli:{n.target}")]
+    base = ["replay", "--samples", str(samples), "--grace", "2", *nodes]
+    assert tipmon.main([*base, "--out", str(tmp_path / "a.json")]) == 1
+    assert tipmon.main([*base, "--haskell-control", "--out", str(tmp_path / "b.json")]) == 0
+    assert json.loads((tmp_path / "b.json").read_text())["run"] == "haskell-control"
+
+
 RECORDED_NODES = [
     NodeSpec.parse("haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket"),
     NodeSpec.parse("haskell-node-2=haskell:cli:/sockets/haskell-node-2/node.socket"),
@@ -549,10 +672,17 @@ def test_recorded_devnet_control_rounds():
     assert [t["node"] for t in d["watchdog"]["trips"]] == ["vibe-uv-standin"]
     assert d["nodes"]["haskell-node-1"]["max_quiet_s"] < h.stall_timeout_s
     assert d["verdict"] == {
+        "run": "vibe",
+        "vibe_observed": False,
         "vibe_agreed": False,
         "control_agreed": True,
         "watchdog_ok": False,
         "ok": False,
+        "reasons": [
+            "vibe: 88 of 88 rounds did not agree",
+            "watchdog: 1 stall trip(s)",
+            "vibe: no vibe node reported a tip past genesis in a judged round",
+        ],
     }
 
 
