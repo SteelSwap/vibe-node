@@ -1,0 +1,119 @@
+{
+  "bytes": 5795673,
+  "check": "python -m vibe.tools.oracle.genheader_crafted --check",
+  "coverage": {
+    "by_edit": {
+      "active_slot_coeff_1": {
+        "Valid": 1000
+      },
+      "active_slot_coeff_1_100": {
+        "VRFLeaderValueTooBig": 954,
+        "Valid": 46
+      },
+      "cold_key_other_counter_kept": {
+        "VRFKeyUnknown": 1000
+      },
+      "cold_key_other_counter_other": {
+        "NoCounterForKeyHashOCERT": 1000
+      },
+      "counters_empty": {
+        "CounterOverIncrementedOCERT": 1000
+      },
+      "kes_evolution_far": {
+        "InvalidKesSignatureOCERT": 1000
+      },
+      "kes_sig_leaf_flip": {
+        "InvalidKesSignatureOCERT": 1000
+      },
+      "kes_sig_root_flip": {
+        "InvalidKesSignatureOCERT": 1000
+      },
+      "max_kes_evo_0": {
+        "KESAfterEndOCERT": 1000
+      },
+      "max_kes_evo_wrap": {
+        "KESAfterEndOCERT": 1000
+      },
+      "nonce_other": {
+        "VRFKeyBadProof": 1000
+      },
+      "ocert_sigma_flip": {
+        "InvalidSignatureOCERT": 1000
+      },
+      "relabel": {
+        "CounterOverIncrementedOCERT": 1000,
+        "CounterTooSmallOCERT": 1000,
+        "InvalidKesSignatureOCERT": 1000,
+        "InvalidSignatureOCERT": 1000,
+        "KESAfterEndOCERT": 1000,
+        "KESBeforeStartOCERT": 1000
+      },
+      "slots_per_kes_period_1": {
+        "KESAfterEndOCERT": 1000
+      },
+      "slots_per_kes_period_max": {
+        "KESBeforeStartOCERT": 1000
+      },
+      "vrf_key_other": {
+        "VRFKeyWrongVRFKey": 1000
+      }
+    },
+    "rows": 21000
+  },
+  "exporter": {
+    "compiler": "ghc-9.6.7",
+    "crafter": "packages/vibe-tools/src/vibe/tools/oracle/genheader_crafted.py (EDITS)",
+    "entrypoint": {
+      "validate": "gen-header"
+    },
+    "image": "vibe-node/ledger-oracle:11.2.4-m7010c",
+    "image_id": "sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+    "packages": {
+      "QuickCheck": "2.18.0.0",
+      "cardano-crypto-class": "2.6.0.1",
+      "cardano-crypto-praos": "2.2.4.0",
+      "cardano-ledger-binary": "1.10.1.0",
+      "cardano-ledger-core": "1.23.0.0",
+      "cardano-protocol": "0.2.0.3",
+      "cardano-protocol-tpraos": "1.6.0.1",
+      "optparse-applicative": "0.19.0.0",
+      "ouroboros-consensus": "5.5.0.0",
+      "with-utf8": "1.1.0.0"
+    },
+    "pinned": true
+  },
+  "fields": {
+    "edit": "str: the EDITS entry applied (vibe.tools.oracle.genheader_crafted)",
+    "i": "int: the source row's i in gen-header/samples.jsonl.gz",
+    "message": "str or null: Haskell's show of the PraosValidationErr (Headers.hs:85)",
+    "sample_sha256": "hex: SHA-256 of encode_samples([crafted sample]), the JSON validate read",
+    "verdict": "str: 'Valid' (accepted as NoMutation) or 'Invalid'"
+  },
+  "file": "verdicts.jsonl.gz",
+  "gzip": {
+    "bytes": 1482105,
+    "filename": null,
+    "level": 9,
+    "mtime": 0,
+    "sha256": "a1b4620d6dd2cbc41888eff9dd6064dd183f9483a50c7e67d3276be724b20736"
+  },
+  "haskell": {
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "package": "ouroboros-consensus-5.5.0.0",
+    "sources": {
+      "ouroboros-consensus-cardano/app/GenHeader/Parsers.hs": "8445e3368e1f377e0922f9b19fa9cfa5ab69588822a72908b601dc887e19f4ee",
+      "ouroboros-consensus-cardano/app/gen-header.hs": "b3c99ee113a65291396d859d7d6c9741b512245cbbdb8123f43f737a7fe5939c",
+      "ouroboros-consensus-cardano/src/unstable-cardano-tools/Cardano/Tools/Headers.hs": "21187f3b0dc09ed7b68a23ad1ddaaef168859093667a81acb43e57d0c1caf93a",
+      "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs": "762e9bf1525402c759ad57f498dda8347b89d88ff5e7c14a9989042c0b908e6f",
+      "ouroboros-consensus-protocol/src/unstable-protocol-testlib/Test/Ouroboros/Consensus/Protocol/Praos/Header.hs": "2fbc765f87da316cb5d5a8508da13307a2fca66208995fc11bb39c04ebcef3aa"
+    },
+    "target": "cardano-node 11.2.4",
+    "validate": "Cardano.Tools.Headers.validate (Headers.hs:80-112): doValidateKESSignature then doValidateVRFSignature (Praos.hs:576-671); every sample is labelled NoMutation, so a rejection prints Invalid NoMutation (show err) (Headers.hs:85)"
+  },
+  "regenerate": "python -m vibe.tools.oracle.genheader_crafted --run",
+  "sha256": "07c11d0c09fa9f3c7f52de973c33cfa421cbdf7e164cdb9ffc23cfbbef95f519",
+  "source": {
+    "file": "tests/conformance/vectors/consensus/gen-header/samples.jsonl.gz",
+    "sha256": "f52c0a9d3f8d69518ddfcab81d9a1bbbe38be022019044736440da650906165f"
+  }
+}

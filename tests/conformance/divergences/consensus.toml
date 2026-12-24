@@ -230,12 +230,14 @@ note = "Byron genesis contents are not schema-checked: Haskell refuses malformed
 
 # --- m7.0.10c gen-header vectors (VNODE-545): 7,000 Praos headers from Haskell's
 # genSample with Haskell's validate verdicts (tests/conformance/vectors/consensus/gen-header/).
-# vibe's header envelope, view and checks are stubs (the decode landed with m7.1.5); m7.3.9 (VNODE-576) deletes this
-# entry when every verdict matches.
+# The decode landed with m7.1.5, mk_shelley_header with m7.3.8a and the Praos KES/VRF checks with m7.3.9a,
+# which gives all 7,000 Haskell's verdict through a test-side protocolHeaderView
+# (test_praos_checks_give_haskells_verdicts). Only the product view, validate_view (m7.3.5), is left; the
+# entry stays owned by m7.3.9 (VNODE-576), and the branch that lands the last of 3.5 and 3.9 deletes it.
 
 [[divergence]]
 test_id = "tests/conformance/consensus/test_genheader_vectors.py::test_vibe_validates_the_headers_like_haskell"
 finding = "CPH-1"
 owner_branch = "m7.3.9-praos-header-checks"
 raises = ["NotImplementedError"]
-note = "vibe cannot validate a Praos header yet: decode_header (m7.1.5) reads every frozen header (test_vibe_decodes_every_header_like_haskell), but mk_shelley_header (m7.3.8) and validate_view (m7.3.5) are stubs, and so are do_validate_kes_signature and do_validate_vrf_signature (Praos.hs:576-606, :626-671), so no gen-header verdict (Headers.hs:80-112) is compared"
+note = "validate_view (Shelley/Ledger/Protocol.hs:29-30, protocolHeaderView Shelley/Protocol/Praos.hs:123-133; plan module m7.3.5) is still a stub, so the comparison through the product view raises NotImplementedError. Everything else in it is done: decode_header (m7.1.5), mk_shelley_header (m7.3.8a), and do_validate_kes_signature/do_validate_vrf_signature (m7.3.9a, Praos.hs:576-671), which give every gen-header verdict (Headers.hs:80-112) Haskell's through a test-side protocolHeaderView (test_praos_checks_give_haskells_verdicts)"

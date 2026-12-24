@@ -253,7 +253,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must faithfully implement all three checks. Key risks: (1) forgetting to verify the VRF key hash match (hk_vrf) against the pool distribution entry, (2) incorrectly computing hk from bvkcold vs bvkvrf, (3) short-circuiting in a way that changes observable behavior in error reporting.
 
-**Our status:** TODO
+**Our status:** Ported for Praos (Babbage onward) in m7.3.9a: `vibe.cardano.consensus.protocol.praos.do_validate_vrf_signature` looks the issuer up by `hashKey hvVK`, compares the registered VRF key hash, verifies the certified VRF result and checks the leader value, raising Haskell's four constructors in Haskell's order. Checked on Haskell's verdicts and printed errors (`tests/conformance/consensus/test_genheader_vectors.py`). The TPraos `praosVrfChecks` (Shelley to Alonzo) is plan module 3.18.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1261,7 +1261,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must replicate all four validation checks in sequence: (1) pool lookup in distribution, (2) VRF key hash comparison, (3) VRF certificate verification with mkInputVRF(slot, eta0), (4) leader nat value check against sigma and f. Each must produce the corresponding error type on failure.
 
-**Our status:** TODO
+**Our status:** Matches Haskell (m7.3.9a): `do_validate_vrf_signature` (Praos.hs:576-606) raises `VRFKeyUnknown`, `VRFKeyWrongVRFKey`, `VRFKeyBadProof` and `VRFLeaderValueTooBig` in that order, with Haskell's fields; each of the four is compared with the error Haskell printed on 1,000 gen-header samples (`gen-header-crafted`, edits `cold_key_other_counter_kept`, `vrf_key_other`, `nonce_other`, `active_slot_coeff_1_100`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1318,6 +1318,46 @@ Each gap must be matched to Haskell behavior exactly.
 **Our status:** TODO
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
+
+---
+
+## Consensus — Praos checks the KES signature before the VRF, though its own comment says the reverse
+
+**Spec reference:** Babbage ledger formal spec, "Removal of the Overlay Schedule", the PRTCL rule (`vendor/cardano-ledger/eras/babbage/formal-spec/remove-overlay.tex`, `eq:prtcl`): the OCERT transition and `praosVrfChecks` are both premises. Shelley ledger formal spec, Overlay section (`vendor/cardano-ledger/eras/shelley/formal-spec/chain.tex`, the walk-through before `fig:ts-types:overlay`): "First we check the operational certificate with OCERT. Next, in the vrfChecks predicate, ..."
+
+**Era:** Babbage, Conway (Praos)
+
+**Spec says:** a header is valid when every premise holds. The premises of an inference rule have no order, so the spec does not say which failure is reported when several premises fail; the Shelley prose describes OCERT first.
+
+**Haskell does:** `updateChainDepState` (`Ouroboros.Consensus.Protocol.Praos`, Praos.hs:470-497) runs `validateKESSignature` first (the KES window, the opcert's cold signature, the KES signature, the counter) and `validateVRFSignature` second, and reports the first failure. The comment above it lists "Validate the VRF checks" first. The TPraos eras (Shelley to Alonzo) do the opposite: `OVERLAY` runs `praosVrfChecks` (`Cardano/Protocol/TPraos/Rules/Overlay.hs:265`) before the `OCERT` sub-transition (`:282`).
+
+**Delta:** the error priority. A Praos header with both a bad KES signature and a bad VRF proof is rejected with the KES error; a TPraos header with both is rejected with the VRF error.
+
+**Implications:** vibe-node follows the code: `vibe.cardano.consensus.protocol.praos.update_chain_dep_state` runs the KES checks first. Haskell's verdicts on the 7,000 gen-header samples, whose `validate` also runs the KES check first (`Cardano/Tools/Headers.hs:85`), agree. Plan module 3.18 (TPraos headers) must use the VRF-first order.
+
+**Our status:** Matches Haskell (m7.3.9a).
+
+**Discovered during:** M7.3.9a (VNODE-647)
+
+---
+
+## Consensus — Praos rejects an opcert counter more than one above the last one seen
+
+**Spec reference:** Shelley ledger formal spec, the OCERT rule (`vendor/cardano-ledger/eras/shelley/formal-spec/chain.tex`, `eq:ocert` and its six predicate failures); unchanged by the Babbage spec.
+
+**Era:** Babbage, Conway (Praos)
+
+**Spec says:** `currentIssueNo oce cs hk = m` and `m <= n`; the failures are KESBeforeStart, KESAfterEnd, CounterTooSmall, InvalidSignature, InvalideKesSignature and NoCounterForKeyHash. A counter may jump by any amount. `currentIssueNo (stpools, genDelegs) cs hk` (`fig:ts-types:ocert`) falls back to 0 for a key in `stpools` or `genDelegs`.
+
+**Haskell does:** `doValidateKESSignature` (Praos.hs:626-671) also requires `n <= m + 1` (`CounterOverIncrementedOCERT m n`), and its counter lookup falls back to 0 for a pool in the ledger view's `PoolDistr` (the pools in the epoch's stake distribution), with no genesis-delegate case. The check order is the KES window, the opcert signature, the KES signature, then the counter.
+
+**Delta:** a header whose opcert counter is two or more above the last one seen is valid in the spec and invalid in Haskell. A first header from a key in `stpools` or `genDelegs` but not in `PoolDistr` gets `NoCounterForKeyHashOCERT` in Haskell (the VRF check would reject it anyway, with `VRFKeyUnknown`, but the KES check runs first).
+
+**Implications:** vibe-node implements Haskell's rule and lookup (`do_validate_kes_signature`). Haskell's `CounterOverIncrementedOCERT` verdicts on 2,000 gen-header samples (the `MutateCounterOver1` mutation and the `counters_empty` edit, where the pool starts at 0 and the certificate's counter is at least 10) agree, field for field.
+
+**Our status:** Matches Haskell (m7.3.9a).
+
+**Discovered during:** M7.3.9a (VNODE-647)
 
 ---
 
