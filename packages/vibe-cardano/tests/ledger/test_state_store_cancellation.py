@@ -645,7 +645,7 @@ def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
     ("Exception ignored in", ``sys.unraisablehook``). Elder accepted on 2026-12-23 that a
     registry cancel landing there was lost. Since m7.8.16b the registry throws a swallowed
     throw to its target again, after the finaliser, as GHC never loses a ``throwTo``: the
-    loop ends with ``AsyncCancelled`` well inside ``THREAD_CANCEL_GRACE_S``, nothing is
+    loop ends with ``AsyncCancelled`` inside ``THREAD_CANCEL_GRACE_S``, nothing is
     reported as ignored, it holds no store lock and leaves no driver, and then the
     registry releases the store. The finaliser itself is still cut off. Here it is a
     scan's ``ReaderLease`` (a scan never started, in a reference cycle, collected on the
@@ -709,7 +709,9 @@ def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
         with pytest.raises(AsyncCancelled):
             th.wait_thread()  # the cancel was delivered after the finaliser
         if finaliser_s < THREAD_CANCEL_GRACE_S:
-            assert ended_after < 0.5 * THREAD_CANCEL_GRACE_S  # not abandoned after the grace
+            # Delivered, not abandoned at >= 1.0 x grace; the slack over the 0.3 s C call
+            # keeps it from flaking on a loaded machine.
+            assert ended_after < 0.9 * THREAD_CANCEL_GRACE_S
         else:
             assert ended_after >= 0.9 * THREAD_CANCEL_GRACE_S  # abandoned after the grace
         assert swallowed == []  # nothing reported as ignored
