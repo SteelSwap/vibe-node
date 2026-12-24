@@ -1,8 +1,12 @@
 """LocalStateQuery ``Query`` contract: top-level queries and the hard-fork layer.
 
-Types only. The codecs (``queryEncodeNodeToClient``/``queryDecodeNodeToClient``,
-the HFC query envelope and the Shelley ``BlockQuery`` tags 0-39) are m7.8.6;
-answering is m7.8.12 (top level and hard fork) and m7.8.13 (Shelley results).
+Types, the version checks and the top-level codec
+(``queryEncodeNodeToClient``/``queryDecodeNodeToClient``, m7.8.6a). The hard
+fork query envelope is
+``vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client`` and the
+Shelley ``BlockQuery`` tags ``vibe.cardano.consensus.shelley.query`` (m7.8.6a;
+the tags with ledger-typed arguments are m7.8.6b); answering is m7.8.12 (top
+level and hard fork) and m7.8.13 (Shelley results).
 
 Mirrors, at the cardano-node 11.2.4 pins (ouroboros-consensus 5.5.0.0), with
 paths relative to
@@ -60,7 +64,7 @@ class QueryFootprint(enum.Enum):
 
 
 class EraBlockQuery(Protocol):
-    """An era's own ``BlockQuery`` constructor (the Shelley-family ones are m7.8.6's).
+    """An era's own ``BlockQuery`` constructor (``vibe.cardano.consensus.shelley.query``).
 
     In Haskell the footprint is a type index of ``BlockQuery blk footprint
     result``, and ``Query.BlockQuery`` stores its ``SingI footprint``
@@ -142,7 +146,7 @@ class QueryIfCurrent:
 
     ``era_index`` is the era the query belongs to (Haskell's ``QZ``/``QS``
     position); ``query`` is that era's ``BlockQuery`` (the Shelley-family
-    queries are m7.8.6's). Result: :data:`HardForkQueryResult` of the era
+    queries are ``vibe.cardano.consensus.shelley.query``'s). Result: :data:`HardForkQueryResult` of the era
     query's result, ``MismatchEraInfo`` when the eras differ.
 
     Haskell: ``BlockQuery (HardForkBlock xs)`` constructor ``QueryIfCurrent``
@@ -340,7 +344,7 @@ class QueryEncoderUnsupportedQuery(Exception):
 
     Haskell: ``QueryEncoderException.QueryEncoderUnsupportedQuery``
     (.../Ouroboros/Consensus/Ledger/Query.hs:353-359), thrown by
-    ``queryEncodeNodeToClient`` (m7.8.6).
+    :func:`query_encode_node_to_client`.
     """
 
     def __init__(self, query: Query, query_version: QueryVersion, block_version: object) -> None:
@@ -390,7 +394,15 @@ class BlockSupportsLedgerQuery(Protocol):
 
 
 # ---------------------------------------------------------------------------
-# Stubs filled by m7.8.6 / m7.8.12
+# Version checks and the top-level codec (m7.8.6a; Query.hs:316-499)
+#
+# vibe answers queries for the Cardano block only, so ``block_version`` is a
+# ``HardForkNodeToClientVersion``
+# (``vibe.cardano.consensus.hardfork.combinator.network_version``) and the
+# ``BlockQuery`` layer is the hard fork codec
+# (``vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client``).
+# Those implementation modules are imported inside the functions: this
+# contract module imports only the standard library and other contracts.
 # ---------------------------------------------------------------------------
 
 
@@ -399,10 +411,26 @@ def query_is_supported_on_version(
 ) -> bool:
     """Whether ``query`` is supported at ``query_version`` and the block N2C version.
 
+    ``BlockQuery`` needs ``QueryVersion3`` and the block's own
+    ``blockQueryIsSupportedOnVersion`` (for the Cardano block the hard fork
+    one, HardFork/Combinator/Ledger/Query.hs:250-266); the other four need
+    ``QueryVersion3``.
+
     Haskell: ``queryIsSupportedOnVersion``
     (.../Ouroboros/Consensus/Ledger/Query.hs:329-340).
     """
-    raise NotImplementedError("m7.8.6 implements query_is_supported_on_version")
+    from vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client import (
+        block_query_is_supported_on_version,
+    )
+
+    match query:
+        case BlockQuery(block_query):
+            return query_version >= QueryVersion.QueryVersion3 and (
+                block_query_is_supported_on_version(block_query, block_version)  # type: ignore[arg-type]
+            )
+        case GetSystemStart() | GetChainBlockNo() | GetChainPoint() | DebugLedgerConfig():
+            return query_version >= QueryVersion.QueryVersion3
+    raise TypeError(f"not a Query: {query!r}")
 
 
 def query_is_supported_on_node_to_client_version(
@@ -410,22 +438,132 @@ def query_is_supported_on_node_to_client_version(
 ) -> bool:
     """``query_is_supported_on_version`` at the block version ``version`` maps to.
 
-    ``False`` when ``supportedNodeToClientVersions`` (m7.8.1) has no entry
-    for ``version``.
+    ``False`` when ``supportedNodeToClientVersions`` has no entry for
+    ``version`` (for the Cardano block, Cardano/Node.hs:344-347).
 
     Haskell: ``queryIsSupportedOnNodeToClientVersion``
     (.../Ouroboros/Consensus/Ledger/Query.hs:316-327).
     """
-    raise NotImplementedError("m7.8.6 implements query_is_supported_on_node_to_client_version")
+    from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
+        supported_node_to_client_versions,
+    )
+
+    block_version = supported_node_to_client_versions().get(version)
+    if block_version is None:
+        return False
+    return query_is_supported_on_version(
+        query, node_to_client_version_to_query_version(version), block_version
+    )
 
 
 def query_supported_versions(query: Query) -> list[NodeToClientVersion]:
-    """Every ``NodeToClientVersion`` that supports ``query``.
+    """Every ``NodeToClientVersion`` that supports ``query``, in ascending order.
 
     Haskell: ``querySupportedVersions``
-    (.../Ouroboros/Consensus/Ledger/Query.hs:342-351).
+    (.../Ouroboros/Consensus/Ledger/Query.hs:342-351), over ``[minBound .. maxBound]``.
     """
-    raise NotImplementedError("m7.8.6 implements query_supported_versions")
+    return [
+        v
+        for v in sorted(NodeToClientVersion)
+        if query_is_supported_on_node_to_client_version(query, v)
+    ]
+
+
+def query_encode_node_to_client_into(
+    e: object, query: Query, query_version: QueryVersion, block_version: object
+) -> None:
+    """Write ``query`` to the encoder ``e`` (a ``vibe.cardano.binary.encoder.Encoder``).
+
+    ``[0, block query]``, ``[1]`` ``GetSystemStart``, ``[2]``
+    ``GetChainBlockNo``, ``[3]`` ``GetChainPoint``, ``[4]``
+    ``DebugLedgerConfig``. A query :func:`query_is_supported_on_version`
+    rejects raises :class:`QueryEncoderUnsupportedQuery` (``requireVersion``),
+    before anything is written.
+
+    Haskell: ``queryEncodeNodeToClient``
+    (.../Ouroboros/Consensus/Ledger/Query.hs:408-465).
+    """
+    from vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client import (
+        encode_hard_fork_block_query_into,
+    )
+
+    if not query_is_supported_on_version(query, query_version, block_version):
+        raise QueryEncoderUnsupportedQuery(query, query_version, block_version)
+    match query:
+        case BlockQuery(block_query):
+            e.encode_list_len(2)  # type: ignore[attr-defined]
+            e.encode_word8(0)  # type: ignore[attr-defined]
+            encode_hard_fork_block_query_into(e, block_query, block_version)  # type: ignore[arg-type]
+            return
+        case GetSystemStart():
+            tag = 1
+        case GetChainBlockNo():
+            tag = 2
+        case GetChainPoint():
+            tag = 3
+        case DebugLedgerConfig():
+            tag = 4
+        case _:
+            raise TypeError(f"not a Query: {query!r}")
+    e.encode_list_len(1)  # type: ignore[attr-defined]
+    e.encode_word8(tag)  # type: ignore[attr-defined]
+
+
+def query_encode_node_to_client(
+    query: Query, query_version: QueryVersion, block_version: object
+) -> bytes:
+    """The bytes of :func:`query_encode_node_to_client_into`."""
+    from vibe.cardano.binary.decoding import MIN_VERSION
+    from vibe.cardano.binary.encoder import Encoder
+
+    e = Encoder(MIN_VERSION)
+    query_encode_node_to_client_into(e, query, query_version, block_version)
+    return e.result()
+
+
+def query_decode_node_to_client(
+    d: object, query_version: QueryVersion, block_version: object
+) -> Query:
+    """Read a top-level query from the decoder ``d`` (a ``vibe.cardano.binary.decoding.Decoder``).
+
+    ``decodeListLen``, ``decodeWord8``, then ``(2, 0)`` decodes the block
+    query, ``(1, 1)``..``(1, 4)`` are the four other constructors, and
+    anything else fails ``Query: invalid size and tag(<size>,<tag>)``. Each
+    case then checks ``requireVersion QueryVersion3`` (``Query: <name>
+    requires at least QueryVersion3``; unreachable while ``QueryVersion3`` is
+    the only version). The block query's own version support is not checked
+    here, as in Haskell.
+
+    Haskell: ``queryDecodeNodeToClient``
+    (.../Ouroboros/Consensus/Ledger/Query.hs:467-499).
+    """
+    from vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client import (
+        decode_hard_fork_block_query,
+    )
+
+    dec = d  # typed as object so the contract needs no implementation import
+    size = dec.decode_list_len()  # type: ignore[attr-defined]
+    tag = dec.decode_word8()  # type: ignore[attr-defined]
+    query: Query
+    match (size, tag):
+        case (2, 0):
+            query = BlockQuery(decode_hard_fork_block_query(dec, block_version))  # type: ignore[arg-type]
+        case (1, 1):
+            query = GetSystemStart()
+        case (1, 2):
+            query = GetChainBlockNo()
+        case (1, 3):
+            query = GetChainPoint()
+        case (1, 4):
+            query = DebugLedgerConfig()
+        case _:
+            # Haskell's show of an (Int, Word8) pair: no space after the comma.
+            dec.fail(f"Query: invalid size and tag({size},{tag})")  # type: ignore[attr-defined]
+    if query_version < QueryVersion.QueryVersion3:  # requireVersion QueryVersion3
+        dec.fail(  # type: ignore[attr-defined]
+            f"Query: {query_name(query)} requires at least {QueryVersion.QueryVersion3.name}"
+        )
+    return query
 
 
 def answer_query(config: object, forker: object, query: Query) -> object:
@@ -468,6 +606,9 @@ __all__ = [
     "mk_era_mismatch",
     "node_to_client_version_to_query_version",
     "query_is_supported_on_node_to_client_version",
+    "query_decode_node_to_client",
+    "query_encode_node_to_client",
+    "query_encode_node_to_client_into",
     "query_is_supported_on_version",
     "query_name",
     "query_supported_versions",

@@ -1,0 +1,18 @@
+{"session": "local-tx-monitor", "step": 0, "protocol": 9, "state": "StIdle", "sent_hex": "8101", "reply_state": "StAcquiring", "received_hex": "820219057f"}
+{"session": "local-tx-monitor", "step": 1, "protocol": 9, "state": "StAcquired", "sent_hex": "8109", "reply_state": "StBusy GetSizes", "received_hex": "820a831a0001f8000000"}
+{"session": "local-tx-monitor", "step": 2, "protocol": 9, "state": "StAcquired", "sent_hex": "810b", "reply_state": "StBusy GetMeasures", "received_hex": "830c00a46f65785f756e6974735f6d656d6f727982001a076417006e65785f756e6974735f737465707382001b00000009502f9000777265666572656e63655f736372697074735f627974657382001a00200000717472616e73616374696f6e5f627974657382001a0001f800"}
+{"session": "local-tx-monitor", "step": 3, "protocol": 9, "state": "StAcquired", "sent_hex": "8105", "reply_state": "StBusy NextTx", "received_hex": "8106"}
+{"session": "local-tx-monitor", "step": 4, "protocol": 9, "state": "StAcquired", "sent_hex": "8207820658200000000000000000000000000000000000000000000000000000000000000000", "reply_state": "StBusy HasTx", "received_hex": "8208f4"}
+{"session": "local-tx-monitor", "step": 5, "protocol": 9, "state": "StAcquired", "sent_hex": "8103"}
+{"session": "local-tx-monitor", "step": 6, "protocol": 9, "state": "StIdle", "sent_hex": "8100"}
+{"session": "local-state-query", "step": 0, "protocol": 7, "state": "StIdle", "sent_hex": "8108", "reply_state": "StAcquiring", "received_hex": "8101"}
+{"session": "local-state-query", "step": 1, "protocol": 7, "state": "StAcquired", "sent_hex": "82038101", "reply_state": "StQuerying GetSystemStart", "received_hex": "8204831907ea1901661b0076548a3f88b000"}
+{"session": "local-state-query", "step": 2, "protocol": 7, "state": "StAcquired", "sent_hex": "82038103", "reply_state": "StQuerying GetChainPoint", "received_hex": "82048219057e5820159edd32f71074c5e92f0cf2bd275e7d6220ac7ac1ee3130358bb60322f9f626"}
+{"session": "local-state-query", "step": 3, "protocol": 7, "state": "StAcquired", "sent_hex": "8109", "reply_state": "StAcquiring", "received_hex": "8101"}
+{"session": "local-state-query", "step": 4, "protocol": 7, "state": "StAcquired", "sent_hex": "810b", "reply_state": "StAcquiring", "received_hex": "8101"}
+{"session": "local-state-query", "step": 5, "protocol": 7, "state": "StAcquired", "sent_hex": "8105"}
+{"session": "local-state-query", "step": 6, "protocol": 7, "state": "StIdle", "sent_hex": "810a", "reply_state": "StAcquiring", "received_hex": "8101"}
+{"session": "local-state-query", "step": 7, "protocol": 7, "state": "StAcquired", "sent_hex": "8105"}
+{"session": "local-state-query", "step": 8, "protocol": 7, "state": "StIdle", "sent_hex": "8200821a000100005820ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "reply_state": "StAcquiring", "received_hex": "820201"}
+{"session": "local-state-query", "step": 9, "protocol": 7, "state": "StIdle", "sent_hex": "820080", "reply_state": "StAcquiring", "received_hex": "820200"}
+{"session": "local-state-query", "step": 10, "protocol": 7, "state": "StIdle", "sent_hex": "8107"}

@@ -48,7 +48,8 @@ def test_registry_matches_plan_totals():
     report = hook.load()
     repair = [m for m in report.modules if m.kind == "repair"]
     defer = [m for m in report.modules if m.kind == "defer-low"]
-    assert sum(len(m.findings) for m in repair) == 286
+    # 286 at the plan, plus NET-19 (m7.7.6), found after the review (2026-12-24).
+    assert sum(len(m.findings) for m in repair) == 287
     assert sum(len(m.findings) for m in defer) == 4
     all_ids = [f for m in report.modules for f in m.findings]
     assert len(all_ids) == len(set(all_ids)), "a finding is mapped to two modules"
@@ -75,7 +76,8 @@ def test_findings_per_session_match_plan():
     # Reconciled 2026-12-24 by the registry owner: CRYPTO-15 closes with
     # m7.8.15 (S8b, which deletes the forge fallback; m7.1.2 was its library
     # half) and PLU-M3 with m7.1.11 (S1, the tx decoder that calls the strict Data
-    # decode at the decode site), not m7.5.2 (S5).
+    # decode at the decode site), not m7.5.2 (S5). NET-19, found after the review
+    # by the m7.7.3 limits differential, closes with m7.7.6 (S7), 2026-12-24.
     expected = {
         "S0a": 2,
         "S0b": 12,
@@ -87,7 +89,7 @@ def test_findings_per_session_match_plan():
         "S4b": 20,
         "S5": 17,
         "S6": 36,
-        "S7": 27,
+        "S7": 28,
         "S8a": 26,
         "S8b": 28,
     }

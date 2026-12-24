@@ -817,6 +817,14 @@ Every finding from the review, grouped by subsystem. Expand a section to see its
     | LIVE-7 | The metrics sidecar samples the uv wrapper process, not Python |
     | LIVE-8 | Resumed state reports protocol version 10.0 although preview is at PV11 |
 
+??? note "Findings found after the review (1)"
+
+    Found by the M7 conformance differentials against a live 11.2.4 node, after the review. They are tracked alongside the 289 review findings, with their owner in `docs/status/registry.toml`.
+
+    | ID | Sev | Finding | How it shows | Haskell 11.2.4 | Found by |
+    |---|---|---|---|---|---|
+    | NET-19 | low | TxSubmissionInitDelay not applied: the inbound tx-submission asks for tx ids at once | vibe sends its first MsgRequestTxIds 0.05 s after MsgInit; Haskell waits 60 s (measured 60.04 s) | N/ouroboros-network/lib/Ouroboros/Network/TxSubmission/Inbound/V2/Types.hs:856-857; V2.hs:160 | M7.7.3 limits differential (`tests/conformance/test_n2n_limits_differential.py`) |
+
 ## Appendix: verification outcome and notable corrections
 
 ### Verification outcome

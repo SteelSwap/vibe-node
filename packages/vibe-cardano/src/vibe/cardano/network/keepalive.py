@@ -1,249 +1,393 @@
-"""Keep-Alive miniprotocol CBOR message types (N2N protocol ID 8).
+"""Keep-Alive mini-protocol (N2N mini-protocol 8): type, codec and limits.
 
-Implements the keep-alive ping/pong miniprotocol defined in the Ouroboros
-network specification and the Haskell reference implementation:
+One module for what Haskell splits over ``Type.hs`` and ``Codec.hs``; the
+client and server runners are in :mod:`vibe.cardano.network.keepalive_protocol`.
 
-* **MsgKeepAlive(cookie)** — client sends a ping with a 16-bit cookie
-* **MsgKeepAliveResponse(cookie)** — server echoes back the same cookie
-* **MsgDone** — client terminates the protocol
+Haskell counterparts (ouroboros-network at the pin, ``vendor/ouroboros-network``):
 
-Wire format references:
-    - ``codecKeepAlive`` in ``Ouroboros.Network.Protocol.KeepAlive.Codec``
-    - ``KeepAlive`` protocol type in ``Ouroboros.Network.Protocol.KeepAlive.Type``
+* ``Ouroboros.Network.Protocol.KeepAlive.Type``
+  (ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/KeepAlive/Type.hs):
+  the states ``StClient``/``StServer``/``StDone``, the messages, ``Cookie``
+  (a ``Word16``, :39) and ``KeepAliveCookieMissmatch`` (:42-45).
+* ``Ouroboros.Network.Protocol.KeepAlive.Codec``
+  (ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/KeepAlive/Codec.hs):
+  ``codecKeepAlive_v2`` (:37-84), ``byteLimitsKeepAlive`` (:87-95) and
+  ``timeLimitsKeepAlive`` (:108-116).
 
-CBOR encoding:
-    MsgKeepAlive          [0, cookie :: uint16]
-    MsgKeepAliveResponse  [1, cookie :: uint16]
+Wire format (``keep-alive.cddl``, cardano-diffusion/protocols/cddl/specs)::
+
+    MsgKeepAlive          [0, word16]
+    MsgKeepAliveResponse  [1, word16]
     MsgDone               [2]
+
+Tokens are written and read with cborg's semantics (``vibe.cardano.binary``'s
+``Encoder`` and ``CborReader``): shortest heads on encode; on decode a definite
+outer list whose length is part of the match, a ``decodeWord`` key and a
+``decodeWord16`` cookie, so a bignum or an out-of-range cookie fails as it does
+in Haskell.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import enum
 from typing import Union
 
-from vibe.cardano.serialization import legacy_cbor
+from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.encoder import Encoder
+from vibe.cardano.binary.reader import CborReader
+from vibe.cardano.network.mux.api import LONG_WAIT, SMALL_BYTE_LIMIT
+from vibe.core.protocols.agency import Agency, Message, Protocol, ProtocolError
+from vibe.core.protocols.codec import CodecError
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
+__all__ = [
+    "COOKIE_MAX",
+    "COOKIE_MIN",
+    "KEEP_ALIVE_BYTE_LIMITS",
+    "KEEP_ALIVE_PROTOCOL_ID",
+    "KEEP_ALIVE_TIME_LIMITS",
+    "ClientMessage",
+    "KaMsgDone",
+    "KaMsgKeepAlive",
+    "KaMsgKeepAliveResponse",
+    "KeepAliveByteLimits",
+    "KeepAliveCodec",
+    "KeepAliveCookieMismatch",
+    "KeepAliveMessage",
+    "KeepAliveProtocol",
+    "KeepAliveState",
+    "KeepAliveTimeLimits",
+    "MsgDone",
+    "MsgKeepAlive",
+    "MsgKeepAliveResponse",
+    "ServerMessage",
+    "decode_client_message",
+    "decode_message",
+    "decode_server_message",
+    "encode_done",
+    "encode_keep_alive",
+    "encode_keep_alive_response",
+    "encode_message",
+]
 
 KEEP_ALIVE_PROTOCOL_ID: int = 8
-"""Keep-alive is miniprotocol number 8 (N2N)."""
+"""Keep-alive is mini-protocol 8 on the N2N mux."""
 
-# CBOR message tags (first element of the outer list).
 _MSG_KEEP_ALIVE: int = 0
 _MSG_KEEP_ALIVE_RESPONSE: int = 1
 _MSG_DONE: int = 2
 
-# Cookie range: uint16 (0..65535)
+#: ``newtype Cookie = Cookie { unCookie :: Word16 }`` (Type.hs:39).
 COOKIE_MIN: int = 0
 COOKIE_MAX: int = 0xFFFF
 
-
-# ---------------------------------------------------------------------------
-# Message dataclasses
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class MsgKeepAlive:
-    """Client -> Server: ping with a 16-bit cookie.
-
-    Wire format: ``[0, cookie]``
-
-    The cookie is an opaque uint16 that the server must echo back
-    in its MsgKeepAliveResponse. This allows the client to match
-    responses to requests and detect stale connections.
-    """
-
-    cookie: int
-    msg_id: int = field(default=_MSG_KEEP_ALIVE, init=False)
-
-
-@dataclass(frozen=True, slots=True)
-class MsgKeepAliveResponse:
-    """Server -> Client: pong echoing back the cookie.
-
-    Wire format: ``[1, cookie]``
-
-    The cookie MUST match the value from the corresponding MsgKeepAlive.
-    """
-
-    cookie: int
-    msg_id: int = field(default=_MSG_KEEP_ALIVE_RESPONSE, init=False)
-
-
-@dataclass(frozen=True, slots=True)
-class MsgDone:
-    """Client -> Server: terminate the keep-alive protocol.
-
-    Wire format: ``[2]``
-    """
-
-    msg_id: int = field(default=_MSG_DONE, init=False)
-
-
-#: Union of all client-to-server message types.
-ClientMessage = Union[MsgKeepAlive, MsgDone]
-
-#: Union of all server-to-client message types.
-ServerMessage = MsgKeepAliveResponse
-
-#: Union of all keep-alive message types.
-KeepAliveMessage = Union[MsgKeepAlive, MsgKeepAliveResponse, MsgDone]
+#: The network codecs are unversioned; the ledger-binary ``Encoder`` wants a
+#: version, which plain tokens never read.
+_PLAIN = Version(0)
 
 
 # ---------------------------------------------------------------------------
-# Encode
+# Type.hs
 # ---------------------------------------------------------------------------
 
 
-def encode_keep_alive(cookie: int) -> bytes:
-    """Encode MsgKeepAlive: ``[0, cookie]``.
+class KeepAliveState(enum.Enum):
+    """``data KeepAlive where StClient | StServer | StDone`` (Type.hs:50-62)."""
 
-    Args:
-        cookie: A uint16 value (0..65535).
+    StClient = "client"
+    """The client has agency: it sends ``MsgKeepAlive`` or ``MsgDone``."""
 
-    Returns:
-        CBOR-encoded bytes ready for the multiplexer.
+    StServer = "server"
+    """The server has agency: it answers ``MsgKeepAliveResponse``."""
 
-    Raises:
-        ValueError: If the cookie is out of the uint16 range.
+    StDone = "done"
+    """Terminal state; nobody has agency."""
+
+
+class KeepAliveCookieMismatch(ProtocolError):
+    """``KeepAliveCookieMissmatch Cookie Cookie`` (Type.hs:42-45): the echo differs.
+
+    Thrown by ``keepAliveClientPeer`` (Client.hs:49-53).
     """
-    if not (COOKIE_MIN <= cookie <= COOKIE_MAX):
-        raise ValueError(f"Cookie must be uint16 (0..65535), got: {cookie}")
-    return legacy_cbor.dumps([_MSG_KEEP_ALIVE, cookie])
+
+    def __init__(self, sent: int, received: int) -> None:
+        super().__init__(f"keep-alive cookie mismatch: sent {sent}, got {received}")
+        self.sent = sent
+        self.received = received
 
 
-def encode_keep_alive_response(cookie: int) -> bytes:
-    """Encode MsgKeepAliveResponse: ``[1, cookie]``.
-
-    Args:
-        cookie: The cookie echoed from the client's MsgKeepAlive.
-
-    Returns:
-        CBOR-encoded bytes ready for the multiplexer.
-
-    Raises:
-        ValueError: If the cookie is out of the uint16 range.
-    """
-    if not (COOKIE_MIN <= cookie <= COOKIE_MAX):
-        raise ValueError(f"Cookie must be uint16 (0..65535), got: {cookie}")
-    return legacy_cbor.dumps([_MSG_KEEP_ALIVE_RESPONSE, cookie])
-
-
-def encode_done() -> bytes:
-    """Encode MsgDone: ``[2]``.
-
-    Returns:
-        CBOR-encoded bytes ready for the multiplexer.
-    """
-    return legacy_cbor.dumps([_MSG_DONE])
-
-
-# ---------------------------------------------------------------------------
-# Decode
-# ---------------------------------------------------------------------------
-
-
-def _validate_cookie(cookie: object) -> int:
-    """Validate and return a cookie value from decoded CBOR.
-
-    Raises:
-        ValueError: If the cookie is not a valid uint16 integer.
-    """
-    if not isinstance(cookie, int) or isinstance(cookie, bool):
-        raise ValueError(f"Cookie must be an integer, got: {cookie!r}")
-    if not (COOKIE_MIN <= cookie <= COOKIE_MAX):
-        raise ValueError(f"Cookie must be uint16 (0..65535), got: {cookie}")
+def _check_cookie(cookie: int) -> int:
+    if isinstance(cookie, bool) or not isinstance(cookie, int):
+        raise ValueError(f"cookie must be a word16, got {cookie!r}")
+    if not COOKIE_MIN <= cookie <= COOKIE_MAX:
+        raise ValueError(f"cookie must be a word16 (0..65535), got {cookie}")
     return cookie
 
 
-def decode_message(cbor_bytes: bytes) -> KeepAliveMessage:
-    """Decode any keep-alive message from CBOR bytes.
+class MsgKeepAlive(Message[KeepAliveState]):
+    """``MsgKeepAlive :: Cookie -> Message KeepAlive StClient StServer``."""
 
-    Handles all three message types: MsgKeepAlive, MsgKeepAliveResponse,
-    and MsgDone.
+    __slots__ = ("cookie",)
+    msg_id = _MSG_KEEP_ALIVE
 
-    Args:
-        cbor_bytes: Raw CBOR payload (one complete message).
+    def __init__(self, cookie: int) -> None:
+        super().__init__(KeepAliveState.StClient, KeepAliveState.StServer)
+        self.cookie = _check_cookie(cookie)
 
-    Returns:
-        One of: MsgKeepAlive, MsgKeepAliveResponse, MsgDone.
+    def __eq__(self, other: object) -> bool:
+        return type(other) is type(self) and other.cookie == self.cookie  # type: ignore[attr-defined]
+
+    def __hash__(self) -> int:
+        return hash((self.msg_id, self.cookie))
+
+    def __repr__(self) -> str:
+        return f"MsgKeepAlive(cookie={self.cookie})"
+
+
+class MsgKeepAliveResponse(Message[KeepAliveState]):
+    """``MsgKeepAliveResponse :: Cookie -> Message KeepAlive StServer StClient``."""
+
+    __slots__ = ("cookie",)
+    msg_id = _MSG_KEEP_ALIVE_RESPONSE
+
+    def __init__(self, cookie: int) -> None:
+        super().__init__(KeepAliveState.StServer, KeepAliveState.StClient)
+        self.cookie = _check_cookie(cookie)
+
+    def __eq__(self, other: object) -> bool:
+        return type(other) is type(self) and other.cookie == self.cookie  # type: ignore[attr-defined]
+
+    def __hash__(self) -> int:
+        return hash((self.msg_id, self.cookie))
+
+    def __repr__(self) -> str:
+        return f"MsgKeepAliveResponse(cookie={self.cookie})"
+
+
+class MsgDone(Message[KeepAliveState]):
+    """``MsgDone :: Message KeepAlive StClient StDone``."""
+
+    __slots__ = ()
+    msg_id = _MSG_DONE
+
+    def __init__(self) -> None:
+        super().__init__(KeepAliveState.StClient, KeepAliveState.StDone)
+
+    def __eq__(self, other: object) -> bool:
+        return type(other) is type(self)
+
+    def __hash__(self) -> int:
+        return hash(self.msg_id)
+
+    def __repr__(self) -> str:
+        return "MsgDone()"
+
+
+# The typed-message names the runners, the node and older tests use. There is
+# one set of message classes; these are the same objects.
+KaMsgKeepAlive = MsgKeepAlive
+KaMsgKeepAliveResponse = MsgKeepAliveResponse
+KaMsgDone = MsgDone
+
+#: Messages the client sends.
+ClientMessage = Union[MsgKeepAlive, MsgDone]
+#: Messages the server sends.
+ServerMessage = MsgKeepAliveResponse
+#: All keep-alive messages.
+KeepAliveMessage = Union[MsgKeepAlive, MsgKeepAliveResponse, MsgDone]
+
+
+class KeepAliveProtocol(Protocol[KeepAliveState]):
+    """``instance Protocol KeepAlive`` (Type.hs:80-108): messages and the agency of each state."""
+
+    _AGENCY = {
+        KeepAliveState.StClient: Agency.Client,
+        KeepAliveState.StServer: Agency.Server,
+        KeepAliveState.StDone: Agency.Nobody,
+    }
+    _VALID: dict[KeepAliveState, frozenset[type[Message[KeepAliveState]]]] = {
+        KeepAliveState.StClient: frozenset({MsgKeepAlive, MsgDone}),
+        KeepAliveState.StServer: frozenset({MsgKeepAliveResponse}),
+        KeepAliveState.StDone: frozenset(),
+    }
+
+    def initial_state(self) -> KeepAliveState:
+        return KeepAliveState.StClient
+
+    def agency(self, state: KeepAliveState) -> Agency:
+        try:
+            return self._AGENCY[state]
+        except KeyError:
+            raise ProtocolError(f"Unknown keep-alive state: {state!r}") from None
+
+    def valid_messages(self, state: KeepAliveState) -> frozenset[type[Message[KeepAliveState]]]:
+        try:
+            return self._VALID[state]
+        except KeyError:
+            raise ProtocolError(f"Unknown keep-alive state: {state!r}") from None
+
+
+# ---------------------------------------------------------------------------
+# Codec.hs: codecKeepAlive_v2
+# ---------------------------------------------------------------------------
+
+
+def encode_message(msg: KeepAliveMessage) -> bytes:
+    """``encodeMsg`` of ``codecKeepAlive_v2`` (Codec.hs:43-56)."""
+    e = Encoder(_PLAIN)
+    if isinstance(msg, MsgKeepAlive):
+        e.encode_list_len(2)
+        e.encode_word(_MSG_KEEP_ALIVE)
+        e.encode_word16(msg.cookie)
+    elif isinstance(msg, MsgKeepAliveResponse):
+        e.encode_list_len(2)
+        e.encode_word(_MSG_KEEP_ALIVE_RESPONSE)
+        e.encode_word16(msg.cookie)
+    elif isinstance(msg, MsgDone):
+        e.encode_list_len(1)
+        e.encode_word(_MSG_DONE)
+    else:
+        raise ValueError(f"not a keep-alive message: {msg!r}")
+    return e.result()
+
+
+def encode_keep_alive(cookie: int) -> bytes:
+    """``[0, cookie]`` (Codec.hs:46-49). Raises ``ValueError`` outside word16."""
+    return encode_message(MsgKeepAlive(cookie))
+
+
+def encode_keep_alive_response(cookie: int) -> bytes:
+    """``[1, cookie]`` (Codec.hs:50-53). Raises ``ValueError`` outside word16."""
+    return encode_message(MsgKeepAliveResponse(cookie))
+
+
+def encode_done() -> bytes:
+    """``[2]`` (Codec.hs:54-56)."""
+    return encode_message(MsgDone())
+
+
+#: The state of the agent that sends each key, for a decode given no state.
+_SENDER_STATE = {
+    _MSG_KEEP_ALIVE: KeepAliveState.StClient,
+    _MSG_KEEP_ALIVE_RESPONSE: KeepAliveState.StServer,
+    _MSG_DONE: KeepAliveState.StClient,
+}
+
+
+def _decode_msg(d: CborReader, state: KeepAliveState | None) -> KeepAliveMessage:
+    """``decodeMsg stok`` of ``codecKeepAlive_v2`` (Codec.hs:58-77), every case."""
+    length = d.decode_list_len()
+    key = d.decode_word()
+    st = _SENDER_STATE.get(key, KeepAliveState.StClient) if state is None else state
+    if st is KeepAliveState.StDone:
+        # (SingDone, _, _) -> notActiveState stok
+        d.fail("codecKeepAlive: StDone is not an active state")
+    if (st, length, key) == (KeepAliveState.StClient, 2, _MSG_KEEP_ALIVE):
+        return MsgKeepAlive(d.decode_word16())
+    if (st, length, key) == (KeepAliveState.StServer, 2, _MSG_KEEP_ALIVE_RESPONSE):
+        return MsgKeepAliveResponse(d.decode_word16())
+    if (st, length, key) == (KeepAliveState.StClient, 1, _MSG_DONE):
+        return MsgDone()
+    # (_, _, _) -> fail (formatToString fmterr (activeAgency) stok key len)
+    d.fail(f"codecKeepAlive ({st.name}) unexpected key ({key}, {length})")
+
+
+def decode_message(cbor_bytes: bytes, state: KeepAliveState | None = None) -> KeepAliveMessage:
+    """Decode one keep-alive message, as ``codecKeepAlive_v2`` does.
+
+    ``state`` is the state the message is received in (Haskell's ``stok``);
+    ``None`` reads it in the state of the agent that sends its key, so any
+    message valid in some state decodes. The input must be exactly one
+    message: leftover bytes raise (in Haskell they would start the next
+    message; vibe's driver hands the codec one CBOR item at a time).
 
     Raises:
-        ValueError: If the message ID is unknown or the payload is invalid.
+        ValueError: on every failure Haskell's decoder reports, and on leftover input.
     """
-    msg = legacy_cbor.loads(cbor_bytes)
-
-    # A definite-length array only: Haskell reads the message with decodeListLen,
-    # which fails on an indefinite one (0x9f), and IndefiniteArray subclasses list.
-    if type(msg) is not list or len(msg) < 1:
-        raise ValueError(f"Expected CBOR list, got {type(msg).__name__}")
-
-    msg_id = msg[0]
-
-    if msg_id == _MSG_KEEP_ALIVE:
-        if len(msg) != 2:
-            raise ValueError(f"MsgKeepAlive: expected 2 elements, got {len(msg)}")
-        cookie = _validate_cookie(msg[1])
-        return MsgKeepAlive(cookie=cookie)
-
-    elif msg_id == _MSG_KEEP_ALIVE_RESPONSE:
-        if len(msg) != 2:
-            raise ValueError(f"MsgKeepAliveResponse: expected 2 elements, got {len(msg)}")
-        cookie = _validate_cookie(msg[1])
-        return MsgKeepAliveResponse(cookie=cookie)
-
-    elif msg_id == _MSG_DONE:
-        if len(msg) != 1:
-            raise ValueError(f"MsgDone: expected 1 element, got {len(msg)}")
-        return MsgDone()
-
-    else:
-        raise ValueError(f"Unknown keep-alive message ID: {msg_id}")
+    d = CborReader(cbor_bytes)
+    try:
+        msg = _decode_msg(d, state)
+    except DecoderError as exc:
+        raise ValueError(f"keep-alive: {exc}") from exc
+    if not d.at_end():
+        raise ValueError(f"keep-alive: {d.peek_available()} bytes left after the message")
+    return msg
 
 
 def decode_server_message(cbor_bytes: bytes) -> ServerMessage:
-    """Decode a server-to-client keep-alive message from CBOR bytes.
-
-    The only server message is MsgKeepAliveResponse.
-
-    Args:
-        cbor_bytes: Raw CBOR payload.
-
-    Returns:
-        MsgKeepAliveResponse.
-
-    Raises:
-        ValueError: If the message is not a valid server message.
-    """
-    msg = decode_message(cbor_bytes)
-    if not isinstance(msg, MsgKeepAliveResponse):
-        raise ValueError(
-            f"Expected server message (MsgKeepAliveResponse), got: {type(msg).__name__}"
-        )
-    return msg
+    """Decode a message received in ``StServer`` (``MsgKeepAliveResponse``)."""
+    return decode_message(cbor_bytes, KeepAliveState.StServer)  # type: ignore[return-value]
 
 
 def decode_client_message(cbor_bytes: bytes) -> ClientMessage:
-    """Decode a client-to-server keep-alive message from CBOR bytes.
+    """Decode a message received in ``StClient`` (``MsgKeepAlive`` or ``MsgDone``)."""
+    return decode_message(cbor_bytes, KeepAliveState.StClient)  # type: ignore[return-value]
 
-    Client messages are MsgKeepAlive and MsgDone.
 
-    Args:
-        cbor_bytes: Raw CBOR payload.
+class KeepAliveCodec:
+    """``codecKeepAlive_v2`` for :class:`vibe.core.protocols.runner.ProtocolRunner`.
 
-    Returns:
-        One of: MsgKeepAlive, MsgDone.
-
-    Raises:
-        ValueError: If the message is not a valid client message.
+    The runner's ``decode`` is given no state, so this decodes in the
+    sender's state and the runner checks the agency (``valid_messages``): a
+    message in the wrong state fails either way, as in Haskell.
     """
-    msg = decode_message(cbor_bytes)
-    if not isinstance(msg, (MsgKeepAlive, MsgDone)):
-        raise ValueError(
-            f"Expected client message (MsgKeepAlive or MsgDone), got: {type(msg).__name__}"
-        )
-    return msg
+
+    def encode(self, message: Message[KeepAliveState]) -> bytes:
+        try:
+            return encode_message(message)  # type: ignore[arg-type]
+        except ValueError as exc:
+            raise CodecError(str(exc)) from exc
+
+    def decode(self, data: bytes) -> Message[KeepAliveState]:
+        try:
+            return decode_message(data)
+        except ValueError as exc:
+            raise CodecError(str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Codec.hs: byteLimitsKeepAlive, timeLimitsKeepAlive
+# ---------------------------------------------------------------------------
+
+
+def _require_active(state: KeepAliveState) -> None:
+    """``notActiveState``: no limit is asked for in ``StDone``."""
+    if state is KeepAliveState.StDone:
+        raise ProtocolError("keep-alive: StDone is not an active state")
+
+
+class KeepAliveByteLimits:
+    """``byteLimitsKeepAlive`` (Codec.hs:87-95): ``smallByteLimit`` in both active states.
+
+    Satisfies ``vibe.cardano.network.mux.api.ProtocolSizeLimits``; the driver
+    (m7.7.3) enforces it.
+    """
+
+    def size_limit_for_state(self, state: KeepAliveState) -> int:
+        _require_active(state)
+        return SMALL_BYTE_LIMIT
+
+    def data_size(self, data: bytes) -> int:
+        return len(data)
+
+
+class KeepAliveTimeLimits:
+    """``timeLimitsKeepAlive`` (Codec.hs:98-116), in seconds.
+
+    ``StClient``: ``Just 97`` (the server waits this long for the next ping).
+    ``StServer``: ``Just 60`` (the client waits this long for the pong;
+    Haskell's comment says it should become 10 s, issue #2505). Satisfies
+    ``vibe.cardano.network.mux.api.ProtocolTimeLimits``.
+    """
+
+    CLIENT: float = 97.0
+    SERVER: float = 60.0
+
+    def time_limit_for_state(self, state: KeepAliveState) -> float | None:
+        _require_active(state)
+        return self.CLIENT if state is KeepAliveState.StClient else self.SERVER
+
+
+assert KeepAliveTimeLimits.SERVER == LONG_WAIT
+
+KEEP_ALIVE_BYTE_LIMITS = KeepAliveByteLimits()
+KEEP_ALIVE_TIME_LIMITS = KeepAliveTimeLimits()

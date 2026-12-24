@@ -2,8 +2,13 @@
 
 Haskell reference:
     Ouroboros.Consensus.Mempool.API (MempoolSnapshot, TxTicket)
-    Ouroboros.Consensus.Mempool.TxSeq (TxTicket, TxMeasure)
+    Ouroboros.Consensus.Mempool.TxSeq (TxTicket)
     Ouroboros.Consensus.Mempool.Impl.Types (InternalState)
+
+The Haskell ``TxSeq``, ``TxTicket`` and the Conway tx measure are
+:mod:`vibe.cardano.mempool.txseq` and
+:mod:`vibe.cardano.consensus.shelley.mempool` (m7.8.3); the pre-M7 mempool
+below keeps its own ticket until module 8.7 replaces it.
 
 These types are intentionally kept simple and immutable (frozen dataclasses)
 to minimise allocation overhead. The mempool must be lean — every byte
@@ -13,22 +18,6 @@ matters when we're competing against a mature Haskell implementation.
 from __future__ import annotations
 
 from dataclasses import dataclass
-
-
-@dataclass(frozen=True, slots=True)
-class TxMeasure:
-    """Size measurement for a transaction, used for capacity tracking.
-
-    Haskell reference:
-        Ouroboros.Consensus.Mempool.TxSeq.TxMeasure
-        In the Haskell node this is a monoid that tracks both byte size
-        and execution units. We start with byte size only — ExUnit
-        tracking can be added when we implement Alonzo script budget
-        enforcement in the mempool.
-    """
-
-    size_bytes: int
-    """Serialized CBOR size in bytes."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +53,8 @@ class TxTicket:
 
     Haskell reference:
         Ouroboros.Consensus.Mempool.TxSeq.TxTicket
-        data TxTicket tx = TxTicket !tx !TicketNo !TxMeasure
+        data TxTicket sz tx = TxTicket !tx !TicketNo !sz
+        (the measure is the port's, vibe.cardano.mempool.txseq.TxTicket)
     """
 
     validated_tx: ValidatedTx
@@ -72,9 +62,6 @@ class TxTicket:
 
     ticket_no: int
     """Monotonic ticket number (insertion order)."""
-
-    measure: TxMeasure
-    """Size measurement for capacity tracking."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,16 +101,9 @@ class MempoolConfig:
         capacity_bytes: Maximum total size of mempool transactions in bytes.
             Default is 2 * 90112 = 180224 (2 * Babbage maxBlockBodySize).
             This can be overridden, but the Haskell node uses 2x as the
-            default multiplier.
-        tx_timeout_slots: Number of slots after which a tx is considered
-            expired and eligible for eviction. None means no timeout.
-            The Haskell node doesn't have an explicit timeout — it relies
-            on TTL in the tx body. We add this as a safety net for txs
-            without TTL or with very long TTL.
+            default multiplier. (Haskell's is 2 * (maxBlockBodySize - 1024),
+            vibe.cardano.mempool.capacity; module 8.7 switches to it.)
     """
 
     capacity_bytes: int = 2 * 90112
     """Maximum mempool size in CBOR bytes. Default: 2 * maxBlockBodySize."""
-
-    tx_timeout_slots: int | None = None
-    """Optional slot-based timeout for transaction eviction. None = no timeout."""
