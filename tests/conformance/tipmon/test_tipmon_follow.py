@@ -301,12 +301,15 @@ def test_the_follower_follows_from_origin_to_the_tip_and_waits():
     try:
         node.accept()
         node.intersect_origin(c[1].tip())
-        assert not f.snapshot().ok and f.snapshot().error == "syncing"
+        # Peeks (drain=False): a draining snapshot here would take c[0] out of the
+        # new headers when the follower is quick, and the check below would miss it.
+        s = f.snapshot(drain=False)
+        assert not s.ok and s.error == "syncing"
         node.next(
             [3, [], c[1].tip()]
         )  # the Haskell server's first answer: back to the intersection
         node.next([2, c[0].wire, c[1].tip()])
-        s = f.snapshot()
+        s = f.snapshot(drain=False)
         assert (s.ok, s.error) == (False, "syncing")  # behind the announced tip
         node.next([2, c[1].wire, c[1].tip()])
         s, new = wait_for(f, synced_at(c[1]))
