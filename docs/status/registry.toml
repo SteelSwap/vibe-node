@@ -1091,7 +1091,7 @@ id = "m7.7.6"
 slug = "txsubmission-inbound"
 session = "S7"
 kind = "repair"
-findings = ["LTX-MISS-2", "NET-3", "NET-18", "TXSUB-ACK"]
+findings = ["LTX-MISS-2", "NET-3", "NET-18", "TXSUB-ACK", "NET-19"]
 labels = []
 
 [[module]]
