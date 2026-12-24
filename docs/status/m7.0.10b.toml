@@ -3,7 +3,7 @@ vnode = "VNODE-545"
 pr = [195, 217, 220]
 state = "merged"
 closes = []
-summary = "The short-signature case over raw N2C: the seven 63-byte vkey signature corpus transactions, sent as MsgSubmitTx (NodeToClientV_23, HFC GenTx) to a live cardano-node 11.2.4, each end the connection with a LocalTxSubmission codec DeserialiseFailure: no MsgRejectTx, no mempool entry, tip unchanged, node still running; controls get MsgAcceptTx/MsgRejectTx. The pinned ledger oracle (new n2c-gentx and n2c-apply-tx-err kinds) agrees on all 12 steps, reject reasons byte for byte; frozen as golden vectors, vibe's N2C codec is strict-xfail (N2C-SUBMIT-CODEC, m7.8.10). The oracle gains encode and update_cost_models (86 frozen encodings around the 23-entry threshold; vibe's BlocksMade matches) and is now a reproducible, pinned image whose ID every vector meta records."
+summary = "The short-signature case over raw N2C: the seven 63-byte-signature corpus transactions, sent as MsgSubmitTx (NodeToClientV_23, HFC GenTx) to a live cardano-node 11.2.4, each end the connection with a LocalTxSubmission codec DeserialiseFailure: no MsgRejectTx, no mempool entry, tip unchanged, node still running; controls get MsgAcceptTx/MsgRejectTx. The pinned ledger oracle (new n2c-gentx and n2c-apply-tx-err kinds) agrees on all 12 steps, reject reasons byte for byte; frozen as golden vectors, vibe's N2C codec is strict-xfail (N2C-SUBMIT-CODEC, m7.8.10). The oracle gains encode and update_cost_models (86 frozen encodings around the 23-entry threshold; vibe's BlocksMade matches) and is now a reproducible, pinned image whose ID every vector meta records."
 
 [[evidence]]
 label = "raw N2C submission run: 12 steps, live 11.2.4 node and oracle agree (n2c_submit.jsonl, n2c_submit.meta.json)"

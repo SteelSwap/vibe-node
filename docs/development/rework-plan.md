@@ -19,7 +19,7 @@ Elder Millenial's rules bind every session:
 1. **Repair, don't extend.** Restructuring into Haskell's design is repair. Capabilities the node never had come after the rework: the upgrade track to the latest release first, then NEW items.
 2. **Clean up as you go.** Each module deletes the dead code, duplicates, crutches and obsolete tests named for it (see [Cleanup ledger](#cleanup-ledger)).
 3. **Docs updated in place, in the same PR.** No per-revision narratives.
-4. **One session per system, one branch per module.** Lanes run as separate sessions (D6). Branches are named `m7.<sys>.<k>-<slug>`; PRs only; each module gets its own worktree; files are never copied between worktrees. Elder Millenial merges.
+4. **One session per system, one branch per module.** Lanes run as separate sessions (D6). Branches are named `m7.<sys>.<k>-<slug>`; each module gets its own worktree; files are never copied between worktrees. Module branches are merged locally (merge commits, no squash, no rebase) into one integration branch per lane group per wave, named from the wave and lane labels (for example `m7-wave-d-s1-s3-s5`). `origin/main` is merged into it, the full suite runs once, and one PR lists each module with its Plane card and status file. A module that must land alone, such as an urgent fix, can still get its own PR. Elder Millenial merges.
 5. **Maximize parallelism.**
 6. **Done = verified against Haskell** (golden bytes, Haskell test vectors or a live 11.2.4 oracle). Self round-trips, and Python ports of Haskell test models, never count.
 
@@ -267,7 +267,7 @@ Sizes: S is about 1 WD, M about 3 WD, L about 5 WD. Every merge on the path adds
 | 0.0, 0.1, 3.1 | 1-2 | P1 holds (`7d1840d`) |
 | 4.1 sts-basetypes (S/M) | 2-3, merge 4 | base types and their codecs |
 | 4.4 ledger-state (L) | 4-8, merge 9 | map representation decided 2026-12-22 (A3: the large maps in the stdlib `sqlite3` store, 4.4b; the mark/set/go snapshots and the DRep pulser's delegator sets as tables of the same store, 4.4c); memory benchmark at preprod scale and k = 2160 (D8: no mainnet) |
-| *feeder* S1: 1.1, 1.3, then 1.4-1.10 in parallel from stubs, then 1.11 | 1.11 merges **WD15** | 1.4-1.10 rebase in merge order 1.4, 1.6, then 1.8/1.9/1.10 |
+| *feeder* S1: 1.1, 1.3, then 1.4-1.10 in parallel from stubs, then 1.11 | 1.11 merges **WD15** | 1.4-1.10 merge in order 1.4, 1.6, then 1.8/1.9/1.10 |
 | *feeder* S0a: 0.8, 0.10, 0.10b | 0.10 merges WD11, 0.10b WD12 | no ledger module is "done" without 0.10 |
 | 4.5-4.8 and **4.9a** | code from WD9 against 1.11 sketches; verified and merged **WD16-18** | real Conway txs via 1.11 and the oracle |
 | *feeder* S4b: 4.11, 4.12 | merge by WD18 | 4.12 needs 1.9 and 4.3 |
@@ -426,7 +426,7 @@ Package layout mirrors cardano-ledger: one core package and one package per era 
 - **C2 cutover train.** 6.9, 8.9, 7.12 and 7.11 are stacked PRs, merged back to back in that order from a green `m7.int.c2`, with no other merge in between. 6.9 owns the minimal `peer_manager.py` swap so `main` stays importable after 6.9 alone. 7.13 follows once its replay gate passes.
 - **Epoch-0 devnet initialisation (D3, in scope).** 6.4/6.9 boot from 3.16's initial `ExtLedgerState` when no snapshot exists. Byron-from-genesis replay stays DEFER-LOW.
 - **One defect, one code owner.** A defect is owned by the module that deletes the wrong code and makes the right code live. Library modules that provide the replacement are cited in that PR's evidence but do not edit the consumer's files.
-- **One owner per shared file per wave.** Anyone else makes only call-site swaps or deletions, lands them early and rebases. After each cutover merge (2.6, 2.7, 6.9, 8.9, 7.12, 8.15, 1.14) the other sessions rebase.
+- **One owner per shared file per wave.** Anyone else makes only call-site swaps or deletions, lands them early and merges `origin/main` in. After each cutover merge (2.6, 2.7, 6.9, 8.9, 7.12, 8.15, 1.14) the other sessions merge `origin/main` into their branches.
 
 ## Cleanup ledger
 

@@ -1,6 +1,6 @@
 # vibe-cardano conventions (M7 rework)
 
-These rules bind every M7 module PR. They come from the M7 rework plan
+These rules bind every M7 module and the PR that lands it. They come from the M7 rework plan
 (public version: [`docs/development/rework-plan.md`](../../docs/development/rework-plan.md),
 §2.1–§2.3). Where this file and the plan disagree, the plan wins; fix this file.
 
@@ -99,7 +99,7 @@ oracle case.
 - One branch per module, `m7.<sys>.<k>-<slug>`, cut from `origin/main` at or
   after `7d1840d`. One git worktree per module. Never commit to `main`, never
   switch branches in the shared checkout, and never copy files between
-  worktrees (rebase or merge instead). Elder Millenial merges.
+  worktrees (merge instead). Elder Millenial merges.
 - The vendored submodules are several GB. Share the superproject's object
   store instead of cloning them per worktree:
 
@@ -116,10 +116,15 @@ oracle case.
   If `uv sync` cannot find a `lancedb` wheel for uv's managed interpreter,
   point it at a system Python 3.14 instead: `uv sync --dev --python python3.14`.
 - Remove a finished worktree with `git worktree remove ../vibe-node-m7.<sys>.<k>`.
-- A module that depends on an unmerged module is **stacked**: rebase it onto the
-  dependency's branch and open its PR against that branch. CI runs on PRs into
-  `main` and into any `m7.**` branch. When the dependency merges and its branch
-  is deleted, GitHub retargets the stacked PR to `main`.
+- Modules land in **one integration PR per lane group per wave**. Merge each
+  finished module branch locally into the integration branch (merge commits, no
+  squash, no rebase), merge `origin/main` into it, run the full suite once, and
+  open one PR listing each module, its Plane card and its status file. Name the
+  branch from the wave and lane labels, e.g. `m7-wave-d-s1-s3-s5`, never from
+  session or host names. Elder Millenial merges.
+- A module that depends on another module of the same wave is merged into the
+  integration branch after its dependency. A module that must land alone, such
+  as an urgent fix, can still get its own PR.
 
 ## 6. Commits and PRs
 
@@ -128,8 +133,10 @@ oracle case.
   challenge needs ≥90% of commits to carry them.
 - The PR template (`.github/pull_request_template.md`) carries the
   Haskell-evidence checklist. Fill every item.
-- PR titles carry the Plane id: `M7.6.6 (VNODE-512): ChainSel …`.
-- Every module PR adds exactly one status file, `docs/status/m7.<sys>.<k>.toml`
+- PR titles carry the Plane id: `M7.6.6 (VNODE-512): ChainSel …`. An
+  integration PR's title names the wave and lanes; its body gives each
+  module's id and Plane id.
+- Every module adds exactly one status file, `docs/status/m7.<sys>.<k>.toml`
   (format in `docs/hooks/m7_status.py`), and nothing else in the status
   plumbing. The docs site generates the M7 tables from these files.
 - Update the docs pages your system owns in the same PR, in place. Do not add

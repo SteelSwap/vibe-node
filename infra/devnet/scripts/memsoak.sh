@@ -18,7 +18,9 @@
 #                      Resources check (within 1%), the ps check, and the tip
 #                      agreement of the same run (tip_agreement)
 #   tipmon/            the m7.0.7 tip monitor's samples.jsonl and summary.json
-#                      (the `tipmon` service, sampling for the whole soak)
+#                      (the `tipmon` service, sampling for the whole soak;
+#                      with STANDIN=0 it is a declared Haskell-only control,
+#                      --haskell-control)
 #
 # Settings (environment): SOAK_SECONDS (default 1800), INTERVAL (10),
 # STANDIN=1 adds vibe-uv-standin (`uv run python -m vibe.cardano.node`, the
@@ -77,7 +79,13 @@ fi
 # The tip monitor (m7.0.7) watches the same nodes for the whole soak.
 tip_nodes="haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket,haskell-node-2=haskell:cli:/sockets/haskell-node-2/node.socket"
 [ "$STANDIN" = 1 ] && tip_nodes="$tip_nodes,vibe-uv-standin=vibe:ping:vibe-uv-standin:3001"
-TIPMON_NODES="$tip_nodes" TIPMON_DURATION=$((SOAK_SECONDS + 90)) "${C[@]}" up -d --no-deps tipmon
+# Without the stand-in no vibe node runs: the soak is a Haskell-only control,
+# and the tip monitor judges it as one (its verdict is labelled
+# "run": "haskell-control"); with vibe absent a normal verdict fails closed.
+tip_args="${TIPMON_ARGS:-}"
+[ "$STANDIN" = 1 ] || tip_args="$tip_args --haskell-control"
+TIPMON_ARGS="$tip_args" TIPMON_NODES="$tip_nodes" TIPMON_DURATION=$((SOAK_SECONDS + 90)) \
+    "${C[@]}" up -d --no-deps tipmon
 
 nodes=()
 for s in "${services[@]}"; do

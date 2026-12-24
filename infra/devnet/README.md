@@ -241,7 +241,9 @@ Haskell nodes. It then checks the following, using only the Haskell nodes' own a
    chain-sync by `scripts/probe_header_pv.py`.
 
 For `testnet-default`, only checks 1 and 2 are enforced; 3 and 4 are reported.
-The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`.
+The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`. The
+smoke check runs no vibe-node, so its result is labelled
+`"run": "haskell-control"`: its `ok` is about the devnet, never about vibe.
 
 ## The tip monitor (m7.0.7)
 
@@ -308,6 +310,25 @@ flowchart LR
   `unreachable`, `timeout` (5 s, the watchdog's query timeout), `parse`, or
   `missing` (the monitor fell behind, or a node has no sample in a round).
   Tips that are both readable fail as `diverged` or `slot_distance`.
+- **The verdict needs vibe.** A run in which vibe produced nothing is not
+  agreement, even though nothing disagreed. The summary's `verdict` has
+  `run` (`vibe`, or `haskell-control`), `vibe_observed` (every monitored vibe
+  node reported a tip past genesis in a judged round), `vibe_agreed`,
+  `control_agreed`, `watchdog_ok`, `ok`, and `reasons` (one line per failed
+  condition, empty when `ok`). For a normal run, `ok` needs a monitored vibe
+  node, a Haskell node to compare it with, `vibe_observed` and every vibe
+  round agreed, besides the control and the watchdog. A run with no vibe
+  node in `TIPMON_NODES`, or one whose vibe only ever reported genesis
+  (genesis is the ancestor of every chain, so it agrees with any Haskell tip
+  within the 2160-slot window), fails closed. A Haskell-only run is judged
+  without vibe only when it says so: `--haskell-control` (for the service,
+  `TIPMON_ARGS=--haskell-control`; for a replay, the same flag). Its verdict
+  is labelled `run: haskell-control`, its `vibe_*` fields are `null`, and it
+  is ok when the two Haskell nodes agreed and no watchdog tripped. In
+  both kinds of run every Haskell node must also report a tip past genesis
+  (two nodes still at genesis agree with each other). A control
+  run refuses a vibe node. The exit status of `tipmon run` and `tipmon
+  replay` follows `ok`.
 - **Stall watchdog.** Per node, a port of cardano-testnet's
   `chainStallWatchdog` (`vendor/cardano-node/cardano-testnet/src/Testnet/ChainWatchdog.hs:93-169`).
   The horizon is `chainForecastHorizon`: `ceiling (3k / f)` slots times the

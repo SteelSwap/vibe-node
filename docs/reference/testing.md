@@ -172,6 +172,15 @@ matches through vibe's own history. A ping tip with an empty hash and a
 non-zero slot is a `parse` failure, not genesis, and round times come from a
 monotonic clock.
 
+The verdict needs vibe: a run in which vibe produced nothing is not ok, even
+though nothing disagreed. `ok` needs at least one monitored vibe node; every
+vibe node must report a tip past genesis (`vibe_observed`) and agree with both
+Haskell nodes in every judged round, besides the control and the watchdog;
+every Haskell node must report a tip past genesis too (two nodes still at
+genesis agree with each other); `reasons` lists every failed condition. A Haskell-only run is judged without vibe only when it is
+declared a control (`--haskell-control`), and its verdict is then labelled
+`run: haskell-control`.
+
 The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
 suite) check the agreement rule, every fail-closed path and the watchdog. They
 use tips the 11.2.4 binaries printed and recorded devnet rounds.
@@ -301,7 +310,7 @@ copied into the repo.
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | Harness | `packages/vibe-tools/src/vibe/tools/conformance/golden.py` | The vendored roots (`CORPORA`), case ids and kinds (`describe`), the manifest, `iter_golden`/`golden_case` (the `GoldenCase` of `vibe.tools.oracle.types`), the per-case check (`check_codec_case`) and the per-kind table |
-| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 635 at the 11.2.4 pins (407 from m7.0.4's roots, 228 from m7.0.4b's extra roots): 66 pass, 21 skipped (unread), 548 divergent |
+| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file under m7.0.4's roots and m7.0.4b's extra roots; at the 11.2.4 pins: <!-- m7:golden-totals --> (generated) |
 | Adapters | `tests/conformance/golden/golden_adapters/<system>.py` | One `CodecAdapter` per kind, wiring vibe's existing codecs (`register_codec`) |
 | Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Per the case's check mode (`check_mode`): decode and re-encode byte-identical (`round-trip`), decode only (`decode`), and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes. `unread` files (no Haskell test reads them, `UNREAD`) are SKIPPED with the reason via `no_haskell_check`, never passing; `check_codec_case` raises `UnreadGoldenError` for them |
 | Check modes | `tests/conformance/golden/test_check_modes.py` | Re-derives each extra-root file's check mode, the readers of the `ledger/` era goldens, and the unread files, from the Haskell test sources at the pins |
@@ -312,7 +321,7 @@ copied into the repo.
 
 A case that vibe cannot pass yet is a registered divergence (strict xfail) in
 its system's registry file, never a skip; each names the finding and owner
-branch that fix it. The only skips are the 21 unread files, which have no
+branch that fix it. The only skips are the unread files, which have no
 Haskell check. The pass, skipped and divergent counts per kind are on the
 [Test Matrix](../development/test-matrix.md#golden-corpus-status), generated
 from the registry. Byron and TPraos
