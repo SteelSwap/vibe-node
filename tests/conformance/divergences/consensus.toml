@@ -224,16 +224,16 @@ note = "initialFunds keys are hex-checked only: decodeAddr is m7.1.4's stub, so 
 [[divergence]]
 test_id = "tests/conformance/test_genesis_oracle_goldens.py::test_startup_matches_haskell[env/shelley_initialfunds_neg_coin]"
 finding = "VNODE-510"
-owner_branch = "m7.4.18-genesis-initial-state"
+owner_branch = "m7.3.16-cardano-initial-state"
 raises = ["AssertionError"]
-note = "initialFunds values are not injected yet: Haskell's mkBasicTxOut refuses a negative Coin when the initial state is built ('Illegal value in TxOut'), vibe starts (gap 'Genesis files: initialFunds addresses are not decoded')"
+note = "vibe's start-up does not build the initial ledger state yet (protocol_info_cardano, m7.3.16): Haskell's mkBasicTxOut refuses a negative Coin there ('Illegal value in TxOut'); m7.4.18's register_initial_funds refuses it too, once start-up calls it (gap 'Genesis files: initialFunds addresses are not decoded')"
 
 [[divergence]]
 test_id = "tests/conformance/test_genesis_oracle_goldens.py::test_startup_matches_haskell[leg/shelley_initialfunds_neg_coin]"
 finding = "VNODE-510"
-owner_branch = "m7.4.18-genesis-initial-state"
+owner_branch = "m7.3.16-cardano-initial-state"
 raises = ["AssertionError"]
-note = "initialFunds values are not injected yet: Haskell's mkBasicTxOut refuses a negative Coin when the initial state is built ('Illegal value in TxOut'), vibe starts (gap 'Genesis files: initialFunds addresses are not decoded')"
+note = "vibe's start-up does not build the initial ledger state yet (protocol_info_cardano, m7.3.16): Haskell's mkBasicTxOut refuses a negative Coin there ('Illegal value in TxOut'); m7.4.18's register_initial_funds refuses it too, once start-up calls it (gap 'Genesis files: initialFunds addresses are not decoded')"
 
 [[divergence]]
 test_id = "tests/conformance/test_genesis_oracle_goldens.py::test_startup_matches_haskell[env/byron_avvm_bad]"

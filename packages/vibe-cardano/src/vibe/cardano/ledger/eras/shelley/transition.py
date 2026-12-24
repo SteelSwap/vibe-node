@@ -33,8 +33,6 @@ if TYPE_CHECKING:
 
 __haskell_api__ = "Cardano.Ledger.Shelley.Transition"
 
-_OWNER = "m7.4.18-genesis-initial-state"
-
 
 class TransitionConfig(Protocol):
     """An era's cumulative transition configuration (``TransitionConfig era``).
@@ -83,7 +81,9 @@ def tc_network_id(tc: TransitionConfig) -> Network:
     Haskell: Cardano.Ledger.Shelley.Transition.tcNetworkIDG
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Transition.hs:232-233).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.conway._transition import tc_network_id as impl
+
+    return impl(tc)
 
 
 def create_initial_state(tc: ConwayTransitionConfig) -> NewEpochState:
@@ -96,7 +96,9 @@ def create_initial_state(tc: ConwayTransitionConfig) -> NewEpochState:
     Haskell: Cardano.Ledger.Shelley.Transition.createInitialState
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Transition.hs:404-467).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.conway._transition import create_initial_state as impl
+
+    return impl(tc)
 
 
 def register_initial_funds(
@@ -107,7 +109,9 @@ def register_initial_funds(
     Haskell: Cardano.Ledger.Shelley.Transition.registerInitialFunds
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Transition.hs:636-713).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.conway._transition import register_initial_funds as impl
+
+    return impl(has_fs, tc, nes)
 
 
 def reset_stake_distribution(nes: NewEpochState) -> NewEpochState:
@@ -116,7 +120,9 @@ def reset_stake_distribution(nes: NewEpochState) -> NewEpochState:
     Haskell: Cardano.Ledger.Shelley.Transition.resetStakeDistribution
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Transition.hs:594-614).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.conway._transition import reset_stake_distribution as impl
+
+    return impl(nes)
 
 
 def inject_initial_funds_and_staking(
@@ -130,4 +136,8 @@ def inject_initial_funds_and_staking(
     Haskell: Cardano.Ledger.Shelley.Transition.injectInitialFundsAndStaking
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Transition.hs:235-267).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.conway._transition import (
+        inject_initial_funds_and_staking as impl,
+    )
+
+    return impl(has_fs, tc, nes)
