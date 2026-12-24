@@ -18,6 +18,10 @@ Forward references (not on ``main`` yet; named in annotations only, never import
 (``ledger.eras.conway.pparams``, codec m7.4.2); ``DRepState``
 (``Cardano.Ledger.DRep``; m7.1.0b ``ledger.core.drep``); ``ConwayInstantStake``,
 ``ConwayAccounts`` (m7.4.4, ``ledger.eras.conway.state``).
+
+Non-contract names (annotations only, never imported, so this contract imports
+no implementation module): ``DRepPulserAccount`` (m7.4.4c
+``ledger.state_store.snapshots``).
 """
 
 # ruff: noqa: F821
@@ -59,7 +63,6 @@ if TYPE_CHECKING:
     from vibe.cardano.ledger.core.state.cert_state import CommitteeState
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolState
     from vibe.cardano.ledger.eras.conway.governance.state import Committee
-    from vibe.cardano.ledger.state_store.snapshots import DRepPulserAccount
 
 __haskell_api__ = "Cardano.Ledger.Conway.Governance.Internal"
 
