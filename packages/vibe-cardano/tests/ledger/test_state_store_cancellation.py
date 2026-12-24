@@ -427,7 +427,9 @@ def test_an_asynchronous_exception_at_every_point_of_the_loop_leaves_the_store_c
     try:
         m = _seed_map(store, rng)
         k, fired_at = 0, 0
-        budget = time.monotonic() + 120
+        # a runaway guard, not a timing bound: the re-arm sweep (about 250 points) took 28-99 s
+        # alone at host load 38-67 and ran out of a 120 s budget at load 90 (follow-up 7)
+        budget = time.monotonic() + 600
         with inj.installed():
             while time.monotonic() < budget:
                 k += 1

@@ -2659,6 +2659,11 @@ Tests (failing first, 09b51270; the change in 2e03ef3c):
   event, and the tip path folds again.
 * `test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close` (question 41): the
   consequence above, through the real registry.
+* The injection sweep's runaway budget went from 120 s to 600 s. In the first round of
+  the three loaded runs (host load about 90) the re-arm sweep ran out of it at k = 248,
+  past its last point, with every point's checks passed. Interleaved and run alone at
+  host load 38-67, the sweep took the same time before and after this change
+  (28.1-54.0 s before, 28.4-49.5 s after).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
