@@ -107,9 +107,18 @@ class Replay:
                 buf += data
 
         try:
-            for direction, proto, raw in steps:
+            pending = b""
+            for i, (direction, proto, raw) in enumerate(steps):
                 if direction == "s":
-                    sock.sendall(raw)
+                    # The node's consecutive SDUs go out in one write: in the
+                    # recording they reached the follower together (vibe's
+                    # handshake answer and its tx-submission MsgInit, 40-160 µs
+                    # apart). Two writes let the follower read the answer alone
+                    # and send MsgFindIntersect before the MsgInit fails it.
+                    pending += raw
+                    if i + 1 == len(steps) or steps[i + 1][0] != "s":
+                        sock.sendall(pending)
+                        pending = b""
                     continue
                 got = client_sdu()
                 if got is None:
