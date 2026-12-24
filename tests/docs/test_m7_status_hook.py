@@ -176,7 +176,9 @@ def test_gen_header_module_is_registered_and_tracked():
     assert (mod.session, mod.kind, mod.findings, mod.labels) == ("S0a", "repair", (), ())
     status = report.statuses["m7.0.10c"]
     assert status.vnode == "VNODE-545" and status.prs == (240,)
-    assert status.summary and status.summary.startswith("Draft, in progress")
+    # The pinned build: the summary states the pinned state, never a draft.
+    assert status.summary and "Pinned reproducible build sha256:df7a7c36" in status.summary
+    assert "draft" not in status.summary.lower()
     extras = report.statuses["m7.0.10b"]
     assert 240 not in extras.prs
     assert not any("m7.0.10c" in label or "/pull/240" in url for label, url in extras.evidence)
