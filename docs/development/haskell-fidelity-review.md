@@ -388,7 +388,7 @@ The review proposed a remediation order. The [rework plan](rework-plan.md) turne
 
 **Ground rules.**
 
-- One branch and one PR per module.
+- One branch per module. Modules land through one integration PR per lane group per wave (see the [rework plan](rework-plan.md), rule 4).
 - Every module ends with a test against Haskell (golden bytes, Haskell vectors or a live 11.2.4 oracle), never a self round-trip.
 - Port small leaf functions verbatim first: `comparePraos`, `validateEnvelope`, `checkLeaderNatValue`, the BBODY body hash, `InFutureCheck`, `evalTimelock`. They mirror Haskell exactly and carry over unchanged into the restructured code.
 - Don't half-enable validation (above).
