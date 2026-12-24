@@ -1,0 +1,66 @@
+{
+  "cases": 7,
+  "coverage": {
+    "cases": 7,
+    "flavor": {
+      "Allegra": "unrestricted",
+      "Alonzo": "unrestricted",
+      "Babbage": "unrestricted",
+      "Conway": "restricted",
+      "Dijkstra": "restricted",
+      "Mary": "unrestricted",
+      "Shelley": "unrestricted"
+    }
+  },
+  "exporter": {
+    "command": [
+      "era-flavors"
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/Dockerfile (--target consensus-traces)",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/consensus-traces:11.2.4",
+    "image_id": "sha256:fb435e885ac95a5436ed4aca50897f1a9cff30e6469060b7454a1b928889e6f9",
+    "packages": {
+      "QuickCheck": "2.18.0.0",
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "cardano-crypto-class": "2.6.0.1",
+      "cardano-ledger-core": "1.23.0.0",
+      "cardano-ledger-shelley": "1.20.0.1",
+      "cardano-protocol": "0.2.0.3",
+      "cardano-slotting": "0.2.2.0",
+      "ouroboros-consensus": "5.5.0.0",
+      "serialise": "0.2.6.1",
+      "splitmix": "0.1.3.2",
+      "tasty": "1.5.4",
+      "tasty-quickcheck": "0.11.1"
+    },
+    "stdin": "tests/conformance/vectors/ledger/devnet-conway/env/shelley-genesis.json",
+    "stdin_sha256": "931f7a6c9bd909d46cf5366d486b63133461b597841b810c4bd2b673b2308af3"
+  },
+  "fields": {
+    "era": "era name",
+    "flavor": "flavor"
+  },
+  "haskell": {
+    "function": "shelleyVRFTiebreakerFlavor of mkShelleyBlockConfig (ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:67-93) for ShelleyBlock (TPraos c) Shelley..Alonzo and ShelleyBlock (Praos c) Babbage..Dijkstra (CardanoEras)",
+    "generator": "none: one line per era; the Shelley genesis is tests/conformance/vectors/ledger/devnet-conway/env/shelley-genesis.json",
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "package": "ouroboros-consensus-5.5.0.0",
+    "target": "cardano-node 11.2.4",
+    "test_module": "ouroboros-consensus-protocol/test/protocol-test/Test/Consensus/Protocol/Praos/SelectView.hs",
+    "test_module_sha256": "c0ca2a939198f556eb813e874155f74f4d20d3e46f837e17d2ccf49af75f235f"
+  },
+  "json_form": {
+    "flavor": "{\"tag\": \"UnrestrictedVRFTiebreaker\"} or {\"tag\": \"RestrictedVRFTiebreaker\", \"max_dist\": int}: VRFTiebreakerFlavor",
+    "keys": "every object's keys are sorted (aeson); one case per line",
+    "ordering": "-1 (LT), 0 (EQ), 1 (GT)",
+    "praos_reason": "{\"tag\": \"HigherOCert\", \"ours\": int, \"cand\": int} or {\"tag\": \"VRFTiebreak\", \"ours\": hex, \"cand\": hex}: PraosReasonForSwitch",
+    "select_view": "{\"block_no\", \"tiebreaker\"}: SelectView (Praos StandardCrypto)",
+    "select_view_reason": "{\"tag\": \"Longer\", \"ours\": block_no, \"cand\": block_no} or {\"tag\": \"SelectViewTiebreak\", \"reason\": praos_reason}: SelectViewReasonForSwitch",
+    "switch": "{\"switch\": false, \"ordering\": ordering} (ShouldNotSwitch) or {\"switch\": true, \"reason\": reason} (ShouldSwitch)",
+    "tiebreaker": "{\"slot\", \"issuer\": hex of the 32-byte Ed25519 key, \"issue_no\", \"vrf\": hex of the 64-byte OutputVRF}: PraosTiebreakerView"
+  },
+  "sha256": "b70bd8d9324d03d660696522436ba7dce1d3b92b969437547461bf079be3681f"
+}

@@ -31,6 +31,7 @@ import LedgerOracle.Decode
 import LedgerOracle.Encode
 import LedgerOracle.Leader
 import LedgerOracle.Ledger
+import LedgerOracle.Plutus (plutusOp, plutusOps)
 import LedgerOracle.Primitive
 import LedgerOracle.Version
 import System.IO
@@ -92,6 +93,7 @@ respond rid val = case A.parseEither parseOp val of
     "update_cost_models" -> either (errorObject rid) (withId rid) (updateCostModelsOp val)
     "leader_value" -> either (errorObject rid) (withId rid) (leaderValueOp val)
     "check_is_leader" -> either (errorObject rid) (withId rid) (checkIsLeaderOp val)
+    _ | op `elem` plutusOps -> either (errorObject rid) (withId rid) (plutusOp op val)
     "decode_primitive" -> case A.parseEither parsePrimitive val of
       Left err -> errorObject rid (T.pack err)
       Right req -> either (errorObject rid) (withId rid) (decodePrimitive req)
@@ -163,7 +165,7 @@ versionJson =
     , "primitive_decoders" .= primitiveDecoderNames
     , "encode_types" .= encodeTypeNames
     , "primitive_encoders" .= encodePrimitiveNames
-    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader"] <> ledgerOps)
+    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader"] <> ledgerOps <> plutusOps)
     ]
 
 errorObject :: A.Value -> Text -> A.Value

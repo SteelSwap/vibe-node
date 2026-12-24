@@ -35,8 +35,10 @@ vibe-tools = { workspace = true }
 # forks name the same index URL; uv refuses two different cbor2 sources in one
 # resolution, so a new fork release bumps all three together.
 cbor2 = { index = "cbor2-fork" }
-# pycardano fork on cbor2 6 (theeldermillenial/pycardano#12, stacked on #11).
-# TEMPORARY git pin until those PRs are merged and released.
+# pycardano fork on cbor2 6 (theeldermillenial/pycardano#11) with the Conway strict
+# decode (#12, brought onto main by #13), pinned at the fork's main: the merge of #14.
+# vendor/pycardano is the same commit. Only vibe.cardano.core_types may import it;
+# tests/contracts/test_core_types_facade.py lists the legacy importers.
 pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "a3a181e189cbebdd1c4a4d7c39b1413f3a72c644" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
 # theeldermillenial/uplc#13 merge: plutus 1.71 core, PlutusCore.Data codec,
