@@ -81,6 +81,10 @@ SHORT_PREFIX="vibe-devshort-"
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 slot_dir() { if [ "$1" = short ]; then echo "$D/short"; else echo "$D"; fi; }
+# shown PATH: PATH under the lock directory as $VIBE_DEVNET_DIR/..., for the
+# console. The expanded directory is on a home path of the host, and a pasted
+# console must not carry it.
+shown() { case "$1" in "$D" | "$D"/*) echo "\$VIBE_DEVNET_DIR${1#"$D"}" ;; *) echo "$1" ;; esac; }
 case "$SLOT" in long | short) ;; *) echo "devnet-run: bad slot '$SLOT' (long or short)" >&2; exit 2 ;; esac
 case "$EXCLUSIVE" in 0 | 1) ;; *) echo "devnet-run: VIBE_DEVNET_EXCLUSIVE must be 0 or 1" >&2; exit 2 ;; esac
 SD="$(slot_dir "$SLOT")"
@@ -440,7 +444,7 @@ teardown() {
     sweep_all
     rm -rf "$RUN_DIR"
     release_holders
-    echo "devnet-run: released the lock; logs in $LOG_DIR/$PROJECT.log"
+    echo "devnet-run: released the lock; logs in $(shown "$LOG_DIR/$PROJECT.log")"
     exit "$rc"
 }
 HUNGUP=0
