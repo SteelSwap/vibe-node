@@ -564,6 +564,11 @@ _CHILD = textwrap.dedent(
         deadline = time.monotonic() + 30
         while store.maintenance_pending and time.monotonic() < deadline:
             time.sleep(0.01)
+        if point in ("fold", "drop"):
+            # the step clears the pending flag before its kill point (the fold's return, the
+            # page drop outside the lock); leaving the registry now would cancel the loop
+            # first (CI, 1c80175c and 86219f51: "not killed"), so give it time to get there
+            time.sleep(5)
         if point == "detach":
             store.stop_maintenance()
             th._done.wait(5)

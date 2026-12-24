@@ -2676,6 +2676,12 @@ Tests (failing first, 09b51270; the change in 2e03ef3c):
   worker: a `ROLLBACK` with no transaction, a SIGKILL child that was not killed, and the
   stale-driver test. The sweep now carries `@pytest.mark.timeout(600)`, as
   `test_chaindb_sigkill.py` does; the workflow is unchanged.
+* CI at 86219f51 then passed the sweep and failed only
+  `test_sigkill_at_each_phase_of_the_loop_leaves_the_last_commit[drop]` ("not killed", as
+  at 1c80175c). The child left the registry as soon as the pending flag cleared, but the
+  step clears it before its `fold` and `drop` kill points, so the registry's cancel could
+  end the loop first. With the page drop slowed by 0.3 s the old child fails every time
+  and the fixed one passes: for those two points it now waits up to 5 s for the kill.
 * After 6789606c, three more loaded rounds (host load 50-68, run with CI's `--timeout=60`)
   passed: 31/31 in this branch's two files, and 3/3 in #244's `test_state_store_driver.py`
   each time.
