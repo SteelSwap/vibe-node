@@ -176,7 +176,10 @@ def forecast_byron_to_shelley(
     Below ``maxFor = boundSlot + stabilityWindow`` (Shelley's) the ledger view
     is the initial Shelley forecast's (``forecastToTPraosLedgerView
     (mkInitialShelleyForecast ctx)``, the ledger's forecast module, m7.4.24);
-    at or above it ``OutsideForecastRange`` at the Byron tip.
+    at or above it ``OutsideForecastRange`` at the Byron tip
+    (``ledgerTipSlot currentByronState``). There a Byron ledger state vibe
+    holds undecoded has no known tip, so it raises ``ByronUTxONotTranslated``
+    rather than report ``Origin``.
     """
     globals_ = cfg_shelley.shelley_ledger_config.shelley_ledger_globals
     max_for = bound_slot + globals_.stability_window
@@ -184,9 +187,18 @@ def forecast_byron_to_shelley(
         raise NotImplementedError(
             "m7.4.24-tick-tickf-forecast: mkInitialShelleyForecast / forecastToTPraosLedgerView"
         )
+    if not isinstance(byron, ByronLedgerState):
+        from vibe.cardano.ledger.eras.shelley.api.byron_translation import (
+            ByronUTxONotTranslated,
+        )
+
+        raise ByronUTxONotTranslated(
+            f"the tip of a Byron ledger state is read from a ByronLedgerState, got "
+            f"{type(byron).__name__}"
+        )
     from vibe.cardano.network.block import ORIGIN
 
-    tip = byron.ledger_tip_slot() if isinstance(byron, ByronLedgerState) else None
+    tip = byron.ledger_tip_slot()
     raise OutsideForecastRange(ORIGIN if tip is None else tip, max_for, forecast_for)
 
 

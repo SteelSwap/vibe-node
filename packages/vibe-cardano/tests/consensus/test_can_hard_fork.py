@@ -233,6 +233,19 @@ def test_forecast_byron_to_shelley_outside_the_range() -> None:
     assert info.value == OutsideForecastRange(9, 100 + window, 100 + window)
 
 
+def test_forecast_byron_to_shelley_refuses_an_undecoded_byron_tip() -> None:
+    """``outsideForecastAt = ledgerTipSlot``: an undecoded Byron state has no tip to report."""
+    from vibe.cardano.ledger.core.state_codec import UndecodedTerm
+    from vibe.cardano.ledger.eras.shelley.api.byron_translation import ByronUTxONotTranslated
+
+    cfg = _cfg()
+    shelley = cfg.per_era[CardanoEra.SHELLEY]
+    window = shelley.shelley_ledger_config.shelley_ledger_globals.stability_window
+    undecoded = UndecodedTerm("m7.4.27-byron-ledger-pbft", b"\x80")
+    with pytest.raises(ByronUTxONotTranslated):
+        chf.forecast_byron_to_shelley(shelley, 100, 100 + window, undecoded)
+
+
 @pytest.mark.xfail(
     raises=NotImplementedError,
     strict=True,
