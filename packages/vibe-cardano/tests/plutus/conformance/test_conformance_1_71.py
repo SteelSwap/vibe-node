@@ -41,7 +41,10 @@ evaluation and a budget test. The tiers here:
 Only the exceptions the pinned uplc raises for a rejected input
 (``SyntaxError`` from the parser, ``FreeVariableError``,
 ``FlatDecodeError``) count as a parse/decode error; any other exception is a
-bug and fails the test.
+bug and fails the test. Likewise only the machine's own ``RuntimeError``
+failures count as an evaluation failure: another exception class, or a
+``NotImplementedError``, ``RecursionError`` or ``MemoryError`` anywhere in the
+cause chain, fails the test (``_check_evaluation_failure``).
 """
 
 from __future__ import annotations
@@ -214,6 +217,31 @@ def _input_flat(case: Path) -> Program | str:
         return PARSE_ERROR
 
 
+#: Exceptions that are a defect of the Python machine, never a
+#: ``CekEvaluationException``, wherever they appear in the cause chain.
+_MACHINE_DEFECTS = (NotImplementedError, RecursionError, MemoryError)
+
+
+def _check_evaluation_failure(error: Exception) -> None:
+    """Fail the test unless ``error`` is one of the machine's evaluation failures.
+
+    The machine at the ``vendor/uplc`` pin catches every exception and returns
+    it as the result (PLU-13, fixed on fork master by uplc#16). Its own
+    failures (``error``, a stuck term, a failing builtin, budget exhaustion)
+    are all ``RuntimeError``, the builtins' wrapped with the cause; an
+    exception of any other class escaped from the machine's code, and
+    counting it as Haskell's ``EvalFailure`` would hide a bug behind an
+    expected ``evaluation failure``.
+    """
+    chain: list[BaseException] = []
+    e: BaseException | None = error
+    while e is not None and e not in chain:
+        chain.append(e)
+        e = e.__cause__
+    if not isinstance(error, RuntimeError) or any(isinstance(x, _MACHINE_DEFECTS) for x in chain):
+        pytest.fail(f"uplc machine defect, not an evaluation failure: {error!r}")
+
+
 def _evaluate(program: Program) -> _Outcome:
     """``mkCekEvaluator runCekNoEmit`` at variant G with cost model E."""
     try:
@@ -230,9 +258,8 @@ def _evaluate(program: Program) -> _Outcome:
         # builtin_caser=None: defaultCaserBuiltinFor newestPV (program version).
     )
     result = computed.result
-    if isinstance(result, NotImplementedError):
-        pytest.fail(f"not implemented in uplc: {result}")
     if isinstance(result, Exception):
+        _check_evaluation_failure(result)
         return _Outcome(EVALUATION_FAILURE)
     # The machine returns values with their environments; the printer
     # discharges them, so the result is re-read from its printed form.
