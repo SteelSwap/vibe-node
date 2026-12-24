@@ -911,6 +911,77 @@ The offline test `tests/conformance/storage/test_ledger_db_v2_vectors.py`
 It does **not** run vibe's code. The replay belongs to PR #209 (module 6.3,
 `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py`).
 
+## Storage-model traces, pass 3: the ChainDB state machine (m7.6.5b)
+
+Pass 3 freezes **Haskell's own ChainDB q-s-m model**
+(`Test.Ouroboros.Storage.ChainDB.StateMachine` and `.Model`, storage-test of
+ouroboros-consensus 5.5.0.0) as JSONL traces: command sequences from
+Haskell's own generator, the model's response to each (the response the
+real ChainDB is checked to give, by the q-s-m postcondition), and the model
+after each step: its selected chain, its ImmutableDB and the tip of its
+immutable prefix. It is the acceptance source for the followers (6.5b,
+`tests/conformance/storage/test_chaindb_follower_traces.py`) and for chain
+selection and the ChainDB (6.6, 6.7).
+
+Design:
+
+- **Its own image.** `storage-traces/chaindb-sm/` has its own Dockerfile,
+  cabal file and project file, and builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image (whose `cabal.project`
+  and freeze equal this directory's). Neither the ledger oracle nor the
+  pass 1/2 `storage-traces` image changes. `chaindb-sm-traces.project`
+  imports `cabal.project` and `cabal.project.freeze` and pins
+  quickcheck-dynamic 4.0.1 as pass 2 does.
+- **Haskell's code, unchanged but for one line.** The six storage-test
+  modules come from the CHaP tarball the library is built from, checked by
+  SHA-256 together with the library modules whose behaviour the traces
+  record (`Impl/Follower.hs`, `Impl/ChainSel.hs`, `Impl/Background.hs`,
+  the testlib's storage `TestBlock`). The hashes are
+  `vibe.tools.oracle.chaindb_sm_traces.HASKELL_MODULES`, checked again
+  against `vendor/ouroboros-consensus` by the replay test. The only edit
+  replaces `StateMachine.hs`'s export list (lines 33-80) with `where`; the
+  build fails if the diff is anything else. The build then runs Haskell's
+  own `prop_sequential` tree (200 tests, fixed replay seed).
+- **What the exporter adds.** `app/Main.hs` generates
+  `(genSecurityParam, arbitrary SmallChunkInfo, generateCommands (smUnused LoEDisabled k chunkInfo))`
+  from `mkQCGen seed`, walks the model with `lockstep` / `toMock`, runs the
+  same commands against the real ChainDB as `runCmdsLockstep` does
+  (`real_ok`), and writes JSON. **Choices:** LoE disabled, and
+  `AddPerasCert`, `AddPerasVote` and `GetLatestPerasCertOnChainRound`
+  removed from the generator with `suchThat`, because 11.2.4 runs neither
+  (block bodies may still carry a mock Peras certificate from `genBody`).
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/storage-traces/chaindb-sm/Dockerfile \
+  --output type=image,name=vibe-node/chaindb-sm-traces:11.2.4-m765b,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/chaindb-sm-traces:11.2.4-m765b   # compare with the pin below
+python -m vibe.tools.oracle.chaindb_sm_traces            # write the traces (pinned image only)
+python -m vibe.tools.oracle.chaindb_sm_traces --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:e87cc6327c697ec498fea74e7d451ca67cf942788c4fd66cd478bfa331856172` | `sha256:afc5d0cc3dea7704e7a4a94290484149a3a99051789949954678c7d9d5680765` |
+
+The same IDs are `vibe.tools.oracle.chaindb_sm_traces.PINNED_IMAGES`.
+
+| Batch | Files | Cases kept | Seeds | Kept |
+| --- | --- | --- | --- | --- |
+| `all` | `all_00.jsonl`, `all_01.jsonl` | 187 of 200 | 545400000 + i, size i mod 100 | every case with a command |
+| `followers` | `followers_00.jsonl` … `followers_05.jsonl` | 531 of 3000 | 545410000 + i, size i mod 100 | cases with a `FollowerInstruction` or `FollowerForward` that does not fail (Haskell's generator rarely reaches a follower) |
+
+Each file holds, per case, a header line (seed, size, `k`, chunk size,
+`real_ok`) and one line per command; `all.meta.json` and
+`followers.meta.json` record the image, the generation rule, the JSON form,
+each file's SHA-256 and the coverage of commands and responses. A
+`TestHeaderHash` is an `Int`; blocks carry their `EncodeDisk` bytes.
+
 ## HFC history vectors (m7.3.4)
 
 The port of `Ouroboros.Consensus.HardFork.History`

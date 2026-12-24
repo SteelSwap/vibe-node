@@ -671,6 +671,30 @@ Haskell-to-Python mapping.
       show_source: false
       members_order: source
 
+### Follower implementation
+
+The port of `Ouroboros.Consensus.Storage.ChainDB.Impl.Follower` (m7.6.5b). A follower
+starts at genesis, streams from the ImmutableDB while its point is older than `cdbChain`,
+moves to the in-memory fragment at the ImmutableDB tip, and after a fork switch rolls back
+to the intersection if its point was on the orphaned suffix.
+
+```mermaid
+stateDiagram-v2
+    [*] --> FollowerInit: new_follower
+    FollowerInit --> FollowerInImmutableDB: instruction (RollBack genesis)
+    FollowerInit --> FollowerInMem: forward to a point in cdbChain
+    FollowerInImmutableDB --> FollowerInImmutableDB: AddBlock from the iterator / new iterator if the DB grew
+    FollowerInImmutableDB --> FollowerInMem: iterator ends at the ImmutableDB tip (FollowerSwitchToMem)
+    FollowerInMem --> FollowerInImmutableDB: point left cdbChain (FollowerNoLongerInMem)
+    FollowerInMem --> FollowerInMem: AddBlock / RollBack / switch_fork
+    FollowerInMem --> FollowerInit: forward to genesis outside cdbChain
+```
+
+::: vibe.cardano.storage.chain_db.follower_impl
+    options:
+      show_source: false
+      members_order: source
+
 ### Iterator
 
 ::: vibe.cardano.storage.chain_db.iterator
