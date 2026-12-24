@@ -87,6 +87,7 @@ register_codec(
         enc=lambda value, _case: shelley_query.encode_shelley_query_node_to_client(
             value,  # type: ignore[arg-type]
             _SHELLEY_V15,
+            era=CardanoEra.SHELLEY,
         ),
     )
 )
