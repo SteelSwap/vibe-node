@@ -18,17 +18,25 @@ and ``with lock.masked():`` is ``withMVarMasked``. Part b puts the store's ``_lo
 * The sections part b masks, each pinned: the flush's commit and its move of the anchors;
   a scan connection's hand-back (queued, never lost, when its wait is interrupted); and a
   ``close`` interrupted while it waits for a step, which a second ``close`` finishes.
+* The review's sweeps (``_ThrowInjector``): a throw at every eval-breaker point in turn,
+  deferred where the thread is masked as ``_throw_to`` defers it, through a tip flush, a
+  scan, a group build, an in-place load and the maintenance loop. The first four failed on
+  0baa3b39: a write transaction left open (a throw between the flush's ``try`` and its
+  masked commit, or at a ``BEGIN``'s return before the ``try``) and a scan connection lost
+  in its read transaction (a throw as ``_release`` started, after the lease had let go).
 """
 
 from __future__ import annotations
 
+import gc
 import random
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -36,9 +44,13 @@ import pytest
 
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.state_store import StateStore
+from vibe.cardano.ledger.state_store import snapshots as _snapshots_mod
+from vibe.cardano.ledger.state_store import store as _store_mod
 from vibe.cardano.ledger.state_store.changelog import Lineage, StaleVersionError
 from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE
+from vibe.core import resource_registry as _rr_mod
 from vibe.core.resource_registry import (
+    AsyncCancelled,
     ExceptionInLinkedThread,
     MaskedLock,
     _deferred,
@@ -290,3 +302,319 @@ def test_a_linked_failure_at_any_point_of_a_store_lock_never_strands_it(
     worst = dict(kv.split("=") for kv in err.split("WORST ")[1].splitlines()[0].split())
     assert {"loop", "wait-lock", "wait-scan", "wait-maint", "close-waits"} <= set(worst), worst
     assert all(float(t) < EXIT_BOUND_S for t in worst.values()), worst
+
+
+# -- review: a throw at every eval-breaker point, as the registry's ``_throw_to`` delivers it ---
+
+_MON_TOOL = 4  # a sys.monitoring tool id (as ``test_state_store_cancellation``'s injector)
+_SWEEP_FILES = frozenset(
+    {
+        *(str(p) for p in Path(_store_mod.__file__).parent.glob("*.py")),
+        _rr_mod.__file__,
+        threading.__file__,
+    }
+)
+
+
+class _ThrowInjector:
+    """``AsyncCancelled`` thrown to this thread at its ``k``-th eval-breaker point, masks kept.
+
+    ``test_state_store_cancellation``'s injector raises at the point whatever the thread's
+    masking state; this one does what ``_throw_to`` does there (``resource_registry``): an
+    unmasked thread gets the exception at that point (a Python function's start, the
+    return of a C call, a backward jump: where CPython delivers ``PyThreadState_SetAsyncExc``;
+    the other injector counts forward jumps too, where nothing is delivered),
+    a masked one has it deferred, to be raised when it unmasks or when a masked acquire has
+    to wait. Points are counted in the state-store modules, the registry and ``threading``.
+    """
+
+    def __init__(self) -> None:
+        self.k = 0
+        self.n = 0
+        self.ident = 0
+        self.fired = False
+        self.where = ""
+        self.armed = 0  # the thread of the last ``arm``
+
+    def arm(self, k: int, ident: int | None = None) -> None:
+        ident = threading.get_ident() if ident is None else ident
+        self.k, self.n, self.ident, self.fired = k, 0, ident, False
+        self.armed = ident
+
+    def disarm(self) -> None:
+        self.ident = 0
+
+    def _hit(self, code: Any, kind: str, offset: int) -> None:
+        me = self.ident
+        if self.fired or not me or threading.get_ident() != me:
+            return
+        if code.co_filename not in _SWEEP_FILES or _in_finaliser():
+            return
+        self.n += 1
+        if self.n != self.k:
+            return
+        self.fired = True
+        line = next((p[0] for o, p in enumerate(code.co_positions()) if 2 * o == offset), 0)
+        self.where = f"{kind} in {code.co_qualname} (line {line})"
+        exc = AsyncCancelled()
+        if _rr_mod._mask_depth.get(me):
+            self.where += " (deferred: masked)"
+            _deferred[me] = exc
+            return
+        raise exc
+
+    @contextmanager
+    def installed(self) -> Iterator[None]:
+        mon = sys.monitoring
+        if mon.get_tool(_MON_TOOL) is not None:
+            pytest.skip("sys.monitoring tool id in use")
+        ev = mon.events
+        mon.use_tool_id(_MON_TOOL, "masked-throw-injector")
+        try:
+            mon.register_callback(
+                _MON_TOOL, ev.PY_START, lambda code, off: self._hit(code, "PY_START", off)
+            )
+            mon.register_callback(
+                _MON_TOOL,
+                ev.C_RETURN,
+                lambda code, off, f, a: self._hit(
+                    code, f"C_RETURN {getattr(f, '__qualname__', f)}", off
+                ),
+            )
+            # backward jumps only: CPython checks for an asynchronous exception at
+            # ``JUMP_BACKWARD``, never at a forward jump (whose destination may be a ``with``
+            # statement's exit, where no exception can land before the ``__exit__`` call)
+            mon.register_callback(
+                _MON_TOOL,
+                ev.JUMP,
+                lambda code, off, dest: self._hit(code, "JUMP", off) if dest < off else None,
+            )
+            mon.register_callback(_MON_TOOL, ev.CALL, lambda code, off, f, a: None)
+            mon.register_callback(_MON_TOOL, ev.C_RAISE, lambda code, off, f, a: None)
+            mon.set_events(_MON_TOOL, ev.PY_START | ev.C_RETURN | ev.C_RAISE | ev.CALL | ev.JUMP)
+            yield
+        finally:
+            mon.set_events(_MON_TOOL, 0)
+            for e in (ev.PY_START, ev.C_RETURN, ev.JUMP, ev.CALL, ev.C_RAISE):
+                mon.register_callback(_MON_TOOL, e, None)
+            mon.free_tool_id(_MON_TOOL)
+
+
+def _in_finaliser() -> bool:
+    """Whether a lease finaliser is on this thread's stack (its points are not counted).
+
+    A throw landing in a finaliser is swallowed by CPython and thrown again by the
+    registry (question 41, pinned by ``test_state_store_cancellation``); the lease's
+    connection is then not released, as accepted there. The sweeps here cover the paths
+    that do not end in a finaliser.
+    """
+    f: Any = sys._getframe(2)
+    while f is not None:
+        if f.f_code.co_qualname == "ReaderLease.__del__":
+            return True
+        f = f.f_back
+    return False
+
+
+def _sweep[T](run: Callable[[int], T], check: Callable[[bool, str], None]) -> int:
+    """``run(k)`` with a throw at its ``k``-th point, for k = 1, 2, ... past its last point."""
+    inj = _ThrowInjector()
+    me = threading.get_ident()
+    fired_at = 0
+    with inj.installed():
+        for k in range(1, 100_000):
+            inj.arm(k)
+            try:
+                run(k)
+            except AsyncCancelled:
+                pass
+            finally:
+                inj.disarm()
+            assert _deferred.pop(me, None) is None, f"point {k}: {inj.where}: left deferred"
+            assert not _rr_mod._mask_depth.get(me), f"point {k}: {inj.where}: left masked"
+            try:
+                check(inj.fired, inj.where)
+            except AssertionError as e:
+                raise AssertionError(f"point {k}: {inj.where}: {e}") from e
+            if not inj.fired:
+                return fired_at
+            fired_at += 1
+    raise AssertionError("the sweep never ran past its last point")  # pragma: no cover
+
+
+@pytest.mark.timeout(600)
+def test_a_throw_at_every_point_of_a_tip_flush_leaves_the_writer_consistent(
+    tmp_path: Path,
+) -> None:
+    """Review of part b: the flush, thrown into at each point, commits whole or not at all.
+
+    After every point: no write transaction left open on the writer (it would hold
+    SQLite's write lock and fail every later ``BEGIN IMMEDIATE``), ``_lock`` free, the
+    anchor either the old version or the new one (label and rows agree), a version below
+    a moved anchor stale, and the next flush works. Fails on 0baa3b39: a throw landing
+    between the flush's ``try`` and its masked commit section left the transaction open.
+    """
+    store, m, keys = _seeded(tmp_path, 6)
+    state: dict[str, Any] = {"base": m, "label": b"v0"}
+    try:
+
+        def run(k: int) -> None:
+            state["new"] = None  # a throw may land before the new version exists
+            new = state["base"].copy()
+            new[keys[k % len(keys)]] = CompactCoin(k)
+            state["new"] = new
+            store.flush([new], label=b"k%d" % k)
+
+        def check(fired: bool, where: str) -> None:
+            assert not store._db.in_transaction, "the flush left its write transaction open"
+            assert not store._lock.locked(), "_lock left held"
+            old, new = state["base"], state["new"]
+            label = store.label
+            on_disk = dict(store.anchor_map(INSTANT_STAKE).items())
+            if label == state["label"]:  # not committed: the old version still reads
+                assert on_disk == dict(old.items())
+            else:
+                assert new is not None
+                assert on_disk == dict(new.items()), "committed rows differ from the new version"
+                with pytest.raises(StaleVersionError):
+                    old[keys[0]]  # the anchor moved past it
+                state["base"], state["label"] = new, label
+            nxt = state["base"].copy()  # the next flush works
+            nxt[keys[1]] = CompactCoin(1)
+            store.flush([nxt], label=b"next")
+            state["base"], state["label"] = nxt, b"next"
+
+        assert _sweep(run, check) >= 50
+    finally:
+        store.close()
+
+
+@pytest.mark.timeout(600)
+def test_a_throw_at_every_point_of_a_scan_never_loses_its_connection(tmp_path: Path) -> None:
+    """Review of part b: a scan thrown into at each point gives its connection back.
+
+    The scan is opened, stepped to its end and released on this thread with a throw at
+    its ``k``-th point. After the next holder of ``_lock`` (a ``count_rows``-free locked
+    read: ``checkpoint``) has drained the queue, every scan connection is idle in the
+    pool, none is in a read transaction (one would pin the WAL for good), and every lock
+    is free.
+    """
+    store, _m, _keys = _seeded(tmp_path, 7)
+    try:
+
+        def run(k: int) -> None:
+            it = store.anchor_map(INSTANT_STAKE).ordered_items()
+            try:
+                for _kv in it:
+                    pass
+            finally:
+                del it
+
+        def check(fired: bool, where: str) -> None:
+            gc.collect()
+            store.checkpoint()  # a holder of ``_lock``: drains ``_released``
+            assert not store._released
+            for db in store._open_readers:
+                assert db in store._readers, "a scan connection left leased"
+                assert not db.in_transaction, "a scan connection left in its read transaction"
+            assert not store._lock.locked()
+            for lk in store._scan_locks.values():
+                assert not lk.locked()
+
+        assert _sweep(run, check) >= 30
+    finally:
+        store.close()
+
+
+@pytest.mark.timeout(600)
+@pytest.mark.parametrize("what", ["building", "load_map"])
+def test_a_throw_at_every_point_of_a_build_or_an_in_place_load_ends_its_transaction(
+    tmp_path: Path, what: str
+) -> None:
+    """Review of part b: a group build and an in-place load, thrown into at each point.
+
+    The flush's two holes have twins: a build committed inside its ``try`` (a throw at the
+    ``COMMIT``'s return made its ``ROLLBACK`` raise "no transaction is active" in place of
+    the throw), and an in-place load began its transaction before its ``try`` (a throw
+    there left it open with ``_in_load`` set, so every later flush raised "flush during a
+    load"). After every point: no transaction open, no load in progress, ``_lock`` free,
+    only an ``AsyncCancelled`` (or nothing) raised, and the next flush works.
+    """
+    store, _m, keys = _seeded(tmp_path, 8)
+    blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
+    raised: list[BaseException] = []
+    try:
+
+        def run(k: int) -> None:
+            try:
+                if what == "building":
+                    with store.building("stake", _snapshots_mod.STAKE_DDL):
+                        pass
+                else:
+                    store.load_map(INSTANT_STAKE, [(kb, CompactCoin(k)) for kb in blobs])
+            except AsyncCancelled:
+                raise
+            except BaseException as e:
+                raised.append(e)
+
+        def check(fired: bool, where: str) -> None:
+            assert not raised, f"raised in place of the throw: {raised[0]!r}"
+            assert not store._db.in_transaction, "the transaction was left open"
+            assert store._in_load == 0, "the load was left in progress"
+            assert not store._lock.locked(), "_lock left held"
+            nxt = store.anchor_map(INSTANT_STAKE).copy()  # the next flush works
+            nxt[keys[0]] = CompactCoin(1)
+            store.flush([nxt], label=b"next")
+            assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(nxt.items())
+
+        assert _sweep(run, check) >= 20
+    finally:
+        store.close()
+
+
+@pytest.mark.timeout(600)
+def test_a_throw_at_every_point_of_the_maintenance_loop_with_its_masks_kept(
+    tmp_path: Path,
+) -> None:
+    """Review of part b: ``test_state_store_cancellation``'s loop sweep, masks kept.
+
+    That sweep raises at each point whatever the thread's masking state; this one throws
+    as the registry does (deferred inside a masked section, delivered as it ends), and
+    counts the registry's own points too (a ``MaskedLock``'s enter and exit, unmasked on
+    either side). Each run must end with the ``AsyncCancelled``, nothing left deferred,
+    and the store passing every invariant of that sweep (``_assert_consistent``). It passes
+    on bfd6004f too, whose loop undid a lock left held on its way out (``_release_held``):
+    it guards part b's removal of that undo.
+    """
+    from .test_state_store_cancellation import _assert_consistent, _injected_run, _seed_map
+
+    rng = random.Random(311)
+    inj = _ThrowInjector()
+    store = StateStore.open(tmp_path)
+    try:
+        m = _seed_map(store, rng)
+        k, fired_at = 0, 0
+        budget = time.monotonic() + 500  # a runaway guard (the other sweep's note)
+        with inj.installed():
+            while time.monotonic() < budget:
+                k += 1
+                run = _injected_run(store, rng, inj, k, False)  # type: ignore[arg-type]
+                fired, err, _reader = run
+                left = _deferred.pop(inj.armed, None)
+                assert left is None, f"point {k}: {inj.where}: left deferred"
+                if not fired:
+                    assert err is None, err
+                    m = _assert_consistent(store, m, rng, new_driver=False)
+                    break
+                assert isinstance(err, AsyncCancelled), (k, inj.where, err)
+                fired_at += 1
+                try:
+                    m = _assert_consistent(store, m, rng, new_driver=k % 8 == 0)
+                except AssertionError as e:
+                    raise AssertionError(f"point {k}: {inj.where}: {e}") from e
+            else:  # pragma: no cover - the budget is generous
+                pytest.fail(f"the sweep did not finish in its budget (k = {k})")
+        assert fired_at >= 40, fired_at
+        m = _assert_consistent(store, m, rng)
+    finally:
+        store.close()
