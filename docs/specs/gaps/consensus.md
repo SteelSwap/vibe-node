@@ -1442,6 +1442,22 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Status:** kept until m7.4.3 types the gov state in the `NewEpochState` codec and the ledger ports `ShelleyGovState` (then `_conway_future_pparams` goes away).
 
+**Evidence (preview, run 2026-12-23):** a preview relay snapshot at slot 131397079, written after cardano-node 10.7 (`meta`: backend `utxohd-mem`, `tablesCodecVersion` 1; `state` 50,420,608 bytes, SHA-256 `84ae9b59…9f5529`; `tables` 673,564,115 bytes). The pinned ledger oracle (`sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae`, cardano-node 11.2.4 code) loaded it twice with the preview `config.json`: once with the real `tables` (V2 `loadSnapshot`, which checks `crcOfConcat` of the two files against `meta`, `Storage/LedgerDB/V2/InMemory.hs:321-367`), once with the `state` alone beside an empty table (the `hfc_summary_vectors --preview-state` layout). vibe decoded the same `state` through `serialise_disk.decode_disk_ledger_state_from` and `decode_disk_chain_dep_state_from` and computed `encode_interpreter(mk_interpreter(hard_fork_summary(cfg, st)))` with the `HardForkLedgerConfig` built from the same file. Every field agrees:
+
+| Field | Haskell 11.2.4 | vibe |
+|---|---|---|
+| `summary` op bytes (`GetInterpreter` answer) | 282 B, SHA-256 `af445fcc…47d6b6` (both loads) | the same 282 bytes |
+| Era summaries | 7: Byron, Shelley, Allegra, Mary end at slot 0; Alonzo ends at slot 259,200 (epoch 3); Babbage at 55,814,400 (epoch 646); Conway starts there and ends at the safe-zone horizon, slot 131,500,800 (epoch 1522) | equal field for field (start, end, epoch size, slot length, safe zone, genesis window) |
+| Current era | Conway | Conway (ledger and ChainDepState telescopes) |
+| Tip | slot 131,397,079, hash `41116eba…632bc8` | the same; block 4,987,892 |
+| Epoch | `nesEL` 1520; the summary puts the tip in 1520 | `nes_el` 1520; `epoch_info_ledger` 1520 |
+| Protocol version | 11.0 (current `PParams`) | 11.0; the current `PParams` term is Haskell's 2,993 bytes and `ConwayPParams` re-encodes to them |
+| Transition | none known (the summary ends at the safe zone) | `TransitionUnknown`, `nextEpochUpdatedPParams` = `None` by the projection above |
+| `GovState`, `PraosState`, `NewEpochState` | digests of the loaded state | equal (SHA-256, bytes, all 50,403,793 bytes) |
+| Re-encoding | the `ExtLedgerState` written back is the `state` file (SHA-256 equal) | the ledger and ChainDepState telescopes re-encode to their spans of the file |
+
+The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 accepts it. vibe has no V2 `tables` loader yet (the LedgerDB snapshot path is M7.6.3); a probe with vibe's CBOR decoder and its MemPack `TxIn`/`TxOut` unpackers reads the whole file, `[ {_ TxIn => TxOut} ]` (`valuesMKDecoder`, `Ledger/Tables.hs:286-292`; `encodeMap encodeMemPack` of the Conway outputs, ouroboros-consensus-cardano `Cardano/Ledger.hs:189-210`), 3,205,496 entries with keys in ascending order and no unpack error, so vibe rejects nothing that Haskell accepts here. Haskell's UTxO count was not taken: its `digests` op stows the whole UTxO and was killed for memory (exit 137) in the local Docker VM.
+
 **Discovered during:** M7.3.12 (VNODE-512)
 
 ---
