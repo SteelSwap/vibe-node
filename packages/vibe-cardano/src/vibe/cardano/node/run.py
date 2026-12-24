@@ -1298,6 +1298,7 @@ def _run_serve_thread(
                     mempool,
                     async_shutdown,
                     chain_db=chain_db,
+                    peer_sharing=config.peer_sharing,
                 ),
                 name="n2n-server",
             )

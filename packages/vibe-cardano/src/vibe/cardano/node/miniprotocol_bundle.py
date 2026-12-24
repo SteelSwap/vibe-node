@@ -29,12 +29,16 @@ async def launch_responder_bundle(
     stop_event: asyncio.Event,
     peer_info: str = "",
     peer_registry: Any = None,
+    *,
+    peer_sharing: bool = False,
 ) -> list[asyncio.Task[None]]:
     """Start responder-side miniprotocol tasks for an N2N connection.
 
     Launches keep-alive server, chain-sync server, block-fetch server,
-    and tx-submission server on the appropriate channels.  Each is wrapped
-    in ``_safe()`` so that peer disconnects don't produce noisy tracebacks.
+    and tx-submission server on the appropriate channels, and the
+    peer-sharing server when the handshake agreed ``PeerSharingEnabled``.
+    Each is wrapped in ``_safe()`` so that peer disconnects don't produce
+    noisy tracebacks.
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
@@ -42,6 +46,11 @@ async def launch_responder_bundle(
         mempool: Mempool instance (or None to skip tx-submission).
         stop_event: Signalled on connection teardown.
         peer_info: Human-readable peer identifier for log messages.
+        peer_registry: Source of the peers the server shares; ``None``
+            shares none.
+        peer_sharing: Whether the handshake agreed ``PeerSharingEnabled``
+            (:func:`vibe.cardano.network.handshake_protocol.peer_sharing_enabled`).
+            Haskell runs the PeerSharing responder only then (``mkApps``).
 
     Returns:
         List of created ``asyncio.Task`` objects.
@@ -157,13 +166,16 @@ async def launch_responder_bundle(
             )
         )
 
-    # Peer-sharing server (share our known peers when asked).
+    # Peer-sharing server (share our known peers when asked), only when the
+    # handshake agreed PeerSharingEnabled.
     from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID
 
-    if PEER_SHARING_PROTOCOL_ID in channels and peer_registry is not None:
+    if peer_sharing and PEER_SHARING_PROTOCOL_ID in channels:
         from vibe.cardano.network.peersharing_protocol import run_peer_sharing_server
 
         async def _peer_provider(amount: int) -> list:
+            if peer_registry is None:
+                return []
             return peer_registry.get_peers(amount)
 
         tasks.append(
@@ -192,7 +204,8 @@ async def launch_initiator_bundle(
 
     Launches keep-alive client and tx-submission client.  Chain-sync client
     and block-fetch client are NOT started here -- those are managed by
-    ``peer_manager`` with specific fetch queues.
+    ``peer_manager`` with specific fetch queues.  No peer-sharing client is
+    started (see the note at the end).
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
@@ -267,30 +280,12 @@ async def launch_initiator_bundle(
         )
     )
 
-    # Peer-sharing client (discover peers from the remote node).
-    from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID
-
-    if PEER_SHARING_PROTOCOL_ID in channels:
-        from vibe.cardano.network.peersharing import PeerAddress
-        from vibe.cardano.network.peersharing_protocol import run_peer_sharing_client
-
-        async def _on_peers(peers: list[PeerAddress]) -> None:
-            for peer in peers:
-                logger.info("PeerSharing.Client.Discovered: %s:%d", peer.ip, peer.port)
-
-        tasks.append(
-            asyncio.create_task(
-                _safe(
-                    run_peer_sharing_client(
-                        channels[PEER_SHARING_PROTOCOL_ID],
-                        on_peers_received=_on_peers,
-                        stop_event=stop_event,
-                        peer_info=peer_info,
-                    ),
-                    "peer-sharing",
-                ),
-                name=f"ps-client-{peer_info}",
-            )
-        )
+    # No peer-sharing client: Haskell's PeerSharing initiator sends a request
+    # only when the peer-selection governor asks for peers
+    # (``peerSharingClient``, ouroboros-network lib/Ouroboros/Network/PeerSharing.hs:112-133
+    # at f4bf3dd0), and vibe-node has
+    # no governor yet. The old client polled every peer and only logged the
+    # answers; on a connection that agreed PeerSharingDisabled its requests
+    # made the remote fail with ``UnknownMiniProtocol 10``.
 
     return tasks
