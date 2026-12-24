@@ -2647,6 +2647,49 @@ Open questions (continuing from 38):
   scan's hand-back adds one set lookup (0.016 us); a 20-key scan measured 19.2 us before
   and 19.5-19.7 us after (noise level), `_read_parallel` with one reader 6.4-6.5 us
   either way.
+
+  *Adversarial review of the follow-ups (2026-12-24).* With one ordinary error and one
+  throw, the redo handlers held at every point in the store's own frames (flush, build,
+  both loads with the swap, close). No `_read_parallel` point returned a reader mapped.
+  Two throws broke the redo. A registry's owner gets one `ExceptionInLinkedThread` per
+  linked thread that fails before it starts closing. The first throw landed in the
+  cleanup, and the second then landed at the redo's `continue`, a backward jump outside
+  its `try`. That skipped the cleanup and left the write transaction open, or the staging
+  file behind. `test_an_error_then_two_throws_never_leave_a_rollback_half_done` lands the
+  second throw at each of the 12 points after the first. It failed on 25f0225d for every
+  operation: a flush at step 4, a build and an in-place load at step 2, a fresh load at
+  step 1, each with the first throw at the cleanup's start. Fixed: the four rollback
+  cleanups now run as `with self._lock.masked():` inside the redo's `try`, as a
+  `bracket` release runs masked (`withStateRef`, LedgerDB/V2.hs:629-633 at 88ae3dbc).
+  That adds one re-entrant masked hold, on the error path only. A throw during the
+  cleanup now waits for it to end, and each cleanup is attribute stores and C calls that
+  never wait. Two residuals remain and are counted, not failed: a first throw in
+  `MaskedLock.masked()` itself, before the mask holds (registry code), or in the writer's
+  reopen after a swap, followed by a second throw at the jump. The reopen stays unmasked
+  because it can wait in SQLite's busy handler for up to 5 s, past the 2 s exit bound.
+  Each residual needs two throws within a few bytecodes. The sweep counted 95 of them in
+  a flush and 35 each in a build and an in-place load, out of a few thousand pairs.
+  Closing them would need a mask taken as a throw is delivered, as GHC runs `catch`
+  handlers masked, and that is the registry's to decide.
+
+  One more hole is left, open for Elder: `loading` and
+  `building` are `@contextmanager` generators that hold `_lock` and the write
+  transaction across their `yield`. contextlib's `__enter__` and `__exit__` are Python
+  frames, so a throw can land at `__exit__`'s start, or as `__enter__`'s `next(gen)`
+  returns, before the generator is resumed or the `with` covers it. The generator then
+  stays suspended, holding `_lock` and the transaction (an in-place load also leaves
+  `_in_load` set), for as long as the exception's traceback lives. A registry thread's
+  exception lives on in its `Thread`. On a worker cancelled this way, `_lock` stays held
+  by a thread that has ended, and a flush on another thread did not finish within 3 s.
+  `test_a_throw_in_contextlib_frames_of_a_store_section_leaves_nothing_held` pins it
+  (strict `xfail`; it fails at its first point that holds anything). Haskell's `bracket`
+  takes the body as a continuation (`withStateRef`, `withForkerByRollback`,
+  LedgerDB/V2.hs:629-633, 693-697 at 88ae3dbc), so no such frame sits between the masked
+  acquire, the body and the masked release. The same shape here would be
+  `store.building(kind, ddl, body)` and `store.loading(..., body)`, with the redo
+  handler inline. That is about 40 call sites, in the store, the snapshot modules,
+  `load.py` and the ledger and snapshot codecs. `bulk_section` and `_mapped_reads` have
+  the same window.
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window

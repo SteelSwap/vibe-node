@@ -420,7 +420,17 @@ class _StoreLock(MaskedLock):
 #         raise landed
 #
 # The registry throws one ``AsyncCancelled`` per thread (``_OSThread.cancel_thread`` throws
-# once), so the redo cannot itself be interrupted.
+# once), but a registry's owner gets one ``ExceptionInLinkedThread`` per linked thread that
+# fails before it starts closing. A second throw can then land at the ``continue`` (a
+# backward jump, outside the ``try``) and skip the redo (adversarial review of the VNODE-660
+# follow-ups, 2026-12-24). So the rollback handlers (flush, build, both loads) run their
+# cleanup as ``with self._lock.masked(): cleanup()`` inside the ``try``, as a ``bracket``
+# release runs masked (``withStateRef``, LedgerDB/V2.hs:629-633 at 88ae3dbc). A throw during
+# the cleanup then waits for it to end. Each cleanup is a few attribute stores and C calls
+# that never wait (``ROLLBACK``, a close, an unlink). What is left needs a first throw
+# before the mask holds (in ``MaskedLock.masked()`` itself), then a second at the
+# ``continue``. The writer's reopen in ``_swap_in`` stays unmasked, because it can wait in
+# SQLite's busy handler.
 
 
 class _Wake:
@@ -1225,10 +1235,11 @@ class StateStore:
             landed: BaseException | None = None  # the redo pattern (top of the module)
             while True:
                 try:
-                    self._forget_pool_names()
-                    if self._db.in_transaction:
-                        self._db.execute("ROLLBACK")
-                    self._invalidate()
+                    with self._lock.masked():  # a ``bracket`` release (the redo pattern)
+                        self._forget_pool_names()
+                        if self._db.in_transaction:
+                            self._db.execute("ROLLBACK")
+                        self._invalidate()
                 except Exception:
                     if landed is None:
                         raise
@@ -1285,13 +1296,14 @@ class StateStore:
                 landed: BaseException | None = None  # the redo pattern (top of the module)
                 while True:
                     try:
-                        if not swapping:  # once swapping, ``_swap_in`` keeps the writer
-                            self._db, self._file_gen = live, live_gen
-                        self._forget_pool_names()
-                        if sdb is not None:
-                            sdb.close()
-                        _remove_db_files(stage)
-                        self._invalidate()
+                        with self._lock.masked():  # a ``bracket`` release (the redo pattern)
+                            if not swapping:  # once swapping, ``_swap_in`` keeps the writer
+                                self._db, self._file_gen = live, live_gen
+                            self._forget_pool_names()
+                            if sdb is not None:
+                                sdb.close()
+                            _remove_db_files(stage)
+                            self._invalidate()
                     except Exception:
                         if landed is None:
                             raise
@@ -1528,7 +1540,8 @@ class StateStore:
                     landed: BaseException | None = None  # the redo pattern (top of the module)
                     while True:
                         try:
-                            self._abort_flush()
+                            with self._lock.masked():  # a ``bracket`` release (the redo pattern)
+                                self._abort_flush()
                         except Exception:
                             if landed is None:
                                 raise
@@ -1837,9 +1850,10 @@ class StateStore:
                     landed: BaseException | None = None  # the redo pattern (top of the module)
                     while True:
                         try:
-                            self._forget_pool_names()
-                            if self._db.in_transaction:
-                                self._db.execute("ROLLBACK")
+                            with self._lock.masked():  # a ``bracket`` release (the redo pattern)
+                                self._forget_pool_names()
+                                if self._db.in_transaction:
+                                    self._db.execute("ROLLBACK")
                         except Exception:
                             if landed is None:
                                 raise

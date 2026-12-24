@@ -35,6 +35,7 @@ and ``with lock.masked():`` is ``withMVarMasked``. Part b puts the store's ``_lo
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import gc
 import inspect
@@ -345,6 +346,7 @@ class _ThrowInjector:
         self.where = ""
         self.armed = 0  # the thread of the last ``arm``
         self.gate: Callable[[], bool] | None = None  # count only the points where it holds
+        self.files: frozenset[str] = _SWEEP_FILES  # the files whose points are counted
 
     def arm(self, k: int, ident: int | None = None) -> None:
         ident = threading.get_ident() if ident is None else ident
@@ -358,7 +360,7 @@ class _ThrowInjector:
         me = self.ident
         if self.fired or not me or threading.get_ident() != me:
             return
-        if code.co_filename not in _SWEEP_FILES or _in_finaliser():
+        if code.co_filename not in self.files or _in_finaliser():
             return
         if self.gate is not None and not self.gate():
             return
@@ -453,13 +455,16 @@ def _sweep[T](
     check: Callable[[bool, str], None],
     *,
     gate: Callable[[], bool] | None = None,
+    files: frozenset[str] = _SWEEP_FILES,
 ) -> int:
     """``run(k)`` with a throw at its ``k``-th point, for k = 1, 2, ... past its last point.
 
-    ``gate``: only the points where it holds are counted (``_in_finally_of``).
+    ``gate``: only the points where it holds are counted (``_in_finally_of``). ``files``:
+    the files whose points are counted.
     """
     inj = _ThrowInjector()
     inj.gate = gate
+    inj.files = files
     me = threading.get_ident()
     fired_at = 0
     with inj.installed():
@@ -1043,4 +1048,271 @@ def test_a_throw_at_every_point_of_parallel_reads_unmaps_and_returns_every_reade
 
         assert _sweep(run, check, gate=_in_finally_of(_snapshots_mod._read_parallel)) >= 20
     finally:
+        store.close()
+
+
+# -- adversarial review of the follow-ups (2026-12-24): two throws, the second in the redo ---
+
+# The residual: a first throw in the registry's mask entry (``MaskedLock.masked()`` before the
+# mask holds), or in the writer's reopen after a swap (``_connect``: unmasked, since the open
+# can wait in SQLite's busy handler), then a second at the redo's jump back, outside its ``try``.
+_RESIDUAL = frozenset({"MaskedLock.masked", "_MaskedSection.__enter__", "_mask_push", "_connect"})
+_SECOND_WITHIN = 12  # the second throw: each of the 12 points after the first (the redo's)
+
+
+class _TwoThrows(_ErrorThenThrow):
+    """``_ErrorThenThrow``, then a second throw ``d`` points after the first (masks kept)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.d = 0
+        self.n2 = 0
+        self.second = False
+        self.where2 = ""
+
+    def arm_two(self, j: int, k: int, d: int) -> None:
+        self.arm_error(j, k)
+        self.d, self.n2, self.second, self.where2 = d, 0, False, ""
+
+    def _hit(self, code: Any, kind: str, offset: int) -> None:
+        if self.error is None:
+            return
+        if not self.fired:
+            super()._hit(code, kind, offset)
+            return
+        me = self.ident
+        if self.second or not me or threading.get_ident() != me:
+            return
+        if code.co_filename not in self.files or _in_finaliser():
+            return
+        self.n2 += 1
+        if self.n2 != self.d:
+            return
+        self.second = True
+        line = next((p[0] for o, p in enumerate(code.co_positions()) if 2 * o == offset), 0)
+        self.where2 = f"{kind} in {code.co_qualname} (line {line})"
+        exc = AsyncCancelled()
+        if _rr_mod._mask_depth.get(me):
+            self.where2 += " (deferred: masked)"
+            _deferred[me] = exc
+            return
+        raise exc
+
+
+def _repair(store: StateStore) -> None:
+    """Undo what the residual left (an open transaction, a staging file, the writer closed)."""
+    try:
+        store._db.execute("SELECT 1")
+    except sqlite3.ProgrammingError:  # the reopen after a swap was skipped
+        store._db = _store_mod._connect(store._path, _store_mod._PAGE_CACHE_KIB)
+    if store._db.in_transaction:
+        store._db.execute("ROLLBACK")
+    _store_mod._remove_db_files(store._staging_path)
+    store._forget_pool_names()
+    store._invalidate()
+
+
+@pytest.mark.timeout(900)
+@pytest.mark.parametrize("what", ["flush", "build", "in-place load", "fresh load"])
+def test_an_error_then_two_throws_never_leave_a_rollback_half_done(
+    tmp_path: Path, what: str
+) -> None:
+    """Adversarial review of the follow-ups: an ordinary error, a throw, then a second throw.
+
+    The second throw lands at each of the 12 points after the first. These cover the rest of
+    the handler and the redo itself, its jump back included (the jump is the first point
+    after a throw the redo caught). A registry's owner gets one ``ExceptionInLinkedThread``
+    per linked thread that fails before it starts closing. Unmasked, the redo's cleanup
+    could take the first throw anywhere in it, and a second then landed at the loop's jump
+    back (``continue``), outside its ``try``. That skipped the cleanup and left the write
+    transaction open, or for a fresh load the staging file behind. It failed on 25f0225d
+    for every operation, with the first throw at the cleanup's start (``_abort_flush``,
+    ``_forget_pool_names``) and the second at the jump: a flush at step 4, a build and an
+    in-place load at step 2, a fresh load at step 1.
+
+    The cleanup now runs masked (``MaskedLock.masked()``), as a ``bracket`` release does
+    (LedgerDB/V2.hs:629-633 at 88ae3dbc), so a throw during it waits for it to end. What is
+    left is ``_RESIDUAL``: a first throw in the registry's mask entry itself, before the
+    mask holds, or in the writer's reopen after a swap, then a second at the jump. The
+    reopen stays unmasked because the open can wait in SQLite's busy handler for up to its
+    5 s timeout, past the 2 s exit bound. The residual needs two throws within a few
+    bytecodes, so it is counted here, not failed. Every other pair must leave the writer
+    consistent and surface a throw.
+
+    Each run ends with a collection (the tracebacks hold cursors), so the sweep runs in a
+    subprocess, as the lock stress does. A collection costs as much as the heap, and an
+    xdist worker's heap is a whole suite's.
+    """
+    code = (
+        "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+        "import ledger.test_state_store_masked_locks as t; "
+        "print('RESULT', *t._two_throw_sweep(Path(sys.argv[2]), sys.argv[3]))"
+    )
+    tests = str(Path(__file__).parents[1])
+    result = subprocess.run(
+        [sys.executable, "-c", code, tests, str(tmp_path), what],
+        capture_output=True,
+        text=True,
+        timeout=850,
+    )
+    assert result.returncode == 0, (result.stdout + result.stderr)[-6000:]
+    pairs, residual = (int(x) for x in result.stdout.split("RESULT")[1].split())
+    assert pairs >= 40, (pairs, residual)
+
+
+def _two_throw_sweep(tmp_path: Path, what: str) -> tuple[int, int]:
+    """The sweep of ``test_an_error_then_two_throws_never_leave_a_rollback_half_done``."""
+    store, m, keys = _seeded(tmp_path, 15)
+    blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
+    owner = b"\x01" * 28
+    state: dict[str, Any] = {"n": 0}
+
+    def op() -> None:
+        state["n"] += 1
+        n = state["n"]
+        if what == "flush":
+            new = store.anchor_map(INSTANT_STAKE).copy()
+            new[keys[n % len(keys)]] = CompactCoin(n)
+            store.flush(
+                [new], {POOL_DELEGATORS: {owner: set(keys[: 1 + n % 4])}}, label=b"n%d" % n
+            )
+        elif what == "build":
+            with store.building("stake", _snapshots_mod.STAKE_DDL):
+                pass
+        elif what == "in-place load":
+            store.load_map(INSTANT_STAKE, [(kb, CompactCoin(n)) for kb in blobs])
+        else:
+            with store.loading(fresh=True):
+                store.load_map(INSTANT_STAKE, [(kb, CompactCoin(n)) for kb in blobs])
+                with store.building("stake", _snapshots_mod.STAKE_DDL):
+                    pass
+
+    inj = _TwoThrows()
+    me = threading.get_ident()
+    pairs = residual = 0
+    try:
+        with inj.installed():
+            for j in range(1, 10_000):
+                for k in range(1, 10_000):
+                    for d in range(1, _SECOND_WITHIN + 1):
+                        inj.arm_two(j, k, d)
+                        raised: BaseException | None = None
+                        try:
+                            inj.go()
+                            op()
+                        except BaseException as e:
+                            raised = e
+                        finally:
+                            inj.disarm()
+                        if inj.steps < j:
+                            break
+                        at = (
+                            f"step {j} ({inj.error_where}), point {k} ({inj.where or '-'}), "
+                            f"then {d} ({inj.where2 or '-'})"
+                        )
+                        assert _deferred.pop(me, None) is None, f"{at}: left deferred"
+                        assert not _rr_mod._mask_depth.get(me), f"{at}: left masked"
+                        ok = not inj.fired or isinstance(raised, AsyncCancelled)
+                        inj.error = None
+                        del raised
+                        gc.collect()  # the tracebacks hold cursors (``_error_sweep``)
+                        assert ok, f"{at}: the throw did not surface"
+                        first_in_entry = inj.where.split(" in ")[-1].split(" (")[0] in _RESIDUAL
+                        if inj.second and first_in_entry and inj.where2.startswith("JUMP"):
+                            residual += 1
+                            _repair(store)
+                        else:
+                            try:
+                                _assert_writer_consistent(store)
+                            except (AssertionError, sqlite3.Error) as e:
+                                raise AssertionError(f"{at}: {e}") from e
+                            if inj.second:
+                                pairs += 1
+                        _next_flush_works(store, keys)
+                        if not inj.second:
+                            break
+                    if inj.steps < j or not inj.fired:
+                        break
+                if inj.steps < j:
+                    break
+    finally:
+        store.close()
+    return pairs, residual
+
+
+# -- adversarial review of the follow-ups (2026-12-24): a throw in contextlib's frames -------
+
+_CONTEXTLIB_FILES = frozenset({contextlib.__file__})
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "open for Elder (adversarial review of the VNODE-660 follow-ups): the store's "
+        "@contextmanager sections (loading, building) hold _lock and the transaction across "
+        "their yield, and contextlib's __enter__/__exit__ are Python frames a throw can land "
+        "in before the generator is resumed"
+    ),
+)
+@pytest.mark.timeout(600)
+@pytest.mark.parametrize("what", ["in-place load", "fresh load", "build"])
+def test_a_throw_in_contextlib_frames_of_a_store_section_leaves_nothing_held(
+    tmp_path: Path, what: str
+) -> None:
+    """A throw at every point of contextlib's frames around a load or a build, kept alive.
+
+    ``loading`` and ``building`` are ``@contextmanager`` generators that hold ``_lock`` and
+    the write transaction across their ``yield``. ``_GeneratorContextManager.__enter__``
+    and ``__exit__`` are Python frames: a throw can land at ``__exit__``'s start, or as
+    ``__enter__``'s ``next(gen)`` returns, before the generator is resumed or the ``with``
+    covers it. The generator then stays suspended, holding all of it, for as long as the
+    exception's traceback lives (it holds ``__exit__``'s frame, whose ``self`` holds the
+    generator), and a registry thread's exception lives on in its ``Thread`` (``_run``
+    keeps it for ``wait_thread``). Kept here as the registry keeps it, the state is read
+    first, then the exception dropped (the collector closes the generator, whose handler
+    then cleans up). Haskell's ``bracket`` (``withStateRef``, ``withForkerByRollback``,
+    LedgerDB/V2.hs:629-633, 693-697 at 88ae3dbc) takes the body as a continuation, so no
+    such frame exists between its masked acquire, the body and its masked release.
+
+    Fails on 25f0225d: a build at point 6 (``next``'s return in ``__enter__``), ``_lock``
+    held; both loads at point 11, the transaction open and ``_in_load`` set. On a registry worker the lock is then held by a
+    thread that has ended, and a flush on any other thread waits for good.
+    """
+    store, _m, keys = _seeded(tmp_path, 14)
+    blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
+    kept: list[BaseException] = []
+    try:
+
+        def run(k: int) -> None:
+            try:
+                if what == "in-place load":
+                    store.load_map(INSTANT_STAKE, [(kb, CompactCoin(k)) for kb in blobs])
+                elif what == "fresh load":
+                    with store.loading(fresh=True):
+                        store.load_map(INSTANT_STAKE, [(kb, CompactCoin(k)) for kb in blobs])
+                else:
+                    with store.building("stake", _snapshots_mod.STAKE_DDL):
+                        pass
+            except AsyncCancelled as e:
+                kept.append(e)  # as ``Thread._run`` keeps a registry thread's exception
+                raise
+
+        def check(fired: bool, where: str) -> None:
+            held = store._lock.locked()
+            txn = store._db.in_transaction
+            loading = store._in_load
+            staging = store._staging
+            kept.clear()
+            gc.collect()  # closes a suspended generator: its handler cleans up
+            assert not held, "_lock left held"
+            assert not txn, "the transaction was left open"
+            assert not loading, "the load was left in progress"
+            assert not staging, "the store was left staging"
+            _next_flush_works(store, keys)
+
+        assert _sweep(run, check, files=_CONTEXTLIB_FILES) >= 4
+    finally:
+        kept.clear()
+        gc.collect()
         store.close()
