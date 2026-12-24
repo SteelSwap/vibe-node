@@ -86,7 +86,11 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   registry's ``AsyncCancelled`` lands at (no lock left held, the driver unregistered, the
   automatic checkpoint set), the loop waits in ``_MAINTENANCE_CANCEL_SLICE_S`` slices so a
   cancel ends it well within the registry's grace, and ``stop_maintenance`` stops every loop
-  at once and for good (sticky, review of follow-up 5).
+  at once and for good (sticky, review of follow-up 5). Follow-up 7 (Elder's decisions on
+  PR #208 questions 40-43, 2026-12-23): the liveness window stays 10 s of time, not a flush
+  count; a cancel swallowed by a finaliser is accepted as documented in ``run_maintenance``;
+  the stop stays sticky; a driver inside a hung checkpoint stays live, and the store logs a
+  warning once that section has made no progress for ``MAINTENANCE_STALL_WARN_S``.
 
 One file per state directory (``FILE_NAME``); the store is a value passed around, not a
 global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s
@@ -117,6 +121,7 @@ from __future__ import annotations
 
 import errno
 import itertools
+import logging
 import os
 import sqlite3
 import threading
@@ -135,6 +140,8 @@ from vibe.cardano.ledger.state_store.views import SqliteStateMap, SqliteStateSet
 from vibe.cardano.storage.fs.api import FsError, FsErrorPath, FsErrorType, FsPath, MountPoint
 
 __all__ = ["FILE_NAME", "LOAD_CHUNK_ROWS", "SCHEMA_VERSION", "ReaderLease", "StateStore"]
+
+logger = logging.getLogger(__name__)
 
 FILE_NAME = "ledger-state-maps.sqlite"
 # 2: frozen table groups (stake snapshots, DRep pulser inputs; M7.4.4c); 3: the ``pool_ids``
@@ -208,11 +215,61 @@ _MAINTENANCE_CANCEL_SLICE_S = 0.05
 MAINTENANCE_WAL_GROWTH = 256 << 20
 # A healthy driver passes a checkpoint at least every ``_MAINTENANCE_POLL_S`` (1 s) plus a
 # pass (0.3-2.0 s on the 44M-UTxO store at 2.6-5.2 M accounts; 5.9 s at most in follow-up 4's
-# slowed WAL-drop runs), so 10 s is a healthy driver's worst gap with margin. A stuck driver
-# then bounds the WAL at the hand-over size plus ``MAINTENANCE_WAL_GROWTH`` plus the flushes
-# of 10 s. Non-decisive.
+# slowed WAL-drop runs), so 10 s is a healthy driver's worst gap with margin. Non-decisive.
+# A stale driver then bounds the WAL at the hand-over size plus ``MAINTENANCE_WAL_GROWTH``
+# plus the flushes of 10 s: about one flush at one flush per block, possibly a hundred or more
+# while syncing. Follow-up 7 (PR #208 question 40, Elder 2026-12-23): the window stays a time
+# window. A flush-count window (for example 10 flushes) was rejected: it would bound the WAL
+# tighter while syncing, but it could misjudge a healthy driver as stale when the driver is
+# blocked behind one long flush (that flush holds the store lock the step needs to finish,
+# while the flushes queued behind it count up).
 MAINTENANCE_LIVENESS_S = 10.0
+# Follow-up 7 (PR #208 question 43, Elder 2026-12-23: accept, with a warning). A driver inside
+# its step's checkpoint section is live however long the section runs (``_tip_fold``), so a
+# checkpoint call that never returns (an I/O hang) keeps the backlog the driver's for good,
+# and no ceiling takes it away: the hung call holds SQLite's checkpoint lock, so nothing could
+# fold around it anyway, and the tip's own writes would wait on the same disk. Once one
+# section has made no checkpoint progress (no pass returned, ``_maint_pass_at``) for this
+# long, the store logs one warning per stall. The check runs on a thread of its own
+# (``_watch_for_stalls``), never on the tip path, and takes no lock: the hung thread cannot
+# run it. It reads and changes no state a decision uses.
+MAINTENANCE_STALL_WARN_S = 10 * MAINTENANCE_LIVENESS_S
 _MAINTENANCE_RETRY_S = 0.01  # ``run_maintenance``: the first retry after an incomplete step
+
+
+def _watch_for_stalls(ref: weakref.ReferenceType[StateStore]) -> None:
+    """The store's stall watch: one warning per stalled checkpoint section (question 43).
+
+    Follow-up 7. Started at the store's first hand-over (``_begin_maintenance``), as a daemon
+    thread; it ends within one slice of the store's close, or once the store is collected.
+    Every slice (a tenth of ``MAINTENANCE_STALL_WARN_S``, at most ``_MAINTENANCE_POLL_S``) it
+    reads, without a lock, whether a step is inside its checkpoint section
+    (``_maint_in_step``) and since when it has made no progress (``_maint_pass_at``: the
+    section's start or its last pass). Past the ceiling it logs a warning, once for that
+    stall: a section that progresses and stalls again warns again. Store-internal, no
+    Haskell counterpart (Haskell's maps are in RAM; docs/specs/gaps/ledger.md, "sqlite under
+    the account maps"). It only logs: liveness (``_tip_fold``) reads neither its state nor
+    anything it writes.
+    """
+    warned = -1.0
+    while True:
+        ceiling = MAINTENANCE_STALL_WARN_S
+        time.sleep(min(_MAINTENANCE_POLL_S, ceiling / 10))
+        store = ref()
+        if store is None or store._closed:
+            return
+        in_step, since = store._maint_in_step, store._maint_pass_at
+        stalled = time.monotonic() - since
+        if in_step and stalled > ceiling and since != warned:
+            warned = since
+            logger.warning(
+                "%r: a maintenance checkpoint section has made no progress for %.1f s "
+                "(warning ceiling %.1f s); its driver stays live and keeps the backlog",
+                store,
+                stalled,
+                ceiling,
+            )
+        del store
 
 
 def _release_held(lock: Any, keep: int) -> None:
@@ -521,6 +578,11 @@ class StateStore:
         self._maint_progress_at = 0.0
         self._maint_in_step = 0
         self._maint_stopped = False
+        # Follow-up 7 (question 43): when the step inside its checkpoint section entered it or
+        # last made progress, ``time.monotonic()``, and the store's stall watch
+        # (``_watch_for_stalls``), started at the first hand-over. Read by the watch only.
+        self._maint_pass_at = 0.0
+        self._maint_watch: threading.Thread | None = None
         self._wal_path = Path(f"{self._path}-wal")
         self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
             weakref.WeakValueDictionary()
@@ -1634,6 +1696,14 @@ class StateStore:
         self._maint_seq += 1
         self._sync_autocheckpoint()
         self._maint_wake.set()
+        if self._maint_watch is None:  # follow-up 7: one stall watch per store, from now on
+            self._maint_watch = threading.Thread(
+                target=_watch_for_stalls,
+                args=(weakref.ref(self),),
+                name="state-store-stall-watch",
+                daemon=True,
+            )
+            self._maint_watch.start()
 
     def _end_maintenance(self) -> None:
         """The backlog is in the file: SQLite's automatic checkpoint back on (under ``_lock``)."""
@@ -1722,8 +1792,12 @@ class StateStore:
             self._maint_in_step = 0
 
     def _note_progress(self) -> None:
-        """A driver's checkpoint pass was not refused as busy (no lock: one attribute store)."""
-        self._maint_progress_at = time.monotonic()
+        """A driver's checkpoint pass was not refused as busy (no lock: attribute stores only).
+
+        ``_maint_pass_at`` is the stall watch's (follow-up 7); liveness reads only
+        ``_maint_progress_at``.
+        """
+        self._maint_progress_at = self._maint_pass_at = time.monotonic()
 
     def stop_maintenance(self) -> None:
         """End this store's maintenance loops for good; never blocks.
@@ -1739,6 +1813,12 @@ class StateStore:
         again (``_tip_fold``). ``close`` stops every loop too. A loop that must be stopped
         and later restarted on the same store takes its own ``stop`` event instead;
         ``stop.set()`` is seen within ``_MAINTENANCE_CANCEL_SLICE_S``.
+
+        Why sticky (follow-up 7, PR #208 question 42, Elder 2026-12-23: keep it): S6 never
+        restarts a loop on the same store (the LedgerDB stops the loop only to shut down),
+        and a loop that must be replaced uses its own ``stop`` event, which a sticky stop
+        leaves free. A stop that a starting loop cleared would bring back the race it fixed
+        (a loop forked just before the call must still see it).
         """
         self._maint_stopped = True
         self._maint_wake.set()
@@ -1869,7 +1949,10 @@ class StateStore:
                 self._maint_db = _connect(self._path, _READER_CACHE_KIB)
             db = self._maint_db
             # live while here (``_tip_fold``); an exception leaving early is cleared by
-            # ``maintain``'s unwind (``_leave_step``)
+            # ``maintain``'s unwind (``_leave_step``). The section's start for the stall watch
+            # first (follow-up 7, question 43), so the watch never pairs this mark with an
+            # older section's time
+            self._maint_pass_at = time.monotonic()
             self._maint_in_step = threading.get_ident()
             complete, pinned = _passive_until_short(db, self._note_progress)
             if complete:
@@ -1942,9 +2025,29 @@ class StateStore:
         store lock is held by it, the next tip flush that finds no reader folds a pending
         backlog, committed rows are unchanged, and a new loop can attach and complete a
         step. It relies on the registry throwing one ``AsyncCancelled`` per thread
-        (``_OSThread.cancel_thread``). An exception landing in a garbage-collector
-        finaliser that runs on this thread is swallowed by CPython ("Exception ignored
-        in"); the loop then ends at ``close``.
+        (``_OSThread.cancel_thread``).
+
+        **A cancel that lands in a finaliser** (follow-up 7, PR #208 question 41, Elder
+        2026-12-23: accepted). The cyclic garbage collector runs finalisers on whatever
+        thread it collects on, this one included, and CPython swallows an exception raised
+        in one ("Exception ignored in", ``sys.unraisablehook``). The cancel is then lost:
+        the registry abandons the loop after its grace and releases the store, and the
+        loop returns at its next check, which sees the store closed; the thread ends
+        normally, holding no store lock, with no driver left. If that finaliser was a scan
+        lease's (``ReaderLease.__del__``) and the cancel landed before the release, the
+        lease's connection is never released: it stays leased in its read transaction and
+        pins the WAL. ``close`` closes only idle connections, so the pin outlives the
+        close (a same-process reopen of the file starts with a backlog pending) until the
+        closed store object is collected, or a fresh load's swap closes it first
+        (``_close_readers``). It never leaves a lock held.
+        ``test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close``.
+
+        **A hung checkpoint** (follow-up 7, question 43, Elder 2026-12-23: accept, with a
+        warning). A step inside its checkpoint section is live however long the call runs,
+        so a call that never returns keeps the backlog this driver's for good and no
+        ceiling takes it away. Once the section has made no progress for
+        ``MAINTENANCE_STALL_WARN_S`` (10 x ``MAINTENANCE_LIVENESS_S``), the store's stall
+        watch (``_watch_for_stalls``, its own thread, no lock) logs one warning per stall.
         """
         if self._lock._is_owned() or self._maint_lock._is_owned():
             raise RuntimeError("run_maintenance under the store lock")

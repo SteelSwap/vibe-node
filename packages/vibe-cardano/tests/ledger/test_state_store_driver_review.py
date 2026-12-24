@@ -725,6 +725,18 @@ def test_a_long_but_progressing_checkpoint_section_never_warns(
         store.close()
 
 
+def _liveness_inputs(store: StateStore) -> tuple[Any, ...]:
+    return (
+        store._maint_pending,
+        frozenset(store._maint_drivers),
+        store._maint_overflow,
+        store._maint_wal_base,
+        store._maint_progress_at,
+        store._maint_in_step,
+        _autocheckpoint(store),
+    )
+
+
 @pytest.mark.parametrize("warning", ["on", "off"])
 def test_the_stall_warning_never_changes_a_liveness_decision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, warning: str
@@ -736,8 +748,9 @@ def test_the_stall_warning_never_changes_a_liveness_decision(
     go past the bound. Both runs must decide the same, as before the warning existed: the
     driver is live (inside its section), so the backlog stays its own (no tip fold, the
     automatic checkpoint off, the bound not tripped, the driver woken); after the release
-    it folds. Any decision the warning code took (clearing the step mark, tripping the
-    bound, turning the checkpoint on, folding) fails the ``on`` run.
+    it folds. Every input of that decision (``_tip_fold``'s) is the same before and after the
+    warning. Any decision the warning code took (clearing the step mark, tripping the bound,
+    moving the progress time, turning the checkpoint on, folding) fails the ``on`` run.
     """
     monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
     monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.25, raising=False)
@@ -757,10 +770,12 @@ def test_the_stall_warning_never_changes_a_liveness_decision(
             box["hang"] = True
             sum(1 for _ in scan)
             assert entered.wait(5), "the step never reached its checkpoint"
+            inputs = _liveness_inputs(store)  # what ``_tip_fold`` reads, before the warning
             if warning == "on":
                 _wait_for(lambda: len(_stalls(caplog)) == 1, "never warned", 10)
             else:
                 time.sleep(0.5 + 0.3)  # as long as the ``on`` run waits for its warning
+            assert _liveness_inputs(store) == inputs, "the warning changed a liveness input"
             file0 = _size(store.path)
             for i in range(3):
                 store._maint_wake.clear()
