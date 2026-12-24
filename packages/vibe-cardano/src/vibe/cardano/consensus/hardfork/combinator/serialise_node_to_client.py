@@ -140,7 +140,9 @@ def _encode_era_query(e: Encoder, era_index: int, version: object, query: EraBlo
         raise ByronBlockNotSupported("query")  # encodeByronQuery (Byron/Ledger/Ledger.hs:556-558)
     if era_index == DIJKSTRA_ERA_INDEX:
         raise UnsupportedEra(era_name(DIJKSTRA_ERA_INDEX))
-    shelley_query.encode_shelley_query_node_to_client_into(e, query, version)  # type: ignore[arg-type]
+    shelley_query.encode_shelley_query_node_to_client_into(  # type: ignore[arg-type]
+        e, query, version, era=CardanoEra(era_index)
+    )
 
 
 def _decode_era_query(d: Decoder, era_index: int, version: object) -> EraBlockQuery:

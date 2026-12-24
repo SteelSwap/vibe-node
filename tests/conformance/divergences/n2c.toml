@@ -28,7 +28,7 @@ owner_branch = "m7.8.10-local-txsubmission"
 raises = ["CodecError"]
 note = "vibe's MsgSubmitTx codec expects a flat [0, era, bytes] and rejects Haskell's [0, [era_index, #6.24(tx)]] (LocalTxSubmission/Codec.hs:112-115, AcrossEras.hs:128-138, Shelley/Ledger/Mempool.hs:280-290); once the frame decodes, a GenTx that does not decode (1.13 gentx-codecs) must still be a codec error, never MsgRejectTx"
 
-# --- m7.0.4 golden corpus (VNODE-447): LocalStateQuery queries (m7.8.6b: GetNonMyopicMemberRewards) and results (m7.8.13), ApplyTxErr (m7.8.10), LedgerConfig (m7.8.12), SlotNo (m7.8.11) and their Dijkstra cases (upgrade track).
+# --- m7.0.4 golden corpus (VNODE-447): LocalStateQuery results (m7.8.13), ApplyTxErr (m7.8.10), LedgerConfig (m7.8.12), SlotNo (m7.8.11) and their Dijkstra cases (upgrade track).
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
@@ -111,34 +111,6 @@ raises = ["MissingCodecError"]
 note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Allegra_GetNonMyopicMemberRewards]"
-finding = "N2C-05"
-owner_branch = "m7.8.6b-lsq-query-codec"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Query allegra GetNonMyopicMemberRewards: tag 2 needs the M7.1.4 Credential decoder (Set (Either Coin (Credential Staking)), Shelley/Ledger/Query.hs:841); the m7.8.6a decoder raises NotImplementedError naming part b"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Alonzo_GetNonMyopicMemberRewards]"
-finding = "N2C-05"
-owner_branch = "m7.8.6b-lsq-query-codec"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Query alonzo GetNonMyopicMemberRewards: tag 2 needs the M7.1.4 Credential decoder (Set (Either Coin (Credential Staking)), Shelley/Ledger/Query.hs:841); the m7.8.6a decoder raises NotImplementedError naming part b"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Babbage_GetNonMyopicMemberRewards]"
-finding = "N2C-05"
-owner_branch = "m7.8.6b-lsq-query-codec"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Query babbage GetNonMyopicMemberRewards: tag 2 needs the M7.1.4 Credential decoder (Set (Either Coin (Credential Staking)), Shelley/Ledger/Query.hs:841); the m7.8.6a decoder raises NotImplementedError naming part b"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Conway_GetNonMyopicMemberRewards]"
-finding = "N2C-05"
-owner_branch = "m7.8.6b-lsq-query-codec"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Query conway GetNonMyopicMemberRewards: tag 2 needs the M7.1.4 Credential decoder (Set (Either Coin (Credential Staking)), Shelley/Ledger/Query.hs:841); the m7.8.6a decoder raises NotImplementedError naming part b"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetAllLedgerPeerSnapshot]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
@@ -200,20 +172,6 @@ finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
 raises = ["UnsupportedEra"]
 note = "cardano/n2c/Query Dijkstra: the m7.8.6a hard fork query decoder raises UnsupportedEra for era index 7 (Haskell enables the era at CardanoNodeToClientVersion19); the era is NEW (plan §7.1)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Mary_GetNonMyopicMemberRewards]"
-finding = "N2C-05"
-owner_branch = "m7.8.6b-lsq-query-codec"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Query mary GetNonMyopicMemberRewards: tag 2 needs the M7.1.4 Credential decoder (Set (Either Coin (Credential Staking)), Shelley/Ledger/Query.hs:841); the m7.8.6a decoder raises NotImplementedError naming part b"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Shelley_GetNonMyopicMemberRewards]"
-finding = "N2C-05"
-owner_branch = "m7.8.6b-lsq-query-codec"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Query shelley GetNonMyopicMemberRewards: tag 2 needs the M7.1.4 Credential decoder (Set (Either Coin (Credential Staking)), Shelley/Ledger/Query.hs:841); the m7.8.6a decoder raises NotImplementedError naming part b"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_EmptyPParams]"
@@ -811,13 +769,6 @@ raises = ["MissingCodecError"]
 note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Query_GetNonMyopicMemberRewards]"
-finding = "N2C-05"
-owner_branch = "m7.8.6b-lsq-query-codec"
-raises = ["NotImplementedError"]
-note = "shelley/n2c/Query shelley GetNonMyopicMemberRewards: tag 2 needs the M7.1.4 Credential decoder (Set (Either Coin (Credential Staking)), Shelley/Ledger/Query.hs:841); the m7.8.6a decoder raises NotImplementedError naming part b"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_EmptyPParams]"
 finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
@@ -893,3 +844,21 @@ finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
 raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
+
+# --- m7.8.6b (VNODE-669): the Shelley BlockQuery arguments whose element
+# decoders are m7.1.4's. decode_tx_in, from_cbor_both_addr and serialise_addr are
+# still stubs on main; m7.1.4b-core-types-swap fills them and deletes these.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py::test_utxo_by_tx_in_decodes"
+finding = "N2C-05"
+owner_branch = "m7.1.4b-core-types-swap"
+raises = ["NotImplementedError"]
+note = "GetUTxOByTxIn (2, 15) reads Set TxIn with LC.fromEraCBOR @era (Shelley/Ledger/Query.hs:852); the element decoder is m7.1.4's decode_tx_in (DecCBOR TxIn, TxIn.hs:130-136), still a stub"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py::test_utxo_by_address"
+finding = "N2C-05"
+owner_branch = "m7.1.4b-core-types-swap"
+raises = ["NotImplementedError"]
+note = "GetUTxOByAddress (2, 6) reads Set Addr with LC.fromEraCBOR @era (Shelley/Ledger/Query.hs:843); DecCBOR/EncCBOR Addr are m7.1.4's from_cbor_both_addr and serialise_addr (Address.hs:375-381), still stubs"

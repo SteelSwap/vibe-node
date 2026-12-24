@@ -201,7 +201,7 @@ the mux ingress limit is `0xffffffff` bytes per protocol; see the [N2C gap entri
 The flat pre-M7 modules `network/local_txsubmission*.py`, `local_txmonitor*.py` and `local_statequery*.py` still back
 the running servers; the server modules m7.8.10-12 switch to the new codecs and delete them.
 
-## LocalStateQuery `Query` codec (m7.8.6a)
+## LocalStateQuery `Query` codec (m7.8.6a, m7.8.6b)
 
 A query on the wire has three nested layers, each its own Haskell codec. vibe answers for the Cardano block,
 so the block query is always the hard fork one, and each era's query inside it is that era's own codec.
@@ -212,7 +212,7 @@ flowchart TB
   H["Hard fork BlockQuery<br/>[0, NS] QueryIfCurrent · [3: 1, [0], era] QueryAnytime GetEraStart<br/>[2, [0|1]] QueryHardFork GetInterpreter/GetCurrentEra<br/><i>SerialiseNodeToClient.hs:394-488</i>"]
   NS["NS = [era index, era query]<br/><i>AcrossEras.hs:128-158</i>"]
   B["Byron (era 0)<br/>DEFER-LOW: ByronBlockNotSupported"]
-  S["Shelley BlockQuery (eras 1-6)<br/>[tag] · [9, q] GetCBOR · [34, 0|1] GetLedgerPeerSnapshot<br/><i>Shelley/Ledger/Query.hs:721-889</i>"]
+  S["Shelley BlockQuery (eras 1-6)<br/>[tag] · [9, q] GetCBOR · [34, 0|1] GetLedgerPeerSnapshot<br/>[tag, argument]: fromCBOR or LC.fromEraCBOR @era<br/><i>Shelley/Ledger/Query.hs:721-889</i>"]
   D["Dijkstra (era 7)<br/>upgrade track: UnsupportedEra"]
   Q --> H --> NS
   NS --> B
@@ -224,27 +224,54 @@ flowchart TB
 |---|---|
 | `consensus/ledger/query.py`: `query_encode_node_to_client`, `query_decode_node_to_client`, `query_is_supported_on_version`, `query_is_supported_on_node_to_client_version`, `query_supported_versions` | `Ouroboros.Consensus.Ledger.Query` (`Query.hs:316-351`, `408-499`) |
 | `consensus/hardfork/combinator/serialise_node_to_client.py`: `encode_hard_fork_block_query`, `decode_hard_fork_block_query`, `block_query_is_supported_on_version`, `QueryAnytime`/`QueryHardFork`/`EraIndex` codecs, `HardForkEncoderException` | `SerialiseNodeToClient (HardForkBlock xs) (SomeBlockQuery …)` (`SerialiseNodeToClient.hs:394-488`), `Serialise (Some QueryAnytime)` (`HardFork/Combinator/Ledger/Query.hs:557-569`), `Serialise (EraIndex xs)` (`SingleEraBlock.hs:177-183`), HFC `blockQueryIsSupportedOnVersion` (`HardFork/Combinator/Ledger/Query.hs:250-266`), `HardForkEncoderException` (`Serialisation/Common.hs:326-361`) |
-| `consensus/shelley/query.py`: the argument-free constructors, `GetCBOR`, `GetLedgerPeerSnapshot`, `encode_shelley_query`, `decode_shelley_query`, `ShelleyEncoderUnsupportedQuery` | `BlockQuery (ShelleyBlock proto era)` (`Shelley/Ledger/Query.hs:123-330`), `encodeShelleyQuery`/`decodeShelleyQuery` (`:721-889`), `blockQueryIsSupportedOnVersion` (`:476-513`), `Shelley/Node/Serialisation.hs:238-246, 407-417` |
+| `consensus/shelley/query.py`: the argument-free constructors, `GetCBOR`, `GetLedgerPeerSnapshot`, the M7.1.4-argument constructors (part b), `encode_shelley_query`, `decode_shelley_query`, `ShelleyEncoderUnsupportedQuery` | `BlockQuery (ShelleyBlock proto era)` (`Shelley/Ledger/Query.hs:123-330`), `encodeShelleyQuery`/`decodeShelleyQuery` (`:721-889`), `blockQueryIsSupportedOnVersion` (`:476-513`), `Shelley/Node/Serialisation.hs:238-246, 407-417`; the argument codecs are cardano-binary's `FromCBOR`/`ToCBOR` (`Set`, `Maybe`, `Either`; cardano-base `cardano-binary/src/Cardano/Binary/FromCBOR.hs:418-578`, `ToCBOR.hs:688-808`) and `LC.fromEraCBOR`/`LC.toEraCBOR` (`cardano-ledger-core/src/Cardano/Ledger/Core/Era.hs:232-260`) |
 | `consensus/hardfork/combinator/network_version.py`, `consensus/shelley/network_protocol_version.py`, `consensus/byron/network_protocol_version.py`, `consensus/hardfork/cardano/node_to_client_versions.py` | `HardFork.Combinator.NetworkVersion` (`NetworkVersion.hs:40-120`), `ShelleyNodeToClientVersion15`, `ByronNodeToClientVersion1`, `CardanoNodeToClientVersion19` and `supportedNodeToClientVersions` (`Cardano/Node.hs:303-347`) |
 
 Shelley tags in part a: 0, 1, 3, 7, 8, 9 (`GetCBOR`, recursive), 11-14, 16, 18, 23, 24, 29, 32, 33, 34 (peer kind 0/1),
-37 and 38. The decoder takes Haskell's branch for every `(len, tag)`, including the `requireCG` gate. The gate
-fails the Conway-only tags 23, 25-28, 30-33, 35 and 39 before Conway with Haskell's text, before any argument is
-read. The 17 tags with a ledger-typed argument (2, 6, 10, 15, 17, 19, 20, 22, 36 need the M7.1.4 address,
-credential, `TxIn` and key-hash decoders; 25-28, 30, 31, 35, 39 need M7.1.9) raise `NotImplementedError` naming
-m7.8.6b once they are past the gate. Every other `(len, tag)` fails exactly as `decodeShelleyQuery` does. The
-spec-vs-Haskell gap is [N2C gap: the LocalStateQuery `query`](../../specs/gaps/miniprotocols_n2c.md).
+37 and 38. Part b adds the 12 tags whose argument is an M7.1.4 type: 2, 6, 10, 15, 17, 19, 20, 22, 28, 30, 35 and
+36. The decoder takes Haskell's branch for every `(len, tag)`, including the `requireCG` gate. The gate fails the
+Conway-only tags 23, 25-28, 30-33, 35 and 39 before Conway with Haskell's text, before any argument is read.
+Every other `(len, tag)` fails exactly as `decodeShelleyQuery` does.
+
+Haskell reads the part-b arguments in two different ways, and vibe follows each tag:
+
+| Tags | Argument | Haskell codec | What it accepts |
+|---|---|---|---|
+| 2 | `Set (Either Coin (Credential Staking))` | `fromCBOR`/`toCBOR` (cardano-binary) | tag 258 required, a definite array, strictly ascending `Ord` (so no duplicates); `Either` is `[0, coin]`/`[1, cred]`, the coin a `Word64` |
+| 17, 22 | `Set (KeyHash StakePool)`, `Set (Credential Staking)` | `fromCBOR`/`toCBOR` | as above |
+| 19, 20, 36 | `Maybe (Set (KeyHash StakePool))` | `fromCBOR`/`toCBOR` | `[]` (all pools) or `[set]`; any other length fails `Maybe` |
+| 6, 10, 15, 28, 30 | `Set Addr`, `Set (Credential Staking)`, `Set TxIn`, `Set (KeyHash StakePool)` | `LC.fromEraCBOR @era`/`LC.toEraCBOR @era` (`decodeSet`/`encodeSet` at `eraProtVerLow`) | Shelley to Babbage (versions 2-7): no tag, definite or indefinite, any order, duplicates collapse. Conway (9): tag 258 optional, duplicates fail. Encoded ascending, tagged from 9, indefinite past 23 elements |
+| 35 | `KeyHash StakePool` | `LC.fromEraCBOR @era` | exactly 28 bytes |
+
+So `GetStakeDelegDeposits` (22) and `GetFilteredDelegationsAndRewardAccounts` (10) take the same `Set (Credential
+Staking)` but accept different bytes. The encoder therefore takes the era as well (`encode_shelley_query(e, query,
+era)`), as Haskell's `encodeShelleyQuery` does through its `era` type index. Credentials go through the ledger-state
+codec's interim `dec_credential`/`enc_credential` (`ledger/core/state_codec.py`) until m7.1.4's `decode_credential`
+lands. `TxIn` (15) and `Addr` (6) go through m7.1.4's `decode_tx_in`, `from_cbor_both_addr` and `serialise_addr`,
+which are still stubs on `main`: those two tags raise `NotImplementedError` as soon as an element is read (strict
+xfails owned by `m7.1.4b-core-types-swap`). Encoding a `GetUTxOByAddress` set with two Byron addresses also raises,
+because their order is `Ord Byron.Address` (Byron ledger, DEFER-LOW). The 5 tags whose argument is an M7.1.9 type
+(25, 26, 27, 31, 39: `DRep`, `MemberStatus`, `GovActionId`) are part c: past the gate they raise
+`NotImplementedError` naming m7.8.6c. The spec-vs-Haskell gap is
+[N2C gap: the LocalStateQuery `query`](../../specs/gaps/miniprotocols_n2c.md).
 
 **Evidence.** The vendored `Query_*` goldens are `encodeNodeToClient` of a `SomeBlockQuery`, the hard fork or
-bare Shelley block query without the top-level `[0, …]` (`testQuery "Query"`, `Golden.hs:384`). 59 of them
+bare Shelley block query without the top-level `[0, …]` (`testQuery "Query"`, `Golden.hs:384`). 66 of them
 decode to the Haskell example value and re-encode byte for byte, through the golden harness
 (`tests/conformance/golden/golden_adapters/network.py`) and through
-`packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py`. That is 8 queries × 6 eras, `Query_HardFork`,
-both `Query_Anytime*`, and the 8 `shelley/` files. The same test reads the per-constructor tag, length, footprint
+`packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py`. That is 9 queries × 6 eras, `Query_HardFork`,
+both `Query_Anytime*`, and the 9 `shelley/` files. The 7 `GetNonMyopicMemberRewards` goldens (part b) decode to
+`leRewardsCredentials`, `{Left (Coin 100), Right (ScriptHashObj (mkScriptHash 1)), Right (KeyHashObj (mkKeyHash
+2))}` (cardano-ledger `Shelley/Examples.hs:189-194`), with the hashes rebuilt from `mkDummyHash`
+(`Test/Cardano/Ledger/Binary/Random.hs:49-50`). The same test reads the per-constructor tag, length, footprint
 and `requireCG` table from the vendored `Shelley/Ledger/Query.hs`. It also checks every negative branch against
-Haskell's `fail` text. Still registered as strict xfails: the 7 `GetNonMyopicMemberRewards` goldens (m7.8.6b),
-the 9 Dijkstra goldens (`UnsupportedEra`, upgrade track) and `Query_Byron` (DEFER-LOW). No live-socket check
-is needed: the codec is pure, and the goldens are the Haskell encoder's own output.
+Haskell's `fail` text. The part-b tags without a golden are checked against vectors written from the Haskell
+instances cited on each case: set order and duplicates, the tag-258 and indefinite-length rules per era, `Maybe`
+and `Either` lengths and tags, coin and hash sizes, and the gate before a well-formed argument. The LSQ CDDL has
+`query = any`, so a CDDL round trip says nothing about the arguments and none is run. Still registered as strict
+xfails: the 9 Dijkstra goldens (`UnsupportedEra`, upgrade track), `Query_Byron` (DEFER-LOW) and the `TxIn` and
+`Addr` argument tests (m7.1.4b). No live-socket check is needed: the codec is pure, and the goldens are the
+Haskell encoder's own output.
 
 ## Module Decomposition
 - Handshake (shared framework with N2N) and the N2C version
