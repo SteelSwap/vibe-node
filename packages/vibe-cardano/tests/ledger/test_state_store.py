@@ -1292,12 +1292,22 @@ def test_scans_on_another_thread_survive_fresh_loads(tmp_path: Path) -> None:
 
 
 def test_a_wal_pinned_outside_the_store_keeps_the_old_store(tmp_path: Path) -> None:
-    """If the old WAL cannot be folded back, the load is not swapped in (no stale WAL pairing)."""
+    """If the old WAL cannot be folded back, the load is not swapped in (no stale WAL pairing).
+
+    The old store is kept whole, its file generation included (follow-up 1 of m7.8.16b part
+    b, Elder 2026-12-24): before, the load's new generation stayed on the old file, so the
+    old file's groups raised ``StaleVersionError``.
+    """
+    from vibe.cardano.ledger.state_store.snapshots import STAKE_DDL
+
     rng = random.Random(19)
     with StateStore.open(tmp_path) as store:
         m = store.empty_map(INSTANT_STAKE)
         m[_cred(rng)] = CompactCoin(1)
-        store.flush([m], label=b"old")
+        with store.building("stake", STAKE_DDL) as group:
+            pass
+        store.flush([m], label=b"old", groups=[group.gid])
+        gen = store._file_gen
         other = sqlite3.connect(store.path, isolation_level=None)
         other.execute("BEGIN")
         other.execute("SELECT count(*) FROM instant_stake").fetchone()
@@ -1311,6 +1321,8 @@ def test_a_wal_pinned_outside_the_store_keeps_the_old_store(tmp_path: Path) -> N
         assert not store._staging_path.exists()
         assert store.label == b"newer"
         assert store.count_rows(INSTANT_STAKE, b"") == 2
+        assert store._file_gen == gen
+        group.check()  # the old file's group still reads
 
 
 def _fail_dir_fsync(

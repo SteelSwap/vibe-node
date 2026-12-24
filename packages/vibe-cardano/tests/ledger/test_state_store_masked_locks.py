@@ -24,11 +24,20 @@ and ``with lock.masked():`` is ``withMVarMasked``. Part b puts the store's ``_lo
   0baa3b39: a write transaction left open (a throw between the flush's ``try`` and its
   masked commit, or at a ``BEGIN``'s return before the ``try``) and a scan connection lost
   in its read transaction (a throw as ``_release`` started, after the lease had let go).
+* Elder's follow-ups to the review (2026-12-24, ``_ErrorThenThrow``): each SQLite or
+  file-system step of a flush, a group build, an in-place load and a fresh load (with its
+  swap) fails in turn, and for each a throw lands at every point after it, so in the
+  rollback handler's own cleanup. And a throw at every point of ``_read_parallel``'s
+  ``finally``. On 3f635c2e they left the write transaction open, the owner cache stale, the
+  staging file behind, the new file generation on a store not swapped, and readers back in
+  the pool still mapped.
 """
 
 from __future__ import annotations
 
+import errno
 import gc
+import inspect
 import random
 import sqlite3
 import subprocess
@@ -47,7 +56,7 @@ from vibe.cardano.ledger.state_store import StateStore
 from vibe.cardano.ledger.state_store import snapshots as _snapshots_mod
 from vibe.cardano.ledger.state_store import store as _store_mod
 from vibe.cardano.ledger.state_store.changelog import Lineage, StaleVersionError
-from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE
+from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE, POOL_DELEGATORS
 from vibe.core import resource_registry as _rr_mod
 from vibe.core.resource_registry import (
     AsyncCancelled,
@@ -335,6 +344,7 @@ class _ThrowInjector:
         self.fired = False
         self.where = ""
         self.armed = 0  # the thread of the last ``arm``
+        self.gate: Callable[[], bool] | None = None  # count only the points where it holds
 
     def arm(self, k: int, ident: int | None = None) -> None:
         ident = threading.get_ident() if ident is None else ident
@@ -350,6 +360,8 @@ class _ThrowInjector:
             return
         if code.co_filename not in _SWEEP_FILES or _in_finaliser():
             return
+        if self.gate is not None and not self.gate():
+            return
         self.n += 1
         if self.n != self.k:
             return
@@ -362,6 +374,9 @@ class _ThrowInjector:
             _deferred[me] = exc
             return
         raise exc
+
+    def _call(self, code: Any, offset: int, f: Any, arg0: Any) -> None:
+        """A ``CALL`` event: nothing here (``_ErrorThenThrow`` fails a store step at it)."""
 
     @contextmanager
     def installed(self) -> Iterator[None]:
@@ -389,7 +404,7 @@ class _ThrowInjector:
                 ev.JUMP,
                 lambda code, off, dest: self._hit(code, "JUMP", off) if dest < off else None,
             )
-            mon.register_callback(_MON_TOOL, ev.CALL, lambda code, off, f, a: None)
+            mon.register_callback(_MON_TOOL, ev.CALL, self._call)
             mon.register_callback(_MON_TOOL, ev.C_RAISE, lambda code, off, f, a: None)
             mon.set_events(_MON_TOOL, ev.PY_START | ev.C_RETURN | ev.C_RAISE | ev.CALL | ev.JUMP)
             yield
@@ -416,9 +431,35 @@ def _in_finaliser() -> bool:
     return False
 
 
-def _sweep[T](run: Callable[[int], T], check: Callable[[bool, str], None]) -> int:
-    """``run(k)`` with a throw at its ``k``-th point, for k = 1, 2, ... past its last point."""
+def _in_finally_of(fn: Callable[..., Any]) -> Callable[[], bool]:
+    """A gate: whether this thread is in ``fn``'s ``finally`` (in it, or in what it calls)."""
+    lines, start = inspect.getsourcelines(fn)
+    first = start + max(i for i, ln in enumerate(lines) if ln.strip() == "finally:")
+    code = fn.__code__
+
+    def gate() -> bool:
+        f: Any = sys._getframe(1)
+        while f is not None:
+            if f.f_code is code:
+                return f.f_lineno >= first
+            f = f.f_back
+        return False
+
+    return gate
+
+
+def _sweep[T](
+    run: Callable[[int], T],
+    check: Callable[[bool, str], None],
+    *,
+    gate: Callable[[], bool] | None = None,
+) -> int:
+    """``run(k)`` with a throw at its ``k``-th point, for k = 1, 2, ... past its last point.
+
+    ``gate``: only the points where it holds are counted (``_in_finally_of``).
+    """
     inj = _ThrowInjector()
+    inj.gate = gate
     me = threading.get_ident()
     fired_at = 0
     with inj.installed():
@@ -616,5 +657,390 @@ def test_a_throw_at_every_point_of_the_maintenance_loop_with_its_masks_kept(
                 pytest.fail(f"the sweep did not finish in its budget (k = {k})")
         assert fired_at >= 40, fired_at
         m = _assert_consistent(store, m, rng)
+    finally:
+        store.close()
+
+
+# -- follow-ups (Elder, 2026-12-24): an ordinary error, then a throw inside its handler -------
+
+_STORE_FILES = frozenset(str(p) for p in Path(_store_mod.__file__).parent.glob("*.py"))
+_OS_STEPS = frozenset({"replace", "fsync", "open"})
+
+
+class _InjectedError(sqlite3.OperationalError):
+    """The ordinary error: a store statement fails (a full disk, an I/O error)."""
+
+
+class _InjectedOSError(OSError):
+    """The ordinary error of a file-system step (a fresh load's rename or fsync)."""
+
+
+class _ErrorThenThrow(_ThrowInjector):
+    """An ordinary error at the ``j``-th step, then a throw at the ``k``-th point after it.
+
+    A step is a call the state-store modules make to SQLite (a ``Connection`` or ``Cursor``
+    method) or to the file system (``os.replace``, ``os.fsync``, ``os.open``). The error
+    replaces the call (it never runs), as a failing statement or rename would. The writer's
+    reopen after a swap (``_connect``) is not a step: if the store file cannot be opened
+    there is no store left to be consistent. From the error on, the points are
+    ``_ThrowInjector``'s, so the throw lands at every point of the error's handler (and of
+    the unwinding after it) in turn, deferred where the thread is masked, as ``_throw_to``
+    defers it.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.j = 0
+        self.steps = 0
+        self.error: BaseException | None = None
+        self.error_where = ""
+
+    def arm_error(self, j: int, k: int) -> None:
+        self.arm(k)
+        self.ident = 0  # until ``go``: only the operation's own steps and points count
+        self.j, self.steps, self.error, self.error_where = j, 0, None, ""
+
+    def go(self) -> None:
+        self.ident = self.armed
+
+    def _hit(self, code: Any, kind: str, offset: int) -> None:
+        if self.error is not None:
+            super()._hit(code, kind, offset)
+
+    def _call(self, code: Any, offset: int, f: Any, arg0: Any) -> None:
+        me = self.ident
+        if self.error is not None or not me or threading.get_ident() != me:
+            return
+        if code.co_filename not in _STORE_FILES or code.co_name == "_connect":
+            return
+        owner = getattr(f, "__objclass__", None)
+        if owner is sqlite3.Connection or owner is sqlite3.Cursor:
+            err: BaseException = _InjectedError(f"injected at {f.__name__}")
+        elif getattr(f, "__module__", None) == "posix" and f.__name__ in _OS_STEPS:
+            err = _InjectedOSError(errno.EIO, f"injected at os.{f.__name__}")
+        else:
+            return
+        if _in_finaliser():
+            return
+        self.steps += 1
+        if self.steps != self.j:
+            return
+        self.error = err
+        line = next((p[0] for o, p in enumerate(code.co_positions()) if 2 * o == offset), 0)
+        self.error_where = f"{f.__name__} in {code.co_qualname} (line {line})"
+        raise err
+
+
+def _caused_by(exc: BaseException, err: BaseException) -> bool:
+    seen: BaseException | None = exc
+    while seen is not None:
+        if seen is err:
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
+def _error_sweep(
+    run: Callable[[_ErrorThenThrow], None], check: Callable[[_ErrorThenThrow], None]
+) -> tuple[int, int]:
+    """Every interleaving of one ordinary error and one throw in ``run``.
+
+    For j = 1, 2, ... past the last step, the ``j``-th step fails; for k = 1, 2, ... past
+    the last point after it, a throw lands at the ``k``-th (``run`` calls ``inj.go()`` just
+    before the operation). Each run must raise the throw if it was delivered (GHC's delivery
+    at the unmask point replaces the exception being handled), else the error (or nothing,
+    where the store handles it), leave nothing deferred or masked, and pass ``check``.
+    Returns the steps and the (step, point) pairs with a throw delivered.
+    """
+    inj = _ErrorThenThrow()
+    me = threading.get_ident()
+    pairs = 0
+    with inj.installed():
+        for j in range(1, 10_000):
+            for k in range(1, 100_000):
+                inj.arm_error(j, k)
+                raised: BaseException | None = None
+                try:
+                    run(inj)
+                except BaseException as e:
+                    raised = e
+                finally:
+                    inj.disarm()
+                at = f"step {j} ({inj.error_where or '-'}), point {k} ({inj.where or '-'})"
+                if inj.steps < j:  # past the last step: nothing failed, nothing thrown
+                    assert raised is None, f"{at}: {raised!r}"
+                    return j - 1, pairs
+                assert _deferred.pop(me, None) is None, f"{at}: left deferred"
+                assert not _rr_mod._mask_depth.get(me), f"{at}: left masked"
+                if inj.fired:
+                    ok = isinstance(raised, AsyncCancelled)
+                else:
+                    ok = raised is None or _caused_by(raised, inj.error)
+                verdict = f"{at}: raised {raised!r} (the throw {'was' if inj.fired else 'was not'} delivered)"
+                # The tracebacks hold the operation's frames, and their cursors a statement in
+                # progress on the writer ("table is locked" for the next ``DROP TABLE``): the
+                # caller of a store that raised drops them, so the sweep does too.
+                inj.error = None
+                del raised
+                gc.collect()
+                assert ok, verdict
+                try:
+                    check(inj)
+                except AssertionError as e:
+                    raise AssertionError(f"{at}: {e}") from e
+                if not inj.fired:
+                    break
+                pairs += 1
+    raise AssertionError("the sweep never ran past its last step")  # pragma: no cover
+
+
+def _assert_writer_consistent(store: StateStore) -> None:
+    """No transaction, load or lock left; every cache the store keeps agrees with its rows."""
+    assert not store._db.in_transaction, "the write transaction was left open"
+    assert store._in_load == 0, "the load was left in progress"
+    assert not store._staging, "the store was left staging"
+    assert not store._staging_path.exists(), "the staging file was left behind"
+    assert not store._lock.locked(), "_lock left held"
+    db = store._db
+    for name, owners in store._owners.items():
+        on_disk = {r[0] for r in db.execute(f"SELECT DISTINCT owner FROM {name}")}
+        assert owners == on_disk, f"the {name} owner cache disagrees with its rows"
+    gen, names = store._pool_names
+    if gen == store._file_gen:
+        on_disk = dict(db.execute("SELECT id, pool FROM pool_ids").fetchall())
+        assert {i: bytes(k) for i, k in names.items()} == on_disk, "the pool-name cache"
+    frozen = {r[0]: str(r[1]).split() for r in db.execute("SELECT gid, tables FROM frozen_groups")}
+    for (g, gid), _h in list(store._groups.items()):
+        if g == store._file_gen:
+            assert gid in frozen, f"group {gid} registered but not in frozen_groups"
+    owned = {t for ts in frozen.values() for t in ts}
+    owned |= {r[0] for r in db.execute("SELECT name FROM dead_tables")}
+    for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'"):
+        if t[:1] == "g" and "_" in t and t[1 : t.index("_")].isdigit():
+            assert t in owned, f"table {t} of no group: a failed build left a trace"
+
+
+def _next_flush_works(store: StateStore, keys: list[Any]) -> Any:
+    nxt = store.anchor_map(INSTANT_STAKE).copy()
+    nxt[keys[1]] = CompactCoin(1)
+    store.flush([nxt], label=b"next")
+    assert dict(store.anchor_map(INSTANT_STAKE).items()) == dict(nxt.items())
+    return nxt
+
+
+def _instant_stake(store: StateStore) -> dict[bytes, Any]:
+    return dict(store.anchor_map(INSTANT_STAKE).items())
+
+
+def _rows_of(store: StateStore) -> dict[bytes, int]:
+    """The writer's ``instant_stake`` rows as they are on disk (key blob -> coin)."""
+    return dict(store._db.execute(f"SELECT key, coin FROM {INSTANT_STAKE.name}").fetchall())
+
+
+@pytest.mark.timeout(900)
+def test_an_error_then_a_throw_in_its_handler_never_leaves_a_flush_half_done(
+    tmp_path: Path,
+) -> None:
+    """Elder's follow-up 1 (2026-12-24), the flush: an ordinary error, then a throw.
+
+    Each statement of the flush fails in turn (``_ErrorThenThrow``) and, for each, a throw
+    lands at every point after it: in the rollback handler, at the start of
+    ``_abort_flush`` (``_forget_pool_names``) included. After every pair the writer has no
+    transaction open, the anchor is the old version or the new one (rows and label agree,
+    a version below a moved anchor stale), the caches agree with the rows, the throw is
+    what surfaces when it was delivered, and the next flush works.
+    """
+    store, m, keys = _seeded(tmp_path, 9)
+    owner = b"\x01" * 28
+    state: dict[str, Any] = {"base": m, "label": b"v0", "n": 0}
+    try:
+
+        def run(inj: _ErrorThenThrow) -> None:
+            state["n"] += 1
+            n = state["n"]
+            new = state["base"].copy()
+            new[keys[n % len(keys)]] = CompactCoin(n)
+            state["new"] = new
+            members = set(keys[: 1 + n % 4])
+            inj.go()
+            store.flush([new], {POOL_DELEGATORS: {owner: members}}, label=b"n%d" % n)
+
+        def check(inj: _ErrorThenThrow) -> None:
+            _assert_writer_consistent(store)
+            old, new = state["base"], state["new"]
+            label = store.label
+            if label == state["label"]:  # not committed: the old version still reads
+                assert _instant_stake(store) == dict(old.items())
+            else:
+                assert _instant_stake(store) == dict(new.items()), "committed rows differ"
+                with pytest.raises(StaleVersionError):
+                    old[keys[0]]  # the anchor moved past it
+            state["base"], state["label"] = _next_flush_works(store, keys), b"next"
+
+        steps, pairs = _error_sweep(run, check)
+        assert steps >= 15 and pairs >= 60, (steps, pairs)
+    finally:
+        store.close()
+
+
+@pytest.mark.timeout(900)
+def test_an_error_then_a_throw_in_its_handler_never_leaves_a_build_half_done(
+    tmp_path: Path,
+) -> None:
+    """Elder's follow-up 1 (2026-12-24), a group build: an ordinary error, then a throw.
+
+    After every pair: no transaction open, the group either registered and in
+    ``frozen_groups`` or without a trace (no table of it left), and the next flush works.
+    """
+    store, _m, keys = _seeded(tmp_path, 10)
+    try:
+
+        def run(inj: _ErrorThenThrow) -> None:
+            inj.go()
+            with store.building("stake", _snapshots_mod.STAKE_DDL) as g:
+                store._db.execute(
+                    f"INSERT INTO {g.tables['pools']} VALUES (?, ?)", (b"\x02" * 28, b"s")
+                )
+
+        def check(inj: _ErrorThenThrow) -> None:
+            _assert_writer_consistent(store)
+            _next_flush_works(store, keys)
+
+        steps, pairs = _error_sweep(run, check)
+        assert steps >= 8 and pairs >= 20, (steps, pairs)
+    finally:
+        store.close()
+
+
+@pytest.mark.timeout(900)
+def test_an_error_then_a_throw_in_its_handler_never_leaves_an_in_place_load_half_done(
+    tmp_path: Path,
+) -> None:
+    """Elder's follow-up 1 (2026-12-24), an in-place load: an ordinary error, then a throw.
+
+    After every pair: no transaction open, ``_in_load`` clear, the table either as it was
+    or as loaded, and the next flush works.
+    """
+    store, _m, keys = _seeded(tmp_path, 11)
+    blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
+    state: dict[str, Any] = {"n": 0}
+    try:
+
+        def run(inj: _ErrorThenThrow) -> None:
+            state["n"] += 1
+            n = state["n"]
+            state["before"] = _rows_of(store)
+            state["loaded"] = {kb: n for kb in blobs}
+            inj.go()
+            store.load_map(INSTANT_STAKE, [(kb, CompactCoin(n)) for kb in blobs])
+
+        def check(inj: _ErrorThenThrow) -> None:
+            _assert_writer_consistent(store)
+            assert _rows_of(store) in (state["before"], state["loaded"]), "a partial load"
+            _next_flush_works(store, keys)
+
+        steps, pairs = _error_sweep(run, check)
+        assert steps >= 8 and pairs >= 30, (steps, pairs)
+    finally:
+        store.close()
+
+
+@pytest.mark.timeout(900)
+def test_an_error_then_a_throw_in_its_handler_never_leaves_a_fresh_load_half_done(
+    tmp_path: Path,
+) -> None:
+    """Elder's follow-up 1 (2026-12-24), a fresh load and its swap: an error, then a throw.
+
+    The load writes the staging file (a table and a group), commits it and swaps it in
+    (``_swap_in``). After every pair: either the old store (its rows, its label, its file
+    generation, so a group of the old file is still readable) or the new one (the loaded
+    rows, no label, a new generation); no transaction open on the writer, no staging file
+    left, the writer open, and the next flush works.
+    """
+    store, _m, keys = _seeded(tmp_path, 12)
+    blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
+    state: dict[str, Any] = {"n": 0}
+
+    def anchor_group() -> Any:
+        with store.building("stake", _snapshots_mod.STAKE_DDL) as g:
+            pass
+        store.flush([], groups=[g.gid])
+        return g
+
+    state["group"] = anchor_group()
+    try:
+
+        def run(inj: _ErrorThenThrow) -> None:
+            state["n"] += 1
+            n = state["n"]
+            state["before"], state["label"] = _rows_of(store), store.label
+            state["gen"] = store._file_gen
+            state["loaded"] = {kb: n for kb in blobs}
+            inj.go()
+            with store.loading(fresh=True):
+                store.load_map(INSTANT_STAKE, [(kb, CompactCoin(n)) for kb in blobs])
+                with store.building("stake", _snapshots_mod.STAKE_DDL):
+                    pass
+
+        def check(inj: _ErrorThenThrow) -> None:
+            store._db.execute("SELECT 1")  # the writer is open
+            _assert_writer_consistent(store)
+            if store._file_gen == state["gen"]:  # the old store, whole
+                assert _rows_of(store) == state["before"], "the old rows changed"
+                assert store.label == state["label"]
+                state["group"].check()  # the old file's group still reads
+            else:
+                assert _rows_of(store) == state["loaded"], "the new store is not the load"
+                assert store.label is None
+                with pytest.raises(StaleVersionError):
+                    state["group"].check()
+                state["group"] = anchor_group()
+            _next_flush_works(store, keys)
+
+        steps, pairs = _error_sweep(run, check)
+        assert steps >= 10 and pairs >= 100, (steps, pairs)
+    finally:
+        store.close()
+
+
+@pytest.mark.timeout(600)
+def test_a_throw_at_every_point_of_parallel_reads_unmaps_and_returns_every_reader(
+    tmp_path: Path,
+) -> None:
+    """Elder's follow-up 2 (2026-12-24): ``_read_parallel``'s readers, thrown into anywhere.
+
+    Three mapped readers, with a throw at every point of the call, its ``finally`` (each
+    reader's hand-back) included. Before the fix a throw in one ``lease.release()`` left the
+    rest to their finalisers, which gave them back to the pool still mapped
+    (``mmap_size`` on: the store file's pages in the reader's address space for good).
+    After every point: each scan connection idle in the pool, unmapped (its ``mmap_size``
+    read back), in no read transaction, and nothing pinning the WAL (a frame flushed now
+    folds back whole).
+    """
+    store, _m, keys = _seeded(tmp_path, 13)
+    q = (f"SELECT count(*) FROM {INSTANT_STAKE.name}", ())
+    try:
+
+        def run(k: int) -> None:
+            assert _snapshots_mod._read_parallel(store, [q, q, q]) == [[(60,)]] * 3
+            assert k > 1, "the first point of the finally was never reached"
+
+        def check(fired: bool, where: str) -> None:
+            gc.collect()
+            store.checkpoint()  # a holder of ``_lock``: drains ``_released``
+            assert not store._released
+            for db in store._open_readers:
+                assert db in store._readers, "a reader left leased"
+                assert not db.in_transaction, "a reader left in its read transaction"
+                assert db.execute("PRAGMA mmap_size").fetchone()[0] == 0, "returned mapped"
+            assert not store._lock.locked()
+            for lk in store._scan_locks.values():
+                assert not lk.locked()
+            nxt = store.anchor_map(INSTANT_STAKE).copy()
+            nxt[keys[2]] = CompactCoin(2)
+            store.flush([nxt], label=b"next")
+            assert store.checkpoint(), "a reader pins the WAL"
+
+        assert _sweep(run, check, gate=_in_finally_of(_snapshots_mod._read_parallel)) >= 20
     finally:
         store.close()
