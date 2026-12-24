@@ -99,6 +99,32 @@ thrown, and :func:`with_registry` raises the first one after closing.
 Releasing goes on past an exception raised during a release, as
 ``releaseResources`` does (RR:703-731).
 
+**A throw that lands in a callback is delivered again (vibe-only).** GHC
+never loses a ``throwTo``. CPython does not propagate an exception raised in
+a weakref callback (``threading`` runs them as its Thread objects are
+freed), a ``__del__`` or a gc callback: it hands it to
+``sys.unraisablehook`` and carries on. An asynchronous exception that lands
+in one would be dropped, and an owner in a loop would never stop. So
+:func:`_throw_to` marks the exception with its target, and the first throw
+installs a ``sys.unraisablehook`` (chained to the one in place) that throws
+a marked exception swallowed in its own target thread to that thread again,
+from a short-lived helper thread. It lands after the callback; a throw from
+the target itself would land inside the hook and be swallowed again (CPython
+checks for pending exceptions as soon as a C call returns). The exception is
+not reported as ignored. The helper throws through :func:`_throw_to`, so the
+mask holds for it as for any throw: a target that is masked by then (in a
+:class:`MaskedLock` acquire, release or masked block, or a ``bracket``
+acquire) gets it when the mask ends, never inside a lock operation. It did
+arrive, so a linked thread whose body returns
+before it lands again still ends with it; a throw that has not yet arrived when
+the body ends is dropped, as before (GHC's ``cancel`` of a thread that is
+finishing returns either result). The hook stays installed for the rest of the
+process, wrapping the hook that was in place (a later replacement is wrapped in
+turn at the next throw). At interpreter shutdown no helper thread can start, so
+a throw swallowed then goes to the previous hook and is reported as ignored:
+that is expected, not a regression. Each throw needs its own exception
+instance: the mark names one target thread.
+
 **A swallowed failure is raised again (vibe-only).** Haskell's ``linkTo``
 throws once (RR:1538-1582); an owner that catches the exception and carries
 on keeps running. vibe re-raises the registry's first linked failure when the
@@ -355,7 +381,10 @@ class _AsyncExceptionCarrier(BaseException):
     """
 
     def __new__(cls, *args: object) -> BaseException:  # type: ignore[misc]
-        exc = _in_flight.pop(threading.get_ident(), None)
+        me = threading.get_ident()
+        exc = _in_flight.pop(me, None)
+        if exc is not None and _swallowed.get(me) is exc:
+            del _swallowed[me]  # it arrives again; a callback that swallows it re-records it
         return exc if exc is not None else RuntimeError("stray asynchronous exception")
 
 
@@ -451,7 +480,87 @@ class _Mask:
 _MASK = _Mask()
 
 
-def _throw_to(ident: int, exc: BaseException) -> None:
+_THROW_TARGET_ATTR = "_vibe_throw_target"
+# Exceptions a callback swallowed, per target thread, that a helper of
+# _redelivering_hook is about to throw again. _clear_async_exc drops the entry,
+# so a target that has cleared its throws (with_registry's exit) is not hit late.
+_rethrow_pending: dict[int, BaseException] = {}
+# Exceptions that arrived in a thread and were swallowed by a callback, not yet
+# arrived again. Read and written only by the thread itself (the hook, the
+# carrier and Thread._run all run in it): a linked thread whose body ends
+# before the throw lands again still ends with it (it did arrive).
+_swallowed: dict[int, BaseException] = {}
+_redeliver_install_lock = threading.Lock()
+
+
+_THROW_AGAIN_DELAY_S = 0.001
+"""How long the helper of :func:`_redelivering_hook` waits before throwing again.
+
+vibe-only. The target is still in the hook when the helper starts
+(``Thread.start`` waits for it); the pause lets the hook return first, so
+the exception lands in the target's own code.
+"""
+
+
+def _throw_again_soon(ident: int, exc: BaseException) -> None:
+    time.sleep(_THROW_AGAIN_DELAY_S)
+    _throw_to(ident, exc, again=True)
+
+
+def _redelivering_hook(
+    previous: Callable[[Any], object],
+) -> Callable[[Any], object]:
+    """A ``sys.unraisablehook`` that throws a swallowed ``throwTo`` to its target again.
+
+    The hook runs in the thread whose callback swallowed the exception. If
+    :func:`_throw_to` meant the exception for this thread, a helper thread
+    throws it again; anything else goes to ``previous``. Should the helper's
+    throw still land in the hook, it is caught and thrown once more: every
+    call between starting a helper and returning is inside the ``try``.
+    """
+
+    def hook(unraisable: Any) -> None:
+        exc = unraisable.exc_value
+        me = threading.get_ident()
+        if exc is None or getattr(exc, _THROW_TARGET_ATTR, None) != me:
+            previous(unraisable)
+            return
+        _swallowed[me] = exc
+        while exc is not None:
+            _rethrow_pending[me] = exc
+            try:
+                threading.Thread(
+                    target=_throw_again_soon,
+                    args=(me, exc),
+                    name="vibe-throw-again",
+                    daemon=True,
+                ).start()
+                return
+            except RuntimeError:  # no new threads at interpreter shutdown
+                _rethrow_pending.pop(me, None)
+                break
+            except BaseException as again:  # the throw landed in here
+                if getattr(again, _THROW_TARGET_ATTR, None) != me:
+                    raise
+                exc = again
+                _swallowed[me] = exc
+        previous(unraisable)
+
+    hook.__vibe_redelivers__ = True  # type: ignore[attr-defined]
+    return hook
+
+
+def _ensure_redelivering_hook() -> None:
+    """Install :func:`_redelivering_hook` unless it is the hook in place."""
+    if getattr(sys.unraisablehook, "__vibe_redelivers__", False):
+        return
+    with _redeliver_install_lock:
+        current = sys.unraisablehook
+        if not getattr(current, "__vibe_redelivers__", False):
+            sys.unraisablehook = _redelivering_hook(current)
+
+
+def _throw_to(ident: int, exc: BaseException, *, again: bool = False) -> None:
     """``throwTo``: raise ``exc`` in thread ``ident`` (at once if it is this thread).
 
     Throwing to a thread that has ended does nothing, as in Haskell. A thread
@@ -461,7 +570,16 @@ def _throw_to(ident: int, exc: BaseException) -> None:
     interruptible operation). The thrower runs masked itself, so that an
     exception thrown to it cannot cut a throw in half. As before, a second
     throw to a thread that has not yet received the first replaces it.
+
+    ``again`` is :func:`_redelivering_hook`'s helper throwing a swallowed
+    exception once more: it throws only if that exception is still pending
+    for the target (nothing cleared it meanwhile).
     """
+    # Marked first, so that a callback that swallows it gives it back to the
+    # target (see "A throw that lands in a callback is delivered again"). The
+    # mark names one thread: never throw the same instance to two threads.
+    setattr(exc, _THROW_TARGET_ATTR, ident)
+    _ensure_redelivering_hook()
     me = threading.get_ident()
     if ident == me:
         raise exc
@@ -471,6 +589,10 @@ def _throw_to(ident: int, exc: BaseException) -> None:
         throwers = _throwing.setdefault(ident, set())
         throwers.add(me)
         try:
+            if again:
+                if _rethrow_pending.get(ident) is not exc:
+                    return  # the target cleared its throws meanwhile
+                del _rethrow_pending[ident]
             if _mask_depth.get(ident):
                 _deferred[ident] = exc  # the target raises it itself
                 return
@@ -498,6 +620,10 @@ def _clear_async_exc(ident: int) -> None:
     Throws under way finish first, so each is dropped whole.
     """
     assert ident == threading.get_ident()
+    # First, so that a helper about to throw a swallowed exception again
+    # either finds it gone or is a thrower the wait below sees through.
+    _rethrow_pending.pop(ident, None)
+    _swallowed.pop(ident, None)
     _await_throwers(ident)
     _set_async_exc(ctypes.c_ulong(ident), None)
     _in_flight.pop(ident, None)
@@ -763,8 +889,13 @@ class _OSThread[A]:
                 with self._lock.masked():
                     self._state = _DONE
                     thrown = self._cancel_thrown
-                if thrown:  # it may not have arrived yet
+                # A throw that arrived and that a callback swallowed is the
+                # thread's outcome even if the body ended before it landed again.
+                swallowed = _swallowed.pop(threading.get_ident(), None)
+                if thrown or swallowed is not None:  # it may not have arrived yet
                     _clear_async_exc(threading.get_ident())
+                if swallowed is not None and exception is None:
+                    exception = swallowed
                 break
             except AsyncCancelled as arrived:  # a cancel thrown as the body ended
                 entered = True
