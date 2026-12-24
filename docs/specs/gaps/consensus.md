@@ -1456,7 +1456,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** decodes the whole ledger state, so `shelleyTransition` reads `nextEpochUpdatedPParams` from the typed gov state of every Shelley-based era (`ShelleyGovState` before Conway, `ConwayGovState` from Conway), and Byron's `byronTransition` reads the Byron update state's adopted protocol version.
 
-**Delta:** the ledger's `NewEpochState` codec still holds the gov state as one undecoded term (its typed hook is m7.4.3's). For Conway, `consensus.shelley.ledger` reads that term read-only: it checks the 7-field `ConwayGovState` record, decodes the sixth field (`FuturePParams`) with the ledger's own decoder and skips the other fields whole (decision of 2026-12-23, route (b); a full decode also needs the credential decoder, m7.1.4). Before Conway there is no `ShelleyGovState` decoder, so a protocol-version trigger out of Shelley … Babbage raises `GovStateNotDecoded`, and one out of Byron raises `ByronLedgerNotDecoded` (Byron is DEFER-LOW). Both are raised only when the answer would be needed; `k` blocks after the voting deadline is tested first, as Haskell's guards are pure.
+**Delta:** the ledger's `NewEpochState` codec still holds the gov state as one undecoded term (its typed hook is m7.4.3's). For Conway, `consensus.shelley.ledger` reads that term read-only: it checks the 7-field `ConwayGovState` record, decodes the sixth field (`FuturePParams`) with the ledger's own decoder and skips the other fields whole (decision of 2026-12-23, route (b); a full decode also needs the credential decoder, m7.1.4). Before Conway the HFC does not read the pre-Conway gov state yet, so a protocol-version trigger out of Shelley … Babbage raises `GovStateNotDecoded`. Since M7.3.15 the ledger has a `ShelleyGovState` codec (`ledger.eras.shelley.governance`, byte-exact on the five pre-Conway golden ledger states), which the era translations use; the HFC's `pparamsUpdate` can read it next, and one out of Byron raises `ByronLedgerNotDecoded` (Byron is DEFER-LOW). Both are raised only when the answer would be needed; `k` blocks after the voting deadline is tested first, as Haskell's guards are pure.
 
 **Implications:** none for a node started from a Conway Mithril snapshot, which only ever asks the Conway question. Replaying pre-Conway history with protocol-version triggers (mainnet and preprod from genesis) stops with a typed error instead of guessing an era boundary. The projection reads the same parameters Haskell reads from a term the snapshot load already accepted, but it does not re-validate the skipped fields.
 
@@ -1482,20 +1482,60 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 ---
 
-## Consensus — the disk telescopes keep a current Byron ledger state and a Byron or TPraos protocol state undecoded
+## Consensus — the disk telescopes keep a current Byron ledger state undecoded
 
 **Spec reference:** none. Haskell: `EncodeDisk`/`DecodeDisk (HardForkBlock xs)` for `LedgerState` and `HardForkChainDepState` (`HardFork/Combinator/Serialisation/SerialiseDisk.hs:111-160`) with Byron's `encodeByronLedgerState`, `PBftState` and the Shelley `TPraosState` codecs.
 
-**Era:** Byron (ledger state); Byron, Shelley … Alonzo (protocol state)
+**Era:** Byron (ledger state)
 
 **Spec says:** nothing.
 
 **Haskell does:** decodes the current era's state in full in every era.
 
-**Delta:** `consensus.hardfork.combinator.serialise_disk` decodes the telescope itself in every era, a current `ShelleyLedgerState` (Shelley … Conway) and a current `PraosState` (Babbage, Conway) in full, and keeps a current Byron ledger state or a current `PBftState`/`TPraosState` as one undecoded term that is written back unchanged. Past eras hold only bounds, so this affects only a chain whose tip is in those eras. The golden tests refuse those cases rather than count a byte copy as a codec (`tests/conformance/divergences/byron-deferred.toml`).
+**Delta:** `consensus.hardfork.combinator.serialise_disk` decodes the telescope itself in every era. It decodes a current `ShelleyLedgerState` (Shelley … Conway) in full, and the current protocol state in every era: `PBftState` for Byron (`consensus.protocol.pbft_state`), `TPraosState` for Shelley … Alonzo (`consensus.protocol.tpraos_state`, since M7.3.15) and `PraosState` for Babbage and Conway. A current Byron ledger state is still one undecoded term, written back unchanged. Past eras hold only bounds, so this affects only a chain whose tip is in Byron. The golden tests refuse that case rather than count a byte copy as a codec (`tests/conformance/divergences/byron-deferred.toml`). The `ChainDepState_{Byron,Shelley,Allegra,Mary,Alonzo}` goldens and `byron/disk/ChainDepState` and `shelley/disk/ChainDepState` now round-trip byte for byte.
 
-**Implications:** none for a Conway chain. Syncing from genesis through Byron and the TPraos eras needs the Byron ledger and PBFT (m7.4.27) and the TPraos state (m7.3.18).
+**Implications:** none for a Conway chain. Syncing from genesis through Byron needs the Byron ledger (m7.4.27).
 
-**Status:** kept (DEFER-LOW).
+**Status:** kept (DEFER-LOW) for the Byron ledger state; the protocol-state part is closed by M7.3.15 (VNODE-530).
 
 **Discovered during:** M7.3.12 (VNODE-512)
+
+---
+
+## Consensus — the Byron to Shelley translation handles only an empty Byron UTxO and an empty AVVM stash
+
+**Spec reference:** none (consensus). Haskell: `translateLedgerStateByronToShelleyWrapper` (ouroboros-consensus-cardano `Cardano/CanHardFork.hs:342-367`), `translateToShelleyLedgerState` (cardano-ledger `Shelley/API/ByronTranslation.hs`), `translateLedgerStateShelleyToAllegraWrapper` (`CanHardFork.hs:481-545`), `returnRedeemAddrsToReserves` (`Shelley/LedgerState/NewEpochState.hs:126-145`).
+
+**Era:** Byron → Shelley, Shelley → Allegra
+
+**Spec says:** the Shelley ledger spec's Byron translation turns every Byron UTxO entry into a Shelley one and stashes the redeem (AVVM) addresses. The Allegra translation returns their coin to the reserves.
+
+**Haskell does:** translates the whole Byron `cvsUtxo`, stashes the AVVM entries in `stashedAVVMAddresses`, and at the Allegra boundary deletes them from the UTxO table (`isBootstrapRedeemer`) and adds their coin to the reserves.
+
+**Delta:** vibe has no Byron ledger or Byron address type (DEFER-LOW, m7.4.27). `consensus.byron.ledger.ByronLedgerState` holds only the tip and the UTxO the translation reads. A non-empty Byron UTxO, or a non-empty stash at the Allegra boundary, raises `ByronUTxONotTranslated`. Everything else in the translation is ported: the tip (`translatePointByronToShelley`), the reserves (`maxLovelaceSupply` minus the UTxO), the genesis delegates, the parameters, and the instant stake (empty, as in Haskell). The Shelley state is also built with `emptySnapShots`, which is a stub of m7.4.13. Until that lands, crossing Byron → Shelley stops there (a strict xfail in `packages/vibe-cardano/tests/consensus/test_can_hard_fork.py`).
+
+**Implications:** a chain that starts in Byron with an empty Byron genesis UTxO crosses as Haskell does once m7.4.13 lands. A Byron genesis with non-AVVM balances cannot cross yet. The repo's Conway devnet vector (`tests/conformance/vectors/ledger/devnet-conway/env/byron-genesis.json`) has three, so a node started from that genesis needs the Byron UTxO translation (Byron addresses in `TxOut`, m7.1.8 and m7.4.27). Mainnet and preprod from genesis cannot cross either, and they need the Byron ledger anyway. A Mithril-started Conway node never crosses.
+
+**Status:** kept (DEFER-LOW); the empty-snapshot step closes with m7.4.13.
+
+**Discovered during:** M7.3.15 (VNODE-530)
+
+---
+
+## Consensus — the cross-era forecasts wait for the ledger-view forecast of m7.3.11 and m7.4.24
+
+**Spec reference:** none (consensus). Haskell: `crossEraForecastByronToShelleyWrapper` (`Cardano/CanHardFork.hs:419-475`), `forecastAcrossShelley` (`Shelley/ShelleyHFC.hs:300-345`), `crossEraForecastBound` (`HardFork/Combinator/Forecast.hs`).
+
+**Era:** every boundary
+
+**Spec says:** nothing.
+
+**Haskell does:** forecasts a ledger view across a boundary. Inside the bound (`boundSlot + stabilityWindow` from Byron, `crossEraForecastBound` otherwise) it takes the source era's forecast, translated (TPraos → Praos at Alonzo → Babbage). At or past the bound it returns `OutsideForecastRange`.
+
+**Delta:** `consensus.hardfork.cardano.can_hard_fork.forecast_byron_to_shelley` and `forecast_across_shelley` port the bounds, the error and the translation. The forecast itself is `ledgerViewForecastAt` and `crossEraForecastBound` (stubs of m7.3.11 in `consensus.forecast`) and, from Byron, `mkInitialShelleyForecast` (m7.4.24), so inside the bound they raise `NotImplementedError`. Only the `OutsideForecastRange` path is tested.
+
+**Implications:** header validation across an era boundary from a node in the earlier era cannot use a forecast yet. A Conway node has no later era to forecast into.
+
+**Status:** open; closes with m7.3.11 and m7.4.24.
+
+**Discovered during:** M7.3.15 (VNODE-530)

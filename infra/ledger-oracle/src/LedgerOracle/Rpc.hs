@@ -32,6 +32,7 @@ import LedgerOracle.Encode
 import LedgerOracle.Leader
 import LedgerOracle.Ledger
 import LedgerOracle.Primitive
+import LedgerOracle.Translate (translateOp, translateOps)
 import LedgerOracle.Version
 import System.IO
 
@@ -67,6 +68,9 @@ handleLine env line =
         answer <- case A.parseMaybe parseOp val of
           Just op | op `elem` ledgerOps -> do
             res <- ledgerOp env op val
+            pure (either (errorObject rid) (withId rid) res)
+          Just op | op `elem` translateOps -> do
+            res <- translateOp op val
             pure (either (errorObject rid) (withId rid) res)
           _ -> pure (respond rid val)
         let bs = A.encode answer
@@ -163,7 +167,7 @@ versionJson =
     , "primitive_decoders" .= primitiveDecoderNames
     , "encode_types" .= encodeTypeNames
     , "primitive_encoders" .= encodePrimitiveNames
-    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader"] <> ledgerOps)
+    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader"] <> ledgerOps <> translateOps)
     ]
 
 errorObject :: A.Value -> Text -> A.Value

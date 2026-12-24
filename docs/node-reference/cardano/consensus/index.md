@@ -186,16 +186,17 @@ ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4):
   the era history a ledger state implies (State.hs:119-168,
   State/Infra.hs:194-300).
 * `extend_to_slot`: cross every boundary the current era knows of, at or
-  before the slot (State.hs:187-337). The era translations are plan module
-  3.15's; until then a crossing raises `EraTranslationNotAvailable`. A
-  Mithril-started Conway node never crosses one.
+  before the slot (State.hs:187-337). The translations are Cardano's
+  `CanHardFork` table (`consensus/hardfork/cardano/can_hard_fork.py`, see
+  below). A Mithril-started Conway node never crosses one.
 * `match_era`: the `WrongEra` check, giving the N2C `MismatchEraInfo`.
 
 `serialise_disk` holds the Cardano disk codecs of the two telescopes
-(SerialiseDisk.hs:111-160): `ShelleyLedgerState` for Shelley..Conway,
-`PraosState` for the Babbage and Conway protocol state. A current Byron
-ledger state, and a current Byron (PBFT) or Shelley..Alonzo (TPraos) protocol
-state, are kept as one undecoded term (DEFER-LOW).
+(SerialiseDisk.hs:111-160): `ShelleyLedgerState` for Shelley..Conway, and
+for the protocol state `PBftState` (Byron, `consensus/protocol/pbft_state.py`),
+`TPraosState` (Shelley..Alonzo, `consensus/protocol/tpraos_state.py`) and
+`PraosState` (Babbage, Conway). A current Byron ledger state is kept as one
+undecoded term (DEFER-LOW).
 
 `hard_fork_summary` is checked against Haskell on real ledger snapshots:
 the ledger oracle's `summary` op (`infra/ledger-oracle`, README "HFC summary
@@ -233,9 +234,10 @@ and slot length from the genesis, safe zone ⌈3k/f⌉, Peras only in Dijkstra);
 and `shelley_transition`: a protocol-version hard fork is known once next
 epoch's adopted parameters carry the next era's major version and `k` blocks
 followed the voting deadline. Conway's adopted parameters are read from the
-ledger's `ConwayGovState`; the pre-Conway `ShelleyGovState` has no typed
-decoder yet, so a Shelley..Babbage ledger with a version trigger raises
-`GovStateNotDecoded` (docs/specs/gaps/consensus.md).
+ledger's `ConwayGovState`. The HFC does not read the pre-Conway
+`ShelleyGovState` yet (the era translations do, M7.3.15), so a
+Shelley..Babbage ledger with a version trigger raises `GovStateNotDecoded`
+(docs/specs/gaps/consensus.md).
 `vibe.cardano.consensus.byron.ledger` has `byron_era_params` (10k-slot
 epochs, safe zone 2k) and the trigger out of Byron. `cardano_ledger_config`
 in `hardfork.cardano.node` builds the eight-era `HardForkLedgerConfig` as
@@ -247,6 +249,40 @@ in `hardfork.cardano.node` builds the eight-era `HardForkLedgerConfig` as
       members_order: source
 
 ::: vibe.cardano.consensus.byron.ledger
+    options:
+      show_source: false
+      members_order: source
+
+### The era translations (M7.3.15)
+
+`vibe.cardano.consensus.hardfork.cardano.can_hard_fork` is
+`Ouroboros.Consensus.Cardano.CanHardFork`'s `hardForkEraTranslation`, plus
+`translateChainDepStateAcrossShelley` and `forecastAcrossShelley` from
+`ShelleyHFC`:
+
+- `cardano_ledger_translations(cfg)`: one `Translate` per boundary, the table
+  `extend_to_slot` reads. Byron → Shelley is `translateToShelleyLedgerState`
+  (`ledger.eras.shelley.api.byron_translation`). The other boundaries are the
+  ledger's `translateEra` of the `NewEpochState`
+  (`ledger.eras.{allegra,mary,alonzo,babbage,conway}.translation`), with the
+  Alonzo and Conway genesis as translation contexts.
+- `cardano_chain_dep_state_translations(nonce)`: PBFT → TPraos
+  (`translateChainDepStateByronToShelley`). After that it is the identity
+  within TPraos and within Praos, and `TranslateProto TPraos Praos` at
+  Alonzo → Babbage (`consensus.protocol.praos`).
+- `forecast_byron_to_shelley`, `forecast_across_shelley`: the cross-era
+  forecast bounds and `OutsideForecastRange`. The forecast inside the bound
+  waits for m7.3.11 and m7.4.24 (docs/specs/gaps/consensus.md).
+
+The pre-Conway parameter records (`ShelleyPParams`, `AlonzoPParams`,
+`BabbagePParams`) and `ShelleyGovState` live in the ledger
+(`ledger.eras.{shelley,alonzo,babbage}.pparams`,
+`ledger.eras.shelley.governance`). Haskell's own translation is
+checked by the ledger oracle's `translate_era` and `translate_chain_dep_state`
+ops (infra/ledger-oracle/README.md, "Era translation"), which are written but
+not built yet.
+
+::: vibe.cardano.consensus.hardfork.cardano.can_hard_fork
     options:
       show_source: false
       members_order: source

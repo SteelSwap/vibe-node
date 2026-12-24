@@ -16,7 +16,7 @@ ouroboros-consensus (1,973 src functions), ouroboros-consensus-protocol (73 func
 - Chain selection (SelectView, LedgerView)
 - Leader check (VRF)
 - KES key evolution
-- Hard fork combinator (multi-era): era index, history (`Summary`/`Qry`/`EpochInfo`), the `HardForkState` telescope, `ExtLedgerState`, protocol parameters and the blockchain clock. Contracts at their final paths since M7.3.0b; see the [consensus reference](../../node-reference/cardano/consensus/index.md#hard-fork-and-time-contracts-m730b). The `HardForkState` telescope (disk codecs, `reconstructSummary`, `extendToSlot`, `WrongEra`), `ShelleyLedgerState` and the Shelley/Byron transition rules are implemented since M7.3.12 ([reference](../../node-reference/cardano/consensus/index.md#the-hard-fork-telescope-m7312)); era translations follow in M7.3.15
+- Hard fork combinator (multi-era): era index, history (`Summary`/`Qry`/`EpochInfo`), the `HardForkState` telescope, `ExtLedgerState`, protocol parameters and the blockchain clock. Contracts at their final paths since M7.3.0b; see the [consensus reference](../../node-reference/cardano/consensus/index.md#hard-fork-and-time-contracts-m730b). The `HardForkState` telescope (disk codecs, `reconstructSummary`, `extendToSlot`, `WrongEra`), `ShelleyLedgerState` and the Shelley/Byron transition rules are implemented since M7.3.12 ([reference](../../node-reference/cardano/consensus/index.md#the-hard-fork-telescope-m7312)); the era translations (`CanHardFork`: ledger states, PBFT/TPraos/Praos protocol states, cross-era forecast bounds) since M7.3.15 ([reference](../../node-reference/cardano/consensus/index.md#the-era-translations-m7315))
 - Forecasting (ledger views for header validation)
 
 ## Contracts

@@ -57,16 +57,13 @@ from types import MappingProxyType
 from typing import Any
 
 from vibe.cardano.ledger.core.base_types import BlocksMade, Network, unsafe_non_zero
-from vibe.cardano.ledger.core.coin import Coin, CoinPerByte, CompactCoin, DeltaCoin
+from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
 from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
 from vibe.cardano.ledger.core.keys import GenDelegs, KeyHash
 from vibe.cardano.ledger.core.plutus.cost_models import (
     CostModelsUpdate,
-    mk_cost_models,
     update_cost_models,
 )
-from vibe.cardano.ledger.core.plutus.ex_units import OrdExUnits
-from vibe.cardano.ledger.core.plutus.language import Language
 from vibe.cardano.ledger.core.state.cert_state import (
     CommitteeState,
     DState,
@@ -135,59 +132,23 @@ def tc_network_id(tc: Any) -> Network:
 def tc_initial_p_params(tc: ConwayTransitionConfig) -> ConwayPParams:
     """``tcInitialPParamsG`` for Conway: the Shelley genesis parameters, upgraded era by era.
 
-    Shelley to Mary: unchanged (``upgradePParams ()``). Alonzo adds the Alonzo
-    genesis parameters, the cost models being ``{PlutusV1}``; the Shelley
-    ``minUTxOValue`` is dropped. Babbage drops ``d`` and ``extraEntropy`` and
-    turns ``coinsPerUTxOWord`` into ``coinsPerUTxOByte`` (``div 8``). Conway
-    adds the Conway genesis parameters and the PlutusV3 cost model
-    (``updateCostModels``).
+    ``translateEra`` of ``PParams`` at each boundary, the functions the
+    ledger-state translation uses (``ledger.eras.<era>.translation``): Allegra
+    and Mary unchanged (``coerce``), Alonzo ``upgradeAlonzoPParams`` with the
+    Alonzo genesis, Babbage ``upgradeBabbagePParams True``, Conway
+    ``upgradeConwayPParams`` with the Conway genesis.
     """
-    spp = tc.shelley_genesis.sg_protocol_params
-    ag = tc.alonzo_genesis
-    up = tc.ctc_conway_genesis.cg_upgrade_pparams
-    alonzo_cost_models = mk_cost_models({Language.PlutusV1: ag.ag_plutus_v1_cost_model})
-    cost_models = update_cost_models(
-        alonzo_cost_models,
-        CostModelsUpdate(mk_cost_models({Language.PlutusV3: up.plutus_v3_cost_model})),
+    from vibe.cardano.ledger.eras.alonzo.pparams import upgrade_alonzo_pparams
+    from vibe.cardano.ledger.eras.babbage.pparams import upgrade_babbage_pparams
+    from vibe.cardano.ledger.eras.conway.translation import upgrade_conway_pparams
+    from vibe.cardano.ledger.eras.shelley.api.byron_translation import (
+        shelley_pparams_from_genesis,
     )
-    return ConwayPParams(
-        cpp_tx_fee_per_byte=spp.tx_fee_per_byte,
-        cpp_tx_fee_fixed=spp.tx_fee_fixed,
-        cpp_max_b_b_size=spp.max_bb_size,
-        cpp_max_tx_size=spp.max_tx_size,
-        cpp_max_b_h_size=spp.max_bh_size,
-        cpp_key_deposit=spp.key_deposit,
-        cpp_pool_deposit=spp.pool_deposit,
-        cpp_e_max=spp.e_max,
-        cpp_n_opt=spp.n_opt,
-        cpp_a0=spp.a0,
-        cpp_rho=spp.rho,
-        cpp_tau=spp.tau,
-        cpp_protocol_version=spp.protocol_version,
-        cpp_min_pool_cost=spp.min_pool_cost,
-        # coinsPerUTxOWordToCoinsPerUTxOByte (Babbage/PParams.hs:391-392):
-        # ``fromIntegral (c `div` 8)`` to Word64 wraps (measured: -9 gives
-        # 2^64 - 2, 2^67 + 17 gives 2; injection.json).
-        cpp_coins_per_u_tx_o_byte=CoinPerByte(
-            CompactCoin((ag.ag_coins_per_utxo_word.un_coin // 8) % 2**64)
-        ),
-        cpp_cost_models=cost_models,
-        cpp_prices=ag.ag_prices,
-        cpp_max_tx_ex_units=OrdExUnits(ag.ag_max_tx_ex_units),
-        cpp_max_block_ex_units=OrdExUnits(ag.ag_max_block_ex_units),
-        cpp_max_val_size=ag.ag_max_val_size,
-        cpp_collateral_percentage=ag.ag_collateral_percentage,
-        cpp_max_collateral_inputs=ag.ag_max_collateral_inputs,
-        cpp_pool_voting_thresholds=up.pool_voting_thresholds,
-        cpp_d_rep_voting_thresholds=up.drep_voting_thresholds,
-        cpp_committee_min_size=up.committee_min_size,
-        cpp_committee_max_term_length=up.committee_max_term_length,
-        cpp_gov_action_lifetime=up.gov_action_lifetime,
-        # asCompactCoinHKD (compactCoinOrError): a Coin above Word64 is an error.
-        cpp_gov_action_deposit=CompactCoin(up.gov_action_deposit.un_coin),
-        cpp_d_rep_deposit=CompactCoin(up.drep_deposit.un_coin),
-        cpp_d_rep_activity=up.drep_activity,
-        cpp_min_fee_ref_script_cost_per_byte=up.min_fee_ref_script_cost_per_byte,
+
+    shelley = shelley_pparams_from_genesis(tc.shelley_genesis.sg_protocol_params)
+    alonzo = upgrade_alonzo_pparams(tc.alonzo_genesis, shelley)
+    return upgrade_conway_pparams(
+        tc.ctc_conway_genesis.cg_upgrade_pparams, upgrade_babbage_pparams(alonzo)
     )
 
 

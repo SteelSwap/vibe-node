@@ -16,10 +16,14 @@
 * ``cardano/disk/LedgerState`` and ``cardano/disk/ChainDepState``: the HFC
   telescopes (``vibe.cardano.consensus.hardfork.combinator.serialise_disk``,
   m7.3.12; Haskell SerialiseDisk.hs:111-160 with ``encodeTelescope``).
-  vibe keeps a current Byron ledger state and a current Byron (PBFT) or
-  Shelley..Alonzo (TPraos) ``ChainDepState`` as one undecoded term (DEFER-LOW,
-  m7.4.27 and m7.3.18), so the adapter refuses those cases rather than pass a
-  byte copy as a codec (byron-deferred.toml keeps them).
+  vibe keeps a current Byron ledger state as one undecoded term (DEFER-LOW,
+  m7.4.27), so the adapter refuses that case rather than pass a byte copy as
+  a codec (byron-deferred.toml keeps it). The ``ChainDepState`` is typed in
+  every era: ``PBftState`` (Byron), ``TPraosState`` (Shelley..Alonzo) and
+  ``PraosState`` (m7.3.15).
+* ``byron/disk/ChainDepState`` and ``shelley/disk/ChainDepState``: the
+  single-era ``PBftState`` (``encodePBftState``, PBFT/State.hs) and
+  ``TPraosState`` (``Serialise TPraosState``, TPraos.hs:282-296) codecs (m7.3.15).
 * ``shelley/disk/LedgerState``: the Shelley-era ``ShelleyLedgerState`` codec
   (``vibe.cardano.consensus.shelley.ledger``, m7.3.12; Shelley/Ledger/Ledger.hs:836-868).
 """
@@ -36,7 +40,17 @@ from vibe.cardano.consensus.ledger.extended import (
     decode_disk_ext_ledger_state,
     encode_disk_ext_ledger_state,
 )
+from vibe.cardano.consensus.protocol.pbft_state import (
+    PBftState,
+    decode_pbft_state,
+    encode_pbft_state,
+)
 from vibe.cardano.consensus.protocol.praos import PraosState
+from vibe.cardano.consensus.protocol.tpraos_state import (
+    TPraosState,
+    decode_tpraos_state,
+    encode_tpraos_state,
+)
 from vibe.cardano.consensus.shelley.ledger import (
     decode_shelley_ledger_state,
     encode_shelley_ledger_state,
@@ -46,7 +60,7 @@ from vibe.tools.oracle.types import register_codec
 
 
 def _typed_current(st: Any) -> Any:
-    """Refuse a telescope whose current state vibe holds undecoded (Byron, TPraos)."""
+    """Refuse a telescope whose current state vibe holds undecoded (a Byron ledger state)."""
     cur = st.current.current_state
     if isinstance(cur, UndecodedTerm):
         raise NotImplementedError(f"current {st.era.name} state is undecoded ({cur.owner})")
@@ -55,7 +69,7 @@ def _typed_current(st: Any) -> Any:
 
 def _decode_chain_dep(data: bytes) -> Any:
     st = _typed_current(sd.decode_disk_chain_dep_state(data))
-    assert isinstance(st.current.current_state, PraosState)
+    assert isinstance(st.current.current_state, PBftState | TPraosState | PraosState)
     return st
 
 
@@ -100,5 +114,20 @@ register_codec(
         # ouroboros-consensus-cardano golden/shelley: ShelleyBlock (TPraos c) ShelleyEra.
         dec=lambda case: decode_shelley_ledger_state(CardanoEra.SHELLEY, case.data),
         enc=lambda value, _case: encode_shelley_ledger_state(CardanoEra.SHELLEY, value),  # type: ignore[arg-type]
+    )
+)
+register_codec(
+    Adapter(
+        kinds=frozenset({"byron/disk/ChainDepState"}),
+        dec=lambda case: decode_pbft_state(case.data),
+        enc=lambda value, _case: encode_pbft_state(value),  # type: ignore[arg-type]
+    )
+)
+register_codec(
+    Adapter(
+        kinds=frozenset({"shelley/disk/ChainDepState"}),
+        # ouroboros-consensus-cardano golden/shelley: ShelleyBlock (TPraos c) ShelleyEra.
+        dec=lambda case: decode_tpraos_state(case.data),
+        enc=lambda value, _case: encode_tpraos_state(value),  # type: ignore[arg-type]
     )
 )

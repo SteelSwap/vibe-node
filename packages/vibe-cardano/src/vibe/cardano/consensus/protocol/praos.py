@@ -37,14 +37,14 @@ annotations only): ``ProtVer`` (m7.4.0a ``ledger.core.base_types``);
 (m7.4.0b ``ledger.core.state.pool_distr``); ``OCert``, ``HeaderBody`` (m7.1.0
 ``protocol.praos.header``); ``EpochInfo`` (m7.3.0b
 ``consensus.hardfork.history``); ``TPraosState``, ``TPraosLedgerView``
-(plan module 3.15, ``consensus/protocol/tpraos_state.py``). ``PrevHash`` is a
+(``consensus.protocol.tpraos_state``, plan module 3.15). ``PrevHash`` is a
 32-byte hash or ``None`` for ``GenesisHash``.
 
 Filled in by plan modules 3.3 (``m7.3.3-praos-state``: state, CBOR, tick,
 reupdate), 3.9 (``m7.3.9-praos-header-checks``: update and the KES/VRF checks),
 3.10 (``m7.3.10-hotkey``: forging fields, ``praosCheckCanForge``: done), 3.11
 (``m7.3.11-ledger-view-forecast``: ``forecastToPraosLedgerView``) and 3.15
-(``m7.3.15-hfc-era-translations``: TPraos → Praos).
+(``m7.3.15-hfc-era-translations``: TPraos → Praos, done).
 """
 
 # ruff: noqa: F821
@@ -55,7 +55,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoding import (
     Decoder,
@@ -95,7 +95,6 @@ _WORD64_MAX = 2**64 - 1
 _KEY_HASH_SIZE = 28  # Blake2b_224
 _CHECKS = "m7.3.9-praos-header-checks"
 _FORECAST = "m7.3.11-ledger-view-forecast"
-_TRANSLATE = "m7.3.15-hfc-era-translations"
 
 __all__ = [
     "CounterOverIncrementedOCERT",
@@ -993,18 +992,50 @@ def get_op_cert_counters(state: PraosState) -> Mapping[KeyHash, int]:
 # ---------------------------------------------------------------------------
 
 
-def translate_ledger_view_from_tpraos(view: TPraosLedgerView) -> PraosLedgerView:
-    """Haskell: ``translateLedgerView`` of ``instance TranslateProto (TPraos c) (Praos c)`` (P:761-767)."""
-    raise NotImplementedError(_TRANSLATE)
+def translate_ledger_view_from_tpraos(view: Any) -> PraosLedgerView:
+    """The pool distribution and the chain-check parameters, as a Praos ledger view.
+
+    ``view`` is a :class:`~vibe.cardano.consensus.protocol.tpraos_state.TPraosLedgerView`
+    (an implementation module, so not imported by this contract). ``tplvD``,
+    ``tplvExtraEntropy`` and ``tplvGenDelegs`` have no Praos counterpart and
+    are dropped.
+
+    Haskell: ``translateLedgerView`` of ``instance TranslateProto (TPraos c) (Praos c)`` (P:761-767).
+    """
+    cc = view.tplv_chain_checks
+    return PraosLedgerView(
+        plv_pool_distr=view.tplv_pool_distr,
+        plv_max_header_size=cc.cc_max_b_h_size,
+        plv_max_body_size=cc.cc_max_b_b_size,
+        plv_protocol_version=cc.cc_protocol_version,
+    )
 
 
-def translate_chain_dep_state_from_tpraos(state: TPraosState) -> PraosState:
-    """The previous epoch nonce starts equal to the epoch nonce.
+def translate_chain_dep_state_from_tpraos(state: Any) -> PraosState:
+    """The TPraos state as a Praos state; the previous epoch nonce starts equal to the epoch nonce.
+
+    ``state`` is a :class:`~vibe.cardano.consensus.protocol.tpraos_state.TPraosState`.
+
+    ``praosStateLastEpochBlockNonce`` is TICKN's ``ticknStatePrevHashNonce``;
+    the opcert counters keep their keys (``mapKeysMonotonic coerce``: the
+    ``BlockIssuer`` key hashes are the same bytes).
 
     Haskell: ``translateChainDepState`` of ``instance TranslateProto (TPraos c) (Praos c)``
     (P:769-786).
     """
-    raise NotImplementedError(_TRANSLATE)
+    cds = state.tpraos_state_chain_dep_state
+    prtcl = cds.cs_protocol
+    epoch_nonce = cds.cs_tickn.tickn_state_epoch_nonce
+    return PraosState(
+        praos_state_last_slot=state.tpraos_state_last_slot,
+        praos_state_ocert_counters=prtcl.prtcl_ocert_counters,
+        praos_state_evolving_nonce=prtcl.prtcl_evolving_nonce,
+        praos_state_candidate_nonce=prtcl.prtcl_candidate_nonce,
+        praos_state_epoch_nonce=epoch_nonce,
+        praos_state_previous_epoch_nonce=epoch_nonce,
+        praos_state_lab_nonce=cds.cs_lab_nonce,
+        praos_state_last_epoch_block_nonce=cds.cs_tickn.tickn_state_prev_hash_nonce,
+    )
 
 
 # ---------------------------------------------------------------------------

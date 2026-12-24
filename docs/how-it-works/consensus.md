@@ -56,7 +56,22 @@ flowchart LR
 
 Two questions the telescope answers are where the era history comes from and when the next hard fork happens. The past entries give the history up to the current era. The current era ends either at a fixed epoch from the node's configuration (test networks start at epoch 0 this way) or when the ledger has *adopted* the next era's protocol version: next epoch's parameters carry the new major version, and at least k blocks were added after that epoch's voting deadline, so the vote cannot be rolled back. Until then the era's end is a safe zone past the ledger tip, which is the horizon described above. When a slot reaches a known boundary, the node closes the current era (it becomes a past entry) and translates its state into the next era.
 
-vibe-node's telescope is a port of `Ouroboros.Consensus.HardFork.Combinator.State` and the Shelley era's `ShelleyHFC`. It reads and writes the ledger snapshots of the Haskell node byte for byte (checked against the Haskell node's own golden files and against snapshots a Haskell node wrote on a devnet). On preview only the past-era bounds are checked so far: cut from a snapshot a Haskell node wrote, they decode to the same era ends Haskell's era parameters give. That older snapshot writes each bound with 3 fields, so vibe's re-encoding is not the same bytes: like Haskell's `Serialise Bound` (`HardFork/History/Summary.hs:573-581`), vibe always writes 4. The era history it implies, the summary a wallet gets from the `GetInterpreter` query, is the same bytes the Haskell node computes for the same devnet snapshot, including with a hard fork to the next era scheduled. The translations from one era's state to the next are module 3.15; a node started from a Mithril snapshot is already in Conway and has no boundary left to cross.
+vibe-node's telescope is a port of `Ouroboros.Consensus.HardFork.Combinator.State` and the Shelley era's `ShelleyHFC`. It reads and writes the ledger snapshots of the Haskell node byte for byte (checked against the Haskell node's own golden files and against snapshots a Haskell node wrote on a devnet). On preview only the past-era bounds are checked so far: cut from a snapshot a Haskell node wrote, they decode to the same era ends Haskell's era parameters give. That older snapshot writes each bound with 3 fields, so vibe's re-encoding is not the same bytes: like Haskell's `Serialise Bound` (`HardFork/History/Summary.hs:573-581`), vibe always writes 4. The era history it implies, the summary a wallet gets from the `GetInterpreter` query, is the same bytes the Haskell node computes for the same devnet snapshot, including with a hard fork to the next era scheduled. At each boundary the state is translated into the next era as Haskell's `CanHardFork` does it (module 3.15, `consensus.hardfork.cardano.can_hard_fork`):
+
+- **The ledger state.** Byron → Shelley builds the first Shelley state from the Byron UTxO and the Shelley genesis. After that, each era's ledger `translateEra` runs. Allegra returns the redeem addresses' coin to the reserves. Alonzo takes the Alonzo genesis's script parameters, and Babbage turns coins per word into coins per byte. Conway takes the committee, the constitution and the governance parameters from the Conway genesis, adds the PlutusV3 cost model, gives every stake account an empty DRep delegation, and drops the pointer stake.
+- **The protocol state.** The PBFT state becomes the first TPraos state: its last signed slot, with the Shelley genesis hash as every nonce. At Alonzo → Babbage the TPraos state becomes a Praos state.
+
+A node started from a Mithril snapshot is already in Conway and has no boundary left to cross.
+
+```mermaid
+flowchart LR
+  B[Byron<br/>PBftState] -->|translateToShelleyLedgerState<br/>initial nonce| S[Shelley<br/>TPraosState]
+  S -->|AVVM to reserves| A[Allegra]
+  A -->|coerce| M[Mary]
+  M -->|Alonzo genesis| AL[Alonzo]
+  AL -->|coins per byte<br/>TPraos to Praos| BA[Babbage<br/>PraosState]
+  BA -->|Conway genesis| C[Conway]
+```
 
 ## Checking a Header
 
