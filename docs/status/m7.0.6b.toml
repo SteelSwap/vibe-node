@@ -30,5 +30,5 @@ label = "Follow-ups part 3: the short slot removes and controls only its own com
 url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"
 
 [[evidence]]
-label = "Follow-ups part 4: volume and network create, and the named volumes of docker run -v/--mount, carry the run's prefix and project label so the teardown removes them; the wrapper takes the project from VIBE_SHORT_SLOT_PROJECT and refuses a changed DOCKER_HOST, DOCKER_CONTEXT or DOCKER_CONFIG; failing tests first, two live runs on the devnet host (infra/devnet/results/m7.0.6b/, Follow-ups part 4)"
+label = "Follow-ups part 4: volume and network create, and the named volumes of docker run -v/--mount, carry the run's prefix and project label so the teardown removes them; the wrapper takes the project from VIBE_SHORT_SLOT_PROJECT and refuses a changed DOCKER_HOST, DOCKER_CONTEXT or DOCKER_CONFIG; its adversarial review closed five holes (names in docker's characters only, a sweep that never splits a name, --mount read as docker's CSV, compose run --name, anonymous volumes removed with their container); failing tests first, live runs on the devnet host (infra/devnet/results/m7.0.6b/, Follow-ups part 4 and its adversarial review)"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"

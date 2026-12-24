@@ -368,6 +368,10 @@ The wrapper now holds the other ways to create one to the same rule:
 | `docker network create` with no name | refused (docker needs one too) |
 | both | `--label com.docker.compose.project=<project>` stamped as the last option (before a `--` that ends them), so it wins over a `--label` of the command; a `--label` naming another project is refused |
 | `docker run`/`create` `-v NAME:PATH`, `--volume`, `--mount type=volume,source=NAME` (type volume is docker's default) | if no volume `NAME` exists, docker would make it: `NAME` must start with `<project>-` or `<project>_`; an existing volume, a bind mount (a source with a `/`, or starting with `.`) and an anonymous volume (no source) pass |
+| every new name above | only docker's name characters, `[A-Za-z0-9_.-]` (adversarial review: docker 28 accepts a network called `<project>-a b`, and the sweep read it as two names) |
+| `docker run`/`create` `--mount` | read as docker reads it, one CSV record in which a quoted field keeps its commas (adversarial review: in `src=X,"dst=/x,type=bind"` the `type=bind` is part of the target, and docker makes the volume `X`); a stray quote, which docker rejects too, is refused |
+| `docker compose run --name NAME` | `NAME` starts with `<project>-`, as `docker run --name` must (adversarial review: the one-off container left the sweep, and under a sub-project the teardown's `compose down` too) |
+| `docker rm`, `container rm`/`remove` of the run's own container | passed on with `-v`, so the container's anonymous volumes go with it (adversarial review: their random names leave every name sweep); named volumes stay, as without `-v` |
 
 An unnamed volume is named rather than refused: docker gives it a random
 64-hex name, which no name sweep can tell from another run's, while
@@ -384,6 +388,13 @@ check scans every argument, the container's own command included (as the
 argument after a `-v` that looks like `NAME:PATH` is checked too. The
 Docker-free tests run a short run that creates one of each and check that
 its teardown leaves no object behind.
+
+The sweep itself (both slots) reads `ps -a`, `volume ls` and `network ls`
+one name per line and passes each name whole, never split into words, and
+removes containers with `rm -f -v`, so an anonymous volume of a container
+the run left behind (a `docker run -d -v /data`, or an image's `VOLUME`)
+goes with it (adversarial review). The review's live check is in
+`results/m7.0.6b/` ("Follow-ups part 4: adversarial review").
 
 **The run's project and the docker client settings** (follow-ups part 4).
 The wrapper takes the run's project from `VIBE_SHORT_SLOT_PROJECT`, a
@@ -422,7 +433,18 @@ accepted (only `compose scale` and `--scale` are refused). The wrapper stops
 accidental builds and escapes; it is not a sandbox. Out of its scope:
 
 - a direct path to the real docker (`VIBE_DEVNET_REAL_DOCKER`, or an
-  absolute path), and a script that assigns `VIBE_SHORT_SLOT_*` itself;
+  absolute path), or anything that finds docker without the command's
+  `PATH` (`command -p docker`, `env -i docker`, a `PATH` the script puts
+  in front, a standalone `docker-compose` binary), and a script that
+  assigns `VIBE_SHORT_SLOT_*` itself;
+- `HOME`: with `DOCKER_CONFIG` unset, docker reads its CLI configuration
+  (contexts, the current context, CLI plugins) from `$HOME/.docker`, so a
+  command run with another `HOME` reads another configuration; `HOME` is
+  not recorded (a question for Elder from the adversarial review);
+- anonymous volumes of compose's containers when the run itself removes
+  them without `-v` (`compose down` or `compose rm` without `-v`): their
+  random names leave the sweep; neither the repo's compose file nor its
+  images make one;
 - *another run's objects reached through options* (Elder, 2026-12-24:
   stays a documented limit): a `docker run`/`create` option that names an
   existing object of another run (`-v OTHER:...`, `--mount source=OTHER`,

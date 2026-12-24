@@ -380,3 +380,62 @@ options `volume create` and `network create` know, bind mounts, anonymous
 volumes, existing volumes, short option clusters (`-itv NAME:PATH`) and a
 short teardown that leaves nothing of what a run created are covered
 without Docker by `tests/conformance/devnet_lock/test_short_slot_creation.py`.
+
+## Follow-ups part 4: adversarial review
+
+Plane VNODE-642, same branch (infra/devnet/README.md, "What a short run
+creates"). The review looked for ways to make a short run leave an object
+the teardown misses, to redirect the own-project checks, to get past the
+`DOCKER_*` check, and for a refusal that prints a host or a path. It found
+five holes and closed each with a Docker-free failing test first
+(`tests/conformance/devnet_lock/test_short_slot_creation.py`, "adversarial
+review of part 4"; 28 cases failed before the fixes):
+
+| # | Hole | Fix |
+|---|---|---|
+| 1 | A new volume or network name passed the prefix check with any characters. docker 28 accepts a network called `<project>-sp <project>-sq` (run 2 below), and the sweep split `network ls` into words: a network called `<prefix>a b` made it remove a network `b`, anyone's | new names use only `[A-Za-z0-9_.-]`; the sweep reads one name per line and passes it whole |
+| 2 | `--mount` was split on every comma, but docker reads it as one CSV record: in `src=X,"dst=/x,type=bind"` the quoted field keeps its comma, docker makes the volume `X` (run 2), and the wrapper took it for a bind mount | the wrapper reads the record as Go's `encoding/csv` does; a stray quote is refused |
+| 3 | `compose run --name X` named a one-off container outside the sweep, and under a sub-project outside the teardown's `compose down` too | the name must start with `<project>-`, as `docker run --name`'s must |
+| 4 | an anonymous volume (`-v /data`, a `--mount` with no source, an image's `VOLUME`) has a random name, so it outlived its container: the sweep's `rm -f` and the run's own `docker rm` left it | the wrapper passes `docker rm` (and `container rm`/`remove`) of the run's own container on with `-v`, and the sweep removes containers with `rm -f -v` |
+| 5 | a refused short option with an attached value (`-Hssh://...`, `-cNAME`) printed the value | the message names the option only |
+
+The project variable and the `DOCKER_*` check held: `PROJECT`,
+`COMPOSE_PROJECT_NAME`, compose's `.env` and `name:` (compose's `-p` wins
+over both, and with neither `-p` nor `COMPOSE_PROJECT_NAME` the wrapper
+refuses), `env -u` (a missing record or variable is refused), a subshell,
+and a script that sets `VIBE_SHORT_SLOT_PROJECT` to another short project
+(only one short run at a time, and the pattern keeps it in
+`vibe-devshort-`) redirect nothing to another slot. An empty value of a
+`DOCKER_*` variable counts as set, so it is refused where the slot had it
+unset, and no `DOCKER_*` refusal prints a value. What the review left as
+limits or questions is in the README's list of limits (`HOME`, `PATH`
+tricks, compose's own anonymous volumes).
+
+Run on the devnet host on 2026-12-24 (UTC), through `infra/devnet/devnet-run`
+only, from commit `02e856d0e29f`, with both locks free, both queues empty
+and no `vibe-dev*` container, volume or network on the host at the start.
+Both runs were keyless and started no node. Excerpts as above
+(`<session>`, `$VIBE_DEVNET_DIR`, `$VIBE_DEVNET_REAL_DOCKER`).
+
+| # | Time (UTC) | Run | Slot | File | Result |
+|---|---|---|---|---|---|
+| 1 | 21:33:27 to 21:33:59 | waits until run 2 has written its list of objects and released the short lock, then checks each of them and counts the `vibe-devshort-*` objects | long | `run-fu4r-long.log` | both anonymous volumes, the volume made through docker's CSV reading, the network with a space in its name and the detached container were gone after run 2's teardown; no `vibe-devshort-*` container, volume or network; the short `HOLDER` and `QUEUE` empty; exit 0 |
+| 2 | 21:33:44 to 21:33:54 | through the wrapper: `network create` and `volume create` of names with a space, `docker run --mount src=<unprefixed>,"dst=/x,type=bind"`, `compose run --name <unprefixed>`, `docker -H<value> ps` (each refused); `compose run --name <project>-cr`, a detached `docker run -v /data`, and `docker create -v /data` then `docker rm` (each allowed); then, through the real docker and with names that carry the run's prefix, left for the teardown: `network create` of a name with a space and `docker run --rm --mount src=<project>-csv,"dst=/x,type=bind"` | short | `run-fu4r-short.log` | the five refusals exited 3, the `-H` one naming only `-H`; the three allowed commands exited 0, and `docker rm` took the created container's anonymous volume with it; docker 28.1.1 created the network with a space and the volume `<project>-csv`, so holes 1 and 2 were real; no refused object was on the host; exit 0 |
+
+What it shows:
+
+1. **The holes were real on docker 28.1.1**: a network name with a space
+   is accepted, and `--mount` is read as CSV, so a quoted `type=bind`
+   does not make a bind mount.
+2. **The fixed wrapper refuses them** before docker sees them, and
+   `compose run --name` outside the prefix too; `-H`'s value is not
+   printed.
+3. **The fixed teardown removes what the probes left**: the network with
+   a space (one name, not two words), the volume from the CSV mount, the
+   detached container and its anonymous volume (`rm -f -v`); the other
+   anonymous volume went with the run's own `docker rm`.
+4. **Nothing outside the short project changed**: the digest of every
+   container, volume and network whose name is not a short project's was
+   `d29f31f220aef7f3` before the run and again after both teardowns (read
+   on the host afterwards, read-only). Inside the run the digest differed
+   while the run's anonymous volume (a 64-hex name) was on the host.

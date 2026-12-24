@@ -156,7 +156,9 @@ subcommand only the docker and compose options on its allowlist, and
 removes or controls only containers, volumes and networks labelled with the
 run's own compose project, `compose down -v` included; it leaves docker's
 contexts as they are; a volume or network the run creates is named with
-the run's prefix and labelled with its project, so the teardown removes it;
+the run's prefix (in docker's name characters only) and labelled with its
+project, so the teardown removes it, and a container removed by the run or
+the sweep takes its anonymous volumes with it;
 it takes the run's project from a variable of its own,
 `VIBE_SHORT_SLOT_PROJECT`, not from `PROJECT`, and refuses to run if
 `DOCKER_HOST`, `DOCKER_CONTEXT` or `DOCKER_CONFIG` differs from the slot's).
