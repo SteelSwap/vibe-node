@@ -47,7 +47,7 @@ and the KES/VRF checks),
 3.10 (``m7.3.10-hotkey``: forging fields, ``praosCheckCanForge``: done), 3.11a
 (``forecastToPraosLedgerView`` and the TPraos → Praos ``translateLedgerView``:
 done) and 3.15 (``m7.3.15-hfc-era-translations``: the TPraos → Praos
-``translateChainDepState``).
+``translateChainDepState``: done).
 """
 
 # ruff: noqa: F821
@@ -58,7 +58,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoding import (
     Decoder,
@@ -101,7 +101,6 @@ __haskell_api__ = "Ouroboros.Consensus.Protocol.Praos"
 _SHELLEY_VERSION = Version(2)  # eraProtVerLow @ShelleyEra: fromEraCBOR @ShelleyEra
 _WORD64_MAX = 2**64 - 1
 _KEY_HASH_SIZE = 28  # Blake2b_224
-_TRANSLATE = "m7.3.15-hfc-era-translations"
 
 __all__ = [
     "CounterOverIncrementedOCERT",
@@ -1147,13 +1146,31 @@ def translate_ledger_view_from_tpraos(view: TPraosLedgerView) -> PraosLedgerView
     )
 
 
-def translate_chain_dep_state_from_tpraos(state: TPraosState) -> PraosState:
-    """The previous epoch nonce starts equal to the epoch nonce.
+def translate_chain_dep_state_from_tpraos(state: Any) -> PraosState:
+    """The TPraos state as a Praos state; the previous epoch nonce starts equal to the epoch nonce.
+
+    ``state`` is a :class:`~vibe.cardano.consensus.protocol.tpraos_state.TPraosState`.
+
+    ``praosStateLastEpochBlockNonce`` is TICKN's ``ticknStatePrevHashNonce``;
+    the opcert counters keep their keys (``mapKeysMonotonic coerce``: the
+    ``BlockIssuer`` key hashes are the same bytes).
 
     Haskell: ``translateChainDepState`` of ``instance TranslateProto (TPraos c) (Praos c)``
     (P:769-786).
     """
-    raise NotImplementedError(_TRANSLATE)
+    cds = state.tpraos_state_chain_dep_state
+    prtcl = cds.cs_protocol
+    epoch_nonce = cds.cs_tickn.tickn_state_epoch_nonce
+    return PraosState(
+        praos_state_last_slot=state.tpraos_state_last_slot,
+        praos_state_ocert_counters=prtcl.prtcl_ocert_counters,
+        praos_state_evolving_nonce=prtcl.prtcl_evolving_nonce,
+        praos_state_candidate_nonce=prtcl.prtcl_candidate_nonce,
+        praos_state_epoch_nonce=epoch_nonce,
+        praos_state_previous_epoch_nonce=epoch_nonce,
+        praos_state_lab_nonce=cds.cs_lab_nonce,
+        praos_state_last_epoch_block_nonce=cds.cs_tickn.tickn_state_prev_hash_nonce,
+    )
 
 
 # ---------------------------------------------------------------------------

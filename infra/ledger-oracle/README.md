@@ -199,6 +199,8 @@ closed rather than counting it as a rejection.
 | `ledger_view_forecast` | `ledgerViewForecastAt` of a loaded state at given slots: the ledger view or `OutsideForecastRange` (below; not in a pinned image yet) |
 | `protocol_ledger_view` | `protocolLedgerView` of a ticked state (below; not in a pinned image yet) |
 | `drop_state` | free a state |
+| `translate_era` | `translateLedgerStateWith` of `hardForkEraTranslation` out of a disk-encoded Cardano ledger state's era ("Era translation" below; not built yet) |
+| `translate_chain_dep_state` | `translateWith` of `translateChainDepState hardForkEraTranslation` out of a disk-encoded chain-dependent state's era (not built yet) |
 | `encode` | Haskell's `serialize' version` of a value given as JSON or CBOR (below) |
 | `encode_primitive` | `serialize' version` of one cardano-ledger-binary encoder or Coders encoder applied to a JSON value (below) |
 | `update_cost_models` | `updateCostModels` of two cost-model maps (below) |
@@ -425,6 +427,64 @@ exists `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` skips.
 The Python client (`load_snapshot`, `tick`, `apply_tx_detailed`, `apply_tx`,
 `digests_detailed`, `digests`, `drop_state`) bind-mounts the snapshot and
 config directories read-only into the container (`mounts=`).
+
+## Era translation (`translate_era`, `translate_chain_dep_state`; m7.3.15)
+
+**Status: source only, not built.** The ops are in `src/LedgerOracle/Translate.hs`
+and dispatched from `Rpc.hs`. No image has these ops yet. They are built after
+the images already queued, and the pin is then recorded here.
+
+Both ops run the Cardano `CanHardFork` instance's own `hardForkEraTranslation`
+(`Ouroboros/Consensus/Cardano/CanHardFork.hs:139-174`) for the boundary out of
+the current era of the input. Each op builds both eras' configs the way the HFC
+does: `InPairs.requiringBoth` of the completed per-era configs. Nothing here
+re-implements a translation.
+
+| Request | Haskell code path | Answer |
+|---|---|---|
+| `{"op": "translate_era", "config": CONFIG, "cbor": HEX, "epoch": N}` | `decodeDisk` of `LedgerState (CardanoBlock StandardCrypto) EmptyMK` under the config's codec config. Then `translateLedgerStateWith` at epoch `N` of the pair out of the current era. The pairs are `requiringBoth (completeLedgerConfig'' (epochInfoLedger cfg st)) (translateLedgerState hardForkEraTranslation)`, which is `extendToSlot`'s `translateLS` (`HardFork/Combinator/State.hs:327-330`). | `{from_era, to_era, ledger_state_cbor, nes_cbor, diff_inserts, diff_deletes}` |
+| `{"op": "translate_chain_dep_state", "config": CONFIG, "cbor": HEX, "epoch": N}` | `decodeDisk` of `HardForkChainDepState (CardanoEras StandardCrypto)`. Then `translateWith` at `N` of `requiringBoth (completeConsensusConfig'' ei) (translateChainDepState hardForkEraTranslation)`, which is `translateConsensus` (`HardFork/Combinator/Protocol.hs:426-436`). No chain-dep translation reads `ei`, so a fixed epoch info stands in for it. | `{from_era, to_era, chain_dep_state_cbor}` |
+
+The answer fields:
+
+- **`CONFIG`** is a node `configuration.yaml`, read the way `load_snapshot`
+  reads it (`mkProtocolInfo`). The translation contexts come from its genesis
+  files: the Alonzo genesis for Mary→Alonzo, the Conway genesis for
+  Babbage→Conway, and the Shelley genesis and `tpraosInitialNonce` for
+  Byron→Shelley.
+- **`HEX`** is the hard-fork value in its disk encoding: the bytes of the golden
+  files `ouroboros-consensus-cardano/golden/cardano/disk/LedgerState_<Era>` and
+  `ChainDepState_<Era>`.
+- **`ledger_state_cbor`** is `encodeShelleyLedgerState` of the translated
+  per-era state after `forgetLedgerTables`.
+- **`nes_cbor`** is the `NewEpochState` at the new era's `eraProtVerLow`.
+- **`diff_inserts` and `diff_deletes`** count the translation's own UTxO table
+  diff. Byron→Shelley gives the inserts. Shelley→Allegra gives the AVVM
+  deletes. Every other boundary has no diff (`noNewTickingDiffs`).
+- **`chain_dep_state_cbor`** is the `Serialise` encoding of the translated
+  per-era `TPraosState` or `PraosState`, the bytes inside the disk telescope.
+
+Vectors to freeze once the image is built, written to
+`tests/conformance/vectors/consensus/era-translation/vectors.json`:
+
+- every golden `LedgerState_{Shelley,Allegra,Mary,Alonzo,Babbage}` through
+  `translate_era` at epoch `nes_el + 1`, under
+  `tests/conformance/vectors/ledger/devnet-conway/env/configuration.yaml`;
+- every golden `ChainDepState_{Byron,Shelley,Allegra,Mary,Alonzo,Babbage}`
+  through `translate_chain_dep_state` under the same configuration.
+
+`tests/conformance/test_era_translation_vectors.py` compares vibe's
+`cardano_ledger_translations` and `cardano_chain_dep_state_translations`
+byte for byte against these vectors. Until the file exists, the test skips
+with the reason "translate_era oracle vectors not frozen".
+
+Inputs that cannot be checked with these ops:
+
+- **A non-empty Byron UTxO.** The golden `LedgerState_Byron` has one. vibe
+  raises `ByronUTxONotTranslated` (DEFER-LOW, m7.4.27), and the vector records
+  Haskell's answer as a divergence.
+- **Conway→Dijkstra.** This is the upgrade track (decision D1): vibe raises
+  `UnsupportedEra`.
 
 ## HFC summary vectors (m7.3.12)
 

@@ -34,6 +34,7 @@ library
     LedgerOracle.Ledger
     LedgerOracle.Primitive
     LedgerOracle.Rpc
+    LedgerOracle.Translate
     LedgerOracle.Version
 
   -- Every package whose version --version prints is listed here, so that

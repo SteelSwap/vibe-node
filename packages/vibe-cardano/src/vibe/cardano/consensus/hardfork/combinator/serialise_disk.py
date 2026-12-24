@@ -6,17 +6,20 @@ for ``LedgerState`` and ``HardForkChainDepState``
 ``encodeTelescope``/``decodeTelescope`` with each era's own ``encodeDisk``.
 For ``CardanoEras`` the per-era instances are:
 
-* Byron: ``encodeByronLedgerState`` and the PBFT state's ``Serialise``
-  (ouroboros-consensus-cardano src/byron/Ouroboros/Consensus/Byron/Node/Serialisation.hs);
-  DEFER-LOW in vibe (m7.4.27), so a current Byron state is kept as one
-  undecoded term and written back unchanged;
+* Byron: ``encodeByronLedgerState`` and ``encodePBftState``
+  (ouroboros-consensus-cardano src/byron/Ouroboros/Consensus/Byron/Node/Serialisation.hs).
+  The Byron ledger is DEFER-LOW in vibe (m7.4.27), so a current Byron ledger
+  state is kept as one undecoded term and written back unchanged; the PBFT
+  state is typed (:class:`~vibe.cardano.consensus.protocol.pbft_state.PBftState`,
+  m7.3.15), because the HFC translates it into Shelley's;
 * Shelley-based: ``encodeShelleyLedgerState`` (Shelley/Ledger/Ledger.hs:836-868,
   :class:`~vibe.cardano.consensus.shelley.ledger.ShelleyLedgerState`) and
   ``encode`` of the protocol state (Shelley/Node/Serialisation.hs:100-114):
-  ``PraosState`` for Babbage and Conway (m7.3.3's codec); the TPraos state of
-  Shelley..Alonzo is kept undecoded (m7.3.18, DEFER-LOW).
+  ``PraosState`` for Babbage and Conway (m7.3.3's codec), ``TPraosState``
+  for Shelley..Alonzo (:mod:`vibe.cardano.consensus.protocol.tpraos_state`,
+  m7.3.15; TPraos validation stays DEFER-LOW, m7.3.18).
 
-Past eras carry only their bounds, so only a *current* Byron or TPraos era is
+Past eras carry only their bounds, so only a *current* Byron ledger state is
 held undecoded. These are what the LedgerDB snapshot ``state`` file and the
 ``ExtLedgerState`` disk codec (plan module 3.14) put around the per-era states.
 
@@ -53,10 +56,20 @@ from vibe.cardano.consensus.hardfork.combinator.state import (
     encode_telescope_into,
 )
 from vibe.cardano.consensus.header_validation import AnnTip, encode_ann_tip, read_ann_tip
+from vibe.cardano.consensus.protocol.pbft_state import (
+    PBftState,
+    decode_pbft_state_cbor,
+    encode_pbft_state,
+)
 from vibe.cardano.consensus.protocol.praos import (
     PraosState,
     decode_praos_state_cbor,
     encode_praos_state,
+)
+from vibe.cardano.consensus.protocol.tpraos_state import (
+    TPraosState,
+    decode_tpraos_state_cbor,
+    encode_tpraos_state,
 )
 from vibe.cardano.consensus.shelley.ledger import (
     ShelleyLedgerState,
@@ -68,7 +81,6 @@ from vibe.cardano.serialization.ns import decode_ns, encode_ns
 
 __all__ = [
     "BYRON_OWNER",
-    "TPRAOS_OWNER",
     "decode_disk_ann_tip",
     "decode_disk_ann_tip_from",
     "decode_disk_chain_dep_state",
@@ -83,10 +95,7 @@ __all__ = [
 ]
 
 BYRON_OWNER = "m7.4.27-byron-ledger-pbft"
-"""Owner of the Byron ledger state and ``PBftState`` codecs (DEFER-LOW)."""
-
-TPRAOS_OWNER = "m7.3.18-tpraos-validation"
-"""Owner of the ``TPraosState`` codec (Shelley..Alonzo; DEFER-LOW, translated by 3.15)."""
+"""Owner of the Byron ledger state codec (DEFER-LOW)."""
 
 _PRAOS_ERAS = frozenset({CardanoEra.BABBAGE, CardanoEra.CONWAY})
 _DISK_VERSION = Version(2)
@@ -163,9 +172,14 @@ def _enc_chain_dep(buf: bytearray, era: CardanoEra, st: Any) -> None:
             raise TypeError(f"a {era.name} ChainDepState is a PraosState, got {type(st).__name__}")
         buf += encode_praos_state(st)
         return
-    if not isinstance(st, UndecodedTerm):
-        raise TypeError(f"a {era.name} ChainDepState is an UndecodedTerm, got {type(st).__name__}")
-    buf += st.raw
+    if era == CardanoEra.BYRON:
+        if not isinstance(st, PBftState):
+            raise TypeError(f"a Byron ChainDepState is a PBftState, got {type(st).__name__}")
+        buf += encode_pbft_state(st)
+        return
+    if not isinstance(st, TPraosState):
+        raise TypeError(f"a {era.name} ChainDepState is a TPraosState, got {type(st).__name__}")
+    buf += encode_tpraos_state(st)
 
 
 def encode_disk_chain_dep_state_into(buf: bytearray, st: HardForkChainDepState) -> None:
@@ -184,14 +198,16 @@ def decode_disk_chain_dep_state_from(d: Decoder) -> HardForkChainDepState:
     """``decodeDisk`` of ``HardForkChainDepState`` from an open decoder.
 
     Babbage and Conway: ``decode`` of ``PraosState`` (``decodeVersion [(0, …)]``,
-    m7.3.3). Byron (``PBftState``) and Shelley..Alonzo (``TPraosState``):
-    one undecoded term.
+    m7.3.3); Shelley..Alonzo: ``TPraosState`` (``decodeVersion [(1, …)]``);
+    Byron: ``decodePBftState`` (``decodeVersion [(1, …)]``).
     """
 
     def current(d: Decoder, era: CardanoEra) -> Any:
         if era in _PRAOS_ERAS:
             return decode_praos_state_cbor(d)
-        return _undecoded(d, BYRON_OWNER if era == CardanoEra.BYRON else TPRAOS_OWNER)
+        if era == CardanoEra.BYRON:
+            return decode_pbft_state_cbor(d)
+        return decode_tpraos_state_cbor(d)
 
     return decode_telescope_from(d, current)
 

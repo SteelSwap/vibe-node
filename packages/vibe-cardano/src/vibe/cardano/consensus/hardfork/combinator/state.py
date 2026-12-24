@@ -22,8 +22,8 @@ Haskell (paths relative to
 
 The same telescope holds the ledger state (``HardForkLedgerState``: per-era
 ``ShelleyLedgerState`` wrapping the ledger's ``NewEpochState``) and the
-protocol state (``HardForkChainDepState``: per-era ``PraosState``, with
-TPraos/PBFT states only for past eras). The current era is
+protocol state (``HardForkChainDepState``: ``PBftState``, ``TPraosState`` or
+``PraosState`` by era). The current era is
 ``CardanoEra(len(past))``. On disk the telescope is a CBOR list of
 ``len(past) + 1`` entries: each past era as ``[start, end]`` bounds and the
 current era as ``[start, state]`` (the ``ExtLedgerState_*`` goldens:
@@ -39,9 +39,9 @@ Shelley-based ``ShelleyPartialLedgerConfig``
 
 Contract module (rework plan §2.2, S3b row). Implemented by plan module 3.12
 (m7.3.12-hfc-telescope); the era translations behind :func:`extend_to_slot`
-are plan module 3.15's (until then crossing an era boundary raises
-:class:`EraTranslationNotAvailable`, and crossing into Dijkstra raises
-``UnsupportedEra``, decision D1).
+are plan module 3.15's (``vibe.cardano.consensus.hardfork.cardano.can_hard_fork``,
+imported when a boundary is first crossed); crossing into Dijkstra raises
+``UnsupportedEra``, decision D1.
 """
 
 from __future__ import annotations
@@ -68,7 +68,6 @@ from vibe.cardano.consensus.hardfork.history.summary import (
     Summary,
 )
 from vibe.cardano.consensus.ledger.query import MismatchEraInfo, SingleEraInfo
-from vibe.cardano.consensus.protocol.praos import PraosState
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.State"
 
@@ -81,7 +80,6 @@ type ShelleyLedgerState = Any
 
 __all__ = [
     "Current",
-    "EraTranslationNotAvailable",
     "HardForkLedgerConfig",
     "HardForkChainDepState",
     "HardForkLedgerState",
@@ -179,12 +177,13 @@ Haskell: ``newtype instance LedgerState (HardForkBlock xs) mk = HardForkLedgerSt
 translation (plan module 3.15); live Byron ledgers are DEFER-LOW.
 """
 
-type HardForkChainDepState = HardForkState[PraosState]
+type HardForkChainDepState = HardForkState[Any]
 """``ChainDepState (HardForkProtocol xs)``: the telescope of per-era protocol states.
 
-The current Babbage or Conway state is a :class:`PraosState`; a current Byron
-(PBFT) or Shelley..Alonzo (TPraos) state is an undecoded term until plan
-modules 3.15 and 3.18 type them. Past eras hold only their bounds.
+The current state is a ``PBftState`` in Byron, a ``TPraosState`` in
+Shelley..Alonzo (``consensus.protocol.pbft_state`` and ``.tpraos_state``,
+implementation modules this contract does not import) and a
+:class:`PraosState` in Babbage and Conway. Past eras hold only their bounds.
 """
 
 
@@ -233,42 +232,21 @@ class Translate[X, Y]:
     translate_with: Callable[[int, X], Y]
 
 
-class EraTranslationNotAvailable(NotImplementedError):
-    """Crossing this era boundary needs an era translation that plan module 3.15 has not landed.
-
-    Not a validity verdict: a Conway ledger state (every Mithril start) never
-    crosses a boundary, because no later era is enabled (Dijkstra is the
-    upgrade track and raises ``UnsupportedEra``).
-
-    Haskell: the boundary's ``translateLedgerState`` of ``CanHardFork``
-    (ouroboros-consensus-cardano Ouroboros/Consensus/Cardano/CanHardFork.hs:139-745).
-    """
-
-    def __init__(self, from_era: int) -> None:
-        super().__init__(
-            f"no ledger translation {era_name(from_era)} -> {era_name(from_era + 1)} "
-            "(plan module 3.15, m7.3.15-hfc-era-translations)"
-        )
-        self.from_era = from_era
-
-
-def _untranslated(from_era: int) -> Translate[Any, Any]:
-    def translate(_epoch: int, _st: Any) -> Any:
-        raise EraTranslationNotAvailable(from_era)
-
-    return Translate(translate)
-
-
 def ledger_translations(cfg: HardForkLedgerConfig) -> tuple[Translate[Any, Any], ...]:
     """The ledger-state translation of each era boundary ``i -> i + 1`` (``InPairs``).
 
-    Every entry raises :class:`EraTranslationNotAvailable` until plan module
-    3.15 fills the table (``translateLedgerState hardForkEraTranslation``,
-    with the configs of both eras: ``InPairs.requiringBoth cfgs``).
+    ``translateLedgerState hardForkEraTranslation`` with the configs of both
+    eras (``InPairs.requiringBoth cfgs``): Cardano's table,
+    :func:`vibe.cardano.consensus.hardfork.cardano.can_hard_fork.cardano_ledger_translations`
+    (plan module 3.15; an implementation module, so imported here on use).
 
     Haskell: ``translateLS`` in ``extendToSlot`` (State.hs:327-330).
     """
-    return tuple(_untranslated(i) for i in range(len(cfg.shape.eras) - 1))
+    from vibe.cardano.consensus.hardfork.cardano.can_hard_fork import (
+        cardano_ledger_translations,
+    )
+
+    return cardano_ledger_translations(cfg)
 
 
 def _ledger_tip_slot(st: Any) -> int | None:
@@ -413,7 +391,7 @@ def extend_to_slot(
     ``[start, end]`` and its state is translated into the next era, which
     starts at ``end`` (``translateLedgerStateWith`` at the end's epoch). The
     shape's last era is never left. ``translations`` defaults to
-    :func:`ledger_translations` (plan module 3.15's table); crossing into
+    :func:`ledger_translations` (Cardano's ``CanHardFork`` table); crossing into
     Dijkstra raises ``UnsupportedEra`` (D1). With no boundary to cross the
     state is returned unchanged. Ledger-table diffs of the translation are the
     LedgerDB's concern (plan module 6.3).
