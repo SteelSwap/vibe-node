@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
+import random
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -67,10 +68,22 @@ from vibe.core.protocols.agency import (
     ProtocolError,
 )
 from vibe.core.protocols.codec import CodecError
+from vibe.core.protocols.limits import (
+    SHORT_WAIT,
+    SMALL_BYTE_LIMIT,
+    ProtocolSizeLimits,
+    ProtocolTimeLimitsWithRnd,
+)
 from vibe.core.protocols.runner import ProtocolRunner
 
 __all__ = [
+    "DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT",
+    "MAX_CHAIN_SYNC_TIMEOUT",
+    "MIN_CHAIN_SYNC_TIMEOUT",
     "ChainSyncState",
+    "ChainSyncStateToken",
+    "byte_limits_chain_sync",
+    "time_limits_chain_sync",
     "ChainSyncProtocol",
     "ChainSyncCodec",
     "ChainSyncClient",
@@ -112,6 +125,116 @@ class ChainSyncState(enum.Enum):
     StNext = "st_next"
     StIntersect = "st_intersect"
     StDone = "st_done"
+
+
+class ChainSyncStateToken(enum.Enum):
+    """Haskell's ``SingChainSync`` state tokens.
+
+    Haskell: ``SingIdle``, ``SingNext SingCanAwait``, ``SingNext SingMustReply``,
+    ``SingIntersect``, ``SingDone``
+    (vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/ChainSync/Type.hs:65-69, :91-92).
+    ``ChainSyncState.StNext`` has two tokens: ``MsgRequestNext`` leads to
+    ``StNext StCanAwait`` and ``MsgAwaitReply`` to ``StNext StMustReply``
+    (Type.hs:112-120). The per-state limits are keyed by token.
+    """
+
+    StIdle = "SingIdle"
+    StNextCanAwait = "SingNext SingCanAwait"
+    StNextMustReply = "SingNext SingMustReply"
+    StIntersect = "SingIntersect"
+    StDone = "SingDone"
+
+
+# ---------------------------------------------------------------------------
+# Size and time limits (Haskell, not the spec: see docs/specs/gaps/miniprotocols_n2n.md)
+# ---------------------------------------------------------------------------
+
+#: ``minChainSyncTimeout = 601`` seconds
+#: (vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/ChainSync/Codec.hs:56-57).
+MIN_CHAIN_SYNC_TIMEOUT: float = 601.0
+#: ``maxChainSyncTimeout = 911`` seconds (ChainSync/Codec.hs:62-63).
+MAX_CHAIN_SYNC_TIMEOUT: float = 911.0
+#: ``defaultChainSyncIdleTimeout = ChainSyncIdleTimeout 3373`` seconds
+#: (vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/Diffusion/Configuration.hs:80-81),
+#: the value cardano-node uses unless ``ChainSyncIdleTimeout`` is configured
+#: (cardano-node ``Cardano/Node/Run.hs:538-542``; 0 there means no timeout).
+DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT: float = 3373.0
+
+_CHAIN_SYNC_SIZE_LIMITS: dict[ChainSyncStateToken, int] = {
+    ChainSyncStateToken.StIdle: SMALL_BYTE_LIMIT,
+    ChainSyncStateToken.StNextCanAwait: SMALL_BYTE_LIMIT,
+    ChainSyncStateToken.StNextMustReply: SMALL_BYTE_LIMIT,
+    ChainSyncStateToken.StIntersect: SMALL_BYTE_LIMIT,
+}
+
+
+def _not_active_state(token: object) -> Any:
+    # Haskell's ``notActiveState``: limits are never asked for StDone.
+    raise ProtocolError(f"chain-sync: no limit in the inactive state {token!r}")
+
+
+def byte_limits_chain_sync(data_size: Callable[[bytes], int] = len) -> ProtocolSizeLimits:
+    """``byteLimitsChainSync``: ``smallByteLimit`` in every active state.
+
+    Haskell: ``Ouroboros.Network.Protocol.ChainSync.Codec.byteLimitsChainSync``
+    (ChainSync/Codec.hs:39-51), applied by consensus as
+    ``byteLimitsChainSync size`` with ``size = BSL.length``
+    (ouroboros-consensus ``Network/NodeToNode.hs:740-756``).
+    """
+
+    def state_to_limit(token: object) -> int:
+        try:
+            return _CHAIN_SYNC_SIZE_LIMITS[token]  # type: ignore[index]
+        except KeyError:
+            return _not_active_state(token)
+
+    return ProtocolSizeLimits(size_limit_for_state=state_to_limit, data_size=data_size)
+
+
+def time_limits_chain_sync(
+    idle_timeout: float | None, peer_trustable: bool
+) -> ProtocolTimeLimitsWithRnd:
+    """``timeLimitsChainSync idleTimeout peerTrustable``.
+
+    ========================  ===========================================
+    state token               timeout (s)
+    ========================  ===========================================
+    ``StIdle``                ``idle_timeout`` (``None``: no timeout)
+    ``StNext StCanAwait``     ``shortWait`` (10)
+    ``StNext StMustReply``    untrusted: uniform in [601, 911]; trusted: none
+    ``StIntersect``           ``shortWait`` (10)
+    ========================  ===========================================
+
+    Haskell:
+    ``Cardano.Network.Protocol.ChainSync.Codec.TimeLimits.timeLimitsChainSync``
+    (vendor/ouroboros-network/cardano-diffusion/protocols/lib/Cardano/Network/Protocol/ChainSync/Codec/TimeLimits.hs:43-87).
+    The MustReply draw is ``randomR (minChainSyncTimeout, maxChainSyncTimeout)``
+    over ``Double`` (TimeLimits.hs:80-86); the comment above it still says
+    135-269 s but the bounds are 601 and 911. Only outbound peers the
+    topology marks trustable are ``IsTrustable``; inbound peers never are
+    (TimeLimits.hs:47-52), and consensus runs the chain-sync server with
+    ``IsNotTrustable`` (``Network/NodeToNode.hs:875-880``).
+
+    Args:
+        idle_timeout: ``ChainSyncIdleTimeout t`` as ``t`` seconds, or ``None``
+            for ``ChainSyncNoIdleTimeout``.
+        peer_trustable: ``IsTrustable`` (``True``) or ``IsNotTrustable``.
+    """
+
+    def state_to_limit(token: object, rnd: random.Random) -> tuple[float | None, random.Random]:
+        if token is ChainSyncStateToken.StIdle:
+            return idle_timeout, rnd
+        if token is ChainSyncStateToken.StIntersect:
+            return SHORT_WAIT, rnd
+        if token is ChainSyncStateToken.StNextCanAwait:
+            return SHORT_WAIT, rnd
+        if token is ChainSyncStateToken.StNextMustReply:
+            if peer_trustable:
+                return None, rnd
+            return rnd.uniform(MIN_CHAIN_SYNC_TIMEOUT, MAX_CHAIN_SYNC_TIMEOUT), rnd
+        return _not_active_state(token), rnd
+
+    return ProtocolTimeLimitsWithRnd(time_limit_for_state_with_rnd=state_to_limit)
 
 
 # ---------------------------------------------------------------------------
@@ -349,6 +472,25 @@ class ChainSyncProtocol(Protocol[ChainSyncState]):
         except KeyError:
             raise ProtocolError(f"Unknown chain-sync state: {state!r}")
 
+    _TOKENS = {
+        ChainSyncState.StIdle: ChainSyncStateToken.StIdle,
+        ChainSyncState.StIntersect: ChainSyncStateToken.StIntersect,
+        ChainSyncState.StDone: ChainSyncStateToken.StDone,
+    }
+
+    def state_token(
+        self, state: ChainSyncState, message: Message[ChainSyncState] | None
+    ) -> ChainSyncStateToken:
+        """The ``SingChainSync`` token: ``StNext`` is ``StMustReply`` after
+        ``MsgAwaitReply`` and ``StCanAwait`` after ``MsgRequestNext``
+        (ChainSync/Type.hs:112-120).
+        """
+        if state is ChainSyncState.StNext:
+            if isinstance(message, CsMsgAwaitReply):
+                return ChainSyncStateToken.StNextMustReply
+            return ChainSyncStateToken.StNextCanAwait
+        return self._TOKENS[state]
+
 
 # ---------------------------------------------------------------------------
 # Codec
@@ -582,6 +724,9 @@ async def run_chain_sync(
     *,
     stop_event: asyncio.Event | None = None,
     pipeline_depth: int = 200,
+    peer_trustable: bool = False,
+    idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
+    rnd: random.Random | None = None,
 ) -> None:
     """Run the chain-sync protocol loop.
 
@@ -605,6 +750,21 @@ async def run_chain_sync(
         Async callback invoked on each roll-backward with (point, tip).
     stop_event : asyncio.Event | None
         If provided, the loop exits when this event is set.
+    peer_trustable : bool
+        ``IsTrustable`` for a peer the topology marks trustable: no
+        ``StNext StMustReply`` timeout (``timeLimitsChainSync``).
+    idle_timeout : float | None
+        ``ChainSyncIdleTimeout`` in seconds (``None``: no idle timeout).
+    rnd : random.Random | None
+        Generator for the ``StMustReply`` timeout draw (Haskell's
+        ``chainSyncRng``).
+
+    The runner enforces Haskell's per-state limits: ``byteLimitsChainSync``
+    and ``timeLimitsChainSync idleTimeout peerTrustable``, as consensus runs
+    the client with ``runPipelinedPeerWithLimitsRnd`` (ouroboros-consensus
+    ``Network/NodeToNode.hs:835-841``). A broken limit raises
+    ``ExceededSizeLimit`` or ``ExceededTimeLimit``, which tears the
+    connection down.
 
     Raises:
     ------
@@ -618,6 +778,9 @@ async def run_chain_sync(
         protocol=protocol,
         codec=codec,
         channel=channel,
+        size_limits=byte_limits_chain_sync(),
+        time_limits=time_limits_chain_sync(idle_timeout, peer_trustable),
+        rnd=rnd,
     )
     client = ChainSyncClient(runner)
 
@@ -649,101 +812,56 @@ async def run_chain_sync(
         tip.block_number,
     )
 
-    # Step 2: Pipelined sync loop
-    # Send multiple MsgRequestNext without waiting for responses.
-    # Use two concurrent tasks: sender fills the pipeline, receiver
-    # processes responses. Both use the raw channel to bypass the
-    # ProtocolRunner's strict send-recv agency enforcement.
+    # Step 2: Pipelined sync loop.
+    # A sender keeps up to ``pipeline_depth`` MsgRequestNext in flight with
+    # ``send_pipelined``; the receiver collects the replies in order. The
+    # runner reads each reply under its state's limits (StNext StCanAwait,
+    # then StNext StMustReply after MsgAwaitReply), as Haskell's pipelined
+    # driver does.
     #
-    # Haskell ref: chainSyncClient uses pipelining with configurable depth.
-    PIPELINE_DEPTH = pipeline_depth  # Scales with peer count for multi-peer block-fetch
-    request_next_cbor = codec.encode(CsMsgRequestNext())
-    in_flight = 0
-    _recv_buf = b""
-    _pipeline_space = asyncio.Event()
-    _pipeline_space.set()  # Initially has space
+    # Haskell ref: chainSyncClient pipelines MsgRequestNext
+    # (SendMsgRequestNextPipelined / CollectResponse). Its pipelining
+    # decision (low/high marks) is m7.7.8's; this keeps a fixed depth.
+    pipeline_space = asyncio.Event()
+    pipeline_space.set()
+    sent = asyncio.Event()
 
-    async def _pipeline_sender():
-        """Send MsgRequestNext up to pipeline depth."""
-        nonlocal in_flight
-        while True:
-            if stop_event is not None and stop_event.is_set():
-                return
-            if in_flight < PIPELINE_DEPTH:
-                await channel.send(request_next_cbor)
-                in_flight += 1
-            else:
-                _pipeline_space.clear()
-                await _pipeline_space.wait()  # Wake when receiver decrements
-
-    async def _pipeline_receiver():
-        """Receive and dispatch responses."""
-        nonlocal in_flight, _recv_buf
-        import io as _io
-
-        from vibe.cardano.serialization import legacy_cbor
-
-        while True:
-            if stop_event is not None and stop_event.is_set():
-                return
-
-            # Read from channel
-            if _recv_buf:
-                data = _recv_buf
-                _recv_buf = b""
-            else:
-                data = await channel.recv()
-
-            # Decode first CBOR message
-            try:
-                stream = _io.BytesIO(data)
-                legacy_cbor.load(stream)
-                consumed = stream.tell()
-                if consumed < len(data):
-                    _recv_buf = data[consumed:]
-                msg_bytes = data[:consumed]
-                response = codec.decode(msg_bytes)
-            except Exception:
-                # Incomplete data — read more
-                more = await channel.recv()
-                _recv_buf = data + more
-                continue
-
-            if isinstance(response, CsMsgAwaitReply):
-                # Server is at tip — AwaitReply does NOT consume a
-                # pipelined request (don't decrement in_flight).
-                # Wait for the real response (RollForward/RollBackward).
-                if _recv_buf:
-                    data2 = _recv_buf
-                    _recv_buf = b""
+    async def _pipeline_sender() -> None:
+        """Send MsgRequestNext up to the pipeline depth."""
+        try:
+            while True:
+                if stop_event is not None and stop_event.is_set():
+                    return
+                if runner.outstanding < pipeline_depth:
+                    await runner.send_pipelined(CsMsgRequestNext())
+                    sent.set()
                 else:
-                    data2 = await channel.recv()
-                try:
-                    stream2 = _io.BytesIO(data2)
-                    legacy_cbor.load(stream2)
-                    consumed2 = stream2.tell()
-                    if consumed2 < len(data2):
-                        _recv_buf = data2[consumed2:]
-                    response2 = codec.decode(data2[:consumed2])
-                except Exception:
-                    _recv_buf = data2
-                    continue
-                # Now decrement for the actual response
-                in_flight -= 1
-                _pipeline_space.set()  # Wake sender
-                if isinstance(response2, CsMsgRollForward):
-                    await on_roll_forward(response2.header, response2.tip)
-                elif isinstance(response2, CsMsgRollBackward):
-                    await on_roll_backward(response2.point, response2.tip)
-            else:
-                in_flight -= 1
-                _pipeline_space.set()  # Wake sender
-                if isinstance(response, CsMsgRollForward):
-                    await on_roll_forward(response.header, response.tip)
-                elif isinstance(response, CsMsgRollBackward):
-                    await on_roll_backward(response.point, response.tip)
+                    pipeline_space.clear()
+                    await pipeline_space.wait()  # Wake when the receiver collects
+        finally:
+            sent.set()  # let an idle receiver see the stop
 
-    # Run sender and receiver concurrently
+    async def _pipeline_receiver() -> None:
+        """Collect and dispatch replies."""
+        while True:
+            if stop_event is not None and stop_event.is_set():
+                return
+            while not runner.outstanding:
+                if sender_task.done():
+                    return
+                sent.clear()
+                await sent.wait()
+            response = await runner.collect()
+            if isinstance(response, CsMsgAwaitReply):
+                # The server is at its tip. MsgAwaitReply does not complete the
+                # request: its MsgRollForward/MsgRollBackward follows.
+                continue
+            pipeline_space.set()
+            if isinstance(response, CsMsgRollForward):
+                await on_roll_forward(response.header, response.tip)
+            elif isinstance(response, CsMsgRollBackward):
+                await on_roll_backward(response.point, response.tip)
+
     sender_task = asyncio.create_task(_pipeline_sender())
     try:
         await _pipeline_receiver()
@@ -753,6 +871,7 @@ async def run_chain_sync(
             await sender_task
         except asyncio.CancelledError:
             pass
+        await runner.aclose()
 
 
 # ---------------------------------------------------------------------------
@@ -812,6 +931,8 @@ async def run_chain_sync_server(
     chain_provider: Any = None,
     *,
     stop_event: asyncio.Event | None = None,
+    idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
+    rnd: random.Random | None = None,
 ) -> None:
     """Run the server side of the N2N chain-sync protocol.
 
@@ -832,6 +953,16 @@ async def run_chain_sync_server(
         Legacy source of chain data. Used when follower is None.
     stop_event : asyncio.Event | None
         If provided, the server exits when this event is set.
+    idle_timeout : float | None
+        ``ChainSyncIdleTimeout`` in seconds (``None``: none): how long the
+        server waits in ``StIdle`` for the client's next message.
+    rnd : random.Random | None
+        Generator for ``timeLimitsChainSync`` (Haskell's ``chainSyncRng'``).
+
+    The runner enforces ``byteLimitsChainSync`` and
+    ``timeLimitsChainSync idleTimeout IsNotTrustable``, as consensus runs the
+    server with ``runPeerWithLimitsRnd`` (ouroboros-consensus
+    ``Network/NodeToNode.hs:875-880``).
     """
     protocol = ChainSyncProtocol()
     codec = ChainSyncCodec()
@@ -840,6 +971,9 @@ async def run_chain_sync_server(
         protocol=protocol,
         codec=codec,
         channel=channel,
+        size_limits=byte_limits_chain_sync(),
+        time_limits=time_limits_chain_sync(idle_timeout, peer_trustable=False),
+        rnd=rnd,
     )
 
     client_point: PointOrOrigin = ORIGIN

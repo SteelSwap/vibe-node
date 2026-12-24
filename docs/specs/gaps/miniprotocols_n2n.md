@@ -1,6 +1,14 @@
+**Haskell does:** `timeLimitsChainSync` (cardano-diffusion `Cardano/Network/Protocol/ChainSync/Codec/TimeLimits.hs:43-87`): (1) the idle timeout is the `ChainSyncIdleTimeout` argument, or none for `ChainSyncNoIdleTimeout`. Its default is `defaultChainSyncIdleTimeout = ChainSyncIdleTimeout 3373` (cardano-diffusion `Diffusion/Configuration.hs:80-81`), and cardano-node maps a configured 0 to no timeout (`Run.hs:538-542`). (2) The `MustReply` timeout for an untrusted peer is `randomR (minChainSyncTimeout, maxChainSyncTimeout)`, which is 601-911 s (`ChainSync/Codec.hs:56-63`). A comment at `TimeLimits.hs:78-79` still says "135 - 269", but the code uses the constants. For a trustable peer there is no `MustReply` timeout.
+
+**Delta:** The idle timeout default is 3373 s, not the spec's 3673 s, and it is configurable and can be disabled. The `MustReply` range agrees with the spec (601-911 s). This entry first read the stale Haskell comment and said 135-269 s, which was wrong. The spec does not say that trustable peers skip the `MustReply` timeout in its table, only in the surrounding text.
+
+**Implications:** We follow the Haskell code: `time_limits_chain_sync(idle_timeout, peer_trustable)` in `network/chainsync_protocol.py`, default idle 3373 s, `MustReply` 601-911 s for untrusted peers and none for trusted ones. `packages/vibe-cardano/tests/network/test_n2n_driver_limits.py` reads the constants from the vendored Haskell and ports the five properties of `ChainSync/Codec/TimeLimits/Test.hs`.
+
+**Our status:** closed by m7.7.3 (VNODE-452). Still open: no caller passes `peer_trustable=True` yet (the topology plumbing is not wired, so every peer is untrusted), and the idle timeout is not yet read from the node configuration.
+
 # Miniprotocols (N2N) — Critical Gap Analysis
 
-**4 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**4 critical gaps** (plus the m7.7.3 entries at the end) where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -67,13 +75,13 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Spec says:** Once a mini-protocol is in execution, it must enforce its own set of timeouts. Each mini-protocol (Handshake, Chain-Sync, Block-Fetch, Tx-Submission, Keep-Alive, Peer-Share) has dedicated timeout values specified in a table.
 
-**Haskell does:** The ChainSync timeout implementation uses a sophisticated state-dependent timeout mechanism: (1) Idle state uses a configurable ChainSyncIdleTimeout or None; (2) Intersect and CanAwait states use shortWait; (3) MustReply state distinguishes between trustable peers (no timeout) and non-trustable peers (random timeout uniformly drawn from [135s, 269s] corresponding to 99.9%-99.9999% empty slot strea
+**Haskell does:** Every state of every N2N mini-protocol has a byte limit and a time limit (`Ouroboros.Network.Protocol.Limits`, `ProtocolSizeLimits`/`ProtocolTimeLimits`), enforced by the driver (`Ouroboros.Network.Driver.Limits.runDecoderWithLimit`, `Driver/Limits.hs:281-331`, with the timeout over the whole decode). Chain-sync's time limits are state-dependent, trust-dependent and randomized: `Intersect` and `CanAwait` use `shortWait`, `Idle` uses the idle timeout, and `MustReply` has no timeout for a trustable peer and a timeout drawn uniformly from [601 s, 911 s] (`minChainSyncTimeout`/`maxChainSyncTimeout`, `ChainSync/Codec.hs:56-63`) for an untrusted one. The draw threads a `StdGen` through the run (`runPipelinedPeerWithLimitsRnd`, `Driver/Limits.hs:460-487`).
 
-**Delta:** The spec describes a simple per-protocol timeout table, but the Haskell implementation has state-dependent, trust-dependent, and randomized timeouts for ChainSync. The MustReply timeout for non-trustable peers is randomly chosen from [minChainSyncTimeout, maxChainSyncTimeout] (135-269 seconds) using a StdGen, while trustable peers get no timeout at all. This nuanced behavior is not captured by a simple timeout table.
+**Delta:** The spec's per-protocol tables hide the state tokens that Haskell keys its limits by (`SingNext SingCanAwait` vs `SingNext SingMustReply`, `SingTxIds SingBlocking` vs `SingNonBlocking`), and the per-connection random draw. This entry first said 135-269 s, from the stale comment at `TimeLimits.hs:78-79`. The code uses 601-911 s.
 
-**Implications:** Python implementation must: (1) implement state-dependent timeout logic per ChainSync state, (2) handle the trustable vs non-trustable peer distinction where trustable peers have no MustReply timeout, (3) implement randomized timeout selection in the range [135, 269] seconds for non-trustable MustReply state, (4) use shortWait for Intersect and CanAwait states, (5) support configurable idle timeout with fallback to None, (6) carry random state (StdGen equivalent) through timeout computations.
+**Implications:** `ProtocolRunner` keys limits by `Protocol.state_token`, threads a `random.Random` through `ProtocolTimeLimitsWithRnd`, and raises `ExceededSizeLimit`/`ExceededTimeLimit` as Haskell does. Chain-sync, block-fetch and tx-submission run with the Haskell tables (m7.7.3). Keep-alive and peer-sharing follow in m7.7.5.
 
-**Our status:** TODO
+**Our status:** closed by m7.7.3 (VNODE-452) for chain-sync, block-fetch and tx-submission. The live differential against Haskell 11.2.4 is pending the devnet run.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -103,3 +111,49 @@ The entry below comes from the kept-divergence review of 2026-12-21. The status 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ---
+
+## Miniprotocols (N2N) — chain-sync idle timeout is 3373 s, not 3673 s
+
+**Spec reference:** Ouroboros network spec (`docs/network-spec/miniprotocols.tex`), chain-sync "Node-to-node timeouts per state", table `chain-sync-timeouts`
+**Era:** all
+**Spec says:** `StIdle` times out after 3673 s.
+**Haskell does:** `defaultChainSyncIdleTimeout = ChainSyncIdleTimeout 3373` (cardano-diffusion `Cardano/Network/Diffusion/Configuration.hs:80-81`), passed to `timeLimitsChainSync` (ouroboros-consensus `Node.hs:700`). cardano-node reads `ChainSyncIdleTimeout` from the configuration and maps 0 to `NoIdleTimeout` (`Run.hs:538-542`).
+**Delta:** 300 s shorter by default, and configurable.
+**Implications:** `DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT = 3373.0` in `network/chainsync_protocol.py`. Wiring the configuration key is still open.
+**Discovered during:** m7.7.3 (VNODE-452)
+
+---
+
+## Miniprotocols (N2N) — tx-submission StInit and StIdle size limit is 65535, not 5760
+
+**Spec reference:** Ouroboros network spec (`docs/network-spec/miniprotocols.tex`), tx-submission "Size limits per state", table `tx-submission-size-limits`
+**Era:** all
+**Spec says:** `StInit` and `StIdle` allow 5760 bytes.
+**Haskell does:** `byteLimitsTxSubmission2` gives both `smallByteLimit` = 65535 (`TxSubmission2/Codec.hs:46-59`, `Protocol/Limits.hs`). The other states (2,500,000 bytes) and all time limits agree with the spec.
+**Delta:** Haskell accepts `MsgInit`, `MsgRequestTxIds`, `MsgRequestTxs` and `MsgDone` up to 65535 bytes, where the spec says 5760.
+**Implications:** We use 65535. Before m7.7.3 our table also gave `StTxIds` 65535 bytes and used 27 s and 60 s timeouts. All three were wrong and are fixed.
+**Discovered during:** m7.7.3 (VNODE-452)
+
+---
+
+## Miniprotocols (N2N) — the driver frames a CBOR item, then decodes it
+
+**Spec reference:** none (the spec does not define the driver). Haskell: `Ouroboros.Network.Driver.Limits.runDecoderWithLimit` (`Driver/Limits.hs:281-331`)
+**Era:** all
+**Spec says:** a violated size limit SHOULD tear the connection down.
+**Haskell does:** It feeds chunks to the codec's incremental `cborg` decoder. It fails with `ExceededSizeLimit` while the decoder is partial and the bytes fed exceed the limit, and with `DecoderFailure` as soon as the bytes cannot be the message.
+**Delta:** `ChannelReader` (`vibe/core/protocols/runner.py`) first frames one well-formed CBOR item with `CborItemScanner`, using the same size accounting, then runs our codec on it. Bytes that are well-formed CBOR but not a valid message are seen as `DecoderFailure` only once the whole item has arrived. Haskell may fail earlier, on the first wrong token. In both cases the connection is torn down. The error is the same (`DecoderFailure`) unless the item would also have grown past the size limit before it ended, in which case we report `ExceededSizeLimit` where Haskell may already have failed to decode. The end of the connection is the same.
+**Implications:** No difference in which peers are disconnected, but the reason in the trace can differ for oversized malformed messages. Recorded so the devnet differential does not mistake it for a new divergence.
+**Discovered during:** m7.7.3 (VNODE-452)
+
+---
+
+## Miniprotocols (N2N) — the pipelined block-fetch client starts its timer when it starts reading
+
+**Spec reference:** none. Haskell: `runPipelinedPeerWithLimits` (`Driver/Limits.hs:497-522`), with its receiver on a thread of its own
+**Era:** all
+**Spec says:** `BFBusy` and `BFStreaming` time out after 60 s.
+**Haskell does:** The receiver thread starts each wait as soon as the previous message is decoded.
+**Delta:** `run_block_fetch_pipelined` reads with `ChannelReader` in a loop that also hands each block to the block queue, and the queue is bounded. While `block_queue.put` waits for space, the next 60 s wait has not started yet. Our timer can therefore start later than Haskell's, never earlier. A slow peer is disconnected no sooner than Haskell would disconnect it.
+**Implications:** We never disconnect a peer that Haskell keeps. Moving this client onto `ProtocolRunner.send_pipelined`/`collect` (m7.7.9, with the tag-24 block codec) removes the delta.
+**Discovered during:** m7.7.3 (VNODE-452)

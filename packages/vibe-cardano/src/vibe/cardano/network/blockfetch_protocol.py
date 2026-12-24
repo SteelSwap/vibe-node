@@ -8,15 +8,19 @@ the Ouroboros typed-protocols pattern. The protocol has four states:
     BFStreaming  -- Server has agency (sends Block... then BatchDone)
     BFDone      -- Nobody has agency (terminal)
 
-Size limits per state (from the Ouroboros spec):
-    BFIdle      -> 65535 bytes
-    BFBusy      -> 65535 bytes
-    BFStreaming  -> 2500000 bytes
+Size limits per state (``byteLimitsBlockFetch``, BlockFetch/Codec.hs:34-45):
+    BFIdle      -> 65535 bytes   (smallByteLimit)
+    BFBusy      -> 65535 bytes   (smallByteLimit)
+    BFStreaming  -> 2500000 bytes (largeByteLimit)
 
-Time limits per state:
-    BFIdle      -> None (no timeout)
-    BFBusy      -> 60 seconds
-    BFStreaming  -> 60 seconds
+Time limits per state (``timeLimitsBlockFetch``, BlockFetch/Codec.hs:47-68):
+    BFIdle      -> None (waitForever)
+    BFBusy      -> 60 seconds (longWait)
+    BFStreaming  -> 60 seconds (longWait)
+
+Every run below enforces them, as consensus runs block-fetch with
+``runPipelinedPeerWithLimits``/``runPeerWithLimits`` (ouroboros-consensus
+``Network/NodeToNode.hs:905-931``).
 
 Haskell reference:
     Ouroboros/Network/Protocol/BlockFetch/Type.hs (BlockFetch protocol type)
@@ -34,6 +38,7 @@ import enum
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from vibe.cardano.network.blockfetch.codec import (
     MsgBatchDone,
@@ -62,7 +67,15 @@ from vibe.core.protocols.agency import (
     ProtocolError,
 )
 from vibe.core.protocols.codec import CodecError
-from vibe.core.protocols.runner import ProtocolRunner
+from vibe.core.protocols.limits import (
+    LARGE_BYTE_LIMIT,
+    LONG_WAIT,
+    SMALL_BYTE_LIMIT,
+    WAIT_FOREVER,
+    ProtocolSizeLimits,
+    ProtocolTimeLimits,
+)
+from vibe.core.protocols.runner import ChannelReader, ProtocolRunner
 
 __all__ = [
     "BlockFetchState",
@@ -84,6 +97,8 @@ __all__ = [
     # Size and time limits
     "BLOCK_FETCH_SIZE_LIMITS",
     "BLOCK_FETCH_TIME_LIMITS",
+    "byte_limits_block_fetch",
+    "time_limits_block_fetch",
 ]
 
 logger = logging.getLogger(__name__)
@@ -108,22 +123,57 @@ class BlockFetchState(enum.Enum):
 
 
 # ---------------------------------------------------------------------------
-# Size and time limits (from the Ouroboros spec)
+# Size and time limits (Haskell BlockFetch/Codec.hs; the state is the token)
 # ---------------------------------------------------------------------------
 
-#: Maximum message size in bytes per protocol state.
+#: ``byteLimitsBlockFetch``'s ``stateToLimit``
+#: (vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/BlockFetch/Codec.hs:34-45).
 BLOCK_FETCH_SIZE_LIMITS: dict[BlockFetchState, int] = {
-    BlockFetchState.BFIdle: 65535,
-    BlockFetchState.BFBusy: 65535,
-    BlockFetchState.BFStreaming: 2500000,
+    BlockFetchState.BFIdle: SMALL_BYTE_LIMIT,
+    BlockFetchState.BFBusy: SMALL_BYTE_LIMIT,
+    BlockFetchState.BFStreaming: LARGE_BYTE_LIMIT,
 }
 
-#: Timeout in seconds per protocol state. None means no timeout.
+#: ``timeLimitsBlockFetch``'s ``stateToLimit`` (BlockFetch/Codec.hs:47-68).
+#: ``None`` is ``waitForever``.
 BLOCK_FETCH_TIME_LIMITS: dict[BlockFetchState, float | None] = {
-    BlockFetchState.BFIdle: None,
-    BlockFetchState.BFBusy: 60.0,
-    BlockFetchState.BFStreaming: 60.0,
+    BlockFetchState.BFIdle: WAIT_FOREVER,
+    BlockFetchState.BFBusy: LONG_WAIT,
+    BlockFetchState.BFStreaming: LONG_WAIT,
 }
+
+
+def _not_active_state(state: object) -> Any:
+    # Haskell's ``notActiveState``: limits are never asked for BFDone.
+    raise ProtocolError(f"block-fetch: no limit in the inactive state {state!r}")
+
+
+def byte_limits_block_fetch(data_size: Callable[[bytes], int] = len) -> ProtocolSizeLimits:
+    """``byteLimitsBlockFetch size`` (BlockFetch/Codec.hs:34-45).
+
+    Consensus applies it with ``size = BSL.length``
+    (ouroboros-consensus ``Network/NodeToNode.hs:740-756``).
+    """
+
+    def state_to_limit(state: object) -> int:
+        try:
+            return BLOCK_FETCH_SIZE_LIMITS[state]  # type: ignore[index]
+        except KeyError:
+            return _not_active_state(state)
+
+    return ProtocolSizeLimits(size_limit_for_state=state_to_limit, data_size=data_size)
+
+
+def time_limits_block_fetch() -> ProtocolTimeLimits:
+    """``timeLimitsBlockFetch`` (BlockFetch/Codec.hs:47-68)."""
+
+    def state_to_limit(state: object) -> float | None:
+        try:
+            return BLOCK_FETCH_TIME_LIMITS[state]  # type: ignore[index]
+        except KeyError:
+            return _not_active_state(state)
+
+    return ProtocolTimeLimits(time_limit_for_state=state_to_limit)
 
 
 # ---------------------------------------------------------------------------
@@ -542,6 +592,8 @@ async def run_block_fetch(
         protocol=protocol,
         codec=codec,
         channel=channel,
+        size_limits=byte_limits_block_fetch(),
+        time_limits=time_limits_block_fetch(),
     )
     client = BlockFetchClient(runner)
 
@@ -600,6 +652,8 @@ async def run_block_fetch_continuous(
         protocol=protocol,
         codec=codec,
         channel=channel,
+        size_limits=byte_limits_block_fetch(),
+        time_limits=time_limits_block_fetch(),
     )
     client = BlockFetchClient(runner)
 
@@ -644,14 +698,21 @@ async def run_block_fetch_pipelined(
     Three concurrent tasks:
     - Sender: pulls ranges from range_queue, sends MsgRequestRange on the
       raw channel, tracks in-flight batches (capped at max_in_flight).
-    - Receiver: reads raw bytes from channel, decodes CBOR responses,
-      puts block bytes onto block_queue.
+    - Receiver: while a request is in flight, frames each reply with a
+      ``ChannelReader`` under the limits of BFBusy or BFStreaming
+      (``byteLimitsBlockFetch``/``timeLimitsBlockFetch``), decodes it, and
+      puts block bytes (the wire bytes of the tag-24 wrapped block) onto
+      block_queue. A broken limit raises ExceededSizeLimit or
+      ExceededTimeLimit, and malformed CBOR or a message not valid in the
+      state a DecoderFailure; each ends the run.
     - Processor: pulls from block_queue, calls on_block_received.
       Skipped when an external block_queue is provided.
 
-    Bypasses ProtocolRunner for raw channel access (same pattern as
-    pipelined chain-sync). The sender pipelines multiple range requests
-    so the next batch's RTT overlaps with the current batch's streaming.
+    Bypasses ProtocolRunner's decode to keep the raw block bytes (Haskell's
+    ``BlockFetchSerialised``); moving this client onto
+    ``ProtocolRunner.send_pipelined``/``collect`` is m7.7.9's. The sender
+    pipelines multiple range requests so the next batch's RTT overlaps with
+    the current batch's streaming.
 
     Haskell ref: blockFetchClient uses YieldPipelined / Collect to overlap
     range requests. addBlockRunner processes blocks on a background thread.
@@ -692,6 +753,7 @@ async def run_block_fetch_pipelined(
         encode_request_range,
     )
     from vibe.cardano.serialization import legacy_cbor
+    from vibe.core.protocols.limits import DecoderFailure
 
     _external_queue = block_queue is not None
     if block_queue is None:
@@ -699,8 +761,37 @@ async def run_block_fetch_pipelined(
     in_flight = 0
     can_send = asyncio.Event()
     can_send.set()  # Start open — sender can send immediately
-    _recv_buf = b""
+    can_recv = asyncio.Event()  # Set while a request is in flight
     _range_fifo: list[tuple] = []  # FIFO of sent ranges for matching BatchDone/NoBlocks
+    # Frames each reply under byteLimitsBlockFetch/timeLimitsBlockFetch for
+    # the state it is awaited in, as the pipelined Haskell client's driver
+    # does (runPipelinedPeerWithLimits, ouroboros-consensus
+    # Network/NodeToNode.hs:905-911). Malformed CBOR is a DecoderFailure.
+    reader = ChannelReader(
+        channel,
+        size_limits=byte_limits_block_fetch(),
+        time_limits=time_limits_block_fetch(),
+    )
+    in_batch = False  # BFStreaming after MsgStartBatch, until MsgBatchDone
+
+    async def _until(aw: Awaitable) -> tuple[bool, object]:
+        """Await ``aw`` unless ``stop_event`` is set first: (finished, result)."""
+        fut = asyncio.ensure_future(aw)
+        if stop_event is None:
+            return True, await fut
+        stop = asyncio.ensure_future(stop_event.wait())
+        try:
+            await asyncio.wait({fut, stop}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stop.cancel()
+        if fut.done():
+            return True, fut.result()
+        fut.cancel()
+        try:
+            await fut
+        except asyncio.CancelledError:
+            pass
+        return False, None
 
     async def _sender() -> None:
         """Pull ranges from range_queue and send MsgRequestRange."""
@@ -725,6 +816,7 @@ async def run_block_fetch_pipelined(
                 data = encode_request_range(point_from, point_to)
                 await channel.send(data)
                 in_flight += 1
+                can_recv.set()
                 _range_fifo.append(current_range)
                 if on_range_sent is not None:
                     on_range_sent(current_range)
@@ -733,103 +825,81 @@ async def run_block_fetch_pipelined(
 
     async def _receiver() -> None:
         """Read responses from channel and dispatch to block_queue."""
-        nonlocal in_flight, _recv_buf
+        nonlocal in_flight, in_batch
 
         while True:
             if stop_event is not None and stop_event.is_set():
                 return
 
-            # Read from channel with timeout so we can check stop_event
-            if _recv_buf:
-                raw = _recv_buf
-                _recv_buf = b""
-            else:
-                try:
-                    raw = await asyncio.wait_for(channel.recv(), timeout=0.5)
-                except TimeoutError:
-                    continue
-                except Exception:
+            # Nothing in flight: BFIdle, where we have agency and Haskell has
+            # no receiver running. Wait for a request before reading.
+            if in_flight == 0:
+                can_recv.clear()
+                finished, _ = await _until(can_recv.wait())
+                if not finished:
                     return
+                continue
 
-            # Accumulate into a bytearray for multi-segment reassembly
-            buf = bytearray(raw)
+            state = BlockFetchState.BFStreaming if in_batch else BlockFetchState.BFBusy
+            finished, item = await _until(reader.read(state))
+            if not finished:
+                return
+            msg_bytes: bytes = item  # type: ignore[assignment]
+            msg = legacy_cbor.loads(msg_bytes)
 
-            # Decode all complete CBOR messages in this buffer
-            while len(buf) > 0:
-                try:
-                    stream = _io.BytesIO(bytes(buf))
-                    msg = legacy_cbor.load(stream)
-                    consumed = stream.tell()
-                except Exception:
-                    # Incomplete CBOR — need more data
+            # Definite-length only, as Haskell's decodeListLen (see blockfetch/codec.py).
+            if type(msg) is not list or len(msg) < 1:
+                raise DecoderFailure(state, f"unexpected block-fetch message {type(msg).__name__}")
+
+            msg_id = msg[0]
+
+            if msg_id == MSG_BLOCK and in_batch:
+                # Extract block_cbor from element [1].
+                # Prefer raw byte slice over decoded object to avoid
+                # re-encoding (Haskell ref: BlockFetchSerialised).
+                block_data = msg[1] if len(msg) > 1 else b""
+                if isinstance(block_data, bytes):
+                    block_cbor = block_data
+                elif isinstance(block_data, memoryview):
+                    block_cbor = bytes(block_data)
+                else:
+                    # block_data was fully decoded by cbor2 into a
+                    # Python object. Slice original wire bytes instead
+                    # of re-encoding (which mangles indefinite-length
+                    # CBOR and breaks downstream hash computation).
                     try:
-                        more = await channel.recv()
-                        buf.extend(more)
+                        # CBOR array header: 0x82 = 2-element array
+                        # Skip array header (1 byte) + msg_id element
+                        _s = _io.BytesIO(msg_bytes)
+                        _hdr = msg_bytes[0] & 0x1F
+                        _s.seek(1 if _hdr < 24 else 2)
+                        legacy_cbor.load(_s)  # skip msg_id
+                        block_cbor = msg_bytes[_s.tell() :]
                     except Exception:
-                        return
-                    continue
-
-                # Successfully decoded one message
-                buf_snapshot = bytes(buf)  # preserve for raw byte slicing
-                remainder = bytes(buf[consumed:])
-                buf = bytearray()  # Clear — we'll process remainder below
-
-                # Definite-length only, as Haskell's decodeListLen (see blockfetch/codec.py).
-                if type(msg) is not list or len(msg) < 1:
-                    logger.warning("block-fetch pipelined: unexpected CBOR: %s", type(msg))
-                    if remainder:
-                        buf = bytearray(remainder)
-                    continue
-
-                msg_id = msg[0]
-
-                if msg_id == MSG_BLOCK:
-                    # Extract block_cbor from element [1].
-                    # Prefer raw byte slice over decoded object to avoid
-                    # re-encoding (Haskell ref: BlockFetchSerialised).
-                    block_data = msg[1] if len(msg) > 1 else b""
-                    if isinstance(block_data, bytes):
-                        block_cbor = block_data
-                    elif isinstance(block_data, memoryview):
-                        block_cbor = bytes(block_data)
-                    else:
-                        # block_data was fully decoded by cbor2 into a
-                        # Python object. Slice original wire bytes instead
-                        # of re-encoding (which mangles indefinite-length
-                        # CBOR and breaks downstream hash computation).
-                        try:
-                            msg_bytes = buf_snapshot[:consumed]
-                            # CBOR array header: 0x82 = 2-element array
-                            # Skip array header (1 byte) + msg_id element
-                            _s = _io.BytesIO(msg_bytes)
-                            _hdr = msg_bytes[0] & 0x1F
-                            _s.seek(1 if _hdr < 24 else 2)
-                            legacy_cbor.load(_s)  # skip msg_id
-                            block_cbor = msg_bytes[_s.tell() : consumed]
-                        except Exception:
-                            block_cbor = legacy_cbor.dumps(block_data)
-                    await block_queue.put(block_cbor)
-                elif msg_id == MSG_START_BATCH:
-                    pass  # Expected — batch is starting
-                elif msg_id == MSG_BATCH_DONE:
-                    completed_range = _range_fifo.pop(0) if _range_fifo else None
-                    in_flight -= 1
-                    can_send.set()
-                    if on_range_complete is not None and completed_range is not None:
-                        on_range_complete(completed_range)
-                elif msg_id == MSG_NO_BLOCKS:
-                    failed_range = _range_fifo.pop(0) if _range_fifo else None
-                    in_flight -= 1
-                    can_send.set()
-                    if on_no_blocks is not None and failed_range is not None:
-                        try:
-                            await on_no_blocks(failed_range[0], failed_range[1])
-                        except Exception:
-                            pass
-
-                # Process any remainder
-                if remainder:
-                    buf = bytearray(remainder)
+                        block_cbor = legacy_cbor.dumps(block_data)
+                await block_queue.put(block_cbor)
+            elif msg_id == MSG_START_BATCH and not in_batch:
+                in_batch = True
+            elif msg_id == MSG_BATCH_DONE and in_batch:
+                in_batch = False
+                completed_range = _range_fifo.pop(0) if _range_fifo else None
+                in_flight -= 1
+                can_send.set()
+                if on_range_complete is not None and completed_range is not None:
+                    on_range_complete(completed_range)
+            elif msg_id == MSG_NO_BLOCKS and not in_batch:
+                failed_range = _range_fifo.pop(0) if _range_fifo else None
+                in_flight -= 1
+                can_send.set()
+                if on_no_blocks is not None and failed_range is not None:
+                    try:
+                        await on_no_blocks(failed_range[0], failed_range[1])
+                    except Exception:
+                        pass
+            else:
+                # Not a message of the state: Haskell's state-indexed decoder
+                # rejects it (decodeMsg, BlockFetch/Codec.hs), a DecoderFailure.
+                raise DecoderFailure(state, f"block-fetch message {msg_id!r} in {state.name}")
 
     async def _processor() -> None:
         """Pull blocks from block_queue and run on_block_received."""
@@ -961,6 +1031,8 @@ async def run_block_fetch_server(
         protocol=protocol,
         codec=codec,
         channel=channel,
+        size_limits=byte_limits_block_fetch(),
+        time_limits=time_limits_block_fetch(),
     )
 
     logger.debug("Block-fetch server started")

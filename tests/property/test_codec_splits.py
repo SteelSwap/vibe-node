@@ -31,6 +31,8 @@ Haskell reference:
 
 from __future__ import annotations
 
+import asyncio
+
 import cbor2
 import pytest
 from hypothesis import HealthCheck, assume, given, settings
@@ -103,6 +105,7 @@ from vibe.core.multiplexer.segment import (
     decode_segment,
     encode_segment,
 )
+from vibe.core.protocols.runner import ChannelReader
 
 # ---------------------------------------------------------------------------
 # Hypothesis strategies
@@ -821,6 +824,103 @@ class TestBlockFetchValidCBOR:
         re_encoded = cbor2.dumps(parsed)
         re_parsed = cbor2.loads(re_encoded)
         assert re_parsed == parsed
+
+
+# ============================================================================
+# Driver framing split tests: the bytes reach the runner in pieces
+# ============================================================================
+
+
+def splits2(bs: bytes) -> list[list[bytes]]:
+    """All 2-splits, empty pieces included.
+
+    Haskell: ``splits2 bs = zipWith (\\a b -> [a,b]) (LBS.inits bs) (LBS.tails bs)``
+    (vendor/ouroboros-network/ouroboros-network/protocols/tests-lib/Test/Ouroboros/Network/Protocol/Utils.hs:20-22).
+    """
+    return [[bs[:i], bs[i:]] for i in range(len(bs) + 1)]
+
+
+def splits3(bs: bytes) -> list[list[bytes]]:
+    """All 3-splits (Utils.hs:24-29)."""
+    return [[bs[:i], bs[i:j], bs[j:]] for i in range(len(bs) + 1) for j in range(i, len(bs) + 1)]
+
+
+async def _frame_all(pieces: list[bytes], n: int) -> list[bytes]:
+    """Frame ``n`` messages from ``pieces`` with the driver's ChannelReader."""
+    queue: asyncio.Queue[bytes] = asyncio.Queue()
+    for p in pieces:
+        queue.put_nowait(p)
+
+    class Chan:
+        async def recv(self) -> bytes:
+            return await queue.get()
+
+    reader = ChannelReader(Chan())
+    return [await reader.read(None) for _ in range(n)]
+
+
+def _check_splits(encoded: bytes, decoder, expected, splits) -> None:
+    async def run() -> None:
+        for pieces in splits(encoded):
+            [frame] = await _frame_all(pieces, 1)
+            assert frame == encoded
+            assert decoder(frame) == expected
+        # Two messages back to back: the second comes from the trailing bytes.
+        for pieces in splits(encoded + encoded)[:: max(1, len(encoded) // 8)]:
+            frames = await _frame_all(pieces, 2)
+            assert frames == [encoded, encoded]
+
+    asyncio.run(run())
+
+
+class TestDriverFramingSplits2:
+    """prop_codec_splits2 through the driver's framing: every 2-split of an
+    encoded message, fed to the ChannelReader as separate chunks, frames to
+    the whole message and decodes to it.
+
+    Haskell: ``prop_codec_splits2_ChainSync`` (ChainSync/Test.hs:489-496),
+    ``prop_codec_splits2_BlockFetch``, ``prop_codec_splits2`` for
+    TxSubmission2 (TxSubmission2/Test.hs:376-378), run with ``splits2``.
+    """
+
+    @given(msg_pair=chainsync_server_messages())
+    @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+    def test_chainsync_server(self, msg_pair):
+        encoded, expected = msg_pair
+        _check_splits(encoded, decode_server_message, expected, splits2)
+
+    @given(msg_pair=chainsync_client_messages())
+    @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+    def test_chainsync_client(self, msg_pair):
+        encoded, expected = msg_pair
+        _check_splits(encoded, decode_client_message, expected, splits2)
+
+    @given(msg_pair=blockfetch_all_messages())
+    @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+    def test_blockfetch(self, msg_pair):
+        encoded, expected = msg_pair
+        _check_splits(encoded, _bf_decode_any, expected, splits2)
+
+
+class TestDriverFramingSplits3:
+    """prop_codec_splits3 through the driver's framing (``splits3``,
+    Utils.hs:24-29). Haskell bounds the 3-split tests' size (``withMaxSize 30``,
+    ChainSync/Test.hs:81); so do these.
+    """
+
+    @given(msg_pair=chainsync_client_messages())
+    @settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+    def test_chainsync_client(self, msg_pair):
+        encoded, expected = msg_pair
+        assume(len(encoded) <= 120)
+        _check_splits(encoded, decode_client_message, expected, splits3)
+
+    @given(msg_pair=blockfetch_server_messages())
+    @settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+    def test_blockfetch_server(self, msg_pair):
+        encoded, expected = msg_pair
+        assume(len(encoded) <= 120)
+        _check_splits(encoded, bf_decode_server_message, expected, splits3)
 
 
 # ============================================================================

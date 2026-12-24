@@ -21,15 +21,25 @@ MsgRequestTxIds was blocking (blocking=True). We model StTxIds as a
 single state and track blocking vs non-blocking at the client level,
 since the wire format uses the same state for both.
 
-Size limits per state (from the Ouroboros spec):
-    StIdle   -> 65535 bytes
-    StTxIds  -> 65535 bytes (but can be larger for many txids)
-    StTxs    -> 2500000 bytes (transactions can be large)
+Size limits per state token (``byteLimitsTxSubmission2``,
+TxSubmission2/Codec.hs:46-59):
+    StInit               -> 65535 bytes   (smallByteLimit)
+    StIdle               -> 65535 bytes   (smallByteLimit)
+    StTxIds Blocking     -> 2500000 bytes (largeByteLimit)
+    StTxIds NonBlocking  -> 2500000 bytes (largeByteLimit)
+    StTxs                -> 2500000 bytes (largeByteLimit)
 
-Time limits per state:
-    StIdle   -> None (no timeout -- server drives at its own pace)
-    StTxIds  -> 27 seconds (blocking), immediate for non-blocking
-    StTxs    -> 60 seconds
+Time limits per state token (``timeLimitsTxSubmission2``,
+TxSubmission2/Codec.hs:62-88):
+    StInit               -> None (waitForever)
+    StIdle               -> None (waitForever)
+    StTxIds Blocking     -> None (waitForever)
+    StTxIds NonBlocking  -> 10 seconds (shortWait)
+    StTxs                -> 10 seconds (shortWait)
+
+Both runs below enforce them, as consensus runs tx-submission with
+``runPeerWithLimits``/``runPipelinedPeerWithLimits`` (ouroboros-consensus
+``Network/NodeToNode.hs:949-971``).
 
 Haskell reference:
     Ouroboros/Network/Protocol/TxSubmission2/Type.hs
@@ -46,6 +56,7 @@ import asyncio
 import enum
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from vibe.cardano.network.txsubmission.codec import (
     MsgDone,
@@ -71,10 +82,21 @@ from vibe.core.protocols.agency import (
     ProtocolError,
 )
 from vibe.core.protocols.codec import CodecError
+from vibe.core.protocols.limits import (
+    LARGE_BYTE_LIMIT,
+    SHORT_WAIT,
+    SMALL_BYTE_LIMIT,
+    WAIT_FOREVER,
+    ProtocolSizeLimits,
+    ProtocolTimeLimits,
+)
 from vibe.core.protocols.runner import ProtocolRunner
 
 __all__ = [
     "TxSubmissionState",
+    "TxSubmissionStateToken",
+    "byte_limits_tx_submission2",
+    "time_limits_tx_submission2",
     "TxSubmissionProtocol",
     "TxSubmissionCodec",
     "TxSubmissionClient",
@@ -119,25 +141,81 @@ class TxSubmissionState(enum.Enum):
     StDone = "st_done"
 
 
+class TxSubmissionStateToken(enum.Enum):
+    """Haskell's ``SingTxSubmission`` state tokens.
+
+    Haskell: ``SingInit``, ``SingIdle``, ``SingTxIds SingBlocking``,
+    ``SingTxIds SingNonBlocking``, ``SingTxs``, ``SingDone``
+    (vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/TxSubmission2/Type.hs:109-117, :316-317).
+    ``TxSubmissionState.StTxIds`` has two tokens, set by the ``blocking``
+    flag of the ``MsgRequestTxIds`` that led to it. The per-state limits are
+    keyed by token.
+    """
+
+    StInit = "SingInit"
+    StIdle = "SingIdle"
+    StTxIdsBlocking = "SingTxIds SingBlocking"
+    StTxIdsNonBlocking = "SingTxIds SingNonBlocking"
+    StTxs = "SingTxs"
+    StDone = "SingDone"
+
+
 # ---------------------------------------------------------------------------
-# Size and time limits (from the Ouroboros spec)
+# Size and time limits (Haskell TxSubmission2/Codec.hs, keyed by state token)
 # ---------------------------------------------------------------------------
 
-#: Maximum message size in bytes per protocol state.
-TX_SUBMISSION_SIZE_LIMITS: dict[TxSubmissionState, int] = {
-    TxSubmissionState.StInit: 65535,
-    TxSubmissionState.StIdle: 65535,
-    TxSubmissionState.StTxIds: 65535,
-    TxSubmissionState.StTxs: 2500000,
+#: ``byteLimitsTxSubmission2``'s ``stateToLimit``
+#: (vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/TxSubmission2/Codec.hs:46-59).
+TX_SUBMISSION_SIZE_LIMITS: dict[TxSubmissionStateToken, int] = {
+    TxSubmissionStateToken.StInit: SMALL_BYTE_LIMIT,
+    TxSubmissionStateToken.StTxIdsBlocking: LARGE_BYTE_LIMIT,
+    TxSubmissionStateToken.StTxIdsNonBlocking: LARGE_BYTE_LIMIT,
+    TxSubmissionStateToken.StTxs: LARGE_BYTE_LIMIT,
+    TxSubmissionStateToken.StIdle: SMALL_BYTE_LIMIT,
 }
 
-#: Timeout in seconds per protocol state. None means no timeout.
-TX_SUBMISSION_TIME_LIMITS: dict[TxSubmissionState, float | None] = {
-    TxSubmissionState.StInit: None,
-    TxSubmissionState.StIdle: None,
-    TxSubmissionState.StTxIds: 27.0,
-    TxSubmissionState.StTxs: 60.0,
+#: ``timeLimitsTxSubmission2``'s ``stateToLimit`` (TxSubmission2/Codec.hs:62-88).
+#: ``None`` is ``waitForever``.
+TX_SUBMISSION_TIME_LIMITS: dict[TxSubmissionStateToken, float | None] = {
+    TxSubmissionStateToken.StInit: WAIT_FOREVER,
+    TxSubmissionStateToken.StTxIdsBlocking: WAIT_FOREVER,
+    TxSubmissionStateToken.StTxIdsNonBlocking: SHORT_WAIT,
+    TxSubmissionStateToken.StTxs: SHORT_WAIT,
+    TxSubmissionStateToken.StIdle: WAIT_FOREVER,
 }
+
+
+def _not_active_state(token: object) -> Any:
+    # Haskell's ``notActiveState``: limits are never asked for StDone.
+    raise ProtocolError(f"tx-submission: no limit in the inactive state {token!r}")
+
+
+def byte_limits_tx_submission2(data_size: Callable[[bytes], int] = len) -> ProtocolSizeLimits:
+    """``byteLimitsTxSubmission2 size`` (TxSubmission2/Codec.hs:46-59).
+
+    Consensus applies it with ``size = BSL.length``
+    (ouroboros-consensus ``Network/NodeToNode.hs:740-756``).
+    """
+
+    def state_to_limit(token: object) -> int:
+        try:
+            return TX_SUBMISSION_SIZE_LIMITS[token]  # type: ignore[index]
+        except KeyError:
+            return _not_active_state(token)
+
+    return ProtocolSizeLimits(size_limit_for_state=state_to_limit, data_size=data_size)
+
+
+def time_limits_tx_submission2() -> ProtocolTimeLimits:
+    """``timeLimitsTxSubmission2`` (TxSubmission2/Codec.hs:62-88)."""
+
+    def state_to_limit(token: object) -> float | None:
+        try:
+            return TX_SUBMISSION_TIME_LIMITS[token]  # type: ignore[index]
+        except KeyError:
+            return _not_active_state(token)
+
+    return ProtocolTimeLimits(time_limit_for_state=state_to_limit)
 
 
 # ---------------------------------------------------------------------------
@@ -334,6 +412,26 @@ class TxSubmissionProtocol(Protocol[TxSubmissionState]):
             return self._VALID_MESSAGES[state]
         except KeyError:
             raise ProtocolError(f"Unknown tx-submission state: {state!r}")
+
+    _TOKENS = {
+        TxSubmissionState.StInit: TxSubmissionStateToken.StInit,
+        TxSubmissionState.StIdle: TxSubmissionStateToken.StIdle,
+        TxSubmissionState.StTxs: TxSubmissionStateToken.StTxs,
+        TxSubmissionState.StDone: TxSubmissionStateToken.StDone,
+    }
+
+    def state_token(
+        self, state: TxSubmissionState, message: Message[TxSubmissionState] | None
+    ) -> TxSubmissionStateToken:
+        """The ``SingTxSubmission`` token: ``StTxIds`` is ``StBlocking`` or
+        ``StNonBlocking`` as the ``MsgRequestTxIds`` that led to it says
+        (TxSubmission2/Type.hs:114, :316-317).
+        """
+        if state is TxSubmissionState.StTxIds:
+            if isinstance(message, TsMsgRequestTxIds) and not message.blocking:
+                return TxSubmissionStateToken.StTxIdsNonBlocking
+            return TxSubmissionStateToken.StTxIdsBlocking
+        return self._TOKENS[state]
 
 
 # ---------------------------------------------------------------------------
@@ -559,6 +657,8 @@ async def run_tx_submission_client(
         protocol=protocol,
         codec=codec,
         channel=channel,
+        size_limits=byte_limits_tx_submission2(),
+        time_limits=time_limits_tx_submission2(),
     )
     client = TxSubmissionClient(runner)
 
@@ -647,6 +747,8 @@ async def run_tx_submission_server(
         protocol=protocol,
         codec=codec,
         channel=channel,
+        size_limits=byte_limits_tx_submission2(),
+        time_limits=time_limits_tx_submission2(),
     )
 
     logger.debug("Tx-submission server started")
