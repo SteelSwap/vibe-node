@@ -20,6 +20,8 @@ Spec references:
 from __future__ import annotations
 
 import hashlib
+import operator
+from fractions import Fraction
 
 import cbor2
 from hypothesis import given, settings
@@ -54,13 +56,21 @@ from vibe.cardano.ledger.alonzo import (
 )
 from vibe.cardano.ledger.alonzo_types import (
     AlonzoProtocolParams,
-    ExUnitPrices,
     ExUnits,
     Language,
+    Prices,
     Redeemer,
     RedeemerTag,
     compute_script_integrity_hash,
 )
+from vibe.cardano.ledger.core.base_types import NonNegativeInterval
+from vibe.cardano.ledger.core.plutus.ex_units import point_wise_ex_units
+
+
+def _exceeds(a, limit):
+    """Some component of ``a`` is above ``limit`` (``not pointWiseExUnits (<=)``)."""
+    return not point_wise_ex_units(operator.le, a, limit)
+
 
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
@@ -80,11 +90,9 @@ TEST_PARAMS = AlonzoProtocolParams(
     max_block_ex_units=ExUnits(mem=50_000_000, steps=40_000_000_000),
     coins_per_utxo_word=4310,
     max_val_size=5000,
-    execution_unit_prices=ExUnitPrices(
-        mem_price_numerator=1,
-        mem_price_denominator=1,
-        step_price_numerator=1,
-        step_price_denominator=1,
+    execution_unit_prices=Prices(
+        NonNegativeInterval.bound_rational(Fraction(1, 1)),
+        NonNegativeInterval.bound_rational(Fraction(1, 1)),
     ),
 )
 
@@ -425,16 +433,14 @@ class TestScriptFeeCalculation:
 
     def test_zero_redeemers(self):
         """No redeemers => zero script fee."""
-        prices = ExUnitPrices()
+        prices = AlonzoProtocolParams().execution_unit_prices
         assert calculate_script_fee([], prices) == 0
 
     def test_simple_fee(self):
         """Simple fee with unit prices."""
-        prices = ExUnitPrices(
-            mem_price_numerator=1,
-            mem_price_denominator=1,
-            step_price_numerator=1,
-            step_price_denominator=1,
+        prices = Prices(
+            NonNegativeInterval.bound_rational(Fraction(1, 1)),
+            NonNegativeInterval.bound_rational(Fraction(1, 1)),
         )
         redeemers = [
             Redeemer(
@@ -904,11 +910,11 @@ class TestAlonzoWitnessValidation:
             )
         ]
         datums = [cbor2.dumps(99)]
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
 
         # Correct hash
-        correct_hash = compute_script_integrity_hash(redeemers, datums, cost_models, languages)
+        correct_hash = compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
         # Wrong hash
         wrong_hash = b"\x00" * 32
 
@@ -947,10 +953,10 @@ class TestAlonzoWitnessValidation:
             )
         ]
         datums = [cbor2.dumps(99)]
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
 
-        correct_hash = compute_script_integrity_hash(redeemers, datums, cost_models, languages)
+        correct_hash = compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
 
         errors = validate_alonzo_witnesses(
             tx_body=tx_body,
@@ -1080,4 +1086,4 @@ class TestAlonzoProperties:
         total = a + b
         limit = ExUnits(mem=mem_a + mem_b, steps=steps_a + steps_b)
         # Sum should never exceed the sum-of-limits
-        assert not total.exceeds(limit)
+        assert not _exceeds(total, limit)

@@ -29,6 +29,7 @@ Haskell references:
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from pycardano import (
@@ -55,6 +56,7 @@ from vibe.cardano.ledger.alonzo import (
     validate_alonzo_witnesses,
 )
 from vibe.cardano.ledger.alonzo_types import (
+    CostModels,
     Language,
     Redeemer,
 )
@@ -599,7 +601,7 @@ def validate_babbage_witnesses(
     redeemers: list[Redeemer] | None = None,
     datums: list[bytes] | None = None,
     script_integrity_hash: bytes | None = None,
-    cost_models: dict[Language, dict[str, int]] | None = None,
+    cost_models: CostModels | Mapping[Language, Sequence[int]] | None = None,
     languages_used: set[Language] | None = None,
     has_plutus_scripts: bool = False,
     reference_scripts: dict[bytes, ReferenceScript] | None = None,
@@ -663,7 +665,7 @@ def validate_babbage_tx(
     validity_interval: ValidityInterval | None = None,
     collateral_inputs: list[TransactionInput] | None = None,
     script_integrity_hash: bytes | None = None,
-    cost_models: dict[Language, dict[str, int]] | None = None,
+    cost_models: CostModels | Mapping[Language, Sequence[int]] | None = None,
     languages_used: set[Language] | None = None,
     has_plutus_scripts: bool = False,
     reference_inputs: list[TransactionInput] | None = None,

@@ -15,7 +15,7 @@ Errors carry the era they came from. ``MismatchEraInfo`` (the two eras of a
 (rework plan §2.2, S8a row).
 
 Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
-(m7.3.13-hfc-apply-ext-ledger). Per-era ledger rules come from the ledger
+(m7.3.13-hfc-apply-ext-ledger); ``hard_fork_summary`` by 3.12. Per-era ledger rules come from the ledger
 systems; an era without ported rules is the reapply-only placeholder, which
 never reaches a live path on ``main`` (plan §2.4).
 """
@@ -39,9 +39,11 @@ from vibe.cardano.serialization.cardano_block import CardanoBlock
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Ledger"
 
-# --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type TickedShelleyLedgerState = Any  # vibe.cardano.consensus.shelley.ledger (m7.3.12)
+# --- Consumed types -----------------------------------------------------------
+# ``TickedShelleyLedgerState`` is defined in the implementation module
+# vibe.cardano.consensus.shelley.ledger (m7.3.12); a contract may not import it
+# at import time, so it is named here as ``Any``.
+type TickedShelleyLedgerState = Any
 
 __all__ = [
     "HardForkEnvelopeErr",
@@ -142,8 +144,11 @@ def hard_fork_summary(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Sum
     """``hardForkSummary`` for the hard fork block: ``reconstructSummaryLedger``.
 
     Haskell: ``HasHardForkHistory (HardForkBlock xs)`` (Ledger.hs:325-331).
+    Implemented by plan module 3.12 (m7.3.12-hfc-telescope).
     """
-    raise NotImplementedError("hard_fork_summary lands in m7.3.12-hfc-telescope")
+    from vibe.cardano.consensus.hardfork.combinator.state import reconstruct_summary_ledger
+
+    return reconstruct_summary_ledger(cfg, st)
 
 
 def apply_chain_tick(

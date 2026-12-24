@@ -1,0 +1,9 @@
+{
+  "cases": 7,
+  "generator": "python -m vibe.tools.oracle.hfc_summary_vectors",
+  "oracle": {
+    "image_id": "sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae",
+    "op": "summary",
+    "target": "cardano-node 11.2.4"
+  }
+}

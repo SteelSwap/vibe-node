@@ -1,0 +1,16 @@
+{
+  "description": "Past-era entries ([start, end] as decodePast reads them) and the current era's start Bound of the HFC LedgerState telescope, cut byte for byte from a Haskell cardano-node V2 ledger snapshot of the public preview network (pre-10.7 snapshot layout: 3-field Bounds). The current era is Conway (telescope length 7).",
+  "network": "preview",
+  "snapshot_slot": 89766608,
+  "telescope_length": 7,
+  "past": [
+    "828300000083000000",
+    "828300000083000000",
+    "828300000083000000",
+    "828300000083000000",
+    "8283000000831b0398dd06d5c800001a0003f48003",
+    "82831b0398dd06d5c800001a0003f4800383c2490306949515279000001a0353a900190286"
+  ],
+  "current_start": "83c2490306949515279000001a0353a900190286",
+  "source_state_sha256": "80d9f4d5f8322214e29506e204354d74dcc0ed1438084052cbdcb0607eb23f6e"
+}
