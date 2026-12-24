@@ -1,0 +1,17 @@
+module = "m7.5.4"
+vnode = "VNODE-455"
+pr = 248
+state = "merged"
+summary = "plutus-core 1.71 costing, ported in the uplc fork (uplc PR #15, fork master 9f95730): Data.SatInt saturation in Haskell's order, the ExMemoryUsage size streams (a pair measures maxBound, a string its characters in chunks of 100, a non-constant 1), CostStream element-wise spending with defaultSlippage 200, every CostingFun.Core form, the plutus 1.71 cost models A-E and CEK machine costs vendored byte-identically with a SHA-256 manifest, and applyCostModelParams with preserveMissing and CMUnknownParamError. vibe pins vendor/uplc at f334fd9, before #15, so the fixed costing is not live in vibe yet: it arrives with 5.10's pin bump, which closes PLU-3 and marks the module verified."
+
+[[evidence]]
+label = "costing fidelity tests: SatInt, ExMemoryUsage, CostStream, every costing form, SHA-256 manifest of the 10 plutus 1.71 cost-model files, re-serialised models vs Haskell dump-cost-model"
+url = "https://github.com/theeldermillenial/uplc/blob/9f9573094992f631ece84b3ce49115fd0a9fa900/tests/test_costing_fidelity.py"
+
+[[evidence]]
+label = "Haskell uplc 1.71.0.0 `evaluate -S <variant> -c/-R` budgets: 76 programs, 187 (program, variant) results"
+url = "https://github.com/theeldermillenial/uplc/blob/9f9573094992f631ece84b3ce49115fd0a9fa900/tests/golden/costing_1.71.0.0.golden.json"
+
+[[evidence]]
+label = "Haskell uplc 1.71.0.0 `dump-cost-model` for builtin semantics variants A-G"
+url = "https://github.com/theeldermillenial/uplc/blob/9f9573094992f631ece84b3ce49115fd0a9fa900/tests/golden/dump_cost_model_1.71.0.0.golden.json"

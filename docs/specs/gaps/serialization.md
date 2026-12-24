@@ -361,7 +361,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must match the exact padding convention used by the Haskell 'flat' library (not just any padding to a byte boundary). If the padding scheme differs, serialised programs will not be interoperable. The Python implementation should be tested against Haskell-produced reference bytestrings to ensure byte-level compatibility.
 
-**Our status:** TODO
+**Our status:** Ported (m7.5.1) in the uplc fork (`uplc.flat_decoder`, `uplc.flat_encoder`, from vibe #183), imported through `vibe.cardano.core_types` (`unflatten`). The Haskell convention is the `Filler` of plutus-core's `PlutusCore.Flat.Filler` (zero bits, then a final one bit, ending on a byte boundary; the Haskell does/Delta lines above have it backwards). The ledger decodes with `PlutusCore.Flat.Run.unflatWith`, which wraps `UntypedPlutusCore.Core.Instance.Flat.decodeProgram` in `postAlignedDecoder` and runs it with `PlutusCore.Flat.Decoder.Run.strictDecoder`; that fails with `tooMuchSpace` unless decoding ends exactly at the last byte with bit offset 0, so no trailing bits or bytes are accepted. Verified against 1087 programs answered by plutus 1.71.0.0's `uplc` (every padding bit flipped, appended bytes, truncations) and the plutus-conformance 1.71 `.flat` files, which re-encode byte-identically (fork `tests/test_flat_mutations.py`, `tests/test_plutus_conformance.py`).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -510,7 +510,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** these functions recurse on GHC's growable stack, so nesting depth has no practical limit.
 
-**Delta:** vibe-node implements them with explicit stacks: `binary/term.py` (`decode_term`, `skip_term`), `binary/reader.py`, `plutus/core/data.py`, the Flat decoder and the CEK machine.
+**Delta:** these are implemented with explicit stacks: in vibe-node, `binary/term.py` (`decode_term`, `skip_term`) and `binary/reader.py`; in the uplc fork, the `Data` codec (`uplc.data_codec`), the Flat decoder and encoder (`uplc.flat_decoder`, `uplc.flat_encoder`, m7.5.1) and the CEK machine (`uplc.machine`).
 
 **Implications:** this is what makes vibe-node *match* Haskell: a Python `RecursionError` on deep, attacker-chosen input would itself be a divergence. Any recursive path left behind is a bug. With B1 and B5, the generic CBOR reader and the evaluator live in Elder's cbor2 and uplc forks; the iterative requirement goes with them.
 
@@ -675,3 +675,21 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept, documented here.
 
 **Discovered during:** M7.1.7 (cardano-envelope-codecs)
+
+## Serialization — datum and script byte strings are definite-length below version 12, though the CDDL says `bytes`
+
+**Spec reference:** Conway CDDL (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl`): `data = #6.24(bytes .cbor plutus_data)` (line 206), `script_ref = #6.24(bytes .cbor script)` (line 364), `script_pubkey = (0, addr_keyhash)` (line 394), and the `plutus_v1_script` .. `plutus_v3_script` byte strings; the same rules in the Alonzo and Babbage CDDL.
+
+**Era:** Alonzo to Conway (protocol versions below 12); Allegra and Mary for `script_pubkey`
+
+**Spec says:** each is a CBOR `bytes`, which RFC 8949 lets a writer spell as a definite string or as indefinite-length chunks. The CDDL says nothing about hashing; the formal specification hashes datums and scripts as values (`hash`, `hashScript`).
+
+**Haskell does:** `decodeNestedCborBytes` (tag 24, then `decodeBytes`; Decoding.hs:238-240) reads an inline datum's payload (`BinaryData`'s `DecCBOR`, Data.hs:219-225) and a reference script's (`decodeCIC`, Babbage/TxOut.hs:778-785), and the Plutus script bytes are `decodeByteArray` (`PlutusBinary`'s `DecCBOR` via `ShortByteString`, DecCBOR.hs:428-431): below version 12 both take a definite string only, from 12 either form. A native script's key hash (`decodeFixedSized`) is definite too at version 9 (the oracle's row). The value is then hashed over the bytes it came from: `hashData` over the datum's encoding (`Data` and `BinaryData` keep their bytes), `hashScript` over `scriptPrefixTag` and a native script's exact encoding or a Plutus script's byte-string content. Two encodings of one datum or native script have two hashes; two heads over one Plutus script's content have one.
+
+**Delta:** an indefinite byte string that the CDDL admits is rejected below 12 (11.2.4 oracle rows `body/datum/inline_indef_outer_bytes`, `wits/plutus_v*/indef_bytes`, `wits/timelock/sig_hash_indef_bytes`, `body/*/script_ref/v1_indef_bytes`), and hashes are over bytes, not values (rows `wits/dup/*`: a non-canonical native script or datum is a second witness at version 12, a non-shortest head over the same Plutus script content is a duplicate).
+
+**Implications:** vibe follows Haskell. `ledger/core/plutus/data.py` (`BinaryData`, `dec_binary_data`), `ledger/eras/allegra/scripts.py` (`Timelock`) and `ledger/eras/alonzo/scripts.py` (`dec_plutus_binary`, `hash_script`) decode through the version-gated byte-string readers of `binary/decoder.py` and hash `original_bytes`, never a re-encoding. The frozen rows are `packages/vibe-cardano/tests/ledger/golden/plutus_data_scripts.oracle.jsonl`.
+
+**Status:** kept (Haskell's behaviour), documented here.
+
+**Discovered during:** M7.1.6 (plutus-data-scripts), the 11.2.4 ledger-oracle table
