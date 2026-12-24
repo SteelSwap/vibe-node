@@ -38,26 +38,35 @@ decoders; the errors render as Haskell's ``Show`` and ``prettyError``
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.ledger.core.base_types import Nonce, ProtVer
 from vibe.cardano.node.configuration import (
     NodeProtocolConfigurationCardano as NodeProtocolConfiguration,
 )
 
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.eras.conway.transition import ConwayTransitionConfig
+    from vibe.cardano.node.protocol.shelley import ShelleyLeaderCredentials
+
 __haskell_api__ = "Ouroboros.Consensus.Cardano.Node"
 
 # --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-# ``ByronGenesisConfig`` is ``vibe.cardano.node.protocol.byron.ByronGenesisData``
-# (the fields of Byron's ``Genesis.Config`` the node uses); ``TransitionConfig``
-# is ``vibe.cardano.ledger.eras.conway.transition.ConwayTransitionConfig``
-# (vibe's latest era is Conway); ``CheckpointsMap`` is block number -> header
-# hash (``vibe.cardano.node.protocol.checkpoints``).
+# Defined once by their owners (plan §2.2). ``TransitionConfig`` is Haskell's
+# ``L.TransitionConfig L.LatestKnownEra``; ``LatestKnownEra`` is ``DijkstraEra``
+# at the 11.2.4 ledger pin, but vibe's latest era is Conway (Dijkstra is the
+# upgrade track, decision D1), so it is the Conway transition config.
+# ``CheckpointsMap`` is block number -> header hash
+# (``vibe.cardano.node.protocol.checkpoints``). ``ShelleyLeaderCredentials`` is
+# the credential-loading contract's (m7.2.9).
+#
+# ``ByronGenesisConfig`` stays ``Any``: it is
+# ``vibe.cardano.node.protocol.byron.ByronGenesisData`` (the fields of Byron's
+# ``Genesis.Config`` the node uses, m7.3.7), defined in an implementation
+# module that a contract may not import.
 type ByronGenesisConfig = Any
-type TransitionConfig = Any
+type TransitionConfig = ConwayTransitionConfig
 type CheckpointsMap = dict[int, bytes]
-type ShelleyLeaderCredentials = Any  # credential loading (m7.2.9)
 
 __all__ = [
     "CARDANO_PROTOCOL_VERSION",
