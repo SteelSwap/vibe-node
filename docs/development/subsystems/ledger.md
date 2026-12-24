@@ -2719,6 +2719,12 @@ held. Questions 22-24 and 39 are untouched.
 * *Held: #244.* Its `test_state_store_driver.py`, run from a scratch merge of its branch
   with this head (nothing committed there), passes; `run_maintenance`, `stop_maintenance`
   and `close` are unchanged.
+* *CI flake fixed (test only).* `test_a_stale_driver_past_the_bound_hands_the_backlog_back`
+  recorded the driver's last pass and then built the 30,000 reward rows before its flush.
+  On the loaded CI runner the build outlasted the test's 0.5 s window, so the flush found
+  the driver stale and folded the backlog (CI at d5e81e1b). With the row builder slowed
+  by 25 us per row the old test fails the same way; the rows are now built before the
+  pass, so only the flush's start is judged, as the test intends.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
