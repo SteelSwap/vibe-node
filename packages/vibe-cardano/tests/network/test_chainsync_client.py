@@ -73,8 +73,21 @@ from vibe.cardano.network.chainsync_client_state import (
     DisengagedInitState,
     new_chain_sync_client_handle_collection,
 )
-from vibe.cardano.network.chainsync_protocol import CsMsgRollForward
+from vibe.cardano.network.chainsync_protocol import (
+    ChainSyncProtocol,
+    ChainSyncState,
+    CsMsgFindIntersect,
+    CsMsgRequestNext,
+    CsMsgRollForward,
+)
+from vibe.cardano.network.pipeline_decision import (
+    PipelineDecision,
+    pipeline_decision_low_high_mark,
+    run_pipeline_decision,
+)
+from vibe.core.protocols.agency import PeerRole
 from vibe.core.protocols.limits import DecoderFailure
+from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.stm import TVar, atomically
 
 REPO = Path(__file__).resolve().parents[4]
@@ -594,7 +607,8 @@ async def test_rollback_past_anchor_is_rolled_back_past_intersection() -> None:
 
 async def test_most_recent_intersection_advances_and_moves_back() -> None:
     """``checkValid`` advances it over our own headers (C:1941-1950); a rollback to a
-    point on ourFrag makes that point the intersection (C:1593-1606).
+    point on ourFrag makes that point the intersection, and a rollback to a point
+    off ourFrag leaves it unchanged (``rollBackward``, C:1593-1606).
     """
     c = chain(10)
     db = FakeDb(c, k=6)
@@ -610,6 +624,22 @@ async def test_most_recent_intersection_advances_and_moves_back() -> None:
     other = TH(slot=c[7].slot, block_no=7, hash=b"\x77" * 32)
     kis = client._check_valid(other, 0, tip_of(c), kis, None)  # not ours: unchanged
     assert kis.most_recent_intersection == pt(c[6])
+    other2 = TH(slot=c[8].slot, block_no=8, hash=b"\x78" * 32)
+    kis = client._check_valid(other2, 0, tip_of(c), kis, None)
+    assert kis.most_recent_intersection == pt(c[6])
+    # rollBackward (C:1593-1606): a rollback point not within ourFrag's bounds
+    # leaves the intersection where it was (it was already before the point) ...
+    step = await client._roll_backward(kis, pt(other), tip_of(c))
+    kis = step.kis
+    assert fragment_points(kis.their_frag)[-1] == pt(other)
+    assert not kis.our_frag.within_fragment_bounds(pt(other))
+    assert kis.most_recent_intersection == pt(c[6])
+    # ... and a rollback point on ourFrag becomes the new intersection.
+    step = await client._roll_backward(kis, pt(c[5]), tip_of(c))
+    kis = step.kis
+    assert kis.their_frag.head_point() == pt(c[5])
+    assert kis.most_recent_intersection == pt(c[5])
+    assert csc.check_known_intersection_invariants(kis) is None
     del ch
 
 
@@ -786,6 +816,186 @@ async def test_pipelining_never_exceeds_the_high_mark() -> None:
     i = ch.at_send.index(299)
     assert ch.at_send[i + 1] <= 200  # goHigh collects down to the low mark first
     assert rec.candidate.head_point() == pt(c[-1])
+
+
+def _roll_forward_bytes(h: TH, tip: Tip) -> bytes:
+    return b"\x83\x02" + enc_th(h) + encode_tip(tip)
+
+
+async def test_collect_or_pipeline_collects_a_reply_already_queued() -> None:
+    """``CollectOrPipeline`` with a reply queued: the reply is handled, nothing more is sent.
+
+    ``requestNext`` answers ``(Succ n', CollectOrPipeline)`` with
+    ``CollectResponse (Just (SendMsgRequestNextPipelined ...)) (handleNext ...)``
+    (C:1426-1439); the driver polls the collect queue with ``tryReadTQueue``
+    and runs ``handleNext`` on a queued reply, the pipelined request only
+    when nothing is there (typed-protocols Driver.hs:315-322). With one
+    request out, the candidate at block 3 and their tip at block 9,
+    ``goLow`` decides ``CollectOrPipeline`` (``At 3 + 1 < At 9``, ``1 < 300``;
+    ouroboros-network ChainSync/PipelineDecision.hs:193-205).
+    """
+    c = chain(10)
+    db = FakeDb(c[:4], k=4)  # ourFrag c[0..3], anchored at genesis
+    their_tip = tip_of(c)
+    ch = Channel()
+    runner: ProtocolRunner[ChainSyncState] = ProtocolRunner(
+        role=PeerRole.Initiator,
+        protocol=ChainSyncProtocol(),
+        codec=csc.ChainSyncClientCodec(read_th),
+        channel=ch,
+    )
+    cfg = csc.ConfigEnv(security_param=4, chain_db_view=db.view(), read_header=read_th)
+    client = csc._Client(cfg, Recorder().env(), runner)
+    try:
+        await runner.send_message(CsMsgFindIntersect([pt(c[3])]))
+        await ch.inbox.put(encode_intersect_found(pt(c[3]), their_tip))
+        await runner.recv_message()
+        uis = csc.UnknownIntersectionState(fragment(c[:4], 4), history(c[:4], 4), 0)
+        kis = client._intersect_found(pt(c[3]), their_tip, uis).kis
+        # One request out, its reply read by the receiver and queued for collection.
+        await runner.send_pipelined(CsMsgRequestNext())
+        await ch.inbox.put(_roll_forward_bytes(c[4], their_tip))
+        for _ in range(1000):
+            if runner._results:
+                break
+            await asyncio.sleep(0)
+        assert runner._results, "the receiver did not queue the reply"
+        mk = csc.default_mk_pipeline_decision()
+        decision, _ = run_pipeline_decision(mk, runner.outstanding, 3, 9)
+        assert decision is PipelineDecision.COLLECT_OR_PIPELINE
+        sent = len(ch.log)
+        msg, _mk = await asyncio.wait_for(client._request_next(kis, mk, their_tip), 10)
+        assert isinstance(msg, CsMsgRollForward) and msg.header == c[4]
+        assert len(ch.log) == sent  # no further MsgRequestNext pipelined
+        assert runner.outstanding == 0
+    finally:
+        await runner.aclose()
+
+
+class EventChannel(Channel):
+    """A channel that logs sends and receives in one ordered list."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[tuple[str, bytes]] = []
+
+    async def send(self, payload: bytes) -> None:
+        self.events.append(("send", payload))
+        await super().send(payload)
+
+    async def recv(self) -> bytes:
+        payload = await super().recv()
+        self.events.append(("recv", payload))
+        return payload
+
+
+def _drain_setup(
+    control: Any = None,
+) -> tuple[list[TH], FakeDb, EventChannel, Recorder, list[object], csc.ConfigEnv, Tip]:
+    c = chain(12)
+    db = FakeDb(c[:8], k=4)  # ourFrag c[4..7], anchored at c[3]
+    ch = EventChannel()
+    rec = Recorder(control)
+    traces: list[object] = []
+    # low 1, high 3: Pipeline, CollectOrPipeline, CollectOrPipeline (nothing is
+    # queued: the peer has not answered), then Collect at 3 out
+    # (PipelineDecision.hs:181-205).
+    cfg = csc.ConfigEnv(
+        security_param=4,
+        chain_db_view=db.view(),
+        read_header=read_th,
+        mk_pipeline_decision0=pipeline_decision_low_high_mark(1, 3),
+        tracer=traces.append,
+    )
+    return c, db, ch, rec, traces, cfg, Tip(Point(999, b"\x09" * 32), 50)
+
+
+async def _three_requests(ch: EventChannel, c: list[TH], their_tip: Tip) -> None:
+    raw = await ch.sent.get()
+    assert isinstance(decode_client_message(raw), MsgFindIntersect)
+    await ch.inbox.put(encode_intersect_found(pt(c[7]), their_tip))
+    for _ in range(3):
+        assert isinstance(decode_client_message(await ch.sent.get()), MsgRequestNext)
+
+
+def _assert_drained_then_done(ch: EventChannel, traces: list[object], recvs: int) -> None:
+    """Two replies drained (``TraceDrainingThePipe`` 2, 1, 0) and read before ``MsgDone``.
+
+    ``drainThePipe n`` issues ``CollectResponse Nothing`` once per outstanding
+    request, dropping each reply, and continues with ``terminate`` (``SendMsgDone``)
+    only at ``Zero`` (C:901-905, 912-935): ``Done`` needs no reply outstanding
+    (typed-protocols Peer.hs:173-178).
+    """
+    assert [t.n for t in traces if isinstance(t, csc.TraceDrainingThePipe)] == [2, 1, 0]
+    sends = [p for kind, p in ch.events if kind == "send"]
+    assert sends.count(b"\x81\x00") == 3  # no request sent while draining
+    assert sends.count(bytes.fromhex("8107")) == 1
+    assert sends[-1] == bytes.fromhex("8107")  # MsgDone last
+    done_at = ch.events.index(("send", bytes.fromhex("8107")))
+    # every message the peer sent was read before MsgDone
+    assert sum(kind == "recv" for kind, _ in ch.events[:done_at]) == recvs
+    assert all(kind != "recv" for kind, _ in ch.events[done_at:])
+
+
+async def test_rolled_back_past_intersection_drains_the_pipe_first() -> None:
+    """``RolledBackPastIntersection`` with two requests out: ``terminateAfterDrain n``
+    (C:1552-1582) collects both replies before ``MsgDone``.
+    """
+    c, db, ch, rec, traces, cfg, their_tip = _drain_setup()
+    fork = chain(3, "b", base=c[:2])
+
+    async def peer() -> None:
+        await _three_requests(ch, c, their_tip)
+        # c[1] is before ourFrag's anchor c[3]: attemptRollback fails.
+        await ch.inbox.put(encode_roll_backward(pt(c[1]), their_tip))
+        await asyncio.sleep(0.05)  # a client that does not drain sends MsgDone now
+        await ch.inbox.put(_roll_forward_bytes(fork[2], their_tip))
+        await asyncio.sleep(0.02)
+        await ch.inbox.put(_roll_forward_bytes(fork[3], their_tip))
+        assert decode_client_message(await ch.sent.get()) == MsgDone()
+
+    srv = asyncio.create_task(peer())
+    result = await asyncio.wait_for(csc.chain_sync_client(cfg, rec.env(), ch), 10)
+    await asyncio.wait_for(srv, 5)
+    assert result == csc.RolledBackPastIntersection(pt(c[1]), tip_of(c[:8]), their_tip)
+    _assert_drained_then_done(ch, traces, recvs=4)  # MsgIntersectFound and three replies
+    # the drained replies are dropped: the candidate is still the first one
+    assert rec.candidates[-1].head_point() == pt(c[7])
+    assert isinstance(traces[-1], csc.TraceTermination)
+
+
+async def test_asked_to_terminate_drains_the_pipe_first() -> None:
+    """``Terminate`` at ``nextStep`` with two requests out: ``terminateAfterDrain n
+    AskedToTerminate`` (C:1258-1261) collects both, one of them ``MsgAwaitReply``
+    then ``MsgRollForward``, before ``MsgDone``; the drained headers are dropped
+    (``recvMsgRollForward = \\_hdr _tip -> go n' s``, C:932).
+    """
+    target = pt(chain(12)[8])  # c[8] of _drain_setup's chain
+
+    def control(rec: Recorder) -> csc.ControlMessage:
+        if rec.candidate is not None and rec.candidate.head_point() == target:
+            return csc.ControlMessage.TERMINATE
+        return csc.ControlMessage.CONTINUE
+
+    c, db, ch, rec, traces, cfg, their_tip = _drain_setup(control)
+
+    async def peer() -> None:
+        await _three_requests(ch, c, their_tip)
+        await ch.inbox.put(_roll_forward_bytes(c[8], their_tip))
+        await asyncio.sleep(0.05)
+        await ch.inbox.put(_roll_forward_bytes(c[9], their_tip))
+        await ch.inbox.put(encode_await_reply())
+        await asyncio.sleep(0.02)
+        await ch.inbox.put(_roll_forward_bytes(c[10], their_tip))
+        assert decode_client_message(await ch.sent.get()) == MsgDone()
+
+    srv = asyncio.create_task(peer())
+    result = await asyncio.wait_for(csc.chain_sync_client(cfg, rec.env(), ch), 10)
+    await asyncio.wait_for(srv, 5)
+    assert result == csc.AskedToTerminate()
+    # MsgIntersectFound, three replies and a MsgAwaitReply
+    _assert_drained_then_done(ch, traces, recvs=5)
+    assert rec.candidate.head_point() == pt(c[8])  # c[9], c[10] never reach the candidate
 
 
 # ---------------------------------------------------------------------------
