@@ -37,10 +37,10 @@
 -- * @digests@: hashes and encodings of the state; see 'digestsJson'.
 -- * @summary@: the hard fork 'History.Summary' of a loaded (unticked) state,
 --   'hardForkSummary' of the HFC 'HasHardForkHistory' instance
---   (@.../HardFork/Combinator/Ledger.hs:325-331@: 'State.reconstructSummaryLedger'
+--   (@.../HardFork/Combinator/Ledger.hs:326-331@: 'State.reconstructSummaryLedger'
 --   of the ledger config and the per-era telescope), wrapped by
 --   'History.mkInterpreter' and written with its 'Serialise' instance
---   (@.../HardFork/History/Qry.hs:556-564@, @History/Summary.hs:573-632@):
+--   (@.../HardFork/History/Qry.hs:558-564@, @History/Summary.hs:573-632@):
 --   the bytes a LocalStateQuery @GetInterpreter@ answer carries
 --   (@HardFork/Combinator/Ledger/Query.hs:579-581@ 'encodeQueryHardForkResult').
 module LedgerOracle.Ledger (
@@ -548,11 +548,12 @@ chainDepBytes = \case
 
 -- | @{"state": id}@ of an unticked state: @interpreter_cbor@ is
 -- 'encode' ('History.mkInterpreter' ('hardForkSummary' ('configLedger' cfg)
--- st)), the CBOR list of era summaries (@History/Summary.hs:630-631@), and
--- @eras@ the number of era summaries in it. The summary is a function of
--- the ledger config and the 'LedgerState' only, so a ticked state (the
--- mempool's view) is refused rather than answered from its unticked
--- origin.
+-- st)), the CBOR list of era summaries (@History/Summary.hs:630-631@);
+-- @era@ is the name of the state's current era ('eraName'), and @tip_slot@
+-- and @tip_hash@ are the state's tip ('pointJson', both null at Origin).
+-- The summary is a function of the ledger config and the 'LedgerState'
+-- only, so a ticked state (the mempool's view) is refused rather than
+-- answered from its unticked origin.
 summaryOp :: LedgerEnv -> Int -> IO (Either Text A.Value)
 summaryOp env sid =
   lookupState env sid >>= \case
