@@ -43,9 +43,22 @@ installs (ouroboros-consensus ``Ouroboros/Consensus/Network/NodeToNode.hs:875-97
   it must close about 10 s after the node's request.
 
 A keep-alive client runs on every connection (``MsgKeepAlive [0, cookie]``
-every 20 s; ``KeepAlive/Codec.hs:41-56``). Its server's 97 s ``StClient``
-limit therefore never fires, and every "still open" check is a keep-alive
-round trip.
+at once and then every 20 s; ``KeepAlive/Codec.hs:41-56``). Its server's 97 s
+``StClient`` limit therefore never fires, and every "still open" check is a
+keep-alive round trip. Sending the first ping at once matters: a responder
+starts on demand, at its first byte, and Haskell's connection manager
+releases an inbound connection none of whose responders has started after
+``ProtocolIdleTimeout`` (``defaultProtocolIdleTimeout = 5``,
+ouroboros-network ``framework/lib/Ouroboros/Network/ConnectionManager/Core.hs:279-280``).
+Without it, every case that sends nothing would measure that 5 s close
+instead of the driver. ``no-miniprotocol-idle`` measures the close itself:
+the handshake and nothing else, no keep-alive.
+
+The tx-submission server waits ``TxSubmissionInitDelay`` (60 s by default,
+``TxSubmission/Inbound/V2/Types.hs:856-857``; the ``threadDelay`` at
+``TxSubmission/Inbound/V2.hs:160``) after ``MsgInit`` before its first
+``MsgRequestTxIds``. Cases that need that request wait up to
+``TXSUB_FIRST_REQUEST_WAIT`` for it and record ``first_request_after_s``.
 
 Limits and tables (paths under vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/):
 chain-sync ``StIdle`` 65535 bytes (``ChainSync/Codec.hs:39-51``), block-fetch
@@ -81,6 +94,8 @@ SMALL_BYTE_LIMIT = 0xFFFF
 SHORT_WAIT = 10.0
 KEEP_ALIVE_EVERY = 20.0
 CLOSE_GRACE = 5.0  # how long a node gets to act on a broken size limit
+TXSUB_FIRST_REQUEST_WAIT = 90.0  # past TxSubmissionInitDelay (60 s)
+IDLE_HOLD = 30.0  # no-miniprotocol-idle: well past ProtocolIdleTimeout (5 s)
 
 # A GenTxId of the Conway era, as the golden
 # ouroboros-consensus-cardano/golden/cardano/CardanoNodeToNodeVersion2/GenTxId_Conway
@@ -191,13 +206,16 @@ def reader(c: Conn) -> None:
 
 
 def keep_alive(c: Conn) -> None:
-    while not c.stop.wait(KEEP_ALIVE_EVERY):
+    """Ping at once (so the connection is not idle), then every ``KEEP_ALIVE_EVERY``."""
+    while True:
         if c.closed_at is not None:
             return
         try:
             c.cookie = (c.cookie + 1) & 0xFFFF
             c.send(KEEP_ALIVE, b"\x82\x00" + _head(0, c.cookie))
         except OSError:
+            return
+        if c.stop.wait(KEEP_ALIVE_EVERY):
             return
 
 
@@ -234,25 +252,37 @@ def wait_inbox(c: Conn, proto: int, timeout: float) -> bytes:
     raise TimeoutError(f"no message on protocol {proto} in {timeout}s")
 
 
+def _first_tx_request(c: Conn, result: dict) -> bytes:
+    """Wait for the node's first ``MsgRequestTxIds`` after ``MsgInit``; time it."""
+    init_at = time.monotonic()
+    msg = wait_inbox(c, TX_SUBMISSION, TXSUB_FIRST_REQUEST_WAIT)
+    result["first_request_after_s"] = round(time.monotonic() - init_at, 3)
+    return msg
+
+
 def _prefix(proto: int, preamble: list[bytes], payload: bytes):
     """Send ``payload`` after ``preamble`` and nothing more; report whether
     the node closed the connection within ``CLOSE_GRACE``.
     """
 
     def run(c: Conn, hold: float) -> dict:
+        result: dict = {}
         for msg in preamble:
             c.send(proto, msg)
         if proto == TX_SUBMISSION and preamble:
-            wait_inbox(c, TX_SUBMISSION, 10)  # the node's MsgRequestTxIds
+            _first_tx_request(c, result)  # the node's MsgRequestTxIds
         sent_at = time.monotonic()
         c.send(proto, payload)
         time.sleep(CLOSE_GRACE)
         open_ = is_open(c)
-        return {
-            "bytes": len(payload),
-            "open": open_,
-            "closed_after_s": None if open_ else round((c.closed_at or sent_at) - sent_at, 3),
-        }
+        result.update(
+            {
+                "bytes": len(payload),
+                "open": open_,
+                "closed_after_s": None if open_ else round((c.closed_at or sent_at) - sent_at, 3),
+            }
+        )
+        return result
 
     return run
 
@@ -263,11 +293,14 @@ def _oversize(proto: int, preamble: list[bytes], make, n: int):
 
 def _silent(proto: int, preamble: list[bytes], reply: bytes | None = None):
     def run(c: Conn, hold: float) -> dict:
+        result: dict = {}
         for msg in preamble:
             c.send(proto, msg)
         node_msgs: list[str] = []
+        if proto == TX_SUBMISSION and preamble:
+            # Reach StTxIds StBlocking: the node's first request, after its delay.
+            node_msgs.append(_first_tx_request(c, result).hex())
         if reply is not None:
-            node_msgs.append(wait_inbox(c, proto, 10).hex())
             c.send(proto, reply)
         start = time.monotonic()
         # Record what the node asks next (MsgRequestTxs or a non-blocking
@@ -281,16 +314,33 @@ def _silent(proto: int, preamble: list[bytes], reply: bytes | None = None):
                 asked_at = time.monotonic()
             time.sleep(0.05)
         open_ = c.closed_at is None and is_open(c)
-        return {
-            "hold_s": hold,
-            "open": open_,
-            "node_messages": node_msgs,
-            "closed_after_request_s": None
-            if open_
-            else round((c.closed_at or time.monotonic()) - asked_at, 3),
-        }
+        result.update(
+            {
+                "hold_s": hold,
+                "open": open_,
+                "node_messages": node_msgs,
+                "closed_after_request_s": None
+                if open_
+                else round((c.closed_at or time.monotonic()) - asked_at, 3),
+            }
+        )
+        return result
 
     return run
+
+
+def _idle(c: Conn, hold: float) -> dict:
+    """The handshake and nothing else: no responder ever starts."""
+    start = time.monotonic()
+    deadline = start + IDLE_HOLD
+    while time.monotonic() < deadline and c.closed_at is None:
+        time.sleep(0.05)
+    open_ = c.closed_at is None
+    return {
+        "hold_s": IDLE_HOLD,
+        "open": open_,
+        "closed_after_s": None if open_ else round(c.closed_at - start, 3),
+    }
 
 
 MSG_INIT = b"\x81\x06"
@@ -326,7 +376,10 @@ CASES = {
     "txsub-init-silent": _silent(TX_SUBMISSION, []),
     "txsub-txids-blocking-silent": _silent(TX_SUBMISSION, [MSG_INIT]),
     "txsub-after-reply-silent": _silent(TX_SUBMISSION, [MSG_INIT], MSG_REPLY_ONE_TXID),
+    "no-miniprotocol-idle": _idle,
 }
+# Cases without the keep-alive client: it would start a responder.
+NO_KEEP_ALIVE = {"no-miniprotocol-idle"}
 
 
 def run_case(name: str, host: str, port: int, magic: int, hold: float) -> dict:
@@ -334,7 +387,8 @@ def run_case(name: str, host: str, port: int, magic: int, hold: float) -> dict:
     try:
         version = handshake(c, magic)
         threading.Thread(target=reader, args=(c,), daemon=True).start()
-        threading.Thread(target=keep_alive, args=(c,), daemon=True).start()
+        if name not in NO_KEEP_ALIVE:
+            threading.Thread(target=keep_alive, args=(c,), daemon=True).start()
         result = CASES[name](c, hold)
         result["version"] = version
         return result
@@ -360,7 +414,7 @@ def main() -> None:
         results[name] = run_case(name, host, int(port), a.magic, a.hold)
         print(name, json.dumps(results[name]), flush=True)
     with open(a.out, "w") as f:
-        json.dump({"label": a.label, "probe": "n2n_limits_probe/1", "cases": results}, f, indent=2)
+        json.dump({"label": a.label, "probe": "n2n_limits_probe/2", "cases": results}, f, indent=2)
 
 
 if __name__ == "__main__":
