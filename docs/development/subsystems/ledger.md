@@ -1460,7 +1460,8 @@ its first "before" boundary took 57 s (22 s in the main run).
   5.2 M (22-31 s cold). Per the decision, work stopped after measuring: option (e), one
   shared boundary table with the mark and the pulser as views, was not started. Option
   (c), attached files, is rejected (one database). Option (d), accepting the pause, is
-  the fallback and is Elder's to choose.
+  the fallback and is Elder's to choose. *(Decided 2026-12-23: option (d); see
+  "Follow-up 6" below.)*
 * *Pool ids save bytes, not time.* The mark's `active` rows shrink by 38% and the
   pulser's `accounts` rows by 32%. The WAL peak drops by 17-19%, the store file by
   12-20%, and a pass over go caches 35-37% less. The `LEFT JOIN pool_ids` costs about as
@@ -2145,6 +2146,7 @@ What the numbers imply. These are recommendations for Elder Millenial, not decis
   lock. Option (e) can save at most the pulser copies' share (3.7-4.0 / 7.6-7.9 s),
   which leaves 5.2 M at SNAP's 9 s. Only spreading the work over the epoch, as Haskell's
   pulsers do, could reach 5 s at 5.2 M. The choice between (d) and (e) is unchanged.
+  *(Decided 2026-12-23: option (d), revisited inside M7.4.15/4.16; see "Follow-up 6".)*
 * **29.** The tip flushes that overlap a step took at most 0.31 s in the probe (p50
   0.13-0.27 s) and 0.27-0.50 s after a full boundary. That is under the gate's 2 s by 4x
   or more.
@@ -2517,12 +2519,49 @@ per row.
 | `memory.current` right after the boundary | 259-281 → 255-284 MiB | 252-281 → 252-281 MiB |
 | Store file after the first boundary | 562 → 595 MiB | 1,119 → 1,187 MiB |
 
-The hash-keyed copy takes less CPU in three of the four cases (7-17% for the pulser
-copies; at 1.3M cold the ranges overlap), as the review's statement A/B predicted (narrow with hashes 0.83-0.85 s against 1.24-1.30 s
-with ids at 2.6M). It writes about 18% more WAL and 6% more store file, and the
+The hash-keyed copy takes less CPU in three of the four cases (by the two runs'
+midpoints 17% at 1.3M warm, 9% at 2.6M cold and 14% at 2.6M warm; at 1.3M cold the ranges
+overlap), as the review's statement A/B predicted (narrow with hashes 0.83-0.85 s against
+1.24-1.30 s with ids at 2.6M). It writes about 18% more WAL and 6% more store file, and the
 boundary's page-cache peak is 60-140 MiB higher. Both are reclaimed by the boundary's page
-drop: anon and `memory.current` after the boundary are unchanged. The load was high, so
-the wall-clock ranges overlap; the 5 s target stays missed, as decided under question 20.
+drop: anon and `memory.current` after the boundary are unchanged. The whole boundary's
+wall-clock ranges overlap at 1.3M cold and 2.6M warm; at 1.3M warm and 2.6M cold the after
+runs were faster, but at host load 26-41 with two runs per cell that is not decisive. The
+5 s target stays missed, as decided under question 20.
+
+**Adversarial review of follow-up 6** (2026-12-23). No defect found. Probed: a pulser
+copy built after a fresh load (its values come from the new file's account table, which
+holds hashes; a copy of the replaced file raises `StaleVersionError` on a point read or
+a new scan, and a scan already open fails with `sqlite3.ProgrammingError`, never mixing
+files); rollbacks across the boundary and restarts (the churn test, re-run on both
+devnet states with six more seeds, 1, 2, 3, 7, 99 and 1234: all pass); a pool with an id
+that retires while accounts stay delegated to it, then re-registers with the same hash;
+a delegation to a pool never registered. The pulser's pool column is written only by
+`_copy_map` (the account table's `pool BLOB`, or `bytes(stake_pool_delegation)` from the
+diff) and read only as `KeyHash(bytes)`, so no path puts an id into it. Two tests were
+added for paths the churn test reaches only at random or not at all:
+`test_a_retired_pools_delegators_keep_its_id_in_active_and_its_hash_in_the_pulser` (the
+retired pool's delegators: id in the next mark's `active`, hash in the pulser, the same
+pool read back, the id reused on re-registration, every version's `NewEpochState` CBOR
+equal to the reference's, the anchor's snapshots the same after a restart) and
+`test_a_schema_3_store_is_refused_not_reinterpreted`.
+
+*Independent numbers* (non-decisive; `benchmarks/state_store/pulser_copy_statement.py`,
+results in `benchmarks/state_store/results/pulser_copy_statement_fu6_review.json`). The
+changed statement alone, outside a container, on one warm, mapped synthetic store per
+size (3,000 pools), the two variants interleaved in shuffled order, 5 repetitions, at a
+1-minute load average of 27.8-29.2 from another session's workload:
+
+| Accounts copy | 1.3M: hash / id join | 2.6M: hash / id join |
+|---|---|---|
+| Wall, median (min-max) | 0.67 (0.65-0.71) / 0.86 (0.83-0.93) s | 1.38 (1.36-1.43) / 1.82 (1.73-1.84) s |
+| CPU, median | 0.62 / 0.80 s | 1.25 / 1.69 s |
+| WAL of the copy | 159.3 / 132.7 MiB | 319.2 / 266.0 MiB |
+| Table pages | 158.3 / 131.9 MiB | 317.3 / 264.4 MiB |
+
+The hash-keyed copy costs 22-26% less time and CPU and writes 20% more pages, which
+agrees with follow-up 6's boundary series (pulser CPU 9-17% lower over all three pulser
+copies, about 18% more WAL) and the follow-up 2 review's statement A/B.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
