@@ -21,6 +21,18 @@ Two checks:
   probe measures what it claims to.
 * vibe agrees with Haskell on every case: open or closed, and for a timeout
   the same wait within ``TIME_TOLERANCE_S``.
+
+Two behaviours outside the driver are measured too, because they would
+otherwise hide it (probe format ``n2n_limits_probe/2``):
+
+* ``no-miniprotocol-idle``: a connection none of whose responders has started
+  is released after ``ProtocolIdleTimeout`` (``defaultProtocolIdleTimeout =
+  5``, ouroboros-network ``ConnectionManager/Core.hs:279-280``). Every other
+  case pings keep-alive at once to stay clear of it.
+* ``first_request_after_s``: the tx-submission server's first
+  ``MsgRequestTxIds`` comes ``TxSubmissionInitDelay`` after ``MsgInit`` (60 s
+  by default, ``TxSubmission/Inbound/V2/Types.hs:856-857``, the
+  ``threadDelay`` at ``V2.hs:160``).
 """
 
 from __future__ import annotations
@@ -35,6 +47,8 @@ HASKELL = VECTORS / "haskell.json"
 VIBE = VECTORS / "vibe.json"
 SHORT_WAIT = 10.0
 TIME_TOLERANCE_S = 2.0
+PROTOCOL_IDLE_TIMEOUT = 5.0
+TX_SUBMISSION_INIT_DELAY = 60.0
 
 pytestmark = pytest.mark.skipif(
     not (HASKELL.exists() and VIBE.exists()),
@@ -59,14 +73,21 @@ DECODE_FAIL = [
     "txsub-txids-blocking-bad-key",
 ]
 WAIT_FOREVER = [
-    "chainsync-idle-silent",  # StIdle: the idle timeout (3373 s) is longer than the hold
+    "chainsync-idle-silent",  # StIdle: chain-sync's own idle limit is longer than the hold
     "chainsync-idle-empty-list",  # the decoder waits for the key after []
     "blockfetch-idle-silent",
     "txsub-init-silent",
     "txsub-txids-blocking-silent",
 ]
 SHORT_WAIT_CASES = ["txsub-after-reply-silent"]
-ALL = AT_LIMIT + OVER_LIMIT + DECODE_FAIL + WAIT_FOREVER + SHORT_WAIT_CASES
+IDLE_CASES = ["no-miniprotocol-idle"]
+ALL = AT_LIMIT + OVER_LIMIT + DECODE_FAIL + WAIT_FOREVER + SHORT_WAIT_CASES + IDLE_CASES
+# The cases that wait for the tx-submission server's first request.
+FIRST_REQUEST = [
+    "txsub-txids-blocking-bad-key",
+    "txsub-txids-blocking-silent",
+    "txsub-after-reply-silent",
+]
 # How soon "at once" is: the probe looks after its 5 s grace.
 AT_ONCE_S = 5.0
 
@@ -119,3 +140,25 @@ def test_vibe_agrees_with_haskell(haskell, vibe, case) -> None:
         assert abs(ours["closed_after_request_s"] - hs["closed_after_request_s"]) <= (
             TIME_TOLERANCE_S
         ), (hs, ours)
+
+
+@pytest.mark.parametrize("case", IDLE_CASES)
+def test_haskell_releases_an_idle_connection(haskell, case) -> None:
+    got = haskell[case]
+    assert got["open"] is False, got
+    assert abs(got["closed_after_s"] - PROTOCOL_IDLE_TIMEOUT) <= TIME_TOLERANCE_S, got
+
+
+@pytest.mark.parametrize("case", FIRST_REQUEST)
+def test_haskell_waits_the_tx_submission_init_delay(haskell, case) -> None:
+    got = haskell[case]
+    assert abs(got["first_request_after_s"] - TX_SUBMISSION_INIT_DELAY) <= TIME_TOLERANCE_S, got
+
+
+@pytest.mark.parametrize("case", FIRST_REQUEST)
+def test_vibe_waits_as_long_before_its_first_tx_request(haskell, vibe, case) -> None:
+    hs, ours = haskell[case], vibe[case]
+    assert abs(ours["first_request_after_s"] - hs["first_request_after_s"]) <= TIME_TOLERANCE_S, (
+        hs,
+        ours,
+    )

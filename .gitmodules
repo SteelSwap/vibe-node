@@ -35,3 +35,6 @@
 	path = vendor/cardano-base-leios
 	url = https://github.com/IntersectMBO/cardano-base.git
 	shallow = true
+[submodule "vendor/typed-protocols"]
+	path = vendor/typed-protocols
+	url = https://github.com/IntersectMBO/typed-protocols.git

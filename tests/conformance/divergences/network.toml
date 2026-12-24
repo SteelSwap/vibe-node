@@ -42,3 +42,33 @@ finding = "NET-12"
 owner_branch = "m7.7.4-handshake-n2n-bundle"
 raises = ["AssertionError"]
 note = "the byte-counted ingress limit is in the mux (m7.7.2), but the N2N listener registers keep-alive with no budget, so a 4,098-byte SDU of valid MsgKeepAlive pings is queued and answered instead of failing the mux; Haskell's keep-alive budget is ingressLimitWithMargin (framedSize 1280) = 1,416 bytes (cardano-diffusion NodeToNode.hs:336-352, 497-500)"
+
+# N2N limits differential (m7.7.3, VNODE-452): two behaviours outside the driver.
+
+[[divergence]]
+test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_agrees_with_haskell[no-miniprotocol-idle]"
+finding = "NET-15"
+owner_branch = "m7.7.12-n2n-diffusion-wiring"
+raises = ["AssertionError"]
+note = "no connection manager: Haskell releases an inbound connection none of whose responders has started after ProtocolIdleTimeout (defaultProtocolIdleTimeout = 5, ConnectionManager/Core.hs:279-280; measured 5.001 s); vibe keeps it open"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_waits_as_long_before_its_first_tx_request[txsub-txids-blocking-bad-key]"
+finding = "NET-19"
+owner_branch = "m7.7.6-txsubmission-inbound"
+raises = ["AssertionError"]
+note = "TxSubmissionInitDelay is parsed (pom.py) but not applied: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_waits_as_long_before_its_first_tx_request[txsub-txids-blocking-silent]"
+finding = "NET-19"
+owner_branch = "m7.7.6-txsubmission-inbound"
+raises = ["AssertionError"]
+note = "TxSubmissionInitDelay is parsed (pom.py) but not applied: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_waits_as_long_before_its_first_tx_request[txsub-after-reply-silent]"
+finding = "NET-19"
+owner_branch = "m7.7.6-txsubmission-inbound"
+raises = ["AssertionError"]
+note = "TxSubmissionInitDelay is parsed (pom.py) but not applied: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
