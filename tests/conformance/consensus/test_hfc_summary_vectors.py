@@ -3,8 +3,8 @@
 ``tests/conformance/vectors/consensus/hfc-summary/summary.oracle.jsonl`` holds
 the ledger oracle's ``summary`` answer (``encode (mkInterpreter
 (hardForkSummary (configLedger cfg) st))``, the bytes of a LocalStateQuery
-``GetInterpreter`` answer; HardFork/Combinator/Ledger.hs:325-331,
-HardFork/History/Qry.hs:556-564) for db-analyser 11.2.4 V2 snapshots of the
+``GetInterpreter`` answer; HardFork/Combinator/Ledger.hs:326-331,
+HardFork/History/Qry.hs:558-564) for db-analyser 11.2.4 V2 snapshots of the
 Conway devnet, with their own configuration and with a
 ``TestDijkstraHardForkAtEpoch`` added (a known transition out of Conway).
 Generator: ``python -m vibe.tools.oracle.hfc_summary_vectors``
