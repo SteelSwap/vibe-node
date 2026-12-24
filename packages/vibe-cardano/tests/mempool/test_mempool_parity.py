@@ -12,9 +12,7 @@ but our existing tests do not:
     7.  Re-validation preserves ticket order of surviving txs
     8.  Capacity reclaimed after sync_with_ledger removes txs
     9.  Double sync_with_ledger is idempotent when nothing changes
-    10. Evict_expired with no timeout configured is a no-op
-    11. Remove all txs then re-add fills from scratch
-    12. Available_bytes property tracks correctly through lifecycle
+    10. Remove all txs then re-add fills from scratch
 
 Haskell references:
     Test.Consensus.Mempool.Fairness
@@ -122,7 +120,6 @@ async def test_capacity_single_tx_exactly_fills():
 
     vtx = await pool.add_tx(_make_tx(1, 500))
     assert pool.total_size_bytes == 500
-    assert pool.available_bytes == 0
 
     # Next add must fail.
     with pytest.raises(MempoolCapacityError):
@@ -170,26 +167,6 @@ async def test_eviction_frees_capacity_for_new_tx():
     vtx2 = await pool.add_tx(_make_tx(2, 200))
     assert pool.size == 1
     assert pool.total_size_bytes == 200
-
-
-@pytest.mark.asyncio
-async def test_expired_eviction_frees_capacity():
-    """evict_expired frees capacity, allowing new txs to be added."""
-    v = _MockValidator()
-    config = MempoolConfig(capacity_bytes=300, tx_timeout_slots=50)
-    pool = Mempool(config=config, validator=v, current_slot=0)
-
-    await pool.add_tx(_make_tx(1, 200))
-    assert pool.available_bytes == 100
-
-    # Advance and evict.
-    evicted = await pool.evict_expired(current_slot=50)
-    assert len(evicted) == 1
-    assert pool.available_bytes == 300
-
-    # Now a 250-byte tx fits.
-    await pool.add_tx(_make_tx(2, 250))
-    assert pool.total_size_bytes == 250
 
 
 # ---------------------------------------------------------------------------
@@ -400,14 +377,12 @@ async def test_capacity_reclaimed_after_sync():
 
     vtx1 = await pool.add_tx(_make_tx(1, 200))
     vtx2 = await pool.add_tx(_make_tx(2, 200))
-    assert pool.available_bytes == 100
 
     # Invalidate tx1 and sync.
     v.reject_ids.add(vtx1.tx_id)
     v.applied_txs.clear()
     await pool.sync_with_ledger(new_slot=10)
 
-    assert pool.available_bytes == 300  # 500 - 200
     assert pool.total_size_bytes == 200
 
     # Now we can add a 300-byte tx.
@@ -446,29 +421,6 @@ async def test_double_sync_idempotent():
 
 
 # ---------------------------------------------------------------------------
-# 9. Evict_expired with no timeout is a no-op
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_evict_no_timeout_configured():
-    """evict_expired returns empty list when tx_timeout_slots is None.
-
-    This matches the Haskell node behavior: without explicit timeout,
-    txs are only removed by re-validation (TTL in tx body).
-    """
-    v = _MockValidator()
-    config = MempoolConfig(capacity_bytes=10000, tx_timeout_slots=None)
-    pool = Mempool(config=config, validator=v, current_slot=0)
-
-    await pool.add_tx(_make_tx(1, 100))
-
-    evicted = await pool.evict_expired(current_slot=999999)
-    assert evicted == []
-    assert pool.size == 1
-
-
-# ---------------------------------------------------------------------------
 # 10. Remove all then re-add
 # ---------------------------------------------------------------------------
 
@@ -500,45 +452,6 @@ async def test_remove_all_then_readd():
     # Ticket numbers should continue from where gen1 left off.
     first_ticket = snap.tickets[0].ticket_no
     assert first_ticket >= 5, f"Ticket numbers should not reset; got {first_ticket}"
-
-
-# ---------------------------------------------------------------------------
-# 11. Available_bytes tracks correctly through lifecycle
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_available_bytes_lifecycle():
-    """available_bytes is accurate at every step: add, remove, sync, evict."""
-    v = _MockValidator()
-    config = MempoolConfig(capacity_bytes=1000, tx_timeout_slots=100)
-    pool = Mempool(config=config, validator=v, current_slot=0)
-
-    assert pool.available_bytes == 1000
-
-    # Add 300.
-    vtx1 = await pool.add_tx(_make_tx(1, 300))
-    assert pool.available_bytes == 700
-
-    # Add 200.
-    vtx2 = await pool.add_tx(_make_tx(2, 200))
-    assert pool.available_bytes == 500
-
-    # Remove vtx1.
-    await pool.remove_txs({vtx1.tx_id})
-    assert pool.available_bytes == 800
-
-    # Sync that invalidates vtx2.
-    v.reject_ids.add(vtx2.tx_id)
-    v.applied_txs.clear()
-    await pool.sync_with_ledger(new_slot=10)
-    assert pool.available_bytes == 1000
-
-    # Add and evict.
-    await pool.add_tx(_make_tx(3, 400))
-    assert pool.available_bytes == 600
-    await pool.evict_expired(current_slot=110)
-    assert pool.available_bytes == 1000
 
 
 # ---------------------------------------------------------------------------
@@ -616,8 +529,6 @@ async def test_property_add_remove_cycle_capacity_invariant(
             await pool.remove_txs({tx_id})
 
         assert pool.total_size_bytes <= capacity
-        assert pool.available_bytes >= 0
-        assert pool.total_size_bytes + pool.available_bytes == capacity
 
 
 # ---------------------------------------------------------------------------

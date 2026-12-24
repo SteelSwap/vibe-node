@@ -34,7 +34,6 @@ from typing import Any, Protocol
 from vibe.cardano.mempool.types import (
     MempoolConfig,
     MempoolSnapshot,
-    TxMeasure,
     TxTicket,
     ValidatedTx,
 )
@@ -60,7 +59,6 @@ class MempoolEvent:
     TX_ADDED = "tx_added"
     TX_REJECTED = "tx_rejected"
     TX_REMOVED = "tx_removed"
-    TX_EXPIRED = "tx_expired"
 
 
 # Type alias for event callbacks.
@@ -147,7 +145,6 @@ class Mempool:
     - **get_snapshot**: Atomic snapshot of current contents
     - **sync_with_ledger**: Re-validate all txs against new ledger state
     - **get_txs_for_block**: Select transactions for block forging
-    - **evict_expired**: Remove transactions older than the configured timeout
 
     Haskell reference:
         Ouroboros.Consensus.Mempool.API (Mempool type class)
@@ -169,7 +166,6 @@ class Mempool:
         "_next_ticket_no",
         "_lock",
         "_callbacks",
-        "_added_at_slot",
     )
 
     def __init__(
@@ -201,9 +197,6 @@ class Mempool:
         # Observability callbacks.
         self._callbacks: list[MempoolCallback] = []
 
-        # Track when each tx was added (tx_id -> slot at insertion).
-        self._added_at_slot: dict[bytes, int] = {}
-
     # -- Properties ----------------------------------------------------------
 
     @property
@@ -230,11 +223,6 @@ class Mempool:
     def capacity_bytes(self) -> int:
         """Maximum capacity in CBOR bytes."""
         return self._config.capacity_bytes
-
-    @property
-    def available_bytes(self) -> int:
-        """Remaining capacity in CBOR bytes."""
-        return max(0, self._config.capacity_bytes - self._total_size)
 
     # -- Callback registration -----------------------------------------------
 
@@ -330,7 +318,6 @@ class Mempool:
             ticket = TxTicket(
                 validated_tx=validated,
                 ticket_no=self._next_ticket_no,
-                measure=TxMeasure(size_bytes=tx_size),
             )
             self._next_ticket_no += 1
 
@@ -338,7 +325,6 @@ class Mempool:
             self._tickets.append(ticket)
             self._tx_index[tx_id] = ticket
             self._total_size += tx_size
-            self._added_at_slot[tx_id] = self._current_slot
 
             logger.debug(
                 "Mempool: added tx %s (size=%d, total=%d/%d, count=%d)",
@@ -385,7 +371,6 @@ class Mempool:
         for ticket in self._tickets:
             if ticket.validated_tx.tx_id in tx_ids:
                 del self._tx_index[ticket.validated_tx.tx_id]
-                self._added_at_slot.pop(ticket.validated_tx.tx_id, None)
                 self._total_size -= ticket.validated_tx.tx_size
                 removed += 1
                 self._emit(
@@ -473,7 +458,6 @@ class Mempool:
                 if errors:
                     # Transaction is now invalid — remove it.
                     del self._tx_index[vtx.tx_id]
-                    self._added_at_slot.pop(vtx.tx_id, None)
                     removed_ids.append(vtx.tx_id)
                     logger.debug(
                         "Mempool: re-validation removed tx %s: %s",
@@ -502,73 +486,6 @@ class Mempool:
                 )
 
             return removed_ids
-
-    async def evict_expired(self, current_slot: int) -> list[bytes]:
-        """Evict transactions that have been in the mempool past the timeout.
-
-        This is a safety net for transactions without TTL or with very long
-        TTL. The Haskell node relies on TTL in the tx body, but we add this
-        as an explicit eviction mechanism.
-
-        Haskell reference:
-            No direct equivalent — the Haskell node relies on tx body TTL
-            checked during re-validation. This is a vibe-node extension.
-
-        Args:
-            current_slot: The current slot number.
-
-        Returns:
-            List of tx_ids that were evicted.
-        """
-        timeout = self._config.tx_timeout_slots
-        if timeout is None:
-            return []
-
-        async with self._lock:
-            expired_ids: set[bytes] = set()
-
-            for ticket in self._tickets:
-                tx_id = ticket.validated_tx.tx_id
-                added_slot = self._added_at_slot.get(tx_id, 0)
-                if current_slot - added_slot >= timeout:
-                    expired_ids.add(tx_id)
-
-            if not expired_ids:
-                return []
-
-            # Remove expired transactions.
-            evicted: list[bytes] = []
-            new_tickets: list[TxTicket] = []
-
-            for ticket in self._tickets:
-                tx_id = ticket.validated_tx.tx_id
-                if tx_id in expired_ids:
-                    del self._tx_index[tx_id]
-                    self._added_at_slot.pop(tx_id, None)
-                    self._total_size -= ticket.validated_tx.tx_size
-                    evicted.append(tx_id)
-                    self._emit(
-                        MempoolEvent.TX_EXPIRED,
-                        {"tx_id": tx_id},
-                    )
-                else:
-                    new_tickets.append(ticket)
-
-            self._tickets = new_tickets
-
-            if evicted:
-                logger.info(
-                    "Mempool eviction: %d expired txs, %d remaining",
-                    len(evicted),
-                    len(self._tickets),
-                    extra={
-                        "event": "mempool.eviction",
-                        "evicted": len(evicted),
-                        "remaining": len(self._tickets),
-                    },
-                )
-
-            return evicted
 
     async def get_txs_for_block(self, max_size: int) -> list[ValidatedTx]:
         """Select transactions for block forging.
@@ -615,17 +532,6 @@ class Mempool:
         async with self._lock:
             return tx_id in self._tx_index
 
-    async def get_tx_ids_and_sizes(self) -> list[tuple[bytes, int]]:
-        """Return all tx IDs and their sizes, in ticket order.
-
-        Used by the tx-submission server to advertise mempool contents.
-
-        Returns:
-            List of (tx_id, size_bytes) pairs.
-        """
-        async with self._lock:
-            return [(t.validated_tx.tx_id, t.validated_tx.tx_size) for t in self._tickets]
-
     async def get_tx(self, tx_id: bytes) -> bytes | None:
         """Look up a transaction's CBOR bytes by its ID.
 
@@ -656,35 +562,6 @@ class Mempool:
             if ticket.ticket_no == ticket_no:
                 return ticket
         return None
-
-    def split_by_size(self, max_size: int) -> tuple[list[TxTicket], list[TxTicket]]:
-        """Split the ticket sequence at a size boundary.
-
-        Returns (prefix, suffix) where prefix contains tickets whose
-        cumulative size <= max_size. This is a synchronous method for
-        TxSeq-level operations.
-
-        Haskell reference:
-            Ouroboros.Consensus.Mempool.TxSeq.splitAfterTxSize
-
-        Args:
-            max_size: Maximum cumulative size in bytes for the prefix.
-
-        Returns:
-            Tuple of (prefix_tickets, suffix_tickets).
-        """
-        prefix: list[TxTicket] = []
-        suffix: list[TxTicket] = []
-        running = 0
-
-        for ticket in self._tickets:
-            if running + ticket.validated_tx.tx_size <= max_size:
-                prefix.append(ticket)
-                running += ticket.validated_tx.tx_size
-            else:
-                suffix.append(ticket)
-
-        return prefix, suffix
 
     # -- Debug / inspection --------------------------------------------------
 

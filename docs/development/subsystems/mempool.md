@@ -41,6 +41,29 @@ The Haskell type families (`GenTx blk`, `Validated (GenTx blk)`, `ApplyTxErr blk
 
 The Leios members of the 11.2.4 sources are NEW (rework plan §7.2) and deliberately absent: `TxEbMeasure`, `txEbMeasure`, `ebCapacityTxMeasure` and `mempoolEbReservation` (`TxLimits`, `SupportsMempool.hs:462-495`), `mmTxEbMeasure` (`MempoolMeasure`, `API.hs:474`) and the endorser-block half of `snapshotPartition` (`API.hs:440-452`). For Conway they change nothing: the endorser-block capacity is zero, the reservation is the identity, and the Haskell forge requires an empty endorser-block part (`NodeKernel/Forge.hs:477-489`).
 
+## TxSeq, capacity and the Conway measure (M7.8.3)
+Three library modules, used by the 8.7 mempool and the 8.9 Conway instance. Nothing in the running node calls them yet: the pre-M7 `vibe.cardano.mempool.mempool` keeps its flat byte capacity (`MempoolConfig.capacity_bytes`, 180224 by default) until 8.7 replaces it.
+
+| Haskell | vibe | Notes |
+|---|---|---|
+| `Mempool.TxSeq` (`TicketNo`, `zeroTicketNo`, `TxTicket`, `TxSeqMeasure`, `TxSeq` with `Empty`/`:>`/`:<`, `lookupByTicketNo`, `splitAfterTicketNo`, `splitAfterTxSize`, `splitAfterTxSizeOn`, `splitAfterTxSizeSpec`, `fromList`, `toList`, `toTuples`, `toSize`) | `vibe.cardano.mempool.txseq` | an immutable tuple with the cached measure, not a finger tree ([kept deviation](../../specs/gaps/mempool.md#mempool-txseq-is-an-ordered-structure-with-cumulative-measures-not-a-finger-tree)); `mempty` has the inverted ticket bounds; `Measure.<=` is the lattice order (`measure_le`) |
+| `Mempool.Capacity.computeMempoolCapacity` | `vibe.cardano.mempool.capacity.compute_mempool_capacity` | 2 units by default; an override is rounded up to whole units at `Word32` (down if the sum overflows), at least 1; every component of the measure is multiplied |
+| `Shelley.Ledger.Mempool`: `AlonzoMeasure`, `RefScriptSize`, `fixedBlockBodyOverhead`, `perTxOverhead`, `txsMaxBytes`, `txInBlockSize`, `blockCapacityAlonzoMeasure`, `blockCapacityConwayMeasure` | `vibe.cardano.consensus.shelley.mempool` | the Conway `TxMeasure` is `TxMeasure(AlonzoMeasure(bytes, ExUnits), RefScriptSize)`; one unit is `(maxBlockBodySize - 1024, maxBlockExUnits)` and 1 MiB of reference scripts; a tx costs its size plus 4 bytes |
+
+```mermaid
+flowchart LR
+  PP["ticked ledger PParams"] --> U["one unit = blockCapacityTxMeasure<br/>(maxBlockBodySize - 1024, maxBlockExUnits, 1 MiB)"]
+  O["MempoolCapacityBytesOverride<br/>(config.json)"] --> N{"unitCount"}
+  U --> N
+  N -- "no override" --> N2["2"]
+  N -- "x bytes" --> NX["max 1 (ceil (x / unit bytes))<br/>floor if x + unit overflows Word32"]
+  N2 --> C["capacity = stimes unitCount unit"]
+  NX --> C
+  C --> G["getCapacity / LocalTxMonitor GetSizes capacityInBytes"]
+```
+
+**Verified against Haskell.** The byte capacity matches `capacityInBytes` from a live cardano-node 11.2.4 (`cardano-cli conway query tx-mempool info`) in twelve cases: the default at the devnet `conway` profile and at preview's `maxBlockBodySize`, and overrides on every branch of `unitCount`. The capture is `python -m vibe.tools.oracle.mempool_capacity_vectors` (a peerless node in a network-less container of the oracle image), the frozen answers are `tests/conformance/vectors/mempool/capacity.json`, and `packages/vibe-cardano/tests/mempool/test_capacity.py` compares. The TxSeq tests port `prop_TxSeq_*` from `Test.Consensus.Mempool`, and the capacity tests port `prop_Mempool_getCapacity`. **Not yet verified live:** the ExUnits and reference-script components of the capacity, which need LocalTxMonitor `GetMeasures` (8.2), and the running conway devnet (its Haskell node's `capacityInBytes` against its own `query protocol-parameters`), captured by `infra/ledger-oracle/scripts/mempool_capacity_devnet.sh` under the devnet lock and compared by `test_capacity_in_bytes_matches_devnet_node`, which skips until that capture is committed.
+
 ```mermaid
 flowchart LR
   N2N[TxSubmission inbound] -- "getMempoolWriter: addTxs (remote)" --> MP[Mempool]
@@ -53,7 +76,7 @@ flowchart LR
 ```
 
 ## Test Strategy
-The contract is checked field by field against the vendored Haskell records. The implementation (8.3, 8.7, 8.9) is verified against Haskell's mempool tests and the 11.2.4 oracle (identical verdicts and `ApplyTxErr` bytes). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.
+The contract is checked field by field against the vendored Haskell records. 8.3 is checked against a live 11.2.4 node's `capacityInBytes` and the ported Haskell properties (section above). The rest of the implementation (8.7, 8.9) is verified against Haskell's mempool tests and the 11.2.4 oracle (identical verdicts and `ApplyTxErr` bytes). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.
 
 ## Phase Assignment
 **Implementation Phase:** 4; repaired in M7 (lane M7.8b).
